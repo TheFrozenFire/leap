@@ -5788,6 +5788,11 @@ theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {k
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok _ =>
+    obtain ⟨recorded, hrec, h⟩ := bind_eq_ok h
+    have hshape := record_check_verdicts_shape hrec
+    have hRecO : InputOuterEq recorded inp := by rw [hshape]; exact InputOuterEq.refl _
+    have hRecD : DepKeep recorded inp := by rw [hshape]; exact DepKeep.refl _
+    have hRecE : recorded.env = inp.env := by rw [hshape]
     obtain ⟨b, _, h⟩ := bind_eq_ok h
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     cases s with
@@ -5811,7 +5816,7 @@ theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {k
     | inl expected =>
       obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨input1, display⟩, hdisp, h⟩ := bind_eq_ok h
-      have hDispOT : InputOuterEq input1 inp ∧ DepKeep input1 inp ∧ (NameTablesOK inp.env → NameTablesOK input1.env) := by
+      have hDispOT : InputOuterEq input1 recorded ∧ DepKeep input1 recorded ∧ (NameTablesOK recorded.env → NameTablesOK input1.env) := by
         cases bRoot with
         | false =>
           rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hdisp
@@ -6036,10 +6041,10 @@ theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {k
                                                         | Ok _ =>
                                                           obtain ⟨⟨r8, e4⟩, hins, h⟩ := bind_eq_ok h
                                                           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                                                          have hOut : InputOuterEq input5 inp :=
+                                                          have hOut : InputOuterEq input5 recorded :=
                                                             hPr3O.trans (hPr2O.trans (hPr1O.trans hDispOT.1))
-                                                          refine ⟨hOut, hPr3D.trans (hPr2D.trans (hPr1D.trans hDispOT.2.1)), fun hnt => ?_⟩
-                                                          exact hInsNT hins (hPr3NT (hPr2NT (hPr1NT (hDispOT.2.2 hnt))))
+                                                          refine ⟨hOut.trans hRecO, (hPr3D.trans (hPr2D.trans (hPr1D.trans hDispOT.2.1))).trans hRecD, fun hnt => ?_⟩
+                                                          exact hInsNT hins (hPr3NT (hPr2NT (hPr1NT (hDispOT.2.2 (hRecE ▸ hnt)))))
                   | _ =>
                     rw [hvk] at h; dsimp only at h
                     obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -7482,12 +7487,15 @@ theorem declare_ok_dispatch
   exact ⟨htf0, htf', (declare_inner_views_frame hMapErr1 hdi).1, hdi, hcases⟩
 
 /-- `quotient::declare` of a quotient row followed by `finish_package` (`quotient.rs:17-63`,
-`parse.rs:1146-1151`), shared by the typed `declare` and the NDJSON `quot` record. -/
+`parse.rs:1146-1151`), shared by the typed `declare` and the NDJSON `quot` record. The finish equations and value-store guard follow from the physical return. Instantiating the successful checker continuation supplies live receipts for the returned map. -/
 theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : String} {kindStr : Str}
     {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env)
     (hE : EnvOK inp.t inp.env inp.context rows)
+    (vf : VerifierFrame) {kn : nbe.Known} (hkn : nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok kn)
+    (hres : KnownResolutions inp.env synthetic.Context.LIVE kn) (hclosedRows : DeclsClosed inp.t inp.env)
+    (hchecks : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native) (hbase : PackageBaseVerdicts inp)
     (hlive : inp.context.live = false)
     (hroot : inp.root = false) (htf : inp.transaction_failed = false)
     (hdk : decl.kind = .Quot s) (hStrEq : StdModel.strOfString s = Result.ok kindStr)
@@ -7537,10 +7545,11 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
       inp'.stores = inp.stores ∧ inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
       inp'.transaction_failed = false ∧ inp'.context = inp.context ∧
       inp'.generations = inp.generations ∧
-      (∀ W' ev', StoreInv W' Ghost.init inp'.checks ev') ∧
+      inp'.checks.native = inp1.checks.native ∧ inp'.checks.verdict_heads = inp1.checks.verdict_heads ∧
+      (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
       ∀ (g : GenContextC) (G : Ghost),
         let W := engineWorld ck6.en
-        StoreInv W G inp.checks e3 →
+        (∃ vs, StoreInv W G { inp.checks with native := vs } e3) →
         GenKnownMatch W g →
         (∀ (n : U32), W.authorized n →
           (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
@@ -7549,7 +7558,8 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
           EnvOK inp'.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
           ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
+          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels ∧
+          VerdictsOK inp'.t inp'.env synthetic.Context.LIVE inp'.checks.native) ∧
         ∀ (L : LogicalWorld),
           WorldAgreesC W g (CTermNames W.node decl.ty) L →
           L.ps = decl.params.val → L.unsafe_ = false →
@@ -7560,7 +7570,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
             ∀ (ty₂ : Expr L.ζ L.ps.length 0),
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) decl.ty ty₂ →
               (L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
-  obtain ⟨_, htEq, hevEq, hjb, hpd, hpb, hst, hvw, htr, htf1, hctx, hgenEq, hstOut⟩ := finish_package_ok hfp
+  obtain ⟨_, htEq, hevEq, hjb, hpd, hpb, hst, hvw, htr, htf1, hctx, hgenEq, hMap, hKey, hstOut, hLiveOut⟩ := finish_package_ok hfp
   obtain ⟨hO, -, hnt1Of⟩ := quotient_declare_outer_tables hqd
   have hnt' : NameTablesOK inp'.env := by rw [hevEq]; exact hnt1Of hnt
   have hStrOk : ∃ x, StdModel.strOfString s = Result.ok x := ⟨kindStr, hStrEq⟩
@@ -7569,7 +7579,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
     hQ, hMk, hEq, hName, hPLen, hU, hV, hTy, hDq, hDm, hEqInd,
     huns, hpart, hE1, hnone, hN3, hNM3, hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
     hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, hPost⟩ :=
-    quotient_declare_metalean_sound hok hlw hinst hELive hdk hStrOk hroot hqd
+    quotient_declare_metalean_sound hok hlw hinst hELive hdk hStrOk vf hkn hres hclosedRows hchecks hbase hnt.2.1 hnt.2.2.1.symm hroot hqd
   have hCtxEq : inp'.context = inp.context := hctx.trans hO.2.2.2.2.2.2.2.1
   have hExtNames : ArenaExtends inp.env.names inp'.env.names := by
     rw [hevEq, hN3]; exact (hNK3 hE.namesWF).2
@@ -7590,15 +7600,15 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
     hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, htEq, hevEq,
     hjb.trans hO.1, hpd.trans hO.2.1, hpb.trans hO.2.2.1, hst.trans hO.2.2.2.1,
     hvw.trans hO.2.2.2.2.1, htr.trans hO.2.2.2.2.2.1, htf1.trans (hO.2.2.2.2.2.2.1.trans htf), hCtxEq,
-    hgenEq.trans hO.2.2.2.2.2.2.2.2.1, hstOut, ?_⟩
+    hgenEq.trans hO.2.2.2.2.2.2.2.2.1, hMap, hKey, hstOut, ?_⟩
   intro g G W hstW hgkmW hauthW
-  obtain ⟨⟨hE1', hok1', hlw1', hinst1', hxN', hxL', hxLc'⟩, hMeta⟩ :=
+  obtain ⟨⟨hE1', hok1', hlw1', hinst1', hxN', hxL', hxLc', hv₁⟩, hMeta⟩ :=
     hPost g G hstW hgkmW hauthW
   have hE' : EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) := by
     rw [htEq, hevEq]; exact hE1'
   exact ⟨⟨hE', hDeadRes inp'.t hE', by rw [htEq]; exact hok1', by rw [htEq]; exact hlw1',
     by rw [htEq]; exact hinst1', by rw [htEq]; exact hxN', by rw [htEq]; exact hxL',
-    by rw [htEq]; exact hxLc'⟩, hMeta⟩
+    by rw [htEq]; exact hxLc', hLiveOut hv₁⟩, hMeta⟩
 
 /-- **Entry-Point Quotient Declaration Metalean Soundness (`R1` + `B2` fixed):**
 eliminates `hNoMod'`, `hStrOk`, and `hDeclKind` completely, composes `declare_ok_dispatch_with` +
@@ -7613,6 +7623,9 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env)
     (hE : EnvOK inp.t inp.env inp.context rows)
+    (vf : VerifierFrame) {kn : nbe.Known} (hkn : nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok kn)
+    (hres : KnownResolutions inp.env synthetic.Context.LIVE kn) (hclosedRows : DeclsClosed inp.t inp.env)
+    (hchecks : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native) (hbase : PackageBaseVerdicts inp)
     (hlive : inp.context.live = false)
     (hNoMod : inp.views.current = none)
     (hroot : inp.root = false)
@@ -7669,10 +7682,11 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       inp'.stores = inp.stores ∧ inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
       inp'.transaction_failed = false ∧ inp'.context = inp.context ∧
       inp'.generations = inp.generations ∧
-      (∀ W' ev', StoreInv W' Ghost.init inp'.checks ev') ∧
+      inp'.checks.native = inp1.checks.native ∧ inp'.checks.verdict_heads = inp1.checks.verdict_heads ∧
+      (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
       ∀ (g : GenContextC) (G : Ghost),
         let W := engineWorld ck6.en
-        StoreInv W G inp.checks e3 →
+        (∃ vs, StoreInv W G { inp.checks with native := vs } e3) →
         GenKnownMatch W g →
         (∀ (n : U32), W.authorized n →
           (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
@@ -7681,7 +7695,8 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
           EnvOK inp'.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
           ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
+          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels ∧
+          VerdictsOK inp'.t inp'.env synthetic.Context.LIVE inp'.checks.native) ∧
         ∀ (L : LogicalWorld),
           WorldAgreesC W g (CTermNames W.node decl.ty) L →
           L.ps = decl.params.val → L.unsafe_ = false →
@@ -7729,7 +7744,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       obtain ⟨_, _, _, _, _, _, _, _, _, htf1, _⟩ := finish_package_ok hfp
       rw [← (quotient_declare_outer_tables hqd).1.2.2.2.2.2.2.1, ← htf1]; exact htfOut
     obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6, hrest⟩ :=
-      quotient_package_entry_sound hok hlw hinst hnt hE hlive hroot htf0 hdk hStrEq hqd hfp
+      quotient_package_entry_sound hok hlw hinst hnt hE vf hkn hres hclosedRows hchecks hbase hlive hroot htf0 hdk hStrEq hqd hfp
     exact ⟨kindStr, s, decl, inp1, quot, mk, eq, u, v, eA, eB, e3, ck6, hks, hStrEq, hsig, hdk, hnd, hqd, hfp, hrest⟩
 
 /-- **Entry-Point Inductive Declaration Metalean Soundness (`R1` + `B2` fixed):**

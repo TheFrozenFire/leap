@@ -10,13 +10,13 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe.Phys
 
 namespace Layered.Check
 
-private theorem seed_loop {t : term.Terms} {ev : env.Environment}
+private theorem seed_loop (P : U32 → Prop)
     (xs : List (U32 × Bool)) (inp out : parse.Input)
     (h : parse.Input.record_check_verdicts_loop inp ⟨xs⟩ = ok out)
-    (hc : VerdictsOK t ev synthetic.Context.LIVE inp.checks.native)
-    (hb : ∀ n, (n, true) ∈ xs → NativeMatch t ev synthetic.Context.LIVE n) :
+    (hc : ∀ n, (n, true) ∈ inp.checks.native.contents.entries → P n)
+    (hb : ∀ n, (n, true) ∈ xs → P n) :
     out = { inp with checks := { inp.checks with native := out.checks.native } } ∧
-      VerdictsOK t ev synthetic.Context.LIVE out.checks.native := by
+      (∀ n, (n, true) ∈ out.checks.native.contents.entries → P n) := by
   induction xs generalizing inp with
   | nil =>
     rw [parse.Input.record_check_verdicts_loop] at h
@@ -31,7 +31,7 @@ private theorem seed_loop {t : term.Terms} {ev : env.Environment}
       nbe.Store.verdicts, bind_ok] at h
     obtain ⟨⟨entry, back⟩, hent, h⟩ := bind_eq_ok h
     obtain ⟨⟨b, set⟩, hins, h⟩ := bind_eq_ok h
-    have seeded : VerdictsOK t ev synthetic.Context.LIVE (back (set b)) := by
+    have seeded : ∀ n, (n, true) ∈ (back (set b)).contents.entries → P n := by
       unfold std.collections.hash.map.HashMap.entry at hent
       rw [KernelModel.search_identity _ Leap.Refinement.Models.eqSpec_u32] at hent
       simp only [bind_ok] at hent
@@ -68,6 +68,29 @@ def PackageBaseVerdicts (inp : parse.Input) : Prop :=
       (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32) heads inp.base_verdicts.1 = ok true →
     VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.base_verdicts.2
 
+/-- Recording can update the native map and the term store. All other fields, including the package key, are kept. -/
+theorem record_check_verdicts_shape {inp out : parse.Input}
+    (h : parse.Input.record_check_verdicts inp = ok out) :
+    out = { inp with t := out.t, checks := { inp.checks with native := out.checks.native } } := by
+  unfold parse.Input.record_check_verdicts at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  cases b with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte, nbe.Store.verdicts, bind_ok] at h
+    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨⟨xs⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨seed, hs, h⟩ := bind_eq_ok h
+    have hseed := (seed_loop (fun _ => True) xs inp seed hs (fun _ _ => trivial) (fun _ _ => trivial)).1
+    simp only [nbe.Store.verdicts, bind_ok] at h
+    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rw [hseed]
+
 /-- Only the native map and terms change. The base supplies missing entries on the
 matching branch, and recording runs at the entry environment under LIVE. -/
 theorem record_check_verdicts_frame (vf : VerifierFrame) {inp out : parse.Input} {rows kn}
@@ -99,7 +122,7 @@ theorem record_check_verdicts_frame (vf : VerifierFrame) {inp out : parse.Input}
       std.collections.hash.map.HashMap.iter at hit
     have hitEq := Result.ok_injective hit
     subst it
-    obtain ⟨hshape, hv⟩ := seed_loop _ _ _ hseed hchecks
+    obtain ⟨hshape, hv⟩ := seed_loop _ _ _ _ hseed hchecks
       (fun n hm => hbase _ hheads hmatch n ((KernelModel.mapOrder_perm _).mem_iff.mp hm))
     simp only [nbe.Store.verdicts, bind_ok] at htail
     obtain ⟨⟨_, _⟩, hrec, hout⟩ := bind_eq_ok htail

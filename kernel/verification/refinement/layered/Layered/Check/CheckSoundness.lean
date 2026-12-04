@@ -547,7 +547,8 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
           ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
           ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
+          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels ∧
+          VerdictsOK inp'.t inp'.env synthetic.Context.LIVE inp'.checks.native) ∧
         ∀ (L : LogicalWorld),
           WorldAgreesC W g (CTermNames W.node d.ty) L →
           L.ps = d.params.val → L.unsafe_ = false →
@@ -593,7 +594,8 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       (fun _ _ h => h) rfl rfl (fun _ _ h => h) hS.cache.scopes hS.scopesValid hS.scopesBound hS.lastScopeValid
   obtain ⟨hPost, τ, u', Δ0, hnl, _, hΔps, hΔuns, _, hdInf, hdWhnf⟩ :=
     hCont (engineWorld ck6.en) G hstore hWM
-  refine ⟨hPost, fun L hL hLps hLu => ?_⟩
+  obtain ⟨he, hs, hl, hi, hn, hlev, hx, _, receipts⟩ := hPost
+  refine ⟨⟨he, hs, hl, hi, hn, hlev, hx, receipts hv⟩, fun L hL hLps hLu => ?_⟩
   have hMInf : MotiveInferFull (engineWorld ck6.en) g Δ0 CEnv.empty d.ty τ :=
     derives_sound hkm hdInf
   have hMWh : MotiveWhnf (engineWorld ck6.en) g Δ0 τ (.sort u') :=

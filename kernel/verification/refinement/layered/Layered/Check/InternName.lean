@@ -405,11 +405,6 @@ theorem strOfString_inj {R S : String} {x : Str} (hS : S.toByteArray.size ≤ U3
     (hR : StdModel.strOfString R = ok x) (hS' : StdModel.strOfString S = ok x) : R = S :=
   (strOfString_eq_toStr hR hS).mp ((strOfString_eq_toStr hS' hS).mpr rfl)
 
-/-- The texts `synthetic::known` resolves (`synthetic.rs:107-113`). -/
-def knownTexts : List String :=
-  ["Nat", "Nat.zero", "Nat.succ", "String", "String.ofList", "Char", "Char.ofNat", "List", "List.nil",
-    "List.cons", "Bool.true", "Bool.false", "eagerReduce", "And"]
-
 theorem known_call_eq {ev ev' : env.Environment} {t : Str} (h : nameGet ev' t = nameGet ev t) :
     synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev' t =
       synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev t := by

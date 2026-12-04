@@ -199,7 +199,7 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
     (h : nbe.Engine.new t none none ev ctx s params unsafe_ partial_ = ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = ok en.known ∧
-      en.nodes.val = [] ∧ en.«meta».val = [] ∧ en.locals.val = [] ∧ en.d = 0#u32 := by
+      en.nodes.val = [] ∧ en.«meta».val = [] ∧ en.locals.val = [] ∧ en.d = 0#u32 ∧ en.s.native = s.native := by
   unfold nbe.Engine.new at h
   rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
   rw [hls] at h
@@ -207,14 +207,14 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
   obtain ⟨s1, hs1, hA⟩ := bind_eq_ok h
   obtain ⟨p, hs2, hB⟩ := bind_eq_ok hA
   rcases p with ⟨nodes1, meta1, env2, context1, s2, scope1⟩
-  have hfix : nodes1 = none ∧ meta1 = none ∧ env2 = ev ∧ context1 = ctx := by
+  have hfix : nodes1 = none ∧ meta1 = none ∧ env2 = ev ∧ context1 = ctx ∧ s2.native = s.native := by
     cases s1 with
     | inl _ =>
       iterate 8 obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
       have e := Result.ok_injective hs2
       simp only [Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
-      exact ⟨rfl, rfl, rfl, rfl⟩
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, -⟩ := e
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     | inr t1 =>
       cases Result.ok_injective hs2
       split at hs1
@@ -232,19 +232,19 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
                 split at hz
                 · have e := Result.ok_injective hz
                   simp only [Sum.inr.injEq, Prod.mk.injEq] at e
-                  obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
-                  exact ⟨rfl, rfl, rfl, rfl⟩
+                  obtain ⟨rfl, rfl, rfl, rfl, rfl, -⟩ := e
+                  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
                 · cases Result.ok_injective hz
               · cases Result.ok_injective hz
           · cases Result.ok_injective hy
       · cases Result.ok_injective hs1
-  obtain ⟨hn1, hm1, he2, hc1⟩ := hfix
+  obtain ⟨hn1, hm1, he2, hc1, hmap⟩ := hfix
   subst hn1 hm1 he2 hc1
   obtain ⟨kn, hkn, hrest⟩ := bind_eq_ok hB
   simp only [lift, bind_ok, core.option.Option.map_or] at hrest
   iterate 3 obtain ⟨_, _, hrest⟩ := bind_eq_ok hrest
   cases Result.ok_injective hrest
-  exact ⟨rfl, rfl, rfl, hkn, by simp [Std.Array.empty], by simp [Std.Array.empty], rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, hkn, by simp [Std.Array.empty], by simp [Std.Array.empty], rfl, rfl, hmap⟩
 
 private theorem bsa_ok {T : Type} (cmp : T → T → Result Ordering) (hc : ∀ a b, ∃ o, cmp a b = ok o)
     (xs : List T) (target : T) :
