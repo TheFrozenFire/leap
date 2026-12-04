@@ -223,6 +223,20 @@ def emit_lean_signature_check(
     out_path.write_text("\n".join(lines) + "\n")
 
 
+def check_owner_selectors(funs: str) -> None:
+    """Reject other packed methods opened by an OwnerMap method-name selector."""
+    packed = "leap_kernel::storage::packed"
+    methods = re.findall(
+        rf"^/-- \[{packed}::\{{([^\n]+)\}}::(\w+)\]", funs, re.MULTILINE
+    )
+    owner = f"{packed}::OwnerMap"
+    selected = {method for receiver, method in methods if receiver == owner}
+    collisions = sorted({f"{receiver}::{method}" for receiver, method in methods
+                         if receiver != owner and method in selected})
+    if collisions:
+        raise SystemExit("OwnerMap extraction selector also opened: " + ", ".join(collisions))
+
+
 def linked_declarations():
     type_impl = parse_defined_names(
         [
@@ -257,6 +271,7 @@ def main() -> int:
         help="Emit a Lean file typechecking every template signature against its linked decl.",
     )
     args = ap.parse_args()
+    check_owner_selectors((GEN / "Funs.lean").read_text())
 
     type_decls, _ = parse_template_decls(GEN / "TypesExternal_Template.lean")
     fun_decls, fun_monos = parse_template_decls(GEN / "FunsExternal_Template.lean")
