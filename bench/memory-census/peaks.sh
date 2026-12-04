@@ -31,10 +31,17 @@ mkdir "$work/stock/.lake" && ln -s "${checkout[$p]}/.lake/packages" "$work/stock
 cd "$work/stock" && exec env -u LEAN_PATH -u LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE=false LAKE_RESTORE_ARTIFACTS=false \\
   LAKE_NO_CACHE=true taskset -c 0-7 "$HOME/.elan/bin/lake" --old --no-cache build
 STOCK
-for _ in $(seq "$rounds"); do
+# The two sides swap order each round (ours first in odd rounds, stock first in even ones), so that a drift over the run
+# falls on both alike.
+for r in $(seq "$rounds"); do
   rm -rf "$work/b"
-  measure ours env LEAP_BUILD_LANES=8 "${ours[@]}" "$work/b"
-  measure stock bash "$work/stock.sh"
+  if [ $((r % 2)) = 1 ]; then
+    measure ours env LEAP_BUILD_LANES=8 "${ours[@]}" "$work/b"
+    measure stock bash "$work/stock.sh"
+  else
+    measure stock bash "$work/stock.sh"
+    measure ours env LEAP_BUILD_LANES=8 "${ours[@]}" "$work/b"
+  fi
 done
 python3 - "$out" <<'PY'
 import json, statistics, sys

@@ -20,8 +20,8 @@ fn added_names(top: Ref<'_, PhmNode<Any, Any>>, below: Ref<'_, PhmNode<Any, Any>
 /// The instance map of the innermost scope of the instance extension's state in `env`, when `env` has a scope.
 fn top_instances<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Option<Obj<PhmNode<Any, Any>>>> {
     let extension = calls::instance_extension(rt)?;
-    let persistent = extension.borrow().field(1);
-    let mode = persistent.field(0).field(2);
+    let persistent = extension.borrow().ext().erase().downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(lean_rt::interp::Trap)?;
+    let mode = persistent.to_env_extension().field(2);
     let state = calls::pext_get_state(rt, Obj::scalar(0), persistent, env.to_owned(), mode, Obj::<lean::Name>::anonymous_impl())?;
     let stack = state.borrow().field(0);
     if stack.is_scalar() { return Ok(None); }
@@ -157,7 +157,7 @@ mod tests {
             let pure = super::super::fun(rt, "Leap.addedInstances");
             let persistent = unsafe { ctor_get(extension.0, 1) };
             let mode = unsafe { ctor_get(ctor_get(persistent, 0), 2) };
-            let (persistent_ref, mode_ref) = unsafe { (Ref::from_raw(persistent), Ref::from_raw(mode)) };
+            let (persistent_ref, mode_ref) = unsafe { (Ref::from_raw(persistent).downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().unwrap(), Ref::from_raw(mode)) };
             let state = State(calls::pext_get_state(rt, Obj::scalar(0), persistent_ref, env.clone().into_obj(), mode_ref,
                 Obj::<lean::Name>::anonymous_impl()).unwrap().into_raw());
             let instance = Obj::scalar(0);

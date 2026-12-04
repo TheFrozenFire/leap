@@ -179,8 +179,7 @@ fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<lean::Synt
     {
         return (ds.clone(), us.clone());
     }
-    // SAFETY: `to_lean` gives syntax, owned.
-    let ds: Vec<Obj<lean::Syntax>> = decls.iter().map(|d| unsafe { Obj::from_raw(syntax::to_lean(&mut rt.host, d)).cast() }).collect();
+    let ds: Vec<Obj<lean::Syntax>> = decls.iter().map(|d| super::syntax::to_lean_owned(&mut rt.host, d)).collect();
     let us: Vec<_> = uids.iter().map(|&u| syntax::lean_name_owned(&mut rt.host, u)).collect();
     let arrays = (Obj::array_of(ds.into_iter()), Obj::array_of(us.into_iter()));
     rt.host.section_vars = Some(((decls, uids), arrays.clone()));
@@ -219,7 +218,7 @@ pub(super) const RUN_NAMES: usize = 1 << 32;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: O) -> R<()> {
-    super::advance_macro_scope(unsafe { ctor_get(*cell_val(state), 1) })
+    super::advance_macro_scope(super::boundary::lent_cell::<lean::CoreState>(state).get_owned().borrow().next_macro_scope())
 }
 
 pub(super) fn give_macro_scope<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
@@ -244,26 +243,26 @@ pub(super) fn finish<C: Core, T>(
         EstOutView::Error(v) => {
             let error = v.field0().to_owned();
             drop(r);
-            let message = unsafe { Obj::from_raw(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64])? as O) };
-            return lean_rt::interp::trap(format!("building frame runner failed: {}", message.borrow().str()));
+            let message = calls::io_error_to_string(rt, error)?;
+            return lean_rt::interp::trap(format!("building frame runner failed: {}", message.borrow().as_str()));
         }
     };
     drop(r);
     let out_ref = out.borrow();
-    super::advance_macro_scope(out_ref.next_macro_scope().raw())?;
+    super::advance_macro_scope(out_ref.next_macro_scope())?;
     finish_environment(rt, env0, out_ref.env().raw(), epoch0)?;
     state::sync(rt, out_ref.mctx().raw())?;
     let levels = super::postponed::decode(rt, out_ref.postponed())?;
     rt.elab().m.replace_postponed_levels(levels);
-    super::diagnostics::collect(rt, out_ref.diagnostics().raw())?;
+    super::diagnostics::collect(rt, out_ref.diagnostics())?;
     // The info trees the run recorded, the native elaborator's where it ran the code.
     let trees = super::info::lean_trees(out_ref.info_trees().raw());
     rt.elab().push_lean_info_trees(trees);
     // The traces the run added, the command's until it ends.
-    super::traces::retain_frame_traces(rt, out_ref.traces().raw())?;
+    super::traces::retain_frame_traces(rt, out_ref.traces())?;
     let exception = match out_ref.result().view() {
         ExceptView::Ok(_) => None,
-        ExceptView::Error(v) => Some(exception(rt, v.field0().raw())?),
+        ExceptView::Error(v) => Some(exception(rt, v.field0())?),
     };
     Ok(Ran { out, exception })
 }
@@ -289,10 +288,8 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
 
 /// The Lean exception `ex` (borrowed) as the native elaborator's, as `Leap.exceptionInfo` classifies it: an error
 /// keeps its `MessageData` and its reference as thrown, an internal exception its identity.
-pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex> {
+pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::meta::Ex> {
     use crate::meta::Ex;
-    // SAFETY: the exception Lean code passed, borrowed for the call.
-    let ex = unsafe { Ref::from_raw(ex) };
     let out = calls::exception_info(rt, ex.to_owned(), Erased)?;
     let info = super::io_value(rt, out, "an exception")?;
     let Some(k) = info.borrow().fst().small() else { return lean_rt::interp::trap("exception kind out of range") };

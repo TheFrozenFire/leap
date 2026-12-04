@@ -45,6 +45,7 @@ pub type Learned = (Vec<u8>, usize, bool);
 impl<H: Host> Rt<H> {
     /// Start recording what this process learns: call right after the fork.
     pub fn begin_learning(&mut self) {
+        self.inherit_names();
         self.learning = Some(Box::new(Learning { slots_at_fork: self.resolved_count(), ..Learning::default() }));
         DECODED.lock().unwrap().clear();
         LEARNING.store(true, Ordering::Relaxed);

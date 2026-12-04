@@ -5,10 +5,10 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 pub(super) fn begin_profile<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<()> {
-    let f = super::fun(rt, "Leap.beginFrontendProfile");
-    let opts = env::State(options::header(rt)?);
-    let result = rt.call_borrowing(f, &[opts.0 as u64, bx(0) as u64])?;
-    env::est_value(rt, result as O, "start the frontend profile").map(dec)
+    // SAFETY: the header's `Options`, owned.
+    let opts = unsafe { Obj::from_raw(options::header(rt)?).cast() };
+    let out = lean_rt::calls::begin_frontend_profile(rt, opts, lean_rt::typed::Erased)?;
+    io_value(rt, out, "start the frontend profile").map(drop)
 }
 
 pub(crate) fn finish_profile<C: Core>(elab: &mut Elab<C>, name: &str) -> Result<(), String> {
@@ -17,11 +17,9 @@ pub(crate) fn finish_profile<C: Core>(elab: &mut Elab<C>, name: &str) -> Result<
     // The server prints its URL before waiting for a request.
     let console = std::mem::replace(&mut rt.host.console_to_process, true);
     let result = (|| {
-        let opts = env::State(options::caller(rt)?.into_raw());
-        let name = env::State(mk_string(name));
-        let f = super::fun(rt, "Leap.finishFrontendProfile");
-        let result = rt.call_borrowing(f, &[name.0 as u64, opts.0 as u64, bx(0) as u64])?;
-        env::est_value(rt, result as O, "export the frontend profile").map(dec)
+        let opts = options::caller(rt)?;
+        let out = lean_rt::calls::finish_frontend_profile(rt, Obj::string_of(name), opts.borrow(), lean_rt::typed::Erased)?;
+        io_value(rt, out, "export the frontend profile").map(drop)
     })();
     rt.host.console_to_process = console;
     drop(meta);
@@ -31,15 +29,13 @@ pub(crate) fn finish_profile<C: Core>(elab: &mut Elab<C>, name: &str) -> Result<
 #[derive(Default)]
 pub(in crate::elab) struct Traces(Option<Box<Captured>>);
 
-/// The `TraceElem`s of the array `traces` (borrowed) a Lean run added, the current command's.
-pub(super) fn retain_frame_traces<C: Core>(rt: &mut Rt<MetaHost<C>>, traces: O) -> lean_rt::interp::R<()> {
-    let n = unsafe { array_size(traces) };
-    if n == 0 { return Ok(()); }
+/// The `TraceElem`s of the array `traces` a Lean run added, the current command's.
+pub(super) fn retain_frame_traces<C: Core>(rt: &mut Rt<MetaHost<C>>, traces: Ref<'_, lean_rt::view::Array<Any>>) -> lean_rt::interp::R<()> {
+    if traces.len() == 0 { return Ok(()); }
     let mut captured = rt.elab().traces.0.take().unwrap_or_default();
     let mut result = Ok(());
-    for i in 0..n {
-        let t = unsafe { array_get(traces, i) };
-        match captured.objects.copy(rt, unsafe { Ref::from_raw(t) }) {
+    for t in traces.iter() {
+        match captured.objects.copy(rt, t) {
             Ok(copy) => captured.entries.push(env::State(copy.into_raw())),
             Err(e) => { result = Err(e); break; }
         }
@@ -50,7 +46,7 @@ pub(super) fn retain_frame_traces<C: Core>(rt: &mut Rt<MetaHost<C>>, traces: O) 
 
 /// Traces from a declaration elaborator belong to the calling command's trace state.
 pub(super) fn with_command_traces<C: Core, T>(
-    rt: &mut Rt<MetaHost<C>>, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T,
+    rt: &mut Rt<MetaHost<C>>, state: Ref<'_, lean_rt::view::StRef<lean_rt::views::CommandState>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T,
 ) -> lean_rt::interp::R<T> {
     let outer = std::mem::take(&mut rt.elab().traces);
     let outer_floor = std::mem::replace(&mut rt.elab().trace_floor, 0);
@@ -58,13 +54,8 @@ pub(super) fn with_command_traces<C: Core, T>(
     rt.elab().trace_floor = outer_floor;
     if let Some(traces) = std::mem::replace(&mut rt.elab().traces, outer).0 {
         if !traces.entries.is_empty() {
-            let entries = env::State(lean_rt::prims::array::mk_array(
-                &traces.entries.into_iter().map(env::State::into_object).collect::<Vec<_>>(),
-            ));
-            let state = unsafe { cell_val(state) };
-            let append = fun(rt, "Leap.appendNativeCommandTraces");
-            let out = rt.call_borrowing(append, &[unsafe { *state } as u64, entries.0 as u64])?;
-            dec(unsafe { std::ptr::replace(state, out as O) });
+            let entries = Obj::array_of(traces.entries.into_iter().map(env::State::into_obj));
+            state.take_with(rt, |rt, st| Ok((lean_rt::calls::append_native_command_traces(rt, st, entries.borrow())?, ())))?;
         }
     }
     Ok(result)
@@ -208,18 +199,15 @@ fn meta_entry<C: Core>(
     let data = event.message.data(rt)?;
     let children = event.children.into_iter().map(|child| meta_entry(rt, reference, child))
         .collect::<lean_rt::interp::R<Vec<_>>>()?;
-    let children = env::State(lean_rt::prims::array::mk_array(&children.into_iter().map(env::State::into_object).collect::<Vec<_>>()));
-    let class = env::State(mk_name(event.class.name()));
-    let reference = env::State(syntax::to_lean(&mut rt.host, reference));
-    let start = env::State(lean_rt::prims::num::mk_nat_u64(event.start));
-    let stop = env::State(lean_rt::prims::num::mk_nat_u64(event.stop));
-    let f = fun(rt, "Leap.nativeMetaTrace");
-    let entry = rt.call_borrowing(f, &[
-        reference.0 as u64, class.0 as u64, data.0 as u64, bx(event.outcome as usize) as u64,
-        start.0 as u64, stop.0 as u64, u64::from(event.heartbeats), children.0 as u64,
-    ])?;
-    let entry = env::State(entry as O);
-    env::retain_value(rt, entry.ref_handle()).map(|value| env::State(value.into_raw()))
+    let children = Obj::array_of(children.into_iter().map(env::State::into_obj));
+    let class = Obj::<lean_rt::views::Name>::of_str(event.class.name());
+    let reference = syntax::to_lean_owned(&mut rt.host, reference);
+    // SAFETY: a structured message's `MessageData`, owned.
+    let data = unsafe { data.into_obj().cast() };
+    let (start, stop) = (Obj::<lean_rt::view::Nat>::of_u64(event.start), Obj::<lean_rt::view::Nat>::of_u64(event.stop));
+    let outcome = Obj::<lean_rt::view::Nat>::small(event.outcome as usize);
+    let entry = lean_rt::calls::native_meta_trace(rt, reference, class, data, outcome.borrow(), start, stop, event.heartbeats, children)?;
+    env::retain_value(rt, entry.borrow()).map(|value| env::State(value.into_raw()))
 }
 
 pub(super) fn emit_meta<C: Core>(
@@ -245,12 +233,10 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(false) };
         let rt = &mut meta.rt;
         let result = (|| {
-            let opts = env::State(options::caller(rt)?.into_raw());
-            let name = env::State(syntax::lean_name(&mut rt.host, name));
-            let f = fun(rt, "Leap.nativeTraceEnabled");
-            let result = rt.call_borrowing(f, &[opts.0 as u64, name.0 as u64, bx(0) as u64])?;
-            let value = env::State(env::est_value(rt, result as O, "read trace option")?);
-            Ok(unbx(value.0) != 0)
+            let opts = options::caller(rt)?;
+            let name = syntax::lean_name_owned(&mut rt.host, name);
+            let out = lean_rt::calls::native_trace_enabled(rt, opts.borrow(), name, lean_rt::typed::Erased)?;
+            Ok(io_value(rt, out, "read trace option")?.borrow().obj_tag() != 0)
         })();
         drop(meta);
         result.map_err(|Trap(s)| crate::meta::Ex::error(s))
@@ -360,11 +346,9 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, ctx, &roots, |rt, spec| {
             let parts = parts.iter().map(|p| p.object(rt).map(env::State)).collect::<lean_rt::interp::R<Vec<_>>>()?;
-            let parts = parts.into_iter().map(env::State::into_object).collect::<Vec<_>>();
-            let parts = env::State(lean_rt::prims::array::mk_array(&parts));
-            let f = fun(rt, "Leap.structureTrace");
-            let name = env::State(syntax::lean_name(&mut rt.host, name));
-            let node = env::State(node.map_or(bx(0), |n| unsafe {
+            let parts = Obj::array_of(parts.into_iter().map(env::State::into_obj));
+            let name = syntax::lean_name_owned(&mut rt.host, name);
+            let node = node.map_or_else(Obj::none, |n| unsafe {
                 let obj = alloc_ctor(0, 4, 1);
                 ctor_set(obj, 0, n.value.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e).into_raw())));
                 ctor_set(obj, 1, lean_rt::prims::num::mk_nat(n.start.into()));
@@ -372,12 +356,13 @@ impl<C: Core> Elab<C> {
                 let children = n.children.into_iter().map(env::State::into_object).collect::<Vec<_>>();
                 ctor_set(obj, 3, lean_rt::prims::array::mk_array(&children));
                 *ctor_scalar(obj, 4, 0) = u8::from(n.failed);
-                env::some(obj)
-            }));
-            rt.call_borrowing(f, &[spec.raw() as u64, name.0 as u64, parts.0 as u64, node.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+                // SAFETY: a `NativeTraceNode`, owned.
+                Obj::some(Obj::from_raw(obj))
+            });
+            lean_rt::calls::structure_trace(rt, spec, name, parts, node, lean_rt::typed::Erased)
         }).and_then(|value| {
             let mut captured = rt.elab().traces.0.take().unwrap_or_default();
-            let copied = captured.objects.copy(rt, unsafe { Ref::from_raw(value.0) })
+            let copied = captured.objects.copy(rt, value.borrow())
                 .map(|copy| captured.entries.push(env::State(copy.into_raw())));
             rt.elab().traces.0 = Some(captured);
             copied.map_err(crate::meta::Ex::trap)
@@ -405,10 +390,8 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).expect("the layer that captured the traces");
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
-            let entries = traces.entries.into_iter().map(env::State::into_object).collect::<Vec<_>>();
-            let entries = env::State(lean_rt::prims::array::mk_array(&entries));
-            let f = fun(rt, "Leap.flushNativeTraces");
-            rt.call_borrowing(f, &[spec.raw() as u64, entries.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let entries = Obj::array_of(traces.entries.into_iter().map(env::State::into_obj));
+            lean_rt::calls::flush_native_traces(rt, spec, entries, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)
