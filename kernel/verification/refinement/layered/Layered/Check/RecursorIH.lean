@@ -26,8 +26,8 @@ namespace Layered.Check
 
 /-- **A reopened shape in its own frame.** A closed shape whose reading is convertible to `Pq.pi (Xq.pi Fq)`,
 peeled at the reopening locals `oqs` and walked over its argument locals `args`, reads over a frame entrywise
-convertible to `Pq`: the arguments bind as a telescope convertible to `Xq` and the family as a type convertible to
-`Fq`. -/
+convertible to `Pq`: the arguments bind as a telescope convertible over it to `Xq` and the family as a type
+convertible to `Fq`. -/
 theorem shape_reopen_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
     (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
     {sh : U32} {rsh : RawTerm} (hsh : RawTermDenotes L.nodes sh rsh) (hmbS : rsh.maxBound = 0)
@@ -51,7 +51,7 @@ theorem shape_reopen_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
       CtxEquiv L.E Δq Pq ∧ L.E[Δq] ⊢ ok ∧
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none)
         ((oqs.map (·.1)).reverse) (varTele Δq) args (((oqs ++ args).map (·.1)).reverse) ΔA (varTele (Δq ++ ΔA)) ∧
-      L.E[Δq ++ ΔA] ⊢ ok ∧ CtxEquiv L.E (Δq ++ ΔA) (Pq ++ teleRecast rfl hA Xq) ∧
+      L.E[Δq ++ ΔA] ⊢ ok ∧ CtxEquiv L.E (Δq ++ ΔA) (Δq ++ teleRecast rfl hA Xq) ∧
       L.E[Δq ++ ΔA] ⊢ tF ≡ exprRecast rfl hA Fq typ ∧ (∀ q ∈ args, q.2.maxBound = 0) ∧
       ∃ cEnd, RawTermDenotes L.nodes cEnd rbF ∧
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Δq ++ ΔA)) (fun _ => none) cEnd tF ∧
@@ -83,10 +83,8 @@ theorem shape_reopen_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
     rw [ctx_pi_append', pi_teleRecast]
     exact ctxEquiv_pi_typeEq L.hE hΔok (CtxEquiv.refl hΔok) ht'
   obtain ⟨hctx, htF⟩ := ctx_pi_inj L.hE hokA hpi2
-  refine ⟨Δ, ΔA, tF, hA, hΔP, hΔok, hbind, hokA, ?_, htF, hmbq, cEnd, hcR, ?_, hcP⟩
-  · refine ctxEquiv_trans hctx (ctxEquiv_append_right (P := fun _ => True) hΔP ?_)
-    exact teleWF_of_ok (ctxEquiv_wf_left (ctxEquiv_symm hctx) hokA)
-  · rw [liftFreeN_none'] at hcD; exact hcD
+  refine ⟨Δ, ΔA, tF, hA, hΔP, hΔok, hbind, hokA, hctx, htF, hmbq, cEnd, hcR, ?_, hcP⟩
+  rw [liftFreeN_none'] at hcD; exact hcD
 
 #print axioms shape_reopen_read
 
@@ -333,5 +331,66 @@ theorem family_spine_indices {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.�
   exact ⟨argHs, args', hargsLen, hfr, hfd, hfp, hidx⟩
 
 #print axioms family_spine_indices
+
+/-- **A reopened shape over its reopening locals.** `shape_reopen_read` with the reopening locals read through the base
+map rather than stacked: the arguments bind over the frame as a telescope convertible over it to `Xq`. -/
+theorem shape_reopen_read_base {L : LogicalWorld} {gs : Option inductive.Gadgets}
+    (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
+    {sh : U32} {rsh : RawTerm} (hsh : RawTermDenotes L.nodes sh rsh) (hmbS : rsh.maxBound = 0)
+    {S : Expr L.ζ L.ps.length 0}
+    (hSD : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) sh S)
+    (hSP : ExprProjTeleOK L.E L.B L.nodes sh S)
+    {oqs args : List (U32 × RawTerm)}
+    {Pq : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((oqs.map (·.1)).reverse).length)}
+    {Xq : Metalean.Ctx L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length)
+      (0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length)}
+    {Fq : Expr L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length)}
+    (hSEq : L.E[.nil] ⊢ S ≡ Pq.pi (Xq.pi Fq) typ)
+    {rbM rbF : RawTerm} (hpeel : PeelRaw rsh oqs.length rbM) (hfp : FieldPeel gs rbM oqs args rbF)
+    (hpw : (oqs ++ args).Pairwise (fun a b => a.1.val < b.1.val))
+    (hloc : ∀ q ∈ args, ∃ h, RawTermDenotes L.nodes h q.2) :
+    ∃ (Δq : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((oqs.map (·.1)).reverse).length))
+      (ΔA : Metalean.Ctx L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length)
+        (0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length))
+      (tF : Expr L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length)),
+      CtxEquiv L.E Δq Pq ∧ L.E[Δq] ⊢ ok ∧
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
+        (extendFreeStack (k := 0) (fun _ => none) ((oqs.map (·.1)).reverse)) List.nil (varTele Δq) args
+        ((args.map (·.1)).reverse) ΔA (varTele (Δq ++ ΔA)) ∧
+      L.E[Δq ++ ΔA] ⊢ ok ∧ CtxEquiv L.E (Δq ++ ΔA) (Δq ++ Xq) ∧
+      L.E[Δq ++ ΔA] ⊢ tF ≡ Fq typ ∧ (∀ q ∈ args, q.2.maxBound = 0) ∧
+      ∃ cEnd, RawTermDenotes L.nodes cEnd rbF ∧
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Δq ++ ΔA)) (fun _ => none) cEnd tF ∧
+        ExprProjTeleOK L.E L.B L.nodes cEnd tF := by
+  obtain ⟨Δq, ΔA, tF, hA, hΔP, hΔok, hbind, hokA, hctx, htF, hmbq, cEnd, hcR, hcD, hcP⟩ :=
+    shape_reopen_read hG hsh hmbS hSD hSP hSEq hpeel hfp (by simp) hpw hloc
+  have hC : ((oqs ++ args).map (·.1)).reverse = (args.map (·.1)).reverse ++ (oqs.map (·.1)).reverse := by simp
+  have h₁ : 0 + ((List.nil : List U32) ++ (oqs.map (·.1)).reverse).length =
+      0 + ((oqs.map (·.1)).reverse).length + (List.nil : List U32).length :=
+    rfl
+  have h₂ : 0 + (((oqs ++ args).map (·.1)).reverse).length =
+      0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length := by simp; omega
+  obtain ⟨ΔA', hbind', heq⟩ := BindRawDenotes.unstack (L := L) (k := 0) (φ₀ := fun _ => none) ((oqs.map (·.1)).reverse)
+    args List.nil ((args.map (fun q : U32 × RawTerm => q.1)).reverse)
+    (((oqs ++ args).map (fun q : U32 × RawTerm => q.1)).reverse) Δq ΔA (varTele (Δq ++ ΔA)) h₁ h₂ hC
+    hbind (fun q hq hm => by
+      obtain ⟨p, hp, hpq⟩ := List.mem_map.mp (List.mem_reverse.mp hm)
+      have := (List.pairwise_append.mp hpw).2.2 p hp q hq
+      rw [hpq] at this; exact Nat.lt_irrefl _ this)
+  have hΔq : ctxRecast rfl h₁ Δq = Δq := rfl
+  rw [hΔq] at hbind' heq
+  rw [heq] at hbind'
+  have hokA' : L.E[Δq ++ ΔA'] ⊢ ok := by rw [← heq]; exact ctxWF_recast h₂ hokA
+  have hctx' := ctxEquiv_recast h₂ hctx
+  rw [heq, ctxRecast_append (rfl : 0 + ((oqs.map (·.1)).reverse).length = _) h₂, teleRecast_trans] at hctx'
+  have hcD' := exprDenotes_recast h₂ hcD
+  rw [heq] at hcD'
+  have htF' := typeEq_recast h₂ htF
+  rw [heq, exprRecast_trans] at htF'
+  refine ⟨Δq, ΔA', exprRecast rfl h₂ tF, hΔP, hΔok, hbind', hokA', hctx', htF', hmbq, cEnd, hcR, ?_,
+    exprProjTeleOK_recast h₂ hcP⟩
+  simpa using hcD'
+
+#print axioms shape_reopen_read_base
 
 end Layered.Check
