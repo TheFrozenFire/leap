@@ -446,4 +446,57 @@ theorem ctxEquiv_substN {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} {Γ : Metalean
 
 #print axioms ctxEquiv_substN
 
+theorem substN_teleRecast {ζ : Sigs} {ℓ np n ce N ni k : Nat} (hn : np = n) (hN : ce = N) (hk : ni = k)
+    (hb : np + ni = n + k) (hb' : ce + ni = N + k) (hle : np ≤ ce) (Idx : Metalean.Ctx ζ ℓ np (np + ni)) :
+    Metalean.Ctx.substN (fun v : Var n => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ N)) k (teleRecast hn hb Idx) =
+      teleRecast hN hb' (Metalean.Ctx.substN (fun v : Var np => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ ce)) ni Idx) := by
+  subst hn hN hk; rfl
+
+/-- **The recursor's own indices against the public ones.** A family's index readings over the parameters `Γ1`,
+entrywise convertible there to its public indices `Idx`, read stacked past the motives and minor premises `X` as a
+telescope entrywise convertible to `Idx` weakened past them, over a prefix convertible to the public one `Q`. -/
+theorem ownIndices_canon {L : LogicalWorld} {c1 S3 : List U32} {Γ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c1.length)}
+    {X : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + (S3 ++ c1).length)} (hΓX : L.E[Γ1 ++ X] ⊢ ok)
+    {np ni ce : Nat} (hn1 : np = 0 + c1.length) (hce : ce = 0 + (S3 ++ c1).length)
+    {Q : Metalean.Ctx L.ζ L.ps.length 0 ce} (hΓQ : CtxEquiv L.E (Γ1 ++ X) (ctxRecast rfl hce Q))
+    {Idx : Metalean.Ctx L.ζ L.ps.length np (np + ni)} {qsI : List (U32 × RawTerm)} {cI : List U32}
+    {ΔI : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + c1.length + cI.length)}
+    (hbI : np + ni = 0 + c1.length + cI.length)
+    (hI : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
+      (extendFreeStack (k := 0) (fun _ => none) c1) List.nil (varTele Γ1) qsI cI ΔI (varTele (Γ1 ++ ΔI)))
+    (hokI : L.E[Γ1 ++ ΔI] ⊢ ok) (hmb : ∀ q ∈ qsI, q.2.maxBound = 0)
+    (hctxI : CtxEquiv L.E (Γ1 ++ ΔI) (Γ1 ++ teleRecast hn1 hbI Idx))
+    (hfr : ∀ q ∈ qsI, q.1 ∉ S3 ++ c1) (hnd : (S3 ++ c1).Nodup) :
+    ∃ (Δ4 : Metalean.Ctx L.ζ L.ps.length (0 + (S3 ++ c1).length) (0 + (cI ++ (S3 ++ c1)).length))
+      (hb4 : ce + ni = 0 + (cI ++ (S3 ++ c1)).length),
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) (S3 ++ c1)
+        (varTele (Γ1 ++ X)) qsI (cI ++ (S3 ++ c1)) Δ4 (varTele ((Γ1 ++ X) ++ Δ4)) ∧
+      L.E[(Γ1 ++ X) ++ Δ4] ⊢ ok ∧
+      CtxEquiv L.E ((Γ1 ++ X) ++ Δ4) (ctxRecast rfl hb4 (Q ++ Metalean.Ctx.substN
+        (fun v : Var np => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ : Expr L.ζ L.ps.length ce)) ni Idx)) := by
+  obtain ⟨Δ4, hb, heq⟩ := ownIndices_read hΓX hI hokI hmb hfr hnd
+  have hl1 : (S3 ++ c1).length = S3.length + c1.length := List.length_append
+  have hl2 : (cI ++ (S3 ++ c1)).length = cI.length + (S3.length + c1.length) := by simp
+  have hσ := substWF_append_weaken Γ1 X hΓX
+  have hsub := ctxEquiv_substN hσ hΓX hctxI hokI
+  have hokS : L.E[(Γ1 ++ X) ++ Metalean.Ctx.substN
+      (fun v : Var (0 + c1.length) => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ :
+        Expr L.ζ L.ps.length (0 + (S3 ++ c1).length))) cI.length ΔI] ⊢ ok :=
+    (TeleWF.substitution hσ (teleWF_of_ok hokI)).appendCtxWF hΓX
+  have hlenI : cI.length = ni := by have := Tele.le X; omega
+  have hb4 : ce + ni = 0 + (cI ++ (S3 ++ c1)).length := by simp; omega
+  rw [substN_teleRecast hn1 hce hlenI.symm hbI (by simp; omega) (by have := Tele.le X; omega)] at hsub
+  have hokR := ctxEquiv_wf_left (ctxEquiv_symm hsub) hokS
+  have hswap := ctxEquiv_append_right hΓQ (teleWF_of_ok hokR)
+  rw [← ctxRecast_append hce (by simp; omega)] at hswap
+  refine ⟨Δ4, hb4, hb, ?_, ?_⟩
+  · rw [heq]; exact ctxWF_recast _ hokS
+  · rw [heq]
+    have := ctxEquiv_recast (by simp; omega : 0 + (S3 ++ c1).length + cI.length = 0 + (cI ++ (S3 ++ c1)).length)
+      (ctxEquiv_trans hsub hswap)
+    rw [ctxRecast_ctxRecast] at this
+    exact this
+
+#print axioms ownIndices_canon
+
 end Layered.Check
