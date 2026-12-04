@@ -4336,13 +4336,13 @@ def irSig (d : IR.Decl) : String :=
   let ps := d.params.toList.map fun p => (if p.borrow then "@& " else "") ++ toString p.ty
   s!"({", ".intercalate ps}) → {d.resultType}"
 
-/-- When the body of the IR declaration `d` applies its reduced-arity form (`d.name ++ _redArg`, of which
-`reduceArity` leaves `d` the wrapper), the positions of the parameters it passes it (`◾` for an irrelevant argument,
-`?` for another variable). -/
+/-- When the body of the IR declaration `d` applies its reduced-arity form (`d.name ++ `_redArg`, of which
+`reduceArity` leaves `d` the wrapper: of a hygienic name, `_redArg` before its macro scopes), the positions of the
+parameters it passes it (`◾` for an irrelevant argument, `?` for another variable). -/
 partial def irVia (d : IR.Decl) : Option String :=
   match d with
   | .fdecl (xs := xs) (body := b) .. =>
-    (reduced (Name.str d.name "_redArg") b).map fun ys =>
+    (reduced (d.name ++ `_redArg) b).map fun ys =>
       let at_ : IR.Arg → String
         | .var x => (xs.findIdx? (·.x == x)).map toString |>.getD "?"
         | .erased => "◾"
