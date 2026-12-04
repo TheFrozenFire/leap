@@ -2455,19 +2455,10 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: Ref<'
 }
 
 /// The trace classes `LEAP_TRACE_META_CLASSES` names (`Meta.Tactic.simp.rewrite,...`), to enable in a Lean run.
-fn trace_classes() -> O {
-    let mut traces = bx(0);
-    if let Ok(cs) = std::env::var("LEAP_TRACE_META_CLASSES") {
-        for c in cs.split(',').rev() {
-            unsafe {
-                let cell = alloc_ctor(1, 2, 0);
-                ctor_set(cell, 0, mk_name(c));
-                ctor_set(cell, 1, traces);
-                traces = cell;
-            }
-        }
-    }
-    traces
+fn trace_classes() -> Obj<lean_rt::view::List<lean_rt::views::Name>> {
+    let classes = std::env::var("LEAP_TRACE_META_CLASSES").unwrap_or_default();
+    let names: Vec<_> = classes.split(',').filter(|c| !c.is_empty()).map(Obj::<lean_rt::views::Name>::of_str).collect();
+    Obj::list_of(names.into_iter())
 }
 
 /// Native goals as a Lean `List MVarId`.
