@@ -29,12 +29,13 @@ noncomputable def depPushReplay := native.matches_loop0_loop0
 /-- The dependency loop of `matches` only queues the matcher's dependencies: its answer does not
 read the term store, the environment or the matchers it is handed. -/
 theorem dep_push_frame {r t env1 context nm root visited members n paired n1 paired1 actual_name text a d
-    actual t1 e c r1 hs hs1 s s1 d1 m s2 s3 t2 e1 c1 r2 s4 s5} {t' env1' t1' e' m' t2' e1'} :
+    actual t1 e c r1 hs hs1 s s1 d1 m s2 s3 t2 e1 c1 r2 s4 s5}
+    {t' env1' t1' e' m' t2' e1' context' c' c1'} :
     ∀ iter todo x,
       native.matches_loop0_loop0 iter r t env1 context nm root todo visited members n paired n1 paired1
         actual_name text a d actual t1 e c r1 hs hs1 s s1 d1 m s2 s3 t2 e1 c1 r2 s4 s5 = ok x →
-      depPushReplay iter r t' env1' context nm root todo visited members n paired n1 paired1
-        actual_name text a d actual t1' e' c r1 hs hs1 s s1 d1 m' s2 s3 t2' e1' c1 r2 s4 s5 = ok x := by
+      depPushReplay iter r t' env1' context' nm root todo visited members n paired n1 paired1
+        actual_name text a d actual t1' e' c' r1 hs hs1 s s1 d1 m' s2 s3 t2' e1' c1' r2 s4 s5 = ok x := by
   partial_induct native.matches_loop0_loop0
   intro loop ih iter todo x h
   unfold depPushReplay
@@ -56,12 +57,13 @@ noncomputable def groupPushReplay := native.matches_loop0_loop1
 
 /-- The group loop of `matches` only queues the group's other members. -/
 theorem group_push_frame {r t env1 context nm root visited members n paired n1 paired1 actual_name text a d
-    actual t1 e c r1 hs hs1 s s1 d1 group m s2 s3 t2 e1 c1 r2 s4 s5} {t' env1' t1' e' m' t2' e1'} :
+    actual t1 e c r1 hs hs1 s s1 d1 group m s2 s3 t2 e1 c1 r2 s4 s5}
+    {t' env1' t1' e' m' t2' e1' context' c' c1'} :
     ∀ todo gi x,
       native.matches_loop0_loop1 r t env1 context nm root todo visited members n paired n1 paired1
         actual_name text a d actual t1 e c r1 hs hs1 s s1 d1 group gi m s2 s3 t2 e1 c1 r2 s4 s5 = ok x →
-      groupPushReplay r t' env1' context nm root todo visited members n paired n1 paired1
-        actual_name text a d actual t1' e' c r1 hs hs1 s s1 d1 group gi m' s2 s3 t2' e1' c1 r2 s4 s5 = ok x := by
+      groupPushReplay r t' env1' context' nm root todo visited members n paired n1 paired1
+        actual_name text a d actual t1' e' c' r1 hs hs1 s s1 d1 group gi m' s2 s3 t2' e1' c1' r2 s4 s5 = ok x := by
   partial_induct native.matches_loop0_loop1
   intro loop ih todo gi x h
   unfold groupPushReplay
@@ -105,8 +107,9 @@ local macro "reject5" : tactic => `(tactic| (
 
 /-- The step of the main loop of `matches` that resolves an unpaired reference name answers the same
 over an environment that keeps the resolutions, unless it fails to resolve. -/
-theorem unpaired_stage_frame {evs evt : env.Environment} {ctx : synthetic.Context}
-    (hres : ∀ text m, synthetic.resolve evs ctx text = ok (some m) → synthetic.resolve evt ctx text = ok (some m))
+theorem unpaired_stage_frame {evs evt : env.Environment}
+    {ctx ctxt : synthetic.Context}
+    (hres : ∀ text m, synthetic.resolve evs ctx text = ok (some m) → synthetic.resolve evt ctxt text = ok (some m))
     (r : native.Reference) (members : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
     (n : U32) (ret1 : alloc.vec.Vec (U32 × Option U32))
     (visited1 : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -138,7 +141,7 @@ theorem unpaired_stage_frame {evs evt : env.Environment} {ctx : synthetic.Contex
           let i ← lift (UScalar.cast .Usize n)
           let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
           let s1 ← lift (alloc.sync.Arc.deref a1)
-          let o1 ← synthetic.resolve evt ctx s1
+          let o1 ← synthetic.resolve evt ctxt s1
           match o1 with
           | none => Result.ok (Sum.inr (Sum.inl ()))
           | some a2 => Result.ok (Sum.inl (ret1, none, a2))) = Result.ok s := by
@@ -170,17 +173,18 @@ def DeclHandles (P : U32 → Prop) (d : env.Decl) : Prop :=
 /-- An accepting run of the main loop of `matches` accepts again on a term store agreeing on the
 handles of the environment's declarations, over an environment that keeps the resolutions and
 declarations the run reads and whose name keys extend. -/
-theorem matches_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context} {P Q : U32 → Prop}
+theorem matches_loop_frame {ts tt : term.Terms} {evs evt : env.Environment}
+    {ctx ctxt : synthetic.Context} {P Q : U32 → Prop}
     (hP : NodesAgree P Q ts tt) (hQ : LevelsAgree Q ts tt)
     (hK : IndexExtends evs.name_keys evt.name_keys)
-    (hres : ∀ text m, synthetic.resolve evs ctx text = ok (some m) → synthetic.resolve evt ctx text = ok (some m))
+    (hres : ∀ text m, synthetic.resolve evs ctx text = ok (some m) → synthetic.resolve evt ctxt text = ok (some m))
     (hdecl : ∀ n d, lookupDeclInMap evs.decls n = ok (some d) → lookupDeclInMap evt.decls n = ok (some d))
     (hPd : ∀ n d, lookupDeclInMap evs.decls n = ok (some d) → DeclHandles P d)
     {visited : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global} :
     ∀ ret r t env1 context nm root visited1 members,
       native.matches_loop0 visited ret r t env1 context nm root visited1 members = ok (Sum.inl ()) →
       t = ts → env1 = evs → context = ctx →
-      matchesLoopReplay visited ret r tt evt context nm root visited1 members = ok (Sum.inl ()) := by
+      matchesLoopReplay visited ret r tt evt ctxt nm root visited1 members = ok (Sum.inl ()) := by
   partial_induct native.matches_loop0
   intro loop ih ret r t env1 context nm root visited1 members h ht he hc
   subst t env1 context
@@ -311,15 +315,16 @@ theorem matches_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx
     obtain ⟨iter, hit, hs5⟩ := bind_eq_ok hs5
     obtain ⟨⟨r1, todo2, d6, d7⟩, hdep, hs5⟩ := bind_eq_ok hs5
     simp only [Aeneas.Std.uncurry_apply_pair] at hs5
-    have hb2' := match_name_frame (t' := tt) (ev' := evt) (by exact hK) hb2
+    have hb2' := match_name_frame (t' := tt) (ev' := evt) (c' := ctxt) (by exact hK) hb2
     simp only [retarget] at hb2'
     obtain ⟨a2, e2, c2, r2⟩ := expr_true_frame hP hQ hK hres _ _ _ (true, matcher) hex rfl
       rfl rfl rfl hPty
     unfold exprReplay at r2
     obtain ⟨a3, e3, c3, r3⟩ := kind_true_frame hP hQ hK hres hk a2 e2 c2 hPdef hPrec
     simp only [retarget] at r2 r3
-    have hdepT := dep_push_frame (t' := tt) (env1' := evt) (t1' := tt) (e' := evt) (m' := alloc.sync.Arc.deref evt.decls) (t2' := tt)
-      (e1' := evt) _ _ _ hdep
+    have hdepT := dep_push_frame (t' := tt) (env1' := evt) (context' := ctxt)
+      (t1' := tt) (e' := evt) (c' := ctxt) (m' := alloc.sync.Arc.deref evt.decls)
+      (t2' := tt) (e1' := evt) (c1' := ctxt) _ _ _ hdep
     unfold depPushReplay at hdepT
     obtain ⟨o3, ho3, hs5⟩ := bind_eq_ok hs5
     rcases o3 with _ | group
@@ -337,8 +342,9 @@ theorem matches_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx
         bind_ok, Aeneas.Std.uncurry_apply_pair, ↓reduceIte, Bool.false_eq_true]
       exact hih
     obtain ⟨⟨r2', todo3⟩, hgr, hs5⟩ := bind_eq_ok hs5
-    have hgrT := group_push_frame (t' := tt) (env1' := evt) (t1' := tt) (e' := evt) (m' := alloc.sync.Arc.deref evt.decls) (t2' := tt)
-      (e1' := evt) _ _ _ hgr
+    have hgrT := group_push_frame (t' := tt) (env1' := evt) (context' := ctxt)
+      (t1' := tt) (e' := evt) (c' := ctxt) (m' := alloc.sync.Arc.deref evt.decls)
+      (t2' := tt) (e1' := evt) (c1' := ctxt) _ _ _ hgr
     unfold groupPushReplay at hgrT
     cases Result.ok_injective hs5
     simp only at hs4
@@ -359,14 +365,15 @@ theorem matches_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx
 /-- An accepting `matches` accepts again on a term store agreeing on the handles of the environment's
 declarations, over an environment that keeps the resolutions and declarations it reads and whose name
 arenas extend. -/
-theorem matches_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context} {P Q : U32 → Prop}
+theorem matches_true_frame {ts tt : term.Terms} {evs evt : env.Environment}
+    {ctx ctxt : synthetic.Context} {P Q : U32 → Prop}
     (hP : NodesAgree P Q ts tt) (hQ : LevelsAgree Q ts tt)
     (hK : IndexExtends evs.name_keys evt.name_keys) (hM : IndexExtends evs.names evt.names)
-    (hres : ∀ text m, synthetic.resolve evs ctx text = ok (some m) → synthetic.resolve evt ctx text = ok (some m))
+    (hres : ∀ text m, synthetic.resolve evs ctx text = ok (some m) → synthetic.resolve evt ctxt text = ok (some m))
     (hdecl : ∀ n d, lookupDeclInMap evs.decls n = ok (some d) → lookupDeclInMap evt.decls n = ok (some d))
     (hPd : ∀ n d, lookupDeclInMap evs.decls n = ok (some d) → DeclHandles P d)
     {ref : native.Reference} {nm : U32}
-    (h : native.matches ref ts evs ctx nm = ok true) : native.matches ref tt evt ctx nm = ok true := by
+    (h : native.matches ref ts evs ctx nm = ok true) : native.matches ref tt evt ctxt nm = ok true := by
   unfold native.matches at h ⊢
   obtain ⟨m, hm, h⟩ := bind_eq_ok h
   simp only [hm, bind_ok]
@@ -404,6 +411,20 @@ theorem nodesAgree_of_extends {ts tt : term.Terms} (hx : ArenaExtends ts.scope.n
 theorem levelsAgree_of_extends {ts tt : term.Terms} (hx : ArenaExtends ts.u.levels tt.u.levels) :
     LevelsAgree (fun _ => True) ts tt := fun _ _ _ h => ⟨hx _ _ h, fun _ _ => trivial⟩
 
+/-- Generalization of `NativeMatch.mono` allowing the synthetic context to change while preserving
+all spelling resolutions. -/
+theorem NativeMatch.mono_ctx {ts tt : term.Terms} {evs evt : env.Environment}
+    {ctxs ctxt : synthetic.Context} {n : U32}
+    (hxN : ArenaExtends ts.scope.nodes tt.scope.nodes) (hxL : ArenaExtends ts.u.levels tt.u.levels)
+    (hK : IndexExtends evs.name_keys evt.name_keys) (hM : IndexExtends evs.names evt.names)
+    (hres : ∀ text m, synthetic.resolve evs ctxs text = ok (some m) → synthetic.resolve evt ctxt text = ok (some m))
+    (hdecl : ∀ n d, lookupDeclInMap evs.decls n = ok (some d) → lookupDeclInMap evt.decls n = ok (some d))
+    (h : NativeMatch ts evs ctxs n) : NativeMatch tt evt ctxt n := by
+  obtain ⟨i, r, hi, hr, hm⟩ := h
+  exact ⟨i, r, hi, hr, matches_true_frame (nodesAgree_of_extends hxN) (levelsAgree_of_extends hxL)
+    hK hM hres hdecl (fun _ _ _ => ⟨trivial, fun _ _ _ => trivial, fun _ _ _ _ _ _ _ _ _ _ => trivial⟩)
+    hm⟩
+
 /-- A name that matches a reference package still matches on a term store whose arenas extend, over
 an environment whose name arenas extend and that keeps the resolutions and declarations. -/
 theorem NativeMatch.mono {ts tt : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context} {n : U32}
@@ -411,11 +432,8 @@ theorem NativeMatch.mono {ts tt : term.Terms} {evs evt : env.Environment} {ctx :
     (hK : IndexExtends evs.name_keys evt.name_keys) (hM : IndexExtends evs.names evt.names)
     (hres : ∀ text m, synthetic.resolve evs ctx text = ok (some m) → synthetic.resolve evt ctx text = ok (some m))
     (hdecl : ∀ n d, lookupDeclInMap evs.decls n = ok (some d) → lookupDeclInMap evt.decls n = ok (some d))
-    (h : NativeMatch ts evs ctx n) : NativeMatch tt evt ctx n := by
-  obtain ⟨i, r, hi, hr, hm⟩ := h
-  exact ⟨i, r, hi, hr, matches_true_frame (nodesAgree_of_extends hxN) (levelsAgree_of_extends hxL)
-    hK hM hres hdecl (fun _ _ _ => ⟨trivial, fun _ _ _ => trivial, fun _ _ _ _ _ _ _ _ _ _ => trivial⟩)
-    hm⟩
+    (h : NativeMatch ts evs ctx n) : NativeMatch tt evt ctx n :=
+  NativeMatch.mono_ctx hxN hxL hK hM hres hdecl h
 
 theorem rawDenotes_children {N : Nat → Option expr_ast.Node} {e : U32} {raw : RawTerm}
     (hd : RawTermDenotes N e raw) : ∃ x, N e.val = some x ∧ ∀ c ∈ nodeChildren x, ∃ raw', RawTermDenotes N c raw' := by
