@@ -68,13 +68,6 @@ theorem index_ext {α : Type} {a b : verified_arena.Arena α} {i : Usize} {x : �
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index b i = ok x :=
   index_cell_iff.mpr (hx _ _ (index_cell_iff.mp h))
 
-/-- Every index read of `a` answers the same in `b`. -/
-def IndexExtends {α : Type} (a b : verified_arena.Arena α) : Prop :=
-  ∀ i x, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i = ok x →
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index b i = ok x
-
-theorem IndexExtends.refl {α : Type} (a : verified_arena.Arena α) : IndexExtends a a := fun _ _ h => h
-
 theorem IndexExtends.of_extends {α : Type} {a b : verified_arena.Arena α} (hx : ArenaExtends a b) :
     IndexExtends a b := fun _ _ h => index_ext hx h
 

@@ -1,3 +1,4 @@
+import Layered.Check.EnvInvariant
 import Layered.Check.Instantiate
 
 /-!
@@ -25,9 +26,6 @@ theorem view_eq {en : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view en = ok v
     vw = engineView en := by
   unfold nbe.Engine.view at h
   exact (Result.ok_injective h).symm
-
-/-- The physical record of a declaration. -/
-def declInfo (d : env.Decl) : DeclInfo := ⟨d.params.val, d.ty, d.kind, d.unsafe_, d.«partial»⟩
 
 /-- `n` names a declaration matching one of the reference packages `native::authorized` tries (`native.rs:353-358`). -/
 def NativeMatch (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (n : U32) : Prop :=
