@@ -270,4 +270,63 @@ theorem baseBinders_read {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ctx 
 
 #print axioms baseBinders_read
 
+/-- A binder list read over the variables of `Γ` ends over the variables of `Γ` extended by its telescope. -/
+theorem BindRawDenotes.xi_eq {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {φ₀ : U32 → Option (Var k)} :
+    ∀ (xs : List (U32 × RawTerm)) (clos clos' : List U32) (Γ : Metalean.Ctx ζ ps.length 0 (k + clos.length))
+      (Δ : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length)) {m' : Nat}
+      (Ξ' : LocalTele ζ ps.length (k + clos'.length) m'),
+      BindRawDenotes E K B nodes levels ps hnodup φ₀ clos (varTele Γ) xs clos' Δ Ξ' →
+      HEq Ξ' (varTele (Γ ++ Δ))
+  | [], _, _, _, _, _, _, h => by cases h; exact HEq.rfl
+  | (_, _) :: rest, clos, clos', Γ, _, _, Ξ', h => by
+    cases h with
+    | @cons _ _ _ _ _ _ ty A _ _ Δ_rest _ _ _ _ _ _ hRest =>
+    have := BindRawDenotes.xi_eq rest _ clos' (Γ.snoc A) Δ_rest Ξ' hRest
+    rw [show Γ ++ ((Tele.nil.snoc A) ++ Δ_rest) = Γ.snoc A ++ Δ_rest by rw [← Tele.append_assoc]; rfl]
+    exact this
+
+/-- **The recursor's own index binders.** A family's index binders read over the parameters `Γ1` read, stacked on
+the parameters extended by `X` (the motives and minor premises), as their readings weakened past `X`. -/
+theorem ownIndices_read {L : LogicalWorld} {c1 S3 : List U32} {Γ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c1.length)}
+    {X : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + (S3 ++ c1).length)} (hΓX : L.E[Γ1 ++ X] ⊢ ok)
+    {qsI : List (U32 × RawTerm)} {cI : List U32}
+    {ΔI : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + c1.length + cI.length)}
+    (hI : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
+      (extendFreeStack (k := 0) (fun _ => none) c1) List.nil (varTele Γ1) qsI cI ΔI (varTele (Γ1 ++ ΔI)))
+    (hokI : L.E[Γ1 ++ ΔI] ⊢ ok) (hmb : ∀ q ∈ qsI, q.2.maxBound = 0) (hfr : ∀ q ∈ qsI, q.1 ∉ S3 ++ c1)
+    (hnd : (S3 ++ c1).Nodup) :
+    ∃ Δ4 : Metalean.Ctx L.ζ L.ps.length (0 + (S3 ++ c1).length) (0 + (cI ++ (S3 ++ c1)).length),
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) (S3 ++ c1)
+        (varTele (Γ1 ++ X)) qsI (cI ++ (S3 ++ c1)) Δ4 (varTele ((Γ1 ++ X) ++ Δ4)) ∧
+      (Γ1 ++ X) ++ Δ4 = ctxRecast rfl (by simp; omega)
+        ((Γ1 ++ X) ++ Ctx.substN (fun v : Var (0 + c1.length) => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ :
+          Expr L.ζ L.ps.length (0 + (S3 ++ c1).length))) cI.length ΔI) := by
+  have hφ : ∀ fv v, extendFreeStack (k := 0) (fun _ => none) c1 fv = some v →
+      extendFreeStack (k := 0) (fun _ => none) (S3 ++ c1) fv = some ⟨v.val, by have := Tele.le X; omega⟩ := by
+    intro fv v hv
+    have hfc : fv ∈ c1 := mem_of_extendFreeStack_none hv
+    have hfS : fv ∉ S3 := fun hm => (List.nodup_append.mp hnd).2.2 fv hm fv hfc rfl
+    rw [extendFreeStack_append_lift _ S3 c1 hfS, hv]
+    rfl
+  obtain ⟨Δw, hw⟩ := bindRaw_weaken_mid (X := X) hΓX hφ qsI List.nil cI .nil ΔI (varTele (Γ1 ++ ΔI)) hI
+    hokI List.nodup_nil hmb (fun q hq => by
+      rw [extendFreeStack_not_mem _ _ _ (hfr q hq)]; rfl)
+  obtain ⟨Δ4, hb, heq⟩ := BindRawDenotes.rebase (L := L) (k := 0) (φ₀ := fun _ => none) (S3 ++ c1) qsI List.nil cI
+    ((Γ1 ++ X) ++ Ctx.substN (fun v : Var (0 + c1.length) => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ :
+          Expr L.ζ L.ps.length (0 + (S3 ++ c1).length))) 0 .nil) Δw _ (by simp) (by simp; omega) hw
+    (fun q hq => hfr q hq) (fun _ h => by cases h)
+  have hx := eq_of_heq (BindRawDenotes.xi_eq _ _ _ _ _ _ hw)
+  have hx' := congrArg LocalTele.toCtx hx
+  rw [varTele_toCtx, varTele_toCtx, Tele.nil_append] at hx'
+  refine ⟨Δ4, ?_, ?_⟩
+  · rw [heq] at hb
+    exact hb
+  · rw [hx']
+    exact heq.symm
+
+#print axioms ownIndices_read
+
 end Layered.Check
