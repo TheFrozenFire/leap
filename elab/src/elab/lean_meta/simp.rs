@@ -1390,7 +1390,7 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     let (v, failed) = (r.borrow().field(0).to_owned(), r.borrow().obj_tag() != 0);
     drop(r);
     if failed {
-        return Ok(Err(super::frame::exception(rt, v.borrow().raw())?));
+        return Ok(Err(super::frame::exception(rt, v.borrow())?));
     }
     Ok(Ok(v.into_raw()))
 }

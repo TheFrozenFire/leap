@@ -380,7 +380,7 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, l
     let result = state::isolated(rt, |rt| lean_rt::calls::compile_declarations(rt, inlines.borrow(), impls.borrow(), groups.borrow(), core_ctx, core_ref, Erased))?;
     match result.into_result() {
         Ok(_) => Ok(Ok(())),
-        Err(ex) => Ok(Err(super::frame::exception(rt, ex.borrow().raw())?)),
+        Err(ex) => Ok(Err(super::frame::exception(rt, ex.borrow())?)),
     }
 }
 

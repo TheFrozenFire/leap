@@ -262,7 +262,7 @@ pub(super) fn finish<C: Core, T>(
     super::traces::retain_frame_traces(rt, out_ref.traces())?;
     let exception = match out_ref.result().view() {
         ExceptView::Ok(_) => None,
-        ExceptView::Error(v) => Some(exception(rt, v.field0().raw())?),
+        ExceptView::Error(v) => Some(exception(rt, v.field0())?),
     };
     Ok(Ran { out, exception })
 }
@@ -288,10 +288,8 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
 
 /// The Lean exception `ex` (borrowed) as the native elaborator's, as `Leap.exceptionInfo` classifies it: an error
 /// keeps its `MessageData` and its reference as thrown, an internal exception its identity.
-pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex> {
+pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::meta::Ex> {
     use crate::meta::Ex;
-    // SAFETY: the exception Lean code passed, borrowed for the call.
-    let ex = unsafe { Ref::from_raw(ex) };
     let out = calls::exception_info(rt, ex.to_owned(), Erased)?;
     let info = super::io_value(rt, out, "an exception")?;
     let Some(k) = info.borrow().fst().small() else { return lean_rt::interp::trap("exception kind out of range") };
