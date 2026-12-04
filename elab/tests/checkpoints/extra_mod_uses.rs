@@ -289,3 +289,11 @@ fn extra_mod_uses_of_simp_lemmas_in_mutual_decreasing_by() {
 fn extra_mod_uses_of_simp_lemmas_on_an_if_condition_in_decreasing_by() {
     check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_wf_if_condition.lean"))]);
 }
+
+/// A `let` bound by a nested action before a `match` whose or-pattern arm holds an `if` around a recursive call and
+/// whose default arm makes the same call (Strata's `EliminateExceptions.lowerStmts`): each arm's termination goal keeps
+/// its own context, so the `if` arm's condition stays for `simp_all`, and its lemmas' modules are recorded as stock does.
+#[test]
+fn extra_mod_uses_of_simp_lemmas_in_match_arms_of_decreasing_by() {
+    check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_wf_match_arms.lean"))]);
+}
