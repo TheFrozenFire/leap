@@ -282,3 +282,10 @@ fn extra_mod_uses_of_a_lemma_lean_code_elaborates_in_decreasing_by() {
 fn extra_mod_uses_of_simp_lemmas_in_mutual_decreasing_by() {
     check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_mutual_wf.lean"))]);
 }
+
+/// The condition of an `if` around a recursive call is in the termination goal's context: `simp_all` there rewrites it,
+/// and its lemmas' modules are recorded as extra uses (Strata's `EliminateExceptions.lowerStmts`).
+#[test]
+fn extra_mod_uses_of_simp_lemmas_on_an_if_condition_in_decreasing_by() {
+    check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_wf_if_condition.lean"))]);
+}
