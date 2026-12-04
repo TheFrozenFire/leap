@@ -1559,18 +1559,14 @@ impl Modules {
         };
         Some(if self.is_module[m as usize] { form } else { Exported::AsIs })
     }
-    /// Whether module `m`'s `.olean` part of level `private` holds constant `i`, without decoding the constant.
-    pub fn has_part_constant(&self, m: u32, i: usize, private: bool) -> bool {
-        if private || !self.is_module[m as usize] { return true; }
-        matches!(self.exported_form(m, i), Some(Exported::AsIs | Exported::Axiom))
-    }
-    /// Module `m`'s constant `i`, `c`, as its `.olean` part of level `private` holds it: itself at the private level;
-    /// at an exported one, as the module exports it (its axiom form, or nothing for a private declaration).
-    pub fn part_constant<'a>(&'a self, m: u32, i: usize, c: &'a Const, private: bool) -> Option<&'a Const> {
-        if private || !self.is_module[m as usize] { return Some(c); }
+    /// How module `m`'s `.olean` part of level `private` holds its `i`-th constant: itself at the private level
+    /// (`Some(false)`); at an exported one, as the module exports it (`Some(true)` its axiom form, `None` nothing for a
+    /// private declaration).
+    pub fn part_form(&self, m: u32, i: usize, private: bool) -> Option<bool> {
+        if private || !self.is_module[m as usize] { return Some(false); }
         match self.exported_form(m, i)? {
-            Exported::AsIs => Some(c),
-            Exported::Axiom => Some(self.axioms.get(&(i as u32), c).expect("an axiom export's constant")),
+            Exported::AsIs => Some(false),
+            Exported::Axiom => Some(true),
             Exported::Absent => None,
         }
     }
