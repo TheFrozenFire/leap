@@ -110,4 +110,69 @@ theorem ctor_base_read {L : LogicalWorld} {np : Nat} {Pc : Metalean.Ctx L.ζ L.p
 
 #print axioms ctor_base_read
 
+theorem exprRecast_trans {ζ : Sigs} {ℓ n n' n'' : Nat} (h : n = n') (h' : n' = n'') (e : Expr ζ ℓ n) :
+    exprRecast rfl h' (exprRecast rfl h e) = exprRecast rfl (h.trans h') e := by
+  subst h h'; rfl
+
+theorem rename_exprRecast_pi {ζ : Sigs} {ℓ np n M N a : Nat} (hn : np = n) (hM : M = N) (h : n ≤ N)
+    (hb' : M + a = N + a) (SF : Metalean.Ctx ζ ℓ np (np + a)) (Ret : Expr ζ ℓ (np + a)) :
+    (exprRecast rfl hn (SF.pi Ret)).rename (midRen h 0) =
+      (teleRecast hM hb' (Metalean.Ctx.substN (fun v : Var np => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ M)) a SF)).pi
+        (exprRecast rfl hb' (Ret.subst (Subst.liftN (fun v : Var np => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ M)) a))) := by
+  subst hn hM
+  change (SF.pi Ret).rename (midRen h 0) = (Metalean.Ctx.substN _ a SF).pi (Ret.subst _)
+  rw [← subst_emb_eq_rename h, Metalean.Ctx.pi_subst]
+
+/-- **A minor premise's fields.** The field locals a minor premise's `FieldPeel` walk opens over the constructor's
+parameter-instantiated tail read, over the parameters and motives `Γ2`, as a telescope entrywise convertible to the
+public fields, ending at a type convertible to the public return type. -/
+theorem minor_fields_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
+    (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
+    {c2 : List U32} {Γ2 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c2.length)} (hok2 : L.E[Γ2] ⊢ ok)
+    {np M a : Nat} (hle : np ≤ M) (hM : M = 0 + c2.length)
+    {SF : Metalean.Ctx L.ζ L.ps.length np (np + a)} {Ret : Expr L.ζ L.ps.length (np + a)}
+    {h : U32} {r rbF : RawTerm} {T : Expr L.ζ L.ps.length (0 + c2.length)}
+    (hh : RawTermDenotes L.nodes h r) (hmb : r.maxBound = 0)
+    (hdT : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ2)
+      (extendFreeStack (k := 0) (fun _ => none) c2) h T)
+    (hpT : ExprProjTeleOK L.E L.B L.nodes h T)
+    (hTE : L.E[Γ2] ⊢ T ≡ (teleRecast hM (by omega) (Metalean.Ctx.substN
+      (fun v : Var np => (Expr.var ⟨v.val, by omega⟩ : Expr L.ζ L.ps.length M)) a SF)).pi
+        (exprRecast rfl (by omega : M + a = 0 + c2.length + a) (Ret.subst (Subst.liftN
+          (fun v : Var np => (Expr.var ⟨v.val, by omega⟩ : Expr L.ζ L.ps.length M)) a))) typ)
+    {fqs : List (U32 × RawTerm)} (hpeel : FieldPeel gs r List.nil fqs rbF)
+    (hpw : fqs.Pairwise (fun a b => a.1.val < b.1.val))
+    (hfr : ∀ q ∈ fqs, extendFreeStack (k := 0) (fun _ => none) c2 q.1 = none)
+    (hloc : ∀ q ∈ fqs, ∃ a, RawTermDenotes L.nodes a q.2) (hlen : fqs.length = a) :
+    ∃ (ΔF : Metalean.Ctx L.ζ L.ps.length (0 + c2.length) (0 + c2.length + ((fqs.map (·.1)).reverse).length))
+      (t' : Expr L.ζ L.ps.length (0 + c2.length + ((fqs.map (·.1)).reverse).length))
+      (hbF : M + a = 0 + c2.length + ((fqs.map (·.1)).reverse).length),
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (extendFreeStack (k := 0) (fun _ => none) c2)
+        List.nil (varTele Γ2) fqs ((fqs.map (·.1)).reverse) ΔF (varTele (Γ2 ++ ΔF)) ∧
+      L.E[Γ2 ++ ΔF] ⊢ ok ∧ (∀ q ∈ fqs, q.2.maxBound = 0) ∧
+      CtxEquiv L.E (Γ2 ++ ΔF) (Γ2 ++ teleRecast hM hbF (Metalean.Ctx.substN
+        (fun v : Var np => (Expr.var ⟨v.val, by omega⟩ : Expr L.ζ L.ps.length M)) a SF)) ∧
+      L.E[Γ2 ++ ΔF] ⊢ t' ≡ exprRecast rfl hbF (Ret.subst (Subst.liftN
+        (fun v : Var np => (Expr.var ⟨v.val, by omega⟩ : Expr L.ζ L.ps.length M)) a)) typ ∧
+      ∃ cEnd, RawTermDenotes L.nodes cEnd rbF ∧
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ2 ++ ΔF))
+          (liftFreeN ((fqs.map (·.1)).reverse).length (extendFreeStack (k := 0) (fun _ => none) c2)) cEnd t' ∧
+        ExprProjTeleOK L.E L.B L.nodes cEnd t' := by
+  obtain ⟨u, hu⟩ := hTE.left
+  obtain ⟨clos', ΔF, t', hclos', hbind, hok, hpi, hmbq, cEnd, hcR, hcD, hcP⟩ :=
+    fieldPeel_read hG hpeel List.nil Γ2 h T rfl (by simpa using hpw) (by simpa using hfr) hloc hok2 ⟨u, hu⟩ hh
+      (by simp [hmb]) hdT hpT
+  simp only [List.nil_append] at hclos'
+  subst hclos'
+  have hlenF : ((fqs.map (·.1)).reverse).length = a := by simp [hlen]
+  have hbF : M + a = 0 + c2.length + ((fqs.map (·.1)).reverse).length := by omega
+  have htot := hpi.trans (ctxEquiv_pi_typeEq L.hE hok2 (CtxEquiv.refl hok2) hTE)
+  obtain ⟨hctx, ht'⟩ := ctx_rel_pi_inj L.hE (by omega : 0 + c2.length + ((fqs.map (·.1)).reverse).length =
+    0 + c2.length + a) hok htot
+  rw [teleRecast_trans] at hctx
+  rw [exprRecast_trans] at ht'
+  exact ⟨ΔF, t', hbF, hbind, hok, hmbq, hctx, ht', cEnd, hcR, hcD, hcP⟩
+
+#print axioms minor_fields_read
+
 end Layered.Check
