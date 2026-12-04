@@ -19,7 +19,9 @@ trait Value {
     type Lean;
     /// Whether an import fold defers this trie's root subtrees ([`lazy`]).
     const LAZY: bool = false;
-    /// An import fold's subtree under a value's first key, `child` the one there before: a lazy subtree with the
+    /// Whether inserting a value under a root value defers ([`lazy::defers`]).
+    fn defers<C: Core>(_: &mut Rt<H<C>>, _: Option<Ref<DiscrTrie<Self::Lean>>>) -> bool { false }
+    /// A deferred insertion's subtree under a value's first key, `child` the one there before: a lazy subtree with the
     /// value appended.
     fn defer<C: Core>(_: &mut Rt<H<C>>, _: Option<Obj<DiscrTrie<Self::Lean>>>, _: Ref<Array<DiscrKey>>, _: Ref<Self::Lean>) -> R<Obj<DiscrTrie<Self::Lean>>> {
         unreachable!("a trie without lazy subtrees")
@@ -37,6 +39,7 @@ struct InstanceEntry;
 impl Value for SimpTheorem {
     type Lean = lean::MetaSimpTheorem;
     const LAZY: bool = true;
+    fn defers<C: Core>(rt: &mut Rt<H<C>>, child: Option<Ref<DiscrTrie<Self::Lean>>>) -> bool { lazy::defers(&rt.host.exts.lazy_tries, child) }
     fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Option<Obj<DiscrTrie<Self::Lean>>>, keys: Ref<Array<DiscrKey>>, value: Ref<Self::Lean>) -> R<Obj<DiscrTrie<Self::Lean>>> {
         lazy::defer(rt, child, keys, value)
     }

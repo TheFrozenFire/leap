@@ -115,11 +115,10 @@ fn unary<K, V>(node: Ref<PhmNode<K, V>>) -> Option<(Ref<K>, Ref<V>)> {
     }
 }
 
-/// The subtree under a theorem's first key with the theorem inserted, into `child`, the one there before if any: during
-/// an import fold of a lazy trie a [`lazy`] subtree with the theorem appended, else built as Lean's `insertAux` and
-/// `createNodes` do.
+/// The subtree under a value's first key with the value inserted, into `child`, the one there before if any: a [`lazy`]
+/// subtree with the value appended where the trie defers, else built as Lean's `insertAux` and `createNodes` do.
 fn grow<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>, value: Ref<V::Lean>, child: Option<Obj<DiscrTrie<V::Lean>>>) -> R<Obj<DiscrTrie<V::Lean>>> {
-    if V::LAZY && rt.host.exts.lazy_tries.folding {
+    if V::LAZY && V::defers(rt, child.as_ref().map(|c| c.borrow())) {
         return V::defer(rt, child, keys, value);
     }
     match child {

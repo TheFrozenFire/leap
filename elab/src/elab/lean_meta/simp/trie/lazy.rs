@@ -6,7 +6,9 @@
 //!
 //! A fold appends to the objects it made itself until its state is kept (a checkpoint or the fold's end, [`seal`]);
 //! after that, an object stands for a fixed prefix of its entries, and a later fold that adds under the key makes a new
-//! object continuing the list. Everything an object refers to is persistent, so reference counts, `reset` and the
+//! object continuing the list. So does an insertion outside a fold under a key whose subtree is not built yet (a
+//! module's own theorems, attributes Lean code adds), its object sealed at once; under a built one it inserts into the
+//! built subtree. Everything an object refers to is persistent, so reference counts, `reset` and the
 //! object walkers never reach into it, and its subtree, once built, lives as long as the process.
 use super::{create, insert, SimpTheorem};
 use super::super::H;
@@ -83,8 +85,14 @@ fn index<T>(o: Ref<DiscrTrie<T>>) -> Option<usize> {
     unsafe { (external_kind(o.raw()) == K_LAZY_TRIE).then(|| external_data(o.raw())) }
 }
 
-/// The root value under the theorem's first key after an import fold's insertion of it into `child`, the value there
-/// before (none when the key is new): a lazy subtree with the theorem appended.
+/// Whether inserting under a root value defers: always in an import fold, else into a lazy subtree not built yet.
+pub(in crate::elab::lean_meta) fn defers(lazy: &LazyTries, child: Option<Ref<Trie>>) -> bool {
+    lazy.folding || child.and_then(index).is_some_and(|k| lazy.tries[k].built.is_none())
+}
+
+/// The root value under the theorem's first key after a deferred insertion of it ([`defers`]) into `child`, the value
+/// there before (none when the key is new): a lazy subtree with the theorem appended, open to further appends only in
+/// an import fold.
 pub(in crate::elab::lean_meta) fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Option<Obj<Trie>>, keys: Ref<Array<DiscrKey>>, value: Ref<lean::MetaSimpTheorem>) -> R<Obj<Trie>> {
     let lazy_index = child.as_ref().and_then(|c| index(c.borrow()));
     let eager = if checking(rt) {
@@ -102,24 +110,25 @@ pub(in crate::elab::lean_meta) fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Optio
     } else { None };
     let entry = (persist(keys.to_owned()), persist(value.to_owned()));
     let lazy = &mut rt.host.exts.lazy_tries;
+    let open = lazy.folding;
     Ok(match (child, lazy_index) {
         (Some(c), Some(k)) => {
             let t = &mut lazy.tries[k];
             let pending = continued(&t.pending, t.len);
             pending.borrow_mut().entries.push(entry);
-            if t.open {
+            if t.open && open {
                 t.pending = pending;
                 t.len += 1;
                 t.eager = eager;
                 c
             } else {
                 let (base, len) = (t.base.clone(), t.len + 1);
-                lazy.make(Lazy { base, pending, len, open: true, built: None, eager })
+                lazy.make(Lazy { base, pending, len, open, built: None, eager })
             }
         }
         (child, _) => {
             let pending = Rc::new(RefCell::new(Pending { entries: vec![entry], built: Vec::new() }));
-            lazy.make(Lazy { base: child.map(persist), pending, len: 1, open: true, built: None, eager })
+            lazy.make(Lazy { base: child.map(persist), pending, len: 1, open, built: None, eager })
         }
     })
 }
