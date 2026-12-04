@@ -6,14 +6,13 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{expr, to_expr};
 use super::syntax::{native_name, native_name_ref};
-use super::{MetaHost, boundary, env, owned, state};
+use super::{MetaHost, boundary, env, state};
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::elab::simp::{SRes, SimpCfg, SimpCtx, Step};
 use crate::meta::discr::Key;
 use crate::name::Name;
 use lean_rt::interp::{R, Rt, trap};
-use lean_rt::typed::Erased;
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
