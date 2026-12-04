@@ -494,7 +494,11 @@ impl Input {
     /// Journals record changes; the environment and term base are not copied.
     pub fn checkpoint(&mut self) -> Result<Checkpoint> {
         self.flush()?;
-        let owner = next_checkpoint(&CHECKPOINTS).ok_or("checkpoint identities exhausted")?;
+        self.checkpoint_after_flush(next_checkpoint(&CHECKPOINTS))
+    }
+
+    fn checkpoint_after_flush(&mut self, owner: Option<u64>) -> Result<Checkpoint> {
+        let owner = owner.ok_or("checkpoint identities exhausted")?;
         self.t.freeze();
         let names = self.env.begin_transaction()?;
         self.names.begin();

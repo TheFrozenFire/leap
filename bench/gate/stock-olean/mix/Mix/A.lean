@@ -47,3 +47,11 @@ macro "hyg_len " count:ident fn:ident : command => `(
   @[inline] def $fn (_ : Unit) : List Nat → Nat := hygLen)
 
 hyg_len hygCount hygFn
+
+/-- An `@[extern]` definition a macro makes, of a hygienic name (`hygAdd._@.Mix.A.…._hyg.N`): its compiled code is the
+attribute's, which a call of it from a module of stock's build cannot take as stock's. `FN`, inlined, calls it. -/
+macro "hyg_ext " fn:ident : command => `(
+  @[extern "lean_nat_add"] def hygAdd (a b : Nat) : Nat := a + b
+  @[inline] def $fn (a : Nat) : Nat := hygAdd a 1)
+
+hyg_ext hygSucc

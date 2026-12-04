@@ -197,6 +197,8 @@ Leap.deprecatedArgsOf as deprecated_args_of
 Leap.deprecatedSyntaxEntries as deprecated_syntax_entries
 Leap.queryEqns as query_eqns
 Leap.elabSimpConfig as elab_simp_config
+Leap.elabNormCastConfig as elab_norm_cast_config
+Lean.isExtern as is_extern
 Leap.macroTraces as macro_traces
 Leap.inductiveUniverseWarning as inductive_universe_warning
 Leap.nativeExponentWarning as native_exponent_warning
