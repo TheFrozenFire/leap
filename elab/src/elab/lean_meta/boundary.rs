@@ -725,17 +725,22 @@ pub(super) fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::Expr>) -
 
 /// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
 pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
+    meta_result::<C, Any>(rt, msg).map(|r| r.into_raw() as u64)
+}
+
+/// The `IO` error result of Lean's `throwError msg`.
+pub(super) fn meta_result<C: Core, T>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj<IoResult<T>>> {
     if rt.trace_frames {
         eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
     let e = lean_rt::calls::mk_error(rt, Obj::string_of(msg))?;
-    Ok(Obj::<IoResult<Any>>::error(e).into_raw() as u64)
+    Ok(Obj::<IoResult<T>>::error(e))
 }
 
-fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<u64>> {
+fn engine_err<C: Core, T, U>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<Obj<IoResult<U>>>> {
     match r {
         Ok(v) => Ok(v),
-        Err(e) => Err(ex_error(rt, e)),
+        Err(e) => Err(ex_result(rt, e)),
     }
 }
 
@@ -763,7 +768,7 @@ fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, 
     let info = rt.elab().m.info();
     if info.matchers.contains_key(&name) || info.projections.contains_key(&name) { return Ok(None); }
     let mut depth = core_recursion_depth(m.cctx);
-    if let Err(error) = depth.enter(0) { return io_result(ex_error(rt, error)).map(Some); }
+    if let Err(error) = depth.enter(0) { return ex_result(rt, error).map(Some); }
     let label = Obj::<lean_rt::view::Str>::string_of("whnf");
     let checked = check_system_of(rt, label.borrow(), m.cctx, m.csref)?;
     if checked.borrow().tag() != 0 { return Ok(Some(checked.rethrow())); }
@@ -782,12 +787,12 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     if rt.elab().m.take_rec_depth_exceeded() {
         leave(rt, old, &[])?;
-        return io_result(ex_error(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into())));
+        return ex_result(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
     }
     leave(rt, old, &[r])?;
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
@@ -965,7 +970,7 @@ fn whnf_core_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[r])?;
@@ -1103,7 +1108,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[r])?;
@@ -1143,7 +1148,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[])?;
@@ -1158,7 +1163,7 @@ fn is_level_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, u: Ref<'_, lean::Level>, v: Re
     leave(rt, old, &[])?;
     match r {
         Ok(equal) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(equal as usize))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 /// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
@@ -1204,7 +1209,7 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[e])?;
@@ -1245,7 +1250,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, r.as_slice())?;
@@ -1463,12 +1468,6 @@ fn command_options<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandSta
         Some((scope, _)) => Ok(scope.opts().to_owned()),
         None => trap("a command state without scopes"),
     })
-}
-
-/// A raw result word (`ok`, `ex_error`): an `IO` result.
-fn io_result<T>(r: R<u64>) -> R<Obj<IoResult<T>>> {
-    // SAFETY: the words those give are owned `IO` results.
-    r.map(|w| unsafe { Obj::from_raw(w as O).cast() })
 }
 
 /// Set field `field` of the structure the state reference `cell` (borrowed) holds to `v`: taken, updated in place when
@@ -1742,7 +1741,7 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     drop(goals_ref.swap(rt, gl)?);
     match r {
         Ok(()) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2064,13 +2063,18 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
 
 /// An exception crosses the boundary with the message data and source reference it acquired when raised.
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
+    ex_result::<C, Any>(rt, e).map(|r| r.into_raw() as u64)
+}
+
+/// The `IO` error result of the engine's exception `e`.
+pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
     use crate::meta::Ex;
     let ex: Obj = match e {
         Ex::Error(msg) => match observed_structure(rt, &msg)? {
             None => {
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
-                let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &text) };
+                let Some(reference) = msg.reference().cloned() else { return meta_result(rt, &text) };
                 let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
             }
@@ -2094,7 +2098,7 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
         Ex::Internal(ex) => ex.value.into_obj(),
         Ex::UnsupportedSyntax => lean_rt::calls::mk_unsupported_syntax_exception(rt, Obj::scalar(0))?,
     };
-    Ok(Obj::<IoResult<Any>>::error(ex).into_raw() as u64)
+    Ok(Obj::<IoResult<T>>::error(ex))
 }
 
 
@@ -2165,11 +2169,11 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
             CommandEntry::Command => super::kernel_exception::log(rt, syntax, cctx, csref, &report),
             CommandEntry::Declaration => {
                 let opts = command_options(rt, csref)?;
-                io_result(super::kernel_exception::kernel_error(rt, Some(&report), "", opts.borrow().raw()))
+                super::kernel_exception::kernel_result(rt, Some(&report), "", opts.borrow().raw())
             }
         },
         Ok(None) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
-        Err(ex) => io_result(ex_error(rt, ex)),
+        Err(ex) => ex_result(rt, ex),
     }
 }
 
@@ -2462,7 +2466,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     }
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2535,7 +2539,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Ex
     hand_mvar_errors(rt, &errors0, t.tsref)?;
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 fn postpone(b: u8) -> crate::elab::Postpone {
@@ -2569,7 +2573,7 @@ fn synthesize_of<C: Core>(
     hand_info_trees(rt, trees0, t.m)?;
     match r {
         Ok(value) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(value))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2608,7 +2612,7 @@ fn log_unassigned_using_error_infos_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<
     })?;
     match r {
         Ok(logged) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(usize::from(logged)))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2620,7 +2624,7 @@ fn log_unassigned_levels_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<'_, Array<l
     })?;
     match r {
         Ok(logged) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(usize::from(logged)))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2671,7 +2675,7 @@ fn binding_of<C: Core>(rt: &mut Rt<H<C>>, xs: Ref<'_, Array<lean::Expr>>, e: Obj
     leave(rt, old, r.as_ref().ok().copied().as_slice())?;
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 fn binder_info(b: u8) -> crate::expr::BI {
@@ -2693,7 +2697,7 @@ fn get_match_equations_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>,
     leave(rt, old, &[])?;
     let eqns = match r {
         Ok(x) => x,
-        Err(e) => return io_result(ex_error(rt, e)),
+        Err(e) => return ex_result(rt, e),
     };
     // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
     let info = unsafe { Obj::from_raw(super::records::matcher_info(rt, &eqns.splitter_info)?).cast() };
@@ -2737,7 +2741,7 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
         Ok(b) => b,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     let app = rt.elab().m.st().apps(built.head, &built.args);
@@ -2760,12 +2764,12 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
 /// `addDecl`s put them there.
 fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Prod<lean::Name, Array<lean::Name>>>>, m: MetaRefs<'_>) -> R<Obj<IoResult<Any>>> {
     if !(rt.host.command && rt.host.realizing.is_empty()) {
-        return io_result(meta_error(rt, "setComputedFields from Lean code outside a command elaborator"));
+        return meta_result(rt, "setComputedFields from Lean code outside a command elaborator");
     }
     let old = enter_elaborator(rt, m)?;
     if let Err(e) = entered_try!(rt, old, commit_command_aux(rt, m.cctx, m.csref)) {
         leave(rt, old, &[])?;
-        return io_result(ex_error(rt, e));
+        return ex_result(rt, e);
     }
     let env = state_env(m.csref);
     let mut blocks = Vec::new();
@@ -2791,7 +2795,7 @@ fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Pr
     super::env::added_constants(rt, &names, m.csref.raw());
     if let Err(e) = engine_err(rt, r) {
         leave(rt, old, &[])?;
-        return io_result(e);
+        return e;
     }
     leave(rt, old, &[])?;
     Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
@@ -2830,7 +2834,7 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[r])?;

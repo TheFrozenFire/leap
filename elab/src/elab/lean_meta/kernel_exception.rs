@@ -362,9 +362,14 @@ pub(super) fn decl_term_error<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Nam
 /// The error result of Lean's `addDecl` for the kernel's refusal `rep` (or its message `text`) under the options
 /// `opts` (borrowed): `throwKernelException`'s error, `Leap.kernelError`.
 pub(super) fn kernel_error<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: O) -> R<u64> {
+    kernel_result::<C, Any>(rt, rep, text, opts).map(|r| r.into_raw() as u64)
+}
+
+/// [`kernel_error`] at the result type `T`.
+pub(super) fn kernel_result<C: Core, T>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: O) -> R<Obj<lean_rt::view::IoResult<T>>> {
     let ex = exception_object(rt, rep, text)?;
     let err = lean_error(rt, ex, opts)?;
-    Ok(Obj::<lean_rt::view::IoResult<Any>>::error(err).into_raw() as u64)
+    Ok(Obj::<lean_rt::view::IoResult<T>>::error(err))
 }
 
 /// Log the kernel's refusal `rep` of a declaration checked after its command, at `reference` (Lean's message of the
