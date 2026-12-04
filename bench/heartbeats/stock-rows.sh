@@ -42,9 +42,11 @@ run() {
     echo "$m exit $?" >> "$failed"
 }
 export -f run
-# All modules on every core, then the ones the memory limit killed there (SIGKILL, exit 137) again one at a time.
+# All modules at once as far as memory allows (a Mathlib-importing `lean` holds 2-4 GB: one per 4 GB available, at most
+# one per core), then the ones the memory limit killed (SIGKILL, exit 137) again one at a time.
 : > "$work/killed"
-xargs -a "$out/modules.txt" -P "$(nproc)" -I{} bash -c 'run "$@"' _ {} "$work/parallel" "${options[@]}"
+jobs=$(awk -v cores="$(nproc)" '/^MemAvailable:/ {n = int($2 / 4194304); print n < 1 ? 1 : (n > cores ? cores : n)}' /proc/meminfo)
+xargs -a "$out/modules.txt" -P "$jobs" -I{} bash -c 'run "$@"' _ {} "$work/parallel" "${options[@]}"
 [ ! -f "$work/parallel" ] || { grep -v ' exit 137$' "$work/parallel" >> "$out/failed.txt" || true; grep ' exit 137$' "$work/parallel" | cut -d' ' -f1 > "$work/killed" || true; }
 while read -r m; do run "$m" "$out/failed.txt" "${options[@]}"; done < "$work/killed"
 python3 - "$out" <<'EOF'

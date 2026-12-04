@@ -6,7 +6,7 @@ leap-rows.py's) against stock's rows of the same project (stock-rows.sh's, cache
 
 Writes OUT/heartbeats/NAME.tsv per project, the joined rows (module, k, leap's line, stock's line, leap's and stock's
 heartbeats and ends), OUT/heartbeats/report.md, OUT/heartbeats/summary.json (per project: commands joined, leap's
-and stock's total heartbeats over them, the rows leap is above stock in, the one-sided timeouts; and G3's counts), and
+and stock's total heartbeats over them, the rows leap is above stock in, the one-sided timeouts, the modules whose stock run failed; and G3's counts), and
 OUT/heartbeats/pending.txt: the projects whose stock rows for their
 KEY are not made yet (NAME WORKSPACE TARGETS KEY), which the nightly starts stock-rows.sh for. The report lists, per
 project: the rows where leap counts more than stock and both ended `ok`, by excess; the one-sided timeouts; the rows one
@@ -69,7 +69,11 @@ for name, ws, targets in projects():
         report += [f'Stock rows for key {k} are being made; the next nightly reports this project.', '']
         continue
     leap, stock = leap_rows(leap_file), stock_rows(stock_file)
-    modules = {m for m, _ in stock}
+    # The modules whose stock run failed (stock-rows.sh's failed.txt: its time limit, say): their leap rows have no
+    # stock rows to join, and the report names them rather than counting their rows as leap's only.
+    failed = {line.split()[0]: line.split(' ', 1)[1] for line in (stock_file.parent / 'failed.txt').read_text().splitlines()
+              if line.strip()} if (stock_file.parent / 'failed.txt').is_file() else {}
+    modules = {m for m, _ in stock} | failed.keys()
     leap = {key_: v for key_, v in leap.items() if key_[0] in modules}
     diverged = sorted({m for (m, i) in leap.keys() & stock.keys() if leap[(m, i)][0] != stock[(m, i)][0]})
     joined = sorted(k_ for k_ in leap.keys() & stock.keys() if k_[0] not in diverged)
@@ -81,12 +85,12 @@ for name, ws, targets in projects():
     over = sorted(((leap[k_][1] - stock[k_][1], k_) for k_ in joined
                    if leap[k_][2] == 'ok' and stock[k_][2] == 'ok' and leap[k_][1] > stock[k_][1]), reverse=True)
     one_sided = [k_ for k_ in joined if (leap[k_][2] in TIMEOUTS) != (stock[k_][2] in TIMEOUTS)]
-    leap_only = Counter(m for m, _ in leap.keys() - stock.keys() if m not in diverged)
+    leap_only = Counter(m for m, _ in leap.keys() - stock.keys() if m not in diverged and m not in failed)
     stock_only = Counter(m for m, _ in stock.keys() - leap.keys() if m not in diverged)
     summary['projects'][name] = {
         'commands': len(joined), 'leap': sum(leap[k_][1] for k_ in joined), 'stock': sum(stock[k_][1] for k_ in joined),
         'over': len(over), 'oneSidedTimeouts': len(one_sided), 'diverged': len(diverged),
-        'leapOnly': sum(leap_only.values()), 'stockOnly': sum(stock_only.values())}
+        'leapOnly': sum(leap_only.values()), 'stockOnly': sum(stock_only.values()), 'stockFailed': len(failed)}
     report += [f'{len(joined)} commands joined in {len({m for m, _ in joined})} modules; leap above stock in {len(over)} '
                f'(both ok); {len(one_sided)} one-sided timeouts; {len(diverged)} modules with a parse divergence; '
                f'{sum(leap_only.values())} rows leap only, {sum(stock_only.values())} stock only.', '']
@@ -103,6 +107,8 @@ for name, ws, targets in projects():
                                                 for m, i in one_sided] + ['']
     if diverged:
         report += ['Parse divergences (not joined): ' + ', '.join(diverged), '']
+    if failed:
+        report += ["Stock's run failed (its rows not joined): " + ', '.join(f'{m} ({why})' for m, why in sorted(failed.items())), '']
     if leap_only or stock_only:
         report += ['Unmatched rows per module: ' + ', '.join(
             f'{m} (leap {leap_only[m]}, stock {stock_only[m]})' for m in sorted(set(leap_only) | set(stock_only))), '']
