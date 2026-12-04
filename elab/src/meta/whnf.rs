@@ -1298,17 +1298,21 @@ impl Meta {
             if !self.check_whnf_budget()? {
                 return Ok(e);
             }
+            crate::units::unit(crate::units::Path::Whnf);
             self.charge(super::WHNF_NOOP_HEARTBEATS);
             let e1 = self.whnf_core(e)?;
             let reduced = e1 != e;
             return if let Some(v) = self.reduce_nat(e1)? {
+                crate::units::unit(crate::units::Path::Whnf);
                 self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 Ok(v)
             } else if let Some(e2) = self.unfold_definition_core(e1, false)? {
+                crate::units::unit(crate::units::Path::Whnf);
                 self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 self.whnf(e2)
             } else {
                 if reduced {
+                    crate::units::unit(crate::units::Path::Whnf);
                     self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 }
                 Ok(e1)
@@ -1365,6 +1369,7 @@ impl Meta {
         }
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let w0 = self.work();
+        crate::units::unit(crate::units::Path::Whnf);
         self.charge(super::WHNF_NOOP_HEARTBEATS);
         let r = self.whnf_steps(e);
         let let_mvar = self.whnf_let_mvar;
@@ -1390,13 +1395,16 @@ impl Meta {
         let e1 = self.whnf_core(e)?;
         let reduced = e1 != e;
         if let Some(v) = self.reduce_nat(e1)? {
+            crate::units::unit(crate::units::Path::Whnf);
             self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             Ok(v)
         } else if let Some(e2) = self.unfold_definition(e1)? {
+            crate::units::unit(crate::units::Path::Whnf);
             self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             self.whnf(e2)
         } else {
             if reduced {
+                crate::units::unit(crate::units::Path::Whnf);
                 self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             }
             Ok(e1)

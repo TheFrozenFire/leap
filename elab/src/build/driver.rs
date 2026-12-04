@@ -1105,15 +1105,18 @@ impl InstructionParts {
 /// Command boundaries on perf's monotonic clock, with the build thread's instruction counters there: without the
 /// import work the meta layer does on first use (`instr::count`), and with it (`instr::raw`), and the heartbeat count
 /// (`IO.getNumHeartbeats`) the command's budgets are measured against, with its engine parts, and the meta layer's
-/// instructions in interpreted Lean code and in the native callbacks it makes.
+/// instructions in interpreted Lean code and in the native callbacks it makes, and the native work units per path.
 fn profile_command(module: &str, line: usize, entering: bool, m: &mut crate::meta::Meta) {
     let heartbeats = m.heartbeats();
     let (nodes, charged) = m.heartbeat_sources();
     let [meta_native, meta_ir] = meta_instructions();
+    let units = crate::units::PATHS.iter().zip(crate::units::by_path())
+        .map(|(p, n)| format!(" unit_{} {n}", p.name())).collect::<String>();
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
-    eprintln!("command profile: {}.{:09} {} {module}:{line} instructions {} raw {} heartbeats {heartbeats} nodes {nodes} charged {charged} meta_ir {meta_ir} meta_native {meta_native}", clock.tv_sec,
-        clock.tv_nsec, if entering { "begin" } else { "end" }, crate::instr::count(), crate::instr::raw());
+    eprintln!("command profile: {}.{:09} {} {module}:{line} instructions {} raw {} heartbeats {heartbeats} nodes {nodes} \
+        charged {charged} meta_ir {meta_ir} meta_native {meta_native}{units}", clock.tv_sec, clock.tv_nsec,
+        if entering { "begin" } else { "end" }, crate::instr::count(), crate::instr::raw());
 }
 
 /// Hold the published dependency snapshot for the duration of the build.

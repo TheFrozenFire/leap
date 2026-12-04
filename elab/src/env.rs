@@ -275,6 +275,7 @@ impl TCache {
     }
     #[inline]
     pub fn get(&self, e: Expr, off: u32) -> Option<Expr> {
+        crate::units::unit(crate::units::Path::Traverse);
         let key = (e.0 as u64) | (off as u64) << 32;
         let (k, v, g) = self.slots[Self::slot(key)];
         (g == self.generation && k == key).then_some(Expr(v))

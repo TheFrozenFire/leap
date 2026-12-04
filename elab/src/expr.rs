@@ -1119,6 +1119,7 @@ impl Exprs {
 
     #[inline]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
+        crate::units::unit(crate::units::Path::Store);
         let h = hash_node(&n);
         let f = self.front[(h >> self.front_shift) as usize].get();
         if f != 0 && self.same_term(Expr(f - 1), &n) {
@@ -1155,6 +1156,7 @@ impl Exprs {
             Ok(idx) => return Expr(self.base_len + idx),
             Err(slot) => slot,
         };
+        crate::units::unit(crate::units::Path::Store);
         let properties = self.compute_properties(lv, &n);
         let idx = self.nodes.len() as u32;
         self.nodes.push(StoredNode::pack(self.cache_spine(n)));

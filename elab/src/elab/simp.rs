@@ -3703,6 +3703,7 @@ impl<C: Core> Elab<C> {
         }
         let (a, b) = if reduce { (self.ac_reduce(a)?, self.ac_reduce(b)?) } else { (a, b) };
         // `lpo`'s `checkSystem "Lean.Meta.acLt"`, each step charged the heartbeats Lean's `lpo` step allocates.
+        crate::units::unit(crate::units::Path::Order);
         lean_rt::obj::add_heartbeats(AC_LT_STEP_HEARTBEATS);
         if !self.m.tick() {
             return Err(self.m.limit_error("«Lean.Meta.acLt»"));

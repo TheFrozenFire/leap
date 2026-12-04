@@ -90,6 +90,7 @@ impl Meta {
     }
 
     fn infer_go(&mut self, e: Expr) -> R<Expr> {
+        crate::units::unit(crate::units::Path::Infer);
         match self.st.get(e) {
             E::BVar(_) => err("unexpected bound variable"),
             // `inferFVarType`: the declaration of the Lean free variable in the current local context.
