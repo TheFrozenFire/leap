@@ -160,6 +160,9 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
         return ("O", "unproved-dead-trait-slot")
 
     # M4 flat-image / packed-artifact branches (behind `flat = some _`; open until proved dead).
+    if name == "storage.packed.Pages.get":
+        # The opaque getter initializes both the superpage's locks and the decoded page.
+        return ("O", "packed-superpage-and-decoded-page-get-or-init")
     if name.startswith("flat.") or name.startswith("storage.packed."):
         return ("O", "unproved-flat-m4-only")
 
@@ -217,6 +220,14 @@ def main() -> int:
         return 2
     dump_path = pathlib.Path(sys.argv[1])
     secs, km_deps, use_scopes = parse_dump(dump_path)
+
+    exclusions = [line for line in dump_path.read_text().splitlines() if line.startswith("EXCLUSION\t")]
+    expected = [
+        f"EXCLUSION\t{scope}\tKernel.native.reference\tKernel.native.Reference\tKernel.native.authorized.mutual -> Kernel.native.Verifier.op"
+        for scope in ("M1_CALLBACKS", "M1_M3_CALLBACKS")
+    ]
+    if exclusions != expected:
+        raise SystemExit(f"Missing or unexpected callback site exclusions in {dump_path}: {exclusions}")
 
     type_tmpl = cet.parse_template_axioms(GEN / "TypesExternal_Template.lean")
     fun_tmpl = cet.parse_template_axioms(GEN / "FunsExternal_Template.lean")
@@ -375,6 +386,16 @@ def main() -> int:
     stamp_lines.append("")
     stamp_lines.append("[generated_stamp]")
     stamp_lines.extend((GEN / "Generated.stamp").read_text().splitlines())
+    stamp_lines.extend(["", "[callback_site_exclusions]"])
+    stamp_lines.extend(exclusions)
+    if sym_info.get("storage.packed.Pages.get", ())[:1] != ("O",):
+        raise SystemExit("Expected an open host disposition for the packed page getter")
+    stamp_lines.extend([
+        "",
+        "[open_packed_page_initializers]",
+        "storage.packed.Pages.get\tstorage/packed.rs\tself.cache[super_idx].get_or_init\tsuperpage lock array",
+        "storage.packed.Pages.get\tstorage/packed.rs\tsub[sub_idx].get_or_init\tdecoded page",
+    ])
     stamp_lines.append("")
     stamp_lines.append("[counts]")
     n_mod_ax = sum(1 for k, _, _ in model_internals if k == "model_axiom")

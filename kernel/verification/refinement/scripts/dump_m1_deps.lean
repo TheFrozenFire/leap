@@ -1,7 +1,8 @@
 import ReleaseAudit.Dependencies
 import Kernel
+import Lean.Elab.PreDefinition.PartialFixpoint.Eqns
 
-open Lean ReleaseAudit
+open Lean Elab ReleaseAudit
 
 /-- Statement entry points and observers for M1 (public API + EndStatement observers). -/
 def m1EntryPoints : List Name :=
@@ -72,6 +73,16 @@ def dumpClosure (env : Environment) (closureIdx : Std.HashMap String (Array Name
   for root in roots do
     unless env.contains root do throw (IO.userError s!"missing inventory root {root}")
   let (parent, edges) := walkEnv env closureIdx roots followCallbacks
+  if followCallbacks then
+    if let .error message := checkNativeReferenceExclusion label parent then
+      throw (IO.userError message)
+    let some info := PartialFixpoint.eqnInfoExt.find? env `Kernel.native.verify
+      | throw (IO.userError "missing native verifier fixpoint")
+    unless info.declNames.contains `Kernel.native.authorized &&
+        parent.contains info.declNameNonRec &&
+        edges.contains (info.declNameNonRec, `Kernel.native.Verifier.op) do
+      throw (IO.userError s!"{label} does not reach the verifier's schema check through its mutual body")
+    IO.println s!"EXCLUSION\t{label}\tKernel.native.reference\tKernel.native.Reference\t{info.declNameNonRec} -> Kernel.native.Verifier.op"
   let mut axioms : Array (Name × Name × String) := #[]
   let mut opaques : Array (Name × Name × String) := #[]
   let mut modelDefs : Array (Name × Name × String) := #[]

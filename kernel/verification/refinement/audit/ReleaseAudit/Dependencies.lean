@@ -61,6 +61,15 @@ def walkEnv (env : Environment) (closureIdx : Std.HashMap String (Array Name))
           queue := queue.push d
   return (parent, edges)
 
+/-- The native reference groups, their static slots and their initializer methods share
+these generated name prefixes. Check the full dependency graph, including transparent code. -/
+def checkNativeReferenceExclusion (root : String) (reachable : Std.HashMap Name (Option Name)) :
+    Except String Unit := do
+  for (name, caller) in reachable.toList do
+    if [`Kernel.native.reference, `Kernel.native.Reference, `native.reference, `native.Reference].any
+        (fun rootName => Name.isPrefixOf rootName name) then
+      throw s!"{root} reaches native reference code {name} via {caller}"
+
 def modNameOf (env : Environment) (n : Name) : Name :=
   match env.getModuleIdxFor? n with
   | some idx => env.allImportedModuleNames[idx.toNat]!

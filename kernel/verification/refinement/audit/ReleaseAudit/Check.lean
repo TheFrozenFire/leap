@@ -78,6 +78,8 @@ private def reportPackages (env : Environment) (inputs : NameSet) : MetaM Unit :
 Callback implementations are followed at the closure type passed to a higher-order primitive. -/
 private def reportHostUses (env : Environment) (root : Name) : MetaM Unit := do
   let (reachable, edges) := walkEnv env (buildClosureMethodIndex env) [root] true
+  if let .error message := checkNativeReferenceExclusion root.toString reachable then
+    throwError "{message}"
   let mut opaqueNames : NameSet := {}
   let mut sites : NameMap NameSet := {}
   for (name, _) in reachable.toList do
