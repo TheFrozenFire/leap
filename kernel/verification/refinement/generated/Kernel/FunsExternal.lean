@@ -1037,11 +1037,6 @@ axiom storage.producer.Map.iter
   storage.Map K V → Result (alloc.vec.into_iter.IntoIter (K × V))
 
 
-axiom core.option.Option.get_or_insert_with
-  {T : Type _} {F : Type _} (opsfunctionFnOnceFTupleTInst :
-  core.ops.function.FnOnce F Unit T) :
-  Option T → F → Result (T × (T → Option T))
-
 axiom storage.packed.Pages.is_shared
   {T : Type _} : storage.packed.Pages T → Result Bool
 
