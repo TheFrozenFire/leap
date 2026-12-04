@@ -25,7 +25,7 @@ private theorem entry_mem (c : Call) : c.entry ∈ modeledEntries := by
   cases c with
   | inspect _ op => cases op <;> simp only [Call.entry] <;> decide
   | viewOp _ op => cases op <;> simp only [Call.entry] <;> decide
-  | _ => simp only [Call.entry] <;> decide
+  | _ => simp only [Call.entry]; decide
 
 /-- The check spans both complete inventories and uses actual call constructors as witnesses. -/
 theorem inventoryModeled_iff (b : BuildIdentity) :
