@@ -586,13 +586,12 @@ impl<C: Core> Host for MetaHost<C> {
                 env::environment(rt, module)?
             }
         };
-        let n = rt.fns[f as usize].name;
-        inc(n);
+        let n = rt.fns[f as usize].name.to_owned().into_raw();
         let d = rt.call(rt.host.fns.find_ir_decl, &[env.argument(rt, rt.host.fns.find_ir_decl, 0), n as u64])? as O;
         // Code a finished build module compiled may be absent from the calling environment's declarations: a closure
         // an earlier module's initializers registered in the build's process, which its later modules call.
         let decl = if is_scalar(d) {
-            match env::build_ir_decl(rt, rt.fns[f as usize].name) {
+            match env::build_ir_decl(rt, rt.fns[f as usize].name.raw()) {
                 Some(decl) => decl,
                 None => return Ok(false),
             }
@@ -1277,9 +1276,7 @@ fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp:
     if !needs_boxed {
         return Ok(f);
     }
-    let name = rt.fns[f as usize].name;
-    inc(name);
-    let boxed = env::State(lean_rt::name::mk_name_str(name, "_boxed"));
+    let boxed = env::State(lean_rt::name::mk_str(rt.fns[f as usize].name.to_owned(), "_boxed").into_raw());
     let g = match rt.find(boxed.0) {
         Some(g) if rt.fns[g as usize].head.is_some() => Some(g),
         _ => {
@@ -1301,8 +1298,7 @@ fn closure<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<Obj>
 
 /// The name of runtime function `f`, owned.
 fn function_name<C: Core>(rt: &Rt<MetaHost<C>>, f: u32) -> Obj<lean_rt::views::Name> {
-    // SAFETY: a function's name is a `Name`, which the function table keeps.
-    unsafe { Ref::from_raw(rt.fns[f as usize].name).cast() }.to_owned()
+    rt.fns[f as usize].name.to_owned()
 }
 
 const REGION_HEADER_MAGIC: &[u8; 8] = b"LREGHDR1";
@@ -1919,7 +1915,7 @@ impl<C: Core> Meta<C> {
     /// The declaration of the function `f`, from its Lean name's components (its text may not parse back).
     pub(super) fn decl_name(&mut self, f: u32) -> crate::name::Name {
         let o = self.rt.fns[f as usize].name;
-        syntax::native_name(&mut self.rt.host, o)
+        syntax::native_name_ref(&mut self.rt.host, o)
     }
 
     fn applicable(&mut self, which: Table, table: &FxHashMap<NameKey, Vec<Entry>>, kind: NameKey) -> Vec<u32> {
@@ -2598,7 +2594,7 @@ pub fn assert_initializers_pending<C: Core>(e: &mut Elab<C>) {
     let pending: usize = rt.host.pending_inits.values().map(Vec::len).sum();
     assert_eq!(pending, rt.host.pending_at_start, "the zygote ran a dependency's initializer");
     if let Some(&f) = rt.uninitialized.keys().find(|&&f| rt.has_value(f)) {
-        panic!("the zygote initialized the dependency's declaration {}", lean_rt::name::name_string(rt.fns[f as usize].name));
+        panic!("the zygote initialized the dependency's declaration {}", rt.fns[f as usize].name.to_string());
     }
 }
 
@@ -3180,6 +3176,17 @@ impl StockOlean {
         let mut meta = Meta::enter(e).ok_or("no meta layer")?;
         stock::constants_named(&mut meta.rt.host, self.root, names)
     }
+}
+
+/// Whether the current module's environment marks `n` `@[extern]` (Lean's `isExtern`): its compiled code is the
+/// attribute's, not what its value compiles to.
+pub fn is_extern<C: Core>(e: &mut Elab<C>, n: crate::name::Name) -> Result<bool, String> {
+    let module = e.module;
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    let rt = &mut meta.rt;
+    let env = env::environment(rt, module).map_err(|t| t.0)?;
+    let name = syntax::lean_name_owned(&mut rt.host, n);
+    lean_rt::calls::is_extern(rt, env.into_obj(), name).map_err(|t| t.0)
 }
 
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
