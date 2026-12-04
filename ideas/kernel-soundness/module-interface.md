@@ -157,3 +157,87 @@ Distinguish two relations on the endpoints of such an identification. `SameSecti
 Construct the diagram with the selection, plans and outside assignment fixed. For a common encoded type or transparent body designate one reading on its home support and transport that reading along the required identifications. At an independent local safe theorem step, still use the actual submitted value's check at that local predecessor. Its type reading is convertible to the designated reading of the same signature, so retype the value and choose the designated type for `Entry.opaque`. A theorem fingerprint identifies an encoded field; it does not identify a submitted proof term. For an inductive with matching public bytes the field equality supplies stored signatures, rules, flags, and retained identity at matched roles. The common decoration and the local submission's written/expanded witnesses require the inductive correspondence theorem at that very choice. Its private expansion and scoped lookups are additional proof obligations.
 
 When a connected set of these comparisons includes outside assignments, the roots are fixed parameters of the theorem. Their maps on any commonly forced address must satisfy the exact entry equation. Consider two receivers with earlier outside acquisitions of A, followed by imports of C built over one local A with the same bytes. Both dependency squares use the one entry chosen for the writer's A. A common choice in this diagram exists only if both fixed outside entries can map to it on the prescribed heads. The exact force of `SharedDependenciesAgree` on such local addresses, as well as coverage of the required source-side inductive judgments at a leaf, must be settled when instantiating the end-statement's root clause.
+
+## Cuts and replayed rows
+
+Use the following paper types on the theory side. A public imported-history node contains its acquisition event and the entire list of blocks in directory order. Its projection to the theory diagram folds `ModuleCut.push` in that order. Intermediate block prefixes are internal to the induction. An empty list returns the predecessor world and leaves the acquisition, its product and its placement on dependencies in the public journal.
+
+~~~lean
+structure ReplayRow (H : Type) where
+  address : RowAddress
+  blockIndex : Nat
+  memberIndex : Nat
+  addressMember : BlockMember
+  atReceiver : Placement
+  display : H
+  key : H
+  installed : RowView H
+  cells : Cells H
+
+structure ReplayBlock (H : Type) where
+  epoch : Nat
+  importEvent : Nat
+  sectionId : SectionId
+  blockIndex : Nat
+  groupTag : Fin 5
+  rows : List (ReplayRow H)
+
+inductive ModuleItem (H : Type) where
+  | submitted (q : RecordView H)
+  | replay (b : ReplayBlock H)
+
+inductive ModuleCut (H : Type) where
+  | fresh (epoch : Nat)
+  | push (pred : ModuleCut H) (item : ModuleItem H)
+~~~
+
+The receiver equations require a row's address to be the section's declaration address at the flattened directory index. Its block and member indices refer to the unflattened directory, its address/member pair equals the field read there, its key equals the installed signature's name and its flags are the two fields of that installed row. Take the display from the directory. Read the placements directly from these rows. The block tag alone gives no uniform safety equation for all the members of an arbitrary inductive directory. For a semantic source the correctly classified roles, flags and auxiliary metadata come from the writer or leaf judgments.
+
+The occurrence index for a replay block starts at the sum of the preceding blocks' occurrence spans in that import. For an ordinary singleton its span is one. For a typed inductive use the public vector of §3.2, of length \(m+C+m+N\), then the unmatched changed keys in structural order. Occupied roles take their original index, omitted roles reserve a hole, and the diagnostic suffix gives the other rows distinct indices. Other groups use their prescribed member order and changed-key suffix. Record the correspondence with the directory by member, key, kind and owner. With two formers and a constructor of the first former, the second former has public index one even when the constructor precedes it in the directory. For a physical directory without matching public metadata, retain all rows and their directory addresses in the receipt. A semantic identification with expected public roles additionally requires the corresponding source equations. Never infer a logical role at a diagnostic slot. At a local submission use the session role vector and its own introduction event.
+
+## Cells and bindings for a section source
+
+Instantiate the common handle type with \(\mathbb N\). The adapter for a physical input takes the unsigned value of each actual handle. Preserve every reachable cell root, its ordered children and the public table lookup at each used handle. Missing cells map to missing cells. The inverses on the image are the original bounded handles. The session interface's two inductions on a reading apply with this change of indices. Virtual roots can then use the same reading judgments across a selection containing several independently sized sections.
+
+For a decoded leaf enumerate its direct dependency DAG once, visiting the direct list in order, outputting a section after its dependencies, and skipping an identity already emitted at its proven common address. Within each section take table order. Give every qualified name, level, term and declaration row a virtual slot in its respective operand domain. In the name pool reserve disjoint ranges for structural name slots and declaration slots. Allocate all slots before filling cells, since a term can refer to an already reserved declaration whose payload occurs later. Give virtual placements a fresh epoch disjoint from all physical allocations in the finite prefix and distinguish leaf occurrences even when assignments choose identical bytes. Within the leaf use the section, block and member address-to-occurrence map. A dependency shared by paths to that leaf keeps its one placement.
+
+Fill the structural name cells from the tagged prefix and final component. For a declaration slot copy the name constructor of its directory display and point its parent, if present, to the structural name prefix. Set a separate partial function `boundAddress` at that slot to the qualified declaration address. Fill each level and term by constructor, resolving the operand in its encoded table. A universe parameter and a signature's parameter vector take structural name slots. A constant, a projection owner, a rule constructor and a member link take declaration slots. Two declarations can have identical display cells and distinct bound addresses. A binder record carries only the information the codec actually emits. Names, levels and terms may intern to the same receiver handle. These facts give the four maps of `Reloc` on their used domains by composing source-slot lookup, the qualified address lookup and the installed receiver handle. Functions can be extended arbitrarily off the compared domains, where no reading hypothesis uses them.
+
+Define a capture's binding table by two graphs. For an explicit declaration operand, `resolveAt capture n` follows its actual physical key in the captured effective map, or its `boundAddress n` in a qualified source, and tests access at that stage and scope. For a spelling `supportAt capture k` also tests selection of the exact key by the captured route and the support prescribed for the originating reading. Both functions take the capture. A route to a minted but uninstalled key can change the second graph. Each successful graph edges to an occurrence, whose coordinate is looked up separately. Distinctness in `CutWF` is distinctness of these lookup keys at a cut. Structural equality of two displays supplies no such distinctness. For an introduced row retain its historical binding table, so a later change of current route does not change an earlier reading. On a qualified leaf the source assignment supplies implicit binding and stage facts absent from the exposed records.
+
+## Origins of the selected items
+
+~~~lean
+structure Origins (H : Type) where
+  OrgRec : Type
+  orgRec : ModuleItem H → OrgRec
+  home₀ : OrgRec → ModuleCut H
+  homeItem : OrgRec → ModuleItem H
+  home_self : ∀ κ, orgRec (homeItem κ) = κ
+  org : Placement → Placement
+
+def Origins.home₁ (O : Origins H) (κ : O.OrgRec) :=
+  (O.home₀ κ).push (O.homeItem κ)
+~~~
+
+Start with placements in required physical cuts, their required projections and selected source slices. Put an edge between the occurrences of a retained item in two such projections, between the writer/source and installed members of a selected acquisition, and between dependency rows at qualified addresses that the structural plan requires to coincide. Each edge carries the whole item's member bijection. Take connected components under these edges. An unlinked local item is its own origin. Choose a representative item in each component and define `org` by following its member bijection to the representative. Independence of path and injectivity within a live cut are obligations on this construction. On directory edges, composition follows the identical section and member address. On the local side use the one registered module identity and insertion per native row of that live history. A restored checkpoint reuses its saved addresses and drops later installations. For two projections of a local block use its own introduction and public-role indices. An embedding on rows is thereby determined by equality of their origins. Its domain contains only the rows of the source cut.
+
+For each component choose a home with evidence over its actual support. Order a section's homes after its direct dependency homes and by the earlier blocks within its delta. A standalone local step can depend on earlier retained submissions. The induction requires the resulting dependency order on components to be well founded, including checker reads and private submissions, as well as payload references. A selected external assignment can fix a home even when its acquisition occurs later in the physical prefix. Applying independent local checker evidence, matching its retained fields, and equating entries at fixed external anchors are the separate obligations in “Comparing two origins of the same section.” When the available checker proof uses the full predecessor, that predecessor is a possible home for a selected full-input judgment. A required writer slice omitting some of that support still needs a proof at a contained home. A proof only at the full predecessor leaves the writer conclusion open.
+
+## Quotient groups at an introducing capture
+
+~~~lean
+structure QuotCapture where
+  row : Placement
+  kind : KQuotKind
+  eqFormer : Placement
+  eqCtor : Placement
+  family : Option Placement
+  mk : Option Placement
+~~~
+
+Take these occurrences from the actual successful prerequisite lookups. The type arm has neither optional dependency. Each member has a family, and precisely the two eliminators have a constructor prerequisite. Keep the physical safe flags and the canonical raw signature at the routed slots in the refinement evidence.
+
+For each introduced type at placement \(o\), `QuotGroups W` requires `W.coord o = some (.quotTy ηQ)`, the captured Eq former and constructor roles of the same one-former canonical Eq block at \(ηE\), and `(W.E.get ηQ).eqHead = ηE`. For a member with captured family \(o\), require its row to have `quotRole kind ηQ` and its checked Eq to be that family's Eq. For each eliminator require the captured constructor to have `.quotMk ηQ`. These equations persist after head renaming. Q1–Q4 of the session theory apply with these explicit slots. To apply T9 at a fresh member, the target predecessor must also satisfy `∀ p, W.coord p ≠ some (quotRole kind ηQ)`. This is a global statement about the retained placements. A successful scoped lookup checks visibility only in its own module closure.
+
+Consider a section containing Eq and the quotient type and a dependent section containing its constructor. Both can occur in the history while a root view sees only the first. The copied constructor's signature uses the visible quotient type. The older hidden row and the copied row would then require the same constructor role in one catalogue. This is the outstanding role-vacancy case for X0(b) as well as for local admission. A ruling on the kernel admission and replay condition or on the global coordinate requirement is needed before using this arm in the module theorem.
