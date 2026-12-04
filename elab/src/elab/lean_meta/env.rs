@@ -992,7 +992,7 @@ pub struct Exts {
     lane_scoped_states: FxHashMap<(usize, usize), (State, State)>,
     lane_scoped_finalized: FxHashMap<(usize, usize), State>,
     lane_published_layer: FxHashMap<usize, usize>,
-    lane_entry_keys: FxHashMap<(usize, usize), usize>,
+    lane_entry_keys: FxHashMap<usize, lifetimes::LayerKeys>,
     lane_entry_key_ids: FxHashMap<(usize, usize, usize), usize>,
     lane_entry_sources: Vec<(usize, O, usize)>,
     lane_project_entry_keys: rustc_hash::FxHashSet<usize>,
@@ -1236,7 +1236,7 @@ impl Exts {
 
     fn cached_entry_key(&self, extension: usize, layer: usize) -> Option<usize> {
         if self.lane_mode
-            && let Some(&key) = self.lane_entry_keys.get(&(extension, layer))
+            && let Some(key) = self.lane_entry_keys.get(&extension).and_then(|keys| keys.get(layer))
         {
             return Some(key);
         }
@@ -1245,7 +1245,7 @@ impl Exts {
 
     fn cache_entry_key(&mut self, extension: usize, layer: usize, key: usize) {
         if self.lane_mode {
-            self.lane_entry_keys.insert((extension, layer), key);
+            self.lane_entry_keys.entry(extension).or_default().insert(layer, key);
         } else {
             self.entry_keys.entry(extension).or_default().insert(layer, key);
         }
