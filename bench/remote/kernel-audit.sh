@@ -15,7 +15,9 @@
 # and that wrote both inventories takes that audit's result instead of running again (OUT/meta.json's reusedFrom), with its contracts.diff and
 # premises.diff made again against this tip's own PREV (its contracts.tsv and premises.txt.gz). OUT/meta.json records the tip, the
 # previous audited tip, the input fingerprint, the VM, the start and end and the exit status (0 the audit passes, 1 it
-# fails, others the run failed), and index.tsv a line per tip. A tip without run.sh is recorded with exit `no-runner`.
+# fails, others the run failed), and index.tsv a line per tip. A tip without run.sh is recorded with exit `no-runner`;
+# one whose worktree cannot be checked out at exactly that commit with `checkout-failed`, and the run itself checks that
+# the VM's tree is at it (exit 97 otherwise). A tip leaves the queue only once its verdict is recorded (drain).
 # Each tip's end is an event in the audit owner's thread (remote/kernel-audit/owner, a T3 thread id), and a failure
 # also in the infra thread's (remote/kernel-audit/infra), which routes it to the worker whose commit caused it.
 # OUT's build outputs (OUT/build) go after 7 days, but the last 10 tips' (prune, in drain).
@@ -81,7 +83,10 @@ fingerprint() {
 record() {
   local sha=$1 exit=$2 json
   json=$(cat "$results/$sha/meta.json")
-  printf '%s\t%s\t%s\t%s\n' "$sha" "$(date -u +%FT%TZ)" "$exit" "$(jq -r '.reusedFrom // ""' <<< "$json")" >> "$results/index.tsv"
+  # A tip audited again (its drain was stopped after its verdict and before it left the queue) has one line, the last.
+  { grep -v "^$sha"$'\t' "$results/index.tsv" 2> /dev/null || true
+    printf '%s\t%s\t%s\t%s\n' "$sha" "$(date -u +%FT%TZ)" "$exit" "$(jq -r '.reusedFrom // ""' <<< "$json")"; } > "$results/index.tsv.tmp"
+  mv "$results/index.tsv.tmp" "$results/index.tsv"
   ln -sfn "$sha" "$results/latest"
   event "$(cat "$A/owner")" "kernel-audit-${sha:0:12}" "$json"
   [ "$exit" = 0 ] || [ "$exit" = no-runner ] || event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
@@ -114,6 +119,11 @@ audit() {
   mkdir -p "$out"
   meta=$(jq -nc --arg sha "$sha" --arg prev "${prev##*/}" --arg vm "$vm" --arg start "$(date -u +%FT%TZ)" \
     '{sha: $sha, previous: $prev, vm: $vm, start: $start}')
+  if ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    jq -c '. + {exit: "checkout-failed", end: (now | todate)}' <<< "$meta" > "$out/meta.json"
+    record "$sha" checkout-failed
+    return
+  fi
   if ! git -C "$repo" cat-file -e "$sha:kernel/verification/audit/run.sh" 2>/dev/null; then
     jq -c '. + {exit: "no-runner"}' <<< "$meta" > "$out/meta.json"
     record "$sha" no-runner
@@ -145,7 +155,12 @@ audit() {
     record "$sha" "$(jq -r .exit "$out/meta.json")"
     return
   fi
-  git -C "$tree" checkout -q --detach -f "$sha"
+  # The worktree at exactly SHA, or no audit: a checkout that fails would leave the previous tip's tree.
+  if ! git -C "$tree" checkout -q --detach -f "$sha" || [ "$(git -C "$tree" rev-parse HEAD)" != "$sha" ]; then
+    jq -c '. + {exit: "checkout-failed", end: (now | todate)}' <<< "$meta" > "$out/meta.json"
+    record "$sha" checkout-failed
+    return
+  fi
   # The previous audit's OUT, which the run diffs against, at the same path on the VM.
   "$REMOTE_DIR/vm-wake" "$vm" > /dev/null
   if [ -n "$prev" ]; then
@@ -153,8 +168,10 @@ audit() {
   fi
   start=$SECONDS
   status=0
-  (cd "$tree" && REMOTE_VM=$vm "$REMOTE_DIR/remote-run" bash kernel/verification/audit/run.sh "$out" "$prev") \
-    > "$out/remote-run.log" 2>&1 || status=$?
+  # On the VM, the run starts only in a tree at SHA (exit 97 otherwise).
+  (cd "$tree" && REMOTE_VM=$vm "$REMOTE_DIR/remote-run" bash -c \
+    '[ "$(git rev-parse HEAD)" = "$1" ] || { echo "kernel-audit: the VM tree is at $(git rev-parse HEAD), not $1" >&2; exit 97; }
+     exec bash kernel/verification/audit/run.sh "$2" "$3"' _ "$sha" "$out" "$prev") > "$out/remote-run.log" 2>&1 || status=$?
   jq -c --arg p "$print" --argjson e "$status" --argjson w "$((SECONDS - start))" \
     '. + {fingerprint: $p, exit: $e, wallSeconds: $w, end: (now | todate)}' <<< "$meta" > "$out/meta.json"
   record "$sha" "$status"
@@ -172,10 +189,13 @@ prune() {
 drain() {
   local sha
   [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$branch"
+  # A tip leaves the queue once its verdict is in index.tsv: a drain stopped before (the unit stopped, the host
+  # restarted) leaves it first in the queue, and the next drain audits it again.
   while :; do
-    sha=$( (flock 9; awk 'NR == 1 {print $1}' "$A/queue"; sed -i 1d "$A/queue") 9>> "$A/queue.lock")
+    sha=$( (flock 9; awk 'NR == 1 {print $1}' "$A/queue") 9>> "$A/queue.lock")
     [ -n "$sha" ] || break
     audit "$sha"
+    (flock 9; [ "$(awk 'NR == 1 {print $1}' "$A/queue")" != "$sha" ] || sed -i 1d "$A/queue") 9>> "$A/queue.lock"
   done
   prune
 }
