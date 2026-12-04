@@ -1538,9 +1538,8 @@ private theorem select_loop_sound {mv : parse.views.ModuleViews} {t : term.Terms
     obtain ⟨hcGet, hcMem⟩ := vec_index_u32_mem hcIdx
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     have hi2v : i2.val = i.val + 1 := by
-      have ha := UScalar.add_equiv i 1#usize
-      rw [hi2] at ha; simp only [Result.match.ok] at ha
-      have h1v : (1#usize).val = 1 := rfl; omega
+      cases Result.ok_injective hi2
+      exact usize_wrapping_succ_val i (show i.val < (alloc.vec.Vec.len copies).val from hlt) (by scalar_tac)
     obtain ⟨b, hbVis, h⟩ := bind_eq_ok h
     cases b with
     | false =>
@@ -2567,20 +2566,27 @@ theorem enter_module_coupled (hArc : ArcGetMutLaw)
       WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
         (T.toLogicalWorld inp' hE₀)) := by
   unfold parse.views.Input.enter_module at h
-  by_cases hrt : inp.root = true
-  · simp only [hrt, ↓reduceIte] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨ready, _, h⟩ := bind_eq_ok h
+  cases ready with
+  | Err err =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨fun _ => ⟨⟨_, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    exact ⟨fun _ => ⟨⟨err, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ _ hWA => hWA⟩
-  · have hrtF : inp.root = false := by cases hc : inp.root <;> simp_all
-    simp only [hrtF, Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
-    have hempty : (Array.to_slice (Std.Array.empty (U32 × U32))).val = [] := rfl
-    obtain ⟨ht, hctx, _, hroot, htx, htf, _, hjb, _, hrv, hNoPart, _, hOk, hC', hJ', hWA'⟩ :=
-      enter_module_view_coupled hArc hC h
-    obtain ⟨hev, hst, hchk, hcr, _⟩ := hNoPart hempty
-    exact ⟨(fun hc => by rw [hrtF] at hc; cases hc), ht, hev, hctx, hcr, hroot, hst, hchk, hjb, htx, htf, hrv,
-      fun hr => ⟨hrtF, hOk hr⟩, hC', hJ', hWA'⟩
+  | Ok _ =>
+    by_cases hrt : inp.root = true
+    · simp only [hrt, ↓reduceIte] at h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨fun _ => ⟨⟨_, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+        (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ _ hWA => hWA⟩
+    · have hrtF : inp.root = false := by cases hc : inp.root <;> simp_all
+      simp only [hrtF, Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
+      have hempty : (Array.to_slice (Std.Array.empty (U32 × U32))).val = [] := rfl
+      obtain ⟨ht, hctx, _, hroot, htx, htf, _, hjb, _, hrv, hNoPart, _, hOk, hC', hJ', hWA'⟩ :=
+        enter_module_view_coupled hArc hC h
+      obtain ⟨hev, hst, hchk, hcr, _⟩ := hNoPart hempty
+      exact ⟨(fun hc => by rw [hrtF] at hc; cases hc), ht, hev, hctx, hcr, hroot, hst, hchk, hjb, htx, htf, hrv,
+        fun hr => ⟨hrtF, hOk hr⟩, hC', hJ', hWA'⟩
 
 /-- **Headline Theorem (`parse.views.Input.enter_root_view` Soundness):**
 refuses non-root (`inp.root = false`) or poisoned (`inp.transaction_failed = true`) inputs with
