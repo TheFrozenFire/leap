@@ -301,4 +301,67 @@ theorem ctx_pi_inj {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ : Nat} :
 
 #print axioms ctx_pi_inj
 
+/-- On a literal Π chain `R` instantiated at the locals `pre`, an `InstPis` walk is syntactic: it ends at the
+chain's tail instantiated at `pre` and the instantiating locals. -/
+theorem InstPis.literal {W : World} {T : LocalTable} {Δ : Ctx} {nodes : Nat → Option expr_ast.Node}
+    {e e' : U32} {qs : List (U32 × RawTerm)} (h : InstPis W T Δ nodes e qs e') :
+    ∀ (R : RawTerm) (pre : List (U32 × RawTerm)),
+      RawTermDenotes nodes e (R.substBlock (pre.map fun q => RawTerm.free q.1) 0) →
+      (∀ k < qs.length, ∃ a b, rawPiPeel R k = some (.pi a b)) →
+      ∃ R', rawPiPeel R qs.length = some R' ∧
+        RawTermDenotes nodes e' (R'.substBlock ((pre ++ qs).map fun q => RawTerm.free q.1) 0) := by
+  induction h with
+  | nil =>
+    intro R pre he _
+    exact ⟨R, by simp [rawPiPeel], by simpa using he⟩
+  | @cons e w a b e1 e' rb q qs hw hc hrb he1 _ ih =>
+    intro R pre he hlit
+    obtain ⟨ra0, rb0, hR⟩ := hlit 0 (by simp)
+    simp only [rawPiPeel, Option.some.injEq] at hR
+    subst hR
+    have hpi : RawTermDenotes nodes e (.pi (ra0.substBlock (pre.map fun q => RawTerm.free q.1) 0)
+        (rb0.substBlock (pre.map fun q => RawTerm.free q.1) 1)) := by simpa [RawTerm.substBlock] using he
+    cases hpi with
+    | pi hce _ hdb =>
+    have hwe : w = e := by
+      rcases hw with h | ⟨-, n, hn, hnp⟩
+      · exact h
+      · rw [hce] at hn; cases hn; exact absurd rfl (hnp _ _)
+    subst hwe
+    rw [hce] at hc
+    cases hc
+    have hrbEq := RawTermDenotes.functional hrb hdb
+    subst hrbEq
+    obtain ⟨R', hR', hfin⟩ := ih rb0 (pre ++ [q]) (by rw [← substBlock_frees_append]; exact he1)
+      (fun k hk => by simpa [rawPiPeel] using hlit (k + 1) (by simp; omega))
+    exact ⟨R', by simpa [rawPiPeel] using hR', by simpa using hfin⟩
+
+/-- The reading of a literal Π chain over `Γ` peels `k` binders: the chain's `k`-th tail reads over `Γ`
+extended by the peeled domains' readings, under the same Π type. -/
+theorem exprDenotes_peel {L : LogicalWorld} {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (c : U32)
+    (R : RawTerm) (t : Expr L.ζ L.ps.length n) (hR : RawTermDenotes L.nodes c R)
+    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) (fun _ => none) c t)
+    (hpt : ExprProjTeleOK L.E L.B L.nodes c t) :
+    ∀ (k : Nat), (∀ j < k, ∃ a b, rawPiPeel R j = some (.pi a b)) →
+      ∃ (Δ : Metalean.Ctx L.ζ L.ps.length n (n + k)) (c' : U32) (R' : RawTerm) (t' : Expr L.ζ L.ps.length (n + k)),
+        rawPiPeel R k = some R' ∧ RawTermDenotes L.nodes c' R' ∧
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ)) (fun _ => none) c' t' ∧
+        ExprProjTeleOK L.E L.B L.nodes c' t' ∧ Γ.pi t = (Γ ++ Δ).pi t'
+  | 0, _ => ⟨.nil, c, R, t, by simp [rawPiPeel], hR, hd, hpt, rfl⟩
+  | k + 1, hlit => by
+    obtain ⟨Δ, c', R', t', hR', hc', hd', hpt', heq⟩ := exprDenotes_peel Γ c R t hR hd hpt k
+      (fun j hj => hlit j (by omega))
+    obtain ⟨a, b, hab⟩ := hlit k (by omega)
+    rw [hR'] at hab
+    cases hab
+    cases hc' with
+    | @pi _ ca cb _ _ hcc hca hcb =>
+    obtain ⟨d', b', rfl, -, hdb⟩ := exprDenotes_pi_inv' hcc hd'
+    obtain ⟨-, hpb⟩ := exprProjTeleOK_pi_inv' hcc hpt'
+    rw [liftFree_none] at hdb
+    exact ⟨Δ.snoc d', cb, b, b', rawPiPeel_succ hR', hcb, hdb, hpb, heq⟩
+
+#print axioms InstPis.literal
+#print axioms exprDenotes_peel
+
 end Layered.Check
