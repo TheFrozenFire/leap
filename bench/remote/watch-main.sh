@@ -7,7 +7,7 @@
 # ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every five minutes it fast-forwards the shared checkout ~/code/leap,
 # whose bench/remote scripts the workers run, to origin/main. Every ten minutes it keeps the host's disk above 350 GB
 # free (host-disk.sh), warns when the plan's compute runs low (budget_warn), updates the progress dashboard
-# (dashboard/collect.py, which also follows the kernel-proof branch) and measures stock's baselines again when stale
+# (dashboard/collect.py) and measures stock's baselines again when stale
 # (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs'
 # lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled (stop_idle;
 # a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
