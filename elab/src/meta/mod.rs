@@ -1081,6 +1081,12 @@ pub struct Heartbeats {
     nodes: u64,
 }
 
+/// Where the count stood when import work began ([`Meta::import_work_begin`]).
+pub struct ImportMark {
+    beats: u64,
+    units: [u64; crate::units::PATHS.len()],
+}
+
 /// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
 /// allocations for the step beyond the engine's new terms, about three quarters of what stock spends on the cheapest
 /// such steps (unfolding a recursive definition level by level, a typeclass loop's instance step), so that a budget

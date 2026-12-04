@@ -66,6 +66,12 @@ pub fn by_path() -> [u64; PATHS.len()] {
     UNITS.with(|u| std::array::from_fn(|i| u[i].get()))
 }
 
+/// Set this thread's units back to `saved` (from [`by_path`]): the work done since belongs to another owner (import
+/// work, which no command's count includes).
+pub fn restore(saved: [u64; PATHS.len()]) {
+    UNITS.with(|u| for (c, n) in u.iter().zip(saved) { c.set(n) });
+}
+
 /// This thread's units so far.
 pub fn total() -> u64 {
     by_path().iter().sum()

@@ -291,6 +291,9 @@ pub trait Core: 'static {
     /// Suspend the caller's budgets while an eagerly evaluated task runs in its own heartbeat context.
     fn enter_task_heartbeats(&mut self) -> crate::meta::Heartbeats;
     fn leave_task_heartbeats(&mut self, saved: crate::meta::Heartbeats);
+    /// Import work, which no command's count includes, begins and ends.
+    fn import_work_begin(&mut self) -> crate::meta::ImportMark;
+    fn import_work_end(&mut self, mark: crate::meta::ImportMark);
 
     // Local contexts.
     fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader;
@@ -1234,6 +1237,12 @@ impl Core for Meta {
     }
     fn leave_task_heartbeats(&mut self, saved: crate::meta::Heartbeats) {
         Meta::leave_task_heartbeats(self, saved)
+    }
+    fn import_work_begin(&mut self) -> crate::meta::ImportMark {
+        Meta::import_work_begin(self)
+    }
+    fn import_work_end(&mut self, mark: crate::meta::ImportMark) {
+        Meta::import_work_end(self, mark)
     }
 
     fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader {
