@@ -395,7 +395,7 @@ pub fn log_kernel_exception<H: Host>(rt: &mut Rt<H>, ref_: Ref<'_, Syntax>, env:
 
 /// `Leap.takePending : Lean.Elab.Term.TermElabM (Array Leap.PendingOut)`
 #[inline(always)]
-pub fn take_pending<H: Host>(rt: &mut Rt<H>, a: Ref<'_, TermContext>, a1: Ref<'_, StRef<TermState>>, a2: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+pub fn take_pending<H: Host>(rt: &mut Rt<H>, a: Ref<'_, TermContext>, a1: Ref<'_, StRef<TermState>>, a2: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, Array<PendingOut>>>> {
     rt.call_stub(64, (a, a1, a2, a3, a4, a5, field6, ))
 }
 
@@ -1185,7 +1185,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Meta.canUnfold", Sig { params: &[<Obj<ConstantInfo> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.Meta.ConfigWithKey.setTransparency", Sig { params: &[<u8 as Param>::PASS, <Obj<MetaConfigWithKey> as Param>::PASS], result: <Obj<MetaConfigWithKey> as Param>::PASS }),
     ("Leap.logKernelException", Sig { params: &[<Ref<'static, Syntax> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
-    ("Leap.takePending", Sig { params: &[<Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.takePending", Sig { params: &[<Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<PendingOut>>> as Param>::PASS }),
     ("Leap.compileDeclsInPlace", Sig { params: &[<Obj<Array<Name>> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.realizationState", Sig { params: &[<Obj<CoreState> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
     ("Leap.endRealizationState", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Obj<CoreState> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),

@@ -2378,7 +2378,7 @@ impl<C: Core> Meta<C> {
         let names = frame::decode_levels(rt, ran.out.borrow().level_names());
         rt.elab().level_names = names;
         // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
-        register_pending(rt, ran.out.borrow().pending().raw()).map_err(tr)?;
+        register_pending(rt, ran.out.borrow().pending()).map_err(tr)?;
         handles::to_expr(&mut rt.host, term).map_err(tr)
     }
 
@@ -2452,57 +2452,58 @@ impl<C: Core> Meta<C> {
     }
 }
 
-/// Register the synthetic metavariables `pending` (an `Array PendingOut`, borrowed) as the engine's, those still
-/// unassigned.
-pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) -> lean_rt::interp::R<()> {
-    for &p in boundary::objs(pending).iter() {
-        let mv = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(0))?;
+/// Register the synthetic metavariables `pending` as the engine's, those still unassigned.
+pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: Ref<'_, lean_rt::view::Array<lean_rt::views::PendingOut>>) -> lean_rt::interp::R<()> {
+    use lean_rt::views::{PendingOutView, TacticMVarKindView};
+    for p in pending.iter() {
+        let view = p.view();
+        let mvar = match view {
+            PendingOutView::TypeClass(v) => v.mvar(),
+            PendingOutView::Coe(v) => v.mvar(),
+            PendingOutView::Tactic(v) => v.mvar(),
+            PendingOutView::Postponed(v) => v.mvar(),
+        };
+        let mv = handles::to_expr(&mut rt.host, mvar.erase())?;
         let e = rt.elab();
         let crate::expr::E::MVar(id) = e.m.st_ref().get(mv) else { continue };
-        if e.m.is_assigned(id) && unsafe { tag(p) } != 0 {
+        if e.m.is_assigned(id) && !matches!(view, PendingOutView::TypeClass(_)) {
             continue;
         }
         let mut reference = None;
-        let kind = match unsafe { tag(p) } {
-            0 => {
-                reference = Some(syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?);
-                let opt = unsafe { Ref::from_raw(ctor_get(p, 2)) };
-                let note = if is_scalar(opt.raw()) {
-                    None
-                } else {
-                    let data = env::retain_value(rt, opt.field(0))?;
-                    Some(crate::meta::InstanceNote::Lean(data))
+        let kind = match view {
+            PendingOutView::TypeClass(v) => {
+                reference = Some(syntax::of_lean(&mut rt.host, v.ref_().erase())?);
+                let note = match v.extra().get() {
+                    None => None,
+                    Some(data) => Some(crate::meta::InstanceNote::Lean(env::retain_value(rt, data.erase())?)),
                 };
                 crate::elab::SynthKind::TypeClass { note }
             }
-            1 => {
-                let expected = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(1))?;
-                let v = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(2))?;
-                // `PendingOut.coe mvar expectedType e header? f?`.
-                let header = unsafe { ctor_get(p, 3) };
-                let header = if is_scalar(header) { String::new() } else { unsafe { str_ref(ctor_get(header, 0)) }.to_owned() };
-                let f = unsafe { ctor_get(p, 4) };
-                let f = if is_scalar(f) { None } else { Some(handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(f) }.field(0))?) };
-                crate::elab::SynthKind::Coe { e: v, expected, header, f, calc: None }
-            }
-            2 => {
-                // The `by` block (`tacticCode`).
-                let code = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
-                let kind = unsafe { ctor_get(p, 2) };
-                let kind = if is_scalar(kind) {
-                    super::tactic::TacticKind::Term
-                } else {
-                    let name = syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 0) });
-                    if unsafe { tag(kind) } == 1 { super::tactic::TacticKind::AutoParam(name) }
-                    else { super::tactic::TacticKind::FieldAutoParam(name, syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 1) })) }
+            PendingOutView::Coe(v) => {
+                let expected = handles::to_expr(&mut rt.host, v.expected_type().erase())?;
+                let e = handles::to_expr(&mut rt.host, v.e().erase())?;
+                let header = v.header().get().map_or_else(String::new, |h| h.as_str().to_owned());
+                let f = match v.f().get() {
+                    None => None,
+                    Some(f) => Some(handles::to_expr(&mut rt.host, f.erase())?),
                 };
-                let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 3)).cast() })?;
-                let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
-                crate::elab::SynthKind::Tactic { stx: code, context, kind, delay_on_mvars }
+                crate::elab::SynthKind::Coe { e, expected, header, f, calc: None }
             }
-            _ => {
-                let stx = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
-                let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 2)).cast() })?;
+            PendingOutView::Tactic(v) => {
+                // The `by` block (`tacticCode`).
+                let code = syntax::of_lean(&mut rt.host, v.code().erase())?;
+                let kind = match v.kind().view() {
+                    TacticMVarKindView::Term => super::tactic::TacticKind::Term,
+                    TacticMVarKindView::AutoParam(k) => super::tactic::TacticKind::AutoParam(syntax::native_name_ref(&mut rt.host, k.arg_name())),
+                    TacticMVarKindView::FieldAutoParam(k) => super::tactic::TacticKind::FieldAutoParam(
+                        syntax::native_name_ref(&mut rt.host, k.field_name()), syntax::native_name_ref(&mut rt.host, k.struct_name())),
+                };
+                let context = term_reader::saved(rt, v.context())?;
+                crate::elab::SynthKind::Tactic { stx: code, context, kind, delay_on_mvars: v.delay_on_m_vars() }
+            }
+            PendingOutView::Postponed(v) => {
+                let stx = syntax::of_lean(&mut rt.host, v.stx().erase())?;
+                let context = term_reader::saved(rt, v.context())?;
                 crate::elab::SynthKind::Postponed { stx, context }
             }
         };
@@ -2580,84 +2581,32 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
 ) -> Option<crate::elab::predef::partial_fixpoint::EqnInfo> {
     use crate::elab::predef::fixed_params::FixedParamPerms;
     use crate::elab::predef::partial_fixpoint::{EqnInfo, FixpointType};
+    use lean_rt::views::{ElabPartialFixpointTypeView, PartialFixpointEqnInfo};
     let mut meta = Meta::enter(e)?;
     let rt = &mut meta.rt;
     let first = env::imported_partial_fixpoint_entry(rt, c)?;
-    let nat_usize = |o: O| -> Option<usize> {
-        if is_scalar(o) { Some(unbx(o)) } else { None }
+    let info = first.ref_handle().downcast::<PartialFixpointEqnInfo>().ok()?;
+    let lparams: Vec<_> = info.level_params().iter().map(|n| syntax::native_name_ref(&mut rt.host, n)).collect();
+    let decl_names: Vec<_> = info.decl_names().iter().map(|n| syntax::native_name_ref(&mut rt.host, n)).collect();
+    let non_rec = syntax::native_name_ref(&mut rt.host, info.decl_name_non_rec());
+    let fp = info.fixed_param_perms();
+    let perms = FixedParamPerms {
+        num_fixed: fp.num_fixed().small()?,
+        perms: fp.perms().iter().map(|row| row.iter().map(|o| match o.get() { None => Some(None), Some(n) => n.small().map(Some) }).collect::<Option<_>>()).collect::<Option<_>>()?,
+        rev_deps: fp.rev_deps().iter().map(|ds| ds.iter().map(|d| d.iter().map(|n| n.small()).collect::<Option<_>>()).collect::<Option<_>>()).collect::<Option<_>>()?,
     };
-    let (lparams, decl_names, non_rec, perms, types) = unsafe {
-        let info = first.0;
-        // PartialFixpoint.EqnInfo fields:
-        // 0: declName, 1: levelParams, 2: type, 3: value,
-        // 4: declNames, 5: declNameNonRec, 6: fixedParamPerms, 7: fixpointType
-        let mut lparams = Vec::new();
-        let mut lp = ctor_get(info, 1);
-        while !is_scalar(lp) {
-            lparams.push(syntax::native_name(&mut rt.host, ctor_get(lp, 0)));
-            lp = ctor_get(lp, 1);
-        }
-        let dn_arr = ctor_get(info, 4);
-        let mut decl_names = Vec::with_capacity(array_size(dn_arr));
-        for i in 0..array_size(dn_arr) {
-            decl_names.push(syntax::native_name(&mut rt.host, array_get(dn_arr, i)));
-        }
-        let non_rec = syntax::native_name(&mut rt.host, ctor_get(info, 5));
-        let fp = ctor_get(info, 6);
-        let num_fixed = nat_usize(ctor_get(fp, 0))?;
-        let perms_arr = ctor_get(fp, 1);
-        let mut perms_vec = Vec::with_capacity(array_size(perms_arr));
-        for i in 0..array_size(perms_arr) {
-            let p = array_get(perms_arr, i);
-            let mut row = Vec::with_capacity(array_size(p));
-            for j in 0..array_size(p) {
-                let opt = array_get(p, j);
-                if is_scalar(opt) {
-                    row.push(None);
-                } else {
-                    row.push(Some(nat_usize(ctor_get(opt, 0))?));
-                }
-            }
-            perms_vec.push(row);
-        }
-        let rd_arr = ctor_get(fp, 2);
-        let mut rev_deps = Vec::with_capacity(array_size(rd_arr));
-        for i in 0..array_size(rd_arr) {
-            let ds = array_get(rd_arr, i);
-            let mut drow = Vec::with_capacity(array_size(ds));
-            for j in 0..array_size(ds) {
-                let d = array_get(ds, j);
-                let mut items = Vec::with_capacity(array_size(d));
-                for k in 0..array_size(d) {
-                    items.push(nat_usize(array_get(d, k))?);
-                }
-                drow.push(items);
-            }
-            rev_deps.push(drow);
-        }
-        let ft_arr = ctor_get(info, 7);
-        let mut types = Vec::with_capacity(array_size(ft_arr));
-        for i in 0..array_size(ft_arr) {
-            let tag = unbx(array_get(ft_arr, i));
-            types.push(match tag {
-                0 => FixpointType::Partial,
-                1 => FixpointType::Coinductive,
-                _ => FixpointType::Inductive,
-            });
-        }
-        (lparams, decl_names, non_rec, FixedParamPerms { num_fixed, perms: perms_vec, rev_deps }, types)
-    };
+    let types = info.fixpoint_type().iter().map(|t| match t.view() {
+        ElabPartialFixpointTypeView::PartialFixpoint => FixpointType::Partial,
+        ElabPartialFixpointTypeView::CoinductiveFixpoint => FixpointType::Coinductive,
+        ElabPartialFixpointTypeView::InductiveFixpoint => FixpointType::Inductive,
+    }).collect();
     let mut fun_types = Vec::with_capacity(decl_names.len());
     let mut values = Vec::with_capacity(decl_names.len());
     for &d in &decl_names {
-        let entry = if d == c {
-            env::State::retain(first.0)
-        } else {
-            env::imported_partial_fixpoint_entry(rt, d)?
-        };
-        let (ty_o, val_o) = unsafe { (ctor_get(entry.0, 2), ctor_get(entry.0, 3)) };
-        let ty = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(ty_o) }).ok()?;
-        let val = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(val_o) }).ok()?;
+        let entry = if d == c { first.clone() } else { env::imported_partial_fixpoint_entry(rt, d)? };
+        let entry = entry.ref_handle().downcast::<PartialFixpointEqnInfo>().ok()?;
+        let ty = handles::to_expr(&mut rt.host, entry.type_().erase()).ok()?;
+        let val = handles::to_expr(&mut rt.host, entry.value().erase()).ok()?;
         let ty = rt.elab().m.st().persist(ty).expect("the persistent segment is full");
         let val = rt.elab().m.st().persist(val).expect("the persistent segment is full");
         fun_types.push(ty);

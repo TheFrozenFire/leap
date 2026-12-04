@@ -146,3 +146,7 @@ Lean.Elab.AutoBoundImplicitContext
 Leap.NativeLetRec
 Lean.Elab.Term.SavedState as TermSavedState
 Lean.Meta.SavedState as MetaSavedState
+Leap.PendingOut as PendingOut
+Lean.Elab.Term.TacticMVarKind as TacticMVarKind
+Lean.Elab.PartialFixpoint.EqnInfo as PartialFixpointEqnInfo
+Lean.Elab.PartialFixpointType

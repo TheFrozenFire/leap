@@ -2576,7 +2576,7 @@ fn synthesize_of<C: Core>(
     let out = lean_rt::calls::take_pending(rt, t.tctx, t.tsref, t.m.ctx, t.m.sref, t.m.cctx, t.m.csref, Erased)?;
     let pending = match out.borrow().view() {
         lean::EstOutView::Error(e) => return Ok(Obj::<IoResult<Any>>::error(e.field0().to_owned())),
-        lean::EstOutView::Ok(v) => v.field0().raw(),
+        lean::EstOutView::Ok(v) => v.field0(),
     };
     let old = t.enter(rt)?;
     let outer_ignore = enter_ignore_tc_failures(rt, t.tctx);
