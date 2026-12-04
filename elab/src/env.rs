@@ -2414,7 +2414,7 @@ mod structural_source_tests {
         // `Meta::contains` checks constant presence without decoding lazy `Section::Constants` payloads.
         let m2 = crate::meta::Meta::new(st2, env2, crate::info::Info::default());
         assert!(m2.contains(a_name));
-        assert!(m2.env().imported.get_if_decoded(0).is_none(), "Meta::contains must not decode lazy constants");
+        assert!(m2.env.imported.get_if_decoded(0).is_none(), "Meta::contains must not decode lazy constants");
         assert!(!m2.contains(wf_name));
         let (st2, env2) = (m2.st, m2.env);
         // Theorem decodes without materializing its proof; `thm_value` materializes it on demand.
