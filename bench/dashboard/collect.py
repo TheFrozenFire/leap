@@ -424,27 +424,13 @@ def milestone(d, run):
 
 def milestone_runs():
     """Every cold all-Mathlib measurement of main, read afresh at each publish so that stock's median covers all of its
-    runs: the milestone's runs (memory-milestone/runs, a nightly's memory-milestone shard), and the dependency lane's
-    all-Mathlib part (method deps: its own lanes, with Mathlib's packages and over the toolchain's prebuilt Lean core;
-    total Pss sampled every 250 ms, no cgroup anon; its wall time is the part's, not comparable)."""
+    runs: the milestone's runs (memory-milestone/runs) and a nightly's memory-milestone shard."""
     for d in sorted(MILESTONE.glob('runs/*')):
         if (d / 'result.json').is_file():
             yield milestone(d, d.name)
     for d in sorted((SCRATCH / 'nightly').glob('main-*')):
         if (d / 'memory-milestone/result.json').is_file():
             yield milestone(d / 'memory-milestone', d.name)
-    # The dependency lane builds the projects' pinned Mathlib.
-    pin = subprocess.run(['git', '-C', str(SCRATCH / 'projects/CompPoly/.lake/packages/mathlib'), 'rev-parse', 'HEAD'],
-                         capture_output=True, text=True, check=True).stdout.strip()
-    for d in sorted((SCRATCH / 'validate-deps').glob('*')):
-        memory = d / 'mathlib-all/memory.json'
-        if not RUN.match(d.name) or not (d / 'mathlib-all.done').exists() or not memory.is_file():
-            continue
-        revision = text(d / 'revision').strip()
-        yield {'source': 'milestone', 'run': d.name, 'time': iso(memory), 'revision': revision, 'main': revision,
-               'commitTime': commit_time(revision), 'mathlib': pin, 'method': 'deps',
-               'note': 'dependency lane, all of Mathlib with its packages', 'leap': {'exit': 0, 'peakPss': json.loads(text(memory))['peakPss']},
-               'stock': stock_milestone({'mathlib': pin})}
 
 
 def heartbeats(d):
