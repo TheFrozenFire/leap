@@ -113,7 +113,6 @@ pub struct HostFns {
     scope_ops: u32,
     scoped_exts_ref: u32,
     parser_entries_command: u32,
-    forwarded_parser_entries_command: u32,
     set_file: u32,
     original_kind: u32,
     io_error_to_string: u32,
@@ -288,7 +287,7 @@ pub struct MetaHost<C: Core> {
     forward_depth: usize,
     /// The parser entries the commands Lean code has the engine elaborate registered (`ParserExtension` entries with
     /// their scopes, owned), which Lean code's command state takes up when the command returns.
-    forwarded_parser_entries: Vec<O>,
+    forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, env::State)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
@@ -391,7 +390,7 @@ struct TaskCalls<C: Core> {
     fresh_marks: Vec<(u64, O, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     forward_depth: usize,
-    forwarded_parser_entries: Vec<O>,
+    forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
 }
 
 impl<C: Core> TaskContext<C> {
@@ -500,12 +499,6 @@ impl<C: Core> TaskContext<C> {
         el.swap_task_term(&mut e.term);
         el.m.swap_task_registers(&mut e.registers);
         el.m.switch_task_caches(&mut e.registers);
-    }
-}
-
-impl<C: Core> Drop for TaskCalls<C> {
-    fn drop(&mut self) {
-        for o in self.forwarded_parser_entries.drain(..) { dec(o); }
     }
 }
 
@@ -1082,6 +1075,10 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
 /// What a Lean command run gives (`Leap.runCommand`): `none` when its elaborator rejects the syntax, else the
 /// environment it leaves, the next macro scope, its info trees and the scopes it changed.
 type CommandOut = lean_rt::view::Opt<lean_rt::view::Prod<Any, lean_rt::view::Prod<lean_rt::view::Nat, lean_rt::view::Prod<lean_rt::view::Array<Any>, lean_rt::view::Opt<lean_rt::view::List<lean_rt::views::CommandScope>>>>>>;
+
+/// A parser entry a forwarded command declared (`Leap.parserEntriesCommand`'s): its scope kind (global, scoped,
+/// local), the scope's namespace and the `ParserExtension.OLeanEntry`.
+type ForwardedParserEntry = lean_rt::view::Prod<lean_rt::view::Nat, lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::ParserOLeanEntry>>;
 
 /// The closure of runtime function `f` applied to `fixed`, owned.
 fn partial<C: Core>(rt: &Rt<MetaHost<C>>, f: u32, fixed: Vec<Obj>) -> Obj {
@@ -1801,7 +1798,7 @@ impl<C: Core> Meta<C> {
         };
         rt.host.info_fns = info::Fns::resolve(&mut rt);
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
-        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), forwarded_parser_entries_command: fun(&mut rt, "Leap.forwardedParserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             simp_use_decls: fun(&mut rt, "Leap.simpUseDecls"),
            
@@ -4922,42 +4919,29 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let Some(mut meta) = Meta::enter(self) else { return err("parser entries without the meta layer") };
+        use lean_rt::views::{Name as LeanName, ParserOLeanEntry};
         let h = &mut meta.rt.host;
-        let obj = |tag: u8, fields: &[O], scalars: usize| unsafe {
-            let o = alloc_ctor(tag, fields.len(), scalars);
-            for (i, &f) in fields.iter().enumerate() {
-                ctor_set(o, i, f);
-            }
-            o
-        };
-        let arr: Vec<O> = entries.iter().map(|(e, scope)| {
-            // `ParserExtension.OLeanEntry`: token, kind, category (with its behavior), parser.
+        let arr: Vec<Obj<ForwardedParserEntry>> = entries.iter().map(|(e, scope)| {
             let entry = match e {
-                Entry::Token(t) => obj(0, &[mk_string(t)], 0),
-                Entry::Kind(k) => obj(1, &[syntax::lean_name(h, *k)], 0),
-                Entry::Category { cat, decl, behavior } => {
-                    let o = obj(2, &[syntax::lean_name(h, *cat), syntax::lean_name(h, *decl)], 1);
-                    unsafe { *ctor_scalar(o, 2, 0) = *behavior as u8 };
-                    o
-                }
-                Entry::Parser { cat, decl, prio } => obj(3, &[syntax::lean_name(h, *cat), syntax::lean_name(h, *decl), bx(*prio as usize)], 0),
+                Entry::Token(t) => Obj::<ParserOLeanEntry>::token(Obj::string_of(t)),
+                Entry::Kind(k) => Obj::<ParserOLeanEntry>::kind(syntax::lean_name_owned(h, *k)),
+                Entry::Category { cat, decl, behavior } =>
+                    Obj::<ParserOLeanEntry>::category(syntax::lean_name_owned(h, *cat), syntax::lean_name_owned(h, *decl), *behavior as u8),
+                Entry::Parser { cat, decl, prio } =>
+                    Obj::<ParserOLeanEntry>::parser(syntax::lean_name_owned(h, *cat), syntax::lean_name_owned(h, *decl), Obj::<lean_rt::view::Nat>::small(*prio as usize)),
             };
             let (k, ns) = match scope {
-                Kind::Global => (0, bx(0)),
-                Kind::Scoped(ns) => (1, syntax::lean_name(h, *ns)),
-                Kind::Local => (2, bx(0)),
+                Kind::Global => (0, Obj::<LeanName>::anonymous_impl()),
+                Kind::Scoped(ns) => (1, syntax::lean_name_owned(h, *ns)),
+                Kind::Local => (2, Obj::<LeanName>::anonymous_impl()),
             };
-            obj(0, &[bx(k), obj(0, &[ns, entry], 0)], 0)
+            Obj::pair(Obj::<lean_rt::view::Nat>::small(k), Obj::pair(ns, entry))
         }).collect();
         if h.forward_depth > 0 {
-            for &e in &arr {
-                inc(e);
-                h.forwarded_parser_entries.push(e);
-            }
+            h.forwarded_parser_entries.extend(arr.iter().cloned());
         }
-        // SAFETY: `mk_array` gives the array owned.
-        let arr = unsafe { Obj::from_raw(lean_rt::prims::array::mk_array(&arr)) };
-        let cmd = partial(&meta.rt, meta.rt.host.fns.parser_entries_command, vec![arr]);
+        let arr = Obj::array_of(arr.into_iter());
+        let cmd = partial(&meta.rt, meta.rt.host.fns.parser_entries_command, vec![arr.erase()]);
         let r = meta.run_lean_command(bx(0), |rt, spec| lean_rt::calls::run_command(rt, spec, cmd, Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased));
         drop(meta);
         match r {

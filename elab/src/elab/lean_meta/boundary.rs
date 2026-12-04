@@ -2167,10 +2167,6 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
     if forward_depth > 0 {
         rt.host.forwarded_parser_entries.extend(entries);
-    } else {
-        for e in entries {
-            dec(e);
-        }
     }
     // The scopes the elaborator leaves are the caller's.
     let scopes = super::scopes::all(rt);
@@ -2289,23 +2285,14 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
         super::env::bind_record_layer_at(rt, layer, epoch);
     }
     if !rt.host.forwarded_parser_entries.is_empty() {
-        let entries = rt.host.forwarded_parser_entries.clone();
-        for &e in &entries {
-            inc(e);
-        }
-        let arr = lean_rt::prims::array::mk_array(&entries);
-        let f = rt.host.fns.forwarded_parser_entries_command;
+        let arr = Obj::array_of(rt.host.forwarded_parser_entries.iter().cloned());
         // Lean's parser attribute hooks (the formatter's and parenthesizer's compilers) run MetaM code from an empty
         // metavariable context: it extends a base of its own, as in the frame of a Lean command the engine runs.
         drop(super::state::record_base(rt)?);
-        let out = rt.call_borrowing(f, &[arr as u64, syntax.raw() as u64, cctx.raw() as u64, s_ref as u64, bx(0) as u64]);
+        let out = lean_rt::calls::forwarded_parser_entries_command(rt, arr.borrow(), syntax, cctx, csref, Erased);
         super::state::restore_base(rt);
         rt.host.sync.clear();
-        dec(arr);
-        let out = out? as O;
-        let failed = unsafe { tag(out) } != 0;
-        dec(out);
-        if failed {
+        if out?.borrow().tag() != 0 {
             return trap("Leap.parserEntriesCommand failed in Lean code's command state");
         }
     }
