@@ -2,12 +2,12 @@
 # ARGUMENT, COUNT, tab-separated. Each change of its sites adds a `# reason:` line naming ideas/heartbeats.md; changes go through
 # the orchestrator.
 # reason: the first record of leap's heartbeat sites, as they are at landing; from now on a change moves the count toward the metric of ideas/heartbeats.md
+# reason: Lean code counts the object kinds stock's runtime counts (rule 2 of ideas/heartbeats.md): count_object at the kinds' constructors replaces the per-allocation beats of raw_alloc and permanent_alloc; profile_command reads the count for the per-command comparison with stock
 elab/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 elab/lean-rt/src/externs.rs	table	read		1
 elab/lean-rt/src/externs.rs	table	set		1
 elab/lean-rt/src/obj.rs	add_heartbeats	beats	n	1
-elab/lean-rt/src/obj.rs	permanent_alloc	beats	1	1
-elab/lean-rt/src/obj.rs	raw_alloc	beats	1	1
+elab/lean-rt/src/obj.rs	count_object	beats	1	1
 elab/lean-rt/src/prims/sys.rs	heartbeats	read		1
 elab/lean-rt/src/prims/sys.rs	set_heartbeats	set	if n.is_scalar() { n.unbox() as u64 } else { u64::MAX }	1
 elab/lean-rt/src/tasks/mod.rs	swap_context	read		1
@@ -15,6 +15,7 @@ elab/lean-rt/src/tasks/mod.rs	swap_context	set	ctx.beats	1
 elab/lean-rt/src/tasks/mod.rs	with_task	read		1
 elab/lean-rt/src/tasks/mod.rs	with_task	set	0	1
 elab/lean-rt/src/tasks/mod.rs	with_task	set	heartbeats	1
+elab/src/build/driver.rs	profile_command	read		1
 elab/src/core.rs	heartbeats	read	self	1
 elab/src/elab/decl.rs	add_on_branch	read		1
 elab/src/elab/lean_meta/boundary.rs	check_system_of	read		1
