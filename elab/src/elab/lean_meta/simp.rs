@@ -492,6 +492,26 @@ impl<C: Core> Elab<C> {
         }
         Ok((cfg, user))
     }
+
+    /// `norm_cast`'s configuration `stx` (its `optConfig`, with items) as Lean's `elabNormCastConfig` elaborates it on
+    /// `goals`: the simp configuration its passes run with (`NormCastConfig.toConfig`).
+    pub(in crate::elab) fn elab_norm_cast_config(&mut self, stx: &crate::syntax::Syntax, goals: &[u32]) -> crate::meta::R<SimpCfg> {
+        use crate::meta::Ex;
+        let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
+        let recover = self.tactic_recover;
+        let lctx = self.m.lctx();
+        let mut meta = super::Meta::enter(self).ok_or_else(|| Ex::error("norm_cast configuration requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let result = super::messages::run_frame(rt, stx, lctx, &roots, |rt, spec| {
+            let stx = super::syntax::to_lean_owned(&mut rt.host, stx);
+            let goals = super::lean_goals(&mut rt.host, goals);
+            lean_rt::calls::elab_norm_cast_config(rt, spec, stx, goals, recover, lean_rt::typed::Erased)
+        });
+        drop(meta);
+        self.m.set_lctx(lctx);
+        let value = result?;
+        Ok(read_config(value.borrow()))
+    }
 }
 
 /// The closure's function name, when `c` is one with `fixed` arguments.
