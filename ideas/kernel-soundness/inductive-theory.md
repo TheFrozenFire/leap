@@ -137,7 +137,11 @@ The evidence is syntactic data over the interface's views, and typed items state
 
 ### 6.3 Auxiliary formers (predecessor)
 
-For each registry entry `a` with container block `J` at head `η a`, sort `s' a`, levels `us a`: the telescope `auxIndices a` is defined, not given, as the container's index telescope at `us a` and at the parameters `d a _`, when those are family-free, and in general through the collapse; the evidence item is the equality of the container's result level at `us a` with `level` (`check_container_levels`, :2600-2627, giving `hlevelEq` since levels are a quotient). The reading `Bs a` of the auxiliary former's cells is identified with the specialization of the container former's reading by the specialization lemma of section 7.2, and its conversion to `(params ++ auxIndices a).pi (.sort level)` follows from the container row's `CutSem.rows` conversion, mapped and instantiated. **Open in this draft:** `auxIndices a` must be a predecessor telescope (`inductiveBlockWF_of_famAx` takes it over `ζ₀`), while the container's index telescope at parameters that mention the block's families is not family-free as written. Whether the collapse of that telescope is the right `auxIndices a`, with `hauxIdxEq` proved by the family-only β-steps, is to be settled with the interface before this subsection is final.
+The formers of the expanded block, auxiliary ones included, are checked before any member is in scope (`check_formers_and_domains`, `kernel/src/inductive.rs:1003-1012`), so an accepted block has auxiliary former cells that read in the predecessor. For each registry entry `a` with container block `J` at head `η a`, sort `s' a`, levels `us a`:
+- a typed reading `Bs a : .sort (uB a)` of the auxiliary former's cells in `E₀[.nil]`, the index telescope `auxIndices a` with `TeleWF E₀ _ params (auxIndices a)` (this is `hauxIdx`), and `E₀[.nil] ⊢ Bs a ≡ (params ++ auxIndices a).pi (.sort level) : .sort (uB a)`, as in 6.1;
+- the equality of the container's result level at `us a` with `level` (`check_container_levels`, :2600-2627), which is `hlevelEq` since levels are a quotient.
+
+`hauxIdxEq` is derived, not given. The auxiliary former's cells are the container former's stored type at `us a` with its parameter binders instantiated at the abstracted parameters (`add_auxiliary`, :2571-2573), so by the specialization lemma of 7.2 the stage image of `Bs a` is the instantiation at `us a` and `params q` of the reading of the container's stored former type. The container row's `CutSem.rows` conversion relates that reading to `(J.argTele (s' a)).pi (.sort J.level)` in `E₀`, Π-injectivity in the well-formed `E₀` splits it entry by entry, and the family-only substitution of the container's parameters by `params q` (typed by `hauxParams`) carries each entry's conversion into the stage world. Composed with the conversion of the first item and Π-injectivity again in `E₀`, this is the `TypeEqNoRec` between the entries of `auxIndices a` and the container's `indexType` at the auxiliary parameters.
 
 ### 6.4 Expanded constructors (expanded family-axiom world)
 
@@ -179,7 +183,7 @@ The second is by unfolding `indHeadSpec` (`Metalean/Checker/Value/PartialHead.le
 | `hord`, `hrecTele`, `htgt` | the three consequences of 5.2; `FieldWF` at `u f` |
 | `hrecIdx` | 5.2 with both equality disjuncts: `idxFam := ((κ g i)°).map (famAxPrefix ζ₀ ℓ₀ k)`, `tyFam` the mapped index type; `substFamAxM_of_prefix` (LF:655) gives the two equalities and `DefeqR.map` along the prefix of `X` gives the judgment. The indices are family-free, so nothing of the family world is used |
 | `hlevelEq`, `hauxRel` | 6.3; `hauxRel` is `l ≤ imax l l` after rewriting by `hlevelEq` |
-| `hauxIdx`, `hauxIdxEq` | 6.3, open as stated there |
+| `hauxIdx`, `hauxIdxEq` | 6.3; `hauxIdxEq` by the derivation given there |
 | `hauxParams` | 6.2 after instance 1, with the first equality disjunct by the definition of `params q` and the second disjunct from the conversion of 6.2 through `famAx_to_typeEqNoRec` (LF:2340) |
 | `hauxIhTele`, `hauxIhIdx`, `hauxIhConv` | 6.4 for the auxiliary member after instance 1, with `Γ_fam` the expanded constructor's fields in the container's positional order. The `CtxEquivNoRec` with `allFieldTele .here … (.inr a) c` needs: the specialization lemma (the cells of an auxiliary constructor are the container constructor's stored type at `us a` and `d a _`, `add_auxiliary_ctor`, read as the instantiation of the container constructor's reading); the container row's `CutSem.rows` conversion of its stored type to its positional telescope under its decoration; and the replacement relation of 6.4. **Not yet written out.** |
 
@@ -188,7 +192,7 @@ Elimination: `I.RecAllowed` is proved by the case split of `recAllowed_of_genera
 ## 8. Still to be written
 
 - Section 4 against the exact projection clause of the session interface's typed reading.
-- 6.3 and the three auxiliary hypotheses of 7.2: the specialization lemma, the container row's conversion, the positional order of an auxiliary constructor's fields, and the choice of `auxIndices`.
+- The specialization lemma (statement and proof), used by 6.3 and by the three auxiliary hypotheses of 7.2, with the container row's conversion and the positional order of an auxiliary constructor's fields.
 - `SubmittedIndCorresp` (with `FamilyStageTable`, `AuxDiscoverySpec`, `TypedFieldExchange`) and `GeneratedRecCorresp`, from 6.2, 6.4 and 6.5 through instance 3.
 - The successor world with a decorated head (after `extendBindingSnocInd`, FR:758), `CatOK`, `LedgerT`, and `CutSem` at the new cut: the new rows' readings, constructor kinds, the `Reserved` clauses when the block is `Nat`, `Bool` or `Eq`, and `propProj` across an inductive step.
 - The evidence of section 6 as one Lean structure over the interface's views.
