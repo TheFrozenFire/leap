@@ -19,6 +19,9 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
+    denoteCoord arenaCell UnivDenotes listToFinFun publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders
+    recrHeadSpecWithPerm)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
@@ -69,5 +72,106 @@ theorem recr_allLevels {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.in
   exact TypeEqR.instLevel lsFun hTE
 
 #print axioms recr_allLevels
+
+/-- **A recursor row's type, at every level instance.** From the recursor declarations' certificates, the families'
+facts at the recursor's own levels, and the minor premise group, the row of family `s` reads as a closed type, convertible
+at every level instance to the public recursor head's type, whose telescope is well formed and body well typed. -/
+theorem recrRowType_core {L : LogicalWorld} {gs : Option inductive.Gadgets}
+    (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
+    {ι : IndSig} {η : Head L.ζ (.inductive ι)} (h0 : ι.nnested = 0) (s : Fin ι.nsorts)
+    (dec : IndBlockDecor L.E η) (hpsLen : L.ps.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
+    (hAllow : (L.E.get η).block.RecAllowed (recLsGen dec hpsLen) (recLGen dec hpsLen))
+    (hsrc : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)),
+      L.E[(L.E.get η).block.params{recLsGen dec hpsLen} ++ (dec.srcFields (.inl s₀) c){recLsGen dec hpsLen}] ⊢ ok)
+    (hmatch : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)), (dec.ctorPerm (.inl s₀) c).TeleMatch
+      ((((L.E.get η).block.ctors s₀ c).fieldTele (L.E.get η).block η (recLsGen dec hpsLen) .var).castEnd
+        (Nat.add_assoc ..))
+      ((dec.srcFields (.inl s₀) c){recLsGen dec hpsLen}))
+    (pqs : List (U32 × RawTerm)) (hlenP : pqs.length = ι.nparams)
+    (hlocP : ∀ q ∈ pqs, ∃ a, RawTermDenotes L.nodes a q.2)
+    (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) (hIs : Is.length = ι.nsorts)
+    (tys : Fin ι.nsorts → U32) {us : List U32} {elim : U32}
+    (hfam : ∀ t : Fin ι.nsorts,
+      FamilyRowFacts L gs η (recLsGen dec hpsLen) pqs us elim t (tys t) (Is[t.val]'(by omega)))
+    {W0 : World} {T0 : LocalTable} {Δ0 : Ctx} {e0 : U32} (h0s : 0 < ι.nsorts)
+    (hpeel0 : PiPeel W0 T0 Δ0 L.nodes gs (tys ⟨0, h0s⟩) pqs e0)
+    {lsL : List (Level L.ps.length)} (hus : List.Forall₂ (UnivDenotes L.srcLevels L.ps L.hnodup) us lsL)
+    (hlsF : listToFinFun lsL ι.nlevels = some (recLsGen dec hpsLen))
+    (hu : UnivDenotes L.srcLevels L.ps L.hnodup elim (recLGen dec hpsLen))
+    (Miv : List (U32 × RawTerm))
+    (hndAll : ((pqs ++ Is.map (·.2.2) ++ Miv ++ (Is[s.val]'(by omega)).1 ++
+      [(Is[s.val]'(by omega)).2.1]).map (·.1)).Nodup)
+    (hMinors : ∀ (c2 : List U32) (_ : c2 = ((Is.map (·.2.2)).map (·.1)).reverse ++ (pqs.map (·.1)).reverse)
+      (Δ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length))
+      (ΔM : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length) (0 + c2.length))
+      (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length) (hm2 : ι.motivesEnd = 0 + c2.length),
+      CtxEquiv L.E Δ1 (ctxRecast rfl hn ((L.E.get η).block.params{recLsGen dec hpsLen})) →
+      L.E[Δ1 ++ ΔM] ⊢ ok →
+      CtxEquiv L.E (Δ1 ++ ΔM) (ctxRecast rfl hm2 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
+        L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
+        L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen))) →
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) List.nil .nil pqs
+        ((pqs.map (·.1)).reverse) Δ1 (varTele Δ1) →
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none)
+        ((pqs.map (·.1)).reverse) (varTele Δ1) (Is.map (·.2.2)) c2 ΔM (varTele (Δ1 ++ ΔM)) →
+      ∃ (c3 : List U32) (ΔMi : Metalean.Ctx L.ζ L.ps.length (0 + c2.length) (0 + c3.length))
+        (hm3 : ι.motivesEnd + Fin.sum ι.nctors = 0 + c3.length),
+        c3 = (Miv.map (·.1)).reverse ++ c2 ∧
+        BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c2
+          (varTele (Δ1 ++ ΔM)) Miv c3 ΔMi (varTele ((Δ1 ++ ΔM) ++ ΔMi)) ∧
+        L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ ok ∧
+        CtxEquiv L.E ((Δ1 ++ ΔM) ++ ΔMi) (ctxRecast rfl hm3 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
+          L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
+          L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
+          publicPrimaryCaseBinders L.E η (recLsGen dec hpsLen) dec)))
+    {e : U32} (he : RawTermDenotes L.nodes e (recTyRaw pqs (Is.map (·.2.2)) Miv (Is[s.val]'(by omega)))) :
+    ∃ (ty₀ : Expr L.ζ L.ps.length 0) (u : Level L.ps.length),
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) e ty₀ ∧
+      ExprProjTeleOK L.E L.B L.nodes e ty₀ ∧ (L.E[.nil] ⊢ ty₀ : .sort u) ∧
+      ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = L.ps.length),
+        let lsFun : Param L.ps.length → Level ℓ := fun i => ls[i.val]'(by have := i.isLt; omega)
+        let lsI : Fin ι.nlevels → Level ℓ := fun j =>
+          if hop : dec.onlyProp then ls[j.val]'(by have := j.isLt; simp [hop] at hpsLen; omega)
+          else ls[j.val + 1]'(by have := j.isLt; simp [hop] at hpsLen; omega)
+        let l : Level ℓ :=
+          if hop : dec.onlyProp then .zero else ls[0]'(by simp [hop] at hpsLen; omega)
+        let H := recrHeadSpecWithPerm L.E η (.inl s) lsI l dec
+        (L.E[H.tele] ⊢ ok) ∧ (L.E[H.tele] ⊢ H.body : H.ret) ∧ (L.E[.nil] ⊢ H.type ≡ ty₀{lsFun} typ) := by
+  have hwf := recrHeadSpecWithPerm_wf (.inl s) (recLsGen dec hpsLen) (recLGen dec hpsLen) dec L.hE hAllow h0 hsrc
+    hmatch
+  have hB := L.hE.inductiveWF η
+  have hpsTele : TeleWF L.E (fun _ => True) .nil (L.E.get η).block.params{recLsGen dec hpsLen} := by
+    simpa using hB.params.instLevel (Q := fun _ => True) (recLsGen dec hpsLen) fun _ => trivial
+  have hΓparams : L.E[(L.E.get η).block.params{recLsGen dec hpsLen}] ⊢ ok := by
+    simpa using hpsTele.appendCtxWF .nil
+  have hparamVars (p : Fin ι.nparams) :
+      L.E[(L.E.get η).block.params{recLsGen dec hpsLen}] ⊢ Expr.var p :
+        (L.E.get η).block.paramType (recLsGen dec hpsLen) Expr.var p := by
+    simpa using hΓparams.var p
+  have hcanonT : ∀ t : Fin ι.nsorts, L.E[(L.E.get η).block.params{recLsGen dec hpsLen} ++
+      (((L.E.get η).block.indices t){recLsGen dec hpsLen}).snoc
+        (.ind η t (recLsGen dec hpsLen) (fun i => (Expr.var i).wkN (ι.nindices t))
+        fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ ok := by
+    intro t
+    have h := (hB.allMotiveTele (.inl t) hΓparams hparamVars).appendCtxWF hΓparams
+    rw [Env.allMotiveTele_inl] at h
+    unfold Inductive.motiveTele at h
+    rw [indexTele_var_eq] at h
+    exact h
+  have hTele : L.E[publicRecrTele L.E η (.inl s) (recLsGen dec hpsLen) (recLGen dec hpsLen) dec] ⊢ ok := hwf.1
+  have hcanonM : L.E[(L.E.get η).block.params{recLsGen dec hpsLen} ++
+      L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen)] ⊢ ok := by
+    have h := hTele
+    rw [publicRecrTele_inl_eq] at h
+    cases h with
+    | snoc h' _ => exact ctxWF_append_left (ctxWF_append_left (ctxWF_append_left (ctxWF_append_left h')))
+  have hret : L.E[publicRecrTele L.E η (.inl s) (recLsGen dec hpsLen) (recLGen dec hpsLen) dec] ⊢
+      ι.recrBody (.inl s) typ := hwf.2.regular
+  obtain ⟨ty₀, hD, hP, hTE⟩ := recrRow_build hG h0 s hcanonM hcanonT hTele hret pqs hlenP hlocP Is hIs tys hfam h0s
+    hpeel0 hus hlsF hu Miv hndAll hMinors he
+  obtain ⟨u, hu₀⟩ := hTE.right
+  exact ⟨ty₀, u, hD, hP, hu₀, recr_allLevels (.inl s) dec hpsLen hwf hTE⟩
+
+#print axioms recrRowType_core
 
 end Layered.Check
