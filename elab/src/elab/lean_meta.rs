@@ -3306,6 +3306,30 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
 }
 
+/// The `.olean` image of a module of stock's build, kept for the process as [`stock_module`]'s are: names and terms
+/// converted from its objects are cached by their addresses.
+#[derive(Clone, Copy)]
+pub struct StockOlean {
+    image: &'static lean_rt::verified::Image,
+    parts: usize,
+}
+
+impl StockOlean {
+    /// The image of the module whose files are `files`.
+    pub fn read(files: &StockFiles) -> Result<StockOlean, String> {
+        let paths: Vec<(&std::path::Path, u64)> = files.olean.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+        let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?.into_immortal();
+        Ok(StockOlean { image, parts: files.olean.len() })
+    }
+
+    /// Its constants named `names`, of its private part, which has them all ([`stock::constants_named`]).
+    pub fn constants<C: Core>(&self, e: &mut Elab<C>, names: &[crate::name::Name]) -> Result<Vec<Option<crate::env::Const>>, String> {
+        let root = self.image.module_data(self.parts - 1).map_err(|e| format!("part {}: {e}", self.parts - 1))?;
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        stock::constants_named(&mut meta.rt.host, root, names)
+    }
+}
+
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
 /// import whose compiled code it is; none when no import has it.
 pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<crate::name::Name>, String> {

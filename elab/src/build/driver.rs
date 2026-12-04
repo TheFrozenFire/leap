@@ -531,7 +531,7 @@ fn build_with(
         (Some(parser_cache), restored, ps)
     };
     startup_phase("parser tables", &mut phase);
-    let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(),
+    let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     if !toolchain {
@@ -1378,6 +1378,9 @@ pub(super) struct Cx {
     /// function (none for one it has no compiled code of), read once per import for the functions asked; or why that
     /// build is not read.
     pub(super) stock_ir_heads: FxHashMap<Name, Result<FxHashMap<Name, Option<Head>>, String>>,
+    /// Stock's builds of imports leap built whose auxiliary definitions were compared ([`stock_olean`]), by import, or
+    /// why one is not read.
+    pub(super) stock_oleans: FxHashMap<Name, Result<crate::elab::lean_meta::StockOlean, String>>,
     pub(super) out: std::path::PathBuf,
     /// The build's module artifacts.
     pub(super) artifacts: super::artifacts::Artifacts,
@@ -1945,18 +1948,18 @@ fn olean_fault(phase: &str) {
 /// `_proof_N`, `_simp_N`, …) leap built may be named apart from stock's, and the same name may denote another
 /// declaration of the same type, which the kernel accepts. Of a theorem that is any proof of its statement, which leap's
 /// kernel checks the module against: the module's constants and equation infos may mention an auxiliary theorem of
-/// theirs, not an auxiliary definition.
+/// theirs, and an auxiliary definition only when it is stock's ([`same_auxiliaries`]).
 ///
 /// Their compiled code is leap's compiler's. A function the module's compiled code calls (its IR declarations', less
 /// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]), not by
 /// its name: one no import defines is refused; one an import leap built defines is taken only when it is the compiled
-/// code of a declaration of that import that is not auxiliary, its reduced-arity form (`_redArg`) or a boxed form of
-/// either, which leap's build of the import compiled to the interface stock's build of it did, which stock compiled the
+/// code of a declaration of that import that is not auxiliary or is stock's, its reduced-arity form (`_redArg`) or a
+/// boxed form of either ([`compiled_form`]), which leap's build of the import compiled to the interface stock's build of it did, which stock compiled the
 /// call against ([`same_interfaces`]). A function their compiler made otherwise (`_lambda_N`, `_closed_N`, a
 /// specialization `f._at_.g.spec_N` whatever `f` is) stock's compiler may have made and named apart. Its compiler data
 /// (exported LCNF bodies and its specialisation cache), which leap's compiler takes for an importer, is held to the
-/// same: what it names of an import leap built is a declaration of that import that is not auxiliary, or a
-/// reduced-arity or boxed form of one at stock's interface.
+/// same: what it names of an import leap built is a declaration of that import that is not auxiliary or is stock's, or
+/// a reduced-arity or boxed form of one at stock's interface.
 fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_built: &[(String, std::path::PathBuf)]) -> Result<(), String> {
     // The names the dependency set's own build gives apart from stock's (its recorded renames, the toolchain's among
     // them): stock's name, which the module mentions or calls, is another declaration of leap's, or none.
@@ -1978,6 +1981,9 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_
     }
     if leap_built.is_empty() { return Ok(()) }
     let theirs: FxHashSet<Name> = leap_built.iter().map(|(m, _)| crate::meta::discr::parse_name(&mut cx.e.m.st.names, m)).collect();
+    // The auxiliary definitions of those the module takes, each with its import and how the module takes it: taken when
+    // they are stock's ([`same_auxiliaries`]).
+    let mut auxiliaries: Vec<(Name, Name, String)> = Vec::new();
     // The module of declaration `i` of the environment.
     let owner = |meta: &crate::meta::Meta, i: usize| {
         let modules = meta.modules.as_ref().expect("the build's modules");
@@ -1995,8 +2001,7 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_
             let Some(i) = meta.env.index_of(n) else { continue };
             let m = owner(meta, i);
             if theirs.contains(&m) && !matches!(meta.env.at(&meta.st, i).kind, crate::env::Kind::Thm { .. }) {
-                return Err(format!("it mentions {}, an auxiliary definition of {}, which leap built: stock's may be another",
-                    names.display(n), names.display(m)));
+                auxiliaries.push((m, n, format!("it mentions {}", names.display(n))));
             }
         }
     }
@@ -2017,9 +2022,12 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_
         let meta = &cx.e.m;
         let names = &meta.st.names;
         let decl = compiled_declaration(names, f);
-        if super::equiv::auxiliary(names, decl) || !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
+        if !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
             return Err(format!("its compiled code calls {}, which leap's compiler made in {}: stock's may be another",
                 names.display(f), names.display(definer)));
+        }
+        if super::equiv::auxiliary(names, decl) {
+            auxiliaries.push((definer, decl, format!("its compiled code calls {}", names.display(f))));
         }
         calls.push((definer, f));
     }
@@ -2040,20 +2048,161 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_
         let meta = &cx.e.m;
         let names = &meta.st.names;
         let decl = compiled_declaration(names, n);
-        if super::equiv::auxiliary(names, decl) || !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
+        if !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
             return Err(format!("its compiler data names {}, which leap's compiler made in {}: stock's may be another",
                 names.display(n), names.display(definer)));
         }
+        if super::equiv::auxiliary(names, decl) {
+            auxiliaries.push((definer, decl, format!("its compiler data names {}", names.display(n))));
+        }
         if decl != n { calls.push((definer, n)); }
     }
+    same_auxiliaries(cx, &sources, &theirs, auxiliaries)?;
     same_interfaces(cx, &sources, &calls)
+}
+
+/// That each auxiliary definition `decl` of an import leap built (`definer`, of `theirs`) that the module takes (`how`)
+/// is stock's: stock's build of the import has a definition of that name, of the same kind (a definition or an opaque
+/// one), universe parameters, and type and value up to binder names, as leap's build has it, and so does each auxiliary
+/// definition of `theirs` it mentions. The same name then denotes the same declaration in both builds, as a declaration
+/// that is not auxiliary does. Stock's build is read as [`same_interfaces`] reads it ([`stock_olean`]).
+fn same_auxiliaries(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, theirs: &FxHashSet<Name>,
+    mut todo: Vec<(Name, Name, String)>) -> Result<(), String>
+{
+    // The gate's auxiliary definition of `LEAP_TEST_STOCK_AUX_OTHER` (which only its test sets): stock's read as another.
+    let other = std::env::var("LEAP_TEST_STOCK_AUX_OTHER").ok().map(|n| crate::meta::discr::parse_name(&mut cx.e.m.st.names, &n));
+    let mut checked: FxHashSet<Name> = FxHashSet::default();
+    while !todo.is_empty() {
+        todo.retain(|(_, decl, _)| !checked.contains(decl));
+        // Stock's of this round's, read per import.
+        let mut asked: FxHashMap<Name, Vec<Name>> = FxHashMap::default();
+        for (definer, decl, _) in &todo { asked.entry(*definer).or_default().push(*decl); }
+        let mut stock: FxHashMap<Name, Option<crate::env::Const>> = FxHashMap::default();
+        for (definer, mut decls) in asked {
+            decls.sort_unstable();
+            decls.dedup();
+            let read = match stock_olean(cx, sources, definer) {
+                Ok(olean) => olean.constants(&mut cx.e, &decls),
+                Err(e) => Err(e),
+            };
+            let names = &cx.e.m.st.names;
+            let consts = read.map_err(|e| format!("{}, an auxiliary definition of {}, which leap built, whose stock build is not read: {e}",
+                todo.iter().find(|t| t.0 == definer).expect("asked").2, names.display(definer)))?;
+            stock.extend(decls.into_iter().zip(consts));
+        }
+        let mut next = Vec::new();
+        for (definer, decl, how) in todo.drain(..) {
+            if !checked.insert(decl) { continue; }
+            let meta = &cx.e.m;
+            let st = &meta.st;
+            let names = &st.names;
+            let ours = meta.env.at(st, meta.env.index_of(decl).expect("a declaration of the environment"));
+            let value = |c: &crate::env::Const| match &c.kind {
+                crate::env::Kind::Def { value, .. } => Some((false, *value)),
+                crate::env::Kind::Opaque { value, .. } => Some((true, *value)),
+                _ => None,
+            };
+            // How stock's differs from leap's, if it does.
+            let differs = match stock[&decl].as_ref() {
+                None => Some("not in stock's build of it".to_string()),
+                Some(_) if other == Some(decl) => Some("another".to_string()),
+                Some(theirs) => if theirs.lparams != ours.lparams {
+                    Some("another: of other universe parameters".to_string())
+                } else if let Some(d) = first_difference(st, theirs.ty, ours.ty) {
+                    Some(format!("another: its type has {d}"))
+                } else {
+                    match (value(theirs), value(ours)) {
+                        (Some((a, x)), Some((b, y))) if a == b => first_difference(st, x, y).map(|d| format!("another: its value has {d}")),
+                        _ => Some("another: of another kind".to_string()),
+                    }
+                },
+            };
+            if let Some(d) = differs {
+                return Err(format!("{how}, an auxiliary definition of {}, which leap built: stock's is {d}", names.display(definer)));
+            }
+            let (_, v) = value(ours).expect("a definition");
+            for n in mentioned_in(st, vec![ours.ty, v]) {
+                if n == decl || !super::equiv::auxiliary(names, n) { continue; }
+                let Some(i) = meta.env.index_of(n) else { continue };
+                let modules = meta.modules.as_ref().expect("the build's modules");
+                let m = modules.name(modules.of_const(i));
+                if theirs.contains(&m) && !matches!(meta.env.at(st, i).kind, crate::env::Kind::Thm { .. }) {
+                    next.push((m, n, format!("{how}, whose definition mentions {}", names.display(n))));
+                }
+            }
+        }
+        todo = next;
+    }
+    Ok(())
+}
+
+/// Stock's build of the import `definer` leap built: its `.olean` beside its source `sources[definer]`, whose trace
+/// records the source as it is (Lake's build of the module took it as up to date with it), read once per lane.
+fn stock_olean(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, definer: Name) -> Result<crate::elab::lean_meta::StockOlean, String> {
+    if let Some(read) = cx.stock_oleans.get(&definer) { return read.clone(); }
+    let module = cx.e.m.st.names.display(definer).to_string();
+    let file = sources[&definer];
+    let read = match crate::build::plan::lake_olean(&module, file) {
+        Some(olean) if crate::build::plan::source_traced(&module, file, &olean) =>
+            crate::elab::lean_meta::StockFiles::of(&olean).and_then(|files| crate::elab::lean_meta::StockOlean::read(&files)),
+        Some(_) => Err("its build's trace does not record its source as it is".into()),
+        None => Err(format!("its source is not at the path of {module}")),
+    };
+    cx.stock_oleans.insert(definer, read.clone());
+    read
+}
+
+/// Where stock's term `a` and leap's `b` differ apart from their binders' names and kinds and their metadata, as Lean's
+/// kernel compares terms: the first pair of subterms that differ, as a message writes them; none when they are equal.
+/// Stock's, converted from its `.olean`, is not the same node as an equal one of leap's, nor are its levels the same
+/// nodes: they compare node by node, and literals by their values.
+fn first_difference(st: &crate::env::Store, a: crate::expr::Expr, b: crate::expr::Expr) -> Option<String> {
+    use crate::expr::E;
+    let mut todo = vec![(a, b)];
+    while let Some((a, b)) = todo.pop() {
+        if a == b { continue; }
+        match (st.get(a), st.get(b)) {
+            (E::App(f, x), E::App(g, y)) => todo.extend([(x, y), (f, g)]),
+            (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => todo.extend([(x, y), (t, u)]),
+            (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => todo.extend([(x, y), (v, w), (t, u)]),
+            (E::MData(_, x), _) => todo.push((x, b)),
+            (_, E::MData(_, y)) => todo.push((a, y)),
+            (E::Proj(s, i, x), E::Proj(t, j, y)) if s == t && i == j => todo.push((x, y)),
+            (E::Sort(u), E::Sort(v)) if st.lv.same_level(u, v) => {}
+            (E::Const(m, us), E::Const(n, vs)) if m == n && st.lv.same_levels(us, vs) => {}
+            (E::Str(i), E::Str(j)) if st.ex.strs[i as usize] == st.ex.strs[j as usize] => {}
+            (E::BigNat(i), E::BigNat(j)) if st.ex.bignats[i as usize] == st.ex.bignats[j as usize] => {}
+            (x, y) if x == y => {}
+            _ => return Some(format!("{} where leap's has {}", super::equiv::show_expr(st, a, 3), super::equiv::show_expr(st, b, 3))),
+        }
+    }
+    None
 }
 
 /// The declaration whose compiled code function `f` is: itself, or the one its boxed form (`_boxed`) boxes, or its
 /// reduced-arity form (`_redArg`) reduces, or that one's boxed form.
 fn compiled_declaration(names: &crate::name::Names, f: Name) -> Name {
-    let strip = |n: Name, last: &str| if names.last_str(n) == Some(last) { names.prefix(n) } else { n };
-    strip(strip(f, "_boxed"), "_redArg")
+    compiled_form(names, f).0
+}
+
+/// Function `f` of compiled code as the declaration it is the compiled code of ([`compiled_declaration`]) and whether it
+/// is that declaration's reduced-arity form or its boxed form. Lean's `Name.str` puts the suffixes `_redArg` and
+/// `_boxed` before the macro scopes of a hygienic declaration's name (`List.rec._redArg._@.M._hyg.3` of
+/// `List.rec._@.M._hyg.3`); a declaration no name of the store has is none.
+fn compiled_form(names: &crate::name::Names, f: Name) -> (Name, bool) {
+    let base = names.erase_macro_scopes(f);
+    let strip = |n: Name, last: &str| if names.last_str(n) == Some(last) { (names.prefix(n), true) } else { (n, false) };
+    let (unboxed, _) = strip(base, "_boxed");
+    let (decl, reduced) = strip(unboxed, "_redArg");
+    if base == f { return (decl, reduced); }
+    let mut scopes = Vec::new();
+    let mut n = f;
+    while n != base {
+        scopes.push(names.part(n));
+        n = names.prefix(n);
+    }
+    let decl = scopes.into_iter().rev().try_fold(decl, |n, p| names.find(n, p)).unwrap_or(Name::ANON);
+    (decl, reduced)
 }
 
 /// A function's interface in compiled code (LeapMeta's `irSig`: its parameters' IR types and which are borrowed, and its
@@ -2109,9 +2258,8 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
             let names = &cx.e.m.st.names;
             return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code", names.display(f), names.display(definer)));
         };
-        let names = &cx.e.m.st.names;
-        let unboxed = if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
-        let wrapper = (names.last_str(unboxed) == Some("_redArg")).then(|| names.prefix(unboxed));
+        let (decl, reduced) = compiled_form(&cx.e.m.st.names, f);
+        let wrapper = reduced.then_some(decl);
         let wrapper = match wrapper {
             Some(w) => Some((w, crate::elab::lean_meta::ir_head(&mut cx.e, definer, w, true)?)),
             None => None,

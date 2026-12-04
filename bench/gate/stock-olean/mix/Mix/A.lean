@@ -35,3 +35,13 @@ def safe : Fin 3 := ⟨2, by decide⟩
 
 /-- A theorem: a declaration of no compiled code (the gate calls it through `LEAP_TEST_IR_USE`). -/
 theorem scale_zero (n : Nat) : scale 0 n = 1 := by simp [scale]
+
+/-- A definition a macro makes, of a hygienic name (`hygLen._@.Mix.A.…._hyg.N`), so an auxiliary one, polymorphic and
+recursive: compiled as `hygLen._redArg._@.Mix.A.…._hyg.N`, which `NAME`, inlined into an importer, calls. -/
+macro "hyg_len " n:ident : command => `(
+  def hygLen {α : Type} : List α → Nat
+    | [] => 0
+    | _ :: xs => hygLen xs + 2
+  @[inline] def $n (xs : List Nat) : Nat := hygLen xs)
+
+hyg_len hygCount
