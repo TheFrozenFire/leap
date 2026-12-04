@@ -2123,7 +2123,6 @@ enum CommandEntry {
 // A Lean command calls a native elaborator in its own scope and environment. The macro scopes continue from the
 // caller and back; the native elaborator and the Lean code it runs have metavariable versions of their own.
 fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cctx: Ref<'_, lean::CommandContext>, csref: Ref<'_, StRef<lean::CommandState>>, entry: CommandEntry) -> R<Obj<IoResult<Any>>> {
-    let a = [syntax.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
     let s_ref = csref.raw();
     let stx = super::parser::decode_stx(&mut rt.host, syntax.raw())?;
     let suppress = cctx.suppress_elab_errors();
@@ -2179,7 +2178,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     messages?;
     match r? {
         Ok(Some(report)) => match entry {
-            CommandEntry::Command => io_result(super::kernel_exception::log(rt, &a, &report)),
+            CommandEntry::Command => super::kernel_exception::log(rt, syntax, cctx, csref, &report),
             CommandEntry::Declaration => {
                 let opts = command_options(rt, csref)?;
                 io_result(super::kernel_exception::kernel_error(rt, Some(&report), "", opts.borrow().raw()))
