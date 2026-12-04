@@ -1742,7 +1742,7 @@ fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_ker
 fn session_thread(host: &mut Host) -> Result<&'static Slot, String> {
     let (queue, sessions) = std::sync::mpsc::channel::<Session>();
     let slot = new_slot(host, Some(queue));
-    std::thread::Builder::new().name(endpoint_name(slot.index)).stack_size(crate::stack::STACK_BYTES).spawn(move || {
+    start_uncounted(endpoint_name(slot.index), Box::new(move || {
         endpoint_thread(slot);
         // Its checking threads, which it starts, inherit the priority.
         crate::build::recovery::yield_to_zygote();
@@ -1757,8 +1757,34 @@ fn session_thread(host: &mut Host) -> Result<&'static Slot, String> {
             host.live -= 1;
             ENDED.notify_all();
         }
-    }).map_err(|e| format!("start a kernel session thread: {e}"))?;
+    })).map_err(|e| format!("start a kernel session thread: {e}"))?;
     Ok(slot)
+}
+
+/// A thread to start, by name, and the answer to whether it started.
+type Start = (String, Box<dyn FnOnce() + Send>, std::sync::mpsc::Sender<std::io::Result<()>>);
+
+/// The starter thread's queue: it starts the sessions' threads.
+static STARTER: std::sync::OnceLock<std::sync::mpsc::Sender<Start>> = std::sync::OnceLock::new();
+
+/// Start the starter thread, before any thread opens a counter. A thread inherits the counters of the thread that
+/// starts it, and reading an inherited counter counts its live inheritors too, so a session started by the base would
+/// count in each of the base's responses while it runs.
+fn starter() -> Result<(), String> {
+    let (starts, requests) = std::sync::mpsc::channel::<Start>();
+    STARTER.set(starts).map_err(|_| "a second kernel starter thread".to_string())?;
+    std::thread::Builder::new().name("kernel-starter".into()).spawn(move || {
+        for (name, body, started) in requests {
+            let _ = started.send(std::thread::Builder::new().name(name).stack_size(crate::stack::STACK_BYTES).spawn(body).map(drop));
+        }
+    }).map(drop).map_err(|e| format!("start the kernel's starter thread: {e}"))
+}
+
+/// Start a thread on the starter thread, with none of the calling thread's counters.
+fn start_uncounted(name: String, body: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    let (started, answer) = std::sync::mpsc::channel();
+    STARTER.get().expect("the kernel's starter thread").send((name, body, started)).map_err(|_| std::io::Error::other("the kernel's starter thread ended"))?;
+    answer.recv().map_err(|_| std::io::Error::other("the kernel's starter thread ended"))?
 }
 
 /// Serve a session's client from a thaw of the base it was opened on, with counters from zero, until it closes the
@@ -2329,10 +2355,10 @@ fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
 pub fn serve() {
     // The base runs on a thread of its own, which carries its endpoint's name (the process's main thread names the
     // process): the first slot's.
-    let result = std::thread::Builder::new().name(endpoint_name(0)).stack_size(crate::stack::STACK_BYTES)
+    let result = starter().and_then(|()| std::thread::Builder::new().name(endpoint_name(0)).stack_size(crate::stack::STACK_BYTES)
         .spawn(|| run(Box::new(BufReader::new(std::io::stdin().lock())), Box::new(BufWriter::new(std::io::stdout().lock()))))
         .map_err(|e| format!("start the kernel's base thread: {e}"))
-        .and_then(|base| base.join().unwrap_or_else(|_| Err("the kernel's base thread panicked".into())));
+        .and_then(|base| base.join().unwrap_or_else(|_| Err("the kernel's base thread panicked".into()))));
     // A worker ends without the thread-local destructors and exit handlers `std::process::exit` runs, while its
     // sessions' threads may still run.
     let code = match result {
