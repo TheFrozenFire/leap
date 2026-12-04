@@ -171,7 +171,7 @@ private theorem exprProjTeleOK_pi_inv' {ζ : Sigs} {E : Env ζ}
   | pi hnd' hd hb => rw [hnd] at hnd'; cases hnd'; exact ⟨hd, hb⟩
   | const hnd' | natLit hnd' | strLit hnd' => rw [hnd] at hnd'; cases hnd'
 
-private theorem liftFreeN_none' {n : Nat} (d : Nat) :
+theorem liftFreeN_none' {n : Nat} (d : Nat) :
     liftFreeN (n := n) d (fun _ => none) = fun _ => none := by
   funext fv
   rw [liftFreeN_apply]
