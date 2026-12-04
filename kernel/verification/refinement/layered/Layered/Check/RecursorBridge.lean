@@ -1065,6 +1065,21 @@ theorem substBlock_substBlock_closed {xa xb : List RawTerm} (hxa : ∀ x ∈ xa,
 
 #print axioms substBlock_substBlock_closed
 
+/-- Peeling the Π binders of a binder list leaves its body with the list's locals closed. -/
+theorem peelRaw_bindRaw (B : RawTerm) : ∀ (xs : List (U32 × RawTerm)) (cs : List U32),
+    PeelRaw (closeStack (bindRaw false xs B) cs 0) xs.length
+      (closeStack B ((xs.map (·.1)).reverse ++ cs) 0)
+  | [], cs => by simpa [bindRaw] using PeelRaw.zero
+  | (x, T) :: rest, cs => by
+    rw [show bindRaw false ((x, T) :: rest) B = binderRaw false T ((bindRaw false rest B).close x 0) from rfl,
+      closeStack_binderRaw]
+    simp only [binderRaw, List.length_cons]
+    have h := peelRaw_bindRaw B rest (x :: cs)
+    simp only [List.map_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
+    exact .succ h
+
+#print axioms peelRaw_bindRaw
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
