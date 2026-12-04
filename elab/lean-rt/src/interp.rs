@@ -9,6 +9,7 @@ use crate::ir::*;
 use crate::prog::*;
 use crate::name::{NameKey, name_string};
 use crate::obj::*;
+use crate::views::NameView;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -721,30 +722,51 @@ impl<H: Host> ByText<H> {
     }
 }
 
-/// The bytes of `name_string(n)` (but `[anonymous]`), last first.
-fn rev_text(mut n: O, mut f: impl FnMut(u8)) {
-    let mut first = true;
-    unsafe {
-        while !is_scalar(n) {
-            if !first {
-                f(b'.');
+/// Name `n`, which the caller lends.
+fn name_of<'a>(n: O) -> Ref<'a, crate::views::Name> {
+    // SAFETY: the callers pass the names of functions and declarations, which they borrow.
+    unsafe { Ref::from_raw(n).cast() }
+}
+
+/// The text of a name's last component as `name_string` prints it: a string's bytes, or a number in decimal (one too
+/// large for a word printed as `u64::MAX`).
+fn component<'d>(n: NameView<'d>, digits: &'d mut [u8; 20]) -> &'d [u8] {
+    match n {
+        NameView::Str(s) => s.str().bytes(),
+        NameView::Num(m) => {
+            let mut k = m.i().small().map_or(u64::MAX, |k| k as u64);
+            let mut first = digits.len();
+            loop {
+                first -= 1;
+                digits[first] = b'0' + (k % 10) as u8;
+                k /= 10;
+                if k == 0 { break; }
             }
-            first = false;
-            let c = ctor_get(n, 1);
-            if tag(n) == 1 {
-                str_bytes(c).iter().rev().for_each(|&b| f(b));
-            } else {
-                let mut k = if is_scalar(c) { unbx(c) as u64 } else { u64::MAX };
-                loop {
-                    f(b'0' + (k % 10) as u8);
-                    k /= 10;
-                    if k == 0 {
-                        break;
-                    }
-                }
-            }
-            n = ctor_get(n, 0);
+            &digits[first..]
         }
+        NameView::Anonymous => &[],
+    }
+}
+
+/// The name a component extends, unless `n` is anonymous.
+fn prefix(n: NameView<'_>) -> Option<Ref<'_, crate::views::Name>> {
+    match n {
+        NameView::Str(s) => Some(s.pre()),
+        NameView::Num(m) => Some(m.pre()),
+        NameView::Anonymous => None,
+    }
+}
+
+/// The bytes of `name_string(n)` (but `[anonymous]`), last first.
+fn rev_text(n: O, mut f: impl FnMut(u8)) {
+    let (mut n, mut first, mut digits) = (name_of(n), true, [0u8; 20]);
+    while let Some(pre) = prefix(n.view()) {
+        if !first {
+            f(b'.');
+        }
+        first = false;
+        component(n.view(), &mut digits).iter().rev().for_each(|&b| f(b));
+        n = pre;
     }
 }
 
@@ -753,125 +775,99 @@ fn hash_bytes(bytes: impl Iterator<Item = u8>) -> u64 {
 }
 
 /// `hash_bytes` of the text of `n`'s last component (a number in decimal), as [`text_hashes`] reads it.
-unsafe fn component_hash(n: O) -> u64 {
-    unsafe {
-        let component = ctor_get(n, 1);
-        if tag(n) == 1 {
-            return hash_bytes(str_bytes(component).iter().copied());
-        }
-        let mut k = if is_scalar(component) { unbx(component) as u64 } else { u64::MAX };
-        let mut digits = [0u8; 20];
-        let mut first = digits.len();
-        loop {
-            first -= 1;
-            digits[first] = b'0' + (k % 10) as u8;
-            k /= 10;
-            if k == 0 { break; }
-        }
-        hash_bytes(digits[first..].iter().copied())
-    }
+fn component_hash(n: Ref<'_, crate::views::Name>) -> u64 {
+    hash_bytes(component(n.view(), &mut [0u8; 20]).iter().copied())
 }
 
 /// Hash each prefix in one forward pass. The scratch entries stay in deepest-first order so
 /// specialization resolution can prefer the nearest registered ancestor.
-fn text_hashes(mut n: O, prefixes: &mut Vec<(O, u64)>) -> u64 {
+fn text_hashes(n: O, prefixes: &mut Vec<(O, u64)>) -> u64 {
     prefixes.clear();
-    unsafe {
-        while !is_scalar(n) {
-            prefixes.push((n, 0));
-            n = ctor_get(n, 0);
+    let mut at = name_of(n);
+    while let Some(pre) = prefix(at.view()) {
+        prefixes.push((at.addr() as O, 0));
+        at = pre;
+    }
+    let (mut h, mut digits) = (0xcbf29ce484222325u64, [0u8; 20]);
+    for (i, (name, hash)) in prefixes.iter_mut().rev().enumerate() {
+        if i != 0 { h = (h ^ b'.' as u64).wrapping_mul(0x100000001b3); }
+        for &b in component(name_of(*name).view(), &mut digits) {
+            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
         }
-        let mut h = 0xcbf29ce484222325u64;
-        for (i, (name, hash)) in prefixes.iter_mut().rev().enumerate() {
-            if i != 0 { h = (h ^ b'.' as u64).wrapping_mul(0x100000001b3); }
-            let component = ctor_get(*name, 1);
-            if tag(*name) == 1 {
-                for &b in str_bytes(component) {
-                    h = (h ^ b as u64).wrapping_mul(0x100000001b3);
-                }
-            } else {
-                let mut k = if is_scalar(component) { unbx(component) as u64 } else { u64::MAX };
-                let mut digits = [0u8; 20];
-                let mut first = digits.len();
-                loop {
-                    first -= 1;
-                    digits[first] = b'0' + (k % 10) as u8;
-                    k /= 10;
-                    if k == 0 { break; }
-                }
-                for &b in &digits[first..] {
-                    h = (h ^ b as u64).wrapping_mul(0x100000001b3);
-                }
-            }
-            *hash = h;
-        }
-        h
+        *hash = h;
+    }
+    h
+}
+
+/// The text of `n`'s last component and the name it extends, when it is a string component.
+fn str_part<'a>(n: Ref<'a, crate::views::Name>) -> Option<(&'a [u8], Ref<'a, crate::views::Name>)> {
+    match n.view() {
+        NameView::Str(s) => Some((s.str().bytes(), s.pre())),
+        _ => None,
     }
 }
 
-fn core_builtin(mut n: O) -> Option<Bi> {
-    unsafe {
-        if is_scalar(n) || tag(n) != 1 { return None; }
-        if str_bytes(ctor_get(n, 1)) == b"_redArg" {
-            for part in ["_redArg", "loop", "insertIdx", "Array"] {
-                if is_scalar(n) || tag(n) != 1 || str_bytes(ctor_get(n, 1)) != part.as_bytes() { return None; }
-                n = ctor_get(n, 0);
-            }
-            if is_scalar(n) || tag(n) != 2 || ctor_get(n, 1) != bx(0) { return None; }
-            n = ctor_get(n, 0);
-            for part in ["Basic", "Array", "Data", "Init", "_private"] {
-                if is_scalar(n) || tag(n) != 1 || str_bytes(ctor_get(n, 1)) != part.as_bytes() { return None; }
-                n = ctor_get(n, 0);
-            }
-            return (n == bx(0)).then_some(Bi::ArrayInsert);
+fn core_builtin(n: O) -> Option<Bi> {
+    let n = name_of(n);
+    let (last, mut at) = str_part(n)?;
+    // Components `parts` from `at` outwards, then what they extend.
+    let strip = |mut at, parts: &[&str]| {
+        for part in parts {
+            let (c, pre) = str_part(at)?;
+            if c != part.as_bytes() { return None; }
+            at = pre;
         }
-        let (bi, parents): (_, &[&str]) = match str_bytes(ctor_get(n, 1)) {
-            b"strCore" => (Bi::JsonString, &["Parser", "Json", "Lean"]),
-            b"cmp" => (Bi::NameLexCmp, &["Name", "Lean"]),
-            b"lt" => (Bi::NameLexLt, &["Name", "Lean"]),
-            b"_override" => (Bi::ExprApp, &["app", "Expr", "Lean"]),
-            b"cleanupAnnotations" => (Bi::ExprCleanup, &["Expr", "Lean"]),
-            b"hasFVar" => (Bi::ExprHas { shift: 40, width: 1 }, &["Expr", "Lean"]),
-            b"hasExprMVar" => (Bi::ExprHas { shift: 41, width: 1 }, &["Expr", "Lean"]),
-            b"hasLevelMVar" => (Bi::ExprHas { shift: 42, width: 1 }, &["Expr", "Lean"]),
-            b"hasMVar" => (Bi::ExprHas { shift: 41, width: 2 }, &["Expr", "Lean"]),
-            b"hasLevelParam" => (Bi::ExprHas { shift: 43, width: 1 }, &["Expr", "Lean"]),
-            b"hasLooseBVars" => (Bi::ExprHas { shift: 44, width: 20 }, &["Expr", "Lean"]),
-            b"isBVar" => (Bi::ExprIs(0), &["Expr", "Lean"]),
-            b"isFVar" => (Bi::ExprIs(1), &["Expr", "Lean"]),
-            b"isMVar" => (Bi::ExprIs(2), &["Expr", "Lean"]),
-            b"isSort" => (Bi::ExprIs(3), &["Expr", "Lean"]),
-            b"isConst" => (Bi::ExprIs(4), &["Expr", "Lean"]),
-            b"isApp" => (Bi::ExprIs(5), &["Expr", "Lean"]),
-            b"isLambda" => (Bi::ExprIs(6), &["Expr", "Lean"]),
-            b"isForall" => (Bi::ExprIs(7), &["Expr", "Lean"]),
-            b"isLet" => (Bi::ExprIs(8), &["Expr", "Lean"]),
-            b"isLit" => (Bi::ExprIs(9), &["Expr", "Lean"]),
-            b"isMData" => (Bi::ExprIs(10), &["Expr", "Lean"]),
-            b"isProj" => (Bi::ExprIs(11), &["Expr", "Lean"]),
-            b"isAtomic" => (Bi::ExprIsAtomic, &["Expr", "Lean"]),
-            b"isAppOf" => (Bi::ExprIsAppOf, &["Expr", "Lean"]),
-            b"getAppFn" => (Bi::ExprAppFn { mdata: false }, &["Expr", "Lean"]),
-            b"getAppFn'" => (Bi::ExprAppFn { mdata: true }, &["Expr", "Lean"]),
-            b"getAppNumArgs" => (Bi::ExprAppNumArgs { mdata: false }, &["Expr", "Lean"]),
-            b"getAppNumArgs'" => (Bi::ExprAppNumArgs { mdata: true }, &["Expr", "Lean"]),
-            b"hash" => {
-                let parent = ctor_get(n, 0);
-                if is_scalar(parent) || tag(parent) != 1 { return None; }
-                match str_bytes(ctor_get(parent, 1)) {
-                    b"Expr" => (Bi::ExprHash, &["Expr", "Lean"]),
-                    b"ExprStructEq" => (Bi::ExprHash, &["ExprStructEq", "Lean"]),
-                    _ => return None,
-                }
-            },
-            _ => return None,
-        };
-        for p in parents {
-            n = ctor_get(n, 0);
-            if is_scalar(n) || tag(n) != 1 || str_bytes(ctor_get(n, 1)) != p.as_bytes() { return None; }
-        }
-        (ctor_get(n, 0) == bx(0)).then_some(bi)
+        Some(at)
+    };
+    let anonymous = |at: Ref<'_, crate::views::Name>| matches!(at.view(), NameView::Anonymous);
+    if last == b"_redArg" {
+        let at = strip(n, &["_redArg", "loop", "insertIdx", "Array"])?;
+        let NameView::Num(m) = at.view() else { return None };
+        if m.i().small() != Some(0) { return None; }
+        let at = strip(m.pre(), &["Basic", "Array", "Data", "Init", "_private"])?;
+        return anonymous(at).then_some(Bi::ArrayInsert);
     }
+    let (bi, parents): (_, &[&str]) = match last {
+        b"strCore" => (Bi::JsonString, &["Parser", "Json", "Lean"]),
+        b"cmp" => (Bi::NameLexCmp, &["Name", "Lean"]),
+        b"lt" => (Bi::NameLexLt, &["Name", "Lean"]),
+        b"_override" => (Bi::ExprApp, &["app", "Expr", "Lean"]),
+        b"cleanupAnnotations" => (Bi::ExprCleanup, &["Expr", "Lean"]),
+        b"hasFVar" => (Bi::ExprHas { shift: 40, width: 1 }, &["Expr", "Lean"]),
+        b"hasExprMVar" => (Bi::ExprHas { shift: 41, width: 1 }, &["Expr", "Lean"]),
+        b"hasLevelMVar" => (Bi::ExprHas { shift: 42, width: 1 }, &["Expr", "Lean"]),
+        b"hasMVar" => (Bi::ExprHas { shift: 41, width: 2 }, &["Expr", "Lean"]),
+        b"hasLevelParam" => (Bi::ExprHas { shift: 43, width: 1 }, &["Expr", "Lean"]),
+        b"hasLooseBVars" => (Bi::ExprHas { shift: 44, width: 20 }, &["Expr", "Lean"]),
+        b"isBVar" => (Bi::ExprIs(0), &["Expr", "Lean"]),
+        b"isFVar" => (Bi::ExprIs(1), &["Expr", "Lean"]),
+        b"isMVar" => (Bi::ExprIs(2), &["Expr", "Lean"]),
+        b"isSort" => (Bi::ExprIs(3), &["Expr", "Lean"]),
+        b"isConst" => (Bi::ExprIs(4), &["Expr", "Lean"]),
+        b"isApp" => (Bi::ExprIs(5), &["Expr", "Lean"]),
+        b"isLambda" => (Bi::ExprIs(6), &["Expr", "Lean"]),
+        b"isForall" => (Bi::ExprIs(7), &["Expr", "Lean"]),
+        b"isLet" => (Bi::ExprIs(8), &["Expr", "Lean"]),
+        b"isLit" => (Bi::ExprIs(9), &["Expr", "Lean"]),
+        b"isMData" => (Bi::ExprIs(10), &["Expr", "Lean"]),
+        b"isProj" => (Bi::ExprIs(11), &["Expr", "Lean"]),
+        b"isAtomic" => (Bi::ExprIsAtomic, &["Expr", "Lean"]),
+        b"isAppOf" => (Bi::ExprIsAppOf, &["Expr", "Lean"]),
+        b"getAppFn" => (Bi::ExprAppFn { mdata: false }, &["Expr", "Lean"]),
+        b"getAppFn'" => (Bi::ExprAppFn { mdata: true }, &["Expr", "Lean"]),
+        b"getAppNumArgs" => (Bi::ExprAppNumArgs { mdata: false }, &["Expr", "Lean"]),
+        b"getAppNumArgs'" => (Bi::ExprAppNumArgs { mdata: true }, &["Expr", "Lean"]),
+        b"hash" => {
+            match str_part(at)?.0 {
+                b"Expr" => (Bi::ExprHash, &["Expr", "Lean"]),
+                b"ExprStructEq" => (Bi::ExprHash, &["ExprStructEq", "Lean"]),
+                _ => return None,
+            }
+        },
+        _ => return None,
+    };
+    at = strip(at, parents)?;
+    anonymous(at).then_some(bi)
 }
 
 /// The id of a function the host calls that is not loaded.
@@ -1118,23 +1114,21 @@ impl<H: Host> Rt<H> {
     /// Whether `name` can be a registered primitive, override or specialization of one (`registered_suffixes`), so
     /// that most names skip hashing their whole text.
     fn may_be_registered(&self, name: O) -> bool {
-        unsafe {
-            if is_scalar(name) || self.registered_suffixes.contains(&component_hash(name)) {
+        let name = name_of(name);
+        let registered = |n: Ref<'_, crate::views::Name>| {
+            matches!(n.view(), NameView::Anonymous) || self.registered_suffixes.contains(&component_hash(n))
+        };
+        if registered(name) {
+            return true;
+        }
+        let mut n = name;
+        while let Some(pre) = prefix(n.view()) {
+            if let Some((c, parent)) = str_part(n) && (c == b"_at_" || c.starts_with(b"spec_")) && registered(parent) {
                 return true;
             }
-            let mut n = name;
-            while !is_scalar(n) {
-                if tag(n) == 1 {
-                    let c = str_bytes(ctor_get(n, 1));
-                    let parent = ctor_get(n, 0);
-                    if (c == b"_at_" || c.starts_with(b"spec_")) && (is_scalar(parent) || self.registered_suffixes.contains(&component_hash(parent))) {
-                        return true;
-                    }
-                }
-                n = ctor_get(n, 0);
-            }
-            false
+            n = pre;
         }
+        false
     }
 
     /// Replace the function `name`, whatever its IR, by a primitive (the host's boundary), before the IR
@@ -1196,16 +1190,11 @@ impl<H: Host> Rt<H> {
         }
         // A specialization can name several enclosing specializations. Prefer the narrowest
         // registered seam, including the owner just before its `spec_i` suffix.
-        unsafe {
-            for (i, &(n, _)) in self.name_prefixes.iter().enumerate() {
-                if tag(n) == 1 {
-                    let component = str_bytes(ctor_get(n, 1));
-                    if component == b"_at_" || component.starts_with(b"spec_") {
-                        let (parent, hash) = self.name_prefixes.get(i + 1).copied()
-                            .unwrap_or((bx(0), 0xcbf29ce484222325));
-                        if let Some(o) = self.specialized.get(hash, parent) { return Some(o); }
-                    }
-                }
+        for (i, &(n, _)) in self.name_prefixes.iter().enumerate() {
+            if let Some((component, _)) = str_part(name_of(n)) && (component == b"_at_" || component.starts_with(b"spec_")) {
+                let (parent, hash) = self.name_prefixes.get(i + 1).copied()
+                    .unwrap_or((bx(0), 0xcbf29ce484222325));
+                if let Some(o) = self.specialized.get(hash, parent) { return Some(o); }
             }
         }
         None
