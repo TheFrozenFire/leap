@@ -390,8 +390,6 @@ impl<H: Host> Clone for Kind<H> {
 
 pub struct Fun<H: Host> {
     pub name: O,
-    /// Name-based primitive classification, independent of the declaration's ownership ABI.
-    primitive_builtin: std::sync::OnceLock<Option<Bi>>,
     pub head: Option<Head>,
     pub kind: Kind<H>,
     /// The decoded body, kept for the process.
@@ -404,13 +402,13 @@ pub struct Fun<H: Host> {
 
 impl<H: Host> Fun<H> {
     pub(crate) fn new(name: O, head: Option<Head>, kind: Kind<H>, host: bool) -> Self {
-        Self { name, primitive_builtin: Default::default(), head, kind, code: None, host, native: None }
+        Self { name, head, kind, code: None, host, native: None }
     }
 }
 
 impl<H: Host> Clone for Fun<H> {
     fn clone(&self) -> Self {
-        Self { name: self.name, primitive_builtin: self.primitive_builtin.clone(), head: self.head.clone(),
+        Self { name: self.name, head: self.head.clone(),
             kind: self.kind.clone(), code: self.code, host: self.host, native: self.native }
     }
 }
@@ -476,13 +474,14 @@ unsafe impl<H: Host> Send for SharedFunctions<H> {}
 /// Adding a declaration leaves the much larger imported table in place.
 pub struct Functions<H: Host> {
     imported: std::sync::Arc<ImportedFunctions<H>>,
-    changed: Vec<Option<Box<Fun<H>>>>,
+    changed_bits: Box<[u64]>,
+    changed: FxHashMap<u32, Box<Fun<H>>>,
     added: Vec<Fun<H>>,
 }
 
 impl<H: Host> Functions<H> {
     fn new() -> Self { Self { imported: std::sync::Arc::new(ImportedFunctions { fns: Box::default(), held_names: Vec::new(), shared_heads: Vec::new() }),
-        changed: Vec::new(), added: Vec::new() } }
+        changed_bits: Box::default(), changed: FxHashMap::default(), added: Vec::new() } }
 
     pub(crate) fn finish_imports(&mut self) {
         self.finish(|_, name| !is_scalar(name) && unsafe { !is_persistent(name) });
@@ -516,7 +515,8 @@ impl<H: Host> Functions<H> {
                 shared_heads.push(id as u32);
             }
         }
-        self.changed = (0..fns.len()).map(|_| None).collect();
+        self.changed.clear();
+        self.changed_bits = vec![0u64; fns.len().div_ceil(64)].into_boxed_slice();
         self.imported = std::sync::Arc::new(ImportedFunctions { fns, held_names, shared_heads });
     }
 
@@ -524,18 +524,35 @@ impl<H: Host> Functions<H> {
     /// The imported functions are the first this many.
     pub(crate) fn imported_len(&self) -> usize { self.imported.fns.len() }
 
+    #[inline(always)]
+    fn is_changed(&self, id: usize) -> bool {
+        !self.changed.is_empty() && (self.changed_bits[id >> 6] & (1u64 << (id & 63))) != 0
+    }
+
     /// Give function `id` native code `n`. An imported function of a directory no other runtime shares yet takes it in
     /// the directory itself: loading a library's code then changes no function, and its processes' forks share one
     /// dense array instead of a copy of each function. A shared directory's function takes it as a change of this
     /// runtime's.
     fn set_native(&mut self, id: usize, n: crate::native::NativeFn) {
-        if id < self.imported_len() && self.changed[id].is_none()
+        if id < self.imported_len() && !self.is_changed(id)
             && let Some(imported) = std::sync::Arc::get_mut(&mut self.imported)
         {
             imported.fns[id].native = Some(n);
             return;
         }
         self[id].native = Some(n);
+    }
+
+    /// Give function `id` compiled bytecode `c`, writing directly into the imported directory when unshared so the
+    /// zygote keeps `changed` empty across `absorb_learned` and forked lanes share the compiled entry.
+    fn set_code(&mut self, id: usize, c: &'static Prog) {
+        if id < self.imported_len() && !self.is_changed(id)
+            && let Some(imported) = std::sync::Arc::get_mut(&mut self.imported)
+        {
+            imported.fns[id].code = Some(c);
+            return;
+        }
+        self[id].code = Some(c);
     }
     pub fn is_empty(&self) -> bool { self.imported.fns.is_empty() && self.added.is_empty() }
     pub fn iter(&self) -> impl Iterator<Item = &Fun<H>> {
@@ -562,7 +579,8 @@ impl<H: Host> Functions<H> {
 
     fn install_shared_empty(&mut self, shared: SharedFunctions<H>) {
         assert!(self.imported.fns.is_empty() && self.added.is_empty(), "shared imports require a fresh runtime");
-        self.changed.resize_with(shared.0.fns.len(), || None);
+        self.changed.clear();
+        self.changed_bits = vec![0u64; shared.0.fns.len().div_ceil(64)].into_boxed_slice();
         self.imported = shared.0;
     }
 }
@@ -572,7 +590,15 @@ impl<H: Host> std::ops::Index<usize> for Functions<H> {
     #[inline]
     fn index(&self, id: usize) -> &Fun<H> {
         let n = self.imported_len();
-        if id < n { self.changed[id].as_deref().unwrap_or(&self.imported.fns[id]) } else { &self.added[id - n] }
+        if id < n {
+            if !self.is_changed(id) {
+                &self.imported.fns[id]
+            } else {
+                self.changed[&(id as u32)].as_ref()
+            }
+        } else {
+            &self.added[id - n]
+        }
     }
 }
 
@@ -581,9 +607,14 @@ impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
     fn index_mut(&mut self, id: usize) -> &mut Fun<H> {
         let n = self.imported_len();
         if id < n {
-            if self.changed[id].is_none() { self.changed[id] = Some(Box::new(self.imported.fns[id].clone())); }
-            self.changed[id].as_deref_mut().unwrap()
-        } else { &mut self.added[id - n] }
+            self.changed_bits[id >> 6] |= 1u64 << (id & 63);
+            self.changed
+                .entry(id as u32)
+                .or_insert_with(|| Box::new(self.imported.fns[id].clone()))
+                .as_mut()
+        } else {
+            &mut self.added[id - n]
+        }
     }
 }
 
@@ -890,6 +921,8 @@ pub struct Rt<H: Host> {
     pub categories: Option<CategoryProfile>,
     /// The bodies calls of a function run inline (`None` for one called normally), on first use.
     inline_bodies: FxHashMap<u32, Option<Rc<Code>>>,
+    /// Name-based builtin classification for primitives, cached lazily on first bytecode compile.
+    primitive_builtins: std::cell::RefCell<FxHashMap<u32, Option<Bi>>>,
     /// The IR functions running, innermost last, for the context of a trap.
     pub frames: Vec<u32>,
     /// The live stack at a trap's origin, retained while calls unwind.
@@ -925,7 +958,14 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+    }
+
+    /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
+    pub(crate) fn compact_imported_index(&mut self, saved_names: Option<crate::load::FunctionIndex>) {
+        self.imported_names = saved_names.unwrap_or_else(|| crate::load::FunctionIndex::new_prefix(&self.fns, self.fns.imported_len()));
+        self.by_name = Default::default();
+        self.entry.shrink_to_fit();
     }
 
     /// Share the immutable import directory with a runtime loaded from the same images.
@@ -942,10 +982,12 @@ impl<H: Host> Rt<H> {
     pub fn local_decls(&self) -> LocalDecls {
         let imported = self.fns.imported_len();
         let mut local = LocalDecls::default();
-        for id in 0..self.fns.len() {
+        let mut changed_ids: Vec<u32> = self.fns.changed.keys().copied().collect();
+        changed_ids.sort_unstable();
+        for id in changed_ids.into_iter().map(|i| i as usize).chain(imported..self.fns.len()) {
             let f = &self.fns[id];
             if id < imported {
-                let Some(changed) = self.fns.changed[id].as_deref() else { continue };
+                let Some(changed) = self.fns.changed.get(&(id as u32)).map(Box::as_ref) else { continue };
                 let source = |f: &Fun<H>| f.head.as_ref().map(|h| h.source() as usize);
                 if source(changed) == source(&self.fns.imported.fns[id]) { continue; }
             }
@@ -1250,7 +1292,7 @@ impl<H: Host> Rt<H> {
         // `fun_id` resolves the registered implementation even before a declaration is available.
         // Runtime primitives apply to externs; host replacements apply to both externs and IR.
         if !f.host && unsafe { tag(d) } == 0 { f.kind = Kind::Ir; }
-        f.head = Some(unsafe { Head::new(d) });
+        f.head = Some(unsafe { if is_persistent(d) { Head::from_image(d) } else { Head::new(d) } });
         if let Kind::Prim(_, Own::Typed(sig)) = f.kind
             && let Err(e) = sig.check(f.head.as_ref().unwrap())
         {
@@ -1270,6 +1312,7 @@ impl<H: Host> Rt<H> {
         let native = f.native.take().is_some();
         self.entry[id as usize] = Entry::Slow;
         self.inline_bodies.remove(&id);
+        self.primitive_builtins.borrow_mut().remove(&id);
         self.add_decl(d);
         self.refuse_signature_errors();
         if native { self.link_native(); }
@@ -1328,7 +1371,7 @@ impl<H: Host> Rt<H> {
     /// A locally added or replaced constant whose value this runtime has already computed.
     pub fn has_local_constant_value(&self, f: u32) -> bool {
         let id = f as usize;
-        self.is_constant(f) && (id >= self.fns.imported_len() || self.fns.changed[id].is_some())
+        self.is_constant(f) && (id >= self.fns.imported_len() || self.fns.is_changed(id))
     }
 
     /// A closure of `g` with the owned arguments `args` (the IR's `pap`).
@@ -1475,8 +1518,8 @@ impl<H: Host> Rt<H> {
             && let Some(p) = self.prepared_code(f)
         {
             let c: &'static Prog = Box::leak(Box::new(p));
-            let fun = &mut self.fns[f as usize];
-            fun.code = Some(c);
+            self.fns.set_code(f as usize, c);
+            let fun = &self.fns[f as usize];
             if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
                 self.entry[f as usize] = Entry::Ir(c);
             }
@@ -1491,7 +1534,11 @@ impl<H: Host> Rt<H> {
                 g
             }
         }
-        let head = self.fns[f as usize].head.take().unwrap();
+        let head = {
+            let h = self.fns[f as usize].head.as_ref().unwrap();
+            let _: &DeclHead = h;
+            h.clone()
+        };
         let mut res = Res(self, Vec::new());
         let mut tree = decode_code(&head, &mut res);
         let decoded = std::mem::take(&mut res.1);
@@ -1512,9 +1559,8 @@ impl<H: Host> Rt<H> {
         let lits = if self.prepared.is_some() { crate::prepared::literals(&tree) } else { Vec::new() };
         let bi = |g: u32| self.builtin(g);
         let c: &'static Prog = Box::leak(Box::new(flatten(f, tree, &bi)));
-        let fun = &mut self.fns[f as usize];
-        fun.head = Some(head);
-        fun.code = Some(c);
+        self.fns.set_code(f as usize, c);
+        let fun = &self.fns[f as usize];
         if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
             self.entry[f as usize] = Entry::Ir(c);
         }
@@ -1558,9 +1604,8 @@ impl<H: Host> Rt<H> {
                 self.0.fun_id(name)
             }
         }
-        let head = self.fns[g as usize].head.take().unwrap();
+        let head = self.fns[g as usize].head.as_ref().unwrap().clone();
         let code = decode_code(&head, &mut Res(self));
-        self.fns[g as usize].head = Some(head);
         if calls(&code.body, g) || code.jps.iter().any(|j| calls(&j.body, g)) {
             return None;
         }
@@ -1588,7 +1633,15 @@ impl<H: Host> Rt<H> {
         if h.params.len() > INLINE_ARGS {
             return None;
         }
-        let bi = (*fun.primitive_builtin.get_or_init(|| builtin(&name_string(fun.name))))?;
+        let cached = self.primitive_builtins.borrow().get(&f).copied();
+        let bi = match cached {
+            Some(cached) => cached?,
+            None => {
+                let computed = builtin(&name_string(fun.name));
+                self.primitive_builtins.borrow_mut().insert(f, computed);
+                computed?
+            }
+        };
         // These inline forms implement the corresponding host replacement with the same ownership ABI.
         if fun.host && !bi.for_host() {
             return None;
@@ -1722,9 +1775,11 @@ impl<H: Host> Rt<H> {
         for f in 0..self.fns.len() as u32 {
             let fun = &self.fns[f as usize];
             if !matches!(fun.kind, Kind::Prim(..)) { continue; }
-            fun.primitive_builtin.get_or_init(|| builtin(&name_string(fun.name)));
+            let name = fun.name;
+            self.primitive_builtins.borrow_mut().entry(f).or_insert_with(|| builtin(&name_string(name)));
             self.resolve_primitive_entry(f);
         }
+        self.primitive_builtins.borrow_mut().shrink_to_fit();
     }
 
     fn call_checked(&mut self, f: u32, args: &[u64]) -> R<u64> {
@@ -4979,6 +5034,29 @@ mod tests {
         rt.entry[f as usize] = Entry::Ir(p);
         assert_eq!(rt.call(f, &[17, 25]).unwrap(), 42);
         assert_eq!(rt.stack.top, 0);
+    }
+
+    #[test]
+    fn functions_changed_is_sparse_and_fun_layout_stays_compact() {
+        assert!(std::mem::size_of::<Fun<TestHost>>() <= 96, "Fun<H> grew to {} B", std::mem::size_of::<Fun<TestHost>>());
+        let mut rt = Rt::new(TestHost);
+        let a = ir(&mut rt, "CompactA", 1, vec![], vec![]);
+        let b = ir(&mut rt, "CompactB", 1, vec![], vec![]);
+        rt.fns.finish_imports();
+        rt.compact_imported_index(None);
+        assert!(rt.fns.changed.is_empty());
+        assert!(rt.by_name.is_empty());
+        assert_eq!(rt.find_str("CompactA"), Some(a));
+        assert_eq!(rt.find_str("CompactB"), Some(b));
+        // Updating compiled bytecode in an unshared directory writes in place without populating `changed`.
+        let code = rt.fns[a as usize].code.unwrap();
+        rt.fns.set_code(a as usize, code);
+        assert!(rt.fns.changed.is_empty());
+        // Mutating one imported function only populates that single key in `changed` and its bit.
+        rt.fns[a as usize].code = None;
+        assert_eq!(rt.fns.changed.len(), 1);
+        assert!(rt.fns.is_changed(a as usize));
+        assert!(!rt.fns.is_changed(b as usize));
     }
 
 }

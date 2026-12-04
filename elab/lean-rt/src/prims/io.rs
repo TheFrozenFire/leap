@@ -13,7 +13,9 @@ use super::string::{mk_byte_array, mk_string_from_bytes};
 use super::sys::{io_error_msg, io_ok};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
+use crate::containers::{External, ExternalKind};
 use crate::typed::Erased;
+use crate::view::Opt;
 use std::ffi::{CStr, CString};
 use std::io::Write;
 use std::sync::Arc;
@@ -39,13 +41,86 @@ struct FileStream {
 unsafe impl Send for FileStream {}
 unsafe impl Sync for FileStream {}
 
+// SAFETY (each block of this impl): `fp` is an open stream this value owns (or the process's standard input, never
+// closed), and the buffers passed are as large as the lengths given with them.
 impl FileStream {
-    fn new(fp: *mut libc::FILE, regular: bool) -> FileStream {
-        FileStream { fp, regular }
+    /// The file at `path`, opened with `open(2)` flags `flags` (close-on-exec), as a stream of mode `mode`; else
+    /// `errno`.
+    fn open(path: &CStr, flags: i32, mode: &CStr, regular: bool) -> Result<FileStream, i32> {
+        unsafe {
+            let fd = libc::open(path.as_ptr(), flags | libc::O_CLOEXEC, 0o666);
+            if fd == -1 {
+                return Err(errno());
+            }
+            let fp = libc::fdopen(fd, mode.as_ptr());
+            if fp.is_null() {
+                let error = errno();
+                libc::close(fd);
+                return Err(error);
+            }
+            Ok(FileStream { fp, regular })
+        }
     }
-
-    fn as_ptr(&self) -> *mut libc::FILE {
-        self.fp
+    /// The stream of descriptor `fd`, which it takes, in mode `mode`; not a regular file's.
+    fn of_fd(fd: i32, mode: &CStr) -> FileStream {
+        FileStream { fp: unsafe { libc::fdopen(fd, mode.as_ptr()) }, regular: false }
+    }
+    /// The process's standard input.
+    fn stdin() -> FileStream {
+        FileStream { fp: unsafe { stdin }, regular: false }
+    }
+    /// Write `b`: whether all of it was written, and `errno`.
+    fn write(&self, b: &[u8]) -> (bool, i32) {
+        let m = unsafe { libc::fwrite(b.as_ptr() as *const libc::c_void, 1, b.len(), self.fp) };
+        (m == b.len(), errno())
+    }
+    /// `fflush`: its result and `errno`.
+    fn flush(&self) -> (i32, i32) {
+        (unsafe { libc::fflush(self.fp) }, errno())
+    }
+    /// Read at most `n` bytes into `buf`: whether the stream is at its end (which is cleared), and `errno`.
+    fn read(&self, buf: &mut Vec<u8>, n: usize) -> (bool, i32) {
+        buf.resize(n, 0);
+        unsafe {
+            let m = libc::fread(buf.as_mut_ptr() as *mut libc::c_void, 1, n, self.fp);
+            buf.truncate(m);
+            let eof = m == 0 && libc::feof(self.fp) != 0;
+            if eof {
+                libc::clearerr(self.fp);
+            }
+            (eof, errno())
+        }
+    }
+    /// The next line with its newline, empty at the end (which is cleared), or `errno` of a failed read.
+    fn get_line(&self) -> (Vec<u8>, Option<i32>) {
+        unsafe {
+            let mut line: *mut libc::c_char = std::ptr::null_mut();
+            let mut cap = 0usize;
+            let n = libc::getline(&mut line, &mut cap, self.fp);
+            let bytes = if n > 0 { std::slice::from_raw_parts(line as *const u8, n as usize).to_vec() } else { Vec::new() };
+            libc::free(line as *mut libc::c_void);
+            let failed = (libc::ferror(self.fp) != 0).then(errno);
+            if failed.is_none() && libc::feof(self.fp) != 0 {
+                libc::clearerr(self.fp);
+            }
+            (bytes, failed)
+        }
+    }
+    /// The stream's file descriptor.
+    fn fileno(&self) -> i32 {
+        unsafe { libc::fileno(self.fp) }
+    }
+    /// Seek to the start: the result and `errno`.
+    fn rewind(&self) -> (i32, i32) {
+        (unsafe { libc::fseek(self.fp, 0, libc::SEEK_SET) }, errno())
+    }
+    /// Cut the file at the current position: the result and `errno`.
+    fn truncate(&self) -> (i32, i32) {
+        (unsafe { libc::ftruncate(libc::fileno(self.fp), libc::ftello(self.fp)) }, errno())
+    }
+    /// `flock` of the file with operation `op`: the result and `errno`.
+    fn flock(&self, op: i32) -> (i32, i32) {
+        (unsafe { libc::flock(libc::fileno(self.fp), op) }, errno())
     }
 }
 
@@ -58,14 +133,17 @@ fn on_stream<H: Host, T: Send + 'static>(rt: &mut Rt<H>, fp: &FileStream, f: imp
 
 impl Drop for FileStream {
     fn drop(&mut self) {
-        if !self.fp.is_null() && self.fp != unsafe { stdin } {
-            unsafe { libc::fclose(self.fp) };
+        // SAFETY: the stream this value owns, closed once; the standard input stays open.
+        unsafe {
+            if !self.fp.is_null() && self.fp != stdin {
+                libc::fclose(self.fp);
+            }
         }
     }
 }
 
-fn file_handle(fp: *mut libc::FILE) -> Handle {
-    Handle::File(Arc::new(FileStream::new(fp, false)))
+fn file_handle(stream: FileStream) -> Handle {
+    Handle::File(Arc::new(stream))
 }
 
 unsafe extern "C" {
@@ -292,35 +370,19 @@ fn crt_to_uv(e: i32) -> i32 {
 /// name where the constructor has one.
 pub fn uv_error(code: i32, posix: i32, file: Option<Ref>) -> O {
     let k = kind(code);
-    let details = mk_string(&uv_strerror(code));
-    let name = file.map(|f| f.to_owned().into_raw());
-    unsafe {
-        let e = match k {
-            Kind::Interrupted | Kind::NoFileOrDirectory => {
-                let e = alloc_ctor(k as u8, 2, 4);
-                ctor_set(e, 0, name.unwrap_or_else(|| mk_string("")));
-                ctor_set(e, 1, details);
-                e
-            }
-            Kind::AlreadyExists | Kind::InvalidArgument | Kind::PermissionDenied | Kind::ResourceExhausted | Kind::InappropriateType | Kind::NoSuchThing => {
-                let e = alloc_ctor(k as u8, 2, 4);
-                ctor_set(e, 0, name.map_or(bx(0), some));
-                ctor_set(e, 1, details);
-                e
-            }
-            _ => {
-                if let Some(n) = name {
-                    dec(n);
-                }
-                let e = alloc_ctor(k as u8, 1, 4);
-                ctor_set(e, 0, details);
-                e
-            }
-        };
-        let n = if matches!(k, Kind::AlreadyExists | Kind::InvalidArgument | Kind::PermissionDenied | Kind::ResourceExhausted | Kind::InappropriateType | Kind::NoSuchThing | Kind::Interrupted | Kind::NoFileOrDirectory) { 2 } else { 1 };
-        *(ctor_scalar(e, n, 0) as *mut u32) = posix as u32;
-        e
-    }
+    let details = Obj::string(&uv_strerror(code));
+    let name = file.map(Ref::to_owned);
+    let mut e = match k {
+        Kind::Interrupted | Kind::NoFileOrDirectory => Obj::ctor(k as u8, [name.unwrap_or_else(|| Obj::string("")), details], 4),
+        Kind::AlreadyExists | Kind::InvalidArgument | Kind::PermissionDenied | Kind::ResourceExhausted | Kind::InappropriateType | Kind::NoSuchThing => {
+            let name = name.map_or_else(|| Obj::<Opt<Any>>::none(), Obj::some);
+            Obj::ctor(k as u8, [name.erase(), details], 4)
+        }
+        _ => Obj::ctor(k as u8, [details], 4),
+    };
+    let n = if matches!(k, Kind::AlreadyExists | Kind::InvalidArgument | Kind::PermissionDenied | Kind::ResourceExhausted | Kind::InappropriateType | Kind::NoSuchThing | Kind::Interrupted | Kind::NoFileOrDirectory) { 2 } else { 1 };
+    e.set_scalar_field(n, 0, posix as u32);
+    e.into_raw()
 }
 
 /// `decode_io_error`: the `IO.Error` of `errno` value `e`.
@@ -361,10 +423,6 @@ fn os_fail(file: Option<Ref>) -> R<Obj> {
 fn user_fail(msg: &str) -> R<Obj> {
     Ok(unsafe { Obj::from_raw(io_error_msg(msg)) })
 }
-/// `0` as success, otherwise the error of `errno` about `file`.
-fn status(r: i32, file: Option<Ref>) -> R<Obj> {
-    if r == 0 { unit() } else { os_fail(file) }
-}
 
 /// `s` as a C string, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
 fn c_str(s: Ref) -> Result<CString, R<Obj>> {
@@ -372,13 +430,9 @@ fn c_str(s: Ref) -> Result<CString, R<Obj>> {
 }
 /// `mk_embedded_nul_error`: the error of string `s`, which has a NUL byte, as a C string.
 pub(crate) fn embedded_nul_error(s: Ref) -> O {
-    unsafe {
-        let e = alloc_ctor(Kind::InvalidArgument as u8, 2, 4);
-        ctor_set(e, 0, some(s.to_owned().into_raw()));
-        ctor_set(e, 1, mk_string("string contains NUL bytes"));
-        *(ctor_scalar(e, 2, 0) as *mut u32) = libc::EINVAL as u32;
-        e
-    }
+    let mut e = Obj::ctor(Kind::InvalidArgument as u8, [Obj::<Opt<Any>>::some(s.to_owned()).erase(), Obj::string("string contains NUL bytes")], 4);
+    e.set_scalar_field(2, 0, libc::EINVAL as u32);
+    e.into_raw()
 }
 macro_rules! c_str {
     ($s:expr) => {
@@ -389,19 +443,57 @@ macro_rules! c_str {
     };
 }
 
+/// `s` as a file-system path, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
+fn fs_path(s: Ref<'_>) -> Result<&std::path::Path, R<Obj>> {
+    let text = s.str();
+    if text.as_bytes().contains(&0) { Err(fail(embedded_nul_error(s))) } else { Ok(std::path::Path::new(text)) }
+}
+macro_rules! fs_path {
+    ($s:expr) => {
+        match fs_path($s) {
+            Ok(p) => p,
+            Err(e) => return e,
+        }
+    };
+}
+/// The `errno` value of `e`.
+fn os_code(e: &std::io::Error) -> i32 {
+    e.raw_os_error().unwrap_or(libc::EIO)
+}
+/// Success, or the error of `r`'s `errno` (as `decode_io_error` gives it) about `file`.
+fn io_status(r: std::io::Result<()>, file: Option<Ref>) -> R<Obj> {
+    match r {
+        Ok(()) => unit(),
+        Err(e) => fail(io_error(os_code(&e), file)),
+    }
+}
+/// Success, or the error of `r`'s `errno` (as `decode_uv_error` gives it) about `file`.
+fn uv_status(r: std::io::Result<()>, file: Option<Ref>) -> R<Obj> {
+    match r {
+        Ok(()) => unit(),
+        Err(e) => {
+            let e = os_code(&e);
+            fail(uv_error(-e, e, file))
+        }
+    }
+}
+
 // Handles.
 
-fn wrap(h: Handle) -> O {
-    unsafe fn finalize(data: usize) {
-        drop(unsafe { Box::from_raw(data as *mut Handle) });
-    }
-    unsafe { alloc_external_owned(K_HANDLE, Box::into_raw(Box::new(h)) as usize, finalize) }
+impl ExternalKind for Handle {
+    const KIND: usize = K_HANDLE;
 }
-fn handle<'a>(h: Ref<'a>) -> &'a Handle {
-    unsafe { &*(external_data(h.raw()) as *const Handle) }
+/// An `IO.FS.Handle`.
+type HandleObj = External<Handle>;
+
+fn wrap(h: Handle) -> O {
+    Obj::<HandleObj>::new(h).into_raw()
+}
+fn handle<'a>(h: Ref<'a, HandleObj>) -> &'a Handle {
+    h.get()
 }
 /// The C stream of handle `h`, or the error of a handle that has none (the standard output and error).
-fn stream(h: Ref) -> Result<Arc<FileStream>, R<Obj>> {
+fn stream(h: Ref<HandleObj>) -> Result<Arc<FileStream>, R<Obj>> {
     match handle(h) {
         Handle::File(fp) => Ok(Arc::clone(fp)),
         Handle::Std(_) => Err(fail(io_error(libc::EBADF, None))),
@@ -438,19 +530,7 @@ crate::prim! {
         }
         // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
         let regular = std::fs::metadata(path.str()).map_or(true, |m| m.is_file());
-        let open = move || {
-            let fd = unsafe { libc::open(p.as_ptr(), flags | libc::O_CLOEXEC, 0o666) };
-            if fd == -1 {
-                return Err(errno());
-            }
-            let fp = unsafe { libc::fdopen(fd, fmode.as_ptr()) };
-            if fp.is_null() {
-                let error = errno();
-                unsafe { libc::close(fd) };
-                return Err(error);
-            }
-            Ok(FileStream::new(fp, regular))
-        };
+        let open = move || FileStream::open(&p, flags, fmode, regular);
         let stream = if regular { open() } else { crate::tasks::blocking(rt, open)? };
         match stream {
             Ok(stream) => ok(wrap(Handle::File(Arc::new(stream)))),
@@ -459,7 +539,7 @@ crate::prim! {
     }
 }
 /// Write `b` to handle `h`.
-fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
+fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>, b: &[u8]) -> R<Obj> {
     match handle(h) {
         Handle::Std(fd) => {
             let fd = *fd;
@@ -471,11 +551,8 @@ fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
         }
         Handle::File(fp) => {
             let (fp, b) = (Arc::clone(fp), b.to_vec());
-            let (m, n, e) = on_stream(rt, &Arc::clone(&fp), move || {
-                let m = unsafe { libc::fwrite(b.as_ptr() as *const libc::c_void, 1, b.len(), fp.as_ptr()) };
-                (m, b.len(), errno())
-            })?;
-            if m == n { unit() } else { fail(io_error(e, None)) }
+            let (all, e) = on_stream(rt, &Arc::clone(&fp), move || fp.write(&b))?;
+            if all { unit() } else { fail(io_error(e, None)) }
         }
     }
 }
@@ -488,18 +565,18 @@ pub fn write_process<H: Host>(rt: &mut Rt<H>, fd: i32, b: &[u8]) -> std::io::Res
 }
 crate::prim! {
     /// `IO.FS.Handle.putStr (h : @&) (s : @&)`.
-    pub(crate) fn put_str(rt, h: Ref, s: Ref<crate::view::Str>, _w: Erased) -> Obj {
+    pub(crate) fn put_str(rt, h: Ref<HandleObj>, s: Ref<crate::view::Str>, _w: Erased) -> Obj {
         write_bytes(rt, h, s.bytes())
     }
 }
 crate::prim! {
     /// `IO.FS.Handle.write (h : @&) (b : @&)`.
-    pub(crate) fn write(rt, h: Ref, b: Ref<crate::containers::ByteArray>, _w: Erased) -> Obj {
+    pub(crate) fn write(rt, h: Ref<HandleObj>, b: Ref<crate::containers::ByteArray>, _w: Erased) -> Obj {
         write_bytes(rt, h, b.as_slice())
     }
 }
 crate::prim! {
-    pub(crate) fn flush(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn flush(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         match handle(h) {
             Handle::Std(fd) => {
                 let fd = *fd;
@@ -513,7 +590,7 @@ crate::prim! {
             }
             Handle::File(fp) => {
                 let fp = Arc::clone(fp);
-                let (r, e) = on_stream(rt, &Arc::clone(&fp), move || (unsafe { libc::fflush(fp.as_ptr()) }, errno()))?;
+                let (r, e) = on_stream(rt, &Arc::clone(&fp), move || fp.flush())?;
                 if r == 0 { unit() } else { fail(io_error(e, None)) }
             }
         }
@@ -521,7 +598,7 @@ crate::prim! {
 }
 crate::prim! {
     /// `IO.FS.Handle.read (h : @&) (n : USize)`: at most `n` bytes, none at the end.
-    pub(crate) fn read(rt, h: Ref, n: usize, _w: Erased) -> Obj {
+    pub(crate) fn read(rt, h: Ref<HandleObj>, n: usize, _w: Erased) -> Obj {
         let fp = stream!(h);
         if n == 0 {
             return ok(mk_byte_array(&[]));
@@ -532,15 +609,8 @@ crate::prim! {
             return fail(io_error(libc::ENOMEM, None));
         }
         let (buf, eof, e) = on_stream(rt, &Arc::clone(&fp), move || {
-            let fp = fp.as_ptr();
-            buf.resize(n, 0);
-            let m = unsafe { libc::fread(buf.as_mut_ptr() as *mut libc::c_void, 1, n, fp) };
-            buf.truncate(m);
-            let eof = m == 0 && unsafe { libc::feof(fp) } != 0;
-            if eof {
-                unsafe { libc::clearerr(fp) };
-            }
-            (buf, eof, errno())
+            let (eof, e) = fp.read(&mut buf, n);
+            (buf, eof, e)
         })?;
         if !buf.is_empty() || eof {
             return ok(mk_byte_array(&buf));
@@ -550,21 +620,9 @@ crate::prim! {
 }
 crate::prim! {
     /// `IO.FS.Handle.getLine (h : @&)`: the next line with its newline, empty at the end.
-    pub(crate) fn get_line(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn get_line(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         let fp = stream!(h);
-        let (bytes, failed) = on_stream(rt, &Arc::clone(&fp), move || {
-            let fp = fp.as_ptr();
-            let mut line: *mut libc::c_char = std::ptr::null_mut();
-            let mut cap = 0usize;
-            let n = unsafe { libc::getline(&mut line, &mut cap, fp) };
-            let bytes = if n > 0 { unsafe { std::slice::from_raw_parts(line as *const u8, n as usize) }.to_vec() } else { Vec::new() };
-            unsafe { libc::free(line as *mut libc::c_void) };
-            let failed = (unsafe { libc::ferror(fp) } != 0).then(errno);
-            if failed.is_none() && unsafe { libc::feof(fp) } != 0 {
-                unsafe { libc::clearerr(fp) };
-            }
-            (bytes, failed)
-        })?;
+        let (bytes, failed) = on_stream(rt, &Arc::clone(&fp), move || fp.get_line())?;
         if let Some(e) = failed {
             return fail(io_error(e, None));
         }
@@ -572,42 +630,34 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn is_tty(rt, h: Ref, _w: Erased) -> bool {
+    pub(crate) fn is_tty(rt, h: Ref<HandleObj>, _w: Erased) -> bool {
         let fd = match handle(h) {
             Handle::Std(fd) => *fd,
-            Handle::File(fp) => unsafe { libc::fileno(fp.as_ptr()) },
+            Handle::File(fp) => fp.fileno(),
         };
         Ok(unsafe { libc::isatty(fd) } == 1)
     }
 }
 crate::prim! {
     /// `IO.FS.Handle.rewind (h : @&)`.
-    pub(crate) fn rewind(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn rewind(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         let fp = stream!(h);
-        let (result, error) = on_stream(rt, &Arc::clone(&fp), move || {
-            (unsafe { libc::fseek(fp.as_ptr(), 0, libc::SEEK_SET) }, errno())
-        })?;
+        let (result, error) = on_stream(rt, &Arc::clone(&fp), move || fp.rewind())?;
         if result == 0 { unit() } else { fail(io_error(error, None)) }
     }
 }
 crate::prim! {
     /// `IO.FS.Handle.truncate (h : @&)`: cut the file at the current position.
-    pub(crate) fn truncate(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn truncate(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         let fp = stream!(h);
-        let (result, error) = on_stream(rt, &Arc::clone(&fp), move || {
-            let fp = fp.as_ptr();
-            (unsafe { libc::ftruncate(libc::fileno(fp), libc::ftello(fp)) }, errno())
-        })?;
+        let (result, error) = on_stream(rt, &Arc::clone(&fp), move || fp.truncate())?;
         if result == 0 { unit() } else { fail(io_error(error, None)) }
     }
 }
 /// `flock` of handle `h`'s file with operation `op`: its result and `errno`.
-fn flock<H: Host>(rt: &mut Rt<H>, h: Ref, op: i32) -> Result<(i32, i32), R<Obj>> {
+fn flock<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>, op: i32) -> Result<(i32, i32), R<Obj>> {
     let fp = stream(h)?;
-    let apply = move || {
-        let fd = unsafe { libc::fileno(fp.as_ptr()) };
-        (unsafe { libc::flock(fd, op) }, errno())
-    };
+    let apply = move || fp.flock(op);
     if op & libc::LOCK_NB != 0 || op == libc::LOCK_UN {
         return Ok(apply());
     }
@@ -615,7 +665,7 @@ fn flock<H: Host>(rt: &mut Rt<H>, h: Ref, op: i32) -> Result<(i32, i32), R<Obj>>
 }
 crate::prim! {
     /// `IO.FS.Handle.lock (h : @&) (exclusive)`.
-    pub(crate) fn handle_lock(rt, h: Ref, exclusive: u8, _w: Erased) -> Obj {
+    pub(crate) fn handle_lock(rt, h: Ref<HandleObj>, exclusive: u8, _w: Erased) -> Obj {
         match flock(rt, h, if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) {
             Ok((0, _)) => unit(),
             Ok((_, e)) => fail(io_error(e, None)),
@@ -625,7 +675,7 @@ crate::prim! {
 }
 crate::prim! {
     /// `IO.FS.Handle.tryLock (h : @&) (exclusive)`: whether the lock was taken.
-    pub(crate) fn handle_try_lock(rt, h: Ref, exclusive: u8, _w: Erased) -> Obj {
+    pub(crate) fn handle_try_lock(rt, h: Ref<HandleObj>, exclusive: u8, _w: Erased) -> Obj {
         match flock(rt, h, (if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) | libc::LOCK_NB) {
             Ok((0, _)) => ok(bx(1)),
             Ok((_, e)) if e == libc::EWOULDBLOCK => ok(bx(0)),
@@ -635,7 +685,7 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn handle_unlock(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn handle_unlock(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         match flock(rt, h, libc::LOCK_UN) {
             Ok((0, _)) => unit(),
             Ok((_, e)) => fail(io_error(e, None)),
@@ -650,7 +700,7 @@ fn std_stream<H: Host>(rt: &mut Rt<H>, fd: i32) -> R<Obj> {
     if let Some(s) = &rt.io.streams[fd as usize] {
         return Ok(s.clone());
     }
-    let h = wrap(if fd == 0 { file_handle(unsafe { stdin }) } else { Handle::Std(fd) });
+    let h = wrap(if fd == 0 { file_handle(FileStream::stdin()) } else { Handle::Std(fd) });
     let of_handle = rt.find_str("IO.FS.Stream.ofHandle").ok_or_else(|| crate::interp::Trap("IO.FS.Stream.ofHandle is not loaded".into()))?;
     let s = unsafe { Obj::from_raw(rt.call(of_handle, &[h as u64])? as O) };
     rt.io.streams[fd as usize] = Some(s.clone());
@@ -711,94 +761,65 @@ crate::prim! {
 crate::prim! {
     /// `IO.Prim.setAccessRights (path : @&) (mode : UInt32)`.
     pub(crate) fn chmod(rt, path: Ref, mode: u32, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        status(unsafe { libc::chmod(p.as_ptr(), mode) }, Some(path))
+        use std::os::unix::fs::PermissionsExt;
+        io_status(std::fs::set_permissions(fs_path!(path), std::fs::Permissions::from_mode(mode)), Some(path))
     }
 }
 crate::prim! {
     /// `IO.FS.realPath (path)`: the canonical path, or "no such file" with no details.
     pub(crate) fn real_path(rt, path: Obj, _w: Erased) -> Obj {
         observe(rt, |o| { o.real.insert(absolute(path.borrow().str())); });
-        let p = c_str!(path.borrow());
-        let r = unsafe { libc::realpath(p.as_ptr(), std::ptr::null_mut()) };
-        if r.is_null() {
-            unsafe {
-                let e = alloc_ctor(Kind::NoFileOrDirectory as u8, 2, 4);
-                ctor_set(e, 0, path.into_raw());
-                ctor_set(e, 1, mk_string(""));
-                *(ctor_scalar(e, 2, 0) as *mut u32) = libc::ENOENT as u32;
-                return fail(e);
-            }
-        }
-        let s = mk_string_from_bytes(unsafe { CStr::from_ptr(r) }.to_bytes());
-        unsafe { libc::free(r as *mut libc::c_void) };
-        ok(s)
+        let r = std::fs::canonicalize(fs_path!(path.borrow()));
+        let Ok(r) = r else {
+            let mut e = Obj::ctor(Kind::NoFileOrDirectory as u8, [path, Obj::string("")], 4);
+            e.set_scalar_field(2, 0, libc::ENOENT as u32);
+            return fail(e.into_raw());
+        };
+        ok(mk_string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(r.as_os_str())))
     }
 }
 crate::prim! {
     /// `System.FilePath.readDir (path : @&)`: `IO.FS.DirEntry` { root, fileName } of every entry but `.` and `..`.
     pub(crate) fn read_dir(rt, path: Ref, _w: Erased) -> Obj {
         observe(rt, |o| { o.listed.insert(absolute(path.str())); });
-        let p = c_str!(path);
-        let dp = unsafe { libc::opendir(p.as_ptr()) };
-        if dp.is_null() {
-            return os_fail(Some(path));
-        }
-        let mut entries = Vec::new();
-        loop {
-            let e = unsafe { libc::readdir(dp) };
-            if e.is_null() {
-                break;
-            }
-            let name = unsafe { CStr::from_ptr((*e).d_name.as_ptr()) }.to_bytes();
-            if name == b"." || name == b".." {
-                continue;
-            }
-            unsafe {
-                let entry = alloc_ctor(0, 2, 0);
-                ctor_set(entry, 0, path.to_owned().into_raw());
-                ctor_set(entry, 1, mk_string_from_bytes(name));
-                entries.push(entry);
-            }
-        }
-        unsafe { libc::closedir(dp) };
-        ok(super::array::mk_array(&entries))
+        let dir = match std::fs::read_dir(fs_path!(path)) {
+            Ok(dir) => dir,
+            Err(e) => return fail(io_error(os_code(&e), Some(path))),
+        };
+        // The entries `readdir` gives until its first failure, `.` and `..` left out.
+        let entries = dir.map_while(Result::ok).map(|e| {
+            let name = super::string::string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(e.file_name().as_os_str()));
+            Obj::ctor(0, [path.to_owned(), name.erase()], 0)
+        }).collect::<Vec<_>>();
+        ok(Obj::<crate::view::Array<Any>>::array_of(entries.into_iter()).into_raw())
     }
 }
 /// `IO.FS.SystemTime` { sec : Int, nsec : UInt32 }.
-fn system_time(sec: i64, nsec: i64) -> O {
-    unsafe {
-        let t = alloc_ctor(0, 1, 4);
-        ctor_set(t, 0, super::num::mk_int_i64(sec));
-        *(ctor_scalar(t, 1, 0) as *mut u32) = nsec as u32;
-        t
-    }
+fn system_time(sec: i64, nsec: i64) -> Obj {
+    let mut t = Obj::ctor(0, [Obj::<crate::containers::Int>::of_i64(sec).erase()], 4);
+    t.set_scalar_field(1, 0, nsec as u32);
+    t
 }
 /// `IO.FS.Metadata` { accessed, modified : SystemTime; byteSize, numLinks : UInt64; type : FileType } of `path`,
 /// following a final symbolic link or not.
 fn metadata_of(path: Ref, follow: bool) -> R<Obj> {
-    let p = c_str!(path);
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    let r = unsafe { if follow { libc::stat(p.as_ptr(), &mut st) } else { libc::lstat(p.as_ptr(), &mut st) } };
-    if r != 0 {
-        let e = errno();
-        return fail(uv_error(-e, e, Some(path)));
-    }
-    let ty = match st.st_mode & libc::S_IFMT {
-        libc::S_IFDIR => 0,
-        libc::S_IFREG => 1,
-        libc::S_IFLNK => 2,
-        _ => 3,
+    use std::os::unix::fs::MetadataExt;
+    let p = fs_path!(path);
+    let st = match if follow { std::fs::metadata(p) } else { std::fs::symlink_metadata(p) } {
+        Ok(st) => st,
+        Err(e) => {
+            let e = os_code(&e);
+            return fail(uv_error(-e, e, Some(path)));
+        }
     };
-    unsafe {
-        let md = alloc_ctor(0, 2, 17);
-        ctor_set(md, 0, system_time(st.st_atime, st.st_atime_nsec));
-        ctor_set(md, 1, system_time(st.st_mtime, st.st_mtime_nsec));
-        *(ctor_scalar(md, 2, 0) as *mut u64) = st.st_size as u64;
-        *(ctor_scalar(md, 2, 8) as *mut u64) = st.st_nlink as u64;
-        *ctor_scalar(md, 2, 16) = ty;
-        ok(md)
-    }
+    let t = st.file_type();
+    let ty: u8 = if t.is_dir() { 0 } else if t.is_file() { 1 } else if t.is_symlink() { 2 } else { 3 };
+    let times = [system_time(st.atime(), st.atime_nsec()), system_time(st.mtime(), st.mtime_nsec())];
+    let mut md = Obj::ctor(0, times, 17);
+    md.set_scalar_field(2, 0, st.size());
+    md.set_scalar_field(2, 8, st.nlink());
+    md.set_scalar_field(2, 16, ty);
+    ok(md.into_raw())
 }
 crate::prim! {
     /// `System.FilePath.metadata (path : @&)`.
@@ -816,47 +837,31 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn create_dir(rt, path: Ref, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        status(unsafe { libc::mkdir(p.as_ptr(), 0o777) }, Some(path))
+        io_status(std::fs::create_dir(fs_path!(path)), Some(path))
     }
 }
 crate::prim! {
     pub(crate) fn remove_dir(rt, path: Ref, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        status(unsafe { libc::rmdir(p.as_ptr()) }, Some(path))
+        io_status(std::fs::remove_dir(fs_path!(path)), Some(path))
     }
 }
 crate::prim! {
     /// `IO.FS.rename (old new : @&)`.
     pub(crate) fn rename(rt, from: Ref, to: Ref, _w: Erased) -> Obj {
-        let (f, t) = (c_str!(from), c_str!(to));
-        if unsafe { libc::rename(f.as_ptr(), t.as_ptr()) } == 0 {
-            return unit();
-        }
-        let e = errno();
-        let both = unsafe { Obj::from_raw(mk_string(&format!("{} and/or {}", from.str(), to.str()))) };
-        fail(io_error(e, Some(both.borrow())))
+        let Err(e) = std::fs::rename(fs_path!(from), fs_path!(to)) else { return unit() };
+        let both = Obj::string(&format!("{} and/or {}", from.str(), to.str()));
+        fail(io_error(os_code(&e), Some(both.borrow())))
     }
 }
 crate::prim! {
     /// `IO.FS.hardLink (orig link : @&)`.
     pub(crate) fn hard_link(rt, orig: Ref, link: Ref, _w: Erased) -> Obj {
-        let (o, l) = (c_str!(orig), c_str!(link));
-        if unsafe { libc::link(o.as_ptr(), l.as_ptr()) } == 0 {
-            return unit();
-        }
-        let e = errno();
-        fail(uv_error(-e, e, Some(orig)))
+        uv_status(std::fs::hard_link(fs_path!(orig), fs_path!(link)), Some(orig))
     }
 }
 crate::prim! {
     pub(crate) fn remove_file(rt, path: Ref, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        if unsafe { libc::unlink(p.as_ptr()) } == 0 {
-            return unit();
-        }
-        let e = errno();
-        fail(uv_error(-e, e, Some(path)))
+        uv_status(std::fs::remove_file(fs_path!(path)), Some(path))
     }
 }
 /// `uv_os_tmpdir` joined with libuv's pattern for temporary names: `$TMPDIR/tmp.XXXXXX`, or under `TMP`, `TEMP`,
@@ -883,10 +888,10 @@ crate::prim! {
             let e = errno();
             return fail(uv_error(-e, e, None));
         }
-        let fp = unsafe { libc::fdopen(fd, c"r+".as_ptr()) };
+        let stream = FileStream::of_fd(fd, c"r+");
         unsafe {
             let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, wrap(file_handle(fp)));
+            ctor_set(pair, 0, wrap(file_handle(stream)));
             ctor_set(pair, 1, mk_string_from_bytes(t.as_bytes()));
             ok(pair)
         }
@@ -930,19 +935,17 @@ crate::prim! {
 crate::prim! {
     /// `IO.Process.setCurrentDir (path : @&)`.
     pub(crate) fn set_current_dir(rt, path: Ref, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        status(unsafe { libc::chdir(p.as_ptr()) }, Some(path))
+        io_status(std::env::set_current_dir(fs_path!(path)), Some(path))
     }
 }
 crate::prim! {
     pub(crate) fn get_env(rt, name: Ref, _w: Erased) -> Obj {
-        let n = unsafe { str_bytes(name.raw()) };
-        if n.contains(&0) {
+        if name.str().as_bytes().contains(&0) {
             return Ok(Obj::scalar(0));
         }
         observe(rt, |o| { o.env.insert(name.str().to_owned()); });
         match std::env::var_os(name.str()) {
-            Some(v) => Ok(unsafe { Obj::from_raw(some(mk_string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(v.as_os_str())))) }),
+            Some(v) => Ok(Obj::<crate::view::Opt<Any>>::some(super::string::string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(v.as_os_str())).erase()).erase()),
             None => Ok(Obj::scalar(0)),
         }
     }
@@ -959,7 +962,7 @@ crate::prim! {
     /// `IO.Process.exit (code)`: the process ends, its output flushed.
     pub(crate) fn exit(rt, _t: Erased, code: u8, _w: Erased) -> Obj {
         let _ = std::io::stdout().flush();
-        unsafe { libc::exit(code as i32) }
+        std::process::exit(code as i32)
     }
 }
 crate::prim! {
@@ -1128,7 +1131,7 @@ crate::prim! {
                 if let Some(p) = p {
                     let (theirs, mine, mode) = if fd == 0 { (p[0], p[1], c"w") } else { (p[1], p[0], c"r") };
                     libc::close(theirs);
-                    ours[fd] = wrap(file_handle(libc::fdopen(mine, mode.as_ptr())));
+                    ours[fd] = wrap(file_handle(FileStream::of_fd(mine, mode)));
                 }
             }
             rt.io.children.push((pid as u32, counter));
@@ -1143,7 +1146,11 @@ crate::prim! {
     }
 }
 fn child_pid(ch: Ref) -> u32 {
-    unsafe { *(ctor_scalar(ch.raw(), 3, 0) as *const u32) }
+    ch.scalar_field::<u32>(3, 0)
+}
+/// Whether child `ch` leads a session of its own.
+fn child_setsid(ch: Ref) -> u8 {
+    ch.scalar_field::<u8>(3, 4)
 }
 /// Count the instructions of child `pid`, which has ended.
 fn reaped<H: Host>(rt: &mut Rt<H>, pid: u32) {
@@ -1192,7 +1199,7 @@ crate::prim! {
     /// `Child.kill (cfg : @&) (child : @&)`: `SIGKILL` to the child, or to its session when it leads one.
     pub(crate) fn child_kill(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
         let pid = child_pid(child) as i32;
-        let setsid = unsafe { *ctor_scalar(child.raw(), 3, 4) } != 0;
+        let setsid = child_setsid(child) != 0;
         let r = unsafe { if setsid { libc::killpg(pid, libc::SIGKILL) } else { libc::kill(pid, libc::SIGKILL) } };
         if r == -1 { os_fail(None) } else { unit() }
     }
@@ -1207,18 +1214,10 @@ crate::prim! {
     /// `Child.takeStdin (cfg : @&) (child)`: the child's standard input and the child without it.
     pub(crate) fn take_stdin(rt, _cfg: Ref, child: Obj, _w: Erased) -> Obj {
         let c = child.borrow();
-        unsafe {
-            let rest = alloc_ctor(0, 3, 5);
-            ctor_set(rest, 0, bx(0));
-            ctor_set(rest, 1, c.field(1).to_owned().into_raw());
-            ctor_set(rest, 2, c.field(2).to_owned().into_raw());
-            *(ctor_scalar(rest, 3, 0) as *mut u32) = child_pid(c);
-            *ctor_scalar(rest, 3, 4) = *ctor_scalar(c.raw(), 3, 4);
-            let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, c.field(0).to_owned().into_raw());
-            ctor_set(pair, 1, rest);
-            ok(pair)
-        }
+        let mut rest = Obj::ctor(0, [Obj::scalar(0), c.field(1).to_owned(), c.field(2).to_owned()], 5);
+        rest.set_scalar_field(3, 0, child_pid(c));
+        rest.set_scalar_field(3, 4, child_setsid(c));
+        ok(Obj::ctor(0, [c.field(0).to_owned(), rest], 0).into_raw())
     }
 }
 
@@ -1228,12 +1227,8 @@ crate::prim! {
     /// `Std.Time.Timestamp.now`: { second, nano : Int } since the epoch.
     pub(crate) fn current_time(rt, _w: Erased) -> Obj {
         let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        unsafe {
-            let t = alloc_ctor(0, 2, 0);
-            ctor_set(t, 0, super::num::mk_int_i64(d.as_secs() as i64));
-            ctor_set(t, 1, super::num::mk_int_i64(d.subsec_nanos() as i64));
-            ok(t)
-        }
+        let int = |x: i64| Obj::<crate::containers::Int>::of_i64(x).erase();
+        ok(Obj::ctor(0, [int(d.as_secs() as i64), int(d.subsec_nanos() as i64)], 0).into_raw())
     }
 }
 crate::prim! {
@@ -1250,13 +1245,9 @@ crate::prim! {
 }
 /// `IO.Error.invalidArgument none EINVAL details`.
 pub(crate) fn invalid_argument(details: &str) -> R<Obj> {
-    unsafe {
-        let e = alloc_ctor(Kind::InvalidArgument as u8, 2, 4);
-        ctor_set(e, 0, bx(0));
-        ctor_set(e, 1, mk_string(details));
-        *(ctor_scalar(e, 2, 0) as *mut u32) = libc::EINVAL as u32;
-        fail(e)
-    }
+    let mut e = Obj::ctor(Kind::InvalidArgument as u8, [Obj::scalar(0), Obj::string(details)], 4);
+    e.set_scalar_field(2, 0, libc::EINVAL as u32);
+    fail(e.into_raw())
 }
 /// `x` with three significant digits, as C++ streams print it with `setprecision(3)` (`%.3g`).
 fn three_digits(x: f64) -> String {

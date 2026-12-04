@@ -94,7 +94,7 @@ impl Meta {
                 let modules = self.modules.as_ref().expect("local simp outside a module");
                 let module = modules.current.expect("local simp outside a module");
                 self.environment_generation += 1;
-                self.info.apply_record(&mut self.st.names, r, module, Some(depth));
+                self.info.apply_record(&mut self.st.names, r, module, Some(depth), true);
                 true
             }
             Take::EraseSimp { set, origins, depth } => {

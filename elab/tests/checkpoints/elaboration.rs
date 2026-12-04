@@ -536,3 +536,10 @@ fn let_rec_do_block_uses_parameters() {
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
     assert!(!messages.contains("is not explicitly referenced"), "{messages}");
 }
+
+/// A mutual block declared under the kernel's copies of names another module also declares (`Tree`) refers to its
+/// members by their display names: its `_unsafe_rec` clique builds and kernel-checks.
+#[test]
+fn a_mutual_block_under_copied_names_refers_to_its_members_by_their_copies() {
+    check_project(&[("CompPoly", include_str!("../fixtures/nested_structural_unsafe_rec.lean"))]);
+}

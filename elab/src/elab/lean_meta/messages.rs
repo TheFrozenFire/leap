@@ -5,7 +5,7 @@ use crate::elab::log::{Message, MessageLog, Severity};
 use crate::expr::Expr;
 use lean_rt::interp::R as RuntimeResult;
 use std::rc::{Rc, Weak};
-use lean_rt::view::{Nat, StRef};
+use lean_rt::view::Nat;
 use lean_rt::views as lean;
 
 #[derive(Default, Clone, Copy)]
@@ -295,7 +295,7 @@ impl StructuredMessage {
                 None => format(rt),
             };
             let text = env::State(text? as O);
-            Ok(unsafe { str_ref(text.0) }.to_owned())
+            Ok(text.ref_handle().str().to_owned())
         })();
         formatted.unwrap_or_else(|Trap(error)| error)
     }
@@ -411,7 +411,7 @@ impl StructuredMessage {
         // A wrapped tactic error may be discarded before either reader runs.
         let action = pending.action.prepare(rt)?;
         let out = state::isolated(rt, |rt| pending.force(rt, &action))?;
-        let (data, trees) = unsafe { (env::State::retain(ctor_get(out.0, 0)), info::lean_trees(ctor_get(out.0, 1))) };
+        let (data, trees) = (env::State(out.ref_handle().field(0).to_owned().into_raw()), info::lean_trees(out.ref_handle().field(1).raw()));
         rt.elab().push_lean_info_trees(trees);
         *self.0.borrow_mut() = Diagnostic::Ready(data.clone());
         Ok(data)
@@ -441,18 +441,17 @@ pub(super) enum Caller { Core(O), Command(O) }
 impl Caller {
     pub(super) fn cell(self) -> O { match self { Self::Core(cell) | Self::Command(cell) => cell } }
 
-    /// The caller's state reference, which it owns while the native call runs.
-    fn state(self) -> Ref<'static, StRef<Any>> {
-        // SAFETY: the suspended caller keeps its state reference alive for the native call.
-        unsafe { Ref::from_raw(self.cell()).cast() }
-    }
-
     fn get<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-        let state = self.state().get_owned();
+        // The suspended caller keeps its state reference alive for the native call.
         let log = match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::core_state_messages(rt, unsafe { state.borrow().cast() })?,
-            Self::Command(_) => lean_rt::calls::command_state_messages(rt, state.borrow())?,
+            Self::Core(cell) => {
+                let state = super::boundary::lent_cell::<lean::CoreState>(cell).get_owned();
+                lean_rt::calls::core_state_messages(rt, state.borrow())?
+            }
+            Self::Command(cell) => {
+                let state = super::boundary::lent_cell::<lean::CommandState>(cell).get_owned();
+                lean_rt::calls::command_state_messages(rt, state.borrow())?
+            }
         };
         Ok(env::State(log.into_raw()))
     }
@@ -460,19 +459,22 @@ impl Caller {
     fn set<C: Core>(self, rt: &mut Rt<MetaHost<C>>, log: LeanMessageLog) -> RuntimeResult<()> {
         // SAFETY: the log holds a `MessageLog`.
         let log: Obj<lean::MessageLog> = unsafe { Ref::from_raw(log.0.0).cast() }.to_owned();
-        self.state().take_with(rt, |rt, state| Ok((match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::set_core_messages(rt, unsafe { state.cast() }, log)?.erase(),
-            Self::Command(_) => lean_rt::calls::set_command_messages(rt, state, log)?,
-        }, ())))
+        match self {
+            Self::Core(cell) => super::boundary::lent_cell::<lean::CoreState>(cell).take_with(rt, |rt, state| Ok((lean_rt::calls::set_core_messages(rt, state, log)?, ()))),
+            Self::Command(cell) => super::boundary::lent_cell::<lean::CommandState>(cell).take_with(rt, |rt, state| Ok((lean_rt::calls::set_command_messages(rt, state, log)?, ()))),
+        }
     }
 
     fn get_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-        let state = self.state().get_owned();
         let tasks = match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::core_state_snapshot_tasks(rt, unsafe { state.borrow().cast() })?,
-            Self::Command(_) => lean_rt::calls::command_state_snapshot_tasks(rt, state.borrow())?,
+            Self::Core(cell) => {
+                let state = super::boundary::lent_cell::<lean::CoreState>(cell).get_owned();
+                lean_rt::calls::core_state_snapshot_tasks(rt, state.borrow())?
+            }
+            Self::Command(cell) => {
+                let state = super::boundary::lent_cell::<lean::CommandState>(cell).get_owned();
+                lean_rt::calls::command_state_snapshot_tasks(rt, state.borrow())?
+            }
         };
         Ok(env::State(tasks.into_raw()))
     }
@@ -480,11 +482,10 @@ impl Caller {
     fn set_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>, tasks: LeanSnapshotTasks) -> RuntimeResult<()> {
         // SAFETY: the snapshot tasks are an `Array`.
         let tasks: Obj<lean_rt::view::Array<Any>> = unsafe { Ref::from_raw(tasks.0.0).cast() }.to_owned();
-        self.state().take_with(rt, |rt, state| Ok((match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::set_core_snapshot_tasks(rt, unsafe { state.cast() }, tasks)?.erase(),
-            Self::Command(_) => lean_rt::calls::set_command_snapshot_tasks(rt, state, tasks)?,
-        }, ())))
+        match self {
+            Self::Core(cell) => super::boundary::lent_cell::<lean::CoreState>(cell).take_with(rt, |rt, state| Ok((lean_rt::calls::set_core_snapshot_tasks(rt, state, tasks)?, ()))),
+            Self::Command(cell) => super::boundary::lent_cell::<lean::CommandState>(cell).take_with(rt, |rt, state| Ok((lean_rt::calls::set_command_snapshot_tasks(rt, state, tasks)?, ()))),
+        }
     }
 }
 
@@ -834,7 +835,7 @@ pub(super) fn render_texts<C: Core>(rt: &mut Rt<MetaHost<C>>) {
         let environment = lean.environment.take().expect("an unformatted message keeps its environment");
         let text = environment.with(rt, |rt| rt.call_borrowing(rt.host.fns.messages.text, &[lean.message.0 as u64, bx(0) as u64]));
         let text = match text {
-            Ok(text) => { let text = env::State(text as O); unsafe { str_ref(text.0) }.to_owned() }
+            Ok(text) => env::State(text as O).ref_handle().str().to_owned(),
             Err(Trap(e)) => e,
         };
         m.text.set(text).expect("the message's text is unset");
@@ -845,96 +846,124 @@ pub(super) fn render_texts<C: Core>(rt: &mut Rt<MetaHost<C>>) {
 mod sequence {
     use lean_rt::interp::{R, Trap};
     use lean_rt::obj::*;
-    use super::super::nat;
+    use lean_rt::view::Nat;
+    use lean_rt::views::{self as lean, PersistentArrayNodeView as NodeView};
+
+    type Message = lean::BaseMessage<lean::MessageData>;
+    type Pa<'a> = Ref<'a, lean::PersistentArray<Message>>;
+    type Node<'a> = Ref<'a, lean::PersistentArrayNode<Message>>;
 
     const BRANCH_BITS: usize = 5;
+    const MASK: usize = (1 << BRANCH_BITS) - 1;
 
-    fn size(pa: O) -> R<usize> { nat(unsafe { ctor_get(pa, 2) }, "message log size out of range") }
-    fn tail_offset(pa: O) -> R<usize> { nat(unsafe { ctor_get(pa, 3) }, "message log tail offset out of range") }
-    fn shift(pa: O) -> usize { unsafe { *(ctor_scalar(pa, 4, 0) as *const usize) } }
-    fn children(node: O) -> O { unsafe { ctor_get(node, 0) } }
+    /// `MessageLog` `o`, borrowed.
+    fn log<'a>(o: O) -> Ref<'a, lean::MessageLog> {
+        // SAFETY: the callers lend a `MessageLog`.
+        unsafe { Ref::from_raw(o).cast() }
+    }
 
-    /// Element `i` of a `PersistentArray` (borrowed).
-    fn get(pa: O, i: usize) -> R<O> {
-        unsafe {
-            let offset = tail_offset(pa)?;
-            if i >= offset { return Ok(array_get(ctor_get(pa, 1), i - offset)); }
-            let (mut node, mut shift) = (ctor_get(pa, 0), shift(pa));
-            while tag(node) == 0 {
-                node = array_get(children(node), (i >> shift) & ((1 << BRANCH_BITS) - 1));
-                shift -= BRANCH_BITS;
+    fn small(n: Ref<'_, Nat>, what: &str) -> R<usize> {
+        n.to_machine().ok_or_else(|| Trap(format!("message log {what} out of range")))
+    }
+    fn size(pa: Pa) -> R<usize> { small(pa.size(), "size") }
+    fn tail_offset(pa: Pa) -> R<usize> { small(pa.tail_off(), "tail offset") }
+
+    /// Element `i` of a `PersistentArray`.
+    fn get<'a>(pa: Pa<'a>, i: usize) -> R<Ref<'a, Message>> {
+        let at = |xs: Ref<'a, lean_rt::view::Array<Message>>, i| xs.get(i).ok_or_else(|| Trap("message log index out of range".into()));
+        let offset = tail_offset(pa)?;
+        if i >= offset { return at(pa.tail(), i - offset); }
+        let (mut node, mut shift) = (pa.root(), pa.shift());
+        loop {
+            match node.view() {
+                NodeView::Node(n) => {
+                    node = n.cs().get((i >> shift) & MASK).ok_or_else(|| Trap("message log index out of range".into()))?;
+                    shift -= BRANCH_BITS;
+                }
+                NodeView::Leaf(l) => return at(l.vs(), i & MASK),
             }
-            Ok(array_get(children(node), i & ((1 << BRANCH_BITS) - 1)))
         }
     }
 
-    /// How many leading elements, of the first `limit`, the trees `a` and `b` (borrowed, both at `shift`) share.
-    /// Physically equal subtrees are not visited.
-    fn tree_prefix(a: O, b: O, shift: usize, limit: usize) -> usize {
-        if a == b || limit == 0 { return limit; }
-        unsafe {
-            let (xs, ys) = (children(a), children(b));
-            if tag(a) != 0 {
-                return (0..limit).take_while(|&i| array_get(xs, i) == array_get(ys, i)).count();
+    /// How many leading elements, of the first `limit`, the trees `a` and `b` (both at `shift`) share. Physically
+    /// equal subtrees are not visited.
+    fn tree_prefix(a: Node, b: Node, shift: usize, limit: usize) -> usize {
+        if a.same(b) || limit == 0 { return limit; }
+        match (a.view(), b.view()) {
+            (NodeView::Leaf(x), NodeView::Leaf(y)) => x.vs().iter().zip(y.vs().iter()).take(limit).take_while(|(p, q)| p.same(*q)).count(),
+            (NodeView::Node(x), NodeView::Node(y)) => {
+                let span = 1 << shift;
+                let mut shared = 0;
+                for (p, q) in x.cs().iter().zip(y.cs().iter()) {
+                    let want = (limit - shared).min(span);
+                    if want == 0 { break; }
+                    let got = tree_prefix(p, q, shift - BRANCH_BITS, want);
+                    shared += got;
+                    if got < want { break; }
+                }
+                shared
             }
-            let span = 1 << shift;
-            let mut shared = 0;
-            for i in 0..array_size(xs).min(array_size(ys)) {
-                let want = (limit - shared).min(span);
-                if want == 0 { break; }
-                let got = tree_prefix(array_get(xs, i), array_get(ys, i), shift - BRANCH_BITS, want);
-                shared += got;
-                if got < want { break; }
-            }
-            shared
+            _ => 0,
         }
     }
 
-    /// How many leading elements the `PersistentArray`s `a` and `b` (borrowed) share: subtrees they share physically
-    /// are skipped, so an array grown from another by pushes compares in logarithmic time.
-    fn array_prefix(a: O, b: O) -> R<usize> {
-        if a == b { return size(a); }
+    /// How many leading elements the `PersistentArray`s `a` and `b` share: subtrees they share physically are
+    /// skipped, so an array grown from another by pushes compares in logarithmic time.
+    fn array_prefix(a: Pa, b: Pa) -> R<usize> {
+        if a.same(b) { return size(a); }
         let limit = tail_offset(a)?.min(tail_offset(b)?);
-        let (mut ra, mut sa, mut rb, mut sb) = unsafe { (ctor_get(a, 0), shift(a), ctor_get(b, 0), shift(b)) };
+        let (mut ra, mut sa, mut rb, mut sb) = (a.root(), a.shift(), b.root(), b.shift());
         // The deeper tree's leftmost subtree at the other's height holds the same leading elements.
-        while sa > sb { ra = unsafe { array_get(children(ra), 0) }; sa -= BRANCH_BITS; }
-        while sb > sa { rb = unsafe { array_get(children(rb), 0) }; sb -= BRANCH_BITS; }
+        fn first(n: Node<'_>) -> R<Node<'_>> {
+            match n.view() {
+                NodeView::Node(n) => n.cs().get(0).ok_or_else(|| Trap("an empty message log node".into())),
+                NodeView::Leaf(_) => Err(Trap("a message log leaf above its height".into())),
+            }
+        }
+        while sa > sb { ra = first(ra)?; sa -= BRANCH_BITS; }
+        while sb > sa { rb = first(rb)?; sb -= BRANCH_BITS; }
         let mut shared = if limit == 0 { 0 } else { tree_prefix(ra, rb, sa, limit) };
         if shared < limit { return Ok(shared); }
         let end = size(a)?.min(size(b)?);
-        while shared < end && get(a, shared)? == get(b, shared)? { shared += 1; }
+        while shared < end && get(a, shared)?.same(get(b, shared)?) { shared += 1; }
         Ok(shared)
     }
 
     /// How many of a `MessageLog`'s (borrowed) messages are reported.
-    pub(super) fn reported_len(log: O) -> R<usize> { unsafe { size(ctor_get(log, 0)) } }
+    pub(super) fn reported_len(o: O) -> R<usize> { size(log(o).reported()) }
 
     /// The length of a `MessageLog` (borrowed).
-    pub(super) fn len(log: O) -> R<usize> {
-        unsafe { add_sizes(size(ctor_get(log, 0))?, size(ctor_get(log, 1))?) }
+    pub(super) fn len(o: O) -> R<usize> {
+        let l = log(o);
+        add_sizes(size(l.reported())?, size(l.unreported())?)
     }
 
     fn add_sizes(a: usize, b: usize) -> R<usize> {
         a.checked_add(b).ok_or_else(|| Trap("message log size out of range".into()))
     }
 
+    fn message_of<'a>(l: Ref<'a, lean::MessageLog>, i: usize) -> R<Ref<'a, Message>> {
+        let n = size(l.reported())?;
+        if i < n { get(l.reported(), i) } else { get(l.unreported(), i - n) }
+    }
+
     /// Message `i` of a `MessageLog` (borrowed).
-    pub(super) fn message(log: O, i: usize) -> R<O> {
-        let reported = unsafe { ctor_get(log, 0) };
-        let n = size(reported)?;
-        if i < n { get(reported, i) } else { get(unsafe { ctor_get(log, 1) }, i - n) }
+    pub(super) fn message(o: O, i: usize) -> R<O> {
+        Ok(message_of(log(o), i)?.raw())
     }
 
     /// How many leading messages the logs `a` and `b` (borrowed) share.
     pub(super) fn prefix(a: O, b: O) -> R<usize> {
-        let (ra, rb) = unsafe { (ctor_get(a, 0), ctor_get(b, 0)) };
-        if ra == rb { return add_sizes(size(ra)?, array_prefix(unsafe { ctor_get(a, 1) }, unsafe { ctor_get(b, 1) })?); }
+        let (a, b) = (log(a), log(b));
+        let (ra, rb) = (a.reported(), b.reported());
+        if ra.same(rb) { return add_sizes(size(ra)?, array_prefix(a.unreported(), b.unreported())?); }
         let shared = array_prefix(ra, rb)?;
         if shared < size(ra)? && shared < size(rb)? { return Ok(shared); }
         // One log's reported messages continue in the other's unreported ones (`markAllReported`, say).
+        let len = |l: Ref<'_, lean::MessageLog>| add_sizes(size(l.reported())?, size(l.unreported())?);
         let end = len(a)?.min(len(b)?);
         for i in shared..end {
-            if message(a, i)? != message(b, i)? { return Ok(i); }
+            if !message_of(a, i)?.same(message_of(b, i)?) { return Ok(i); }
         }
         Ok(end)
     }

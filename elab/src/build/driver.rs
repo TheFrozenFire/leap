@@ -541,6 +541,8 @@ fn build_with(
         let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
+        // A lanes build's zygote reads its dependencies' parser entries once, for every lane it forks to share.
+        if lanes.is_some() { cx.ps.compile_modules(&mut src, &cx.export); }
     }
     if let Some(parser_cache) = parser_cache && !toolchain && !restored {
         cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st, first_parser_name, cx.ps);
@@ -1007,6 +1009,9 @@ fn build_with(
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
     std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
     let teardown = crate::instr::count_with_workers();
+    if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
+        super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
+    }
     if recovery::in_lane() || !profiling {
         // The process ends here and the OS reclaims its memory: only shut its kernel worker down rather than walk
         // and free the loaded environment.
@@ -2263,14 +2268,16 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
     let const_refs: Vec<&crate::env::Const> = consts.iter().collect();
     let partial_axioms = super::artifacts::Artifacts::partial_axioms_json(&cx.e.m.st, const_refs.iter().copied(), &v);
     let entries_immutable = regions.as_ref().map(|r| !r.entries.has_mutable_cells);
+    let cold_entries_immutable = regions.as_ref().and_then(|r| r.cold_entries.as_ref().map(|c| !c.has_mutable_cells));
+    let cold_entries_exts = regions.as_ref().map(|r| r.cold_entries_exts.clone());
     let ir_immutable = regions.as_ref().map(|r| !r.ir.has_mutable_cells);
     let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
     let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
-        visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone() };
+        visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
     let artifact = store_artifact(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &data, regions.as_ref(), section)?;
     if regions.is_some() {
-        crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, ir_immutable, ir_exts, ir_decls)?;
+        crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)?;
     }
     cx.export.add(m.to_string(), parse);
     Ok(())
@@ -2579,14 +2586,16 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
     let renames = cx.renamed.get(&(k as u32)).into_iter().flatten().map(|&(stock, ours)| (name(stock), name(ours))).collect();
     let partial_axioms = super::artifacts::Artifacts::partial_axioms_json(&cx.e.m.st, consts.iter().copied(), visibility);
     let entries_immutable = regions.as_ref().map(|r| !r.entries.has_mutable_cells);
+    let cold_entries_immutable = regions.as_ref().and_then(|r| r.cold_entries.as_ref().map(|c| !c.has_mutable_cells));
+    let cold_entries_exts = regions.as_ref().map(|r| r.cold_entries_exts.clone());
     let ir_immutable = regions.as_ref().map(|r| !r.ir.has_mutable_cells);
     let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
     let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
-        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone() };
+        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
     let artifact = store_artifact(cx, k, crate::artifact::Origin::Built, consts, records, &data, regions.as_ref(), kernel)?;
     if regions.is_some() {
-        crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, ir_immutable, ir_exts, ir_decls)?;
+        crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)?;
     }
     Ok(())
 }
@@ -2604,6 +2613,9 @@ fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts
     let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, &records_bytes[..]), (Section::Module, &module_data[..]), (Section::Kernel, &kernel.1[..])];
     if let Some(regions) = regions {
         sections.push((Section::Entries, &regions.entries.bytes));
+        if let Some(cold) = &regions.cold_entries {
+            sections.push((Section::ColdEntries, &cold.bytes));
+        }
         sections.push((Section::Ir, &regions.ir.bytes));
     }
     let hash = crate::artifact::store(&cx.artifacts.dir, &header, &cx.artifacts.manifest(k), &sections).map_err(|e| format!("storing the artifact: {e}"))?;

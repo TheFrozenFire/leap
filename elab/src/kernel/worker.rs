@@ -2221,14 +2221,24 @@ impl ModuleTransaction {
         self.0 = Some((module, checkpoint, kernel.to.checkpoint()));
         Ok(())
     }
+    /// Commit the module. A commit the kernel refuses discards the module there (`commit_module_artifact` rolls it
+    /// back), and the conversion memo goes back with it: the transaction ends either way.
     fn commit(&mut self, kernel: &mut Kernel, provenance: Provenance) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
-        let (module, checkpoint, _) = self.0.take().expect("active module");
-        let section = module.with_kernel(&mut kernel.input, |input, m| input.commit_module_artifact(checkpoint, m, provenance.kernel())).map_err(|e| e.to_string())?;
+        let (module, checkpoint, memo) = self.0.take().expect("active module");
+        let section = match module.with_kernel(&mut kernel.input, |input, m| input.commit_module_artifact(checkpoint, m, provenance.kernel())) {
+            Ok(section) => section,
+            Err(e) => {
+                kernel.to.rollback(memo);
+                release_checking_memory(kernel)?;
+                return Err(e.to_string());
+            }
+        };
         if !in_session() { release_checking_memory(kernel)?; }
         Ok((section.hash, section.bytes))
     }
+    /// Discard the module; one whose commit failed was discarded with it, and has nothing left to roll back.
     fn rollback(&mut self, kernel: &mut Kernel) -> Result<(), String> {
-        let (_, checkpoint, memo) = self.0.take().expect("active module");
+        let Some((_, checkpoint, memo)) = self.0.take() else { return Ok(()) };
         kernel.input.rollback_module_artifact(checkpoint).map_err(|e| e.to_string())?;
         kernel.to.rollback(memo);
         release_checking_memory(kernel)
@@ -3168,5 +3178,25 @@ mod tests {
         assert!(root_kernel.declared(&st, ax.name));
         drop(root_kernel);
         drop(spawner);
+    }
+
+    /// A module the kernel discarded with its refused commit is not rolled back again: the driver's rollback after the
+    /// failure answers like any other, and the kernel takes the next module.
+    #[test]
+    fn a_rollback_after_a_refused_commit_is_answered() {
+        let mut input = Vec::new();
+        for request in [register(4), Request::BeginModule(native(4)), Request::RollbackModule, Request::RollbackModule,
+            Request::BeginModule(native(4)), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut input, &request).unwrap();
+        }
+        let mut kernel = test_kernel();
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        let mut output = output.as_slice();
+        for _ in 0..6 {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            assert!(result.is_ok(), "{result:?}");
+        }
+        assert!(output.is_empty());
     }
 }

@@ -1480,7 +1480,7 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) 
 /// `s_ref` (`Command.State` in a reference) of that Lean code.
 pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &InfoAssignment) -> R<()> {
     let ts = tree_array(&convert(rt, ts, holes)?);
-    super::boundary::lent_cell::<Any>(s_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::push_command_info_trees(rt, st, ts.borrow())?, ())))
+    super::boundary::lent_cell::<lean_rt::views::CommandState>(s_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::push_command_info_trees(rt, st, ts.borrow())?, ())))
 }
 
 /// The trees of a Lean `Array InfoTree` (borrowed).
@@ -1678,7 +1678,7 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
         return Ok(());
     }
     let frozen = tree_array(&convert(rt, &ts, &InfoAssignment::default())?);
-    super::boundary::lent_cell::<Any>(s_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::set_command_info_trees(rt, st, frozen.borrow())?, ())))
+    super::boundary::lent_cell::<lean_rt::views::CommandState>(s_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::set_command_info_trees(rt, st, frozen.borrow())?, ())))
 }
 
 #[cfg(test)]

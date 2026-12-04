@@ -620,18 +620,48 @@ impl ConstantPrefix {
     }
 }
 
+const LOCAL_META_CHUNK: usize = 4096;
+const LOCAL_META_MOD_MASK: u32 = 0x00FF_FFFF;
+const LOCAL_META_EAGER_MOD: u32 = LOCAL_META_MOD_MASK;
+const LOCAL_META_WIDE_LPARAMS: u32 = 0xFF;
+
 #[derive(Clone, Copy)]
 struct LocalMeta {
     name: Name,
-    /// `(mapped_mod_idx, const_idx)` when lazy; `(u32::MAX, 0)` when eager.
-    source: (u32, u32),
-    lparams: u32,
+    /// `const_idx` when lazy; `0` when eager.
+    const_idx: u32,
+    /// Low 24 bits: `mapped_mod_idx` (`LOCAL_META_EAGER_MOD` when eager).
+    /// High 8 bits: `lparams` (`LOCAL_META_WIDE_LPARAMS` when escaped to `wide_lparams`).
+    mod_and_lparams: u32,
+}
+
+impl LocalMeta {
+    #[inline]
+    fn new(name: Name, mod_idx: u32, const_idx: u32, lparams: u32) -> (Self, bool) {
+        assert!(mod_idx <= LOCAL_META_MOD_MASK, "mapped module index {mod_idx} exceeds 24-bit LocalMeta limit");
+        let wide = lparams >= LOCAL_META_WIDE_LPARAMS;
+        let lp = if wide { LOCAL_META_WIDE_LPARAMS } else { lparams };
+        (Self { name, const_idx, mod_and_lparams: mod_idx | (lp << 24) }, wide)
+    }
+
+    #[inline]
+    fn source(self) -> (u32, u32) {
+        let mod_idx = self.mod_and_lparams & LOCAL_META_MOD_MASK;
+        (if mod_idx == LOCAL_META_EAGER_MOD { u32::MAX } else { mod_idx }, self.const_idx)
+    }
+
+    #[inline]
+    fn inline_lparams(self) -> u32 {
+        self.mod_and_lparams >> 24
+    }
 }
 
 #[derive(Default)]
 struct LocalConstants {
     prefix: ConstantPrefix,
-    meta: Vec<LocalMeta>,
+    /// Fixed-size chunks of packed 12-byte `LocalMeta` records (eliminates doubling slack).
+    meta_chunks: Vec<Vec<LocalMeta>>,
+    wide_lparams: rustc_hash::FxHashMap<usize, u32>,
 }
 
 impl LocalConstants {
@@ -644,26 +674,52 @@ impl LocalConstants {
         index
     }
 
+    #[inline]
+    fn push_meta(&mut self, index: usize, name: Name, mod_idx: u32, const_idx: u32, lparams: u32) {
+        let (meta, wide) = LocalMeta::new(name, mod_idx, const_idx, lparams);
+        if wide {
+            self.wide_lparams.insert(index, lparams);
+        }
+        if index % LOCAL_META_CHUNK == 0 {
+            self.meta_chunks.push(Vec::new());
+        }
+        self.meta_chunks[index / LOCAL_META_CHUNK].push(meta);
+    }
+
+    #[inline]
+    fn meta_at(&self, index: usize) -> LocalMeta {
+        self.meta_chunks[index / LOCAL_META_CHUNK][index % LOCAL_META_CHUNK]
+    }
+
     fn push(&mut self, constant: Const) {
-        let meta = LocalMeta { name: constant.name, source: (u32::MAX, 0), lparams: constant.lparams.len() as u32 };
+        let name = constant.name;
+        let lparams = constant.lparams.len() as u32;
         let index = self.reserve_slot();
-        self.meta.push(meta);
+        self.push_meta(index, name, LOCAL_META_EAGER_MOD, 0, lparams);
         self.prefix.slot(index).set(Box::new(constant)).expect("a new constant position");
     }
 
     fn push_lazy(&mut self, name: Name, source: (u32, u32), lparams: u32) {
-        self.reserve_slot();
-        self.meta.push(LocalMeta { name, source, lparams });
+        assert!(source.0 < LOCAL_META_EAGER_MOD, "lazy mapped module index {} exceeds 24-bit LocalMeta limit", source.0);
+        let index = self.reserve_slot();
+        self.push_meta(index, name, source.0, source.1, lparams);
     }
 
     #[inline]
     fn len(&self) -> usize { self.prefix.len }
 
     #[inline]
-    fn name_at(&self, index: usize) -> Name { self.meta[index].name }
+    fn name_at(&self, index: usize) -> Name { self.meta_at(index).name }
 
     #[inline]
-    fn lparam_count(&self, index: usize) -> usize { self.meta[index].lparams as usize }
+    fn lparam_count(&self, index: usize) -> usize {
+        let lp = self.meta_at(index).inline_lparams();
+        if lp == LOCAL_META_WIDE_LPARAMS {
+            self.wide_lparams[&index] as usize
+        } else {
+            lp as usize
+        }
+    }
 
     #[inline]
     fn get_if_decoded(&self, index: usize) -> Option<&Const> {
@@ -673,7 +729,7 @@ impl LocalConstants {
     #[cold]
     #[inline(never)]
     fn decode_value(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store) -> Const {
-        let (mod_idx, const_idx) = self.meta[index].source;
+        let (mod_idx, const_idx) = self.meta_at(index).source();
         assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
         mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st)
     }
@@ -690,7 +746,7 @@ impl LocalConstants {
     #[cold]
     #[inline(never)]
     fn decode_lazy<'a>(&self, index: usize, slot: &'a OnceLock<Box<Const>>, mapped: &[Rc<MappedModule>], st: &Store) -> &'a Const {
-        let (mod_idx, const_idx) = self.meta[index].source;
+        let (mod_idx, const_idx) = self.meta_at(index).source();
         assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
         slot.get_or_init(|| Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st))).as_ref()
     }
@@ -827,10 +883,12 @@ impl<K: Eq + std::hash::Hash, V> LaneCache<K, V> {
 /// O(1) array lookup without hashing, and zero writes into inherited zygote slot pages after `fork()`.
 struct LaneSlotCache<V> {
     pages: std::cell::UnsafeCell<Vec<Option<Box<[*mut V; 512]>>>>,
+    /// The slots filled.
+    filled: std::cell::Cell<usize>,
 }
 
 impl<V> LaneSlotCache<V> {
-    fn new() -> Self { Self { pages: std::cell::UnsafeCell::new(Vec::new()) } }
+    fn new() -> Self { Self { pages: std::cell::UnsafeCell::new(Vec::new()), filled: std::cell::Cell::new(0) } }
 
     #[inline]
     fn get(&self, i: usize) -> Option<&V> {
@@ -865,6 +923,7 @@ impl<V> LaneSlotCache<V> {
             let slot = &mut page[slot_idx];
             if slot.is_null() {
                 *slot = Box::into_raw(val);
+                self.filled.set(self.filled.get() + 1);
             }
             *slot
         };
@@ -917,6 +976,16 @@ pub struct Env {
 }
 
 impl Env {
+    /// The structure census's decoded constants: in the imported table (the zygote's, which a lane inherits), among
+    /// the local constants, and in the lane's own cache; and the bytes of one.
+    pub fn census_decoded(&self) -> ([usize; 3], usize) {
+        let imported = self.imported.decoded.iter().filter(|p| !p.load(Ordering::Relaxed).is_null()).count();
+        let local = self.consts.prefix.chunks.iter().flat_map(|c| c.get().into_iter().flat_map(|c| c.iter())).take(self.consts.prefix.len)
+            .filter(|c| c.get().is_some()).count();
+        let lane = self.lane_decoded.as_ref().map_or(0, |l| l.filled.get());
+        ([imported, local, lane], std::mem::size_of::<Const>())
+    }
+
     pub fn new(consts: Vec<Const>) -> Env {
         let len = consts.iter().map(|c| c.name.0 as usize + 1).max().unwrap_or(0);
         let mut index = crate::name::MapVec::default();
@@ -941,6 +1010,9 @@ impl Env {
 
     /// Enable per-lane side caches for lazy decoding after `fork()` so lanes do not CoW inherited zygote slot arrays.
     pub fn layer_for_lane(&mut self) {
+        for m in &self.mapped {
+            if let Some(memo) = m.memo.borrow_mut().as_mut() { memo.freeze_for_lane(); }
+        }
         self.lane_decoded = Some(LaneSlotCache::new());
         self.lane_wf = Some(LaneCache::new());
         self.lane_structural = Some(LaneCache::new());
@@ -2361,5 +2433,34 @@ mod structural_source_tests {
         assert_eq!(wf3.non_rec, wf_name);
         assert!(env3.wf_lazy.get(&a_name).unwrap().decoded.get().is_none(), "lane wf decode must not write inherited OnceLock");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn local_meta_is_12_bytes_chunked_and_handles_wide_lparams() {
+        assert_eq!(std::mem::size_of::<LocalMeta>(), 12);
+        let mut lc = LocalConstants::default();
+        for i in 0..(LOCAL_META_CHUNK + 17) {
+            let lparams = if i == 3 { 0 } else if i == 5 { 254 } else if i == 7 { 255 } else if i == 9 { 1024 } else { (i % 12) as u32 };
+            lc.push_lazy(Name(i as u32 + 1), ((i % 999) as u32, i as u32), lparams);
+        }
+        assert_eq!(lc.len(), LOCAL_META_CHUNK + 17);
+        assert_eq!(lc.meta_chunks.len(), 2);
+        assert_eq!(lc.name_at(0), Name(1));
+        assert_eq!(lc.lparam_count(3), 0);
+        assert_eq!(lc.lparam_count(5), 254);
+        assert_eq!(lc.lparam_count(7), 255);
+        assert_eq!(lc.lparam_count(9), 1024);
+        assert_eq!(lc.meta_at(LOCAL_META_CHUNK + 16).source(), (((LOCAL_META_CHUNK + 16) % 999) as u32, (LOCAL_META_CHUNK + 16) as u32));
+        lc.push(Const {
+            name: Name(999_999),
+            lparams: (0..300).map(|k| Name(k)).collect(),
+            ty: Expr(0),
+            kind: Kind::Axiom,
+            unsafe_: false,
+        });
+        let eager_idx = lc.len() - 1;
+        assert_eq!(lc.name_at(eager_idx), Name(999_999));
+        assert_eq!(lc.lparam_count(eager_idx), 300);
+        assert_eq!(lc.meta_at(eager_idx).source(), (u32::MAX, 0));
     }
 }

@@ -177,7 +177,7 @@ mod tests {
         let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
         let options = Obj::<lean::Options>::new(Obj::<lean::TreeImpl<lean::Name, lean::DataValue>>::leaf(), false);
         let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::<lean::FileMap>::new(Obj::<Str>::string_of(""), Obj::array_of(std::iter::once(Obj::small(0)))), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
-            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::<Opt<Any>>::none(), traces);
+            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::none(), traces);
         Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), false, false)
     }
 
@@ -199,7 +199,7 @@ mod tests {
             }
             let caches = Obj::<lean::CoreCache>::new(empty(), empty());
             let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
-            let state = rt.new_ref(Obj::<lean::CoreState>::new(z(), Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, messages, z(), Obj::<Array<Any>>::array_of(std::iter::empty())));
+            let state = rt.new_ref(Obj::<lean::CoreState>::new(z(), Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, z(), Obj::<Array<Any>>::array_of(std::iter::empty())));
             let name = Obj::<lean::Name>::of_str("u");
             let param = constructors::mk_level_param(name.clone());
             let succ = constructors::mk_level_succ(rt, param.clone()).unwrap();

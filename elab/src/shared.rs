@@ -194,6 +194,12 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> From<rustc_hash::FxHashMap<K, V>
 }
 
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
+    /// The structure census's entries: the base's (a lane's inherited) and the changes' (a lane's own); and the bytes
+    /// of an entry of each.
+    pub fn census_layers(&self) -> ([usize; 2], [usize; 2]) {
+        ([self.base.len(), self.changes.len()], [std::mem::size_of::<(K, V)>(), std::mem::size_of::<(K, Option<Rc<V>>)>()])
+    }
+
     /// Leave spare buckets for failed lookups before sharing imported metadata.
     pub fn reserve_imported(&mut self) {
         assert!(self.changes.is_empty());
@@ -254,6 +260,63 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &K> { self.iter().map(|(key, _)| key) }
+
+    pub fn len(&self) -> usize { self.len }
+}
+
+/// A set over a [`LayeredMap`]: a lane forked from the zygote inserts into its own layer instead of copying the set.
+#[derive(Clone)]
+pub struct LayeredSet<K>(LayeredMap<K, ()>);
+
+impl<K: Clone + Eq + std::hash::Hash> Default for LayeredSet<K> {
+    fn default() -> Self { Self(LayeredMap::default()) }
+}
+
+impl<K: Clone + Eq + std::hash::Hash> From<rustc_hash::FxHashSet<K>> for LayeredSet<K> {
+    fn from(set: rustc_hash::FxHashSet<K>) -> Self { Self(LayeredMap::from(set.into_iter().map(|k| (k, ())).collect::<rustc_hash::FxHashMap<_, _>>())) }
+}
+
+impl<K: Clone + Eq + std::hash::Hash> LayeredSet<K> {
+    /// Freeze the zygote's entries for a forked lane: inserts go into the lane's own layer.
+    pub fn freeze_for_lane(&mut self) { self.0.freeze_for_lane(); }
+    /// Leave spare buckets for failed lookups before sharing imported metadata.
+    pub fn reserve_imported(&mut self) { self.0.reserve_imported(); }
+    /// Whether `key` was not in the set.
+    pub fn insert(&mut self, key: K) -> bool { self.0.insert(key, ()).is_none() }
+    /// Whether `key` was in the set.
+    pub fn remove(&mut self, key: &K) -> bool { self.0.remove(key).is_some() }
+    #[inline]
+    pub fn contains(&self, key: &K) -> bool { self.0.contains_key(key) }
+    pub fn len(&self) -> usize { self.0.len() }
+    pub fn is_empty(&self) -> bool { self.0.len() == 0 }
+    pub fn iter(&self) -> impl Iterator<Item = &K> { self.0.keys() }
+}
+
+impl<'a, K: Clone + Eq + std::hash::Hash> IntoIterator for &'a LayeredSet<K> {
+    type Item = &'a K;
+    type IntoIter = Box<dyn Iterator<Item = &'a K> + 'a>;
+    fn into_iter(self) -> Self::IntoIter { Box::new(self.iter()) }
+}
+
+impl<K: Clone + Eq + std::hash::Hash> std::iter::Extend<K> for LayeredSet<K> {
+    fn extend<I: IntoIterator<Item = K>>(&mut self, keys: I) {
+        for key in keys { self.insert(key); }
+    }
+}
+
+impl<K: Clone + Eq + std::hash::Hash + serde::Serialize> serde::Serialize for LayeredSet<K> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.len()))?;
+        for key in self.iter() { seq.serialize_element(key)?; }
+        seq.end()
+    }
+}
+
+impl<'de, K: Clone + Eq + std::hash::Hash + serde::Deserialize<'de>> serde::Deserialize<'de> for LayeredSet<K> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        rustc_hash::FxHashSet::<K>::deserialize(deserializer).map(Self::from)
+    }
 }
 
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> std::ops::Index<&K> for LayeredMap<K, V> {

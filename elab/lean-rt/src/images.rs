@@ -14,6 +14,8 @@ pub struct Module {
     pub ir_sig: Option<Region>,
     /// `.olean`, `.olean.server`, `.olean.private`, once loaded.
     olean: OnceLock<[Region; 3]>,
+    /// Cold compiler/LSP `.olean` parts (`Section::ColdEntries`), when separated from `olean`.
+    cold_olean: Option<[Region; 3]>,
     pub path: PathBuf,
     /// For a module whose `.olean` parts are provided and whose IR is the search path's, the image built with that IR:
     /// its private `.olean` part (or, outside the module system, the IR's own `.olean`), once loaded.
@@ -28,6 +30,7 @@ unsafe impl Sync for Module {}
 
 impl Module {
     pub fn mapped_olean(&self) -> Option<[Region; 3]> { self.olean.get().copied() }
+    pub fn mapped_cold_olean(&self) -> Option<[Region; 3]> { self.cold_olean }
 }
 
 /// A module's image made from elsewhere than its `.olean` and `.ir` on the search path (an artifact of our own build):
@@ -36,6 +39,7 @@ impl Module {
 pub struct Provided {
     pub ir: Option<Region>,
     pub olean: [Region; 3],
+    pub cold_olean: Option<[Region; 3]>,
     pub path: PathBuf,
 }
 
@@ -99,6 +103,7 @@ impl Images {
         let _mapping = self.mapped.mapping.lock().unwrap();
         ranges.extend(self.modules().iter().flat_map(|module| {
             std::iter::once(module.ir).chain(module.ir_sig).chain(module.mapped_olean().into_iter().flatten())
+                .chain(module.cold_olean.into_iter().flatten())
                 .chain(module.ir_olean.get().copied())
         }).map(|region| (region.begin, region.begin + region.size)));
         self.generation()
@@ -130,19 +135,20 @@ impl Images {
         let mut directory = ImageEntries::default();
         let mut names = FxHashMap::default();
         for i in range {
-            let parts = self.olean(i)?;
-            for (side, part) in [0, 2].into_iter().enumerate() {
-                let entries = unsafe { ctor_get(parts[part].root, module_data::ENTRIES) };
-                for k in 0..unsafe { array_size(entries) } {
-                    let pair = unsafe { array_get(entries, k) };
-                    let name = unsafe { ctor_get(pair, 0) };
-                    let text = names.entry(NameKey(name)).or_insert_with(|| Arc::from(name_string(name)));
-                    let rows = directory.entry(Arc::clone(text)).or_default();
-                    if rows.last().is_none_or(|r| r.0 != i) {
-                        rows.push((i, [std::ptr::null_mut(); 2]));
+            for parts in [Some(self.olean(i)?), self.modules()[i].cold_olean].into_iter().flatten() {
+                for (side, part) in [0, 2].into_iter().enumerate() {
+                    let entries = unsafe { ctor_get(parts[part].root, module_data::ENTRIES) };
+                    for k in 0..unsafe { array_size(entries) } {
+                        let pair = unsafe { array_get(entries, k) };
+                        let name = unsafe { ctor_get(pair, 0) };
+                        let text = names.entry(NameKey(name)).or_insert_with(|| Arc::from(name_string(name)));
+                        let rows = directory.entry(Arc::clone(text)).or_default();
+                        if rows.last().is_none_or(|r| r.0 != i) {
+                            rows.push((i, [std::ptr::null_mut(); 2]));
+                        }
+                        let slot = &mut rows.last_mut().unwrap().1[side];
+                        if slot.is_null() { *slot = unsafe { ctor_get(pair, 1) }; }
                     }
-                    let slot = &mut rows.last_mut().unwrap().1[side];
-                    if slot.is_null() { *slot = unsafe { ctor_get(pair, 1) }; }
                 }
             }
         }
@@ -194,7 +200,14 @@ impl Images {
                 }
                 module.ir_olean.get().expect("loaded above").root
             };
-            if let Some(es) = Self::entries(root, ext) {
+            let found = Self::entries(root, ext).or_else(|| {
+                if module.ir_provided {
+                    module.cold_olean.and_then(|cold| Self::entries(cold[2].root, ext))
+                } else {
+                    None
+                }
+            });
+            if let Some(es) = found {
                 out.push((i, es));
             }
         }
@@ -250,7 +263,7 @@ impl Images {
         let mut modules = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
-        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], bool)>);
+        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<[Region; 3]>, bool)>);
         let mut stack: Vec<(O, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
             let (ir, ir_sig, path, olean) = match img {
@@ -276,7 +289,7 @@ impl Images {
                             }
                         }
                     };
-                    (ir, ir_sig, path, given.map(|p| (p.olean, p.ir.is_some())))
+                    (ir, ir_sig, path, given.map(|p| (p.olean, p.cold_olean, p.ir.is_some())))
                 }
             };
             // SAFETY: the module's IR image root, its `ModuleData`, which the image keeps.
@@ -290,9 +303,12 @@ impl Images {
                 stack.push((m, None, 0));
             } else {
                 mark_persistent(n);
-                let ir_provided = olean.is_none_or(|(_, provided)| provided);
-                let olean = olean.map(|(parts, _)| parts).map_or_else(OnceLock::new, OnceLock::from);
-                modules.push(Module { name: n, ir, ir_sig, olean, path, ir_olean: OnceLock::new(), ir_provided });
+                let ir_provided = olean.is_none_or(|(_, _, provided)| provided);
+                let (olean, cold_olean) = match olean {
+                    Some((parts, cold, _)) => (OnceLock::from(parts), cold),
+                    None => (OnceLock::new(), None),
+                };
+                modules.push(Module { name: n, ir, ir_sig, olean, cold_olean, path, ir_olean: OnceLock::new(), ir_provided });
             }
         }
         Ok(modules)

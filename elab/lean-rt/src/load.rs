@@ -41,7 +41,7 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     if let Some(p) = &prefix && p.modules == im.modules().len() {
         // Exact hit from another startup search directory (e.g., prebuilt `<toolchain>/startup`).
         if let Some(cache) = &cache {
-            cache.save(&rt, &im, Some(p), p.exports.clone())?;
+            let _ = cache.save(&rt, &im, Some(p), p.exports.clone())?;
         }
         rt.fns.finish_image_imports();
         return Ok((rt, im));
@@ -130,12 +130,13 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         rt.init_origins.push((image, true));
     }
     let exports_vec: Vec<(String, u32)> = exports.into_iter().collect();
-    if let Some(cache) = cache { cache.save(&rt, &im, prefix.as_ref(), exports_vec)?; }
+    let saved_names = if let Some(cache) = cache { cache.save(&rt, &im, prefix.as_ref(), exports_vec)? } else { None };
     if start_fn > 0 {
         rt.fns.finish_imports_from(start_fn);
     } else {
         rt.fns.finish_imports();
     }
+    rt.compact_imported_index(saved_names);
     Ok((rt, im))
 }
 

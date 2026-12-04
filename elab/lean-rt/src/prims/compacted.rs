@@ -8,7 +8,10 @@ use super::sys::io_error_msg;
 use crate::interp::R;
 use crate::obj::*;
 use crate::region::{self, Compactor, Region};
+use crate::containers::{External, ExternalKind};
 use crate::typed::Erased;
+use crate::view::Opt;
+use std::cell::RefCell;
 
 pub const K_COMPACTOR: usize = 205;
 const ALIGN: usize = 1 << 16;
@@ -27,29 +30,33 @@ fn name_hash_raw(n: O) -> u64 {
     if is_scalar(n) { 1723 } else { unsafe { *(ctor_scalar(n, 2, 0) as *const u64) } }
 }
 
-unsafe fn finalize(data: usize) {
-    drop(unsafe { Box::from_raw(data as *mut Compactor) });
+/// A `Compactor` object's value: the image it writes, part by part.
+pub(crate) struct CompactorObj(RefCell<Compactor>);
+impl ExternalKind for CompactorObj {
+    const KIND: usize = K_COMPACTOR;
 }
 
 crate::prim! {
     /// `CompactedRegion.save (fname key data : @&) (depRegions : @&) (prev : Option Compactor) (allowClosures)`: the
     /// next part of `prev`'s image, or the first of a new one at the address `key`'s hash gives; closures only with
     /// `allowClosures`.
-    pub(crate) fn save(rt, _t: Erased, fname: Ref, key: Ref, data: Ref, deps: Ref, prev: Obj, allow_closures: u8, _w: Erased) -> Obj {
+    pub(crate) fn save(rt, _t: Erased, fname: Ref, key: Ref, data: Ref, deps: Ref, prev: Obj<Opt<External<CompactorObj>>>, allow_closures: u8, _w: Erased) -> Obj {
         let path = fname.str().to_string();
-        let compactor = if prev.borrow().is_scalar() {
-            let base = ((name_hash_raw(key.raw()) as usize) % 0x7f00_0000_0000) & !(ALIGN - 1);
-            unsafe { Obj::from_raw(alloc_external_owned(K_COMPACTOR, Box::into_raw(Box::new(Compactor::new(base, regions(deps)))) as usize, finalize)) }
-        } else {
-            prev.borrow().field(0).to_owned()
+        let compactor: Obj<External<CompactorObj>> = match prev.borrow().get() {
+            None => {
+                let base = ((name_hash_raw(key.raw()) as usize) % 0x7f00_0000_0000) & !(ALIGN - 1);
+                Obj::<External<CompactorObj>>::new(CompactorObj(RefCell::new(Compactor::new(base, regions(deps)))))
+            }
+            Some(c) => c.to_owned(),
         };
         drop(prev);
-        let c = unsafe { &mut *(external_data(compactor.borrow().raw()) as *mut Compactor) };
+        let mut c = compactor.borrow().get().0.borrow_mut();
         // A closure is written with its function's name, which the reading process resolves (`read`).
         let names: Vec<O> = if allow_closures != 0 { rt.fns.iter().map(|f| f.name).collect() } else { Vec::new() };
         let mut name_of = |f: usize| names[f];
         let closures: Option<&mut dyn FnMut(usize) -> O> = if allow_closures != 0 { Some(&mut name_of) } else { None };
         let r = c.save(std::path::Path::new(&path), data.raw(), &mut |o| H::ext_value(rt, o).map_err(|crate::interp::Trap(t)| t), closures);
+        drop(c);
         match r {
             Ok(_) => ok(compactor.into_raw()),
             Err(e) => user_fail(format!("failed to write '{path}': {e}")),

@@ -150,7 +150,11 @@ pub(super) fn restore_artifact_from(
     let t0 = crate::instr::count_with_workers();
     super::driver::enter_module(cx, module);
     if load_entries {
-        crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact, output.entries_immutable, output.ir_immutable, output.ir_exts, output.ir_decls).expect("read module entries");
+        crate::elab::lean_meta::install_module_entries(
+            &mut cx.e, module, &artifact, output.entries_immutable,
+            output.cold_entries_immutable, output.cold_entries_exts,
+            output.ir_immutable, output.ir_exts, output.ir_decls,
+        ).expect("read module entries");
     }
     let meta = &mut cx.e.m;
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
@@ -360,6 +364,11 @@ pub(super) struct Zygote<'a> {
 }
 
 impl<'a> Zygote<'a> {
+    /// Append the structure census of the zygote's state to `path`, after `installs` installs.
+    pub(super) fn census(&self, path: &std::path::Path, installs: usize) {
+        super::census::append(path, &self.cx.e.m, &self.cx.ps, "zygote", &installs.to_string());
+    }
+
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
                       held: &'a mut Held, cache: Option<CacheInputs<'a>>) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
@@ -518,6 +527,10 @@ impl<'a> Zygote<'a> {
             }
             if install == Install::Installed {
                 let m = &self.layout.names[k];
+                // Its parser entries, read once here for the processes forked next.
+                let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+                let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
+                self.cx.ps.compile_module(&mut src, &self.cx.export, m);
                 let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
                     "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
                     "after": [format!("{m}/write")], "resource": "zygote"});
@@ -661,7 +674,7 @@ impl<'a> Zygote<'a> {
             let report = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
             let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
-            read += self.cx.ps.read_reported(&mut src, &self.cx.export, m, &report);
+            read += self.cx.ps.read_reported(&mut src, &report);
         }
         if read > 0 { eprintln!("[learned] {read} parser declarations read"); }
     }
