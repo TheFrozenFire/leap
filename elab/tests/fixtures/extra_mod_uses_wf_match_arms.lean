@@ -14,8 +14,8 @@ private def wfIfLowerArms (stmts : List Nat) : StateM Nat (List Nat) := do
   | [] => pure []
   | s :: rest =>
       let s' := [s] ++ (← wfIfStep s)
-      match s with
-      | 0 | 1 | 2 =>
+      match wfIfLabels s with
+      | [] | [0] | [1] =>
         if rest.any (fun r => !(wfIfLabels r).isEmpty) then pure (s' ++ (← wfIfLowerArms rest))
         else pure s'
       | _ => pure (s' ++ (← wfIfLowerArms rest))
