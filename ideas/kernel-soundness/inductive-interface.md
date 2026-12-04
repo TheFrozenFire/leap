@@ -19,6 +19,43 @@ The data for one constructor determine the order of its induction hypotheses: fi
 
 ## Head exposure and field order
 
+The registry is a `List DiscoverAuxEntry` in the pure copy of the signed discovery relation. Its public key is the existing `AuxSpecKey` with `containerOcc : Placement`, `containerSort : Nat`, `rawLevels : List RawUniv` and `abstractedParams : List RawExpr`. Each entry also supplies `specializedCtorBodies : List RawExpr`. A key describes the public occurrence. Internal term trees used to check fields also have free variables and therefore need the open syntax below.
+
+```lean
+inductive BlockRaw (H : Type) where
+  | bound (index : Nat)
+  | free (id : H)
+  | sort (level : H)
+  | const (name : H) (levels : List H)
+  | app (fn arg : BlockRaw H)
+  | lam (dom body : BlockRaw H)
+  | pi (dom body : BlockRaw H)
+  | letE (type value body : BlockRaw H)
+  | proj (owner : H) (field : Nat) (subject : BlockRaw H)
+  | natLit (value : Nat)
+  | strLit (text : String)
+
+abbrev OpenBinder (H : Type) := H × BlockRaw H
+abbrev Member (p : Nat) (r : List DiscoverAuxEntry) := Fin p ⊕ Fin r.length
+
+inductive FieldExit (H : Type) (p : Nat) (r : List DiscoverAuxEntry) where
+  | ordinary
+  | recursive (target : Member p r) (indices : List (BlockRaw H))
+```
+
+`TreeAt index cells e tree` is the structural cell derivation of `Terms/Arena.RawTermDenotes` on these constructors. A bound index or projection field is read at its natural value. A free node reads as the same local ID. For a dependent field the input to the walk is the tree **opened at the preceding field locals**. This makes its free-variable test a test of binding identity even when several locals share an annotation.
+
+Use the following argument order. The pure copy of `Positive.PosWalk` reads projected nodes and levels in `cells` and resolves definition bodies in `rows`. Its reflexive constructor records `TreeAt` at the common endpoint. Its exposure constructor records both endpoint trees, a single `ExposeStep` and the walk from the contractum. Its peel constructor records the original Π node, its two child trees, the capture-avoiding substitution of the fresh free ID into the body, the two checks on the original domain and the `Unannotates` relation to the domain placed in `args`. Use the successful gadget checks to interpret that last relation. A walk alone does not classify the endpoint.
+
+```text
+FieldWalk index (cells : Cells H) (rows : H → Option (RowView H))
+    (Avoid Indep : BlockRaw H → Prop)
+    (start : H) (raw : BlockRaw H) (args : List (OpenBinder H))
+    (stop : H) (tail : BlockRaw H) : Prop
+```
+
+For `.ordinary`, require `Avoid tail ∧ Indep tail`. The presentation is `bindRaw false args tail`. For `.recursive target indices`, require that the spine of `tail` is the constant at the expanded member `target`, at the shared level handles, applied to the parameter locals followed by exactly `indices`. Require the member's index arity, avoidance of the active family slots for each index, and independence from earlier recursive fields. Store the exit alongside this walk even when Rust returns `None` and drops its local list. Those locals still have witnesses in the returned loop derivation.
+
 Use the finite `PosWalk` relation from `Layered/Check/Positive.lean` over the cell and row views. A step at the head contracts a lambda applied to an argument, a let, or a safe predecessor definition with its supplied universe vector. A binder step opens a written Π with a fresh local and records the original domain, its unannotation and the opened body. Project the free locals of a field to positions in the public telescope. An independence test excludes the **earlier recursive positions**; it allows earlier ordinary positions and the field's own opened argument locals in its terminal indices.
 
 On an ordinary exit, retain the clean terminal tree and every domain already peeled. Closing the accumulated argument locals recreates a Π telescope over that tree. Use the definition equality from each exposure in reverse order, under the binders traversed. This gives the conversion between the written field domain and a presentation independent of all earlier recursive fields. On a recursive exit the remaining tree has exactly the active head, the shared universe parameters in order, the shared parameter locals in order, and the prescribed number of target indices. Every target index is active-free and independent of earlier recursive fields. The proof of the typed exchange must apply the stable partition to the *clean presentation*, then transport its relationship with the original field by these conversions. A cleanliness test on the last expression visited does not prove that the original expression was syntactically clean.
@@ -32,6 +69,26 @@ The constructor evidence records typing at each binder and of the complete origi
 For constructor and recursor generation retain the terms of the successful construction in a presentation over the public or private head indices, including their binder annotations. Where a checker result is interpreted in the logical inductive extension, its head rules are those of that stage: families in `F`, families and constructors in `C`, and those plus ruleless recursors in `R₀`. A derivation under unrestricted rules cannot simply be reindexed to one of these rule sets. Derive the generator's restricted typings from its typed operands and the construction of each term, or establish that a projected checker derivation used only the permitted rules. Equality of the physical stores alone supplies no such derivation.
 
 ## Generated operations
+
+```lean
+structure GeneratedMember (H : Type) where
+  name : H
+  universes : List H
+  type : BlockRaw H
+  owner : H
+  nparams : Nat
+  nindices : Nat
+  nmotives : Nat
+  nminors : Nat
+  k : Bool
+  rules : List (H × Nat × BlockRaw H)
+
+abbrev GeneratedPackage (H : Type) := List (GeneratedMember H)
+```
+
+`GenerateViews` is the graph of the following term construction on the opened binder lists. It is indexed by the primary count and registry, the two universe vectors (block and recursor), ordered family and constructor names, per-member index binders, each constructor's return indices, and its fields and walk exits. Its output is a `GeneratedPackage H` ordered by `Sum.elim Fin.val (fun a => p + a.val)` on `Member p r`. Use a fresh local ID when a binder enters a telescope. Results after binding are invariant under a simultaneous renaming of those local IDs. The input equation for opening a recursive shape substitutes the generator's parameter and prior-field locals into the closed shape from the positive walk. The fresh argument binders are taken from the reopened shape, in order. This equation is needed when the checking and generation engines use different local IDs.
+
+In the following equations a list in application position denotes left-associated application; a binder list in Π or λ position denotes `Bind.bindRaw` over the ordered pairs of local ID and annotation. For member `j`, write `Xj` for its index binders and let `zj` have annotation `Fj.{blockLevels} P Xj`. The motive binder `Mj` has annotation `Π Xj zj, Sort elim`. For constructor `c` of `j` with written fields `f` and return indices `is`, its minor binder has annotation `Π f ihBinders, Mj is (c.{blockLevels} P f)`. Take one IH binder at each selected field, with annotation `Π x, Mtarget indices (f[k] x)` in that field's argument context. Member `j`'s recursor has type `Π P M m Xj zj, Mj Xj zj`. Its metadata counts the lengths of those same lists; its universe names are the block's names prefixed by the fresh elimination parameter exactly when large elimination is selected. In the generated group `k` is the result of the singleton, zero-level, single nullary constructor test. Restoration maps this metadata's names, recursor type, rule labels and RHS trees by the same registry. Compare the public output with the installed rows by tree decoding in the return cells, including the actual rule order.
 
 For one rule write `P` for the parameter locals, `M` for the complete ordered list of motive locals, `m` for all minor locals and `f` for the written fields of this constructor. For a selected field at position `j`, let `x` be its argument locals, `i` its target indices at those locals, and `r` the recursor at its target. The two term constructors below use the universe vector of the generated recursor, left-associated application, and abstraction over each named list in its displayed order.
 
