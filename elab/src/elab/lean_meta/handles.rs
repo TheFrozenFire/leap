@@ -1697,7 +1697,7 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
             2 => KVal::Name(native_name(h, v.field(0).raw())),
             3 => KVal::Nat(lean_rt::prims::num::big(v.field(0).raw()).to_biguint().unwrap()),
             4 => KVal::Int(lean_rt::prims::num::int_big(v.field(0).raw())),
-            5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0).raw())?.into()),
+            5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0))?.into()),
             t => return trap(format!("unknown DataValue tag {t}")),
         };
         es.push((native_name(h, k.raw()), val));

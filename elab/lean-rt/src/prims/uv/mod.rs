@@ -17,6 +17,7 @@ pub mod udp;
 
 use crate::interp::{Host, R, Rt, Trap};
 use crate::obj::*;
+use crate::containers::{External, ExternalKind};
 use crate::tasks::Promise;
 use ffi::*;
 use std::cell::{Cell, RefCell};
@@ -133,19 +134,24 @@ pub(crate) trait UvState: Sized + 'static {
     fn handle(&self) -> *mut uv_handle_t;
 }
 
+/// A handle's state as its Lean object owns it: dropping it closes the libuv handle.
+pub(crate) struct Uv<T: UvState>(T);
+impl<T: UvState> Drop for Uv<T> {
+    fn drop(&mut self) {
+        close(self.0.handle());
+    }
+}
+impl<T: UvState> ExternalKind for Uv<T> {
+    const KIND: usize = T::KIND;
+}
+
 /// A Lean object owning a `T` ([`UvState`]).
-pub(crate) struct Handle<T>(std::marker::PhantomData<T>);
+pub(crate) type Handle<T> = External<Uv<T>>;
 
 /// A new handle object owning `state`, which its libuv handle names as its data.
 pub(crate) fn new_handle<T: UvState>(state: T) -> Obj<Handle<T>> {
-    unsafe fn finalize<T: UvState>(data: usize) {
-        // SAFETY: the object's data is the `T` `new_handle` boxed, released once.
-        let state = unsafe { Box::from_raw(data as *mut T) };
-        close(state.handle());
-    }
     let uv = state.handle();
-    // SAFETY: an external object of `T`'s kind owning the boxed state, released by `finalize`.
-    let obj: Obj<Handle<T>> = unsafe { Obj::from_raw(alloc_external_owned(T::KIND, Box::into_raw(Box::new(state)) as usize, finalize::<T>)).cast() };
+    let obj = Obj::<Handle<T>>::new(Uv(state));
     // SAFETY: the handle's data slot names its object, which owns the handle.
     unsafe { uv_handle_set_data(uv, obj.borrow().raw() as *mut _) };
     obj
@@ -154,12 +160,7 @@ pub(crate) fn new_handle<T: UvState>(state: T) -> Obj<Handle<T>> {
 impl<'a, T: UvState> Ref<'a, Handle<T>> {
     /// The handle's state.
     pub(crate) fn state(self) -> &'a T {
-        assert!(self.is_external(), "a libuv handle object");
-        // SAFETY: an external object; its kind says it holds a `T`, which lives while the object does.
-        unsafe {
-            assert_eq!(external_kind(self.raw()), T::KIND, "a libuv handle object of another kind");
-            &*(external_data(self.raw()) as *const T)
-        }
+        &self.get().0
     }
 }
 
