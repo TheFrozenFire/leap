@@ -1218,27 +1218,22 @@ impl std::fmt::Debug for InternalException {
 /// `Entry.global e` or `Entry.scoped ns e`), over all modules in import order: the declaration, and the
 /// namespace a scoped one needs active.
 fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<NameKey, Vec<Entry>> {
+    use lean_rt::views::{KeyedOLeanEntry, ScopedEntry, ScopedEntryView};
     let mut t: FxHashMap<NameKey, Vec<Entry>> = FxHashMap::default();
-    for &(i, [public, private]) in im.extension_entries(ext).unwrap_or_else(|e| panic!("{e}")) {
-        let mut exported = rustc_hash::FxHashSet::default();
-        if !public.is_null() {
-            let es = public;
-            for k in 0..unsafe { array_size(es) } {
-                let e = unsafe { array_get(es, k) };
-                let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
-                exported.insert((NameKey(unsafe { ctor_get(a, 0) }), NameKey(unsafe { ctor_get(a, 1) })));
-            }
-        }
-        if !private.is_null() {
-            let es = private;
-            for k in 0..unsafe { array_size(es) } {
-                let e = unsafe { array_get(es, k) };
-                let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };
-                let (key, decl) = unsafe { (ctor_get(a, 0), ctor_get(a, 1)) };
-                let f = rt.fun_id(decl);
-                let x = exported.contains(&(NameKey(key), NameKey(decl)));
-                t.entry(NameKey(key)).or_default().push((f, ns, i, x));
-            }
+    let key = |e: Ref<'_, KeyedOLeanEntry>| (NameKey(e.key().raw()), NameKey(e.decl_name().raw()));
+    for (i, [public, private]) in im.extension_entries_as::<ScopedEntry<KeyedOLeanEntry>>(ext).unwrap_or_else(|e| panic!("{e}")) {
+        let exported: rustc_hash::FxHashSet<_> = public.iter().flat_map(|es| es.iter()).map(|e| key(match e.view() {
+            ScopedEntryView::Global(g) => g.field0(),
+            ScopedEntryView::Scoped(s) => s.field1(),
+        })).collect();
+        for e in private.iter().flat_map(|es| es.iter()) {
+            let (ns, a) = match e.view() {
+                ScopedEntryView::Global(g) => (None, g.field0()),
+                ScopedEntryView::Scoped(s) => (Some(s.field0().to_string()), s.field1()),
+            };
+            let f = rt.fun_id_of(a.decl_name());
+            let x = exported.contains(&key(a));
+            t.entry(NameKey(a.key().raw())).or_default().push((f, ns, i, x));
         }
     }
     t

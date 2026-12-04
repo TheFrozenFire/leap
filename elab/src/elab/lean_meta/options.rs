@@ -439,7 +439,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     // The records of what Lean code dropped with an environment the caller went back from (`SavedState.restore`) leave
     // before the work, which takes its records in a layer of its own; the engine does not see its constants
     // (`enter_caller`).
-    let env = csref.with_value(rt, |st| st.env().raw());
+    let env = super::boundary::state_env(csref);
     let engine = env::engine_environment(env);
     if engine {
         super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
@@ -451,7 +451,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     super::boundary::decl_ngen_from_core(&mut rt.host, csref)?;
     super::frame::take_macro_scope(state)?;
     // In the environment of the caller's Core state.
-    let env = csref.with_value(rt, |st| st.env().raw());
+    let env = super::boundary::state_env(csref);
     if engine {
         env::select_constants_epoch(rt, env);
     }
@@ -460,8 +460,8 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
     let layer = engine.then(|| super::layers::enter(rt));
-    let depth = super::boundary::core_recursion_depth(ctx.raw());
-    let budget = super::boundary::core_heartbeat_budget(ctx.raw());
+    let depth = super::boundary::core_recursion_depth(ctx);
+    let budget = super::boundary::core_heartbeat_budget(ctx);
     let run = |rt: &mut Rt<MetaHost<C>>| with_native(rt, opts, |rt| {
         let elab = rt.elab();
         let outer_depth = elab.m.replace_recursion_depth(depth);

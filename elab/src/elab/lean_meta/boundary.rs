@@ -495,7 +495,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let key = mctx.keyed_config().key();
     let mark = rt.elab().m.lean_fresh();
     let scope = super::messages::enter(rt, super::messages::Caller::Core(m.csref.raw()));
-    let outer_depth = rt.elab().m.replace_recursion_depth(core_recursion_depth(m.cctx.raw()));
+    let outer_depth = rt.elab().m.replace_recursion_depth(core_recursion_depth(m.cctx));
     rt.host.fresh_marks.push((mark, m.csref.raw(), scope, outer_depth));
     let engine = &mut rt.elab().m;
     let view = engine.enter_view(exported);
@@ -510,8 +510,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
-pub(super) fn core_recursion_depth(ctx: O) -> crate::core::RecursionDepth {
-    let ctx = lent_core_context(ctx);
+pub(super) fn core_recursion_depth(ctx: Ref<'_, lean::CoreContext>) -> crate::core::RecursionDepth {
     let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u32::MAX);
     crate::core::RecursionDepth { current: nat(ctx.curr_rec_depth()), limit: Some(nat(ctx.to_cold().max_rec_depth())) }
 }
@@ -524,8 +523,8 @@ pub(super) fn lent_core_context<'a>(ctx: O) -> Ref<'a, lean::CoreContext> {
 
 /// The heartbeat budget of a Lean call (`Core.Context.Cold.initHeartbeats` and `maxHeartbeats`), which
 /// `withCurrHeartbeats` restarts, as [`crate::core::Core::replace_core_budget`] takes it.
-pub(super) fn core_heartbeat_budget(ctx: O) -> (u64, u64) {
-    let cold = lent_core_context(ctx).to_cold();
+pub(super) fn core_heartbeat_budget(ctx: Ref<'_, lean::CoreContext>) -> (u64, u64) {
+    let cold = ctx.to_cold();
     let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u64::MAX);
     (nat(cold.init_heartbeats()), nat(cold.max_heartbeats()))
 }
@@ -782,7 +781,7 @@ fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, 
     let name = super::syntax::native_name_ref(&mut rt.host, name);
     let info = rt.elab().m.info();
     if info.matchers.contains_key(&name) || info.projections.contains_key(&name) { return Ok(None); }
-    let mut depth = core_recursion_depth(m.cctx.raw());
+    let mut depth = core_recursion_depth(m.cctx);
     if let Err(error) = depth.enter(0) { return io_result(ex_error(rt, error)).map(Some); }
     let label = Obj::<lean_rt::view::Str>::string_of("whnf");
     let checked = check_system_of(rt, label.borrow(), m.cctx, m.csref)?;
