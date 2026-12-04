@@ -50,23 +50,27 @@ pub(crate) enum Op {
 }
 
 impl Op {
-    /// The operation the declaration spelled `text` implements natively.
+    /// The operation the declaration spelled `text` implements natively. The evaluator asks this of every constant
+    /// applied to two arguments, so the `Nat.` prefix rejects most spellings first.
     pub(crate) fn of(text: &str) -> Option<Op> {
-        Some(match text {
-            "Nat.add" => Op::Add,
-            "Nat.sub" => Op::Sub,
-            "Nat.mul" => Op::Mul,
-            "Nat.pow" => Op::Pow,
-            "Nat.div" => Op::Div,
-            "Nat.mod" => Op::Mod,
-            "Nat.gcd" => Op::Gcd,
-            "Nat.beq" => Op::Beq,
-            "Nat.ble" => Op::Ble,
-            "Nat.land" => Op::Land,
-            "Nat.lor" => Op::Lor,
-            "Nat.xor" => Op::Xor,
-            "Nat.shiftLeft" => Op::ShiftLeft,
-            "Nat.shiftRight" => Op::ShiftRight,
+        if !text.as_bytes().starts_with(b"Nat.") {
+            return None;
+        }
+        Some(match &text["Nat.".len()..] {
+            "add" => Op::Add,
+            "sub" => Op::Sub,
+            "mul" => Op::Mul,
+            "pow" => Op::Pow,
+            "div" => Op::Div,
+            "mod" => Op::Mod,
+            "gcd" => Op::Gcd,
+            "beq" => Op::Beq,
+            "ble" => Op::Ble,
+            "land" => Op::Land,
+            "lor" => Op::Lor,
+            "xor" => Op::Xor,
+            "shiftLeft" => Op::ShiftLeft,
+            "shiftRight" => Op::ShiftRight,
             _ => return None,
         })
     }
