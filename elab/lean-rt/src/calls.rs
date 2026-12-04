@@ -2079,6 +2079,72 @@ pub fn command_info_trees<H: Host>(rt: &mut Rt<H>, s: Ref<'_, CommandState>) -> 
     rt.call_stub(344, (s, ))
 }
 
+/// `Leap.runLegacyDo : Leap.FrameSpec → Option Lean.Expr → IO (Leap.Out Lean.Expr)`
+#[inline(always)]
+pub fn run_legacy_do<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, expected: Obj<Opt<Expr>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
+    rt.call_stub(345, (s, expected, field2, ))
+}
+
+/// `Leap.runDoControlInfo : Leap.FrameSpec → IO (Leap.Out Leap.DoControlResult)`
+#[inline(always)]
+pub fn run_do_control_info<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, field1: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<LeapDoControlResult>>>> {
+    rt.call_stub(346, (s, field1, ))
+}
+
+/// `Leap.runDoElem : Leap.FrameSpec → Lean.Elab.Do.Context → Leap.DoBuiltinTable → Lean.Name → Lean.Expr → Nat → Nat → Option (Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab) → Bool → Bool → Bool → IO (Leap.Out Leap.DoElemResult)`
+#[inline(always)]
+pub fn run_do_elem<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, builtins: Obj<SMap<Name, List<KeyedAttributeEntry<Any>>>>, result_name: Obj<Name>, result_type: Obj<Expr>, continuation: Obj<Nat>, index_: Obj<Nat>, selected: Obj<Opt<KeyedAttributeEntry<Any>>>, duplicable: bool, native_builtin: bool, catch_postpone: bool, field11: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<LeapDoElemResult>>>> {
+    rt.call_stub(347, (s, reader, builtins, result_name, result_type, continuation, index_, selected, duplicable, native_builtin, catch_postpone, field11, ))
+}
+
+/// `Leap.runDoMonadApp : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Expr → IO (Leap.Out Lean.Expr)`
+#[inline(always)]
+pub fn run_do_monad_app<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, type_: Obj<Expr>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
+    rt.call_stub(348, (s, reader, type_, field3, ))
+}
+
+/// `Leap.runDoPure : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Expr → Lean.Expr → IO (Leap.Out Lean.Expr)`
+#[inline(always)]
+pub fn run_do_pure<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, type_: Obj<Expr>, value: Obj<Expr>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
+    rt.call_stub(349, (s, reader, type_, value, field4, ))
+}
+
+/// `Leap.runDoBind : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Expr → Lean.Expr → Lean.Expr → Lean.Expr → IO (Leap.Out Lean.Expr)`
+#[inline(always)]
+pub fn run_do_bind<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, a: Obj<Expr>, b: Obj<Expr>, value: Obj<Expr>, cont: Obj<Expr>, field6: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
+    rt.call_stub(350, (s, reader, a, b, value, cont, field6, ))
+}
+
+/// `Leap.doIsPure : Lean.Elab.Do.DoOpsRef → Lean.Expr → Option Lean.Expr`
+#[inline(always)]
+pub fn do_is_pure<H: Host>(rt: &mut Rt<H>, ops: Ref<'_, Any>, value: Obj<Expr>) -> R<Obj<Opt<Expr>>> {
+    rt.call_stub(351, (ops, value, ))
+}
+
+/// `Leap.doElemOverridesBuiltin : Leap.DoBuiltinTable → Lean.Environment → Lean.SyntaxNodeKind → Bool`
+#[inline(always)]
+pub fn do_elem_overrides_builtin<H: Host>(rt: &mut Rt<H>, builtins: Ref<'_, SMap<Name, List<KeyedAttributeEntry<Any>>>>, env: Obj<Any>, kind: Ref<'_, Name>) -> R<bool> {
+    rt.call_stub(352, (builtins, env, kind, ))
+}
+
+/// `Leap.nativeDoReader : Lean.Expr → Lean.Level → Lean.Level → Array Lean.Elab.Do.MutVar → Lean.Expr → Lean.Expr → Nat → Option Nat → Option Nat → Lean.Elab.Do.CodeLiveness → Option Lean.Elab.Do.DoOpsRef → Lean.Elab.Do.Context`
+#[inline(always)]
+pub fn native_do_reader<H: Host>(rt: &mut Rt<H>, m: Obj<Expr>, u: Obj<Level>, v: Obj<Level>, muts: Obj<Array<Any>>, block_type: Obj<Expr>, ret_type: Obj<Expr>, ret_id: Obj<Nat>, break_id: Obj<Opt<Nat>>, continue_id: Obj<Opt<Nat>>, liveness: u8, ops: Ref<'_, Opt<Any>>) -> R<Obj<Any>> {
+    rt.call_stub(353, (m, u, v, muts, block_type, ret_type, ret_id, break_id, continue_id, liveness, ops, ))
+}
+
+/// `Leap.runDoAction : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Elab.Do.DoElabM Lean.Expr → IO (Leap.Out Lean.Expr)`
+#[inline(always)]
+pub fn run_do_action<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, action: Obj<Any>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
+    rt.call_stub(354, (s, reader, action, field3, ))
+}
+
+/// `Leap.runDoReturn : Leap.FrameSpec → Lean.Elab.Do.Context → (Lean.Expr → Lean.Elab.Do.DoElabM Lean.Expr) → Lean.Expr → IO (Leap.Out Lean.Expr)`
+#[inline(always)]
+pub fn run_do_return<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, action: Obj<Any>, value: Obj<Expr>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
+    rt.call_stub(355, (s, reader, action, value, field4, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2426,4 +2492,15 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.freezeLCtxCore", Sig { params: &[<Ref<'static, LocalContext> as Param>::PASS], result: <Obj<LocalContext> as Param>::PASS }),
     ("Leap.substituteInfoTrees", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
     ("Leap.commandInfoTrees", Sig { params: &[<Ref<'static, CommandState> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.runLegacyDo", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
+    ("Leap.runDoControlInfo", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<LeapDoControlResult>>> as Param>::PASS }),
+    ("Leap.runDoElem", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<SMap<Name, List<KeyedAttributeEntry<Any>>>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Opt<KeyedAttributeEntry<Any>>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<LeapDoElemResult>>> as Param>::PASS }),
+    ("Leap.runDoMonadApp", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
+    ("Leap.runDoPure", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
+    ("Leap.runDoBind", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
+    ("Leap.doIsPure", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<Opt<Expr>> as Param>::PASS }),
+    ("Leap.doElemOverridesBuiltin", Sig { params: &[<Ref<'static, SMap<Name, List<KeyedAttributeEntry<Any>>>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Leap.nativeDoReader", Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Level> as Param>::PASS, <Obj<Level> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <u8 as Param>::PASS, <Ref<'static, Opt<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.runDoAction", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
+    ("Leap.runDoReturn", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
 ];

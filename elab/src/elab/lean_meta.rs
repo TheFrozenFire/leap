@@ -10,6 +10,7 @@ mod cbv;
 mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
+pub(in crate::elab) use do_handlers::DoOp;
 mod env;
 pub(crate) mod stock;
 pub(super) use env::State as PreliminaryConstant;
@@ -182,7 +183,7 @@ pub struct MetaHost<C: Core> {
     /// The macro attribute's environment extension and the state used for negative lookups.
     macro_extension: Option<env::State>,
     macro_state: Option<env::State>,
-    do_builtins: Option<env::State>,
+    do_builtins: Option<Obj<DoBuiltins>>,
     /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
     tactics: FxHashMap<NameKey, Vec<Entry>>,
@@ -1072,6 +1073,9 @@ type ForwardedParserEntry = lean_rt::view::Prod<lean_rt::view::Nat, lean_rt::vie
 type TacticConfig<C, T> = fn(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>, Obj<lean_rt::views::Syntax>, Obj<lean_rt::view::List<lean_rt::views::Name>>, bool, lean_rt::typed::Erased)
     -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<lean_rt::views::FrameOut<T>>>>;
 
+/// The builtin `do` element elaborators' table (`Leap.DoBuiltinTable`): by syntax kind, its entries.
+type DoBuiltins = lean_rt::views::SMap<lean_rt::views::Name, lean_rt::view::List<lean_rt::views::KeyedAttributeEntry<Any>>>;
+
 /// A macro's result: its expansion or the exception it threw, with the `MacroM` state it leaves.
 type MacroResult = lean_rt::views::StateResult<lean_rt::views::MacroException, lean_rt::views::MacroState, lean_rt::views::Syntax>;
 
@@ -1862,8 +1866,7 @@ impl<C: Core> Meta<C> {
             rt.host.macro_extension = Some(env::State(attr.borrow().ext().ext().to_env_extension().to_owned().into_raw()));
         }
         let builtins = lean_rt::calls::do_elem_builtin_table(&mut rt, lean_rt::typed::Erased).expect("builtin do elaborator table");
-        rt.host.do_builtins = Some(env::State(io_value(&mut rt, builtins, "builtin do elaborators")
-            .expect("builtin do elaborators").into_raw()));
+        rt.host.do_builtins = Some(io_value(&mut rt, builtins, "builtin do elaborators").expect("builtin do elaborators"));
         let attrs: [(fn(&mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Obj<lean_rt::views::KeyedDeclsAttribute<Any>>>, Table); 4] = [
             (lean_rt::calls::macro_attribute, Table::Macros), (lean_rt::calls::tactic_elab_attribute, Table::Tactics),
             (lean_rt::calls::command_elab_attribute, Table::Commands), (lean_rt::calls::term_elab_attribute, Table::Terms)];

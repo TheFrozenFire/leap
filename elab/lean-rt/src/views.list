@@ -162,3 +162,5 @@ Leap.NativeDiagnostics
 Lean.Macro.Context as MacroContext
 Lean.Macro.State as MacroState
 Lean.Macro.Exception as MacroException
+Leap.DoControlResult
+Leap.DoElemResult

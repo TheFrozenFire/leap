@@ -18,18 +18,13 @@ impl<C: Core> Elab<C> {
             let n = syntax::lean_name_owned(&mut rt.host, name);
             let e = handles::term(&mut rt.host, e);
             let steps = Obj::<Nat>::of_u64(max_steps);
-            lean_rt::calls::run_cbv_simproc(rt, spec.to_owned(), n, e, steps, Erased).map(Obj::erase)
+            lean_rt::calls::run_cbv_simproc(rt, spec, n, e, steps, Erased)
         }, |rt, value| {
-            let (step, rest) = (value.field(0), value.field(1));
-            let done = rest.field(0).unbox() != 0;
-            let cd = rest.field(1).unbox() != 0;
-            let step = if step.is_scalar() {
-                None
-            } else {
-                let p = step.field(0);
-                let e = handles::to_expr(&mut rt.host, p.field(0))?;
-                let h = handles::to_expr(&mut rt.host, p.field(1))?;
-                Some((e, h))
+            let (step, rest) = (value.fst(), value.snd());
+            let (done, cd) = (rest.fst().obj_tag() != 0, rest.snd().obj_tag() != 0);
+            let step = match step.get() {
+                None => None,
+                Some(p) => Some((handles::to_expr(&mut rt.host, p.fst().erase())?, handles::to_expr(&mut rt.host, p.snd().erase())?)),
             };
             Ok((step, done, cd))
         })

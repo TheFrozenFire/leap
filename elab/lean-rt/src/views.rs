@@ -24504,6 +24504,263 @@ impl Obj<MacroException> {
     }
 }
 
+/// `Leap.DoControlResult`
+pub enum LeapDoControlResult {}
+
+impl Shape for LeapDoControlResult {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 28 => { todo.push::<Nat>(o, 0); todo.push::<Array<Name>>(o, 1); Ok(()) }
+            c => Err(format!("a Leap.DoControlResult: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, LeapDoControlResult> {
+    /// `num_regular_exits : Nat`
+    #[inline(always)]
+    pub fn num_regular_exits(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `reassigns : Array Lean.Name`
+    #[inline(always)]
+    pub fn reassigns(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 2, 1) } }
+    /// `breaks : Bool`
+    #[inline(always)]
+    pub fn breaks(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 0) } }
+    /// `continues : Bool`
+    #[inline(always)]
+    pub fn continues(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 1) } }
+    /// `returns_early : Bool`
+    #[inline(always)]
+    pub fn returns_early(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 2) } }
+    /// `no_fallthrough : Bool`
+    #[inline(always)]
+    pub fn no_fallthrough(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 3) } }
+}
+
+impl Obj<LeapDoControlResult> {
+    /// `Leap.DoControlResult.mk`
+    pub fn new(num_regular_exits: Obj<Nat>, reassigns: Obj<Array<Name>>, breaks: bool, continues: bool, returns_early: bool, no_fallthrough: bool) -> Self {
+        let mut o = Obj::ctor::<2>(0, [num_regular_exits.erase(), reassigns.erase()], 4);
+        o.set_scalar_field(2, 0, breaks);
+        o.set_scalar_field(2, 1, continues);
+        o.set_scalar_field(2, 2, returns_early);
+        o.set_scalar_field(2, 3, no_fallthrough);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Leap.DoControlResult.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapDoControlResultMut(Obj<LeapDoControlResult>);
+
+impl LeapDoControlResultMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeapDoControlResult> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeapDoControlResult> { self.0 }
+    /// `num_regular_exits : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_num_regular_exits(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `num_regular_exits : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_num_regular_exits(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `num_regular_exits : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_num_regular_exits<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_num_regular_exits(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `reassigns : Array Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_reassigns(&mut self, v: Obj<Array<Name>>) -> Obj<Array<Name>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `reassigns : Array Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_reassigns(&mut self, f: impl FnOnce(Obj<Array<Name>>) -> Obj<Array<Name>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `reassigns : Array Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_reassigns<E>(mut self, f: impl FnOnce(Obj<Array<Name>>) -> Result<Obj<Array<Name>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_reassigns(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    #[inline(always)]
+    pub fn set_breaks(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 0, v) } }
+    #[inline(always)]
+    pub fn set_continues(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 1, v) } }
+    #[inline(always)]
+    pub fn set_returns_early(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 2, v) } }
+    #[inline(always)]
+    pub fn set_no_fallthrough(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 3, v) } }
+}
+
+impl Obj<LeapDoControlResult> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> LeapDoControlResultMut { LeapDoControlResultMut(self.unshared_obj()) }
+}
+
+/// `Leap.DoElemResult`
+pub enum LeapDoElemResult {}
+
+impl Shape for LeapDoElemResult {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Scalar(1) => Ok(()),
+            Ctor::Heap { tag: 2, objs: 1, size } if size >= 16 => { todo.push::<Expr>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 3, objs: 1, size } if size >= 16 => { todo.push::<KeyedAttributeEntry<Any>>(o, 0); Ok(()) }
+            c => Err(format!("a Leap.DoElemResult: {c}")),
+        }
+    }
+}
+
+/// A `Leap.DoElemResult` by its constructor.
+pub enum LeapDoElemResultView<'a> {
+    Declined,
+    Builtin,
+    Value(LeapDoElemResultValue<'a>),
+    Postponed(LeapDoElemResultPostponed<'a>),
+}
+
+impl<'a> Clone for LeapDoElemResultView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for LeapDoElemResultView<'a> {}
+
+/// A `Leap.DoElemResult.value`.
+pub struct LeapDoElemResultValue<'a>(Ref<'a, LeapDoElemResult>);
+
+impl<'a> Clone for LeapDoElemResultValue<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for LeapDoElemResultValue<'a> {}
+
+impl<'a> LeapDoElemResultValue<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, LeapDoElemResult> { self.0 }
+    /// `expr : Lean.Expr`
+    #[inline(always)]
+    pub fn expr(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+/// A `Leap.DoElemResult.postponed`.
+pub struct LeapDoElemResultPostponed<'a>(Ref<'a, LeapDoElemResult>);
+
+impl<'a> Clone for LeapDoElemResultPostponed<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for LeapDoElemResultPostponed<'a> {}
+
+impl<'a> LeapDoElemResultPostponed<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, LeapDoElemResult> { self.0 }
+    /// `entry : Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab`
+    #[inline(always)]
+    pub fn entry(self) -> Ref<'a, KeyedAttributeEntry<Any>> { unsafe { self.0.obj_field(3, 1, 0) } }
+}
+
+impl<'a> Ref<'a, LeapDoElemResult> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> LeapDoElemResultView<'a> {
+        match self.obj_tag() {
+            0 => LeapDoElemResultView::Declined,
+            1 => LeapDoElemResultView::Builtin,
+            2 => LeapDoElemResultView::Value(LeapDoElemResultValue(self)),
+            3 => LeapDoElemResultView::Postponed(LeapDoElemResultPostponed(self)),
+            t => unreachable!("a Leap.DoElemResult of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<LeapDoElemResult> {
+    /// `Leap.DoElemResult.declined`
+    pub fn declined() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Leap.DoElemResult.builtin`
+    pub fn builtin() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Leap.DoElemResult.value`
+    pub fn value(expr: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [expr.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Leap.DoElemResult.postponed`
+    pub fn postponed(entry: Obj<KeyedAttributeEntry<Any>>) -> Self {
+        let mut o = Obj::ctor::<1>(3, [entry.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Leap.DoElemResult`, owned and exclusive, by its constructor.
+pub enum LeapDoElemResultMut {
+    Declined,
+    Builtin,
+    Value(LeapDoElemResultValueMut),
+    Postponed(LeapDoElemResultPostponedMut),
+}
+
+/// A `Leap.DoElemResult.value`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapDoElemResultValueMut(Obj<LeapDoElemResult>);
+
+impl LeapDoElemResultValueMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeapDoElemResult> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeapDoElemResult> { self.0 }
+    /// `expr : Lean.Expr`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_expr(&mut self, v: Obj<Expr>) -> Obj<Expr> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `expr : Lean.Expr`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_expr(&mut self, f: impl FnOnce(Obj<Expr>) -> Obj<Expr>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `expr : Lean.Expr`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_expr<E>(mut self, f: impl FnOnce(Obj<Expr>) -> Result<Obj<Expr>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_expr(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Leap.DoElemResult.postponed`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapDoElemResultPostponedMut(Obj<LeapDoElemResult>);
+
+impl LeapDoElemResultPostponedMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeapDoElemResult> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeapDoElemResult> { self.0 }
+    /// `entry : Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_entry(&mut self, v: Obj<KeyedAttributeEntry<Any>>) -> Obj<KeyedAttributeEntry<Any>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `entry : Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_entry(&mut self, f: impl FnOnce(Obj<KeyedAttributeEntry<Any>>) -> Obj<KeyedAttributeEntry<Any>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `entry : Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_entry<E>(mut self, f: impl FnOnce(Obj<KeyedAttributeEntry<Any>>) -> Result<Obj<KeyedAttributeEntry<Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_entry(&mut self, v: Obj<KeyedAttributeEntry<Any>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<LeapDoElemResult> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> LeapDoElemResultMut {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); LeapDoElemResultMut::Declined }
+            1 => { drop(self); LeapDoElemResultMut::Builtin }
+            2 => LeapDoElemResultMut::Value(LeapDoElemResultValueMut(self.unshared_obj())),
+            3 => LeapDoElemResultMut::Postponed(LeapDoElemResultPostponedMut(self.unshared_obj())),
+            t => unreachable!("a Leap.DoElemResult of constructor index {t}"),
+        }
+    }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -24846,4 +25103,9 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "_private.Init.Prelude.0.Lean.Macro.State.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
     Layout { name: "Lean.Macro.Exception.error", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.Macro.Exception.unsupportedSyntax", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Leap.DoControlResult.mk", cidx: 0, size: 2, usize: 0, ssize: 4 },
+    Layout { name: "Leap.DoElemResult.declined", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Leap.DoElemResult.builtin", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Leap.DoElemResult.value", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Leap.DoElemResult.postponed", cidx: 3, size: 1, usize: 0, ssize: 0 },
 ];

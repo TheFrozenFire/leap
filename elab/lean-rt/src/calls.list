@@ -343,3 +343,14 @@ Leap.freezeInfoTree as freeze_info_tree
 Leap.freezeLCtxCore as freeze_lctx_core
 Leap.substituteInfoTrees as substitute_info_trees
 Leap.commandInfoTrees as command_info_trees
+Leap.runLegacyDo as run_legacy_do
+Leap.runDoControlInfo as run_do_control_info
+Leap.runDoElem as run_do_elem
+Leap.runDoMonadApp as run_do_monad_app
+Leap.runDoPure as run_do_pure
+Leap.runDoBind as run_do_bind
+Leap.doIsPure as do_is_pure
+Leap.doElemOverridesBuiltin as do_elem_overrides_builtin
+Leap.nativeDoReader as native_do_reader
+Leap.runDoAction as run_do_action
+Leap.runDoReturn as run_do_return
