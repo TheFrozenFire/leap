@@ -606,7 +606,7 @@ theorem input_new_entryPhys {threads : core.num.nonzero.NonZero Usize core.num.n
   obtain ⟨im1, him1, hnew⟩ := bind_eq_ok hnew
   obtain ⟨dg, hdg, hnew⟩ := bind_eq_ok hnew
   simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
-  repeat obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
+  iterate 8 obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
   cases Result.ok_injective hnew
   have hlv : arenaCell t.u.levels (0#u32).val = some .Zero := (terms_new_invariants ht).2.2.2.2 0
   have hsingle : ∀ {P : U32 → Prop}, P 0#u32 → IndexMapOK P im := by
