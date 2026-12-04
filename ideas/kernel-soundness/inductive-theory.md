@@ -212,7 +212,7 @@ Elimination: `I.RecAllowed` is proved by the case split of `recAllowed_of_genera
 
 Fix a registry entry `a` and a constructor `c` of its container member, with `Ξ := params↑ ++ Φ` the opened field telescope of the expanded auxiliary constructor in `X` (written order, private heads), and `Γ_F := I.params.map (.step .refl) ++ allFieldTele .here Level.param .var (.inr a) c` (MT/Defs.lean:810-812), the container constructor's positional field telescope at the entry's levels and parameters in the stage world. Write `e^ := extMap e` for the extended stage map (instance 3 at `k = p + r`).
 
-**S1 (a specialized member reads as an instantiation).** Let `SpecializeMember P psC us ds stored specialized` (inductive interface). Let `y` be a reading of `stored`, closed over the universe parameters `psC`, with `y = cparams.pi rest` along its literal parameter prefix, and let `δ q` be readings of the trees `ds q` at the locals of `P`. Then `specialized` reads, at the same table, as `(P's telescope).pi ((rest{us}).subst δ)`, where `{us}` is the instantiation by the readings of `us`. *Proof.* `CopyContainerLevels` carries its substitution law in `Metalean.Level`, so the level copy reads as `y{us}` whichever level function is chosen (`exprDenotes_levelShift`); each step of `openPis` is `exprDenotes_peel` followed by `exprDenotes_substOne_free` (IB:767); `bindRaw` is `exprDenotes_bindRaw_closed` (IB:4816). A reading depends on the tree, the decoded names and the level readings only (`exprDenotes_rawTerm_eq`), so reading the container's stored tree in its own cells and the specialized tree in the block's cells makes no difference. ∎
+**S1 (a specialized member reads as an instantiation).** Let `SpecializeMember P psC us ds stored specialized` (inductive interface). Let `y` be a reading of `stored`, closed over the universe parameters `psC`, with `y = cparams.pi rest` along its literal parameter prefix, and let `δ q` be readings of the trees `ds q` at the locals of `P`. Then `specialized` reads, at the same table, as `(P's telescope).pi ((rest{us}).subst δ)`, where `{us}` is the instantiation by the readings of `us`. *Proof.* `CopyContainerLevels` carries its substitution law in `Metalean.Level`, so the level copy reads as `y{us}` whichever level function is chosen (`exprDenotes_rename`, `layered/Layered/Check/SuppliedRecs.lean:127-141`, whose hypothesis is exactly that the level relation transports readings along the instantiation); each step of `openPis` is `exprDenotes_peel` (`layered/Layered/Check/RecursorBridge.lean:358`) followed by the raw substitution bridge from `RawTerm.substOne` to `Expr.subst` (`exprDenotes_substOne_raw_aux`, IB:6291, private there and restated); `bindRaw` is `exprDenotes_bindRaw_closed` (IB:4816). The container's stored tree is read in the block's cells by the session theory's T4 (cells only grow), after which all trees are in one arena and a reading depends on the raw tree only (`exprDenotes_rawTerm_eq`, IB:410). ∎
 
 **S2 (replacement reads as restoration).** Let `ReplaceBody … e … out …` (inductive interface), `x` a typed reading of `e` in the public world `X₀` at a telescope `Θ₀`, and `x'` a typed reading of `out` in the expanded world `X` at a telescope `Θ` with `restore Θ` convertible to `Θ₀` in `X₀`. Then `restore x' ≡ x` in `X₀` at the sort of `x`, and consequently `(x')^ ≡ primMap x` at the family-only rules. *Proof.* First, by induction on `ReplaceBody`, there is a reading `x''` of `e` in `X₀` at `Θ₀` with `restore x' ≡ x''`. Hit: `out` is the private family at the block's levels, the locals of `P` and the unchanged trailing arguments; `restore` of its reading is the λ-term of instance 4 applied to them, which β-reduces (`ctx_lam_wkClosed_apps_beta_R`, LF:2364) to the container's node at `us a`, `d a q` at the parameters and the trailing arguments' images; `e` is the container constant at the trees `ds` and the same trailing trees, `d a q` is the reading of `ds q`, and the image under `restore` of a reading of an unchanged tree without private heads is a reading of it in `X₀` (the descent argument of R2, with `axInst_sound` for the hidden typing of a projection). Miss: the node is rebuilt from the readings the induction gives for its children, the binder cases under the extended telescope. Second, `x''` and `x` are two readings of the same tree through the same table in the well-formed `X₀`, and `x` is typed, so `exprDenotes_unique_defeq_gen` (`layered/Layered/Nbe/Sound/SpinesAndCheckRules.lean:241`) gives `x'' ≡ x`, hidden projection parameters included. Coherence is applied once, at the top, in a world that is well formed before the block is: nothing here uses the stage worlds or `EnvWF` of the extension. Finally instance 3 at the primary target maps `restore x' ≡ x` to the family-only rules, and `(x')^ = primMap (restore x')` by `extMap_eq`. ∎
 
@@ -354,7 +354,7 @@ structure FormerEv (E₀ : Env ζ₀) (ℓ₀ k : Nat) where
   A_conv : ∀ j, E₀[.nil] ⊢ A j ≡ (params ++ indices j).pi (.sort level) : .sort (uA j)
 ```
 
-`A (castAdd r s)` is `As s` and `A (natAdd p a)` is `Bs a` of section 2. With `fe : FormerEv E₀ ℓ₀ k`: `X₀ := axEnv E₀ (fun s : Fin p => fe.A (castAdd r s))`, `X := axEnv E₀ fe.A`, and `P` the parameter variables.
+`A (castAdd r s)` is `As s` and `A (natAdd p a)` is `Bs a` of section 2. With `fe : FormerEv E₀ ℓ₀ k`: `X₀ := axEnv E₀ (fun s : Fin p => fe.A (castAdd r s))`, `X := axEnv E₀ fe.A`, `P` the parameter variables, and `↑` the map of a predecessor expression or telescope into a family-axiom world along its prefix; the block of a mapped head is the predecessor's block mapped (`axEnvAux_get_base`).
 
 ```lean
 /-- 6.2 and 6.3: one registry entry. `J` is the container's signature, `η` its head in `E₀`. -/
@@ -364,13 +364,14 @@ structure EntryEv (fe : FormerEv E₀ ℓ₀ k) (a : Fin r) where
   sort : Fin J.nsorts
   us : Fin J.nlevels → Level ℓ₀
   d : Fin J.nparams → Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ fe.np
-  d_typed : ∀ q, X₀[fe.params↑] ⊢ d q :
-    (X₀.get (η.map (famAxPrefix ζ₀ ℓ₀ p))).block.paramType us d q
+  T : Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ fe.np
+  occ_typed : X₀[fe.params↑] ⊢
+    ((indHeadSpec X₀ (η.map (famAxPrefix ζ₀ ℓ₀ p)) sort us).term.wkClosed.apps d) : T
   nidx_eq : J.nindices sort = fe.nidx (natAdd p a)
   level_eq : (E₀.get η).block.level{us} = fe.level
 ```
 
-Here `↑` maps a predecessor expression or telescope into the family-axiom world along its prefix. `paramType` is taken in `X₀` at the container's mapped head, whose block is the predecessor's block mapped (`axEnvAux_get_base`); `d_typed` is what `check_occurrences` establishes after the inversion of 5.1.
+`occ_typed` is the one full inference of the saved occurrence (`check_occurrences`, one call per entry): the container constant's reading is its head term, applied to the parameter readings. Derived, not given: `d_typed : ∀ q, X₀[fe.params↑] ⊢ d q : (X₀.get (η.map _)).block.paramType us d q`. From `occ_typed` by `app_inv` along the spine (5.1), the head term's type being `(indHeadSpec …).type`, the Π over the container's argument telescope at `us` (typed by `indDF` at the older head and the container block's well-formedness, mapped along the prefix); Π-injectivity in the well-formed `X₀` matches each argument's type with the telescope entry at the earlier arguments, which is `paramType us d q` (`PiApps.teleFin`).
 
 ```lean
 /-- The exit of one written field in the prefix context `Γ`. -/
@@ -396,7 +397,6 @@ structure CtorEv (fe : FormerEv E₀ ℓ₀ k) (j : Fin k) where
   dom_typed : ∀ g, X[fe.params↑ ++ Φ↾g] ⊢ Φ g : .sort (u g)
   bound : ∀ g, fe.level = .zero ∨ u g ≤ fe.level
   exit : ∀ g, ExitEv fe (fe.params↑ ++ Φ↾g) (Φ g) (u g)
-  ret_typed : X[fe.params↑ ++ Φ] ⊢ (F j Level.param).apps (P ++ is) : .sort fe.level
 
 /-- 6.2: one original constructor of a primary member `s`, with the chosen written field readings. -/
 structure PubCtorEv (fe : FormerEv E₀ ℓ₀ k) (s : Fin p) where
@@ -408,11 +408,12 @@ structure PubCtorEv (fe : FormerEv E₀ ℓ₀ k) (s : Fin p) where
   uTy : Level ℓ₀
   ty_typed : X₀[.nil] ⊢ ty : .sort uTy
   ty_shape : ty = (cparams ++ W).pi ((F s Level.param).apps (P ++ isW))
-  cparams_conv : CtxEquiv X₀ cparams fe.params↑
+  uP : Fin fe.np → Level ℓ₀
+  cparams_conv : ∀ q, X₀[fe.params↑↾q] ⊢ cparams q ≡ fe.params↑ q : .sort (uP q)
   W_wf : TeleWF X₀ (fun _ => True) fe.params↑ W
 ```
 
-`ty_shape` is an equality because `ty`, `cparams`, `W` and `isW` are the chosen readings of one tree and of its literal subtrees. The interface adds, as properties of the chosen readings and of the trees: each `O`, each entry of `Δ`, each `κ i` and each `is i` is the reading of a clean tree (section 4); a field's exit kind, `arity` and `t` are those of its `FieldWalk`; for a nonempty registry the trees of `PubCtorEv.ty` and of the primary `CtorEv.ty` are related by `ReplaceBody`; an auxiliary member's former and constructor trees are `SpecializeMember` outputs followed by `ReplaceBody`.
+`ty_shape` is an equality because `ty`, `cparams`, `W` and `isW` are the chosen readings of one tree and of its literal subtrees. `cparams_conv` is the per-binder check of a constructor's parameter domain against the shared one at the shared prefix (`check_ctor`, `kernel/src/inductive.rs:1304-1326`); `CtxEquiv X₀ cparams fe.params↑` follows by induction on `q`. Derived for `CtorEv`, not given: the return application `(F j Level.param).apps (P ++ is)` is typed in `X[fe.params↑ ++ Φ]`, from `ty_typed` and `ty_conv` by regularity and `forallE_inv` along the telescope, and its sort is `fe.level` by `const_inv`, `app_inv` and uniqueness of types; this is where 5.1 starts. The interface adds, as properties of the chosen readings and of the trees: each `O`, each entry of `Δ`, each `κ i` and each `is i` is the reading of a clean tree (section 4); a field's exit kind, `arity` and `t` are those of its `FieldWalk`; for a nonempty registry the trees of `PubCtorEv.ty` and of the primary `CtorEv.ty` are related by `ReplaceBody`; an auxiliary member's former and constructor trees are `SpecializeMember` outputs followed by `ReplaceBody`.
 
 ```lean
 /-- Section 11, P1: support-restricted items for a qualifying member, per written field `g`. -/
@@ -431,7 +432,7 @@ Elimination (6.5) is carried as a proposition about the block of 7.1 once it is 
 ## 13. Still to be written
 
 - `GenericProjOK.level_unique` and `.congr` in the form L8 uses them (certificates of the predecessor, compared in the completed world, congruence at a stage), from the interface's statement of the selector certificate.
-- The exact statements, under the views, of the `exprDenotes_*` lemmas cited in S1 and of the renaming lemma used for `toPos`.
+- The four reading lemmas cited in S1 restated under the views (their layered statements are over arena functions and `RawTerm`; the pure copies are over `Cells H` and `BlockRaw H`).
 - G1 and G2 of section 9 to the level of named lemma statements over `recrHeadSpecWithPerm` and `publicRuleRedexPiType`; the premise table of G4 repeated for `publicRule_iota_sound_aux`.
 - Section 11, hypothesis 6 against the final text of the restated projection-motive invariant, and hypothesis 1 for constructor rows against the final text of the corrected constructor-row clause.
 - Section 12's `SupportEv` with its thinning made exact, and the elimination clause as a Lean proposition, once the interface fixes the syntactic fields.
