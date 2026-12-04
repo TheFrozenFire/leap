@@ -5,6 +5,7 @@ import Layered.Check.InductiveBridge
 import Layered.Check.ParseSoundness
 import Layered.Check.ValidateAllDeps
 import Layered.Check.RecursorRowBind
+import Layered.Check.ShapeRead
 
 /-!
 # End-to-End Non-Nested Inductive Soundness (`InductiveEndToEnd`)
@@ -1140,6 +1141,41 @@ theorem bool_block_admit_and_setSupported {ζ₀ : Sigs} (E₀ : Env ζ₀) (hE�
 
 /-! ### 3. Constructor-Telescope & Primary Recursor ι-Rule Bridges -/
 
+/-- What a constructor binder's recorded shape says, read in the constructor's frame `Γk` before the binder: the
+shape is the Π over the locals `q0` opened before the binder and the positivity walk's argument locals `qsP`, ending
+in the family `raw'` the handle `efP` holds; past `q0` its body reads as a type convertible to the walk's telescope
+over the family's reading, which is convertible to the binder's domain `entry`. -/
+def ShapeTailFacts {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as} (B : BindingTable E pre)
+    (nodes : verified_arena.Arena expr_ast.Node) (levels : Nat → Option level_ast.Univ) (ps : List U32)
+    (hnodup : ps.Nodup) {k : Nat} (Γk : Metalean.Ctx ζ ps.length 0 k) (entry : Expr ζ ps.length k)
+    (q0 qsP : List (U32 × RawTerm)) (sh sh' : List (Option (U32 × Usize))) (raw' : RawTerm) (efP : U32)
+    (inds : Slice inductive.Ind) (lvls : Slice U32) (np : Nat) : Prop :=
+  ∀ (i3 : U32) (n : Usize), sh' = sh ++ [some (i3, n)] →
+    n.val = qsP.length ∧ RawTermDenotes (arenaCell nodes) i3 (bindRaw false (q0 ++ qsP) raw') ∧
+    (∃ (i : Nat) (ind : inductive.Ind), inds.val[i]? = some ind ∧
+      (RawTerm.spine raw').1 = .const ind.d.name lvls.val ∧
+      (RawTerm.spine raw').2.length = np + ind.indices.val) ∧
+    ∃ (hk0 : k = 0 + ((q0.map (·.1)).reverse).length) (c' : U32)
+      (T : Expr ζ ps.length (0 + ((q0.map (·.1)).reverse).length))
+      (Δ_rec : Metalean.Ctx ζ ps.length (0 + ((q0.map (·.1)).reverse).length)
+        (0 + ((q0.map (·.1)).reverse).length + qsP.length))
+      (φF : U32 → Option (Var (0 + ((q0.map (·.1)).reverse).length + qsP.length)))
+      (efR : Expr ζ ps.length (0 + ((q0.map (·.1)).reverse).length + qsP.length)) (uf : Level ps.length),
+      RawTermDenotes (arenaCell nodes) c' (closeStack (bindRaw false qsP raw') ((q0.map (·.1)).reverse) 0) ∧
+      ExprDenotes E .all B (arenaCell nodes) levels ps hnodup (varTele (ctxRecast rfl hk0 Γk)) (fun _ => none) c' T ∧
+      ExprProjTeleOK E B (arenaCell nodes) c' T ∧
+      (E[ctxRecast rfl hk0 Γk] ⊢ T ≡ Δ_rec.pi efR typ) ∧
+      (E[ctxRecast rfl hk0 Γk] ⊢ exprRecast rfl hk0 entry ≡ Δ_rec.pi efR typ) ∧
+      TeleWF E (fun _ => True) (ctxRecast rfl hk0 Γk) Δ_rec ∧
+      (∀ (j : Nat) (hj : j < qsP.length),
+        φF (qsP[j]'hj).1 = some ⟨0 + ((q0.map (·.1)).reverse).length + j, by omega⟩) ∧
+      (∀ fv, (∀ (j : Nat) (hj : j < qsP.length), (qsP[j]'hj).1 ≠ fv) →
+        φF fv = liftFreeN qsP.length (extendFreeStack (k := 0) (fun _ => none) ((q0.map (·.1)).reverse)) fv) ∧
+      RawTermDenotes (arenaCell nodes) efP raw' ∧
+      ExprDenotes E .all B (arenaCell nodes) levels ps hnodup (varTele (ctxRecast rfl hk0 Γk ++ Δ_rec)) φF efP efR ∧
+      ExprProjTeleOK E B (arenaCell nodes) efP efR ∧
+      (E[ctxRecast rfl hk0 Γk ++ Δ_rec] ⊢ efR : .sort uf)
+
 /-- **Phase-2 Constructor-Telescope & Positivity Bridge (`CtorCert` → `ctorTele_to_fields` +
 `posWalk_to_recField`):** extracts `CtorTele` directly from `generate_inner_ok`'s `CtorCert`,
 invokes `ctorTele_to_fields` to build the constructor's `Metalean` telescope `Δ_ctor` with
@@ -1197,7 +1233,10 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
               ps hnodup (varTele (Δ_pre ++ Δ_rec)) φF efP efR' ∧
             ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) efP efR' ∧
             (E[Δ_pre ++ Δ_rec] ⊢ efR' : .sort ufR) ∧
-            (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_ctor (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ))) ∧
+            (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_ctor (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ) ∧
+              ShapeTailFacts E B ck3.en.t.scope.nodes (arenaCell ck3.en.t.u.levels) ps hnodup Δ_pre
+                (Metalean.Ctx.entry Δ_ctor (Nat.zero_le k) hk) (states[k]'(by omega)).1 qsP
+                (states[k]'(by omega)).2.2.val (states[k + 1]'(by omega)).2.2.val raw' efP inds levels params.val.length)) ∧
       ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
         ps hnodup (varTele Δ_ctor) (fun _ => none) bodyF ef' ∧
       ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) bodyF ef' ∧
@@ -1275,7 +1314,10 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
                 ps hnodup (varTele (Δ_pre ++ Δ_rec)) φF efP efR' ∧
               ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) efP efR' ∧
               (E[Δ_pre ++ Δ_rec] ⊢ efR' : .sort ufR) ∧
-              (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ))) ∧
+              (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ) ∧
+              ShapeTailFacts E B ck3.en.t.scope.nodes (arenaCell ck3.en.t.u.levels) ps hnodup Δ_pre
+                (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) (states[k]'(by omega)).1 qsP
+                (states[k]'(by omega)).2.2.val (states[k + 1]'(by omega)).2.2.val raw' efP inds levels params.val.length)) ∧
         ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_c)
           (fun _ => none) bodyF ef0 ∧
         ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) bodyF ef0 ∧
@@ -1301,9 +1343,10 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
       have hLenK : (states[k]'(by omega)).1.length = k := hStLen k (by omega)
       have hPwK : (states[k]'(by omega)).1.Pairwise (fun a b => a.1.val < b.1.val) := hStPw k (by omega)
       obtain ⟨_, _, _, _, _, hPosFn⟩ := hArg.2 (by omega)
-      obtain ⟨cA, cB, nm, po, _, _, hGadA, _, _, _, _, _, ⟨addedA, hLocA⟩, hxNB, hxLB, _, hPosOut, _⟩ := hPosFn rfl
-      obtain ⟨raw', qsP, _, hQsIdx, _, _, hWalkFn⟩ := hPosOut
-      obtain ⟨efP, hPosWalk, _⟩ := hWalkFn hGadA
+      obtain ⟨cA, cB, nm, po, _, _, hGadA, _, _, _, _, _, ⟨addedA, hLocA⟩, hxNB, hxLB, ⟨addedB, hLocB⟩, hPosOut,
+        hShCase⟩ := hPosFn rfl
+      obtain ⟨raw', qsP, _, hQsIdx, _, hSomeP, hWalkFn⟩ := hPosOut
+      obtain ⟨efP, hPosWalk, hefEq⟩ := hWalkFn hGadA
       have hWalkCk3 := hPosWalk.mono hxNB hxLB
       have hmbRa : ra.maxBound ≤ k := exprDenotes_maxBound_le hDk' hra
       have hmbOpen : (ra.substBlock ((states[k]'(by omega)).1.map (fun q => RawTerm.free q.1)) 0).maxBound = 0 :=
@@ -1330,7 +1373,64 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
           (fun g hOK => gadgetsSound_of_rows hDefSound hOK (fun _ _ h => h) (fun _ _ h => h)) hWalkCk3 _
           (freeMapOfList (states[k]'(by omega)).1 hLenK)
           (Metalean.Ctx.entry Δ_ctor (Nat.zero_le k) hk) u_k hmbOpen hΓk hOpenD hOpenP hAty hFreshP
-      exact ⟨qsP, efP, raw', Δ_rec, φF, efR', ufR, hWFr, hRfP, hDfP, hPfP, hTyR, hEqR⟩
+      refine ⟨qsP, efP, raw', Δ_rec, φF, efR', ufR, hWFr, hRfP, hDfP, hPfP, hTyR, hEqR, ?_⟩
+      -- the shape the step records, read in the constructor's frame
+      · intro i3 n hsh
+        rcases hShCase with ⟨-, hnone, -⟩ | ⟨fam, xsv, i3', pps, rfam, hpo, hsome, -, hVarPps, hfamR, hi3R⟩
+        · rw [hnone] at hsh; simp at hsh
+        · rw [hsome] at hsh
+          simp only [List.append_cancel_left_eq, List.cons.injEq, Option.some.injEq, Prod.mk.injEq,
+            and_true] at hsh
+          obtain ⟨rfl, rfl⟩ := hsh
+          obtain ⟨hfamRaw, -, -, hVarQ, i, ind, hind, hhead, hslen, -, -⟩ := hSomeP fam xsv hpo
+          have hVarQ3 : List.Forall₂ (VarOK ck3.en.t.scope.nodes ck3.en.locals) xsv.val qsP := by
+            simpa [alloc.vec.Vec.new] using hVarQ.imp fun _ _ hv => hv.grow hxNB ⟨addedB, hLocB⟩
+          have hpq : pps = qsP := forall₂_varOK_functional hVarPps hVarQ3
+          rw [hpq] at hi3R hVarPps
+          have hfr : rfam = raw' := RawTermDenotes.functional hfamR (hfamRaw.mono hxNB)
+          rw [hfr] at hi3R
+          have hef : efP = fam := hefEq fam xsv hpo
+          subst hef
+          refine ⟨by simp [alloc.vec.Vec.len, hVarPps.length_eq], hi3R, ⟨i, ind, hind, hhead, hslen⟩, ?_⟩
+          have hk0 : k = 0 + (((states[k]'(by omega)).1.map (·.1)).reverse).length := by simp [hLenK]
+          obtain ⟨-, c', hc'⟩ := shape_tail_handle hi3R
+          have hmapS := funext (freeMapOfList_stack hLenK hPwK hk0)
+          have hOpenD' := exprDenotes_recast (L := LogicalWorld.mk ζ E hE pre B (arenaCell ck3.en.t.scope.nodes)
+            (arenaCell ck3.en.t.u.levels) ps hnodup false false) hk0 hOpenD
+          rw [hmapS] at hOpenD'
+          have hAty' := typing_recast' hk0 hAty
+          rw [exprRecast_sort] at hAty'
+          have hFreshS : ∀ (j : Nat) (hj : j < qsP.length),
+              extendFreeStack (k := 0) (fun _ => none) (((states[k]'(by omega)).1.map (·.1)).reverse)
+                (qsP[j]'hj).1 = none ∧
+              ∀ (j' : Nat) (hj' : j' < j), (qsP[j']'(Nat.lt_trans hj' hj)).1 ≠ (qsP[j]'hj).1 := by
+            intro j hj
+            refine ⟨?_, (hFreshP j hj).2⟩
+            rw [← freeMapOfList_stack hLenK hPwK hk0, (hFreshP j hj).1]; rfl
+          obtain ⟨_, _, _, _, Δ_rec₂, φF₂, efR₂, uf₂, hWF₂, hMap₂, hOut₂, _, hRf₂, hDf₂, hPf₂, hTy₂, hEq₂, hLR₂⟩ :=
+            posWalk_to_recField hE hDefSound
+              (fun g hOK => gadgetsSound_of_rows hDefSound hOK (fun _ _ h => h) (fun _ _ h => h)) hWalkCk3 _
+              (extendFreeStack (k := 0) (fun _ => none) (((states[k]'(by omega)).1.map (·.1)).reverse))
+              _ u_k hmbOpen (ctxWF_recast hk0 hΓk) hOpenD' (exprProjTeleOK_recast hk0 hOpenP) hAty' hFreshS
+          have hpwAll : ((states[k]'(by omega)).1 ++ qsP).Pairwise (fun a b => a.1.val < b.1.val) := by
+            refine List.pairwise_append.mpr ⟨hPwK, ?_, ?_⟩
+            · rw [List.pairwise_iff_getElem]
+              intro a b ha hb hab
+              rw [hQsIdx a ha, hQsIdx b hb]; omega
+            · intro p hp q hq
+              obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hq
+              have hpLt := hltCkStep p hp
+              have hLenLe : ckStep.en.locals.val.length ≤ cA.en.locals.val.length := by
+                rw [hLocA, List.length_append]; omega
+              rw [hQsIdx j hj]; omega
+          have hnd : ((qsP.map (·.1)).reverse ++ ((states[k]'(by omega)).1.map (·.1)).reverse).Nodup := by
+            rw [← List.reverse_append, List.nodup_reverse, ← List.map_append]
+            exact List.pairwise_map.mpr (hpwAll.imp fun h he => by rw [he] at h; exact Nat.lt_irrefl _ h)
+          obtain ⟨T, hTD, hTP, hTEq⟩ := shape_tail_read
+            (L := LogicalWorld.mk ζ E hE pre B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps
+              hnodup false false) (ctxWF_recast hk0 hΓk) hnd hLR₂ hMap₂ hOut₂ hRf₂ hDf₂ hPf₂ ⟨_, hTy₂⟩ hc'
+          exact ⟨hk0, c', T, Δ_rec₂, φF₂, efR₂, uf₂, hc', hTD, hTP, hTEq, hEq₂, hWF₂, hMap₂, hOut₂, hRf₂, hDf₂,
+            hPf₂, hTy₂⟩
     · have hNilApp : (.nil : Metalean.Ctx ζ ps.length 0 0) ++ Δ_ctor = Δ_ctor := Tele.nil_append _
       rw [hNilApp, hLiftNone xs.length] at hDf
       exact hDf
@@ -1359,7 +1459,10 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
                 ps hnodup (varTele (Δ_pre ++ Δ_rec)) φF efP efR' ∧
               ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) efP efR' ∧
               (E[Δ_pre ++ Δ_rec] ⊢ efR' : .sort ufR) ∧
-              (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ))) ∧
+              (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ) ∧
+              ShapeTailFacts E B ck3.en.t.scope.nodes (arenaCell ck3.en.t.u.levels) ps hnodup Δ_pre
+                (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) (states[k]'(by omega)).1 qsP
+                (states[k]'(by omega)).2.2.val (states[k + 1]'(by omega)).2.2.val raw' efP inds levels params.val.length)) ∧
         ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_c)
           (fun _ => none) bodyF ef0 ∧
         ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) bodyF ef0 ∧
@@ -1387,7 +1490,10 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
                 ps hnodup (varTele (Δ_pre ++ Δ_rec)) φF efP efR' ∧
               ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) efP efR' ∧
               (E[Δ_pre ++ Δ_rec] ⊢ efR' : .sort ufR) ∧
-              (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ))) ∧
+              (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ) ∧
+              ShapeTailFacts E B ck3.en.t.scope.nodes (arenaCell ck3.en.t.u.levels) ps hnodup Δ_pre
+                (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) (states[k]'(by omega)).1 qsP
+                (states[k]'(by omega)).2.2.val (states[k + 1]'(by omega)).2.2.val raw' efP inds levels params.val.length)) ∧
         ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_c)
           (fun _ => none) bodyF ef0 ∧
         ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) bodyF ef0 ∧
@@ -3888,7 +3994,10 @@ theorem inductive_generate_inner_to_metalean_rows
       hi0_c, hle, hsub, hWF, hBind, hDf, hPf, hTyf, hEq⟩ :=
       ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ htyD3 htyP3 htyTy
     obtain ⟨sSort, c, _, hco, -, -, -, hDecTy, -⟩ :=
-      hPostTele i0_c xs bodyF doms hdoms states hst Δ_ctor ef' uf hi0_c hle hsub hWF hBind hDf hPf hTyf hEq
+      hPostTele i0_c xs bodyF doms hdoms states hst Δ_ctor ef' uf hi0_c hle hsub hWF
+      (fun k hk => ⟨(hBind k hk).1, (hBind k hk).2.1, (hBind k hk).2.2.1, fun hge =>
+        let ⟨q1, q2, q3, q4, q5, q6, q7, r1, r2, r3, r4, r5, r6, _⟩ := (hBind k hk).2.2.2 hge
+        ⟨q1, q2, q3, q4, q5, q6, q7, r1, r2, r3, r4, r5, r6⟩⟩) hDf hPf hTyf hEq
     refine ⟨sSort, c, hco, fun {ℓ} lsI => ?_⟩
     have hlsI : (fun i : Fin ι.nlevels => (List.ofFn lsI)[i.val]'(by have := i.isLt; simp)) = lsI :=
       funext fun i => by simp
@@ -4191,7 +4300,9 @@ theorem inductive_generate_inner_to_metalean_rows
               ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ htyD3 htyP3 htyTy
             obtain ⟨sSort, c, occInd, hco, hIndRes, hIndCo, hFields, hDecTy, hPropCtor⟩ :=
               hPostTele i0_c xs bodyF doms hdoms states hst Δ_ctor ef' uf
-                hi0_c hle hsub hWF hBind hDf hPf hTyf hEq
+                hi0_c hle hsub hWF (fun k hk => ⟨(hBind k hk).1, (hBind k hk).2.1, (hBind k hk).2.2.1, fun hge =>
+        let ⟨q1, q2, q3, q4, q5, q6, q7, r1, r2, r3, r4, r5, r6, _⟩ := (hBind k hk).2.2.2 hge
+        ⟨q1, q2, q3, q4, q5, q6, q7, r1, r2, r3, r4, r5, r6⟩⟩) hDf hPf hTyf hEq
             have htyDOut : ExprDenotes (L₀.E.snoc (.inductive I)) .all B₁ (arenaCell out.t.scope.nodes)
                 (arenaCell out.t.u.levels) i0.d.params.val hnd0 .nil (fun _ => none) ct.d.ty ty₀ :=
               exprDenotes_mono_arenas hxN3Out hxL3Out htyD3
