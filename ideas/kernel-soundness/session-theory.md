@@ -65,11 +65,38 @@ def TWorld.snoc (W₀ : TWorld) (entry : Entry W₀.ζ sig) (occ : Placement)
   indDecor η := match η with
     | .here => none
     | .there η₀ => (W₀.indDecor η₀).map (IndBlockDecor.map (Env.Prefix.step .refl))
-  coordInj := …
-  seedPriv := …
+  coordInj o₁ o₂ c h₁ h₂ := by
+    by_cases ho1 : o₁ = occ <;> by_cases ho2 : o₂ = occ
+    · exact ho1.trans ho2.symm
+    · simp only [ho1, ho2, ↓reduceIte, Option.some.injEq, Option.map_eq_some_iff] at h₁ h₂
+      obtain ⟨c₂, _, hEq⟩ := h₂
+      have hlt : c₂.entryIndex < W₀.ζ.length := roleCoord_entryIndex_lt c₂
+      have hIdx : c.entryIndex = c₂.entryIndex := by rw [← hEq, roleCoord_entryIndex_map]
+      rw [← h₁, hidx] at hIdx; omega
+    · simp only [ho1, ho2, ↓reduceIte, Option.some.injEq, Option.map_eq_some_iff] at h₁ h₂
+      obtain ⟨c₁, _, hEq⟩ := h₁
+      have hlt : c₁.entryIndex < W₀.ζ.length := roleCoord_entryIndex_lt c₁
+      have hIdx : c.entryIndex = c₁.entryIndex := by rw [← hEq, roleCoord_entryIndex_map]
+      rw [← h₂, hidx] at hIdx; omega
+    · simp only [ho1, ho2, ↓reduceIte, Option.map_eq_some_iff] at h₁ h₂
+      obtain ⟨c₁, hc₁, hEq₁⟩ := h₁
+      obtain ⟨c₂, hc₂, hEq₂⟩ := h₂
+      have hEq : c₁ = c₂ := roleCoord_map_step_inj (hEq₁.trans hEq₂.symm)
+      exact W₀.coordInj o₁ o₂ c₁ hc₁ (hEq ▸ hc₂)
+  seedPriv o c h := by
+    by_cases ho : o = occ
+    · simp only [ho, ↓reduceIte, Option.some.injEq] at h
+      rw [← h, hidx]
+      have hlt : (Head.here.map W₀.pre.sigs).position < W₀.ζ.length := head_position_lt _
+      change W₀.ζ.length ≠ (Head.here.map W₀.pre.sigs).position
+      omega
+    · simp only [ho, ↓reduceIte, Option.map_eq_some_iff] at h
+      obtain ⟨c₀, hc₀, rfl⟩ := h
+      rw [roleCoord_entryIndex_map]
+      exact W₀.seedPriv o c₀ hc₀
 ```
 
-`coordInj` and `seedPriv` are the two proofs of `extendBindingSnocSingle` (FR:646-690) verbatim: four cases on whether each occurrence is `occ`, using `roleCoord_entryIndex_lt`, `roleCoord_entryIndex_map`, `roleCoord_map_step_inj`, and for the seed `head_position_lt`.
+The two proofs are those of `extendBindingSnocSingle` (FR:646-690) with the table replaced by the world: four cases on whether each placement is `occ`, using `roleCoord_entryIndex_lt`, `roleCoord_entryIndex_map`, `roleCoord_map_step_inj` (FR:534-556), and for the seed `head_position_lt`.
 
 **T8 (`snoc_extends`).** If `W₀.coord occ = none` then `BindingsExtendT W₀ (W₀.snoc entry occ rc hidx) (Env.Prefix.step .refl) [(occ, rc)]`. The first three conjuncts are `rfl`, `HEq.rfl` and `Env.Prefix.trans _ (.step .refl) = (·).step` by unfolding. Old coordinates: `o ≠ occ` because `W₀.coord occ = none`, so the `if` takes the `map` branch. Every new coordinate is the added pair or a mapped old one: case on `o = occ`. The added pair: the hypothesis and `if_pos rfl`. Decorations: `(η.map (.step .refl).sigs) = .there η` by unfolding `Head.map` on a one-step prefix, then the `there` branch.
 
@@ -219,4 +246,4 @@ Proof: the schema gives safe rows named `String`, `String.ofList`, `List`, `Char
 
 - Inductive milestone: `BlockArm` for every safe block record, including the `Reserved` clauses `nat`, `zero`, `succ`, `bool`, `eq` when the reserved blocks settle (the exact `Eq.block` is that arm's choice of block).
 - Extraction milestone: the native theorem used inside `agrees_of_ready`; the query guard for string literals.
-- Open for the co-reviewer: whether `Cut.named` should carry the flagged rows' safety as `decide r.row.Safe` or as the record's `submittedSafe` (the theory uses only `safeRecord`); whether the refinement prefers to prove view injectivity on cuts or to run the composition on theory diagrams (T23's remark); whether `ConstNameOK`'s list should be the validator's full reserved list (`layered/Layered/Builtins/Validate.lean:19-27`) rather than the eleven names the coupling's clauses mention.
+- Settled with the co-reviewer and fixed in the interface: `Cut.named` lists plain rows and the record's `submittedSafe` is kept beside them (the theory uses `safeRecord`); the composition runs on theory diagrams by inclusion of visited cuts, with no injectivity of the view on cuts (refinement plan, "Signed diagram and pure diagram"); `ConstNameOK` excludes the eleven names the coupling's clauses mention.
