@@ -260,4 +260,97 @@ theorem familyRowFacts_of_cert {L : LogicalWorld} {gs : Option inductive.Gadgets
 
 #print axioms familyRowFacts_of_cert
 
+/-- `ExprProjTeleOK` survives instantiating the levels of the reading. -/
+theorem exprProjTeleOK_instL {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} :
+    ∀ {ℓ n : Nat} {h : U32} {e : Expr ζ ℓ n}, ExprProjTeleOK E B nodes h e →
+      ∀ {ℓ' : Nat} (σ : Param ℓ → Level ℓ'), ExprProjTeleOK E B nodes h (e{σ}) := by
+  intro ℓ n h e hp
+  induction hp with
+  | bound hc => intro _ σ; exact .bound hc
+  | free hc => intro _ σ; exact .free hc
+  | sort hc => intro _ σ; exact .sort hc
+  | const hc => intro _ σ; exact .const hc
+  | natLit hc => intro _ σ; exact .natLit hc
+  | strLit hc => intro _ σ; exact .strLit hc
+  | app hc _ _ ih1 ih2 => intro _ σ; exact .app hc (ih1 σ) (ih2 σ)
+  | lam hc _ _ ih1 ih2 => intro _ σ; exact .lam hc (ih1 σ) (ih2 σ)
+  | pi hc _ _ ih1 ih2 => intro _ σ; exact .pi hc (ih1 σ) (ih2 σ)
+  | letE hc _ _ _ ih1 ih2 ih3 => intro _ σ; exact .letE hc (ih1 σ) (ih2 σ) (ih3 σ)
+  | proj hc hres hco hdec hall hlt hfi _ hpp ih =>
+    intro _ σ
+    rw [Metalean.Checker.Value.canonicalProjTerm_instL]
+    exact .proj hc hres hco hdec hall hlt hfi (ih σ) (fun j hjf hjt hused => by
+      obtain ⟨vj, hg⟩ := hpp j hjf hjt hused
+      exact ⟨vj{σ}, hg.instL σ⟩)
+
+#print axioms exprProjTeleOK_instL
+
+/-- Every level a read raw term mentions denotes a universe. -/
+theorem levelsOK_of_exprDenotes {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
+    {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnd : ps.Nodup} :
+    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)} {h : U32}
+      {e : Expr ζ ps.length n}, ExprDenotes E K B nodes levels ps hnd Ξ φ h e →
+      ∀ {raw : RawTerm}, RawTermDenotes nodes h raw → raw.LevelsOK (fun l => ∃ u, UnivDenotes levels ps hnd l u) := by
+  intro n m Ξ φ h e hd
+  induction hd with
+  | bound _ hc => intro raw hr; cases hr <;> simp_all [RawTerm.LevelsOK]
+  | free hc _ => intro raw hr; cases hr <;> simp_all [RawTerm.LevelsOK]
+  | sort hc hu =>
+    intro raw hr
+    cases hr <;> simp_all [RawTerm.LevelsOK]
+    rename_i l' hc'
+    exact ⟨_, hu⟩
+  | const hc _ _ hus _ =>
+    intro raw hr
+    cases hr with
+    | const hc' =>
+      rw [hc] at hc'; cases hc'
+      intro l hl
+      have key : ∀ {xs : List U32} {ys : List (Level ps.length)},
+          List.Forall₂ (UnivDenotes levels ps hnd) xs ys → ∀ x ∈ xs, ∃ u, UnivDenotes levels ps hnd x u := by
+        intro xs ys hf
+        induction hf with
+        | nil => intro x hx; cases hx
+        | cons hxy _ ih =>
+          intro x hx
+          rcases List.mem_cons.mp hx with rfl | hx
+          · exact ⟨_, hxy⟩
+          · exact ih x hx
+      exact key hus l hl
+    | _ => simp_all
+  | app hc _ _ ih1 ih2 =>
+    intro raw hr
+    cases hr with
+    | app hc' hf ha => rw [hc] at hc'; cases hc'; exact ⟨ih1 hf, ih2 ha⟩
+    | _ => simp_all
+  | lam hc _ _ ih1 ih2 =>
+    intro raw hr
+    cases hr with
+    | lam hc' hf ha => rw [hc] at hc'; cases hc'; exact ⟨ih1 hf, ih2 ha⟩
+    | _ => simp_all
+  | pi hc _ _ ih1 ih2 =>
+    intro raw hr
+    cases hr with
+    | pi hc' hf ha => rw [hc] at hc'; cases hc'; exact ⟨ih1 hf, ih2 ha⟩
+    | _ => simp_all
+  | letE hc _ _ _ ih1 ih2 ih3 =>
+    intro raw hr
+    cases hr with
+    | letE hc' h1 h2 h3 => rw [hc] at hc'; cases hc'; exact ⟨ih1 h1, ih2 h2, ih3 h3⟩
+    | _ => simp_all
+  | natLit hc _ => intro raw hr; cases hr <;> simp_all [RawTerm.LevelsOK]
+  | strLit hc _ => intro raw hr; cases hr <;> simp_all [RawTerm.LevelsOK]
+  | proj hc _ _ _ _ _ _ _ _ _ _ ih =>
+    intro raw hr
+    cases hr with
+    | @proj _ _ _ _ rs hc' hs =>
+      rw [hc] at hc'; cases hc'
+      have := ih (raw := rs) hs
+      exact this
+    | _ => simp_all
+
+#print axioms levelsOK_of_exprDenotes
+
 end Layered.Check
