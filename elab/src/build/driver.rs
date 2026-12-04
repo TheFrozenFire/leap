@@ -1102,18 +1102,47 @@ impl InstructionParts {
     }
 }
 
-/// Command boundaries on perf's monotonic clock, with the build thread's instruction counters there: without the
-/// import work the meta layer does on first use (`instr::count`), and with it (`instr::raw`), and the heartbeat count
-/// (`IO.getNumHeartbeats`) the command's budgets are measured against, with its engine parts, and the meta layer's
-/// instructions in interpreted Lean code and in the native callbacks it makes.
-fn profile_command(module: &str, line: usize, entering: bool, m: &mut crate::meta::Meta) {
+/// Where a command profile line falls: a command's (or one it generates') beginning or end, or the command's last end,
+/// after its linters, with the errors it logged.
+enum Boundary<'a> {
+    Begin,
+    End,
+    Last(&'a [String]),
+}
+
+/// How a command ended, from the errors it logged: `ok`, `tc-timeout` (a typeclass search's timeout, reported as a
+/// failure to synthesize), `timeout` (another heartbeat budget's) or `error`.
+fn command_status(errors: &[String]) -> &'static str {
+    if errors.iter().any(|e| e.contains("(deterministic) timeout at `typeclass`")) {
+        "tc-timeout"
+    } else if errors.iter().any(|e| e.contains("(deterministic) timeout at") && e.contains("maximum number of heartbeats")) {
+        "timeout"
+    } else if errors.is_empty() {
+        "ok"
+    } else {
+        "error"
+    }
+}
+
+/// Command boundaries on perf's monotonic clock, keyed `MODULE:LINE:K` (K the command's index in the module, as status
+/// lines report it), with the build thread's instruction counters there: without the import work the meta layer does on
+/// first use (`instr::count`), and with it (`instr::raw`), and the heartbeat count (`IO.getNumHeartbeats`) the command's
+/// budgets are measured against, with its engine parts, and the meta layer's instructions in interpreted Lean code and
+/// in the native callbacks it makes. A command's last end adds how it ended (`command_status`).
+fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mut crate::meta::Meta) {
     let heartbeats = m.heartbeats();
     let (nodes, charged) = m.heartbeat_sources();
     let [meta_native, meta_ir] = meta_instructions();
+    let (phase, status) = match at {
+        Boundary::Begin => ("begin", String::new()),
+        Boundary::End => ("end", String::new()),
+        Boundary::Last(errors) => ("end", format!(" status {}", command_status(errors))),
+    };
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
-    eprintln!("command profile: {}.{:09} {} {module}:{line} instructions {} raw {} heartbeats {heartbeats} nodes {nodes} charged {charged} meta_ir {meta_ir} meta_native {meta_native}", clock.tv_sec,
-        clock.tv_nsec, if entering { "begin" } else { "end" }, crate::instr::count(), crate::instr::raw());
+    eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
+        nodes {nodes} charged {charged} meta_ir {meta_ir} meta_native {meta_native}{status}", clock.tv_sec, clock.tv_nsec,
+        crate::instr::count(), crate::instr::raw());
 }
 
 /// Hold the published dependency snapshot for the duration of the build.
@@ -1648,7 +1677,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
         let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
         while let Some((cmd, text, hscope)) = todo.pop_front() {
-            if profiling { profile_command(m, cmd_line, true, &mut e.m); }
+            if profiling { profile_command(m, cmd_line, k, Boundary::Begin, &mut e.m); }
             let meta0 = meta_instructions();
             let workers0 = (crate::instr::background(), crate::instr::tools());
             let i0 = crate::instr::raw();
@@ -1669,7 +1698,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             } else { r };
             stages.elaborated(i0, meta0, workers0);
             // The last handler's command ends after its linters and the snapshot tasks its messages wait for.
-            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, false, &mut e.m); }
+            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, k, Boundary::End, &mut e.m); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
             if let Err(x) = r.or_else(|x| if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) { Ok(()) } else { Err(x) }) {
@@ -1693,7 +1722,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let linted = e.lean_meta_frontend_linters(&top_ref);
                 if linted.is_ok() { errors = e.command_logged_errors(); }
                 stages.elaborated(i0, meta0, workers0);
-                if profiling { profile_command(m, cmd_line, false, &mut e.m); }
+                if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
                 if let Err(x) = linted {
                     let reason = message(e, x);
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });

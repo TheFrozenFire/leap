@@ -880,6 +880,10 @@ pub struct Rt<H: Host> {
     /// The functions of [`crate::calls::CALLS`], by index: each one's id here, or [`UNRESOLVED`] ([`Rt::resolve_calls`]).
     pub(crate) calls: Vec<u32>,
     by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
+    /// The names the process this one was forked from registered ([`Rt::begin_learning`]), read here and never written:
+    /// a forked lane registers into `by_name`, a table of its own, so that it copies none of the inherited table's
+    /// pages.
+    inherited_by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
     pub(crate) imported_names: crate::load::FunctionIndex,
     name_prefixes: Vec<(O, u64)>,
     /// The hashes (`hash_bytes`) of every dot-separated suffix of the registered primitives', overrides' and
@@ -954,7 +958,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
@@ -1453,13 +1457,26 @@ impl<H: Host> Rt<H> {
         self.fns.added = functions;
     }
 
+    /// Keep the names registered so far as the inherited ones, which a forked process reads but does not write: its
+    /// own go to a table of its own ([`Rt::find`] reads both).
+    pub(crate) fn inherit_names(&mut self) {
+        let own = std::mem::take(&mut self.by_name);
+        if self.inherited_by_name.is_empty() {
+            self.inherited_by_name = own;
+        } else {
+            self.inherited_by_name.extend(own);
+        }
+    }
+
     pub fn find(&self, name: O) -> Option<u32> {
-        self.by_name.get(&NameKey(name)).copied().or_else(|| self.imported_names.find(name, &self.fns))
+        let key = NameKey(name);
+        self.by_name.get(&key).or_else(|| self.inherited_by_name.get(&key)).copied().or_else(|| self.imported_names.find(name, &self.fns))
     }
 
     /// Find a function by its hashed name and a structural comparison against its stored name.
     pub(crate) fn find_hashed(&self, hash: u64, mut matches: impl FnMut(O) -> bool) -> Option<u32> {
-        self.by_name.raw_entry().from_hash(hash, |key| matches(key.0)).map(|(_, id)| *id)
+        self.by_name.raw_entry().from_hash(hash, |key| matches(key.0))
+            .or_else(|| self.inherited_by_name.raw_entry().from_hash(hash, |key| matches(key.0))).map(|(_, id)| *id)
             .or_else(|| self.imported_names.find_hashed(hash, &self.fns, matches))
     }
 
