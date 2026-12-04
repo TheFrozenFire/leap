@@ -88,4 +88,37 @@ theorem LocalsRead.bind {L : LogicalWorld} {k : Nat} {φ₀ : U32 → Option (Va
 
 #print axioms LocalsRead.bind
 
+/-- **A recorded shape, read closed.** A binder list over locals whose types read as the entries of `X`, closing a
+body whose reading over `X` (the locals read as their stack variables) is `F`, reads with nothing open as a type
+convertible to `X.pi F`. -/
+theorem shape_closed_read {L : LogicalWorld} {qs : List (U32 × RawTerm)}
+    {X : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((qs.map (·.1)).reverse).length)}
+    (hX : LocalsRead L (k := 0) (fun _ => none) List.nil Tele.nil qs X) (hokX : L.E[X] ⊢ ok)
+    (hnd : ((qs.map (·.1)).reverse).Nodup)
+    {hb : U32} {body : RawTerm} {F : Expr L.ζ L.ps.length (0 + ((qs.map (·.1)).reverse).length)}
+    (hbR : RawTermDenotes L.nodes hb body)
+    (hbD : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele X)
+      (extendFreeStack (k := 0) (fun _ => none) ((qs.map (·.1)).reverse)) hb F)
+    (hbP : ExprProjTeleOK L.E L.B L.nodes hb F) (hbT : L.E[X] ⊢ F typ)
+    {a : U32} (ha : RawTermDenotes L.nodes a (bindRaw false qs body)) :
+    ∃ S : Expr L.ζ L.ps.length 0,
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) a S ∧
+      ExprProjTeleOK L.E L.B L.nodes a S ∧ L.E[.nil] ⊢ S ≡ X.pi F typ := by
+  obtain ⟨clos', hm', Δ, hclos', hbind, hok, hctx⟩ := hX.bind Tele.nil .nil CtxEquiv.nil .nil
+  have hc : clos' = (qs.map (·.1)).reverse := by rw [hclos', List.append_nil]
+  subst hc
+  cases hm'
+  have hctx' : CtxEquiv L.E Δ X := by simpa using hctx
+  rw [Tele.nil_append] at hok
+  have hbD' := exprDenotes_ctxEquiv_toLeft (Ξ₁ := varTele (Tele.nil ++ Δ)) hbD
+    (by rw [varTele_letSubst, varTele_letSubst]) (by rw [varTele_toCtx, varTele_toCtx, Tele.nil_append]; exact hctx')
+    (by rw [varTele_toCtx]; exact hokX)
+    (by obtain ⟨u, hu⟩ := hbT; exact ⟨_, by rw [varTele_toCtx, varTele_letSubst, Expr.subst_id]; exact hu⟩)
+  have hread := bindRaw_read (Γ := Tele.nil) (φC := fun _ => none) hbind (fun _ _ => rfl) hnd hbR hbD' hbP ha
+  refine ⟨_, hread.1, hread.2, ?_⟩
+  have hFF : L.E[Δ] ⊢ F ≡ F typ := typeEq_ctxEquiv_toLeft hctx' (IsType.typeEq hbT)
+  exact ctxEquiv_pi_typeEq L.hE hok hctx' hFF
+
+#print axioms shape_closed_read
+
 end Layered.Check
