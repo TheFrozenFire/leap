@@ -81,6 +81,12 @@ pub trait Core: 'static {
     /// The same lookup in the kernel's environment, including kernel-only installations.
     fn find_kernel(&self, n: Name) -> Option<&Const>;
     fn contains_kernel(&self, n: Name) -> bool { self.find_kernel(n).is_some() }
+    /// See `Meta::resolve`.
+    fn resolve(&self, n: Name) -> Option<crate::meta::Resolved<'_>>;
+    /// See `Meta::resolve_kernel`.
+    fn resolve_kernel(&self, n: Name) -> Option<crate::meta::Resolved<'_>>;
+    /// See `Meta::materialize`.
+    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> Option<&'a Const>;
     /// Whether installation `i` is kernel-only in the current module.
     fn is_kernel_only(&self, i: usize) -> bool;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
@@ -798,6 +804,15 @@ impl Core for Meta {
     }
     fn contains_kernel(&self, n: Name) -> bool {
         Meta::contains_kernel(self, n)
+    }
+    fn resolve(&self, n: Name) -> Option<crate::meta::Resolved<'_>> {
+        Meta::resolve(self, n)
+    }
+    fn resolve_kernel(&self, n: Name) -> Option<crate::meta::Resolved<'_>> {
+        Meta::resolve_kernel(self, n)
+    }
+    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> Option<&'a Const> {
+        Meta::materialize(self, r)
     }
     fn is_kernel_only(&self, i: usize) -> bool {
         Meta::is_kernel_only(self, i)

@@ -1085,6 +1085,18 @@ impl<'a> ConstSection<'a> {
         memo.exprs[&id]
     }
 
+    /// Constant `idx`'s kind as [`ConstSection::decode_const`] reads it ([`Kind::tag`]), without decoding its names or
+    /// terms.
+    pub(crate) fn kind_tag(&self, idx: usize) -> u8 {
+        let off = self.u32_at(self.off_const_offsets, idx) as usize;
+        let mut c = Cursor(self.bytes, self.off_const_records + off);
+        c.u32();
+        let lparams = c.u32() as usize;
+        for _ in 0..lparams { c.u32(); }
+        c.u32();
+        (c.u32() & 0xff) as u8
+    }
+
     /// Decode constant `idx`. When `lazy_module` is `Some(mod_idx)`, a theorem's proof value is NOT decoded and is
     /// returned as `LazyExpr::lazy(mod_idx, proof_node_id)`.
     pub(crate) fn decode_const(&self, idx: usize, lazy_module: Option<u32>, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Const {

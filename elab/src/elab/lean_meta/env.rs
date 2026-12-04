@@ -7,6 +7,7 @@ use super::{MetaHost, owned};
 use super::handles::expr;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
+use crate::meta::Resolved;
 use crate::env::{Const, Hints, Kind};
 use crate::modules::Exported;
 use crate::name::Name;
@@ -2160,35 +2161,41 @@ fn constant_info_in<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> Optio
 }
 
 fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> Option<O> {
-    // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
-    let find: fn(&C, Name) -> Option<&Const> = if KERNEL { C::find_kernel } else { C::find };
-    let (imported, version) = {
-        let m = &h.elab_held().m;
-        let c = find(m, n)?;
-        let imported = m.env().get_indexed(m.st_ref(), n).and_then(|(i, original)| {
-            (std::ptr::eq(c, original) || (matches!(c.kind, Kind::Axiom) && c.ty == original.ty
-                && c.lparams == original.lparams && c.unsafe_ == original.unsafe_))
-                .then_some((i, matches!(c.kind, Kind::Axiom)))
-        });
-        (imported, ConstVersion::of(c))
+    // The engine's lookup decides visibility (the hidden target) on every access; the caches only keep objects. An
+    // indexed constant's position and form identify its immutable version; an auxiliary declaration's version is
+    // its kind and terms.
+    let resolve: fn(&C, Name) -> Option<Resolved<'_>> = if KERNEL { C::resolve_kernel } else { C::resolve };
+    // The runtime stays held while the lookup reads the engine and the caches through shared borrows.
+    h.elab_held();
+    let (key, c) = {
+        let m = &h.elab_ref().m;
+        let r = resolve(m, n)?;
+        let key = match r {
+            Resolved::Indexed { i, axiom } => {
+                if let Some((c, _)) = h.exts.preliminary_consts.get(&i) {
+                    return Some(c.0);
+                }
+                if let Some(&o) = h.exts.imported_consts.get(&(i, axiom)) {
+                    return Some(o);
+                }
+                Ok((i, axiom))
+            }
+            Resolved::Aux(c) => {
+                let version = ConstVersion::of(c);
+                if let Some(&(_, o)) = h.exts.consts.get(&n.0).filter(|(v, _)| *v == version) {
+                    return Some(o);
+                }
+                Err(version)
+            }
+        };
+        (key, m.materialize(r)?.clone())
     };
-    if let Some((i, _)) = imported && let Some((c, _)) = h.exts.preliminary_consts.get(&i) {
-        return Some(c.0);
-    }
-    let cached = match imported {
-        Some(key) => h.exts.imported_consts.get(&key).copied(),
-        None => h.exts.consts.get(&n.0).filter(|(v, _)| *v == version).map(|&(_, o)| o),
-    };
-    if let Some(o) = cached {
-        return Some(o);
-    }
-    let c = find(&h.elab_held().m, n)?.clone();
     let o = encode_constant_info(h, &c);
-    // A native constant's index identifies its immutable version. Auxiliary constants may contain handles
-    // of the current declaration; their cache is released before those handles are invalidated.
-    match imported {
-        Some(key) => { h.exts.imported_consts.insert(key, o); }
-        None => {
+    // Auxiliary constants may contain handles of the current declaration; their cache is released before those
+    // handles are invalidated.
+    match key {
+        Ok(key) => { h.exts.imported_consts.insert(key, o); }
+        Err(version) => {
             if let Some((_, stale)) = h.exts.consts.insert(n.0, (version, o)) { dec(stale); }
         }
     }
