@@ -4,7 +4,7 @@ use super::super::metam::MetaArgs;
 use lean_rt::calls;
 use lean_rt::typed::Args;
 use lean_rt::view::StRef;
-use lean_rt::view::Nat;
+use lean_rt::view::{Nat, Opt};
 
 /// The borrowed `GoalM` contexts and states after an E-matching function's own arguments: the goal's state, Grind's
 /// methods, context and state, `Sym`'s context and state, and the Meta and Core contexts and states.

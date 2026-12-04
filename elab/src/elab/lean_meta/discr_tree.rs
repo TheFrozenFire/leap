@@ -273,7 +273,6 @@ mod tests {
     use super::super::metam::testing::{core_context, core_state, meta_state};
     use super::super::metam::{MetaFn, With};
     use lean_rt::typed::Fun;
-    use lean_rt::view::Opt;
     use super::super::terms::testing::lean_and_host;
     use super::*;
 

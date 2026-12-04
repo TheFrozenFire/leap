@@ -301,8 +301,8 @@ pub struct MetaHost<C: Core> {
     /// The scopes around the native current one as Lean's list, for the scope stack of `Elab::scope_generation`.
     outer_scopes: Option<(u64, Obj<lean_rt::view::List<lean_rt::views::CommandScope>>)>,
     scope_frame: Option<scopes::CommandFrame>,
-    /// Function ids of the closures making up `Macro.Methods`.
-    macro_methods: [u32; 5],
+    /// `Macro.Methods`, the closures of the host's macro methods, persistent: every expansion's context shares it.
+    macro_methods: Obj,
     /// `Macro.State.expandedMacroDecls` of the running expansion: the macros the macro code expanded through
     /// `expandMacro?` (non-builtin ones), which `liftMacroM` records once the expansion succeeds.
     expanded_macro_decls: Vec<crate::name::Name>,
@@ -892,93 +892,91 @@ pub fn drop_records(module: &str) {
 fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O) -> Result<Vec<LeanRecord>, String> {
     let tr = |Trap(t)| format!("meta layer: {t}");
     let env0 = env0_root.0;
-    unsafe {
-        let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
-        let plain = env::changed_plain_extensions(rt, env0, env1).map_err(tr)?;
-        if changed.is_empty() && plain.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut taken = Vec::new();
-        let mut rest = Vec::new();
-        for c in changed {
-            if record_extension(rt, &c.0).map_err(tr)? { taken.push(c) } else { rest.push(c) }
-        }
-        // An extension the Lean code changed keeps the state it made, the module's from now on (its importers take
-        // the entries it exports), and so does one without a persistent part; except one whose module states take
-        // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
-        // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
-        let hints = taken.iter().any(|(n, _, _)| n == overlay::UNIFICATION_HINT_EXTENSION);
-        let instances = taken.iter().any(|(n, _, _)| n == instances::EXTENSION);
-        let mut replayed = Vec::new();
-        let mut carried = if file_build() {
-            let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
-            for c in &taken {
-                if env::decoded(rt, &c.0).map_err(tr)? { replayed.push((c.0.clone(), c.2)); } else { idxs.push(c.2); }
-            }
-            idxs.extend(plain);
-            idxs
-        } else {
-            let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| !IGNORED_EXTENSIONS.contains(n)).collect();
-            if !rest.is_empty() {
-                return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
-            }
-            Vec::new()
-        };
-        taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
-        let out = new_records(rt, env0_root, env1, &taken).map_err(tr)?;
-        // A local attribute changes the scoped state without producing a persistent entry. No
-        // record will replay that change. Keep the state until the corresponding scope pops.
-        let mut registered_hints = 0;
-        let mut registered_instances = 0;
-        for record in out.borrow().iter() {
-            for entry in record.snd().iter() {
-                let ext = name_string(entry.field(0).raw());
-                replayed.retain(|(name, _)| *name != ext);
-                registered_hints += usize::from(ext == overlay::UNIFICATION_HINT_EXTENSION);
-                registered_instances += usize::from(ext == instances::EXTENSION);
-            }
-        }
-        if hints {
-            let views = overlay::hint_scope_views(rt, env0, env1).map_err(tr)?;
-            let e = rt.elab();
-            let after = e.m.info().unification_hints.entries.len() + registered_hints;
-            let depth = e.scopes.len();
-            for (i, view) in views {
-                let scope = if i == depth { &mut e.scope } else if let Some(outer) = e.scopes.get_mut(i) {
-                    &mut outer.saved
-                } else {
-                    continue;
-                };
-                scope.unification_hint_scope = super::local_entries::LocalEntries::of_module(vec![crate::info::UnificationHintScope {
-                    after, action: crate::info::UnificationHintAction::View(std::rc::Rc::new(view)),
-                }]);
-            }
-            e.m.set_unification_hint_scope(e.scope.unification_hint_scope.shared());
-        }
-        if instances {
-            use crate::info::{InstanceScopeAction, InstanceScopeEvent};
-            let changes = instances::scope_changes(rt, env0, env1).map_err(tr)?;
-            let e = rt.elab();
-            let after = e.m.info().instance_record_count() + registered_instances;
-            let depth = e.scopes.len();
-            for (i, change) in changes {
-                let scope = if i == depth { &mut e.scope } else if let Some(outer) = e.scopes.get_mut(i) {
-                    &mut outer.saved
-                } else {
-                    continue;
-                };
-                // Taken up with the command's environment, as the unification hint views are: the module's.
-                scope.instance_scope.push(InstanceScopeEvent {
-                    after, action: InstanceScopeAction::View(std::rc::Rc::new(change)),
-                }, crate::record::MODULE_LAYER);
-            }
-        }
-        // So does a local simp attribute: its entries are the native elaborator's local ones of the current scope.
-        overlay::take_up_local_simp(rt, env0, env1).map_err(tr)?;
-        carried.extend(replayed.into_iter().map(|(_, idx)| idx));
-        env::carry(rt, env1, &carried).map_err(tr)?;
-        Ok(lean_records(&out))
+    let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
+    let plain = env::changed_plain_extensions(rt, env0, env1).map_err(tr)?;
+    if changed.is_empty() && plain.is_empty() {
+        return Ok(Vec::new());
     }
+    let mut taken = Vec::new();
+    let mut rest = Vec::new();
+    for c in changed {
+        if record_extension(rt, &c.0).map_err(tr)? { taken.push(c) } else { rest.push(c) }
+    }
+    // An extension the Lean code changed keeps the state it made, the module's from now on (its importers take
+    // the entries it exports), and so does one without a persistent part; except one whose module states take
+    // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
+    // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
+    let hints = taken.iter().any(|(n, _, _)| n == overlay::UNIFICATION_HINT_EXTENSION);
+    let instances = taken.iter().any(|(n, _, _)| n == instances::EXTENSION);
+    let mut replayed = Vec::new();
+    let mut carried = if file_build() {
+        let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
+        for c in &taken {
+            if env::decoded(rt, &c.0).map_err(tr)? { replayed.push((c.0.clone(), c.2)); } else { idxs.push(c.2); }
+        }
+        idxs.extend(plain);
+        idxs
+    } else {
+        let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| !IGNORED_EXTENSIONS.contains(n)).collect();
+        if !rest.is_empty() {
+            return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
+        }
+        Vec::new()
+    };
+    taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
+    let out = new_records(rt, env0_root, env1, &taken).map_err(tr)?;
+    // A local attribute changes the scoped state without producing a persistent entry. No
+    // record will replay that change. Keep the state until the corresponding scope pops.
+    let mut registered_hints = 0;
+    let mut registered_instances = 0;
+    for record in out.borrow().iter() {
+        for entry in record.snd().iter() {
+            let ext = name_string(entry.field(0).raw());
+            replayed.retain(|(name, _)| *name != ext);
+            registered_hints += usize::from(ext == overlay::UNIFICATION_HINT_EXTENSION);
+            registered_instances += usize::from(ext == instances::EXTENSION);
+        }
+    }
+    if hints {
+        let views = overlay::hint_scope_views(rt, env0, env1).map_err(tr)?;
+        let e = rt.elab();
+        let after = e.m.info().unification_hints.entries.len() + registered_hints;
+        let depth = e.scopes.len();
+        for (i, view) in views {
+            let scope = if i == depth { &mut e.scope } else if let Some(outer) = e.scopes.get_mut(i) {
+                &mut outer.saved
+            } else {
+                continue;
+            };
+            scope.unification_hint_scope = super::local_entries::LocalEntries::of_module(vec![crate::info::UnificationHintScope {
+                after, action: crate::info::UnificationHintAction::View(std::rc::Rc::new(view)),
+            }]);
+        }
+        e.m.set_unification_hint_scope(e.scope.unification_hint_scope.shared());
+    }
+    if instances {
+        use crate::info::{InstanceScopeAction, InstanceScopeEvent};
+        let changes = instances::scope_changes(rt, env0, env1).map_err(tr)?;
+        let e = rt.elab();
+        let after = e.m.info().instance_record_count() + registered_instances;
+        let depth = e.scopes.len();
+        for (i, change) in changes {
+            let scope = if i == depth { &mut e.scope } else if let Some(outer) = e.scopes.get_mut(i) {
+                &mut outer.saved
+            } else {
+                continue;
+            };
+            // Taken up with the command's environment, as the unification hint views are: the module's.
+            scope.instance_scope.push(InstanceScopeEvent {
+                after, action: InstanceScopeAction::View(std::rc::Rc::new(change)),
+            }, crate::record::MODULE_LAYER);
+        }
+    }
+    // So does a local simp attribute: its entries are the native elaborator's local ones of the current scope.
+    overlay::take_up_local_simp(rt, env0, env1).map_err(tr)?;
+    carried.extend(replayed.into_iter().map(|(_, idx)| idx));
+    env::carry(rt, env1, &carried).map_err(tr)?;
+    Ok(lean_records(&out))
 }
 
 fn extra_mod_uses_name<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<String> {
@@ -1074,6 +1072,9 @@ type ForwardedParserEntry = lean_rt::view::Prod<lean_rt::view::Nat, lean_rt::vie
 type TacticConfig<C, T> = fn(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>, Obj<lean_rt::views::Syntax>, Obj<lean_rt::view::List<lean_rt::views::Name>>, bool, lean_rt::typed::Erased)
     -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<lean_rt::views::FrameOut<T>>>>;
 
+/// A macro's result: its expansion or the exception it threw, with the `MacroM` state it leaves.
+type MacroResult = lean_rt::views::StateResult<lean_rt::views::MacroException, lean_rt::views::MacroState, lean_rt::views::Syntax>;
+
 /// A Lean renderer of a term (`Leap.hintTerm`, `Leap.diagnosticTerm`).
 type TermRenderer<C> = fn(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>, Obj<lean_rt::views::Expr>, lean_rt::typed::Erased)
     -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<lean_rt::views::FrameOut<lean_rt::view::Str>>>>;
@@ -1081,6 +1082,11 @@ type TermRenderer<C> = fn(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>, 
 /// The closure of runtime function `f` applied to `fixed`, owned.
 fn partial<C: Core>(rt: &Rt<MetaHost<C>>, f: u32, fixed: Vec<Obj>) -> Obj {
     let arity = rt.arity(f).unwrap_or_else(|| panic!("{} has a declaration", rt.name_of(f)));
+    closure_of(f, arity, fixed)
+}
+
+/// The closure of runtime function `f` of `arity` parameters applied to `fixed`, owned.
+fn closure_of(f: u32, arity: usize, fixed: Vec<Obj>) -> Obj {
     // SAFETY: a fresh closure of `f` with room for its fixed arguments, which it takes.
     unsafe {
         let c = alloc_closure(f as usize, arity as u16, fixed.len() as u16);
@@ -1575,7 +1581,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         section_vars: None,
         outer_scopes: None,
         scope_frame: None,
-        macro_methods: [0; 5],
+        macro_methods: Obj::scalar(0),
         expanded_macro_decls: Vec::new(),
         parsing: parser::Parsing::default(),
         parsing_fns: parser::Fns::default(),
@@ -1744,7 +1750,12 @@ impl<C: Core> Meta<C> {
         });
         TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         rt.host.im = im;
-        rt.host.macro_methods = ["expandMacro?", "getCurrNamespace", "hasDecl", "resolveNamespace", "resolveGlobalName"].map(|m| rt.fun_id(mk_name(&format!("leap.macro.{m}"))));
+        // `getCurrNamespace` takes the context and state, the others an argument too.
+        let methods = [("expandMacro?", 3), ("getCurrNamespace", 2), ("hasDecl", 3), ("resolveNamespace", 3), ("resolveGlobalName", 3)]
+            .map(|(m, arity)| closure_of(rt.fun_id(mk_name(&format!("leap.macro.{m}"))), arity, Vec::new()));
+        let methods = Obj::ctor(0, methods, 0);
+        mark_persistent(methods.borrow().raw());
+        rt.host.macro_methods = methods;
         let ectors = ["bvar", "fvar", "mvar", "sort", "const", "app", "lam", "forallE", "letE", "lit", "mdata", "proj"];
         for (i, c) in ectors.iter().enumerate() {
             rt.host.hs.expr_ctor[i] = fun(&mut rt, &format!("Lean.Expr.{c}._override"));
@@ -1894,34 +1905,11 @@ impl<C: Core> Meta<C> {
     }
 
     /// `Macro.Context` for a macro expansion at `stx`.
-    fn macro_context(&mut self, stx: O, scope: usize) -> O {
-        unsafe {
-            let methods = alloc_ctor(0, 5, 0);
-            for (i, &f) in self.rt.host.macro_methods.iter().enumerate() {
-                let arity = if i == 1 { 2 } else { 3 };
-                ctor_set(methods, i, alloc_closure(f as usize, arity, 0));
-            }
-            let module = self.rt.elab().module;
-            let qctx = crate::elab::hygiene::quot_context(&mut self.rt.elab().m.st().names, module);
-            let ctx = alloc_ctor(0, 6, 0);
-            ctor_set(ctx, 0, methods);
-            ctor_set(ctx, 1, syntax::lean_name(&mut self.rt.host, qctx));
-            ctor_set(ctx, 2, bx(scope));
-            ctor_set(ctx, 3, bx(0));
-            ctor_set(ctx, 4, bx(512));
-            ctor_set(ctx, 5, stx);
-            ctx
-        }
-    }
-
-    fn macro_state(&mut self, next_scope: usize) -> O {
-        unsafe {
-            let s = alloc_ctor(0, 3, 0);
-            ctor_set(s, 0, bx(next_scope));
-            ctor_set(s, 1, bx(0));
-            ctor_set(s, 2, bx(0));
-            s
-        }
+    fn macro_context(&mut self, stx: Obj<lean_rt::views::Syntax>, scope: usize) -> Obj<lean_rt::views::MacroContext> {
+        let module = self.rt.elab().module;
+        let qctx = crate::elab::hygiene::quot_context(&mut self.rt.elab().m.st().names, module);
+        let qctx = syntax::lean_name_owned(&mut self.rt.host, qctx);
+        Obj::<lean_rt::views::MacroContext>::new(self.rt.host.macro_methods.clone(), qctx, Obj::<lean_rt::view::Nat>::small(scope), Obj::<lean_rt::view::Nat>::small(0), Obj::<lean_rt::view::Nat>::small(512), stx)
     }
 
     /// The entries of `table` for `kind` whose scope is active, newest first.
@@ -2132,66 +2120,52 @@ impl<C: Core> Meta<C> {
     }
 
     fn expand_one_in(&mut self, f: u32, stx: O, scope: super::hygiene::QuotationScope) -> Result<Option<O>, MacroError> {
+        use lean_rt::typed::Args as _;
+        use lean_rt::views::{MacroExceptionView, StateResultView};
         let (current, next) = scope.current_and_next();
-        inc(stx);
-        let ctx = self.macro_context(stx, current);
-        let st = self.macro_state(next);
-        inc(stx);
-        let r = self.rt.call(f, &[stx as u64, ctx as u64, st as u64]).map_err(|Trap(t)| MacroError { message: format!("meta layer: {t}"), at: None })? as O;
-        dec(ctx);
-        unsafe {
-            let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
-            // `expandMacroImpl?` catches unsupported syntax inside `MacroM` and retains its fresh scopes.
-            // `adaptMacro` lifts one tactic macro directly, so `liftMacroM` commits only a successful run.
-            if (tag(r) == 0 || matches!(scope, super::hygiene::QuotationScope::Fresh))
-                && let Err(Trap(message)) = advance_macro_scope(Ref::from_raw(ctor_get(s, 0)).cast())
-            {
-                dec(r);
-                dec(stx);
-                return Err(MacroError { message, at: None });
-            }
-            if tag(r) == 0 {
+        // SAFETY: the syntax the caller gives, owned.
+        let stx: Obj<lean_rt::views::Syntax> = unsafe { Obj::from_raw(stx).cast() };
+        let ctx = self.macro_context(stx.clone(), current);
+        let st = Obj::<lean_rt::views::MacroState>::new(Obj::<lean_rt::view::Nat>::small(next), Obj::list_of(std::iter::empty()), Obj::list_of(std::iter::empty()));
+        let r = self.rt.call_borrowing(f, (stx.borrow(), ctx.borrow(), st.borrow()).words().as_ref())
+            .map_err(|Trap(t)| MacroError { message: format!("meta layer: {t}"), at: None })?;
+        drop((ctx, st));
+        // SAFETY: a macro's `EStateM.Result Macro.Exception Macro.State Syntax`, owned.
+        let r: Obj<MacroResult> = unsafe { Obj::from_raw(r as O).cast() };
+        let (value, state) = match r.borrow().view() {
+            StateResultView::Ok(v) => (Ok(v.field0()), v.field1()),
+            StateResultView::Error(e) => (Err(e.field0()), e.field1()),
+        };
+        // `expandMacroImpl?` catches unsupported syntax inside `MacroM` and retains its fresh scopes.
+        // `adaptMacro` lifts one tactic macro directly, so `liftMacroM` commits only a successful run.
+        if (value.is_ok() || matches!(scope, super::hygiene::QuotationScope::Fresh))
+            && let Err(Trap(message)) = advance_macro_scope(state.macro_scope())
+        {
+            return Err(MacroError { message, at: None });
+        }
+        match value {
+            Ok(v) => {
                 // `liftMacroM`'s traces: what the expansion recorded with `Macro.trace`, in its order.
-                let traces = ctor_get(s, 1);
-                if !is_scalar(traces) {
-                    inc(traces);
-                    let traces = env::State(traces);
-                    let reference = match syntax::of_lean(&mut self.rt.host, unsafe { Ref::from_raw(stx) }) {
-                        Ok(reference) => reference,
-                        Err(Trap(message)) => {
-                            dec(r);
-                            dec(stx);
-                            return Err(MacroError { message, at: None });
-                        }
-                    };
+                let traces = state.trace_msgs();
+                if traces.uncons().is_some() {
+                    let reference = syntax::of_lean(&mut self.rt.host, stx.borrow().erase()).map_err(|Trap(message)| MacroError { message, at: None })?;
                     let lctx = self.rt.elab().m.lctx();
-                    // SAFETY: `Macro.State.traces`, a `List (Name × String)`.
-                    let traces = unsafe { traces.into_obj().cast() };
+                    let traces = traces.to_owned();
                     let emitted = messages::run_frame(&mut self.rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::macro_traces(rt, spec, traces, lean_rt::typed::Erased));
                     if let Err(e) = emitted {
                         let message = self.rt.elab().ex_text(&e);
-                        dec(r);
-                        dec(stx);
                         return Err(MacroError { message, at: None });
                     }
                 }
-                inc(v);
-                dec(r);
-                dec(stx);
-                return Ok(Some(v));
+                Ok(Some(v.to_owned().into_raw()))
             }
-            // `Macro.Exception.unsupportedSyntax` is the scalar 1; `error ref msg` is constructor 0.
-            let out = if is_scalar(v) {
-                Ok(None)
-            } else {
-                match syntax::of_lean(&mut self.rt.host, Ref::from_raw(ctor_get(v, 0))) {
-                    Ok(at) => Err(MacroError { message: str_ref(ctor_get(v, 1)).to_string(), at: Some(at) }),
+            Err(e) => match e.view() {
+                MacroExceptionView::UnsupportedSyntax => Ok(None),
+                MacroExceptionView::Error(e) => match syntax::of_lean(&mut self.rt.host, e.field0().erase()) {
+                    Ok(at) => Err(MacroError { message: e.field1().as_str().to_string(), at: Some(at) }),
                     Err(Trap(message)) => Err(MacroError { message, at: None }),
-                }
-            };
-            dec(r);
-            dec(stx);
-            out
+                },
+            },
         }
     }
 

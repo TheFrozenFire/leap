@@ -1,7 +1,7 @@
 //! Lean core's E-matching argument dispatch, retaining its assignment and equality operations.
 use super::{MetaHost, terms};
 use crate::core::Core;
-use lean_rt::{interp::{R, Rt}, obj::*, typed::{Erased, Fun}, view::{IoResult, List, Opt, StRef}, views::{self as lean, ExprView}};
+use lean_rt::{interp::{R, Rt}, obj::*, typed::Erased, view::{IoResult, List, StRef}, views::{self as lean, ExprView}};
 
 type H<C> = MetaHost<C>;
 

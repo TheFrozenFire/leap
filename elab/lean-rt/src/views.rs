@@ -24179,6 +24179,331 @@ impl Obj<LeapNativeDiagnostics> {
     pub fn into_mut(self) -> LeapNativeDiagnosticsMut { LeapNativeDiagnosticsMut(self.unshared_obj()) }
 }
 
+/// `Lean.Macro.Context`
+pub enum MacroContext {}
+
+impl Shape for MacroContext {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 6, size } if size >= 56 => { todo.push::<Any>(o, 0); todo.push::<Name>(o, 1); todo.push::<Nat>(o, 2); todo.push::<Nat>(o, 3); todo.push::<Nat>(o, 4); todo.push::<Syntax>(o, 5); Ok(()) }
+            c => Err(format!("a Lean.Macro.Context: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MacroContext> {
+    /// `methods : Lean.Macro.MethodsRef`
+    #[inline(always)]
+    pub fn methods(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `quot_context : Lean.Name`
+    #[inline(always)]
+    pub fn quot_context(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `curr_macro_scope : Lean.MacroScope`
+    #[inline(always)]
+    pub fn curr_macro_scope(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `curr_rec_depth : Nat`
+    #[inline(always)]
+    pub fn curr_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `max_rec_depth : Nat`
+    #[inline(always)]
+    pub fn max_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Syntax> { unsafe { self.obj_field(0, 6, 5) } }
+}
+
+impl Obj<MacroContext> {
+    /// `Lean.Macro.Context.mk`
+    pub fn new(methods: Obj<Any>, quot_context: Obj<Name>, curr_macro_scope: Obj<Nat>, curr_rec_depth: Obj<Nat>, max_rec_depth: Obj<Nat>, ref_: Obj<Syntax>) -> Self {
+        let mut o = Obj::ctor::<6>(0, [methods.erase(), quot_context.erase(), curr_macro_scope.erase(), curr_rec_depth.erase(), max_rec_depth.erase(), ref_.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Macro.Context.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MacroContextMut(Obj<MacroContext>);
+
+impl MacroContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MacroContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MacroContext> { self.0 }
+    /// `methods : Lean.Macro.MethodsRef`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_methods(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `methods : Lean.Macro.MethodsRef`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_methods(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `methods : Lean.Macro.MethodsRef`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_methods<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_methods(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `quot_context : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_quot_context(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `quot_context : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_quot_context(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `quot_context : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_quot_context<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_quot_context(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `curr_macro_scope : Lean.MacroScope`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_curr_macro_scope(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `curr_macro_scope : Lean.MacroScope`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_curr_macro_scope(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `curr_macro_scope : Lean.MacroScope`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_curr_macro_scope<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_curr_macro_scope(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `curr_rec_depth : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_curr_rec_depth(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `curr_rec_depth : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_curr_rec_depth(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `curr_rec_depth : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_curr_rec_depth<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_curr_rec_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `max_rec_depth : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_max_rec_depth(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(4, v.erase()).cast() } }
+    /// `max_rec_depth : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_max_rec_depth(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(4, |old| f(old.cast()).erase()) } }
+    /// `max_rec_depth : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_max_rec_depth<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(4, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_max_rec_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `ref_ : Lean.Syntax`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_ref(&mut self, v: Obj<Syntax>) -> Obj<Syntax> { unsafe { self.0.replace_field(5, v.erase()).cast() } }
+    /// `ref_ : Lean.Syntax`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_ref(&mut self, f: impl FnOnce(Obj<Syntax>) -> Obj<Syntax>) { unsafe { self.0.update_field(5, |old| f(old.cast()).erase()) } }
+    /// `ref_ : Lean.Syntax`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_ref<E>(mut self, f: impl FnOnce(Obj<Syntax>) -> Result<Obj<Syntax>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(5, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Syntax>) { unsafe { self.0.set_field(5, v.erase()) } }
+}
+
+impl Obj<MacroContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MacroContextMut { MacroContextMut(self.unshared_obj()) }
+}
+
+/// `Lean.Macro.State`
+pub enum MacroState {}
+
+impl Shape for MacroState {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Nat>(o, 0); todo.push::<List<Prod<Name, Str>>>(o, 1); todo.push::<List<Name>>(o, 2); Ok(()) }
+            c => Err(format!("a Lean.Macro.State: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MacroState> {
+    /// `macro_scope : Lean.MacroScope`
+    #[inline(always)]
+    pub fn macro_scope(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `trace_msgs : List (Prod Lean.Name String)`
+    #[inline(always)]
+    pub fn trace_msgs(self) -> Ref<'a, List<Prod<Name, Str>>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `expanded_macro_decls : List Lean.Name`
+    #[inline(always)]
+    pub fn expanded_macro_decls(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<MacroState> {
+    /// `_private.Init.Prelude.0.Lean.Macro.State.mk`
+    pub fn new(macro_scope: Obj<Nat>, trace_msgs: Obj<List<Prod<Name, Str>>>, expanded_macro_decls: Obj<List<Name>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [macro_scope.erase(), trace_msgs.erase(), expanded_macro_decls.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Init.Prelude.0.Lean.Macro.State.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MacroStateMut(Obj<MacroState>);
+
+impl MacroStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MacroState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MacroState> { self.0 }
+    /// `macro_scope : Lean.MacroScope`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_macro_scope(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `macro_scope : Lean.MacroScope`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_macro_scope(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `macro_scope : Lean.MacroScope`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_macro_scope<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_macro_scope(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `trace_msgs : List (Prod Lean.Name String)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_trace_msgs(&mut self, v: Obj<List<Prod<Name, Str>>>) -> Obj<List<Prod<Name, Str>>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `trace_msgs : List (Prod Lean.Name String)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_trace_msgs(&mut self, f: impl FnOnce(Obj<List<Prod<Name, Str>>>) -> Obj<List<Prod<Name, Str>>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `trace_msgs : List (Prod Lean.Name String)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_trace_msgs<E>(mut self, f: impl FnOnce(Obj<List<Prod<Name, Str>>>) -> Result<Obj<List<Prod<Name, Str>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_trace_msgs(&mut self, v: Obj<List<Prod<Name, Str>>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `expanded_macro_decls : List Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_expanded_macro_decls(&mut self, v: Obj<List<Name>>) -> Obj<List<Name>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `expanded_macro_decls : List Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_expanded_macro_decls(&mut self, f: impl FnOnce(Obj<List<Name>>) -> Obj<List<Name>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `expanded_macro_decls : List Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_expanded_macro_decls<E>(mut self, f: impl FnOnce(Obj<List<Name>>) -> Result<Obj<List<Name>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_expanded_macro_decls(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<MacroState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MacroStateMut { MacroStateMut(self.unshared_obj()) }
+}
+
+/// `Lean.Macro.Exception`
+pub enum MacroException {}
+
+impl Shape for MacroException {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<Syntax>(o, 0); todo.push::<Str>(o, 1); Ok(()) }
+            Ctor::Scalar(1) => Ok(()),
+            c => Err(format!("a Lean.Macro.Exception: {c}")),
+        }
+    }
+}
+
+/// A `Lean.Macro.Exception` by its constructor.
+pub enum MacroExceptionView<'a> {
+    Error(MacroExceptionError<'a>),
+    UnsupportedSyntax,
+}
+
+impl<'a> Clone for MacroExceptionView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MacroExceptionView<'a> {}
+
+/// A `Lean.Macro.Exception.error`.
+pub struct MacroExceptionError<'a>(Ref<'a, MacroException>);
+
+impl<'a> Clone for MacroExceptionError<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MacroExceptionError<'a> {}
+
+impl<'a> MacroExceptionError<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MacroException> { self.0 }
+    /// `field0 : Lean.Syntax`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Syntax> { unsafe { self.0.obj_field(0, 2, 0) } }
+    /// `field1 : String`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Str> { unsafe { self.0.obj_field(0, 2, 1) } }
+}
+
+impl<'a> Ref<'a, MacroException> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> MacroExceptionView<'a> {
+        match self.obj_tag() {
+            0 => MacroExceptionView::Error(MacroExceptionError(self)),
+            1 => MacroExceptionView::UnsupportedSyntax,
+            t => unreachable!("a Lean.Macro.Exception of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<MacroException> {
+    /// `Lean.Macro.Exception.error`
+    pub fn error(field0: Obj<Syntax>, field1: Obj<Str>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Macro.Exception.unsupportedSyntax`
+    pub fn unsupported_syntax() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+}
+
+/// A `Lean.Macro.Exception`, owned and exclusive, by its constructor.
+pub enum MacroExceptionMut {
+    Error(MacroExceptionErrorMut),
+    UnsupportedSyntax,
+}
+
+/// A `Lean.Macro.Exception.error`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MacroExceptionErrorMut(Obj<MacroException>);
+
+impl MacroExceptionErrorMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MacroException> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MacroException> { self.0 }
+    /// `field0 : Lean.Syntax`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field0(&mut self, v: Obj<Syntax>) -> Obj<Syntax> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `field0 : Lean.Syntax`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field0(&mut self, f: impl FnOnce(Obj<Syntax>) -> Obj<Syntax>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `field0 : Lean.Syntax`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field0<E>(mut self, f: impl FnOnce(Obj<Syntax>) -> Result<Obj<Syntax>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Syntax>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : String`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field1(&mut self, v: Obj<Str>) -> Obj<Str> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `field1 : String`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field1(&mut self, f: impl FnOnce(Obj<Str>) -> Obj<Str>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `field1 : String`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field1<E>(mut self, f: impl FnOnce(Obj<Str>) -> Result<Obj<Str>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Str>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<MacroException> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MacroExceptionMut {
+        match self.borrow().obj_tag() {
+            0 => MacroExceptionMut::Error(MacroExceptionErrorMut(self.unshared_obj())),
+            1 => { drop(self); MacroExceptionMut::UnsupportedSyntax }
+            t => unreachable!("a Lean.Macro.Exception of constructor index {t}"),
+        }
+    }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -24517,4 +24842,8 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.Occurrences.pos", cidx: 1, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Occurrences.neg", cidx: 2, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.NativeDiagnostics.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Macro.Context.mk", cidx: 0, size: 6, usize: 0, ssize: 0 },
+    Layout { name: "_private.Init.Prelude.0.Lean.Macro.State.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Macro.Exception.error", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Macro.Exception.unsupportedSyntax", cidx: 1, size: 0, usize: 0, ssize: 0 },
 ];
