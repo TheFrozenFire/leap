@@ -61,7 +61,7 @@ structure World where
   level : Std.U32 → Option Lvl
   decl : Std.U32 → Option DeclInfo
   known : nbe.Known
-  natOp : Std.U32 → Option nbe.NatOp
+  natOp : Std.U32 → Option native.Op
   authorized : Std.U32 → Prop
 
 namespace World
@@ -320,7 +320,7 @@ def CVal.EtaGrade (major : CVal) (grade : Grade) : Prop :=
 def quotMajor : nbe.Class → Nat | .QuotLift => 5 | _ => 4
 
 /-- Result of a native binary `Nat` operation (`nbe.rs:3311-3390`). -/
-def NativeResult (W : World) (op : nbe.NatOp) (x y : Nat) (r : CVal) : Prop :=
+def NativeResult (W : World) (op : native.Op) (x y : Nat) (r : CVal) : Prop :=
   match op with
   | .Add => r = .nat (x + y)
   | .Sub => r = .nat (x - y)

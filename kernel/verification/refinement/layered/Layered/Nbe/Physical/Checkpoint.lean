@@ -784,7 +784,8 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     by rw [hs1]; exact hpost1.sameContext, by rw [hs1]; exact hpost1.sameGeneration,
     hpar1.trans hpost1.sameParams,
     hsc1.trans hpost1.sameScope, huns1.trans hpost1.sameUnsafe,
-    hctx1.trans hpost1.sameSynContext, hd1.trans hpost1.sameD⟩, hbOut0.mono hx02⟩
+    hctx1.trans hpost1.sameSynContext, hd1.trans hpost1.sameD,
+    (congrArg nbe.Store.native hs1).trans hpost1.sameNative⟩, hbOut0.mono hx02⟩
   exact
     { world := hinv0.world.of_same_static (ht1.trans hpost1.sameT) (hnodes1.trans hpost1.sameNodes)
         (hmeta1.trans hpost1.sameMeta) (henv1.trans hpost1.sameEnv) (hknown1.trans hpost1.sameKnown)

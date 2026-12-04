@@ -264,7 +264,7 @@ theorem ProjStuck.mono_world (hX : WorldExtends W W') {s : CVal} {n : Std.U32} {
     exact ⟨d, hX.decl _ _ h1, h2⟩
   all_goals exact h
 
-theorem NativeResult.mono_world (hX : WorldExtends W W') {op : nbe.NatOp} {x y : Nat} {r : CVal}
+theorem NativeResult.mono_world (hX : WorldExtends W W') {op : native.Op} {x y : Nat} {r : CVal}
     (h : NativeResult W op x y r) : NativeResult W' op x y r := by
   cases op <;> simp only [NativeResult] at h ⊢ <;> try exact h
   all_goals

@@ -2621,15 +2621,15 @@ abbrev ProbeSpinesErrRet :=
   (alloc.vec.Vec U32) × (alloc.vec.Vec (U32 × (Option U32))) ×
   (alloc.vec.Vec (U32 × U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
   (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool ×
-  U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
+  nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
   (alloc.vec.Vec nbe.reduction.Evaluation) × Bool
 
 def probeSpinesErrEngine (t : ProbeSpinesErrRet) : nbe.Engine :=
-  let (_, t1, s4, s5, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, i3, i4, i5, b3, a, b4, i6, v7, b5) := t
+  let (_, t1, s4, s5, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5) := t
   { t := t1, nodes := s4, «meta» := s5, env := e, context := c, s := s6,
     params := v3, locals := v4, local_binders := v5, local_infer := t2, local_eval := t3,
     local_values := v6, scope := i2, unsafe_ := b1, known := k,
-    string_expansion_supported := o, eager := b2, d := i3, depth := i4, depth_limit := i5,
+    string_expansion_supported := o, eager := b2, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
     budget := b3, admission := a, in_whnf := b4, first_trial_env := i6, trial_evals := v7,
     probe := none, aborted := b5 }
 

@@ -128,4 +128,101 @@ def IndexExtends {α : Type} (a b : verified_arena.Arena α) : Prop :=
 
 theorem IndexExtends.refl {α : Type} (a : verified_arena.Arena α) : IndexExtends a a := fun _ _ h => h
 
+/-- The name-map lookup of a live context (`synthetic.rs:96-104`). -/
+noncomputable def nameGet (ev : env.Environment) (q : Str) : Result (Option U32) :=
+  storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+    (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+    alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
+    Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str) (alloc.sync.Arc.deref ev.name_map) q
+
+/-- The texts `synthetic::known` resolves (`synthetic.rs:107-113`). -/
+def knownTexts : List String :=
+  ["Nat", "Nat.zero", "Nat.succ", "String", "String.ofList", "Char", "Char.ofNat", "List", "List.nil",
+    "List.cons", "Bool.true", "Bool.false", "eagerReduce", "And"]
+
+def knownOptions (k : nbe.Known) : List (Option U32) :=
+  [k.nat, k.nat_zero, k.nat_succ, k.string, k.string_of_list, k.char_, k.char_of_nat,
+   k.list, k.list_nil, k.list_cons, k.bool_true, k.bool_false, k.eager_reduce, k.and]
+
+def KnownResolutions (ev : env.Environment) (ctx : synthetic.Context) (k : nbe.Known) : Prop :=
+  ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text → (knownOptions k)[i]? = some o →
+    synthetic.resolve ev ctx text = ok o
+
+def HeadsKept (evs : env.Environment) (ctxs : synthetic.Context) (evt : env.Environment) (ctxt : synthetic.Context) : Prop :=
+  ∀ text ∈ knownTexts.map toStr, ∀ m, synthetic.resolve evs ctxs text = ok (some m) → synthetic.resolve evt ctxt text = ok (some m)
+
+def PartialShape (ev : env.Environment) : Prop :=
+  ∀ n d, lookupDeclInMap ev.decls n = ok (some d) → d.«partial» = true → plainKind d.kind
+
+/-- The handles a node points to. -/
+def nodeChildren : expr_ast.Node → List U32
+  | .App a b => [a, b]
+  | .Lam a b => [a, b]
+  | .Pi a b => [a, b]
+  | .Let a b c => [a, b, c]
+  | .Proj _ _ a => [a]
+  | _ => []
+
+/-- The constants a node names directly. -/
+def nodeConsts : expr_ast.Node → List U32
+  | .Const n _ => [n]
+  | .Proj n _ _ => [n]
+  | _ => []
+
+/-- The constant `n` is named at or below the node `u`. -/
+inductive ConstReach (nodes : Nat → Option expr_ast.Node) : U32 → U32 → Prop
+  | here {u n : U32} {x : expr_ast.Node} : nodes u.val = some x → n ∈ nodeConsts x → ConstReach nodes u n
+  | child {u c n : U32} {x : expr_ast.Node} :
+      nodes u.val = some x → c ∈ nodeChildren x → ConstReach nodes c n → ConstReach nodes u n
+
+def natLitNames : List Lean.Name := [`Nat, `Nat.zero, `Nat.succ]
+def strLitNames : List Lean.Name :=
+  [`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons] ++ natLitNames
+
+def declRoots (d : env.Decl) : List U32 :=
+  d.ty :: match d.kind with
+    | .Definition v _ => [v]
+    | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
+    | _ => []
+
+def declMeta (d : env.Decl) : List U32 :=
+  match d.kind with
+  | .Constructor ind _ _ => [ind]
+  | .Recursor _ _ _ _ rules _ ind => ind :: rules.val.map (·.ctor)
+  | .Inductive _ _ ctors _ _ _ all _ _ => ctors.val ++ all.val
+  | _ => []
+
+inductive NodeBelow (nodes : Nat → Option expr_ast.Node) (root : U32) : U32 → Prop
+  | root : NodeBelow nodes root root
+  | child {e x c} : NodeBelow nodes root e → nodes e.val = some x → c ∈ nodeChildren x → NodeBelow nodes root c
+
+def Spelled (ev : env.Environment) (nm : Lean.Name) : Prop :=
+  ∃ (n : U32) (d : env.Decl), nameGet ev (toStr nm.toString) = ok (some n) ∧
+    NameKeyDenotes (arenaCell ev.name_keys) n nm ∧ lookupDeclInMap ev.decls n = ok (some d)
+
+structure DeclsClosed (t : term.Terms) (ev : env.Environment) : Prop where
+  partialShape : PartialShape ev
+  consts : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ root ∈ declRoots d, ∀ n,
+    ConstReach (arenaCell t.scope.nodes) root n → ∃ d', lookupDeclInMap ev.decls n = ok (some d')
+  blockMeta : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ n ∈ declMeta d,
+    ∃ d', lookupDeclInMap ev.decls n = ok (some d')
+  nat : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ root ∈ declRoots d, ∀ e k,
+    NodeBelow (arenaCell t.scope.nodes) root e → arenaCell t.scope.nodes e.val = some (.Nat k) →
+    ∀ nm ∈ natLitNames, Spelled ev nm
+  str : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ root ∈ declRoots d, ∀ e x,
+    NodeBelow (arenaCell t.scope.nodes) root e → arenaCell t.scope.nodes e.val = some (.Str x) →
+    ∀ nm ∈ strLitNames, Spelled ev nm
+
+/-- The declarations have the same term and literal dependencies after a verifier restores the cells. -/
+theorem DeclsClosed.of_cells {t t' : term.Terms} {ev : env.Environment}
+    (h : DeclsClosed t ev) (hn : arenaCell t'.scope.nodes = arenaCell t.scope.nodes) : DeclsClosed t' ev where
+  partialShape := h.partialShape
+  consts := by simpa only [hn] using h.consts
+  blockMeta := h.blockMeta
+  nat := by simpa only [hn] using h.nat
+  str := by simpa only [hn] using h.str
+
+/-- The cells of an in-memory arena, in order. -/
+def arenaVals {α : Type} (a : verified_arena.Arena α) : List α := a.base.values.val ++ a.tail.val
+
 end Layered.Check

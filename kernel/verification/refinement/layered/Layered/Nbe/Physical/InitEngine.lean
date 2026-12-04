@@ -224,7 +224,7 @@ theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
     (hfids : s'.frame_ids = s.frame_ids := by rfl) (hspe : s'.sparse_envs = s.sparse_envs := by rfl)
     (hspk : s'.sparse_keys = s.sparse_keys := by rfl) (hleq : s'.level_eqs = s.level_eqs := by rfl)
     (hsids : s'.subst_ids = s.subst_ids := by rfl) (hlocids : s'.local_ids = s.local_ids := by rfl)
-    (hnat : s'.native = s.native := by rfl) (hrules : s'.rules = s.rules := by rfl)
+    (hnat : NativeOK W ⟨s', env'⟩ := by exact hinv.native) (hrules : s'.rules = s.rules := by rfl)
     (hcinf : s'.const_infer = s.const_infer := by rfl) (hclosed : s'.closed = s.closed := by rfl)
     (hsig : s'.signatures = s.signatures := by rfl)
     (hheadsEnv : HeadsTableOK ⟨s', env⟩ → HeadsTableOK ⟨s', env'⟩ := by exact id) :
@@ -415,7 +415,7 @@ theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
       obtain ⟨lid, info, h1, h2, h3, h4, h5, h6, h7⟩ := hinv.localsBacked c i l (hGloc ▸ hgl)
       exact ⟨lid, info, h1, hlocals.symm ▸ h2, h3, h4.mono hx, h5,
         (hslotEq info.head).symm ▸ h6, by rw [hGhan]; exact h7⟩
-    native := fun n yes hm ht => hinv.native n yes (hnat ▸ hm) ht
+    native := hnat
     rules := fun n rhs l v hm => by
       obtain ⟨d, us, σ₀, a, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hinv.rules n rhs l v (hrules ▸ hm)
       exact ⟨d, us, σ₀, a, h1, hx.lvls h2, h3, h4, h5.mono hx, h6,
@@ -635,56 +635,49 @@ theorem store_default_inv {W : World} {s : nbe.Store} {env : env.Environment}
     (fun n sig hm => by rw [hsig] at hm; cases hm),
     hpost.empty.context, hsig, hnat⟩
 
-private theorem StoreInv.withGeneration {W G s env} (hinv : StoreInv W G s env)
-    (g : Option Std.U64) :
-    StoreInv W G { s with generation := g } env :=
-  hinv.transport (by cases hinv.clearable; constructor <;> assumption)
-    (fun _ _ h => h) rfl rfl (fun _ _ h => h)
-    hinv.cache.scopes hinv.scopesValid hinv.scopesBound hinv.lastScopeValid
-
-/-- `nbe.Store.for_context` establishes `StoreInv W G' s' env` on both the retention arm
-(when `s.generation` is `none` or `some generation`, assuming `StoreInv W G s env`) and the
-generation-mismatch reset arm (requiring no `StoreInv` on the stale old-world store `s`, and
-clearing `signatures` and `native` via `Store::default`). -/
+/-- A matching generation keeps the value-store ghost. The map entering a matching
+head context supplies its guarded invariant regardless of the generation. -/
 theorem store_for_context_inv {W : World} {G : Ghost} {s s' : nbe.Store} {env : env.Environment}
-    {generation : Std.U64}
-    (hinv : (s.generation = none ∨ s.generation = some generation) → StoreInv W G s env)
-    (h : nbe.Store.for_context s generation = ok s') :
-    ∃ G', StoreInv W G' s' env ∧ s'.generation = some generation ∧
-      ((s.generation = none ∨ s.generation = some generation) →
-        G' = G ∧ s' = { s with generation := some generation }) ∧
-      (∀ g, s.generation = some g → g ≠ generation →
-        G' = Ghost.init ∧ s'.context = 0#u32 ∧
-          s'.signatures.contents.entries = [] ∧ s'.native.contents.entries = []) := by
-  unfold nbe.Store.for_context at h
-  obtain ⟨b, hb, h⟩ := bind_eq_ok h
-  unfold core.option.Option.is_some_and at hb
-  cases hgen : s.generation with
-  | none =>
-    rw [hgen] at hb
-    cases Result.ok_injective hb
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    cases Result.ok_injective h
-    exact ⟨G, (hinv (.inl hgen)).withGeneration (some generation), rfl, fun _ => ⟨rfl, rfl⟩,
-      fun g hg _ => by cases hg⟩
-  | some g =>
-    rw [hgen] at hb
-    unfold nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool
-      nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once at hb
-    cases Result.ok_injective hb
-    by_cases heq : g = generation
-    · subst heq
-      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
-      cases Result.ok_injective h
-      exact ⟨G, (hinv (.inr hgen)).withGeneration (some g), rfl, fun _ => ⟨rfl, rfl⟩,
-        fun _ hg hne => by cases hg; exact (hne rfl).elim⟩
-    · simp only [bne_iff_ne, ite_eq_left heq] at h
-      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      obtain ⟨hinv1, hctx1, hsig1, hnat1⟩ := store_default_inv (W := W) (env := env) hs1
-      refine ⟨Ghost.init, hinv1.withGeneration (some generation), rfl,
-        fun hd => by rcases hd with h1 | h1 <;> [cases h1; (cases h1; exact (heq rfl).elim)],
-        fun _ _ _ => ⟨rfl, hctx1, hsig1, hnat1⟩⟩
+    {ctx : synthetic.Context}
+    (hinv : (s.generation = none ∨ s.generation = some ctx.generation) →
+      ∃ vs, StoreInv W G { s with native := vs } env)
+    (hnat : synthetic.Context.heads ctx = ok s.verdict_heads → NativeOK W ⟨s, env⟩)
+    (h : nbe.Store.for_context s ctx = ok s') :
+    ∃ G', StoreInv W G' s' env ∧ s'.generation = some ctx.generation ∧
+      ((s.generation = none ∨ s.generation = some ctx.generation) →
+        G' = G ∧ s'.context = s.context) ∧
+      (∀ g, s.generation = some g → g ≠ ctx.generation →
+        G' = Ghost.init ∧ s'.context = 0#u32 ∧ s'.signatures.contents.entries = []) := by
+  obtain ⟨heads, base, vs, hh, kept, reset, keptMap, clearedMap, rfl⟩ := store_for_context_spec h
+  have hn : NativeOK W ⟨{ base with native := vs, generation := some ctx.generation, verdict_heads := heads }, env⟩ := by
+    by_cases hk : s.verdict_heads = heads
+    · have hp := hnat (hk.symm ▸ hh)
+      rw [keptMap hk]
+      exact hp
+    · have hc := clearedMap hk
+      unfold std.collections.hash.map.HashMap.clear at hc
+      cases Result.ok_injective hc
+      intro _ _ hm
+      cases hm
+  by_cases retained : s.generation = none ∨ s.generation = some ctx.generation
+  · obtain ⟨old, hs⟩ := hinv retained
+    rw [kept retained] at hn ⊢
+    refine ⟨G, hs.transport (hnat := hn) (by cases hs.clearable; constructor <;> assumption)
+      (fun _ _ h => h) rfl rfl (fun _ _ h => h) hs.cache.scopes hs.scopesValid hs.scopesBound hs.lastScopeValid,
+      rfl, fun _ => ⟨rfl, rfl⟩, ?_⟩
+    intro g hg hne
+    rcases retained with he | he <;> rw [hg] at he
+    · cases he
+    · exact (hne (Option.some.inj he)).elim
+  · cases hg : s.generation with
+    | none => exact (retained (.inl hg)).elim
+    | some g =>
+      have hne : g ≠ ctx.generation := fun e => retained (.inr (e ▸ hg))
+      obtain ⟨fresh, hf, rfl⟩ := reset g hg hne
+      obtain ⟨hs, hzero, hsig, _⟩ := store_default_inv (W := W) (env := env) hf
+      refine ⟨Ghost.init, hs.transport (hnat := hn) (by cases hs.clearable; constructor <;> assumption)
+        (fun _ _ h => h) rfl rfl (fun _ _ h => h) hs.cache.scopes hs.scopesValid hs.scopesBound hs.lastScopeValid,
+        rfl, fun hc => (retained (hg ▸ hc)).elim, fun _ _ _ => ⟨rfl, hzero, hsig⟩⟩
 
 /-- `nbe.Store.new_local_context` preserves `StoreInv` and `generation` while bumping `context`
 by 1 and clearing `insts`. -/
@@ -1294,11 +1287,13 @@ theorem engine_new_for_context_inv {W : World} {G : Ghost}
     {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
     {meta_ : Option (storage.Base scope_backend.Meta)}
     {env : env.Environment} {context : synthetic.Context}
-    {s0 s1 s2 : nbe.Store} {generation : Std.U64}
+    {s0 s1 s2 : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
-    (hinv0 : (s0.generation = none ∨ s0.generation = some generation) → StoreInv W G s0 env)
-    (hfc : nbe.Store.for_context s0 generation = ok s1)
+    (hinv0 : (s0.generation = none ∨ s0.generation = some context.generation) →
+      ∃ vs, StoreInv W G { s0 with native := vs } env)
+    (hnat : synthetic.Context.heads context = ok s0.verdict_heads → NativeOK W ⟨s0, env⟩)
+    (hfc : nbe.Store.for_context s0 context = ok s1)
     (hnlc : nbe.Store.new_local_context s1 = ok s2)
     (hnew : nbe.Engine.new t nodes meta_ env context s2 params unsafe_ partial_ = ok en)
     (hw : WorldMatches W en) :
@@ -1306,7 +1301,7 @@ theorem engine_new_for_context_inv {W : World} {G : Ghost}
       Inv W G' Δ en ∧
       StoreInv W G' en.s env ∧
       FrameCurrent Δ G'.locals ∧
-      en.s.generation = some generation ∧
+      en.s.generation = some context.generation ∧
       Δ.depth = 0 ∧
       Δ.params = params.val ∧
       Δ.scope = en.scope.val ∧
@@ -1314,7 +1309,7 @@ theorem engine_new_for_context_inv {W : World} {G : Ghost}
       Δ.partial_ = partial_ ∧
       Δ.locals = (fun _ => none) ∧
       en.d = 0#u32 := by
-  obtain ⟨G1, hinv1, hgen1, _, _⟩ := store_for_context_inv hinv0 hfc
+  obtain ⟨G1, hinv1, hgen1, _, _⟩ := store_for_context_inv hinv0 hnat hfc
   obtain ⟨hinv2, hctx2, hgen2⟩ := store_new_local_context_inv hinv1 hnlc
   rw [hgen1] at hgen2
   obtain ⟨G', hinv, hsinv', hGloc, hctxEq, hd0⟩ := engine_new_of_store_inv hinv2
@@ -1328,7 +1323,7 @@ theorem engine_new_for_context_inv {W : World} {G : Ghost}
         unsafe_ := unsafe_, partial_ := partial_,
         locals := G1.locals en.s.context.val, context := en.s.context.val } G'.locals :=
     fun _ => by rw [hGloc]
-  have hgenEn : en.s.generation = some generation :=
+  have hgenEn : en.s.generation = some context.generation :=
     (engine_new_same_generation hnew).trans hgen2
   exact ⟨G', _, hinv, hsinv', hcur, hgenEn, rfl, rfl, rfl, rfl, rfl, hlocNone, hd0⟩
 
