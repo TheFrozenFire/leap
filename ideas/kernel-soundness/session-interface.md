@@ -370,7 +370,7 @@ structure CatOK (h : Cut H) (W : TWorld) : Prop where
   roles : ∀ (sig : Sig) (η : Head W.ζ sig), RolesBound W sig η
 ```
 
-`RowReads` is `RowReadsAsC` (MO:720-812) under the views. `RolesBound` is the last conjunct of the signed `CatalogueEq` (E/Realizes.lean:1754-1770) with the scope-indexed tables replaced by the world's own maps. `PropProjMotiveOKStable` is FR:420-427, already a statement about an environment and its seed prefix only. The `reserved` clauses are those of `WorldAgreesC.reservedBuiltins` (MO:890-905) with `g.resolve sp = some n` and the row's safety replaced by `support sp = some occ`; the refinement recovers the original form from `spellingsAgree`. The `String.ofList` clause is not part of the coupling: `StringSchema` in section 3 and the theory paper's `string_canon` replace it. `CutSem` constrains only worlds this theory builds; no theorem here takes an arbitrary realization as input.
+`RowReads` is `RowReadsAsC` (MO:720-812) under the views. `RolesBound` is the last conjunct of the signed `CatalogueEq` (E/Realizes.lean:1754-1770) with the scope-indexed tables replaced by the world's own maps. `PropProjMotiveOKStable` is FR:420-427, already a statement about an environment and its seed prefix only. The `reserved` clauses are those of `WorldAgreesC.reservedBuiltins` (MO:890-905) with `g.resolve sp = some n` and the row's safety replaced by `support sp = some occ`; the refinement recovers the original form from `spellingsAgree`. The `String.ofList` clause is not part of the coupling and has no replacement: it is deleted from `WorldAgreesC` (theory paper, section 6). `CutSem` constrains only worlds this theory builds; no theorem here takes an arbitrary realization as input.
 
 ## 2. Evidence supplied to each settlement arm
 
