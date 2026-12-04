@@ -262,12 +262,13 @@ PY
       : > "$out/fixtures.log"
       : > "$requests"
       suite() {
-        (cd "$tree/elab" && LEAP_FIXTURE_STOCK_REQUESTS=$requests TMPDIR=$tmp cargo test --release --test checkpoints \
+        (cd "$tree/elab" && LEAP_FIXTURE_STOCK_REQUESTS=$requests TMPDIR=$tmp cargo test --release --no-fail-fast --test checkpoints \
           --target-dir target/fixtures -- "$@") >> "$out/fixtures.log" 2>&1 || true
       }
+      # Every test binary runs whatever another one's tests did (--no-fail-fast): a failing binary stops none after it.
       suite ${1:+--exact} "$@"
-      (cd "$tree/elab" && cargo test --release --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
-      (cd "$tree/elab" && cargo test --release --manifest-path lean-rt/Cargo.toml --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
+      (cd "$tree/elab" && cargo test --release --no-fail-fast --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
+      (cd "$tree/elab" && cargo test --release --no-fail-fast --manifest-path lean-rt/Cargo.toml --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
       # A test stops at its first missing export, so a fixture of N modules asks for one more each round: the rounds go
       # on while a round asks for an export not tried yet. One that asks only for exports already tried (stock could not
       # make them) ends them, and those tests' failures stand.

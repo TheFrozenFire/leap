@@ -10,9 +10,10 @@
 # hour (`behind`, at most one an hour).
 # drain: the queued tips one at a time, each `kernel/verification/audit/run.sh OUT PREV` at that commit, from the
 # worktree ~/kp-wt/kernel-audit (a kernel checkout, so remote-run runs it on the audit VM, warm from tip to tip), with
-# OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the last audited tip's OUT (or nothing for the first). A tip whose
+# OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the OUT of the last audited tip that wrote both inventories (or nothing). A tip whose
 # audit inputs (the paths its kernel/verification/audit/inputs.txt lists, as git's tree entries) match an audited tip's
-# takes that audit's result instead of running again (OUT/meta.json's reusedFrom). OUT/meta.json records the tip, the
+# and that wrote both inventories takes that audit's result instead of running again (OUT/meta.json's reusedFrom), with its contracts.diff and
+# premises.diff made again against this tip's own PREV (its contracts.tsv and premises.txt.gz). OUT/meta.json records the tip, the
 # previous audited tip, the input fingerprint, the VM, the start and end and the exit status (0 the audit passes, 1 it
 # fails, others the run failed), and index.tsv a line per tip. A tip without run.sh is recorded with exit `no-runner`.
 # Each tip's end is an event in the audit owner's thread (remote/kernel-audit/owner, a T3 thread id), and a failure
@@ -86,11 +87,28 @@ record() {
   [ "$exit" = 0 ] || [ "$exit" = no-runner ] || event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
 }
 
+# rediff PREV OUT SHA: OUT's contracts.diff and premises.diff against PREV's inventories (none for an empty PREV), as
+# unified diffs of their sorted lines.
+rediff() {
+  local status before=/dev/null
+  [ -z "$1" ] || before=$1/contracts.tsv
+  diff -u --label "${1:+${1##*/}/}contracts.tsv" --label "$3/contracts.tsv" "$before" \
+    "$2/contracts.tsv" > "$2/contracts.diff"
+  status=$?
+  [ "$status" -le 1 ] || return 1
+  diff -u --label "${1:+${1##*/}/}premises.txt" --label "$3/premises.txt" <(if [ -n "$1" ]; then zcat "$1/premises.txt.gz"; fi) \
+    <(zcat "$2/premises.txt.gz") > "$2/premises.diff"
+  status=$?
+  [ "$status" -le 1 ]
+}
+
 audit() {
   local sha=$1 vm out prev print reuse start status meta
   vm=$(cat "$A/vm")
   out=$results/$sha
-  prev=$(awk -F'\t' '$3 == "0" || $3 == "1" {p = $1} END {print p}' "$results/index.tsv" 2>/dev/null)
+  # PREV: the last audited tip that wrote both inventories (a parser or type failure leaves none to diff against).
+  prev=$(awk -F'\t' '$3 == "0" || $3 == "1" {print $1}' "$results/index.tsv" 2>/dev/null | tac |
+    while read -r p; do [ -s "$results/$p/contracts.tsv" ] && [ -s "$results/$p/premises.txt.gz" ] && { echo "$p"; break; }; done)
   prev=${prev:+$results/$prev}
   rm -rf "$out"
   mkdir -p "$out"
@@ -104,11 +122,24 @@ audit() {
   print=$(fingerprint "$sha")
   reuse=
   if [ -n "$print" ]; then
-    reuse=$(for m in "$results"/*/meta.json; do jq -r --arg p "$print" 'select(.fingerprint == $p and (.exit == 0 or .exit == 1) and .reusedFrom == null) | .sha' "$m" 2>/dev/null; done | head -1)
+    # Only an audit that wrote both inventories (contracts.tsv, premises.txt.gz) is reused: one a parser or type failure
+    # stopped has none to diff, and its tip's run goes again.
+    reuse=$(for m in "$results"/*/meta.json; do
+      [ -s "${m%/*}/contracts.tsv" ] && [ -s "${m%/*}/premises.txt.gz" ] || continue
+      jq -r --arg p "$print" 'select(.fingerprint == $p and (.exit == 0 or .exit == 1) and .reusedFrom == null) | .sha' "$m" 2>/dev/null
+    done | head -1)
   fi
   if [ -n "$reuse" ]; then
     cp -al "$results/$reuse/." "$out/"
-    rm -f "$out/meta.json"
+    # The change against this tip's own previous audit, not the reused one's: its two diffs made again from the inventories
+    # (sorted lines), as new files rather than through the hard links.
+    rm -f "$out/meta.json" "$out/contracts.diff" "$out/premises.diff"
+    rediff "$prev" "$out" "$sha" || {
+      jq -c --arg p "$print" --arg r "$reuse" '. + {fingerprint: $p, reusedFrom: $r, exit: "rediff-failed", end: (now | todate)}' \
+        <<< "$meta" > "$out/meta.json"
+      record "$sha" rediff-failed
+      return
+    }
     jq -c --arg p "$print" --arg r "$reuse" --argjson e "$(jq .exit "$results/$reuse/meta.json")" \
       '. + {fingerprint: $p, reusedFrom: $r, exit: $e, end: (now | todate)}' <<< "$meta" > "$out/meta.json"
     record "$sha" "$(jq -r .exit "$out/meta.json")"
