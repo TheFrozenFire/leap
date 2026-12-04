@@ -1276,7 +1276,7 @@ theorem sound_stepProj {W : World} {g : GenContextC} {Δ : Ctx}
           exact hHeadT.trans (hr'Eq T hHeadT.right)
 
 theorem sound_stepNative {W : World} {g : GenContextC} {Δ : Ctx}
-    {n : Std.U32} {us : List Lvl} {a b r : CVal} {op : nbe.NatOp} {x y : Nat}
+    {n : Std.U32} {us : List Lvl} {a b r : CVal} {op : native.Op} {x y : Nat}
     (hkm : GenKnownMatch W g)
     (hcls : W.ClassIs n .Definition)
     (hop : W.natOp n = some op)

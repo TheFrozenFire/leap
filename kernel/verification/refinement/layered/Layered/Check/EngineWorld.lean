@@ -99,8 +99,8 @@ noncomputable def engineWorld (en : nbe.Engine) : World := by
       NativeMatch en.t en.env en.context n }
 
 /-- An owner can pass every recognized positive entry to the evaluator. -/
-theorem VerdictsOK.nativeOK {en : nbe.Engine}
-    (hv : VerdictsOK en.t en.env en.context en.s.native) : NativeOK (engineWorld en) (EngineRd en) := by
+theorem VerdictsOK.nativeOK_for {en : nbe.Engine} {s : nbe.Store} {ev : env.Environment}
+    (hv : VerdictsOK en.t en.env en.context s.native) : NativeOK (engineWorld en) ⟨s, ev⟩ := by
   intro n yes hmem hy op hop
   subst yes
   refine ⟨?_, hv n hmem⟩
@@ -108,6 +108,10 @@ theorem VerdictsOK.nativeOK {en : nbe.Engine}
   split at hop
   · assumption
   · cases hop
+
+theorem VerdictsOK.nativeOK {en : nbe.Engine}
+    (hv : VerdictsOK en.t en.env en.context en.s.native) : NativeOK (engineWorld en) (EngineRd en) :=
+  hv.nativeOK_for
 
 variable {en : nbe.Engine}
 

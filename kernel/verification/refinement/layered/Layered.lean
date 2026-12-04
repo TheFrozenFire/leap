@@ -51,6 +51,7 @@ import Layered.Check.NameScoping
 import Layered.Check.NativeAuthorization
 import Layered.Check.NativeFrame
 import Layered.Check.NativeMatches
+import Layered.Check.NativeVerdicts
 import Layered.Check.NdjsonBuilders
 import Layered.Check.NdjsonCouple
 import Layered.Check.NdjsonDeps

@@ -608,8 +608,7 @@ private theorem vec_clone_u32_val'' {v v' : alloc.vec.Vec U32}
   rw [hs, WP.spec_ok] at hsp
   exact (congrArg Slice.val hsp).symm
 
-/-- Store-invariant-threading strengthening of `check_declaration_engineWorld_metalean_sound`:
-accepts any reusable `store` satisfying `StoreInv` and empty active-context locals `hfresh`, and on
+/-- Declaration checking accepts a reusable `store` satisfying `StoreInv` and empty active-context locals `hfresh`, and on
 the non-fallback branch exports the output `StoreInv`, preserved empty active-context locals
 (`hfresh'`), `t' = t`, and `store'.context = store.context` for chaining consecutive jobs. -/
 theorem check_declaration_engineWorld_metalean_sound_post {g : GenContextC} {G : Ghost}
@@ -2199,8 +2198,7 @@ private theorem lift_closed_expr_step {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E
    hTy.map stepPre⟩
 
 /-- **Single-step `Axiom` admission:**
-given a checked safe declaration certificate in `L₀` (e.g. from
-`check_declaration_default_metalean_sound` or `check_validated_metalean_sound`), admits
+given a checked safe declaration certificate in `L₀`, admits
 `E₁ = L₀.E.snoc (.axiom ty₀)` and preserves `EnvWF` and `WorldAgreesC` across the step. -/
 theorem const_decl_step_axiom_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop}
     {L₀ : LogicalWorld} {nNew : U32} {dNew : DeclInfo} {hndNew : dNew.params.Nodup} {occNew : Occurrence}

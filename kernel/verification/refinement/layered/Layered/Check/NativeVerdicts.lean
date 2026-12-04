@@ -219,13 +219,17 @@ theorem authorized_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs n b t' vs'
 
 /-- Recording the recognized operations preserves provenance across each authorization
 and each absent or undeclared operation. -/
-theorem record_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs'}
+theorem record_frame_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs'}
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
     (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = ok kn)
     (hr : KnownResolutions ev ctx kn) (hc : DeclsClosed t ev) (hv : VerdictsOK t ev ctx vs)
-    (h : native.record t ev ctx vs = ok (t', vs')) : VerdictsOK t' ev ctx vs' := by
+    (h : native.record t ev ctx vs = ok (t', vs')) : StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
+      EnvOK t' ev ctx rows ∧ arenaCell t'.scope.nodes = arenaCell t.scope.nodes ∧
+      arenaCell t'.u.levels = arenaCell t.u.levels ∧ VerdictsOK t' ev ctx vs' := by
   suffices loop : ∀ t vs i t' vs', native.record_loop t ev ctx vs i = ok (t', vs') →
-      AtEntry t ev ctx rows vs (VerdictsOK t' ev ctx vs') from
+      AtEntry t ev ctx rows vs (StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
+        EnvOK t' ev ctx rows ∧ arenaCell t'.scope.nodes = arenaCell t.scope.nodes ∧
+        arenaCell t'.u.levels = arenaCell t.u.levels ∧ VerdictsOK t' ev ctx vs') from
     loop _ _ _ _ _ h hs hl hi he hc hv
   clear h hs hl hi he hc hv t vs t' vs'
   partial_induct native.record_loop
@@ -248,11 +252,22 @@ theorem record_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs'}
       split at hstep
       · obtain ⟨⟨b, t2, vs2⟩, ha, hstep⟩ := bind_eq_ok hstep
         cases Result.ok_injective hstep
-        obtain ⟨hs1, hl1, hi1, he1, hc1, _⟩ := authorization_cells vf hs hl hi he hk hr hc hv ha
-        exact ih _ _ _ _ _ hnext hs1 hl1 hi1 he1 hc1 (authorized_verdicts vf hs hl hi he hk hr hc hv ha).1
+        obtain ⟨hs1, hl1, hi1, he1, hc1, hn, hlev⟩ := authorization_cells vf hs hl hi he hk hr hc hv ha
+        obtain ⟨hs2, hl2, hi2, he2, hn2, hlev2, hv2⟩ :=
+          ih _ _ _ _ _ hnext hs1 hl1 hi1 he1 hc1 (authorized_verdicts vf hs hl hi he hk hr hc hv ha).1
+        exact ⟨hs2, hl2, hi2, he2, hn2.trans hn, hlev2.trans hlev, hv2⟩
       · cases Result.ok_injective hstep
         exact ih _ _ _ _ _ hnext hs hl hi he hc hv
   · cases Result.ok_injective h
-    exact hv
+    exact ⟨hs, hl, hi, he, rfl, rfl, hv⟩
+
+/-- Recording the recognized operations preserves provenance across each authorization
+and each absent or undeclared operation. -/
+theorem record_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs'}
+    (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
+    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = ok kn)
+    (hr : KnownResolutions ev ctx kn) (hc : DeclsClosed t ev) (hv : VerdictsOK t ev ctx vs)
+    (h : native.record t ev ctx vs = ok (t', vs')) : VerdictsOK t' ev ctx vs' := by
+  exact (record_frame_verdicts vf hs hl hi he hk hr hc hv h).2.2.2.2.2.2
 
 end Layered.Check

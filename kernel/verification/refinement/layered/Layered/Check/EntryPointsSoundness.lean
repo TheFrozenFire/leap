@@ -4071,12 +4071,12 @@ theorem staticWorld_congr_env_cells
           let a ← env.Environment.impl.names ev1
           let i ← lift (UScalar.cast .Usize n)
           let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-          Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ nbe.nat_op s = Result.ok (some op)) ↔
+          Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)) ↔
         (∃ op s, (do
           let a ← env.Environment.impl.names ev0
           let i ← lift (UScalar.cast .Usize n)
           let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-          Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ nbe.nat_op s = Result.ok (some op)) := by
+          Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)) := by
       constructor <;> rintro ⟨op, s, hs, hnat⟩ <;> refine ⟨op, s, ?_, hnat⟩ <;>
         (obtain ⟨a, ha, hs⟩ := bind_eq_ok hs; cases Result.ok_injective ha;
          obtain ⟨i, hi, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hi;
@@ -7083,40 +7083,6 @@ theorem inductive_add_typed_outer_eq {inp inp' : parse.Input} {block : declarati
   have hO1 : InputOuterEq inp' input1 := hChkBlock hcb
   rw [hinp1] at hO1
   exact hO1
-
-/-- `parse.Input.finish_package` on `.Ok ()` frames every state field except `count` and `checks`,
-and resets `checks` to a fresh `nbe.Store.default` satisfying `StoreInv` for every world `W'`
-and every environment `ev'`. -/
-theorem finish_package_ok {inp inp' : parse.Input}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.finish_package inp r = Result.ok (.Ok (), inp')) :
-    r = .Ok () ∧
-    inp'.t = inp.t ∧
-    inp'.env = inp.env ∧
-    inp'.jobs = inp.jobs ∧
-    inp'.pending = inp.pending ∧
-    inp'.pending_batch = inp.pending_batch ∧
-    inp'.stores = inp.stores ∧
-    inp'.views = inp.views ∧
-    inp'.transaction = inp.transaction ∧
-    inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.context = inp.context ∧
-    inp'.generations = inp.generations ∧
-    (∀ W' ev', StoreInv W' Ghost.init inp'.checks ev') := by
-  unfold parse.Input.finish_package at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases r with
-  | Err e =>
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    cases hinj.1
-  | Ok u =>
-    cases u
-    obtain ⟨i, _, h⟩ := bind_eq_ok h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨_, rfl⟩ := hinj
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun W' ev' => (store_default_inv hs).1⟩
 
 private theorem declare_closure1_loop_inl_err (v : alloc.vec.Vec U32) (inp : parse.Input) :
     ∀ (i : Usize) (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),

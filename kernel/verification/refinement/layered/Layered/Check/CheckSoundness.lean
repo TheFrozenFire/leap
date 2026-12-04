@@ -1,6 +1,7 @@
 import Layered.Check.CheckTyped
 import Layered.Check.WorldMatches
 import Layered.Check.QuotientDeclareSound
+import Layered.Check.NativeFrame
 import Layered.Nbe.NbeSoundness
 
 /-!
@@ -16,21 +17,13 @@ Composes the outer physical refinement (`Layered.Check.CheckTyped`, `Layered.Che
   `Metalean.EnvWF` extensions (`EnvWF (L.E.snoc (.axiom ty'))`, `EnvWF (L.E.snoc (.def ty' v'))`,
   `EnvWF (L.E.snoc (.opaque ty'))`).
 - `check_typed_metalean_sound` — end-to-end Metalean soundness for `check.check_typed`.
-- `check_declaration_metalean_sound` — end-to-end Metalean soundness for `check.check_declaration`
-  for any matching `World`.
-- `check_declaration_engineWorld_metalean_sound` & `check_declaration_default_metalean_sound` —
-  discharges `WorldMatches` directly via `engineWorld_matches` + `term.Terms.frozen` overlays
-  (and `StoreInv` via `store_default_inv` on a fresh store), eliminating `WorldMatches`, `Ghost`,
-  and `Derives` from the statement.
-- `quotient_declare_metalean_sound` — unconditional end-to-end Metalean soundness for
-  `quotient.declare` (with `engineWorld_matches` discharged automatically because
-  `ck6.en.locals.val ≠ []`, zero `DiagnosticFallback`, and zero `store'.locals = []` premise).
+- `quotient_declare_metalean_sound` derives a closed typing judgment for the accepted quotient signature using the package's live verifier receipts.
 -/
 
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean
-open Leap.EndStatement (LocalTele ExprDenotes arenaCell)
+open Leap.EndStatement (LocalTele ExprDenotes arenaCell arenaLen)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
@@ -266,14 +259,14 @@ noncomputable def staticWorld (t : term.Terms) (ev : env.Environment) (ctx : syn
         let a ← env.Environment.impl.names ev
         let i ← lift (UScalar.cast .Usize n)
         let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-        Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ nbe.nat_op s = Result.ok (some op)
+        Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)
       then some h.choose else none
     authorized := fun n =>
       (∃ op s, (do
         let a ← env.Environment.impl.names ev
         let i ← lift (UScalar.cast .Usize n)
         let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-        Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ nbe.nat_op s = Result.ok (some op)) ∧
+        Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)) ∧
       NativeMatch t ev ctx n }
 
 theorem engineWorld_eq_staticWorld {en : nbe.Engine} {t : term.Terms} {ev : env.Environment}
@@ -491,251 +484,19 @@ theorem check_typed_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ
     EnvWF.snoc L.hE (.«def» ⟨lv, htySort⟩ hvTy),
     EnvWF.snoc L.hE (.«opaque» hvTy ⟨lv, htySort⟩), huniqV⟩
 
-private theorem invWithDepthAndBudget {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
-    (hinv : Inv W G Δ en) (dl : U32) (b : limits.Budget) :
-    Inv W G Δ { { en with depth_limit := dl } with budget := b } := by
-  have hx : StoreExtends (EngineRd en)
-      (EngineRd { { en with depth_limit := dl } with budget := b }) :=
-    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
-      levels := hinv.levels
-      clearable := hinv.clearable
-      localEvalClearable := hinv.localEvalClearable
-      cache := hinv.cache
-      valsRead := hinv.valsRead
-      envsRead := hinv.envsRead
-      envOrigin := hinv.envOrigin
-      valsClass := hinv.valsClass
-      closureOrigin := hinv.closureOrigin
-      neuOrigin := hinv.neuOrigin
-      localHead := hinv.localHead
-      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
-      localEval := hinv.localEval
-      trialEvals := hinv.trialEvals
-      spinesPos := hinv.spinesPos
-      extra := hinv.extra.mono hx (.refl _ _) }
-
-private theorem vec_clone_u32_val' {v v' : alloc.vec.Vec U32}
-    (h : alloc.vec.CloneVec.clone core.clone.CloneU32 v = Result.ok v') : v'.val = v.val := by
-  unfold alloc.vec.CloneVec.clone at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  have hsp := Slice.clone_spec (s := v.slice) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
-  rw [hs, WP.spec_ok] at hsp
-  exact (congrArg Slice.val hsp).symm
-
-/-- **End-to-end Metalean soundness for `check.check_declaration` (general `World`):**
-composes `check_typed_sound` with `declCertificate_metalean_sound`, discharging `NoLocals Δ'`
-unconditionally from `Engine::new`'s empty `en.locals.val = []` via `OpenLocalsOK` (so the pooled
-`store` may be reused across `quotient.declare` / `inductive` calls without `store'.locals = []`). -/
-theorem check_declaration_metalean_sound {W : World} {g : GenContextC} {G : Ghost}
-    {t t' : term.Terms} {env1 : env.Environment} {context : synthetic.Context}
-    {store store' : nbe.Store} {d : env.Decl} {value : Option U32} {thm : Bool}
-    {lim : limits.Limits}
-    (hkm : GenKnownMatch W g)
-    (hstore : StoreInv W G store env1) (hfresh : ∀ lid, G.locals store.context.val lid = none)
-    (hw : ∀ frozen b1 b2 v en, term.Terms.frozen t = Result.ok frozen →
-      term.Frozen.impl.nodes frozen = Result.ok b1 → term.Frozen.impl.meta frozen = Result.ok b2 →
-      alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = Result.ok v →
-      nbe.Engine.new t (some b1) (some b2) env1 context store v d.unsafe_ d.partial = Result.ok en →
-      WorldMatches W en)
-    (huns : d.unsafe_ = false)
-    (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ())) :
-    ∀ (L : LogicalWorld),
-      WorldAgreesC W g (DeclInputNames W d value) L →
-      L.ps = d.params.val → L.unsafe_ = false →
-      ∃ (lv : Level L.ps.length) (ty' : Expr L.ζ L.ps.length 0),
-        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty' ∧
-        ExprProjTeleOK L.E L.B L.nodes d.ty ty' ∧
-        (L.E[.nil] ⊢ ty' : .sort lv) ∧
-        (thm = true → lv = .zero) ∧
-        EnvWF (L.E.snoc (.axiom ty')) ∧
-        (∀ ty₂ : Expr L.ζ L.ps.length 0,
-          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
-          L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) ∧
-        (∀ v, value = some v →
-          ∃ v' : Expr L.ζ L.ps.length 0,
-            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v' ∧
-            ExprProjTeleOK L.E L.B L.nodes v v' ∧
-            (L.E[.nil] ⊢ v' : ty') ∧
-            EnvWF (L.E.snoc (.def ty' v')) ∧
-            EnvWF (L.E.snoc (.opaque ty')) ∧
-            (∀ v₂ : Expr L.ζ L.ps.length 0,
-              ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
-              L.E[.nil] ⊢ v' ≡ v₂ : ty')) := by
-  unfold check.check_declaration at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨frozen, hfrozen, h⟩ := bind_eq_ok h
-  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-  obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-  obtain ⟨v, hv, h⟩ := bind_eq_ok h
-  obtain ⟨en, hnew, h⟩ := bind_eq_ok h
-  obtain ⟨i, hi, h⟩ := bind_eq_ok h
-  obtain ⟨en1, hlim, h⟩ := bind_eq_ok h
-  unfold nbe.Engine.limit_recursion at hlim
-  obtain ⟨dl, hdl, hlim⟩ := bind_eq_ok hlim
-  cases Result.ok_injective hlim
-  obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r, en2⟩, hct, h⟩ := bind_eq_ok h
-  obtain ⟨r1, hfin, h⟩ := bind_eq_ok h
-  obtain ⟨⟨t1, s1⟩, hparts, h⟩ := bind_eq_ok h
-  unfold nbe.Engine.into_parts at hparts
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hparts)
-  obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl, rfl⟩ : en2.t = t' ∧ en2.s = store' ∧ r2 = .Ok () := by
-    cases Result.ok_injective h; exact ⟨rfl, rfl, rfl⟩
-  have hr1 : r1 = .Ok () := by
-    cases r1 with
-    | Ok _ => rfl
-    | Err _ =>
-      obtain ⟨_, _, hr2⟩ := bind_eq_ok hr2
-      obtain ⟨_, _, hr2⟩ := bind_eq_ok hr2
-      cases Result.ok_injective hr2
-  subst hr1
-  have hr : r = .Ok () := by
-    unfold limits.Budget.finish at hfin
-    split at hfin
-    · exact Result.ok_injective hfin
-    · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-      cases Result.ok_injective hfin
-  subst hr
-  obtain ⟨G1, hinv, _, _, _, _⟩ :=
-    engine_new_of_store_inv hstore hfresh hnew (hw _ _ _ _ _ hfrozen hb1 hb2 hv hnew)
-  have hinv1 := invWithDepthAndBudget hinv dl b3
-  have henLoc : en.locals.val = [] :=
-    (engine_new_frozen_fields hfrozen hb1 hb2 hnew).2.2.2.2.2.2
-  have hvEq : v.val = d.params.val := vec_clone_u32_val' hv
-  obtain ⟨_, _, hM⟩ := check_typed_metalean_sound hkm hinv1 huns hct henLoc
-  exact fun L hL hLps hLu => hM L hL (hLps.trans hvEq.symm) hLu
-
-/-- **End-to-end Metalean soundness for `check.check_declaration` instantiated at `staticWorld`:**
-discharges `WorldMatches` automatically via `engineWorld_matches` + `Terms::frozen` base overlays. -/
-theorem check_declaration_engineWorld_metalean_sound {g : GenContextC} {G : Ghost}
-    {t t' : term.Terms} {env1 : env.Environment} {context : synthetic.Context}
-    {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    {store store' : nbe.Store} {d : env.Decl} {value : Option U32} {thm : Bool}
-    {lim : limits.Limits}
-    (hkn : nbe.Known.new env1 context = Result.ok kn)
-    (hok : StoreOK t.u.levels t.scope)
-    (hlw : LevelArenaWF t.u.levels)
-    (hE : EnvOK t env1 context rows)
-    (hdead : context.live = false → KnownOK env1 context context.known)
-    (hNat : ∀ (n : U32), (staticWorld t env1 context kn).authorized n →
-      (∀ z, (staticWorld t env1 context kn).known.nat_zero = some z →
-        (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_zero z) ∧
-      (∀ s, (staticWorld t env1 context kn).known.nat_succ = some s →
-        (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_succ s))
-    (hkm : GenKnownMatch (staticWorld t env1 context kn) g)
-    (hstore : StoreInv (staticWorld t env1 context kn) G store env1)
-    (hfresh : ∀ lid, G.locals store.context.val lid = none)
-    (huns : d.unsafe_ = false)
-    (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ())) :
-    let W := staticWorld t env1 context kn
-    ∀ (L : LogicalWorld),
-      WorldAgreesC W g (DeclInputNames W d value) L →
-      L.ps = d.params.val → L.unsafe_ = false →
-      ∃ (lv : Level L.ps.length) (ty' : Expr L.ζ L.ps.length 0),
-        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty' ∧
-        ExprProjTeleOK L.E L.B L.nodes d.ty ty' ∧
-        (L.E[.nil] ⊢ ty' : .sort lv) ∧
-        (thm = true → lv = .zero) ∧
-        EnvWF (L.E.snoc (.axiom ty')) ∧
-        (∀ ty₂ : Expr L.ζ L.ps.length 0,
-          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
-          L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) ∧
-        (∀ v, value = some v →
-          ∃ v' : Expr L.ζ L.ps.length 0,
-            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v' ∧
-            ExprProjTeleOK L.E L.B L.nodes v v' ∧
-            (L.E[.nil] ⊢ v' : ty') ∧
-            EnvWF (L.E.snoc (.def ty' v')) ∧
-            EnvWF (L.E.snoc (.opaque ty')) ∧
-            (∀ v₂ : Expr L.ζ L.ps.length 0,
-              ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
-              L.E[.nil] ⊢ v' ≡ v₂ : ty')) := by
-  have hw : ∀ frozen b1 b2 v en, term.Terms.frozen t = Result.ok frozen →
-      term.Frozen.impl.nodes frozen = Result.ok b1 → term.Frozen.impl.meta frozen = Result.ok b2 →
-      alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = Result.ok v →
-      nbe.Engine.new t (some b1) (some b2) env1 context store v d.unsafe_ d.partial = Result.ok en →
-      WorldMatches (staticWorld t env1 context kn) en := by
-    intro frozen b1 b2 v en hfr hb1 hb2 _ hnew
-    obtain ⟨ht, henv, hctx, hkn', hnodes, hmeta, _⟩ := engine_new_frozen_fields hfr hb1 hb2 hnew
-    have hknEq : en.known = kn := Result.ok_injective (hkn'.symm.trans hkn)
-    have hWeq : engineWorld en = staticWorld t env1 context kn :=
-      engineWorld_eq_staticWorld ht henv hctx hknEq
-    have hnb : NodeOverlayOK en := nodeOverlayOK_of_base (ht ▸ hok.terms.nodesWF) (ht ▸ hnodes)
-    have hmb : MetaOverlayOK en := metaOverlayOK_of_base (ht ▸ hok.terms.metasWF) (ht ▸ hmeta)
-    have hK : KnownOK en.env en.context en.known := by
-      rw [henv, hctx]
-      exact knownOK_of_context hdead hkn'
-    rw [← hWeq]
-    exact engineWorld_matches (ht ▸ hok) (ht ▸ hlw) hnb hmb
-      (ht ▸ henv ▸ hctx ▸ hE) hK (hWeq ▸ hNat)
-  exact check_declaration_metalean_sound hkm hstore hfresh hw huns h
-
-/-- **Fresh-store corollary (`Store::default` + `check.check_declaration`):**
-eliminates `Ghost`, `StoreInv`, `WorldMatches`, and `Derives` completely from the statement. -/
-theorem check_declaration_default_metalean_sound {g : GenContextC}
-    {t t' : term.Terms} {env1 : env.Environment} {context : synthetic.Context}
-    {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    {store store' : nbe.Store} {d : env.Decl} {value : Option U32} {thm : Bool}
-    {lim : limits.Limits}
-    (hdef : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok store)
-    (hkn : nbe.Known.new env1 context = Result.ok kn)
-    (hok : StoreOK t.u.levels t.scope)
-    (hlw : LevelArenaWF t.u.levels)
-    (hE : EnvOK t env1 context rows)
-    (hdead : context.live = false → KnownOK env1 context context.known)
-    (hNat : ∀ (n : U32), (staticWorld t env1 context kn).authorized n →
-      (∀ z, (staticWorld t env1 context kn).known.nat_zero = some z →
-        (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_zero z) ∧
-      (∀ s, (staticWorld t env1 context kn).known.nat_succ = some s →
-        (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_succ s))
-    (hkm : GenKnownMatch (staticWorld t env1 context kn) g)
-    (huns : d.unsafe_ = false)
-    (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ())) :
-    let W := staticWorld t env1 context kn
-    ∀ (L : LogicalWorld),
-      WorldAgreesC W g (DeclInputNames W d value) L →
-      L.ps = d.params.val → L.unsafe_ = false →
-      ∃ (lv : Level L.ps.length) (ty' : Expr L.ζ L.ps.length 0),
-        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty' ∧
-        ExprProjTeleOK L.E L.B L.nodes d.ty ty' ∧
-        (L.E[.nil] ⊢ ty' : .sort lv) ∧
-        (thm = true → lv = .zero) ∧
-        EnvWF (L.E.snoc (.axiom ty')) ∧
-        (∀ ty₂ : Expr L.ζ L.ps.length 0,
-          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
-          L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) ∧
-        (∀ v, value = some v →
-          ∃ v' : Expr L.ζ L.ps.length 0,
-            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v' ∧
-            ExprProjTeleOK L.E L.B L.nodes v v' ∧
-            (L.E[.nil] ⊢ v' : ty') ∧
-            EnvWF (L.E.snoc (.def ty' v')) ∧
-            EnvWF (L.E.snoc (.opaque ty')) ∧
-            (∀ v₂ : Expr L.ζ L.ps.length 0,
-              ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
-              L.E[.nil] ⊢ v' ≡ v₂ : ty')) :=
-  check_declaration_engineWorld_metalean_sound hkn hok hlw hE hdead hNat hkm
-    (store_default_inv hdef).1 (fun _ => rfl) huns h
-
 /-! ### 4. End-to-End Metalean Soundness for `quotient.declare` -/
 
-/-- **Unconditional end-to-end Metalean soundness for `quotient.declare`:**
-composes `QuotientDeclareSound.quotient_declare_sound` with `engineWorld_matches` and
-`derives_sound`. Every accepted quotient primitive (`Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind`) has
-its canonical `quotSigRaw` signature, verified dependencies (`Quot`, `Quot.mk`, `Eq`, `Eq.refl`),
-preserved `EnvOK`/`StoreOK`/`InstOK`, and a closed `Metalean` typing derivation
-`L.E[.nil] ⊢ ty' : .sort lv` with zero `DiagnosticFallback` and zero `store'.locals = []` side
-condition. -/
+/-- The quotient checker validates the primitive's canonical signature and prerequisites. Live receipts from the recorded package map authorize the check in the checker's world, where `derives_sound` yields the closed typing judgment. -/
 theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str}
     {k : String} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
     (hk : d.kind = .Quot k) (hks : ∃ x, StdModel.strOfString k = Result.ok x)
+    (vf : VerifierFrame) {kn : nbe.Known} (hkn : nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok kn)
+    (hres : KnownResolutions inp.env synthetic.Context.LIVE kn) (hclosedRows : DeclsClosed inp.t inp.env)
+    (hchecks : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native)
+    (hbase : PackageBaseVerdicts inp) (hkeys : InMemoryArenaWF inp.env.name_keys)
+    (hparallel : arenaLen inp.env.name_keys = arenaLen inp.env.names)
     (hroot : inp.root = false)
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
@@ -777,7 +538,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
       ∀ (g : GenContextC) (G : Ghost),
         let W := engineWorld ck6.en
-        StoreInv W G inp.checks e3 →
+        (∃ vs, StoreInv W G { inp.checks with native := vs } e3) →
         GenKnownMatch W g →
         (∀ (n : U32), W.authorized n →
           (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
@@ -797,11 +558,11 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
             (∀ ty₂ : Expr L.ζ L.ps.length 0,
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
               L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
-  obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
-    hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
+  obtain ⟨recorded, quot, mk, eq, u, v, eA, eB, e3, ck6,
+    hRecord, hShape, hvR, hRN, hRL, hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
     hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
     hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels, hCont⟩ :=
-    quotient_declare_sound hok hlw hinst hE hk hks hroot h
+    quotient_declare_sound hok hlw hinst hE vf hkn hres hclosedRows hchecks hbase hk hks hroot h
   refine ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
     hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
     hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
@@ -810,8 +571,28 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
   have hWM : WorldMatches (engineWorld ck6.en) ck6.en :=
     engineWorld_matches hok6 hlw6 hnb6 hmb6
       (hEnv6 ▸ hCtx6 ▸ hE6) (hEnv6 ▸ hCtx6 ▸ hK6) hNat
+  have frame := ((name_frame hQ).trans (name_frame hM)).trans (name_frame hEq)
+  have hkeyExt := (frame.keys hE.namesWF hkeys hparallel).2.2.2
+  have hHeads : HeadsKept inp.env synthetic.Context.LIVE e3 synthetic.Context.LIVE := by
+    intro text _ m hr
+    rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hr ⊢
+    obtain ⟨o, ho, hr⟩ := bind_eq_ok hr
+    cases Result.ok_injective hr
+    rw [frame.bindings _ _ ho, bind_ok]
+  have hv := hvR.grow hRN hRL (IndexExtends.of_extends hkeyExt)
+    (IndexExtends.of_extends (hNamesKeep hE.namesWF).2) hHeads
+    (fun m d hd => ⟨d, by rw [hDeclsKept.1]; exact hd, RowKept.refl d⟩)
+  have hGuard : NativeOK (engineWorld ck6.en) ⟨recorded.checks, e3⟩ :=
+    VerdictsOK.nativeOK_for (by rw [hEnv6, hCtx6]; exact hv)
+  obtain ⟨vs, hS⟩ := hSInv
+  have hstore : StoreInv (engineWorld ck6.en) G recorded.checks e3 := by
+    have hc := congrArg parse.Input.checks hShape
+    change recorded.checks = { inp.checks with native := recorded.checks.native } at hc
+    rw [hc] at hGuard ⊢
+    exact hS.transport (hnat := hGuard) (by cases hS.clearable; constructor <;> assumption)
+      (fun _ _ h => h) rfl rfl (fun _ _ h => h) hS.cache.scopes hS.scopesValid hS.scopesBound hS.lastScopeValid
   obtain ⟨hPost, τ, u', Δ0, hnl, _, hΔps, hΔuns, _, hdInf, hdWhnf⟩ :=
-    hCont (engineWorld ck6.en) G hSInv hWM
+    hCont (engineWorld ck6.en) G hstore hWM
   refine ⟨hPost, fun L hL hLps hLu => ?_⟩
   have hMInf : MotiveInferFull (engineWorld ck6.en) g Δ0 CEnv.empty d.ty τ :=
     derives_sound hkm hdInf
@@ -852,9 +633,6 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
 #print axioms declCertificate_metalean_sound
 #print axioms declCertificate_envWF
 #print axioms check_typed_metalean_sound
-#print axioms check_declaration_metalean_sound
-#print axioms check_declaration_engineWorld_metalean_sound
-#print axioms check_declaration_default_metalean_sound
 #print axioms quotient_declare_metalean_sound
 
 end Layered.Check

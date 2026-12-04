@@ -5,11 +5,7 @@ import Layered.Check.NativeMatches
 /-!
 # Native Authorization Frames
 
-A name is natively authorized when it matches one of the embedded reference packages. A match reads
-the term store at the handles reachable from the environment's declarations, the environment's name
-arenas, resolutions and declarations, and accepts again wherever those reads answer the same. So the
-names that match are kept by every step that extends the arenas and keeps the resolutions and
-declarations, and are the same over term stores and environments that agree on what a match reads.
+Transport a verifier receipt through arena growth, name resolution and agreeing declaration tables.
 -/
 
 set_option autoImplicit false
@@ -40,12 +36,6 @@ theorem resolve_keep {ev ev' : env.Environment} (hget : ∀ q a, nameGet ev q = 
 
 theorem arenaExtends_of_cells {α : Type} {a b : verified_arena.Arena α} (hc : ∀ k, arenaCell b k = arenaCell a k) :
     ArenaExtends a b := fun i _ h => (hc i).trans h
-
-theorem nativeAuthorizedFrame : NativeAuthorizedFrame := fun _ _ _ _ _ _ hok hlw hE hxN hxL =>
-  ⟨NativeMatch.of_extends hok hlw hE hxN hxL,
-    NativeMatch.mono hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (fun _ _ h => h) (fun _ _ h => h)⟩
-
-#print axioms nativeAuthorizedFrame
 
 theorem authorizedMono : AuthorizedMono := by
   intro t t' ev ev' rs rs' n _ _ hE hE' hxN hxL hrs _ hkeep _ hxK hget h
