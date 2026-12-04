@@ -711,4 +711,72 @@ theorem publicMinor_adapt_typed {E : Env ζ} {ι : IndSig} {η : Head ζ (.induc
   rw [hW, hP, hO, hR]
   rfl
 
+/-- The source-order field telescope reads the canonical field context through the field permutation: in a context
+extended by the source-order fields `Pf`, `fieldPermSubst` is a well-formed substitution for the context extended by
+the canonical fields. -/
+theorem fieldPermSubst_wf {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} {n : Nat} (Γ : Ctx ζ ℓ 0 n)
+    (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n) (d : IndBlockDecor E η)
+    (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀))
+    (hmatch : (d.ctorPerm (.inl s₀) c).TeleMatch
+      ((((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))
+      ((d.srcFields (.inl s₀) c){ls}))
+    (hΓP : E[Γ ++ Ctx.substN ps (ι.allCtorArity (.inl s₀) c) ((d.srcFields (.inl s₀) c){ls})] ⊢ ok) :
+    E[Γ ++ Ctx.substN ps (ι.allCtorArity (.inl s₀) c) ((d.srcFields (.inl s₀) c){ls})] ⊢
+      fieldPermSubst (n := n) (d.ctorPerm (.inl s₀) c) ⊣
+        Γ ++ ((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls ps := by
+  have hm := teleMatch_substN (d.ctorPerm (.inl s₀) c) ps hmatch
+  intro v
+  by_cases hv : v.val < n
+  · let w : Fin (n + ι.allCtorArity (.inl s₀) c) := ⟨v.val, by omega⟩
+    have hvar := hΓP.var w
+    rw [Ctx.get_eq_entry_rename _ w v.val (by omega) rfl, Ctx.entry_append_left _ _ (Nat.zero_le _) hv] at hvar
+    rw [fieldPermSubst_lt _ _ hv]
+    rw [Ctx.get_eq_entry_rename _ v v.val v.isLt rfl, Ctx.entry_append_left _ _ (Nat.zero_le _) hv,
+      Expr.rename_subst]
+    rw [← Expr.subst_vars] at hvar
+    convert hvar using 2
+    funext w'
+    simp only [Subst.precomp]
+    rw [fieldPermSubst_lt _ _ (by simp; omega)]
+    rfl
+  · have ho : v.val - n < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields := by
+      have := v.isLt; omega
+    let j := (d.ctorPerm (.inl s₀) c).toLean ⟨v.val - n, ho⟩
+    have hj := hm j
+    let w : Fin (n + ι.allCtorArity (.inl s₀) c) := ⟨n + j.val, by have := j.isLt; omega⟩
+    have hvar := hΓP.var w
+    rw [Ctx.get_eq_entry_rename _ w (n + j.val) (by have := j.isLt; omega) rfl,
+      Ctx.entry_append_right _ _ (Nat.zero_le _) (Nat.le_add_right _ _)] at hvar
+    erw [hj] at hvar
+    have hget := fieldTele_ext_get_entry E η Γ ls ps s₀ c (k := 0) .nil ((d.ctorPerm (.inl s₀) c).toMeta j)
+    have hv' : v = ⟨n + ((d.ctorPerm (.inl s₀) c).toMeta j).val, by
+        have := ((d.ctorPerm (.inl s₀) c).toMeta j).isLt
+        change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields at this
+        change n + _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields
+        omega⟩ :=
+      Fin.ext (by
+        have h := congrArg Fin.val ((d.ctorPerm (.inl s₀) c).right_inv ⟨v.val - n, ho⟩)
+        change v.val = n + ((d.ctorPerm (.inl s₀) c).toMeta ((d.ctorPerm (.inl s₀) c).toLean ⟨v.val - n, ho⟩)).val
+        simp only at h
+        omega)
+    rw [hv']
+    erw [hget]
+    have hfp : fieldPermSubst (ζ := ζ) (ℓ := ℓ) (n := n) (d.ctorPerm (.inl s₀) c)
+        ⟨n + ((d.ctorPerm (.inl s₀) c).toMeta j).val, by
+          have := ((d.ctorPerm (.inl s₀) c).toMeta j).isLt
+          change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields at this
+          change n + _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields
+          omega⟩ = .var w := by
+      unfold fieldPermSubst
+      rw [dite_eq_right_of_eq_false (eq_false (show ¬ (n + ((d.ctorPerm (.inl s₀) c).toMeta j).val < n) by omega))]
+      congr 1
+      apply Fin.ext
+      simp [w, (d.ctorPerm (.inl s₀) c).left_inv]
+    rw [hfp]
+    rw [Expr.rename_rename, Expr.rename_subst, ← Expr.subst_vars] at *
+    convert hvar using 2
+    funext w'
+    simp only [Subst.precomp, Ren.comp, fieldPermSubst, Perm.toRen]
+    split <;> rfl
+
 end Layered.Check
