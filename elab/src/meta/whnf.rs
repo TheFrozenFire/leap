@@ -1020,7 +1020,7 @@ impl Meta {
         }
         let n = self.st.names.str(c, "_sunfold");
         // The declaration's own `_sunfold` shadows the hidden stock one.
-        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen::<false>(n).is_some())).then_some(n);
+        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen_form::<false>(n).is_some())).then_some(n);
         self.caches.sunfold.insert(c, r);
         r
     }
@@ -1298,17 +1298,21 @@ impl Meta {
             if !self.check_whnf_budget()? {
                 return Ok(e);
             }
+            crate::units::unit(crate::units::Path::Whnf);
             self.charge(super::WHNF_NOOP_HEARTBEATS);
             let e1 = self.whnf_core(e)?;
             let reduced = e1 != e;
             return if let Some(v) = self.reduce_nat(e1)? {
+                crate::units::unit(crate::units::Path::Whnf);
                 self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 Ok(v)
             } else if let Some(e2) = self.unfold_definition_core(e1, false)? {
+                crate::units::unit(crate::units::Path::Whnf);
                 self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 self.whnf(e2)
             } else {
                 if reduced {
+                    crate::units::unit(crate::units::Path::Whnf);
                     self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 }
                 Ok(e1)
@@ -1335,6 +1339,7 @@ impl Meta {
         // is charged again on a hit here.
         let recomputed = self.st.ex.has_fvar(e) || self.st.has_mvar(e);
         if use_cache {
+            crate::units::unit(crate::units::Path::Whnf);
             let cached = match diagnostic {
                 Some(key) => self.caches.diagnostic_whnf.get(&key),
                 None => self.caches.whnf.get(&(e, self.transparency, bits)),
@@ -1365,6 +1370,7 @@ impl Meta {
         }
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let w0 = self.work();
+        crate::units::unit(crate::units::Path::Whnf);
         self.charge(super::WHNF_NOOP_HEARTBEATS);
         let r = self.whnf_steps(e);
         let let_mvar = self.whnf_let_mvar;
@@ -1390,13 +1396,16 @@ impl Meta {
         let e1 = self.whnf_core(e)?;
         let reduced = e1 != e;
         if let Some(v) = self.reduce_nat(e1)? {
+            crate::units::unit(crate::units::Path::Whnf);
             self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             Ok(v)
         } else if let Some(e2) = self.unfold_definition(e1)? {
+            crate::units::unit(crate::units::Path::Whnf);
             self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             self.whnf(e2)
         } else {
             if reduced {
+                crate::units::unit(crate::units::Path::Whnf);
                 self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             }
             Ok(e1)
@@ -1611,6 +1620,21 @@ impl Meta {
     /// the build began (the rest is the meta layer's small allocations).
     pub fn heartbeat_sources(&self) -> (u64, u64) {
         (self.hb.nodes, self.hb.work)
+    }
+
+    /// Import work begins: work Lean's import does before any command runs, which leap does when a command first
+    /// needs it. What it spends (the meta layer's allocations, new term nodes, step charges and native units) belongs
+    /// to the import, not to the command (ideas/heartbeats.md, rule 5); [`Meta::import_work_end`] takes it back out.
+    pub fn import_work_begin(&mut self) -> super::ImportMark {
+        super::ImportMark { beats: self.heartbeats(), units: crate::units::by_path() }
+    }
+
+    /// Import work ends: the count returns to where it stood when it began.
+    pub fn import_work_end(&mut self, mark: super::ImportMark) {
+        self.hb.counted = self.st.ex.local_len();
+        self.hb.charged = 0;
+        lean_rt::obj::set_heartbeats(mark.beats);
+        crate::units::restore(mark.units);
     }
 
     /// A command's budget starts (`Core.Context.initHeartbeats`, also `withCurrHeartbeats`).

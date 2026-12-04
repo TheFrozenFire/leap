@@ -1272,29 +1272,37 @@ budget_warn() {
 # hard links: it left cache files with the content of another version of the build file they had been linked to,
 # under the old name, which Lake then served. So every artifact whose content does not hash to its name is removed
 # (Lake builds what it was for again), and every build output whose content does not hash to its .hash is removed with
-# its module's other outputs and trace (lake-hashes.lean checks both, with Lake's hash).
+# its module's other outputs and trace (lake-hashes.lean checks both, with Lake's hash, run by the pinned toolchain's
+# lean). Each check runs whole before anything is removed or marked: a check that fails marks nothing and fails the
+# job's preparation. A marker holds the restore it covers and the toolchain that checked it.
 kernel_verify_build() {
   local id=$1 project=$2 r
   vm_rsync "$id" "$REMOTE_DIR/lake-hashes.lean" "$id:/home/agent/.local/lake-hashes.lean" ||
     { say "$id: could not copy lake-hashes.lean for the cache check"; return 1; }
-  r=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
-p=$1 A=/home/agent/rk-lake/artifacts
-check() { /home/agent/.elan/toolchains/$LEAN_ELAN/bin/lean --run /home/agent/.local/lake-hashes.lean "$@"; }
-restore="$(cat /proc/sys/kernel/random/boot_id) $(stat -c %Y /var/lib/ascii-lazy/boot-epoch 2>/dev/null)"
+  r=$(vm_ssh "$id" bash -s -- "$project" "$LEAN_ELAN" <<'SH'
+set -o pipefail
+p=$1 elan=$2 A=/home/agent/rk-lake/artifacts
+lean=/home/agent/.elan/toolchains/$elan/bin/lean
+[ -n "$elan" ] && [ -x "$lean" ] || { echo "no lean at $lean" >&2; exit 1; }
+check() { "$lean" --run /home/agent/.local/lake-hashes.lean "$@"; }
+restore="$(cat /proc/sys/kernel/random/boot_id) $(stat -c %Y /var/lib/ascii-lazy/boot-epoch 2>/dev/null) $elan"
 bad=0 outs=0
 if [ -d $A ] && [ "$(cat $A/../.remote-verified 2>/dev/null)" != "$restore" ]; then
-  while IFS= read -r a; do rm -f "$a"; bad=$((bad + 1)); done < <(check artifacts $A)
+  stale=$(check artifacts $A) || { echo "the artifact check failed" >&2; exit 1; }
+  while IFS= read -r a; do [ -z "$a" ] || { rm -f "$a"; bad=$((bad + 1)); }; done <<< "$stale"
   echo "$restore" > $A/../.remote-verified
 fi
 m=$p/.lake/.remote-verified
 if [ -d $p/.lake/build ] && [ "$(cat $m 2>/dev/null)" != "$restore" ]; then
+  stale=$(check outputs $p/.lake/build) || { echo "the build output check failed" >&2; exit 1; }
   while IFS= read -r o; do
+    [ -n "$o" ] || continue
     rel=${o#$p/.lake/build/}
     case $rel in ir/*) stem=$p/.lake/build/lib/lean/${rel#ir/} ;; *) stem=$p/.lake/build/$rel ;; esac
     stem=${stem%.*}
     rm -f "$o" "$o.hash" "$stem".{olean,olean.hash,ilean,ilean.hash,trace} "${stem/\/lib\/lean\//\/ir\/}".{c,c.hash}
     outs=$((outs + 1))
-  done < <(check outputs $p/.lake/build)
+  done <<< "$stale"
 fi
 [ ! -d $p/.lake ] || echo "$restore" > $m
 echo "$bad $outs"

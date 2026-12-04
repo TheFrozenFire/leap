@@ -331,6 +331,7 @@ enum Lookup {
     Hash(Arc<Vec<u64>>),
     Dense(Arc<Vec<u32>>),
     MappedHash(packed::HashSlots),
+    MappedDense(packed::DenseIndex),
 }
 pub struct FlatMap<K, V> {
     entries: Base<(K, V)>,
@@ -502,6 +503,9 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
     pub(crate) fn from_mapped_hash(entries: Base<(K, V)>, slots: packed::HashSlots) -> Self {
         Self::from_lookup(entries, Lookup::MappedHash(slots))
     }
+    pub(crate) fn from_mapped_dense(entries: Base<(K, V)>, index: packed::DenseIndex) -> Self {
+        Self::from_lookup(entries, Lookup::MappedDense(index))
+    }
     fn from_lookup(entries: Base<(K, V)>, lookup: Lookup) -> Self {
         let len = entries.len();
         Self {
@@ -532,6 +536,7 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
                 Lookup::Hash(s) => s.len(),
                 Lookup::Dense(s) => s.len(),
                 Lookup::MappedHash(s) => s.as_slice().len(),
+                Lookup::MappedDense(s) => s.as_slice().len(),
             })
     }
     #[inline(always)]
@@ -558,6 +563,14 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
             Lookup::MappedHash(slots) => slots.as_slice(),
             Lookup::Dense(index) => {
                 let id = *index.get(key.dense_id()?)?;
+                if id == 0 {
+                    return None;
+                }
+                let (k, v) = &flat.entries[id as usize - 1];
+                return if k.borrow() == key { Some(v) } else { None };
+            }
+            Lookup::MappedDense(index) => {
+                let id = *index.as_slice().get(key.dense_id()?)?;
                 if id == 0 {
                     return None;
                 }
