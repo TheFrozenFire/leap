@@ -514,38 +514,30 @@ theorem major_tail_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ : Nat} {�
     {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ} {ce a : Nat}
     (hle : ι.nparams ≤ ce) (hb : ce + ι.nindices s = a) {Γ : Metalean.Ctx ζ ℓ 0 a} (hΓ : E[Γ] ⊢ ok)
     {T : Expr ζ ℓ a} (hC : E[Γ] ⊢ exprRecast rfl hb (majC η s ls ce hle) : T) (vs : List (Var a))
-    (hvs : vs.map Fin.val = (List.range ι.nparams) ++ (List.range (ι.nindices s)).map (ce + ·)) :
+    (hlen : vs.length = ι.nparams + ι.nindices s)
+    (hvs : ∀ (i : Nat) (h : i < vs.length), (vs[i]'h).val = if i < ι.nparams then i else ce + (i - ι.nparams)) :
     E[Γ] ⊢ (vs.map Expr.var).foldl .app (indHeadSpec E η s ls).term.wkClosed ≡
       exprRecast rfl hb (majC η s ls ce hle) typ := by
   subst hb
-  have hlen : vs.length = ι.nparams + ι.nindices s := by
-    have := congrArg List.length hvs; simpa using this
   refine major_typeEq hE hΓ hC _ (by simp [hlen]) (fun i => ?_)
   simp only [List.getElem_map]
-  have hv := congrArg (fun l => l[i.val]?) hvs
-  simp only [List.getElem?_map] at hv
-  rw [List.getElem?_eq_getElem (by omega)] at hv
+  have hv := hvs i.val (by omega)
   by_cases hi : i.val < ι.nparams
   · rw [fin_append_apply_lt _ _ i hi]
-    rw [List.getElem?_append_left (by simp; omega)] at hv
-    simp only [Option.map_some, List.getElem?_range hi, Option.some.injEq] at hv
+    simp only [hi, ↓reduceIte] at hv
     congr 1; exact Fin.ext hv
   · rw [fin_append_apply_ge _ _ i (by omega)]
-    rw [List.getElem?_append_right (by simp; omega)] at hv
-    simp only [List.length_range, List.getElem?_map, List.getElem?_range (show i.val - ι.nparams < ι.nindices s by omega),
-      Option.map_some, Option.some.injEq] at hv
+    simp only [hi, ↓reduceIte] at hv
     congr 1; exact Fin.ext hv
 
 #print axioms major_tail_typeEq
 
 theorem body_tail_eq {ζ : Sigs} {ℓ : Nat} {ι : IndSig} {s : Fin ι.nsorts} {ce a : Nat}
     (hle : ι.nparams + ι.nsorts ≤ ce) (hb : ce + ι.nindices s + 1 = a) (vs : List (Var a)) {vM vMaj : Var a}
-    (hvs : vs.map Fin.val = (List.range (ι.nindices s)).map (ce + ·)) (hM : vM.val = ι.nparams + s.val)
-    (hMaj : vMaj.val = ce + ι.nindices s) :
+    (hlen : vs.length = ι.nindices s) (hvs : ∀ (i : Nat) (h : i < vs.length), (vs[i]'h).val = ce + i)
+    (hM : vM.val = ι.nparams + s.val) (hMaj : vMaj.val = ce + ι.nindices s) :
     (.app ((vs.map Expr.var).foldl .app (.var vM)) (.var vMaj) : Expr ζ ℓ a) = exprRecast rfl hb (bodyC s ce hle) := by
   subst hb
-  have hlen : vs.length = ι.nindices s := by
-    have := congrArg List.length hvs; simpa using this
   unfold bodyC
   obtain ⟨vM, hvM⟩ := vM
   obtain ⟨vMaj, hvMaj⟩ := vMaj
@@ -558,12 +550,168 @@ theorem body_tail_eq {ζ : Sigs} {ℓ : Nat} {ι : IndSig} {s : Fin ι.nsorts} {
   funext i
   simp only [List.getElem_map]
   congr 1
-  apply Fin.ext
-  have hv := congrArg (fun l => l[i.val]?) hvs
-  simp only [List.getElem?_map, List.getElem?_range (show i.val < ι.nindices s from i.isLt), Option.map_some] at hv
-  rw [List.getElem?_eq_getElem (by omega)] at hv
-  simpa using hv
+  exact Fin.ext (hvs i.val (by omega))
 
 #print axioms body_tail_eq
+
+theorem extendFreeStack_cons_self {k : Nat} (φ : U32 → Option (Var k)) (x : U32) (xs : List U32) :
+    extendFreeStack φ (x :: xs) x = some ⟨k + xs.length, by simp⟩ := by
+  simp [extendFreeStack, extendFree]
+
+theorem extendFreeStack_cons_ne {k : Nat} (φ : U32 → Option (Var k)) (x : U32) (xs : List U32) {fv : U32}
+    (h : fv ≠ x) :
+    extendFreeStack φ (x :: xs) fv = (extendFreeStack φ xs fv).map fun v => ⟨v.val, by simp; omega⟩ := by
+  simp only [extendFreeStack, extendFree, h, ↓reduceIte, liftFree]
+  rfl
+
+/-- In a stack of the locals `all` opened in order, the `j`-th local reads as variable `j`. -/
+theorem flat_pos (all : List (U32 × RawTerm)) (hnd : (all.map (·.1)).Nodup) (j : Nat) (hj : j < all.length) :
+    extendFreeStack (k := 0) (fun _ => none) (all.map (·.1)).reverse (all[j].1) =
+      some ⟨j, by simp; omega⟩ := by
+  have h := extendFreeStack_reverse_getElem (k := 0) (fun _ => none) (all.map (·.1)) hnd j (by simp; omega)
+  simp only [List.getElem_map] at h
+  rw [h]
+  congr 1
+  apply Fin.ext
+  simp
+
+/-- **The major premise binder and the body.** After the parameter, motive, minor premise and index locals (stacked
+over `Γ4`, convertible to the public prefix `Q4`), the major premise binder reads as a type convertible to the
+public major premise, and the recursor's body as the public body. -/
+theorem tail_canon {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive ι)} {s : Fin ι.nsorts}
+    {ls : Fin ι.nlevels → Level L.ps.length} {ce : Nat} (hle : ι.nparams + ι.nsorts ≤ ce)
+    (pqs Mv Miv qsI : List (U32 × RawTerm)) (xMaj : U32) {nI : U32} {us : List U32} {occ : Occurrence}
+    {lsL : List (Level L.ps.length)} (hres : L.B.resolve nI = some occ) (hco : L.B.coord occ = some (.ind η s))
+    (hus : List.Forall₂ (UnivDenotes L.srcLevels L.ps L.hnodup) us lsL) (hlsF : listToFinFun lsL ι.nlevels = some ls)
+    {tyM : U32} (hMR : RawTermDenotes L.nodes tyM (majorRaw nI us pqs qsI))
+    (hlenP : pqs.length = ι.nparams) (hlenS : s.val < Mv.length) (hlenM : Mv.length = ι.nsorts)
+    (hce : (pqs ++ Mv ++ Miv).length = ce) (hlenI : qsI.length = ι.nindices s)
+    {all : List (U32 × RawTerm)} (hall : all = pqs ++ Mv ++ Miv ++ qsI)
+    (hnd : ((all ++ [(xMaj, majorRaw nI us pqs qsI)]).map (·.1)).Nodup)
+    {c4 : List U32} (hc4 : c4 = (all.map (·.1)).reverse)
+    {Γ4 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c4.length)} (hΓ4 : L.E[Γ4] ⊢ ok)
+    (hb4 : ce + ι.nindices s = 0 + c4.length) {Q4 : Metalean.Ctx L.ζ L.ps.length 0 (ce + ι.nindices s)}
+    (hΓQ : CtxEquiv L.E Γ4 (ctxRecast rfl hb4 Q4))
+    (hcanon : L.E[Q4.snoc (majC η s ls ce (by omega))] ⊢ ok) :
+    ∃ (Δ5 : Metalean.Ctx L.ζ L.ps.length (0 + c4.length) (0 + (xMaj :: c4).length))
+      (hb5 : ce + ι.nindices s + 1 = 0 + (xMaj :: c4).length),
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c4 (varTele Γ4)
+        ([(xMaj, majorRaw nI us pqs qsI)]) (xMaj :: c4) Δ5 (varTele (Γ4 ++ Δ5)) ∧
+      L.E[Γ4 ++ Δ5] ⊢ ok ∧
+      CtxEquiv L.E (Γ4 ++ Δ5) (ctxRecast rfl hb5 (Q4.snoc (majC η s ls ce (by omega)))) ∧
+      ∀ {eb : U32}, RawTermDenotes L.nodes eb
+          (closeStack (recBodyRaw (qsI, (xMaj, majorRaw nI us pqs qsI), Mv[s.val]'hlenS)) (xMaj :: c4) 0) →
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ4 ++ Δ5)) (fun _ => none) eb
+          (exprRecast rfl hb5 (bodyC (ζ := L.ζ) (ℓ := L.ps.length) s ce hle)) ∧
+        ExprProjTeleOK L.E L.B L.nodes eb (exprRecast rfl hb5 (bodyC (ζ := L.ζ) (ℓ := L.ps.length) s ce hle)) := by
+  subst hc4
+  have hndAll : (all.map (·.1)).Nodup := by
+    rw [List.map_append] at hnd; exact hnd.of_append_left
+  have hceL : pqs.length + Mv.length + Miv.length = ce := by simp at hce; omega
+  have hlenAll : all.length = ce + ι.nindices s := by rw [hall]; simp only [List.length_append]; omega
+  have hpos := flat_pos all hndAll
+  -- the major premise's type
+  have hden : denoteCoord L.E L.B (.ind η s) lsL = some (indHeadSpec L.E η s ls).term := by
+    simp [denoteCoord, hlsF]
+  have hMraw : majorRaw nI us pqs qsI =
+      ((pqs.map (·.1) ++ qsI.map (·.1)).map RawTerm.free).foldl .app (.const nI us) := by
+    unfold majorRaw
+    rw [List.map_append, List.foldl_append, List.map_map, List.map_map]
+    rfl
+  let vs : List (Var (0 + (all.map (·.1)).reverse.length)) :=
+    (List.finRange ι.nparams).map (fun p => ⟨p.val, by simp; omega⟩) ++
+      (List.finRange (ι.nindices s)).map (fun i => ⟨ce + i.val, by simp; omega⟩)
+  have hvsLen : vs.length = ι.nparams + ι.nindices s := by simp [vs]
+  have hvsVal : ∀ (i : Nat) (h : i < vs.length),
+      (vs[i]'h).val = if i < ι.nparams then i else ce + (i - ι.nparams) := by
+    intro i h
+    by_cases hi : i < ι.nparams
+    · simp only [hi, ↓reduceIte]
+      simp only [vs, List.getElem_append_left (show i < ((List.finRange ι.nparams).map _).length by simp; omega),
+        List.getElem_map, List.getElem_finRange, Fin.val_cast]
+    · simp only [hi, ↓reduceIte]
+      simp only [vs, List.getElem_append_right (show ((List.finRange ι.nparams).map _).length ≤ i by simp; omega),
+        List.getElem_map, List.getElem_finRange, List.length_map, List.length_finRange, Fin.val_cast]
+  have hxv : List.Forall₂ (fun x v => extendFreeStack (k := 0) (fun _ => none) (all.map (·.1)).reverse x = some v)
+      (pqs.map (·.1) ++ qsI.map (·.1)) vs := by
+    rw [List.forall₂_iff_get]
+    refine ⟨by simp [vs, hlenP, hlenI], fun i h1 h2 => ?_⟩
+    simp only [List.get_eq_getElem]
+    have hv := hvsVal i h2
+    by_cases hi : i < ι.nparams
+    · rw [List.getElem_append_left (by simp; omega)]
+      have hj : (pqs.map (·.1))[i]'(by simp; omega) = (all[i]'(by omega)).1 := by
+        simp [hall, List.getElem_append_left, hlenP, hi]
+      rw [hj, hpos i (by omega)]
+      simp only [hi, ↓reduceIte] at hv
+      congr 1; exact Fin.ext hv.symm
+    · rw [List.getElem_append_right (by simp; omega)]
+      have hj : (qsI.map (·.1))[i - (pqs.map (·.1)).length]'(by simp at h1 ⊢; omega) =
+          (all[ce + (i - ι.nparams)]'(by omega)).1 := by
+        simp only [List.getElem_map, hall]
+        rw [List.getElem_append_right (by simp; omega)]
+        congr 2
+        simp; omega
+      rw [hj, hpos _ (by omega)]
+      simp only [hi, ↓reduceIte] at hv
+      congr 1; exact Fin.ext hv.symm
+  obtain ⟨hMD, hMP⟩ := major_read (Ξ := varTele Γ4) hres hco hus hden hxv (by rw [← hMraw]; exact hMR)
+  obtain ⟨uC, hCty⟩ : ∃ uC, L.E[Q4] ⊢ majC η s ls ce (by omega) : .sort uC := by
+    cases hcanon with
+    | snoc _ h => exact h
+  have hmaj := major_tail_typeEq L.hE (by omega) hb4 hΓ4 (ctxEquiv_toLeft hΓQ (typing_recast' hb4 hCty)) vs
+    hvsLen hvsVal
+  have hndF := hnd
+  have hxNot : xMaj ∉ (all.map (·.1)).reverse := by
+    rw [List.map_append, List.nodup_append] at hndF
+    intro hm
+    rw [List.mem_reverse] at hm
+    exact hndF.2.2 _ hm _ (by simp) rfl
+  have hne : ∀ j (hj : j < all.length), (all[j]'hj).1 ≠ xMaj := fun j hj he =>
+    hxNot (by rw [List.mem_reverse, ← he]; exact List.mem_map_of_mem (List.getElem_mem hj))
+  have hb5 : ce + ι.nindices s + 1 = 0 + (xMaj :: (all.map (·.1)).reverse).length := by simp; omega
+  obtain ⟨uA, huA⟩ := hmaj.left
+  refine ⟨Tele.nil.snoc ((vs.map Expr.var).foldl .app (indHeadSpec L.E η s ls).term.wkClosed), hb5,
+    .cons rfl hxNot hMR hMD hMP .nil, .snoc hΓ4 ⟨uA, huA⟩, ?_, ?_⟩
+  · rw [ctxRecast_snoc rfl hb4 hb5]
+    exact .snoc hΓQ hmaj
+  · intro eb heb
+    let vI : List (Var (0 + (xMaj :: (all.map (·.1)).reverse).length)) :=
+      (List.finRange (ι.nindices s)).map (fun i => ⟨ce + i.val, by simp; omega⟩)
+    have hvI : List.Forall₂ (fun q v => extendFreeStack (k := 0) (fun _ => none)
+        (xMaj :: (all.map (·.1)).reverse) q.1 = some v) qsI vI := by
+      rw [List.forall₂_iff_get]
+      refine ⟨by simp [vI, hlenI], fun i h1 h2 => ?_⟩
+      simp only [List.get_eq_getElem]
+      have hq : qsI[i]'h1 = all[ce + i]'(by simp [vI] at h2; omega) := by
+        simp only [hall]
+        rw [List.getElem_append_right (by simp; omega)]
+        congr 1; simp; omega
+      rw [hq, extendFreeStack_cons_ne _ _ _ (hne _ _), hpos _ (by simp [vI] at h2; omega)]
+      simp only [Option.map_some, vI, List.getElem_map, List.getElem_finRange]
+      rfl
+    have hMv : (Mv[s.val]'hlenS) = all[ι.nparams + s.val]'(by omega) := by
+      subst hall
+      rw [List.getElem_append_left (by simp; omega), List.getElem_append_left (by simp; omega),
+        List.getElem_append_right (by omega)]
+      congr 1; omega
+    have hM : extendFreeStack (k := 0) (fun _ => none) (xMaj :: (all.map (·.1)).reverse) (Mv[s.val]'hlenS).1 =
+        some ⟨ι.nparams + s.val, by simp; omega⟩ := by
+      rw [hMv, extendFreeStack_cons_ne _ _ _ (hne _ _), hpos _ (by omega)]
+      rfl
+    have hMaj : extendFreeStack (k := 0) (fun _ => none) (xMaj :: (all.map (·.1)).reverse) xMaj =
+        some ⟨ce + ι.nindices s, by simp; omega⟩ := by
+      rw [extendFreeStack_cons_self]
+      congr 1; apply Fin.ext; simp; omega
+    have hnd5 : (xMaj :: (all.map (·.1)).reverse).Nodup :=
+      List.nodup_cons.mpr ⟨hxNot, List.nodup_reverse.mpr hndAll⟩
+    have hb := recBody_read (L := L) (iq := (qsI, (xMaj, majorRaw nI us pqs qsI), Mv[s.val]'hlenS))
+      (Ξ5 := varTele (Γ4 ++ Tele.nil.snoc ((vs.map Expr.var).foldl .app (indHeadSpec L.E η s ls).term.wkClosed)))
+      hnd5 hM hMaj hvI heb
+    rw [body_tail_eq (ζ := L.ζ) (ℓ := L.ps.length) hle hb5 vI (by simp [vI])
+      (fun i h => by simp [vI]) rfl rfl] at hb
+    exact hb
+
+#print axioms tail_canon
 
 end Layered.Check
