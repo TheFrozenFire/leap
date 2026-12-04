@@ -56,18 +56,79 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
         unwind h
         all_goals cases (Prod.mk.inj (Result.ok_injective h)).1
 
+/-- `Checker::is_whnf` accepts a Π node. -/
+theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : InMemoryArenaWF ck.en.t.scope.nodes)
+    (hc : arenaCell ck.en.t.scope.nodes e.val = some (.Pi a b)) : check.Checker.is_whnf ck e = ok true := by
+  have hi : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ck.en.t.scope.nodes (UScalar.cast .Usize e) =
+      ok (.Pi a b) := arena_index_of_cell hw (by rw [cast_usize_val]; exact hc)
+  unfold check.Checker.is_whnf term.Terms.Insts.CoreOpsDerefDerefStorage.deref
+  simp only [lift, bind_ok, hi]
+
+/-- `Checker::whnf` keeps a Π node: `Checker::reduce` returns a term `is_whnf` accepts unchanged. -/
+theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : InMemoryArenaWF ck.en.t.scope.nodes)
+    (hc : arenaCell ck.en.t.scope.nodes e.val = some (.Pi a b))
+    (h : check.Checker.whnf ck e = ok (.Ok w, ck')) : w = e := by
+  simp only [check.Checker.whnf, check.Checker.reduce, is_whnf_pi hw hc, bind_ok, ↓reduceIte] at h
+  obtain ⟨⟨r1, ck2⟩, -, h⟩ := bind_eq_ok h
+  cases r1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok _ =>
+    have h' := (Prod.mk.inj (Result.ok_injective h)).1
+    simp only [core.result.Result.Ok.injEq] at h'
+    exact h'.symm
+
+/-- `Checker::pi` keeps a Π node. -/
+theorem checker_pi_literal {ck ck' : check.Checker} {e w a b a' b' : U32}
+    (hw : InMemoryArenaWF ck.en.t.scope.nodes) (hc : arenaCell ck.en.t.scope.nodes e.val = some (.Pi a' b'))
+    (h : check.Checker.pi ck e = ok (.Ok (w, a, b), ck')) : w = e := by
+  unfold check.Checker.pi at h
+  obtain ⟨⟨r, ck1⟩, hwh, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    rw [← checker_whnf_pi hw hc hwh]
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨i, hi, h⟩ := bind_eq_ok h
+    obtain ⟨n, hn, h⟩ := bind_eq_ok h
+    cases n with
+    | Pi a0 b0 =>
+      have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      exact h'.1.1.symm
+    | _ =>
+      all_goals
+        unwind h
+        all_goals cases (Prod.mk.inj (Result.ok_injective h)).1
+
+/-- A Π peel step reduces `e` to the Π node `w`: `e` itself when it is a Π node, otherwise a certified
+reduct. -/
+def PiStep (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_ast.Node) (e w : U32) : Prop :=
+  w = e ∨ (WhnfCert W T Δ e w ∧ ∃ n, nodes e.val = some n ∧ ∀ a b, n ≠ .Pi a b)
+
+theorem PiStep.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : verified_arena.Arena expr_ast.Node}
+    {e w : U32} (h : PiStep W T Δ (arenaCell a) e w) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
+    (hn : ArenaExtends a b) : PiStep W' T' Δ (arenaCell b) e w :=
+  h.imp id fun h => ⟨h.1.mono hX hg, h.2.imp fun _ hn' => ⟨hn _ _ hn'.1, hn'.2⟩⟩
+
+/-- A checker step reducing `e` to `w`, `e` itself on a Π node, is a `PiStep` once `e`'s node is known. -/
+theorem PiStep.of_cert {W : World} {T : LocalTable} {Δ : Ctx} {nodes : Nat → Option expr_ast.Node} {e w : U32}
+    (hcell : ∃ n, nodes e.val = some n) (hwc : w = e ∨ WhnfCert W T Δ e w)
+    (hlit : ∀ a b, nodes e.val = some (.Pi a b) → w = e) : PiStep W T Δ nodes e w := by
+  obtain ⟨n, hn⟩ := hcell
+  by_cases hP : ∃ a b, n = .Pi a b
+  · obtain ⟨a, b, rfl⟩ := hP
+    exact .inl (hlit a b hn)
+  · exact hwc.imp id fun hc => ⟨hc, n, hn, fun a b h => hP ⟨a, b, h⟩⟩
+
 /-- How a walk peels Π binders, opening a local for each: each step reduces the current term to a Π
-node, which is the term or a certified reduct of it, opens the local `q` at the domain stripped of the
-annotations of the gadgets `gs` the checker holds, with a certified inference of the local's type, and
-instantiates the body at it. -/
+node (`PiStep`), opens the local `q` at the domain stripped of the annotations of the gadgets `gs` the checker
+holds, and instantiates the body at it. -/
 inductive PiPeel (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_ast.Node)
     (gs : Option inductive.Gadgets) : U32 → List (U32 × RawTerm) → U32 → Prop
   | nil {e : U32} : PiPeel W T Δ nodes gs e [] e
   | cons {e w a b e1 e' : U32} {ra rb : RawTerm} {q : U32 × RawTerm} {ps : List (U32 × RawTerm)} :
-      (w = e ∨ WhnfCert W T Δ e w) → nodes w.val = some (.Pi a b) → RawTermDenotes nodes a ra →
-      (∃ g, gs = some g ∧ Unannotates g.unary.val g.binary.val ra q.2) →
-      (∃ a1 τ, RawTermDenotes nodes a1 q.2 ∧ Replays W T Δ (.infer .full CEnv.empty a1 τ)) →
-      RawTermDenotes nodes b rb →
+      PiStep W T Δ nodes e w → nodes w.val = some (.Pi a b) → RawTermDenotes nodes a ra →
+      (∃ g, gs = some g ∧ Unannotates g.unary.val g.binary.val ra q.2) → RawTermDenotes nodes b rb →
       RawTermDenotes nodes e1 (rb.substOne (.free q.1) 0) → PiPeel W T Δ nodes gs e1 ps e' →
       PiPeel W T Δ nodes gs e (q :: ps) e'
 
@@ -79,19 +140,17 @@ theorem PiPeel.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : verifie
     PiPeel W' T' Δ (arenaCell b) gs' e ps e' := by
   induction h with
   | nil => exact .nil
-  | cons hw hc hra hun hinf hrb he1 _ ih =>
+  | cons hw hc hra hun hrb he1 _ ih =>
     obtain ⟨g, hg0, hU⟩ := hun
-    obtain ⟨a1, τ, ha1, hr⟩ := hinf
-    exact .cons (hw.imp id (·.mono hX hg)) (hn _ _ hc) (hra.mono hn) ⟨g, hgs g hg0, hU⟩
-      ⟨a1, τ, ha1.mono hn, hr.mono hX hg⟩ (hrb.mono hn) (he1.mono hn) ih
+    exact .cons (hw.mono hX hg hn) (hn _ _ hc) (hra.mono hn) ⟨g, hgs g hg0, hU⟩ (hrb.mono hn) (he1.mono hn) ih
 
-/-- How a walk instantiates Π binders at given locals: each step reduces the current term to a Π node,
-which is the term or a certified reduct of it, and instantiates the body at the local `q`. -/
+/-- How a walk instantiates Π binders at given locals: each step reduces the current term to a Π node
+(`PiStep`) and instantiates the body at the local `q`. -/
 inductive InstPis (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_ast.Node) :
     U32 → List (U32 × RawTerm) → U32 → Prop
   | nil {e : U32} : InstPis W T Δ nodes e [] e
   | cons {e w a b e1 e' : U32} {rb : RawTerm} {q : U32 × RawTerm} {ps : List (U32 × RawTerm)} :
-      (w = e ∨ WhnfCert W T Δ e w) → nodes w.val = some (.Pi a b) → RawTermDenotes nodes b rb →
+      PiStep W T Δ nodes e w → nodes w.val = some (.Pi a b) → RawTermDenotes nodes b rb →
       RawTermDenotes nodes e1 (rb.substOne (.free q.1) 0) → InstPis W T Δ nodes e1 ps e' →
       InstPis W T Δ nodes e (q :: ps) e'
 
@@ -102,7 +161,7 @@ theorem InstPis.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : verifi
   induction h with
   | nil => exact .nil
   | cons hw hc hrb he1 _ ih =>
-    exact .cons (hw.imp id (·.mono hX hg)) (hn _ _ hc) (hrb.mono hn) (he1.mono hn) ih
+    exact .cons (hw.mono hX hg hn) (hn _ _ hc) (hrb.mono hn) (he1.mono hn) ih
 
 include hF in
 /-- `inductive::binder_locals` loop (`inductive.rs:1461-1469`): an accepted walk opens one checked
@@ -156,6 +215,9 @@ theorem binder_locals_loop_ok :
     | Ok val =>
       obtain ⟨binder, a, b⟩ := val
       obtain ⟨G1, hq1, hck, hcell, hwc, hsc1⟩ := checker_pi_ok hF hinv ho hty hpi
+      have hstep : PiStep (engineWorld ck.en) G1.locals Δ (arenaCell c.en.t.scope.nodes) ty binder :=
+        PiStep.of_cert (arenaCell_of_lt ho.store.terms.nodesWF hty) hwc
+          fun _ _ hc => checker_pi_literal ho.store.terms.nodesWF hc hpi
       have hm1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
       obtain ⟨rbd, hrbd⟩ := hq1.outer.decodes (arenaCell_some_lt hq1.outer.store.terms.nodesWF hcell)
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
@@ -170,7 +232,7 @@ theorem binder_locals_loop_ok :
       cases r1 with
       | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
       | Ok val1 =>
-        obtain ⟨x, hxlen, hloc2, -, hx2, -, hcellx, -, -, -, hg2, G2, hq2, hm2, τ, hinf2⟩ :=
+        obtain ⟨x, hxlen, hloc2, -, hx2, -, hcellx, -, -, -, hg2, G2, hq2, hm2, -⟩ :=
           checked_local_ok hF (ck := { ck with gadgets := some g }) hq1.inv hq1.outer hm1 hcl
         have hq2' : QuotePost rows G1 Δ ck.en ck2.en G2 := hq2
         have hloc2' : ck2.en.locals.val = ck.en.locals.val ++ [(a1, none)] := hloc2
@@ -206,9 +268,8 @@ theorem binder_locals_loop_ok :
         have hgK : ck'.gadgets = some g := hstabR g hg2'
         refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hmR, hgR, fun g0 hg0 => ?_, by simpa using hrunR,
           fun q hq => ?_,
-          ⟨e', .cons (hwc.imp id (·.mono hqK.wx hqK.ghost.locals)) (hqK.xN _ _ hcell) (hra.mono hqK.xN)
-            ⟨g, hgK, hUn⟩ ⟨a1, τ, hra1.mono hqK.xN, hinf2.mono (hq3.trans hqR).wx (hq3.trans hqR).ghost.locals⟩
-            (hrb.mono hqK.xN) (hr3.mono hqR.xN) hpeel, fun F hF hL hR => ?_⟩, ?_⟩
+          ⟨e', .cons (hstep.mono hqK.wx hqK.ghost.locals (hq1.xN.trans hqK.xN)) (hqK.xN _ _ hcell)
+            (hra.mono hqK.xN) ⟨g, hgK, hUn⟩ (hrb.mono hqK.xN) (hr3.mono hqR.xN) hpeel, fun F hF hL hR => ?_⟩, ?_⟩
         rotate_left 2
         · -- the opened domain mentions the allowed locals, the instantiated body also the new local
           have hpi := (hsc1 F hF hL hR).of_raw hrbd
@@ -378,8 +439,11 @@ theorem instantiate_pis_loop_ok :
         (hps'.imp (fun _ _ hv => hv.grow ((hq1.trans hq2).xN) (hq1.trans hq2).locals))
       have hqK := hq2.trans hqR
       have hq12 := hq1.trans hq2
+      have hstep : PiStep (engineWorld ck.en) G1.locals Δ (arenaCell c.en.t.scope.nodes) ty binder :=
+        PiStep.of_cert (arenaCell_of_lt ho.store.terms.nodesWF hty) hwc
+          fun _ _ hc => checker_pi_literal ho.store.terms.nodesWF hc hpi
       refine ⟨G', hq12.trans hqR, hmR, by rw [hgR]; change ck.gadgets = c.gadgets; rw [hck], htyR,
-        .cons (hwc.imp id (·.mono hqK.wx hqK.ghost.locals)) (hqK.xN _ _ hcell) (hrb.mono hqK.xN)
+        .cons (hstep.mono hqK.wx hqK.ghost.locals (hq1.xN.trans hqK.xN)) (hqK.xN _ _ hcell) (hrb.mono hqK.xN)
           (hr2.mono hqR.xN) hinst, fun F hF hL hR hps => ?_⟩
       -- the instantiated body mentions the allowed locals and the parameter
       have hpi := (hsc1 F hF hL hR).of_raw hrbd
@@ -442,6 +506,9 @@ theorem index_locals_loop_ok :
     rw [cast_usize_val] at hcell
     cases n with
     | Pi a b =>
+      have hstep : PiStep (engineWorld ck.en) G1.locals Δ (arenaCell c.en.t.scope.nodes) ty w :=
+        PiStep.of_cert (arenaCell_of_lt ho.store.terms.nodesWF hty) hwc
+          fun _ _ hc => checker_whnf_pi ho.store.terms.nodesWF hc hw
       obtain ⟨rbd, hrbd⟩ := hq1.outer.decodes (arenaCell_some_lt hq1.outer.store.terms.nodesWF hcell)
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
       obtain ⟨⟨a1, ckU⟩, hun, hs⟩ := bind_eq_ok hs
@@ -456,7 +523,7 @@ theorem index_locals_loop_ok :
         cases Result.ok_injective hs
         cases (Prod.mk.inj (Result.ok_injective h)).1
       | Ok val1 =>
-        obtain ⟨x, hxlen, hloc2, -, hx2, -, hcellx, -, -, -, hg2, G2, hq2, hm2, τ, hinf2⟩ :=
+        obtain ⟨x, hxlen, hloc2, -, hx2, -, hcellx, -, -, -, hg2, G2, hq2, hm2, -⟩ :=
           checked_local_ok hF (ck := { ck with gadgets := some g }) hq1.inv hq1.outer hm1 hcl
         have hq2' : QuotePost rows G1 Δ ck.en ck2.en G2 := hq2
         have hg2' : ck2.gadgets = some g := hg2
@@ -493,9 +560,8 @@ theorem index_locals_loop_ok :
         have hgK : ck'.gadgets = some g := hstabR g hg2'
         refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hmR, hgR, fun g0 hg0 => ?_, by simpa using hrunR,
           fun q hq => ?_, fun F hF hL hR => ?_, eF,
-          .cons (hwc.imp id (·.mono hqK.wx hqK.ghost.locals)) (hqK.xN _ _ hcell) (hra.mono hqK.xN)
-            ⟨g, hgK, hUn⟩ ⟨a1, τ, hra1.mono hqK.xN, hinf2.mono (hq3.trans hqR).wx (hq3.trans hqR).ghost.locals⟩
-            (hrb.mono hqK.xN) (hr3.mono hqR.xN) hpeel, hfin⟩
+          .cons (hstep.mono hqK.wx hqK.ghost.locals (hq1.xN.trans hqK.xN)) (hqK.xN _ _ hcell) (hra.mono hqK.xN)
+            ⟨g, hgK, hUn⟩ (hrb.mono hqK.xN) (hr3.mono hqR.xN) hpeel, hfin⟩
         · rw [hsome g0 (by rw [hck]; exact hg0)] at hgK
           exact hgK
         rotate_left
