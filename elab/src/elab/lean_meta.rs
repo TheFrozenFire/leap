@@ -1420,7 +1420,7 @@ impl RegionHeaderCache {
 }
 
 thread_local! {
-    static REGION_HEADERS: RefCell<Option<RegionHeaderCache>> = const { RefCell::new(None) };
+    static REGION_HEADERS: std::cell::RefCell<Option<RegionHeaderCache>> = const { std::cell::RefCell::new(None) };
 }
 
 fn with_region_headers<R>(f: impl FnOnce(&mut RegionHeaderCache) -> R) -> R {
