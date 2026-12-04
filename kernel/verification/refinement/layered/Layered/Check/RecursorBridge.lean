@@ -206,12 +206,12 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
         clos' = ((pre ++ qs).map (·.1)).reverse ∧
         BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ clos (varTele Γ) qs clos'
           Δ (varTele (Γ ++ Δ)) ∧
-        (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi t typ) := by
+        (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi t typ) ∧ ∀ q ∈ qs, q.2.maxBound = 0 := by
   induction hpeel with
   | nil =>
     intro pre clos Γ c R t hclos _ _ _ hΓ ht _ _ _ _ _ _
     exact ⟨clos, .nil, t, by simp [hclos], .nil, hΓ,
-      ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ) (IsType.typeEq ht)⟩
+      ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ) (IsType.typeEq ht), fun _ h => by cases h⟩
   | @cons e w a b e1 e' ra rb q qs hw hc hra hun hrb he1 _ ih =>
     intro pre clos Γ c R t hclos hpw hfr hloc hΓ ht hcR hmb he hd hpt hlit
     obtain ⟨ra0, rb0, hR⟩ := hlit 0 (by simp)
@@ -277,19 +277,29 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
       have hlt := (List.pairwise_append.mp hpw).2.2 p hp q List.mem_cons_self
       rw [hpq] at hlt
       exact Nat.lt_irrefl _ hlt
-    obtain ⟨clos', Δr, t', hclos', hbind, hok, hEq⟩ := ih (pre ++ [q]) (q.1 :: (pre.map (·.1)).reverse) (Γ.snoc A') cb rb0 b'
+    obtain ⟨clos', Δr, t', hclos', hbind, hok, hEq, hmbR⟩ := ih (pre ++ [q]) (q.1 :: (pre.map (·.1)).reverse) (Γ.snoc A') cb rb0 b'
       (by simp) (by simpa using hpw) (fun q' hq' => hfr q' (by simpa using hq'))
       (fun q' hq' => hloc q' (List.mem_cons_of_mem _ hq')) hΓ' hbA hcb
       (by simp only [RawTerm.maxBound] at hmb; simp; omega) (by rw [← substBlock_frees_append]; exact he1) hdb'' hpb
       (fun k hk => by simpa [rawPiPeel] using hlit (k + 1) (by simp; omega))
     have hassoc : Γ ++ ((Tele.nil.snoc A') ++ Δr) = (Γ.snoc A') ++ Δr := by
       rw [← Tele.append_assoc]; rfl
-    refine ⟨clos', (Tele.nil.snoc A') ++ Δr, t', by rw [hclos']; simp, ?_, by rw [hassoc]; exact hok, ?_⟩
+    have hmbq : q.2.maxBound = 0 := by
+      have h1 := maxBound_substBlock_free (pre.map (·.1)) ra0 0 (by simp only [RawTerm.maxBound] at hmb; simp; omega)
+      rw [List.map_map] at h1
+      have h2 := unannotates_maxBound_le hU
+      change (ra0.substBlock (pre.map fun q => RawTerm.free q.1) 0).maxBound ≤ 0 at h1
+      omega
+    refine ⟨clos', (Tele.nil.snoc A') ++ Δr, t', by rw [hclos']; simp, ?_, by rw [hassoc]; exact hok, ?_,
+      fun q' hq' => ?_⟩
     · rw [hassoc]
       exact .cons (hfr q (by simp)) hnot ha1 hA' hpA' hbind
     · rw [hassoc]
       exact hEq.trans (ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ)
         (TypeEq.forallE_congr' L.hE hΓ hDA.symm (IsType.typeEq hbA)))
+    · rcases List.mem_cons.mp hq' with rfl | hq'
+      · exact hmbq
+      · exact hmbR q' hq'
 
 #print axioms piPeel_read
 
@@ -527,7 +537,8 @@ theorem indices_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ct
       clos' = (qsI.map (·.1)).reverse ∧
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
         (extendFreeStack (fun _ => none) (pqs.map (·.1)).reverse) List.nil (varTele Γ) qsI clos' Δ (varTele (Γ ++ Δ)) ∧
-      (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi T' typ) ∧ (L.E[Γ] ⊢ T' ≡ B typ) := by
+      (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi T' typ) ∧ (L.E[Γ] ⊢ T' ≡ B typ) ∧
+      ∀ q ∈ qsI, q.2.maxBound = 0 := by
   obtain ⟨c', R', T', hR', hc', hdT, hpT, hTB⟩ := family_tail_read (k := pqs.length) (by simp) hR hd hpt
     (fun j hj => hlit j (by omega)) hEq hΓP
   obtain ⟨R'', hR'', htyI⟩ := InstPis.literal hinst R ([] : List (U32 × RawTerm))
@@ -562,7 +573,7 @@ theorem indices_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ct
   have hdI' : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ)
       (liftFreeN (List.nil : List U32).length (extendFreeStack (k := 0) (fun _ => none) (pqs.map (·.1)).reverse))
       tyI T' := hdI
-  obtain ⟨clos', Δ, t', hclos', hbind, hok, hpi⟩ :=
+  obtain ⟨clos', Δ, t', hclos', hbind, hok, hpi, hmbq⟩ :=
     piPeel_read (k := 0 + ((pqs.map (·.1)).reverse).length) (φ₀ := extendFreeStack (k := 0) (fun _ => none) (pqs.map (·.1)).reverse)
       hG hpeel List.nil List.nil Γ tyI (R'.substBlock (pqs.map fun q => RawTerm.free q.1) 0) T' rfl
       (by simpa using (List.pairwise_append.mp hpw).2.1) hfr hloc hΓ hTB.left htyI0
@@ -572,7 +583,7 @@ theorem indices_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ct
         obtain ⟨a, b, hab⟩ := hlit (pqs.length + j) (by omega)
         rw [rawPiPeel_add _ _ _ _ hR'] at hab
         exact ⟨_, _, rawPiPeel_substBlock _ j R' _ 0 hab⟩)
-  exact ⟨clos', Δ, t', T', by simpa using hclos', hbind, hok, hpi, hTB⟩
+  exact ⟨clos', Δ, t', T', by simpa using hclos', hbind, hok, hpi, hTB, hmbq⟩
 
 #print axioms indices_read
 
