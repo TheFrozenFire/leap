@@ -1,6 +1,5 @@
 module
 
-public import CompPoly.Data.Bytes.Bias
 
 public section
 
