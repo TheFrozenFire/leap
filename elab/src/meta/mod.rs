@@ -34,6 +34,8 @@ pub mod layers;
 pub(crate) use visible::alpha_eq;
 #[cfg(test)]
 mod assignment_tests;
+#[cfg(test)]
+mod unit_tests;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -1079,6 +1081,12 @@ pub struct Heartbeats {
     work: u64,
     /// Every new term node `heartbeats` counted, never reset.
     nodes: u64,
+}
+
+/// Where the count stood when import work began ([`Meta::import_work_begin`]).
+pub struct ImportMark {
+    beats: u64,
+    units: [u64; crate::units::PATHS.len()],
 }
 
 /// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
