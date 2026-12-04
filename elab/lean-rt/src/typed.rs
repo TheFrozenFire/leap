@@ -462,7 +462,8 @@ impl<H: Host> crate::interp::Rt<H> {
 
     /// The IR of the function of generated signature `S` (never the host's replacement of it), on `args` as the
     /// signature takes them, lending its [`Ref`]s and giving its [`Obj`]s: what a replacement stands in for. A trap when
-    /// the runtime has no such function or its declaration passes the parameters or result otherwise.
+    /// the runtime has no such function or its declaration passes the parameters or result otherwise. It looks the
+    /// function up by name on each call.
     pub fn call_ir_sig<'a, S: Signature>(&mut self, args: S::Params<'a>) -> crate::interp::R<S::Result>
     where
         S::Params<'a>: Args,
