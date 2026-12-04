@@ -569,6 +569,7 @@ fn check_block(
         ps,
         levels,
     } = header;
+    input.record_check_verdicts();
     check_block_closed(input, &inds, &ctors, &recursors)?;
     check_block_literals(input, &inds, &ctors, &recursors)?;
     let mut used = match &recursors {
@@ -1735,7 +1736,7 @@ fn install_rules(input: &mut Input, recs: &[Decl]) {
     for d in recs {
         replace(input, d.clone());
     }
-    input.checks = Store::default();
+    input.checks.reset_keeping_verdicts();
 }
 fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
     for d in recs {
@@ -2913,7 +2914,7 @@ fn generate_nested(
     // Check the original constructors, including their nested parameters,
     // with only the group's formers declared, so they cannot mention the
     // group's constructors or recursors.
-    input.checks = Store::default();
+    input.checks.reset_keeping_verdicts();
     declare_inductives(input, inds, recursive, result, &index_levels)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     nested.check_original_ctors(input, inds, ctors, result)
