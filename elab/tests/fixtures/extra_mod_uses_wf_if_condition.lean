@@ -50,3 +50,4 @@ private def wfIfLowerArms (stmts : List Nat) : StateM Nat (List Nat) := do
   decreasing_by
     all_goals simp_wf
     all_goals (try (simp_all; omega))
+    all_goals omega
