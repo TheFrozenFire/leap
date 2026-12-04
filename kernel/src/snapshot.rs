@@ -230,6 +230,8 @@ pub struct Frozen {
     decls: Map<crate::term::Name, Arc<Decl>>,
     views: crate::parse::FrozenViews,
     count: usize,
+    /// The native verdicts of the operations declared, and the engine-known names they were checked with (`native`).
+    verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<crate::term::Name, bool>),
 }
 
 /// Freeze `input`, which must be quiescent ([`Input::ensure_quiescent`]) and not an import root's, and which no fork
@@ -252,6 +254,12 @@ fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Er
     if t.scope.nodes.leased() || t.scope.meta.leased() || t.u.levels.leased() || t.u.map.leased() || input.env.held() {
         return Err((io::Error::other("freezing an input that a fork or a checking family holds"), input));
     }
+    // The native verdicts of the operations declared, those the input's stores hold and the rest checked now, for
+    // every input thawed from the base to start with.
+    let context = input.context();
+    let known = context.known();
+    let mut verdicts = input.pooled_verdicts(known);
+    crate::native::record(&mut input.t, &input.env, &context, &mut verdicts);
     let held = || io::Error::other("freezing an input that a fork or a checking family holds");
     let Some(nodes) = input.t.scope.nodes.seal_shared() else { return Err((held(), input)) };
     let Some(meta) = input.t.scope.meta.seal_shared() else { return Err((held(), input)) };
@@ -275,6 +283,7 @@ fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Er
         decls,
         views,
         count: input.count,
+        verdicts: (known, verdicts),
     };
     // The input's own handles are gone before the caches are weighed: only other inputs' readers count.
     drop(input);
@@ -336,6 +345,7 @@ pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
     );
     input.count = base.count;
     input.thaw_views(&base.views);
+    input.base_verdicts = base.verdicts.clone();
     input
 }
 
@@ -385,9 +395,9 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         base(image.clone(), image.records(NAMES), decode_name_entry),
         crate::storage::packed::HashSlots::new(&image, NAME_TABLE),
     );
-    let decls = Map::from_dense(
+    let decls = Map::from_mapped_dense(
         base(image.clone(), image.records(DECLS), decode_decl_entry),
-        image.index(DECL_INDEX),
+        crate::storage::packed::DenseIndex::new(&image, DECL_INDEX),
     );
     let mut input = Input::new(threads);
     input.t = terms;
@@ -1934,5 +1944,38 @@ mod tests {
         assert_eq!(roundtripped.t.nodes.len(), base_nodes + 1);
         assert_eq!(roundtripped.t.nodes[kept as usize], inc.t.nodes[kept as usize]);
         assert_eq!(roundtripped.t.meta[kept as usize], inc.t.meta[kept as usize]);
+    }
+
+    /// A frozen base carries the native verdicts of the operations it declares into every input thawed from it.
+    #[test]
+    fn a_thaw_starts_with_the_bases_native_verdicts() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
+        let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let thawed = thaw(&frozen, NonZeroUsize::new(2).unwrap());
+        let known = frozen.verdicts.0;
+        assert!([known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false].iter().all(Option::is_some));
+        let verdicts = thawed.pooled_verdicts(known);
+        assert_eq!(verdicts.len(), 14);
+        assert!(verdicts.values().all(|&v| v));
+        let refrozen = freeze(thawed).unwrap_or_else(|(e, _)| panic!("{e}"));
+        assert_eq!(refrozen.verdicts, frozen.verdicts);
+    }
+
+    /// A base frozen while `Nat.mod` is named but not yet declared records no verdict for it, so an input thawed from
+    /// the base checks it once it is declared.
+    #[test]
+    fn a_freeze_records_no_verdict_for_an_undeclared_spelling() {
+        let text = include_str!("../tests/nat-init-4.35.0.ndjson");
+        let cut = text.find("\n{\"def\":{\"all\":[1010],").unwrap() + 1;
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(text[..cut].as_bytes(), None).unwrap();
+        let modulo = input.env.name_map()["Nat.mod"];
+        assert!(!input.env.contains_decl(modulo));
+        let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
+        assert!(!frozen.verdicts.1.contains_key(&modulo));
+        assert!(!frozen.verdicts.1.is_empty() && frozen.verdicts.1.values().all(|&v| v));
+        let thawed = thaw(&frozen, NonZeroUsize::MIN);
+        assert!(!thawed.pooled_verdicts(frozen.verdicts.0).contains_key(&modulo));
     }
 }

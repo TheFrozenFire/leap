@@ -39,8 +39,8 @@ pub(crate) struct ModuleViews {
     closures: Base<Vec<u64>>,
     /// The number of base modules, which take the first ordinals.
     base: usize,
-    /// The module of each declaration installed in a module, and of the base declarations given one.
-    owner: Map<Name, u32>,
+    /// The module and optional section-local row of each owned declaration (`NO_DECLARATION_ROW` when unindexed).
+    owners: crate::storage::packed::OwnerMap,
     /// Native identities supplied for caller module indices, before entering them.
     native_modules: Map<u32, Arc<str>>,
     native_indices: Map<Arc<str>, u32>,
@@ -48,8 +48,6 @@ pub(crate) struct ModuleViews {
     pub(super) artifacts: Map<u32, Arc<super::artifact::Installed>>,
     /// Logical module names by ordinal. Unnamed modules use their local ordinal.
     identities: Base<Option<Arc<str>>>,
-    /// Section-local row indices for native declarations.
-    declaration_rows: Map<Name, (u32, u32)>,
     next_row: u32,
     pub(super) direct_imports: Vec<u32>,
     pub(super) installed_blocks: Vec<Vec<Name>>,
@@ -102,12 +100,11 @@ impl ModuleViews {
             parents: self.parents.share(),
             closures: self.closures.share(),
             base: self.base,
-            owner: self.owner.clone(),
+            owners: self.owners.clone(),
             native_modules: self.native_modules.clone(),
             native_indices: self.native_indices.clone(),
             artifacts: self.artifacts.clone(),
             identities: self.identities.share(),
-            declaration_rows: self.declaration_rows.clone(),
             copies: self.copies.clone(),
             copy_of: self.copy_of.clone(),
             repeated: self.repeated.share(),
@@ -121,8 +118,7 @@ impl ModuleViews {
         self.modules.begin();
         self.ordinals_by_name.begin();
         self.artifacts.begin();
-        self.owner.begin();
-        self.declaration_rows.begin();
+        self.owners.begin();
         self.copies.begin();
         self.copy_of.begin();
         ViewsMark {
@@ -139,8 +135,7 @@ impl ModuleViews {
         self.modules.commit();
         self.ordinals_by_name.commit();
         self.artifacts.commit();
-        self.owner.commit();
-        self.declaration_rows.commit();
+        self.owners.commit();
         self.copies.commit();
         self.copy_of.commit();
         if mark.current.is_none() && self.current.is_some() {
@@ -155,8 +150,7 @@ impl ModuleViews {
         self.modules.rollback();
         self.ordinals_by_name.rollback();
         self.artifacts.rollback();
-        self.owner.rollback();
-        self.declaration_rows.rollback();
+        self.owners.rollback();
         self.copies.rollback();
         self.copy_of.rollback();
         self.closures.truncate(mark.closures);
@@ -221,7 +215,7 @@ impl ModuleViews {
     }
     fn visible(&self, n: Name) -> bool {
         let Some(current) = self.current else { return true };
-        let Some(&owner) = self.owner.get(&n) else { return true };
+        let Some(owner) = self.owners.owner(n) else { return true };
         self.includes(current, owner)
     }
     /// Select the export form of one installed declaration, before resolving competing copies.
@@ -237,7 +231,7 @@ impl ModuleViews {
                 let mut ci = 0;
                 while ci < copies.len() {
                     let cand = copies[ci];
-                    if self.owner.get(&cand) == Some(&owner) {
+                    if self.owners.owner(cand) == Some(owner) {
                         found = Some(cand);
                         break;
                     }
@@ -245,7 +239,7 @@ impl ModuleViews {
                 }
                 found
             } else {
-                (self.owner.get(&display) == Some(&owner)).then_some(display)
+                (self.owners.owner(display) == Some(owner)).then_some(display)
             };
             let n = n.ok_or("partial axiom has no installed declaration")?;
             let d = env.decls().get(&n).ok_or("partial axiom has no installed declaration")?;
@@ -309,7 +303,7 @@ impl ModuleViews {
                             *ranks = Some(self.canonical_ranks());
                         }
                         let ranks = ranks.as_ref().expect("canonical ranks were calculated");
-                        let rank = |name| self.owner.get(&name).map_or(0, |&owner| ranks[owner as usize]);
+                        let rank = |name| self.owners.owner(name).map_or(0, |owner| ranks[owner as usize]);
                         Some(if rank(c) > rank(prev) { c } else { prev })
                     } else {
                         Some(c)
@@ -425,11 +419,15 @@ impl ModuleViews {
     /// Record `n`, just installed, as the current module's, and as a copy of its display name `display`.
     fn register(&mut self, n: Name, display: Name, env: &Environment) {
         let Some(current) = self.current else { return };
-        self.owner.insert(n, current);
-        if self.identities[current as usize].is_some() {
-            self.declaration_rows.insert(n, (current, self.next_row));
+        let row = if self.identities[current as usize].is_some() {
+            let row = self.next_row;
+            assert!(row != crate::storage::packed::NO_DECLARATION_ROW, "module declaration row overflow");
             self.next_row += 1;
-        }
+            row
+        } else {
+            crate::storage::packed::NO_DECLARATION_ROW
+        };
+        self.owners.insert(n, (current, row));
         if display == n {
             if let Some(copies) = self.copies.get(&display) {
                 let mut copies = copies.clone();
@@ -549,11 +547,11 @@ impl Input {
 
     /// Resolve an installed declaration to the same identity throughout its lifetime.
     pub fn declaration_identity(&self, name: Name) -> Option<DeclarationIdentity<'_>> {
-        if let Some(&(module, row)) = self.views.declaration_rows.get(&name) {
+        if let Some((module, row)) = self.views.owners.declaration_row(name) {
             let module = ModuleIdentity::Native(self.views.identities[module as usize].as_deref()?);
             return Some(DeclarationIdentity { module, row });
         }
-        if let Some(&ordinal) = self.views.owner.get(&name) {
+        if let Some(ordinal) = self.views.owners.owner(name) {
             if ordinal as usize >= self.views.base {
                 return Some(DeclarationIdentity {
                     module: ModuleIdentity::Local(ordinal.checked_add(1)?),
@@ -598,10 +596,10 @@ impl Input {
             Some(&o) if (o as usize) < self.views.base => o,
             _ => return Err(format!("module {module} is not a base module").into()),
         };
-        match self.views.owner.get(&n) {
-            Some(&owner) if owner == o => Ok(()),
+        match self.views.owners.owner(n) {
+            Some(owner) if owner == o => Ok(()),
             None if self.env.decls().contains_key(&n) => {
-                self.views.owner.insert(n, o);
+                self.views.owners.insert(n, (o, crate::storage::packed::NO_DECLARATION_ROW));
                 self.clear_dependencies();
                 self.context_reset = true;
                 Ok(())
@@ -665,7 +663,7 @@ impl Input {
             self.views.direct_imports.extend_from_slice(imports);
         }
         if self.has_partial_axioms() {
-            self.clear_checking_stores();
+            self.clear_checking_stores_for_mask();
         }
         self.clear_dependencies();
         Ok(())
@@ -676,7 +674,7 @@ impl Input {
     pub(super) fn restore_partial_definitions(&mut self) {
         if self.has_partial_axioms() {
             self.views.restore_partial_definitions(&mut self.env);
-            self.clear_checking_stores();
+            self.clear_checking_stores_for_mask();
         }
     }
     /// The current view's declaration of display name `n`: the visible copy, else `n`.
@@ -756,7 +754,7 @@ impl Input {
     fn is_current_view_copy(&self, copy: Name) -> bool {
         self.views.minted.contains_key(&copy)
             || (self.views.copy_of.contains_key(&copy)
-                && self.views.owner.get(&copy) == self.views.current.as_ref())
+                && self.views.owners.owner(copy) == self.views.current)
     }
     /// If a proper prefix of `n` is a copy in the current view, return `n` with its longest such
     /// prefix replaced by that copy (so constructors of a copied inductive stay inside its
@@ -912,7 +910,7 @@ impl Input {
         module != dependency && self.views.includes(module, dependency)
     }
     pub(super) fn has_unowned_declarations(&self) -> bool {
-        self.env.decls().len() != self.views.owner.len()
+        self.env.decls().len() != self.views.owners.len()
     }
     pub(super) fn current_module_is(&self, module: u32) -> bool {
         self.views.current.is_some_and(|ordinal| self.views.modules.get(&module) == Some(&ordinal))

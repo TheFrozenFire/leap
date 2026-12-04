@@ -146,6 +146,7 @@ impl ReductionCheckpoint {
             native: _,
             signatures: _,
             generation: _,
+            verdict_known: _,
         } = &en.s;
         Self {
             #[cfg(any(debug_assertions, test))]

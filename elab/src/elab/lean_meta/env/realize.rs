@@ -1205,7 +1205,8 @@ mod tests {
             dec(graph);
             assert!(!unsafe { is_exclusive(retained) });
             rt.host.exts.forget_file_terms();
-            assert!(unsafe { is_exclusive(retained) });
+            // The conversion memo let it go; the index of published immutable graphs keeps it while anything else does.
+            assert_eq!(unsafe { ref_count(retained) }, 2);
             assert_eq!(unsafe { str_ref(ctor_get(retained, 0)) }, "command-local conversion memo");
             dec(retained);
             let opts = super::super::super::options::caller(rt).unwrap().into_raw();
@@ -1247,11 +1248,11 @@ mod tests {
             let ty = rt.elab().m.st().persist(ty).unwrap();
             rt.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let key = rt.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
-            let key = expr(&mut rt.host, key).into_raw();
+            let key_handle = expr(&mut rt.host, key);
+            let key = key_handle.borrow().raw();
             let bootstrap_child = super::super::super::fun(rt, "Leap.RealizeTests.bootstrapChild");
             let reference = State(rt.call(bootstrap_child, &[bx(0) as u64]).unwrap() as O);
-            inc(key);
-            lean_rt::prims::sys::ref_set(rt, reference.0, key).unwrap();
+            drop(lean_rt::prims::sys::swap_ref(rt, reference.0, key_handle.clone().erase()).unwrap());
             // A nonpersistent child was written into a persistent reference during initialization.
             assert_ne!(unsafe { *cell_val(reference.0) }, key);
             assert_eq!(unsafe { lean_rt::obj::cell_context(reference.0) }, ESCAPED_CONTEXT);
@@ -1371,6 +1372,11 @@ mod tests {
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_some());
             dec(branch);
             rt.host.exts.forget_file_terms();
+            // The index of published immutable graphs keeps the converted root, and the branch's extension states its
+            // context, until they are swept: the module's end releases what only the index holds, and the declaration's
+            // end the dead versions and the declaration's states.
+            rt.host.exts.realizations.end_module();
+            rt.host.exts.end_declaration();
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_none());
             rt.host.exts.realizations.forget_imported();
             rt.host.exts.forget_terms();

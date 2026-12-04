@@ -128,16 +128,9 @@ fn name_from_parser_syntax<H: Host>(h: &H, cat: Name, stx: &Stx) -> String {
     }
 }
 
-/// `Name.appendIndexAfter`.
+/// `Name.appendIndexAfter`: `n_i`, in the name before a hygienic name's macro scopes (`modifyBase`).
 fn append_index_after<H: Host>(h: &mut H, n: Name, i: u32) -> Name {
-    let names = &mut h.st().names;
-    match names.last_str(n).map(str::to_string) {
-        Some(s) => {
-            let p = names.prefix(n);
-            names.str(p, &format!("{s}_{i}"))
-        }
-        None => names.str(n, &format!("_{i}")),
-    }
+    h.st().names.append_after(n, &format!("_{i}"))
 }
 
 /// The parts of a `syntax` command (`elabSyntax`'s pattern).

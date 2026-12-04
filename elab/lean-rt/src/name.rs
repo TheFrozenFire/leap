@@ -89,6 +89,14 @@ pub fn hash(n: Ref<'_, Name>) -> u64 {
     }
 }
 
+/// [`hash`] of a raw name.
+///
+/// # Safety
+/// `n` is a name.
+pub unsafe fn name_hash_raw(n: O) -> u64 {
+    hash(unsafe { named(n) })
+}
+
 /// Lean's `Name.hash` of `n`.
 pub fn name_hash(n: Ref<'_>) -> u64 {
     // SAFETY: the caller lends a name.
@@ -106,23 +114,6 @@ pub fn name_eq(a: Ref<'_>, b: Ref<'_>) -> bool {
 pub fn name_quick_cmp(a: Ref<'_>, b: Ref<'_>) -> std::cmp::Ordering {
     // SAFETY: the caller lends two names.
     unsafe { quick_cmp(a.cast(), b.cast()) }
-}
-
-/// [`hash`] of a raw name.
-///
-/// # Safety
-/// `n` is a name.
-pub(crate) unsafe fn name_hash_raw(n: O) -> u64 {
-    hash(unsafe { named(n) })
-}
-
-/// [`eq`] of raw names.
-///
-/// # Safety
-/// `a` and `b` are names.
-#[inline(always)]
-pub(crate) unsafe fn name_eq_raw(a: O, b: O) -> bool {
-    unsafe { eq(named(a), named(b)) }
 }
 
 /// Lean's `Name.beq`.
@@ -152,14 +143,6 @@ fn eq_same_hash(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> bool {
         if a.same(b) { return true; }
         if a.is_scalar() || b.is_scalar() || hash(a) != hash(b) { return false; }
     }
-}
-
-/// [`quick_cmp`] of raw names.
-///
-/// # Safety
-/// `a` and `b` are names.
-pub(crate) unsafe fn name_quick_cmp_raw(a: O, b: O) -> std::cmp::Ordering {
-    unsafe { quick_cmp(named(a), named(b)) }
 }
 
 /// The order of two numeric components.
@@ -233,7 +216,7 @@ pub unsafe fn components<'a>(n: O) -> Vec<Comp<'a>> {
     name_components(unsafe { named(n) })
 }
 
-/// A numeric component as `components` and `name_string` give it: its value, or `u64::MAX` when it is big.
+/// A numeric component as `name_components` and `to_string` give it: its value, or `u64::MAX` when it is big.
 fn num_component(i: Ref<'_, Nat>) -> u64 {
     i.small().map_or(u64::MAX, |k| k as u64)
 }
@@ -316,6 +299,7 @@ impl PartialEq for NameKey {
 }
 impl Eq for NameKey {}
 
+
 /// Lean's `String.hash` (`lean_string_hash`, MurmurHash64A with seed 11).
 pub fn string_hash(s: &[u8]) -> u64 {
     murmur_hash_64a(s, 11)
@@ -365,25 +349,34 @@ pub fn mix_hash(mut h: u64, mut k: u64) -> u64 {
     h
 }
 
-/// `Name.str p s` (consumes `p`), with Lean's hash: `mixHash p.hash s.hash`.
-pub fn mk_name_str(p: O, s: &str) -> O {
-    // SAFETY: the caller hands over a name.
-    let p = unsafe { Obj::from_raw(p).cast::<Name>() };
-    Obj::<Name>::str_impl(mix_hash(hash(p.borrow()), string_hash(s.as_bytes())), p, Obj::<Str>::string_of(s)).into_raw()
+/// `Name.str p s`, with Lean's hash: `mixHash p.hash s.hash`.
+pub fn mk_str(p: Obj<Name>, s: &str) -> Obj<Name> {
+    Obj::<Name>::str_impl(mix_hash(hash(p.borrow()), string_hash(s.as_bytes())), p, Obj::<Str>::string_of(s))
 }
 
-/// `Name.num p k` (consumes `p`).
+/// `Name.num p k`, with Lean's hash.
+pub fn mk_num(p: Obj<Name>, k: u64) -> Obj<Name> {
+    Obj::<Name>::num_impl(mix_hash(hash(p.borrow()), k), p, Obj::<Nat>::of_u64(k))
+}
+
+/// [`mk_str`] of a raw name, which it consumes.
+pub fn mk_name_str(p: O, s: &str) -> O {
+    // SAFETY: the caller hands over a name.
+    mk_str(unsafe { Obj::from_raw(p).cast() }, s).into_raw()
+}
+
+/// [`mk_num`] of a raw name, which it consumes.
 pub fn mk_name_num(p: O, k: usize) -> O {
     // SAFETY: the caller hands over a name.
-    let p = unsafe { Obj::from_raw(p).cast::<Name>() };
-    Obj::<Name>::num_impl(mix_hash(hash(p.borrow()), k as u64), p, Obj::<Nat>::of_u64(k as u64)).into_raw()
+    mk_num(unsafe { Obj::from_raw(p).cast() }, k as u64).into_raw()
 }
 
 /// `Name.str` in immutable-cache storage, consuming its prefix.
 pub fn mk_cached_name_str(p: O, s: &str) -> O {
+    // SAFETY: the caller hands over a name; a cached constructor of a name's layout (two fields and the hash).
     unsafe {
+        let h = mix_hash(hash(named(p)), string_hash(s.as_bytes()));
         let o = alloc_cached_ctor(1, 2, 8);
-        let h = mix_hash(name_hash_raw(p), string_hash(s.as_bytes()));
         ctor_set(o, 0, p);
         ctor_set(o, 1, mk_cached_string(s));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
@@ -393,9 +386,10 @@ pub fn mk_cached_name_str(p: O, s: &str) -> O {
 
 /// `Name.num` in immutable-cache storage, consuming its prefix.
 pub fn mk_cached_name_num(p: O, k: usize) -> O {
+    // SAFETY: the caller hands over a name; a cached constructor of a name's layout (two fields and the hash).
     unsafe {
+        let h = mix_hash(hash(named(p)), k as u64);
         let o = alloc_cached_ctor(2, 2, 8);
-        let h = mix_hash(name_hash_raw(p), k as u64);
         ctor_set(o, 0, p);
         ctor_set(o, 1, crate::prims::num::mk_nat_u64(k as u64));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
@@ -483,7 +477,7 @@ mod tests {
             for (i, &left) in names.iter().enumerate() {
                 for (j, &right) in names.iter().enumerate() {
                     let expected = i == j || (i == 1 && j == 2) || (i == 2 && j == 1);
-                    assert_eq!(name_eq_raw(left, right), expected, "{i}, {j}");
+                    assert_eq!(eq(named(left), named(right)), expected, "{i}, {j}");
                 }
             }
             for n in names { dec(n); }

@@ -625,10 +625,20 @@ impl<'a, T: ExternalKind> Ref<'a, External<T>> {
 impl<T> Obj<T> {
     /// The object made persistent, with everything it reaches: never freed, so borrowed for as long as anything.
     pub fn persist(self) -> Ref<'static, T> {
-        let o = self.into_raw();
-        mark_persistent(o);
+        let r = self.borrow().lasting();
+        // Its reference stays with it.
+        std::mem::forget(self);
+        r
+    }
+}
+
+impl<'a, T> Ref<'a, T> {
+    /// The object made persistent, with everything it reaches (a multi-threaded one keeps a reference for good): never
+    /// freed, so borrowed for as long as anything.
+    pub fn lasting(self) -> Ref<'static, T> {
+        mark_persistent(self.raw());
         // SAFETY: a persistent object is never freed.
-        unsafe { Ref::from_raw(o).cast() }
+        unsafe { std::mem::transmute::<Ref<'a, T>, Ref<'static, T>>(self) }
     }
 }
 

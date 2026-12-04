@@ -34,6 +34,8 @@ pub mod layers;
 pub(crate) use visible::alpha_eq;
 #[cfg(test)]
 mod assignment_tests;
+#[cfg(test)]
+mod unit_tests;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -1081,6 +1083,12 @@ pub struct Heartbeats {
     nodes: u64,
 }
 
+/// Where the count stood when import work began ([`Meta::import_work_begin`]).
+pub struct ImportMark {
+    beats: u64,
+    units: [u64; crate::units::PATHS.len()],
+}
+
 /// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
 /// allocations for the step beyond the engine's new terms, about three quarters of what stock spends on the cheapest
 /// such steps (unfolding a recursive definition level by level, a typeclass loop's instance step), so that a budget
@@ -1763,6 +1771,14 @@ pub struct Meta {
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
 
+/// What a lookup of a name finds ([`Meta::resolve`]), decided without decoding a constant: an auxiliary declaration of
+/// the current declaration, or the `i`-th constant of the index, whole or in its axiom form.
+#[derive(Clone, Copy, Debug)]
+pub enum Resolved<'a> {
+    Aux(&'a crate::env::Const),
+    Indexed { i: usize, axiom: bool },
+}
+
 /// The revisions of the engine state a lookup in a Lean environment reads: of the constant index's branch, of the
 /// visibility settings and the module views (`environment_generation`, but for changes of the branch view, which such
 /// a lookup suspends), of the auxiliary declarations, and the export level of lookups.
@@ -2067,62 +2083,16 @@ impl Meta {
         self.find_in::<false>(n)
     }
 
-    /// Whether `find(n)` would return `Some(_)`, preserving `found` and `searched_hidden` tracking without decoding
-    /// lazy constants from `Section::Constants`.
+    /// Whether `find(n)` would return `Some(_)`, noting the lookup as `find` does, without decoding the constant.
     pub fn contains(&self, n: Name) -> bool {
-        if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
-            if let Some(entry) = self.branch_aux(n) {
-                return self.find_aux(entry).is_some();
-            }
-            if self.searching > 0 {
-                self.searched_hidden.set(true);
-            }
-            return seen.map(|i| i as usize).is_some_and(|i| !self.is_kernel_only(i));
-        }
-        if !self.aux.is_empty()
-            && let Some(entry) = self.aux.entry(n)
-        {
-            return self.find_aux(entry).is_some();
-        }
-        if self.is_hidden(n) {
-            if self.searching > 0 {
-                self.searched_hidden.set(true);
-            }
-            return false;
-        }
-        let Some(i) = self.env.index_of(n) else { return false };
-        if self.is_kernel_only(i) {
-            return false;
-        }
-        let visible = if self.exported_lookup {
-            self.modules.as_ref().expect("a module's exported view")
-                .contains_public(i, self.visible_constants.as_ref())
-        } else {
-            match &self.visible_constants {
-                None => true,
-                Some(v) => self.modules.as_ref().expect("modules").seen_form(v, i).is_some(),
-            }
-        };
-        if !visible {
-            return false;
-        }
-        let slot = &self.recent_finds[(n.0 & 255) as usize];
-        if slot.get() != n {
-            slot.set(n);
-            let mut found = self.found.borrow_mut();
-            let mut x = n;
-            while x != Name::ANON && found.names.insert(x) {
-                x = self.st.names.prefix(x);
-            }
-        }
-        true
+        self.resolve(n).is_some()
     }
 
     pub(crate) fn find_kernel(&self, n: Name) -> Option<&crate::env::Const> {
         self.find_in::<true>(n)
     }
 
-    /// Whether `find_kernel(n)` would return `Some(_)`, without decoding lazy constants.
+    /// Whether `find_kernel(n)` would return `Some(_)`, without decoding the constant or noting the lookup.
     pub(crate) fn contains_kernel(&self, n: Name) -> bool {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
             if let Some(entry) = self.branch_aux(n) {
@@ -2133,37 +2103,50 @@ impl Meta {
         if !self.aux.is_empty() && let Some(entry) = self.aux.entry(n) {
             return entry.get(self.exported_lookup).is_some();
         }
-        if self.is_hidden(n) {
-            return false;
-        }
-        let Some(i) = self.env.index_of(n) else { return false };
-        if self.is_kernel_only(i) {
-            return true;
-        }
-        if self.exported_lookup {
-            return self.modules.as_ref().expect("a module's exported view")
-                .contains_public(i, self.visible_constants.as_ref());
-        }
-        match &self.visible_constants {
-            None => true,
-            Some(v) => self.modules.as_ref().expect("modules").seen_form(v, i).is_some(),
+        !self.is_hidden(n) && self.seen_form::<true>(n).is_some()
+    }
+
+    /// What [`Meta::find`] of `n` finds, decided without decoding it, noting the lookup as `find` does.
+    pub fn resolve(&self, n: Name) -> Option<Resolved<'_>> {
+        self.resolve_in::<false>(n)
+    }
+
+    /// What [`Meta::find_kernel`] of `n` finds, as [`Meta::resolve`].
+    pub fn resolve_kernel(&self, n: Name) -> Option<Resolved<'_>> {
+        self.resolve_in::<true>(n)
+    }
+
+    /// The constant a resolution found.
+    #[inline]
+    pub fn materialize<'a>(&'a self, r: Resolved<'a>) -> &'a crate::env::Const {
+        match r {
+            Resolved::Aux(c) => c,
+            Resolved::Indexed { i, axiom } => self.materialized(i, axiom),
         }
     }
 
     fn find_in<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
+        let r = self.resolve_in::<KERNEL>(n)?;
+        Some(self.materialize(r))
+    }
+
+    /// The one lookup of a name behind `find`, `contains` and `resolve`: the branch view, the current declaration's
+    /// auxiliary declarations, the hidden target, then the constant index as the declaration sees it.
+    fn resolve_in<const KERNEL: bool>(&self, n: Name) -> Option<Resolved<'_>> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
             if let Some(entry) = self.branch_aux(n) {
-                return self.find_aux(entry);
+                return self.find_aux(entry).map(Resolved::Aux);
             }
             if self.searching > 0 {
                 self.searched_hidden.set(true);
             }
-            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i)).map(|i| self.env.at(&self.st, i));
+            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i))
+                .map(|i| Resolved::Indexed { i, axiom: false });
         }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)
         {
-            return self.find_aux(entry);
+            return self.find_aux(entry).map(Resolved::Aux);
         }
         if self.is_hidden(n) {
             if self.searching > 0 {
@@ -2171,7 +2154,7 @@ impl Meta {
             }
             return None;
         }
-        let c = self.seen::<KERNEL>(n)?;
+        let (i, axiom) = self.seen_form::<KERNEL>(n)?;
         let slot = &self.recent_finds[(n.0 & 255) as usize];
         if slot.get() != n {
             slot.set(n);
@@ -2181,7 +2164,7 @@ impl Meta {
                 x = self.st.names.prefix(x);
             }
         }
-        Some(c)
+        Some(Resolved::Indexed { i, axiom })
     }
     /// Whether [`Meta::find`] of `n` reads only the constant index and the module views: `n` is a constant of an
     /// imported module, neither hidden nor shadowed by an auxiliary declaration.
@@ -2705,14 +2688,17 @@ impl Meta {
     }
     /// A context with the given fvars removed.
     pub fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
-        let Some(first) = xs.iter().map(|&x| self.fvars[x as usize].home.0).min() else { return c; };
+        // The context's declarations of `xs`: a variable an alias names is its root's, which is older than the alias.
+        let aliased = !self.st.fvar_alias.is_empty();
+        let roots: Vec<u32> = if aliased { xs.iter().map(|&x| self.st.fvar_root(x)).collect() } else { Vec::new() };
+        let Some(first) = (if aliased { &roots[..] } else { xs }).iter().map(|&x| self.fvars[x as usize].home.0).min() else { return c; };
         let mut n = c;
         let mut suffix = Vec::new();
         let mut changed = false;
         // A prefix older than every erased variable cannot contain any of them.
         while n.0 != 0 && n.0 >= first {
             let node = self.ctx_nodes[n.0 as usize];
-            if xs.contains(&node.fvar) { changed = true; }
+            if if aliased { roots.contains(&self.st.fvar_root(node.fvar)) } else { xs.contains(&node.fvar) } { changed = true; }
             else { suffix.push((node.fvar, node.name)); }
             n = node.prev;
         }

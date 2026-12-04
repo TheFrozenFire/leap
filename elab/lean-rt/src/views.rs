@@ -1938,7 +1938,7 @@ pub enum CoreState {}
 impl Shape for CoreState {
     fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 9, size } if size >= 80 => { todo.push::<Any>(o, 0); todo.push::<Nat>(o, 1); todo.push::<NameGenerator>(o, 2); todo.push::<DeclNameGenerator>(o, 3); todo.push::<Any>(o, 4); todo.push::<CoreCache>(o, 5); todo.push::<MessageLog>(o, 6); todo.push::<Any>(o, 7); todo.push::<Array<Any>>(o, 8); Ok(()) }
+            Ctor::Heap { tag: 0, objs: 9, size } if size >= 80 => { todo.push::<Any>(o, 0); todo.push::<Nat>(o, 1); todo.push::<NameGenerator>(o, 2); todo.push::<DeclNameGenerator>(o, 3); todo.push::<Any>(o, 4); todo.push::<CoreCache>(o, 5); todo.push::<MessageLog>(o, 6); todo.push::<InfoState>(o, 7); todo.push::<Array<Any>>(o, 8); Ok(()) }
             c => Err(format!("a Lean.Core.State: {c}")),
         }
     }
@@ -1968,7 +1968,7 @@ impl<'a> Ref<'a, CoreState> {
     pub fn messages(self) -> Ref<'a, MessageLog> { unsafe { self.obj_field(0, 9, 6) } }
     /// `info_state : Lean.Elab.InfoState`
     #[inline(always)]
-    pub fn info_state(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 9, 7) } }
+    pub fn info_state(self) -> Ref<'a, InfoState> { unsafe { self.obj_field(0, 9, 7) } }
     /// `snapshot_tasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
     #[inline(always)]
     pub fn snapshot_tasks(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 9, 8) } }
@@ -1976,7 +1976,7 @@ impl<'a> Ref<'a, CoreState> {
 
 impl Obj<CoreState> {
     /// `Lean.Core.State.mk`
-    pub fn new(env: Obj<Any>, next_macro_scope: Obj<Nat>, ngen: Obj<NameGenerator>, aux_decl_n_gen: Obj<DeclNameGenerator>, trace_state: Obj<Any>, cache: Obj<CoreCache>, messages: Obj<MessageLog>, info_state: Obj<Any>, snapshot_tasks: Obj<Array<Any>>) -> Self {
+    pub fn new(env: Obj<Any>, next_macro_scope: Obj<Nat>, ngen: Obj<NameGenerator>, aux_decl_n_gen: Obj<DeclNameGenerator>, trace_state: Obj<Any>, cache: Obj<CoreCache>, messages: Obj<MessageLog>, info_state: Obj<InfoState>, snapshot_tasks: Obj<Array<Any>>) -> Self {
         let mut o = Obj::ctor::<9>(0, [env.erase(), next_macro_scope.erase(), ngen.erase(), aux_decl_n_gen.erase(), trace_state.erase(), cache.erase(), messages.erase(), info_state.erase(), snapshot_tasks.erase()], 0);
         unsafe { o.cast() }
     }
@@ -2070,15 +2070,15 @@ impl CoreStateMut {
     pub fn set_messages(&mut self, v: Obj<MessageLog>) { unsafe { self.0.set_field(6, v.erase()) } }
     /// `info_state : Lean.Elab.InfoState`, replaced by `v`: the old value.
     #[inline(always)]
-    pub fn replace_info_state(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(7, v.erase()).cast() } }
+    pub fn replace_info_state(&mut self, v: Obj<InfoState>) -> Obj<InfoState> { unsafe { self.0.replace_field(7, v.erase()).cast() } }
     /// `info_state : Lean.Elab.InfoState`, given to `f`, which gives the new value.
     #[inline(always)]
-    pub fn update_info_state(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(7, |old| f(old.cast()).erase()) } }
+    pub fn update_info_state(&mut self, f: impl FnOnce(Obj<InfoState>) -> Obj<InfoState>) { unsafe { self.0.update_field(7, |old| f(old.cast()).erase()) } }
     /// `info_state : Lean.Elab.InfoState`, given to `f`, which gives the new value or an error, which drops the whole value.
     #[inline(always)]
-    pub fn try_update_info_state<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(7, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_info_state<E>(mut self, f: impl FnOnce(Obj<InfoState>) -> Result<Obj<InfoState>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(7, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
     #[inline(always)]
-    pub fn set_info_state(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(7, v.erase()) } }
+    pub fn set_info_state(&mut self, v: Obj<InfoState>) { unsafe { self.0.set_field(7, v.erase()) } }
     /// `snapshot_tasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`, replaced by `v`: the old value.
     #[inline(always)]
     pub fn replace_snapshot_tasks(&mut self, v: Obj<Array<Any>>) -> Obj<Array<Any>> { unsafe { self.0.replace_field(8, v.erase()).cast() } }
@@ -13336,7 +13336,7 @@ pub struct FrameOut<T0>(PhantomData<fn() -> (T0, )>);
 impl<T0: Shape> Shape for FrameOut<T0> {
     fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 10, size } if size >= 88 => { todo.push::<Except<Any, T0>>(o, 0); todo.push::<Any>(o, 1); todo.push::<MetavarContext>(o, 2); todo.push::<Nat>(o, 3); todo.push::<List<Name>>(o, 4); todo.push::<Array<PendingOut>>(o, 5); todo.push::<Array<Any>>(o, 6); todo.push::<Array<PostponedEntry>>(o, 7); todo.push::<Opt<LeapNativeDiagnostics>>(o, 8); todo.push::<Array<Any>>(o, 9); Ok(()) }
+            Ctor::Heap { tag: 0, objs: 10, size } if size >= 88 => { todo.push::<Except<Any, T0>>(o, 0); todo.push::<Any>(o, 1); todo.push::<MetavarContext>(o, 2); todo.push::<Nat>(o, 3); todo.push::<List<Name>>(o, 4); todo.push::<Array<PendingOut>>(o, 5); todo.push::<Array<InfoTree>>(o, 6); todo.push::<Array<PostponedEntry>>(o, 7); todo.push::<Opt<LeapNativeDiagnostics>>(o, 8); todo.push::<Array<Any>>(o, 9); Ok(()) }
             c => Err(format!("a Leap.Out: {c}")),
         }
     }
@@ -13363,7 +13363,7 @@ impl<'a, T0> Ref<'a, FrameOut<T0>> {
     pub fn pending(self) -> Ref<'a, Array<PendingOut>> { unsafe { self.obj_field(0, 10, 5) } }
     /// `info_trees : Array Lean.Elab.InfoTree`
     #[inline(always)]
-    pub fn info_trees(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 10, 6) } }
+    pub fn info_trees(self) -> Ref<'a, Array<InfoTree>> { unsafe { self.obj_field(0, 10, 6) } }
     /// `postponed : Array Lean.Meta.PostponedEntry`
     #[inline(always)]
     pub fn postponed(self) -> Ref<'a, Array<PostponedEntry>> { unsafe { self.obj_field(0, 10, 7) } }
@@ -13377,7 +13377,7 @@ impl<'a, T0> Ref<'a, FrameOut<T0>> {
 
 impl<T0> Obj<FrameOut<T0>> {
     /// `Leap.Out.mk`
-    pub fn new(result: Obj<Except<Any, T0>>, env: Obj<Any>, mctx: Obj<MetavarContext>, next_macro_scope: Obj<Nat>, level_names: Obj<List<Name>>, pending: Obj<Array<PendingOut>>, info_trees: Obj<Array<Any>>, postponed: Obj<Array<PostponedEntry>>, diagnostics: Obj<Opt<LeapNativeDiagnostics>>, traces: Obj<Array<Any>>) -> Self {
+    pub fn new(result: Obj<Except<Any, T0>>, env: Obj<Any>, mctx: Obj<MetavarContext>, next_macro_scope: Obj<Nat>, level_names: Obj<List<Name>>, pending: Obj<Array<PendingOut>>, info_trees: Obj<Array<InfoTree>>, postponed: Obj<Array<PostponedEntry>>, diagnostics: Obj<Opt<LeapNativeDiagnostics>>, traces: Obj<Array<Any>>) -> Self {
         let mut o = Obj::ctor::<10>(0, [result.erase(), env.erase(), mctx.erase(), next_macro_scope.erase(), level_names.erase(), pending.erase(), info_trees.erase(), postponed.erase(), diagnostics.erase(), traces.erase()], 0);
         unsafe { o.cast() }
     }
@@ -13460,15 +13460,15 @@ impl<T0> FrameOutMut<T0> {
     pub fn set_pending(&mut self, v: Obj<Array<PendingOut>>) { unsafe { self.0.set_field(5, v.erase()) } }
     /// `info_trees : Array Lean.Elab.InfoTree`, replaced by `v`: the old value.
     #[inline(always)]
-    pub fn replace_info_trees(&mut self, v: Obj<Array<Any>>) -> Obj<Array<Any>> { unsafe { self.0.replace_field(6, v.erase()).cast() } }
+    pub fn replace_info_trees(&mut self, v: Obj<Array<InfoTree>>) -> Obj<Array<InfoTree>> { unsafe { self.0.replace_field(6, v.erase()).cast() } }
     /// `info_trees : Array Lean.Elab.InfoTree`, given to `f`, which gives the new value.
     #[inline(always)]
-    pub fn update_info_trees(&mut self, f: impl FnOnce(Obj<Array<Any>>) -> Obj<Array<Any>>) { unsafe { self.0.update_field(6, |old| f(old.cast()).erase()) } }
+    pub fn update_info_trees(&mut self, f: impl FnOnce(Obj<Array<InfoTree>>) -> Obj<Array<InfoTree>>) { unsafe { self.0.update_field(6, |old| f(old.cast()).erase()) } }
     /// `info_trees : Array Lean.Elab.InfoTree`, given to `f`, which gives the new value or an error, which drops the whole value.
     #[inline(always)]
-    pub fn try_update_info_trees<E>(mut self, f: impl FnOnce(Obj<Array<Any>>) -> Result<Obj<Array<Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(6, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_info_trees<E>(mut self, f: impl FnOnce(Obj<Array<InfoTree>>) -> Result<Obj<Array<InfoTree>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(6, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
     #[inline(always)]
-    pub fn set_info_trees(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    pub fn set_info_trees(&mut self, v: Obj<Array<InfoTree>>) { unsafe { self.0.set_field(6, v.erase()) } }
     /// `postponed : Array Lean.Meta.PostponedEntry`, replaced by `v`: the old value.
     #[inline(always)]
     pub fn replace_postponed(&mut self, v: Obj<Array<PostponedEntry>>) -> Obj<Array<PostponedEntry>> { unsafe { self.0.replace_field(7, v.erase()).cast() } }
@@ -21921,7 +21921,7 @@ pub enum CommandState {}
 impl Shape for CommandState {
     fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 13, size } if size >= 112 => { todo.push::<Any>(o, 0); todo.push::<MessageLog>(o, 1); todo.push::<List<CommandScope>>(o, 2); todo.push::<TreeImpl<Name, Any>>(o, 3); todo.push::<Nat>(o, 4); todo.push::<Nat>(o, 5); todo.push::<NameGenerator>(o, 6); todo.push::<DeclNameGenerator>(o, 7); todo.push::<Any>(o, 8); todo.push::<Any>(o, 9); todo.push::<Array<Any>>(o, 10); todo.push::<Opt<Any>>(o, 11); todo.push::<Array<Any>>(o, 12); Ok(()) }
+            Ctor::Heap { tag: 0, objs: 13, size } if size >= 112 => { todo.push::<Any>(o, 0); todo.push::<MessageLog>(o, 1); todo.push::<List<CommandScope>>(o, 2); todo.push::<TreeImpl<Name, Any>>(o, 3); todo.push::<Nat>(o, 4); todo.push::<Nat>(o, 5); todo.push::<NameGenerator>(o, 6); todo.push::<DeclNameGenerator>(o, 7); todo.push::<InfoState>(o, 8); todo.push::<Any>(o, 9); todo.push::<Array<Any>>(o, 10); todo.push::<Opt<Any>>(o, 11); todo.push::<Array<Any>>(o, 12); Ok(()) }
             c => Err(format!("a Lean.Elab.Command.State: {c}")),
         }
     }
@@ -21954,7 +21954,7 @@ impl<'a> Ref<'a, CommandState> {
     pub fn aux_decl_n_gen(self) -> Ref<'a, DeclNameGenerator> { unsafe { self.obj_field(0, 13, 7) } }
     /// `info_state : Lean.Elab.InfoState`
     #[inline(always)]
-    pub fn info_state(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 13, 8) } }
+    pub fn info_state(self) -> Ref<'a, InfoState> { unsafe { self.obj_field(0, 13, 8) } }
     /// `trace_state : Lean.TraceState`
     #[inline(always)]
     pub fn trace_state(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 13, 9) } }
@@ -21971,7 +21971,7 @@ impl<'a> Ref<'a, CommandState> {
 
 impl Obj<CommandState> {
     /// `Lean.Elab.Command.State.mk`
-    pub fn new(env: Obj<Any>, messages: Obj<MessageLog>, scopes: Obj<List<CommandScope>>, used_quot_ctxts: Obj<TreeImpl<Name, Any>>, next_macro_scope: Obj<Nat>, max_rec_depth: Obj<Nat>, ngen: Obj<NameGenerator>, aux_decl_n_gen: Obj<DeclNameGenerator>, info_state: Obj<Any>, trace_state: Obj<Any>, snapshot_tasks: Obj<Array<Any>>, prev_linter_states: Obj<Opt<Any>>, code_quality_entry_tasks: Obj<Array<Any>>) -> Self {
+    pub fn new(env: Obj<Any>, messages: Obj<MessageLog>, scopes: Obj<List<CommandScope>>, used_quot_ctxts: Obj<TreeImpl<Name, Any>>, next_macro_scope: Obj<Nat>, max_rec_depth: Obj<Nat>, ngen: Obj<NameGenerator>, aux_decl_n_gen: Obj<DeclNameGenerator>, info_state: Obj<InfoState>, trace_state: Obj<Any>, snapshot_tasks: Obj<Array<Any>>, prev_linter_states: Obj<Opt<Any>>, code_quality_entry_tasks: Obj<Array<Any>>) -> Self {
         let mut o = Obj::ctor::<13>(0, [env.erase(), messages.erase(), scopes.erase(), used_quot_ctxts.erase(), next_macro_scope.erase(), max_rec_depth.erase(), ngen.erase(), aux_decl_n_gen.erase(), info_state.erase(), trace_state.erase(), snapshot_tasks.erase(), prev_linter_states.erase(), code_quality_entry_tasks.erase()], 0);
         unsafe { o.cast() }
     }
@@ -22076,15 +22076,15 @@ impl CommandStateMut {
     pub fn set_aux_decl_n_gen(&mut self, v: Obj<DeclNameGenerator>) { unsafe { self.0.set_field(7, v.erase()) } }
     /// `info_state : Lean.Elab.InfoState`, replaced by `v`: the old value.
     #[inline(always)]
-    pub fn replace_info_state(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(8, v.erase()).cast() } }
+    pub fn replace_info_state(&mut self, v: Obj<InfoState>) -> Obj<InfoState> { unsafe { self.0.replace_field(8, v.erase()).cast() } }
     /// `info_state : Lean.Elab.InfoState`, given to `f`, which gives the new value.
     #[inline(always)]
-    pub fn update_info_state(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(8, |old| f(old.cast()).erase()) } }
+    pub fn update_info_state(&mut self, f: impl FnOnce(Obj<InfoState>) -> Obj<InfoState>) { unsafe { self.0.update_field(8, |old| f(old.cast()).erase()) } }
     /// `info_state : Lean.Elab.InfoState`, given to `f`, which gives the new value or an error, which drops the whole value.
     #[inline(always)]
-    pub fn try_update_info_state<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(8, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_info_state<E>(mut self, f: impl FnOnce(Obj<InfoState>) -> Result<Obj<InfoState>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(8, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
     #[inline(always)]
-    pub fn set_info_state(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(8, v.erase()) } }
+    pub fn set_info_state(&mut self, v: Obj<InfoState>) { unsafe { self.0.set_field(8, v.erase()) } }
     /// `trace_state : Lean.TraceState`, replaced by `v`: the old value.
     #[inline(always)]
     pub fn replace_trace_state(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(9, v.erase()).cast() } }
@@ -24179,6 +24179,901 @@ impl Obj<LeapNativeDiagnostics> {
     pub fn into_mut(self) -> LeapNativeDiagnosticsMut { LeapNativeDiagnosticsMut(self.unshared_obj()) }
 }
 
+/// `Lean.Macro.Context`
+pub enum MacroContext {}
+
+impl Shape for MacroContext {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 6, size } if size >= 56 => { todo.push::<Any>(o, 0); todo.push::<Name>(o, 1); todo.push::<Nat>(o, 2); todo.push::<Nat>(o, 3); todo.push::<Nat>(o, 4); todo.push::<Syntax>(o, 5); Ok(()) }
+            c => Err(format!("a Lean.Macro.Context: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MacroContext> {
+    /// `methods : Lean.Macro.MethodsRef`
+    #[inline(always)]
+    pub fn methods(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `quot_context : Lean.Name`
+    #[inline(always)]
+    pub fn quot_context(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `curr_macro_scope : Lean.MacroScope`
+    #[inline(always)]
+    pub fn curr_macro_scope(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `curr_rec_depth : Nat`
+    #[inline(always)]
+    pub fn curr_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `max_rec_depth : Nat`
+    #[inline(always)]
+    pub fn max_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Syntax> { unsafe { self.obj_field(0, 6, 5) } }
+}
+
+impl Obj<MacroContext> {
+    /// `Lean.Macro.Context.mk`
+    pub fn new(methods: Obj<Any>, quot_context: Obj<Name>, curr_macro_scope: Obj<Nat>, curr_rec_depth: Obj<Nat>, max_rec_depth: Obj<Nat>, ref_: Obj<Syntax>) -> Self {
+        let mut o = Obj::ctor::<6>(0, [methods.erase(), quot_context.erase(), curr_macro_scope.erase(), curr_rec_depth.erase(), max_rec_depth.erase(), ref_.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Macro.Context.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MacroContextMut(Obj<MacroContext>);
+
+impl MacroContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MacroContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MacroContext> { self.0 }
+    /// `methods : Lean.Macro.MethodsRef`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_methods(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `methods : Lean.Macro.MethodsRef`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_methods(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `methods : Lean.Macro.MethodsRef`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_methods<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_methods(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `quot_context : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_quot_context(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `quot_context : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_quot_context(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `quot_context : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_quot_context<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_quot_context(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `curr_macro_scope : Lean.MacroScope`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_curr_macro_scope(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `curr_macro_scope : Lean.MacroScope`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_curr_macro_scope(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `curr_macro_scope : Lean.MacroScope`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_curr_macro_scope<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_curr_macro_scope(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `curr_rec_depth : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_curr_rec_depth(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `curr_rec_depth : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_curr_rec_depth(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `curr_rec_depth : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_curr_rec_depth<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_curr_rec_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `max_rec_depth : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_max_rec_depth(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(4, v.erase()).cast() } }
+    /// `max_rec_depth : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_max_rec_depth(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(4, |old| f(old.cast()).erase()) } }
+    /// `max_rec_depth : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_max_rec_depth<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(4, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_max_rec_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `ref_ : Lean.Syntax`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_ref(&mut self, v: Obj<Syntax>) -> Obj<Syntax> { unsafe { self.0.replace_field(5, v.erase()).cast() } }
+    /// `ref_ : Lean.Syntax`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_ref(&mut self, f: impl FnOnce(Obj<Syntax>) -> Obj<Syntax>) { unsafe { self.0.update_field(5, |old| f(old.cast()).erase()) } }
+    /// `ref_ : Lean.Syntax`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_ref<E>(mut self, f: impl FnOnce(Obj<Syntax>) -> Result<Obj<Syntax>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(5, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Syntax>) { unsafe { self.0.set_field(5, v.erase()) } }
+}
+
+impl Obj<MacroContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MacroContextMut { MacroContextMut(self.unshared_obj()) }
+}
+
+/// `Lean.Macro.State`
+pub enum MacroState {}
+
+impl Shape for MacroState {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Nat>(o, 0); todo.push::<List<Prod<Name, Str>>>(o, 1); todo.push::<List<Name>>(o, 2); Ok(()) }
+            c => Err(format!("a Lean.Macro.State: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MacroState> {
+    /// `macro_scope : Lean.MacroScope`
+    #[inline(always)]
+    pub fn macro_scope(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `trace_msgs : List (Prod Lean.Name String)`
+    #[inline(always)]
+    pub fn trace_msgs(self) -> Ref<'a, List<Prod<Name, Str>>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `expanded_macro_decls : List Lean.Name`
+    #[inline(always)]
+    pub fn expanded_macro_decls(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<MacroState> {
+    /// `_private.Init.Prelude.0.Lean.Macro.State.mk`
+    pub fn new(macro_scope: Obj<Nat>, trace_msgs: Obj<List<Prod<Name, Str>>>, expanded_macro_decls: Obj<List<Name>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [macro_scope.erase(), trace_msgs.erase(), expanded_macro_decls.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Init.Prelude.0.Lean.Macro.State.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MacroStateMut(Obj<MacroState>);
+
+impl MacroStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MacroState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MacroState> { self.0 }
+    /// `macro_scope : Lean.MacroScope`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_macro_scope(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `macro_scope : Lean.MacroScope`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_macro_scope(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `macro_scope : Lean.MacroScope`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_macro_scope<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_macro_scope(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `trace_msgs : List (Prod Lean.Name String)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_trace_msgs(&mut self, v: Obj<List<Prod<Name, Str>>>) -> Obj<List<Prod<Name, Str>>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `trace_msgs : List (Prod Lean.Name String)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_trace_msgs(&mut self, f: impl FnOnce(Obj<List<Prod<Name, Str>>>) -> Obj<List<Prod<Name, Str>>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `trace_msgs : List (Prod Lean.Name String)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_trace_msgs<E>(mut self, f: impl FnOnce(Obj<List<Prod<Name, Str>>>) -> Result<Obj<List<Prod<Name, Str>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_trace_msgs(&mut self, v: Obj<List<Prod<Name, Str>>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `expanded_macro_decls : List Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_expanded_macro_decls(&mut self, v: Obj<List<Name>>) -> Obj<List<Name>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `expanded_macro_decls : List Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_expanded_macro_decls(&mut self, f: impl FnOnce(Obj<List<Name>>) -> Obj<List<Name>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `expanded_macro_decls : List Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_expanded_macro_decls<E>(mut self, f: impl FnOnce(Obj<List<Name>>) -> Result<Obj<List<Name>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_expanded_macro_decls(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<MacroState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MacroStateMut { MacroStateMut(self.unshared_obj()) }
+}
+
+/// `Lean.Macro.Exception`
+pub enum MacroException {}
+
+impl Shape for MacroException {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<Syntax>(o, 0); todo.push::<Str>(o, 1); Ok(()) }
+            Ctor::Scalar(1) => Ok(()),
+            c => Err(format!("a Lean.Macro.Exception: {c}")),
+        }
+    }
+}
+
+/// A `Lean.Macro.Exception` by its constructor.
+pub enum MacroExceptionView<'a> {
+    Error(MacroExceptionError<'a>),
+    UnsupportedSyntax,
+}
+
+impl<'a> Clone for MacroExceptionView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MacroExceptionView<'a> {}
+
+/// A `Lean.Macro.Exception.error`.
+pub struct MacroExceptionError<'a>(Ref<'a, MacroException>);
+
+impl<'a> Clone for MacroExceptionError<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MacroExceptionError<'a> {}
+
+impl<'a> MacroExceptionError<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MacroException> { self.0 }
+    /// `field0 : Lean.Syntax`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Syntax> { unsafe { self.0.obj_field(0, 2, 0) } }
+    /// `field1 : String`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Str> { unsafe { self.0.obj_field(0, 2, 1) } }
+}
+
+impl<'a> Ref<'a, MacroException> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> MacroExceptionView<'a> {
+        match self.obj_tag() {
+            0 => MacroExceptionView::Error(MacroExceptionError(self)),
+            1 => MacroExceptionView::UnsupportedSyntax,
+            t => unreachable!("a Lean.Macro.Exception of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<MacroException> {
+    /// `Lean.Macro.Exception.error`
+    pub fn error(field0: Obj<Syntax>, field1: Obj<Str>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Macro.Exception.unsupportedSyntax`
+    pub fn unsupported_syntax() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+}
+
+/// A `Lean.Macro.Exception`, owned and exclusive, by its constructor.
+pub enum MacroExceptionMut {
+    Error(MacroExceptionErrorMut),
+    UnsupportedSyntax,
+}
+
+/// A `Lean.Macro.Exception.error`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MacroExceptionErrorMut(Obj<MacroException>);
+
+impl MacroExceptionErrorMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MacroException> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MacroException> { self.0 }
+    /// `field0 : Lean.Syntax`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field0(&mut self, v: Obj<Syntax>) -> Obj<Syntax> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `field0 : Lean.Syntax`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field0(&mut self, f: impl FnOnce(Obj<Syntax>) -> Obj<Syntax>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `field0 : Lean.Syntax`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field0<E>(mut self, f: impl FnOnce(Obj<Syntax>) -> Result<Obj<Syntax>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Syntax>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : String`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field1(&mut self, v: Obj<Str>) -> Obj<Str> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `field1 : String`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field1(&mut self, f: impl FnOnce(Obj<Str>) -> Obj<Str>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `field1 : String`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field1<E>(mut self, f: impl FnOnce(Obj<Str>) -> Result<Obj<Str>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Str>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<MacroException> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MacroExceptionMut {
+        match self.borrow().obj_tag() {
+            0 => MacroExceptionMut::Error(MacroExceptionErrorMut(self.unshared_obj())),
+            1 => { drop(self); MacroExceptionMut::UnsupportedSyntax }
+            t => unreachable!("a Lean.Macro.Exception of constructor index {t}"),
+        }
+    }
+}
+
+/// `Leap.DoControlResult`
+pub enum LeapDoControlResult {}
+
+impl Shape for LeapDoControlResult {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 28 => { todo.push::<Nat>(o, 0); todo.push::<Array<Name>>(o, 1); Ok(()) }
+            c => Err(format!("a Leap.DoControlResult: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, LeapDoControlResult> {
+    /// `num_regular_exits : Nat`
+    #[inline(always)]
+    pub fn num_regular_exits(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `reassigns : Array Lean.Name`
+    #[inline(always)]
+    pub fn reassigns(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 2, 1) } }
+    /// `breaks : Bool`
+    #[inline(always)]
+    pub fn breaks(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 0) } }
+    /// `continues : Bool`
+    #[inline(always)]
+    pub fn continues(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 1) } }
+    /// `returns_early : Bool`
+    #[inline(always)]
+    pub fn returns_early(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 2) } }
+    /// `no_fallthrough : Bool`
+    #[inline(always)]
+    pub fn no_fallthrough(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 3) } }
+}
+
+impl Obj<LeapDoControlResult> {
+    /// `Leap.DoControlResult.mk`
+    pub fn new(num_regular_exits: Obj<Nat>, reassigns: Obj<Array<Name>>, breaks: bool, continues: bool, returns_early: bool, no_fallthrough: bool) -> Self {
+        let mut o = Obj::ctor::<2>(0, [num_regular_exits.erase(), reassigns.erase()], 4);
+        o.set_scalar_field(2, 0, breaks);
+        o.set_scalar_field(2, 1, continues);
+        o.set_scalar_field(2, 2, returns_early);
+        o.set_scalar_field(2, 3, no_fallthrough);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Leap.DoControlResult.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapDoControlResultMut(Obj<LeapDoControlResult>);
+
+impl LeapDoControlResultMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeapDoControlResult> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeapDoControlResult> { self.0 }
+    /// `num_regular_exits : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_num_regular_exits(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `num_regular_exits : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_num_regular_exits(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `num_regular_exits : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_num_regular_exits<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_num_regular_exits(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `reassigns : Array Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_reassigns(&mut self, v: Obj<Array<Name>>) -> Obj<Array<Name>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `reassigns : Array Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_reassigns(&mut self, f: impl FnOnce(Obj<Array<Name>>) -> Obj<Array<Name>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `reassigns : Array Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_reassigns<E>(mut self, f: impl FnOnce(Obj<Array<Name>>) -> Result<Obj<Array<Name>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_reassigns(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    #[inline(always)]
+    pub fn set_breaks(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 0, v) } }
+    #[inline(always)]
+    pub fn set_continues(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 1, v) } }
+    #[inline(always)]
+    pub fn set_returns_early(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 2, v) } }
+    #[inline(always)]
+    pub fn set_no_fallthrough(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 3, v) } }
+}
+
+impl Obj<LeapDoControlResult> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> LeapDoControlResultMut { LeapDoControlResultMut(self.unshared_obj()) }
+}
+
+/// `Leap.DoElemResult`
+pub enum LeapDoElemResult {}
+
+impl Shape for LeapDoElemResult {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Scalar(1) => Ok(()),
+            Ctor::Heap { tag: 2, objs: 1, size } if size >= 16 => { todo.push::<Expr>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 3, objs: 1, size } if size >= 16 => { todo.push::<KeyedAttributeEntry<Any>>(o, 0); Ok(()) }
+            c => Err(format!("a Leap.DoElemResult: {c}")),
+        }
+    }
+}
+
+/// A `Leap.DoElemResult` by its constructor.
+pub enum LeapDoElemResultView<'a> {
+    Declined,
+    Builtin,
+    Value(LeapDoElemResultValue<'a>),
+    Postponed(LeapDoElemResultPostponed<'a>),
+}
+
+impl<'a> Clone for LeapDoElemResultView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for LeapDoElemResultView<'a> {}
+
+/// A `Leap.DoElemResult.value`.
+pub struct LeapDoElemResultValue<'a>(Ref<'a, LeapDoElemResult>);
+
+impl<'a> Clone for LeapDoElemResultValue<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for LeapDoElemResultValue<'a> {}
+
+impl<'a> LeapDoElemResultValue<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, LeapDoElemResult> { self.0 }
+    /// `expr : Lean.Expr`
+    #[inline(always)]
+    pub fn expr(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+/// A `Leap.DoElemResult.postponed`.
+pub struct LeapDoElemResultPostponed<'a>(Ref<'a, LeapDoElemResult>);
+
+impl<'a> Clone for LeapDoElemResultPostponed<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for LeapDoElemResultPostponed<'a> {}
+
+impl<'a> LeapDoElemResultPostponed<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, LeapDoElemResult> { self.0 }
+    /// `entry : Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab`
+    #[inline(always)]
+    pub fn entry(self) -> Ref<'a, KeyedAttributeEntry<Any>> { unsafe { self.0.obj_field(3, 1, 0) } }
+}
+
+impl<'a> Ref<'a, LeapDoElemResult> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> LeapDoElemResultView<'a> {
+        match self.obj_tag() {
+            0 => LeapDoElemResultView::Declined,
+            1 => LeapDoElemResultView::Builtin,
+            2 => LeapDoElemResultView::Value(LeapDoElemResultValue(self)),
+            3 => LeapDoElemResultView::Postponed(LeapDoElemResultPostponed(self)),
+            t => unreachable!("a Leap.DoElemResult of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<LeapDoElemResult> {
+    /// `Leap.DoElemResult.declined`
+    pub fn declined() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Leap.DoElemResult.builtin`
+    pub fn builtin() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Leap.DoElemResult.value`
+    pub fn value(expr: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [expr.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Leap.DoElemResult.postponed`
+    pub fn postponed(entry: Obj<KeyedAttributeEntry<Any>>) -> Self {
+        let mut o = Obj::ctor::<1>(3, [entry.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Leap.DoElemResult`, owned and exclusive, by its constructor.
+pub enum LeapDoElemResultMut {
+    Declined,
+    Builtin,
+    Value(LeapDoElemResultValueMut),
+    Postponed(LeapDoElemResultPostponedMut),
+}
+
+/// A `Leap.DoElemResult.value`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapDoElemResultValueMut(Obj<LeapDoElemResult>);
+
+impl LeapDoElemResultValueMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeapDoElemResult> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeapDoElemResult> { self.0 }
+    /// `expr : Lean.Expr`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_expr(&mut self, v: Obj<Expr>) -> Obj<Expr> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `expr : Lean.Expr`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_expr(&mut self, f: impl FnOnce(Obj<Expr>) -> Obj<Expr>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `expr : Lean.Expr`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_expr<E>(mut self, f: impl FnOnce(Obj<Expr>) -> Result<Obj<Expr>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_expr(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Leap.DoElemResult.postponed`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapDoElemResultPostponedMut(Obj<LeapDoElemResult>);
+
+impl LeapDoElemResultPostponedMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeapDoElemResult> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeapDoElemResult> { self.0 }
+    /// `entry : Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_entry(&mut self, v: Obj<KeyedAttributeEntry<Any>>) -> Obj<KeyedAttributeEntry<Any>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `entry : Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_entry(&mut self, f: impl FnOnce(Obj<KeyedAttributeEntry<Any>>) -> Obj<KeyedAttributeEntry<Any>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `entry : Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_entry<E>(mut self, f: impl FnOnce(Obj<KeyedAttributeEntry<Any>>) -> Result<Obj<KeyedAttributeEntry<Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_entry(&mut self, v: Obj<KeyedAttributeEntry<Any>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<LeapDoElemResult> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> LeapDoElemResultMut {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); LeapDoElemResultMut::Declined }
+            1 => { drop(self); LeapDoElemResultMut::Builtin }
+            2 => LeapDoElemResultMut::Value(LeapDoElemResultValueMut(self.unshared_obj())),
+            3 => LeapDoElemResultMut::Postponed(LeapDoElemResultPostponedMut(self.unshared_obj())),
+            t => unreachable!("a Leap.DoElemResult of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Elab.InfoTree`
+pub enum InfoTree {}
+
+impl Shape for InfoTree {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<Any>(o, 0); todo.push::<InfoTree>(o, 1); Ok(()) }
+            Ctor::Heap { tag: 1, objs: 2, size } if size >= 24 => { todo.push::<Any>(o, 0); todo.push::<PersistentArray<InfoTree>>(o, 1); Ok(()) }
+            Ctor::Heap { tag: 2, objs: 1, size } if size >= 16 => { todo.push::<MVarId>(o, 0); Ok(()) }
+            c => Err(format!("a Lean.Elab.InfoTree: {c}")),
+        }
+    }
+}
+
+/// A `Lean.Elab.InfoTree` by its constructor.
+pub enum InfoTreeView<'a> {
+    Context(InfoTreeContext<'a>),
+    Node(InfoTreeNode<'a>),
+    Hole(InfoTreeHole<'a>),
+}
+
+impl<'a> Clone for InfoTreeView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for InfoTreeView<'a> {}
+
+/// A `Lean.Elab.InfoTree.context`.
+pub struct InfoTreeContext<'a>(Ref<'a, InfoTree>);
+
+impl<'a> Clone for InfoTreeContext<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for InfoTreeContext<'a> {}
+
+impl<'a> InfoTreeContext<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, InfoTree> { self.0 }
+    /// `i : Lean.Elab.PartialContextInfo`
+    #[inline(always)]
+    pub fn i(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(0, 2, 0) } }
+    /// `t : Lean.Elab.InfoTree`
+    #[inline(always)]
+    pub fn t(self) -> Ref<'a, InfoTree> { unsafe { self.0.obj_field(0, 2, 1) } }
+}
+
+/// A `Lean.Elab.InfoTree.node`.
+pub struct InfoTreeNode<'a>(Ref<'a, InfoTree>);
+
+impl<'a> Clone for InfoTreeNode<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for InfoTreeNode<'a> {}
+
+impl<'a> InfoTreeNode<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, InfoTree> { self.0 }
+    /// `i : Lean.Elab.Info`
+    #[inline(always)]
+    pub fn i(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(1, 2, 0) } }
+    /// `children : Lean.PersistentArray Lean.Elab.InfoTree`
+    #[inline(always)]
+    pub fn children(self) -> Ref<'a, PersistentArray<InfoTree>> { unsafe { self.0.obj_field(1, 2, 1) } }
+}
+
+/// A `Lean.Elab.InfoTree.hole`.
+pub struct InfoTreeHole<'a>(Ref<'a, InfoTree>);
+
+impl<'a> Clone for InfoTreeHole<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for InfoTreeHole<'a> {}
+
+impl<'a> InfoTreeHole<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, InfoTree> { self.0 }
+    /// `mvar_id : Lean.MVarId`
+    #[inline(always)]
+    pub fn mvar_id(self) -> Ref<'a, MVarId> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+impl<'a> Ref<'a, InfoTree> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> InfoTreeView<'a> {
+        match self.obj_tag() {
+            0 => InfoTreeView::Context(InfoTreeContext(self)),
+            1 => InfoTreeView::Node(InfoTreeNode(self)),
+            2 => InfoTreeView::Hole(InfoTreeHole(self)),
+            t => unreachable!("a Lean.Elab.InfoTree of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<InfoTree> {
+    /// `Lean.Elab.InfoTree.context`
+    pub fn context(i: Obj<Any>, t: Obj<InfoTree>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [i.erase(), t.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Elab.InfoTree.node`
+    pub fn node(i: Obj<Any>, children: Obj<PersistentArray<InfoTree>>) -> Self {
+        let mut o = Obj::ctor::<2>(1, [i.erase(), children.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Elab.InfoTree.hole`
+    pub fn hole(mvar_id: Obj<MVarId>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [mvar_id.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.InfoTree`, owned and exclusive, by its constructor.
+pub enum InfoTreeMut {
+    Context(InfoTreeContextMut),
+    Node(InfoTreeNodeMut),
+    Hole(InfoTreeHoleMut),
+}
+
+/// A `Lean.Elab.InfoTree.context`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct InfoTreeContextMut(Obj<InfoTree>);
+
+impl InfoTreeContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, InfoTree> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<InfoTree> { self.0 }
+    /// `i : Lean.Elab.PartialContextInfo`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_i(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `i : Lean.Elab.PartialContextInfo`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_i(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `i : Lean.Elab.PartialContextInfo`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_i<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_i(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `t : Lean.Elab.InfoTree`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_t(&mut self, v: Obj<InfoTree>) -> Obj<InfoTree> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `t : Lean.Elab.InfoTree`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_t(&mut self, f: impl FnOnce(Obj<InfoTree>) -> Obj<InfoTree>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `t : Lean.Elab.InfoTree`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_t<E>(mut self, f: impl FnOnce(Obj<InfoTree>) -> Result<Obj<InfoTree>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_t(&mut self, v: Obj<InfoTree>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Elab.InfoTree.node`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct InfoTreeNodeMut(Obj<InfoTree>);
+
+impl InfoTreeNodeMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, InfoTree> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<InfoTree> { self.0 }
+    /// `i : Lean.Elab.Info`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_i(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `i : Lean.Elab.Info`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_i(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `i : Lean.Elab.Info`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_i<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_i(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `children : Lean.PersistentArray Lean.Elab.InfoTree`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_children(&mut self, v: Obj<PersistentArray<InfoTree>>) -> Obj<PersistentArray<InfoTree>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `children : Lean.PersistentArray Lean.Elab.InfoTree`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_children(&mut self, f: impl FnOnce(Obj<PersistentArray<InfoTree>>) -> Obj<PersistentArray<InfoTree>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `children : Lean.PersistentArray Lean.Elab.InfoTree`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_children<E>(mut self, f: impl FnOnce(Obj<PersistentArray<InfoTree>>) -> Result<Obj<PersistentArray<InfoTree>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_children(&mut self, v: Obj<PersistentArray<InfoTree>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Elab.InfoTree.hole`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct InfoTreeHoleMut(Obj<InfoTree>);
+
+impl InfoTreeHoleMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, InfoTree> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<InfoTree> { self.0 }
+    /// `mvar_id : Lean.MVarId`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_mvar_id(&mut self, v: Obj<MVarId>) -> Obj<MVarId> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `mvar_id : Lean.MVarId`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_mvar_id(&mut self, f: impl FnOnce(Obj<MVarId>) -> Obj<MVarId>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `mvar_id : Lean.MVarId`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_mvar_id<E>(mut self, f: impl FnOnce(Obj<MVarId>) -> Result<Obj<MVarId>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_mvar_id(&mut self, v: Obj<MVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<InfoTree> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> InfoTreeMut {
+        match self.borrow().obj_tag() {
+            0 => InfoTreeMut::Context(InfoTreeContextMut(self.unshared_obj())),
+            1 => InfoTreeMut::Node(InfoTreeNodeMut(self.unshared_obj())),
+            2 => InfoTreeMut::Hole(InfoTreeHoleMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Elab.InfoTree of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Elab.InfoState`
+pub enum InfoState {}
+
+impl Shape for InfoState {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 33 => { todo.push::<PersistentHashMap<MVarId, InfoTree>>(o, 0); todo.push::<PersistentHashMap<MVarId, Any>>(o, 1); todo.push::<PersistentArray<InfoTree>>(o, 2); Ok(()) }
+            c => Err(format!("a Lean.Elab.InfoState: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, InfoState> {
+    /// `enabled : Bool`
+    #[inline(always)]
+    pub fn enabled(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 0) } }
+    /// `assignment : Lean.PersistentHashMap Lean.MVarId Lean.Elab.InfoTree`
+    #[inline(always)]
+    pub fn assignment(self) -> Ref<'a, PersistentHashMap<MVarId, InfoTree>> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `lazy_assignment : Lean.PersistentHashMap Lean.MVarId (Task Lean.Elab.InfoTree)`
+    #[inline(always)]
+    pub fn lazy_assignment(self) -> Ref<'a, PersistentHashMap<MVarId, Any>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `trees : Lean.PersistentArray Lean.Elab.InfoTree`
+    #[inline(always)]
+    pub fn trees(self) -> Ref<'a, PersistentArray<InfoTree>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<InfoState> {
+    /// `Lean.Elab.InfoState.mk`
+    pub fn new(enabled: bool, assignment: Obj<PersistentHashMap<MVarId, InfoTree>>, lazy_assignment: Obj<PersistentHashMap<MVarId, Any>>, trees: Obj<PersistentArray<InfoTree>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [assignment.erase(), lazy_assignment.erase(), trees.erase()], 1);
+        o.set_scalar_field(3, 0, enabled);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.InfoState.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct InfoStateMut(Obj<InfoState>);
+
+impl InfoStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, InfoState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<InfoState> { self.0 }
+    #[inline(always)]
+    pub fn set_enabled(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 0, v) } }
+    /// `assignment : Lean.PersistentHashMap Lean.MVarId Lean.Elab.InfoTree`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_assignment(&mut self, v: Obj<PersistentHashMap<MVarId, InfoTree>>) -> Obj<PersistentHashMap<MVarId, InfoTree>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `assignment : Lean.PersistentHashMap Lean.MVarId Lean.Elab.InfoTree`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_assignment(&mut self, f: impl FnOnce(Obj<PersistentHashMap<MVarId, InfoTree>>) -> Obj<PersistentHashMap<MVarId, InfoTree>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `assignment : Lean.PersistentHashMap Lean.MVarId Lean.Elab.InfoTree`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_assignment<E>(mut self, f: impl FnOnce(Obj<PersistentHashMap<MVarId, InfoTree>>) -> Result<Obj<PersistentHashMap<MVarId, InfoTree>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_assignment(&mut self, v: Obj<PersistentHashMap<MVarId, InfoTree>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `lazy_assignment : Lean.PersistentHashMap Lean.MVarId (Task Lean.Elab.InfoTree)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_lazy_assignment(&mut self, v: Obj<PersistentHashMap<MVarId, Any>>) -> Obj<PersistentHashMap<MVarId, Any>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `lazy_assignment : Lean.PersistentHashMap Lean.MVarId (Task Lean.Elab.InfoTree)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_lazy_assignment(&mut self, f: impl FnOnce(Obj<PersistentHashMap<MVarId, Any>>) -> Obj<PersistentHashMap<MVarId, Any>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `lazy_assignment : Lean.PersistentHashMap Lean.MVarId (Task Lean.Elab.InfoTree)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_lazy_assignment<E>(mut self, f: impl FnOnce(Obj<PersistentHashMap<MVarId, Any>>) -> Result<Obj<PersistentHashMap<MVarId, Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_lazy_assignment(&mut self, v: Obj<PersistentHashMap<MVarId, Any>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `trees : Lean.PersistentArray Lean.Elab.InfoTree`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_trees(&mut self, v: Obj<PersistentArray<InfoTree>>) -> Obj<PersistentArray<InfoTree>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `trees : Lean.PersistentArray Lean.Elab.InfoTree`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_trees(&mut self, f: impl FnOnce(Obj<PersistentArray<InfoTree>>) -> Obj<PersistentArray<InfoTree>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `trees : Lean.PersistentArray Lean.Elab.InfoTree`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_trees<E>(mut self, f: impl FnOnce(Obj<PersistentArray<InfoTree>>) -> Result<Obj<PersistentArray<InfoTree>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_trees(&mut self, v: Obj<PersistentArray<InfoTree>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<InfoState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> InfoStateMut { InfoStateMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -24517,4 +25412,17 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.Occurrences.pos", cidx: 1, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Occurrences.neg", cidx: 2, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.NativeDiagnostics.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Macro.Context.mk", cidx: 0, size: 6, usize: 0, ssize: 0 },
+    Layout { name: "_private.Init.Prelude.0.Lean.Macro.State.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Macro.Exception.error", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Macro.Exception.unsupportedSyntax", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Leap.DoControlResult.mk", cidx: 0, size: 2, usize: 0, ssize: 4 },
+    Layout { name: "Leap.DoElemResult.declined", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Leap.DoElemResult.builtin", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Leap.DoElemResult.value", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Leap.DoElemResult.postponed", cidx: 3, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.InfoTree.context", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.InfoTree.node", cidx: 1, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.InfoTree.hole", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.InfoState.mk", cidx: 0, size: 3, usize: 0, ssize: 1 },
 ];

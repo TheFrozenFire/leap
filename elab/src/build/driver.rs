@@ -1134,12 +1134,15 @@ fn command_status(errors: &[String]) -> &'static str {
 /// Command boundaries on perf's monotonic clock, keyed `MODULE:LINE:K` (K the command's index in the module, as status
 /// lines report it), with the build thread's instruction counters there: without the import work the meta layer does on
 /// first use (`instr::count`), and with it (`instr::raw`), and the heartbeat count (`IO.getNumHeartbeats`) the command's
-/// budgets are measured against, with its engine parts, and the meta layer's instructions in interpreted Lean code and
-/// in the native callbacks it makes. A command's last end adds how it ended (`command_status`).
+/// budgets are measured against, with its engine parts, the meta layer's instructions in interpreted Lean code and in
+/// the native callbacks it makes, and the native work units per path. A command's last end adds how it ended
+/// (`command_status`).
 fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mut crate::meta::Meta) {
     let heartbeats = m.heartbeats();
     let (nodes, charged) = m.heartbeat_sources();
     let [meta_native, meta_ir] = meta_instructions();
+    let units = crate::units::PATHS.iter().zip(crate::units::by_path())
+        .map(|(p, n)| format!(" unit_{} {n}", p.name())).collect::<String>();
     let (phase, status) = match at {
         Boundary::Begin => ("begin", String::new()),
         Boundary::End => ("end", String::new()),
@@ -1148,7 +1151,7 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
     eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
-        nodes {nodes} charged {charged} meta_ir {meta_ir} meta_native {meta_native}{status}", clock.tv_sec, clock.tv_nsec,
+        nodes {nodes} charged {charged} meta_ir {meta_ir} meta_native {meta_native}{units}{status}", clock.tv_sec, clock.tv_nsec,
         crate::instr::count(), crate::instr::raw());
 }
 
@@ -1775,6 +1778,15 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
             return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
         }
+        // Profiling checks the command's declarations before the next command elaborates, so that the kernel worker's
+        // instructions for them are the command's.
+        if profiling && let Some(kernel) = &mut e.m.kernel {
+            let b0 = crate::instr::background();
+            if let Err(reason) = kernel.finish() {
+                return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+            }
+            eprintln!("command kernel: {m}:{cmd_line}:{k} instructions {}", crate::instr::background() - b0);
+        }
         // A refused declaration is replaced (`addAsAxiom`) and the module goes on, failing at its end as Lean's
         // logged kernel error fails it.
         match kernel_refusals(e, &mut consts) {
@@ -2269,6 +2281,11 @@ fn same_auxiliaries(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, th
                 crate::env::Kind::Opaque { value, .. } => (ours.ty, value, true),
                 _ => unreachable!("a verdict of `stock_differs` refuses a declaration that is no definition"),
             };
+            // An `@[extern]` definition's compiled code is the attribute's: its value says nothing of it.
+            if code && !opaque && crate::elab::lean_meta::is_extern(&mut cx.e, decl)? {
+                return Err(refused("not evidence of its compiled code: an `@[extern]` definition", &cx.e.m.st.names));
+            }
+            let meta = &mut cx.e.m;
             if opaque {
                 let rec = meta.st.names.str(decl, "_unsafe_rec");
                 match cx.stock_auxiliaries[&(definer, rec)] {
