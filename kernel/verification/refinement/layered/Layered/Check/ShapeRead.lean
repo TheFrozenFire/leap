@@ -84,4 +84,101 @@ theorem LocalsRead.bind {L : LogicalWorld} {k : Nat} {φ₀ : U32 → Option (Va
 #print axioms LocalsRead.bind
 
 
+/-- **The positivity walk's final free map is a stack map.** A map sending the walk's locals `qs` to the variables
+after `n` and every other local to its base reading under the stack map over `clos` is the stack map over the locals
+and then `clos`. -/
+theorem stack_map_of_walk {k₀ : Nat} (φ₀ : U32 → Option (Var k₀)) (clos : List U32) (qs : List (U32 × RawTerm))
+    (hnd : ((qs.map (·.1)).reverse ++ clos).Nodup)
+    {φF : U32 → Option (Var (k₀ + clos.length + qs.length))}
+    (hMap : ∀ (j : Nat) (hj : j < qs.length), φF (qs[j]'hj).1 = some ⟨k₀ + clos.length + j, by omega⟩)
+    (hOut : ∀ fv, (∀ (j : Nat) (hj : j < qs.length), (qs[j]'hj).1 ≠ fv) →
+      φF fv = liftFreeN qs.length (extendFreeStack φ₀ clos) fv)
+    (h : k₀ + clos.length + qs.length = k₀ + ((qs.map (·.1)).reverse ++ clos).length) (fv : U32) :
+    (φF fv).map (Fin.cast h) = extendFreeStack φ₀ ((qs.map (·.1)).reverse ++ clos) fv := by
+  by_cases hm : ∃ (j : Nat) (hj : j < qs.length), (qs[j]'hj).1 = fv
+  · obtain ⟨j, hj, rfl⟩ := hm
+    rw [hMap j hj]
+    have hidx : ((qs.map (·.1)).reverse ++ clos)[qs.length - 1 - j]'(by simp; omega) = (qs[j]'hj).1 := by
+      rw [List.getElem_append_left (by simp; omega), List.getElem_reverse]
+      have hix : qs.length - 1 - (qs.length - 1 - j) = j := by omega
+      simp [hix]
+    rw [← hidx, extendFreeStack_getElem φ₀ _ hnd _ (by simp; omega)]
+    simp only [Option.map_some, Option.some.injEq]
+    apply Fin.ext
+    simp only [Fin.val_cast, List.length_append, List.length_reverse, List.length_map]
+    omega
+  · have hnot : ∀ (j : Nat) (hj : j < qs.length), (qs[j]'hj).1 ≠ fv := fun j hj he => hm ⟨j, hj, he⟩
+    rw [hOut fv hnot, liftFreeN_apply]
+    have hfvS : fv ∉ (qs.map (·.1)).reverse := by
+      intro hmem
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp hmem)
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hq
+      exact hnot j hj rfl
+    rw [extendFreeStack_append_lift φ₀ _ clos hfvS, Option.map_map]
+    rfl
+
+#print axioms stack_map_of_walk
+
+/-- **A recorded shape's body, read.** The body of a shape past the locals `q0` opened before its field, a binder
+list over the field's argument locals `qsP` closing the family `raw'`, reads over a frame `Γ` for `q0` as a type
+convertible to `Δ_rec.pi efR'` when the argument locals' types read as the entries of `Δ_rec` and the family's
+handle reads as `efR'`. -/
+theorem shape_tail_read {L : LogicalWorld} {q0 qsP : List (U32 × RawTerm)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((q0.map (·.1)).reverse).length)} (hΓ : L.E[Γ] ⊢ ok)
+    (hnd : ((qsP.map (·.1)).reverse ++ (q0.map (·.1)).reverse).Nodup)
+    {Δ_rec : Metalean.Ctx L.ζ L.ps.length (0 + ((q0.map (·.1)).reverse).length)
+      (0 + ((q0.map (·.1)).reverse).length + qsP.length)}
+    (hLR : LocalsRead L (extendFreeStack (k := 0) (fun _ => none) ((q0.map (·.1)).reverse)) Γ qsP Δ_rec)
+    {φF : U32 → Option (Var (0 + ((q0.map (·.1)).reverse).length + qsP.length))}
+    (hMap : ∀ (j : Nat) (hj : j < qsP.length),
+      φF (qsP[j]'hj).1 = some ⟨0 + ((q0.map (·.1)).reverse).length + j, by omega⟩)
+    (hOut : ∀ fv, (∀ (j : Nat) (hj : j < qsP.length), (qsP[j]'hj).1 ≠ fv) →
+      φF fv = liftFreeN qsP.length (extendFreeStack (k := 0) (fun _ => none) ((q0.map (·.1)).reverse)) fv)
+    {ef : U32} {raw' : RawTerm} {efR' : Expr L.ζ L.ps.length (0 + ((q0.map (·.1)).reverse).length + qsP.length)}
+    (hRf : RawTermDenotes L.nodes ef raw')
+    (hDf : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ_rec)) φF ef efR')
+    (hPf : ExprProjTeleOK L.E L.B L.nodes ef efR') (hTyf : L.E[Γ ++ Δ_rec] ⊢ efR' typ)
+    {c' : U32} (hc' : RawTermDenotes L.nodes c' (closeStack (bindRaw false qsP raw') ((q0.map (·.1)).reverse) 0)) :
+    ∃ T : Expr L.ζ L.ps.length (0 + ((q0.map (·.1)).reverse).length),
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) (fun _ => none) c' T ∧
+      ExprProjTeleOK L.E L.B L.nodes c' T ∧ L.E[Γ] ⊢ T ≡ Δ_rec.pi efR' typ := by
+  obtain ⟨clos', hm, Δ, hclos', hbind, hok, hctx⟩ :=
+    LocalsRead.bind (k := 0) (φ₀ := fun _ => none) qsP (clos := (q0.map (·.1)).reverse) hLR Γ hΓ
+      (CtxEquiv.refl hΓ) hΓ
+  subst hclos'
+  have hcx : Γ ++ (hm ▸ Δ_rec) = ctxRecast rfl hm (Γ ++ Δ_rec) := by
+    rw [ctxRecast_append rfl hm]; rfl
+  have hctx' : CtxEquiv L.E (Γ ++ Δ) (Γ ++ teleRecast rfl hm Δ_rec) := hctx
+  rw [hcx] at hctx
+  have hmap := funext (stack_map_of_walk (fun _ => none) ((q0.map (·.1)).reverse) qsP hnd hMap hOut hm)
+  have hD1 := exprDenotes_recast hm hDf
+  rw [hmap] at hD1
+  have hTy1 := hTyf
+  obtain ⟨u, hu⟩ := hTy1
+  have hu1 := typing_recast' hm hu
+  rw [exprRecast_sort] at hu1
+  have hD2 := exprDenotes_ctxEquiv_toLeft (Ξ₁ := varTele (Γ ++ Δ)) hD1
+    (by rw [varTele_letSubst, varTele_letSubst]) (by rw [varTele_toCtx, varTele_toCtx]; exact hctx)
+    (by rw [varTele_toCtx]; exact ctxEquiv_wf_left (ctxEquiv_symm hctx) hok)
+    ⟨_, by rw [varTele_toCtx, varTele_letSubst, Expr.subst_id]; exact hu1⟩
+  have hndS : ((q0.map (·.1)).reverse).Nodup := (List.nodup_append.mp hnd).2.1
+  have hcont : ∀ {e_body : U32}, RawTermDenotes L.nodes e_body
+      (closeStack raw' ((qsP.map (·.1)).reverse ++ (q0.map (·.1)).reverse) 0) →
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ))
+        (liftFreeN ((qsP.map (·.1)).reverse ++ (q0.map (·.1)).reverse).length (fun _ => none)) e_body
+        (exprRecast rfl hm efR') ∧
+      ExprProjTeleOK L.E L.B L.nodes e_body (exprRecast rfl hm efR') :=
+    fun he => exprDenotes_closeStack (fun _ _ => rfl) hnd hD2 (exprProjTeleOK_recast hm hPf) hRf he
+  have hread := exprDenotes_bindRaw_stack false hbind (fun _ _ => rfl) hndS hcont hc'
+  simp only [Bool.false_eq_true, ↓reduceIte] at hread
+  rw [liftFreeN_none'] at hread
+  refine ⟨_, hread.1, hread.2, ?_⟩
+  have hBB : L.E[Γ ++ Δ] ⊢ exprRecast rfl hm efR' ≡ exprRecast rfl hm efR' typ :=
+    IsType.typeEq ⟨_, ctxEquiv_toLeft hctx hu1⟩
+  have h := relPi_congr L.hE Δ (teleRecast rfl hm Δ_rec) hctx' hok hBB
+  rw [pi_teleRecast] at h
+  exact h
+
+#print axioms shape_tail_read
+
 end Layered.Check
