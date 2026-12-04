@@ -705,21 +705,21 @@ def BadTranscript (p : RustPrefix) : Prop :=
     (∃ arenas, Obs.retainedPrefix 6 iid (.fresh iid) arenas ∈ observations p)
 
 /-- Closed non-vacuity conjunct included in every milestone (`ideas/kernel-end-statement.md` §6). -/
-def M1Witnesses : Prop :=
-  (∃ p, ExecPinnedSlice p ∧ Live p ∧ GoodTranscript p) ∧
-  (∃ p, ExecPinnedSlice p ∧ Live p ∧ BadTranscript p)
+def M1Witnesses (b : BuildIdentity) : Prop :=
+  (∃ p, ExecPinned b p ∧ Live p ∧ GoodTranscript p) ∧
+  (∃ p, ExecPinned b p ∧ Live p ∧ BadTranscript p)
 
 /-! ### §4.2 Headline theorem predicate (`KernelSound`) and named weaker variant (M1–M3) -/
 
 /-- Exact M1–M3 end-statement soundness proposition `KernelSound A` (§4.2, M4 deferred). -/
-def KernelSound (A : Call → Prop) : Prop :=
-  M1Witnesses ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinnedSlice p → Live p →
+def KernelSound (b : BuildIdentity) (A : Call → Prop) : Prop :=
+  M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
     (∀ o ∈ observations p, PhysicalAt p o) ∧
     ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOK D
 
 /-- Named weaker positional-only variant `PositionalInductiveOnlySound A` (§3.2 line 345). -/
-def PositionalInductiveOnlySound (A : Call → Prop) : Prop :=
-  M1Witnesses ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinnedSlice p → Live p →
+def PositionalInductiveOnlySound (b : BuildIdentity) (A : Call → Prop) : Prop :=
+  M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
     (∀ o ∈ observations p, PhysicalAt p o) ∧
     ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOKCore false D
 
@@ -747,7 +747,9 @@ implementations (`ideas/kernel-end-statement.md` §5).
 Every field is lawful against real Rust and contains **no** typing, `EnvWF`, or batch-validity
 premise. Pure deterministic stdlib externals are additionally linked as concrete Lean definitions
 in `KernelModel.*`. -/
-structure ExtractionAndHostPremises : Prop where
+structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
+  /-- Assumes the kernel of build `b` is the image `Kernel.Funs` was extracted from. -/
+  kernelImage : b.kernel = extractedImage
   /-- Assumes `NonZeroUsize::MIN` evaluates to a `NonZeroUsize` whose `get` returns `1#usize`
   and `NonZeroUsize::get` returns a nonzero `Usize` for every `NonZeroUsize`. -/
   nonZeroUsizeLaws :
@@ -1020,7 +1022,7 @@ def SubmitBatchPost (inp inp' : Kernel.parse.Input) (budget : Usize)
 /-- Separate interim operational contract for the in-house concurrent shell and (only when
 `UsesTransactions A`) transaction driver (`ideas/kernel-end-statement.md` §5).
 Contains no `EnvWF`, typed-batch, or accepted-prefix premise. -/
-structure InHouseShellOps (A : Call → Prop) : Prop where
+structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
   /-- Assumes a worker handle created by `parse::checkers::run` and joined via `Handle::wait`
   delivers an actual return value of the spawned closure `f ()` (never fabricating a completion). -/
   poolRunAndWaitLaw :
@@ -1108,10 +1110,14 @@ inductive ModeledPrefix (S : Support) (ext : Extend S)
 
 /-! ### Exact M1–M3 target theorem statements (types only — no proofs, no `sorry`) -/
 
-/-- Exact statement type of `kernel_entry_points_sound_interim` for an M1–M3 alphabet `A` (§5).
-(The M4 `kernel_entry_points_sound` statement over `FullAlphabet` enters with M4.) -/
-def KernelEntryPointsSoundInterimStmt (A : Call → Prop) : Prop :=
-  (host : ExtractionAndHostPremises) → (ops : InHouseShellOps A) → KernelSound A
+/-- Exact statement type of `kernel_entry_points_sound_interim` for an M1–M3 alphabet `A` (§5). -/
+def KernelEntryPointsSoundInterimStmt (b : BuildIdentity) (A : Call → Prop) : Prop :=
+  (host : ExtractionAndHostPremises b) → (ops : InHouseShellOps b A) → KernelSound b A
+
+/-- Exact statement type of `kernel_entry_points_sound` (§4.2) over the consumer alphabet of `b`,
+read on the calls the transcription models. -/
+def KernelEntryPointsSoundStmt (b : BuildIdentity) : Prop :=
+  (host : ExtractionAndHostPremises b) → KernelSound b (LeapAlphabet b)
 
 /-- Exact statement type of `kernel_consistent` (`ideas/kernel-end-statement.md` §7 lines 489–495):
 applies to any selected required cut `h` of `D` whose retained axioms all carry a predecessor-model

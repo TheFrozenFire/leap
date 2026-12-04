@@ -6,7 +6,7 @@ public import LeapRefinement.EndStatement.Statement
 # The history fold on a growing prefix
 
 `scan` folds a prefix from the left. These lemmas give its value on `p ++ [ev]` in terms of its
-value on `p`, so that a proof by induction on `ExecPinnedSlice` sees each step's observations as
+value on `p`, so that a proof by induction on `ExecPinned` sees each step's observations as
 `observations p ++ stepObs p ev`. Every observation is anchored at its own event index, so
 `PhysicalAt` survives extending the prefix.
 -/
