@@ -395,3 +395,34 @@ def ExactProductAt (D : ModuleDiagram) (w : Product p) : Prop :=
 ~~~
 
 The product's own selection is a writer use; it cannot discharge the quantifier with an empty list. `encodesProjectedSection` fixes the independently decoded record at the published bytes and hash, the full pool and directory projection, and the per-address binding and role correspondence. For an import the added acquisition data belongs to the physical boundary and imported-history node. Every selected settled, current, saved or producing cut containing that node uses `ReplayEq` in its history recursion. These clauses extend the session's existing compulsory observations and preserve the absence of semantic hypotheses in their physical part.
+
+For the field `Placed.ordered`, write \(k\) for the actual number of blocks and \(S_j\) for the selected source's world after the dependency slice and its first \(j\) blocks. For each \(j\), `place j` on the placements used by \(S_j\) follows their qualified addresses through `φ e`; only values on that domain are constrained. Use the same restriction at each prefix. In the display, `j.castSucc` and `j.succ` index the two endpoints of one step.
+
+~~~lean
+structure PlacedDelta (S : SectionSource) (e : ReceiverWitness)
+    (V W : TWorld) where
+  shape : e.blocks.length = S.delta.length
+  recv : Fin (S.delta.length + 1) → TWorld
+  first : recv 0 = V
+  last : recv (Fin.last S.delta.length) = W
+  mor : ∀ j, WMor (S.atPrefix j) (recv j) (place j)
+  step : ∀ j : Fin S.delta.length,
+    Ext (mor j.castSucc) (S.extension j) (S.addedRoles j) (recv j.succ)
+  square : ∀ j : Fin S.delta.length, StepSquare (mor j.castSucc) (mor j.succ)
+    (S.extension j) (recv j.castSucc) (recv j.succ)
+  rows : ∀ a o, φ e a = some o →
+    ReceiverRowAt e o = effectivePlacedRow e a (S.row a)
+  roles : ∀ a o, φ e a = some o →
+    W.coord o = (S.role a).map (roleCoordMapHead (finalRen last mor))
+  recAllowed : ∀ j {ι} (η : Head (S.atPrefix j).ζ (.inductive ι)) {ℓ}
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ),
+    ((recv j).E.get ((mor j).ρ.apply η)).block.RecAllowed ls v ↔
+      ((S.atPrefix j).E.get η).block.RecAllowed ls v
+  ledger : LedgerExtensionAt e V W S (finalRen last mor)
+~~~
+
+`S.extension j` and `S.addedRoles j` come from the one selected source step at that prefix. `StepSquare` uses that step's target prefix arrow furnished by `Ext`: the extension maps each old head into the next receiver as does `mor j.succ` on its mapped source head, and the next renaming on new heads agrees with the step's extended morphism. The arrow for `AboveSeedExtendsByPlacedDelta` is the composite of these arrows transported along `first` and `last`. At zero blocks both endpoints coincide. The final renaming transports across `last`. Equality of role *options* uses catalogue domain and matching flags on a source row without a role, and the morphism on a row with a role. `LedgerExtensionAt` maps every predecessor ledger entry along the composed prefix and relates each added axiom entry in both directions to its actual placed source address, its transported head and its source type.
+
+At an image head the `EnvMap` field of `mor` gives exact lookup of the renamed entry. For an inductive this fixes constructor and recursor instructions and nested members with their finite indices, and its decoration comes from the same morphism. For a quotient this fixes the entry's Eq head and the component indicated by the role. The `recAllowed` field gives both directions for the same level arguments. Apply typing transport with `MapsToHeadRen.all_right` to permitted operations at the completed world. These statements compare operations on placed heads; they do not assert reflection of arbitrary derivations over unrelated receiver declarations.
+
+The origins construction includes, explicitly, each pair of source nodes selected for the **same acquisition**. Connect their corresponding rows via that acquisition's one installed placement even when the row is local to both sources. These edges can force coherence of the implicit Eq of a quotient whose two source types have the same encoded fields. For an imported row define its `QuotCapture` to be its selected source capture carried by this placement. The source's support and the registry fix the images of each prerequisite, including dependencies absent from sparse operands. A single capture for all selected nodes requires the respective images to agree. On a subsequent local member return, compare its actual `prerequisite` lookups at that new site with the transported family. The import arm itself has no such checker lookups.
