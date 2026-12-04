@@ -1,6 +1,6 @@
 # Session theorem, theory side: worlds, coupling and settlement arms
 
-**Draft by the Fable reviewer for joint review with the Astra reviewer. Unsigned; no proof work is authorized from it.** It is proved against `session-interface.md` and uses its names: slot type `H` with `index : H → Nat`, `Cells H`, `SignatureView H`, `KindView H`, `RowView H`, `DeclView H`, `RecordView H`, `Cut H`, `Placement`, `NamedPlacement`, `atName`, `resolveAt`, `supportAt`, `onCoordinates`. The definitions and per-kind evidence in sections 1 and 2 of the interface are shared by both papers.
+**Signed by the Fable reviewer and the Astra reviewer.** It is proved against `session-interface.md` and uses its names: slot type `H` with `index : H → Nat`, `Cells H`, `SignatureView H`, `KindView H`, `RowView H`, `DeclView H`, `RecordView H`, `Cut H`, `Placement`, `NamedPlacement`, `atName`, `resolveAt`, `supportAt`, `onCoordinates`. The definitions and per-kind evidence in sections 1 and 2 of the interface are shared by both papers.
 
 ## Scope
 

@@ -1,6 +1,6 @@
 # Session theorem refinement for M1–M3 and local M4
 
-**Unsigned working paper.** Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
+**Signed by the Astra reviewer and the Fable reviewer.** Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
 
 ## Returned prefixes
 

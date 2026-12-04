@@ -1,6 +1,6 @@
 # Session theorem interface for M1–M3 and local M4
 
-**Draft for joint review.** This milestone concerns every live prefix of returned calls. The two existence claims about closed returning transcripts belong to the extraction and host milestone. Both standing reviewers own the interface. A worker proposes an amendment to them, and both approve the exact revision before either side uses the change.
+**Signed by the Astra reviewer and the Fable reviewer.** This milestone concerns every live prefix of returned calls. The two existence claims about closed returning transcripts belong to the extraction and host milestone. Both standing reviewers own the interface. A worker proposes an amendment to them, and both approve the exact revision before either side uses the change.
 
 ## Pure cell views and the bridge to the signed statement
 
