@@ -152,6 +152,17 @@ driver's configured arguments followed by ARG...",
     );
 }
 
+fn print_lake_update_help() {
+    println!(
+        "\
+Usage: lake update [OPTIONS] [PACKAGE...]
+
+Update the root package's dependencies (all, or the PACKAGEs and what they require) as Lake does: resolve them, fetch
+them, write lake-manifest.json and run the packages' post-update hooks. When Mathlib is among them, get leap's cache of
+the dependencies instead of the stock .olean files Mathlib's hook gets."
+    );
+}
+
 fn print_lean_help() {
     println!(
         "\
@@ -823,7 +834,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
     let cmd = args[i].as_str();
     i += 1;
 
-    if as_lake && !matches!(cmd, "build" | "exe" | "exec" | "test" | "check-test" | "lint" | "check-lint" | "lean" | "serve" | "clean" | "env" | "help") {
+    if as_lake && !matches!(cmd, "build" | "update" | "exe" | "exec" | "test" | "check-test" | "lint" | "check-lint" | "lean" | "serve" | "clean" | "env" | "help") {
         // Matches vscode-lean4's `lake.ts` SubCommandNotFound check.
         eprintln!("error: unknown command '{cmd}'");
         return 1;
@@ -862,6 +873,31 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let failed = ws.build_with_exes(&plan, &modules, cfg, true, true);
             maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
             if failed { 1 } else { 0 }
+        }
+        // Lake's `lake update`; `leap update` updates leap.
+        "update" if as_lake => {
+            let (packages, rest) = match opts.parse_all(args, &mut i) {
+                Ok(parsed) => parsed,
+                Err(e) => fail_usage(&e),
+            };
+            if opts.wants_help {
+                print_lake_update_help();
+                return 0;
+            }
+            if !rest.is_empty() {
+                fail(&format!("unexpected arguments: {}", rest.join(" ")));
+            }
+            let ws = workspace_at(&opts.workspace_dir().0);
+            let code = ws.update(&packages, BuildCfg::new(LogStream::Build, &opts));
+            if code != 0 { return code; }
+            // Mathlib's post-update hook gets stock's .olean files (`lake exe cache get`), which leap does not read: the
+            // update runs without it (`MATHLIB_NO_CACHE_ON_UPDATE`), and leap gets its own cache of the dependencies, as
+            // `lake exe cache get` does here. Dependencies the leap cache has no build of are built from source by the
+            // first `leap build`, which `cache_get` says: the update has succeeded either way.
+            if ws.has_package("mathlib") && std::env::var("MATHLIB_NO_CACHE_ON_UPDATE").as_deref() != Ok("1") {
+                ws.cache_get(BuildCfg::new(LogStream::Build, &opts));
+            }
+            0
         }
         "update" | "self-update" => run_self_update(&args[i..], &opts),
         "exe" | "exec" => {
@@ -2083,10 +2119,7 @@ impl Workspace {
         let _ = std::fs::remove_file(&path);
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
-        if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
-            log_progress(cfg, "Preparing workspace resolver (one-time)...");
-        }
-        let resolver = resolver(&self.base, &[]);
+        let resolver = self.prepared_resolver(cfg);
         // The resolver's githash ([`resolver_githash`]) is this process's: the plan cache observes it as the run does.
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
         unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
@@ -2726,6 +2759,36 @@ impl Workspace {
             }
         }
         Got::Missing
+    }
+
+    /// The workspace resolver's program set ([`resolver`]), saying so when it is prepared for the first time.
+    fn prepared_resolver(&self, cfg: BuildCfg) -> PathBuf {
+        if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+            log_progress(cfg, "Preparing workspace resolver (one-time)...");
+        }
+        resolver(&self.base, &[])
+    }
+
+    /// `lake update PACKAGE…` (all of the root's dependencies when `packages` is empty), run by Lake in the resolver
+    /// (LakeOptions' `update`) without Mathlib's post-update hook (`MATHLIB_NO_CACHE_ON_UPDATE`): the exit status, Lake's
+    /// output printed once it has run.
+    fn update(&self, packages: &[String], cfg: BuildCfg) -> i32 {
+        log_progress(cfg, "Updating the workspace's dependencies...");
+        let leap = std::env::current_exe().expect("this executable");
+        let (sysroot, search) = self.prepare_lake_sysroot(&leap);
+        let args: Vec<String> = ["update".to_string(), sysroot.display().to_string()].into_iter().chain(packages.iter().cloned()).collect();
+        let (code, _, output) = run_main(&self.prepared_resolver(cfg), "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("MATHLIB_NO_CACHE_ON_UPDATE", "1".into())]);
+        clear_any_transient();
+        std::io::Write::write_all(&mut std::io::stderr(), format_resolver_output(&output).as_bytes()).expect("print Lake's output");
+        code
+    }
+
+    /// Whether the workspace's manifest has a package named `name`.
+    fn has_package(&self, name: &str) -> bool {
+        let manifest = std::fs::read_to_string(self.dir.join("lake-manifest.json")).ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        manifest.is_some_and(|m| m["packages"].as_array().is_some_and(|ps| ps.iter().any(|p| p["name"] == name)))
     }
 
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
