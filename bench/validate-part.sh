@@ -288,6 +288,36 @@ PY
         mapfile -t again < <(echo "$new" | python3 -c 'import json, sys; [print(json.loads(l)["test"]) for l in sys.stdin]' | sort -u)
         suite --exact "${again[@]}"
       done
+      # The tests that need the meta layer's Lean images, a snapshot or a test module, which a plain `cargo test` skips
+      # (#[ignore]): each in a process of its own (the images and imports it loads are the process's), run by its test
+      # executable from its package's directory as cargo runs it, with the Lean library of lean-meta's toolchain and this
+      # tree's LeapMeta build (RealizeTests built for the realization tests), CompPoly's shared snapshot as the imported
+      # environment, and the toolchain's library as the .olean tree lean-rt's verifier reads. Each test's output follows
+      # the rest of the suite's, whole.
+      lib=$HOME/.elan/toolchains/$(sed 's|/|--|; s|:|---|' "$tree/elab/lean-meta/lean-toolchain")/lib/lean
+      (cd "$tree/elab/lean-meta" && lake build RealizeTests) > "$d/realize-tests.log" 2>&1 || true
+      mkdir -p "$d/ignored"
+      (cd "$tree/elab" && { cargo test --release -q --lib --bins --no-run --message-format=json --target-dir target/fixtures &&
+        cargo test --release -q --manifest-path lean-rt/Cargo.toml --no-run --message-format=json --target-dir target/fixtures; } |
+        jq -r 'select(.executable != null and .profile.test) | (.manifest_path | rtrimstr("/Cargo.toml")) + " " + .executable') 2> /dev/null |
+        while read -r dir exe; do
+          "$exe" --list --ignored 2> /dev/null | sed -n 's/: test$//p' |
+            while read -r t; do [ -z "${1:-}" ] || printf '%s\n' "$@" | grep -qxF -- "$t" && echo "$dir $exe $t"; done
+        done > "$d/ignored.txt"
+      # A test whose process ended without its result line (a crash, the time limit) failed: its result and output are
+      # written in libtest's form after the run's.
+      ignored_test() {
+        local log=$d/ignored/$3.log status=0
+        (cd "$1" && LEAP_LEAN_PATH="$lib:$image" LEAP_PROOF_SNAPSHOT=$s/snap/comppoly LEAP_TEST_SNAPSHOT=$s/snap/comppoly \
+          LEAP_VERIFY_LIB=$lib TMPDIR=$tmp timeout 1800 "$2" --ignored --exact "$3") > "$log" 2>&1 || status=$?
+        grep -qE "^test $3 \.\.\. (ok|FAILED)$" "$log" ||
+          { tail -40 "$log" > "$log.tail"; printf 'test %s ... FAILED\n---- %s stdout ----\nexit %s, no result:\n' "$3" "$3" "$status";
+            cat "$log.tail"; echo 'failures:'; rm "$log.tail"; } >> "$log"
+      }
+      export -f ignored_test
+      export lib image s tmp d
+      xargs -a "$d/ignored.txt" -L 1 -P "$(( ($(nproc) + 1) / 2 ))" bash -c 'ignored_test "$@"' _
+      cat "$d"/ignored/*.log >> "$out/fixtures.log" 2> /dev/null || true
       python3 - "$out/fixtures.log" "$d" <<'EOF'
 # libtest's output: each test's line (`test NAME ... ok` or FAILED), then a failed test's captured output under
 # `---- NAME stdout ----`, up to the next such header or the list of failures.
