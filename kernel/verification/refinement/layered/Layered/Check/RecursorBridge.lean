@@ -523,18 +523,20 @@ def midRen (n x k : Nat) : Ren (n + k) (n + x + k) :=
   fun v => if h : v.val < n then ⟨v.val, by omega⟩ else ⟨v.val + x, by omega⟩
 
 /-- **Weakening a reading in the middle.** A reading over `Γ ++ Δ` of a term without loose bound variables
-reads, after inserting the binders `X` between `Γ` and `Δ`, as its renaming past `X`. -/
+reads, after inserting the binders `X` between `Γ` and `Δ`, as its renaming past `X`, under any free map that
+sends the locals the reading maps to their renamed variables. -/
 theorem exprDenotes_weaken_mid {L : LogicalWorld} {n x k : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
     {X : Metalean.Ctx L.ζ L.ps.length n (n + x)} {Δ : Metalean.Ctx L.ζ L.ps.length n (n + k)}
     (hΓX : L.E[Γ ++ X] ⊢ ok) (hΔ : TeleWF L.E (fun _ => True) Γ Δ) (hΓΔ : L.E[Γ ++ Δ] ⊢ ok)
     {φ : U32 → Option (Var (n + k))} {e : U32} {t : Expr L.ζ L.ps.length (n + k)} {r : RawTerm}
     (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ)) φ e t)
     (hp : ExprProjTeleOK L.E L.B L.nodes e t) (hr : RawTermDenotes L.nodes e r) (hmb : r.maxBound = 0)
-    (hty : ∃ T, L.E[Γ ++ Δ] ⊢ t : T) :
+    (hty : ∃ T, L.E[Γ ++ Δ] ⊢ t : T) {φ₂ : U32 → Option (Var (n + x + k))}
+    (hφ : ∀ fv v, φ fv = some v → φ₂ fv = some (midRen n x k v)) :
     ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
       (varTele ((Γ ++ X) ++ Ctx.substN (fun v : Var n => (Expr.var ⟨v.val, by omega⟩ : Expr L.ζ L.ps.length (n + x)))
         k Δ))
-      (fun fv => (φ fv).map (midRen n x k)) e (t.rename (midRen n x k)) ∧
+      φ₂ e (t.rename (midRen n x k)) ∧
     ExprProjTeleOK L.E L.B L.nodes e (t.rename (midRen n x k)) := by
   let σ0 : Subst L.ζ L.ps.length n (n + x) := fun v => .var ⟨v.val, by omega⟩
   have hσ0 : L.E[Γ ++ X] ⊢ σ0 ⊣ Γ := substWF_append_weaken Γ X hΓX
@@ -550,7 +552,7 @@ theorem exprDenotes_weaken_mid {L : LogicalWorld} {n x k : Nat} {Γ : Metalean.C
       simp only
       omega
   refine exprDenotes_rename_ctx hd hp _ _ (midRen n x k) (σ0.liftN k) 0 r hr (by omega) (Nat.zero_le _)
-    (Nat.zero_le _) (fun i hi => absurd hi (Nat.not_lt_zero _)) (fun fv v hv => by simp [hv]) (fun v => ?_)
+    (Nat.zero_le _) (fun i hi => absurd hi (Nat.not_lt_zero _)) hφ (fun v => ?_)
     ?_ ?_ ?_
   · rw [varTele_letSubst, varTele_letSubst, Expr.subst_id]
     exact (hσeq v).symm
