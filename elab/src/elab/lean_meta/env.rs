@@ -2665,7 +2665,7 @@ pub(super) fn publish_congr_kinds<C: Core>(rt: &mut Rt<H<C>>, state: CoreRef<'_>
 /// The state reference `state` with the environment `update` makes of its own (borrowed).
 pub(super) fn update_state_environment<C: Core, S: EnvState>(rt: &mut Rt<H<C>>, state: Ref<'_, lean_rt::view::StRef<S>>,
     update: impl FnOnce(&mut Rt<H<C>>, Ref<'_>) -> Obj) -> R<()> {
-    state.take_with(rt, |rt, st| {
+    state.update_in_place(rt, |rt, st| {
         let env = update(rt, S::env_of(st.borrow()));
         Ok((S::with_env(st, env), ()))
     })
@@ -8981,7 +8981,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
         // What the realization logged, reported to this request as to the first.
         if let Some(task) = rt.host.realization_snapshots.get(&n).cloned() {
             let replayed = lean_rt::calls::replay_realization_snapshot(rt, core_state.get_owned(), task)?;
-            core_state.swap(rt, replayed)?;
+            core_state.update_in_place(rt, |_, _| Ok((replayed, ())))?;
         }
         // An enclosing realization's constants include them.
         rt.elab().replayed.extend(made.iter().copied());
@@ -9006,7 +9006,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
     let outer = core_state.get_owned();
     let begun = lean_rt::calls::realization_state(rt, outer.clone())?;
-    core_state.swap(rt, begun)?;
+    core_state.update_in_place(rt, |_, _| Ok((begun, ())))?;
     let prefix = super::syntax::lean_name_owned(&mut rt.host, prefix);
     let nil = Obj::<lean_rt::view::List<lean_rt::view::Nat>>::list_of(std::iter::empty());
     super::boundary::set_core_decl_ngen(rt, core_state, Obj::<lean_rt::views::DeclNameGenerator>::new(prefix, Obj::<lean_rt::view::Nat>::small(1), nil))?;
@@ -9020,7 +9020,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let ended = lean_rt::calls::end_realization_state(rt, outer.clone(), core_state.get_owned(), call.core_context.to_owned(), Erased);
     let r = match ended {
         Ok(s) => {
-            core_state.swap(rt, s.clone())?;
+            core_state.update_in_place(rt, |_, _| Ok((s.clone(), ())))?;
             lean_rt::calls::realization_snapshot(rt, outer.borrow(), s.borrow()).and_then(|task| {
                 if let Some(t) = task.borrow().get() {
                     rt.host.realization_snapshots.insert(n, t.to_owned());
