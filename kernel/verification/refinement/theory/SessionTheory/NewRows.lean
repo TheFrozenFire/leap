@@ -140,8 +140,8 @@ theorem rowReads_new_def {val : H} {hints : Metalean.Export.Hints}
 
 end Const
 
-theorem rowReads_new_quot {L₁ : LogicalWorld H} {d : RowView H} {hnd : d.params.Nodup}
-    {occ : Placement} {q : String} {η : Head L₁.ζ .quot} {rc : RoleCoord (ζ := L₁.ζ)}
+theorem rowReads_new_quot {L₁ : LogicalWorld H} {field : RowReadSite H → RowFieldWorld L₁}
+    {d : RowView H} {hnd : d.params.Nodup} {occ : Placement} {q : String} {η : Head L₁.ζ .quot} {rc : RoleCoord (ζ := L₁.ζ)}
     {ty₀ : Expr L₁.ζ d.params.length 0} {u : Level d.params.length}
     (hKind : d.kind = .quotient q)
     (hco : L₁.B.coord occ = some rc)
@@ -150,9 +150,9 @@ theorem rowReads_new_quot {L₁ : LogicalWorld H} {d : RowView H} {hnd : d.param
     (hrcKind : ∃ qk : KQuotKind,
       (rc = .quotTy η ∧ qk = .type) ∨ (rc = .quotMk η ∧ qk = .mk) ∨
       (rc = .quotLift η ∧ qk = .lift) ∨ (rc = .quotInd η ∧ qk = .ind))
-    (htyD : ExprDenotes index L₁.E .all L₁.B L₁.nodes L₁.srcLevels d.params hnd .nil
-      (fun _ => none) d.ty ty₀)
-    (htyP : ProjTeleOK index L₁.E L₁.B L₁.nodes d.ty ty₀)
+    (htyD : ExprDenotes index L₁.E .all (field .signature).table (field .signature).nodes
+      (field .signature).levels d.params hnd .nil (fun _ => none) d.ty ty₀)
+    (htyP : ProjTeleOK index L₁.E (field .signature).table (field .signature).nodes d.ty ty₀)
     (htyTy : L₁.E[.nil] ⊢ ty₀ : .sort u)
     (hHeadTy : ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = d.params.length) (qk : KQuotKind),
       ((rc = .quotTy η ∧ qk = .type) ∨ (rc = .quotMk η ∧ qk = .mk) ∨
@@ -160,7 +160,7 @@ theorem rowReads_new_quot {L₁ : LogicalWorld H} {d : RowView H} {hnd : d.param
       ∃ Hs : HeadSpec L₁.ζ ℓ,
         quotHeadSpec L₁.E η qk ls = some Hs ∧
         (L₁.E[.nil] ⊢ Hs.type ≡ ty₀{fun i : Param d.params.length => ls[i.val]'(by have := i.isLt; omega)} typ)) :
-    RowReads index L₁ d occ := by
+    RowReadsWith index L₁ field d occ := by
   refine ⟨rc, hnd, ty₀, u, hco, htyD, htyP, htyTy, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro ℓ ls hlen
     dsimp only
