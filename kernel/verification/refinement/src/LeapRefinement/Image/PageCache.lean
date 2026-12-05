@@ -20,10 +20,11 @@ Two rules relate one cache to its decoder, both under the signed stable backing 
   being poisoned, `OnceLock` initialisation under concurrent readers, and the value of the charge.
 
 `PagesReturn` and `PagesHostReads` are the rules at a cache `Pages.new` returned. `PagesHandle` is
-the caches derived from one `Pages.new` call by successful `share` and `renewed` calls
-(`storage/page_cache.rs:56–73`: `share` reads through the same decode cache, `renewed` builds a new
-one exactly as `new` does); it adds no law for those calls themselves. No rule speaks of a cache
-`trim` returned. `get_eq_ok_iff` is the rules' consequence for an in-range record.
+the caches derived from one `Pages.new` call by successful calls of the `share` closure and of
+`renewed` (`storage/page_cache.rs:56–73`: `share` reads through the same decode cache, `renewed`
+builds a new one exactly as `new` does); it adds no law for those calls themselves.
+`PagesFamilyReturn` and `PagesFamilyHostReads` are the rules at every such cache. No rule speaks of
+a cache `trim` returned. `get_eq_ok_iff` is the rules' consequence for an in-range record.
 -/
 
 @[expose] public section
@@ -88,6 +89,19 @@ inductive PagesHandle {D T : Type} (inst : Kernel.storage.Decoder D T)
       PagesHandle inst image len q
   | renewed {p q} : PagesHandle inst image len p →
       _root_.storage.page_cache.Pages.renewed p = ok q → PagesHandle inst image len q
+
+/-- The return rule at every cache of one `Pages.new` call. -/
+def PagesFamilyReturn {D T : Type} (inst : Kernel.storage.Decoder D T)
+    (image : alloc.sync.Arc Kernel.flat.Image) (len : Usize) : Prop :=
+  ∀ pages : _root_.storage.page_cache.Pages T, PagesHandle inst image len pages →
+    PagesReturnAt inst image len pages
+
+/-- The host idealisation at every cache of one `Pages.new` call, per cache: caches that share one
+decode cache share its residents' lock and page slots. -/
+def PagesFamilyHostReads {D T : Type} (inst : Kernel.storage.Decoder D T)
+    (image : alloc.sync.Arc Kernel.flat.Image) (len : Usize) : Prop :=
+  ∀ pages : _root_.storage.page_cache.Pages T, PagesHandle inst image len pages →
+    PagesHostReadsAt inst image len pages
 
 /-- Under both rules at a cache, an in-range record is read exactly when its page decodes, as its
 decoding. -/
