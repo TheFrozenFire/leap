@@ -1946,6 +1946,7 @@ theorem inductive_generate_inner_of_front
       ils.val.length = inds.val.length ∧
       (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = p2.ctx ∧ ck3.en.known = p2.ctx.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
       LevelArenaWF ck3.en.t.u.levels ∧
+      (p2.ctx = p1.ctx → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
       ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       Δ3.params = i0.d.params.val ∧ Δ3.unsafe_ = i0.d.unsafe_ ∧ Δ3.partial_ = false ∧
@@ -1956,6 +1957,7 @@ theorem inductive_generate_inner_of_front
           ul .Positive sh) ctors.val shapes.val ∧
       Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧
       LevelArenaWF ck5.en.t.u.levels ∧
+      (p3.ctx = p2.ctx → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
       ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧
       ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
@@ -1965,7 +1967,7 @@ theorem inductive_generate_inner_of_front
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
       t7.scope = ck5.en.t.scope ∧ t7.instance_params = ck5.en.t.instance_params ∧
       ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
-      Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧
+      Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧ WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) ∧
       OuterOK (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
@@ -2103,7 +2105,7 @@ theorem inductive_add_typed_generate_inner
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
       ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
-      (∃ input1' : parse.Input, InputFrame recorded input1' ∧
+      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
@@ -4241,7 +4243,7 @@ theorem inductive_add_typed_metalean_sound
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
       ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
-      (∃ input1' : parse.Input, InputFrame recorded input1' ∧
+      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
@@ -4346,6 +4348,7 @@ theorem inductive_add_typed_metalean_sound
       ils.val.length = inds.val.length ∧
       (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = p2.ctx ∧ ck3.en.known = p2.ctx.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
       LevelArenaWF ck3.en.t.u.levels ∧
+      (p2.ctx = p1.ctx → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
       ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       Δ3.params = i0.d.params.val ∧ Δ3.unsafe_ = i0.d.unsafe_ ∧ Δ3.partial_ = false ∧
@@ -4356,6 +4359,7 @@ theorem inductive_add_typed_metalean_sound
           ul .Positive sh) ctors.val shapes.val ∧
       Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧
       LevelArenaWF ck5.en.t.u.levels ∧
+      (p3.ctx = p2.ctx → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
       ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧
       ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
@@ -4365,7 +4369,7 @@ theorem inductive_add_typed_metalean_sound
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
       t7.scope = ck5.en.t.scope ∧ t7.instance_params = ck5.en.t.instance_params ∧
       ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
-      Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧
+      Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧ WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) ∧
       OuterOK (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
@@ -4452,6 +4456,7 @@ theorem inductive_add_typed_metalean_sound
                     (out.checks = out4.checks ∧
                       nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE) ∧
                     (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
+                    HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
                     EnvOK out.t out.env synthetic.Context.LIVE rowsFinal ∧
                     (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
                       ∃ d, rowsFinal n = some d ∧
