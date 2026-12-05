@@ -53,10 +53,10 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean_rt
         added.extend(e.aux_decls[aux..].iter().map(|c| c.name));
         added
     };
-    super::env::added_constants(rt, &added, csref);
+    super::env::added_constants(rt, &added, csref)?;
     // What the realizations found made already, in the caller's environment too (`realizeConst`'s replay).
     let replays: Vec<Name> = { let e = rt.elab(); let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
-    super::env::replayed_constants(rt, &replays, csref);
+    super::env::replayed_constants(rt, &replays, csref)?;
     Ok(r)
 }
 
@@ -95,7 +95,7 @@ lean_rt::prim! {
         let core_env = super::boundary::state_env(csref);
         if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, super::boundary::lent(core_env), name) {
             super::layers::prepare_caller(rt, csref)?;
-            super::env::replayed_constants(rt, &made, csref);
+            super::env::replayed_constants(rt, &made, csref)?;
             publish_congr_kinds(rt, csref, name)?;
             return Ok(Obj::<IoResult<_>>::ok(Obj::scalar(0)));
         }

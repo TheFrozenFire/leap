@@ -50,7 +50,7 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, entered: Entered) -> Option<Reco
 
 /// Go back to the layers `enter` replaced, the records of the layer entered in the environment of the Lean caller
 /// with the Core state reference `state_ref` from now on.
-pub(super) fn leave_into<C: Core>(rt: &mut Rt<H<C>>, entered: Entered, state: env::CoreRef<'_>) -> R<()> {
+pub(super) fn leave_into<C: Core, S: env::EnvState>(rt: &mut Rt<H<C>>, entered: Entered, state: Ref<'_, lean_rt::view::StRef<S>>) -> R<()> {
     if let Some(layer) = leave(rt, entered) {
         env::bind_record_layer(rt, layer, state)?;
     }

@@ -2580,9 +2580,9 @@ impl EnvState for lean_rt::views::CommandState {
     }
 }
 
-/// The constants epoch of the environment in the Core state `state`.
-fn state_epoch<C: Core>(rt: &Rt<H<C>>, state: CoreRef<'_>) -> usize {
-    state.with_value(rt, |st| env_epoch(st.env()))
+/// The constants epoch of the environment in the state `state`.
+fn state_epoch<C: Core, S: EnvState>(rt: &Rt<H<C>>, state: Ref<'_, lean_rt::view::StRef<S>>) -> usize {
+    state.with_value(rt, |st| env_epoch(S::env_of(st)))
 }
 
 /// Whether `state` is the Core state the native elaborator runs in.
@@ -2670,7 +2670,7 @@ fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item
 }
 
 /// The environment in the Core state reference `state` at constants epoch `epoch`.
-fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state: CoreRef<'_>, epoch: usize) -> R<()> {
+fn set_state_epoch<C: Core, S: EnvState>(rt: &mut Rt<H<C>>, state: Ref<'_, lean_rt::view::StRef<S>>, epoch: usize) -> R<()> {
     update_state_environment(rt, state, |rt, env| with_epoch(rt, env, epoch))
 }
 
@@ -3061,7 +3061,7 @@ struct BoundRecordLayer {
 
 /// Native work for the Lean caller with the Core state reference `state_ref` took records in `layer`: a new constants
 /// epoch, at which the caller's environment holds them, as Lean code that adds entries makes a new environment.
-pub(super) fn bind_record_layer<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLayer, state: CoreRef<'_>) -> R<()> {
+pub(super) fn bind_record_layer<C: Core, S: EnvState>(rt: &mut Rt<H<C>>, layer: RecordLayer, state: Ref<'_, lean_rt::view::StRef<S>>) -> R<()> {
     let parent = state_epoch(rt, state);
     let module = rt.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch(module, parent, &[]);

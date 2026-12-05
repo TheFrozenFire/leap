@@ -443,7 +443,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     let engine = env::engine_environment(super::boundary::lent(env));
     if engine {
         super::layers::select_environment(rt, super::env::env_epoch(super::boundary::lent(env)), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
-        super::take_up_before_native(rt, state)?;
+        super::take_up_before_native(rt, csref)?;
     }
     let opts = lean_rt::calls::core_options(rt, ctx)?.into_raw();
     let outer = rt.host.core_state.replace(Some(state));
@@ -476,18 +476,16 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     let view = super::enter_caller(rt, csref);
     let result = super::overlay::with(rt, env, |rt| if share_extensions { env::with_caller_extensions(rt, super::boundary::lent_cell(state), run) } else { run(rt) });
     super::leave_caller(rt, view);
-    if engine {
-        env::adopt_frames_epoch(rt, super::boundary::lent_cell(state));
-    }
-    if let Some(layer) = layer {
-        super::layers::leave_into(rt, layer, super::boundary::lent_cell(state));
-    }
+    let adopted = if engine { env::adopt_frames_epoch(rt, csref) } else { Ok(()) };
+    let left = match layer { Some(layer) => super::layers::leave_into(rt, layer, csref), None => Ok(()) };
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.elab().set_exporting(exporting);
     let ngen = super::boundary::decl_ngen_to_core(rt, csref);
     let scope = ngen.and_then(|()| super::frame::give_macro_scope(rt, state));
     rt.host.core_state.set(outer);
+    adopted?;
+    left?;
     messages?;
     scope?;
     result?
