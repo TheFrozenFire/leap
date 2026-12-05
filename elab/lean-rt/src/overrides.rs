@@ -1709,9 +1709,9 @@ impl ParamAt<8> for SimpPreDefaultBoxed { type T = StRef<CoreState>; }
 impl ParamAt<9> for SimpPreDefaultBoxed { type T = Any; }
 impl Signature for SimpPreDefaultBoxed {
     const NAME: &'static str = "Lean.Meta.Simp.preDefault._boxed";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Array<MetaSimpSimprocs>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<MetaSimpContext> as Param>::PASS, <Obj<StRef<MetaSimpState>> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Array<MetaSimpSimprocs>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<MetaSimpContext> as Param>::PASS, <Obj<StRef<MetaSimpState>> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<EstOut<Any, Any, MetaSimpStep>> as Give>::PASS };
     type Params<'a> = (Obj<Array<MetaSimpSimprocs>>, Obj<Expr>, Obj<Any>, Obj<MetaSimpContext>, Obj<StRef<MetaSimpState>>, Obj<MetaContext>, Obj<StRef<MetaState>>, Obj<CoreContext>, Obj<StRef<CoreState>>, Obj<Any>, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Any, Any, MetaSimpStep>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), ) }
 }

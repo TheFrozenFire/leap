@@ -277,29 +277,28 @@ pub(super) fn hashmap_entries<'a, K, V>(m: Ref<'a, lean::HashMapRaw<K, V>>) -> V
 
 /// The state `σ` of a `ScopedEnvExtension` in `env`, when built: `PersistentEnvExtensionState.state` is the
 /// `StateStack`, whose first `State` holds it.
-fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, sext: O, env: O) -> R<Option<env::State>> {
-    let ext = unsafe { ctor_get(ctor_get(sext, 1), 0) };
-    let Some(ps) = env::built_state(rt, ext, env)? else { return Ok(None) };
-    unsafe {
-        let stack = ctor_get(ctor_get(ps.0, 1), 0);
-        if is_scalar(stack) {
-            return Ok(None);
-        }
-        Ok(Some(env::State::retain(ctor_get(ctor_get(stack, 0), 0))))
-    }
+fn scoped_state<C: Core, A, B, S>(rt: &mut Rt<H<C>>, sext: Ref<'_, lean::ScopedEnvExtension<A, B, S>>, env: O) -> R<Option<Obj<S>>> {
+    let ext = sext.ext().to_env_extension();
+    let Some(ps) = env::built_state(rt, ext.raw(), env)? else { return Ok(None) };
+    // SAFETY: the state of extension `ext` in `env`, of the type `ext`'s declaration gives it.
+    let ps: Ref<'_, lean::PersistentEnvExtensionState<lean::ScopedEntry<A>, lean::ScopedStateStack<A, B, S>>> = unsafe { ps.ref_handle().cast() };
+    Ok(ps.state().state_stack().uncons().map(|(top, _)| top.state().to_owned()))
 }
 
-/// The extensions by name an `IO.Ref (Std.HashMap Name ScopedEnvExtension)` holds (`simpExtensionMapRef`,
-/// `Simp.simprocExtensionMapRef`).
-type ExtensionMapRef = Obj<StRef<lean::HashMapRaw<lean::Name, Any>>>;
+/// The scoped extensions by name an `IO.Ref (Std.HashMap Name ScopedEnvExtension)` holds (`simpExtensionMapRef`,
+/// `Simp.simprocExtensionMapRef`), of states `S`.
+type ExtensionMapRef<A, B, S> = Obj<StRef<lean::HashMapRaw<lean::Name, lean::ScopedEnvExtension<A, B, S>>>>;
+
+/// The registered names and built states of the extensions in the extension map `map`.
+type Bases<S> = Vec<(Obj<lean::Name>, Obj<S>)>;
 
 /// The built states of the extensions in the extension map `map`.
-fn bases<C: Core>(rt: &mut Rt<H<C>>, map: ExtensionMapRef, env: O) -> R<Vec<(O, env::State)>> {
+fn bases<C: Core, A, B, S>(rt: &mut Rt<H<C>>, map: ExtensionMapRef<A, B, S>, env: O) -> R<Bases<S>> {
     let m = map.borrow().get_owned();
     let mut v = Vec::new();
     for (n, ext) in hashmap_entries(m.borrow()) {
-        if let Some(s) = scoped_state(rt, ext.raw(), env)? {
-            v.push((n.raw(), s));
+        if let Some(s) = scoped_state(rt, ext, env)? {
+            v.push((n.to_owned(), s));
         }
     }
     Ok(v)
@@ -332,8 +331,8 @@ impl ErasingSet for lean::MetaSimpSimprocs {
 /// The base whose names need the fewest changes to reach `t`'s. A candidate must retain every name but those `t`
 /// erased (`SimpTheorems.erase` and `Simprocs.erase` take an erased name out of the names they keep), and ties follow
 /// the registry order, unless the state itself matches.
-fn closest<S: ErasingSet>(bases: &[(O, env::State)], t: Ref<'_, S>) -> Option<usize> {
-    if let Some(i) = bases.iter().position(|(_, b)| b.0 == t.raw()) {
+fn closest<S: ErasingSet>(bases: &[(Obj<lean::Name>, Obj<S>)], t: Ref<'_, S>) -> Option<usize> {
+    if let Some(i) = bases.iter().position(|(_, b)| b.borrow().same(t)) {
         return Some(i);
     }
     let mut gone = Vec::new();
@@ -343,8 +342,7 @@ fn closest<S: ErasingSet>(bases: &[(O, env::State)], t: Ref<'_, S>) -> Option<us
     let mut limit = usize::MAX;
     let target = S::names(t);
     for (i, (_, base)) in bases.iter().enumerate() {
-        // SAFETY: the bases are states of the same extension type as `t`.
-        let base: Ref<'_, S> = unsafe { Ref::from_raw(base.0).cast() };
+        let base = base.borrow();
         let mut changes = 0;
         if !phm_extension(S::names(base), target, &S::key_eq, &removable, limit, &mut changes) { continue; }
         if changes == 0 { return Some(i); }
@@ -454,7 +452,7 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = super::Meta::enter(self) else { return local_name };
         let host = &mut meta.rt.host;
         let name = super::handles::fvar_name(host, x);
-        super::syntax::native_name(host, name.borrow().raw())
+        super::syntax::native_name_ref(host, name.borrow())
     }
 
     pub(in crate::elab) fn elab_simp_config(
@@ -575,9 +573,9 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     for (i, t) in thms.iter().enumerate() {
         let base = closest(&simp_bases, t);
         // SAFETY: a base of the simp extensions is a `SimpTheorems`.
-        let b: Option<Ref<'_, lean::MetaSimpTheorems>> = base.map(|j| unsafe { Ref::from_raw(simp_bases[j].1.0).cast() });
+        let b = base.map(|j| simp_bases[j].1.borrow());
         if let (Some(j), Some(state)) = (base, b) {
-            let n = native_name(&mut rt.host, simp_bases[j].0);
+            let n = native_name_ref(&mut rt.host, simp_bases[j].0.borrow());
             // A set without theorems or declarations to unfold has no native index (the export has no entries).
             if rt.elab().m.simp_set(n).is_some() {
                 // The first theorem set (`thmsArray[0]`) holds the context's erasures.
@@ -713,7 +711,7 @@ fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_
 }
 
 /// `simprocs_of` of `sp` (borrowed), cached per its trees and its default-set interpretation under `sp_bases`.
-fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &[(O, env::State)]) -> Result<Rc<SimprocsOf>, String> {
+fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &Bases<lean::MetaSimpSimprocs>) -> Result<Rc<SimprocsOf>, String> {
     // A reference-counted state, held by the cache, keeps its address while the entry lives; a persistent one can be
     // reclaimed with its environment, so it is converted on each call.
     let cached = !sp.is_persistent();
@@ -746,10 +744,10 @@ pub struct SimprocsOf {
 }
 
 /// Whether `sp` extends the default set in this environment's extension registry.
-fn default_simprocs(sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &[(O, env::State)]) -> bool {
+fn default_simprocs(sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &Bases<lean::MetaSimpSimprocs>) -> bool {
     let default_n = Obj::<lean::Name>::of_str("simprocAttr");
     // SAFETY: the bases' keys are the extensions' names.
-    closest(sp_bases, sp).is_some_and(|j| unsafe { Ref::from_raw(sp_bases[j].0).cast::<lean::Name>() }.eq(default_n.borrow()))
+    closest(sp_bases, sp).is_some_and(|j| sp_bases[j].0.borrow().eq(default_n.borrow()))
 }
 
 /// The `Simprocs` `sp` (borrowed) for a native run.
@@ -1163,7 +1161,7 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
         let c = rt.elab().m.lctx();
         let epoch0 = rt.host.exts.newest_epoch();
         let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false })?;
-        let env0 = env::State::retain(spec.borrow().env().raw());
+        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
         let config = lean_config(&ctx.cfg);
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
@@ -1753,12 +1751,12 @@ mod tests {
 
     fn state(keys: &[usize]) -> Obj<Simprocs> { erasing(keys, &[]) }
 
-    fn base(key: O, s: &Obj<Simprocs>) -> (O, env::State) { (key, env::State::retain(s.borrow().raw())) }
+    fn base(key: &str, s: &Obj<Simprocs>) -> (Obj<lean::Name>, Obj<Simprocs>) { (Obj::<lean::Name>::of_str(key), s.clone()) }
 
     #[test]
     fn shared_simp_state_takes_precedence_over_an_earlier_equal_map() {
         let (a, b, t) = (state(&[1]), state(&[1]), state(&[1]));
-        let bases = [base(bx(0), &a), base(bx(1), &b)];
+        let bases = [base("0", &a), base("1", &b)];
         assert_eq!(closest(&bases, b.borrow()), Some(1));
         assert_eq!(closest(&bases, t.borrow()), Some(0));
     }
@@ -1767,7 +1765,7 @@ mod tests {
     fn simp_base_may_lack_the_keys_the_set_erased() {
         // `erase` takes a name out of the set's names: the base it was erased from still qualifies.
         let (full, small) = (state(&[1, 2, 4, 6]), state(&[1]));
-        let bases = [base(bx(0), &small), base(bx(1), &full)];
+        let bases = [base("0", &small), base("1", &full)];
         let t = erasing(&[1, 4, 5, 6], &[2]);
         assert_eq!(closest(&bases, t.borrow()), Some(1));
         let kept = state(&[1, 4, 5, 6]);
@@ -1777,17 +1775,16 @@ mod tests {
     #[test]
     fn simp_base_minimizes_additions_and_rejects_removed_keys() {
         let (a, b, c, t) = (state(&[1]), state(&[1, 2]), state(&[9]), state(&[1, 2, 3]));
-        let bases = [base(bx(0), &a), base(bx(1), &c), base(bx(2), &b)];
+        let bases = [base("0", &a), base("1", &c), base("2", &b)];
         assert_eq!(closest(&bases, t.borrow()), Some(2));
-        assert_eq!(closest(&[base(bx(0), &c)], t.borrow()), None);
+        assert_eq!(closest(&[base("0", &c)], t.borrow()), None);
     }
 
     #[test]
     fn equal_simproc_tables_can_have_different_default_interpretations() {
         let default = state(&[1]);
         let alias = default.borrow().copy_ctor();
-        let names = [Obj::<lean::Name>::of_str("simprocAttr"), Obj::<lean::Name>::of_str("custom_proc")];
-        let bases = [base(names[0].borrow().raw(), &default), base(names[1].borrow().raw(), &alias)];
+        let bases = [base("simprocAttr", &default), base("custom_proc", &alias)];
         assert!(default_simprocs(default.borrow(), &bases));
         assert!(!default_simprocs(alias.borrow(), &bases));
     }
