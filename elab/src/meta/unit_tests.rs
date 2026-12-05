@@ -299,3 +299,25 @@ fn a_declaration_does_not_count_its_own_persisted_terms_again() {
     assert_eq!(m.st.ex.made_nodes(), made, "the declaration made it");
 }
 
+/// A closed node made in the persistent segment counts as made once in its declaration, and a later declaration's use
+/// of it counts as making it again, as in a process where an earlier declaration had not made it.
+#[test]
+fn a_closed_node_counts_once_per_declaration_that_uses_it() {
+    let mut m = meta();
+    m.st.ex.persist_closed();
+    let one = m.st.nat_lit(1);
+    let two = m.st.nat_lit(2);
+    let made = m.st.ex.made_nodes();
+    let app = m.st.app(one, two);
+    assert!(m.st.ex.is_persisted(app));
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "made");
+    assert_eq!(m.st.app(one, two), app);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use in the declaration is a hit");
+    // The next declaration.
+    m.st.ex.rewind();
+    let made = m.st.ex.made_nodes();
+    assert_eq!(m.st.app(one, two), app);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "its first use counts as made");
+    assert_eq!(m.st.app(one, two), app);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "once");
+}

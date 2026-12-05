@@ -1271,7 +1271,10 @@ impl Exprs {
         crate::units::unit(crate::units::Path::Store);
         if self.closed_persisted && self.is_closed(lv, &n) {
             self.closed_made += 1;
-            return self.intern_persisted(lv, n).expect("persistent expr segment full");
+            let e = self.intern_persisted(lv, n).expect("persistent expr segment full");
+            // Made and counted by the declaration: its later uses of it are not first uses.
+            self.note_persisted_by_declaration(e);
+            return e;
         }
         let properties = self.compute_properties(lv, &n);
         let idx = self.nodes.len() as u32;
