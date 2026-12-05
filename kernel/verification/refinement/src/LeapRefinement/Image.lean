@@ -13,3 +13,4 @@ public import LeapRefinement.Image.Registry
 public import LeapRefinement.Image.Total
 public import LeapRefinement.Image.Catalogue
 public import LeapRefinement.Image.Physical
+public import LeapRefinement.Image.LoaderAgrees

@@ -7,8 +7,10 @@ public import LeapRefinement.Image.Directory
 # The extracted loader agrees with the directory reading
 
 `Kernel.flat.read_directory`, the envelope and directory checks of `flat.rs::Image::load` as
-extracted, returns on every byte slice, and what it returns is what `loadDirectory` gives on the same
-bytes: the same layout on acceptance, the corresponding error on rejection.
+extracted, returns on every byte slice, and on a 64-bit target what it returns is what
+`loadDirectory` gives on the same bytes (`read_directory_spec`): the same layout on acceptance, the
+corresponding error on rejection. The directory loop is `loop_spec`, by induction on the sections
+left; the checks after it are its base case.
 -/
 
 @[expose] public section
@@ -21,7 +23,7 @@ open Aeneas Aeneas.Std Result
 def bytesOf (all : Slice U8) : ByteArray := ⟨(all.val.map fun x => UInt8.ofNat x.val).toArray⟩
 
 theorem bytesOf_size (all : Slice U8) : (bytesOf all).size = all.val.length := by
-  simp [bytesOf, ByteArray.size, Slice.length]
+  simp [bytesOf, ByteArray.size]
 
 theorem bytesOf_get (all : Slice U8) {i : Nat} (h : i < all.val.length) :
     ((bytesOf all).get! i).toNat = all.val[i].val := by
@@ -45,7 +47,7 @@ theorem bytesAt_bytesOf (all : Slice U8) (pos len : Nat) :
       simp only [List.getElem_map, List.getElem_range]
       have hi : pos + i < all.val.length := by simp at h1; omega
       rw [← UInt8.toNat_inj, bytesOf_get all hi]
-      simp [List.slice, UInt8.toNat_ofNat, Nat.mod_eq_of_lt (all.val[pos + i].hBounds)]
+      simp [List.slice]
   · rfl
 
 /-- A little-endian word of a slice, read through its byte view. -/
@@ -67,7 +69,7 @@ theorem leNat_bytesOf (all : Slice U8) (pos : Nat) :
       bytesOf_get all (by omega), bytesOf_get all (by omega)]
     simp only [Nat.add_zero, Nat.mul_zero]
   · rename_i h
-    simp [h]
+    simp []
 
 /-- `flat::take`: the `len` bytes at the cursor and the advanced cursor, or a short read. -/
 theorem take_eq (all : Slice U8) (pos len : Usize) :
@@ -90,7 +92,7 @@ theorem take_eq (all : Slice U8) (pos len : Usize) :
       exact ⟨_, _, rfl, rfl⟩
     · have hle : pos.val + len.val ≤ all.val.length := by scalar_tac
       simp only [hb, ↓reduceIte, hle, core.slice.index.Slice.index,
-        core.slice.index.SliceIndexRangeUsizeSlice, core.slice.index.SliceIndexRangeUsizeSlice.index]
+        core.slice.index.SliceIndexRangeUsizeSlice.index]
       have hc : pos ≤ z ∧ z ≤ all.val.length := by scalar_tac
       simp only [hc, and_self, ↓reduceIte, bind_ok]
       exact ⟨_, _, rfl, _, rfl, by simp [hzv], hzv⟩
@@ -187,7 +189,7 @@ theorem leNat4_bytesOf (all : Slice U8) (pos : Nat) :
       bytesOf_get all (by omega)]
     simp only [Nat.add_zero, Nat.mul_zero]
   · rename_i h
-    simp [h]
+    simp []
 
 /-- `flat::word`: the little-endian word at the cursor and the advanced cursor, or a short read. -/
 theorem word_eq (all : Slice U8) (pos : Usize) :
@@ -203,12 +205,12 @@ theorem word_eq (all : Slice U8) (pos : Usize) :
   split at hr
   · rename_i hle
     obtain ⟨s, rfl, hs, hp⟩ := hr
-    rw [dif_pos hle]
+    rw [dite_eq_left hle]
     have hlen : s.val.length = 8 := by rw [hs]; simp [List.slice]; omega
     have get : ∀ k (hk : k < 8), s.val[k]? = some (all.val[pos.val + k]'(by omega)) := by
       intro k hk
       rw [hs]
-      simp [List.slice, List.getElem?_take, List.getElem?_drop, hk]
+      simp [List.slice, List.getElem?_drop, hk]
     have g0 := get 0 (by omega); have g1 := get 1 (by omega); have g2 := get 2 (by omega)
     have g3 := get 3 (by omega); have g4 := get 4 (by omega); have g5 := get 5 (by omega)
     have g6 := get 6 (by omega); have g7 := get 7 (by omega)
@@ -233,7 +235,7 @@ theorem word_eq (all : Slice U8) (pos : Usize) :
     · rw [le8_val]
       simp only [Nat.add_zero]
   · rename_i hle
-    rw [dif_neg hle]
+    rw [dite_eq_right hle]
     subst hr
     exact ⟨_, _, by simp only [bind_ok]; rfl, rfl⟩
 
@@ -279,7 +281,7 @@ theorem sliceEq_eq {T : Type} [DecidableEq T] (cmp : core.cmp.PartialEq T T)
       | nil => simp at h
       | cons y ys =>
         simp only [List.length_cons, Nat.add_right_cancel_iff] at h
-        simp only [List.zip_cons_cons, List.allM_cons, hp, bind_ok]
+        simp only [List.zip_cons_cons, List.allM_cons, hp]
         by_cases hxy : x = y
         · simp only [hp] at ih
           simpa [hxy] using ih ys h
@@ -295,7 +297,7 @@ theorem partialEqU8_eq (x y : U8) : core.cmp.PartialEqU8.eq x y = ok (decide (x 
 @[step] theorem ne_array_spec (val : Slice U8) {N : Usize} (a : Array U8 N) :
     core.cmp.impls.PartialEqShared.ne (Kernel.Slice.Insts.CoreCmpPartialEqArray N core.cmp.PartialEqU8)
       val a ⦃ b => b = decide (val.val ≠ a.val) ⦄ := by
-  simp only [core.cmp.impls.PartialEqShared.ne, Kernel.Slice.Insts.CoreCmpPartialEqArray,
+  simp only [core.cmp.impls.PartialEqShared.ne,
     Slice.Insts.CoreCmpPartialEqArray.ne, Shared0Slice.Insts.CoreCmpPartialEqArray.ne,
     sliceEq_eq _ partialEqU8_eq, bind_ok, WP.spec_ok]
   simp
@@ -330,7 +332,7 @@ theorem hash_eq : u8s Kernel.flat.HASH.val = hashId := by
 theorem bytesAt_ok (all : Slice U8) {pos len : Nat} (h : pos + len ≤ all.val.length) {s : Slice U8}
     (hs : s.val = all.val.slice pos (pos + len)) :
     bytesAt (bytesOf all) pos len = some (u8s s.val) := by
-  rw [bytesAt_bytesOf, if_pos h, hs]; rfl
+  rw [bytesAt_bytesOf, ite_eq_left h, hs]; rfl
 
 theorem bne_val {ty : UScalarTy} (x y : UScalar ty) : (x != y) = true ↔ x.val ≠ y.val := by
   rw [bne_iff_ne, Ne, Ne, UScalar.eq_equiv]
@@ -429,7 +431,7 @@ theorem idx_NODES : Kernel.flat.NODES.wrapping_sub 1#usize = 0#usize := by
   have h1 : (1#usize : Usize).val = 1 := by scalar_tac
   have hk : (1#usize : Usize).val = 1 := by scalar_tac
   have hr : (0#usize : Usize).val = 0 := by scalar_tac
-  simp only [Usize.wrapping_sub_val_eq, h1, hk, hr]
+  simp only [Usize.wrapping_sub_val_eq, h1, hr]
   rw [sub1_mod _ _ (by omega) (by omega)]
 
 theorem idx_NODES_ESC : Kernel.flat.NODES_ESC.wrapping_sub 1#usize = 1#usize := by
@@ -439,7 +441,7 @@ theorem idx_NODES_ESC : Kernel.flat.NODES_ESC.wrapping_sub 1#usize = 1#usize := 
   have h1 : (1#usize : Usize).val = 1 := by scalar_tac
   have hk : (2#usize : Usize).val = 2 := by scalar_tac
   have hr : (1#usize : Usize).val = 1 := by scalar_tac
-  simp only [Usize.wrapping_sub_val_eq, h1, hk, hr]
+  simp only [Usize.wrapping_sub_val_eq, h1, hk]
   rw [sub1_mod _ _ (by omega) (by omega)]
 
 theorem idx_META : Kernel.flat.META.wrapping_sub 1#usize = 2#usize := by
@@ -654,7 +656,7 @@ theorem arr_update {α : Type} (a : Array α 17#usize) (k : Usize) (h : k.val < 
 theorem set_getElem! {α : Type} [Inhabited α] (a : Array α 17#usize) (k : Usize) (x : α) (j : Nat)
     (hk : k.val < 17) : (a.set k x).val[j]! = if j = k.val then x else a.val[j]! := by
   have hl : a.val.length = 17 := a.property
-  simp only [Array.set, Array.from_val, List.getElem!_eq_getElem?_getD, List.getElem?_set]
+  simp only [List.getElem!_eq_getElem?_getD]
   by_cases h : j = k.val
   · subst h; simp [hl, hk]
   · simp [h, Ne.symm h]
@@ -663,14 +665,14 @@ theorem append_get_lt {l : List Nat} {a j : Nat} (h : j < l.length) : (l ++ [a])
   simp [List.getElem!_eq_getElem?_getD, List.getElem?_append_left h]
 
 theorem append_get_eq {l : List Nat} {a : Nat} : (l ++ [a])[l.length]! = a := by
-  simp [List.getElem!_eq_getElem?_getD]
+  simp []
 
 theorem shl_one_31_val : ((1#usize).wrapping_shl_IScalar 31#i32).val = 2 ^ 31 := by
   have := usize_size_ge
   have h1 : (1#usize : Usize).val = 1 := by scalar_tac
   change (1#usize : Usize).bv.toNat = 1 at h1
   have hs : (31#i32 : I32).bv.toNat % UScalarTy.Usize.numBits = 31 := by
-    rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h] <;> decide
+    rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h]
   rw [UScalar.size_def] at this
   simp only [UScalar.val, UScalar.wrapping_shl_IScalar_bv_eq, hs]
   change ((1#usize : Usize).bv <<< 31).toNat = 2 ^ 31
@@ -691,7 +693,7 @@ theorem tailOf_counts {b : ByteArray} {count : Nat} {cs offs : List Nat} {last :
     tailOf b count cs offs last = .error .counts := by
   unfold tailOf
   simp only
-  rw [if_pos h]
+  rw [ite_eq_left h]
   rfl
 
 /-- The checks after the counts, once they pass. -/
@@ -708,13 +710,13 @@ theorem tailOf_pass {b : ByteArray} {count : Nat} {cs offs : List Nat} {last : N
     tailOf b count cs offs last = hintsTail b ⟨count, cs, offs⟩ := by
   unfold tailOf hintsTail
   simp only
-  rw [if_neg h]
+  rw [ite_eq_right h]
   split_ifs <;> rfl
 
 theorem hintsTail_keys {b : ByteArray} {d : Directory}
     (h : d.countOf HINT_TABLE ≠ hintKeys (d.countOf NODES) (d.countOf NAMES) + 1) :
     hintsTail b d = .error .hints := by
-  unfold hintsTail; rw [if_pos h]
+  unfold hintsTail; rw [ite_eq_left h]
 
 theorem hintsTail_keys_pass {b : ByteArray} {d : Directory}
     (h : ¬ d.countOf HINT_TABLE ≠ hintKeys (d.countOf NODES) (d.countOf NAMES) + 1) :
@@ -724,7 +726,7 @@ theorem hintsTail_keys_pass {b : ByteArray} {d : Directory}
           ¬ capacityOK (d.countOf NAME_TABLE) (d.countOf NAMES) ∨
           ¬ capacityOK (d.countOf DISPLAY_TABLE) (d.countOf NAMES) then .error .capacity
       else .ok d := by
-  unfold hintsTail; rw [if_neg h]
+  unfold hintsTail; rw [ite_eq_right h]
 
 set_option hygiene false in
 /-- The hint key check, read as arithmetic on the counts, with the context's `hsz`, `h1` and `w64`. -/
@@ -764,7 +766,7 @@ theorem keys_eq (w64 : System.Platform.numBits = 64) (a b : U32) :
 
 theorem slice_getElem? {α : Type} (l : List α) (a b k : Nat) (hk : k < b - a) :
     (List.slice a b l)[k]? = l[a + k]? := by
-  simp [List.slice, List.getElem?_take, List.getElem?_drop, hk]
+  simp [List.slice, List.getElem?_drop, hk]
 
 theorem widths_val (j : Nat) (hj : j < 17) : (Kernel.flat.WIDTHS.val[j]!).val = widths.getD j 0 := by
   unfold Kernel.flat.WIDTHS
@@ -793,10 +795,10 @@ theorem and_not7_val (x : U64) : (x &&& ~~~7#u64).val = alignDown8 x.val := by
   rw [Nat.mod_eq_of_lt (by omega)]
 
 theorem checkedU64_lt {x : Nat} (h : x < 2 ^ 64) : checkedU64 x = some x := by
-  simp only [checkedU64]; rw [if_pos h]
+  simp only [checkedU64]; rw [ite_eq_left h]
 
 theorem checkedU64_ge {x : Nat} (h : ¬ x < 2 ^ 64) : checkedU64 x = none := by
-  simp only [checkedU64]; rw [if_neg h]
+  simp only [checkedU64]; rw [ite_eq_right h]
 
 /-- What the directory loop returns, a rejection or the layout, is what the reading gives. -/
 def SumAgrees : (core.result.Result Kernel.flat.Layout Kernel.flat.Rejection ⊕ Kernel.flat.Layout) →
@@ -829,8 +831,8 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       scalar_tac
     unfold Kernel.flat.read_directory_loop0
     simp only [hi, ↓reduceIte, idx_NODES, idx_NODES_ESC, idx_META, idx_META_ESC, idx_LEVELS, idx_NAMES,
-      idx_DECLS, idx_HINTS, idx_HINT_TABLE, idx_LEVEL_TABLE, idx_NAME_TABLE, idx_DISPLAY_TABLE,
-      idx_DECL_INDEX, lift, bind_ok, arr_0, arr_1, arr_2, arr_3, arr_4, arr_5, arr_6, arr_7, arr_8, arr_9, arr_10, arr_11, arr_12, arr_13, arr_14, arr_15, arr_16]
+      idx_DECLS, idx_HINTS, idx_HINT_TABLE,
+      idx_DECL_INDEX, lift, bind_ok, arr_0, arr_1, arr_2, arr_3, arr_4, arr_5, arr_6, arr_9, arr_10, arr_14]
     have hi17 : i.val = 17 := by simp only [sectionCount] at hn; omega
     have v : ∀ j < 17, (counts.val[j]!).val = cs[j]?.getD 0 := fun j hj => by
       rw [(hinv j (by omega)).1]; simp [List.getElem!_eq_getElem?_getD]
@@ -872,21 +874,21 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       · rfl
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
-    simp only [c3, ↓reduceIte, Bool.false_eq_true]
+    simp only [c3, ↓reduceIte]
     by_cases c4 : counts.val[3]! > counts.val[2]!
     · simp only [c4, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [tailOf_counts]
       · rfl
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
-    simp only [c4, ↓reduceIte, Bool.false_eq_true]
+    simp only [c4, ↓reduceIte]
     by_cases c5 : counts.val[3]! ≥ (1#usize).wrapping_shl_IScalar 31#i32
     · simp only [c5, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [tailOf_counts]
       · rfl
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
-    simp only [c5, ↓reduceIte, Bool.false_eq_true]
+    simp only [c5, ↓reduceIte]
     by_cases c6 : (counts.val[14]! != counts.val[5]!) = true
     · simp only [c6, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [tailOf_counts]
@@ -900,42 +902,42 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       · rfl
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
-    simp only [c7, ↓reduceIte, Bool.false_eq_true]
+    simp only [c7, ↓reduceIte]
     by_cases c8 : counts.val[5]! = 0#usize
     · simp only [c8, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [tailOf_counts]
       · rfl
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
-    simp only [c8, ↓reduceIte, Bool.false_eq_true]
+    simp only [c8, ↓reduceIte]
     by_cases c9 : counts.val[6]! > counts.val[5]!
     · simp only [c9, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [tailOf_counts]
       · rfl
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
-    simp only [c9, ↓reduceIte, Bool.false_eq_true]
+    simp only [c9, ↓reduceIte]
     by_cases c10 : counts.val[0]! ≥ UScalar.cast .Usize core.num.U32.MAX
     · simp only [c10, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [tailOf_counts]
       · rfl
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
-    simp only [c10, ↓reduceIte, Bool.false_eq_true]
+    simp only [c10, ↓reduceIte]
     by_cases c11 : counts.val[5]! > UScalar.cast .Usize core.num.U32.MAX
     · simp only [c11, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [tailOf_counts]
       · rfl
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
-    simp only [c11, ↓reduceIte, Bool.false_eq_true]
+    simp only [c11, ↓reduceIte]
     by_cases c12 : counts.val[4]! > UScalar.cast .Usize core.num.U32.MAX
     · simp only [c12, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [tailOf_counts]
       · rfl
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
-    simp only [c12, ↓reduceIte, Bool.false_eq_true]
+    simp only [c12, ↓reduceIte]
     have hz : (0#usize : Usize).val = 0 := by scalar_tac
     have hcok : ¬ (endv.val ≠ (bytesOf all).size ∨
         ¬ countsOK (Directory.countOf ⟨count.val, cs, offs⟩) (2 ^ 32 - 1) = true) := by
@@ -983,7 +985,7 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     have hrange : (ends.val[10]!).wrapping_sub 4#usize ≤ ends.val[10]! ∧ ends.val[10]! ≤ all.length := by
       simp only [UScalar.le_equiv, hsub]
       exact ⟨by omega, by change _ ≤ all.val.length; omega⟩
-    simp only [core.slice.index.Slice.index, core.slice.index.SliceIndexRangeUsizeSlice]
+    simp only [core.slice.index.Slice.index]
     have hR1 : ((ends.val[10]!).wrapping_sub 4#usize).val ≤ (ends.val[10]!).val := by rw [hsub]; omega
     have hR2 : (ends.val[10]!).val ≤ all.length := by change _ ≤ all.val.length; omega
     step with core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec as ⟨last, hlast, hlastlen⟩
@@ -1022,7 +1024,7 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       simp [Directory.rangeOf, Directory.countOf, HINT_TABLE, List.getD_eq_getElem?_getD,
         List.getElem!_eq_getElem?_getD, widths]
     have hleN := leNat4_bytesOf all ((ends.val[10]!).val - 4)
-    rw [dif_pos (by omega)] at hleN
+    rw [dite_eq_left (by omega)] at hleN
     simp only [Nat.add_zero] at e53
     simp only [← e53, ← e55, ← e59, ← e63] at hleN
     by_cases d2 : ((UScalar.cast .Usize (((UScalar.cast .U32 i53 |||
@@ -1030,7 +1032,7 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
         Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 i59) 16#i32) |||
         Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 i63) 24#i32)) != counts.val[9]!) = true
     · simp only [d2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [hrng, hleN]
         rw [bne_val, hXv] at d2
@@ -1045,7 +1047,7 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       simp only [ne_eq, Option.some.injEq, Directory.countOf, HINTS, List.getD_eq_getElem?_getD,
         Nat.reduceSub, not_not]
       omega
-    rw [if_neg hnot]
+    rw [ite_eq_right hnot]
     -- the table capacities
     simp only [Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter, Array.make_val, bind_ok]
     rw [Kernel.flat.read_directory_loop0_loop0]
@@ -1059,11 +1061,11 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     simp only [hq1, core.num.Usize.is_power_of_two, UScalar.is_power_of_two, bind_ok]
     by_cases a1 : counts.val[11]! < 16#usize
     · simp only [a1, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [UScalar.lt_equiv, h16, v11] at a1
         simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
-          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq]
         left
         rintro ⟨h, -, -⟩; omega
     simp only [a1, ↓reduceIte]
@@ -1071,41 +1073,41 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     by_cases b1 : (counts.val[11]!).val.isPowerOfTwo
     swap
     · simp only [b1, decide_false, Bool.false_eq_true, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [v11] at b1
         simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
-          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq]
         left
         rintro ⟨-, h, -⟩; exact b1 h
     simp only [b1, decide_true, ↓reduceIte]
     rw [v11] at b1
     by_cases c1 : counts.val[4]! > q1
     · simp only [c1, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [gt_iff_lt, UScalar.lt_equiv, hqv1, v11, v4] at c1
         simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
-          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq]
         left
         rintro ⟨-, -, h⟩; omega
     simp only [c1, ↓reduceIte]
     rw [gt_iff_lt, UScalar.lt_equiv, hqv1, v11, v4, Nat.not_lt] at c1
     rw [Kernel.flat.read_directory_loop0_loop0]
     simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
-      StdModel.arrayNext, bind_ok, uncurry_apply_pair, idx_NAME_TABLE, idx_NAMES, idx_DISPLAY_TABLE, arr_12,
-      arr_13, arr_5, lift]
+      StdModel.arrayNext, bind_ok, uncurry_apply_pair, idx_NAME_TABLE, idx_NAMES, arr_12,
+      arr_5, lift]
     -- table 2
     obtain ⟨q2, hq2, hqv2⟩ := UScalar.div_spec (counts.val[12]!) (y := 2#usize) (by scalar_tac)
     rw [h2] at hqv2
     simp only [hq2, core.num.Usize.is_power_of_two, UScalar.is_power_of_two, bind_ok]
     by_cases a2 : counts.val[12]! < 16#usize
     · simp only [a2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [UScalar.lt_equiv, h16, v12] at a2
         simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
-          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq]
         right; left
         rintro ⟨h, -, -⟩; omega
     simp only [a2, ↓reduceIte]
@@ -1113,29 +1115,29 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     by_cases b2 : (counts.val[12]!).val.isPowerOfTwo
     swap
     · simp only [b2, decide_false, Bool.false_eq_true, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [v12] at b2
         simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
-          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq]
         right; left
         rintro ⟨-, h, -⟩; exact b2 h
     simp only [b2, decide_true, ↓reduceIte]
     rw [v12] at b2
     by_cases c2 : counts.val[5]! > q2
     · simp only [c2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [gt_iff_lt, UScalar.lt_equiv, hqv2, v12, v5] at c2
         simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
-          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq]
         right; left
         rintro ⟨-, -, h⟩; omega
     simp only [c2, ↓reduceIte]
     rw [gt_iff_lt, UScalar.lt_equiv, hqv2, v12, v5, Nat.not_lt] at c2
     rw [Kernel.flat.read_directory_loop0_loop0]
     simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
-      StdModel.arrayNext, bind_ok, uncurry_apply_pair, idx_NAME_TABLE, idx_NAMES, idx_DISPLAY_TABLE, arr_12,
+      StdModel.arrayNext, bind_ok, uncurry_apply_pair, idx_NAMES, idx_DISPLAY_TABLE,
       arr_13, arr_5, lift]
     -- table 3
     obtain ⟨q3, hq3, hqv3⟩ := UScalar.div_spec (counts.val[13]!) (y := 2#usize) (by scalar_tac)
@@ -1143,11 +1145,11 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     simp only [hq3, core.num.Usize.is_power_of_two, UScalar.is_power_of_two, bind_ok]
     by_cases a3 : counts.val[13]! < 16#usize
     · simp only [a3, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [UScalar.lt_equiv, h16, v13] at a3
         simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
-          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq]
         right; right
         rintro ⟨h, -, -⟩; omega
     simp only [a3, ↓reduceIte]
@@ -1155,39 +1157,38 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     by_cases b3 : (counts.val[13]!).val.isPowerOfTwo
     swap
     · simp only [b3, decide_false, Bool.false_eq_true, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [v13] at b3
         simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
-          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq]
         right; right
         rintro ⟨-, h, -⟩; exact b3 h
     simp only [b3, decide_true, ↓reduceIte]
     rw [v13] at b3
     by_cases c3 : counts.val[5]! > q3
     · simp only [c3, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      rw [if_pos]
+      rw [ite_eq_left]
       · rfl
       · rw [gt_iff_lt, UScalar.lt_equiv, hqv3, v13, v5] at c3
         simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
-          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq]
         right; right
         rintro ⟨-, -, h⟩; omega
     simp only [c3, ↓reduceIte]
     rw [gt_iff_lt, UScalar.lt_equiv, hqv3, v13, v5, Nat.not_lt] at c3
     rw [Kernel.flat.read_directory_loop0_loop0]
     simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
-      StdModel.arrayNext, bind_ok, uncurry_apply_pair, idx_NAME_TABLE, idx_NAMES, idx_DISPLAY_TABLE, arr_12,
-      arr_13, arr_5, lift]
+      StdModel.arrayNext, bind_ok, uncurry_apply_pair,
+      lift]
     simp only [WP.spec_ok, SumAgrees, Agrees]
-    rw [if_neg (by
+    rw [ite_eq_right (by
       simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
         List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, not_or, not_not]
       exact ⟨⟨a1, b1, c1⟩, ⟨a2, b2, c2⟩, a3, b3, c3⟩)]
     refine ⟨rfl, by rw [hcs, hi17]; rfl, by rw [hoffs, hi17]; rfl, fun j hj => ?_⟩
     obtain ⟨-, hs, he, -⟩ := hinv j (by simp only [sectionCount] at hj; omega)
     exact ⟨hs, he⟩
-    done
   | succ n ih =>
     intro i pos endv counts starts ends cs offs hn hcs hoffs hinv
     have hi : i < Kernel.flat.SECTIONS := by
@@ -1209,7 +1210,7 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       rename_i hl0
       cases h0
       simp only [bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, except_error_bind]
+      simp only [except_ok_bind, ne_eq, hl0, except_error_bind]
       rfl
     rename_i val0
     split at h0
@@ -1230,7 +1231,7 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       rename_i hl1
       cases h1
       simp only [bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, except_error_bind]
+      simp only [except_ok_bind, ne_eq, hl0, hl1, except_error_bind]
       rfl
     rename_i val1
     split at h1
@@ -1251,7 +1252,7 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       rename_i hl2
       cases h2
       simp only [bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, except_error_bind]
+      simp only [except_ok_bind, ne_eq, hl0, hl1, hl2, except_error_bind]
       rfl
     rename_i val2
     split at h2
@@ -1272,7 +1273,7 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       rename_i hl3
       cases h3
       simp only [bind_ok, WP.spec_ok, SumAgrees, Agrees]
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, except_error_bind]
+      simp only [except_ok_bind, ne_eq, hl0, hl1, hl2, hl3, except_error_bind]
       rfl
     rename_i val3
     split at h3
@@ -1285,13 +1286,13 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     have hmul := U64.checked_mul_bv_spec val2 val1
     rcases hm : val2.checked_mul val1 with _ | prod
     · rw [hm] at hmul
-      simp only [hm, lift, bind_ok, core.option.Option.ok_or_none, WP.spec_ok, SumAgrees, Agrees]
+      simp only [lift, bind_ok, core.option.Option.ok_or_none, WP.spec_ok, SumAgrees, Agrees]
       have hc : checkedU64 (w2 * w1) = none := checkedU64_ge (by rw [← hval2, ← hval1]; omega)
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hc, except_error_bind]
+      simp only [except_ok_bind, ne_eq, hl0, hl1, hl2, hl3, hc, except_error_bind]
       rfl
     rw [hm] at hmul
     obtain ⟨hmb, hprod, -⟩ := hmul
-    simp only [hm, lift, bind_ok, core.option.Option.ok_or_some]
+    simp only [lift, bind_ok, core.option.Option.ok_or_some]
     have hcm : checkedU64 (w2 * w1) = some (w2 * w1) := checkedU64_lt (by rw [← hval2, ← hval1]; omega)
     rw [hval2, hval1] at hprod
     -- the directory checks
@@ -1306,23 +1307,23 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     by_cases d1 : (val0 != UScalar.cast .U64 (i.wrapping_add 1#usize)) = true
     · simp only [d1, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [bne_val, hi1, hval0] at d1
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, d1, except_error_bind]
+      simp only [except_ok_bind, ne_eq, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, d1, except_error_bind]
       rfl
     simp only [d1, ↓reduceIte, Bool.false_eq_true, bind_ok]
     rw [bne_val, hi1, hval0, not_not] at d1
     by_cases d2 : (val1 != Kernel.flat.WIDTHS.val[i.val]!) = true
     · simp only [d2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [bne_val, hw, hval1] at d2
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, d2, except_error_bind]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, d2, except_error_bind]
       rfl
-    simp only [d2, ↓reduceIte, Bool.false_eq_true, bind_ok]
+    simp only [d2, ↓reduceIte, Bool.false_eq_true]
     rw [bne_val, hw, hval1, not_not] at d2
     by_cases d3 : (val3 != endv) = true
     · simp only [d3, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [bne_val, hval3] at d3
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, d3, except_error_bind]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, d3, except_error_bind]
       rfl
-    simp only [d3, ↓reduceIte, Bool.false_eq_true, bind_ok]
+    simp only [d3, ↓reduceIte, Bool.false_eq_true]
     rw [bne_val, hval3, not_not] at d3
     step as ⟨i8, hi8⟩
     have h8 : (8#u64 : U64).val = 8 := by scalar_tac
@@ -1330,36 +1331,36 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     by_cases d4 : (i8 != 0#u64) = true
     · simp only [d4, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [bne_val, hi8, hz, hval3] at d4
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, d4, except_error_bind]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, d4, except_error_bind]
       rfl
-    simp only [d4, ↓reduceIte, Bool.false_eq_true, bind_ok]
+    simp only [d4, ↓reduceIte, Bool.false_eq_true]
     rw [bne_val, hi8, hz, hval3, not_not] at d4
     -- the section's end
     have hadd := U64.checked_add_bv_spec val3 prod
     rcases ha : val3.checked_add prod with _ | sm
     · rw [ha] at hadd
-      simp only [ha, core.option.Option.ok_or_none, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      simp only [core.option.Option.ok_or_none, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       have hc : checkedU64 (w3 + w2 * w1) = none := checkedU64_ge (by rw [← hval3, ← hprod]; omega)
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hc, except_error_bind]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, false_or, hc, except_error_bind]
       rfl
     rw [ha] at hadd
     obtain ⟨-, hsmv, -⟩ := hadd
     rw [hval3, hprod] at hsmv
-    simp only [ha, core.option.Option.ok_or_some, bind_ok]
+    simp only [core.option.Option.ok_or_some, bind_ok]
     have hcs1 : checkedU64 (w3 + w2 * w1) = some (w3 + w2 * w1) := checkedU64_lt (by
       rw [← hsmv]; have := sm.hBounds; simpa [UScalarTy.U64_numBits_eq] using this)
     have h7 : (7#u64 : U64).val = 7 := by scalar_tac
     have hadd7 := U64.checked_add_bv_spec sm 7#u64
     rcases hb : sm.checked_add 7#u64 with _ | pad
     · rw [hb] at hadd7
-      simp only [hb, core.option.Option.ok_or_none, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      simp only [core.option.Option.ok_or_none, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       have hc : checkedU64 (w3 + w2 * w1 + 7) = none := checkedU64_ge (by rw [← hsmv, ← h7]; omega)
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hc, except_error_bind]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, false_or, hcs1, hc, except_error_bind]
       rfl
     rw [hb] at hadd7
     obtain ⟨-, hpadv, -⟩ := hadd7
     rw [hsmv, h7] at hpadv
-    simp only [hb, core.option.Option.ok_or_some, bind_ok]
+    simp only [core.option.Option.ok_or_some, bind_ok]
     have hcs2 : checkedU64 (w3 + w2 * w1 + 7) = some (w3 + w2 * w1 + 7) := checkedU64_lt (by
       rw [← hpadv]; have := pad.hBounds; simpa [UScalarTy.U64_numBits_eq] using this)
     have hend : (pad &&& ~~~7#u64).val = alignDown8 (w3 + w2 * w1 + 7) := by rw [and_not7_val, hpadv]
@@ -1369,14 +1370,14 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     by_cases e1 : pad &&& ~~~7#u64 > file_len
     · simp only [e1, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [gt_iff_lt, UScalar.lt_equiv, hend, hfl] at e1
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, true_or, except_error_bind]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, false_or, hcs1, hcs2, gt_iff_lt, e1, true_or, except_error_bind]
       rfl
     simp only [e1, ↓reduceIte]
     rw [gt_iff_lt, UScalar.lt_equiv, hend, hfl] at e1
     by_cases e2 : prod > IScalar.hcast .U64 core.num.Isize.MAX
     · simp only [e2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [gt_iff_lt, UScalar.lt_equiv, hmax, hprod] at e2
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, hfi, e2, or_true, except_error_bind]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, false_or, hcs1, hcs2, gt_iff_lt, hfi, e2, or_true, except_error_bind]
       rfl
     simp only [e2, ↓reduceIte]
     rw [gt_iff_lt, UScalar.lt_equiv, hmax, hprod] at e2
@@ -1392,16 +1393,16 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
         bind_ok, bind_tc_ok, WP.spec_ok, SumAgrees, Agrees]
       rw [hval2] at hcnt
       have hgt : f.usizeMax < w2 := by rw [hfu]; omega
-      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, hfi, e2, hgt, except_error_bind]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, hfi, e2, hgt, except_error_bind]
       rfl
     rename_i hcnt
     obtain ⟨val7, rfl, hval7⟩ := hr7
     have hcnt' : ¬ w2 > f.usizeMax := by rw [hfu, ← hval2]; omega
-    simp only [core.result.Result.map_err_ok, bind_ok, bind_tc_ok]
+    simp only [core.result.Result.map_err_ok, bind_ok]
     -- the next state
     have hi17 : i.val < 17 := by simp only [sectionCount] at hn; omega
     simp only [arr_update _ i hi17, bind_ok, uncurry_apply_pair]
-    simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, hfi, e2, hfu, hcnt']
+    simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, hfi, e2, hfu]
     have hcnt2 : ¬ Usize.max < w2 := by rw [hval2] at hcnt; omega
     simp only [hcnt2, ↓reduceIte, except_ok_bind]
     have hsz := usize_size_64 w64
@@ -1511,9 +1512,9 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       rename_i hle2
       cases h2
       simp only [WP.spec_ok]
-      have hb2 : bytesAt (bytesOf all) (0 + 8 + 8) 24 = none := by rw [bytesAt_bytesOf, if_neg hle2]
+      have hb2 : bytesAt (bytesOf all) (0 + 8 + 8) 24 = none := by rw [bytesAt_bytesOf, ite_eq_right hle2]
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, hb2, except_error_bind]
       rfl
     rename_i val2
     split at h2
@@ -1529,7 +1530,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       have hne : u8s val2.val ≠ hashId := by
         rw [← hash_eq, Ne, u8s_inj]; simpa [hbt] using hb2'.symm
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hne, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, not_false_eq_true, hb2, hne, except_error_bind]
       rfl
     rename_i hbf2
     have hhs : u8s val2.val = hashId := by
@@ -1546,7 +1547,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       cases h3
       simp only [WP.spec_ok]
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, hb2, hhs, hl3, except_error_bind]
       rfl
     rename_i val3
     split at h3
@@ -1559,7 +1560,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       simp only [WP.spec_ok]
       rw [bne_val, hval3] at hne
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hne, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, not_false_eq_true, hb2, hhs, hl3, hne, except_error_bind]
       rfl
     rename_i hc3
     rw [bne_val, hval3, not_not] at hc3
@@ -1575,7 +1576,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       cases h4
       simp only [WP.spec_ok]
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, hb2, hhs, hl3, hc3, hl4, except_error_bind]
       rfl
     rename_i val4
     split at h4
@@ -1594,7 +1595,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       cases h5
       simp only [WP.spec_ok]
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, hb2, hhs, hl3, hc3, hl4, hl5, except_error_bind]
       rfl
     rename_i val5
     split at h5
@@ -1607,7 +1608,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       simp only [WP.spec_ok]
       rw [bne_val, hval4] at hne
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hne, except_error_bind, false_and]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hne, except_error_bind, false_and]
       rfl
     rename_i hc4
     rw [bne_val, hval4, not_not] at hc4
@@ -1616,7 +1617,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       simp only [WP.spec_ok]
       rw [bne_val, hval5] at hne
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hne, except_error_bind, and_false]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hne, except_error_bind]
       rfl
     rename_i hc5
     rw [bne_val, hval5, not_not] at hc5
@@ -1632,7 +1633,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       cases h6
       simp only [WP.spec_ok]
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, true_and, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, except_error_bind]
       rfl
     rename_i val6
     split at h6
@@ -1651,11 +1652,11 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
         bind_ok, bind_tc_ok, WP.spec_ok]
       have hgt : Usize.max < w6 := by omega
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, hl6, gt_iff_lt, hgt, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, true_and, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hgt, except_error_bind]
       rfl
     rename_i hcnt
     obtain ⟨val7, rfl, hval7⟩ := hr7
-    simp only [core.result.Result.map_err_ok, bind_ok, bind_tc_ok]
+    simp only [core.result.Result.map_err_ok, bind_ok]
     have hcnt' : ¬ Usize.max < w6 := by omega
     -- the section count
     step as ⟨r8, p8, h8⟩
@@ -1669,7 +1670,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       cases h8
       simp only [WP.spec_ok]
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, true_and, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, except_error_bind]
       rfl
     rename_i val8
     split at h8
@@ -1685,7 +1686,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       simp only [WP.spec_ok]
       rw [bne_val, hi3v, hval8] at hne
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hne, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hne, except_error_bind]
       rfl
     rename_i hc8
     rw [bne_val, hi3v, hval8, not_not] at hc8
@@ -1701,7 +1702,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       cases h9
       simp only [WP.spec_ok]
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hc8, hl9, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, true_and, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hc8, hl9, except_error_bind]
       rfl
     rename_i val9
     split at h9
@@ -1722,7 +1723,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       simp only [WP.spec_ok]
       rw [bne_val, hflv, hval9] at hne
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hc8, hl9, hne, except_error_bind]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hc8, hl9, hne, except_error_bind]
       rfl
     rename_i hc9
     rw [bne_val, hflv, hval9, not_not] at hc9
@@ -1731,7 +1732,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
         (readEntries (formatOf (s1, s2) fp) (bytesOf all) 17 0 headerLen 88 >>= fun x =>
           tailOf (bytesOf all) val7.val x.1 x.2.1 x.2.2) := by
       unfold loadDirectory
-      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hc8, hl9, hc9, hval7, hval6, hc9, not_true_eq_false]
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, true_and, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hc8, hl9, hval7, hval6, hc9, not_true_eq_false]
       rfl
     rw [hload]
     have hp9' : p9.val = 88 := by rw [hp9]
@@ -1748,7 +1749,7 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
     cases h0
     simp only [WP.spec_ok]
     have hb : bytesAt (bytesOf all) 0 8 = none := by
-      rw [bytesAt_bytesOf, if_neg h0']
+      rw [bytesAt_bytesOf, ite_eq_right h0']
     unfold loadDirectory
     simp only [readBytes, hb]
     rfl
