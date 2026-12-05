@@ -26,7 +26,7 @@ impl<C: Core> Elab<C> {
         } else {
             decl
         };
-        let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| Ex::error("unknown constant".into()))?;
+        let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| Ex::error("unknown constant"))?;
         // Validate it and take the keys of the equation's type (at default transparency, as Lean's `withDefault`).
         let s = self.m.save();
         self.m.enter_depth();
@@ -118,7 +118,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() {
             return Ok(name);
         }
-        let c = self.m.find(structure).cloned().ok_or_else(|| Ex::error("unknown structure".into()))?;
+        let c = self.m.find(structure).cloned().ok_or_else(|| Ex::error("unknown structure"))?;
         let lctx = self.m.lctx();
         let exporting = self.exporting();
         self.m.set_lctx(Ctx(0));
@@ -221,7 +221,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() {
             return Ok(());
         }
-        let c = self.m.find(ext).cloned().ok_or_else(|| Ex::error("unknown constant".into()))?;
+        let c = self.m.find(ext).cloned().ok_or_else(|| Ex::error("unknown constant"))?;
         let lctx = self.m.lctx();
         let r = self.ext_iff_decl(&c, name);
         self.m.set_lctx(lctx);

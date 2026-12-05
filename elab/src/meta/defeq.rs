@@ -1262,7 +1262,7 @@ impl Meta {
             if !matches!(self.st.get(t), E::Pi(..)) {
                 t = self.whnf(t)?;
             }
-            let E::Pi(_, _, _, b) = self.st.get(t) else { return Err(Ex::error("function expected".into())) };
+            let E::Pi(_, _, _, b) = self.st.get(t) else { return Err(Ex::error("function expected")) };
             t = self.st.instantiate1(b, a);
         }
         Ok(t)
@@ -1292,7 +1292,7 @@ impl Meta {
                         None => self.infer(f)?,
                     };
                     let fty = self.whnf(fty)?;
-                    let E::Pi(_, _, d, b) = self.st.get(fty) else { return Err(Ex::error("function expected".into())) };
+                    let E::Pi(_, _, d, b) = self.st.get(fty) else { return Err(Ex::error("function expected")) };
                     let at = self.infer(a)?;
                     if !self.is_def_eq(d, at)? {
                         // `throwAppTypeMismatch` of the partial application and the argument.
@@ -1315,7 +1315,7 @@ impl Meta {
                 let n = self.st.lv.list_get(us).len();
                 match self.find(c) {
                     Some(k) if k.lparams.len() == n => Ok(()),
-                    Some(_) => Err(Ex::error("incorrect number of universe levels".into())),
+                    Some(_) => Err(Ex::error("incorrect number of universe levels")),
                     None => {
                         let text = format!("Unknown constant `{}`", self.st.names.display(c));
                         let msg = super::Msg::Throw { lean: super::LeanThrow::UnknownConstant(c), args: Vec::new() };
@@ -1332,7 +1332,7 @@ impl Meta {
                 let xt = self.whnf(xt)?;
                 let pt = self.infer(e)?;
                 if self.is_prop(xt)? && !self.is_prop(pt)? {
-                    return Err(Ex::error("invalid projection".into()));
+                    return Err(Ex::error("invalid projection"));
                 }
                 Ok(())
             }
@@ -1383,7 +1383,7 @@ impl Meta {
             if let Some(value) = value {
                 let vt = self.infer(value)?;
                 if !self.is_def_eq(ty, vt)? {
-                    return Err(Ex::error("let declaration type mismatch".into()));
+                    return Err(Ex::error("let declaration type mismatch"));
                 }
                 self.check_go(value, &mut seen)?;
             }

@@ -903,7 +903,7 @@ impl<C: Core> Elab<C> {
                             let local = me.lifted_local(top, &mut lifted[*i], &mut bound, values)?;
                             let projected = me.project_parent_field(local, parent, fname, d);
                             match projected {
-                                Err(ex) if me.err_to_sorry => me.exception_to_sorry(&ex, Some(d)),
+                                Err(ex) if me.err_to_sorry => me.exception_to_sorry(ex, Some(d)),
                                 result => result,
                             }
                         })?

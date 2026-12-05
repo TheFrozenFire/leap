@@ -27,8 +27,8 @@ impl RecursionDepth {
         let limit = self.limit.unwrap_or(option_limit);
         if (limit != 0 && self.current == limit) || self.current == u32::MAX || !crate::stack::ok() || crate::meta::has_pending() {
             return Err(match crate::meta::take_pending() {
-                Some(pending) => pending.into(),
-                None => crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).into(),
+                Some(pending) => pending.raise(),
+                None => crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise(),
             });
         }
         self.current += 1;

@@ -2289,7 +2289,8 @@ impl<C: Core> Meta<C> {
         boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))?;
         let mut ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
-        let term = ran.result()?.erase();
+        ran.check()?;
+        let term = ran.value().erase();
         // The universe names after it, the oldest first.
         let names = frame::decode_levels(rt, ran.out.borrow().level_names());
         rt.elab().level_names = names;
@@ -2330,8 +2331,8 @@ impl<C: Core> Meta<C> {
         boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))?;
         let mut ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
-        let gs = match ran.result() {
-            Ok(gs) => gs,
+        let gs = match ran.check() {
+            Ok(()) => ran.value(),
             Err(ex) if ex.is_unsupported_syntax() => return Ok(None),
             // An exception Lean's `try … catch` lets through (an internal one, an interrupt), carried on to the
             // enclosing handlers.
@@ -4307,7 +4308,7 @@ impl<C: Core> Meta<C> {
                     let source = self.rt.host.source.clone();
                     let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
                     match self.core_run(core, kind, |meta| meta.expand_one(f, l)) {
-                        Ok(Some(e)) => Some(parser::stx_of(&mut self.rt.host, e.borrow()).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}").into()))?),
+                        Ok(Some(e)) => Some(parser::stx_of(&mut self.rt.host, e.borrow()).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?),
                         Ok(None) => None,
                         Err(e) => return Err(e.into_ex()),
                     }
@@ -4449,7 +4450,7 @@ impl<C: Core> Elab<C> {
             Ok(io_value(rt, out, "Leap.derivingHandlersAreToolchain")?.borrow().obj_tag() != 0)
         })();
         drop(meta);
-        r.map_err(|Trap(t)| crate::meta::Ex::error(format!("deriving handlers: {t}").into()))
+        r.map_err(|Trap(t)| crate::meta::Ex::error(format!("deriving handlers: {t}")))
     }
 
     /// Lean's deriving handlers for `class` on `types` (`applyDerivingHandlers`), run as a command on the meta layer:
@@ -4498,7 +4499,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_header_checks(&mut self, header: &crate::syntax::Syntax) -> R<()> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
-        let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}").into());
+        let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}"));
         let module = rt.elab().module;
         let env = env::environment(rt, module).map_err(tr)?;
         let opts = options::caller(rt).map_err(tr)?;
@@ -4913,7 +4914,7 @@ impl<C: Core> Elab<C> {
     fn take_records(&mut self, recs: Vec<LeanRecord>) -> R<()> {
         for r in recs {
             let rec = crate::record::Record::from_json(&mut self.m.st().names, &crate::json::J::parse(&r.record))
-                .map_err(|e| crate::meta::Ex::error(format!("meta layer: a record {}: {e}", r.record).into()))?;
+                .map_err(|e| crate::meta::Ex::error(format!("meta layer: a record {}: {e}", r.record)))?;
             match rec {
                 crate::record::Record::Tag(crate::record::Tag::Namespace, n) => self.register_namespace(n)?,
                 rec => {
@@ -4922,7 +4923,7 @@ impl<C: Core> Elab<C> {
                         let mut meta = Meta::enter(self).expect("records come from the meta layer");
                         let cached = env::retain_record_entries(&mut meta.rt, &logged, r.entries);
                         drop(meta);
-                        cached.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}").into()))?;
+                        cached.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?;
                     }
                 }
             }
@@ -5377,7 +5378,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn instance_diagnostic(&mut self, diagnostic: super::instances::InstanceDiagnostic) -> R<String> {
         use super::instances::InstanceDiagnostic as D;
         let lctx = self.m.lctx();
-        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("instance diagnostics require the Lean meta layer".into()))?;
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("instance diagnostics require the Lean meta layer"))?;
         let roots = diagnostic.roots();
         let result = meta.render_string(lctx, &roots, |rt, spec| {
             let host = &mut rt.host;
@@ -5397,7 +5398,7 @@ impl<C: Core> Elab<C> {
             lean_rt::calls::instance_diagnostic(rt, spec, unsafe { Obj::from_raw(problem) }, lean_rt::typed::Erased)
         });
         drop(meta);
-        result.map_err(|e| crate::meta::Ex::error(e.into()))
+        result.map_err(|e| crate::meta::Ex::error(e))
     }
 
     /// Render the tactic dump's textual goals with Lean's standard delaborator.
@@ -6089,7 +6090,7 @@ impl<C: Core> Elab<C> {
             Ok(Some(kind))
         })();
         drop(meta);
-        r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}").into()))
+        r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// `f` in the realization context of an equation of `decl` (`realizeConst`'s callback): the options `decl` was

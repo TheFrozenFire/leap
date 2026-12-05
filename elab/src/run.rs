@@ -108,7 +108,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         let r = match r {
             Err(ex) if ex.is_abort() || ex.is_abort_term() || ex.is_abort_tactic() => Err(ex),
             r => match (r, e.command_logged_errors()) {
-                (Ok(_), errs) if !errs.is_empty() => Err(Ex::error(errs.join("\n").into())),
+                (Ok(_), errs) if !errs.is_empty() => Err(Ex::error(errs.join("\n"))),
                 (r, _) => r,
             },
         };

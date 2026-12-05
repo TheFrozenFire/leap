@@ -197,14 +197,15 @@ pub(super) struct Ran<T> {
 }
 
 impl<T> Ran<T> {
-    /// The value, borrowed from Out, so its owner stays alive for the borrow; or the exception, taken (once).
-    pub fn result(&mut self) -> Result<Ref<'_, T>, crate::meta::Ex> {
-        if let Some(ex) = self.exception.take() {
-            return Err(ex);
-        }
+    /// The exception the run threw, taken (once).
+    pub fn check(&mut self) -> Result<(), crate::meta::Ex> {
+        self.exception.take().map_or(Ok(()), Err)
+    }
+    /// The value of a run that threw nothing, borrowed from Out, so its owner stays alive for the borrow.
+    pub fn value(&self) -> Ref<'_, T> {
         match self.out.borrow().result().view() {
-            ExceptView::Ok(v) => Ok(v.field0()),
-            ExceptView::Error(_) => panic!("a frame's exception is taken once"),
+            ExceptView::Ok(v) => v.field0(),
+            ExceptView::Error(_) => panic!("the value of a run that threw"),
         }
     }
 }
@@ -311,7 +312,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
             let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
             let text = text();
             let limit = if text.contains("maximum recursion depth") { RuntimeLimit::RecDepth } else { RuntimeLimit::Heartbeats };
-            Runtime::limit(limit, crate::meta::ErrMsg::thrown(reference, data, Some(text))).into()
+            Runtime::limit(limit, crate::meta::ErrMsg::thrown(reference, data, Some(text))).raise()
         }
         1 => Ex::postpone(),
         2 => Ex::stuck(),
@@ -322,7 +323,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
         _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
             None => {
                 let internal = super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() };
-                if internal.is_interrupt() { Runtime::interrupt(internal).into() } else { Ex::internal(internal) }
+                if internal.is_interrupt() { Runtime::interrupt(internal).raise() } else { Ex::internal(internal) }
             }
             Some(n) => Ex::auto_bound(syntax::native_name_ref(&mut rt.host, n)),
         },

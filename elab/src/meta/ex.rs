@@ -69,6 +69,13 @@ impl RuntimeParts {
     }
 }
 
+impl Caught {
+    /// The exception, to raise.
+    pub fn raise(self) -> Ex {
+        Ex(Repr::Caught(self))
+    }
+}
+
 /// A runtime exception: armed until consumed. Not `Clone`: there is one of it, and it ends once.
 pub struct Runtime {
     parts: Option<RuntimeParts>,
@@ -99,6 +106,10 @@ impl Runtime {
     }
     pub fn kind(&self) -> RuntimeLimit {
         self.parts().limit()
+    }
+    /// The exception, to raise (armed still).
+    pub fn raise(self) -> Ex {
+        Ex(Repr::Runtime(self))
     }
     /// A limit's message (an interrupt's is Lean's).
     pub fn message(&self) -> Option<&ErrMsg> {
@@ -151,7 +162,7 @@ impl Disarmed {
         }
     }
     pub fn rethrow(self) -> Ex {
-        Runtime { parts: Some(self.0) }.into()
+        Runtime { parts: Some(self.0) }.raise()
     }
 }
 
@@ -198,7 +209,7 @@ pub fn raise_pending<T>(r: R<T>) -> R<T> {
     let Some(parts) = PENDING.with(|p| p.borrow_mut().take()) else { return r };
     match r {
         Err(ex) if ex.is_runtime() => Err(ex),
-        _ => Err(Runtime { parts: Some(parts) }.into()),
+        _ => Err(Runtime { parts: Some(parts) }.raise()),
     }
 }
 
@@ -227,7 +238,6 @@ impl Ex {
     pub fn abort_tactic() -> Ex { Ex(Repr::Caught(Caught::AbortTactic)) }
     pub fn unsupported_syntax() -> Ex { Ex(Repr::Caught(Caught::UnsupportedSyntax)) }
     pub fn internal(e: crate::elab::lean_meta::InternalException) -> Ex { Ex(Repr::Caught(Caught::Internal(e))) }
-    pub fn runtime(r: Runtime) -> Ex { Ex(Repr::Runtime(r)) }
 
     /// A failure of the Lean runtime as an error, for `map_err`.
     pub fn trap(lean_rt::interp::Trap(text): lean_rt::interp::Trap) -> Ex {
@@ -266,6 +276,16 @@ impl Ex {
             Repr::Caught(Caught::Error(msg)) => Some(msg),
             Repr::Runtime(r) => r.message(),
             Repr::Caught(_) => None,
+        }
+    }
+    /// A copy of the exception, to show (a trace): a runtime exception as what reporting it gives.
+    pub fn shown(&self) -> Caught {
+        match &self.0 {
+            Repr::Caught(c) => c.clone(),
+            Repr::Runtime(r) => match r.parts() {
+                RuntimeParts::Limit(_, msg) => Caught::Error(msg.clone()),
+                RuntimeParts::Interrupt(ex) => Caught::Internal(ex.clone()),
+            },
         }
     }
     /// The message of an error or of a runtime limit, to change.
@@ -330,20 +350,6 @@ impl Ex {
     }
 }
 
-impl From<Caught> for Ex {
-    fn from(c: Caught) -> Ex { Ex(Repr::Caught(c)) }
-}
-
-impl From<Runtime> for Ex {
-    fn from(r: Runtime) -> Ex { Ex(Repr::Runtime(r)) }
-}
-
-impl From<Result<Caught, Runtime>> for Ex {
-    fn from(r: Result<Caught, Runtime>) -> Ex {
-        r.map_or_else(Ex::from, Ex::from)
-    }
-}
-
 impl std::fmt::Debug for Ex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.0 {
@@ -357,7 +363,7 @@ impl std::fmt::Debug for Ex {
 pub fn catch<T>(r: R<T>, h: impl FnOnce(Caught) -> R<T>) -> R<T> {
     match r {
         Ok(v) => Ok(v),
-        Err(ex) => h(ex.into_caught()?),
+        Err(ex) => h(ex.into_caught().map_err(Runtime::raise)?),
     }
 }
 

@@ -2049,7 +2049,7 @@ impl<C: Core> Elab<C> {
         let kind = if stx.is_ident() { self.m.st().names.of("ident") } else { stx.kind() };
         let r = self.with_term_info_context(info_tree::Elaborator::TermKind(kind), stx, expected, |me| {
             match (me.elab_dispatch(stx, expected), &s) {
-                (Err(Ex::postpone()), Some(s)) if me.may_postpone => {
+                (Err(ex), Some(s)) if ex.is_postpone() && me.may_postpone => {
                     me.restore_elab(s);
                     me.postpone_elab(stx, expected)
                 }
@@ -2653,7 +2653,7 @@ impl<C: Core> Elab<C> {
         if k == kk.level_max || k == kk.level_imax {
             // Right to left, as Lean's `foldrM` from the last argument: auto-bound universes are bound in that order.
             let args = stx.arg(1).args().to_vec();
-            let (last, rest) = args.split_last().ok_or(Ex::error("max".into()))?;
+            let (last, rest) = args.split_last().ok_or(Ex::error("max"))?;
             let mut r = self.elab_level(last)?;
             for a in rest.iter().rev() {
                 let l = self.elab_level(a)?;

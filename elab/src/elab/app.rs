@@ -922,9 +922,10 @@ impl<C: Core> Elab<C> {
         let cands = match self.resolve_name_cands(n, id.pre(), us) {
             Ok(c) if c.is_empty() => {
                 let result = self.with_ref(id, |me| me.throw_unknown_app_identifier(n));
-                if result.as_ref().is_err_and(Ex::is_auto_bound) {
-                    return result;
-                }
+                let result = match result {
+                    Err(ex) if ex.is_auto_bound() => return Err(ex),
+                    result => result,
+                };
                 results.push((result, None));
                 return Ok(());
             }
@@ -1751,7 +1752,7 @@ impl<C: Core> Elab<C> {
         };
         // `ensureArgType`: under `errToSorry`, a mismatch is logged and the argument is a `sorry`.
         let v = self.with_ref(&reference, |me| match me.ensure_has_type_of(Some(et), v, Some(s.f)) {
-            Err(ex) if ex.is_error() && me.err_to_sorry => me.exception_to_sorry(&ex, Some(et)),
+            Err(ex) if ex.is_error() && me.err_to_sorry => me.exception_to_sorry(ex, Some(et)),
             r => r,
         })?;
         self.add_new_arg(s, v);

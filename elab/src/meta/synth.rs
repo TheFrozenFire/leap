@@ -363,7 +363,7 @@ impl Meta {
             let mut nargs = args.to_vec();
             for i in 0..nargs.len() {
                 ct = self.whnf(ct)?;
-                let E::Pi(_, _, d, b) = self.st.get(ct) else { return Err(Ex::error("type class resolution failed, insufficient number of arguments".into())) };
+                let E::Pi(_, _, d, b) = self.st.get(ct) else { return Err(Ex::error("type class resolution failed, insufficient number of arguments")) };
                 if outs.contains(&(i as u32)) {
                     nargs[i] = self.new_mvar(d, MKind::Natural);
                 }
@@ -864,7 +864,7 @@ impl Meta {
         let r = (|| {
             let (_, body) = self.forall_telescope_reducing(ty)?;
             let Some(class) = self.is_class(body)? else {
-                return Err(Ex::error("type class instance expected".into()));
+                return Err(Ex::error("type class instance expected"));
             };
             let reducible_class_field = self.opts.reducible_class_field;
             let cands = match self.star_key(body).map(|key| (key, reducible_class_field)) {
@@ -943,7 +943,7 @@ impl Meta {
                 Ok(super::Caught::Error(m)) if self.hb.timeout.is_some() && !m.native_text().starts_with("failed to synthesize") => {
                     Err(self.failed_to_synthesize(ty, m.native_text()))
                 }
-                Ok(caught) => Err(caught.into()),
+                Ok(caught) => Err(caught.raise()),
             },
             r => r,
         };

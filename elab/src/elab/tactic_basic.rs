@@ -601,7 +601,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `fail msg?`: an error with the message and the goals.
     pub(super) fn tac_fail(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let msg = match stx.arg(1).arg(0).arg(0).atom_val() {
-            Some(lit) => super::syntax_cmds::decode_str(lit).ok_or_else(|| crate::meta::Ex::error(format!("invalid string literal {lit}").into()))?,
+            Some(lit) => super::syntax_cmds::decode_str(lit).ok_or_else(|| crate::meta::Ex::error(format!("invalid string literal {lit}")))?,
             None => "Failed: `fail` tactic was invoked".to_string(),
         };
         self.throw_msg(crate::md![msg, "\n", MsgData::goals(goals)])

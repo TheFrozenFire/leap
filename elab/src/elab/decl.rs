@@ -1946,7 +1946,7 @@ impl<C: Core> Elab<C> {
             // The proof's tree retains the options in force while its enclosing declaration elaborates.
             let context = match self.lean_meta_command_info_context() {
                 Some(Ok(context)) => Context::SavedCommand(context),
-                Some(Err(message)) => return Err(Ex::error(message.into())),
+                Some(Err(message)) => return Err(Ex::error(message)),
                 None => Context::Command,
             };
             self.info.trees.push(Tree::Context(context, Box::new(body)));
@@ -1978,7 +1978,7 @@ impl<C: Core> Elab<C> {
                 else { unreachable!("a constant binder is not postponed") };
             let context = match self.lean_meta_command_info_context() {
                 Some(Ok(context)) => Context::SavedCommand(context),
-                Some(Err(message)) => return Err(Ex::error(message.into())),
+                Some(Err(message)) => return Err(Ex::error(message)),
                 None => Context::Command,
             };
             self.info.trees.push(Tree::Context(context, Box::new(Tree::Node(binder, Vec::new()))));

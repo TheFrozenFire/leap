@@ -416,7 +416,7 @@ impl<C: Core> Elab<C> {
                     }
                     Ok(())
                 }
-                Some(Err(message)) => Err(Ex::error(message.into())),
+                Some(Err(message)) => Err(Ex::error(message)),
                 None => Ok(()),
             }
         } else {
@@ -1415,7 +1415,7 @@ impl<C: Core> Elab<C> {
             } else {
                 super::inductive::Ctors::Structure { view: structures[i].as_ref().expect("structure view"), class: d.arg(0).has_atom("class") }
             };
-            let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::error("inductive name expected".into()))?;
+            let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::error("inductive name expected"))?;
             let short = self.short_decl_name(&d.arg(1), id, cmds[i].arg(0).arg(3).has_atom("protected"))?;
             Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0,
                 deprecated: attrs[i].iter().any(|a| self.attr_named(a, "deprecated")) })
@@ -1495,7 +1495,7 @@ impl<C: Core> Elab<C> {
                     super::lean_meta::log_kernel_refusal(self, &view_ref, &rep)?;
                     Err(Ex::abort())
                 }
-                _ => Err(Ex::error(e.into())),
+                _ => Err(Ex::error(e)),
             };
         }
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are

@@ -199,7 +199,7 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.str {
             let s = stx.arg(0).atom_val().unwrap_or("\"\"").to_string();
-            let s = super::syntax_cmds::decode_str(&s).ok_or_else(|| crate::meta::Ex::error(format!("invalid string literal {s}").into()))?;
+            let s = super::syntax_cmds::decode_str(&s).ok_or_else(|| crate::meta::Ex::error(format!("invalid string literal {s}")))?;
             let i = self.m.st().ex.strs.intern(s.into());
             return Ok(self.m.st().mk(E::Str(i)));
         }
@@ -552,7 +552,7 @@ impl<C: Core> Elab<C> {
         let r = self.with_term_info_context(super::info_tree::Elaborator::TermKind(kind), stx, expected, |me| {
             match (me.lean_meta_term(stx, expected), saved) {
                 (None, _) => Err(Ex::unsupported_syntax()),
-                (Some(Err(Ex::postpone())), Some(s)) if me.may_postpone => {
+                (Some(Err(ex)), Some(s)) if ex.is_postpone() && me.may_postpone => {
                     me.restore_elab(s);
                     me.postpone_elab(stx, expected)
                 }
@@ -1307,7 +1307,7 @@ impl<C: Core> Elab<C> {
     // The `binop%` family.
 
     fn resolve_op(&mut self, f: &Syntax) -> R<Expr> {
-        let n = f.ident_name().ok_or(Ex::error("operator name expected".into()))?;
+        let n = f.ident_name().ok_or(Ex::error("operator name expected"))?;
         // `resolveId?`'s `resolveName`: its `CompletionInfo.id`.
         if self.info.enabled {
             self.push_info_leaf(super::info_tree::Info::IdCompletion { stx: f.clone(), id: n, dangling: false, lctx: self.m.lctx(), expected: None });

@@ -177,7 +177,7 @@ impl Part<'_> {
                 return Ok(syntax::mk(14, &[handles::expr(host, e).into_raw(), ns]));
             }
             Self::Exception(e) => {
-                let except = env::State(boundary::ex_error(rt, e.clone())? as O);
+                let except = env::State(boundary::ex_error(rt, e.shown().raise())? as O);
                 let ex = unsafe { ctor_get(except.0, 0) };
                 inc(ex);
                 (15, ex)

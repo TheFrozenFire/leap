@@ -570,7 +570,7 @@ pub(super) fn run_frame<C: Core, T>(
         let out = run(rt, spec.clone())?;
         let env0 = env::State::retain(spec.borrow().env().raw());
         let mut ran = frame::finish(rt, &env0, out, epoch0)?;
-        Ok(ran.result().map(|value| value.to_owned()))
+        Ok(ran.check().map(|()| ran.value().to_owned()))
     })();
     rt.host.sync.resume(caller);
     result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))

@@ -239,7 +239,7 @@ impl<C: Core> Elab<C> {
         let nonempty = self.m.n("Nonempty");
         let cls = self.m.st().cnst(nonempty, &[u]);
         let cls = self.m.st().app(cls, c.ty);
-        let inst = self.m.synth_instance(cls)?.ok_or_else(|| crate::meta::Ex::error("unsafe: failed to synthesize Nonempty".into()))?;
+        let inst = self.m.synth_instance(cls)?.ok_or_else(|| crate::meta::Ex::error("unsafe: failed to synthesize Nonempty"))?;
         let of_nonempty = self.m.n("Classical.ofNonempty");
         let f = self.m.st().cnst(of_nonempty, &[u]);
         let value = self.m.st().apps(f, &[c.ty, inst]);

@@ -1128,7 +1128,7 @@ impl LspSession {
                         interrupt.catch_runtime();
                         Ok(())
                     }
-                    x => Err(crate::meta::Ex::from(x)),
+                    x => Err(x.map_or_else(crate::meta::Runtime::raise, crate::meta::Caught::raise)),
                 }) {
                     if crate::stack::take_exceeded() {
                         extra_diags.push(fatal_header_diagnostic(

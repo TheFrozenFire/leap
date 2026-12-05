@@ -515,7 +515,7 @@ pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reache
 
 pub fn err<T>(s: impl Into<String>) -> R<T> {
     let text: String = s.into();
-    Err(Ex::error(text.into()))
+    Err(Ex::error(text))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

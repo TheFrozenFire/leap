@@ -370,7 +370,7 @@ impl<C: Core> Elab<C> {
         let c = if matches!(c, Context::Command) && self.info_readers > 0 {
             match self.lean_meta_command_info_context() {
                 Some(Ok(context)) => Context::SavedCommand(context),
-                Some(Err(m)) => return Err(crate::meta::Ex::error(m.into())),
+                Some(Err(m)) => return Err(crate::meta::Ex::error(m)),
                 None => c,
             }
         } else {

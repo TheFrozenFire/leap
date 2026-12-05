@@ -1683,7 +1683,7 @@ impl Meta {
     pub fn limit_error(&self, site: &str) -> super::Ex {
         use super::{Runtime, RuntimeLimit};
         if let Some(pending) = super::take_pending() {
-            return pending.into();
+            return pending.raise();
         }
         Runtime::limit(match self.hb.timeout {
             Some(super::Timeout::Synth) | Some(super::Timeout::Core) => RuntimeLimit::Heartbeats,
@@ -1695,7 +1695,7 @@ impl Meta {
                 self.opts.module_name_at_timeout.then_some(site), "maxHeartbeats", self.opts.max_heartbeats),
             Some(super::Timeout::RecDepth) => super::MAX_REC_DEPTH_MESSAGE.into(),
             None => format!("{site}: maximum recursion depth reached"),
-        }).into()
+        }).raise()
     }
 }
 

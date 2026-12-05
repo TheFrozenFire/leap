@@ -243,8 +243,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `logException` of what a `try … catch` caught: a runtime exception goes on.
-    pub(crate) fn log_exception(mut self, ex: Ex) -> R<()> {
-        let caught = ex.into_caught()?;
+    pub(crate) fn log_exception(&mut self, ex: Ex) -> R<()> {
+        let caught = ex.into_caught().map_err(crate::meta::Runtime::raise)?;
         self.log_caught(caught)
     }
 
@@ -253,7 +253,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn log_command_exception(&mut self, ex: Ex) -> R<()> {
         match ex.into_caught() {
             Ok(caught) => self.log_caught(caught),
-            Err(runtime) if runtime.kind() == crate::meta::RuntimeLimit::Interrupt => Err(runtime.into()),
+            Err(runtime) if runtime.kind() == crate::meta::RuntimeLimit::Interrupt => Err(runtime.raise()),
             Err(runtime) => self.log_caught(runtime.report()),
         }
     }
@@ -268,7 +268,7 @@ impl<C: Core> Elab<C> {
             },
             Caught::Postpone => "internal exception: postpone".into(),
             Caught::Stuck => "internal exception: isDefEqStuck".into(),
-            c @ (Caught::Internal(_) | Caught::UnsupportedSyntax) => return Err(c.into()),
+            c @ (Caught::Internal(_) | Caught::UnsupportedSyntax) => return Err(c.raise()),
             Caught::AutoBound(_) => "internal exception: autoBoundImplicit".into(),
         };
         let reference = msg.reference().unwrap_or(self.get_ref()).clone();

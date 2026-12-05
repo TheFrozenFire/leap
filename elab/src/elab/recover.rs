@@ -22,7 +22,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `exceptionToSorry`: `ex` logged, a synthetic `sorry` for the failed elaboration step.
-    pub(crate) fn exception_to_sorry(&mut self, ex: &Ex, expected: Option<Expr>) -> R<Expr> {
+    pub(crate) fn exception_to_sorry(&mut self, ex: Ex, expected: Option<Expr>) -> R<Expr> {
         self.log_exception(ex)?;
         self.mk_synthetic_sorry_for(expected)
     }
@@ -31,7 +31,7 @@ impl<C: Core> Elab<C> {
     /// logged and the term is a `sorry`.
     pub(crate) fn recover_elab_fn(&mut self, r: R<Expr>, expected: Option<Expr>) -> R<Expr> {
         match r {
-            Err(ex) if (ex.is_error() || ex.is_abort_term()) && self.err_to_sorry => self.exception_to_sorry(&ex, expected),
+            Err(ex) if (ex.is_error() || ex.is_abort_term()) && self.err_to_sorry => self.exception_to_sorry(ex, expected),
             r => r,
         }
     }
@@ -61,7 +61,7 @@ impl<C: Core> Elab<C> {
     /// `elabTermEnsuringType`'s recovery of `ensureHasType`'s result `r`.
     pub(crate) fn recover_ensuring(&mut self, stx: &Syntax, r: R<Expr>, expected: Option<Expr>) -> R<Expr> {
         match r {
-            Err(ex) if ex.is_error() && self.err_to_sorry => self.with_ref(stx, |me| me.exception_to_sorry(&ex, expected)),
+            Err(ex) if ex.is_error() && self.err_to_sorry => self.with_ref(stx, |me| me.exception_to_sorry(ex, expected)),
             r => r,
         }
     }

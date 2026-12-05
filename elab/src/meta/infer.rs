@@ -338,7 +338,7 @@ impl Meta {
                 self.assign(m, s);
                 Ok(l)
             }
-            _ => Err(Ex::error("type expected".into())),
+            _ => Err(Ex::error("type expected")),
         }
     }
 

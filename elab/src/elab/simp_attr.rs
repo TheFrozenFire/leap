@@ -121,7 +121,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn const_type(&self, n: Name) -> R<Expr> {
-        self.m.find(n).map(|c| c.ty).ok_or_else(|| Ex::error(format!("unknown constant {}", self.m.st_ref().names.display(n)).into()))
+        self.m.find(n).map(|c| c.ty).ok_or_else(|| Ex::error(format!("unknown constant {}", self.m.st_ref().names.display(n))))
     }
 
     /// `withEqLhsRhs`: `k` on the sides of `ty`'s conclusion, an equation after its binders at all transparency.
@@ -296,7 +296,7 @@ impl<C: Core> Elab<C> {
     /// there is no `←`, otherwise each of its preprocessed forms as an auxiliary lemma `decl._simp_i`; each one's
     /// simp set record.
     pub(super) fn add_simp_theorem(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
-        let c = self.m.find(decl).cloned().ok_or_else(|| Ex::error("unknown constant".into()))?;
+        let c = self.m.find(decl).cloned().ok_or_else(|| Ex::error("unknown constant"))?;
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);
         let preprocess = inv || self.should_preprocess(c.ty)?;

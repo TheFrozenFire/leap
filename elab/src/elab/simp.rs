@@ -741,7 +741,7 @@ impl<C: Core> Elab<C> {
             Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => match ex.into_caught() {
                 Ok(caught) => {
                     self.report_simp_diag(&ctx.stats.diag)?;
-                    Err(caught.into())
+                    Err(caught.raise())
                 }
                 Err(runtime) => {
                     use crate::meta::{msg_data::MsgData, RuntimeLimit};
