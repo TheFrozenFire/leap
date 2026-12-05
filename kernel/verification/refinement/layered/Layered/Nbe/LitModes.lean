@@ -70,6 +70,11 @@ def LitEnv (W : World) (g : LitGate) : CEnv → Prop
   | .mk _ cs => LitCells W g cs
 end
 
+/-- Every row's type, definition value and recursor rule right-hand sides hold no literal of a gated kind. -/
+def LitWorld (W : World) (g : LitGate) : Prop :=
+  ∀ n d, W.decl n = some d → LitTerm W g d.ty ∧ (∀ v hints, d.kind = .Definition v hints → LitTerm W g v) ∧
+    ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, LitTerm W g r.rhs
+
 /-- The locals of a frame hold no literal of a gated kind. -/
 def LitCtx (W : World) (g : LitGate) (Δ : Ctx) : Prop :=
   ∀ lid l, Δ.locals lid = some l → LitVal W g l.ty ∧ ∀ e, l.value = some e → LitTerm W g e
