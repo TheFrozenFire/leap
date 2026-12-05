@@ -285,6 +285,43 @@ theorem quotKind_placed (place : ItemPlaced O φ x y) (rowsS : CutRowsWF id C (s
     refine mem_quotCaptures.mpr ⟨r'', List.mem_append_right _ hr'', ⟨tag, hk''⟩, ?_⟩
     rw [hocc'', capPlaced r hr tag hk₀]
 
+/-! ### The projection-motive invariant along a morphism -/
+
+theorem decorMapHead_comp {ζ ζ' ζ₂ : Sigs} {E : Env ζ} {E' : Env ζ'} {E₂ : Env ζ₂}
+    (r₁ : HeadRen ζ ζ') (r : HeadRen ζ' ζ₂) {ι : IndSig} {η : Head ζ (.inductive ι)}
+    (d : IndBlockDecor E η) :
+    (indBlockDecorMapHead (E₂ := E') r₁ d).mapHead (E₂ := E₂) r = d.mapHead (E₂ := E₂) (r.comp r₁) := by
+  cases d
+  simp only [IndBlockDecor.mapHead, indBlockDecorMapHead, Ctx.mapHead_comp]
+  rfl
+
+/-- The map-stable motive clause moves along a seed-preserving environment map. -/
+theorem mapStable_map {ζ ζ' : Sigs} {E : Env ζ} {E' : Env ζ'} {pre : punitEnv.as ⟶ E.as}
+    {pre' : punitEnv.as ⟶ E'.as} (r₁ : HeadRen ζ ζ') (hM₁ : EnvMap E E' r₁)
+    (hseed₁ : r₁.apply (Head.here.map pre.sigs) = Head.here.map pre'.sigs)
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {d : IndBlockDecor E η}
+    (h : PropProjMotiveOKMapStable E pre η d) :
+    PropProjMotiveOKMapStable E' pre' (r₁.apply η) (indBlockDecorMapHead r₁ d) := by
+  intro ζ₂ E₂ hE₂ pre₂ r hM hseed
+  have := h hE₂ pre₂ (r.comp r₁) (hM.comp hM₁) (by rw [HeadRen.comp_apply, hseed₁, hseed])
+  rw [decorMapHead_comp]
+  exact this
+
+/-- X1, the projection-motive clause. -/
+theorem propProj_placed (step : ExtAt m exts addeds Wt₁ extt m₁)
+    (srcP : PropProjMotiveOKStable Ws₁.E Ws₁.pre Ws₁.indDecor)
+    (oldP : PropProjMotiveOKStable Wt₀.E Wt₀.pre Wt₀.indDecor) :
+    PropProjMotiveOKStable Wt₁.E Wt₁.pre Wt₁.indDecor := by
+  intro ι η d hd
+  rcases step.2.2.1 η with ⟨η₀, rfl⟩ | ⟨ηs, rfl, -⟩
+  · obtain ⟨d₀, hd₀, rfl⟩ := step.2.2.2 η₀ d hd
+    rw [← indBlockDecorMapHead_prefix]
+    exact mapStable_map extt.sigs.toHeadRen (EnvMap.ofPrefix extt) (seed_map extt) (oldP η₀ d₀ hd₀)
+  · change Wt₁.indDecor (m₁.ρ.apply ηs) = some d at hd
+    rw [m₁.decor] at hd
+    obtain ⟨ds, hds, rfl⟩ := Option.map_eq_some_iff.mp hd
+    exact mapStable_map m₁.ρ m₁.env m₁.seed (srcP ηs ds hds)
+
 end Placed
 
 end Leap.ModuleTheory
