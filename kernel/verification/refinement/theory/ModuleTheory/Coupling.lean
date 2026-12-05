@@ -150,9 +150,8 @@ def ItemLookupKeys (index : H → Nat) (C : CaptureData H) : ModuleItem H → Pr
   | .submitted q => ∀ r ∈ q.placed index, C.key r.occ = .physical r.name
   | .replay b => ∀ raw ∈ b.rows, ∀ r, raw.placed index = some r →
       C.key r.occ = if C.qualifiedReplay b then .qualified raw.address else .physical r.name
-  /- A relocated row sits at a receiver placement and is looked up by the receiver's effective key
-  there (physical, qualified or minted), which `C.key` records at that placement. -/
-  | .placedSubmitted _ _ => True
+  | .placedSubmitted q place => ∀ r ∈ (ModuleItem.placedSubmitted q place).rows index,
+      C.key r.occ = .physical r.name
 
 def CutRowsWF (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) : Prop :=
   ((h.rows index).map (·.occ)).Nodup ∧
@@ -164,12 +163,13 @@ def QuotCapturesMatch (C : CaptureData H) (rs : List (PlacedRow H)) : Prop :=
 
 inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
   | fresh (epoch : Nat) : CutWF index C (.fresh epoch)
-  /-- A file base: its rows sit at the acquisition's placements in record order, each looked up by
-  the receiver's effective key at its placement. That they are the decoded records of the
-  acquired bytes, with those keys, is the refinement's equation where the cut is built. -/
+  /-- A file base: its rows sit at the acquisition's placements in record order, under their
+  physical names. That they are the decoded records of the acquired bytes is the refinement's
+  equation where the cut is built. -/
   | fileBase {epoch acquisition : Nat} {rs : List (PlacedRow H)} :
       CutRowsWF index C (.fileBase epoch acquisition rs) →
       (∀ j (hj : j < rs.length), rs[j].occ = ⟨epoch, acquisition, j⟩) →
+      (∀ r ∈ rs, C.key r.occ = .physical r.name) →
       QuotCapturesMatch C rs →
       CutWF index C (.fileBase epoch acquisition rs)
   /-- A thaw: exactly the rows of its producer's well-formed cut, at the producer's placements. -/
