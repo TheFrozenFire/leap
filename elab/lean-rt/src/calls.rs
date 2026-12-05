@@ -2289,6 +2289,246 @@ pub fn set_reducibility_status_core<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl
     rt.call_stub(379, (env, decl_name, status, attr_kind, curr_namespace, ))
 }
 
+/// `Leap.addLocalSimpEntry : Lean.Environment → Lean.Name → Array Leap.RecordEntry → IO (Prod Lean.Environment Nat)`
+#[inline(always)]
+pub fn add_local_simp_entry<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, set: Obj<Name>, entries: Ref<'_, Array<Any>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Prod<Any, Nat>>>> {
+    rt.call_stub(380, (env, set, entries, field3, ))
+}
+
+/// `Leap.aliasEntries : Lean.Name → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn alias_entries<H: Host>(rt: &mut Rt<H>, a: Obj<Name>, t: Obj<Name>, field2: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(381, (a, t, field2, ))
+}
+
+/// `Leap.auxParentProjectionEntries : Lean.Name → Nat → Bool → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn aux_parent_projection_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, num_params: Obj<Nat>, from_class: bool, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(382, (n, num_params, from_class, field3, ))
+}
+
+/// `Leap.classEntries : Lean.Name → Array Nat → Array Nat → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn class_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, out_params: Obj<Array<Nat>>, out_level_params: Obj<Array<Nat>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(383, (n, out_params, out_level_params, field3, ))
+}
+
+/// `Leap.coeEntries : Lean.Name → Nat → Nat → String → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn coe_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, num_args: Obj<Nat>, coercee: Obj<Nat>, type_: Ref<'_, Str>, scope: Obj<Name>, field5: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(384, (n, num_args, coercee, type_, scope, field5, ))
+}
+
+/// `Leap.congrEntries : Lean.Name → Lean.Name → Array Nat → Nat → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn congr_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, f: Obj<Name>, hyps: Obj<Array<Nat>>, priority: Obj<Nat>, scope: Obj<Name>, field5: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(385, (n, f, hyps, priority, scope, field5, ))
+}
+
+/// `Leap.congrKindsEntries : Lean.Environment → Lean.Name → Array String → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn congr_kinds_entries<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>, kinds: Obj<Array<Str>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(386, (env, n, kinds, field3, ))
+}
+
+/// `Leap.customEliminatorEntries : Lean.Name → Bool → Array Lean.Name → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn custom_eliminator_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, induction: bool, type_names: Obj<Array<Name>>, scope: Obj<Name>, field4: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(387, (n, induction, type_names, scope, field4, ))
+}
+
+/// `Leap.declRangeEntries : Lean.Name → Array Nat → Array Nat → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn decl_range_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, range: Ref<'_, Array<Nat>>, selection: Ref<'_, Array<Nat>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(388, (n, range, selection, field3, ))
+}
+
+/// `Leap.defaultInstanceEntries : Lean.Name → Lean.Name → Nat → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn default_instance_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, cls: Obj<Name>, priority: Obj<Nat>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(389, (n, cls, priority, field3, ))
+}
+
+/// `Leap.eqnsEntries : Lean.Name → Array Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn eqns_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, thms: Obj<Array<Name>>, field2: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(390, (n, thms, field2, ))
+}
+
+/// `Leap.eraseLocalSimp : Lean.Environment → Lean.Name → Lean.Name → IO (Prod Lean.Environment Nat)`
+#[inline(always)]
+pub fn erase_local_simp<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, set: Obj<Name>, decl: Obj<Name>, field3: Erased) -> R<Obj<EstOut<Any, Any, Prod<Any, Nat>>>> {
+    rt.call_stub(391, (env, set, decl, field3, ))
+}
+
+/// `Leap.extEntries : Lean.Name → Array Lean.Meta.DiscrTree.Key → Nat → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn ext_entries<H: Host>(rt: &mut Rt<H>, decl: Obj<Name>, keys: Obj<Array<DiscrKey>>, priority: Obj<Nat>, scope: Obj<Name>, field4: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(392, (decl, keys, priority, scope, field4, ))
+}
+
+/// `Leap.extraModUseEntries : Lean.Name → Bool → Bool → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn extra_mod_use_entries<H: Host>(rt: &mut Rt<H>, module: Obj<Name>, is_exported: bool, is_meta: bool, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(393, (module, is_exported, is_meta, field3, ))
+}
+
+/// `Leap.funIndInfoEntries : Lean.Environment → Lean.Name → Lean.Name → Array Bool → Array String → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn fun_ind_info_entries<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>, fun_name: Obj<Name>, level_mask: Obj<Array<Any>>, params: Obj<Array<Str>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(394, (env, n, fun_name, level_mask, params, field5, ))
+}
+
+/// `Leap.grindEntries : Lean.Environment → Lean.Name → Nat → Lean.Name → Bool → Lean.Name → Array Lean.Name → Array Lean.Name → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn grind_entries<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, attr: Obj<Name>, kind: Ref<'_, Nat>, decl: Obj<Name>, eager: bool, proof: Obj<Name>, symbols: Obj<Array<Name>>, level_params: Obj<Array<Name>>, scope: Obj<Name>, field9: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(395, (env, attr, kind, decl, eager, proof, symbols, level_params, scope, field9, ))
+}
+
+/// `Leap.grindSymbolPrioEntries : Lean.Name → Nat → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn grind_symbol_prio_entries<H: Host>(rt: &mut Rt<H>, decl: Obj<Name>, prio: Obj<Nat>, scope: Obj<Name>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(396, (decl, prio, scope, field3, ))
+}
+
+/// `Leap.indirectModUseEntries : Lean.Name → String → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn indirect_mod_use_entries<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, kind: Obj<Str>, field2: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(397, (decl_name, kind, field2, ))
+}
+
+/// `Leap.instanceEntries : Lean.Environment → Lean.Name → Array Lean.Meta.DiscrTree.Key → Nat → Array Nat → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn instance_entries<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>, keys: Obj<Array<DiscrKey>>, priority: Obj<Nat>, synth_order: Obj<Array<Nat>>, scope: Obj<Name>, field6: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(398, (env, n, keys, priority, synth_order, scope, field6, ))
+}
+
+/// `Leap.matcherEntries : Lean.Name → Lean.Meta.Match.MatcherInfo → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn matcher_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, info: Obj<MatcherInfo>, field2: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(399, (n, info, field2, ))
+}
+
+/// `Leap.matcherInfo : Nat → Nat → Array Nat → Array Nat → Array Bool → Bool → Nat → Array Lean.Name → Array Nat → Array (Array Nat) → Lean.Meta.Match.MatcherInfo`
+#[inline(always)]
+pub fn matcher_info<H: Host>(rt: &mut Rt<H>, num_params: Obj<Nat>, num_discrs: Obj<Nat>, alt_fields: Ref<'_, Array<Nat>>, alt_overlaps: Ref<'_, Array<Nat>>, alt_unit_thunks: Ref<'_, Array<Any>>, has_u_elim: bool, u_elim_pos: Obj<Nat>, h_names: Obj<Array<Name>>, overlapped: Ref<'_, Array<Nat>>, overlapping: Ref<'_, Array<Array<Nat>>>) -> R<Obj<MatcherInfo>> {
+    rt.call_stub(400, (num_params, num_discrs, alt_fields, alt_overlaps, alt_unit_thunks, has_u_elim, u_elim_pos, h_names, overlapped, overlapping, ))
+}
+
+/// `Leap.mkKey : Nat → Lean.Name → Nat → Nat → String → Lean.Meta.DiscrTree.Key`
+#[inline(always)]
+pub fn mk_key<H: Host>(rt: &mut Rt<H>, kind: Ref<'_, Nat>, n: Obj<Name>, a: Obj<Nat>, b: Obj<Nat>, s: Obj<Str>) -> R<Obj<DiscrKey>> {
+    rt.call_stub(401, (kind, n, a, b, s, ))
+}
+
+/// `Leap.monotoneEntries : Lean.Name → Array Lean.Meta.DiscrTree.Key → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn monotone_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, keys: Obj<Array<DiscrKey>>, scope: Obj<Name>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(402, (n, keys, scope, field3, ))
+}
+
+/// `Leap.noConfusionEntries : Lean.Name → Nat → Bool → Nat → Nat → Nat → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn no_confusion_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, arity: Obj<Nat>, per_ctor: bool, fields: Obj<Nat>, lhs: Obj<Nat>, rhs: Obj<Nat>, field6: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(403, (n, arity, per_ctor, fields, lhs, rhs, field6, ))
+}
+
+/// `Leap.partialFixpointEntries : Lean.Name → Array Lean.Name → Lean.Expr → Lean.Expr → Array Lean.Name → Lean.Name → Array Nat → Nat → Array Lean.Elab.FixedParamPerm → Array (Array (Array Nat)) → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn partial_fixpoint_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, level_params: Obj<Array<Name>>, type_: Obj<Expr>, value: Obj<Expr>, decl_names: Obj<Array<Name>>, decl_name_non_rec: Obj<Name>, kinds: Obj<Array<Nat>>, num_fixed: Obj<Nat>, perms: Obj<Array<Array<Opt<Nat>>>>, rev_deps: Obj<Array<Array<Array<Nat>>>>, field10: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(404, (n, level_params, type_, value, decl_names, decl_name_non_rec, kinds, num_fixed, perms, rev_deps, field10, ))
+}
+
+/// `Leap.projectionEntries : Lean.Name → Lean.Name → Nat → Nat → Bool → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn projection_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, ctor_name: Obj<Name>, num_params: Obj<Nat>, i: Obj<Nat>, from_class: bool, field5: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(405, (n, ctor_name, num_params, i, from_class, field5, ))
+}
+
+/// `Leap.reducibilityEntries : Lean.Environment → Lean.Name → String → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn reducibility_entries<H: Host>(rt: &mut Rt<H>, env: Ref<'_, Any>, n: Obj<Name>, status: Ref<'_, Str>, scope: Obj<Name>, field4: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(406, (env, n, status, scope, field4, ))
+}
+
+/// `Leap.reflEntries : Lean.Name → Array Lean.Meta.DiscrTree.Key → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn refl_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, keys: Obj<Array<DiscrKey>>, scope: Obj<Name>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(407, (n, keys, scope, field3, ))
+}
+
+/// `Leap.simpThmEntries : Lean.Environment → Lean.Name → Lean.Name → Lean.Name → Array Lean.Name → Array Lean.Meta.DiscrTree.Key → Nat → Bool → Bool → Bool → Bool → Bool → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn simp_thm_entries<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, set: Obj<Name>, thm: Obj<Name>, proof: Obj<Name>, level_params: Obj<Array<Name>>, keys: Obj<Array<DiscrKey>>, priority: Obj<Nat>, post: bool, perm: bool, inv: bool, rfl: bool, backward_rfl: bool, scope: Obj<Name>, field13: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(408, (env, set, thm, proof, level_params, keys, priority, post, perm, inv, rfl, backward_rfl, scope, field13, ))
+}
+
+/// `Leap.simpUnfoldEntries : Lean.Name → Lean.Name → Bool → Array Lean.Name → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn simp_unfold_entries<H: Host>(rt: &mut Rt<H>, set: Obj<Name>, decl: Obj<Name>, with_thms: bool, thms: Obj<Array<Name>>, scope: Obj<Name>, field5: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(409, (set, decl, with_thms, thms, scope, field5, ))
+}
+
+/// `Leap.sparseCasesOnEntries : Lean.Name → Lean.Name → Nat → Nat → Array Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn sparse_cases_on_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, ind_name: Obj<Name>, major_pos: Obj<Nat>, arity: Obj<Nat>, ctors: Obj<Array<Name>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(410, (n, ind_name, major_pos, arity, ctors, field5, ))
+}
+
+/// `Leap.structuralEqnEntries : Lean.Name → Array Lean.Name → Lean.Expr → Lean.Expr → Nat → Array Lean.Name → Nat → Array Lean.Elab.FixedParamPerm → Array (Array (Array Nat)) → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn structural_eqn_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, level_params: Obj<Array<Name>>, type_: Obj<Expr>, value: Obj<Expr>, rec_arg_pos: Obj<Nat>, decl_names: Obj<Array<Name>>, num_fixed: Obj<Nat>, perms: Obj<Array<Array<Opt<Nat>>>>, rev_deps: Obj<Array<Array<Array<Nat>>>>, field9: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(411, (n, level_params, type_, value, rec_arg_pos, decl_names, num_fixed, perms, rev_deps, field9, ))
+}
+
+/// `Leap.structureEntries : Lean.Name → Array Lean.Name → Array Lean.Name → Array Lean.Name → Array Lean.Name → Array String → Array Lean.Name → Array Bool → Array Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn structure_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, field_names: Obj<Array<Name>>, names: Ref<'_, Array<Name>>, proj_fns: Ref<'_, Array<Name>>, subobjects: Ref<'_, Array<Name>>, binder_infos: Ref<'_, Array<Str>>, parent_names: Ref<'_, Array<Name>>, parent_subobjects: Ref<'_, Array<Any>>, parent_proj_fns: Ref<'_, Array<Name>>, field9: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(412, (n, field_names, names, proj_fns, subobjects, binder_infos, parent_names, parent_subobjects, parent_proj_fns, field9, ))
+}
+
+/// `Leap.tagEntries : Nat → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn tag_entries<H: Host>(rt: &mut Rt<H>, kind: Ref<'_, Nat>, n: Obj<Name>, field2: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(413, (kind, n, field2, ))
+}
+
+/// `Leap.unificationHintEntries : Lean.Name → Array Lean.Meta.DiscrTree.Key → Lean.Name → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn unification_hint_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, keys: Obj<Array<DiscrKey>>, scope: Obj<Name>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(414, (n, keys, scope, field3, ))
+}
+
+/// `Leap.wfEqnEntries : Lean.Name → Array Lean.Name → Lean.Expr → Lean.Expr → Array Lean.Name → Lean.Name → Array (Array Lean.Name) → Nat → Array Lean.Elab.FixedParamPerm → Array (Array (Array Nat)) → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn wf_eqn_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, level_params: Obj<Array<Name>>, type_: Obj<Expr>, value: Obj<Expr>, decl_names: Obj<Array<Name>>, decl_name_non_rec: Obj<Name>, var_namess: Obj<Array<Array<Name>>>, num_fixed: Obj<Nat>, perms: Obj<Array<Array<Opt<Nat>>>>, rev_deps: Obj<Array<Array<Array<Nat>>>>, field10: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(415, (n, level_params, type_, value, decl_names, decl_name_non_rec, var_namess, num_fixed, perms, rev_deps, field10, ))
+}
+
+/// `Leap.addLocalInstanceEntry : Lean.Environment → Array Leap.RecordEntry → IO (Prod Lean.Environment Nat)`
+#[inline(always)]
+pub fn add_local_instance_entry<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, entries: Ref<'_, Array<Any>>, field2: Erased) -> R<Obj<EstOut<Any, Any, Prod<Any, Nat>>>> {
+    rt.call_stub(416, (env, entries, field2, ))
+}
+
+/// `Leap.addLocalExtEntry : Lean.Environment → Array Leap.RecordEntry → IO (Prod Lean.Environment Nat)`
+#[inline(always)]
+pub fn add_local_ext_entry<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, entries: Ref<'_, Array<Any>>, field2: Erased) -> R<Obj<EstOut<Any, Any, Prod<Any, Nat>>>> {
+    rt.call_stub(417, (env, entries, field2, ))
+}
+
+/// `Leap.addLocalReducibilityEntry : Lean.Environment → Array Leap.RecordEntry → IO (Prod Lean.Environment Nat)`
+#[inline(always)]
+pub fn add_local_reducibility_entry<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, entries: Ref<'_, Array<Any>>, field2: Erased) -> R<Obj<EstOut<Any, Any, Prod<Any, Nat>>>> {
+    rt.call_stub(418, (env, entries, field2, ))
+}
+
+/// `Leap.keyToString : Lean.Meta.DiscrTree.Key → String`
+#[inline(always)]
+pub fn key_to_string<H: Host>(rt: &mut Rt<H>, field0: Obj<DiscrKey>) -> R<Obj<Str>> {
+    rt.call_stub(419, (field0, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2671,4 +2911,44 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("IO.CancelToken.set", Sig { params: &[<Ref<'static, IOCancelToken> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Lean.addProjectionFnInfo", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <u8 as Param>::PASS, <u8 as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.addLocalSimpEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
+    ("Leap.aliasEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.auxParentProjectionEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.classEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Nat>> as Param>::PASS, <Obj<Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.coeEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Ref<'static, Str> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.congrEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Nat>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.congrKindsEntries", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Str>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.customEliminatorEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.declRangeEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.defaultInstanceEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.eqnsEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.eraseLocalSimp", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
+    ("Leap.extEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<DiscrKey>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.extraModUseEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.funIndInfoEntries", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Obj<Array<Str>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.grindEntries", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.grindSymbolPrioEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.indirectModUseEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.instanceEntries", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<DiscrKey>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Nat>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.matcherEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<MatcherInfo> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.matcherInfo", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <bool as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<Array<Nat>>> as Param>::PASS], result: <Obj<MatcherInfo> as Param>::PASS }),
+    ("Leap.mkKey", Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Str> as Param>::PASS], result: <Obj<DiscrKey> as Param>::PASS }),
+    ("Leap.monotoneEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<DiscrKey>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.noConfusionEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.partialFixpointEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Nat>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Array<Opt<Nat>>>> as Param>::PASS, <Obj<Array<Array<Array<Nat>>>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.projectionEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.reducibilityEntries", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Ref<'static, Str> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.reflEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<DiscrKey>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.simpThmEntries", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Array<DiscrKey>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.simpUnfoldEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.sparseCasesOnEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.structuralEqnEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Array<Opt<Nat>>>> as Param>::PASS, <Obj<Array<Array<Array<Nat>>>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.structureEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Str>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.tagEntries", Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.unificationHintEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<DiscrKey>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.wfEqnEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Array<Name>>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Array<Opt<Nat>>>> as Param>::PASS, <Obj<Array<Array<Array<Nat>>>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.addLocalInstanceEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
+    ("Leap.addLocalExtEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
+    ("Leap.addLocalReducibilityEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
+    ("Leap.keyToString", Sig { params: &[<Obj<DiscrKey> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
 ];
