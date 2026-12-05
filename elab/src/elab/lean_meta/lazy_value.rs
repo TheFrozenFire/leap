@@ -82,20 +82,31 @@ pub(in crate::elab::lean_meta) fn term<C: Core>(h: &mut H<C>, o: Ref) -> Option<
 
 fn decode<C: Core>(h: &mut H<C>, l: &LazyValue) -> Expr {
     let (m, node) = (module(h, l), l.source.1);
-    let (e, rows, inside) = {
+    // A declaration's terms may hold local copies of the value's closed subterms, which a persisted decode would give
+    // a second id that `==` tells apart (omega's atoms): inside one, the value is interned as the declaration's own
+    // terms are, once per declaration.
+    if h.elab_ref().m.st_ref().ex.has_declaration_terms() {
+        let key = l as *const LazyValue as usize;
+        let rewinds = h.elab_ref().m.st_ref().ex.rewinds();
+        if let Some(&(at, e)) = h.exts.lazy_local.get(&key) && at == rewinds {
+            return e;
+        }
+        let e = h.elab_held().m.decode_lazy_expr_local(m, node);
+        h.exts.lazy_local.insert(key, (rewinds, e));
+        h.exts.lazy_values.decoded_in_declaration[l.kind] += 1;
+        return e;
+    }
+    let (e, rows) = {
         let meta = &h.elab_ref().m;
         let st = meta.st_ref();
-        let (before, inside) = (st.ex.persisted_len(), st.ex.local_len() > 0);
+        let before = st.ex.persisted_len();
         let e = meta.env().decode_lazy_expr(st, m, node);
-        (e, meta.st_ref().ex.persisted_len() - before, inside)
+        (e, meta.st_ref().ex.persisted_len() - before)
     };
     let stats = &mut h.exts.lazy_values;
     if rows > 0 {
         stats.decoded[l.kind] += 1;
         stats.rows[l.kind] += rows;
-        if inside {
-            stats.decoded_in_declaration[l.kind] += 1;
-        }
     }
     e
 }

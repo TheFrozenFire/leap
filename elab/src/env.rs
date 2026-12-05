@@ -609,6 +609,15 @@ impl MappedModule {
         sec.decode_const(const_idx as usize, Some(mod_idx), &mut sink, memo)
     }
 
+    /// Expression node `node_idx` interned as the store's own terms are (base, persisted, then the declaration's), with
+    /// a memo of its own: inside a declaration, its closed subterms take the ids the declaration's terms already gave
+    /// them.
+    fn decode_expr_local(&self, node_idx: u32, st: &mut Store) -> Expr {
+        let renamed = rustc_hash::FxHashMap::default();
+        let mut sink = crate::build::const_section::MutStoreSink { st, persist: false, renamed: &renamed };
+        self.section().decode_expr(node_idx, &mut sink, &mut crate::build::const_section::DecodeMemo::default())
+    }
+
     fn decode_expr(&self, node_idx: u32, st: &Store) -> Expr {
         let sec = self.section();
         let mut guard = self.memo.borrow_mut();
@@ -1174,6 +1183,11 @@ impl Env {
         let e = self.decode_lazy_expr(st, mod_idx, node_idx);
         value.set(e);
         e
+    }
+
+    /// Decode an expression node from a mapped module artifact as `st`'s own terms intern (`decode_expr_local`).
+    pub(crate) fn decode_lazy_expr_local(&self, st: &mut Store, mod_idx: u32, node_idx: u32) -> Expr {
+        self.mapped[mod_idx as usize].decode_expr_local(node_idx, st)
     }
 
     /// Decode an expression node from a mapped module artifact into the persistent segment of `st`.

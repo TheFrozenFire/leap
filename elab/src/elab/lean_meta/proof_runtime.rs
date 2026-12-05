@@ -215,6 +215,67 @@ mod tests {
             .unwrap();
     }
 
+    /// A lazy value read inside a declaration whose terms already hold a local copy of it, a closed term neither the
+    /// image nor the persisted store has, is that copy: the same id, not a second, persisted one that `==` tells apart
+    /// (omega's atoms of a goal's term and of a lemma's statement over an unfolded value). Read again in the
+    /// declaration, it is the same term; once the declaration's terms are dropped, a lasting one.
+    #[test]
+    #[ignore = "requires LEAP_PROOF_SNAPSHOT and a matching LeapMeta toolchain image"]
+    fn a_lazy_value_read_in_a_declaration_is_its_own_term() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                use crate::elab::Elab;
+                use crate::meta::Meta as NativeMeta;
+                use super::super::{handles, lazy_value};
+
+                let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
+                super::super::set_imports(&["Lean".into()]);
+                let mut main = Elab::new(crate::load(&snapshot));
+                // `T.w : Nat := Nat.pred (Nat.succ (Nat.pred Nat.zero))`, its value a term of the declaration.
+                let st = &mut main.m.st;
+                let (nat, succ, pred, zero, w) = (st.names.of("Nat"), st.names.of("Nat.succ"), st.names.of("Nat.pred"),
+                    st.names.of("Nat.zero"), st.names.of("T.w"));
+                let ty = st.cnst(nat, &[]);
+                let (succ, pred, zero) = (st.cnst(succ, &[]), st.cnst(pred, &[]), st.cnst(zero, &[]));
+                let inner = st.app(pred, zero);
+                let inner = st.app(succ, inner);
+                let value = st.app(pred, inner);
+                assert!(!main.m.st.ex.is_lasting(value), "the value is a term of the declaration");
+                let c = crate::env::Const { name: w, lparams: vec![], ty, unsafe_: false, kind: crate::env::Kind::Def {
+                    value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false } };
+                let bytes = crate::build::const_section::write(&main.m.st, &[&c], &crate::env::Env::new(Vec::new()));
+                let dir = std::env::temp_dir().join(format!("lazy-value-local-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let path = dir.join("value.section");
+                std::fs::write(&path, &bytes).unwrap();
+                let m = main.m.env.add_mapped_module(crate::env::MappedModule::deferred(path, 0, bytes.len(), [43u8; 32]));
+                let node = main.m.env.decode_shell(&main.m.st, (m, 0)).1.expect("a definition's value node");
+                let root = {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    let root = lazy_value::make(&mut layer.rt.host, (m, node), lazy_value::DEFINITION);
+                    let e = handles::to_expr(&mut layer.rt.host, root.borrow()).unwrap();
+                    assert_eq!(e, value, "the declaration's own term, not a second id of it");
+                    assert_eq!(handles::to_expr(&mut layer.rt.host, root.borrow()).unwrap(), value);
+                    root
+                };
+                // The declaration's terms dropped: the root's term is decoded again, not the dropped one.
+                main.m.st.ex.rewind();
+                {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    let e = handles::to_expr(&mut layer.rt.host, root.borrow()).unwrap();
+                    let st = &layer.rt.elab().m.st;
+                    let head = |t| match st.get(t) { crate::expr::E::App(f, _) => match st.get(f) {
+                        crate::expr::E::Const(n, _) => st.names.display(n), n => format!("{n:?}") }, n => format!("{n:?}") };
+                    assert_eq!(head(e), "Nat.pred");
+                }
+                std::fs::remove_dir_all(&dir).unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     #[test]
     #[ignore = "requires LEAP_PROOF_SNAPSHOT and a matching LeapMeta toolchain image"]
     fn local_context_round_trip_over_mapped_imports() {

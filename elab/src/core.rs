@@ -465,6 +465,8 @@ pub trait Core: 'static {
     /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
     fn undone_mvar(&self, id: u32) -> bool;
     fn undone_lmvar(&self, id: u32) -> bool;
+    /// Expression node `node` of mapped module `m` interned as the store's own terms are (`Env::decode_lazy_expr_local`).
+    fn decode_lazy_expr_local(&mut self, m: u32, node: u32) -> crate::expr::Expr;
     /// `Meta::undone_below`, `Meta::grew_since`.
     fn undone_below(&self, s: &Self::Saved) -> crate::meta::UndoneBelow;
     fn grew_since(&self, s: &Self::Saved, undone: &crate::meta::UndoneBelow) -> bool;
@@ -1550,6 +1552,9 @@ impl Core for Meta {
     }
     fn undone_lmvar(&self, id: u32) -> bool {
         self.undone.1.contains(id)
+    }
+    fn decode_lazy_expr_local(&mut self, m: u32, node: u32) -> crate::expr::Expr {
+        self.env.decode_lazy_expr_local(&mut self.st, m, node)
     }
     fn undone_below(&self, s: &Saved) -> crate::meta::UndoneBelow {
         Meta::undone_below(self, s)
