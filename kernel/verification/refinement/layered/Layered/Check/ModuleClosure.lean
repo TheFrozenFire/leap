@@ -1,0 +1,315 @@
+import Layered.Check.ModuleScope
+import LeapRefinement.Models.Host
+
+/-! # Exact union of the parent closure words -/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Refinement.Models (slice_index_val usize_wrapping_succ_val vec_push_val spec_exists)
+
+namespace Layered.Check
+
+def ClosureHas (closure : Slice U64) (word : Nat) (mask : U64) : Prop :=
+  ∃ bits, closure.val[word]? = some bits ∧ bits.bv &&& mask.bv ≠ 0
+
+private theorem closureHas_at_word {closure : Slice U64} {word : Nat} {value mask : U64}
+    (h : closure.val[word]? = some value) :
+    ClosureHas closure word mask ↔ value.bv &&& mask.bv ≠ 0 := by
+  constructor
+  · rintro ⟨bits, atWord, bit⟩
+    rw [h] at atWord
+    cases Option.some.inj atWord
+    exact bit
+  · exact fun bit => ⟨value, h, bit⟩
+
+private theorem updateClosureHas {before after : Slice U64} {i : Usize} {prev incoming mask : U64}
+    (read : Slice.index_usize before i = ok prev)
+    (update : Slice.update before i (prev ||| incoming) = ok after) (word : Nat) :
+    ClosureHas after word mask ↔
+      ClosureHas before word mask ∨ (word = i.val ∧ incoming.bv &&& mask.bv ≠ 0) := by
+  obtain ⟨bound, hPrev⟩ := slice_index_val read
+  have beforeCell : before.val[i.val]? = some prev := by
+    rw [List.getElem?_eq_getElem bound, hPrev]
+  have updated : after.val = before.val.set i.val (prev ||| incoming) := by
+    unfold Slice.update at update
+    rw [beforeCell] at update
+    cases Result.ok_injective update
+    simp only [Slice.from_val]
+  by_cases same : word = i.val
+  · subst same
+    have afterCell : after.val[i.val]? = some (prev ||| incoming) := by
+      rw [updated, List.getElem?_set_self bound]
+    rw [closureHas_at_word afterCell, closureHas_at_word beforeCell]
+    simp only [true_and]
+    change (prev.bv ||| incoming.bv) &&& mask.bv ≠ 0 ↔
+      prev.bv &&& mask.bv ≠ 0 ∨ incoming.bv &&& mask.bv ≠ 0
+    rw [BitVec.and_or_distrib_right]
+    exact (not_congr BitVec.or_eq_zero_iff).trans not_and_or
+  · simp [ClosureHas, updated, List.getElem?_set_ne (Ne.symm same), same]
+
+private theorem union_closure_loop_has (imported : Slice U64) (word : Nat) (mask : U64) :
+    ∀ (closure after : Slice U64) (i : Usize),
+      parse.views.union_closure_loop imported closure i = ok after →
+      (ClosureHas after word mask ↔ ClosureHas closure word mask ∨
+        (i.val ≤ word ∧ ClosureHas imported word mask)) := by
+  partial_induct parse.views.union_closure_loop
+  intro loop ih closure after i h
+  dsimp only at h
+  by_cases more : i < Slice.len imported
+  · simp only [more, ↓reduceIte] at h
+    obtain ⟨incoming, hIncoming, h⟩ := bind_eq_ok h
+    obtain ⟨prev, hPrev, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨next, hNext, h⟩ := bind_eq_ok h
+    obtain ⟨bound, hWord⟩ := slice_index_val hIncoming
+    have succ := usize_wrapping_succ_val i bound (by scalar_tac)
+    rw [ih next after _ h, updateClosureHas hPrev hNext, succ]
+    by_cases same : word = i.val
+    · subst same
+      have importedCell : imported.val[i.val]? = some incoming := by
+        rw [List.getElem?_eq_getElem bound, hWord]
+      simp [ClosureHas, importedCell]
+    · have threshold : i.val + 1 ≤ word ↔ i.val ≤ word := by omega
+      simp [same, threshold]
+  · simp only [more, ↓reduceIte] at h
+    cases Result.ok_injective h
+    have done : imported.val.length ≤ i.val := by
+      change ¬ i.val < (Slice.len imported).val at more
+      simpa only [Slice.len_val] using Nat.le_of_not_gt more
+    have absent : i.val ≤ word → ¬ ClosureHas imported word mask := by
+      intro taken
+      rw [ClosureHas, List.getElem?_eq_none (done.trans taken)]
+      simp
+    tauto
+
+/-- A bit occurs in the resulting closure exactly when it occurs in either input closure. -/
+theorem union_closure_has {closure imported after : Slice U64}
+    (h : parse.views.union_closure closure imported = ok after) (word : Nat) (mask : U64) :
+    ClosureHas after word mask ↔ ClosureHas closure word mask ∨ ClosureHas imported word mask := by
+  simpa using union_closure_loop_has imported word mask closure after 0#usize h
+
+/-- A successful parent loop visits the imports in order and unions exactly their stored closures. -/
+theorem add_module_loop_parents (imports : Slice U32) (views : parse.views.ModuleViews) (moduleIndex : U32) :
+    ∀ (closure closure' : alloc.vec.Vec U64) (parents parents' : alloc.vec.Vec U32)
+      (i : Usize) (views' : parse.views.ModuleViews),
+      parse.views.ModuleViews.add_module_loop imports views moduleIndex closure parents i =
+        ok (.inr (views', closure', parents')) →
+      ∃ remaining : List (U32 × alloc.vec.Vec U64),
+        views' = views ∧
+        List.Forall₂ (fun key (ord, bits) =>
+          moduleMapGet views.modules key = ok (some ord) ∧
+          storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+            (UScalar.cast .Usize ord) = ok bits) (imports.val.drop i.val) remaining ∧
+        parents'.val = parents.val ++ remaining.map Prod.fst ∧
+        ∀ word mask, ClosureHas closure'.deref word mask ↔
+          ClosureHas closure.deref word mask ∨ ∃ p ∈ remaining, ClosureHas p.2.deref word mask := by
+  partial_induct parse.views.ModuleViews.add_module_loop
+  intro loop ih closure closure' parents parents' i views' h
+  dsimp only at h
+  by_cases more : i < Slice.len imports
+  · simp only [more, ↓reduceIte] at h
+    obtain ⟨parent, hParent, h⟩ := bind_eq_ok h
+    obtain ⟨ordinal, hOrdinal, h⟩ := bind_eq_ok h
+    cases ordinal with
+    | none =>
+      iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+    | some ord =>
+      obtain ⟨parents₁, hPush, h⟩ := bind_eq_ok h
+      simp only [lift, bind_ok] at h
+      obtain ⟨bits, hBits, h⟩ := bind_eq_ok h
+      obtain ⟨merged, hUnion, h⟩ := bind_eq_ok h
+      obtain ⟨remaining, rfl, hLookup, hParents, hClosure⟩ :=
+        ih _ closure' parents₁ parents' _ views' h
+      obtain ⟨bound, hKey⟩ := slice_index_val hParent
+      have succ := usize_wrapping_succ_val i bound (by scalar_tac)
+      refine ⟨(ord, bits) :: remaining, rfl, ?_, ?_, ?_⟩
+      · rw [succ] at hLookup
+        rw [List.drop_eq_getElem_cons bound, ← hKey]
+        exact .cons ⟨hOrdinal, hBits⟩ hLookup
+      · rw [hParents, vec_push_val hPush, List.append_assoc]
+        rfl
+      · intro word mask
+        rw [hClosure word mask]
+        have hMerge := union_closure_has hUnion word mask
+        simp only [ClosureHas, alloc.vec.Vec.deref, Slice.from_val, alloc.vec.Vec.val] at hMerge ⊢
+        rw [hMerge]
+        simp only [List.mem_cons]
+        aesop
+  · simp only [more, ↓reduceIte] at h
+    obtain ⟨rfl, rfl, rfl⟩ := by simpa only [Prod.mk.injEq] using Sum.inr.inj (Result.ok_injective h)
+    have done : imports.val.length ≤ i.val := by
+      change ¬ i.val < (Slice.len imports).val at more
+      simpa only [Slice.len_val] using Nat.le_of_not_gt more
+    refine ⟨[], rfl, ?_, by simp, by simp⟩
+    rw [List.drop_eq_nil_of_le done]
+    exact .nil
+
+structure ModuleRegistration (before after : parse.views.ModuleViews) (moduleIndex : U32)
+    (moduleName : Str) (imports : Slice U32) (ordinal : U32) where
+  parents : alloc.vec.Vec U32
+  closure : alloc.vec.Vec U64
+  nativeIdentity : Option (alloc.sync.Arc Str)
+  storedName : alloc.sync.Arc Str
+  ordinalAtEnd : ordinal.val = before.closures.len.val
+  parentClosures : List (U32 × alloc.vec.Vec U64)
+  orderedImports : List.Forall₂ (fun key (ord, bits) =>
+    moduleMapGet before.modules key = ok (some ord) ∧
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.closures
+        (UScalar.cast .Usize ord) = ok bits) imports.val parentClosures
+  orderedParents : parents.val = parentClosures.map Prod.fst
+  nativeLookup : moduleMapGet before.native_modules moduleIndex = ok nativeIdentity
+  ownedName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from moduleName = ok storedName
+  moduleIndexInsert : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
+    U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 before.modules moduleIndex ordinal =
+      ok after.modules
+  nameInsert : storage.Map.insert
+    (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+    (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+    alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
+    before.ordinals_by_name storedName ordinal = ok after.ordinals_by_name
+  closureAppend : storage.Base.push before.closures closure = ok after.closures
+  identityAppend : storage.Base.push before.identities nativeIdentity = ok after.identities
+  nameAppend : storage.Base.push before.names storedName = ok after.names
+  parentAppend : storage.Base.push before.parents parents = ok after.parents
+  closureBits : ∀ word mask, ClosureHas closure.deref word mask ↔
+    (word = ordinal.val / 64 ∧
+      (((BitVec.ofNat _ 1) <<< (ordinal.val % 64)) &&& mask.bv ≠ 0)) ∨
+    ∃ p ∈ parentClosures, ClosureHas p.2.deref word mask
+
+private theorem seed_closure_bits {closure : alloc.vec.Vec U64} {size index : Usize}
+    {old : U64} {write : U64 → alloc.vec.Vec U64} (bit : U64)
+    (made : alloc.vec.from_elem core.clone.CloneU64 0#u64 size = ok closure)
+    (selected : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U64) closure index =
+      ok (old, write)) :
+    ∀ word mask, ClosureHas (write (old ||| bit)).deref word mask ↔
+      word = index.val ∧ bit.bv &&& mask.bv ≠ 0 := by
+  have filled := alloc.vec.from_elem_spec core.clone.CloneU64 0#u64 size rfl
+  rw [made, WP.spec_ok] at filled
+  rw [alloc.vec.Vec.index_mut_slice_index] at selected
+  unfold alloc.vec.Vec.index_mut_usize at selected
+  obtain ⟨prior, hPrior, hSelected⟩ := bind_eq_ok selected
+  obtain ⟨hOld, hWrite⟩ := Prod.mk.inj (Result.ok_injective hSelected)
+  obtain ⟨bound, hZero⟩ := Leap.Refinement.Models.vec_index_val hPrior
+  have zero : prior = 0#u64 := by
+    have oldAt : closure.val[index.val]? = some prior := by
+      rw [List.getElem?_eq_getElem bound, hZero]
+    rw [filled.1, List.getElem?_replicate] at oldAt
+    split at oldAt
+    · exact (Option.some.inj oldAt).symm
+    · cases oldAt
+  have hOr : (0#u64 ||| bit) = bit := by
+    apply UScalar.eq_of_val_eq
+    exact congrArg BitVec.toNat BitVec.zero_or
+  have written : (write (old ||| bit)).val = (List.replicate size.val 0#u64).set index.val bit := by
+    rw [← hWrite, alloc.vec.Vec.set_val_eq, filled.1, ← hOld, zero, hOr]
+  intro word mask
+  unfold ClosureHas
+  simp only [alloc.vec.Vec.deref, Slice.from_val, written]
+  by_cases same : word = index.val
+  · subst same
+    have hSize : index.val < (List.replicate size.val 0#u64).length := by
+      rw [← filled.1]
+      exact bound
+    rw [List.getElem?_set_self hSize]
+    simp
+  · rw [List.getElem?_set_ne (Ne.symm same), List.getElem?_replicate]
+    split <;> simp [same]
+
+theorem add_module_registration {before after : parse.views.ModuleViews} {moduleIndex : U32}
+    {moduleName : Str} {imports : Slice U32} {ordinal : U32}
+    (h : parse.views.ModuleViews.add_module before moduleIndex moduleName imports = ok (.Ok ordinal, after)) :
+    Nonempty (ModuleRegistration before after moduleIndex moduleName imports ordinal) := by
+  unfold parse.views.ModuleViews.add_module at h
+  obtain ⟨usedIndex, _, h⟩ := bind_eq_ok h
+  cases usedIndex with
+  | true =>
+    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+  | false =>
+    obtain ⟨usedName, _, h⟩ := bind_eq_ok h
+    cases usedName with
+    | true =>
+      iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+    | false =>
+      obtain ⟨len, hLen, h⟩ := bind_eq_ok h
+      obtain ⟨indexResult, hIndex, h⟩ := bind_eq_ok h
+      obtain ⟨ordResult, hOrd, h⟩ := bind_eq_ok h
+      cases ordResult with
+      | Err _ =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+      | Ok ord =>
+        have ordAtEnd : ord.val = before.closures.len.val := by
+          unfold storage.Base.impl.len at hLen
+          rw [← Result.ok_injective hLen] at hIndex
+          obtain ⟨r, hr, bounds⟩ := spec_exists
+            (core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec before.closures.len)
+          rw [hr] at hIndex
+          rw [← Result.ok_injective hIndex] at hOrd
+          by_cases fits : before.closures.len.val ≤ U32.max
+          · obtain ⟨v, rfl, hv⟩ := bounds.1 fits
+            unfold core.result.Result.map_err at hOrd
+            cases Result.ok_injective hOrd
+            exact hv
+          · rw [bounds.2 (by omega)] at hOrd
+            unfold core.result.Result.map_err at hOrd
+            obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
+            cases Result.ok_injective hOrd
+        simp only [lift, bind_ok] at h
+        obtain ⟨words, hWords, h⟩ := bind_eq_ok h
+        obtain ⟨initial, hInitial, h⟩ := bind_eq_ok h
+        obtain ⟨bit, hBit, h⟩ := bind_eq_ok h
+        obtain ⟨word, hWord, h⟩ := bind_eq_ok h
+        obtain ⟨⟨old, put⟩, hPut, h⟩ := bind_eq_ok h
+        obtain ⟨result, hLoop, h⟩ := bind_eq_ok h
+        cases result with
+        | inl _ => cases Result.ok_injective h
+        | inr data =>
+          obtain ⟨view, closure, parents⟩ := data
+          obtain ⟨parentClosures, hView, hLookup, hParents, hClosure⟩ :=
+            add_module_loop_parents imports before moduleIndex _ closure _ parents 0#usize view hLoop
+          dsimp only at h
+          rw [hView] at h
+          obtain ⟨_, hAppendClosure, h⟩ := bind_eq_ok h
+          obtain ⟨nativeIdentity, hNative, h⟩ := bind_eq_ok h
+          obtain ⟨cloned, hCloned, h⟩ := bind_eq_ok h
+          obtain ⟨_, hAppendIdentity, h⟩ := bind_eq_ok h
+          obtain ⟨_, hInsertIndex, h⟩ := bind_eq_ok h
+          obtain ⟨storedName, hOwnedName, h⟩ := bind_eq_ok h
+          simp only [alloc.sync.Arc.clone] at h
+          obtain ⟨_, hInsertName, h⟩ := bind_eq_ok h
+          obtain ⟨_, hAppendName, h⟩ := bind_eq_ok h
+          obtain ⟨_, hAppendParents, h⟩ := bind_eq_ok h
+          obtain ⟨hOrdinal, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          cases core.result.Result.Ok.inj hOrdinal
+          have clonedEq : cloned = nativeIdentity := by
+            cases nativeIdentity <;> simp_all [core.option.OptionShared0T.cloned, core.clone.CloneArc,
+              alloc.sync.Arc.clone]
+          subst cloned
+          have wordAt : word.val = ordinal.val / 64 := by
+            obtain ⟨value, hValue, valueAt⟩ := UScalar.div_spec (UScalar.cast .Usize ordinal)
+              (y := 64#usize) (by decide)
+            cases Result.ok_injective (hValue.symm.trans hWord)
+            have castAt : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
+            have sizeAt : (64#usize).val = 64 := rfl
+            rwa [castAt, sizeAt] at valueAt
+          have bitAt : bit.val = ordinal.val % 64 := by
+            have spec := UScalar.rem_spec ordinal (y := 64#u32) (by decide)
+            rw [hBit, WP.spec_ok] at spec
+            exact spec
+          have shift : (U64.wrapping_shl 1#u64 bit).bv =
+              (BitVec.ofNat _ 1) <<< (ordinal.val % 64) := by
+            rw [U64.wrapping_shl_bv_eq, bitAt, Nat.mod_mod]
+            rfl
+          refine ⟨⟨parents, closure, nativeIdentity, storedName, ordAtEnd, parentClosures, ?_, ?_,
+            hNative, hOwnedName, hInsertIndex, hInsertName, hAppendClosure, hAppendIdentity,
+            hAppendName, hAppendParents, ?_⟩⟩
+          · simpa using hLookup
+          · simpa [alloc.vec.Vec.with_capacity] using hParents
+          · intro i mask
+            rw [hClosure i mask, seed_closure_bits _ hInitial hPut, wordAt, shift]
+
+end Layered.Check

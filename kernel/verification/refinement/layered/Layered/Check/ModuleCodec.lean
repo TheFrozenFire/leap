@@ -1,0 +1,342 @@
+import Kernel.Funs
+import LeapRefinement.EndStatement.ModuleWire
+import LeapRefinement.Models.Host
+
+/-! # Section reader fields at their actual cursor -/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.EndStatement.ModuleWire
+
+namespace Layered.Check.ModuleCodec
+
+def remainingBytes (r : parse.artifact.wire.Reader) : WireBytes :=
+  r.remaining.val.map fun b => UInt8.ofNat b.val
+
+/-- A successful slice lookup selects the head of the suffix at its index. -/
+private theorem slice_drop_head {α : Type} {xs : Slice α} {i : Usize} {item : α}
+    (read : Slice.index_usize xs i = ok item) :
+    xs.val.drop i.val = item :: xs.val.drop (i.val + 1) := by
+  simp only [Slice.index_usize, Slice.getElem?_Usize_eq] at read
+  cases occurrence : xs.val[i.val]? with
+  | none => simp [occurrence] at read
+  | some selected =>
+    simp only [occurrence] at read
+    cases Result.ok_injective read
+    obtain ⟨within, found⟩ := List.getElem?_eq_some_iff.mp occurrence
+    rw [List.drop_eq_getElem_cons within, found]
+
+/-- A successful byte read returns the requested prefix and keeps its complementary suffix. -/
+theorem bytes_split {reader tail : parse.artifact.wire.Reader} {len : Usize} {field : Slice U8}
+    (call : parse.artifact.wire.Reader.bytes reader len = ok (.Ok field, tail)) :
+    len.val ≤ reader.remaining.val.length ∧
+    field.val = reader.remaining.val.take len.val ∧
+    tail.remaining.val = reader.remaining.val.drop len.val := by
+  by_cases truncated : len > Slice.len reader.remaining
+  · simp only [parse.artifact.wire.Reader.bytes, ite_eq_left truncated] at call
+    obtain ⟨_, _, rejected⟩ := bind_eq_ok call
+    have impossible := congrArg Prod.fst (Result.ok_injective rejected)
+    cases impossible
+  · simp only [parse.artifact.wire.Reader.bytes, ite_eq_right truncated] at call
+    obtain ⟨head, foundPrefix, call⟩ := bind_eq_ok call
+    obtain ⟨suffix, foundSuffix, call⟩ := bind_eq_ok call
+    have returned := Result.ok_injective call
+    have prefixEq : head = field := by
+      have same := congrArg Prod.fst returned
+      injection same
+    have suffixEq : suffix = tail.remaining :=
+      congrArg (fun out => out.2.remaining) returned
+    change core.slice.index.SliceIndexRangeToUsizeSlice.index _ _ = ok head at foundPrefix
+    unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at foundPrefix
+    have prefixSpec : len.val ≤ reader.remaining.val.length ∧
+        head.val = reader.remaining.val.take len.val := by
+      split at foundPrefix
+      · rename_i bounded
+        cases Result.ok_injective foundPrefix
+        exact ⟨by scalar_tac, by simp [Slice.from_val, List.slice]⟩
+      · simp at foundPrefix
+    change core.slice.index.SliceIndexRangeFromUsizeSlice.index _ _ = ok suffix at foundSuffix
+    unfold core.slice.index.SliceIndexRangeFromUsizeSlice.index at foundSuffix
+    have suffixSpec : suffix.val = reader.remaining.val.drop len.val := by
+      split at foundSuffix
+      · cases Result.ok_injective foundSuffix
+        exact Slice.getElem!_val_drop _ _
+      · simp at foundSuffix
+    exact ⟨prefixSpec.1, prefixEq ▸ prefixSpec.2, suffixEq ▸ suffixSpec⟩
+
+theorem reader_bytes_fields {r r' : parse.artifact.wire.Reader} {len : Usize} {field : Slice U8}
+    (h : parse.artifact.wire.Reader.bytes r len = ok (.Ok field, r')) :
+    reads (takeBytes len.val) (remainingBytes r) (field.val.map fun b => UInt8.ofNat b.val)
+      (remainingBytes r') := by
+  obtain ⟨bound, hField, hRest⟩ := bytes_split h
+  simp [reads, takeBytes, remainingBytes, bound, hField, hRest, List.map_take, List.map_drop]
+
+private theorem fromLEBytes_value (bytes : List (BitVec 8)) :
+    (BitVec.fromLEBytes bytes).toNat = bytes.foldr (fun b n => b.toNat + 256 * n) 0 := by
+  induction bytes with
+  | nil => rfl
+  | cons b bytes ih =>
+    have width : 8 * bytes.length + 8 ≤ 8 * (b :: bytes).length := by simp [Nat.mul_add]
+    rw [BitVec.fromLEBytes, BitVec.or_comm, ← BitVec.setWidth_append_eq_shiftLeft_setWidth_or,
+      BitVec.toNat_setWidth_of_le width, BitVec.toNat_append_eq_mul_add, ih]
+    simp [Nat.add_comm, Nat.mul_comm]
+
+private theorem word_value (bytes : Array U8 4#usize) :
+    (core.num.U32.from_le_bytes bytes).val =
+      leValue (bytes.val.map fun b => UInt8.ofNat b.val) := by
+  change ((BitVec.fromLEBytes (bytes.val.map U8.bv)).cast (by simp) : BitVec 32).toNat = _
+  rw [BitVec.toNat_cast, fromLEBytes_value]
+  simp only [leValue, List.foldr_map]
+  congr 1
+  funext b n
+  have h : b.val < 256 := b.bv.isLt
+  simp [Nat.mod_eq_of_lt h]
+
+theorem reader_u32_fields {r r' : parse.artifact.wire.Reader} {word : U32}
+    (h : parse.artifact.wire.Reader.u32 r = ok (.Ok word, r')) :
+    reads readU32 (remainingBytes r) word.val (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.u32 at h
+  obtain ⟨⟨result, tail⟩, hBytes, h⟩ := bind_eq_ok h
+  cases result with
+  | Err _ => cases Result.ok_injective h
+  | Ok field =>
+    obtain ⟨b₀, hb₀, h⟩ := bind_eq_ok h
+    obtain ⟨b₁, hb₁, h⟩ := bind_eq_ok h
+    obtain ⟨b₂, hb₂, h⟩ := bind_eq_ok h
+    obtain ⟨b₃, hb₃, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨hWord, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases core.result.Result.Ok.inj hWord
+    obtain ⟨bound, hField, _⟩ := bytes_split hBytes
+    have length : field.val.length = 4 := by
+      rw [hField, List.length_take, Nat.min_eq_left bound]
+      rfl
+    have h₀ : field.val = b₀ :: field.val.drop 1 := by
+      simpa using slice_drop_head hb₀
+    have h₁ : field.val.drop 1 = b₁ :: field.val.drop 2 := slice_drop_head hb₁
+    have h₂ : field.val.drop 2 = b₂ :: field.val.drop 3 := slice_drop_head hb₂
+    have h₃ : field.val.drop 3 = b₃ :: field.val.drop 4 := slice_drop_head hb₃
+    have items : field.val = [b₀, b₁, b₂, b₃] := by
+      rw [h₀, h₁, h₂, h₃, List.drop_eq_nil_of_le length.le]
+    have hTake := reader_bytes_fields hBytes
+    change takeBytes 4 (remainingBytes r) = some (_, remainingBytes tail) at hTake
+    unfold reads readU32
+    simp [hTake, items, word_value, Array.make_val]
+
+theorem reader_byte_fields {r r' : parse.artifact.wire.Reader} {byte : U8}
+    (h : parse.artifact.wire.Reader.byte r = ok (.Ok byte, r')) :
+    reads readByte (remainingBytes r) (UInt8.ofNat byte.val) (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.byte at h
+  obtain ⟨⟨result, tail⟩, hBytes, h⟩ := bind_eq_ok h
+  cases result with
+  | Err _ => cases Result.ok_injective h
+  | Ok field =>
+    obtain ⟨first, hFirst, h⟩ := bind_eq_ok h
+    obtain ⟨hByte, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases core.result.Result.Ok.inj hByte
+    obtain ⟨_, hField, hRest⟩ := bytes_split hBytes
+    have hHead : field.val = [byte] := by
+      have hLen : field.val.length ≤ 1 := by
+        rw [hField, List.length_take]
+        exact Nat.min_le_left _ _
+      have hFirstAndRest := slice_drop_head hFirst
+      change field.val = byte :: field.val.drop 1 at hFirstAndRest
+      simpa only [List.drop_eq_nil_of_le hLen] using hFirstAndRest
+    change field.val = r.remaining.val.take 1 at hField
+    change tail.remaining.val = r.remaining.val.drop 1 at hRest
+    have hAll := List.take_append_drop 1 r.remaining.val
+    rw [← hField, ← hRest] at hAll
+    change readByte (List.map (fun b : U8 => UInt8.ofNat b.val) r.remaining.val) = _
+    rw [← hAll, hHead]
+    rfl
+
+theorem reader_count_fields {r r' : parse.artifact.wire.Reader} {width count : Usize}
+    (positive : 0 < width.val)
+    (h : parse.artifact.wire.Reader.count r width = ok (.Ok count, r')) :
+    reads (readCount width.val) (remainingBytes r) count.val (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.count at h
+  obtain ⟨⟨result, tail⟩, hWord, h⟩ := bind_eq_ok h
+  cases result with
+  | Err _ => cases Result.ok_injective h
+  | Ok word =>
+    simp only [lift, bind_ok] at h
+    obtain ⟨limit, hLimit, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+    · rename_i hBound
+      obtain ⟨hCount, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have hCast := core.result.Result.Ok.inj hCount
+      have hVal : count.val = word.val := by rw [← hCast]; scalar_tac
+      obtain ⟨quotient, hQuotient, hQuotientVal⟩ :=
+        UScalar.div_spec (Slice.len tail.remaining) (y := width) (by scalar_tac)
+      have hLimitVal : limit.val = tail.remaining.val.length / width.val := by
+        cases Result.ok_injective (hQuotient.symm.trans hLimit)
+        simpa only [Slice.len_val] using hQuotientVal
+      rw [hCast] at hBound
+      have bound : word.val ≤ (remainingBytes tail).length / width.val := by
+        rw [← hVal, remainingBytes, List.length_map, ← hLimitVal]
+        exact Nat.le_of_not_gt (fun h => hBound (show limit < count from h))
+      have hRead := reader_u32_fields hWord
+      change readU32 (remainingBytes r) = some (word.val, remainingBytes tail) at hRead
+      simp [reads, readCount, hRead, positive, bound, hVal]
+
+theorem reader_end_fields {r : parse.artifact.wire.Reader}
+    (h : parse.artifact.wire.Reader.end r = ok (.Ok ())) :
+    remainingBytes r = [] := by
+  unfold parse.artifact.wire.Reader.end at h
+  obtain ⟨empty, hEmpty, h⟩ := bind_eq_ok h
+  cases empty with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+  | true =>
+    have hLength : r.remaining.val.length = 0 := by
+      simpa [core.slice.Slice.is_empty, Slice.len] using hEmpty
+    simp [remainingBytes, List.length_eq_zero_iff.mp hLength]
+
+theorem reader_flag_fields {r r' : parse.artifact.wire.Reader} {flag : Bool}
+    (h : parse.artifact.wire.Reader.flag r = ok (.Ok flag, r')) :
+    reads readFlag (remainingBytes r) flag (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.flag at h
+  obtain ⟨⟨field, tail⟩, hByte, h⟩ := bind_eq_ok h
+  cases field with
+  | Err _ => cases Result.ok_injective h
+  | Ok byte =>
+    have hRead := reader_byte_fields hByte
+    change readByte (remainingBytes r) = some (UInt8.ofNat byte.val, remainingBytes tail) at hRead
+    change (match byte with
+      | 0#uscalar => ok (core.result.Result.Ok false, tail)
+      | 1#uscalar => ok (core.result.Result.Ok true, tail)
+      | _ => _) = _ at h
+    simp only [reads, readFlag, Bind.bind, StateT.bind]
+    split at h
+    · obtain ⟨hFlag, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases core.result.Result.Ok.inj hFlag
+      rw [hRead]
+      rfl
+    · obtain ⟨hFlag, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases core.result.Result.Ok.inj hFlag
+      rw [hRead]
+      rfl
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+
+theorem reader_blob_fields {r r' : parse.artifact.wire.Reader} {field : Slice U8}
+    (h : parse.artifact.wire.Reader.blob r = ok (.Ok field, r')) :
+    reads (do let size ← readCount 1; takeBytes size)
+      (remainingBytes r) (field.val.map fun b => UInt8.ofNat b.val) (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.blob at h
+  obtain ⟨⟨size, tail⟩, hSize, h⟩ := bind_eq_ok h
+  cases size with
+  | Err _ => cases Result.ok_injective h
+  | Ok size =>
+    have hCount := reader_count_fields (by decide : 0 < (1#usize).val) hSize
+    have hBytes := reader_bytes_fields h
+    change readCount 1 (remainingBytes r) = some (size.val, remainingBytes tail) at hCount
+    change takeBytes size.val (remainingBytes tail) =
+      some (field.val.map fun b => UInt8.ofNat b.val, remainingBytes r') at hBytes
+    change (do let (size, tail) ← readCount 1 (remainingBytes r); takeBytes size tail) = _
+    simp [hCount, hBytes]
+
+theorem reader_row_fields {r r' : parse.artifact.wire.Reader} {v : parse.artifact.wire.Row}
+    (h : parse.artifact.wire.Reader.row r = ok (.Ok v, r')) :
+    reads readRawRow (remainingBytes r) (v.slot.val, v.index.val) (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.row at h
+  obtain ⟨⟨first, middle⟩, hFirst, h⟩ := bind_eq_ok h
+  cases first with
+  | Err _ => cases Result.ok_injective h
+  | Ok slot =>
+    obtain ⟨⟨second, tail⟩, hSecond, h⟩ := bind_eq_ok h
+    cases second with
+    | Err _ => cases Result.ok_injective h
+    | Ok index =>
+      obtain ⟨hRow, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases core.result.Result.Ok.inj hRow
+      have hSlot := reader_u32_fields hFirst
+      have hIndex := reader_u32_fields hSecond
+      simp only [reads] at hSlot hIndex
+      change (do
+        let (s, mid) ← readU32 (remainingBytes r)
+        let (i, rest) ← readU32 mid
+        pure ((s, i), rest)) = _
+      simp [hSlot, hIndex]
+
+theorem append_bytes {before after : alloc.vec.Vec U8} {payload : Slice U8}
+    (extended : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 before payload = ok after) :
+    after.val = before.val ++ payload.val := by
+  unfold alloc.vec.Vec.extend_from_slice at extended
+  split at extended
+  · obtain ⟨_, copied, extended⟩ := bind_eq_ok extended
+    have clone := List.clone_spec (clone := core.clone.CloneU8.clone)
+      (l := payload.val) (by intros; rfl)
+    rw [copied, WP.spec_ok] at clone
+    cases Result.ok_injective extended
+    simp only [alloc.vec.Vec.from_val, clone.1]
+  · simp at extended
+
+theorem write_u32_bytes {before after : parse.artifact.wire.Writer} {word : U32}
+    (call : parse.artifact.wire.Writer.u32 before word = ok after) :
+    after.bytes.val = before.bytes.val ++ (core.num.U32.to_le_bytes word).val := by
+  simp only [parse.artifact.wire.Writer.u32, lift, Aeneas.Std.bind_ok] at call
+  obtain ⟨_, extended, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  simpa only [Array.to_slice, Slice.from_val] using append_bytes extended
+
+/-- A row appends two consecutive little-endian words. -/
+theorem write_row_bytes {before after : parse.artifact.wire.Writer} {row : parse.artifact.wire.Row}
+    (call : before.row row = ok after) :
+    after.bytes.val = before.bytes.val ++ ((core.num.U32.to_le_bytes row.slot).val ++
+      (core.num.U32.to_le_bytes row.index).val) := by
+  unfold parse.artifact.wire.Writer.row at call
+  obtain ⟨middle, slot, index⟩ := bind_eq_ok call
+  rw [write_u32_bytes index, write_u32_bytes slot, List.append_assoc]
+
+private theorem canonical_word_value (word : U32) :
+    leValue ((core.num.U32.to_le_bytes word).val.map fun b => UInt8.ofNat b.val) = word.val := by
+  let encoded := core.num.U32.to_le_bytes word
+  have readback : core.num.U32.from_le_bytes encoded = word := by
+    apply U32.bv_eq_imp_eq
+    have octets : List.map U8.bv encoded.val = word.bv.toLEBytes := by
+      simp only [encoded, core.num.U32.to_le_bytes, Aeneas.Std.Array.from_val, List.map_map]
+      change List.map id _ = _
+      exact List.map_id _
+    apply BitVec.eq_of_toNat_eq
+    change (BitVec.fromLEBytes (List.map U8.bv encoded.val)).toNat = word.bv.toNat
+    rw [octets, BitVec.fromLEBytes_toLEBytes (by decide : 32 % 8 = 0), BitVec.toNat_cast]
+  exact (word_value encoded).symm.trans (congrArg UScalar.val readback)
+
+private theorem canonical_word_reads (word : U32) (suffix : WireBytes) :
+    reads readU32 (((core.num.U32.to_le_bytes word).val.map fun b => UInt8.ofNat b.val) ++ suffix)
+      word.val suffix := by
+  let bytes := (core.num.U32.to_le_bytes word).val.map fun b => UInt8.ofNat b.val
+  have length : bytes.length = 4 := by simp [bytes]
+  have bound : 4 ≤ (bytes ++ suffix).length := by simp [length]
+  change readU32 (bytes ++ suffix) = _
+  unfold readU32 takeBytes
+  simp only [bound, ↓reduceIte]
+  rw [← length, List.take_left, List.drop_left]
+  simp [bytes, canonical_word_value]
+
+def writerBytes (w : parse.artifact.wire.Writer) : WireBytes :=
+  w.bytes.val.map fun b => UInt8.ofNat b.val
+
+theorem writer_row_fields {w w' : parse.artifact.wire.Writer} {row : parse.artifact.wire.Row}
+    (h : parse.artifact.wire.Writer.row w row = ok w') (suffix : WireBytes) :
+    reads readRawRow ((writerBytes w').drop (writerBytes w).length ++ suffix)
+      (row.slot.val, row.index.val) suffix := by
+  simp only [writerBytes, write_row_bytes h, List.map_append, List.drop_left, List.append_assoc]
+  let indexBytes := (core.num.U32.to_le_bytes row.index).val.map fun b => UInt8.ofNat b.val
+  have hSlot := canonical_word_reads row.slot (indexBytes ++ suffix)
+  have hIndex := canonical_word_reads row.index suffix
+  simp only [reads] at hSlot hIndex
+  change (do
+    let (slot, mid) ← readU32
+      (((core.num.U32.to_le_bytes row.slot).val.map fun (b : U8) => UInt8.ofNat b.val) ++ (indexBytes ++ suffix))
+    let (index, rest) ← readU32 mid
+    pure ((slot, index), rest)) = _
+  simp [hSlot, hIndex, indexBytes]
+
+end Layered.Check.ModuleCodec
