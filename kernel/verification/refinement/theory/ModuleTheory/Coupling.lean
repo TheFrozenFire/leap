@@ -34,19 +34,45 @@ structure CaptureData (H : Type) where
   key : Placement → CapKey
   qualifiedReplay : ReplayBlock H → Bool
   capture : Placement → ReadSite H → Capture H
+  captureKey : ∀ o site k row, (capture o site).row k = some row → key row.occurrence = k
   provisional : Placement → Nat → Nat → Placement → Bool
   quotDisplay : Placement → Option (QuotDisplay H)
   quotient : Placement → QuotCapture
 
 variable {H : Type}
 
+noncomputable def inScopeAt (index : H → Nat) (C : CaptureData H) (h : ModuleCut H)
+    (o : Placement) (site : ReadSite H) (p : Placement) : Bool :=
+  ((h.rows index).map (·.occ)).contains p ||
+    match site with
+    | .package stage operand => C.provisional o stage operand p
+    | _ => false
+
 noncomputable def capAt (index : H → Nat) (C : CaptureData H) (h : ModuleCut H)
     (o : Placement) (site : ReadSite H) : Capture H :=
-  (C.capture o site).restrict fun p =>
-    ((h.rows index).map (·.occ)).contains p ||
-      match site with
-      | .package stage operand => C.provisional o stage operand p
-      | _ => false
+  (C.capture o site).restrict (inScopeAt index C h o site)
+
+theorem inScopeAt_mono (index : H → Nat) (C : CaptureData H) {s t : ModuleCut H}
+    (sub : Sub s t) (o : Placement) (site : ReadSite H) (p : Placement)
+    (hp : inScopeAt index C s o site p) : inScopeAt index C t o site p := by
+  simp only [inScopeAt, Bool.or_eq_true, List.contains_iff_mem] at hp ⊢
+  rcases hp with h | provisional
+  · obtain ⟨r, hr, ho⟩ := List.mem_map.mp h
+    exact .inl (List.mem_map.mpr ⟨r, sub.rows_subset index hr, ho⟩)
+  · exact .inr provisional
+
+theorem capAt_keep (index : H → Nat) (C : CaptureData H) {small large : ModuleCut H}
+    (sub : Sub small large) (o : Placement) (site : ReadSite H)
+    (operands : List H) (spellings : List Lean.Name)
+    (refs : ∀ n ∈ operands, ∀ p, resolveAt (C.capture o site) n = some p →
+      inScopeAt index C small o site p)
+    (support : ∀ s ∈ spellings, ∀ p, supportAt (C.capture o site) s = some p →
+      inScopeAt index C small o site p) :
+    (∀ n ∈ operands, resolveAt (capAt index C small o site) n =
+      resolveAt (capAt index C large o site) n) ∧
+    (∀ s ∈ spellings, supportAt (capAt index C small o site) s =
+      supportAt (capAt index C large o site) s) :=
+  capture_keep (C.capture o site) _ _ (inScopeAt_mono index C sub o site) operands spellings refs support
 
 def quotCaptureTag : KQuotKind → String
   | .type => "type"
@@ -62,8 +88,21 @@ noncomputable def ModuleCut.quotCaptures (index : H → Nat) (C : CaptureData H)
     | .quotient _ => some (C.quotient r.occ)
     | _ => none
 
+theorem ModuleCut.quotCaptures_subset (index : H → Nat) (C : CaptureData H)
+    {s t : ModuleCut H} (sub : Sub s t) :
+    s.quotCaptures index C ⊆ t.quotCaptures index C := by
+  intro q hq
+  obtain ⟨r, hr, hq⟩ := List.mem_filterMap.mp hq
+  exact List.mem_filterMap.mpr ⟨r, sub.rows_subset index hr, hq⟩
+
 def QuotUniqueAt (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) : Prop :=
   QuotUnique (h.quotCaptures index C)
+
+theorem QuotUniqueAt.of_sub (index : H → Nat) (C : CaptureData H) {s t : ModuleCut H}
+    (sub : Sub s t) (ht : QuotUniqueAt index C t) : QuotUniqueAt index C s := by
+  intro c hc d hd o hk hf hf'
+  have keep := ModuleCut.quotCaptures_subset index C sub
+  exact ht c (keep hc) d (keep hd) o hk hf hf'
 
 /-- The check decodes the recorded display, while the installed single-row
 shape keeps the actual key used by the introduction. -/
@@ -72,12 +111,15 @@ def QuotDisplayOK (index : H → Nat) (d : QuotDisplay H) (name : H)
   d.input = name ∧ (d.root = false → d.display = name) ∧
     NameDenotes index d.cells.key d.display (quotName kind)
 
-def ModuleRecordShape (index : H → Nat) (C : CaptureData H) (q : RecordView H) : Prop :=
+/-- The display check attached to an accepted physical quotient submission. -/
+def QuotDisplayAt (index : H → Nat) (C : CaptureData H) (q : RecordView H)
+    (sig : SignatureView H) (kind : Export.QuotKind) : Prop :=
+  ∃ display, C.quotDisplay ⟨q.epoch, q.eventIdx, 0⟩ = some display ∧
+    QuotDisplayOK index display sig.name kind
+
+def ModuleRecordShape (index : H → Nat) (q : RecordView H) : Prop :=
   match q.submittedSafe, q.submitted with
-  | true, .quotient sig kind =>
-    SingleRowShape index q sig (· = .quotient (quotTag kind)) ∧
-      ∃ display, C.quotDisplay ⟨q.epoch, q.eventIdx, 0⟩ = some display ∧
-        QuotDisplayOK index display sig.name kind
+  | true, .quotient sig kind => SingleRowShape index q sig (· = .quotient (quotTag kind))
   | _, _ => RecordShape index q
 
 def ItemLookupKeys (index : H → Nat) (C : CaptureData H) : ModuleItem H → Prop
@@ -115,7 +157,7 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       (q.placed index).length = q.rows.length →
       CellsLe q.before q.after →
       (∀ r ∈ h.rows index, CellsLe r.cells q.before) →
-      ModuleRecordShape index C q →
+      ModuleRecordShape index q →
       QuotCapturesMatch C (q.placed index) →
       CutWF index C (h.push (.submitted q))
   | replay {h : ModuleCut H} {b : ReplayBlock H} :
