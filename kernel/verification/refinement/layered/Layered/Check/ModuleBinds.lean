@@ -1,4 +1,4 @@
-import Layered.Check.ModuleCodec
+import Layered.Check.ModuleManifest
 import LeapRefinement.Models.Host
 
 /-! # Successful section publication and acquisition binds -/
@@ -334,5 +334,38 @@ theorem reader_binds {H : Type} {inst : parse.artifact.SectionHasher H} {hasher 
   · simp only [decide_eq_true hExpected, ↓reduceIte] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
+
+open Leap.EndStatement.ModuleWire in
+/-- The original acquisition bytes contain the manifest whose sparse vector feeds the replay tables. -/
+theorem ReaderBinds.manifest_fields {H : Type}
+    {inst : parse.artifact.SectionHasher H} {hasher : H} {before after : parse.Input}
+    {arg : parse.artifact.Module} {bytes : Slice U8} {expected : Array U8 32#usize}
+    {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag) :
+    ∃ (records : Manifest) (refs : List SparseRef),
+      reads (do let hd ← readManifestPrefix; let sparse ← readVec 36 readDependency;
+                pure { hd with sparse }) (bytes.val.map fun b => UInt8.ofNat b.val)
+        records (remainingBytes call.replay.refsTail) ∧
+      Leap.EndStatement.strToUTF8? arg.name = some records.name ∧
+      records.toolchain.toArray = (arg.toolchain.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
+      records.tag = provenanceView tag ∧
+      List.Forall₂ DirectRefAt call.imports.modules.deref.val records.direct ∧
+      records.sparse = refs.map Prod.fst ∧
+      call.replay.imported.val = refs.map (fun ref => (alloc.sync.Arc.deref ref.2.2).rows) ∧
+      (refs.map (·.2.1)).Nodup ∧ ∀ ref ∈ refs, SparseRefAt call.opened arg.index arg.toolchain ref := by
+  obtain ⟨manifest, prefixRead, nameRead, toolchain, provenance, _, direct⟩ := read_manifest_fields call.manifest
+  obtain ⟨refs, sparse, installed, distinct, lookup⟩ := read_references_fields call.replay.readRefs
+  have initialized := call.initReader
+  change ok {remaining := bytes} = ok call.start at initialized
+  have startBytes := congrArg remainingBytes (Result.ok_injective initialized)
+  change bytes.val.map (fun b => UInt8.ofNat b.val) = remainingBytes call.start at startBytes
+  have imported : call.replay.imported.val = refs.map (fun ref => (alloc.sync.Arc.deref ref.2.2).rows) := by
+    rw [call.replay.importedRows, installed, List.map_map]
+    rfl
+  refine ⟨{ manifest with sparse := refs.map Prod.fst }, refs, ?_, nameRead, toolchain,
+    provenance, direct, rfl, imported, distinct, lookup⟩
+  simp only [reads] at prefixRead sparse ⊢
+  simp only [startBytes, Bind.bind, StateT.bind, prefixRead, Option.bind_some, sparse]
+  rfl
 
 end Layered.Check.ModuleCodec
