@@ -29,7 +29,7 @@ namespace Layered.Check
 theorem QuotePost.with_budget {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     (h : QuotePost rows G Δ en en' G') (b : limits.Budget) : QuotePost rows G Δ en { en' with budget := b } G' := by
   have hW : engineWorld { en' with budget := b } = engineWorld en' := engineWorld_congr rfl rfl rfl rfl
-  refine ⟨?_, h.outer.with_budget b, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.locals, h.d, ?_, h.meta⟩
+  refine ⟨?_, h.outer.with_budget b, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.locals, h.d, ?_, h.meta, h.generation⟩
   · rw [hW]; exact h.inv.with_budget b
   · rw [hW]; exact h.wx
 
@@ -154,7 +154,7 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
           simp at hk)
       have hq2 : QuotePost rows G1 Δ en1 { en1 with t := t', locals := lv, local_binders := lb } G1 :=
         ⟨hinv2, ho2, .refl _, .refl _ _, hxt, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl, ⟨_, hlv⟩, rfl,
-          hX2, rfl⟩
+          hX2, rfl, rfl⟩
       have hq := (QuotePost.of_engine ho hp1).trans hq2
       refine ⟨x, ?_, ?_, hst, ?_, ?_, hcell, hp1.sameEnv, hp1.sameSynContext, hp1.sameKnown, rfl,
         G1, hq, hmeta1, τ, hR.mono hq.wx (fun _ _ _ h => h)⟩

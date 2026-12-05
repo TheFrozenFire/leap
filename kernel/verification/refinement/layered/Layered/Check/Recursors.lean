@@ -326,7 +326,7 @@ theorem scope_write_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Ter
       rw [hmeta] at hk
       simp at hk)
   exact ⟨hinv', ho', .refl _, .refl _ _, hx, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl,
-    ⟨[], by simp⟩, rfl, hX, rfl⟩
+    ⟨[], by simp⟩, rfl, hX, rfl, rfl⟩
 
 theorem apps_nil {t t' : term.Terms} {f i : U32} {args : Slice U32} (hargs : args.val = [])
     (h : term.Terms.apps t f args = ok (i, t')) : t' = t ∧ i = f := by
