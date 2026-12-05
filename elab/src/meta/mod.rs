@@ -94,6 +94,26 @@ struct ErrBody {
     kept_on_partial_syntax: bool,
     /// Whether the message has the macro stack it was thrown under (`addMacroStack`, under `pp.macroStack`).
     macro_stack: bool,
+    /// The limit of a runtime exception the engine raises, as Lean's `throwMaxRecDepthAt` and `throwMaxHeartbeat` do.
+    runtime: Option<RuntimeLimit>,
+}
+
+/// A limit whose exception Lean's runtime raises (`Exception.isRuntime`): its message is tagged with the limit's name,
+/// so that only `tryCatchRuntimeEx` catches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeLimit {
+    RecDepth,
+    Heartbeats,
+}
+
+impl RuntimeLimit {
+    /// The tag of the exception's message.
+    pub fn tag(self) -> &'static str {
+        match self {
+            RuntimeLimit::RecDepth => "runtime.maxRecDepth",
+            RuntimeLimit::Heartbeats => "runtime.maxHeartbeats",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -437,7 +457,7 @@ impl ErrMsg {
     /// The exception Lean code threw at `reference` with message `data`, whose text is `text` when the boundary
     /// formatted it (a runtime error's, which native code tells by its text), else formatted when first read.
     pub(crate) fn thrown(reference: crate::syntax::Syntax, data: crate::elab::lean_meta::StructuredMessage, text: Option<String>) -> Self {
-        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false };
+        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false, runtime: None };
         ErrMsg(Box::new(body))
     }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
@@ -454,7 +474,16 @@ impl ErrMsg {
     }
     /// The message `text` whose structure is the context-free throw `msg`, made when observed.
     pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false, runtime: None }))
+    }
+    /// The runtime exception of `limit` with message `text`.
+    pub(crate) fn runtime(limit: RuntimeLimit, text: String) -> Self {
+        let mut msg = ErrMsg::from(text);
+        msg.0.runtime = Some(limit);
+        msg
+    }
+    pub(crate) fn runtime_limit(&self) -> Option<RuntimeLimit> {
+        self.0.runtime
     }
     pub(crate) fn deferred(&self) -> Option<&Msg> {
         self.0.deferred.as_ref()
@@ -489,7 +518,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false, runtime: None }))
     }
 }
 
@@ -2019,8 +2048,7 @@ impl Meta {
             realization_parent: None,
             data_names: 0,
         };
-        m.st.lv.checkpoint();
-        m.st.ex.set_checkpoint();
+        m.st.set_checkpoint();
         m
     }
 
@@ -3344,7 +3372,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0, work: 0, nodes: 0 },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.made_len(), charged: 0, work: 0, nodes: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,

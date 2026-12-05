@@ -1470,6 +1470,10 @@ impl<T> Obj<T> {
     pub unsafe fn cast<U>(self) -> Obj<U> {
         Obj(self.into_raw(), std::marker::PhantomData)
     }
+    /// [`mark_persistent`] this value and everything it reaches.
+    pub fn mark_persistent(&self) {
+        mark_persistent(self.0)
+    }
 }
 
 impl<T> Drop for Obj<T> {
