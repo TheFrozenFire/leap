@@ -103,6 +103,8 @@ def decodeMeta (b : ByteArray) (d : Directory) (i : Nat) : Option WireMeta := do
     let m1 ← idx m 1
     let m2 ← idx m 2
     if m2 / 2 ^ 33 ≠ 0 then none
+    -- `Meta::new` requires the all-variables mask on a long bound.
+    if m0 ≥ 2 ^ 16 - 1 ∧ m1 ≠ 2 ^ 64 - 1 then none
     pure ⟨m0, m1, m2 % 2 ^ 32, m2 / 2 ^ 32 ≠ 0⟩
 where
   u64Slice3 (start : Nat) : Option (List Nat) :=
