@@ -178,6 +178,54 @@ inductive BlockWrites {H : Type} (inst : parse.artifact.SectionHasher H)
       BlockWrites inst input module hasher encoder directory payload known addresses
         (block :: blocks) final outputDirectory outputPayload outputAddresses
 
+/-- A successful block write emits the group, the member count and the block
+digest before it enters the member and payload loop. -/
+theorem write_block_header {input : parse.Input} {names : Slice U32}
+    {address : Array U8 32#usize} {encoder final : parse.artifact.arena.Encoder}
+    {directory payload outputDirectory outputPayload : parse.artifact.wire.Writer}
+    (call : parse.artifact.decls.write_block input names address encoder directory payload =
+      ok (.Ok (), final, outputDirectory, outputPayload)) :
+    ∃ (first : U32) (row : env.Decl) (kind : env.Kind) (group : parse.artifact.decls.Group)
+      (tag : U8) (tagEnd countEnd : parse.artifact.wire.Writer) (header : alloc.vec.Vec U8)
+      (earlier : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global),
+      Slice.index_usize names 0#usize = ok first ∧
+      env.Environment.get input.env first = ok (.Ok row) ∧
+      IScalar.hcast .U8 (parse.artifact.decls.Group.read_discriminant group) = tag ∧
+      directory.byte tag = ok tagEnd ∧
+      tagEnd.count (Slice.len names) = ok (.Ok (), countEnd) ∧
+      header.val = countEnd.bytes.val ++ address.val ∧
+      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+        U32 Usize rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = ok earlier ∧
+      ∃ result, parse.artifact.decls.write_block_loop names input encoder { bytes := header } payload
+        { row with kind } group earlier 0#usize first encoder.input = ok result ∧
+        (match result with
+        | .inl stopped => ok stopped
+        | .inr returned => ok (.Ok (), returned.1, returned.2.1, returned.2.2)) =
+          ok (.Ok (), final, outputDirectory, outputPayload) := by
+  unfold parse.artifact.decls.write_block at call
+  obtain ⟨first, selected, call⟩ := bind_eq_ok call
+  obtain ⟨status, fetched, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err => cases Result.ok_injective call
+  | Ok row =>
+    try dsimp! only at call
+    obtain ⟨⟨kind, _⟩, _, call⟩ := bind_eq_ok call
+    try dsimp! only at call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨group, _, call⟩ := bind_eq_ok call
+    simp only [lift, bind_ok] at call
+    obtain ⟨tagEnd, wroteTag, call⟩ := bind_eq_ok call
+    obtain ⟨⟨countStatus, countEnd⟩, wroteCount, call⟩ := bind_eq_ok call
+    cases countStatus with
+    | Err err => cases Result.ok_injective call
+    | Ok _ =>
+      obtain ⟨header, appended, call⟩ := bind_eq_ok call
+      obtain ⟨earlier, initialized, call⟩ := bind_eq_ok call
+      obtain ⟨result, loop, recorded⟩ := bind_eq_ok call
+      exact ⟨first, row, kind, group, _, tagEnd, countEnd, header, earlier, selected, fetched, rfl,
+        wroteTag, wroteCount, by simpa only [Array.to_slice, Slice.from_val] using append_bytes appended,
+        initialized, result, loop, recorded⟩
+
 /-- The order of block hashes and their member addresses in the returned vector. -/
 inductive BlockAddressOrder : List (alloc.vec.Vec U32) → List BlockAddress → Prop
   | nil : BlockAddressOrder [] []
@@ -224,6 +272,81 @@ def SectionBytesAssembly {H : Type} (inst : parse.artifact.SectionHasher H)
     alloc.vec.Vec.extend_from_slice core.clone.CloneU8 terms.bytes payload.bytes.deref =
       ok built.bytes ∧
     inst.hash hasher built.bytes.deref = ok built.hash
+
+private theorem write_table_bytes {encoder : parse.artifact.arena.Encoder}
+    {start final : parse.artifact.wire.Writer}
+    (call : encoder.write_tables start = ok (.Ok (), final)) :
+    ∃ names levels : U32,
+      names.val = encoder.rows.names.val.length ∧ levels.val = encoder.rows.levels.val.length ∧
+        final.bytes.val = start.bytes.val ++ (core.num.U32.to_le_bytes names).val ++
+          encoder.names.bytes.val ++ (core.num.U32.to_le_bytes levels).val ++ encoder.levels.bytes.val := by
+  unfold parse.artifact.arena.Encoder.write_tables at call
+  obtain ⟨⟨status, afterNames⟩, wroteNames, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err => cases Result.ok_injective call
+  | Ok _ =>
+    obtain ⟨nameBytes, addedNames, call⟩ := bind_eq_ok call
+    obtain ⟨⟨status, afterLevels⟩, wroteLevels, call⟩ := bind_eq_ok call
+    cases status with
+    | Err err => cases Result.ok_injective call
+    | Ok _ =>
+      obtain ⟨levelBytes, addedLevels, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨names, nameCount, namesWritten⟩ := written_count_word wroteNames
+      obtain ⟨levels, levelCount, levelsWritten⟩ := written_count_word wroteLevels
+      refine ⟨names, levels, ?_, ?_, ?_⟩
+      · simpa only [alloc.vec.Vec.len_val] using index32_value nameCount
+      · simpa only [alloc.vec.Vec.len_val] using index32_value levelCount
+      · simp only [append_bytes addedLevels, write_u32_bytes levelsWritten,
+          append_bytes addedNames, write_u32_bytes namesWritten, alloc.vec.Vec.deref, Slice.from_val]
+
+private theorem write_term_bytes {encoder : parse.artifact.arena.Encoder}
+    {start final : parse.artifact.wire.Writer}
+    (call : encoder.write_terms start = ok (.Ok (), final)) :
+    ∃ terms : U32, terms.val = encoder.rows.terms.val.length ∧
+      final.bytes.val = start.bytes.val ++ (core.num.U32.to_le_bytes terms).val ++ encoder.terms.bytes.val := by
+  unfold parse.artifact.arena.Encoder.write_terms at call
+  obtain ⟨⟨status, countEnd⟩, counted, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err => cases Result.ok_injective call
+  | Ok _ =>
+    obtain ⟨_, appended, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    obtain ⟨terms, narrowed, counted⟩ := written_count_word counted
+    exact ⟨terms, by simpa only [alloc.vec.Vec.len_val] using index32_value narrowed, by
+      simp only [append_bytes appended, write_u32_bytes counted, alloc.vec.Vec.deref, Slice.from_val]⟩
+
+/-- The output buffer consists of the manifest, the counted name and level
+tables, the directory, the counted term table and the declaration payload. -/
+theorem SectionBytesAssembly.buffers {H : Type} {inst : parse.artifact.SectionHasher H}
+    {module : parse.artifact.Module} {toolchain : Array U8 32#usize}
+    {provenance : parse.artifact.manifest.Provenance} {imports : parse.artifact.ResolvedImports}
+    {hasher : H} {built : parse.artifact.Section} {rows : parse.artifact.arena.Rows}
+    {encoder : parse.artifact.arena.Encoder} {start directory payload : parse.artifact.wire.Writer}
+    (assembly : SectionBytesAssembly inst module toolchain provenance imports hasher built rows encoder
+      start directory payload) :
+    ∃ (manifest : parse.artifact.wire.Writer) (names levels terms : U32),
+      parse.artifact.manifest.write start module.name toolchain provenance
+        imports.modules.deref encoder.imported.deref = ok (.Ok (), manifest) ∧
+      names.val = rows.names.val.length ∧ levels.val = rows.levels.val.length ∧
+      terms.val = rows.terms.val.length ∧
+      built.bytes.val = manifest.bytes.val ++ (core.num.U32.to_le_bytes names).val ++
+        encoder.names.bytes.val ++ (core.num.U32.to_le_bytes levels).val ++ encoder.levels.bytes.val ++
+        directory.bytes.val ++ (core.num.U32.to_le_bytes terms).val ++ encoder.terms.bytes.val ++
+        payload.bytes.val ∧ inst.hash hasher built.bytes.deref = ok built.hash := by
+  obtain ⟨manifest, tables, writtenTerms, endDirectory, hrows, manifestAt, tablesAt, directoryAt, termsAt,
+    payloadAt, hashAt⟩ := assembly
+  obtain ⟨names, levels, hn, hl, tablesBytes⟩ := write_table_bytes tablesAt
+  obtain ⟨terms, ht, termsBytes⟩ := write_term_bytes termsAt
+  refine ⟨manifest, names, levels, terms, manifestAt, ?_, ?_, ?_, ?_, hashAt⟩
+  · rw [hrows]
+    exact hn
+  · rw [hrows]
+    exact hl
+  · rw [hrows]
+    exact ht
+  · simp only [append_bytes payloadAt, termsBytes, append_bytes directoryAt, tablesBytes,
+      alloc.vec.Vec.deref, Slice.from_val]
 
 /-- The accepted block writes and the ordered assembly of their section bytes. -/
 def SectionAssembly {H : Type} (inst : parse.artifact.SectionHasher H)

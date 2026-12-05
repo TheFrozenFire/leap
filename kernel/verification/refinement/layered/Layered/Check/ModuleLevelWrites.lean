@@ -277,6 +277,68 @@ theorem LevelWriteSteps.term_frame {before final : Encoder}
       exact ⟨ih.1.trans names.term_frame.1, ih.2.trans names.term_frame.2.1⟩
     | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact ih
 
+/-- Every saved level ID selects the original handle in the level table, and
+its flag table has the same number of entries. -/
+def LevelMemoSound (encoder : Encoder) : Prop :=
+  encoder.rows.level_parameters.val.length = encoder.rows.levels.val.length ∧
+    ∀ source index, fmLook encoder.level_ids.contents source = some index →
+      encoder.rows.levels.val[index.val]? = some source
+
+theorem LevelMemoSound.selected {encoder : Encoder} {source index : U32}
+    (sound : LevelMemoSound encoder) (call : levelRowIndex encoder source = ok index) :
+    encoder.rows.levels.val[index.val]? = some source := by
+  unfold levelRowIndex std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index at call
+  obtain ⟨entry, lookedUp, call⟩ := bind_eq_ok call
+  cases entry with
+  | none => simp at call
+  | some value =>
+    cases Result.ok_injective call
+    rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
+      U32.Insts.CoreHashHash lawfulEq_u32] at lookedUp
+    exact sound.2 _ _ (Result.ok_injective lookedUp)
+
+private theorem LevelFieldWrites.memo_sound {before written : Encoder} {node : Universe}
+    (fields : LevelFieldWrites before node written) (sound : LevelMemoSound before) :
+    LevelMemoSound written := by
+  cases fields with
+  | param read _ _ =>
+    obtain ⟨names, _, _⟩ := name_write_steps read
+    obtain ⟨levels, flags, memo⟩ := names.level_frame
+    unfold LevelMemoSound at sound ⊢
+    simpa only [levels, flags, memo] using sound
+  | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact sound
+
+private theorem LevelMemoSound.append {before : Encoder} {source index : U32}
+    {flag : Bool} {levels : alloc.vec.Vec U32} {parameters : alloc.vec.Vec Bool} {previous memo}
+    (sound : LevelMemoSound before) (allocated : index.val = before.rows.levels.val.length)
+    (appended : levels.val = before.rows.levels.val ++ [source])
+    (flags : parameters.val = before.rows.level_parameters.val ++ [flag])
+    (inserted : rememberLevel before source index = ok (previous, memo)) :
+    LevelMemoSound { before with
+      rows := { before.rows with levels, level_parameters := parameters }
+      level_ids := memo } := by
+  obtain ⟨updated, _⟩ := hm_insert _ core.cmp.EqU32 U32.Insts.CoreHashHash lawfulEq_u32 inserted
+  refine ⟨by simp only [flags, appended, List.length_append, List.length_singleton, sound.1], ?_⟩
+  intro key row lookup
+  change fmLook memo.contents key = some row at lookup
+  rw [updated] at lookup
+  change levels.val[row.val]? = some key
+  by_cases same : key = source
+  · subst key
+    rw [Function.update_self] at lookup
+    cases Option.some.inj lookup
+    simp [appended, allocated]
+  · rw [Function.update_of_ne same] at lookup
+    have earlier := sound.2 _ _ lookup
+    rwa [appended, List.getElem?_append_left (List.getElem?_eq_some_iff.mp earlier).1]
+
+theorem LevelWriteSteps.memo_sound {before final : Encoder}
+    (steps : LevelWriteSteps before final) (sound : LevelMemoSound before) : LevelMemoSound final := by
+  induction steps with
+  | nil => exact sound
+  | cons _ _ fields index appended _ flags remember _ ih =>
+    exact ih ((fields.memo_sound sound).append index appended flags remember)
+
 end
 
 end Layered.Check.ModuleCodec

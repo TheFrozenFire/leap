@@ -204,6 +204,15 @@ theorem NameWriteSteps.term_frame {before final : Encoder}
   | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   | cons _ _ _ _ _ _ ih => exact ih
 
+/-- Name interning leaves both level-table vectors and their memo unchanged. -/
+theorem NameWriteSteps.level_frame {before final : Encoder}
+    (steps : NameWriteSteps before final) :
+    final.rows.levels = before.rows.levels ∧
+      final.rows.level_parameters = before.rows.level_parameters ∧ final.level_ids = before.level_ids := by
+  induction steps with
+  | nil => exact ⟨rfl, rfl, rfl⟩
+  | cons _ _ _ _ _ _ ih => exact ih
+
 /-- Every memoized reference names the source handle at its assigned row. -/
 def NameMemoSound (encoder : Encoder) : Prop :=
   ∀ source index, fmLook encoder.name_ids.contents source = some index →
