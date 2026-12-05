@@ -8,9 +8,7 @@ with one universe parameter (two for `Quot.lift`), whose type, in the input's te
 canonical quotient signature for its kind over the interned `Quot`, `Quot.mk` and `Eq`. The
 primitives it depends on are installed and safe, and `Eq` is an inductive with the canonical type
 whose single constructor has the canonical `Eq.refl` type. The environment invariant holds of the
-new environment. In every world matching the engine that checked the type, given the store
-invariant of the input's checking store, the type infers to a sort and the output's term store
-keeps the environment and store invariants.
+new environment. Both checkers start from private default stores. The package store is preserved, and in every world matching the signature checker the type infers to a sort.
 -/
 
 set_option autoImplicit false
@@ -35,13 +33,30 @@ private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : 
       KnownOK ev synthetic.Context.LIVE ck.en.known ∧
       nbe.Known.new ev synthetic.Context.LIVE = ok ck.en.known ∧
       ck.en.nodes.val = [] ∧ ck.en.«meta».val = [] ∧
-      ck.en.locals.val = [] := by
+      ck.en.locals.val = [] ∧ ck.en.s.verdict_known = ck.en.known ∧
+      (s.verdict_known = ck.en.known → ck.en.s.native = s.native) ∧
+      (s.verdict_known ≠ ck.en.known → ck.en.s.native.contents.entries = []) := by
   unfold check.Checker.new check.Checker.with_safety at h
-  obtain ⟨s1, _, h⟩ := bind_eq_ok h
+  obtain ⟨s1, hctx1, h⟩ := bind_eq_ok h
   obtain ⟨en, hen, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨ht, hev, hctx, hkn, hn, hm, hl, -⟩ := engine_new_fields hen
-  exact ⟨ht, hev, hctx, knownOK_live hkn, hkn, hn, hm, hl⟩
+  obtain ⟨ht, hev, hctx, hkn, hn, hm, hl, _, hKey, hKeep, hClear⟩ := engine_new_fields hen
+  unfold nbe.Store.new_local_context at hctx1
+  iterate 3 obtain ⟨_, _, hctx1⟩ := bind_eq_ok hctx1
+  cases Result.ok_injective hctx1
+  exact ⟨ht, hev, hctx, knownOK_live hkn, hkn, hn, hm, hl, hKey, hKeep, hClear⟩
+
+/-- The private checker of a quotient primitive starts with no native verdicts. -/
+private theorem checker_new_default_native {t : term.Terms} {ev : env.Environment}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
+    (hs : nbe.Store.Insts.CoreDefaultDefault.default = ok s)
+    (h : check.Checker.new t ev synthetic.Context.LIVE s params = ok ck) :
+    ck.en.s.native.contents.entries = [] := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, keep, clear⟩ := checker_new_fields h
+  by_cases same : s.verdict_known = ck.en.known
+  · rw [keep same]
+    exact (Layered.Nbe.store_default_spec hs).2.2.1
+  · exact clear same
 
 private theorem prerequisite_nonroot {inp inp' : parse.Input} {text : Str} {n : U32}
     (hroot : inp.root = false) (h : quotient.prerequisite inp text = ok (n, inp')) :
@@ -64,6 +79,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     (hroot : inp.root = false)
     (h : quotient.declare inp d kind = ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
+      inp'.checks = inp.checks ∧ ck6.en.s.native.contents.entries = [] ∧
       env.Environment.name inp.env (toStr "Quot") = ok (quot, eA) ∧
       env.Environment.name eA (toStr "Quot.mk") = ok (mk, eB) ∧
       env.Environment.name eB (toStr "Eq") = ok (eq, e3) ∧
@@ -99,8 +115,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
         ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
-        ∀ (W : World) (G : Ghost),
-        StoreInv W G inp.checks e3 → WorldMatches W ck6.en →
+        ∀ (W : World), WorldMatches W ck6.en →
         (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
           ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
@@ -489,7 +504,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     obtain ⟨⟨eu, t2⟩, heu, h25⟩ := bind_eq_ok h24
     obtain ⟨ht2, hok2, hw2, hin2, hx2, hcell2⟩ := terms_level_ok hok1 hw1 hi1 heu
     obtain ⟨⟨t3, _⟩, ht3, h26⟩ := bind_eq_ok h25
-    obtain ⟨⟨s4, _⟩, hs4, h27⟩ := bind_eq_ok h26
+    obtain ⟨s4, hs4, h27⟩ := bind_eq_ok h26
     obtain ⟨v1, _, h28⟩ := bind_eq_ok h27
     obtain ⟨eqck, heqck, h29⟩ := bind_eq_ok h28
     obtain ⟨⟨r5, eqck1⟩, hce, h30⟩ := bind_eq_ok h29
@@ -499,8 +514,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     | Ok _ =>
     try dsimp only at h31
     obtain ⟨⟨t5, _⟩, ht5, h32⟩ := bind_eq_ok h31
-    obtain ⟨⟨s6, _⟩, hs6, h33⟩ := bind_eq_ok h32
-    obtain ⟨v2, hv2, h34⟩ := bind_eq_ok h33
+    obtain ⟨v2, hv2, h34⟩ := bind_eq_ok h32
     obtain ⟨ck, hck, h35⟩ := bind_eq_ok h34
     obtain ⟨⟨r6, ck1⟩, hcqt, h36⟩ := bind_eq_ok h35
     obtain ⟨⟨t6, s7⟩, hip2, h37⟩ := bind_eq_ok h36
@@ -516,7 +530,6 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h39)
     -- the two checkers
     cases take_terms ht3
-    cases take_store hs4
     obtain ⟨hckt0, -, -, -, -, -, -⟩ := checker_new_fields heqck
     have hrow : ∀ {n : U32} {dd : env.Decl}, env.Environment.get e3 n = ok (.Ok dd) → rows n = some dd :=
       fun hg => (env_get_rows hE3.table _ _).mp hg
@@ -530,7 +543,6 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     obtain ⟨hTIeq, hmap, hgE, hxN, hxL, hokE, hwE, hiE⟩ := check_eq_sound (hckt0 ▸ hok2) (hckt0 ▸ hw2) (hckt0 ▸ hin2) hTI hTC
       (by rw [hckt0]; exact LvlEval.param hcell2) hce
     cases take_terms ht5
-    cases take_store hs6
     obtain ⟨hckt, hcke, hckc, hckk, hckkn, hckn, hckm, -⟩ := checker_new_fields hck
     obtain ⟨T, hT, hT0⟩ := hclosed
     have hTck : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T := by
@@ -585,7 +597,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
         (eqReflRaw eq eu) := by
       rw [hu6, hvp]; exact hmap
     refine ⟨quot, mk, eq, u, v, eA, eB, e3,
-      { ck with en := { ck.en with t := t6', locals := lv, local_binders := lb } }, hquot, hmk, heq, by
+      { ck with en := { ck.en with t := t6', locals := lv, local_binders := lb } }, rfl, checker_new_default_native (ck := ck) hs4 hck, hquot, hmk, heq, by
         rcases hexp with ⟨hk', he⟩ | ⟨hk', he⟩ | ⟨hk', he⟩ | ⟨hk', he⟩ <;>
           [exact .inl ⟨hk', by rw [hnameCell, hnmEq, he]⟩;
            exact .inr (.inl ⟨hk', by rw [hnameCell, hnmEq, he]⟩);
@@ -598,11 +610,9 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       ((name_kept hquot).trans (name_kept hmk)).trans (name_kept heq),
       ((name_grow hquot).trans (name_grow hmk)).trans (name_grow heq), hK3,
       hE3.grow hNodes hlw.mem hw6.mem hLev, hckk, hckkn, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hNodes, hLev, ?_⟩
-    intro W G hstore hw
-    obtain ⟨G1, Δ1, -, hstore1, -⟩ := checker_with_safety_grown_inv hstore heqck
-    have hs5 : eqck1.en.s = eqck.en.s := by obtain ⟨_, _, _, _, rfl, _⟩ := hgE; rfl
+    intro W hw
     obtain ⟨G2, Δ2, hgrown, -, -, hdep2, hpar2, huns2, hpart2, hloc2, -⟩ :=
-      checker_with_safety_grown_inv (hs5 ▸ hstore1) hck
+      checker_with_safety_grown_inv (store_default_inv (W := W) (env := e3) hs4).1 hck
     have hnf := not_hasFree_of_matches hw hok6.terms.nodesWF hnb ⟨T, hT6, hT0⟩
     obtain ⟨_, en1, t', hp, hls, hck1, τ, u', Δ0, hl0, hdep0, hpar0, -, huns0, hpart0, hd1, hd2⟩ :=
       infer_sort_closed_sound W (hgrown t6' lv lb hw) hnf hinf

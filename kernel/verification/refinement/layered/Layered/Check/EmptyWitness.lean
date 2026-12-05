@@ -259,9 +259,9 @@ theorem cRowEdge_back_static {t₀ : term.Terms} {ev₀ : env.Environment} {ctx�
   | indAll hd hk hmem => exact .indAll (hd₀ _ hd) hk hmem
 
 /-- The literal check finds an occurrence only through a literal name that resolves. -/
-theorem literal_has_occ_loop_true (names : Slice U32) (ev : env.Environment) (ctx : synthetic.Context) :
-    ∀ (iter : core.slice.iter.Iter Str), inductive.literal_has_occ_loop names iter ev ctx = Result.ok true →
-      ∃ t ∈ sliceRest iter, ∃ n, synthetic.resolve ev ctx t = Result.ok (some n) := by
+theorem literal_has_occ_loop_true (names : Slice U32) (ev : env.Environment) :
+    ∀ (iter : core.slice.iter.Iter Str), inductive.literal_has_occ_loop names iter ev = Result.ok true →
+      ∃ t ∈ sliceRest iter, ∃ n, nameGet ev t = Result.ok (some n) := by
   partial_induct inductive.literal_has_occ_loop
   intro loop ih iter h
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
@@ -273,6 +273,7 @@ theorem literal_has_occ_loop_true (names : Slice U32) (ev : env.Environment) (ct
       cases hr : sliceRest iter with
       | nil => rw [hr] at ho; simp at ho
       | cons x xs => rw [hr] at ho; simp at ho; subst ho; exact List.mem_cons_self ..
+    simp only [env.Environment.impl.name_map, lift, bind_ok] at h1
     obtain ⟨o1, hres, h2⟩ := bind_eq_ok h1
     cases o1 with
     | none =>
@@ -782,15 +783,14 @@ theorem m1_step_declare_empty
     · -- no literal name resolves
       intro _ nm _
       have hlit : ∀ lits : Slice Str, (∀ t ∈ lits.val, ∃ K ∈ knownTexts, t = toStr K) →
-          inductive.literal_has_occ ck3.en.env ck3.en.context lits (alloc.vec.Vec.deref nm) ≠ Result.ok true := by
+          inductive.literal_has_occ ck3.en.env lits (alloc.vec.Vec.deref nm) ≠ Result.ok true := by
         intro lits hlits h
         unfold inductive.literal_has_occ at h
         obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
         unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
         cases Result.ok_injective hiter
-        obtain ⟨t, ht, n, hr⟩ := literal_has_occ_loop_true _ _ _ _ h1
+        obtain ⟨t, ht, n, hr⟩ := literal_has_occ_loop_true _ _ _ h1
         obtain ⟨K, hK, rfl⟩ := hlits t (by simpa [sliceRest] using ht)
-        rw [hctx3, resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hr
         have hng : nameGet ck3.en.env (toStr K) = nameGet inp.env (toStr K) := by
           unfold nameGet; rw [hck3map, hEnv2, henv3]
         rw [hng, hNoKnown K hK] at hr

@@ -1,5 +1,7 @@
 import Layered.Check.EnvTransaction
-import Layered.Check.EntryPointsSoundness
+import Layered.Check.InputBuilders
+import Layered.Check.NativeMatches
+import Layered.Check.FlushBinds
 
 /-!
 # Input Transactions (`parse/transaction.rs`)
@@ -327,11 +329,15 @@ theorem settle_batch_loop_empty (batch : Option parse.PendingBatch) :
   partial_induct parse.Input.settle_batch_loop
   intro loop ih iter t b v seen earliest panic1 out h hemp
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  rcases intoIter_next hnext with ⟨rfl, -⟩ | ⟨d, -, hcons⟩
-  · simp only at h
-    exact (Result.ok_injective h).symm
-  · rw [hemp] at hcons
-    cases hcons
+  have noItem : alloc.vec.into_iter.IteratorIntoIter.next iter = Result.ok (none, iter) := by
+    unfold alloc.vec.into_iter.IteratorIntoIter.next
+    split
+    · rfl
+    · rename_i _ _ nonempty
+      rw [hemp] at nonempty
+      contradiction
+  cases (Prod.mk.inj (Result.ok_injective (noItem.symm.trans hnext))).1
+  exact (Result.ok_injective h).symm
 
 /-- `Input::finish` with no batch in flight keeps the terms and the environment. -/
 theorem finish_idle (hMapErr : MapErrOkLaw) {inp inp' : parse.Input}
@@ -380,22 +386,31 @@ theorem finish_idle (hMapErr : MapErrOkLaw) {inp inp' : parse.Input}
 
 /-- `Input::flush` (`parse.rs`) on a drained input keeps its terms, environment, views and transaction. -/
 theorem flush_idle (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (_hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} (hj : inp.jobs.val = []) (hp : inp.pending.val = []) (hpb : inp.pending_batch = none)
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.jobs.val = [] ∧ inp'.pending.val = [] ∧ inp'.pending_batch = none ∧
       inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧ inp'.transaction_failed = false := by
-  obtain ⟨-, hfl, -, -, -, -, -, -, inp1, inp2, hf1, hcase, hf2⟩ := flush_ok hMapErrOk h
-  obtain ⟨ht1, he1, hp1, hb1, hv1, hj1, htr1⟩ := finish_idle hMapErr hp hpb hf1
-  have h12 : inp2 = inp1 := by
-    rcases hcase with ⟨-, h⟩ | ⟨hne, -⟩
-    · exact h
-    · rw [hj1, hj] at hne
-      exact absurd rfl hne
-  subst h12
-  obtain ⟨ht2, he2, hp2, hb2, hv2, hj2, htr2⟩ := finish_idle hMapErr hp1 hb1 hf2
-  exact ⟨ht2.trans ht1, he2.trans he1, by rw [hj2, hj1, hj], hp2, hb2, hv2.trans hv1, htr2.trans htr1, hfl⟩
+  obtain ⟨htf, sb, _, mid, hsub, hfin2⟩ := flush_success_binds h
+  unfold parse.Input.submit at hsub
+  obtain ⟨⟨r, first⟩, hfin1, hsub⟩ := bind_eq_ok hsub
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective hsub)).1
+  | Ok _ =>
+    obtain ⟨ht1, he1, hp1, hb1, hv1, hj1, htr1⟩ := finish_idle hMapErr hp hpb hfin1
+    have empty : first.jobs.val = [] := hj1 ▸ hj
+    simp [empty, alloc.vec.Vec.is_empty] at hsub
+    subst mid
+    obtain ⟨ht2, he2, hp2, hb2, hv2, hj2, htr2⟩ := finish_idle hMapErr hp1 hb1 hfin2
+    have flag {i j : parse.Input} {r} (run : parse.Input.finish i = Result.ok (r, j)) :
+        j.transaction_failed = i.transaction_failed := by
+      unfold parse.Input.finish at run
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases (Prod.mk.inj (Result.ok_injective run)).2
+      rfl
+    exact ⟨ht2.trans ht1, he2.trans he1, by rw [hj2, empty], hp2, hb2, hv2.trans hv1,
+      htr2.trans htr1, (flag hfin2).trans ((flag hfin1).trans htf)⟩
 
 #print axioms flush_idle
 
@@ -525,7 +540,7 @@ theorem clear_view_current {v v' : parse.views.ModuleViews}
 theorem views_begin_current {v v' : parse.views.ModuleViews} {mk : parse.views.ViewsMark}
     (h : parse.views.ModuleViews.begin v = Result.ok (mk, v')) : mk.current = v.current ∧ v'.current = v.current := by
   unfold parse.views.ModuleViews.begin at h
-  iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  iterate 8 obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨rfl, rfl⟩
 
@@ -533,7 +548,7 @@ theorem views_begin_current {v v' : parse.views.ModuleViews} {mk : parse.views.V
 theorem views_commit_current {v v' : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
     (h : parse.views.ModuleViews.commit v mark = Result.ok v') (hv : v.current = none) : v'.current = none := by
   unfold parse.views.ModuleViews.commit at h
-  iterate 7 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  iterate 6 obtain ⟨_, -, h⟩ := bind_eq_ok h
   have hs : core.option.Option.is_some v.current = false := by rw [hv]; rfl
   by_cases hc : core.option.Option.is_none mark.current = true
   · simp only [hc, hs, Bool.false_eq_true, ↓reduceIte] at h
@@ -548,7 +563,7 @@ theorem views_rollback_current {v v' : parse.views.ModuleViews} {t : term.Terms}
     {mark : parse.views.ViewsMark} (h : parse.views.ModuleViews.rollback v t ev mark = Result.ok v')
     (hm : mark.current = none) : v'.current = none := by
   unfold parse.views.ModuleViews.rollback at h
-  iterate 13 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  iterate 12 obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h1⟩ := bind_eq_ok h
   obtain ⟨self1, hcv, h2⟩ := bind_eq_ok h1
   have hc1 : self1.current = none := (clear_view_current hcv).trans hm
@@ -576,13 +591,12 @@ theorem input_checkpoint_frame {inp inp' : parse.Input} {cp : parse.transaction.
   obtain ⟨⟨r, self1⟩, hfl, h⟩ := bind_eq_ok h
   cases r with
   | Err e =>
-    simp only at h
     cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok u =>
     cases u
-    simp only at h
     obtain ⟨a, -, h⟩ := bind_eq_ok h
     obtain ⟨o, -, h⟩ := bind_eq_ok h
+    unfold parse.transaction.Input.checkpoint_after_flush at h
     obtain ⟨r1, -, h⟩ := bind_eq_ok h
     cases r1 with
     | Err e =>
@@ -1126,7 +1140,7 @@ theorem input_new_env {threads : core.num.nonzero.NonZero Usize core.num.niche_t
   unfold parse.Input.new at h
   obtain ⟨t, -, h1⟩ := bind_eq_ok h
   obtain ⟨e, he, h2⟩ := bind_eq_ok h1
-  iterate 14 obtain ⟨_, -, h2⟩ := bind_eq_ok h2
+  iterate 15 obtain ⟨_, -, h2⟩ := bind_eq_ok h2
   cases Result.ok_injective h2
   exact he
 

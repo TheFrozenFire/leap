@@ -84,7 +84,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       ok (.Ok (res, ils), ck1, params))
     {names : alloc.vec.Vec U32}
     {recursive : Bool}
-    (hrec : inductive.has_recursive_ctor ck1.en.t inp.env synthetic.Context.LIVE ctors
+    (hrec : inductive.has_recursive_ctor ck1.en.t inp.env ctors
       (alloc.vec.Vec.deref names) = ok recursive)
     {inp1 : parse.Input}
     (hdci : inductive.declare_checked_inductives { inp with t := ck1.en.t, checks := ck1.en.s } inds ctors
@@ -112,9 +112,9 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
-          (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.NAT_LITERAL_NAMES)
+          (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true)
-          (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.STRING_LITERAL_NAMES)
+          (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true) a) ∧
       inp1 = { inp with t := ck1.en.t, checks := ck1.en.s, env := inp1.env } ∧ inp1.env.names = inp.env.names ∧
       inp1.env.name_map = inp.env.name_map ∧ inp1.env.name_keys = inp.env.name_keys ∧
@@ -625,7 +625,7 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
       ArenaExtends t9.scope.nodes inp5.t.scope.nodes ∧ ArenaExtends t9.u.levels inp5.t.u.levels ∧
       inp5.env.names = e.names ∧ inp5.env.name_map = e.name_map ∧ inp5.env.name_keys = e.name_keys ∧
       inp5.env.name_intern = e.name_intern ∧
-      (∀ W, StoreInv W Ghost.init inp5.checks inp5.env) ∧
+      (∀ W, NativeOK W ⟨inp5.checks, inp5.env⟩ → StoreInv W Ghost.init inp5.checks inp5.env) ∧
       (∀ (n : U32) (d0 : env.Decl), rows2 n = some d0 →
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) n
           = some d0) ∧
@@ -646,13 +646,13 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
   have hE4 : EnvOK inp4.t inp4.env synthetic.Context.LIVE
       ((alloc.vec.Vec.deref v2).val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) := by
     rw [hev4]; exact hE3.grow hxN4 hlw9.mem hlw4.mem hxL4
-  obtain ⟨ht5, hn5, hm5, hk5, hi5, hst5, hE5, hinp5⟩ := install_rules_ok hir hE4 (fun d hd =>
+  obtain ⟨ht5, hn5, hm5, hk5, hi5, _, guarded5, hE5, hinp5⟩ := install_rules_ok hir hE4 (fun d hd =>
     (hrows d hd).mono hxN4 hlw9.mem hlw4.mem hxL4 (by rw [hev4, hn3]))
   have hfold := foldl_update_clearRules decls.val rows2
   rw [hv2, hfold] at hE5
   refine ⟨by rw [ht5]; exact hok4, by rw [ht5]; exact hlw4, by rw [ht5]; exact hinst4, by rw [ht5]; exact hxN4,
     by rw [ht5]; exact hxL4, by rw [hn5, hev4, hn3], by rw [hm5, hev4, hm3], by rw [hk5, hev4, hk3], by rw [hi5, hev4, hi3],
-    fun W => (store_default_inv hst5).1, fun n d0 hd0 => ?_, by rw [ht5]; exact hE5, ?_⟩
+    fun W => guarded5 W inp5.env, fun n d0 hd0 => ?_, by rw [ht5]; exact hE5, ?_⟩
   swap
   · rw [hinp5, hinp4, hinp3]
   have hnm := hnot3 n d0 hd0
@@ -786,9 +786,9 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
-          (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.NAT_LITERAL_NAMES)
+          (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true)
-          (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.STRING_LITERAL_NAMES)
+          (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true) a) ∧
       (∀ i ∈ inds.val.take ils.val.length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
@@ -822,7 +822,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
         check.Checker.with_safety t0 inp.env synthetic.Context.LIVE inp.checks i0.d.params i0.d.unsafe_ = ok ck0 ∧
         inductive.check_formers_and_domains ck0 inds ctors i0.params (alloc.vec.Vec.new U32) =
           ok (.Ok (res, ils), ck1, params) ∧
-        inductive.has_recursive_ctor ck1.en.t inp.env synthetic.Context.LIVE ctors (alloc.vec.Vec.deref names) =
+        inductive.has_recursive_ctor ck1.en.t inp.env ctors (alloc.vec.Vec.deref names) =
           ok recursive ∧
         inductive.declare_checked_inductives { inp with t := ck1.en.t, checks := ck1.en.s } inds ctors
           (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = ok (.Ok (), input1) ∧
@@ -867,7 +867,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
             ArenaExtends ck7.en.t.u.levels ck8.en.t.u.levels ∧
             ArenaExtends inp.env.names out.env.names ∧ NameTablesOK out.env ∧
             nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE ∧
-            (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
+            (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
             (∀ d ∈ decls.val, RowOK out.t out.env d) ∧
             (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → (decls.val.foldl
               (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))

@@ -20,18 +20,6 @@ open Leap.EndStatement Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
 
-/-- The constants a node names directly. -/
-def nodeConsts : expr_ast.Node → List U32
-  | .Const n _ => [n]
-  | .Proj n _ _ => [n]
-  | _ => []
-
-/-- The constant `n` is named at or below the node `u`. -/
-inductive ConstReach (nodes : Nat → Option expr_ast.Node) : U32 → U32 → Prop
-  | here {u n : U32} {x : expr_ast.Node} : nodes u.val = some x → n ∈ nodeConsts x → ConstReach nodes u n
-  | child {u c n : U32} {x : expr_ast.Node} :
-      nodes u.val = some x → c ∈ nodeChildren x → ConstReach nodes c n → ConstReach nodes u n
-
 /-- A constant the input declares and its views make visible, as `get_dependency` checks. -/
 def Declared (inp : parse.Input) (n : U32) : Prop :=
   ∃ d, parse.views.Input.get_dependency inp n = ok (.Ok d)

@@ -1665,13 +1665,13 @@ theorem rollback_module_artifact_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErr
 private theorem views_context_loop_ok_m4 (self : parse.Input) {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hE : EnvOK self.t self.env ctx rows) :
     ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str))
-      (names names1 : Array (Option U32) 120#usize),
+      (names names1 : Array (Option U32) spellingSlotCount),
       (∀ (i : Nat) n, names.val[i]? = some (some n) →
         ∃ text, synthetic.SPELLINGS.val[i]? = some text ∧ nameGet self.env text = Result.ok (some n)) →
       (∀ (i : Nat) (text : Str), i < iter.count.val →
         synthetic.SPELLINGS.val[i]? = some text →
         ∃ o, names.val[i]? = some o ∧ parse.views.Input.spelling self text = Result.ok o) →
-      iter.count.val + (sliceRest iter.iter).length = 120 →
+      iter.count.val + (sliceRest iter.iter).length = spellingSlotCount.val →
       (∀ (k : Nat) text, (sliceRest iter.iter)[k]? = some text →
         synthetic.SPELLINGS.val[iter.count.val + k]? = some text) →
       parse.views.Input.context_loop iter self names = Result.ok names1 →
@@ -1693,10 +1693,10 @@ private theorem views_context_loop_ok_m4 (self : parse.Input) {ctx : synthetic.C
       cases hsr : sliceRest iter.iter with
       | nil => rfl
       | cons _ _ => rw [hsr] at h1; cases h1
-    have hcnt120 : iter.count.val = 120 := by rw [hrestNil] at hSum; simpa using hSum
+    have hcount : iter.count.val = spellingSlotCount.val := by rw [hrestNil] at hSum; simpa using hSum
     refine ⟨hInv, fun i text hti => ?_⟩
-    have hilt : i < 120 := by
-      have hlen : synthetic.SPELLINGS.val.length = 120 := synthetic.SPELLINGS.property
+    have hilt : i < spellingSlotCount.val := by
+      have hlen : synthetic.SPELLINGS.val.length = spellingSlotCount.val := synthetic.SPELLINGS.property
       by_contra hge
       rw [List.getElem?_eq_none (by omega)] at hti; cases hti
     exact hSp i text (by omega) hti
@@ -1724,7 +1724,7 @@ private theorem views_context_loop_ok_m4 (self : parse.Input) {ctx : synthetic.C
       have := hIter 0 text (by rw [hrest]; rfl)
       simpa using this
     have hcntLt : iter.count.val < names.val.length := by
-      have hlen : names.val.length = 120 := names.property
+      have hlen : names.val.length = spellingSlotCount.val := names.property
       rw [hrest, List.length_cons] at hSum; omega
     have hInvA : ∀ (i : Nat) n, a.val[i]? = some (some n) →
         ∃ t, synthetic.SPELLINGS.val[i]? = some t ∧ nameGet self.env t = Result.ok (some n) := by
@@ -1751,7 +1751,7 @@ private theorem views_context_loop_ok_m4 (self : parse.Input) {ctx : synthetic.C
         exact ⟨o1, rfl, ho1⟩
       · rw [List.getElem?_set_ne (Ne.symm heq)]
         exact hSp i t (by omega) hti
-    have hSum1 : c1.val + (sliceRest it1).length = 120 := by
+    have hSum1 : c1.val + (sliceRest it1).length = spellingSlotCount.val := by
       rw [hrest, List.length_cons] at hSum; omega
     have hIter1 : ∀ k t, (sliceRest it1)[k]? = some t →
         synthetic.SPELLINGS.val[c1.val + k]? = some t := by
@@ -1828,7 +1828,7 @@ theorem m4_views_context_coupled {inp inp' : parse.Input} {ctxArc : alloc.sync.A
       cases Result.ok_injective hiter0
       unfold core.iter.traits.iterator.Iterator.enumerate.trait_default at hiter
       cases Result.ok_injective hiter
-      refine views_context_loop_ok_m4 inp hE _ (Array.repeat 120#usize none) names1 ?_ ?_ ?_ ?_ hloop
+      refine views_context_loop_ok_m4 inp hE _ (Array.repeat spellingSlotCount none) names1 ?_ ?_ ?_ ?_ hloop
       · intro i n hi
         rw [Array.repeat_val, List.getElem?_replicate] at hi
         split at hi <;> cases hi

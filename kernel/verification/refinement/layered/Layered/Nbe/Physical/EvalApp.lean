@@ -2424,6 +2424,32 @@ theorem eval_app_step {W : World} {fs : Proof.Core.Functions}
         ⟨(fun ⟨_, _, _, _, hhd, _, _⟩ => by cases hhd),
          (fun _ _ _ hhd _ _ => by cases hhd)⟩)
 
+/-- A diagnostic for a failed operation returns an error, including when a native verdict is pending. -/
+theorem _root_.Layered.Check.verdict_err {T : Type} {en en' : nbe.Engine} {f : nbe.Failure}
+    {r : core.result.Result T (error_ast.Error error.Diagnostic)}
+    (h : nbe.diagnostic.verdict en (.Err f) = ok (r, en')) : ∃ e, r = .Err e := by
+  unfold nbe.diagnostic.verdict at h
+  obtain ⟨wanted, _, h⟩ := bind_eq_ok h
+  cases wanted with
+  | some _ =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨_, rfl⟩
+  | none =>
+    obtain ⟨⟨e1, en1⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o, back⟩, _, h⟩ := bind_eq_ok h
+    cases o with
+    | none =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨_, rfl⟩
+    | some _ =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨_, rfl⟩
+
+
 /-- Standalone specification for `nbe.Engine.eval_term`: given `EvalFnSpec W nbe.Engine.eval`,
 a returning `Ok v` evaluates `e` under `CEnv.empty` to a closed value `a`. -/
 theorem eval_term_spec {W G Δ} {en en' : nbe.Engine} {e : U32} {v : nbe.V}
@@ -2448,16 +2474,7 @@ theorem eval_term_spec {W G Δ} {en en' : nbe.Engine} {e : U32} {v : nbe.V}
     obtain ⟨a, hvr, hsc, hu, hevA⟩ := hevOut
     exact ⟨G1, a, hp1, hvr, fun k => hsc k CEnv.Below.root, hu, hevA⟩
   | Err fail0 =>
-    unfold nbe.diagnostic.verdict at hver
-    obtain ⟨⟨_, _⟩, _, hver⟩ := bind_eq_ok hver
-    obtain ⟨⟨o, _⟩, _, hver⟩ := bind_eq_ok hver
-    cases o with
-    | none =>
-      obtain ⟨_, _, hver⟩ := bind_eq_ok hver
-      cases (Prod.mk.inj (Result.ok_injective hver)).1
-    | some _ =>
-      obtain ⟨_, _, hver⟩ := bind_eq_ok hver
-      obtain ⟨_, _, hver⟩ := bind_eq_ok hver
-      cases (Prod.mk.inj (Result.ok_injective hver)).1
+    obtain ⟨_, herr⟩ := Layered.Check.verdict_err hver
+    cases herr
 
 end Layered.Nbe.Physical

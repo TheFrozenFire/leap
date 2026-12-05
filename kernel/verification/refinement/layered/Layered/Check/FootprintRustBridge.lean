@@ -767,7 +767,7 @@ private theorem batchWorkerInvExt_step
       (staticWorld tVal pb.env job.context (knOf job.context)) :=
     staticWorld_extends_of_priv_ext hExtVal hok0 hlw0 hE0
   have hinv1Val : StoreInv (staticWorld tVal pb.env job.context (knOf job.context)) G1 storeMid pb.env :=
-    StoreInv.mono_world hWExt0Val hinv1
+    StoreInv.mono_world hWExt0Val (fun _ _ _ h => h) hinv1
   have hEVal : EnvOK tVal pb.env job.context rows :=
     hEBase.grow hxNVal hlwBase.mem hExtVal.2.1.mem hxLVal
   have hAuthVal := authorized_transport_priv_ext hokBase hlwBase hEBase hxNVal hxLVal hAuthBase
@@ -1381,7 +1381,7 @@ theorem flush_derives_certs
       have hxLVal : ArenaExtends tBase.u.levels tVal.u.levels :=
         fun k v hv => hExtVal.levelsExt k v (hxL0 k v hv)
       have hinv1Val : StoreInv (staticWorld tVal pb.env job.context (knOf job.context)) G1 storeMid pb.env :=
-        StoreInv.mono_world (staticWorld_extends_of_priv_ext hExtVal hok0 hlw0 hE0) hinv1
+        StoreInv.mono_world (staticWorld_extends_of_priv_ext hExtVal hok0 hlw0 hE0) (fun _ _ _ h => h) hinv1
       have hEVal : EnvOK tVal pb.env job.context rows :=
         hEBase.grow hxNVal hlwB.mem hExtVal.2.1.mem hxLVal
       have hAuthVal := authorized_transport_priv_ext hokB hlwB hEBase hxNVal hxLVal hAuthBase
@@ -2091,7 +2091,7 @@ private theorem level_or_node_step_sound {S₁ S₂ : RustRawState} {rows : U32 
       refine .inr ⟨ctx, G, hgs, hclive, by rw [hinp']; exact hcgen,
         by rw [hctxEq]; exact hcctx, fun j hj => by rw [hinp'] at hj; exact hcjb j hj,
         by rw [hevEq]; exact hckn, hcE2,
-        by rw [hevEq]; exact StoreInv.mono_world (by rw [hevEq] at hWext; exact hWext) hcinv, hcloc⟩
+        by rw [hevEq]; exact StoreInv.mono_world (by rw [hevEq] at hWext; exact hWext) (fun _ _ _ h => h) hcinv, hcloc⟩
   have hSelf2 : ∀ n d, rows n = some d →
       (∀ m, CTermNames (fun x => arenaCell S₂.inp.t.scope.nodes x.val) d.ty m → ∃ dm, rows m = some dm) ∧
       (∀ val hints, d.kind = .Definition val hints →
@@ -2264,7 +2264,8 @@ private theorem declare_flush_step_sound
           have h0 := hckn slot text hsm
           unfold synthetic.resolve at h0 ⊢
           simp only [hclive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0),
-        hcE2, storeInv_of_rows_extend_bridge (StoreInv.mono_world hWext hcinv) hcE hcE2 hRowsSub, hcloc⟩
+        hcE2, storeInv_of_rows_extend_bridge (StoreInv.mono_world hWext (fun n op _ h => by
+          simpa only [staticWorld, env.Environment.impl.names, bind_ok, heNMid] using h) hcinv) hcE hcE2 hRowsSub, hcloc⟩
   -- Check `inpMid.context.known = S₁.inp.context.known` (since `flush` preserves `context`!):
   -- Apply `flush_derives_certs`!
   have hJobsAuthMid : ∀ job ∈ inpMid.jobs.val,

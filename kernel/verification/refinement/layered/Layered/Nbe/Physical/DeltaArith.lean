@@ -105,10 +105,10 @@ private theorem list_len_two_elim {α : Type} {l : List α} (h : l.length = 2) :
       | nil => exact ⟨x0, x1, rfl⟩
       | cons _ _ => simp at h
 
-private theorem nat_op_eq_add {op : nbe.NatOp}
-    (h : nbe.NatOp.Insts.CoreCmpPartialEqNatOp.eq op nbe.NatOp.Add = ok true) :
+private theorem nat_op_eq_add {op : native.Op}
+    (h : native.Op.Insts.CoreCmpPartialEqOp.eq op native.Op.Add = ok true) :
     op = .Add := by
-  cases op <;> simp [nbe.NatOp.Insts.CoreCmpPartialEqNatOp.eq, nbe.NatOp.read_discriminant] at h; rfl
+  cases op <;> simp [native.Op.Insts.CoreCmpPartialEqOp.eq, native.Op.read_discriminant] at h; rfl
 
 private theorem biguint_is_one_true {b : num_bigint.biguint.BigUint}
     (h : num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.is_one b = ok true) :
@@ -1097,7 +1097,7 @@ private def NativeArithPost (W : World) (G0 : Ghost) (Δ : Ctx) (en en' : nbe.En
 
 private theorem native_finish_nat {W G0 G2 Δ} {en en2 en' : nbe.Engine}
     {n : U32} {us : List Lvl} {a0 a1 : CVal} {v0 v1 : nbe.V}
-    {op : nbe.NatOp} {x y : Nat} {res : num_bigint.biguint.BigUint}
+    {op : native.Op} {x y : Nat} {res : num_bigint.biguint.BigUint}
     {r : core.result.Result (Option nbe.V) nbe.Failure}
     (hp02 : EnginePost W G0 Δ en en2 G2)
     (hCls : W.ClassIs n .Definition) (hOp : W.natOp n = some op) (hAuth : W.authorized n)
@@ -1120,7 +1120,7 @@ private theorem native_finish_nat {W G0 G2 Δ} {en en2 en' : nbe.Engine}
 
 private theorem native_finish_bool {W G0 G2 Δ} {en en2 en' : nbe.Engine}
     {n : U32} {us : List Lvl} {a0 a1 : CVal} {v0 v1 : nbe.V}
-    {op : nbe.NatOp} {x y : Nat} {yes : Bool}
+    {op : native.Op} {x y : Nat} {yes : Bool}
     {r : core.result.Result (Option nbe.V) nbe.Failure}
     (hp02 : EnginePost W G0 Δ en en2 G2)
     (hCls : W.ClassIs n .Definition) (hOp : W.natOp n = some op) (hAuth : W.authorized n)
@@ -1207,6 +1207,12 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.native_arithmetic.eq_body]
   intro G Δ en en' n sp whnfFlag us args vs r hinv hspR hspH hargsBel hCls hvsAllow hcall
   core_opaque dsimp only [Proof.Core.native_arithmetic.body] at hcall
+  obtain ⟨off, _, hcall⟩ := bind_eq_ok hcall
+  cases off
+  case true =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+  simp only [Bool.false_eq_true, ↓reduceIte] at hcall
   obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
   obtain ⟨iLen, hiLen, hcall⟩ := bind_eq_ok hcall
   by_cases hne2 : (iLen != 2#u32) = true
@@ -1227,27 +1233,27 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
     | some op =>
       have hOp : W.natOp n = some op := hinv.world.natOpMatch vw n sName op hvw hsName hoOp
       obtain ⟨oAuth, hoAuth, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨⟨hm, authorized⟩, hhmAuth, hcall⟩ := bind_eq_ok hcall
-      have hAuthPost : EnginePost W G Δ en { en with s := { en.s with native := hm } } G ∧
-          (authorized = true → W.authorized n) := by
-        cases oAuth with
-        | some yes =>
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hhmAuth)
-          exact ⟨EnginePost.refl hinv, hinv.extra.native n yes (hashmap_get_mem_u32 hoAuth)⟩
-        | none =>
-          obtain ⟨yes, hyes, hhmAuth⟩ := bind_eq_ok hhmAuth
-          obtain ⟨⟨_, hm1⟩, hins, hhmAuth⟩ := bind_eq_ok hhmAuth
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hhmAuth)
-          have hauthYes : yes = true → W.authorized n := fun hy =>
-            hinv.world.nativeAuthorized n op hOp (hy ▸ hyes)
-          exact ⟨Inv.setNative hinv (hashmap_insert_mem_u32 hins) hauthYes, hauthYes⟩
-      obtain ⟨hpAuth, hAuthOfTrue⟩ := hAuthPost
-      cases authorized with
-      | false =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G, hpAuth, trivial⟩
-      | true =>
-        have hAuth : W.authorized n := hAuthOfTrue rfl
+      cases oAuth with
+      | none =>
+        obtain ⟨demand, _, hcall⟩ := bind_eq_ok hcall
+        cases demand with
+        | false =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨G, EnginePost.refl hinv, trivial⟩
+        | true =>
+          obtain ⟨budget, _, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨⟨answer, next⟩, hbeat, hcall⟩ := bind_eq_ok hcall
+          have hp : EnginePost W G Δ en { en with wanted := some n, budget := budget } G :=
+            hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
+          have hn := hp.trans (Inv.of_heartbeat hp.inv hbeat)
+          cases answer <;> obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall) <;>
+            exact ⟨G, hn, trivial⟩
+      | some authorized =>
+        cases authorized
+        case false =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨G, EnginePost.refl hinv, trivial⟩
+        have hAuth : W.authorized n := hinv.extra.native n true (hashmap_get_mem_u32 hoAuth) rfl op hOp
         have hNatRes : NatReservedOK W := hinv.world.authorizedNatReserved n hAuth
         obtain ⟨vw1, hvw1, hcall⟩ := bind_eq_ok hcall
         obtain ⟨argsSl, hargsSl, hcall⟩ := bind_eq_ok hcall
@@ -1259,7 +1265,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
         subst hvsEq
         obtain ⟨x0, x1, hvsPair⟩ := list_len_two_elim hvsLen
         subst hvsPair
-        have hslArgsEq : argsSl.val = [x0, x1] := view_args_spec hvw1 (hspH.mono hpAuth.ext) hargsSl
+        have hslArgsEq : argsSl.val = [x0, x1] := view_args_spec hvw1 hspH hargsSl
         have hx0 : arg0 = x0 := slice_index_0_2 hslArgsEq harg0
         have hx1 : arg1 = x1 := slice_index_1_2 hslArgsEq harg1
         subst hx0; subst hx1
@@ -1275,9 +1281,8 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
               have hA0Allow : (G.handles.val arg0).Allows Δ := hvsAllow arg0 (by simp)
               have hA1Allow : (G.handles.val arg1).Allows Δ := hvsAllow arg1 (by simp)
               obtain ⟨⟨r1, self1⟩, has1, hcall⟩ := bind_eq_ok hcall
-              obtain ⟨G1, hp1, has1Post⟩ := hc.as_nat hpAuth.inv hNatRes
-                (hArg1R.mono hpAuth.ext) (hpAuth.sameD.symm ▸ hA1Bel) hA1Allow has1
-              have hp01 := hpAuth.trans hp1
+              obtain ⟨G1, hp01, has1Post⟩ := hc.as_nat hinv hNatRes
+                hArg1R hA1Bel hA1Allow has1
               cases r1 with
               | Err e =>
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
@@ -1340,7 +1345,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                                 | _ => rw [hv3c] at hb4; cases Result.ok_injective hb4
                               obtain ⟨hd0, sp0, hslA0Neu⟩ := hA0Neu
                               obtain ⟨⟨rInc, self2⟩, hinc, hs1⟩ := bind_eq_ok hs1
-                              obtain ⟨G2, hp12, hincPost⟩ := hc.increment_operand hp1.inv
+                              obtain ⟨G2, hp12, hincPost⟩ := hc.increment_operand hp01.inv
                                 hCls (hOpIsAdd ▸ hOp) hAuth
                                 (hArg1R.mono hp01.ext) (hp01.sameD.symm ▸ hA1Bel) (hA1O1 ▸ hA1Allow)
                                 (hA1O1 ▸ hbVal1 ▸ has1Post)
@@ -1370,7 +1375,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                             (.asNat a0 a.val)) := by
                     rcases hs1Case with rfl | ⟨err, self2, G2, rfl, hp12⟩ | ⟨self2, valLeft, G2, rfl, hp12, hLeftEv⟩
                     · obtain ⟨⟨rLeft, self2⟩, has0, hs2⟩ := bind_eq_ok hs2
-                      obtain ⟨G2, hp12, has0Post⟩ := hc.as_nat hp1.inv hNatRes
+                      obtain ⟨G2, hp12, has0Post⟩ := hc.as_nat hp01.inv hNatRes
                         (hArg0R.mono hp01.ext) (hp01.sameD.symm ▸ hA0Bel) (hA0O1 ▸ hA0Allow) has0
                       have hp02 := hp01.trans hp12
                       cases rLeft with
@@ -1522,7 +1527,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                       | Beq =>
                         obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
                         have hb2T : b2 = true := by
-                          simp [nbe.NatOp.Insts.CoreCmpPartialEqNatOp.eq, nbe.NatOp.read_discriminant] at hb2
+                          simp [native.Op.Insts.CoreCmpPartialEqOp.eq, native.Op.read_discriminant] at hb2
                           exact hb2
                         subst hb2T
                         simp only [↓reduceIte] at hcall
@@ -1540,7 +1545,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                       | Ble =>
                         obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
                         have hb2F : b2 = false := by
-                          simp [nbe.NatOp.Insts.CoreCmpPartialEqNatOp.eq, nbe.NatOp.read_discriminant] at hb2
+                          simp [native.Op.Insts.CoreCmpPartialEqOp.eq, native.Op.read_discriminant] at hb2
                           exact hb2
                         subst hb2F
                         simp only [Bool.false_eq_true, ↓reduceIte] at hcall

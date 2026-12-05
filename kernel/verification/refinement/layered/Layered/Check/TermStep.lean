@@ -1,3 +1,4 @@
+import Layered.Check.NativeMatches
 import Layered.Check.LocalInv
 import Layered.Check.Checker
 import Layered.Check.EnvOKSteps
@@ -13,9 +14,7 @@ term store and environment invariants, the node and metadata overlays, and the f
 arithmetic. A term store write that only extends the arenas keeps `OuterOK`, and carries `Inv` from
 the engine's world to the world of the written engine.
 
-A name is natively authorized when it matches a reference package, which reads declarations through
-the term store. `NativeAuthorizedFrame` states that the names that match are the same on every term
-store whose arenas extend one the environment lives in.
+A verifier receipt transfers along term arena growth and back to a well-formed store containing the environment’s declarations.
 -/
 
 set_option autoImplicit false
@@ -24,14 +23,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
-
-/-- The same names match a reference package on a term store whose arenas extend one the
-environment's declarations live in. -/
-def NativeAuthorizedFrame : Prop :=
-  ∀ (t t' : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (rows : U32 → Option env.Decl)
-    (n : U32), StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev ctx rows →
-    ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
-    (NativeMatch t' ev ctx n ↔ NativeMatch t ev ctx n)
 
 /-- What the world of an engine needs to match it. -/
 structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop where
@@ -108,7 +99,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {
   have hwM : WorldMatches (engineWorld { en with t := t', locals := lv, local_binders := lb }) en :=
     engineWorld_matches_prefix ho'.world ho.store ho.levels ho.nodes ho.metas ho.env hxN hxL
       rfl rfl rfl hauth
-  exact ⟨Inv.withLocals (hinv.mono_world hX hwM) t' lv lb xs hlv ho'.world, ho', hX⟩
+  exact ⟨Inv.withLocals (hinv.mono_world hX (fun _ _ h => h) hwM) t' lv lb xs hlv ho'.world, ho', hX⟩
 
 #print axioms Layered.Nbe.Physical.Inv.term_step
 

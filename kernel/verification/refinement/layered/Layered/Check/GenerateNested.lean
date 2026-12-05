@@ -277,7 +277,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
       TermsGrow input4.t input12.t ∧ input12.env.names = input4.env.names ∧
       input12.env.name_map = input4.env.name_map ∧ input12.env.name_keys = input4.env.name_keys ∧
       input12.env.name_intern = input4.env.name_intern ∧
-      (∀ W, StoreInv W Ghost.init input12.checks input12.env) ∧
+      (∀ W, NativeOK W ⟨input12.checks, input12.env⟩ → StoreInv W Ghost.init input12.checks input12.env) ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → (restored.val.foldl
         (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
         (ctors.val.foldl
@@ -342,7 +342,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
     rw [hev11]
     exact hE9.grow hxN811 hlw8.mem hlw11.mem hxL811
   have hnm11 : input11.env.names = input8.env.names := by rw [hev11, hn9]
-  obtain ⟨ht12, hn12, hm12, hk12, hi12, hst12, hE12, -⟩ := install_rules_ok hir hE11 (fun d hd =>
+  obtain ⟨ht12, hn12, hm12, hk12, hi12, _, guarded12, hE12, -⟩ := install_rules_ok hir hE11 (fun d hd =>
     (hrows8 d (by simpa [vec_deref_val] using hd)).mono hxN811 hlw8.mem hlw11.mem hxL811 hnm11)
   rw [hv, vec_deref_val, foldl_update_clearRules] at hE12
   have hgout : TermsGrow input4.t input12.t := by
@@ -352,7 +352,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
     exact hg10.trans fun hok hlw hinst => (let ⟨_, a, b, c, d, e⟩ := hccr _ _ _ hcr hok hlw hinst; ⟨a, b, c, d, e⟩)
   refine ⟨ds, hds, hgout, by rw [hn12, hev11, hn9, hn8, hev7, hn5], by rw [hm12, hev11, hm9, hm8, hev7, hm5],
     by rw [hk12, hev11, hk9, hk8, hev7, hk5], by rw [hi12, hev11, hi9, hi8, hev7, hi5],
-    fun W => (store_default_inv hst12).1, fun n d0 hd0 => ?_, by rw [ht12]; exact hE12⟩
+    fun W => guarded12 W input12.env, fun n d0 hd0 => ?_, by rw [ht12]; exact hE12⟩
   have hnm := hnot9 n d0 (hsub8 n d0 (hsub5 n d0 hd0))
   rw [hv, List.map_map] at hnm
   simp only [Function.comp_def, clearRules_name] at hnm
@@ -470,7 +470,7 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
       input4.env.names = inpC.env.names ∧ input4.env.name_map = inpC.env.name_map ∧
       input4.env.name_keys = inpC.env.name_keys ∧ input4.env.name_intern = inpC.env.name_intern ∧
       input4.t = inpC.t ∧ input4.checks = inpC.checks ∧
-      nbe.Store.Insts.CoreDefaultDefault.default = ok s1 ∧ inds.val[0]? = some i0 ∧
+      nbe.Store.reset_keeping_verdicts input4.checks = ok s1 ∧ inds.val[0]? = some i0 ∧
       inductive.declare_inductives { input4 with checks := s1 } inds recursive res
         (alloc.vec.Vec.deref ils) = ok (.Ok (), input5) ∧
       inductive.Nested.check_original_ctors nst2 input5 inds ctors res = ok (.Ok (), input6) ∧
@@ -692,7 +692,7 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
       out.env.names = inpC.env.names ∧ out.env.name_map = inpC.env.name_map ∧
       out.env.name_keys = inpC.env.name_keys ∧ out.env.name_intern = inpC.env.name_intern ∧
       ArenaExtends input3.env.names out.env.names ∧ NameTablesOK out.env ∧
-      (∀ W, StoreInv W Ghost.init out.checks out.env) ∧
+      (∀ W, NativeOK W ⟨out.checks, out.env⟩ → StoreInv W Ghost.init out.checks out.env) ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → (decls.val.foldl
         (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
         (ctors.val.foldl

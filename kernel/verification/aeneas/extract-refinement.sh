@@ -17,7 +17,7 @@ repo=$(cd "$here/../../.." && pwd)
 refinement="$here/../refinement"
 gen_dir="$refinement/generated/Kernel"
 
-commit=55f09f35085db719ad946eccc99fc6cd6b963ce7
+commit=574a24aeff78c7908fb03d1e93082fcafb8b110b
 mode=whole
 apply_probe_patches=0
 setup_only=0
@@ -117,7 +117,7 @@ src_digest=$(
   {
     find src -name '*.rs' | LC_ALL=C sort | xargs sha256sum
     sha256sum Cargo.toml Cargo.lock
-    sha256sum "$here/translate.sh" "$here/normalize-image.py"
+    (cd "$here" && sha256sum translate.sh normalize-image.py)
   } | sha256sum | cut -d' ' -f1
 )
 

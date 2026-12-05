@@ -1,3 +1,4 @@
+import Layered.Check.VerdictProvenance
 import Layered.Check.Instantiate
 
 /-!
@@ -5,8 +6,7 @@ import Layered.Check.Instantiate
 
 `engineWorld en` reads every component of the physical world off the engine: nodes and source
 levels from its term arena, levels by evaluation, declarations and names from its environment, and
-the native gate from the embedded reference packages: a name is authorized when it matches one of
-them, as every name `native::authorized` accepts does. The fields of `WorldMatches` that depend only
+native authorization from the displayed operation name and its verifier receipt. The fields of `WorldMatches` that depend only
 on the engine and its term store hold for it outright.
 -/
 
@@ -26,29 +26,21 @@ theorem view_eq {en : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view en = ok v
   unfold nbe.Engine.view at h
   exact (Result.ok_injective h).symm
 
-/-- The physical record of a declaration. -/
-def declInfo (d : env.Decl) : DeclInfo := ⟨d.params.val, d.ty, d.kind, d.unsafe_, d.«partial»⟩
+def SameFork {α : Type} (a a' : verified_arena.Arena α) : Prop :=
+  a.«private» = true → a'.«private» = true ∧ a'.base = a.base
 
-/-- `n` names a declaration matching one of the reference packages `native::authorized` tries (`native.rs:353-358`). -/
-def NativeMatch (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (n : U32) : Prop :=
-  ∃ (i : Usize) (r : native.Reference), i.val < 3 ∧ native.reference i = ok r ∧
-    native.matches r t ev ctx n = ok true
-
-theorem NativeMatch.of_authorized {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {n : U32}
-    (h : native.authorized t ev ctx n = ok true) : NativeMatch t ev ctx n := by
-  unfold native.authorized at h
-  obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
-  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-  rcases b1 with _ | _
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
-    obtain ⟨b0, hb0, h⟩ := bind_eq_ok h
-    rcases b0 with _ | _
-    · simp only [Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
-      exact ⟨2#usize, r2, by decide, hr2, h⟩
-    · exact ⟨0#usize, r0, by decide, hr0, hb0⟩
-  · exact ⟨1#usize, r1, by decide, hr1, hb1⟩
+/-- The structural obligation for a returning native authorization, including a private fork. -/
+def VerifierFrame : Prop :=
+  ∀ (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (rows : U32 → Option env.Decl)
+      (kn : nbe.Known) (vs : NativeVerdicts) (n : U32) (b : Bool) (t' : term.Terms) (vs' : NativeVerdicts),
+    StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t → EnvOK t ev ctx rows →
+    nbe.Known.new ev ctx = ok kn → KnownResolutions ev ctx kn → DeclsClosed t ev → VerdictsOK t ev ctx vs →
+    native.authorized t ev ctx vs n = ok (b, t', vs') →
+    StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
+    arenaVals t'.scope.nodes = arenaVals t.scope.nodes ∧
+    arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧ arenaVals t'.u.levels = arenaVals t.u.levels ∧
+    SameFork t.scope.nodes t'.scope.nodes ∧ SameFork t.scope.«meta» t'.scope.«meta» ∧
+    SameFork t.u.levels t'.u.levels
 
 /-- The world read off an engine. -/
 noncomputable def engineWorld (en : nbe.Engine) : World := by
@@ -59,10 +51,25 @@ noncomputable def engineWorld (en : nbe.Engine) : World := by
     decl := fun n => if h : ∃ d, nbe.View.decl (engineView en) n = ok (.Ok d) then some (declInfo h.choose)
       else none
     known := en.known
-    natOp := fun n => if h : ∃ op s, nbe.View.name (engineView en) n = ok s ∧ nbe.nat_op s = ok (some op)
+    natOp := fun n => if h : ∃ op s, nbe.View.name (engineView en) n = ok s ∧ native.Op.of s = ok (some op)
       then some h.choose else none
-    authorized := fun n => (∃ op s, nbe.View.name (engineView en) n = ok s ∧ nbe.nat_op s = ok (some op)) ∧
+    authorized := fun n => (∃ op s, nbe.View.name (engineView en) n = ok s ∧ native.Op.of s = ok (some op)) ∧
       NativeMatch en.t en.env en.context n }
+
+/-- An owner can pass every recognized positive entry to the evaluator. -/
+theorem VerdictsOK.nativeOK_for {en : nbe.Engine} {s : nbe.Store} {ev : env.Environment}
+    (hv : VerdictsOK en.t en.env en.context s.native) : NativeOK (engineWorld en) ⟨s, ev⟩ := by
+  intro n yes hmem hy op hop
+  subst yes
+  refine ⟨?_, hv n hmem⟩
+  simp only [engineWorld] at hop
+  split at hop
+  · assumption
+  · cases hop
+
+theorem VerdictsOK.nativeOK {en : nbe.Engine}
+    (hv : VerdictsOK en.t en.env en.context en.s.native) : NativeOK (engineWorld en) (EngineRd en) :=
+  hv.nativeOK_for
 
 variable {en : nbe.Engine}
 
@@ -164,13 +171,13 @@ theorem engineWorld_argsDefined (hok : StoreOK en.t.u.levels en.t.scope)
   exact key _ hin
 
 theorem engineWorld_natOp :
-    ∀ (vw : nbe.View) (n : U32) (s : Str) (op : nbe.NatOp),
-      nbe.Engine.view en = ok vw → nbe.View.name vw n = ok s → nbe.nat_op s = ok (some op) →
+    ∀ (vw : nbe.View) (n : U32) (s : Str) (op : native.Op),
+      nbe.Engine.view en = ok vw → nbe.View.name vw n = ok s → native.Op.of s = ok (some op) →
       (engineWorld en).natOp n = some op := by
   classical
   intro vw n s op hvw hs hop
   rw [view_eq hvw] at hs
-  have hex : ∃ op s, nbe.View.name (engineView en) n = ok s ∧ nbe.nat_op s = ok (some op) :=
+  have hex : ∃ op s, nbe.View.name (engineView en) n = ok s ∧ native.Op.of s = ok (some op) :=
     ⟨op, s, hs, hop⟩
   simp only [engineWorld, hex, ↓reduceDIte]
   obtain ⟨s', hs', hop'⟩ := hex.choose_spec

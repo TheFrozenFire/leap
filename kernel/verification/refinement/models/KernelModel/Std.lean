@@ -590,6 +590,14 @@ def core.option.Option.unwrap_or_else {T F : Type _}
   | some present => Std.Result.ok present
   | none => call.call_once fallback ()
 
+/-- Rust `Option::get_or_insert_with` runs the constructor for an empty slot.
+The returned mutable borrow writes its final value back as an occupied slot. -/
+def core.option.Option.get_or_insert_with {T F : Type _}
+    (call : core.ops.function.FnOnce F Unit T) (value : Option T) (create : F) :
+    Result (T × (T → Option T)) := do
+  let chosen ← core.option.Option.unwrap_or_else call value create
+  ok (chosen, some)
+
 /-- The fallback closure runs only when the option is empty. -/
 @[rust_fun "core::option::{core::option::Option<@T>}::or_else"]
 def core.option.Option.or_else {T F : Type _}

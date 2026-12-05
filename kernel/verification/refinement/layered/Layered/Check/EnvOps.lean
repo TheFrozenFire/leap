@@ -76,6 +76,7 @@ theorem with_saved_decls_ok {T T1 : Type}
   simp only at h
   obtain ⟨e1, hres, h⟩ := bind_eq_ok h
   unfold env.Environment.restore_decls at hres
+  simp only [lift, bind_ok] at hres
   obtain ⟨ml', _, hres⟩ := bind_eq_ok hres
   cases Result.ok_injective hres
   obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

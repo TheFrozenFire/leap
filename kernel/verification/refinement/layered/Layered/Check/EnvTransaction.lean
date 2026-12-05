@@ -43,9 +43,6 @@ theorem arc_exclusive_mut_ok (hArc : ArcGetMutLaw) {T : Type} {a : alloc.sync.Ar
     rcases Prod.mk.inj (Result.ok_injective h) with ⟨rfl, rfl⟩
     exact ⟨rfl, fun y => hback y⟩
 
-/-- The cells of an in-memory arena, in order. -/
-def arenaVals {α : Type} (a : verified_arena.Arena α) : List α := a.base.values.val ++ a.tail.val
-
 theorem arenaVals_length {α : Type} {a : verified_arena.Arena α} (hwf : InMemoryArenaWF a) :
     (arenaVals a).length = arenaLen a := by
   simp [arenaVals, arenaLen, hwf.baseLen]

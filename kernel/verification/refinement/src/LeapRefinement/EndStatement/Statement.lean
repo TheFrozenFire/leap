@@ -1111,19 +1111,6 @@ structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
       (s : S) (o o' : O) (f : F) (r : R),
       _root_.parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o')
-  /-- Assumes `OnceLock::get_or_init` on `native::reference::LOADED[i]` returns a result of that
-  slot's fixed initializer closure `native.reference.closure(i)`. -/
-  nativeOnceLockBridge :
-    ∀ (a : Array (_root_.std.sync.once_lock.OnceLock Kernel.native.Reference) 3#usize)
-      (i : Usize) (ol : _root_.std.sync.once_lock.OnceLock Kernel.native.Reference)
-      (r : Kernel.native.Reference),
-      Kernel.native.reference.LOADED = Result.ok a →
-      Array.index_usize a i = Result.ok ol →
-      _root_.std.sync.once_lock.OnceLock.get_or_init
-        { call_once := Kernel.native.reference.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once }
-        ol i = Result.ok r →
-      Kernel.native.reference.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once i () =
-        Result.ok r
   /-- Exact operational batch attribution and framing for `Input::finish` (`parse.rs:1859-1945`). -/
   finishBatchLaws :
     ∀ (inp inp' : Kernel.parse.Input) (res : core.result.Result Unit KernelError),

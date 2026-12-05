@@ -3,6 +3,7 @@
 -- Raw Aeneas template is preserved separately in `TypesExternal_Template.lean`.
 module
 public import Aeneas
+public import KernelModel.PackedTypes
 public import KernelModel.BigUintTypes
 public import KernelModel.StdTypes
 public import KernelModel.CollectionsTypes
@@ -19,7 +20,7 @@ set_option linter.internalConstructors false
 set_option maxHeartbeats 1000000
 set_option maxRecDepth 2048
 
-/-! ### Remaining external types (16 of 41 template types) -/
+/-! ### Remaining external types -/
 
 /-- [core::mem::alignment::Alignment]
     Source: '/rustc/library/core/src/mem/alignment.rs', lines 17:0-17:20
@@ -56,10 +57,6 @@ axiom limits.CancelToken : Type
     Source: 'src/parse/checkers.rs', lines 10:0-10:41
     Visibility: public -/
 axiom parse.checkers.Handle (T : Type _) : Type
-
-/-- [leap_kernel::storage::packed::MappedArtifactRows]
-    Source: 'src/storage/packed.rs', lines 132:0-141:1 -/
-axiom storage.packed.MappedArtifactRows : Type
 
 /-- [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22

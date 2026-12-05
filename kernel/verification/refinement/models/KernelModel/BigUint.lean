@@ -555,3 +555,8 @@ theorem decimalTail_ne_empty (bytes : List Std.U8) (initial : Nat) :
     · simp [parseDecimal, hb, hu, decimalTail_ne_empty]
 
 end num_bigint.biguint.BigUint
+
+/-- Copying the source limbs preserves their natural-number value. -/
+@[rust_fun "num_bigint::biguint::{core::clone::Clone<num_bigint::biguint::BigUint>}::clone_from"]
+def num_bigint.biguint.BigUint.Insts.CoreCloneClone.clone_from (_ src : num_bigint.biguint.BigUint) :
+    Result num_bigint.biguint.BigUint := .ok src

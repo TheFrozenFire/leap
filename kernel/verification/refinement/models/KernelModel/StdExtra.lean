@@ -753,3 +753,104 @@ def alloc.slice.Slice.sort_by_key
     if h : out.length ≤ Usize.max then
       ok (Slice.from out h)
     else fail .panic
+
+namespace StdModel
+
+/-- The nonempty window of Rust's slice binary search. The callback at its last
+remaining index is invoked even when that index was visited in an earlier round. -/
+def partitionPointLoop {T P : Type _} (call : P → T → Result (Bool × P))
+    (xs : List T) (state : P) (base size : Nat) (npos : 0 < size)
+    (bound : base + size ≤ xs.length) : Result (Fin (xs.length + 1)) := do
+  if more : 1 < size then
+    let mid := base + size / 2
+    let (keep, next) ← call state (xs[mid]'(by dsimp [mid]; omega))
+    let start := if keep then mid else base
+    partitionPointLoop call xs next start (size - size / 2) (by omega)
+      (by dsimp only [start, mid]; split <;> omega)
+  else
+    let (keep, _) ← call state (xs[base]'(by omega))
+    ok ⟨if keep then base + 1 else base, by split <;> omega⟩
+termination_by size
+decreasing_by omega
+
+theorem partitionPointLoop_cut {T P : Type _} {call : P → T → Result (Bool × P)}
+    {xs : List T} (cut : Fin (xs.length + 1)) (Inv : P → Prop)
+    (step : ∀ p, Inv p → ∀ i : Fin xs.length,
+      ∃ q, call p xs[i.val] = ok (decide (i.val < cut.val), q) ∧ Inv q)
+    (p : P) (hp : Inv p) (base size : Nat) (npos : 0 < size)
+    (bound : base + size ≤ xs.length) (lo : base ≤ cut.val) (hi : cut.val ≤ base + size) :
+    partitionPointLoop call xs p base size npos bound = ok cut := by
+  rw [partitionPointLoop]
+  split <;> rename_i hsize
+  · obtain ⟨q, hstep, hq⟩ := step p hp ⟨base + size / 2, by omega⟩
+    simp only [hstep, bind_ok]
+    apply partitionPointLoop_cut cut Inv step q hq
+    · split <;> simp_all; omega
+    · split <;> simp_all <;> omega
+  · obtain ⟨q, hstep, _⟩ := step p hp ⟨base, by omega⟩
+    simp only [hstep, bind_ok]
+    apply congrArg Result.ok
+    apply Fin.ext
+    dsimp
+    split <;> simp_all <;> omega
+termination_by size
+decreasing_by omega
+
+end StdModel
+
+/-- The stateful predicate is consumed by the search. Only the resulting index escapes. -/
+@[rust_fun "core::slice::{[@T]}::partition_point"]
+def core.slice.Slice.partition_point {T P : Type _} (pred : core.ops.function.FnMut P T Bool)
+    (s : Slice T) (state : P) : Result Usize := do
+  if nonempty : 0 < s.val.length then
+    let i ← StdModel.partitionPointLoop pred.call_mut s.val state 0 s.val.length nonempty (by omega)
+    ok (Usize.ofNatCore i.val (by
+      have hlen : s.val.length < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
+      have := i.isLt
+      omega))
+  else ok 0#usize
+
+/-- A predicate separating the slice at `cut` computes that exact index. -/
+theorem StdModel.partitionPoint_cut {T P : Type _} (pred : core.ops.function.FnMut P T Bool)
+    (s : Slice T) (state : P) (cut : Fin (s.val.length + 1)) (Inv : P → Prop)
+    (hp : Inv state) (step : ∀ p, Inv p → ∀ i : Fin s.val.length,
+      ∃ q, pred.call_mut p s.val[i.val] = ok (decide (i.val < cut.val), q) ∧ Inv q) :
+    ∃ r, core.slice.Slice.partition_point pred s state = ok r ∧ r.val = cut.val := by
+  unfold core.slice.Slice.partition_point
+  split
+  · rename_i h
+    rw [StdModel.partitionPointLoop_cut cut Inv step state hp 0 _ h _ (Nat.zero_le _) (by have := cut.isLt; omega)]
+    simp [bind_ok]
+  · have := cut.isLt
+    have hc : cut.val = 0 := by omega
+    exact ⟨_, rfl, by simp [hc]⟩
+
+@[rust_fun "alloc::string::{core::cmp::PartialEq<alloc::string::String, &'0 str>}::eq"]
+def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq : String → Str → Result Bool :=
+  alloc.string.String.Insts.CoreCmpPartialEqStr.eq
+
+@[rust_fun "core::option::{core::clone::Clone<core::option::Option<@T>>}::clone_from"]
+def core.option.Option.Insts.CoreCloneClone.clone_from
+    {T : Type _} (inst : core.clone.Clone T) : Option T → Option T → Result (Option T)
+  | some dst, some src => do
+    let value ← inst.clone_from dst src
+    ok (some value)
+  | _, src => core.option.Option.Insts.CoreCloneClone.clone inst src
+
+/-- Rust's slice-to-vector clone updates the overlapping prefix with element `clone_from`
+and clones the remaining source elements into the destination. -/
+def StdModel.cloneIntoList {T : Type _} (inst : core.clone.Clone T) :
+    List T → (src : List T) → Result {ys : List T // ys.length = src.length}
+  | _, [] => ok ⟨[], rfl⟩
+  | [], x :: xs => StdModel.cloneList inst (x :: xs)
+  | y :: ys, x :: xs => do
+    let z ← inst.clone_from y x
+    let zs ← StdModel.cloneIntoList inst ys xs
+    ok ⟨z :: zs.val, congrArg Nat.succ zs.property⟩
+
+@[rust_fun "alloc::vec::{core::clone::Clone<alloc::vec::Vec<@T, @A>>}::clone_from"]
+def alloc.vec.Vec.Insts.CoreCloneClone.clone_from {T A : Type _}
+    (inst : core.clone.Clone T) (_ : core.clone.Clone A)
+    (dst src : alloc.vec.Vec T) : Result (alloc.vec.Vec T) := do
+  let ys ← StdModel.cloneIntoList inst dst.val src.val
+  ok (.from ys.val (by rw [ys.property]; exact src.property))

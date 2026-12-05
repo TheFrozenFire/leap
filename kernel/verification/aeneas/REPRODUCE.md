@@ -22,7 +22,7 @@ Run on a VM (never on the host; run at most one `aeneas` process at a time on a 
 ```bash
 kernel/verification/aeneas/extract-refinement.sh --mode=whole
 cd kernel/verification/refinement
-lake build LeapRefinement Layered
+lake build LeapRefinement Layered ReleaseAudit
 ```
 
 The script extracts the pinned Rust commit with `-Coverflow-checks=no` and zero Rust patches. Use `--commit=<sha>` to select another revision.
