@@ -8546,28 +8546,30 @@ fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: O, decl: O, init: O) -> R<u64> {
 /// it is unsafe; `None` when the parameter count is outside the kernel index range.
 type InductDecl = (Vec<Name>, u32, Vec<(Name, crate::expr::Expr, Vec<(Name, crate::expr::Expr)>)>, bool);
 
-fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
-    let list = |mut l: O| {
-        let mut v = Vec::new();
-        while !is_scalar(l) {
-            v.push(unsafe { ctor_get(l, 0) });
-            l = unsafe { ctor_get(l, 1) };
-        }
-        v
-    };
-    let lparams: Vec<Name> = list(unsafe { ctor_get(d, 0) }).into_iter().map(|n| native_name(&mut rt.host, n)).collect();
-    let Ok(nparams) = super::nat(unsafe { ctor_get(d, 1) }, "inductive parameter count out of range") else {
+/// The elements of the `List` `l`.
+fn list_elems(mut l: Ref<'_>) -> Vec<Ref<'_>> {
+    let mut v = Vec::new();
+    while !l.is_scalar() {
+        v.push(l.field(0));
+        l = l.field(1);
+    }
+    v
+}
+
+fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Option<InductDecl>> {
+    let lparams: Vec<Name> = list_elems(d.field(0)).into_iter().map(|n| native_name(&mut rt.host, n.raw())).collect();
+    let Ok(nparams) = super::nat(d.field(1).raw(), "inductive parameter count out of range") else {
         return Ok(None);
     };
-    let unsafe_ = unsafe { *ctor_scalar(d, 3, 0) } != 0;
+    let unsafe_ = d.scalar_field::<u8>(3, 0) != 0;
     let mut types = Vec::new();
-    for t in list(unsafe { ctor_get(d, 2) }) {
-        let name = native_name(&mut rt.host, unsafe { ctor_get(t, 0) });
-        let ty = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(t) }.field(1))?;
+    for t in list_elems(d.field(2)) {
+        let name = native_name(&mut rt.host, t.field(0).raw());
+        let ty = super::handles::to_expr(&mut rt.host, t.field(1))?;
         let mut ctors = Vec::new();
-        for k in list(unsafe { ctor_get(t, 2) }) {
-            let cn = native_name(&mut rt.host, unsafe { ctor_get(k, 0) });
-            ctors.push((cn, super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(k) }.field(1))?));
+        for k in list_elems(t.field(2)) {
+            let cn = native_name(&mut rt.host, k.field(0).raw());
+            ctors.push((cn, super::handles::to_expr(&mut rt.host, k.field(1))?));
         }
         types.push((name, ty, ctors));
     }
@@ -8575,17 +8577,18 @@ fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
 }
 
 /// `IO.CancelToken` is an optional token whose `setRef` Lean's `checkInterrupted` reads.
-fn cancel_token_set(cancel: O) -> bool {
-    !is_scalar(cancel) && unsafe { *cell_val(ctor_get(ctor_get(cancel, 0), 1)) } != bx(0)
+fn cancel_token_set(cancel: Ref<'_>) -> bool {
+    // SAFETY: the token's `IO.Ref Bool`, a cell.
+    !cancel.is_scalar() && unsafe { *cell_val(cancel.field(0).field(1).raw()) } != bx(0)
 }
 
 lean_rt::prim! {
     /// Lean's `addDeclCheck (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)` (`lean_elab_add_decl`,
     /// under `Environment.addDeclCore`): Lean code adding a declaration to an environment itself.
     pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
-        let cancelled = || cancel_token_set(cancel.raw());
+        let cancelled = || cancel_token_set(cancel);
         let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, max_rec_depth: u32::try_from(max_rec_depth).unwrap_or(u32::MAX), cancelled: &cancelled };
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true, &limits))
+        owned(add_decl_to(rt, env.borrow(), decl, true, &limits))
     }
 }
 
@@ -8593,23 +8596,23 @@ lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclCore (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)`
     /// (`lean_add_decl`): `addDeclCheck` on a kernel environment.
     pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
-        let cancelled = || cancel_token_set(cancel.raw());
+        let cancelled = || cancel_token_set(cancel);
         let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, max_rec_depth: u32::try_from(max_rec_depth).unwrap_or(u32::MAX), cancelled: &cancelled };
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true, &limits))
+        owned(add_decl_to(rt, env.borrow(), decl, true, &limits))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_add_decl_without_checking`).
     pub(super) fn kernel_add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false, &crate::kernel::worker::Limits::NONE))
+        owned(add_decl_to(rt, env.borrow(), decl, false, &crate::kernel::worker::Limits::NONE))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_elab_add_decl_without_checking`).
     pub(super) fn add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false, &crate::kernel::worker::Limits::NONE))
+        owned(add_decl_to(rt, env.borrow(), decl, false, &crate::kernel::worker::Limits::NONE))
     }
 }
 
@@ -8619,15 +8622,15 @@ lean_rt::prim! {
 /// published at a new constants epoch and the environment at that epoch is returned (one that drops it gives them up,
 /// `forget_unseen`); refused, the kernel's exception. A saved environment's value (`importEnv?`'s) takes the
 /// declaration in its own context (`realize::add_to_saved`).
-fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, limits: &crate::kernel::worker::Limits) -> R<u64> {
-    realize::add_to_saved(rt, env, |rt| add_decl_here(rt, env, d, check, limits))
+fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<u64> {
+    realize::add_to_saved(rt, env.raw(), |rt| add_decl_here(rt, env, d, check, limits))
 }
 
-fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, limits: &crate::kernel::worker::Limits) -> R<u64> {
-    let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
+fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<u64> {
+    let added: crate::meta::R<Vec<Name>> = match if d.is_scalar() { 4 } else { d.obj_tag() } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
-            let mutual = unsafe { tag(d) } == 5;
+            let mutual = d.obj_tag() == 5;
             if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
                 let ex = super::kernel_exception::exception_object(rt, Some(&report), "")?;
                 return Ok(mk(0, &[ex], 0) as u64);
@@ -8638,7 +8641,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, limits: 
                 return Ok(mk(0, &[ex], 0) as u64);
             }
             // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
-            let exporting = unsafe { ctor_num_objs(env) != 6 && *ctor_scalar(env, 8, 0) != 0 };
+            let exporting = env.num_objs() != 6 && env.scalar_field::<u8>(8, 0) != 0;
             let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
             let elab = rt.elab();
             (|| {
@@ -8684,16 +8687,15 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, limits: 
         Ok(names) => {
             let module = rt.elab().module;
             let installations = installed(rt, names.iter().copied());
-            let epoch = rt.host.exts.enter_constants_epoch(module, env_epoch(env), &installations);
-            let out = with_epoch(rt, env, epoch);
+            let epoch = rt.host.exts.enter_constants_epoch(module, env_epoch(env.raw()), &installations);
+            let out = with_epoch(rt, env.raw(), epoch);
             // Lean's `addDeclCheck` changes the kernel environment alone: `Environment.addDeclCore` adds the constants to
             // the collections of `asyncConstsMap` the environment had.
-            if unsafe { ctor_num_objs(env) } == 8 {
+            if env.num_objs() == 8 {
+                // SAFETY: the fresh environment `with_epoch` made, ours; its field 3 replaced by another reference.
                 unsafe {
-                    let previous = ctor_get(env, 3);
-                    inc(previous);
                     dec(ctor_get(out, 3));
-                    ctor_set(out, 3, previous);
+                    ctor_set(out, 3, env.field(3).to_owned().into_raw());
                 }
             }
             Ok(mk(1, &[out], 0) as u64)
@@ -8711,7 +8713,8 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], nested_frontend: bo
     if !(rt.host.command && rt.host.realizing.is_empty() || nested_frontend) {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
     }
-    let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, a[0] as O)? else {
+    // SAFETY: `addDecl`'s declaration, borrowed.
+    let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, unsafe { Ref::from_raw(a[0] as O) })? else {
         return super::boundary::meta_error(rt, "invalid inductive datatype, number of parameters is too big");
     };
     if let Err(e) = super::boundary::commit_command_aux_words(rt, a[2] as O, a[3] as O)? {
@@ -8834,71 +8837,86 @@ fn compile_decls<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// The constants of a definition, theorem, axiom, opaque or mutual-definition `Declaration` (borrowed), as auxiliary
 /// declarations exported as the module exports one of its own.
-fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::AuxDecl>> {
-    let decls: Vec<O> = unsafe {
-        if tag(d) == 5 {
-            let mut v = Vec::new();
-            let mut l = ctor_get(d, 0);
-            while !is_scalar(l) {
-                v.push(l);
-                l = ctor_get(l, 1);
-            }
-            v
-        } else {
-            vec![d]
+/// Field `i` of a lazy imported `TheoremVal` (`K_THM_VAL`) `v`, decoded on its first projection.
+fn lazy_thm_field<'a, C: Core>(rt: &mut Rt<H<C>>, v: Ref<'a>, i: usize) -> R<Ref<'a>> {
+    let f = thm_val_field(rt, v.raw(), i)?;
+    // SAFETY: a persistent field the external object keeps.
+    Ok(unsafe { Ref::from_raw(f) })
+}
+
+/// Whether `v` is a lazy imported `TheoremVal` (`K_THM_VAL`).
+fn is_lazy_thm(v: Ref<'_>) -> bool {
+    // SAFETY: an external object's kind word.
+    v.is_external() && unsafe { external_kind(v.raw()) } == K_THM_VAL
+}
+
+fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::decl::AuxDecl>> {
+    let mutual = d.obj_tag() == 5;
+    let decls: Vec<Ref<'_>> = if mutual {
+        let mut v = Vec::new();
+        let mut l = d.field(0);
+        while !l.is_scalar() {
+            v.push(l);
+            l = l.field(1);
         }
+        v
+    } else {
+        vec![d]
     };
     let mut aux = Vec::new();
     for x in decls {
         // A `mutualDefnDecl` lists `DefinitionVal`s, the others hold their value in field 0.
-        let (t, v) = unsafe { if tag(d) == 5 { (1, ctor_get(x, 0)) } else { (tag(d), ctor_get(d, 0)) } };
-        let is_lazy_thm = t == 2 && unsafe { !is_scalar(v) && tag(v) == EXTERNAL && external_kind(v) == K_THM_VAL };
-        let cv = if is_lazy_thm { thm_val_field(rt, v, 0)? } else { unsafe { ctor_get(v, 0) } };
-        let name = native_name(&mut rt.host, unsafe { ctor_get(cv, 0) });
-        let lparams = super::scopes::names_of(&mut rt.host, unsafe { Ref::from_raw(ctor_get(cv, 1)).cast() });
-        let ty = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(cv) }.field(2))?;
+        let (t, v) = if mutual { (1, x.field(0)) } else { (d.obj_tag(), d.field(0)) };
+        let lazy = t == 2 && is_lazy_thm(v);
+        let cv = if lazy { lazy_thm_field(rt, v, 0)? } else { v.field(0) };
+        let name = native_name(&mut rt.host, cv.field(0).raw());
+        // SAFETY: a `ConstantVal`'s universe parameters, a `List Name`.
+        let lparams = super::scopes::names_of(&mut rt.host, unsafe { cv.field(1).cast() });
+        let ty = super::handles::to_expr(&mut rt.host, cv.field(2))?;
         // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
         let value = if t == 0 {
             ty
-        } else if is_lazy_thm {
-            let f = thm_val_field(rt, v, 1)?;
-            super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(f) })?
+        } else if lazy {
+            let f = lazy_thm_field(rt, v, 1)?;
+            super::handles::to_expr(&mut rt.host, f)?
         } else {
-            super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(v) }.field(1))?
+            super::handles::to_expr(&mut rt.host, v.field(1))?
         };
         let mut unsafe_ = false;
         let mut partial = false;
         // `all`: field 3 of a `DefinitionVal`, field 2 of a `TheoremVal` or `OpaqueVal`.
-        let all = match t {
-            0 => crate::env::Block::Alone,
-            1 => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { Ref::from_raw(ctor_get(v, 3)).cast() })),
-            _ => {
-                let f = if is_lazy_thm { thm_val_field(rt, v, 2)? } else { unsafe { ctor_get(v, 2) } };
-                crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { Ref::from_raw(f).cast() }))
-            }
+        let all_field = match t {
+            0 => None,
+            1 => Some(v.field(3)),
+            _ => Some(if lazy { lazy_thm_field(rt, v, 2)? } else { v.field(2) }),
+        };
+        // SAFETY: a declaration value's `all`, a `List Name`.
+        let all = match all_field {
+            None => crate::env::Block::Alone,
+            Some(f) => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { f.cast() })),
         };
         let kind = match t {
             0 => {
-                unsafe_ = unsafe { *ctor_scalar(v, 1, 0) } != 0;
+                unsafe_ = v.scalar_field::<u8>(1, 0) != 0;
                 crate::elab::decl::AuxKind::Axiom
             }
             // `DefinitionVal`: objects toConstantVal, value, hints, all; scalar safety (unsafe, safe, partial).
             1 => {
-                let safety = unsafe { *ctor_scalar(v, 4, 0) };
+                let safety = v.scalar_field::<u8>(4, 0);
                 unsafe_ = safety == 0;
                 partial = safety == 2;
-                let h = unsafe { ctor_get(v, 2) };
-                let hints = if is_scalar(h) {
-                    if unbx(h) == 0 { Hints::Opaque } else { Hints::Abbrev }
+                let h = v.field(2);
+                let hints = if h.is_scalar() {
+                    if h.unbox() == 0 { Hints::Opaque } else { Hints::Abbrev }
                 } else {
-                    Hints::Regular(unsafe { *(ctor_scalar(h, 0, 0) as *const u32) })
+                    Hints::Regular(h.scalar_field::<u32>(0, 0))
                 };
                 crate::elab::decl::AuxKind::Def(hints)
             }
             2 => crate::elab::decl::AuxKind::Thm,
             // `OpaqueVal`: objects toConstantVal, value, all; scalar isUnsafe.
             _ => {
-                unsafe_ = unsafe { *ctor_scalar(v, 3, 0) } != 0;
+                unsafe_ = v.scalar_field::<u8>(3, 0) != 0;
                 crate::elab::decl::AuxKind::Opaque
             }
         };
@@ -9022,8 +9040,9 @@ fn check_staged_add_decl<C: Core>(
 }
 
 fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: bool, nested_frontend: bool) -> R<u64> {
-    let d = a[0] as O;
-    match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
+    // SAFETY: `addDecl`'s declaration, borrowed.
+    let d: Ref<'_> = unsafe { Ref::from_raw(a[0] as O) };
+    match if d.is_scalar() { 4 } else { d.obj_tag() } {
         0..=3 | 5 => {}
         6 => {
             if let Some(error) = warn_if_uses_sorry(rt, a)? {
@@ -9034,7 +9053,8 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
         // `quotDecl`: Lean's `addDecl` adds it to the environment (`Environment.addDecl`) and sets that.
         4 => {
             let state = a[3] as O;
-            let env = unsafe { ctor_get(*cell_val(state), 0) };
+            // SAFETY: the Core state's cell, whose value's field 0 is its environment.
+            let env = unsafe { Ref::from_raw(ctor_get(*cell_val(state), 0)) };
             let r = add_decl_to(rt, env, d, true, &crate::kernel::worker::Limits::NONE)? as O;
             unsafe {
                 let value = ctor_get(r, 0);
@@ -9056,7 +9076,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an unknown kind of declaration"),
     }
     let mut aux = decode_decls(rt, d)?;
-    let mutual = unsafe { tag(d) } == 5;
+    let mutual = d.obj_tag() == 5;
     // Constants of these names that an environment Lean code went back from has stay for the environments that have
     // them, superseded where these are bound.
     let added: Vec<Name> = aux.iter().map(|x| x.name).collect();
@@ -9153,7 +9173,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 let core_ctx = super::boundary::lent_core_context(a[2] as O);
                 let (_, heartbeats) = super::boundary::core_heartbeat_budget(core_ctx);
-                let cancel = unsafe { ctor_get(ctor_get(a[2] as O, 0), 10) };
+                let cancel = core_ctx.erase().field(0).field(10);
                 let cancelled = || cancel_token_set(cancel);
                 let max_rec_depth = super::boundary::core_recursion_depth(core_ctx).limit.unwrap_or(0);
                 let limits = crate::kernel::worker::Limits { heartbeats, max_rec_depth, cancelled: &cancelled };
