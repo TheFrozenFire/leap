@@ -143,9 +143,7 @@ theorem home_snoc_const (inv : Inv fullInd C O Base D)
     fun η d₁ hd => snoc_reflect W₀ entry occ η d₁ hd
   have wf₁ : EnvWF W₁.E := EnvWF.snoc wf₀ entryWF
   have noQuot : ModuleItem.quotCaptures C (.submitted q) = [] := by
-    simp only [ModuleItem.quotCaptures, itemRows, hplaced, List.filterMap_cons, List.filterMap_nil, hsafe]
-    generalize r.kind = k at notQuot ⊢
-    cases k <;> first | rfl | exact absurd rfl (notQuot _)
+    simp only [ModuleItem.quotCaptures, itemRows, hplaced, List.filterMap_cons, List.filterMap_nil]
   have coupled := coupling_home hh fresh hB reflect wf₀ cat₀ sem₀ ledger₀ rows cells
     (fun o => by
       rw [itemRows, hplaced]

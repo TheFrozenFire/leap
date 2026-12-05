@@ -129,13 +129,13 @@ def quotCaptureTag : KQuotKind → String
   | .lift => "lift"
   | .ind => "ind"
 
-/-- The quotient capture of every retained safe quotient row, in cut order. -/
+/-- The quotient capture of every retained quotient row, in cut order. -/
 noncomputable def ModuleCut.quotCaptures (index : H → Nat) (C : CaptureData H)
     (h : ModuleCut H) : List QuotCapture :=
   (h.rows index).filterMap fun r =>
-    match r.safeRecord, r.row.kind with
-    | true, .quotient _ => some (C.quotient r.occ)
-    | _, _ => none
+    match r.row.kind with
+    | .quotient _ => some (C.quotient r.occ)
+    | _ => none
 
 theorem ModuleCut.quotCaptures_subset (index : H → Nat) (C : CaptureData H)
     {s t : ModuleCut H} (sub : Sub s t) :
