@@ -470,17 +470,6 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 
 #print axioms declOut_rowOK
 
-/-- The locals a checker saves before handing back its parts are the engine's locals. -/
-theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}
-    (hs : nbe.Engine.impl.locals en = ok s)
-    (hsl : alloc.slice.Slice.to_vec (BuiltinClone (U32 × Option U32)) s = ok sl) : sl = en.locals := by
-  unfold nbe.Engine.impl.locals at hs
-  cases Result.ok_injective hs
-  have hsp := alloc.slice.Slice.to_vec_spec (BuiltinClone (U32 × Option U32)) (alloc.vec.Vec.deref en.locals)
-    (fun _ _ => rfl)
-  rw [hsl, WP.spec_ok] at hsp
-  exact alloc.vec.Vec.ext _ _ (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using (congrArg Slice.val hsp).symm)
-
 include hF in
 /-- `inductive::generate_inner` (`inductive.rs:991-1075`) on a non-nested block. Over an input whose term
 store and environment satisfy the invariants, the formers are checked and declared (phase 1), the

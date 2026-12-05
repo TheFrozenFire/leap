@@ -1,5 +1,6 @@
 import Layered.Check.PackageVerdicts
 import Layered.Check.FreshEngine
+import Layered.Check.Iter
 
 /-! # Context and store selection at the checker binds of inductive generation -/
 
@@ -35,6 +36,17 @@ theorem PackageCapture.checker_native {entry : parse.Input} (p : PackageCapture 
     rw [ht, he, hc, take]; exact valid
   exact ⟨v, v.nativeOK_for⟩
 
+/-- The locals a checker saves before handing back its parts are the engine's locals. -/
+theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}
+    (hs : nbe.Engine.impl.locals en = ok s)
+    (hsl : alloc.slice.Slice.to_vec (BuiltinClone (U32 × Option U32)) s = ok sl) : sl = en.locals := by
+  unfold nbe.Engine.impl.locals at hs
+  cases Result.ok_injective hs
+  have hsp := alloc.slice.Slice.to_vec_spec (BuiltinClone (U32 × Option U32)) (alloc.vec.Vec.deref en.locals)
+    (fun _ _ => rfl)
+  rw [hsl, WP.spec_ok] at hsp
+  exact alloc.vec.Vec.ext _ _ (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using (congrArg Slice.val hsp).symm)
+
 /-- Successful generation takes four checker stores. Dependencies use a fifth context capture. -/
 theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls recursive reflexive result indexLevels}
     (run : inductive.generate_inner inp inds ctors names =
@@ -45,7 +57,9 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
       p4 : PackageCapture {p3.taken with t := t4, env := e4, checks := end3.en.s}, ∃ ck4 end4
       depCtx depInput known without declared checked,
       Slice.index_usize inds 0#usize = ok i ∧
-      ps = i.d.params ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref ps) = ok (levels, t) ∧
+      ps = i.d.params ∧ formCtorNames.val = inds.val.map (·.d.name) ∧
+      local1 = end1.en.locals ∧ binders1 = end1.en.local_binders ∧
+      local2 = end2.en.locals ∧ binders2 = end2.en.local_binders ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref ps) = ok (levels, t) ∧
       check.Checker.with_safety p1.taken.t p1.taken.env p1.ctx p1.selected ps i.d.unsafe_ = ok ck1 ∧
       inductive.check_formers_and_domains ck1 inds ctors i.params (alloc.vec.Vec.new U32) =
         ok (.Ok (result, indexLevels), end1, formerParams) ∧
@@ -86,7 +100,7 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
   unfold inductive.generate_inner at run
   simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
     core.iter.traits.iterator.Iterator.map.default, check.Checker.into_parts, nbe.Engine.into_parts] at run
-  obtain ⟨table, _, run⟩ := bind_eq_ok run
+  obtain ⟨table, collectEq, run⟩ := bind_eq_ok run
   obtain ⟨i, at0, run⟩ := bind_eq_ok run
   obtain ⟨ps, clone0, run⟩ := bind_eq_ok run
   obtain ⟨⟨levels, t⟩, paramsEq, run⟩ := bind_eq_ok run
@@ -98,9 +112,9 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
   obtain ⟨vp1, clone1, run⟩ := bind_eq_ok run
   obtain ⟨ck1, open1, run⟩ := bind_eq_ok run
   obtain ⟨⟨r1, end1, params⟩, formers, run⟩ := bind_eq_ok run
-  obtain ⟨ls, _, run⟩ := bind_eq_ok run
-  obtain ⟨local1, _, run⟩ := bind_eq_ok run
-  obtain ⟨bs1, _, run⟩ := bind_eq_ok run
+  obtain ⟨ls, lsEq1, run⟩ := bind_eq_ok run
+  obtain ⟨local1, localEq1, run⟩ := bind_eq_ok run
+  obtain ⟨bs1, bsEq1, run⟩ := bind_eq_ok run
   cases r1 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
   | Ok v =>
@@ -118,9 +132,9 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
   subst terms2
   obtain ⟨ck2, open2, run⟩ := bind_eq_ok run
   obtain ⟨⟨r2, end2⟩, ctorsEq, run⟩ := bind_eq_ok run
-  obtain ⟨ls2, _, run⟩ := bind_eq_ok run
-  obtain ⟨local2, _, run⟩ := bind_eq_ok run
-  obtain ⟨bs2, _, run⟩ := bind_eq_ok run
+  obtain ⟨ls2, lsEq2, run⟩ := bind_eq_ok run
+  obtain ⟨local2, localEq2, run⟩ := bind_eq_ok run
+  obtain ⟨bs2, bsEq2, run⟩ := bind_eq_ok run
   cases r2 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
   | Ok v =>
@@ -189,10 +203,29 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
   rw [vec_clone_ok (fun _ => rfl) ps] at clone1
   cases Result.ok_injective clone1
   rw [vec_clone_ok (fun _ => rfl) i.d.params] at clone0
+  rw [vec_clone_ok (fun _ => rfl) end1.en.local_binders] at bsEq1
+  rw [vec_clone_ok (fun _ => rfl) end2.en.local_binders] at bsEq2
+  have namesEq : table.val = inds.val.map (·.d.name) := by
+    unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+      alloc.vec.FromIteratorVec.from_iter at collectEq
+    simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at collectEq
+    obtain ⟨l, hl, collectEq⟩ := bind_eq_ok collectEq
+    have hl' := iterToList_spec (map_pops
+      (f := inductive.generate_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32) slice_pops
+      (g := fun _ (x : inductive.Ind) => x.d.name)
+      (fun _ _ _ _ hc => ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm,
+        (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩)) _ _ _ hl
+    split at collectEq
+    · cases Result.ok_injective collectEq
+      rw [alloc.vec.Vec.from_val, hl']
+      simp [sliceRest]
+    · simp at collectEq
   exact ⟨t, i, ps, levels, params, local1, bs1, local2, bs2, table, shapes, prop, k, rps, elim,
     ⟨_, _, _, _, capEq1, sel1⟩, ck1, end1, before2, ⟨_, _, _, _, capEq2, sel2⟩, ck2, end2, before3,
     ⟨_, _, _, _, capEq3, sel3⟩, ck3, end3, t4, e4, ⟨_, _, _, _, capEq4, sel4⟩, ck4, end4,
-    depCtx, depInput, known, without, declared, checked, at0, (Result.ok_injective clone0).symm, paramsEq, open1, formers, recursiveEq, declare2, open2, ctorsEq,
+    depCtx, depInput, known, without, declared, checked, at0, (Result.ok_injective clone0).symm, namesEq,
+    saved_locals_eq lsEq1 localEq1, (Result.ok_injective bsEq1).symm, saved_locals_eq lsEq2 localEq2,
+    (Result.ok_injective bsEq2).symm, paramsEq, open1, formers, recursiveEq, declare2, open2, ctorsEq,
     declare3, open3, elimProp, flag, branch, open4, recs, depCapture, key, deps, withoutEq, declareD, checkD, install⟩
 
 /-- The state returned by checking computation rules, including captures between recursors. -/
