@@ -1095,7 +1095,7 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
     // `Environment.const2ModIdx` (a `Std.HashMap`, its `Raw` at run time: `size` and `buckets`) of the handle's
     // context, materialized.
     if k == super::env::K_MODULES {
-        let map = super::env::handle_const2modidx(rt, o.raw())?;
+        let map = super::env::handle_const2modidx(rt, o)?;
         let field = unsafe { ctor_get(map, i) };
         return Ok(field);
     }

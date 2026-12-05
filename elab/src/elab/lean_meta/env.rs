@@ -3560,9 +3560,8 @@ pub(super) fn imported_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>)
             let map = import_work(rt, |rt| -> R<State> {
                 let header = header(rt, module)?;
                 // `EnvironmentHeader.moduleData`, its seventh field.
-                let data = unsafe { ctor_get(header.0, 6) };
-                let f = rt.find_str("Leap.importedConstantMap").expect("Leap.importedConstantMap");
-                Ok(State(rt.call_borrowing(f, &[data as u64])? as O))
+                let data = header.ref_handle().field(6).downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
+                Ok(State::from(lean_rt::calls::imported_constant_map(rt, data)?.erase()))
             })?;
             rt.host.exts.imported_constant_map = Some((module.0, map.clone()));
             map
@@ -4411,8 +4410,8 @@ pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
 
 /// `Kernel.Environment.const2ModIdx` of the environment whose module handle is `modules` (borrowed, `K_MODULES`): an
 /// import root's from its context, which keeps it, wherever Lean code projects it; the build module's otherwise.
-pub(super) fn handle_const2modidx<C: Core>(rt: &mut Rt<H<C>>, modules: O) -> R<O> {
-    match realize::modules_scope(super::boundary::lent(modules)) {
+pub(super) fn handle_const2modidx<C: Core>(rt: &mut Rt<H<C>>, modules: Ref<'_>) -> R<O> {
+    match realize::modules_scope(modules) {
         0 => imported_const2modidx(rt),
         id => realize::context_const2modidx(rt, id),
     }
@@ -4424,7 +4423,7 @@ pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
     import_work(rt, |rt| -> R<State> {
         let header = header(rt, module)?;
         // `EnvironmentHeader.moduleData`, its seventh field.
-        let data = unsafe { ctor_get(header.0, 6) };
+        let data = header.ref_handle().field(6).downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
         // Each module's `extraConstNames`, at its position.
         let srcs: Vec<Src> = imported(rt, module)?.srcs.iter().map(|s| s.0).collect();
         let extra: Vec<Obj> = srcs.into_iter().map(|src| {
@@ -4441,9 +4440,9 @@ pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
             };
             Obj::array(names.into_iter())
         }).collect();
-        let extra = State::from(Obj::array(extra.into_iter()));
-        let f = rt.find_str("Leap.importedConst2ModIdx").expect("Leap.importedConst2ModIdx");
-        Ok(State(rt.call_borrowing(f, &[data as u64, extra.0 as u64])? as O))
+        let extra = Obj::array(extra.into_iter());
+        let extra = extra.borrow().downcast::<lean_rt::view::Array<lean_rt::view::Array<lean::Name>>>().map_err(Trap)?;
+        Ok(State::from(lean_rt::calls::imported_const2_mod_idx(rt, data, extra)?.erase()))
     })
 }
 
