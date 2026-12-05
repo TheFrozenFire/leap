@@ -59,9 +59,11 @@ def main():
         with (example / "flat.rs").open("a") as source:
             source.write("\n" + (LOADER / "rejections.rs").read_text())
         # Cargo executes the stamped build.rs over the original src tree; the probe lives in examples.
+        cargo_env = {**os.environ, "CARGO_TARGET_DIR": str(temp / "target"),
+                     "CARGO_ENCODED_RUSTFLAGS": "-Cdebug-assertions=no\x1f-Coverflow-checks=no"}
         proc = subprocess.run(["rustup", "run", "nightly-2026-09-17", "cargo", "run", "--locked",
-                               "--quiet", "--example", "loader_values"], cwd=kernel, text=True,
-                              stdout=subprocess.PIPE, env={**os.environ, "CARGO_TARGET_DIR": str(temp / "target")}, check=True)
+                               "--release", "--quiet", "--example", "loader_values"], cwd=kernel, text=True,
+                              stdout=subprocess.PIPE, env=cargo_env, check=True)
         abi_line, *rows = proc.stdout.splitlines()
         match = re.fullmatch(r"KERNEL_BASE_ABI\t([0-9a-f]{16})", abi_line)
         if not match:
