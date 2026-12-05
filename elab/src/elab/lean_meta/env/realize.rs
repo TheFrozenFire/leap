@@ -920,7 +920,7 @@ pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: O) -> R<
     // Imported contexts are shared by every branch of this module's environment.
     let context = if let Some(ctx) = rt.host.exts.realizations.imported.get(&module.0) { ctx.0 } else {
         let saved = freeze(rt, env, true)?;
-        let opts = super::super::options::imported(rt)?;
+        let opts = super::super::options::imported(rt)?.into_raw();
         inc(map);
         let ref_ = unsafe { alloc_cell(REF, map, bx(0)) };
         let ctx = mk(0, &[saved, opts, ref_], 0);
@@ -1060,13 +1060,13 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 lean_rt::prim! {
     /// `Leap.realizeValueIsolated (action) (env) (opts) (world)`.
-    pub(super) fn isolated[C: Core](rt: H<C>, action: Obj, env: Obj, opts: Obj, _w: Erased) -> Obj {
-        super::super::owned(isolated_in(rt, action.borrow().raw(), env.borrow().raw(), opts.borrow().raw()))
+    pub(super) fn isolated[C: Core](rt: H<C>, action: Obj, env: Obj, opts: Obj<lean_rt::views::Options>, _w: Erased) -> Obj {
+        super::super::owned(isolated_in(rt, action.borrow().raw(), env.borrow().raw(), opts))
     }
 }
 
-/// `realizeValueIsolated` of `action`, `env` and `opts` (borrowed).
-fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: O, opts: O) -> R<u64> {
+/// `realizeValueIsolated` of `action` and `env` (borrowed) in the options `opts`.
+fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: O, opts: Obj<lean_rt::views::Options>) -> R<u64> {
     let id = scope(env);
     if id == 0 { return trap("a realization needs a declaration-time environment"); }
     // The cache retains the result, not the action. Copy captured local handles only on a miss, while
@@ -1074,12 +1074,11 @@ fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: O, opts: O) -> R<u64>
     let action = owned(rt, unsafe { Ref::from_raw(action) })?;
     let result = isolated_scope(rt, id, false, |rt| {
         let hygiene = rt.elab().m.opts().hygiene;
-        *rt.elab().m.opts_mut() = native_options(rt, opts)?;
+        *rt.elab().m.opts_mut() = native_options(rt, opts.borrow().raw())?;
         rt.elab().m.opts_mut().hygiene = hygiene;
-        inc(opts);
-        super::super::options::with_inherited(rt, opts, |rt| {
-            inc(action.borrow().raw()); inc(env); inc(opts);
-            let result = rt.apply(action.borrow().raw(), &[env, opts, bx(0)])?;
+        super::super::options::with_inherited(rt, opts.clone(), |rt| {
+            inc(action.borrow().raw()); inc(env);
+            let result = rt.apply(action.borrow().raw(), &[env, opts.clone().into_raw(), bx(0)])?;
             let result_owned = owned(rt, unsafe { Ref::from_raw(result) });
             dec(result);
             result_owned.map(|x| x.into_raw() as u64)

@@ -57,7 +57,7 @@ fn open_decls<C: Core>(host: &mut MetaHost<C>, list: Ref<'_, List<lean::OpenDecl
 
 /// Take the fields from the synthetic metavariable's own `Term.SavedContext`.
 pub(super) fn saved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean::TermSavedContext>) -> R<Rc<SavedTermContext>> {
-    let mut result = options::with_native(rt, ctx.options().to_owned().into_raw(), |rt| rt.elab().save_term_context())?;
+    let mut result = options::with_native(rt, ctx.options().to_owned(), |rt| rt.elab().save_term_context())?;
     result.decl_name = decl_name(&mut rt.host, ctx.decl_name());
     result.opens = Rc::new(open_decls(&mut rt.host, ctx.open_decls()));
     result.reader = TermReader::from_lean(ctx.macro_stack(), ctx.fixed_term_elabs());

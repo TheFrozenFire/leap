@@ -173,3 +173,5 @@ Lean.EnvExtension
 Lean.PersistentEnvExtensionState
 Lean.ScopedEnvExtension.StateStack as ScopedStateStack
 Lean.ScopedEnvExtension.State as ScopedState
+Lean.Option as LeanOption
+Leap.LakeSetup

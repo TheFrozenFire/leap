@@ -418,3 +418,8 @@ Leap.addLocalInstanceEntry as add_local_instance_entry
 Leap.addLocalExtEntry as add_local_ext_entry
 Leap.addLocalReducibilityEntry as add_local_reducibility_entry
 Leap.keyToString as key_to_string
+Leap.importOptions as import_options
+Leap.installModulePackage as install_module_package
+Leap.moduleOptions as module_options
+IO.userError as io_user_error
+Leap.FrameSpec.coreContext as frame_spec_core_context
