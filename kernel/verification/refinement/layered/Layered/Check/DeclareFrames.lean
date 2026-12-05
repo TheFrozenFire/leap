@@ -2572,7 +2572,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
       NameTablesOK inp'.env ∧
       EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
       EnvOK inp.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
-      inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧
+      inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧ inp'.env.name_keys = e3.name_keys ∧
       DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
       EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
       nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
@@ -2615,7 +2615,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
   have hELive : EnvOK inp.t inp.env synthetic.Context.LIVE rows := envOK_live_of_nameTablesOK hE hnt
   obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
     hCheckEq, _, hQ, hMk, hEq, hName, hPLen, hU, hV, hTy, hDq, hDm, hEqInd,
-    huns, hpart, hE1, hnone, hN3, hNM3, hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
+    huns, hpart, hE1, hnone, hN3, hNM3, hKeys3, hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
     hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, hPost⟩ :=
     quotient_declare_metalean_sound hok hlw hinst hELive hdk hStrOk hroot hqd
   have hCtxEq : inp'.context = inp.context := hctx.trans hOc
@@ -2633,7 +2633,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
   refine ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
     hQ, hMk, hEq, hName, hPLen, hU, hV, hTy, hDq, hDm, hEqInd,
     huns, hpart, hnone, hnt', by rw [hevEq]; exact hE1, hDeadRes inp.t (by rw [hevEq]; exact hE1),
-    by rw [hevEq]; exact hN3, by rw [hevEq]; exact hNM3,
+    by rw [hevEq]; exact hN3, by rw [hevEq]; exact hNM3, by rw [hevEq]; exact hKeys3,
     hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
     hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, htEq, hevEq,
     hjb.trans hO.1, hpd.trans hO.2.1, hpb.trans hO.2.2.1, hst.trans hO.2.2.2.1,
@@ -2706,7 +2706,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       NameTablesOK inp'.env ∧
       EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
       EnvOK inp.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
-      inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧
+      inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧ inp'.env.name_keys = e3.name_keys ∧
       DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
       EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
       nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧

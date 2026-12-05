@@ -484,6 +484,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       d.unsafe_ = false ∧ d.«partial» = false ∧
       EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
       rows d.name = none ∧ inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧
+        inp'.env.name_keys = e3.name_keys ∧
       DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
       EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
       nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
@@ -515,12 +516,12 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
               L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
   obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
     checks, empty, hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
-    hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
+    hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hNameKeysEq, hDeclsKept, hNamesGrow, hNamesKeep,
     hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels, hCont⟩ :=
     quotient_declare_sound hok hlw hinst hE hk hks hroot h
   refine ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
     checks, empty, hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
-    hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
+    hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hNameKeysEq, hDeclsKept, hNamesGrow, hNamesKeep,
     hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels,
     fun g hkm hNat => ?_⟩
   have hWM : WorldMatches (engineWorld ck6.en) ck6.en :=

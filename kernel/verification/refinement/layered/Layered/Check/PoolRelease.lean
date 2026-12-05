@@ -62,11 +62,12 @@ theorem release_loop_pool {i out : parse.Input}
 
 theorem StorePoolEntryOK.release {i rows s s'} (entry : StorePoolEntryOK i rows s)
     (rel : nbe.Store.release_values s = Result.ok s') : StorePoolEntryOK i rows s' := by
-  rcases entry with ⟨gen, clear⟩ | ⟨ctx, G, gen, dead, le, same, jobs, known, env, inv, _⟩
+  rcases entry with ⟨gen, clear⟩ | ⟨ctx, G, gen, dead, le, same, jobs, known, env, inv, _, named⟩
   · have eq := (store_release_values_inv (clear (staticWorld i.t i.env i.context i.context.known) i.env).1 rel).2.2.2.2
     exact .inl ⟨eq.trans gen, fun W ev => ⟨(store_release_values_inv (clear W ev).1 rel).1, fun _ => rfl⟩⟩
-  · obtain ⟨inv', _, _, _, eq⟩ := store_release_values_inv inv rel
-    exact .inr ⟨ctx, Ghost.init, eq.trans gen, dead, le, same, jobs, known, env, inv', fun _ => rfl⟩
+  · obtain ⟨inv', _, _, nat, eq⟩ := store_release_values_inv inv rel
+    exact .inr ⟨ctx, Ghost.init, eq.trans gen, dead, le, same, jobs, known, env, inv', fun _ => rfl,
+      fun n hn => named n (nat ▸ hn)⟩
 
 theorem PoolReleased.entries {i rows before after} (rel : PoolReleased before after)
     (valid : ∀ s ∈ before.val, StorePoolEntryOK i rows s) :
