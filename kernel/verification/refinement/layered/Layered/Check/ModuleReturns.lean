@@ -63,8 +63,8 @@ def WriterBinds.DecoderInputs {H : Type} {inst : parse.artifact.SectionHasher H}
     parse.artifact.decls.write_block call.closed members.deref digest e d p =
       .ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d')
 
-/-- The independent decoder reads the writer's exact product, and each
-decoded term retains the handle and key at its producing encoder call. -/
+/-- Independently decode the product and recover the syntax operands at
+their producing encoder calls. -/
 theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHasher H}
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
@@ -73,7 +73,7 @@ theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
     (inputs : call.DecoderInputs) :
     ∃ records : SectionRecords, decodeSection (bytesAtReturn product.bytes) = some records ∧
       records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag ∧
-      List.Forall₂ (TermSourceAt call.closed) call.rows.terms.val records.terms := by
+      SyntaxSourcesAt call.closed call.rows records := by
   obtain ⟨_, _, assembly⟩ := call.section_assembly
   obtain ⟨texts, imported, canonical, guards⟩ := inputs
   have textAt : ∀ encoder : Encoder, encoder.input = call.closed → EncoderTextsDecode encoder := by
@@ -83,10 +83,10 @@ theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
   exact assembly.decoded textAt moduleName imported canonical
     (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
 
-private theorem term_source_at {input : parse.Input} {keys : List U32} {records : List TermRec}
-    (fields : List.Forall₂ (TermSourceAt input) keys records)
-    {i : Nat} {record : TermRec} (selected : records[i]? = some record) :
-    ∃ key, keys[i]? = some key ∧ TermSourceAt input key record := by
+private theorem source_at {α β : Type} {related : α → β → Prop}
+    {keys : List α} {records : List β} (fields : List.Forall₂ related keys records)
+    {i : Nat} {record : β} (selected : records[i]? = some record) :
+    ∃ key, keys[i]? = some key ∧ related key record := by
   induction fields generalizing i with
   | nil => simp at selected
   | cons field _ ih =>
@@ -97,8 +97,41 @@ private theorem term_source_at {input : parse.Input} {keys : List U32} {records 
     | succ i =>
       exact ih (by simpa using selected)
 
-/-- At a term index selected by the independent section decoder, identify
-the matching writer operand and its actual encoder capture. -/
+theorem WriterBinds.syntax_sources {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    {moduleText : String} (moduleName : strToUTF8? arg.name = some moduleText)
+    (inputs : call.DecoderInputs) {records : SectionRecords}
+    (decoded : decodeSection (bytesAtReturn product.bytes) = some records) :
+    SyntaxSourcesAt call.closed call.rows records := by
+  obtain ⟨observed, read, _, _, fields⟩ := call.decoded_section moduleName inputs
+  exact Option.some.inj (read.symm.trans decoded) ▸ fields
+
+theorem WriterBinds.name_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    {moduleText : String} (moduleName : strToUTF8? arg.name = some moduleText)
+    (inputs : call.DecoderInputs) {records : SectionRecords}
+    (decoded : decodeSection (bytesAtReturn product.bytes) = some records)
+    {i : Nat} {record : NameRec} (selected : records.names[i]? = some record) :
+    ∃ key, call.rows.names.val[i]? = some key ∧ NameSourceAt call.closed key record :=
+  source_at (call.syntax_sources moduleName inputs decoded).1 selected
+
+theorem WriterBinds.level_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    {moduleText : String} (moduleName : strToUTF8? arg.name = some moduleText)
+    (inputs : call.DecoderInputs) {records : SectionRecords}
+    (decoded : decodeSection (bytesAtReturn product.bytes) = some records)
+    {i : Nat} {record : LevelRec} (selected : records.levels[i]? = some record) :
+    ∃ entry, (call.rows.levels.val.zip call.rows.level_parameters.val)[i]? = some entry ∧
+      LevelSourceAt call.closed entry record :=
+  source_at (call.syntax_sources moduleName inputs decoded).2.1 selected
+
+/-- Identify the source cell and memoized key at a decoded term index. -/
 theorem WriterBinds.term_at {H : Type} {inst : parse.artifact.SectionHasher H}
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
@@ -107,10 +140,8 @@ theorem WriterBinds.term_at {H : Type} {inst : parse.artifact.SectionHasher H}
     (inputs : call.DecoderInputs) {records : SectionRecords}
     (decoded : decodeSection (bytesAtReturn product.bytes) = some records)
     {i : Nat} {record : TermRec} (selected : records.terms[i]? = some record) :
-    ∃ key, call.rows.terms.val[i]? = some key ∧ TermSourceAt call.closed key record := by
-  obtain ⟨observed, read, _, _, fields⟩ := call.decoded_section moduleName inputs
-  have same := Option.some.inj (decoded.symm.trans read)
-  exact term_source_at fields (same ▸ selected)
+    ∃ key, call.rows.terms.val[i]? = some key ∧ TermSourceAt call.closed key record :=
+  source_at (call.syntax_sources moduleName inputs decoded).2.2 selected
 
 /-- Decode the exact successful product under the writer's local text and
 block conditions. The ABI module name supplies its own UTF-8 evidence. -/
