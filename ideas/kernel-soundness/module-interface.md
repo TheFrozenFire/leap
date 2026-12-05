@@ -435,7 +435,16 @@ def QuotGroups (h : ModuleCut H) (W : TWorld) : Prop :=
      | .lift | .ind =>
        (∃ o, c.family = some o ∧ W.coord o = some (.quotTy ηQ)) ∧
        (∃ o, c.mk = some o ∧ W.coord o = some (.quotMk ηQ)))
+
+def QuotUnique (h : ModuleCut H) : Prop :=
+  ∀ c ∈ Qc h, ∀ d ∈ Qc h, ∀ o,
+    c.kind = d.kind → c.family = some o → d.family = some o → c.row = d.row
+
+def quotKind (h : ModuleCut H) (W : TWorld) : Prop :=
+  ∀ p k ηQ, W.coord p = some (quotRole k ηQ) → ∃ c ∈ Qc h, c.row = p ∧ c.kind = k
 ~~~
+
+`CutSemM` uses `QuotGroups` and `quotKind` in place of the three name-based quotient clauses of the session coupling. Its row and reserved-spelling judgments use the recorded captures. The arms maintain the kind clause by the row and bindings of the actual step.
 
 ## Call and return types
 
@@ -598,12 +607,12 @@ def RootPremises (J : Selection p) (plans : Plans p J)
     (R : RootAssignment (unionLeaves J plans)) : Prop :=
   (∀ a, ExternalBytesEq a.val (R a) ∧ EnvWF (R a).world.E ∧
         CatalogueAndLedgerAtRoot (R a) ∧ LeafPrefixesOK (R a)) ∧
-  SharedDependenciesAgree R ∧ LeafAnchorsAgree J plans R
+  SharedDependenciesAgree J plans R
 ~~~
 
 `Eligible w a` compares exact byte buffers, the pinned format and checking identity, and corresponding qualified dependency addresses. `AcquisitionSupporting o` enumerates the observations' required acquisitions as specified in §4.1. For a boundary with no semantic cut and a fresh allocation it is empty. The plan recursion above is a finite tree. To construct one, inspect the finite list of eligible earlier publications. For the least such publication recurse at the acquisitions in its retained history, each strictly earlier than the current acquisition. Take the external constructor if the list is empty. Membership in `unionLeaves` uses acquisition events, so the same bytes entering at two times can receive two assignments.
 
-A `SourceWorld a` packages the public logical world over the private seed, its catalogue, source placements by qualified declaration address, captured bindings, the dependency/local partition, ordered source blocks, ledger and format projection. `SourceRealizesRow` uses the actual encoded fields at that row's source predecessor or permitted stage. For erased identity it requires the binding and the exposed signature. `CatalogueAndLedgerAtRoot` requires all public source roles above the seed to be covered and a two-way match of axiom heads with the safe axiom occurrences at their source types. `SharedDependenciesAgree` compares the bindings and operations of the fixed roots on common dependency coordinates under their specified embeddings. The external assignment also supplies the certified local steps and agrees on all forced source anchors as defined below. An all-writer selection with no leaves has no external source obligation.
+A `SourceWorld a` packages the public logical world over the private seed, its catalogue, source placements by qualified declaration address, captured bindings, the dependency/local partition, ordered source blocks, ledger and format projection. `SourceRealizesRow` uses the actual encoded fields at that row's source predecessor or permitted stage. For erased identity it requires the binding and the exposed signature. `CatalogueAndLedgerAtRoot` requires all public source roles above the seed to be covered and a two-way match of axiom heads with the safe axiom occurrences at their source types. `SharedDependenciesAgree` compares the bindings and operations of the fixed roots on every overlap forced by the selection, including local coordinates reached through a writer. The external assignment also supplies the certified local steps and agrees on all forced source anchors as defined below. An all-writer selection with no leaves has no external source obligation.
 
 For a fixed receiver witness `e` define `φ e : RowAddress → Option Placement` by table lookup in the actual replay directory for local declarations and the existing registry for declarations in its direct closure. Let `Placed S e V W` have the following fields. The dependent transport uses the one map on the dependency part and its extensions along the local sequence. Every occurrence in the comparison has one assigned physical receiver placement.
 
@@ -761,10 +770,11 @@ def CatalogueAndLedgerAtRoot (S : SectionSource) : Prop :=
   (∀ head, PublicAboveSeed S.world head → AccountedForByRole S head) ∧
   LedgerEq S.ledger (orderedSafeAxioms S)
 
-def SharedDependenciesAgree (R : RootAssignment L) : Prop :=
-  ∀ i j addr, SharedDependencyAt (R i) (R j) addr →
-    SameBoundRoleUnderPlacement (R i) (R j) addr ∧
-    OperationsAgreeUnderPlacement (R i) (R j) addr
+def SharedDependenciesAgree (J : Selection p) (plans : Plans p J)
+    (R : RootAssignment (unionLeaves J plans)) : Prop :=
+  ∃ A : SourceAnchors J plans R,
+    (∀ a, A.realizesDependencyCut a ((R a).atPrefix 0)) ∧
+    (∀ x y path, A.forcedOverlap x y path → A.agreesAt x y path)
 ~~~
 
 For `signatureAtSource` use the §§2–3 typed reading of the written type at the row's source site and its equality at the role's instantiated type, transporting to the final catalogue by the intervening prefix arrows. The axiom and opaque clauses select the corresponding entry with that type. `defValueAt` reads and types the transparent value at the written type and identifies it with the entry's value. `retainedIdentityAt` compares the actual identity variant and its payload; a retained body supplies its reading at the written type, a theorem fingerprint fixes the recorded identity bytes while the signed signature clause supplies its proposition-valued type. An erased body supplies its public binding. `quotientSignatureAt` uses the captured primitive and its family/Eq operations. For the last three cases take the fields of the signed former, constructor and recursor correspondences at the respective written and completed stages, restricted to retained operands: former arity, parameter/index counts, constructor and sibling vectors, nested count, flags and levels; constructor owner, telescope, counts and flags; recursor owner, telescope and counts, K flag, rule constructor, field count and typed oriented right-hand side for every rule in order. Retained identity metadata uses its own encoded fields. These are row judgments on a single source. The encoded-field predicate has no clause for a checker's predecessor selector certificate or equality between two source worlds.
@@ -782,16 +792,16 @@ D.world(sourcePrefix(S,last)) = S.world
 
 ~~~text
 LeafPrefixesOK(S) =
-  (∀ j, EnvWF (S.atPrefix j).E ∧ CatOKM (sourcePrefix S j) (S.atPrefix j)
+  (∀ j, QuotUnique (sourcePrefix S j) ∧ EnvWF (S.atPrefix j).E ∧ CatOKM (sourcePrefix S j) (S.atPrefix j)
       ∧ CutSemM (sourcePrefix S j) (S.atPrefix j)
       ∧ LedgerEq (ledgerAt (sourcePrefix S j) (S.atPrefix j)) (sourceAxiomsThrough S j)) ∧
   (∀ j < length S.localBlocks, StepR at localItem(S,j) from S.atPrefix j to S.atPrefix (j+1)
       with BindingsExtendT at S.extension j and S.addedRoles j)
 ~~~
 
-- **L1. Couple the prefix worlds.** Use the actual source cells, captures, ordered blocks and roles through each prefix, including the dependency cut at zero. `sourceAxiomsThrough` lists the safe axiom occurrences in those items with their source types. Prefix `EnvWF` follows by inverting final formation along the prefix arrows and `prefixes.last`. The remaining clauses include the constructor conversions on their supports and the map-stable Prop projection condition.
+- **L1. Couple the prefix worlds.** Use the actual source cells, captures, ordered blocks and roles through each prefix, including physical `QuotUnique` on each prefix and the dependency cut at zero. `sourceAxiomsThrough` lists the safe axiom occurrences in those items with their source types. Prefix `EnvWF` follows by inverting final formation along the prefix arrows and `prefixes.last`. The remaining clauses include the constructor conversions on their supports and the map-stable Prop projection condition.
 - **L2. Identify each retained step.** The step uses the assigned arrow, including the identity when the item adds no head. At an inductive require the certified `StepBlockC` on the retained submission with the block's stage table, occurrence-form `AuxDiscoverySpec`, `TypedFieldExchange` and predecessor selector certificates. The row-wise `EncodedPublicStepFields` still binds each exposed signature, identity and retained payload to the decoded bytes. A leaf supplying an erased proof supplies its retained binding and signature.
-- **L3. Anchor the dependency cut and all forced overlaps.** Form the address identifications from the finite selected plan and actual registry lookups as in “Comparing two origins”. An anchor is a local or dependency item of a fixed external source, with its entries, roles, decorations, ledger and captured prerequisites at the source prefix. For each such source, supply a decomposition of its dependency cut into the ordered virtual dependency items: start at the common seed, give each item's retained step and a source morphism from the corresponding dependency package at that item, and end at exactly `S.atPrefix 0`. Use the source cells and projected qualified addresses for these witnesses. Each arrow must fix earlier entries under its embedding and map the added entries, roles, decorations, ledger and captured prerequisites to their assigned values. Include the dependency packages and their prefixes in this finite assignment. In a component containing anchors, require all prescribed identifications between their assigned values to satisfy `SameEntryAt` and the role, decoration, ledger and captured-prerequisite equations on the common domain, along every path. Paths include dependency-to-local matches and matches through a writer or a shared acquisition. These clauses define `LeafAnchorsAgree J plans R`. Its witnesses refer only to source packages and the physical placement graph. At a writer endpoint the proof uses the anchored retained step to choose the writer entry and supplies any erased body from the writer's own receipt. A component containing only writer rows has no fixed outside choice. In the diagram construction the source morphisms instantiate `Inv.home` at dependency items and the terminal equation identifies the resulting dependency world with prefix zero.
+- **L3. Anchor the dependency cut and all forced overlaps.** Form the address identifications from the finite selected plan and actual registry lookups as in “Comparing two origins”. An anchor is a local or dependency item of a fixed external source, with its entries, roles, decorations, ledger and captured prerequisites at the source prefix. For each such source, supply a decomposition of its dependency cut into the ordered virtual dependency items: start at the common seed, give each item's retained step and a source morphism from the corresponding dependency package at that item, and end at exactly `S.atPrefix 0`. Use the source cells and projected qualified addresses for these witnesses. Each arrow must fix earlier entries under its embedding and map the added entries, roles, decorations, ledger and captured prerequisites to their assigned values. Include the dependency packages and their prefixes in this finite assignment. In a component containing anchors, require all prescribed identifications between their assigned values to satisfy `SameEntryAt` and the role, decoration, ledger and captured-prerequisite equations on the common domain, along every path. Paths include dependency-to-local matches and matches through a writer or a shared acquisition. These data are `SourceAnchors`. The decomposition with its endpoint is `realizesDependencyCut`, a path of forced address identifications on an anchored component is `forcedOverlap`, and the pointwise equalities after its renaming are `agreesAt`. The witnesses refer only to source packages and the physical placement graph. At a writer endpoint the proof uses the anchored retained step to choose the writer entry and supplies any erased body from the writer's own receipt. A component containing only writer rows has no fixed outside choice. In the diagram construction the source morphisms instantiate `Inv.home` at dependency items and the terminal equation identifies the resulting dependency world with prefix zero.
 
 ~~~text
 writerProjection(D,w,c) =
