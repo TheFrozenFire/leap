@@ -42,6 +42,7 @@ public import SessionTheory.Inductive.TreeReads
 public import SessionTheory.Inductive.BlockSyntax
 public import SessionTheory.Inductive.Tables
 public import SessionTheory.Inductive.Checked
+public import SessionTheory.Inductive.Coherence
 public import SessionTheory.Decoded
 public import SessionTheory.RawTrees
 public import SessionTheory.DExpr

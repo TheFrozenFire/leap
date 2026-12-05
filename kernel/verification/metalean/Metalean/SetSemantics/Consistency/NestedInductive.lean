@@ -1792,7 +1792,7 @@ theorem EnvWF.inductiveOrdType {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     let J := (E.get η).block
     E[J.params ++ (J.ctors s c).ordinaryTeleAux f.val (Nat.le_of_lt f.isLt)] ⊢
       ((J.ctors s c).ordinary f).type : .sort ((J.ctors s c).ordinary f).level := by
-  obtain ⟨ζ₁, E₁, I₁, pre₁, rfl, _, hB₁⟩ := hE.inductiveWF η
+  obtain ⟨ζ₁, E₁, I₁, pre₁, rfl, _, hB₁, -, -⟩ := hE.inductiveWF η
   let pre : E₁.as ⟶ E.as := Env.Prefix.step (entry := .inductive I₁) .refl ≫ pre₁
   have hblk : (E.get (Head.here.map pre₁.sigs)).block = I₁.map pre.sigs := by
     have h1 := congrArg Entry.block (Env.get_map pre₁ (Head.here (sig := .inductive ι')))
@@ -1808,7 +1808,7 @@ theorem EnvWF.inductiveOrdType {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       | step _ ih => exact congrArg Sigs.Prefix.step (ih p₁)
     rw [h1, Inductive.map_comp]
     exact congrArg (fun p => Inductive.map p I₁) (hsigsAux (Env.Prefix.step .refl) pre₁)
-  have hty := (((hB₁.ctors s c).ordinary f).typeExact).map pre
+  have hty := Defeq.map pre ((hB₁.ctors s c).ordinary f).typeExact
   have hmap : Ctx.map pre.sigs (I₁.params ++ (I₁.ctors s c).ordinaryTeleAux f.val (Nat.le_of_lt f.isLt)) =
       (I₁.map pre.sigs).params ++ ((I₁.map pre.sigs).ctors s c).ordinaryTeleAux f.val (Nat.le_of_lt f.isLt) := by
     rw [Ctx.map_append, Ctor.ordinaryTeleAux_map]

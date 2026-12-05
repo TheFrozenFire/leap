@@ -1169,7 +1169,7 @@ theorem auxStepPred_mem_BOf {ls : Fin ι.nlevels → Level 0} {vps : Slots.{u} �
   -- Step D: Reachability of `vis` in `I_st.indices st.sort` via `CtorWF.targetIndices` + `soundness`
   have hreach_vis : Reachable (· = vps_st)
       (Ctx.denote m.atoms ![] (I_st.indices st.sort){ls_st}) (Fin.append vps_st vis) := by
-    obtain ⟨ζ₁, E₁, I₁, pre₁, hhead_eq, _, hI₁⟩ := hE₀.inductiveWF st.head
+    obtain ⟨ζ₁, E₁, I₁, pre₁, hhead_eq, _, hI₁, -, -⟩ := hE₀.inductiveWF st.head
     let pre_step : E₁.as ⟶ (E₁.snoc (.inductive I₁)).as := Env.Prefix.step .refl
     let pre_all : E₁.as ⟶ E₀.as := pre_step ≫ pre₁
     have hpre_sigs : pre_all.sigs = Sigs.Prefix.step (sig := .inductive st.sig) .refl ≫ pre₁.sigs :=
@@ -1672,7 +1672,7 @@ theorem ctor_eq_auxCtorVal {ls : Fin ι.nlevels → Level 0} {vps : Slots.{u} ι
     -- Reachability of `vis_st` via `CtorWF.targetIndices`
     have hreach_vis : Reachable (· = vps_st)
         (Ctx.denote m.atoms ![] (I_st.indices st.sort){ls_st}) (Fin.append vps_st vis_st) := by
-      obtain ⟨ζ₁, E₁, I₁, pre₁, hhead_eq, _, hI₁⟩ := hE₀.inductiveWF st.head
+      obtain ⟨ζ₁, E₁, I₁, pre₁, hhead_eq, _, hI₁, -, -⟩ := hE₀.inductiveWF st.head
       let pre_all : E₁.as ⟶ E₀.as := Env.Prefix.step .refl ≫ pre₁
       have hI_eq : I_st = I₁.map pre_all.sigs := by
         have h1 := Env.get_map pre₁ (Head.here (sig := .inductive st.sig))
@@ -1809,7 +1809,7 @@ theorem recField_indices_reachable {ls : Fin ι.nlevels → Level 0} {vps : Slot
   let vis_all : Slots.{u} (st.sig.allNindices ((st.sig.ctors st.sort c).recursiveTarget r)) :=
     fun i => m.atoms[Fin.append (Fin.append vps_st vfds) vd]⟦
       ((((I_st.ctors st.sort c).recursive r).indices i).instSelf st.head){ls_st}⟧
-  obtain ⟨ζ₁, E₁, I₁, pre₁, hhead_eq, _, hI₁⟩ := hE₀.inductiveWF st.head
+  obtain ⟨ζ₁, E₁, I₁, pre₁, hhead_eq, _, hI₁, -, -⟩ := hE₀.inductiveWF st.head
   have hI_eq : I_st = I₁.map ((Sigs.Prefix.step (sig := .inductive st.sig) .refl) ≫ pre₁.sigs) := by
     have h1 := Env.get_map pre₁ (Head.here (sig := .inductive st.sig))
     rw [← hhead_eq] at h1
@@ -6444,7 +6444,7 @@ theorem zero_rulesSound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Ind
         (Ctx.denote ρ ![] (E₁.allIndexTele .here ls (.inr a) .var)) (Fin.append vps vis_a) := by
       have hidx_a_m : Reachable (· = vps_a) (Ctx.denote m.atoms ![] (I_a.indices aux.sort){ls_a})
           (Fin.append vps_a (fun i => vis_a (i.cast aux.nindices_eq))) := by
-        obtain ⟨ζ₁, E_pre, I_pre, pre₁, hhead_eq, _, hI_pre⟩ := hE₀.inductiveWF aux.head
+        obtain ⟨ζ₁, E_pre, I_pre, pre₁, hhead_eq, _, hI_pre, -, -⟩ := hE₀.inductiveWF aux.head
         let pre_all : E_pre.as ⟶ E₀.as := Env.Prefix.step .refl ≫ pre₁
         have hI_eq : I_a = I_pre.map pre_all.sigs := by
           have h1 := Env.get_map pre₁ (Head.here (sig := .inductive aux.containerSig))
