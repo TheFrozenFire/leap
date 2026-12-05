@@ -88,7 +88,7 @@ pub fn create(export: &Path) -> io::Result<PathBuf> {
 
 /// Write a quiescent reader's state as a trusted base. Export indices and all
 /// evaluation/substitution caches are excluded from the format.
-pub fn write(input: &Input, export: &Path) -> io::Result<()> {
+pub(crate) fn write(input: &Input, export: &Path) -> io::Result<()> {
     input.ensure_quiescent()?;
     let source = flat::identity(export)?;
     let destination = path(export);
@@ -143,18 +143,18 @@ impl Drop for Staged<'_> {
 
 /// The bytes of a base file, for [`load_mapped`]: an 8-byte aligned mapping
 /// of the file at [`path`] that does not change while the input lives.
-pub type Backing = flat::Backing;
+pub(crate) type Backing = flat::Backing;
 
-/// Load an existing base with fresh NDJSON indices (only anonymous name and
-/// zero universe are predefined). This never reads or parses the export body.
-/// The base file is copied into the heap; see [`load_mapped`].
-pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
+/// [`load_mapped`] from a heap copy of the base file, for tests.
+#[cfg(test)]
+pub(crate) fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     from_export_image(Image::read(&path(export), flat::identity(export)?)?, threads)
 }
 
-/// [`load`] from the caller's mapping of the base file at [`path`]: the term,
-/// level, name and declaration records stay in the mapping and are decoded
-/// when touched. The display-name index shares the same backing.
+/// Load an existing base with fresh NDJSON indices from the caller's mapping of
+/// the base file at [`path`]: the term, level, name and declaration records stay
+/// in the mapping and are decoded when touched. The display-name index shares
+/// the same backing. This never reads or parses the export body.
 pub fn load_mapped(export: &Path, backing: Backing, threads: NonZeroUsize) -> io::Result<Input> {
     from_export_image(Image::load(backing, flat::identity(export)?)?, threads)
 }
@@ -230,7 +230,8 @@ pub struct Frozen {
     decls: Map<crate::term::Name, Arc<Decl>>,
     views: crate::parse::FrozenViews,
     count: usize,
-    /// The native verdicts of the operations declared, and the engine-known names they were checked with (`native`).
+    /// The native verdicts of the operations the view resolves, and the engine-known names they were checked with
+    /// (`native`).
     verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<crate::term::Name, bool>),
 }
 
@@ -254,12 +255,13 @@ fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Er
     if t.scope.nodes.leased() || t.scope.meta.leased() || t.u.levels.leased() || t.u.map.leased() || input.env.held() {
         return Err((io::Error::other("freezing an input that a fork or a checking family holds"), input));
     }
-    // The native verdicts of the operations declared, those the input's stores hold and the rest checked now, for
-    // every input thawed from the base to start with.
+    // The native verdicts of the operations the view resolves, those the input's stores hold and the rest checked
+    // now, for every input thawed from the base to start with.
     let context = input.context();
     let known = context.known();
     let mut verdicts = input.pooled_verdicts(known);
-    crate::native::record(&mut input.t, &input.env, &context, &mut verdicts);
+    let operations = input.visible_operations();
+    crate::native::record(&mut input.t, &input.env, &context, &mut verdicts, &operations);
     let held = || io::Error::other("freezing an input that a fork or a checking family holds");
     let Some(nodes) = input.t.scope.nodes.seal_shared() else { return Err((held(), input)) };
     let Some(meta) = input.t.scope.meta.seal_shared() else { return Err((held(), input)) };
@@ -349,10 +351,6 @@ pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
     input
 }
 
-/// An import root's input over `base` ([`thaw`], as [`load_bootstrap_mapped_root`] loads a root's).
-pub fn thaw_root(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
-    thaw(base, threads).into_root()
-}
 
 fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
@@ -1227,7 +1225,7 @@ mod tests {
     #[test]
     fn freezing_refuses_a_root_and_an_open_transaction_and_hands_the_input_back() {
         let frozen = freeze(image_backed()).unwrap_or_else(|(e, _)| panic!("{e}"));
-        let (_, root) = freeze(thaw_root(&frozen, NonZeroUsize::MIN)).map(|_| ()).unwrap_err();
+        let (_, root) = freeze(thaw(&frozen, NonZeroUsize::MIN).into_root()).map(|_| ()).unwrap_err();
         assert!(root.is_root());
         let mut open = thaw(&frozen, NonZeroUsize::MIN);
         let nodes = open.t.nodes.len();

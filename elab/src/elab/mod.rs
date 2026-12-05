@@ -1180,8 +1180,7 @@ impl<C: Core> Elab<C> {
         if large_scratch || released_objects {
             // Large native declarations also free reduction caches and expression indexes. Return their
             // allocator pages while the kernel checks the exported terms in its own process.
-            unsafe extern "C" { fn mi_collect(force: bool); }
-            unsafe { mi_collect(true); }
+            return_freed_memory();
         }
     }
 
@@ -3204,4 +3203,13 @@ impl<C: Core> Elab<C> {
         let active = |ns: Name| self.scope.active.contains(&ns);
         f(&crate::info::SimpScope { active: &active, current: self.m.current_module() })
     }
+}
+
+/// Return the pages of memory this process has freed to the system (mimalloc's `mi_collect(true)`), those of the
+/// segments threads that ended left behind included: freed memory otherwise stays committed until the allocator next
+/// works on its pages, which a process that then mostly waits does not.
+pub(crate) fn return_freed_memory() {
+    unsafe extern "C" { fn mi_collect(force: bool); }
+    // SAFETY: `mi_collect` takes no pointers and only releases memory no live allocation holds.
+    unsafe { mi_collect(true); }
 }

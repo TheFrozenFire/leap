@@ -57,9 +57,10 @@ pub(crate) fn is_spelling(env: &Environment, n: Name) -> bool {
 pub(crate) type Resolutions = [Option<Name>; SPELLINGS.len()];
 
 /// How every spelling resolves in one context, and the context's generation, which a later context shares exactly
-/// when it resolves every spelling alike and no mask or rollback came between. [`Context::LIVE`] instead resolves each
-/// spelling as the environment names it when it is looked up: the parser's, which checks packages and reserved
-/// signatures while it installs them, and never a job's (`check_declaration` refuses it).
+/// when it resolves every spelling alike and no mask or rollback came between: a job's, captured when it is queued,
+/// and each stage's of an inductive check and each reserved-signature check on the parser, captured when it starts
+/// (`Input::context`). [`Context::LIVE`] instead resolves each spelling as the environment names it when it is looked
+/// up: a query's and a quotient's, and never a job's (`check_declaration` refuses it).
 pub(crate) struct Context {
     pub(crate) generation: u64,
     names: Resolutions,
