@@ -30,7 +30,7 @@ elab/lean-rt/src/tasks/blocking.rs	1	2
 elab/lean-rt/src/tasks/fiber.rs	9	0
 elab/lean-rt/src/tasks/mod.rs	47	58
 elab/lean-rt/src/tasks/sync.rs	3	5
-elab/lean-rt/src/typed.rs	19	10
+elab/lean-rt/src/typed.rs	21	13
 elab/lean-rt/src/verified.rs	8	5
 elab/lean-rt/src/view.rs	77	72
 elab/src/artifact.rs	3	0
