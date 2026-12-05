@@ -510,7 +510,7 @@ impl<C: Core> Host for MetaHost<C> {
     fn retain_cell_value(rt: &mut Rt<Self>, value: O, previous: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value, previous) }
     /// A runtime exception the override's native code swallowed ends it, as Lean's would have.
     #[inline(always)]
-    fn est_return(rt: &mut Rt<Self>, r: O) -> lean_rt::interp::R<O> {
+    fn est_return<T>(rt: &mut Rt<Self>, r: Obj<lean_rt::view::IoResult<T>>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<T>>> {
         if !crate::meta::has_pending() {
             return Ok(r);
         }

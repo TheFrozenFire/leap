@@ -654,10 +654,10 @@ pub trait Host: Sized {
     fn task_begin(_: &mut Rt<Self>, _isolated: bool) {}
     /// The task's action has ended.
     fn task_end(_: &mut Rt<Self>) {}
-    /// The `EST.Out` result `r` (owned) a primitive returns to Lean code, as the host has it: the host may make it an
-    /// error the primitive's native code left to raise.
+    /// The `IO` result `r` a primitive returns to Lean code, as the host has it: the host may make it an error the
+    /// primitive's native code left to raise.
     #[inline(always)]
-    fn est_return(_: &mut Rt<Self>, r: O) -> R<O> { Ok(r) }
+    fn est_return<T>(_: &mut Rt<Self>, r: Obj<crate::view::IoResult<T>>) -> R<Obj<crate::view::IoResult<T>>> { Ok(r) }
     /// What Lean code writes to the process's standard output (`fd` 1) or error (2).
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
         crate::prims::io::write_process(rt, fd, b)

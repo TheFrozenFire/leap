@@ -147,22 +147,21 @@ impl Param for f64 {
 }
 
 /// A primitive's result type.
-/// A primitive's result, which [`Host::est_return`] sees when it is an `EST.Out` (`Returned::returned`): chosen by
+/// A primitive's result, which [`Host::est_return`] sees when it is an `IO` result (`Returned::returned`): chosen by
 /// method resolution on the result's type, as `prim!` calls it on a reference to it.
 pub struct Returned<T>(pub std::cell::Cell<Option<T>>);
 
-/// [`Returned`] of an `EST.Out` result.
+/// [`Returned`] of an `IO` result.
 pub trait ReturnedEst<H: Host> {
     type Out;
     fn returned(&self, rt: &mut crate::interp::Rt<H>) -> crate::interp::R<Self::Out>;
 }
 
-impl<H: Host, E, S, T> ReturnedEst<H> for Returned<Obj<crate::views::EstOut<E, S, T>>> {
-    type Out = Obj<crate::views::EstOut<E, S, T>>;
+impl<H: Host, T> ReturnedEst<H> for Returned<Obj<crate::view::IoResult<T>>> {
+    type Out = Obj<crate::view::IoResult<T>>;
     #[inline(always)]
     fn returned(&self, rt: &mut crate::interp::Rt<H>) -> crate::interp::R<Self::Out> {
-        let r = self.0.take().expect("a primitive's result");
-        H::est_return(rt, r.into_raw()).map(|r| unsafe { Obj::from_raw(r).cast() })
+        H::est_return(rt, self.0.take().expect("a primitive's result"))
     }
 }
 
@@ -691,7 +690,7 @@ mod tests {
         fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
         fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
-        fn est_return(_: &mut Rt<Self>, r: O) -> R<O> {
+        fn est_return<T>(_: &mut Rt<Self>, r: Obj<crate::view::IoResult<T>>) -> R<Obj<crate::view::IoResult<T>>> {
             SEEN.with(|s| s.set(s.get() + 1));
             Ok(r)
         }
@@ -707,11 +706,9 @@ mod tests {
     #[test]
     fn only_an_est_out_result_goes_through_est_return() {
         let mut rt = Rt::new(ReturnHost);
-        let r = (plain_result::<ReturnHost>().imp)(&mut rt, &[]).unwrap();
+        (plain_result::<ReturnHost>().imp)(&mut rt, &[]).unwrap();
         assert_eq!(SEEN.with(Cell::get), 0);
-        drop(unsafe { Obj::from_raw(r as O) });
-        let r = (est_result::<ReturnHost>().imp)(&mut rt, &[]).unwrap();
+        (est_result::<ReturnHost>().imp)(&mut rt, &[]).unwrap();
         assert_eq!(SEEN.with(Cell::get), 1);
-        drop(unsafe { Obj::from_raw(r as O) });
     }
 }
