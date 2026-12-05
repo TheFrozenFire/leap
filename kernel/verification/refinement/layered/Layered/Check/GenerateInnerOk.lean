@@ -424,7 +424,14 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
           = some d0) ∧
       EnvOK inp5.t inp5.env synthetic.Context.LIVE
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) ∧
-      inp5 = { inpD with t := inp5.t, env := inp5.env, checks := inp5.checks } := by
+      inp5 = { inpD with
+        t := inp5.t
+        env := inp5.env
+        checks := inp5.checks
+        context := inp5.context
+        context_source := inp5.context_source
+        context_reset := inp5.context_reset
+        generations := inp5.generations } := by
   have hv2 : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules := by
     rw [← without_rules_val hwr]; simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
   obtain ⟨hinp3, hn3, hm3, hk3, hi3, hnot3, hE3⟩ := declare_ok hdc (by rw [heD]; exact hE9) (fun d hd => by
@@ -432,8 +439,9 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
     rw [heD]; exact (hrows d0 hd0).clear_rules)
   have ht3 : inp3.t = t9 := by rw [hinp3]; exact htD
-  obtain ⟨hinp4, hok4, hlw4, hinst4, hxN4, hxL4⟩ :=
+  obtain ⟨hok4, hlw4, hinst4, hxN4, hxL4, -⟩ :=
     hccr inp3 inp4 decls hcr (by rw [ht3]; exact hok9) (by rw [ht3]; exact hlw9) (by rw [ht3]; exact hinst9)
+  have hinp4 := (check_computation_rules_frame hcr).fields
   rw [ht3] at hxN4 hxL4
   have hev4 : inp4.env = inp3.env := by rw [hinp4]
   have hE4 : EnvOK inp4.t inp4.env synthetic.Context.LIVE
@@ -680,7 +688,14 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
             rows))) ∧
       (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) ∧
       (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
-      out = { depInput with t := out.t, env := out.env, checks := out.checks } := by
+      out = { depInput with
+        t := out.t
+        env := out.env
+        checks := out.checks
+        context := out.context
+        context_source := out.context_source
+        context_reset := out.context_reset
+        generations := out.generations } := by
   obtain ⟨hpt1, hpe1, -⟩ := p1.fields
   simp only at hpt1 hpe1
   -- the first stage: the entry's capture returns its cached context
