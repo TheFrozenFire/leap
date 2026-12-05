@@ -81,10 +81,10 @@ private theorem group_eq_single {g : parse.artifact.decls.Group}
   have agrees := Result.ok_injective h
   cases g <;> simp [parse.artifact.decls.Group.read_discriminant] at agrees ⊢
 
-/-- The artifact reader returns a quotient declaration only in a single group, with both safety
-flags clear and no identity. -/
 set_option maxHeartbeats 600000 in
 -- The extracted declaration reader puts its early returns in nested result sums.
+/-- The artifact reader returns a quotient declaration only in a single group, with both safety
+flags clear and no identity. -/
 theorem replayed_quotient_row_shape {block : parse.artifact.decls.BlockReader}
     {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
     {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl} {tag : String}
