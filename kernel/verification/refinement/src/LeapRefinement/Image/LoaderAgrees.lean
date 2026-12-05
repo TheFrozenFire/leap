@@ -2047,6 +2047,30 @@ theorem u32s_eq (img : alloc.sync.Arc Kernel.flat.Image) (id : Usize) :
   unfold Kernel.flat.Image.u32s Kernel.flat.Image.section_bytes
   rw [Std.bind_assoc]; congr 1; funext i; rw [Std.bind_assoc]
 
+/-- The `u32` words of a section's bytes: the reading's `u32At`. -/
+theorem cast_u32_spec (all : Slice U8) (d : Directory) (id : Nat) (hle : d.hi id ≤ all.val.length)
+    (hw : (d.hi id - d.lo id) % 4 = 0) (s : Slice U8) (hs : s.val = all.val.slice (d.lo id) (d.hi id)) :
+    bytemuck.cast_slice (Kernel.bytemuck.no_uninit.NoUninit.Blanket Kernel.U8.Insts.BytemuckPodPod)
+        (Kernel.bytemuck.anybitpattern.AnyBitPattern.Blanket Kernel.U32.Insts.BytemuckPodPod) s ⦃ ws =>
+      ws.val.length = (d.hi id - d.lo id) / 4 ∧
+        ∀ j < ws.val.length, u32At (bytesOf all) d id j = some (ws.val[j]!).val ⦄ := by
+  have hlohi : d.lo id ≤ d.hi id := by simp [Directory.lo, Directory.hi, Directory.rangeOf]
+  have hslen : s.val.length = d.hi id - d.lo id := by
+    rw [hs]; simp [List.slice]; omega
+  have hmax : s.val.length / 4 ≤ Usize.max := by
+    have := Slice.length_ineq s; omega
+  obtain ⟨ws, hdec, hwl, hwv⟩ := decode_u32 s.val (by rw [hslen]; exact hw) hmax
+  simp only [bytemuck.cast_slice, KernelModel.FlatCast.bytesToU32, hdec, WP.spec_ok]
+  refine ⟨by rw [hwl, hslen], fun j hj => ?_⟩
+  rw [hwl, hslen] at hj
+  have hin : d.lo id + 4 * (j + 1) ≤ d.hi id := by omega
+  have hall : d.lo id + 4 * j + 4 ≤ all.val.length := by omega
+  simp only [u32At, wordAt, ite_eq_left hin, leNat4_bytesOf, dite_eq_left hall]
+  have h4 : (List.take 4 (List.drop (j * 4) s.val)).length = 4 := by simp; omega
+  rw [hwv j (by rw [hslen]; exact hj), leValue_four _ h4]
+  simp only [hs, List.slice, List.getElem_take, List.getElem_drop]
+  simp only [Nat.mul_comm j 4, ← Nat.add_assoc, Nat.add_zero]
+
 /-- `Image::u32s` of an image `from_mapped` returned: the section's little-endian words, each the
 reading's `u32At`. -/
 theorem u32s_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
@@ -2061,25 +2085,7 @@ theorem u32s_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
   intro s hs
   have hle := rangeOf_le hd h1 h17
   rw [bytesOf_size] at hle
-  change d.hi id.val ≤ _ at hle
-  have hlohi : d.lo id.val ≤ d.hi id.val := by simp [Directory.lo, Directory.hi, Directory.rangeOf]
-  have hslen : s.val.length = d.hi id.val - d.lo id.val := by
-    change s.val = all.val.slice (d.lo id.val) (d.hi id.val) at hs
-    rw [hs]; simp [List.slice]; omega
-  have hmax : s.val.length / 4 ≤ Usize.max := by
-    have := Slice.length_ineq s; omega
-  obtain ⟨ws, hdec, hwl, hwv⟩ := decode_u32 s.val (by rw [hslen]; exact hw) hmax
-  simp only [bytemuck.cast_slice, KernelModel.FlatCast.bytesToU32, hdec, WP.spec_ok]
-  refine ⟨by rw [hwl, hslen], fun j hj => ?_⟩
-  rw [hwl, hslen] at hj
-  have hin : d.lo id.val + 4 * (j + 1) ≤ d.hi id.val := by omega
-  have hall : d.lo id.val + 4 * j + 4 ≤ all.val.length := by omega
-  simp only [u32At, wordAt, ite_eq_left hin, leNat4_bytesOf, dite_eq_left hall]
-  have h4 : (List.take 4 (List.drop (j * 4) s.val)).length = 4 := by simp; omega
-  rw [hwv j (by rw [hslen]; exact hj), leValue_four _ h4]
-  change s.val = all.val.slice (d.lo id.val) (d.hi id.val) at hs
-  simp only [hs, List.slice, List.getElem_take, List.getElem_drop]
-  simp only [Nat.mul_comm j 4, ← Nat.add_assoc, Nat.add_zero]
+  exact cast_u32_spec all d id.val hle hw s hs
 
 /-- `u64::from_le_bytes`: the little-endian number of the eight bytes. -/
 theorem from_le_bytes_u64_val (a : Std.Array U8 8#usize) :
@@ -2208,6 +2214,40 @@ theorem records_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
     simp [List.slice]; omega
   change s.val.length / _ = _
   rw [hslen, Nat.mul_div_cancel _ hwpos]
+
+/-- The declaration index of an image `from_mapped` returned: its word view is the reading's
+`DECL_INDEX` words. -/
+theorem denseIndex_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
+    (himg : ImageOf mapped (.Ok img) (.ok d)) :
+    Kernel.storage.packed.DenseIndex.new img Kernel.flat.DECL_INDEX ⦃ di =>
+      Kernel.storage.packed.DenseIndex.as_slice di ⦃ ws =>
+        ws.val.length = (d.hi DECL_INDEX - d.lo DECL_INDEX) / 4 ∧
+          ∀ j < ws.val.length, u32At (bytesOf all) d DECL_INDEX j = some (ws.val[j]!).val ⦄ ⦄ := by
+  have hid : (Kernel.flat.DECL_INDEX : Usize).val = DECL_INDEX := by
+    unfold Kernel.flat.DECL_INDEX; rfl
+  obtain ⟨-, -, hsec⟩ := himg
+  obtain ⟨range, hget, hst, hen⟩ := hsec (DECL_INDEX - 1) (by decide)
+  have hle := rangeOf_le hd (id := DECL_INDEX) (by decide) (by decide)
+  rw [bytesOf_size] at hle
+  have hsub := wrapping_sub_one_val Kernel.flat.DECL_INDEX (by rw [hid]; decide)
+  rw [hid] at hsub
+  unfold Kernel.storage.packed.DenseIndex.new Kernel.flat.Image.section
+  simp only [lift, Std.bind_ok, alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, hsub]
+  have hget' : img.sections[DECL_INDEX - 1]? = some (Kernel.flat.Data.Loaded mapped range) := hget
+  simp only [hget', Std.bind_ok, Kernel.flat.Data.Insts.CoreCloneClone.clone,
+    _root_.flat.Mapped.Insts.CoreCloneClone.clone, core.ops.range.Range.Insts.CoreCloneClone.clone,
+    core.clone.impls.CloneUsize.clone, WP.spec_ok]
+  unfold Kernel.storage.packed.DenseIndex.as_slice
+  have hr : (d.rangeOf DECL_INDEX).1 = range.start.val ∧ (d.rangeOf DECL_INDEX).2 = range.end.val := by
+    simp only [Directory.rangeOf, Directory.countOf, List.getD_eq_getElem?_getD]
+    simp only [hst, hen, List.getElem!_eq_getElem?_getD]
+    exact ⟨rfl, rfl⟩
+  apply WP.spec_bind (data_bytes_loaded mapped all hobs range (by rw [hen, hst]; omega) (by rw [← hr.2]; exact hle))
+  intro s hs
+  apply cast_u32_spec all d DECL_INDEX hle ?_ s (by rw [hs, ← hr.1, ← hr.2])
+  simp [Directory.hi, Directory.lo, Directory.rangeOf, widths, DECL_INDEX]
 
 /-! ### The input a loaded image gives -/
 
