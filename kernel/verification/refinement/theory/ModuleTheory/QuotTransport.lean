@@ -86,12 +86,13 @@ theorem quotMember_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat}
     (tree : TreePlaced (capAt id C s₀ o sigS).cells (capAt id C t₀ (φ o) sigT).cells ρ sig.ty)
     (refs : TreeRefsPlaced φ ρ (capAt id C s₀ o sigS) (capAt id C t₀ (φ o) sigT) sig.ty)
     (capPlaced : CapturePlaced C φ o (φ o))
-    (opsRefs : ∀ ops : QuotOperands, ops.Bind (capAt id C s₀ o sigS) (C.quotient o) →
+    (opsRefs : ∃ ops : QuotOperands, ops.Bind (capAt id C s₀ o sigS) (C.quotient o) ∧
       ∀ n ∈ ops.handles, ∀ p, resolveAt (capAt id C s₀ o sigS) n = some p →
         resolveAt (capAt id C t₀ (φ o) sigT) (ρ.decl n) = some (φ p)) :
     ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
       StepQuotMemberAt C t₀ (φ o) sigT (SignatureView.reloc ρ sig) kind Wt₀ Wt₁ := by
-  obtain ⟨_, ηQ, family, A, u, Hspec, ops, hrow, hkind, hne, hbind, hfam, hcoord, heq, hif, hspec,
+  obtain ⟨recordedOps, recorded⟩ := opsRefs
+  obtain ⟨_, ηQ, family, A, u, Hspec, -, hrow, hkind, hne, -, hfam, hcoord, heq, hif, hspec,
     hread, hconv, hζ, hE, ext, hb'⟩ := src
   have same := bindings_members hb hb'
   have hb'' := bindingsExtend_congr same hb
@@ -106,11 +107,11 @@ theorem quotMember_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat}
   obtain ⟨H₂, hH₂, conv₂⟩ := quotSpec_arity len hH₁ conv₁
   have hq' : C.quotient (φ o) = (C.quotient o).map φ := capPlaced
   refine ⟨Wt₁, ext_congr (fun p => (same p).symm) ⟨extt, m₁, stepExt⟩, hwf, nd', m.ρ.apply ηQ, φ family,
-    arityExpr len (A.mapHead m.ρ), arityLevel len u, H₂, ops.reloc ρ, ?_, ?_, hne, ?_, ?_,
+    arityExpr len (A.mapHead m.ρ), arityLevel len u, H₂, recordedOps.reloc ρ, ?_, ?_, hne, ?_, ?_,
     m.coord _ _ hcoord, ?_, ?_, hH₂, ?_, conv₂, hζt, hEt, extt, ?_⟩
   · rw [hq']; simp [QuotCapture.map, hrow]
   · rw [hq']; simp [QuotCapture.map, hkind]
-  · rw [hq']; exact QuotOperands.bind_placed (opsRefs ops hbind) hbind
+  · rw [hq']; exact QuotOperands.bind_placed recorded.2 recorded.1
   · rw [hq']; simp [QuotCapture.map, hfam]
   · rw [hq', EnvMap.get_eqHead m.env ηQ]; exact eqRole_map m heq
   · rw [hq']
@@ -194,12 +195,13 @@ theorem quotType_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat} {
     (tree : TreePlaced (capAt id C s₀ o sigS).cells (capAt id C t₀ (φ o) sigT).cells ρ sig.ty)
     (refs : TreeRefsPlaced φ ρ (capAt id C s₀ o sigS) (capAt id C t₀ (φ o) sigT) sig.ty)
     (capPlaced : CapturePlaced C φ o (φ o))
-    (opsRefs : ∀ ops : QuotOperands, ops.Bind (capAt id C s₀ o sigS) (C.quotient o) →
+    (opsRefs : ∃ ops : QuotOperands, ops.Bind (capAt id C s₀ o sigS) (C.quotient o) ∧
       ∀ n ∈ ops.handles, ∀ p, resolveAt (capAt id C s₀ o sigS) n = some p →
         resolveAt (capAt id C t₀ (φ o) sigT) (ρ.decl n) = some (φ p)) :
     ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
       StepQuotTypeAt C t₀ (φ o) sigT (SignatureView.reloc ρ sig) Wt₀ Wt₁ := by
-  obtain ⟨_, ηEq, A, u, Hspec, ops, hrow, hkind, hfam, hmk, hbind, heq, hread, hspec, hζ, hE, hconv,
+  obtain ⟨recordedOps, recorded⟩ := opsRefs
+  obtain ⟨_, ηEq, A, u, Hspec, -, hrow, hkind, hfam, hmk, -, heq, hread, hspec, hζ, hE, hconv,
     htyped, ext, hb'⟩ := src
   have same := bindings_members hb hb'
   have atO : ∀ p ∈ addeds, p.1 = o := fun p hp => by
@@ -232,12 +234,12 @@ theorem quotType_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat} {
   have hq' : C.quotient (φ o) = (C.quotient o).map φ := capPlaced
   have hζ' : Wt₁.ζ = Wt₀.ζ.snoc .quot := hζt
   refine ⟨Wt₁, hext, hwf, nd', m.ρ.apply ηEq, arityExpr len (A.mapHead m.ρ), arityLevel len u, H₂,
-    ops.reloc ρ, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hH₂, hζ', hEt, conv₂, typed₂, ?_⟩
+    recordedOps.reloc ρ, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hH₂, hζ', hEt, conv₂, typed₂, ?_⟩
   · rw [hq']; simp [QuotCapture.map, hrow]
   · rw [hq']; simp [QuotCapture.map, hkind]
   · rw [hq']; simp [QuotCapture.map, hfam]
   · rw [hq']; simp [QuotCapture.map, hmk]
-  · rw [hq']; exact QuotOperands.bind_placed (opsRefs ops hbind) hbind
+  · rw [hq']; exact QuotOperands.bind_placed recorded.2 recorded.1
   · rw [hq']; exact eqRole_map m heq
   · have := ClosedReadAt.placed m wf tree refs nd' hread
     dsimp only at this
