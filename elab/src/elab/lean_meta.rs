@@ -214,6 +214,9 @@ pub struct MetaHost<C: Core> {
     simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
     /// The last immutable `SimpCongrTheorems` state seen across the Lean boundary.
     simp_congr_cache: Option<(env::State, simp::CongrView)>,
+    /// The native caches of the `Simp.State` the last native `mainCore` returned, for the call that is handed that
+    /// state back (grind's simp calls): the engine terms they hold live until the declaration ends.
+    simp_state_caches: Option<(env::State, crate::elab::simp::SimpCaches)>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
@@ -1150,7 +1153,7 @@ fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: Obj<lean_rt::views::KeyedDecls
     let mut out = Vec::new();
     for (k, l) in kvs {
         // The table's names are the attribute's, which its `[builtin_init]` keeps for the run.
-        let key = NameKey(k.raw());
+        let key = NameKey::of(k);
         for e in l.iter() {
             out.push((key, rt.fun_id(e.to_o_lean_entry().decl_name().raw())));
         }
@@ -1214,7 +1217,7 @@ impl std::fmt::Debug for InternalException {
 fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<NameKey, Vec<Entry>> {
     use lean_rt::views::{KeyedOLeanEntry, ScopedEntry, ScopedEntryView};
     let mut t: FxHashMap<NameKey, Vec<Entry>> = FxHashMap::default();
-    let key = |e: Ref<'_, KeyedOLeanEntry>| (NameKey(e.key().raw()), NameKey(e.decl_name().raw()));
+    let key = |e: Ref<'_, KeyedOLeanEntry>| (NameKey::of(e.key()), NameKey::of(e.decl_name()));
     for (i, [public, private]) in im.extension_entries_as::<ScopedEntry<KeyedOLeanEntry>>(ext).unwrap_or_else(|e| panic!("{e}")) {
         let exported: rustc_hash::FxHashSet<_> = public.iter().flat_map(|es| es.iter()).map(|e| key(match e.view() {
             ScopedEntryView::Global(g) => g.field0(),
@@ -1227,7 +1230,7 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
             };
             let f = rt.fun_id_of(a.decl_name());
             let x = exported.contains(&key(a));
-            t.entry(NameKey(a.key().raw())).or_default().push((f, ns, i, x));
+            t.entry(NameKey::of(a.key())).or_default().push((f, ns, i, x));
         }
     }
     t
@@ -1536,6 +1539,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         simp_runs: Vec::new(),
         simprocs_cache: Default::default(),
         simp_congr_cache: None,
+        simp_state_caches: None,
         grind_simprocs: grind::Simprocs::default(),
         sync_instr: 0,
         core_state: Default::default(),
@@ -1700,7 +1704,7 @@ impl<C: Core> Meta<C> {
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules().iter().zip(&prepared).map(|(m, p)| {
                 (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
             }).collect();
-            let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameKey(n.raw())).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
+            let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameKey::of(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
             let before = lean_rt::native::resident();
             let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
@@ -1972,7 +1976,7 @@ impl<C: Core> Meta<C> {
     /// macro's declaration when it is not builtin (the one `liftMacroM` records, `expandedMacroDecls`).
     fn expand(&mut self, stx: Obj<lean_rt::views::Syntax>) -> Result<Option<(Obj<lean_rt::views::Syntax>, Option<crate::name::Name>)>, MacroError> {
         let lean_rt::views::SyntaxView::Node(node) = stx.borrow().view() else { return Ok(None) };
-        let kind = NameKey(node.kind().raw());
+        let kind = NameKey::of(node.kind());
         let table = std::mem::take(&mut self.rt.host.macros);
         let fns: Vec<(u32, bool, bool)> = self.applicable(Table::Macros, &table, kind).into_iter()
             .map(|f| (f, self.is_core(&table, kind, f), table.get(&kind).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX)))
@@ -2440,7 +2444,7 @@ pub fn lean_goals<C: Core>(h: &mut MetaHost<C>, goals: &[u32]) -> Obj<lean_rt::v
 
 /// A Lean `List MVarId` (borrowed) as native goals.
 pub fn goals_of<C: Core>(h: &mut MetaHost<C>, goals: Ref<'_, lean_rt::view::List<lean_rt::views::MVarId>>) -> lean_rt::interp::R<Goals> {
-    goals.iter().map(|n| match h.hs.mvar_bindings().get(&NameKey(n.raw())) {
+    goals.iter().map(|n| match h.hs.mvar_bindings().get(&NameKey::of(n)) {
         Some(&m) => Ok(m),
         None => lean_rt::interp::trap(format!("unknown goal {}", n.to_string())),
     }).collect()
@@ -4135,6 +4139,7 @@ pub fn end_declaration<C: Core>() {
         m.rt.host.exts.found.clear();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
+        m.rt.host.simp_state_caches = None;
         m.rt.host.macro_stacks.clear();
         m.rt.host.exts.end_declaration();
         m.rt.tasks.end_declaration();

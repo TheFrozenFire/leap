@@ -856,11 +856,10 @@ impl Known {
 }
 
 /// Names introduced by native arithmetic and numeral expansion, and the
-/// constant occurrences in the expansion of a string literal.
-pub(crate) fn recursor_dependency_names(env: &Environment) -> (
+/// constant occurrences in the expansion of a string literal, as `known` names them.
+pub(crate) fn recursor_dependency_names(known: Known) -> (
     [Option<Name>; 5], [Option<Name>; 3], [Option<Name>; 2],
 ) {
-    let known = Known::new(env, &crate::synthetic::Context::LIVE);
     (
         [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false],
         [known.string_of_list, known.list_nil, known.char_],
@@ -886,7 +885,7 @@ pub(crate) enum Native {
     /// Never: the engine checking equation schemas (`native`).
     Off,
     /// For the operations the store has a positive verdict for: the checks of inductive types and quotients, whose
-    /// owner records the verdicts first (`native::record`).
+    /// owner records the verdicts first (`Input::record_package_verdicts`) or records none.
     Recorded,
     /// As `Recorded`, and an operation without a verdict stops the check, recording it as wanted.
     OnDemand,
@@ -926,8 +925,8 @@ pub struct Engine<'a> {
     #[cfg(debug_assertions)]
     frozen_len: usize,
     pub env: &'a Environment,
-    /// How spellings resolve for this check: its job's context, or [`crate::synthetic::Context::LIVE`] for a check on
-    /// the parser, which resolves them in `env`.
+    /// How spellings resolve for this check: the context of its job or of its package's stage (`Input::context`), or
+    /// [`crate::synthetic::Context::LIVE`], which resolves them in `env`, for a query or a quotient.
     pub(crate) context: &'a crate::synthetic::Context,
     s: Store,
     pub(crate) params: Vec<Name>,

@@ -1686,6 +1686,18 @@ struct Added<'m> {
     lassigns: Vec<Change<'m, lean::Level>>,
 }
 
+/// Whether context `m` is a context made from nothing: its counters at zero and its maps empty. Every declaration
+/// counts, so a context with a nonzero counter is decided at once, without reading its maps.
+fn is_empty(m: Ref<'_, lean::MetavarContext>) -> bool {
+    fn none<V>(n: Ref<'_, PhmNode<lean::Name, V>>) -> bool {
+        let (mut changes, mut removed) = (Vec::new(), false);
+        super::phm::phm_diff(None, n, &|x, y| x.eq(y), &mut changes, &mut removed);
+        changes.is_empty()
+    }
+    m.mvar_counter().to_machine::<u64>() == Some(0) && m.lmvar_counter().to_machine::<u64>() == Some(0)
+        && none(m.decls()) && none(m.e_assignment()) && none(m.d_assignment()) && none(m.l_decls()) && none(m.l_assignment())
+}
+
 /// What `m` adds to the version context `base`, when `m` extends it: it has every entry `base` has.
 fn extension<'m>(base: Ref<'_, lean::MetavarContext>, m: Ref<'m, lean::MetavarContext>) -> Option<Added<'m>> {
     let mut a = Added { decls: Vec::new(), assigns: Vec::new(), delayed: Vec::new(), ldecls: Vec::new(), lassigns: Vec::new() };
@@ -1716,6 +1728,8 @@ fn base_of<'m, C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'m, lean::MetavarContex
     let mut sibling = false;
     for i in (1..=top).rev() {
         let Some(base) = rt.host.sync.versions[i].obj.as_ref() else { continue };
+        // Every context extends an empty one: only the frame's base stands for a context made from nothing.
+        if is_empty(base.borrow()) { continue; }
         let Some(a) = extension(base.borrow(), m) else { continue };
         if !a.reassigns() {
             return Some((i, a));
@@ -1852,6 +1866,22 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 if value.is_some() { lopen.remove(&j); } else { lopen.insert(j); }
                 continue;
             }
+        }
+        // A universe metavariable is its name, as an expression metavariable is: a name a restore retired keeps its
+        // engine universe metavariable, which the engine's terms made through the name mention, declared anew.
+        if let Some(j) = rt.host.hs.retired_lmvar(k)
+            && rt.elab().m.lassignment(j).is_none()
+        {
+            if rt.elab().m.lmvar_depth(j) != lean_depth {
+                rt.elab().m.redeclare_lmvar(j, lean_depth);
+            }
+            rt.host.hs.retain_variable_name(key.erase());
+            rt.host.hs.lmvar_name.insert(j, k);
+            rt.host.sync.level_indices.set(j, index);
+            rt.host.hs.bind_lean_mvar(k, j, true);
+            lmvars.insert(j);
+            lopen.insert(j);
+            continue;
         }
         let lean_name = super::syntax::native_name(&mut rt.host, k);
         let order = super::handles::lmvar_order(&mut rt.host, lean_name);
