@@ -7,10 +7,11 @@ public import SessionTheory.ArmQuot
 # The quotient arms at home
 
 `QuotEvidenceAt` is the captured evidence of a quotient submission at home: the routed
-prerequisites bind at the capture of its submitted signature, its submitted type is cell for cell
-the canonical signature of its kind over those handles and its own universe parameters, and in
-every coupled world of the predecessor the captured Eq is the canonical Eq and, for a member, the
-captured family and constructor carry the roles of one quotient head over that Eq.
+prerequisites are supported by their spellings at the capture of its submitted signature, the
+constants its submitted type mentions resolve to the same occurrences, its submitted type is cell
+for cell the canonical signature of its kind over those handles and its own universe parameters,
+and in every coupled world of the predecessor the captured Eq is the canonical Eq and, for a
+member, the captured family and constructor carry the roles of one quotient head over that Eq.
 -/
 
 @[expose] public section
@@ -26,9 +27,12 @@ def QuotEvidenceAt (C : CaptureData Nat) (h : ModuleCut Nat) (q : RecordView Nat
   let c := capAt id C h o (.submittedSignature 0)
   let qc := C.quotient o
   (kind = .type → qc.family = none ∧ qc.mkRow = none) ∧ (kind = .mk → qc.mkRow = none) ∧
-  ∃ (ops : QuotOperands) (quot mk u v z : Nat),
-    ops.Bind c qc ∧ (kind ≠ .type → ops.family = some quot) ∧ (kind = .ind → ops.mkHandle = some mk) ∧
-    RawAt id c.cells sig.ty (quotSigRaw kind quot mk ops.eqFormer u v z) ∧
+  QuotBind c qc ∧
+  ∃ (quot mk eq u v z : Nat),
+    (kind ≠ .type → ∀ p, qc.family = some p → resolveAt c quot = some p) ∧
+    (kind = .ind → ∀ p, qc.mkRow = some p → resolveAt c mk = some p) ∧
+    (kind = .lift → resolveAt c eq = some qc.eqFormer) ∧
+    RawAt id c.cells sig.ty (quotSigRaw kind quot mk eq u v z) ∧
     c.cells.level z = some .zero ∧
     (match kind with
      | .lift => ∃ pu pv, sig.params = [pu, pv] ∧ pu ≠ pv ∧
@@ -38,7 +42,7 @@ def QuotEvidenceAt (C : CaptureData Nat) (h : ModuleCut Nat) (q : RecordView Nat
       ∃ ηEq, eqRole qc W ηEq ∧
         (kind ≠ .type → ∃ family ηQ, qc.family = some family ∧ W.coord family = some (.quotTy ηQ) ∧
           (W.E.get ηQ).eqHead = ηEq ∧
-          (kind ≠ .mk → ∃ mk, qc.mkRow = some mk ∧ W.coord mk = some (.quotMk ηQ)))
+          (kind ≠ .mk → ∃ mkRow, qc.mkRow = some mkRow ∧ W.coord mkRow = some (.quotMk ηQ)))
 
 variable {C : CaptureData Nat}
 
@@ -51,8 +55,7 @@ theorem eqRole_extend {W₀ W₁ : TWorld} {ext : W₀.E.as ⟶ W₁.E.as}
 /-- The quotient capture of the one row of a quotient submission. -/
 theorem quot_capture {q : RecordView Nat} {nm : Lean.Name} {r : RowView Nat} {tag : String}
     (hplaced : q.placed id = [⟨nm, ⟨q.epoch, q.eventIdx, 0⟩, r, q.after, q.submittedSafe⟩])
-    (hsafe : q.submittedSafe = true) (hk : r.kind = .quotient tag)
-    (qmatch : QuotCapturesMatch C (q.placed id)) :
+    (hk : r.kind = .quotient tag) (qmatch : QuotCapturesMatch C (q.placed id)) :
     ModuleItem.quotCaptures C (.submitted q) = [C.quotient ⟨q.epoch, q.eventIdx, 0⟩] ∧
       (C.quotient ⟨q.epoch, q.eventIdx, 0⟩).row = ⟨q.epoch, q.eventIdx, 0⟩ ∧
       quotCaptureTag (C.quotient ⟨q.epoch, q.eventIdx, 0⟩).kind = tag := by
@@ -81,10 +84,10 @@ theorem home_quot_type {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} 
   have hs : SingleRowShape id q sig (· = .quotient (quotTag .type)) := by
     simp only [ModuleRecordShape, hsafe, hsub] at shape; exact shape
   obtain ⟨r, nm, -, hrn, hrp, hrt, -, hrk, -, hplaced⟩ := single_row id cellsLe hs
-  obtain ⟨qcaps, qrow, qtag⟩ := quot_capture hplaced hsafe hrk qmatch
+  obtain ⟨qcaps, qrow, qtag⟩ := quot_capture hplaced hrk qmatch
   have qkind : (C.quotient ⟨q.epoch, q.eventIdx, 0⟩).kind = .type := by
     revert qtag; cases (C.quotient ⟨q.epoch, q.eventIdx, 0⟩).kind <;> decide
-  obtain ⟨hfam, -, ops, quot, mk, u, v, z, bind, -, -, hraw, hz, ⟨pu, hps, hu⟩, groups⟩ := ev
+  obtain ⟨hfam, -, bind, quot, mk, eq, u, v, z, -, -, -, hraw, hz, ⟨pu, hps, hu⟩, groups⟩ := ev
   obtain ⟨⟨-, wf₀, cat₀, ledger₀⟩, sem₀⟩ := inv.«ok» h hh
   obtain ⟨ηEq, eqR, -⟩ := groups (D.world h hh) wf₀ cat₀ sem₀
   have hblk := eqR.2.2
@@ -124,7 +127,7 @@ theorem home_quot_type {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} 
     quotTySpec_type (ζ := W₁.ζ) (ℓ := 1) .here (.param 0) ▸ IsType.typeEq ⟨_, hTy₁⟩
   have step : StepM fullInd C h q W₀ W₁ := by
     simp only [StepM, StepRecordAt, hsafe, hsub]
-    exact ⟨List.nodup_singleton pu, ηEq, quotTypeA (.param 0), _, quotTySpec .here (.param 0), ops,
+    exact ⟨List.nodup_singleton pu, ηEq, quotTypeA (.param 0), _, quotTySpec .here (.param 0),
       qrow, qkind, (hfam rfl).1, (hfam rfl).2, bind, eqR, hTR, rfl, rfl, HEq.rfl, hconv, hTy₁, ext, hB⟩
   have hco : W₁.coord occ = some (.quotTy .here) := by simp [W₁, TWorld.snoc]
   have itemRows : (ModuleItem.submitted q).rows id = q.placed id := rfl

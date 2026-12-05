@@ -200,9 +200,9 @@ theorem StepRecordAt.bindings {keep : Bool} (step : StepRecordAt fullInd C h t q
   | quotient sig k =>
     cases k <;> intro step <;> first
       | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
-      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step
          exact ⟨ext, _, hb⟩)
-      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
   | mutualDefs defs sft =>
     cases sft <;> intro step <;> first
       | exact step.elim
@@ -378,8 +378,8 @@ theorem placed_step (inv : Inv fullInd C O Base D)
           TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value)
             (capAt id C t₀ (occ' 0) sites'.value) v) ∧
         (∀ sig k, q.submitted = .quotient sig k → CapturePlaced C φ (occ 0) (occ' 0) ∧
-          ∀ n p, resolveAt (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) n = some p →
-            resolveAt (capAt id C t₀ (occ' 0) sites'.sig) (ρ.decl n) = some (φ p)) ∧
+          ∀ s ∈ quotSpellings, ∀ p, supportAt (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) s = some p →
+            supportAt (capAt id C t₀ (occ' 0) sites'.sig) s = some (φ p)) ∧
         ∀ (exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as)
           (addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))),
           BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds →
