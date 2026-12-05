@@ -4,6 +4,8 @@
 
 2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration.
 
+2026-12-05 — The display of `StepBlock` shows the source presentation of its full arm and the decoration of its positional arm, in the forms the inductive interface's statement amendments define.
+
 This milestone concerns every live prefix of returned calls. The two existence claims about closed returning transcripts belong to the extraction and host milestone. Both standing reviewers own the interface. A worker proposes an amendment to them, and both approve the exact revision before either side uses the change.
 
 ## Pure cell views and the bridge to the signed statement
