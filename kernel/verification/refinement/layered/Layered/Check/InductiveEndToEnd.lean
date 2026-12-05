@@ -2066,7 +2066,9 @@ theorem inductive_add_typed_generate_inner
       input1 = { input with t := input1.t } ∧
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
-      parse.Input.record_package_verdicts input1 = Result.ok recorded ∧
+      parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
+      arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes ∧
+      arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels ∧
       inds.val[0]? = some i0 ∧
       (∀ i ∈ inds.val, TermClosed input1.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input1.t c.d.ty) ∧
       (blockNames inds.val ctors.val ([])).Nodup ∧
@@ -4202,7 +4204,9 @@ theorem inductive_add_typed_metalean_sound
       input1 = { input with t := input1.t } ∧
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
-      parse.Input.record_package_verdicts input1 = Result.ok recorded ∧
+      parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
+      arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes ∧
+      arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels ∧
       inds.val[0]? = some i0 ∧
       (∀ i ∈ inds.val, TermClosed input1.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input1.t c.d.ty) ∧
       (blockNames inds.val ctors.val ([])).Nodup ∧

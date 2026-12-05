@@ -504,7 +504,9 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
-    ∃ recorded : parse.Input, parse.Input.record_package_verdicts input = ok recorded ∧
+    ∃ recorded : parse.Input, parse.Input.record_package_verdicts input = ok recorded ∧ recorded.env = input.env ∧
+      arenaCell recorded.t.scope.nodes = arenaCell input.t.scope.nodes ∧
+      arenaCell recorded.t.u.levels = arenaCell input.t.u.levels ∧
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 out4 : parse.Input)
       (decls : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (res : U32)
       (ils : alloc.vec.Vec U32) (i0 : inductive.Ind),
@@ -619,7 +621,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
     rw [ht3, hc3, hctx3]
     exact storeInv_static_grow hliveR hER (hER.nonlive_grow hliveR hE3 hnx3) hnx3 hxk3' (fun _ _ h => h) hvR hst0
   obtain ⟨nst, nst1, inp1', inp2, hnew, hrc, hflat⟩ := generate_nested_flat hgn
-  refine ⟨recorded, hr, input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result,
+  refine ⟨recorded, hr, hre, hn, hl, input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result,
     index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hcache3, hrst3,
     hsrc3, hflat3', hcur3, hloc3, hhold3, hbase3, hnt3, hrecR,
     by rw [ht3]; exact hokR, by rw [ht3]; exact hlwR, by rw [ht3]; exact hiR,

@@ -85,7 +85,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
       ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
         BlockRows rows R (blockNames inds.val ctors.val [] ++ recnames.val)) := by
-  obtain ⟨recorded, hrec, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0,
+  obtain ⟨recorded, hrec, -, -, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0,
     hcI, hcC, -, htk, -, -, hlenR, -, ht3, -, hnx3, hE3, hK3, hcache3, hrst3, hsrc3, hflat3, hcur3, hloc3, -, hbase3,
     hnt3, hrecR, hok3, hlw3, -, hxN3, hxL3, hres, -, hnest, hP, htail⟩ :=
     check_block_generated_ok hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
