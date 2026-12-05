@@ -292,6 +292,7 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
 /// keeps its `MessageData` and its reference as thrown, an internal exception its identity.
 pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::meta::Ex> {
     use crate::meta::Ex;
+    let ex = ex.downcast::<lean::Exception>().map_err(lean_rt::interp::Trap)?;
     let out = calls::exception_info(rt, ex.to_owned(), Erased)?;
     let info = super::io_value(rt, out, "an exception")?;
     let Some(k) = info.borrow().fst().small() else { return lean_rt::interp::trap("exception kind out of range") };
@@ -299,9 +300,9 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
     Ok(match k {
         // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
         0 | 8 => {
-            let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
-            let data = ex.field(1).downcast::<lean::MessageData>().map_err(lean_rt::interp::Trap)?;
-            let data = super::StructuredMessage::thrown(rt, data)?;
+            let lean::ExceptionView::Error(error) = ex.view() else { return lean_rt::interp::trap("an error exception expected") };
+            let reference = syntax::of_lean(&mut rt.host, error.ref_().erase())?;
+            let data = super::StructuredMessage::thrown(rt, error.msg())?;
             Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
         }
         1 => Ex::Postpone,
@@ -311,7 +312,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
         6 => Ex::AbortTactic,
         7 => Ex::AbortTerm,
         _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
-            None => Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() }),
+            None => Ex::Internal(super::InternalException { value: super::env::retain_value(rt, ex)?, name: text() }),
             Some(n) => Ex::AutoBound(syntax::native_name_ref(&mut rt.host, n)),
         },
     })

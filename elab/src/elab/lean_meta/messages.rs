@@ -1223,8 +1223,7 @@ mod tests {
                 let rt = &mut meta.rt;
 
                 let x_handle = boundary::lean_expr(&mut rt.host, local_x);
-                assert_eq!(unsafe { handles::handle_kind(x_handle.borrow().raw()) }, handles::K_EXPR);
-                assert_ne!(unsafe { external_data(x_handle.borrow().raw()) } & handles::LOCAL, 0);
+                assert!(matches!(handles::kind_of(x_handle.borrow().erase()), Some((handles::K_EXPR, handles::HandleSlot::Local(_)))));
                 let x_msg_data = lean_rt::calls::message_data_of_expr(rt, x_handle.clone()).unwrap();
 
                 // A discarded backtracking exception stays LiveThrown without copying and is pruned on drop.
@@ -1249,7 +1248,7 @@ mod tests {
                     let p = rt.elab().m.st.prop();
                     let inner_mvar = rt.elab().m.new_mvar(p, crate::meta::MKind::Natural);
                     let m_handle = boundary::lean_expr(&mut rt.host, inner_mvar);
-                    assert_ne!(unsafe { external_data(m_handle.borrow().raw()) } & handles::LOCAL, 0);
+                    assert!(matches!(handles::kind_of(m_handle.borrow().erase()), Some((_, handles::HandleSlot::Local(_)))));
                     let m_msg_data = lean_rt::calls::message_data_of_expr(rt, m_handle.clone())?;
                     let msg = StructuredMessage::thrown(rt, m_msg_data.borrow())?;
                     assert!(matches!(&*msg.0.borrow(), Diagnostic::LiveThrown(..)));

@@ -720,11 +720,15 @@ pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
 
 /// The `IO` error result of Lean's `throwError msg`.
 pub(super) fn meta_result<C: Core, T>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj<IoResult<T>>> {
+    Ok(Obj::<IoResult<T>>::error(meta_error(rt, msg)?.erase()))
+}
+
+/// Lean's error `Exception` with text `msg`.
+fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj<lean::Exception>> {
     if rt.trace_frames {
         eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
-    let e = lean_rt::calls::mk_error(rt, Obj::string_of(msg))?;
-    Ok(Obj::<IoResult<T>>::error(e))
+    lean_rt::calls::mk_error(rt, Obj::string_of(msg))
 }
 
 fn engine_err<C: Core, T, U>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<Obj<IoResult<U>>>> {
@@ -2041,20 +2045,21 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
     Ok(super::env::State(super::closure_of(f, arity, args).into_raw()))
 }
 
-/// An exception crosses the boundary with the message data and source reference it acquired when raised.
-pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
-    ex_result::<C, Any>(rt, e).map(|r| r.into_raw() as u64)
+/// The `IO` error result of the engine's exception `e`: an exception crosses the boundary with the message data and
+/// source reference it acquired when raised.
+pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
+    Ok(Obj::<IoResult<T>>::error(exception(rt, e)?.erase()))
 }
 
-/// The `IO` error result of the engine's exception `e`.
-pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
+/// Lean's `Exception` for the engine's exception `e`.
+pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<lean::Exception>> {
     use crate::meta::Ex;
-    let ex: Obj = match e {
+    Ok(match e {
         Ex::Error(msg) => match observed_structure(rt, &msg)? {
             None => {
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
-                let Some(reference) = msg.reference().cloned() else { return meta_result(rt, &text) };
+                let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &text) };
                 let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
             }
@@ -2062,8 +2067,8 @@ pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<
                 let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
                 data.bind(rt, &reference)?;
                 let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
-                // `Exception.error ref msg`.
-                Obj::ctor(0, [reference.erase(), data.data(rt)?.erase()], 0)
+                let data = data.data(rt)?;
+                Obj::<lean::Exception>::error(reference, data)
             }
         },
         Ex::AutoBound(n) => {
@@ -2075,10 +2080,9 @@ pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<
         Ex::AbortTerm => lean_rt::calls::mk_abort_term_exception(rt, Obj::scalar(0))?,
         Ex::Abort => lean_rt::calls::mk_abort_command_exception(rt, Obj::scalar(0))?,
         Ex::AbortTactic => lean_rt::calls::mk_abort_tactic_exception(rt, Obj::scalar(0))?,
-        Ex::Internal(ex) => ex.value.into_obj(),
+        Ex::Internal(ex) => ex.value,
         Ex::UnsupportedSyntax => lean_rt::calls::mk_unsupported_syntax_exception(rt, Obj::scalar(0))?,
-    };
-    Ok(Obj::<IoResult<T>>::error(ex))
+    })
 }
 
 

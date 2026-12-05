@@ -886,6 +886,7 @@ pub fn drop_records(module: &str) {
 /// the records of the extensions the engine takes up as records, its own from now on (`newRecords`, which reads the
 /// entries `env0_root` had), and the states of the others, carried as the module's (`env::carry`).
 fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O) -> Result<Vec<LeanRecord>, String> {
+    let env1_held = env::State::retain(env1);
     let tr = |Trap(t)| format!("meta layer: {t}");
     let env0 = env0_root.0;
     let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
@@ -934,7 +935,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         }
     }
     if hints {
-        let views = overlay::hint_scope_views(rt, env0, env1).map_err(tr)?;
+        let views = overlay::hint_scope_views(rt, env0_root.ref_handle(), env1_held.ref_handle()).map_err(tr)?;
         let e = rt.elab();
         let after = e.m.info().unification_hints.entries.len() + registered_hints;
         let depth = e.scopes.len();
@@ -952,7 +953,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
     }
     if instances {
         use crate::info::{InstanceScopeAction, InstanceScopeEvent};
-        let changes = instances::scope_changes(rt, env0, env1).map_err(tr)?;
+        let changes = instances::scope_changes(rt, env0_root.ref_handle(), env1_held.ref_handle()).map_err(tr)?;
         let e = rt.elab();
         let after = e.m.info().instance_record_count() + registered_instances;
         let depth = e.scopes.len();
@@ -969,7 +970,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         }
     }
     // So does a local simp attribute: its entries are the native elaborator's local ones of the current scope.
-    overlay::take_up_local_simp(rt, env0, env1).map_err(tr)?;
+    overlay::take_up_local_simp(rt, env0_root.ref_handle(), env1_held.ref_handle()).map_err(tr)?;
     carried.extend(replayed.into_iter().map(|(_, idx)| idx));
     env::carry(rt, env1, &carried).map_err(tr)?;
     Ok(lean_records(&out))
@@ -1197,7 +1198,7 @@ struct TacticOut {
 /// An internal Lean exception whose payload is carried back to an enclosing Lean handler.
 #[derive(Clone)]
 pub struct InternalException {
-    value: env::State,
+    value: Obj<lean_rt::views::Exception>,
     pub(crate) name: String,
 }
 

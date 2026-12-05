@@ -205,9 +205,9 @@ pub enum MetaWhnf {}
 
 impl Signature for MetaWhnf {
     const NAME: &'static str = "Lean.Meta.whnf";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<MetaContext>, Obj<StRef<MetaState>>, Obj<CoreContext>, Obj<StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -217,9 +217,9 @@ pub enum MetaInferType {}
 
 impl Signature for MetaInferType {
     const NAME: &'static str = "Lean.Meta.inferType";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<MetaContext>, Obj<StRef<MetaState>>, Obj<CoreContext>, Obj<StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -229,9 +229,9 @@ pub enum MetaIsExprDefEqAux {}
 
 impl Signature for MetaIsExprDefEqAux {
     const NAME: &'static str = "Lean.Meta.isExprDefEqAux";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<Expr>, Obj<MetaContext>, Obj<StRef<MetaState>>, Obj<CoreContext>, Obj<StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -241,9 +241,9 @@ pub enum MetaIsLevelDefEqAux {}
 
 impl Signature for MetaIsLevelDefEqAux {
     const NAME: &'static str = "Lean.Meta.isLevelDefEqAux";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Level> as Param>::PASS, <Obj<Level> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Level> as Param>::PASS, <Obj<Level> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Level>, Obj<Level>, Obj<MetaContext>, Obj<StRef<MetaState>>, Obj<CoreContext>, Obj<StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -253,9 +253,9 @@ pub enum MetaSynthPending {}
 
 impl Signature for MetaSynthPending {
     const NAME: &'static str = "Lean.Meta.synthPending";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Obj<MetaContext>, Obj<StRef<MetaState>>, Obj<CoreContext>, Obj<StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -325,9 +325,9 @@ pub enum MetaWhnfCore {}
 
 impl Signature for MetaWhnfCore {
     const NAME: &'static str = "Lean.Meta.whnfCore";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -337,9 +337,9 @@ pub enum MetaWhnfCoreGo {}
 
 impl Signature for MetaWhnfCoreGo {
     const NAME: &'static str = "_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -349,9 +349,9 @@ pub enum MetaWhnfEasyCases {}
 
 impl Signature for MetaWhnfEasyCases {
     const NAME: &'static str = "Lean.Meta.whnfEasyCases";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<Any>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -361,9 +361,9 @@ pub enum MetaGetUnfoldableConst {}
 
 impl Signature for MetaGetUnfoldableConst {
     const NAME: &'static str = "Lean.Meta.getUnfoldableConst?";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<ConstantInfo>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<ConstantInfo>>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<ConstantInfo>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<ConstantInfo>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -373,9 +373,9 @@ pub enum MetaGetUnfoldableConstNoEx {}
 
 impl Signature for MetaGetUnfoldableConstNoEx {
     const NAME: &'static str = "Lean.Meta.getUnfoldableConstNoEx?";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<ConstantInfo>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<ConstantInfo>>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<ConstantInfo>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<ConstantInfo>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -385,9 +385,9 @@ pub enum MetaInferConstType {}
 
 impl Signature for MetaInferConstType {
     const NAME: &'static str = "_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Obj<List<Level>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -397,9 +397,9 @@ pub enum MetaSynthInstance {}
 
 impl Signature for MetaSynthInstance {
     const NAME: &'static str = "Lean.Meta.synthInstance?";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Expr>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<Expr>>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<Opt<Nat>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<Expr>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<Expr>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -409,9 +409,9 @@ pub enum MetaSynthInstanceCore {}
 
 impl Signature for MetaSynthInstanceCore {
     const NAME: &'static str = "Lean.Meta.synthInstanceCore?";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Expr>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<Expr>>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<Opt<Nat>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<Expr>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<Expr>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -421,9 +421,9 @@ pub enum MetaCanUnfoldDefault {}
 
 impl Signature for MetaCanUnfoldDefault {
     const NAME: &'static str = "Lean.Meta.canUnfoldDefault";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetaConfig> as Param>::PASS, <Ref<'static, ConstantInfo> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetaConfig> as Param>::PASS, <Ref<'static, ConstantInfo> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Ref<'a, MetaConfig>, Ref<'a, ConstantInfo>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), ) }
 }
@@ -517,9 +517,9 @@ pub enum CoreCheckSystem {}
 
 impl Signature for CoreCheckSystem {
     const NAME: &'static str = "Lean.Core.checkSystem";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Str>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
@@ -529,9 +529,9 @@ pub enum MetaWhnfD {}
 
 impl Signature for MetaWhnfD {
     const NAME: &'static str = "Lean.Meta.whnfD";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -541,9 +541,9 @@ pub enum MetaWhnfR {}
 
 impl Signature for MetaWhnfR {
     const NAME: &'static str = "Lean.Meta.whnfR";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -553,9 +553,9 @@ pub enum MetaWhnfI {}
 
 impl Signature for MetaWhnfI {
     const NAME: &'static str = "Lean.Meta.whnfI";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -565,9 +565,9 @@ pub enum MatchGetEquationsForImpl {}
 
 impl Signature for MatchGetEquationsForImpl {
     const NAME: &'static str = "Lean.Meta.Match.getEquationsForImpl";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, MetaMatchMatchEqns>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, MetaMatchMatchEqns>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Obj<MetaContext>, Obj<StRef<MetaState>>, Obj<CoreContext>, Obj<StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, MetaMatchMatchEqns>>;
+    type Result = Obj<EstOut<Exception, Any, MetaMatchMatchEqns>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -685,9 +685,9 @@ pub enum TacticEvalTactic {}
 
 impl Signature for TacticEvalTactic {
     const NAME: &'static str = "Lean.Elab.Tactic.evalTactic";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Ref<'static, TacticContext> as Param>::PASS, <Ref<'static, StRef<List<MVarId>>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Ref<'static, TacticContext> as Param>::PASS, <Ref<'static, StRef<List<MVarId>>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Syntax>, Ref<'a, TacticContext>, Ref<'a, StRef<List<MVarId>>>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), ) }
 }
@@ -697,9 +697,9 @@ pub enum TermElabTerm {}
 
 impl Signature for TermElabTerm {
     const NAME: &'static str = "Lean.Elab.Term.elabTerm";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Syntax>, Obj<Opt<Expr>>, bool, bool, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), args.get(10), ) }
 }
@@ -709,9 +709,9 @@ pub enum TermElabDo {}
 
 impl Signature for TermElabDo {
     const NAME: &'static str = "Lean.Elab.Term.elabDo";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Syntax>, Obj<Opt<Expr>>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -721,9 +721,9 @@ pub enum LeapRunFixedTerm {}
 
 impl Signature for LeapRunFixedTerm {
     const NAME: &'static str = "Leap.runFixedTerm";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Nat>, Obj<Opt<Expr>>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -733,9 +733,9 @@ pub enum LeapRunNativeDoAction {}
 
 impl Signature for LeapRunNativeDoAction {
     const NAME: &'static str = "Leap.runNativeDoAction";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Nat> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Nat> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Nat>, Ref<'a, Any>, Obj<Opt<Expr>>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), ) }
 }
@@ -745,9 +745,9 @@ pub enum CommandElabCommand {}
 
 impl Signature for CommandElabCommand {
     const NAME: &'static str = "Lean.Elab.Command.elabCommand";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Syntax>, Ref<'a, CommandContext>, Ref<'a, StRef<CommandState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
@@ -757,9 +757,9 @@ pub enum CommandElabDeclaration {}
 
 impl Signature for CommandElabDeclaration {
     const NAME: &'static str = "Lean.Elab.Command.elabDeclaration";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Syntax>, Ref<'a, CommandContext>, Ref<'a, StRef<CommandState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
@@ -769,9 +769,9 @@ pub enum TermSynthesizeSyntheticMVars {}
 
 impl Signature for TermSynthesizeSyntheticMVars {
     const NAME: &'static str = "Lean.Elab.Term.synthesizeSyntheticMVars";
-    const SIG: &'static Sig = &Sig { params: &[<u8 as Param>::PASS, <bool as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<u8 as Param>::PASS, <bool as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (u8, bool, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -781,9 +781,9 @@ pub enum TermSynthesizeSyntheticMVarsNoPostponing {}
 
 impl Signature for TermSynthesizeSyntheticMVarsNoPostponing {
     const NAME: &'static str = "Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing";
-    const SIG: &'static Sig = &Sig { params: &[<bool as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<bool as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (bool, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), ) }
 }
@@ -793,9 +793,9 @@ pub enum TermSynthesizeUsingDefault {}
 
 impl Signature for TermSynthesizeUsingDefault {
     const NAME: &'static str = "_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.synthesizeUsingDefault";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -805,9 +805,9 @@ pub enum TermRegisterMVarErrorInfo {}
 
 impl Signature for TermRegisterMVarErrorInfo {
     const NAME: &'static str = "Lean.Elab.Term.registerMVarErrorInfo";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<TermMVarErrorInfo> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<TermMVarErrorInfo> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<TermMVarErrorInfo>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), ) }
 }
@@ -817,9 +817,9 @@ pub enum TermRegisterMVarErrorInfoRedArg {}
 
 impl Signature for TermRegisterMVarErrorInfoRedArg {
     const NAME: &'static str = "Lean.Elab.Term.registerMVarErrorInfo._redArg";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<TermMVarErrorInfo> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<TermMVarErrorInfo> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<TermMVarErrorInfo>, Ref<'a, Any>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
@@ -829,9 +829,9 @@ pub enum TermRegisterMVarArgName {}
 
 impl Signature for TermRegisterMVarArgName {
     const NAME: &'static str = "Lean.Elab.Term.registerMVarArgName";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Obj<Name>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -841,9 +841,9 @@ pub enum TermRegisterMVarArgNameRedArg {}
 
 impl Signature for TermRegisterMVarArgNameRedArg {
     const NAME: &'static str = "Lean.Elab.Term.registerMVarArgName._redArg";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Obj<Name>, Ref<'a, Any>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
@@ -853,9 +853,9 @@ pub enum TermLogUnassignedUsingErrorInfos {}
 
 impl Signature for TermLogUnassignedUsingErrorInfos {
     const NAME: &'static str = "Lean.Elab.Term.logUnassignedUsingErrorInfos";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS, <Obj<Opt<MessageData>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS, <Obj<Opt<MessageData>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Array<Name>>, Obj<Opt<MessageData>>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -865,9 +865,9 @@ pub enum TermRegisterLevelMVarErrorInfo {}
 
 impl Signature for TermRegisterLevelMVarErrorInfo {
     const NAME: &'static str = "Lean.Elab.Term.registerLevelMVarErrorInfo";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<TermLevelMVarErrorInfo> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<TermLevelMVarErrorInfo> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<TermLevelMVarErrorInfo>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), ) }
 }
@@ -877,9 +877,9 @@ pub enum TermRegisterLevelMVarErrorInfoRedArg {}
 
 impl Signature for TermRegisterLevelMVarErrorInfoRedArg {
     const NAME: &'static str = "Lean.Elab.Term.registerLevelMVarErrorInfo._redArg";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<TermLevelMVarErrorInfo> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<TermLevelMVarErrorInfo> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<TermLevelMVarErrorInfo>, Ref<'a, Any>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
@@ -889,9 +889,9 @@ pub enum TermLogUnassignedLevelMVarsUsingErrorInfos {}
 
 impl Signature for TermLogUnassignedLevelMVarsUsingErrorInfos {
     const NAME: &'static str = "Lean.Elab.Term.logUnassignedLevelMVarsUsingErrorInfos";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Array<Name>>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), ) }
 }
@@ -901,9 +901,9 @@ pub enum MetaMkLambdaFVars {}
 
 impl Signature for MetaMkLambdaFVars {
     const NAME: &'static str = "Lean.Meta.mkLambdaFVars";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Array<Expr>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <u8 as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Array<Expr>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <u8 as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Array<Expr>>, Obj<Expr>, bool, bool, bool, bool, u8, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), args.get(10), args.get(11), ) }
 }
@@ -913,9 +913,9 @@ pub enum MetaMkForallFVars {}
 
 impl Signature for MetaMkForallFVars {
     const NAME: &'static str = "Lean.Meta.mkForallFVars";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Array<Expr>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <u8 as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Array<Expr>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <u8 as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Array<Expr>>, Obj<Expr>, bool, bool, bool, u8, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), args.get(10), ) }
 }
@@ -925,9 +925,9 @@ pub enum MetaMkAuxTheorem {}
 
 impl Signature for MetaMkAuxTheorem {
     const NAME: &'static str = "Lean.Meta.mkAuxTheorem";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <Obj<Opt<Name>> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <Obj<Opt<Name>> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<Expr>, bool, Obj<Opt<Name>>, bool, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), ) }
 }
@@ -937,9 +937,9 @@ pub enum MetaMkAppM {}
 
 impl Signature for MetaMkAppM {
     const NAME: &'static str = "Lean.Meta.mkAppM";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Expr>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Expr>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Obj<Array<Expr>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -949,9 +949,9 @@ pub enum MetaMkAppMTerm {}
 
 impl Signature for MetaMkAppMTerm {
     const NAME: &'static str = "Lean.Meta.mkAppM'";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Array<Expr>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Array<Expr>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<Array<Expr>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -961,9 +961,9 @@ pub enum ComputedFieldsSetComputedFields {}
 
 impl Signature for ComputedFieldsSetComputedFields {
     const NAME: &'static str = "Lean.Elab.ComputedFields.setComputedFields";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Array<Prod<Name, Array<Name>>>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Array<Prod<Name, Array<Name>>>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Array<Prod<Name, Array<Name>>>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -973,9 +973,9 @@ pub enum FVarIdGetType {}
 
 impl Signature for FVarIdGetType {
     const NAME: &'static str = "Lean.FVarId.getType";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -985,9 +985,9 @@ pub enum FVarIdGetTypeRedArg {}
 
 impl Signature for FVarIdGetTypeRedArg {
     const NAME: &'static str = "Lean.FVarId.getType._redArg";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Ref<'a, MetaContext>, Ref<'a, CoreContext>, Ref<'a, Any>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), ) }
 }
@@ -997,9 +997,9 @@ pub enum TermWithSynthesizeImp {}
 
 impl Signature for TermWithSynthesizeImp {
     const NAME: &'static str = "_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.withSynthesizeImp";
-    const SIG: &'static Sig = &Sig { params: &[<Erased as Param>::PASS, <Obj<Any> as Param>::PASS, <u8 as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Erased as Param>::PASS, <Obj<Any> as Param>::PASS, <u8 as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Erased, Obj<Any>, u8, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), ) }
 }
@@ -1009,9 +1009,9 @@ pub enum TermWithSynthesizeImpRedArg {}
 
 impl Signature for TermWithSynthesizeImpRedArg {
     const NAME: &'static str = "_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.withSynthesizeImp._redArg";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Any> as Param>::PASS, <u8 as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Any> as Param>::PASS, <u8 as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Any>, u8, Ref<'a, TermContext>, Ref<'a, Any>, Ref<'a, MetaContext>, Ref<'a, Any>, Ref<'a, CoreContext>, Ref<'a, Any>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -1021,9 +1021,9 @@ pub enum TermWithSynthesizeLightImp {}
 
 impl Signature for TermWithSynthesizeLightImp {
     const NAME: &'static str = "_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.withSynthesizeLightImp";
-    const SIG: &'static Sig = &Sig { params: &[<Erased as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Erased as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Erased, Obj<Any>, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -1033,9 +1033,9 @@ pub enum TermWithSynthesizeLightImpRedArg {}
 
 impl Signature for TermWithSynthesizeLightImpRedArg {
     const NAME: &'static str = "_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.withSynthesizeLightImp._redArg";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Any>, Ref<'a, TermContext>, Ref<'a, Any>, Ref<'a, MetaContext>, Ref<'a, Any>, Ref<'a, CoreContext>, Ref<'a, Any>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), ) }
 }
@@ -1045,9 +1045,9 @@ pub enum TermSaveState {}
 
 impl Signature for TermSaveState {
     const NAME: &'static str = "Lean.Elab.Term.saveState";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, TermSavedState>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, TermSavedState>> as Give>::PASS };
     type Params<'a> = (Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, TermSavedState>>;
+    type Result = Obj<EstOut<Exception, Any, TermSavedState>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -1057,9 +1057,9 @@ pub enum TermSaveStateRedArg {}
 
 impl Signature for TermSaveStateRedArg {
     const NAME: &'static str = "Lean.Elab.Term.saveState._redArg";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, TermSavedState>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, TermSavedState>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Any>, Ref<'a, Any>, Ref<'a, Any>, Erased, );
-    type Result = Obj<EstOut<Any, Any, TermSavedState>>;
+    type Result = Obj<EstOut<Exception, Any, TermSavedState>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
@@ -1069,9 +1069,9 @@ pub enum TermSavedStateRestore {}
 
 impl Signature for TermSavedStateRestore {
     const NAME: &'static str = "Lean.Elab.Term.SavedState.restore";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<TermSavedState> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<TermSavedState> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<TermSavedState>, bool, Ref<'a, TermContext>, Ref<'a, StRef<TermState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -1081,9 +1081,9 @@ pub enum SimpMainCore {}
 
 impl Signature for SimpMainCore {
     const NAME: &'static str = "Lean.Meta.Simp.mainCore";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<MetaSimpContext> as Param>::PASS, <Obj<MetaSimpState> as Param>::PASS, <Obj<MetaSimpMethods> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<MetaSimpResult, MetaSimpState>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<MetaSimpContext> as Param>::PASS, <Obj<MetaSimpState> as Param>::PASS, <Obj<MetaSimpMethods> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Prod<MetaSimpResult, MetaSimpState>>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<MetaSimpContext>, Obj<MetaSimpState>, Obj<MetaSimpMethods>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Prod<MetaSimpResult, MetaSimpState>>>;
+    type Result = Obj<EstOut<Exception, Any, Prod<MetaSimpResult, MetaSimpState>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -1093,9 +1093,9 @@ pub enum SimpImpl {}
 
 impl Signature for SimpImpl {
     const NAME: &'static str = "Lean.Meta.Simp.simpImpl";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<MetaSimpContext> as Param>::PASS, <Obj<StRef<MetaSimpState>> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, MetaSimpResult>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<MetaSimpContext> as Param>::PASS, <Obj<StRef<MetaSimpState>> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, MetaSimpResult>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<Any>, Obj<MetaSimpContext>, Obj<StRef<MetaSimpState>>, Obj<MetaContext>, Obj<StRef<MetaState>>, Obj<CoreContext>, Obj<StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, MetaSimpResult>>;
+    type Result = Obj<EstOut<Exception, Any, MetaSimpResult>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -1105,9 +1105,9 @@ pub enum DsimpImpl {}
 
 impl Signature for DsimpImpl {
     const NAME: &'static str = "_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.dsimpImpl";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<MetaSimpContext> as Param>::PASS, <Obj<StRef<MetaSimpState>> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<MetaSimpContext> as Param>::PASS, <Obj<StRef<MetaSimpState>> as Param>::PASS, <Obj<MetaContext> as Param>::PASS, <Obj<StRef<MetaState>> as Param>::PASS, <Obj<CoreContext> as Param>::PASS, <Obj<StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Expr>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Obj<Any>, Obj<MetaSimpContext>, Obj<StRef<MetaSimpState>>, Obj<MetaContext>, Obj<StRef<MetaState>>, Obj<CoreContext>, Obj<StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Expr>>;
+    type Result = Obj<EstOut<Exception, Any, Expr>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -1117,9 +1117,9 @@ pub enum NativeSimpStep {}
 
 impl Signature for NativeSimpStep {
     const NAME: &'static str = "Leap.nativeSimpStep";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaSimpContext> as Param>::PASS, <Ref<'static, StRef<MetaSimpState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaSimpContext> as Param>::PASS, <Ref<'static, StRef<MetaSimpState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Nat>, Obj<Expr>, Ref<'a, Any>, Ref<'a, MetaSimpContext>, Ref<'a, StRef<MetaSimpState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), ) }
 }
@@ -1129,9 +1129,9 @@ pub enum NativeDischarge {}
 
 impl Signature for NativeDischarge {
     const NAME: &'static str = "Leap.nativeDischarge";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaSimpContext> as Param>::PASS, <Ref<'static, StRef<MetaSimpState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Expr>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaSimpContext> as Param>::PASS, <Ref<'static, StRef<MetaSimpState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<Expr>>> as Give>::PASS };
     type Params<'a> = (Obj<Expr>, Ref<'a, Any>, Ref<'a, MetaSimpContext>, Ref<'a, StRef<MetaSimpState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<Expr>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<Expr>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), ) }
 }
@@ -1153,9 +1153,9 @@ pub enum ExecuteReservedNameAction {}
 
 impl Signature for ExecuteReservedNameAction {
     const NAME: &'static str = "Lean.executeReservedNameAction";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
@@ -1165,9 +1165,9 @@ pub enum MetaGetConstUnfoldEqnFor {}
 
 impl Signature for MetaGetConstUnfoldEqnFor {
     const NAME: &'static str = "Lean.Meta.getConstUnfoldEqnFor?";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Name>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<Name>>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<Name>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<Name>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -1177,9 +1177,9 @@ pub enum MetaGetUnfoldEqnFor {}
 
 impl Signature for MetaGetUnfoldEqnFor {
     const NAME: &'static str = "Lean.Meta.getUnfoldEqnFor?";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Name>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<Name>>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, bool, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<Name>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<Name>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), ) }
 }
@@ -1189,9 +1189,9 @@ pub enum EqnsGetEqnsFor {}
 
 impl Signature for EqnsGetEqnsFor {
     const NAME: &'static str = "_private.Lean.Elab.PreDefinition.Eqns.0.Lean.Elab.Eqns.getEqnsFor?";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Array<Name>>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<Array<Name>>>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<Array<Name>>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<Array<Name>>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -1201,9 +1201,9 @@ pub enum MetaGetEqnsFor {}
 
 impl Signature for MetaGetEqnsFor {
     const NAME: &'static str = "Lean.Meta.getEqnsFor?";
-    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Array<Name>>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<Array<Name>>>> as Give>::PASS };
     type Params<'a> = (Obj<Name>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<Array<Name>>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<Array<Name>>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
@@ -1213,9 +1213,9 @@ pub enum MetaIsEqnThmOpt {}
 
 impl Signature for MetaIsEqnThmOpt {
     const NAME: &'static str = "Lean.Meta.isEqnThm?";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Name>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<Name>>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Name>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<Name>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<Name>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
@@ -1225,9 +1225,9 @@ pub enum MetaIsEqnThmOptRedArg {}
 
 impl Signature for MetaIsEqnThmOptRedArg {
     const NAME: &'static str = "Lean.Meta.isEqnThm?._redArg";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Name>>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Opt<Name>>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Name>, Ref<'a, Any>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Opt<Name>>>;
+    type Result = Obj<EstOut<Exception, Any, Opt<Name>>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
@@ -1237,9 +1237,9 @@ pub enum MetaIsEqnThm {}
 
 impl Signature for MetaIsEqnThm {
     const NAME: &'static str = "Lean.Meta.isEqnThm";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Name>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
@@ -1249,9 +1249,9 @@ pub enum MetaIsEqnThmRedArg {}
 
 impl Signature for MetaIsEqnThmRedArg {
     const NAME: &'static str = "Lean.Meta.isEqnThm._redArg";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Exception, Any, Any>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Name>, Ref<'a, Any>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Exception, Any, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
