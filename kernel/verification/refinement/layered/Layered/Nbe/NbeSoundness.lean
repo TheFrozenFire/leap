@@ -174,7 +174,7 @@ theorem nbe_eval_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     (heval : nbe.Engine.eval en env1 e = Result.ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok v =>
         ∃ a, ReadsVal (EngineRd en') v a ∧ a.Below en.d.val ∧
           G'.handles.val v = .independent ∧
@@ -198,7 +198,7 @@ theorem nbe_eval_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
   obtain ⟨G', hp, hout⟩ := engine_eval_sound W hinv henv hσB henvA heval
   refine ⟨G', hp, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => exact hout
   | Ok v =>
     obtain ⟨a, haR, haSc, huV, hev⟩ := hout
     have hoG' : evalOrigin W Δ G'.handles env1 e = .independent := by
@@ -240,7 +240,7 @@ theorem nbe_whnf_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     (hwhnf : nbe.Engine.whnf en v = Result.ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ b, ReadsVal (EngineRd en') out b ∧ b.Below en.d.val ∧
           G'.handles.val out = .independent ∧
@@ -259,7 +259,7 @@ theorem nbe_whnf_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
   obtain ⟨G', hp, hout⟩ := engine_whnf_sound W hinv hread haB hvA hwhnf
   refine ⟨G', hp, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => exact hout
   | Ok out =>
     obtain ⟨b, hbR, hbSc, huOut, hev⟩ := hout
     rw [hvInd] at huOut hev
@@ -302,7 +302,7 @@ theorem nbe_infer_full_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx
     (hinfer : nbe.Engine.infer en true env1 e = Result.ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ τ.Below en.d.val ∧
           G'.handles.val t = .independent ∧
@@ -329,7 +329,7 @@ theorem nbe_infer_full_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx
   obtain ⟨G', hp, hout⟩ := engine_infer_sound W hinv henv hσB henvA hinfer
   refine ⟨G', hp, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => exact hout
   | Ok t =>
     obtain ⟨τ, hτR, hτSc, huT, hsev⟩ := hout
     simp only [↓reduceIte] at hsev
@@ -374,7 +374,7 @@ theorem nbe_infer_io_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     (hinfer : nbe.Engine.infer en false env1 e = Result.ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ τ.Below en.d.val ∧
           G'.handles.val t = .independent ∧
@@ -397,7 +397,7 @@ theorem nbe_infer_io_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
   obtain ⟨G', hp, hout⟩ := engine_infer_sound W hinv henv hσB henvA hinfer
   refine ⟨G', hp, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => exact hout
   | Ok t =>
     obtain ⟨τ, hτR, hτSc, huT, hev⟩ := hout
     simp only [Bool.false_eq_true, ↓reduceIte] at hev
@@ -879,7 +879,7 @@ theorem nbe_eval_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ct
     ∃ G', EnginePost W G Δ en en' G' ∧
       let Δ' : Ctx := { Δ with locals := G'.locals Δ.context }
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok v =>
         ∃ a, ReadsVal (EngineRd en') v a ∧ a.Below en.d.val ∧
           (G'.handles.val v).Allows Δ' ∧
@@ -904,7 +904,7 @@ theorem nbe_eval_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ct
   obtain ⟨G', hp, hout⟩ := engine_eval_sound W hinv henv hσB henvA heval
   refine ⟨G', hp, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => exact hout
   | Ok v =>
     obtain ⟨a, haR, haSc, huV, hev⟩ := hout
     let Δ' : Ctx := { Δ with locals := G'.locals Δ.context }
@@ -935,7 +935,7 @@ theorem nbe_whnf_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ct
     ∃ G', EnginePost W G Δ en en' G' ∧
       let Δ' : Ctx := { Δ with locals := G'.locals Δ.context }
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ b, ReadsVal (EngineRd en') out b ∧ b.Below en.d.val ∧
           (G'.handles.val out).Allows Δ' ∧
@@ -954,7 +954,7 @@ theorem nbe_whnf_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ct
   obtain ⟨G', hp, hout⟩ := engine_whnf_sound W hinv hread haB hvA hwhnf
   refine ⟨G', hp, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => exact hout
   | Ok out =>
     obtain ⟨b, hbR, hbSc, huOut, hev⟩ := hout
     let Δ' : Ctx := { Δ with locals := G'.locals Δ.context }
@@ -984,7 +984,7 @@ theorem nbe_infer_full_locals_sound {W : World} {g : GenContextC} {G : Ghost} {�
     ∃ G', EnginePost W G Δ en en' G' ∧
       let Δ' : Ctx := { Δ with locals := G'.locals Δ.context }
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ τ.Below en.d.val ∧
           (G'.handles.val t).Allows Δ' ∧
@@ -1012,7 +1012,7 @@ theorem nbe_infer_full_locals_sound {W : World} {g : GenContextC} {G : Ghost} {�
   obtain ⟨G', hp, hout⟩ := engine_infer_sound W hinv henv hσB henvA hinfer
   refine ⟨G', hp, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => exact hout
   | Ok t =>
     obtain ⟨τ, hτR, hτSc, huT, hsev⟩ := hout
     simp only [↓reduceIte] at hsev
@@ -1044,7 +1044,7 @@ theorem nbe_infer_io_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ 
     ∃ G', EnginePost W G Δ en en' G' ∧
       let Δ' : Ctx := { Δ with locals := G'.locals Δ.context }
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ τ.Below en.d.val ∧
           (G'.handles.val t).Allows Δ' ∧
@@ -1068,7 +1068,7 @@ theorem nbe_infer_io_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ 
   obtain ⟨G', hp, hout⟩ := engine_infer_sound W hinv henv hσB henvA hinfer
   refine ⟨G', hp, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => exact hout
   | Ok t =>
     obtain ⟨τ, hτR, hτSc, huT, hev⟩ := hout
     simp only [Bool.false_eq_true, ↓reduceIte] at hev
