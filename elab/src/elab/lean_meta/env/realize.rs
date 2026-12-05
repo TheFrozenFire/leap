@@ -1287,7 +1287,7 @@ mod tests {
             inc(descriptor);
             let retained = with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
                 assert!(rt.host.exts.base.insert(usize::MAX, State(state)).is_none());
-                assert!(rt.host.exts.applied.insert(usize::MAX, (descriptor, 0)).is_none());
+                assert!(rt.host.exts.applied.insert(usize::MAX, (State(descriptor), 0)).is_none());
                 Ok(State::retain(state))
             }).unwrap();
             assert_eq!(unsafe { ref_count(state) }, 2);

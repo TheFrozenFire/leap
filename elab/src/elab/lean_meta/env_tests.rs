@@ -26,7 +26,7 @@ fn persistent_registry_retains_its_source_and_tracks_replacements() {
     let duplicate = descriptor(4, "duplicate");
     let input = lean_rt::prims::array::mk_array(&[first, duplicate]);
     let mut exts = Exts::default();
-    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(input), 4), Some(first));
+    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(input), 4).map(|p| p.0), Some(first));
     assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(input), 5), None);
     assert_eq!(unsafe { ref_count(input) }, 2);
     // Copy-on-write replacement at the same length must invalidate even a cached absence.
@@ -37,8 +37,8 @@ fn persistent_registry_retains_its_source_and_tracks_replacements() {
         dec(*array_data(next));
         *array_data(next) = replacement;
     }
-    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(next), 4), Some(duplicate));
-    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(next), 5), Some(replacement));
+    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(next), 4).map(|p| p.0), Some(duplicate));
+    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(next), 5).map(|p| p.0), Some(replacement));
     let empty = lean_rt::prims::array::mk_array(&[]);
     assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(empty), 4), None);
     dec(next);
@@ -353,7 +353,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
             let init = super::super::fun(rt, attr_name);
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(attr, 1) };
-            let state = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
+            let state = state(rt, unsafe { crate::elab::lean_meta::boundary::lent(ctor_get(ext, 0)) }, exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
             let modules = unsafe { ctor_get(state.0, 0) };
             let mut names = vec![local, absent];
             rt.host.exts.extra_owners.insert(NameKey(absent), 0);
@@ -620,11 +620,9 @@ fn check_diagnostic_records(outside: bool) {
     let env = own_diagnostic_environment(rt, pinned, module, &[]).unwrap();
     if outside {
         let i = rt.host.exts.applied.keys().copied().find(|&i| {
-            let p = rt.host.exts.applied[&i].0;
-            lean_rt::name::name_string(unsafe { ctor_get(p, 1) }) == "Lean.auxRecExt"
+            name_text(rt.host.exts.applied[&i].0.ref_handle().field(1)) == "Lean.auxRecExt"
         }).expect("the module's state of auxRecExt");
-        let (p, _) = rt.host.exts.applied.remove(&i).unwrap();
-        dec(p);
+        rt.host.exts.applied.remove(&i).unwrap();
         rt.host.exts.base.remove(&i);
         log(rt, &late);
     }
@@ -672,7 +670,7 @@ fn check_replaced_descriptor() {
     let replace = |rt: &mut Rt<H<Native>>, i: usize| unsafe {
         let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
         let registry = *cell_val(r);
-        let k = (0..array_size(registry)).find(|&k| ext_idx(ctor_get(array_get(registry, k), 0)) == i).expect("the descriptor");
+        let k = (0..array_size(registry)).find(|&k| ext_idx(crate::elab::lean_meta::boundary::lent(ctor_get(array_get(registry, k), 0))) == i).expect("the descriptor");
         let old = array_get(registry, k);
         let fields: Vec<O> = (0..ctor_num_objs(old)).map(|f| { let o = ctor_get(old, f); inc(o); o }).collect();
         let copy = mk(tag(old), &fields, 0);
@@ -684,19 +682,18 @@ fn check_replaced_descriptor() {
         *cell_val(r) = next;
         dec(registry);
         // The registry the extensions' descriptors are read from now, which releases the one before.
-        assert_eq!(persistent_ext(rt, i).unwrap(), Some(copy));
+        assert_eq!(persistent_ext(rt, i).unwrap().map(|p| p.0), Some(copy));
     };
     let env_root = environment(rt, module).unwrap();
     let absent = holds(rt, env_root.0, "DescriptorRecords.absent");
     let i = rt.host.exts.applied.keys().copied().find(|&i| {
-        lean_rt::name::name_string(unsafe { ctor_get(rt.host.exts.applied[&i].0, 1) }) == "Lean.auxRecExt"
+        name_text(rt.host.exts.applied[&i].0.ref_handle().field(1)) == "Lean.auxRecExt"
     }).expect("the module's state of auxRecExt");
     replace(rt, i);
     let pinned = capture_diagnostic_environment(rt, module).unwrap();
     let env = own_diagnostic_environment(rt, pinned, module, &[]).unwrap();
     // The version's state, not the module's, takes the records.
-    let (p, _) = rt.host.exts.applied.remove(&i).unwrap();
-    dec(p);
+    rt.host.exts.applied.remove(&i).unwrap();
     rt.host.exts.base.remove(&i);
     log(rt, "DescriptorRecords.first");
     let first = holds(rt, env.0, "DescriptorRecords.first");

@@ -174,18 +174,17 @@ pub(in crate::elab::lean_meta) fn warm_parser_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let opts = super::super::options::header(rt)?;
     let ctx = State(mk(0, &[env.into_object(), opts], 0));
     let table = image_entry_table(rt, PARSER_EXTENSION)?;
-    let state = import_work(rt, |rt| scoped_state(rt, p, descr, ctx.0, layer, |_, m, private| {
+    let state = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(empty_array_literal))
-    }));
-    let state = State(state?);
+    }))?;
     // The fold's states for this chain: the checkpoints a lane continues from, and the finalized state.
     let imports = &rt.host.exts.scoped_imports[&i];
-    let mut roots: Vec<O> = imports.states.values().flat_map(|&(s, scoped)| [s, scoped]).collect();
-    roots.extend(imports.finalized.values().copied());
-    roots.push(state.0);
-    for &o in &roots { mark_persistent(o); }
+    let mut roots: Vec<State> = imports.states.values().flat_map(|(s, scoped)| [s.clone(), scoped.clone()]).collect();
+    roots.extend(imports.finalized.values().cloned());
+    roots.push(state);
+    for o in &roots { o.ref_handle().lasting(); }
     for o in roots {
-        drop(State(realize::imported_state(rt, &State::retain(o), bx(0))?));
+        drop(State(realize::imported_state(rt, &o, bx(0))?));
     }
     Ok(())
 }
@@ -282,33 +281,20 @@ impl Exts {
         let Some(&current) = self.import_plan.modules.get(module) else { return };
         if current <= self.import_plan.current { return; }
         self.import_plan.current = current;
-        self.dependency_states.retain(|&(layer, _), state| {
-            if layer == 0 || self.import_plan.last.get(&layer).is_some_and(|&last| last >= current) { return true; }
-            dec(*state);
-            false
-        });
+        self.dependency_states.retain(|&(layer, _), _| layer == 0 || self.import_plan.last.get(&layer).is_some_and(|&last| last >= current));
         for imports in self.scoped_imports.values_mut() {
             if !imports.lifetime.planned { continue; }
-            imports.states.retain(|key, (state, scoped)| {
-                if *key == 0 || imports.lifetime.last.get(key).is_some_and(|&last| last >= current) { return true; }
-                dec(*state);
-                dec(*scoped);
-                false
-            });
-            imports.finalized.retain(|key, state| {
-                if imports.lifetime.finalized_last.get(key).is_some_and(|&last| last >= current) { return true; }
-                dec(*state);
-                false
-            });
+            imports.states.retain(|key, _| *key == 0 || imports.lifetime.last.get(key).is_some_and(|&last| last >= current));
+            imports.finalized.retain(|key, _| imports.lifetime.finalized_last.get(key).is_some_and(|&last| last >= current));
         }
     }
 }
 
 /// Collapse all planned dependency chains by this extension's nonempty entry arrays. Visibility and empty
 /// modules can give different import layers the same entry key, whose lifetime includes every reader.
-pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: O) -> R<()> {
+pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> R<()> {
     if rt.host.exts.import_plan.modules.is_empty() { return Ok(()); }
-    let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+    let name = name_text(p.field(1));
     let mut plan = ScopedPlan { planned: true, ..ScopedPlan::default() };
     let current = rt.host.exts.import_plan.current;
     let mut views = vec![Vec::new(); rt.host.exts.import_plan.modules.len() + 1];
@@ -436,18 +422,18 @@ mod tests {
         let expired = mk(0, &[bx(37)], 0);
         let live = mk(0, &[bx(41)], 0);
         let saved = State::retain(expired);
-        exts.dependency_states.extend([((1, 0), expired), ((2, 0), live)]);
+        exts.dependency_states.extend([((1, 0), State(expired)), ((2, 0), State(live))]);
         let replayed = mk(0, &[bx(43)], 0);
         let saved_replay = State::retain(replayed);
-        exts.dependency_states.insert((3, 0), replayed);
+        exts.dependency_states.insert((3, 0), State(replayed));
         exts.advance_import_plan("first");
         assert_eq!(exts.dependency_states.len(), 2);
         assert_eq!(unsafe { ctor_get(saved_replay.0, 0) }, bx(43));
         exts.advance_import_plan("second");
         assert!(!exts.dependency_states.contains_key(&(1, 0)));
-        assert_eq!(exts.dependency_states[&(2, 0)], live);
+        assert_eq!(exts.dependency_states[&(2, 0)].0, live);
         assert_eq!(unsafe { ctor_get(saved.0, 0) }, bx(37));
-        for (_, state) in exts.dependency_states.drain() { dec(state); }
+        exts.dependency_states.clear();
     }
 
     #[test]
@@ -465,7 +451,7 @@ mod tests {
             let p = (0..unsafe { array_size(registered) }).map(|k| unsafe { array_get(registered, k) })
                 .find(|&p| lean_rt::name::name_string(unsafe { ctor_get(p, 1) }).ends_with(".Lean.Meta.Grind.symbolPrioExt")).expect("test extension");
             let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-            let i = ext_idx(unsafe { ctor_get(p, 0) });
+            let i = ext_idx(unsafe { crate::elab::lean_meta::boundary::lent(ctor_get(p, 0)) });
             let descr = scoped_descr(rt, i).unwrap().expect("scoped descriptor");
             let env_root = environment(rt, Name::ANON).unwrap();
             let opts = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
@@ -506,7 +492,7 @@ mod tests {
                 for &(module, private) in order {
                     target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                 }
-                let got = State(scoped_state(rt, p, descr, ctx.0, target, |_, m, private| {
+                let got = State::from(scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), ctx.ref_handle(), target, |_, m, private| {
                     Ok(table.get(m, private).expect("test entries"))
                 }).unwrap());
                 for &entries in arrays { inc(entries); }

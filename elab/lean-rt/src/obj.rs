@@ -1550,6 +1550,10 @@ impl Root {
     }
 }
 
+impl std::fmt::Debug for Root {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Root({:p})", self.0) }
+}
+
 impl From<Obj> for Root {
     fn from(o: Obj) -> Self { Self(o.into_raw()) }
 }
