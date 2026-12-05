@@ -1,0 +1,189 @@
+module
+
+public import ModuleTheory.Replay
+
+/-!
+# The coupling along a step at home
+
+An item at home extends its predecessor's world by its own step. The catalogue, the cut semantics
+and the ledger of the extended cut follow from the predecessor's and from the facts the item's arm
+establishes about its new rows, roles, heads and captures (session T10, T11, T13, T14 at captures).
+-/
+
+@[expose] public section
+
+namespace Leap.ModuleTheory
+
+open CategoryTheory Metalean Metalean.Checker.Value Layered.Check Leap.EndStatement Leap.SessionTheory
+
+variable {C : CaptureData Nat}
+
+/-- The quotient captures of an item's rows. -/
+noncomputable def ModuleItem.quotCaptures (C : CaptureData Nat) (x : ModuleItem Nat) : List QuotCapture :=
+  (x.rows id).filterMap fun r =>
+    match r.row.kind with
+    | .quotient _ => some (C.quotient r.occ)
+    | _ => none
+
+theorem quotCaptures_push (h : ModuleCut Nat) (x : ModuleItem Nat) :
+    (h.push x).quotCaptures id C = h.quotCaptures id C ++ x.quotCaptures C := by
+  simp only [ModuleCut.quotCaptures, ModuleItem.quotCaptures, ModuleCut.rows, List.filterMap_append]
+  congr 1
+  refine List.filterMap_congr fun r _ => ?_
+  cases r.row.kind <;> rfl
+
+/-- A row of the extended cut with a coordinate in the predecessor's world is a row of the
+predecessor. -/
+theorem old_row {h : ModuleCut Nat} {x : ModuleItem Nat} {W : TWorld} (cat : CatOKM h W)
+    (rows : CutRowsWF id C (h.push x)) {r : PlacedRow Nat} (hr : r ∈ (h.push x).rows id)
+    {rc : RoleCoord (ζ := W.ζ)} (hc : W.coord r.occ = some rc) : r ∈ h.rows id := by
+  have hs := (cat.dom r.occ).mp ⟨rc, hc⟩
+  simp only [ModuleCut.safeOccs, List.mem_map, List.mem_filter] at hs
+  obtain ⟨r', ⟨hr', -⟩, ho⟩ := hs
+  have same : r' = r :=
+    List.inj_on_of_nodup_map rows.1 (List.mem_append_left _ hr') hr ho
+  exact same ▸ hr'
+
+/-- The coupling of the cut extended by an item at home. -/
+theorem coupling_home {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat} (hh : D.inDom h)
+    (fresh : ¬ D.inDom (h.push x)) {W₁ : TWorld} {ext : (D.world h hh).E.as ⟶ W₁.E.as}
+    {added : List (Placement × RoleCoord (ζ := W₁.ζ))}
+    (hb : BindingsExtendT (D.world h hh) W₁ ext added)
+    (reflect : ∀ {ι} (η : Head (D.world h hh).ζ (.inductive ι)) d₁,
+      W₁.indDecor (η.map ext.sigs) = some d₁ →
+      ∃ d₀, (D.world h hh).indDecor η = some d₀ ∧ d₁ = d₀.map ext)
+    (wf₀ : EnvWF (D.world h hh).E) (cat₀ : CatOKM h (D.world h hh))
+    (sem₀ : CutSemM id C h (D.world h hh)) (ledger₀ : LedgerM C D h hh)
+    (rows : CutRowsWF id C (h.push x)) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (coverage : ∀ o, (∃ p ∈ added, p.1 = o) ↔ o ∈ ((x.rows id).filter (·.safeRecord)).map (·.occ))
+    (roles : ∀ sig (η : Head W₁.ζ sig),
+      (∃ η₀ : Head (D.world h hh).ζ sig, η = η₀.map ext.sigs) ∨ RolesBound W₁ sig η)
+    (newRows : ∀ (wf₁ : EnvWF W₁.E) r, r ∈ x.rows id → r.safeRecord = true →
+      RowReadsAt id C (h.push x) W₁ wf₁ r)
+    (ctor : ∀ p ∈ added, ∀ {ι} (η : Head W₁.ζ (.inductive ι)) s c, p.2 = .ctor η s c →
+      ∃ r ∈ x.rows id, r.occ = p.1 ∧ ∃ parent np nf, r.row.kind = .ctor parent np nf)
+    (newGroups : QuotGroups (x.quotCaptures C) W₁)
+    (newKinds : ∀ p ∈ added, ∀ k (ηQ : Head W₁.ζ .quot), p.2 = quotRole k ηQ →
+      ∃ c ∈ x.quotCaptures C, c.row = p.1 ∧ c.kind = k)
+    (reservedSites : ∀ o site, Demanded id C (h.push x) o site →
+      (Demanded id C h o site ∧ ∀ k ∈ reservedNames,
+        (TWorld.chkAt W₁ (capAt id C (h.push x) o site)).support k =
+          (TWorld.chkAt (D.world h hh) (capAt id C h o site)).support k) ∨
+      Reserved W₁ (TWorld.chkAt W₁ (capAt id C (h.push x) o site)))
+    (newProp : ∀ {ι} (η : Head W₁.ζ (.inductive ι)) d, W₁.indDecor η = some d →
+      (∀ η₀ : Head (D.world h hh).ζ (.inductive ι), η ≠ η₀.map ext.sigs) →
+      PropProjMotiveOKMapStable W₁.E W₁.pre η d)
+    (newAxioms : ∀ a ∈ axiomsOf h (axiomSite x) (x.rows id),
+      ∃ (η : Head W₁.ζ (.const .axiom a.row.params.length)) (nd : a.row.params.Nodup)
+        (A : Expr (D.world h hh).ζ a.row.params.length 0),
+        let c := capAt id C h a.occ a.site
+        W₁.coord a.occ = some (.const .axiom a.row.params.length η) ∧
+        ExprDenotes id (D.world h hh).E .all (TWorld.pubAt (D.world h hh) c)
+          c.cells.node c.cells.level a.row.params nd .nil (fun _ => none) a.row.ty A ∧
+        (W₁.E.get η).constType = A.map ext.sigs)
+    (axiomHeads : ∀ (nl : Nat) (η : Head W₁.ζ (.const .axiom nl)),
+      (∃ η₀ : Head (D.world h hh).ζ (.const .axiom nl), η = η₀.map ext.sigs) ∨
+      ∃ a ∈ axiomsOf h (axiomSite x) (x.rows id), a.row.params.length = nl ∧
+        W₁.coord a.occ = some (.const .axiom nl η)) :
+    CatOKM (h.push x) W₁ ∧ CutSemM id C (h.push x) W₁ ∧
+      LedgerM C (D.extend (h.push x) W₁ (TDiagramM.closes_push hh)) (h.push x)
+        (TDiagramM.extend_self _ _ _ _) := by
+  let W₀ := D.world h hh
+  let keep : WMor W₀ W₁ _root_.id := WMor.ofPrefix hb reflect
+  have rowEq : ∀ {r r' : PlacedRow Nat}, r ∈ (h.push x).rows id → r' ∈ x.rows id → r'.occ = r.occ →
+      r' = r := fun hr hr' ho =>
+    List.inj_on_of_nodup_map rows.1 (List.mem_append_right _ hr') hr ho
+  refine ⟨⟨fun o => ?_, fun sig η => ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  · -- catalogue: domain
+    rw [ModuleCut.safeOccs_push, List.mem_append, ← coverage o, ← cat₀.dom o]
+    constructor
+    · rintro ⟨rc, lookup⟩
+      rcases hb.2.2.2.2.1 o rc lookup with ⟨prior, hPrior, _⟩ | new
+      · exact .inl ⟨prior, hPrior⟩
+      · exact .inr ⟨_, new, rfl⟩
+    · rintro (⟨rc, old⟩ | ⟨p, new, rfl⟩)
+      · exact ⟨_, keep.coord _ _ old⟩
+      · exact ⟨p.2, (hb.2.2.2.2.2.1 p new).2⟩
+  · -- catalogue: roles
+    rcases roles sig η with ⟨η₀, rfl⟩ | bound
+    · exact rolesBound_map keep (cat₀.roles sig η₀)
+    · exact bound
+  · -- rows
+    intro wf r hr hs
+    rcases List.mem_append.mp hr with old | new
+    · exact rowReadsAt_keep keep (cells r old) (sem₀.rows wf₀ r old hs)
+    · exact newRows wf r new hs
+  · -- constructor kinds
+    intro r ι η s c hr hco
+    rcases hb.2.2.2.2.1 r.occ _ hco with ⟨rc₀, h₀, hmap⟩ | hadd
+    · cases rc₀ <;> simp only [RoleCoord.map, reduceCtorEq] at hmap
+      rename_i ι₀ η₀ s₀ c₀
+      exact sem₀.ctorKind r η₀ s₀ c₀ (old_row cat₀ rows hr h₀) h₀
+    · obtain ⟨r', hr', ho, hk⟩ := ctor _ hadd η s c rfl
+      rw [rowEq hr hr' ho] at hk
+      exact hk
+  · -- quotient groups
+    have G := quotGroups_transported keep (WMor.id W₁) sem₀.quotGroups newGroups
+    have mapId : QuotCapture.map _root_.id = _root_.id := by
+      funext q; cases q; simp [QuotCapture.map]
+    rw [mapId, List.map_id] at G
+    rw [quotCaptures_push]
+    exact G
+  · -- quotient kinds
+    intro p k η atNew
+    rw [quotCaptures_push]
+    rcases hb.2.2.2.2.1 p _ atNew with ⟨rc, atOld, mapped⟩ | new
+    · rw [← roleCoordMapHead_prefix] at mapped
+      obtain ⟨η₀, rfl, _⟩ := quotRole_preimage mapped.symm
+      obtain ⟨q, hq, row, kind⟩ := sem₀.quotKind p k η₀ atOld
+      exact ⟨q, List.mem_append_left _ hq, row, kind⟩
+    · obtain ⟨q, hq, row, kind⟩ := newKinds _ new k η rfl
+      exact ⟨q, List.mem_append_right _ hq, row, kind⟩
+  · -- reserved primitives
+    intro o site hd
+    rcases reservedSites o site hd with ⟨hd₀, hsup⟩ | direct
+    · exact reserved_map keep (fun k hk => by rw [hsup k hk, Option.map_id]; rfl)
+        (sem₀.reserved o site hd₀)
+    · exact direct
+  · -- projection motives
+    intro ι η d hd
+    by_cases old : ∃ η₀ : Head W₀.ζ (.inductive ι), η = η₀.map ext.sigs
+    · obtain ⟨η₀, rfl⟩ := old
+      obtain ⟨d₀, hd₀, rfl⟩ := reflect η₀ d hd
+      rw [← indBlockDecorMapHead_prefix]
+      exact mapStable_map ext.sigs.toHeadRen (EnvMap.ofPrefix ext) (seed_map ext)
+        (sem₀.propProj η₀ d₀ hd₀)
+    · exact newProp η d hd fun η₀ e => old ⟨η₀, e⟩
+  · -- ledger
+    have hW : (D.extend (h.push x) W₁ (TDiagramM.closes_push hh)).world (h.push x)
+        (TDiagramM.extend_self _ _ _ _) = W₁ := extend_world_new fresh _
+    unfold LedgerM
+    simp only
+    rw [hW]
+    obtain ⟨hfwd, hbwd⟩ := ledger₀
+    have le := D.extend_le (h.push x) W₁ (TDiagramM.closes_push hh)
+    refine ⟨fun a ha => ?_, fun nl η => ?_⟩
+    · simp only [ModuleCut.safeAxioms, List.mem_append] at ha
+      rcases ha with old | new
+      · obtain ⟨hi, preI, η, nd, A, hco, hrd, hty⟩ := hfwd a old
+        refine ⟨TDiagramM.Le.inDom le hi, ?_⟩
+        rw [extend_world_old hi]
+        refine ⟨preI ≫ ext, η.map ext.sigs, nd, A, hb.2.2.2.1 _ _ hco, hrd, ?_⟩
+        rw [Env.get_map ext, constType_map, hty, expr_map_trans]
+        exact congrArg (fun p => Expr.map p A) (sigsPrefix_eq _ _)
+      · have hint : a.intro = h := by
+          obtain ⟨r, -, -, -, rfl⟩ := mem_axiomsOf.mp new
+          rfl
+        obtain ⟨η, nd, A, hco, hrd, hty⟩ := newAxioms a new
+        have hi : D.inDom a.intro := hint ▸ hh
+        refine ⟨TDiagramM.Le.inDom le hi, ?_⟩
+        rw [extend_world_old hi]
+        subst hint
+        exact ⟨ext, η, nd, A, hco, hrd, hty⟩
+    · rcases axiomHeads nl η with ⟨η₀, rfl⟩ | ⟨a, ha, hl, hco⟩
+      · obtain ⟨a, hmem, hl, hco⟩ := hbwd nl η₀
+        exact ⟨a, by simp only [ModuleCut.safeAxioms]; exact List.mem_append_left _ hmem, hl,
+          hb.2.2.2.1 _ _ hco⟩
+      · exact ⟨a, by simp only [ModuleCut.safeAxioms]; exact List.mem_append_right _ ha, hl, hco⟩
+
+end Leap.ModuleTheory

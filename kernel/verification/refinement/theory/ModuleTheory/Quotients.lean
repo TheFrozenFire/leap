@@ -128,7 +128,7 @@ theorem quotGroups_transported {Ws Wt₀ Wt₁ : TWorld} {φ : Placement → Pla
   · exact hOld q hq
   · exact quotGroups_map place newGroups q hq
 
-private theorem quotRole_preimage {ζ ζ' : Sigs} {r : HeadRen ζ ζ'}
+theorem quotRole_preimage {ζ ζ' : Sigs} {r : HeadRen ζ ζ'}
     {rc : RoleCoord (ζ := ζ)} {kind : KQuotKind} {η : Head ζ' .quot}
     (mapped : roleCoordMapHead r rc = quotRole kind η) :
     ∃ prior, rc = quotRole kind prior ∧ η = r.apply prior := by

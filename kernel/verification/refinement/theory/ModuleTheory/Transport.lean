@@ -143,7 +143,7 @@ theorem ext_of_stepRecord (m : WMor Ws₀ Wt₀ φ)
     have hb'' := bindingsExtend_congr same hb
     refine (ext_exists_bindRole m hζ hE hb'' reflect ?_
       (vacantT _ ((same _).mpr (List.mem_singleton_self _))) wf).imp fun Wt₁ hw =>
-        ⟨ext_congr (fun p => (same p).symm) hw.1, hw.2⟩
+        ⟨ext_congr (fun p => (same p).symm) hw.1, hw.2.1⟩
     intro rc' hrc'
     rw [eq_of_heq (hrc'.symm.trans (roleCoord_map_self hζ ext.sigs _)), quotRole_mapHead]
     exact vacantRole _ ηQ family hfam hcoord

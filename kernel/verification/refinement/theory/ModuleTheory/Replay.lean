@@ -1,7 +1,7 @@
 module
 
 public import ModuleTheory.Monotone
-public import ModuleTheory.StepTransport
+public import ModuleTheory.StepDispatch
 
 /-!
 # Adding a placed item to the diagram (R)
@@ -32,26 +32,25 @@ theorem push_inj {h h' : ModuleCut Nat} {x x' : ModuleItem Nat} (e : h.push x = 
     h = h' ∧ x = x' := by
   cases e; exact ⟨rfl, rfl⟩
 
-/-- R, given the transported step and the coupling it carries: the extended diagram keeps the
-invariant. -/
-theorem inv_extend (inv : Inv fullInd C O Base D)
+/-- The extended diagram keeps the invariant, given the new cut's step, world, coupling, formers,
+reflection of decorations and its item's home. -/
+theorem inv_extend_core (inv : Inv fullInd C O Base D)
     (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
       Base D h hh → Base D' h hh')
     {t₀ : ModuleCut Nat} {y : ModuleItem Nat} (ht₀ : D.inDom t₀) (fresh : ¬ D.inDom (t₀.push y))
-    (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y)))
-    {φ : Placement → Placement} (m : WMor (D.world _ h₀) (D.world t₀ ht₀) φ)
-    (embed : OriginEmbedding id O (O.home₁ (O.orgRec y)) (t₀.push y) φ)
-    {exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as}
-    {addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))}
-    (homeB : BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds)
-    {Wt₁ : TWorld} {extt : (D.world t₀ ht₀).E.as ⟶ Wt₁.E.as} {m₁ : WMor (D.world _ h₁) Wt₁ φ}
-    (step : ExtAt m exts addeds Wt₁ extt m₁) (wf₁ : EnvWF Wt₁.E)
+    {Wt₁ : TWorld} (wf₁ : EnvWF Wt₁.E)
     (itemStep : ItemStep fullInd C O (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) t₀ y
       (D.world t₀ ht₀) Wt₁)
     (orgInj₁ : OrgInj id O (t₀.push y))
     (coupled : CatOKM (t₀.push y) Wt₁ ∧ CutSemM id C (t₀.push y) Wt₁ ∧
       LedgerM C (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) (t₀.push y)
-        (TDiagramM.extend_self _ _ _ _)) :
+        (TDiagramM.extend_self _ _ _ _))
+    (former₁ : ∀ {ι} (_η : Head Wt₁.ζ (.inductive ι)), 0 < ι.nsorts)
+    (reflect₁ : ∀ (ext : (D.world t₀ ht₀).E.as ⟶ Wt₁.E.as) {ι} (η : Head (D.world t₀ ht₀).ζ (.inductive ι))
+      d₁, Wt₁.indDecor (η.map ext.sigs) = some d₁ →
+      ∃ d₀, (D.world t₀ ht₀).indDecor η = some d₀ ∧ d₁ = d₀.map ext)
+    (homeNew : HomeAt (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) O t₀ y
+      (TDiagramM.extend_self _ _ _ _)) :
     Inv fullInd C O Base (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) := by
   let D' := D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)
   have hle : D.Le D' := D.extend_le _ _ _
@@ -89,10 +88,7 @@ theorem inv_extend (inv : Inv fullInd C O Base D)
       subst ht
       revert η
       rw [newW hh]
-      intro η
-      rcases step.2.2.1 η with ⟨η₀, -⟩ | ⟨ηs, -, -⟩
-      · exact inv.former t₀ ht₀ η₀
-      · exact inv.former _ h₁ ηs
+      exact former₁
   · intro h x hh ext ι η d₁ hd₁
     by_cases hd : D.inDom (h.push x)
     · revert ext η d₁
@@ -102,16 +98,46 @@ theorem inv_extend (inv : Inv fullInd C O Base D)
     · obtain ⟨rfl, rfl⟩ := push_inj (hh.resolve_left hd)
       revert ext η d₁
       rw [newW hh, t₀W]
-      intro ext η d₁ hd₁
-      obtain rfl : ext = extt := envPrefix_eq ext extt
-      exact step.2.2.2 η d₁ hd₁
+      exact fun ext η d₁ hd₁ => reflect₁ ext η d₁ hd₁
   · intro u x hu
     by_cases hd : D.inDom (u.push x)
     · exact HomeAt.mono hle (inv.home u x hd)
     · obtain ⟨rfl, rfl⟩ := push_inj (hu.resolve_left hd)
-      refine ⟨hle.inDom h₀, hle.inDom h₁, φ, ?_⟩
-      rw [extend_world_old h₀, extend_world_old h₁, t₀W, newW]
-      exact ⟨m, exts, addeds, embed, homeB, extt, m₁, step⟩
+      exact homeNew
+
+/-- R, given the transported step and the coupling it carries: the extended diagram keeps the
+invariant. -/
+theorem inv_extend (inv : Inv fullInd C O Base D)
+    (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
+      Base D h hh → Base D' h hh')
+    {t₀ : ModuleCut Nat} {y : ModuleItem Nat} (ht₀ : D.inDom t₀) (fresh : ¬ D.inDom (t₀.push y))
+    (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y)))
+    {φ : Placement → Placement} (m : WMor (D.world _ h₀) (D.world t₀ ht₀) φ)
+    (embed : OriginEmbedding id O (O.home₁ (O.orgRec y)) (t₀.push y) φ)
+    {exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as}
+    {addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))}
+    (homeB : BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds)
+    {Wt₁ : TWorld} {extt : (D.world t₀ ht₀).E.as ⟶ Wt₁.E.as} {m₁ : WMor (D.world _ h₁) Wt₁ φ}
+    (step : ExtAt m exts addeds Wt₁ extt m₁) (wf₁ : EnvWF Wt₁.E)
+    (itemStep : ItemStep fullInd C O (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) t₀ y
+      (D.world t₀ ht₀) Wt₁)
+    (orgInj₁ : OrgInj id O (t₀.push y))
+    (coupled : CatOKM (t₀.push y) Wt₁ ∧ CutSemM id C (t₀.push y) Wt₁ ∧
+      LedgerM C (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) (t₀.push y)
+        (TDiagramM.extend_self _ _ _ _)) :
+    Inv fullInd C O Base (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) := by
+  have hle := D.extend_le (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)
+  refine inv_extend_core inv baseMono ht₀ fresh wf₁ itemStep orgInj₁ coupled ?_ ?_ ?_
+  · intro ι η
+    rcases step.2.2.1 η with ⟨η₀, -⟩ | ⟨ηs, -, -⟩
+    · exact inv.former _ ht₀ η₀
+    · exact inv.former _ h₁ ηs
+  · intro ext ι η d₁ hd₁
+    obtain rfl : ext = extt := envPrefix_eq ext extt
+    exact step.2.2.2 η d₁ hd₁
+  · refine ⟨hle.inDom h₀, hle.inDom h₁, φ, ?_⟩
+    rw [extend_world_old h₀, extend_world_old h₁, extend_world_old ht₀, extend_world_new fresh]
+    exact ⟨m, exts, addeds, embed, homeB, extt, m₁, step⟩
 
 /-! ### The certified step of a home -/
 
@@ -351,19 +377,12 @@ theorem placed_step (inv : Inv fullInd C O Base D)
             (capAt id C t₀ (occ' 0) sites'.value).cells ρ v ∧
           TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value)
             (capAt id C t₀ (occ' 0) sites'.value) v) ∧
+        (∀ sig k, q.submitted = .quotient sig k → CapturePlaced C φ (occ 0) (occ' 0) ∧
+          ∀ n p, resolveAt (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) n = some p →
+            resolveAt (capAt id C t₀ (occ' 0) sites'.sig) (ρ.decl n) = some (φ p)) ∧
         ∀ (exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as)
           (addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))),
           BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds →
-          (∀ sig, q.submittedSafe = true → q.submitted = .quotient sig .type →
-            StepQuotTypeAt C (O.home₀ (O.orgRec y)) (occ 0) sites.sig sig (D.world _ h₀) (D.world _ h₁) →
-            ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
-              StepQuotTypeAt C t₀ (occ' 0) sites'.sig (SignatureView.reloc ρ sig) (D.world t₀ ht₀) Wt₁) ∧
-          (∀ sig k, q.submittedSafe = true → q.submitted = .quotient sig k → k ≠ .type →
-            StepQuotMemberAt C (O.home₀ (O.orgRec y)) (occ 0) sites.sig sig (Leap.SessionTheory.quotKind k)
-              (D.world _ h₀) (D.world _ h₁) →
-            ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
-              StepQuotMemberAt C t₀ (occ' 0) sites'.sig (SignatureView.reloc ρ sig)
-                (Leap.SessionTheory.quotKind k) (D.world t₀ ht₀) Wt₁) ∧
           (∀ params types, q.submittedSafe = true → q.submitted = .block params types →
             StepBlockC id fullInd (moduleBlockReads C (O.home₀ (O.orgRec y)) (O.home₁ (O.orgRec y)) occ
               q.before params types (D.world _ h₀) (D.world _ h₁)) q.before q.after q.rows params types →
@@ -397,11 +416,12 @@ theorem placed_step (inv : Inv fullInd C O Base D)
       (D.world _ h₁').indDecor (η.map exts.sigs) = some d₁ →
         ∃ d₀, (D.world _ h₀).indDecor η = some d₀ ∧ d₁ = d₀.map exts :=
     fun η d₁ h => inv.reflect (O.home₀ (O.orgRec y)) (O.homeItem (O.orgRec y)) h₁' exts η d₁ h
-  obtain ⟨q', occ', sites', ρ, hret', safe, decl, hocc, vacant, sigPlaced, valPlaced, suppliers⟩ :=
+  obtain ⟨q', occ', sites', ρ, hret', safe, decl, hocc, vacant, sigPlaced, valPlaced, quotPlaced, suppliers⟩ :=
     target q occ sites keep hret
-  obtain ⟨quotType, quotMember, block⟩ := suppliers exts addeds homeB
+  have block := suppliers exts addeds homeB
   obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf, stepT⟩ := stepRecord_transported m wfT₀ wfH₁ catT₀ safe decl hocc
-    step homeB reflect vacant sigPlaced valPlaced quotType quotMember block
+    step homeB reflect vacant sigPlaced valPlaced quotPlaced
+    (fun k ηQ family hf hc => vacantRole k ηQ family ⟨_, hf⟩ hc) block
   have coupled := coupling_transported place fresh homeB stepExt wfH₁ wfT₀ catH₀ catH₁ catT₀ semH₁ semT₀
     ledgerH₀ ledgerH₁ ledgerT₀ rowsS rowsT matchS capPlaced cellsS cellsT params reloc rel refs axiomSites
     (reservedSites exts addeds Wt₁ extt m₁ homeB stepExt)
