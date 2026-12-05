@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Image.Total
 public import ModuleTheory.Ledger
 public import ModuleTheory.Coherence
+public import ImageTheory.FileLedger
 
 /-! # The row cells of an acquired file -/
 
@@ -152,5 +153,70 @@ theorem fileAxiomSites_eq {C : CaptureData Nat} {terminal : Nat → Nat → Modu
     (fileAxiomSites C terminal).baseAxiomSite (.fileBase e a rs) ax.occ = (ax.intro, ax.site) := by
   rw [← fresh_safeAxioms_eq C (fileAxiomSites C terminal) rooted] at member
   simp [fileAxiomSites, axiomSiteAt_eq rows member]
+
+def isThawAcquisition (e t f i : Nat) : ModuleCut Nat → Bool
+  | .thawBase e' t' f' i' _ => decide (e' = e ∧ t' = t ∧ f' = f ∧ i' = i)
+  | _ => false
+
+/-- A thaw inherits the introduction sites from the cut recorded at its freeze. -/
+noncomputable def thawAxiomSites (C : CaptureData Nat) (producer : ModuleCut Nat)
+    (e t f i : Nat) : CaptureData Nat :=
+  { C with baseAxiomSite := fun base o =>
+      if isThawAcquisition e t f i base then
+        (axiomSiteAt C producer o).getD (C.baseAxiomSite base o)
+      else C.baseAxiomSite base o }
+
+private theorem safeAxioms_root_sites_eq {C C' : CaptureData Nat} {h : ModuleCut Nat}
+    (same : C.baseAxiomSite h.root = C'.baseAxiomSite h.root) :
+    h.safeAxioms C = h.safeAxioms C' := by
+  induction h with
+  | fresh _ => rfl
+  | fileBase e a rows =>
+    change C.baseAxiomSite (.fileBase e a rows) = C'.baseAxiomSite (.fileBase e a rows) at same
+    simp only [ModuleCut.safeAxioms, baseAxioms, same]
+  | thawBase e t f i rows =>
+    change C.baseAxiomSite (.thawBase e t f i rows) = C'.baseAxiomSite (.thawBase e t f i rows) at same
+    simp only [ModuleCut.safeAxioms, baseAxioms, same]
+  | push h x ih =>
+    simp only [ModuleCut.safeAxioms]
+    rw [ih same]
+
+theorem thawAxiomSites_eq {C : CaptureData Nat} {source : ModuleCut Nat}
+    {e t f i : Nat} {rs : List (PlacedRow Nat)} {ax : ModuleAxiom}
+    (earlier : isThawAcquisition e t f i source.root = false)
+    (rows : CutRowsWF id C source)
+    (member : ax ∈ source.safeAxioms (thawAxiomSites C source e t f i)) :
+    (thawAxiomSites C source e t f i).baseAxiomSite (.thawBase e t f i rs) ax.occ = (ax.intro, ax.site) := by
+  have inherited : source.safeAxioms (thawAxiomSites C source e t f i) = source.safeAxioms C := by
+    apply safeAxioms_root_sites_eq
+    funext o
+    simp [thawAxiomSites, earlier]
+  rw [inherited] at member
+  simp [thawAxiomSites, isThawAcquisition, axiomSiteAt_eq rows member]
+
+/-- The thaw base and its freeze producer account for the same inherited axioms. -/
+theorem thawAxiomSites_mem {C : CaptureData Nat} {source : ModuleCut Nat}
+    {e t f i : Nat} {rs : List (PlacedRow Nat)} {ax : ModuleAxiom}
+    (earlier : isThawAcquisition e t f i source.root = false)
+    (rows : CutRowsWF id C source) (inherited : source.rows id = rs) :
+    ax ∈ (ModuleCut.thawBase e t f i rs).safeAxioms (thawAxiomSites C source e t f i) ↔
+      ax ∈ source.safeAxioms (thawAxiomSites C source e t f i) := by
+  let C' := thawAxiomSites C source e t f i
+  constructor
+  · intro present
+    obtain ⟨r, hr, safe, kind, rfl⟩ := Leap.ImageTheory.mem_baseAxioms.mp present
+    have oldRow : r ∈ source.rows id := inherited.symm ▸ hr
+    obtain ⟨old, oldAt, occ, row⟩ := (Leap.ImageTheory.safeAxioms_face (C := C')).mpr
+      ⟨r, oldRow, rfl, rfl, safe, kind⟩
+    have site := thawAxiomSites_eq (rs := rs) earlier rows oldAt
+    rw [← occ, site, ← row]
+    cases old
+    exact oldAt
+  · intro present
+    obtain ⟨r, atSource, occ, row, safe, kind⟩ :=
+      (Leap.ImageTheory.safeAxioms_face (C := C')).mp ⟨ax, present, rfl, rfl⟩
+    have site := thawAxiomSites_eq (rs := rs) earlier rows present
+    refine Leap.ImageTheory.mem_baseAxioms.mpr ⟨r, inherited ▸ atSource, safe, kind, ?_⟩
+    rw [occ, row, site]
 
 end Leap.Image

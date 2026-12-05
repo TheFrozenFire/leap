@@ -545,4 +545,31 @@ theorem write_blob_fields {before after : parse.artifact.wire.Writer} {payload :
     cases Result.ok_injective returned
     exact ⟨header, counted, append_bytes extended⟩
 
+theorem readMany_append_of_reads {α : Type} {parse : Leap.EndStatement.ModuleWire.Field α}
+    {m n : Nat} {xs ys : List α} {before middle tail : WireBytes}
+    (first : reads (readMany m parse) before xs middle)
+    (rest : reads (readMany n parse) middle ys tail) :
+    reads (readMany (m + n) parse) before (xs ++ ys) tail := by
+  induction m generalizing before xs with
+  | zero =>
+    simp only [reads, readMany, Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at first
+    obtain ⟨rfl, rfl⟩ := first
+    simpa using rest
+  | succ m ih =>
+    simp only [reads, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at first
+    cases take : parse before with
+    | none => simp [take] at first
+    | some element =>
+      rcases element with ⟨value, next⟩
+      cases decoded : readMany m parse next with
+      | none => simp [take, decoded] at first
+      | some content =>
+        rcases content with ⟨values, after⟩
+        simp only [take, decoded, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at first
+        obtain ⟨rfl, rfl⟩ := first
+        have following := ih (before := next) decoded
+        simp only [reads] at following
+        simp only [reads, Nat.succ_add, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
+          List.cons_append, take, following, Option.bind_some]
+
 end Layered.Check.ModuleCodec

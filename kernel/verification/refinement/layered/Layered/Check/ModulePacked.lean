@@ -299,6 +299,29 @@ theorem packed_decl_of_row {out : storage.packed.MappedArtifactRows} {i : Usize}
     · rename_i invalid
       exact (invalid ((congrArg List.length digestAt).trans digest.property)).elim
 
+/-- The key and member-address getters read the same packed declaration
+record. A successful key lookup supplies a complete address. -/
+theorem packed_address_of_declaration {table : parse.artifact.InstalledRows} {index : Usize} {key : U32}
+    (call : table.get .Declarations index = ok (some key)) :
+    ∃ address, table.address index = ok (some address) := by
+  change table.declaration index = _ at call
+  unfold storage.packed.MappedArtifactRows.declaration at call
+  obtain ⟨read, readAt, call⟩ := bind_eq_ok call
+  cases read with
+  | none => cases Result.ok_injective call
+  | some raw =>
+    change ∃ address, storage.packed.MappedArtifactRows.address table index = ok (some address)
+    unfold storage.packed.MappedArtifactRows.address
+    rw [readAt, bind_ok]
+    have width := storage.packed.MappedArtifactRows.row_length readAt
+    have digestWidth : ((raw.drop 8).take 32).length = (32#usize).val := by
+      simp [List.length_take, List.length_drop, width]
+    refine ⟨(Array.from _ digestWidth, readWord (raw.drop 40)), ?_⟩
+    change (if h : ((raw.drop 8).take 32).length = (32#usize).val then
+      ok (some (Array.from ((raw.drop 8).take 32) h, readWord (raw.drop 40)))
+      else fail .panic) = _
+    rw [dite_eq_left digestWidth]
+
 private theorem displays_at {input : parse.Input} {keys displays : List U32}
     (ordered : List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = ok display)
       keys displays)
