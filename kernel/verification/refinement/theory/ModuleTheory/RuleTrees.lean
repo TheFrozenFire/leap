@@ -150,7 +150,7 @@ theorem rawUnivTreeDenotes_det {a : Cells H} {k : H} {u v : RawUniv}
     (left : RawUnivTreeDenotes index a k u) (right : RawUnivTreeDenotes index a k v) : u = v := by
   induction left generalizing v <;> cases right <;> grind only [nameDenotes_det]
 
-private theorem forall₂_right_eq {α β : Type} {R : α → β → Prop}
+theorem forall₂_right_eq {α β : Type} {R : α → β → Prop}
     (unique : ∀ {x y z}, R x y → R x z → y = z) {xs : List α} {ys zs : List β}
     (left : List.Forall₂ R xs ys) (right : List.Forall₂ R xs zs) : ys = zs := by
   induction left generalizing zs with
@@ -192,7 +192,7 @@ namespace Leap.ModuleTheory
 open Leap.SessionTheory
 open Leap.EndStatement
 
-private theorem rawUnivTreeDenotes_placed {a b : Cells Nat} {ρ : Reloc} {root : Nat}
+theorem rawUnivTreeDenotes_placed {a b : Cells Nat} {ρ : Reloc} {root : Nat}
     (cells : ∀ {i value}, Below a.level LevelView.children root i → a.level i = some value →
       b.level (ρ.level i) = some (LevelView.reloc ρ value))
     (names : ∀ {i p n}, Below a.level LevelView.children root i → a.level i = some (.param p) →

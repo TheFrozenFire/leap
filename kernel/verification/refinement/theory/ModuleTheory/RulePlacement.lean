@@ -9,7 +9,7 @@ public import SessionTheory.Block
 
 namespace Leap.ModuleTheory
 
-open Leap.SessionTheory
+open Metalean Leap.EndStatement Leap.SessionTheory
 
 theorem peelLams_placed {a b : Cells Nat} {ρ : Reloc} {root : Nat} (placed : TreePlaced a b ρ root)
     {e n : Nat} {domains : List Nat} {body : Nat}
@@ -135,6 +135,111 @@ theorem rawAppSpine_placed {a b : Cells Nat} {ρ : Reloc} {root e head : Nat}
   obtain ⟨target, headBelow, argsBelow⟩ := spine.placed placed below
   have targetSize := target.length_le targetEarlier
   exact ⟨target.rawAppSpine b.nodeCount (targetSize.trans_lt targetBound), headBelow, argsBelow⟩
+
+/-- Transport the successful inspection along the rule's cell relocation. The
+three supplied judgments are transported only at operands inspected by the rule. -/
+theorem orientedRuleRhsWith_placed {ζs ζt : Sigs} {Es : Env ζs} {Et : Env ζt}
+    {ι : IndSig} {Is : Inductive ζs ι} {It : Inductive ζt ι}
+    {ds : IndBlockDecor (Es.snoc (.inductive Is)) .here}
+    {dt : IndBlockDecor (Et.snoc (.inductive It)) .here}
+    {a b : Cells Nat} {ρ : Reloc} {rhs : Nat} {ps : List Nat}
+    {idx : ι.SortIdx} {ctor : Fin (ι.allNctors idx)}
+    {domainsS indicesS domainsT indicesT : Fin (ι.allCtorNIhs idx ctor) → List Nat → Prop}
+    {recS recT : ι.SortIdx → Nat → Prop}
+    {sourceRank targetRank : Nat → Nat}
+    (perm : dt.ctorPerm = ds.ctorPerm) (placed : TreePlaced a b ρ rhs)
+    (occupied : ∀ {i}, Below a.node NodeView.children rhs i → (a.node i).isSome)
+    (sourceEarlier : ∀ {i f x}, a.node i = some (.app f x) → sourceRank f < sourceRank i ∧ (a.node f).isSome)
+    (targetEarlier : ∀ {i f x}, b.node i = some (.app f x) → targetRank f < targetRank i)
+    (sourceBound : ∀ {i}, Below a.node NodeView.children rhs i → sourceRank i < a.nodeCount)
+    (targetBound : ∀ {i}, Below a.node NodeView.children rhs i → targetRank (ρ.node i) < b.nodeCount)
+    (domains : ∀ q roots, (∀ i ∈ roots, Below a.node NodeView.children rhs i) →
+      domainsS q roots → domainsT q (roots.map ρ.node))
+    (indices : ∀ q roots, (∀ i ∈ roots, Below a.node NodeView.children rhs i) →
+      indicesS q roots → indicesT q (roots.map ρ.node))
+    (recHead : ∀ target {i n us}, Below a.node NodeView.children rhs i → a.node i = some (.const n us) →
+      recS target n → recT target (ρ.decl n))
+    (paramName : ∀ {i n us l p p'}, Below a.node NodeView.children rhs i → a.node i = some (.const n us) →
+      l ∈ us → a.level l = some (.param p) → p' ∈ ps → NameHandleEq id a.key a.key p p' →
+      NameHandleEq id b.key b.key (ρ.name p) (ρ.name p'))
+    (source : OrientedRuleRhsWith id ds a ps idx ctor domainsS indicesS recS rhs) :
+    OrientedRuleRhsWith id dt b (ps.map ρ.name) idx ctor domainsT indicesT recT (ρ.node rhs) := by
+  have spine {e head args} (below : Below a.node NodeView.children rhs e)
+      (read : rawAppSpine id a.node a.nodeCount e = (head, args)) :=
+    rawAppSpine_placed placed below (occupied below) sourceEarlier targetEarlier
+      (sourceBound below) (targetBound below) read
+  have mapIndex {xs : List Nat} {j x : Nat} (f : Nat → Nat) (atIndex : xs[j]? = some x) :
+      (xs.map f)[j]? = some (f x) := by
+    rw [List.getElem?_map, atIndex]
+    rfl
+  have mappedBound {i k} (below : Below a.node NodeView.children rhs i) (cell : a.node i = some (.bound k)) :
+      b.node (ρ.node i) = some (.bound k) := placed.node below cell
+  have sameIh (q : Fin (ι.allCtorNIhs idx ctor)) :
+      publicIhCoreIdx dt idx ctor q = publicIhCoreIdx ds idx ctor q := by
+    simp only [publicIhCoreIdx, publicIhOrder, perm]
+  unfold OrientedRuleRhsWith at source ⊢
+  dsimp only at source ⊢
+  obtain ⟨outerDoms, body, peel, checked⟩ := source
+  obtain ⟨peelT, bodyBelow, _⟩ := peelLams_placed placed .root peel
+  refine ⟨outerDoms.map ρ.node, ρ.node body, peelT, ?_⟩
+  generalize bodySpine : rawAppSpine id a.node a.nodeCount body = bs at checked
+  obtain ⟨head, args⟩ := bs
+  obtain ⟨spineT, headBelow, argsBelow⟩ := spine bodyBelow bodySpine
+  rw [spineT]
+  dsimp only at checked ⊢
+  obtain ⟨⟨idxVal, minorCell, minorIndex⟩, argsLen, fields, ihs⟩ := checked
+  refine ⟨⟨idxVal, mappedBound headBelow minorCell, minorIndex⟩, by simpa using argsLen, ?_, ?_⟩
+  · intro k
+    obtain ⟨field, deBruijn, selected, hField, hIdx⟩ := fields k
+    exact ⟨ρ.node field, deBruijn, mapIndex ρ.node selected,
+      mappedBound (argsBelow field (List.mem_of_getElem? selected)) hField, hIdx⟩
+  · intro q
+    have ih := ihs q
+    rw [sameIh q, perm]
+    obtain ⟨ihNode, ihDoms, ihBody, ihSelected, ihPeel, hDoms, ihRest⟩ := ih
+    have ihBelow := argsBelow ihNode (List.mem_of_getElem? ihSelected)
+    obtain ⟨ihPeelT, ihBodyBelow, ihDomsBelow⟩ := peelLams_placed placed ihBelow ihPeel
+    refine ⟨ρ.node ihNode, ihDoms.map ρ.node, ρ.node ihBody, mapIndex ρ.node ihSelected, ihPeelT,
+      domains q ihDoms ihDomsBelow hDoms, ?_⟩
+    generalize ihSpine : rawAppSpine id a.node a.nodeCount ihBody = rs at ihRest
+    obtain ⟨rHead, rArgs⟩ := rs
+    obtain ⟨rSpineT, rHeadBelow, rArgsBelow⟩ := spine ihBodyBelow ihSpine
+    rw [rSpineT]
+    dsimp only at ihRest ⊢
+    obtain ⟨⟨rName, us, rCell, rIsRec, usLen, hLevels⟩, rArgsLen, rFixed, hIndices, hMajor⟩ := ihRest
+    refine ⟨⟨ρ.decl rName, us.map ρ.level, placed.node rHeadBelow rCell,
+      recHead _ rHeadBelow rCell rIsRec, by simpa using usLen, ?_⟩,
+      by simpa using rArgsLen, ?_, ?_, ?_⟩
+    · intro j
+      let j' : Fin ps.length := j.cast (List.length_map _)
+      obtain ⟨level, parameter, hLevel, hParam, hName⟩ := hLevels j'
+      have memLevel := List.mem_of_getElem? hLevel
+      have levelT := placed.level rHeadBelow rCell
+        (show level ∈ NodeView.levels (.const rName us) from memLevel) .root hParam
+      have paramT := paramName rHeadBelow rCell memLevel hParam (List.getElem_mem (n := j'.val) j'.isLt) hName
+      exact ⟨ρ.level level, ρ.name parameter, mapIndex ρ.level hLevel, levelT, by simpa [j'] using paramT⟩
+    · intro j
+      obtain ⟨arg, deBruijn, hArg, hBound, hIdx⟩ := rFixed j
+      exact ⟨ρ.node arg, deBruijn, mapIndex ρ.node hArg,
+        mappedBound (rArgsBelow arg (List.mem_of_getElem? hArg)) hBound, hIdx⟩
+    · rw [← List.map_drop, ← List.map_take]
+      apply indices q _ _ hIndices
+      intro i hi
+      exact rArgsBelow i (List.mem_of_mem_drop (List.mem_of_mem_take hi))
+    · obtain ⟨major, hMajorArg, hMajorSpine⟩ := hMajor
+      have majorBelow := rArgsBelow major (List.mem_of_getElem? hMajorArg)
+      refine ⟨ρ.node major, mapIndex ρ.node hMajorArg, ?_⟩
+      generalize majSpine : rawAppSpine id a.node a.nodeCount major = ms at hMajorSpine
+      obtain ⟨mHead, mArgs⟩ := ms
+      obtain ⟨mSpineT, mHeadBelow, mArgsBelow⟩ := spine majorBelow majSpine
+      rw [mSpineT]
+      dsimp only at hMajorSpine ⊢
+      obtain ⟨⟨deBruijn, mCell, mIdx⟩, mLen, mFields⟩ := hMajorSpine
+      refine ⟨⟨deBruijn, mappedBound mHeadBelow mCell, mIdx⟩, by simpa using mLen, ?_⟩
+      intro x
+      obtain ⟨arg, value, hArg, hCell, atBound⟩ := mFields x
+      exact ⟨ρ.node arg, value, mapIndex ρ.node hArg,
+        mappedBound (mArgsBelow arg (List.mem_of_getElem? hArg)) hCell, atBound⟩
 
 private theorem univTreeEq_refl_of_earlier {a : Cells Nat} {rank : Nat → Nat}
     (earlier : ∀ {i cell}, a.level i = some cell → ∀ j ∈ LevelView.children cell,
