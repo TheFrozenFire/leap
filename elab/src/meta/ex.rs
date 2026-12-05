@@ -221,7 +221,6 @@ impl Drop for Runtime {
             }
         });
         HAS_PENDING.with(|h| h.set(true));
-        }
         // `LEAP_ALLOW_RUNTIME_SWALLOW` lets a run go on to collect the swallowing sites, until none is left and the
         // assertion becomes an error in tests.
         debug_assert!(std::thread::panicking() || std::env::var_os("LEAP_ALLOW_RUNTIME_SWALLOW").is_some(),
