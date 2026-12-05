@@ -424,7 +424,8 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
-    by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq]⟩,
+    by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
+    by dsimp only [en']; rw [heq]⟩,
     hGlNew, hReadV, hClV, hGv⟩
   exact
     { world := hinv.world.of_same_static

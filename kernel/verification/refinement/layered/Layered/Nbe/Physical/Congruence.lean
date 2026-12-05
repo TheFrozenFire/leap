@@ -201,7 +201,8 @@ theorem under01Boolcongruent_stepclosure_step {W : World} {fs : Proof.Core.Funct
       sameUnsafe := hp2.sameUnsafe
       sameSynContext := hp2.sameSynContext
       sameD := hd2Eq.trans hp1.sameD.symm
-      sameNative := hp2.sameNative }
+      sameNative := hp2.sameNative
+      sameVerdictKnown := hp2.sameVerdictKnown }
   have hp12 := hp1.trans hp2d
   cases r1 with
   | Ok b =>
