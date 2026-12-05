@@ -176,8 +176,7 @@ theorem InputCore.settle {a b : parse.Input} {rows : U32 → Option env.Decl} {k
   exact h2.congr rfl rfl hf.views hf.root hf.fingerprints
 
 /-- A settlement step that rewrites only terms with the same cells and well-formedness, or fields the core does not read. -/
-theorem SettleFrame.ofTerms {a : parse.Input} (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels)
-    (hinst : InstOK a.t) (hnt : FlushNameTablesOK a.env) {b : parse.Input}
+theorem SettleFrame.ofTerms {a : parse.Input} (hnt : FlushNameTablesOK a.env) {b : parse.Input}
     (hv : b.views = a.views) (hr : b.root = a.root) (hfp : b.fingerprints = a.fingerprints) (he : b.env = a.env)
     (hok' : StoreOK b.t.u.levels b.t.scope) (hlw' : LevelArenaWF b.t.u.levels) (hinst' : InstOK b.t)
     (hcN : ∀ k, arenaCell b.t.scope.nodes k = arenaCell a.t.scope.nodes k)
@@ -234,7 +233,7 @@ theorem recheck_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {batch : parse.P
     rw [ht1] at hrt
     obtain ⟨hokR, hlwR, hinstR, -, -, hcNR, -, hcLR⟩ := terms_retire_ok hokP hlwP hinstP hrt
     subst htc
-    exact ⟨SettleFrame.ofTerms hok hlw hinst hnt (hv.trans hv1) (hr.trans hr1) (hfp.trans hf1) (he.trans he1)
+    exact ⟨SettleFrame.ofTerms hnt (hv.trans hv1) (hr.trans hr1) (hfp.trans hf1) (he.trans he1)
       hokR hlwR hinstR (fun k => ((hcNR k).trans (hcNP k)).trans (hcNF k))
       (fun k => ((hcLR k).trans (hcLP k)).trans (hcLF k))
       ((terms_retire_map_flat hrt).trans hmapP), he.trans he1⟩
@@ -276,7 +275,7 @@ theorem settle_batch_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
       hok hlw hinst hloop
   have h0 : SettleFrame a
       { a with t := t1, pending := v1, pending_batch := none, large_checking_release := b1, stores := v2 } :=
-    SettleFrame.ofTerms hok hlw hinst hnt rfl rfl rfl rfl hokL hlwL hinstL hcNL hcLL hmL
+    SettleFrame.ofTerms hnt rfl rfl rfl rfl hokL hlwL hinstL hcNL hcLL hmL
   have hS1 : SettleFrame a self1 ∧ FlushNameTablesOK self1.env := by
     rcases panic1 with _ | ⟨pi, pe⟩
     · rcases earliest with _ | ⟨ei, er⟩
@@ -346,11 +345,9 @@ theorem join_abandoned_loop_frame :
   intro loop ih iter a b hok hlw hinst hnt h
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   rcases intoIter_next_cases hnext with ⟨rfl, -⟩ | ⟨d, rfl, -⟩
-  · try simp only at h
-    cases Result.ok_injective h
-    exact SettleFrame.ofTerms hok hlw hinst hnt rfl rfl rfl rfl hok hlw hinst (fun _ => rfl) (fun _ => rfl) rfl
-  · try simp only at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
+  · cases Result.ok_injective h
+    exact SettleFrame.ofTerms hnt rfl rfl rfl rfl hok hlw hinst (fun _ => rfl) (fun _ => rfl) rfl
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, store, lr, _, _⟩, _, h⟩ := bind_eq_ok h
@@ -358,12 +355,12 @@ theorem join_abandoned_loop_frame :
     have hm1 := terms_retire_map_flat ht1
     cases store with
     | none =>
-      exact (SettleFrame.ofTerms hok hlw hinst hnt
+      exact (SettleFrame.ofTerms hnt
         (b := { a with t := t1, large_checking_release := a.large_checking_release || lr })
         rfl rfl rfl rfl hok1 hlw1 hinst1 hcn1 hcl1 hm1).trans (ih iter1 _ b hok1 hlw1 hinst1 hnt h)
     | some st =>
       obtain ⟨v, _, h⟩ := bind_eq_ok h
-      exact (SettleFrame.ofTerms hok hlw hinst hnt
+      exact (SettleFrame.ofTerms hnt
         (b := { a with t := t1, large_checking_release := a.large_checking_release || lr, stores := v })
         rfl rfl rfl rfl hok1 hlw1 hinst1 hcn1 hcl1 hm1).trans (ih iter1 _ b hok1 hlw1 hinst1 hnt h)
 
@@ -384,7 +381,7 @@ theorem dispatch_loop_frame {W T1 : Type}
   cases o with
   | none =>
     cases (Prod.mk.inj (Result.ok_injective hd)).2
-    exact SettleFrame.ofTerms hok hlw hinst hnt rfl rfl rfl rfl hok hlw hinst (fun _ => rfl) (fun _ => rfl) rfl
+    exact SettleFrame.ofTerms hnt rfl rfl rfl rfl hok hlw hinst (fun _ => rfl) (fun _ => rfl) rfl
   | some _ =>
     obtain ⟨⟨⟨_, lease⟩, t'⟩, hfork, hd⟩ := bind_eq_ok hd
     obtain ⟨_, _, _, hokP, hlwP, hinstP, _, _, _, hcnP, _, hclP, _⟩ := terms_fork_leased_ok hok hlw hinst hfork
@@ -393,7 +390,7 @@ theorem dispatch_loop_frame {W T1 : Type}
     have hself1 := (pooled_store_frame hps).1
     have h1 : SettleFrame a self1 := by
       rw [hself1]
-      exact SettleFrame.ofTerms hok hlw hinst hnt rfl rfl rfl rfl hokP hlwP hinstP hcnP hclP hmP
+      exact SettleFrame.ofTerms hnt rfl rfl rfl rfl hokP hlwP hinstP hcnP hclP hmP
     have hnt1 : FlushNameTablesOK self1.env := by rw [hself1]; exact hnt
     obtain ⟨⟨_, wk1⟩, _, hd⟩ := bind_eq_ok hd
     obtain ⟨rR, _, hd⟩ := bind_eq_ok hd
@@ -405,7 +402,7 @@ theorem dispatch_loop_frame {W T1 : Type}
       cases (Prod.mk.inj (Result.ok_injective hd)).2
       obtain ⟨hokR, hlwR, hinstR, -, -, hcnR, -, hclR⟩ := terms_retire_ok h1.store h1.levels h1.inst ht2
       have h2 : SettleFrame self1 { self1 with t := t2 } :=
-        SettleFrame.ofTerms h1.store h1.levels h1.inst hnt1 rfl rfl rfl rfl hokR hlwR hinstR hcnR hclR
+        SettleFrame.ofTerms hnt1 rfl rfl rfl rfl hokR hlwR hinstR hcnR hclR
           (terms_retire_map_flat ht2)
       unfold parse.Input.join_abandoned at hj
       obtain ⟨iter, _, hj⟩ := bind_eq_ok hj
