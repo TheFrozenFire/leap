@@ -1597,7 +1597,12 @@ impl Added {
 
 /// `Info::added` as a snapshot writes it: without the simp sets' entries, which its `simp.bin` holds.
 fn serialize_added_without_simp<S: serde::Serializer>(added: &crate::shared::AppendVec<(u32, Added)>, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(added.iter().filter(|(_, a)| !a.is_simp()))
+    use serde::ser::SerializeSeq;
+    let mut seq = serializer.serialize_seq(Some(added.iter().filter(|(_, a)| !a.is_simp()).count()))?;
+    for entry in added.iter().filter(|(_, a)| !a.is_simp()) {
+        seq.serialize_element(entry)?;
+    }
+    seq.end()
 }
 
 const _: () = assert!(std::mem::size_of::<Added>() <= 16);
@@ -2602,6 +2607,17 @@ mod tests {
         assert_eq!(red.lookup(n), Red::Semireducible);
         red.set_scope(&Default::default());
         assert_eq!(red.lookup(n), Red::ImplicitReducible);
+    }
+
+    #[test]
+    fn a_saved_info_leaves_out_the_simp_entries_its_simp_file_holds() {
+        let mut info = Info::default();
+        info.added.push((10, Added::Namespace(Name(1))));
+        info.added.push((11, Added::SimpUnfoldThms(Box::new((Name(3), Name(4), vec![Name(5)])))));
+        info.added.push((12, Added::Namespace(Name(2))));
+        let read: Info = bincode::deserialize(&bincode::serialize(&info).unwrap()).unwrap();
+        let modules: Vec<u32> = read.added.iter().map(|(m, a)| { assert!(!a.is_simp()); *m }).collect();
+        assert_eq!(modules, [10, 12]);
     }
 
     #[test]
