@@ -55,15 +55,4 @@ theorem input_num_name_holder {inp out : parse.Input} {pre n : U32} {part : num_
   exact holder.intern (intern_name_kept hs) (intern_name_tables tables hs).2.2.2
     (intern_name_keep hs tables.1).2
 
-/-- Use the transported receipts of the selected map at the checking context. -/
-theorem VerdictsOK.nativeOK_static {t ev ctx kn} {s : nbe.Store} {reader : env.Environment}
-    (receipts : VerdictsOK t ev ctx s.native) : NativeOK (staticWorld t ev ctx kn) ⟨s, reader⟩ := by
-  intro n yes hm hy op hop
-  subst yes
-  refine ⟨?_, receipts n hm⟩
-  simp only [staticWorld] at hop
-  split at hop
-  · assumption
-  · cases hop
-
 end Layered.Check

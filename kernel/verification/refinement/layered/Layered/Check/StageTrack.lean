@@ -13,6 +13,7 @@ Each step of an inductive block either captures the context afresh, which starts
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
+open Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
 
