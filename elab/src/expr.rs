@@ -788,8 +788,8 @@ pub struct Exprs {
     /// The shift of a hash that leaves its front slot: 32 minus the front's bits.
     front_shift: u32,
     front_misses: usize,
-    /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]): grown as the front,
-    /// by its stores, up to `1 << INST1_BITS` slots.
+    /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]): grown fourfold
+    /// whenever it is three quarters full.
     inst1: Box<[[u32; 4]]>,
     inst1_shift: u32,
     inst1_puts: usize,
@@ -904,24 +904,61 @@ impl Exprs {
             Properties(*self.properties.at((e.0 - self.base_len) as usize))
         }
     }
-    /// The instantiation of `e`'s loose bound variable 0 by `v` made earlier in the declaration, if remembered: a
-    /// direct-mapped table, as the same `let` and β-redexes are reduced again and again.
+    /// The instantiation of `e`'s loose bound variable 0 by `v` made earlier in the declaration, if remembered, as the
+    /// same `let` and β-redexes are reduced again and again. The memo is exact (linear probing), so that whether a
+    /// traversal runs depends on the declaration's terms alone, not on term numbering or earlier declarations
+    /// (ideas/heartbeats.md, rule 6); a probe is a traversal's visit of the root.
     #[inline]
     pub fn inst1_get(&self, e: Expr, v: Expr) -> Option<Expr> {
-        let [a, b, r, g] = self.inst1[self.inst1_slot(e, v)];
-        (a == e.0 && b == v.0 && g == self.inst1_gen).then_some(Expr(r))
+        crate::units::unit(crate::units::Path::Traverse);
+        let mask = self.inst1.len() - 1;
+        let mut i = self.inst1_slot(e, v);
+        loop {
+            let [a, b, r, g] = self.inst1[i];
+            if g != self.inst1_gen {
+                return None;
+            }
+            if a == e.0 && b == v.0 {
+                return Some(Expr(r));
+            }
+            i = (i + 1) & mask;
+        }
     }
     #[inline]
     pub fn inst1_put(&mut self, e: Expr, v: Expr, r: Expr) {
-        self.inst1_puts += 1;
-        if self.inst1_puts > self.inst1.len() && self.inst1.len() < 1 << INST1_BITS {
-            let bits = (64 - self.inst1_shift + 2).min(INST1_BITS);
-            self.inst1 = vec![[0; 4]; 1 << bits].into_boxed_slice();
-            self.inst1_shift = 64 - bits;
-            self.inst1_puts = 0;
+        if (self.inst1_puts + 1) * 4 > self.inst1.len() * 3 {
+            self.grow_inst1();
         }
-        let slot = self.inst1_slot(e, v);
-        self.inst1[slot] = [e.0, v.0, r.0, self.inst1_gen];
+        if self.inst1_insert([e.0, v.0, r.0]) {
+            self.inst1_puts += 1;
+        }
+    }
+    /// Whether the entry was new.
+    #[inline]
+    fn inst1_insert(&mut self, [e, v, r]: [u32; 3]) -> bool {
+        let mask = self.inst1.len() - 1;
+        let mut i = self.inst1_slot(Expr(e), Expr(v));
+        loop {
+            let [a, b, _, g] = self.inst1[i];
+            if g != self.inst1_gen || (a == e && b == v) {
+                self.inst1[i] = [e, v, r, self.inst1_gen];
+                return g != self.inst1_gen;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+    #[inline(never)]
+    fn grow_inst1(&mut self) {
+        let bits = 64 - self.inst1_shift + 2;
+        let old = std::mem::replace(&mut self.inst1, vec![[0; 4]; 1 << bits].into_boxed_slice());
+        self.inst1_shift = 64 - bits;
+        let generation = self.inst1_gen;
+        self.inst1_gen = 1;
+        for [a, b, r, g] in old.iter().copied() {
+            if g == generation {
+                self.inst1_insert([a, b, r]);
+            }
+        }
     }
     #[inline]
     fn inst1_slot(&self, e: Expr, v: Expr) -> usize {
@@ -1439,7 +1476,6 @@ pub(crate) fn encode_index(raw: &[u32], info: &[Info]) -> Vec<u32> {
 }
 
 const FRONT_BITS: u32 = 18;
-const INST1_BITS: u32 = 18;
 /// The bits of a new store's front and `inst1` caches.
 const CACHE_MIN_BITS: u32 = 10;
 /// The terms an open run of a [`PersistedIndex`] takes before it closes, and its filter, in bits of the hash.
