@@ -148,6 +148,8 @@ if args.fix_codegen:
         '  markerCopyInst : core.marker.Copy Self\n  markerCopyInst : core.marker.Copy Self_NonZeroInner',
         '  markerCopyInst : core.marker.Copy Self\n  markerCopyInst1 : core.marker.Copy Self_NonZeroInner',
     )
+    # Keep Rust's `mk` field name. Lean accepts it when the structure names its constructor.
+    t = t.replace('structure native.Fix where\n', 'structure native.Fix where\n  make ::\n')
     types_path.write_text(t)
 
     funs_path = root / 'Funs.lean'

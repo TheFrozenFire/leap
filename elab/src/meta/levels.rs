@@ -255,7 +255,7 @@ impl Meta {
                 self.trace_leaf(super::trace::Class::LevelDefEqStuck, |_| {
                     crate::md![super::msg_data::MsgData::Level(lhs), " =?= ", super::msg_data::MsgData::Level(rhs)]
                 });
-                return Err(crate::meta::Ex::Stuck);
+                return Err(crate::meta::Ex::stuck());
             }
             return Ok(false);
         }

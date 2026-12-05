@@ -170,7 +170,7 @@ impl Part<'_> {
                 Obj::<P>::values(Obj::array_of(vs.into_iter()))
             }
             Self::Default(e, deps) => Obj::<P>::default_val(boundary::lean_expr(h, e), names(h, deps)),
-            Self::Exception(e) => Obj::<P>::exception(boundary::exception(rt, e.clone())?),
+            Self::Exception(e) => Obj::<P>::exception(boundary::exception(rt, e.shown().raise())?),
             Self::Syntaxes(ss) => {
                 let ss: Vec<_> = ss.iter().map(|s| syntax::to_lean_owned(h, s)).collect();
                 Obj::<P>::stxs(Obj::array_of(ss.into_iter()))

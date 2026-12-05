@@ -539,8 +539,8 @@ pub(super) fn run_frame<C: Core, T>(
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
         let out = run(rt, spec.clone())?;
         let env0 = env::State(spec.borrow().env().to_owned().into_raw());
-        let ran = frame::finish(rt, &env0, out, epoch0)?;
-        Ok(ran.result().map(|value| value.to_owned()).map_err(Clone::clone))
+        let mut ran = frame::finish(rt, &env0, out, epoch0)?;
+        Ok(ran.check().map(|()| ran.value().to_owned()))
     })();
     rt.host.sync.resume(caller);
     result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))
@@ -1001,9 +1001,9 @@ pub(super) fn error_text<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, msg: &'a crate::
 
 /// What `ex` says, for a failure that is not an elaboration error (a diagnostic's renderer that threw, a trace).
 pub(super) fn ex_text<C: Core>(rt: &mut Rt<MetaHost<C>>, ex: &crate::meta::Ex) -> String {
-    match ex {
-        crate::meta::Ex::Error(msg) => error_text(rt, msg).to_owned(),
-        ex => format!("{ex:?}"),
+    match ex.message() {
+        Some(msg) => error_text(rt, msg).to_owned(),
+        None => format!("{ex:?}"),
     }
 }
 
@@ -1048,7 +1048,7 @@ mod tests {
     #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
     fn projection_error_keeps_the_inference_telescope_and_unsolved_type() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            use crate::meta::{Ctx, Ex, Meta as Native};
+            use crate::meta::{Ctx, Meta as Native};
             use crate::meta::msg_data::MsgData;
             use crate::expr::{BI, E};
             set_imports(&["Lean".into()]);
@@ -1065,7 +1065,7 @@ mod tests {
                 MsgData::Text("invalid projection".into()), MsgData::Indent(proj),
                 MsgData::Text("\nfrom type".into()), MsgData::Indent(ty),
             ]);
-            let Ex::Error(actual) = el.m.infer(proj).unwrap_err() else { panic!("expected projection error") };
+            let Ok(actual) = el.m.infer(proj).unwrap_err().into_error() else { panic!("expected projection error") };
             {
                 let data = actual.structure().expect("structured projection error");
                 let message = data.0.borrow();
@@ -1190,7 +1190,7 @@ mod tests {
             assert!(!rt.elab().has_errors().unwrap());
             rt.elab().restore_elab(&checkpoint);
             assert!(current(rt).unwrap().borrow().same(before.borrow()));
-            rt.elab().log_exception(&err).unwrap();
+            rt.elab().log_exception(err).unwrap();
             let after = current(rt).unwrap();
             leave(rt, saved).unwrap();
             assert!(caller.get(rt).unwrap().borrow().same(after.borrow()));

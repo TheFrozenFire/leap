@@ -76,7 +76,9 @@ def signatures(items):
             if r and r.get('onStandIns'):
                 sig[item] = None
             else:
-                sig[item] = ('files', p, r and r['status'], normal(r and (r.get('reason') or r.get('firstDifference'))))
+                # A built module's runtime exceptions its native code swallowed fail it (passes.py).
+                swallowed = r and r.get('runtimeSwallowed') and 'runtime exceptions swallowed'
+                sig[item] = ('files', p, r and r['status'], normal(r and (swallowed or r.get('reason') or r.get('firstDifference'))))
         elif kind in ('term', 'verification'):
             p, name = ('term', rest) if kind == 'term' else rest.split(' ', 1)
             if p not in gates:

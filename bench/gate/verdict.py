@@ -42,6 +42,8 @@ def core(out, failures):
                 failures.append(('core', r['module'], 'incompatible: ' + first_line(r.get('firstDifference'))))
             elif r.get('irCompatible') is False and r['module'] not in ir_deviations:
                 failures.append(('core', r['module'], 'IR differs: ' + first_line(str(r.get('irDifference')))))
+            if r.get('runtimeSwallowed'):
+                failures.append(('core', r['module'], f"{r['runtimeSwallowed']} runtime exception(s) swallowed (runtimeSwallowed)"))
 
 
 def cold(out, name, failures):
@@ -61,6 +63,9 @@ def cold(out, name, failures):
         failures.append((name, '', f"{summary['cached']} modules came from a cache"))
     for root in summary.get('roots', []):
         failures.append((name, root['module'], f"failed ({root.get('stage')}), blocking {root.get('blocks')}: {first_line(root.get('reason'))}"))
+    for r in rows(d / 'build/status.jsonl') or []:
+        if r.get('runtimeSwallowed', 0) > 0:
+            failures.append((name, r['module'], f"{r['runtimeSwallowed']} runtime exception(s) swallowed (runtimeSwallowed)"))
     for r in rows(d / 'build/exe-checks.jsonl') or []:
         if not r['same']:
             failures.append((name, f"{r['exe']} {r['input']}", f"leap exe printed {r['actual']!r}, stock {r['expected']!r}"))
@@ -154,8 +159,46 @@ def tests(out, failures):
                 failures.append(('tests', test, f"{r.get('status')}: {first_line(r.get('reason'))}"))
 
 
-# Shards that measure rather than check (nightly.sh's): the memory milestone's leap builds and G3's one-lane build.
+# Shards that measure rather than check (nightly.sh's): the memory milestone's leap builds and G3's one-lane build. A shard
+# of them that exits nonzero is named, not failed; the milestone's measurements are judged (milestone).
 MEASUREMENTS = {'memory-milestone', 'memory-milestone-user', 'heartbeat-lanes'}
+# The memory milestone's shards (bench/memory-milestone/run.sh leap, OUT/NAME/result.json), each measure's name and the
+# increase over the previous night's that fails the nightly, in percent: the peak's anonymous memory and the process
+# tree's Pss at it by 5%, the cold build's wall time by 10% (VM to VM it varies more).
+MILESTONE = ('memory-milestone', 'memory-milestone-user')
+MILESTONE_LIMITS = {'peakCgroup': ('anon', 5), 'peakPss': ('pss', 5), 'wallSeconds': ('wall', 10)}
+
+
+def milestone_regressions(before, after):
+    """{measure name: description} of AFTER's milestone measures (result.json's) over BEFORE's by more than their
+    limits (MILESTONE_LIMITS)."""
+    found = {}
+    for key, (label, percent) in MILESTONE_LIMITS.items():
+        a, b = before.get(key), after.get(key)
+        if a and b and 100 * (b - a) > percent * a:
+            unit = (lambda v: f'{v / 2**30:.2f} GiB') if key != 'wallSeconds' else (lambda v: f'{v} s')
+            found[label] = f'{label} {unit(a)} -> {unit(b)} (+{100 * (b - a) / a:.0f}%, over its {percent}%)'
+    return found
+
+
+def previous_milestone(out, name):
+    """(directory, result) of the newest nightly before OUT (beside it, by name) whose milestone shard NAME passed."""
+    for d in sorted((d for d in out.parent.iterdir() if d.name < out.name), reverse=True):
+        r = json.loads((d / name / 'result.json').read_text()) if (d / name / 'result.json').is_file() else None
+        if r and r.get('exit') == 0:
+            return d, r
+    return None
+
+
+def milestone(out, name, failures):
+    """The memory milestone's shard NAME against the previous night's: each measure beyond its limit fails the nightly."""
+    path = out / name / 'result.json'
+    result = json.loads(path.read_text()) if path.is_file() else None
+    previous = previous_milestone(out, name)
+    if not result or result.get('exit') != 0 or not previous:
+        return
+    for label, text in milestone_regressions(previous[1], result).items():
+        failures.append((name, label, f'{text} against {previous[0].name}'))
 
 
 def main():
@@ -185,6 +228,8 @@ def main():
             cold(out, name, failures)
         if name == 'verus':
             verus(out, failures)
+        if name in MILESTONE:
+            milestone(out, name, failures)
     core(out, failures)
     tests(out, failures)
     if any(name == 'core-tests' for name, *_ in shards):

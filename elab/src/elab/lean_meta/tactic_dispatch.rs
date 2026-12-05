@@ -104,7 +104,7 @@ impl<C: Core> Meta<C> {
             let result = self.run_entry(kind, decl, h, stx, goals)?;
             match result {
                 Some(Ok(())) => return Ok(()),
-                Some(Err(ex @ (Ex::Error(_) | Ex::AbortTactic))) => {
+                Some(Err(ex)) if ex.is_error() || ex.is_abort_tactic() => {
                     if entries.peek().is_none() || self.no_fallback(decl)? { return Err(ex); }
                     // Only the most recent real failure can be selected by throwExs.
                     let el = self.rt.elab();
