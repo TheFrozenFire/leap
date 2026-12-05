@@ -2241,6 +2241,18 @@ pub fn level_mvar<H: Host>(rt: &mut Rt<H>, field0: Obj<Name>) -> R<Obj<Level>> {
     rt.call_stub(371, (field0, ))
 }
 
+/// `Leap.stockModuleRecords : Lean.Environment → Array Lean.ModuleData → Lean.Name → IO (Array String)`
+#[inline(always)]
+pub fn stock_module_records<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, levels: Ref<'_, Array<ModuleData>>, mod_: Obj<Name>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Str>>>> {
+    rt.call_stub(372, (env, levels, mod_, field3, ))
+}
+
+/// `Leap.isBuiltinSimproc : Lean.Name → IO Bool`
+#[inline(always)]
+pub fn is_builtin_simproc<H: Host>(rt: &mut Rt<H>, n: Ref<'_, Name>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(373, (n, field1, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2615,4 +2627,6 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Level.imax._override", Sig { params: &[<Obj<Level> as Param>::PASS, <Obj<Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
     ("Lean.Level.param._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
     ("Lean.Level.mvar._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Leap.stockModuleRecords", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<ModuleData>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Str>>> as Param>::PASS }),
+    ("Leap.isBuiltinSimproc", Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
 ];
