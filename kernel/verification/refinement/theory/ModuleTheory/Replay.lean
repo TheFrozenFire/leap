@@ -279,8 +279,9 @@ structure TransportReady (D : TDiagramM) (C : CaptureData Nat) (O : Origins Nat)
 
 /-- The home item's certified step on a retained record of it, and the placed counterpart of that
 record: its occurrences and sites, its retained fields (a flagged record's only in that it is not
-a safe mutual definition), for a safe single declaration the vacancy of its placed occurrence in
-the receiver's predecessor, the placed signature, kept value and quotient prerequisites of a safe
+a safe mutual definition), the vacancy of the placed first occurrence in the receiver's
+predecessor for a safe single declaration (the other branches do not consume this test), the placed
+signature, kept value and quotient prerequisites of a safe
 record, and the supplier of the block's transported step. The caller chooses the retained record
 whose step is the home's. -/
 def RecordTargetPlaced (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)

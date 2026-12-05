@@ -11,8 +11,8 @@ From a virtual push's selected evidence read from its origin's home (`PushEviden
 facts of an invariant diagram, the hypotheses of R and of B1d at the push: the home's facts from its
 well-formedness and the invariant, the morphism from the home's predecessor from coherence (B4), the
 target's facts from its well-formedness and quotient uniqueness, and the item reads and record leg
-from the evidence. The reserved sites of the
-target and the target's block step are the two bridges the statement names.
+from the evidence (`select_virtual`). The reserved sites of the target and the target's block step
+are the two bridges the statement names, at the selected placement, morphism and record.
 -/
 
 @[expose] public section
@@ -44,62 +44,52 @@ theorem embed_pred {O : Origins Nat} {s₀ s : ModuleCut Nat} {x₀ x : ModuleIt
     rw [ModuleCut.rows, List.map_append] at nodup
     exact (List.nodup_append.mp nodup).2.2 o ho r.occ (List.mem_map_of_mem hr) same
 
-/-- The reserved sites of a virtual push, the first bridge of B1: for every placement of the push
-from its origin's home with its morphism from the home's predecessor, the transported coupling's
-reserved sites. -/
-def ReservedBridge (D : TDiagramM) (C : CaptureData Nat) (O : Origins Nat) (v₀ : ModuleCut Nat)
-    (y : ModuleItem Nat) (ht₀ : D.inDom v₀) : Prop :=
-  ∀ (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y))) (φ : Placement → Placement)
-    (m : WMor (D.world _ h₀) (D.world v₀ ht₀) φ),
-    OriginEmbedding id O (O.home₁ (O.orgRec y)) (v₀.push y) φ →
-    ∀ (exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as)
-      (addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))) (Wt₁ : TWorld)
-      (extt : (D.world v₀ ht₀).E.as ⟶ Wt₁.E.as) (m₁ : WMor (D.world _ h₁) Wt₁ φ),
-      BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds → ExtAt m exts addeds Wt₁ extt m₁ →
-      ∀ o site, Demanded id C (v₀.push y) o site →
-      (Demanded id C v₀ o site ∧ ∀ k ∈ ModuleTheory.reservedNames,
-      (TWorld.chkAt Wt₁ (capAt id C (v₀.push y) o site)).support k =
-      (TWorld.chkAt (D.world v₀ ht₀) (capAt id C v₀ o site)).support k) ∨
-      (∃ o₀ site₀, Demanded id C (O.home₁ (O.orgRec y)) o₀ site₀ ∧ ∀ k ∈ ModuleTheory.reservedNames,
-      (TWorld.chkAt Wt₁ (capAt id C (v₀.push y) o site)).support k =
-      ((TWorld.chkAt (D.world _ h₁) (capAt id C (O.home₁ (O.orgRec y)) o₀ site₀)).support k).map φ) ∨
-      Reserved Wt₁ (TWorld.chkAt Wt₁ (capAt id C (v₀.push y) o site))
+/-- The selected record of a record-consuming virtual push: a retained record of the home with the
+home's certified step and bound quotient operands, and its placed counterpart in the push under the
+selected placement. -/
+structure RecordSelection (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
+    {y : ModuleItem Nat} (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y)))
+    (φ : Placement → Placement) (v₀ : ModuleCut Nat) where
+  q : RecordView Nat
+  occ : Nat → Placement
+  sites : RecordSites
+  keep : Bool
+  ops : QuotOperands
+  qy : RecordView Nat
+  occy : Nat → Placement
+  sitesy : RecordSites
+  ρ : Reloc
+  home : HomeRecord fullInd C O D (O.orgRec y) h₀ h₁ q occ sites keep ops
+  retained : RetainedAt y qy occy sitesy keep
+  leg : RecordLeg C φ ρ (O.home₀ (O.orgRec y)) v₀ keep ops q occ sites qy occy sitesy
 
-/-- The block step at a virtual push, the second bridge of B1: for every placement of the push from its
-origin's home with its morphism from the home's predecessor, and every safe block record retained at
-the home with a retained counterpart in the push, the home's block step transported to the push. -/
-def BlockBridge (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
-    (v₀ : ModuleCut Nat) (y : ModuleItem Nat) (ht₀ : D.inDom v₀) : Prop :=
-  ∀ (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y))) (φ : Placement → Placement)
-    (m : WMor (D.world _ h₀) (D.world v₀ ht₀) φ) q occ sites keep q' occ' sites' (ρ : Reloc),
-    RetainedAt (O.homeItem (O.orgRec y)) q occ sites keep → RetainedAt y q' occ' sites' keep →
-    ∀ (exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as)
-      (addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))),
-      BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds →
-      ∀ params types, q.submittedSafe = true → q.submitted = .block params types →
-        StepBlockC id fullInd (moduleBlockReads C (O.home₀ (O.orgRec y)) (O.home₁ (O.orgRec y)) occ
-          q.before params types (D.world _ h₀) (D.world _ h₁)) q.before q.after q.rows params types →
-        ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
-          StepBlockC id fullInd (moduleBlockReads C v₀ (v₀.push y) occ' q'.before params
-            (types.map (SubmittedFormer.reloc ρ)) (D.world v₀ ht₀) Wt₁)
-            q'.before q'.after q'.rows params (types.map (SubmittedFormer.reloc ρ))
+/-- The selected data of a virtual push read from its origin's home: the home's cuts in the diagram,
+its certified classification, the placement over an origin embedding with the morphism from the
+home's predecessor, the item reads, the parameters of the new rows, and on the record-consuming route
+the selected record. -/
+structure VirtualSelection (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
+    (v₀ : ModuleCut Nat) (y : ModuleItem Nat) (ht₀ : D.inDom v₀) where
+  h₀ : D.inDom (O.home₀ (O.orgRec y))
+  h₁ : D.inDom (O.home₁ (O.orgRec y))
+  certified : ∀ b', O.homeItem (O.orgRec y) = .replay b' → C.qualifiedReplay b' = true
+  φ : Placement → Placement
+  m : WMor (D.world _ h₀) (D.world v₀ ht₀) φ
+  embed : OriginEmbedding id O (O.home₁ (O.orgRec y)) (v₀.push y) φ
+  reads : ItemReads C O φ (O.home₀ (O.orgRec y)) (O.homeItem (O.orgRec y)) v₀ y
+  params : ∀ r ∈ y.rows id, r.row.params.Nodup
+  record : (∀ b, y = .replay b → C.qualifiedReplay b = true) → RecordSelection fullInd C O D h₀ h₁ φ v₀
 
-/-- B1, the transport hypotheses at a virtual push: from the push's selected evidence, the origin
-embedding of the source push into it, the home's and the target's well-formedness, the target's
-quotient uniqueness, and the two bridges, the hypotheses of R and, on the record-consuming route, the
-record target of B1d. -/
-theorem transport_virtual {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel : ImageSelection}
+/-- B1, the selection at a virtual push: from the push's evidence, the origin embedding of the source
+push into it and the home's well-formedness, the selected data, with the morphism from coherence (B4)
+over the placement restricted to the home's predecessor. -/
+theorem select_virtual {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel : ImageSelection}
     {D : TDiagramM} (inv : Inv fullInd C O (ImageBase C O sel) D) (hc : Coherent D O)
     {place : Placement → Placement} {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat}
     (ht₀ : D.inDom v₀) (hx : D.inDom (σ₀.push x))
     (ev : PushEvidence fullInd C O D place σ₀ x v₀ y)
     (oeV : OriginEmbedding id O (σ₀.push x) (v₀.push y) place)
-    (wfH : CutWF id C (O.home₁ (O.orgRec y))) (wfT : CutWF id C (v₀.push y))
-    (quotUnique : QuotUniqueAt id C (v₀.push y))
-    (reserved : ReservedBridge D C O v₀ y ht₀) (block : BlockBridge fullInd C O D v₀ y ht₀) :
-    ∃ ready : TransportReady D C O v₀ y ht₀,
-      (∀ b, y = .replay b → C.qualifiedReplay b = true) →
-        RecordTargetPlaced fullInd C O D y ht₀ ready.h₀ ready.h₁ ready.m := by
+    (wfH : CutWF id C (O.home₁ (O.orgRec y))) :
+    Nonempty (VirtualSelection fullInd C O D v₀ y ht₀) := by
   have origin := ev.companion.origin
   have certified := ev.certified
   have params := ev.companion.params
@@ -111,22 +101,79 @@ theorem transport_virtual {fullInd : Bool} {C : CaptureData Nat} {O : Origins Na
   have oe₀ : OriginEmbedding id O (O.home₀ (O.orgRec y)) v₀ φ :=
     embed_pred embed reads.place.backward (inv.orgInj _ h₁) wfH'.rowsWF.1
   obtain ⟨m⟩ := coherence_image inv hc _ _ le_rfl h₀ v₀ ht₀ φ oe₀
+  refine ⟨⟨h₀, h₁, (by rw [origin]; exact certified), φ, m, embed, reads, params, fun c => ?_⟩⟩
+  exact Classical.choice (by
+    obtain ⟨q, occ, sites, keep, ops, home, qy, occy, sitesy, ρ, ret, leg⟩ := rec c h₀ h₁
+    exact ⟨⟨q, occ, sites, keep, ops, qy, occy, sitesy, ρ, home, ret, leg⟩⟩)
+
+/-- The reserved sites of a virtual push at its selected placement and morphism, the first bridge of
+B1: for every eligible successor of the receiver and every demanded site of the new cut, the site
+keeps its predecessor's reserved support, maps back to a demanded site of the home, or is reserved. -/
+def ReservedBridge {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {D : TDiagramM}
+    {v₀ : ModuleCut Nat} {y : ModuleItem Nat} {ht₀ : D.inDom v₀}
+    (s : VirtualSelection fullInd C O D v₀ y ht₀) : Prop :=
+  ∀ (exts : (D.world _ s.h₀).E.as ⟶ (D.world _ s.h₁).E.as)
+    (addeds : List (Placement × RoleCoord (ζ := (D.world _ s.h₁).ζ))) (Wt₁ : TWorld)
+    (extt : (D.world v₀ ht₀).E.as ⟶ Wt₁.E.as) (m₁ : WMor (D.world _ s.h₁) Wt₁ s.φ),
+    BindingsExtendT (D.world _ s.h₀) (D.world _ s.h₁) exts addeds → ExtAt s.m exts addeds Wt₁ extt m₁ →
+    ∀ o site, Demanded id C (v₀.push y) o site →
+    (Demanded id C v₀ o site ∧ ∀ k ∈ ModuleTheory.reservedNames,
+    (TWorld.chkAt Wt₁ (capAt id C (v₀.push y) o site)).support k =
+    (TWorld.chkAt (D.world v₀ ht₀) (capAt id C v₀ o site)).support k) ∨
+    (∃ o₀ site₀, Demanded id C (O.home₁ (O.orgRec y)) o₀ site₀ ∧ ∀ k ∈ ModuleTheory.reservedNames,
+    (TWorld.chkAt Wt₁ (capAt id C (v₀.push y) o site)).support k =
+    ((TWorld.chkAt (D.world _ s.h₁) (capAt id C (O.home₁ (O.orgRec y)) o₀ site₀)).support k).map s.φ) ∨
+    Reserved Wt₁ (TWorld.chkAt Wt₁ (capAt id C (v₀.push y) o site))
+
+/-- The block step of a record-consuming virtual push at its selected record, placement and
+morphism, the second bridge of B1: when the selected record is a safe block, for every eligible
+extension of the home's bindings, the home's block step transported to the push. -/
+def BlockBridge {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {D : TDiagramM}
+    {v₀ : ModuleCut Nat} {y : ModuleItem Nat} {ht₀ : D.inDom v₀}
+    (s : VirtualSelection fullInd C O D v₀ y ht₀) : Prop :=
+  ∀ (c : ∀ b, y = .replay b → C.qualifiedReplay b = true)
+    (exts : (D.world _ s.h₀).E.as ⟶ (D.world _ s.h₁).E.as)
+    (addeds : List (Placement × RoleCoord (ζ := (D.world _ s.h₁).ζ))),
+    BindingsExtendT (D.world _ s.h₀) (D.world _ s.h₁) exts addeds →
+    ∀ params types, (s.record c).q.submittedSafe = true → (s.record c).q.submitted = .block params types →
+      StepBlockC id fullInd (moduleBlockReads C (O.home₀ (O.orgRec y)) (O.home₁ (O.orgRec y))
+        (s.record c).occ (s.record c).q.before params types (D.world _ s.h₀) (D.world _ s.h₁))
+        (s.record c).q.before (s.record c).q.after (s.record c).q.rows params types →
+      ∃ Wt₁, Ext s.m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
+        StepBlockC id fullInd (moduleBlockReads C v₀ (v₀.push y) (s.record c).occy (s.record c).qy.before
+          params (types.map (SubmittedFormer.reloc (s.record c).ρ)) (D.world v₀ ht₀) Wt₁)
+          (s.record c).qy.before (s.record c).qy.after (s.record c).qy.rows params
+          (types.map (SubmittedFormer.reloc (s.record c).ρ))
+
+/-- B1, the transport hypotheses at a virtual push: from its selected data, the home's and the
+target's well-formedness, the target's quotient uniqueness, and the two bridges at the selection, the
+hypotheses of R and, on the record-consuming route, the record target of B1d. -/
+theorem transport_virtual {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
+    {D : TDiagramM} (inv : Inv fullInd C O Base D) {v₀ : ModuleCut Nat} {y : ModuleItem Nat}
+    {ht₀ : D.inDom v₀} (s : VirtualSelection fullInd C O D v₀ y ht₀)
+    (wfH : CutWF id C (O.home₁ (O.orgRec y))) (wfT : CutWF id C (v₀.push y))
+    (quotUnique : QuotUniqueAt id C (v₀.push y))
+    (reserved : ReservedBridge s) (block : BlockBridge s) :
+    ∃ ready : TransportReady D C O v₀ y ht₀,
+      (∀ b, y = .replay b → C.qualifiedReplay b = true) →
+        RecordTargetPlaced fullInd C O D y ht₀ ready.h₀ ready.h₁ ready.m := by
+  have wfH' : CutWF id C ((O.home₀ (O.orgRec y)).push (O.homeItem (O.orgRec y))) := wfH
   have catT₀ : CatOKM v₀ (D.world v₀ ht₀) := (inv.«ok» v₀ ht₀).1.2.2.1
-  refine ⟨⟨h₀, h₁, (by rw [origin]; exact certified), φ, m, embed, reads.place, wfH'.rowsWF, wfT.rowsWF,
+  refine ⟨⟨s.h₀, s.h₁, s.certified, s.φ, s.m, s.embed, s.reads.place, wfH'.rowsWF, wfT.rowsWF,
     wfH'.quotMatch, quotUnique, wfT.quotMatch,
-    fun q occ sites keep hret sig k hs hq => memberRow_of_wf wfH' hret hs hq, reads.capPlaced,
-    fun r hr => wfH'.cells r (List.mem_append_right _ hr), wfT.cells, params, reads.reloc, reads.rel,
-    reads.refs, reads.axiomSites, reserved h₀ h₁ φ m embed⟩, fun consumes => ?_⟩
-  obtain ⟨q, occ, sites, keep, ops, ⟨hret, step, bind⟩, qy, occy, sitesy, ρ, hrety, leg⟩ :=
-    rec consumes h₀ h₁
-  obtain ⟨ls, ld, lf, lo, lsig, lval, lq⟩ := leg
-  refine ⟨q, occ, sites, keep, hret, step, qy, occy, sitesy, ρ, hrety, ls, ld, lf, lo, ?_, lsig, lval,
-    fun hs sig k hq => ⟨(lq hs sig k hq).1, ops, bind hs sig k hq, (lq hs sig k hq).2⟩,
-    fun exts addeds hb => block h₀ h₁ φ m q occ sites keep qy occy sitesy ρ hret hrety exts addeds hb⟩
+    fun q occ sites keep hret sig k hs hq => memberRow_of_wf wfH' hret hs hq, s.reads.capPlaced,
+    fun r hr => wfH'.cells r (List.mem_append_right _ hr), wfT.cells, s.params, s.reads.reloc,
+    s.reads.rel, s.reads.refs, s.reads.axiomSites, reserved⟩, fun c => ?_⟩
+  let r := s.record c
+  obtain ⟨hret, step, bind⟩ := r.home
+  obtain ⟨ls, ld, lf, lo, lsig, lval, lq⟩ := r.leg
+  refine ⟨r.q, r.occ, r.sites, r.keep, hret, step, r.qy, r.occy, r.sitesy, r.ρ, r.retained, ls, ld, lf, lo,
+    ?_, lsig, lval, fun hs sig k hq => ⟨(lq hs sig k hq).1, r.ops, bind hs sig k hq, (lq hs sig k hq).2⟩,
+    fun exts addeds hb => block c exts addeds hb⟩
   intro hs sig hsig
   obtain ⟨r₀, hr₀, hocc₀⟩ := firstRow_of_wf wfH' hret hs hsig
-  obtain ⟨r', hr', hocc', -⟩ := reads.place.forward r₀ hr₀
-  cases hco : (D.world v₀ ht₀).coord (φ (occ 0)) with
+  obtain ⟨r', hr', hocc', -⟩ := s.reads.place.forward r₀ hr₀
+  cases hco : (D.world v₀ ht₀).coord (s.φ (r.occ 0)) with
   | none => rfl
   | some rc =>
     exfalso
