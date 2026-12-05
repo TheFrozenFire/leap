@@ -546,7 +546,7 @@ impl Input {
     }
 
     /// Resolve an installed declaration to the same identity throughout its lifetime.
-    pub fn declaration_identity(&self, name: Name) -> Option<DeclarationIdentity<'_>> {
+    pub(crate) fn declaration_identity(&self, name: Name) -> Option<DeclarationIdentity<'_>> {
         if let Some((module, row)) = self.views.owners.declaration_row(name) {
             let module = ModuleIdentity::Native(self.views.identities[module as usize].as_deref()?);
             return Some(DeclarationIdentity { module, row });
@@ -567,7 +567,8 @@ impl Input {
 
     /// Enter the named dependencies' modules once, before any other: each entry imports modules entered
     /// before it. Base declarations stay visible everywhere unless [`Input::base_owner`] gives them a module.
-    pub fn base_modules(&mut self, modules: &[(String, Vec<u32>)]) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn base_modules(&mut self, modules: &[(String, Vec<u32>)]) -> Result<()> {
         self.transaction_ready()?;
         if self.views.closures.len() != 0 {
             return Err("base modules must be entered first".into());
@@ -590,7 +591,8 @@ impl Input {
     }
     /// The base declaration `n` belongs to base module `module`: only modules importing it see `n`. Give it before
     /// declaring a copy of `n`; giving it again does nothing.
-    pub fn base_owner(&mut self, n: Name, module: u32) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn base_owner(&mut self, n: Name, module: u32) -> Result<()> {
         self.transaction_ready()?;
         let o = match self.views.modules.get(&module) {
             Some(&o) if (o as usize) < self.views.base => o,
@@ -611,7 +613,8 @@ impl Input {
     /// modules entered and committed before. It requires an active checkpoint; the view lasts until that checkpoint
     /// closes, whose commit keeps the module importable and whose rollback forgets it. Two visible copies of a name,
     /// neither subsuming the other, are an import clash.
-    pub fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
         self.transaction_ready()?;
         if self.root {
             return Err("an import root's input enters its view with enter_root_view".into());

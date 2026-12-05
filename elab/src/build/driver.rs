@@ -596,8 +596,7 @@ fn build_with(
         if zygote.remaining_unpublished() > 1 {
             crate::elab::lean_meta::note_file_mappings();
             zygote.build_image_caches();
-            unsafe extern "C" { fn mi_collect(force: bool); }
-            unsafe { mi_collect(true); }
+            crate::elab::return_freed_memory();
         }
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
@@ -909,8 +908,7 @@ fn build_with(
         cx.e.m.st.ex.release_unused_pages();
         cx.e.m.st.ex.release_file_pages();
         // Module exports own their live allocations; return the completed command's free pages.
-        unsafe extern "C" { fn mi_collect(force: bool); }
-        unsafe { mi_collect(true); }
+        crate::elab::return_freed_memory();
         stages.elaborated(i0, meta0, workers0);
         if recovery.replaying() && !matches!(s, Status::Built { .. }) {
             recovery::remove_outputs(out, m).expect("remove incomplete module outputs");
@@ -2274,6 +2272,11 @@ fn same_auxiliaries(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, th
                 crate::env::Kind::Opaque { value, .. } => (ours.ty, value, true),
                 _ => unreachable!("a verdict of `stock_differs` refuses a declaration that is no definition"),
             };
+            // An `@[extern]` definition's compiled code is the attribute's: its value says nothing of it.
+            if code && !opaque && crate::elab::lean_meta::is_extern(&mut cx.e, decl)? {
+                return Err(refused("not evidence of its compiled code: an `@[extern]` definition", &cx.e.m.st.names));
+            }
+            let meta = &mut cx.e.m;
             if opaque {
                 let rec = meta.st.names.str(decl, "_unsafe_rec");
                 match cx.stock_auxiliaries[&(definer, rec)] {

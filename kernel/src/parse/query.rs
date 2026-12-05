@@ -54,6 +54,13 @@ impl Input {
     /// query asked again.
     fn query(&mut self, params: Vec<Name>, query: Query, n: usize) -> Result<Answer> {
         self.flush()?;
+        match query {
+            Query::Whnf(e) | Query::Infer(e) => self.check_string_literals(e)?,
+            Query::DefEq(a, b) => {
+                self.check_string_literals(a)?;
+                self.check_string_literals(b)?;
+            }
+        }
         let known = self.live_known();
         let mut store = Store::with_verdicts(known, self.pooled_verdicts(known));
         loop {

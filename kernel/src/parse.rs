@@ -175,7 +175,7 @@ enum Constant {
 /// The module namespace of a declaration identity.
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[cfg_attr(test, derive(Debug))]
-pub enum ModuleIdentity<'a> {
+pub(crate) enum ModuleIdentity<'a> {
     Native(&'a str),
     Local(u32),
 }
@@ -183,7 +183,7 @@ pub enum ModuleIdentity<'a> {
 /// A declaration's position in its original module, independent of replay handles.
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[cfg_attr(test, derive(Debug))]
-pub struct DeclarationIdentity<'a> {
+pub(crate) struct DeclarationIdentity<'a> {
     pub module: ModuleIdentity<'a>,
     pub row: u32,
 }
@@ -301,7 +301,7 @@ struct Clique {
 }
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few
 /// of them cannot overflow.
-pub fn uint(v: Value<'_>, k: &str) -> Result<usize> {
+pub(crate) fn uint(v: Value<'_>, k: &str) -> Result<usize> {
     let n = v
         .field(k)?
         .as_u64()
@@ -310,7 +310,7 @@ pub fn uint(v: Value<'_>, k: &str) -> Result<usize> {
         .map(|n| n as usize)
         .map_err(|_| "integer too large".into())
 }
-pub fn flag(v: Value<'_>, k: &str) -> Result<bool> {
+pub(crate) fn flag(v: Value<'_>, k: &str) -> Result<bool> {
     v.field(k)?
         .as_bool()
         .map_err(|_| format!("expected boolean {k}").into())
@@ -483,7 +483,7 @@ impl Input {
         }
         self.t.node(node)
     }
-    pub fn name(&self, v: Value<'_>) -> Result<Name> {
+    pub(crate) fn name(&self, v: Value<'_>) -> Result<Name> {
         self.names
             .get(&index(v)?)
             .copied()
@@ -501,20 +501,20 @@ impl Input {
         }
         Ok(names)
     }
-    pub fn expr(&self, v: Value<'_>) -> Result<Expr> {
+    pub(crate) fn expr(&self, v: Value<'_>) -> Result<Expr> {
         self.exprs
             .get(&index(v)?)
             .copied()
             .ok_or_else(|| "unknown expression index".into())
     }
-    pub fn names(&self, v: Value<'_>) -> Result<Vec<Name>> {
+    pub(crate) fn names(&self, v: Value<'_>) -> Result<Vec<Name>> {
         let mut names = Vec::new();
         for v in v.elements()? {
             names.push(self.name(v)?);
         }
         Ok(names)
     }
-    pub fn base_decl(&self, v: Value<'_>, kind: Kind) -> Result<Decl> {
+    pub(crate) fn base_decl(&self, v: Value<'_>, kind: Kind) -> Result<Decl> {
         let ps = self.names(v.field("levelParams")?)?;
         if has_duplicates(&ps) {
             return Err(crate::error::duplicate_universe(&self.env, &ps));
@@ -1188,7 +1188,8 @@ impl Input {
             }));
         }
         if uninterpreted {
-            crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, &d)?;
+            let context = self.context();
+            crate::builtins::validate(&mut self.t, &self.env, &context, &d)?;
             self.env.insert(d)?;
             self.count += 1;
             return Ok(());
@@ -1233,7 +1234,8 @@ impl Input {
             self.check_closed(d.name, *value)?;
             self.check_uninterpreted_expr(d.ty, &d.params, &[], !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             self.check_uninterpreted_expr(*value, &d.params, &scope, !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
-            crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, d)?;
+            let context = self.context();
+            crate::builtins::validate(&mut self.t, &self.env, &context, d)?;
         }
         for (d, _) in decls {
             self.env.insert(d)?;
@@ -1915,18 +1917,41 @@ impl Input {
     pub(crate) fn live_known(&self) -> crate::nbe::Known {
         crate::nbe::Known::new(&self.env, &crate::synthetic::Context::LIVE)
     }
-    /// Record in the store of inductive and quotient checks the native verdict of every operation declared under its
-    /// spelling (`native::record`), keeping its own and the base's only when the environment resolves every
-    /// engine-known name as they were checked with.
-    pub(crate) fn record_check_verdicts(&mut self) {
-        let known = self.live_known();
-        self.checks.keep_verdicts_for(known);
-        if known == self.base_verdicts.0 {
+    /// The binary Nat operations the current view resolves a spelling to (`spelling`).
+    pub(crate) fn visible_operations(&self) -> Vec<Name> {
+        let mut operations = Vec::new();
+        let mut i = 0;
+        while i < crate::native::Op::ALL.len() {
+            if let Some(n) = self.spelling(crate::native::Op::ALL[i].spelling()) {
+                operations.push(n);
+            }
+            i += 1;
+        }
+        operations
+    }
+    /// The store of inductive checks for a stage checked in `context`, the current view's (`context`): its values of
+    /// that context's generation only, and its own verdicts and the base's kept only when they were checked with the
+    /// same engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict
+    /// is not native in it.
+    pub(crate) fn package_store(&mut self, context: &crate::synthetic::Context) -> Store {
+        let mut store = std::mem::take(&mut self.checks).for_context(context);
+        if context.known() == self.base_verdicts.0 {
             for (&n, &verdict) in &self.base_verdicts.1 {
-                self.checks.verdicts().entry(n).or_insert(verdict);
+                store.verdicts().entry(n).or_insert(verdict);
             }
         }
-        crate::native::record(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, self.checks.verdicts());
+        store
+    }
+    /// Record in the store of inductive checks, at the start of a package and so on the declarations installed before
+    /// it, the native verdict of each operation the current view resolves that has none (`package_store`), checked in
+    /// the current context (`native::record`), with the operations its schemas build on, found through its
+    /// definition closure.
+    pub(crate) fn record_package_verdicts(&mut self) {
+        let context = self.context();
+        let mut store = self.package_store(&context);
+        let operations = self.visible_operations();
+        crate::native::record(&mut self.t, &self.env, &context, store.verdicts(), &operations);
+        self.checks = store;
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
@@ -2108,7 +2133,7 @@ impl Input {
 }
 
 /// Stack of every checking thread; the engine's recursion is bounded.
-pub const STACK_BYTES: usize = 1 << 30;
+pub(crate) const STACK_BYTES: usize = 1 << 30;
 /// Size of the entries at which a worker starts its value store afresh: large
 /// enough that little is recomputed, small enough to bound each worker's memory.
 const STORE_BYTES: usize = 216 << 20;
@@ -2706,9 +2731,19 @@ fn check_job(
     check_validated(t, env, store, job)
 }
 
+/// The expected signature is temporary. Its nodes and levels must not become the base of a cached worker result.
+fn validate_worker_signature(t: &mut Terms, env: &Environment, context: &crate::synthetic::Context, decl: &Decl) -> Result<()> {
+    let base = t.checkpoint();
+    let result = crate::builtins::validate(t, env, context, decl);
+    if t.checkpoint() != base {
+        t.rewind(base);
+    }
+    result
+}
+
 /// The job's check, its spellings resolved in its context.
 fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
-    if let Err(e) = crate::builtins::validate(&mut t, env, &job.context, &job.decl) {
+    if let Err(e) = validate_worker_signature(&mut t, env, &job.context, &job.decl) {
         return (t, store, Err(e));
     }
     crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
@@ -2843,6 +2878,26 @@ mod tests {
         Job { decl: std::sync::Arc::clone(&job.decl), value, theorem: job.theorem, limits: job.limits, context: std::sync::Arc::clone(&job.context) }
     }
 
+    #[test]
+    fn validating_a_reserved_axiom_preserves_the_worker_term_arenas() {
+        let mut input = input_with(1);
+        input.read(include_bytes!("../tests/reserved/prelude.ndjson").as_slice(), None).unwrap();
+        let context = input.context();
+        let prop = input.t.node(Node::Sort(0));
+        let mut decl = input.env.get(input.env.name_map()["propext"]).unwrap().clone();
+        input.t.freeze();
+        let (mut worker, lease) = input.t.fork_leased();
+        let base = worker.checkpoint();
+        validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap();
+        assert_eq!(worker.checkpoint(), base);
+        decl.ty = prop;
+        let err = validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap_err();
+        assert!(err.to_string().contains("reserved declaration signature mismatch: propext"), "{err}");
+        assert_eq!(worker.checkpoint(), base);
+        drop(worker);
+        input.t.retire(lease);
+    }
+
     /// The queued job of declaration `name`.
     fn queued(input: &Input, name: Name) -> &Job {
         input.jobs.iter().find(|j| j.decl.name == name).unwrap()
@@ -2936,6 +2991,35 @@ mod tests {
         assert_eq!(store.generation(), Some(late.context.generation));
     }
 
+    /// A spelling installed while the declarations are saved and dropped when they are restored resolves no more after
+    /// the restoration: the next context resolves the spellings anew, in a new generation, and the next store of
+    /// inductive checks has that generation's values and that context's engine-known names.
+    #[test]
+    fn a_restored_map_is_resolved_anew() {
+        use crate::declaration::Signature;
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let prop = input.t.node(Node::Sort(0));
+        let eager = input.env.name(crate::nbe::EAGER_REDUCE_NAME);
+        let before = input.context();
+        let saved = input
+            .with_saved_decls(|input| {
+                let d = Signature { name: eager, params: vec![], ty: prop }.into_decl(input, Kind::Axiom, false, false)?;
+                input.env.insert(d)?;
+                Ok(input.context())
+            })
+            .unwrap();
+        assert_eq!(before.known().eager_reduce, None);
+        assert_eq!(saved.known().eager_reduce, Some(eager));
+        assert!(!input.env.contains_decl(eager));
+        let after = input.context();
+        assert_eq!(after.known().eager_reduce, None);
+        assert!(after.generation > saved.generation);
+        input.checks = Store::default().for_context(&saved);
+        let store = input.package_store(&after);
+        assert_eq!(store.generation(), Some(after.generation));
+        assert_eq!(store.verdict_known(), after.known());
+    }
+
     /// Native verdicts are kept only for a context that resolves every engine-known name as the one they were checked
     /// with. Two contexts that agree on the result heads (`Nat`, `Nat.zero`, `Nat.succ`, `Bool.true`, `Bool.false`)
     /// but not on `String` share none: not through a store's next generation, an engine, the pooled stores or the base.
@@ -2978,10 +3062,10 @@ mod tests {
         input.stores.clear();
         assert!(input.pooled_store().for_context(&with_string).recorded_verdicts().is_empty());
         assert_eq!(input.pooled_store().for_context(&without_string).recorded_verdicts().get(&add), Some(&true));
-        // The store of inductive and quotient checks, under the live context (here resolving none of the names).
+        // The store of inductive checks, under the view's context (here resolving none of the names).
         input.checks = recorded(&without_string);
-        input.record_check_verdicts();
-        assert!(input.checks.recorded_verdicts().is_empty());
+        let context = input.context();
+        assert!(input.package_store(&context).recorded_verdicts().is_empty());
     }
 
     /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store, which
@@ -4270,11 +4354,25 @@ mod tests {
             let list = input.t.app(nil, char_);
             let of_list = input.t.constant(input.env.name("String.ofList"), &[]);
             let expansion = input.t.app(of_list, list);
-            let literal = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
+            let literal = input.node(Node::Str(std::sync::Arc::new(String::new())));
+            let string = input.t.constant(input.env.name("String"), &[]);
+            let prop = input.node(Node::Sort(0));
+            let closed = input.node(Node::Let(string, literal, prop));
+            // Opening the binder or reducing the unused let would discard the literal.
+            for error in [
+                input.whnf_under(vec![], closed, 1).unwrap_err(),
+                input.infer_under(vec![], literal, 0).unwrap_err(),
+                input.is_def_eq_under(vec![], closed, prop, 0).unwrap_err(),
+                input.is_def_eq_under(vec![], prop, closed, 0).unwrap_err(),
+            ] {
+                assert!(error.to_string().contains("string literal requires the canonical String package"), "{error}");
+            }
+            assert_eq!(input.whnf_under(vec![], prop, 0).unwrap(), prop);
             let mut checker = crate::check::Checker::new(
                 std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
             );
-            assert!(!checker.defeq(literal, expansion).unwrap());
+            let error = checker.defeq(literal, expansion).unwrap_err();
+            assert_eq!(error.to_string(), "string literal requires the canonical String package");
         }
     }
 

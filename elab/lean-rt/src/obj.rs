@@ -2373,9 +2373,10 @@ mod tests {
 
     #[cfg(not(feature = "rc-check"))]
     #[test]
-    fn cached_names_preserve_layout_and_heartbeats_while_scratch_chunks_are_reclaimed() {
+    fn cached_names_preserve_layout_uncounted_while_scratch_chunks_are_reclaimed() {
         std::thread::spawn(|| {
-            use crate::name::{mk_cached_name_str, mk_cached_name_num, mk_name_str, mk_name_num, name_eq_raw, name_hash_raw};
+            use crate::name::{mk_cached_name_str, mk_cached_name_num, mk_name_str, mk_name_num, name_hash_raw};
+            use crate::interp::name_of;
             assert_eq!(small_object_reserved(), 0);
             let mut saved = Vec::new();
             for i in 0..8192 {
@@ -2386,12 +2387,11 @@ mod tests {
                 };
                 let start = heartbeats();
                 let cached = mk_cached_name_str(bx(0), &text);
-                let beats = heartbeats() - start;
-                let start = heartbeats();
+                // The runtime's own cache is not counted.
+                assert_eq!(heartbeats() - start, 0);
                 let ordinary = mk_name_str(bx(0), &text);
-                assert_eq!(heartbeats() - start, beats);
                 unsafe {
-                    assert!(name_eq_raw(cached, ordinary));
+                    assert!(crate::name::eq(name_of(cached), name_of(ordinary)));
                     assert_eq!(name_hash_raw(cached), name_hash_raw(ordinary));
                     assert_eq!(ref_count(cached), 0);
                     assert_eq!(ref_count(ctor_get(cached, 1)), 0);
@@ -2401,11 +2401,9 @@ mod tests {
                 dec(ordinary);
                 let start = heartbeats();
                 let cached_num = mk_cached_name_num(cached, i);
-                let beats = heartbeats() - start;
-                let start = heartbeats();
+                assert_eq!(heartbeats() - start, 0);
                 let ordinary_num = mk_name_num(cached, i);
-                assert_eq!(heartbeats() - start, beats);
-                assert!(unsafe { name_eq_raw(cached_num, ordinary_num) });
+                assert!(crate::name::eq(name_of(cached_num), name_of(ordinary_num)));
                 dec(ordinary_num);
                 saved.push(cached_num);
             }

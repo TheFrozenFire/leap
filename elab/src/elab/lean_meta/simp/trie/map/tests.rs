@@ -309,10 +309,10 @@
             for (simproc, instance) in [(false, false), (true, false), (false, true)] {
                 let alter_name = if instance { INSTANCE_ALTER } else if simproc { "Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1" } else { ALTER };
                 let insert_name = if instance { INSTANCE_INSERT } else if simproc { "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_0" } else { INSERT };
-                let insert = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == insert_name).unwrap();
+                let insert = rt.fns.iter().position(|f| f.name.to_string() == insert_name).unwrap();
                 rt.fns[insert].kind = lean_rt::interp::Kind::Ir;
                 rt.fns[insert].host = false;
-                let f = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == alter_name).unwrap() as u32;
+                let f = rt.fns.iter().position(|f| f.name.to_string() == alter_name).unwrap() as u32;
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                 rt.fns[f as usize].host = false;
                 let hash = rt.find(mk_name("Lean.Meta.DiscrTree.Key.hash")).unwrap();

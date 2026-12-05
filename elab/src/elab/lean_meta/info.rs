@@ -159,7 +159,12 @@ pub(super) fn tree_array(ts: &[LeanTree]) -> Obj<lean_rt::view::Array<lean_rt::v
 
 /// Call a helper with owned arguments, releasing those its declaration borrows.
 
-fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
+/// [`call`] with its result owned.
+pub(super) fn call_obj<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<Obj> {
+    call(rt, f, args).map(made)
+}
+
+pub(super) fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
     debug_assert!(args.len() <= 64);
     let mut borrowed = rt.fns[f as usize].head.as_ref().expect("info helper signature").params.iter().enumerate()
         .filter(|(_, p)| p.borrow && p.ty.is_obj()).fold(0u64, |mask, (i, _)| mask | (1 << i));
@@ -997,7 +1002,10 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, l) = handles::handle_id(Ref::from_raw(o))?;
+                let (k, l) = handles::handle_id(Ref::from_raw(o))?;
+                if k != handles::K_LEVEL {
+                    return Err(lean_rt::interp::Trap(format!("an external object of kind {k} as a level")));
+                }
                 let l = rt.elab().m.instantiate_level(Level(l));
                 self.command_level(rt, l)?
             } else {
@@ -1051,8 +1059,19 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, e) = handles::handle_id(Ref::from_raw(o))?;
-                self.term(rt, Expr(e))?
+                // A lazy value root: the store term of its value.
+                let r = Ref::from_raw(o);
+                let e = match super::lazy_value::term(&mut rt.host, r) {
+                    Some(e) => e,
+                    None => {
+                        let (k, e) = handles::handle_id(r)?;
+                        if k != handles::K_EXPR {
+                            return Err(lean_rt::interp::Trap(format!("an external object of kind {k} as a term")));
+                        }
+                        Expr(e)
+                    }
+                };
+                self.term(rt, e)?
             } else {
                 let ctor = rt.host.hs.expr_ctor;
                 let f = |i| ctor_get(o, i);
@@ -1137,6 +1156,16 @@ pub(super) fn preliminary_terms<C: Core>(rt: &mut Rt<H<C>>, ty: Expr, value: Opt
     let ty = env::State(conv.expr(rt, ty)?);
     let value = value.map(|e| conv.expr(rt, e).map(env::State)).transpose()?;
     Ok((ty, value))
+}
+
+/// Lean code's term `o` as a frozen info tree holds it, through a conversion that is not live ([`Conv::lean_expr`]).
+#[cfg(test)]
+pub(super) fn frozen_term<C: Core>(rt: &mut Rt<H<C>>, o: Obj) -> R<Obj> {
+    let mut conv = Conv::new([bx(0); 4], [0; 3], bx(0), bx(0), false, true);
+    let o = o.into_raw();
+    let frozen = conv.lean_expr(rt, o).map(made);
+    drop(made::<lean_rt::obj::Any>(o));
+    frozen
 }
 
 /// The native holes of Lean's info tree `t`, whose metavariable names are those under the name at address `prefix`
@@ -1514,22 +1543,22 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 /// that code's `Core.State` (in the reference `s_ref`), whose metavariable context is `mctx` (borrowed): the trees
 /// Lean's own elaborator would have recorded there (`withInfoContext'` in the caller), live, and the holes `filled` the
 /// native elaborator filled meanwhile in that state's assignment (`assignInfoHoleId`).
-pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts: &[Tree], filled: &[(u32, std::rc::Rc<Tree>)]) -> R<()> {
+pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: Ref<'_, lean_rt::view::StRef<lean_rt::views::CoreState>>, mctx: Obj<MetavarContext>,
+    ts: &[Tree], filled: &[(u32, std::rc::Rc<Tree>)],
+) -> R<()> {
     if ts.is_empty() && filled.is_empty() {
         return Ok(());
     }
-    let enabled = super::boundary::lent_cell::<lean_rt::views::CoreState>(s_ref)
-        .with_value(rt, |core| core.info_state().enabled());
+    let enabled = s_ref.with_value(rt, |core| core.info_state().enabled());
     if !enabled {
         return Ok(());
     }
-    inc(mctx);
     let all: Vec<Tree> = ts.iter().cloned().chain(filled.iter().map(|(_, t)| (**t).clone())).collect();
-    let converted = convert_with(rt, &all, &InfoAssignment::default(), mctx, true)?;
+    let converted = convert_with(rt, &all, &InfoAssignment::default(), mctx.into_raw(), true)?;
     let (trees, vals) = converted.split_at(ts.len());
     let ids: Vec<_> = filled.iter().map(|&(m, _)| handles::mvar_name(&mut rt.host, m)).collect();
     let (trees, ids, vals) = (tree_array(trees), Obj::array_of(ids.into_iter()), tree_array(vals));
-    super::boundary::lent_cell::<lean_rt::views::CoreState>(s_ref).take_with(rt, |rt, st| {
+    s_ref.take_with(rt, |rt, st| {
         Ok((lean_rt::calls::push_core_info_trees(rt, st, trees.borrow(), ids.borrow(), vals.borrow())?, ()))
     })
 }
