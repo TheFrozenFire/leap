@@ -1,6 +1,7 @@
-import Metalean.Typing.Env.Defs
-import Metalean.Typing.Map
-import LeapRefinement.EndStatement.Syntax
+module
+
+public import Metalean.Typing.Env.Defs
+public import Metalean.Typing.Map
 
 /-!
 # General Environment Homomorphisms (`EnvMap`), Order-Preserving Embeddings (`SigsEmb` / `EnvSub`),
@@ -25,6 +26,8 @@ Key results:
 -/
 
 set_option autoImplicit false
+
+@[expose] public section
 
 open CategoryTheory Metalean
 

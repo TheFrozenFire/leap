@@ -166,21 +166,6 @@ inductive PeelTeleDenotes {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
       ExprDenotes E .all B arenas.nodes arenas.levels ps hnodup Ξ (fun _ => none) v V →
       PeelTeleDenotes E B arenas ps hnodup (bs ++ [.inr (t, v)]) (Ξ.snocLet A V)
 
-/-- Well-formedness of a `LocalTele` under `E`: at each prefix `A[σ]` is a type and a `let`
-has `v[σ] : A[σ]`, with `σ = Ξ.letSubst` at that prefix (§4.1 line 378). -/
-inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
-    {n m : Nat} → LocalTele ζ ℓ n m → Prop where
-  | nil : LocalTeleWF E .nil
-  | snocVar {n m} {Ξ : LocalTele ζ ℓ n m} {A} {u : Level ℓ} :
-      LocalTeleWF E Ξ →
-      E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst : .sort u →
-      LocalTeleWF E (Ξ.snocVar A)
-  | snocLet {n m} {Ξ : LocalTele ζ ℓ n m} {A v} {u : Level ℓ} :
-      LocalTeleWF E Ξ →
-      E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst : .sort u →
-      E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : A.subst Ξ.letSubst →
-      LocalTeleWF E (Ξ.snocLet A v)
-
 /-- Exact domain-by-domain comparison of the `n` returned Π/λ binder domains `doms` (in
 `postArenas`) against the `n` peeled source binders of `Ξ` (`ideas/kernel-end-statement.md` §4.1).
 Each returned domain `d` is read in `postArenas`
