@@ -1463,3 +1463,36 @@ fn an_inductive_check_resolves_spellings_in_its_view() {
     })
     .unwrap();
 }
+
+/// A block that declares `Nat` with a numeral in a constructor type is refused before any of its rows is installed:
+/// whether a literal's expansion mentions the block is decided by the spelling of the block's names, not by what a
+/// context resolves the literal's support names to, which before the block's install is nothing.
+#[test]
+fn a_numeral_in_the_block_declaring_nat_is_an_inductive_occurrence() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let prop = input.t.node(Node::Sort(0));
+    let one = input.t.succ(0);
+    let type_ = input.t.node(Node::Sort(one));
+    let b0 = input.t.node(Node::Bound(0));
+    let pred = input.t.node(Node::Pi(b0, prop));
+    let f_ty = input.t.node(Node::Pi(type_, pred));
+    let f = axiom(&mut input, "F", f_ty);
+    let nat = input.env.name("Nat");
+    let [zero, succ, bad] = ["zero", "succ", "bad"].map(|c| input.env.str_name(nat, c));
+    let nt = input.t.constant(nat, &[]);
+    let st = input.t.node(Node::Pi(nt, nt));
+    let five = input.t.node(Node::Nat(Arc::new(5u32.into())));
+    let premise = input.t.apps(f, &[nt, five]);
+    let bt = input.t.node(Node::Pi(premise, nt));
+    let constructor = |name, ty, fields| Constructor { signature: Signature { name, params: vec![], ty }, fields, unsafe_: false };
+    let result = input.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive {
+            signature: Signature { name: nat, params: vec![], ty: type_ },
+            indices: 0,
+            constructors: vec![constructor(zero, nt, 0), constructor(succ, st, 1), constructor(bad, bt, 1)],
+            unsafe_: false,
+        }],
+    })).and_then(|()| input.flush());
+    assert_eq!(result.map_err(|e| e.to_string()), Err("inductive occurrence in literal expansion".into()));
+}
