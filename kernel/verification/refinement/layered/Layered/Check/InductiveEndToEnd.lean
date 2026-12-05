@@ -1656,9 +1656,9 @@ theorem rowReadsAsC_new_recursor_primary_iota {ζ₀ : Sigs} {E₀ : Env ζ₀} 
 
 /-! ### 4. End-to-End Non-Nested `inductive.add_typed` Soundness -/
 
-/-- Helper: `staticWorld t ev synthetic.Context.LIVE kn` satisfies `WorldOf t ev kn`. -/
+/-- Helper: `staticWorld t ev synthetic.Context.LIVE kn` satisfies `WorldOf t ev synthetic.Context.LIVE kn`. -/
 private theorem worldOf_staticWorld (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) :
-    WorldOf t ev kn (staticWorld t ev synthetic.Context.LIVE kn) :=
+    WorldOf t ev synthetic.Context.LIVE kn (staticWorld t ev synthetic.Context.LIVE kn) :=
   fun _ ht hev hctx hkn => engineWorld_eq_staticWorld ht hev hctx hkn
 
 /-- Helper: any successful call to `inductive.generate_inner` witnesses an `nbe.Engine`
@@ -2184,7 +2184,7 @@ theorem inductive_generate_inner_of_front
   obtain ⟨en0⟩ := generate_inner_exists_engine hgen
   let en2 : nbe.Engine :=
     { en0 with t := inp2.t, env := inp2.env, context := synthetic.Context.LIVE, known := kn }
-  have hW2 : WorldOf inp2.t inp2.env kn (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn) :=
+  have hW2 : WorldOf inp2.t inp2.env synthetic.Context.LIVE kn (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn) :=
     worldOf_staticWorld inp2.t inp2.env kn
   have hEqW2 : engineWorld en2 = staticWorld inp2.t inp2.env synthetic.Context.LIVE kn :=
     hW2 en2 rfl rfl rfl rfl

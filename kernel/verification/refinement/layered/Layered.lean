@@ -36,6 +36,7 @@ import Layered.Check.FreshUniverse
 import Layered.Check.GenerateInner
 import Layered.Check.GenerateInnerFrame
 import Layered.Check.GenerateInnerBasics
+import Layered.Check.GenerateStages
 import Layered.Check.GenerateInnerOk
 import Layered.Check.GenerateNested
 import Layered.Check.InductiveBridge

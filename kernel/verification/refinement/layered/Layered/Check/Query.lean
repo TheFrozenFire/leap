@@ -203,8 +203,8 @@ theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
     (env := inp1.env) hs).1
   obtain ⟨G', Δ, hinv, -, hWe, -, -, -, -, -, hloc, -⟩ :=
-    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hE hK
-      (worldOf_static _ _ _) hNat hst
+    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hE hK (knownOK_live hK)
+      (worldOf_static _ _ _ _) hNat hst
   rw [hWe] at hinv
   obtain ⟨G'', va, vb, hpost, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hinv hdef
   have hnl : ∀ lid, G''.locals Δ.context lid = none := fun lid => by
@@ -1288,8 +1288,8 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
     (env := inp1.env) hs).1
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, hmeta, -⟩ :=
-    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hE hK
-      (worldOf_static _ _ _) hNat hst
+    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hE hK (knownOK_live hK)
+      (worldOf_static _ _ _ _) hNat hst
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [hckt]; exact hlta)
   obtain ⟨tb, htb⟩ := ho.decodes (by rw [hckt]; exact hltb)
   have hnil : List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) (alloc.vec.Vec.new U32).val
