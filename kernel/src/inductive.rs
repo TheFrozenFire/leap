@@ -36,59 +36,150 @@ struct Rec {
 /// Type `e` of a container member copied for a nested occurrence at levels `ls`, its universe parameters `ps` replaced
 /// as stock Lean's `instantiate` replaces them: every sort and constant level argument of `e` is visited, a level
 /// subtree with no replaced parameter stays as it is, and every ancestor of a replaced parameter is rebuilt with stock's
-/// level constructors ([`copy_level`]), even where the rebuilt level equals the original.
-fn copy_levels(t: &mut Terms, e: Expr, ps: &[Name], ls: &[Level]) -> Expr {
-    fn go(t: &mut Terms, e: Expr, ps: &[Name], ls: &[Level], cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+/// level constructors ([`LevelCopy::level`]), even where the rebuilt level equals the original. An occurrence whose
+/// levels do not match the parameters in number is refused.
+fn copy_levels(t: &mut Terms, e: Expr, ps: &[Name], ls: &[Level]) -> Result<Expr> {
+    fn go(t: &mut Terms, e: Expr, copy: &mut LevelCopy<'_>, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
         if let Some(&r) = cache.get(&e) {
             return r;
         }
         let n = match t.nodes[e as usize].clone() {
-            Node::Sort(l) => Node::Sort(copy_level(t, l, ps, ls).0),
+            Node::Sort(l) => Node::Sort(copy.level(t, l).0),
             Node::Const(c, us) => {
                 let mut out = Vec::with_capacity(us.as_slice().len());
                 for &l in us.as_slice() {
-                    out.push(copy_level(t, l, ps, ls).0);
+                    out.push(copy.level(t, l).0);
                 }
                 Node::Const(c, crate::expr_ast::UniverseArgs::new(out))
             }
-            Node::App(a, b) => Node::App(go(t, a, ps, ls, cache), go(t, b, ps, ls, cache)),
-            Node::Pi(a, b) => Node::Pi(go(t, a, ps, ls, cache), go(t, b, ps, ls, cache)),
-            Node::Lam(a, b) => Node::Lam(go(t, a, ps, ls, cache), go(t, b, ps, ls, cache)),
-            Node::Let(a, b, c) => Node::Let(go(t, a, ps, ls, cache), go(t, b, ps, ls, cache), go(t, c, ps, ls, cache)),
-            Node::Proj(n, i, a) => Node::Proj(n, i, go(t, a, ps, ls, cache)),
+            Node::App(a, b) => Node::App(go(t, a, copy, cache), go(t, b, copy, cache)),
+            Node::Pi(a, b) => Node::Pi(go(t, a, copy, cache), go(t, b, copy, cache)),
+            Node::Lam(a, b) => Node::Lam(go(t, a, copy, cache), go(t, b, copy, cache)),
+            Node::Let(a, b, c) => Node::Let(go(t, a, copy, cache), go(t, b, copy, cache), go(t, c, copy, cache)),
+            Node::Proj(n, i, a) => Node::Proj(n, i, go(t, a, copy, cache)),
             n => n,
         };
         let r = if crate::verified_node_eq::same(&t.nodes[e as usize], &n) { e } else { t.node(n) };
         cache.insert(e, r);
         r
     }
-    assert_eq!(ps.len(), ls.len(), "universe substitution arity mismatch");
-    go(t, e, ps, ls, &mut FxHashMap::default())
+    if ps.len() != ls.len() {
+        return Err("nested occurrence's universe levels do not match its container's parameters".into());
+    }
+    // Without parameters no level has a replaced parameter, so every level, and `e`, stays as it is.
+    if ps.is_empty() {
+        return Ok(e);
+    }
+    let mut copy = LevelCopy::new(ps, ls);
+    Ok(go(t, e, &mut copy, &mut FxHashMap::default()))
 }
-/// Level `l` with the universe parameters `ps` replaced by `ls`, and whether it contains a replaced parameter: a
-/// parameter of `ps` is replaced even by itself; a subtree without one is `l` itself; every node above one is rebuilt
-/// from its children's results with `succ`, [`mk_max`] and [`mk_imax`].
-fn copy_level(t: &mut Terms, l: Level, ps: &[Name], ls: &[Level]) -> (Level, bool) {
-    match t.u.levels[l as usize] {
-        Univ::Zero => (l, false),
-        Univ::Param(p) => match ps.iter().position(|&q| q == p) {
-            Some(i) => (ls[i], true),
-            None => (l, false),
-        },
-        Univ::Succ(a) => {
-            let (a, replaced) = copy_level(t, a, ps, ls);
-            if replaced { (t.level(Univ::Succ(a)), true) } else { (l, false) }
+/// The level instantiation of one nested copy ([`copy_levels`]): universe parameters `ps` replaced by `ls`, with the
+/// result of each level and stock's `is_not_zero` of each level remembered, as a level shares its subtrees.
+struct LevelCopy<'a> {
+    ps: &'a [Name],
+    ls: &'a [Level],
+    copied: FxHashMap<Level, (Level, bool)>,
+    not_zero: FxHashMap<Level, bool>,
+}
+impl<'a> LevelCopy<'a> {
+    fn new(ps: &'a [Name], ls: &'a [Level]) -> Self {
+        LevelCopy { ps, ls, copied: FxHashMap::default(), not_zero: FxHashMap::default() }
+    }
+    /// Level `l` with the parameters replaced, and whether it contains a replaced parameter: a parameter of `ps` is
+    /// replaced even by itself; a subtree without one is `l` itself; every node above one is rebuilt from its
+    /// children's results with `succ`, [`LevelCopy::mk_max`] and [`LevelCopy::mk_imax`].
+    fn level(&mut self, t: &mut Terms, l: Level) -> (Level, bool) {
+        if let Some(&r) = self.copied.get(&l) {
+            return r;
         }
-        Univ::Max(a, b) => {
-            let (a, ra) = copy_level(t, a, ps, ls);
-            let (b, rb) = copy_level(t, b, ps, ls);
-            if ra || rb { (mk_max(t, a, b), true) } else { (l, false) }
+        let r = match t.u.levels[l as usize] {
+            Univ::Zero => (l, false),
+            Univ::Param(p) => match self.ps.iter().position(|&q| q == p) {
+                Some(i) => (self.ls[i], true),
+                None => (l, false),
+            },
+            Univ::Succ(a) => {
+                let (a, replaced) = self.level(t, a);
+                if replaced { (t.level(Univ::Succ(a)), true) } else { (l, false) }
+            }
+            Univ::Max(a, b) => {
+                let (a, ra) = self.level(t, a);
+                let (b, rb) = self.level(t, b);
+                if ra || rb { (self.mk_max(t, a, b), true) } else { (l, false) }
+            }
+            Univ::IMax(a, b) => {
+                let (a, ra) = self.level(t, a);
+                let (b, rb) = self.level(t, b);
+                if ra || rb { (self.mk_imax(t, a, b), true) } else { (l, false) }
+            }
+        };
+        self.copied.insert(l, r);
+        r
+    }
+    /// Stock's `is_not_zero`: a successor, a maximum with a non-zero operand, or an `imax` with a non-zero right operand.
+    fn is_not_zero(&mut self, t: &Terms, l: Level) -> bool {
+        if let Some(&r) = self.not_zero.get(&l) {
+            return r;
         }
-        Univ::IMax(a, b) => {
-            let (a, ra) = copy_level(t, a, ps, ls);
-            let (b, rb) = copy_level(t, b, ps, ls);
-            if ra || rb { (mk_imax(t, a, b), true) } else { (l, false) }
+        let r = match t.u.levels[l as usize] {
+            Univ::Succ(_) => true,
+            Univ::Max(a, b) => self.is_not_zero(t, a) || self.is_not_zero(t, b),
+            Univ::IMax(_, b) => self.is_not_zero(t, b),
+            Univ::Zero | Univ::Param(_) => false,
+        };
+        self.not_zero.insert(l, r);
+        r
+    }
+    /// Stock Lean's `mk_max` (`level.cpp`): two numerals give the larger; equal levels the one; a zero operand the
+    /// other; a maximum that has the other operand as an operand itself; two offsets of one base the larger; else
+    /// `max l1 l2`.
+    fn mk_max(&mut self, t: &mut Terms, l1: Level, l2: Level) -> Level {
+        let (b1, k1) = offset(t, l1);
+        let (b2, k2) = offset(t, l2);
+        if is_zero(t, b1) && is_zero(t, b2) {
+            return if k1 >= k2 { l1 } else { l2 };
         }
+        if l1 == l2 {
+            return l1;
+        }
+        if is_zero(t, l1) {
+            return l2;
+        }
+        if is_zero(t, l2) {
+            return l1;
+        }
+        if let Univ::Max(x, y) = t.u.levels[l2 as usize]
+            && (x == l1 || y == l1)
+        {
+            return l2;
+        }
+        if let Univ::Max(x, y) = t.u.levels[l1 as usize]
+            && (x == l2 || y == l2)
+        {
+            return l1;
+        }
+        if b1 == b2 {
+            return if k1 > k2 { l1 } else { l2 };
+        }
+        t.level(Univ::Max(l1, l2))
+    }
+    /// Stock Lean's `mk_imax` (`level.cpp`): `mk_max` when `l2` is not zero; `l2` when it is zero or `l1` is zero or
+    /// one; `l1` when the two are equal; else `imax l1 l2`.
+    fn mk_imax(&mut self, t: &mut Terms, l1: Level, l2: Level) -> Level {
+        if self.is_not_zero(t, l2) {
+            return self.mk_max(t, l1, l2);
+        }
+        if is_zero(t, l2) {
+            return l2;
+        }
+        let (b1, k1) = offset(t, l1);
+        if is_zero(t, b1) && k1 <= 1 {
+            return l2;
+        }
+        if l1 == l2 {
+            return l1;
+        }
+        t.level(Univ::IMax(l1, l2))
     }
 }
 /// `l` as stock's `to_offset`: its base below its outer successors, and their number.
@@ -102,65 +193,6 @@ fn offset(t: &Terms, mut l: Level) -> (Level, u32) {
 }
 fn is_zero(t: &Terms, l: Level) -> bool {
     matches!(t.u.levels[l as usize], Univ::Zero)
-}
-/// Stock's `is_not_zero`: a successor, a maximum with a non-zero operand, or an `imax` with a non-zero right operand.
-fn is_not_zero(t: &Terms, l: Level) -> bool {
-    match t.u.levels[l as usize] {
-        Univ::Succ(_) => true,
-        Univ::Max(a, b) => is_not_zero(t, a) || is_not_zero(t, b),
-        Univ::IMax(_, b) => is_not_zero(t, b),
-        Univ::Zero | Univ::Param(_) => false,
-    }
-}
-/// Stock Lean's `mk_max` (`level.cpp`): two numerals give the larger; equal levels the one; a zero operand the other;
-/// a maximum that has the other operand as an operand itself; two offsets of one base the larger; else `max l1 l2`.
-fn mk_max(t: &mut Terms, l1: Level, l2: Level) -> Level {
-    let (b1, k1) = offset(t, l1);
-    let (b2, k2) = offset(t, l2);
-    if is_zero(t, b1) && is_zero(t, b2) {
-        return if k1 >= k2 { l1 } else { l2 };
-    }
-    if l1 == l2 {
-        return l1;
-    }
-    if is_zero(t, l1) {
-        return l2;
-    }
-    if is_zero(t, l2) {
-        return l1;
-    }
-    if let Univ::Max(x, y) = t.u.levels[l2 as usize]
-        && (x == l1 || y == l1)
-    {
-        return l2;
-    }
-    if let Univ::Max(x, y) = t.u.levels[l1 as usize]
-        && (x == l2 || y == l2)
-    {
-        return l1;
-    }
-    if b1 == b2 {
-        return if k1 > k2 { l1 } else { l2 };
-    }
-    t.level(Univ::Max(l1, l2))
-}
-/// Stock Lean's `mk_imax` (`level.cpp`): `mk_max` when `l2` is not zero; `l2` when it is zero or `l1` is zero or one;
-/// `l1` when the two are equal; else `imax l1 l2`.
-fn mk_imax(t: &mut Terms, l1: Level, l2: Level) -> Level {
-    if is_not_zero(t, l2) {
-        return mk_max(t, l1, l2);
-    }
-    if is_zero(t, l2) {
-        return l2;
-    }
-    let (b1, k1) = offset(t, l1);
-    if is_zero(t, b1) && k1 <= 1 {
-        return l2;
-    }
-    if l1 == l2 {
-        return l1;
-    }
-    t.level(Univ::IMax(l1, l2))
 }
 /// Literal expansions mention global constants even when their syntax is a leaf: whether the name one of `literals`
 /// spells is one of `names`, whatever a context resolves the spelling to.
@@ -2717,7 +2749,7 @@ impl Nested {
         let jf = input.t.constant(j, us);
         let nested = input.t.apps(jf, params);
         self.mapping.push((aux, nested));
-        let mut ty = copy_levels(&mut input.t, jd.ty, &jd.params, us);
+        let mut ty = copy_levels(&mut input.t, jd.ty, &jd.params, us)?;
         ty = self.instantiate_params(input, ty, params)?;
         ty = self.bind(input, ty, false);
         let mut auxctors = Vec::new();
@@ -2806,7 +2838,7 @@ impl Nested {
             .env
             .replace_prefix(cn, j, aux)
             .ok_or("constructor is outside inductive namespace")?;
-        let mut cty = copy_levels(&mut input.t, cd.ty, &cd.params, us);
+        let mut cty = copy_levels(&mut input.t, cd.ty, &cd.params, us)?;
         cty = self.instantiate_params(input, cty, params)?;
         cty = self.bind(input, cty, false);
         let arity = pi_arity(&input.t, cty);
@@ -4741,6 +4773,7 @@ mod group_order_tests {
     #[test]
     fn copy_level_constructors_follow_stock() {
         let mut t = Terms::new();
+        let mut c = LevelCopy::new(&[], &[]);
         let (u, v) = (t.level(Univ::Param(1)), t.level(Univ::Param(2)));
         let one = t.succ(0);
         let two = t.succ(one);
@@ -4751,25 +4784,25 @@ mod group_order_tests {
         let imax_uv = t.level(Univ::IMax(u, v));
         let imax_v_one = t.level(Univ::IMax(v, one));
         // mk_max
-        assert_eq!(mk_max(&mut t, one, two), two, "numerals");
-        assert_eq!(mk_max(&mut t, two, one), two, "numerals");
-        assert_eq!(mk_max(&mut t, u, u), u, "equal");
-        assert_eq!(mk_max(&mut t, 0, u), u, "zero left");
-        assert_eq!(mk_max(&mut t, u, 0), u, "zero right");
-        assert_eq!(mk_max(&mut t, u, max_uv), max_uv, "in the right maximum");
-        assert_eq!(mk_max(&mut t, max_vu, u), max_vu, "in the left maximum");
-        assert_eq!(mk_max(&mut t, su, ssu), ssu, "offsets of one base");
-        assert_eq!(mk_max(&mut t, ssu, u), ssu, "offsets of one base");
+        assert_eq!(c.mk_max(&mut t, one, two), two, "numerals");
+        assert_eq!(c.mk_max(&mut t, two, one), two, "numerals");
+        assert_eq!(c.mk_max(&mut t, u, u), u, "equal");
+        assert_eq!(c.mk_max(&mut t, 0, u), u, "zero left");
+        assert_eq!(c.mk_max(&mut t, u, 0), u, "zero right");
+        assert_eq!(c.mk_max(&mut t, u, max_uv), max_uv, "in the right maximum");
+        assert_eq!(c.mk_max(&mut t, max_vu, u), max_vu, "in the left maximum");
+        assert_eq!(c.mk_max(&mut t, su, ssu), ssu, "offsets of one base");
+        assert_eq!(c.mk_max(&mut t, ssu, u), ssu, "offsets of one base");
         let raw = t.level(Univ::Max(u, v));
-        assert_eq!(mk_max(&mut t, u, v), raw, "else");
+        assert_eq!(c.mk_max(&mut t, u, v), raw, "else");
         // mk_imax
-        assert_eq!(mk_imax(&mut t, u, su), mk_max(&mut t, u, su), "successor right");
-        assert_eq!(mk_imax(&mut t, u, imax_v_one), mk_max(&mut t, u, imax_v_one), "imax with a non-zero right");
-        assert_eq!(mk_imax(&mut t, u, 0), 0, "zero right");
-        assert_eq!(mk_imax(&mut t, 0, v), v, "zero left");
-        assert_eq!(mk_imax(&mut t, one, v), v, "one left");
-        assert_eq!(mk_imax(&mut t, v, v), v, "equal");
-        assert_eq!(mk_imax(&mut t, u, v), imax_uv, "else");
+        assert_eq!(c.mk_imax(&mut t, u, su), c.mk_max(&mut t, u, su), "successor right");
+        assert_eq!(c.mk_imax(&mut t, u, imax_v_one), c.mk_max(&mut t, u, imax_v_one), "imax with a non-zero right");
+        assert_eq!(c.mk_imax(&mut t, u, 0), 0, "zero right");
+        assert_eq!(c.mk_imax(&mut t, 0, v), v, "zero left");
+        assert_eq!(c.mk_imax(&mut t, one, v), v, "one left");
+        assert_eq!(c.mk_imax(&mut t, v, v), v, "equal");
+        assert_eq!(c.mk_imax(&mut t, u, v), imax_uv, "else");
     }
 
     /// A level subtree with no replaced parameter stays as it is, a raw `max 0 0` included; a parameter replaced by
@@ -4779,11 +4812,13 @@ mod group_order_tests {
         let mut t = Terms::new();
         let (u, w) = (t.level(Univ::Param(1)), t.level(Univ::Param(3)));
         let raw = t.level(Univ::Max(0, 0));
-        assert_eq!(copy_level(&mut t, raw, &[1], &[0]), (raw, false));
-        assert_eq!(copy_level(&mut t, w, &[1], &[0]), (w, false));
+        let mut to_zero = LevelCopy::new(&[1], &[0]);
+        assert_eq!(to_zero.level(&mut t, raw), (raw, false));
+        assert_eq!(to_zero.level(&mut t, w), (w, false));
         let max_uu = t.level(Univ::Max(u, u));
-        assert_eq!(copy_level(&mut t, max_uu, &[1], &[u]), (u, true));
+        assert_eq!(LevelCopy::new(&[1], &[u]).level(&mut t, max_uu), (u, true));
         let max_raw_u = t.level(Univ::Max(raw, u));
-        assert_eq!(copy_level(&mut t, max_raw_u, &[1], &[0]), (raw, true));
+        assert_eq!(to_zero.level(&mut t, max_raw_u), (raw, true));
+        assert!(copy_levels(&mut t, 0, &[1], &[]).is_err(), "a level count other than the parameters'");
     }
 }
