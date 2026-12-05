@@ -22,33 +22,57 @@ namespace Leap.ImageTheory
 
 open Leap.SessionTheory Leap.ModuleTheory Metalean Metalean.Checker.Value Layered.Check
 
+/-- A selected source node of a file acquisition: its source cut and its certified presentation
+from the private seed. -/
+structure SourceNode where
+  cut : ModuleCut Nat
+  presentation : ModuleCut Nat
+
 /-- The selection's data at the initial bases. -/
 structure ImageSelection where
   /-- The producer's cut at the freeze a thaw base thaws. -/
   producer : ModuleCut Nat → ModuleCut Nat
-  /-- The cuts of the selected source nodes of a file base. -/
-  nodes : ModuleCut Nat → List (ModuleCut Nat)
+  /-- The selected source nodes of a file base, the representative first. -/
+  nodes : ModuleCut Nat → List SourceNode
   /-- The terminal cut of the representative's virtual chain of a file base. -/
   terminal : ModuleCut Nat → ModuleCut Nat
-  /-- The certified presentation from the private seed of a selected source cut. -/
-  presentation : ModuleCut Nat → ModuleCut Nat
   /-- The encoding of a source's capture cells into a file base's virtual chain. -/
   encode : ModuleCut Nat → Cells Nat → Cells Nat
 
-/-- An axiom occurrence and its image: the image's head is the mapped head and its type is the
-mapped type. -/
+/-- An axiom occurrence and its image: the source occurrence holds an axiom head, the image holds
+the mapped head, and its type is the mapped type. -/
 def AxiomImage {Ws W : TWorld} (ρ : HeadRen Ws.ζ W.ζ) (o o' : Placement) : Prop :=
-  ∀ nl (η : Head Ws.ζ (.const .axiom nl)), Ws.coord o = some (.const .axiom nl η) →
+  ∃ (nl : Nat) (η : Head Ws.ζ (.const .axiom nl)), Ws.coord o = some (.const .axiom nl η) ∧
     W.coord o' = some (.const .axiom nl (ρ.apply η)) ∧
     (W.E.get (ρ.apply η)).constType = (Ws.E.get η).constType.mapHead ρ
 
-/-- The ledgers of a source cut and a file base correspond under the placement and head map: every
-safe axiom of either has its counterpart in the other at the placed occurrence, with the mapped head
-and type. -/
-def LedgerImageEq (C : CaptureData Nat) (place : Placement → Placement) {Ws W : TWorld}
+/-- The reads of an axiom's type at its introducing capture and of its image's at its own: the
+image's tree is the relocated tree, and every operand and spelling of the source tree resolved at
+the source's introducing capture is resolved at the image's to the placed occurrence (X1 (ii)). -/
+def AxiomReadsPlaced (C : CaptureData Nat) (place : Placement → Placement) (reloc : Reloc)
+    (a a' : ModuleAxiom) : Prop :=
+  TreePlaced (C.capture a.occ a.site).cells (C.capture a'.occ a'.site).cells reloc a.row.ty ∧
+  RefsPlacedAt place reloc (capAt id C a.intro a.occ a.site) (capAt id C a'.intro a'.occ a'.site)
+    (TreeDeclOperand (C.capture a.occ a.site).cells a.row.ty)
+    (TreeSpelling (C.capture a.occ a.site).cells a.row.ty)
+
+/-- The ledgers of a source cut and a file base correspond under the placement, relocation and head
+map: every safe axiom of either has its counterpart in the other at the placed occurrence, with the
+mapped head and type, and its type read at the two introducing captures as placed. -/
+def LedgerImageEq (C : CaptureData Nat) (place : Placement → Placement) (reloc : Reloc) {Ws W : TWorld}
     (ρ : HeadRen Ws.ζ W.ζ) (hS h : ModuleCut Nat) : Prop :=
-  (∀ a ∈ hS.safeAxioms C, ∃ a' ∈ h.safeAxioms C, a'.occ = place a.occ ∧ AxiomImage ρ a.occ a'.occ) ∧
-  (∀ a' ∈ h.safeAxioms C, ∃ a ∈ hS.safeAxioms C, a'.occ = place a.occ ∧ AxiomImage ρ a.occ a'.occ)
+  (∀ a ∈ hS.safeAxioms C, ∃ a' ∈ h.safeAxioms C, a'.occ = place a.occ ∧ AxiomImage ρ a.occ a'.occ ∧
+    AxiomReadsPlaced C place reloc a a') ∧
+  (∀ a' ∈ h.safeAxioms C, ∃ a ∈ hS.safeAxioms C, a'.occ = place a.occ ∧ AxiomImage ρ a.occ a'.occ ∧
+    AxiomReadsPlaced C place reloc a a')
+
+/-- The ledger correspondence is one to one on occurrences when the receiver's axiom occurrences are
+distinct: a source axiom has exactly one counterpart. -/
+theorem LedgerImageEq.unique {C : CaptureData Nat} {place : Placement → Placement} {h : ModuleCut Nat}
+    (nodup : ((h.safeAxioms C).map (·.occ)).Nodup) {a : ModuleAxiom} {a₁ a₂ : ModuleAxiom}
+    (h₁ : a₁ ∈ h.safeAxioms C) (h₂ : a₂ ∈ h.safeAxioms C) (o₁ : a₁.occ = place a.occ)
+    (o₂ : a₂.occ = place a.occ) : a₁ = a₂ :=
+  List.inj_on_of_nodup_map nodup h₁ h₂ (o₁.trans o₂.symm)
 
 /-- The source's selected certified presentation `p` from the private seed: a cut of the diagram
 rooted at a fresh cut whose world is the source's endpoint. Its prefixes are cuts of the diagram,
@@ -77,7 +101,7 @@ structure FilePlacement (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
   map : WMor Ws W place
   ontoHeads : ∀ sig (η : Head W.ζ sig), ∃ ηs : Head Ws.ζ sig, map.ρ.apply ηs = η
   roles : ∀ r ∈ hS.rows id, W.coord (place r.occ) = (Ws.coord r.occ).map (roleCoordMapHead map.ρ)
-  ledger : LedgerImageEq C place map.ρ hS h
+  ledger : LedgerImageEq C place reloc map.ρ hS h
   chain : CertifiedPrefixesAt D presentation Ws
 
 /-- The row correspondence of a file placement is a bijection when the placements of each cut are
@@ -111,11 +135,11 @@ noncomputable def ImageBase (C : CaptureData Nat) (O : Origins Nat) (sel : Image
     match h, hh with
     | .fileBase e a rs, hh =>
       let h : ModuleCut Nat := .fileBase e a rs
-      (∀ hS ∈ sel.nodes h, ∃ hhS : D.inDom hS,
-        Nonempty (FilePlacement C O D hS (sel.presentation hS) h (D.world hS hhS) (D.world h hh))) ∧
-      (∃ rep rest, sel.nodes h = rep :: rest ∧ ∃ hhR : D.inDom rep,
-        ∃ p : FilePlacement C O D rep (sel.presentation rep) h (D.world rep hhR) (D.world h hh),
-          VirtualOf id C (sel.encode h) p.place (sel.presentation rep) (sel.terminal h)) ∧
+      (∀ n ∈ sel.nodes h, ∃ hhS : D.inDom n.cut,
+        Nonempty (FilePlacement C O D n.cut n.presentation h (D.world n.cut hhS) (D.world h hh))) ∧
+      (∃ rep rest, sel.nodes h = rep :: rest ∧ ∃ hhR : D.inDom rep.cut,
+        ∃ p : FilePlacement C O D rep.cut rep.presentation h (D.world rep.cut hhR) (D.world h hh),
+          VirtualOf id C (sel.encode h) p.place rep.presentation (sel.terminal h)) ∧
       ∃ hv : D.inDom (sel.terminal h), D.world h hh = (D.world _ hv).reseed ∧
         RowsAgree id (sel.terminal h) h ∧ ∀ a, a ∈ h.safeAxioms C ↔ a ∈ (sel.terminal h).safeAxioms C
     | .thawBase e t f i rs, hh =>
@@ -248,13 +272,13 @@ theorem file_world {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel
     {e a : Nat} {rs : List (PlacedRow Nat)} (fresh : ¬ D.inDom (.fileBase e a rs))
     (hv : D.inDom (sel.terminal (.fileBase e a rs)))
     (rows : RowsAgree id (sel.terminal (.fileBase e a rs)) (.fileBase e a rs))
-    (placed : ∀ hS ∈ sel.nodes (.fileBase e a rs), ∃ hhS : D.inDom hS,
-      Nonempty (FilePlacement C O D hS (sel.presentation hS) (.fileBase e a rs) (D.world hS hhS)
+    (placed : ∀ n ∈ sel.nodes (.fileBase e a rs), ∃ hhS : D.inDom n.cut,
+      Nonempty (FilePlacement C O D n.cut n.presentation (.fileBase e a rs) (D.world n.cut hhS)
         (D.world _ hv).reseed))
-    (representative : ∃ rep rest, sel.nodes (.fileBase e a rs) = rep :: rest ∧ ∃ hhR : D.inDom rep,
-      ∃ p : FilePlacement C O D rep (sel.presentation rep) (.fileBase e a rs) (D.world rep hhR)
+    (representative : ∃ rep rest, sel.nodes (.fileBase e a rs) = rep :: rest ∧ ∃ hhR : D.inDom rep.cut,
+      ∃ p : FilePlacement C O D rep.cut rep.presentation (.fileBase e a rs) (D.world rep.cut hhR)
         (D.world _ hv).reseed,
-        VirtualOf id C (sel.encode (.fileBase e a rs)) p.place (sel.presentation rep)
+        VirtualOf id C (sel.encode (.fileBase e a rs)) p.place rep.presentation
           (sel.terminal (.fileBase e a rs)))
     (axioms : ∀ x, x ∈ (ModuleCut.fileBase e a rs).safeAxioms C ↔
       x ∈ (sel.terminal (.fileBase e a rs)).safeAxioms C)
