@@ -1944,4 +1944,37 @@ theorem section_bytes_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
   simp only [hget', Std.bind_ok]
   exact data_bytes_loaded mapped all hobs range (by rw [hen, hst]; omega) hle
 
+/-- The little-endian number of a list of bytes. -/
+def leValue : List (BitVec 8) → Nat
+  | [] => 0
+  | b :: l => b.toNat + 256 * leValue l
+
+theorem pow_bytes_succ (n : Nat) : 2 ^ (8 * (n + 1)) = 2 ^ (8 * n) * 256 := by
+  rw [Nat.mul_succ, Nat.pow_add]
+
+theorem leValue_lt : ∀ l : List (BitVec 8), leValue l < 2 ^ (8 * l.length)
+  | [] => by simp [leValue]
+  | b :: l => by
+    have ih := leValue_lt l
+    have hb : b.toNat < 256 := b.isLt
+    rw [List.length_cons, pow_bytes_succ]
+    unfold leValue
+    omega
+
+theorem fromLEBytes_toNat : ∀ l : List (BitVec 8), (BitVec.fromLEBytes l).toNat = leValue l
+  | [] => by simp [BitVec.fromLEBytes, leValue]
+  | b :: l => by
+    have ih := fromLEBytes_toNat l
+    have hl := leValue_lt l
+    have hb : b.toNat < 256 := b.isLt
+    have e := pow_bytes_succ l.length
+    rw [BitVec.fromLEBytes, BitVec.toNat_or, BitVec.toNat_shiftLeft, BitVec.toNat_setWidth,
+      BitVec.toNat_setWidth, ih, List.length_cons, e]
+    have h1 : b.toNat < 2 ^ (8 * l.length) * 256 := by omega
+    have h2 : leValue l < 2 ^ (8 * l.length) * 256 := by omega
+    have h3 : leValue l <<< 8 < 2 ^ (8 * l.length) * 256 := by rw [Nat.shiftLeft_eq]; omega
+    rw [Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2, Nat.mod_eq_of_lt h3, or_shl_add _ _ _ (by omega)]
+    show _ = b.toNat + 256 * leValue l
+    omega
+
 end Leap.Image
