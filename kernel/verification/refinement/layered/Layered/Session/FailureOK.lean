@@ -95,165 +95,23 @@ theorem QuotePost.atState {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : 
   ⟨Inv.atState st h.inv, OuterOK.atState st h.outer, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.locals,
     rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown⟩
 
-/-- What reading a pending diagnostic back needs of the engine's quoting and of building the message: run at a
-restored state over a payload that reads there, each extends the engine, and a refusal it returns carries a
-payload of its own. -/
+/-- What reading a pending diagnostic back uses of the engine: quoting a value, and evaluating a recorded type. Each
+is its contract with the receipt on refusal: `quote` as `QuoteSpec` states it, and `ty_value` as `TyValueSpec` does
+in the engine's world. -/
 structure ReadbackSpecs (rows : U32 → Option env.Decl) : Prop where
-  quote : ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 nbe.Failure},
-    Inv (engineWorld en) G Δ en → OuterOK rows en → ValAt G Δ (EngineRd en) en.d v →
-    nbe.Engine.quote en v = Result.ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f
-  build : ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {kind : nbe.diagnostic.DiagnosticKind}
-    {r : core.result.Result (error_ast.Error error.Diagnostic) nbe.Failure},
-    Inv (engineWorld en) G Δ en → OuterOK rows en → KindAt G Δ (EngineRd en) (fun e => e.val < Leap.EndStatement.arenaLen en.t.scope.nodes) en.d kind →
-    nbe.diagnostic.build_diagnostic en kind = Result.ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f
-
-/-- The binder loop of `exception` (`diagnostic.rs:296-325`): at each recorded binder it restores the binder's
-state; while the message builds it quotes the domain there, and once a refusal has replaced the message it records
-the binder on that refusal. -/
-theorem exception_binders_frame {rows : U32 → Option env.Decl} (hs : ReadbackSpecs rows) {Δ : Ctx}
-    {en : nbe.Engine} (ds saved : nbe.diagnostic.DiagnosticState) (e : env.Environment) (c : synthetic.Context)
-    (sn : Slice expr_ast.Node) (sm : Slice scope_backend.Meta) (e1 : env.Environment) (c1 : synthetic.Context)
-    (sn2 : Slice expr_ast.Node) (sm2 : Slice scope_backend.Meta) (e2 : env.Environment) (c2 : synthetic.Context) :
-    ∀ (iter : alloc.vec.into_iter.IntoIter (nbe.diagnostic.DiagnosticState × nbe.V × Option U32))
-      (engine : nbe.Engine) (result : core.result.Result (error_ast.Error error.Diagnostic) nbe.Failure) out,
-      nbe.diagnostic.exception_loop0_loop0 iter engine ds saved result e c sn sm e1 c1 sn2 sm2 e2 c2 =
-        Result.ok out →
-      ∀ G0 G, QuotePost rows G0 Δ en (ctl (stateOf en) engine) G →
-        (∀ b ∈ iter.val, ValAt G Δ (EngineRd engine) b.1.d b.2.1) →
-        (∀ f, result = .Err f → FailureAt G Δ engine f) →
-        ∃ G', QuotePost rows G0 Δ en (ctl (stateOf en) out.1) G' ∧
-          ∀ f, out.2 = .Err f → FailureAt G' Δ out.1 f := by
-  partial_induct nbe.diagnostic.exception_loop0_loop0
-  intro loop ih iter engine result out h G0 G hqp hbs hres
-  obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  rcases intoIter_next hn with ⟨rfl, -⟩ | ⟨⟨st, dom, binder⟩, rfl, he⟩
-  · cases Result.ok_injective h
-    exact ⟨G, hqp, hres⟩
-  · simp only at h
-    obtain ⟨engine1, hr1, h⟩ := bind_eq_ok h
-    cases restore_eq hr1
-    have hb0 : ValAt G Δ (EngineRd engine) st.d dom := hbs (st, dom, binder) (by rw [he]; exact .head _)
-    have hinvS : Inv (engineWorld (ctl st engine)) G Δ (ctl st engine) := by
-      have := Inv.atState (en := ctl (stateOf en) engine) st hqp.inv
-      exact this
-    have hoS : OuterOK rows (ctl st engine) := by
-      have := OuterOK.atState (en := ctl (stateOf en) engine) st hqp.outer
-      exact this
-    obtain ⟨⟨e3, iter2, result1⟩, hstep, hrec⟩ := bind_eq_ok h
-    have key : ∃ G1, QuotePost rows G Δ (ctl st engine) e3 G1 ∧ iter2 = iter1 ∧
-        ∀ f, result1 = .Err f → FailureAt G1 Δ e3 f := by
-      cases result with
-      | Ok error1 =>
-        obtain ⟨⟨o1, back⟩, -, hstep⟩ := bind_eq_ok hstep
-        obtain ⟨⟨engine2, r⟩, hq, hstep⟩ := bind_eq_ok hstep
-        cases Result.ok_injective hstep
-        split at hq
-        · obtain ⟨⟨r1, engine3⟩, hquote, hq⟩ := bind_eq_ok hq
-          obtain ⟨G1, hp, hf⟩ := hs.quote hinvS hoS hb0 hquote
-          cases r1 with
-          | Ok ty =>
-            iterate 3 obtain ⟨_, _, hq⟩ := bind_eq_ok hq
-            cases Result.ok_injective hq
-            exact ⟨G1, hp, rfl, fun f hf' => by cases hf'⟩
-          | Err failure =>
-            cases Result.ok_injective hq
-            exact ⟨G1, hp, rfl, fun f hf' => by cases hf'; exact hf _ rfl⟩
-        · cases Result.ok_injective hq
-          exact ⟨G, QuotePost.refl hinvS hoS, rfl, fun f hf' => by cases hf'⟩
-      | Err failure =>
-        obtain ⟨failure1, hbf, hstep⟩ := bind_eq_ok hstep
-        have hf1 := binder_failure_failureOK (en := ctl st engine) (hres failure rfl) hb0 hbf
-        cases binder with
-        | none =>
-          cases Result.ok_injective hstep
-          exact ⟨G, QuotePost.refl hinvS hoS, rfl, fun f hf' => by cases hf'; exact hf1⟩
-        | some binder1 =>
-          obtain ⟨failure2, hsb, hstep⟩ := bind_eq_ok hstep
-          cases Result.ok_injective hstep
-          exact ⟨G, QuotePost.refl hinvS hoS, rfl, fun f hf' => by cases hf'; exact source_binder_failureOK hf1 hsb⟩
-    obtain ⟨G1, hp, rfl, hf1⟩ := key
-    have hqp1 : QuotePost rows G0 Δ en (ctl (stateOf en) e3) G1 := by
-      have := QuotePost.atState (en := ctl st engine) (stateOf en) hp
-      exact hqp.trans this
-    exact ih _ e3 result1 out hrec G0 G1 hqp1
-      (fun b hb => ValAt.mono hp.ext hp.ghost (hbs b (by rw [he]; exact .tail _ hb))) hf1
-
-/-- `exception` (`diagnostic.rs:285-334`) on a refusal whose payload reads where it was recorded: it builds the
-message at the recorded state, records the binders, restores the engine's own state, and starts over on a
-replacement refusal. The engine it returns extends the one it was given. -/
-theorem exception_frame {rows : U32 → Option env.Decl} (hs : ReadbackSpecs rows) {Δ : Ctx} :
-    ∀ (e : nbe.Engine) (f : nbe.Failure) (e1 : env.Environment) (c : synthetic.Context) out,
-      nbe.diagnostic.exception_loop0 e f e1 c = Result.ok out →
-      ∀ G, Inv (engineWorld e) G Δ e → OuterOK rows e → FailureAt G Δ e f →
-        ∃ G', QuotePost rows G Δ e out.2 G' := by
-  partial_induct nbe.diagnostic.exception_loop0
-  intro loop ih e f e1 c out h G hinv ho hf
-  obtain ⟨sres, hsres, h⟩ := bind_eq_ok h
-  cases f with
-  | Error err =>
-    cases Result.ok_injective hsres
-    cases Result.ok_injective h
-    exact ⟨G, .refl hinv ho⟩
-  | Diagnostic p =>
-    simp only at hsres
-    obtain ⟨saved, hsv, hsres⟩ := bind_eq_ok hsres
-    cases state_eq hsv
-    obtain ⟨engine, hre, hsres⟩ := bind_eq_ok hsres
-    cases restore_eq hre
-    obtain ⟨⟨result, engine1⟩, hb, hsres⟩ := bind_eq_ok hsres
-    obtain ⟨G1, hp1, hr1⟩ := hs.build (Inv.atState p.state hinv) (OuterOK.atState p.state ho) hf.1 hb
-    obtain ⟨iter, hit, hsres⟩ := bind_eq_ok hsres
-    have hiv : iter.val = p.binders.val := by
-      unfold alloc.vec.IntoIteratorVec.into_iter at hit
-      cases Result.ok_injective hit
-      rfl
-    obtain ⟨⟨e2, result1⟩, hloop, hsres⟩ := bind_eq_ok hsres
-    obtain ⟨engine2, hre2, hsres⟩ := bind_eq_ok hsres
-    cases restore_eq hre2
-    have hqp1 : QuotePost rows G Δ e (ctl (stateOf e) engine1) G1 := by
-      have := QuotePost.atState (en := ctl p.state e) (stateOf e) hp1
-      exact this
-    obtain ⟨G2, hqp2, hf2⟩ := exception_binders_frame hs (en := e) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop G G1 hqp1
-      (fun b hb => ValAt.mono hp1.ext hp1.ghost (hf.2 b (by rw [← hiv]; exact hb))) hr1
-    cases result1 with
-    | Ok error1 =>
-      cases Result.ok_injective hsres
-      cases Result.ok_injective h
-      exact ⟨G2, hqp2⟩
-    | Err next =>
-      cases Result.ok_injective hsres
-      obtain ⟨G3, hqp3⟩ := ih _ _ _ _ _ h G2 hqp2.inv hqp2.outer (hf2 next rfl)
-      exact ⟨G3, hqp2.trans hqp3⟩
-
-/-- `verdict` (`diagnostic.rs`) on a refusal: with a native verdict already wanted it returns the engine as it is;
-otherwise it reads the refusal back. Either way the engine it returns extends the one it was given. -/
-theorem verdict_frame {rows : U32 → Option env.Decl} (hs : ReadbackSpecs rows) {G : Ghost} {Δ : Ctx}
-    {en en' : nbe.Engine} {T : Type} {f : nbe.Failure} {r : core.result.Result T (error_ast.Error error.Diagnostic)}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hf : FailureAt G Δ en f)
-    (h : nbe.diagnostic.verdict en (.Err f) = Result.ok (r, en')) : ∃ G', QuotePost rows G Δ en en' G' := by
-  unfold nbe.diagnostic.verdict at h
-  obtain ⟨o, ho', h⟩ := bind_eq_ok h
-  dsimp only at h
-  split at h
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact ⟨G, .refl hinv ho⟩
-  · obtain ⟨⟨error1, engine1⟩, hex, h⟩ := bind_eq_ok h
-    unfold nbe.diagnostic.exception at hex
-    obtain ⟨G', hp⟩ := exception_frame hs en f _ _ _ hex G hinv ho hf
-    obtain ⟨⟨o1, back⟩, -, h⟩ := bind_eq_ok h
-    cases o1 with
-    | none =>
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      exact ⟨G', hp⟩
-    | some lctx =>
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      exact ⟨G', hp⟩
+  quote : ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
+    (G.handles.val v).Allows Δ → nbe.Engine.quote en v = Result.ok (r, en') →
+    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧ QuoteClean en' G' Δ (fun W S F => CleanVal W S F a) r ∧
+      ∀ f, r = .Err f → FailureAt G' Δ en' f
+  tyValue : ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty} {tc : TyCode}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv (engineWorld en) G Δ en → TyRep (EngineRd en) t tc → tc.Below en.d.val → tyAllows G.handles Δ t →
+    nbe.Engine.ty_value en t = Result.ok (r, en') →
+    ∃ G', EnginePost (engineWorld en) G Δ en en' G' ∧
+      (∀ v, r = .Ok v → ∃ b, ReadsVal (EngineRd en') v b ∧ ScopedBy (fun k => tc.Below k) b ∧
+        UsableBy (tyOrigin (engineWorld en) Δ G.handles t) (G'.handles.val v)) ∧
+      ∀ f, r = .Err f → FailureIn (engineWorld en) G' Δ en' f
 
 end Layered.Session

@@ -170,4 +170,18 @@ theorem FailureIn.under_exit {W : World} {G : Ghost} {Δ : Ctx} {en' en2 : nbe.E
     (h : nbe.diagnostic.Engine.binder_failure en' f0 dom = Result.ok f) : FailureIn W G Δ en' f :=
   binder_failure_failureOK (by rw [hRd]; exact hf0) hdom h
 
+/-- A refusal over a source term the engine read (`infer_compound` on a projection it cannot type, `nbe.rs`): the
+environment is the call's, read at the call's depth, and the term is a node of the world. -/
+theorem source_failureIn {W : World} {G G1 : Ghost} {Δ : Ctx} {en en1 : nbe.Engine} {vw : nbe.View}
+    {env1 : nbe.EnvId} {e : U32} {σ : CEnv} {n : expr_ast.Node} {msg : error_ast.Error error.Diagnostic}
+    {f : nbe.Failure} (hinv : Inv W G Δ en) (hrep : EnvRep (EngineRd en) env1 σ) (hb : σ.Below en.d.val)
+    (ha : (G.handles.env env1).Allows Δ) (hvw : nbe.Engine.view en = Result.ok vw)
+    (hn : nbe.View.node vw e = Result.ok n) (hp : EnginePost W G Δ en en1 G1)
+    (h : nbe.diagnostic.Engine.diagnostic en1 (.InvalidProj (.Source env1 e) msg) = Result.ok f) :
+    FailureIn W G1 Δ en1 f := by
+  refine diagnostic_failureOK ?_ h
+  simp only [KindAt, ExprAt]
+  exact ⟨EnvAt.mono hp.ext hp.ghost (by rw [hp.sameD]; exact ⟨σ, hrep, hb, ha⟩),
+    by rw [hinv.world.node vw e n hvw hn]; rfl⟩
+
 end Layered.Nbe.Physical
