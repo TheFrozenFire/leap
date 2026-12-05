@@ -1,5 +1,6 @@
 import Layered.Check.CheckSoundness
 import Layered.Check.GenerateNested
+import Layered.Check.GenerateInnerOk
 
 /-!
 # `check_block` on a Nested Block
@@ -18,14 +19,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
-
-/-- Native authorization reads the environment only through its declarations, its checking cache and
-its name tables. -/
-def AuthorizedEnvCongr : Prop :=
-  ∀ (t : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
-    ev'.decls = ev.decls → ev'.checking_cache = ev.checking_cache → ev'.names = ev.names →
-    ev'.name_map = ev.name_map → ev'.name_keys = ev.name_keys → ev'.name_intern = ev.name_intern →
-    (NativeMatch t ev' ctx n ↔ NativeMatch t ev ctx n)
 
 /-- The nested pass of `generate_nested` on a block it finds nested occurrences in
 (`inductive.rs:2120-2170`, `2886-2905`): on a safe block whose formers and constructors are closed and

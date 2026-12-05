@@ -1,8 +1,8 @@
 import Layered.Check.SuppliedRecs
 import Layered.Check.RecursorDeclarations
 import Layered.Check.MinorPremise
-import Layered.Check.GenerateInnerOk
-import Layered.Check.NestedRestore
+import Layered.Check.GenerateInnerBasics
+import Layered.Check.NestedRestoreBasics
 import Layered.Check.ParamsWithin
 
 /-!

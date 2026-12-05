@@ -2,6 +2,7 @@ import Layered.Builtins.Validate
 import Layered.Check.AddTyped
 import Layered.Check.ArenaShrink
 import Layered.Check.BuiltinsValidateFrame
+import Layered.Check.CheckBlockBasics
 import Layered.Check.CheckBlock
 import Layered.Check.CheckBlockNested
 import Layered.Check.CheckLevels
@@ -34,6 +35,7 @@ import Layered.Check.FreshEngine
 import Layered.Check.FreshUniverse
 import Layered.Check.GenerateInner
 import Layered.Check.GenerateInnerFrame
+import Layered.Check.GenerateInnerBasics
 import Layered.Check.GenerateInnerOk
 import Layered.Check.GenerateNested
 import Layered.Check.InductiveBridge
@@ -67,6 +69,7 @@ import Layered.Check.NdjsonReadSound
 import Layered.Check.NdjsonRecords
 import Layered.Check.NdjsonTables
 import Layered.Check.NdjsonTrace
+import Layered.Check.NestedRestoreBasics
 import Layered.Check.NestedRestore
 import Layered.Check.NestedSetSupported
 import Layered.Check.ParamsWithin
