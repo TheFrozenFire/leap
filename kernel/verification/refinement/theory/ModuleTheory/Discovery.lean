@@ -108,7 +108,7 @@ theorem _root_.Leap.SessionTheory.DExpr.instTerms_mapHead (f : Hd → He)
 /-- Relocate a catalogue entry's former and sibling placements, and rename
 the declaration labels in the sibling constructor trees. -/
 def _root_.Leap.SessionTheory.ContainerAt.mapHead (φ : Placement → Placement) (f : Hd → He)
-    (ci : ContainerAt Hd) : ContainerAt He where
+    (ci : ContainerAt Hd Placement) : ContainerAt He Placement where
   occ := φ ci.occ
   sortIdx := ci.sortIdx
   nsorts := ci.nsorts
@@ -119,14 +119,14 @@ def _root_.Leap.SessionTheory.ContainerAt.mapHead (φ : Placement → Placement)
   siblingCtors := ci.siblingCtors.map (List.map (DExpr.mapHead f))
 
 def _root_.Leap.SessionTheory.AuxKeyAt.mapHead (φ : Placement → Placement) (f : Hd → He)
-    (key : AuxKeyAt Hd) : AuxKeyAt He where
+    (key : AuxKeyAt Hd Placement) : AuxKeyAt He Placement where
   containerOcc := φ key.containerOcc
   containerSort := key.containerSort
   rawLevels := key.rawLevels
   abstractedParams := key.abstractedParams.map (DExpr.mapHead f)
 
 def _root_.Leap.SessionTheory.AuxEntryAt.mapHead (φ : Placement → Placement) (f : Hd → He)
-    (entry : AuxEntryAt Hd) : AuxEntryAt He where
+    (entry : AuxEntryAt Hd Placement) : AuxEntryAt He Placement where
   key := entry.key.mapHead φ f
   specializedCtorBodies := entry.specializedCtorBodies.map (DExpr.mapHead f)
 
@@ -141,7 +141,7 @@ private theorem forall₂_map {α β γ δ : Type} {P : α → β → Prop} {Q :
 /-- Sibling constructor specialization commutes with the declaration placement
 and retains the structural universe copy at the same parameters. -/
 theorem siblings_mapHead (φ : Placement → Placement) (f : Hd → He) {ls : List RawUniv}
-    {ci : ContainerAt Hd} {args : List (DExpr Hd)} {entries : List (AuxEntryAt Hd)}
+    {ci : ContainerAt Hd Placement} {args : List (DExpr Hd)} {entries : List (AuxEntryAt Hd Placement)}
     (source : SiblingsAt ls ci args entries) :
     SiblingsAt ls (ci.mapHead φ f) (args.map (DExpr.mapHead f)) (entries.map (AuxEntryAt.mapHead φ f)) := by
   obtain ⟨siblings, constructors, count, source⟩ := source
@@ -182,11 +182,11 @@ theorem _root_.Leap.SessionTheory.DExpr.Mentions.mapHead_iff (f : Hd → He)
 also transports an absent container. The guard equations preserve both hits
 and misses on the tested arguments. -/
 theorem containerHit_mapHead_iff (φ : Placement → Placement) (f : Hd → He)
-    {containers : Hd → Option (ContainerAt Hd)} {containers' : He → Option (ContainerAt He)}
+    {containers : Hd → Option (ContainerAt Hd Placement)} {containers' : He → Option (ContainerAt He Placement)}
     {primary : List Hd} {primary' : List He} {privAt : Nat → Hd} {privAt' : Nat → He}
     {lit : Bool → Hd → Prop} {lit' : Bool → He → Prop}
-    {reg : List (AuxEntryAt Hd)} {e : DExpr Hd} {hd : Hd} {ls : List RawUniv}
-    {args : List (DExpr Hd)} {ci : ContainerAt Hd} (spine : e.spine = (.const hd ls, args))
+    {reg : List (AuxEntryAt Hd Placement)} {e : DExpr Hd} {hd : Hd} {ls : List RawUniv}
+    {args : List (DExpr Hd)} {ci : ContainerAt Hd Placement} (spine : e.spine = (.const hd ls, args))
     (catalogue : containers' (f hd) = (containers hd).map (ContainerAt.mapHead φ f))
     (guardAgreement : ∀ d ∈ args.take ci.nparams,
       (d.mapHead f).Mentions
@@ -246,7 +246,7 @@ private theorem privApp_mapHead (f : Hd → He) (privAt : Nat → Hd) (privAt' :
 the catalogue and guard observations. Equality of registry keys is reflected
 on the tested keys. -/
 structure ReplacementTests (φ : Placement → Placement) (f : Hd → He)
-    (containers : Hd → Option (ContainerAt Hd)) (containers' : He → Option (ContainerAt He))
+    (containers : Hd → Option (ContainerAt Hd Placement)) (containers' : He → Option (ContainerAt He Placement))
     (primary : List Hd) (primary' : List He)
     (privAt : Nat → Hd) (privAt' : Nat → He) (lit : Bool → Hd → Prop) (lit' : Bool → He → Prop) (np : Nat) : Prop where
   privateEq : ∀ a, f (privAt a) = privAt' a
@@ -259,13 +259,13 @@ structure ReplacementTests (φ : Placement → Placement) (f : Hd → He)
   fresh : ∀ {reg e hd ls args ci ds cb}, ContainerHit containers primary privAt lit reg e hd ls args ci →
     (args.take ci.nparams).mapM (DExpr.abstractParam np cb 0) = some ds →
     ∀ ent ∈ reg, ent.key ≠ ⟨ci.occ, ci.sortIdx, ls, ds⟩ →
-      ent.key.mapHead φ f ≠ (⟨ci.occ, ci.sortIdx, ls, ds⟩ : AuxKeyAt Hd).mapHead φ f
+      ent.key.mapHead φ f ≠ (⟨ci.occ, ci.sortIdx, ls, ds⟩ : AuxKeyAt Hd Placement).mapHead φ f
 
-def placeRunState (φ : Placement → Placement) (f : Hd → He) (σ : RunState Hd) : RunState He :=
+def placeRunState (φ : Placement → Placement) (f : Hd → He) (σ : RunState Hd Placement) : RunState He Placement :=
   (σ.1.map (AuxEntryAt.mapHead φ f), σ.2.map (List.map (DExpr.mapHead f)))
 
 variable {φ : Placement → Placement} {f : Hd → He}
-  {containers : Hd → Option (ContainerAt Hd)} {containers' : He → Option (ContainerAt He)}
+  {containers : Hd → Option (ContainerAt Hd Placement)} {containers' : He → Option (ContainerAt He Placement)}
   {primary : List Hd} {primary' : List He} {privAt : Nat → Hd} {privAt' : Nat → He}
   {lit : Bool → Hd → Prop} {lit' : Bool → He → Prop} {np : Nat} {lsB : List RawUniv}
 

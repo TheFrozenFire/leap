@@ -67,7 +67,7 @@ def GadgetShape (binary : Bool) (value : List Lean.Name × DExpr ResolvedHead) :
 /-- Deterministic field-loop tests on the shared discovery witness. The
 definition and gadget bodies are decoded at the predecessor rows' own sites. -/
 noncomputable def moduleHeadTests (C : CaptureData Nat) (cut : ModuleCut Nat) (block : Placement)
-    (w : DiscoveryAt ResolvedHead) : HeadTests ResolvedHead :=
+    (w : DiscoveryAt ResolvedHead Placement) : HeadTests ResolvedHead :=
   open Classical in
   let member : ResolvedHead → Option Nat := fun hd => match hd with
     | .occurrence _ => w.primary.idxOf? hd
@@ -90,7 +90,7 @@ noncomputable def moduleHeadTests (C : CaptureData Nat) (cut : ModuleCut Nat) (b
 queue and registry used by submission. Universe parameter names stay structural. -/
 def ModulePresentation (C : CaptureData Nat) (cut : ModuleCut Nat) (block : Placement)
     (before : Cells Nat) (params : Nat) (types : List (SubmittedFormer Nat))
-    (w : DiscoveryAt ResolvedHead) (arity : Nat → Nat) (nf : Nat → Nat → Nat)
+    (w : DiscoveryAt ResolvedHead Placement) (arity : Nat → Nat) (nf : Nat → Nat → Nat)
     (pres : SourcePresentation ResolvedHead) : Prop :=
   ∃ universeNames,
     (∀ former ∈ types, List.Forall₂ (NameDenotes id before.key) former.sig.params universeNames) ∧
@@ -112,7 +112,7 @@ presentations read their definitions and literal guards at their own sites,
 and retain the same ordered structural universe parameters. -/
 theorem modulePresentation_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {src dst : Placement}
     {before after : Cells Nat} {np : Nat} {typesS typesT : List (SubmittedFormer Nat)}
-    {ws wt : DiscoveryAt ResolvedHead} {arity : Nat → Nat} {nf : Nat → Nat → Nat}
+    {ws wt : DiscoveryAt ResolvedHead Placement} {arity : Nat → Nat} {nf : Nat → Nat → Nat}
     {pres : SourcePresentation ResolvedHead} {φ : Placement → Placement} {domain : Set ResolvedHead}
     (params : ∀ f ∈ typesT, ∃ g ∈ typesS,
       List.Forall₂ (fun x y => ∀ u, NameDenotes id before.key x u → NameDenotes id after.key y u)
@@ -167,8 +167,8 @@ noncomputable def moduleBlockReads (C : CaptureData Nat) (beforeCut afterCut : M
     privAt := .privateFamily
     litSupport := fun natural hd => hd ∈ blockLiteralHeads C block .discoveryGuard natural
     rowAt := rowsByOccurrence beforeCut
-    rowKey := fun r n o =>
-      ∃ (j : Nat) (params indices : Nat) (ctors : List Nat) (recFlag reflFlag : Bool)
+    rowKey := fun r j n o =>
+      ∃ (params indices : Nat) (ctors : List Nat) (recFlag reflFlag : Bool)
         (nested : Nat) (all : List Nat) (result idx : Nat),
         r.row.kind = .former params indices ctors recFlag reflFlag nested all result idx ∧
         ctors[j]? = some n ∧
