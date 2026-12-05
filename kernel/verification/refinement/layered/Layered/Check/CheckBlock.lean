@@ -398,22 +398,25 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
-    (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
+    (vf : VerifierFrame)
+    (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels) (hinstI : InstOK input.t)
     (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
-    (vf : VerifierFrame) (hinstI : InstOK input.t)
-    (hresI : KnownResolutions input.env synthetic.Context.LIVE kn) (hclosed : DeclsClosed input.t input.env)
-    (hvi : VerdictsOK input.t input.env synthetic.Context.LIVE input.checks.native) (hbase : PackageBaseVerdicts input)
-    (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
-    (hnp : header.np.val < 2 ^ 32)
+    (cached : CachedContextOK input) (hclosed : DeclsClosed input.t input.env)
+    (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
+    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok 0#usize)
+    (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
+    (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
+    (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
-    ∃ recorded : parse.Input,
-      parse.Input.record_check_verdicts input = ok recorded ∧
-      recorded = { input with t := recorded.t, checks := { input.checks with native := recorded.checks.native } } ∧
+    ∃ (recorded : parse.Input) (ctx : synthetic.Context),
+      parse.Input.record_package_verdicts input = ok recorded ∧ recorded.env = input.env ∧
       arenaCell recorded.t.scope.nodes = arenaCell input.t.scope.nodes ∧
       arenaCell recorded.t.u.levels = arenaCell input.t.u.levels ∧
       StoreOK recorded.t.u.levels recorded.t.scope ∧ LevelArenaWF recorded.t.u.levels ∧ InstOK recorded.t ∧
-      VerdictsOK recorded.t input.env synthetic.Context.LIVE recorded.checks.native ∧
+      EnvOK recorded.t input.env ctx rows ∧ VerdictsOK recorded.t input.env ctx recorded.checks.native ∧
+      HolderOK recorded.t input.env recorded.checks.verdict_known recorded.checks.native ∧ CachedContextOK recorded ∧
       inductive.check_block_closed recorded (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated = ok (.Ok ()) ∧
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (out4 : parse.Input)
       (decls : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (res : U32)
@@ -461,11 +464,11 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) := by
-  obtain ⟨recorded, hr, hshape, hn, hl, hokR, hlwR, hiR, hvR, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, -, hnd, htk,
+  obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, heC, hvC, holder, clean, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, -, hnd, htk,
     hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, hrrn, hnt3, hrecR, hused, hG, -, hd3, -⟩ :=
-    check_block_front hRA hokI hlwI hEI hKI vf hinstI hresI hclosed hvi hbase hstI hntI hnp h
+    check_block_front hRA vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks base hntI hnp h
   obtain ⟨used1, input5, hu1, hinst, hval⟩ := hG rfl
-  refine ⟨recorded, hr, hshape, hn, hl, hokR, hlwR, hiR, hvR, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, hcI, hcC, hnd, htk,
+  refine ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, heC, hvC, holder, clean, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, hcI, hcC, hnd, htk,
     hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, hrrn, hnt3, hrecR, hd3,
     ⟨used1, input5, hinst, hval⟩, fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
   obtain ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hsafe⟩ :=
