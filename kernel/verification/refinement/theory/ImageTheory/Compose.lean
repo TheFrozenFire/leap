@@ -350,4 +350,41 @@ theorem RecordLeg.comp {C : CaptureData Nat} {φ ψ : Placement → Placement} {
     obtain ⟨c₂, h₂⟩ := gq (fs.trans hs) _ k ((fd hs).quotient hq)
     exact ⟨c₁.trans c₂, fun n hn p hp => h₂ _ (QuotOperands.mem_handles_reloc ρ hn) _ (h₁ n hn p hp)⟩
 
+/-- The virtual push's evidence read from its origin's home: one placement from the home cut into the
+virtual cut over an origin embedding, the item reads of the home item under it, and, when the push
+consumes a record, the home's certified retained record with its placed counterpart in the virtual
+item under the same placement, keep flag and quotient operands. At a home source this is the
+companion; at a placed source the source's reads followed by the companion's. -/
+theorem PushEvidence.fromHome {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {D : TDiagramM}
+    {place : Placement → Placement} {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat}
+    (ev : PushEvidence fullInd C O D place σ₀ x v₀ y)
+    (oeV : OriginEmbedding id O (σ₀.push x) (v₀.push y) place) :
+    ∃ φ, OriginEmbedding id O (O.home₁ (O.orgRec y)) (v₀.push y) φ ∧
+      Nonempty (ItemReads C O φ (O.home₀ (O.orgRec y)) (O.homeItem (O.orgRec y)) v₀ y) ∧
+      ((∀ b, y = .replay b → C.qualifiedReplay b = true) →
+        ∀ (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y))),
+        ∃ q occ sites keep ops, HomeRecord fullInd C O D (O.orgRec y) h₀ h₁ q occ sites keep ops ∧
+          ∃ qy occy sitesy ρ, RetainedAt y qy occy sitesy keep ∧
+            RecordLeg C φ ρ (O.home₀ (O.orgRec y)) v₀ keep ops q occ sites qy occy sitesy) := by
+  obtain ⟨_, src, ⟨origin, reads, _⟩, record⟩ := ev
+  rw [origin]
+  revert record
+  cases src with
+  | home hσ hx =>
+    intro record
+    refine ⟨place, ?_, ?_, fun c h₀ h₁ => record c h₀ h₁⟩
+    · have : O.home₁ (O.orgRec x) = σ₀.push x := by
+        rw [Origins.home₁, ← hσ, ← hx]
+      rw [this]; exact oeV
+    · obtain ⟨κ, hκ⟩ : ∃ κ, O.orgRec x = κ := ⟨_, rfl⟩
+      rw [hκ] at hσ hx ⊢
+      subst hσ hx
+      exact ⟨reads⟩
+  | placed φ embed reads₀ =>
+    intro record
+    refine ⟨place ∘ φ, oeV.comp id embed, ⟨reads₀.comp reads⟩, fun c h₀ h₁ => ?_⟩
+    obtain ⟨q, occ, sites, keep, ops, home, qx, occx, sitesx, ρx, -, f, qy, occy, sitesy, ρy, ry, g⟩ :=
+      record c h₀ h₁
+    exact ⟨q, occ, sites, keep, ops, home, qy, occy, sitesy, _, ry, f.comp g⟩
+
 end Leap.ImageTheory
