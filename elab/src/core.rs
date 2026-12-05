@@ -465,6 +465,8 @@ pub trait Core: 'static {
     /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
     fn undone_mvar(&self, id: u32) -> bool;
     fn undone_lmvar(&self, id: u32) -> bool;
+    /// The undone metavariable and universe metavariable IDs, with the epochs of their changes.
+    fn undone_ids(&self) -> (&crate::meta::Undone, &crate::meta::Undone);
     /// `Meta::undone_below`, `Meta::grew_since`.
     fn undone_below(&self, s: &Self::Saved) -> crate::meta::UndoneBelow;
     fn grew_since(&self, s: &Self::Saved, undone: &crate::meta::UndoneBelow) -> bool;
@@ -1550,6 +1552,9 @@ impl Core for Meta {
     }
     fn undone_lmvar(&self, id: u32) -> bool {
         self.undone.1.contains(id)
+    }
+    fn undone_ids(&self) -> (&crate::meta::Undone, &crate::meta::Undone) {
+        (&self.undone.0, &self.undone.1)
     }
     fn undone_below(&self, s: &Saved) -> crate::meta::UndoneBelow {
         Meta::undone_below(self, s)

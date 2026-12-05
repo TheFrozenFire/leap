@@ -5730,7 +5730,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     ensure_import_layers(rt);
     let module = rt.elab().module;
     let env_root = environment(rt, module)?;
-    let opts = State(super::options::header(rt)?).into_obj();
+    let opts = super::options::header(rt)?.erase();
     let ctx = Obj::ctor(0, [env_root.clone().into_obj(), opts], 0);
     // The current module's records of the extension are added as it makes them (`catch_up`).
     let from_records = super::file_build() && decoded(rt, &name)?;
@@ -8077,7 +8077,7 @@ pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String], app_p
 
 fn run_inits_and_main<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_, lean::Name>, args: Ref<'_>) -> R<u32> {
     let f = super::fun(rt, "Leap.runMainModuleInits");
-    let opts = super::options::header(rt)?;
+    let opts = super::options::header(rt)?.into_raw();
     rt.initializing += 1;
     let out = rt.call(f, &[borrowed_argument(rt, f, 0, env.raw()), opts as u64, bx(0) as u64]);
     rt.initializing -= 1;
@@ -8278,7 +8278,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
         return Ok(Ok(()));
     }
     let f = rt.host.fns.run_module_inits;
-    let opts = super::options::header(rt)?;
+    let opts = super::options::header(rt)?.into_raw();
     let modules = unsafe { ctor_get(header, 3) };
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;

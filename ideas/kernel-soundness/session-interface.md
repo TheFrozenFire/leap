@@ -4,6 +4,8 @@
 
 2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration.
 
+2026-12-05 — The display of `StepBlock` shows the source presentation of its full arm and the decoration of its positional arm, in the forms the inductive interface's statement amendments define.
+
 This milestone concerns every live prefix of returned calls. The two existence claims about closed returning transcripts belong to the extraction and host milestone. Both standing reviewers own the interface. A worker proposes an amendment to them, and both approve the exact revision before either side uses the change.
 
 ## Pure cell views and the bridge to the signed statement
@@ -548,10 +550,15 @@ noncomputable def StepBlock (fullInd : Bool) (h : Cut H) (q : RecordView H)
     ∃ B : BindingTable H (W₀.E.snoc (.inductive I)) (Env.Prefix.trans W₀.pre (Env.Prefix.step .refl)),
       HEq (W₁.pub index (h.snoc q) q.after) B ∧ B.indDecor .here = some decor ∧
       (if fullInd then
+        ∃ pres, SessionPresentation index h (W₀.pub index h q.before) q.before params types
+          (memberArity ι) (memberFields ι) pres ∧
         SubmittedIndCorresp index h W₀.E (W₀.pub index h q.before) I decor q.epoch q.eventIdx params types q.before ∧
         GeneratedRecCorresp index W₀.E I B decor params types q.before q.rows q.after
-       else PositionalIndCorresp index W₀.E I B params types q.before q.rows q.after)
+          (NameDenotes index q.after.key) pres
+       else PositionalIndCorresp index W₀.E I B decor params types q.before q.rows q.after)
 ```
+
+The full arm binds one source presentation of the block, `SessionPresentation`, before the two correspondences, and `GeneratedRecCorresp` takes it with the head reading of its rules, the structural name denotation in the cells after the call. `PositionalIndCorresp` takes the installed decoration, at which it types each installed rule at the public redex. These are the forms of the [inductive interface](inductive-interface.md), "Statement amendments", which defines the presentation, the rule clause bound to it and the positional rule typing.
 
 ```lean
 /-- The signed `AxiomLedger` over theory worlds. `Cut.safeAxioms` lists, for every row of kind `axiomRow` of a safe record, its placement, the predecessor cut it was introduced at, the row and its cells. -/
