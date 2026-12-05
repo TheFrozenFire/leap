@@ -133,4 +133,47 @@ theorem InputCore.envInsert {inp : parse.Input} {rows : U32 → Option env.Decl}
   · rw [Function.update_of_ne hnd] at hx
     exact hc.partialShape n x (by rw [hc.rows.map]; exact hx) hp
 
+/-! ### Validation of a flagged row -/
+
+/-- Validating an unsafe or partial row returns the terms unchanged: a non-reserved name is accepted as is, and a reserved shape refuses a flagged row before building anything. -/
+theorem validate_flagged_terms {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hfl : d.unsafe_ = true ∨ d.«partial» = true)
+    (h : builtins.validate t ev ctx d = Result.ok (r, t')) : t' = t := by
+  unfold builtins.validate at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨quotient1, _, h⟩ := bind_eq_ok h
+  obtain ⟨shape, _, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    cases quotient1 with
+    | true => simp only [↓reduceIte] at hs; cases Result.ok_injective hs
+    | false =>
+      cases shape with
+      | none =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hs
+        cases Sum.inr.inj (Result.ok_injective hs); rfl
+      | some sh =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hs
+        cases Result.ok_injective hs
+  | inl shape1 =>
+    rcases hfl with hdu | hdp
+    · simp only [hdu, ↓reduceIte] at h
+      iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    · cases hdu : d.unsafe_ with
+      | true =>
+        simp only [hdu, ↓reduceIte] at h
+        iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+        exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+      | false =>
+        simp only [hdu, Bool.false_eq_true, ↓reduceIte, hdp] at h
+        iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+        exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+
 end Layered.Session

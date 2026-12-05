@@ -194,4 +194,12 @@ theorem fingerprint_of_coreStep {self self' : parse.Input} {e : U32}
   exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [ht]; exact h4,
     by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi.congr hv hr, hfp⟩
 
+/-- Capturing the context writes only the cached context fields. -/
+theorem input_context_coreStep {inp out : parse.Input} {ctx : synthetic.Context}
+    (h : parse.views.Input.context inp = Result.ok (ctx, out)) : CoreStep out inp := by
+  obtain ⟨ht, he, -, -, ho, -⟩ := input_context_frame h
+  obtain ⟨-, -, -, -, hv, -⟩ := ho
+  have hr := input_context_rootFp h
+  exact ⟨fun _ _ hc => hc.congr he ht hv hr.1 hr.2⟩
+
 end Layered.Session
