@@ -298,6 +298,31 @@ theorem bne_val {ty : UScalarTy} (x y : UScalar ty) : (x != y) = true ↔ x.val 
 theorem version_val : Kernel.flat.VERSION.val = version := by
   unfold Kernel.flat.VERSION; rfl
 
+@[step] theorem try_from_usize_spec (x : U64) :
+    Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from x ⦃ r =>
+      if x.val ≤ Usize.max then ∃ y : Usize, r = .Ok y ∧ y.val = x.val else r = .Err () ⦄ := by
+  simp only [Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from, core.num.tryFromUScalar]
+  have hm : UScalar.max .Usize = Usize.max := by simp [UScalar.max, Usize.max, Usize.numBits]
+  split
+  · rename_i h
+    rw [hm] at h
+    simp only [WP.spec_ok, h, ↓reduceIte]
+    refine ⟨_, rfl, ?_⟩
+    rw [UScalar.cast_val_eq]
+    apply Nat.mod_eq_of_lt
+    simp only [Usize.max, Usize.numBits] at h
+    have e : 2 ^ UScalarTy.Usize.numBits = 2 ^ System.Platform.numBits := rfl
+    have := Nat.one_le_two_pow (n := System.Platform.numBits)
+    omega
+  · rename_i h
+    rw [hm] at h
+    simp only [WP.spec_ok, h, ↓reduceIte]
+
+theorem header_spec : Kernel.flat.HEADER ⦃ h => h.val = headerLen ⦄ := by
+  unfold Kernel.flat.HEADER Kernel.flat.SECTIONS
+  step*
+  simp_all [headerLen, sectionCount]
+
 /-! ### The agreement -/
 
 /-- The format a load checks against: the build's ABI fingerprint, the expected source identity
@@ -335,10 +360,46 @@ def Agrees : core.result.Result Kernel.flat.Layout Kernel.flat.Rejection →
   | .Err e, .error e' => rejectionError e = e'
   | _, _ => False
 
+/-- The checks `loadDirectory` makes after the directory. -/
+def tailOf (b : ByteArray) (count : Nat) (counts offsets : List Nat) (last : Nat) :
+    Except LoadError Directory := do
+  let d : Directory := ⟨count, counts, offsets⟩
+  if last ≠ b.size ∨ ¬ countsOK d.countOf (2 ^ 32 - 1) then .error .counts
+  if d.countOf HINT_TABLE ≠ hintKeys (d.countOf NODES) (d.countOf NAMES) + 1 then .error .hints
+  if leNat b ((d.rangeOf HINT_TABLE).2 - 4) 4 ≠ some (d.countOf HINTS) then .error .hints
+  if ¬ capacityOK (d.countOf LEVEL_TABLE) (d.countOf LEVELS) ∨
+      ¬ capacityOK (d.countOf NAME_TABLE) (d.countOf NAMES) ∨
+      ¬ capacityOK (d.countOf DISPLAY_TABLE) (d.countOf NAMES) then .error .capacity
+  .ok d
+
+/-- What the directory loop returns, a rejection or the layout, is what the reading gives. -/
+def SumAgrees : (core.result.Result Kernel.flat.Layout Kernel.flat.Rejection ⊕ Kernel.flat.Layout) →
+    Except LoadError Directory → Prop
+  | .inl r, e => Agrees r e
+  | .inr l, e => Agrees (.Ok l) e
+
+/-- The directory loop from section `i` on, with sections below `i` read into the arrays. -/
+theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.max)
+    (hfi : f.isizeMax = Isize.max.toNat) (w64 : System.Platform.numBits = 64)
+    (a1 a2 fp file_len : U64) (hfl : file_len.val = (bytesOf all).size) (magic' hash' : Slice U8)
+    (length stamp : U64) (count : Usize) (h24 : Array U8 24#usize) (h8 : Array U8 8#usize)
+    (ver : U64) (secs : Usize) (end1 : U64) :
+    ∀ (n : Nat) (i pos : Usize) (endv : U64) (counts starts ends : Array Usize 17#usize)
+      (cs offs : List Nat),
+      i.val + n = sectionCount → cs.length = i.val → offs.length = i.val →
+      (∀ j < i.val, counts.val[j]!.val = cs[j]! ∧ starts.val[j]!.val = offs[j]! ∧
+        ends.val[j]!.val = offs[j]! + cs[j]! * widths[j]!) →
+      Kernel.flat.read_directory_loop0 all a1 a2 fp file_len pos magic' hash' length stamp count counts
+        starts ends endv i h24 h8 ver secs end1 ⦃ s =>
+        SumAgrees s (readEntries f (bytesOf all) n i.val endv.val pos.val >>= fun x =>
+          tailOf (bytesOf all) count.val (cs ++ x.1) (offs ++ x.2.1) x.2.2) ⦄ := by
+  sorry
+
 theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
     (w64 : System.Platform.numBits = 64) :
     Kernel.flat.read_directory all source fp ⦃ r =>
       Agrees r (loadDirectory (formatOf source fp) (bytesOf all)) ⦄ := by
+  obtain ⟨s1, s2⟩ := source
   unfold Kernel.flat.read_directory
   step as ⟨file_len, hfl⟩
   step as ⟨r0, p0, h0⟩
@@ -394,7 +455,247 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
       rfl
     rename_i hver
     rw [bne_val, version_val, hval1, not_not] at hver
-    sorry
+    -- the hash identifier
+    step as ⟨r2, p2, h2⟩
+    rw [hp1] at h2
+    split
+    swap
+    · rename_i e
+      split at h2
+      · obtain ⟨_, hc, -⟩ := h2; cases hc
+      rename_i hle2
+      cases h2
+      simp only [WP.spec_ok]
+      have hb2 : bytesAt (bytesOf all) (0 + 8 + 8) 24 = none := by rw [bytesAt_bytesOf, if_neg hle2]
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, except_error_bind]
+      rfl
+    rename_i val2
+    split at h2
+    swap; · cases h2
+    rename_i hle2
+    obtain ⟨s2, hs2, hsv2, hp2⟩ := h2
+    cases hs2
+    have hb2 := bytesAt_ok all hle2 hsv2
+    step as ⟨b2, hb2'⟩
+    split
+    · simp only [WP.spec_ok]
+      rename_i hbt
+      have hne : u8s val2.val ≠ hashId := by
+        rw [← hash_eq, Ne, u8s_inj]; simpa [hbt] using hb2'.symm
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hne, except_error_bind]
+      rfl
+    rename_i hbf2
+    have hhs : u8s val2.val = hashId := by
+      rw [← hash_eq, u8s_inj]; simpa [hbf2] using hb2'.symm
+    -- the ABI fingerprint
+    step as ⟨r3, p3, h3⟩
+    rw [hp2] at h3
+    split
+    swap
+    · rename_i e
+      split at h3
+      · obtain ⟨_, hc, -⟩ := h3; cases hc
+      rename_i hl3
+      cases h3
+      simp only [WP.spec_ok]
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, except_error_bind]
+      rfl
+    rename_i val3
+    split at h3
+    swap; · cases h3
+    rename_i w3 hl3
+    obtain ⟨v3, hv3, hval3, hp3⟩ := h3
+    cases hv3
+    split
+    · rename_i hne
+      simp only [WP.spec_ok]
+      rw [bne_val, hval3] at hne
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hne, except_error_bind]
+      rfl
+    rename_i hc3
+    rw [bne_val, hval3, not_not] at hc3
+    -- the export identity
+    step as ⟨r4, p4, h4⟩
+    rw [hp3] at h4
+    split
+    swap
+    · rename_i e
+      split at h4
+      · obtain ⟨_, hc, -⟩ := h4; cases hc
+      rename_i hl4
+      cases h4
+      simp only [WP.spec_ok]
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, except_error_bind]
+      rfl
+    rename_i val4
+    split at h4
+    swap; · cases h4
+    rename_i w4 hl4
+    obtain ⟨v4, hv4, hval4, hp4⟩ := h4
+    cases hv4
+    step as ⟨r5, p5, h5⟩
+    rw [hp4] at h5
+    split
+    swap
+    · rename_i e
+      split at h5
+      · obtain ⟨_, hc, -⟩ := h5; cases hc
+      rename_i hl5
+      cases h5
+      simp only [WP.spec_ok]
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, except_error_bind]
+      rfl
+    rename_i val5
+    split at h5
+    swap; · cases h5
+    rename_i w5 hl5
+    obtain ⟨v5, hv5, hval5, hp5⟩ := h5
+    cases hv5
+    split
+    · rename_i hne
+      simp only [WP.spec_ok]
+      rw [bne_val, hval4] at hne
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hne, except_error_bind, false_and]
+      rfl
+    rename_i hc4
+    rw [bne_val, hval4, not_not] at hc4
+    split
+    · rename_i hne
+      simp only [WP.spec_ok]
+      rw [bne_val, hval5] at hne
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hne, except_error_bind, and_false]
+      rfl
+    rename_i hc5
+    rw [bne_val, hval5, not_not] at hc5
+    -- the declaration count
+    step as ⟨r6, p6, h6⟩
+    rw [hp5] at h6
+    split
+    swap
+    · rename_i e
+      split at h6
+      · obtain ⟨_, hc, -⟩ := h6; cases hc
+      rename_i hl6
+      cases h6
+      simp only [WP.spec_ok]
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, except_error_bind]
+      rfl
+    rename_i val6
+    split at h6
+    swap; · cases h6
+    rename_i w6 hl6
+    obtain ⟨v6, hv6, hval6, hp6⟩ := h6
+    cases hv6
+    step as ⟨r7, hr7⟩
+    split at hr7
+    swap
+    · rename_i hcnt
+      subst hr7
+      simp only [core.result.Result.map_err_err,
+        Kernel.flat.read_directory.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorRejection,
+        Kernel.flat.read_directory.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorRejection.call_once,
+        bind_ok, bind_tc_ok, WP.spec_ok]
+      have hgt : Usize.max < w6 := by omega
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, hl6, gt_iff_lt, hgt, except_error_bind]
+      rfl
+    rename_i hcnt
+    obtain ⟨val7, rfl, hval7⟩ := hr7
+    simp only [core.result.Result.map_err_ok, bind_ok, bind_tc_ok]
+    have hcnt' : ¬ Usize.max < w6 := by omega
+    -- the section count
+    step as ⟨r8, p8, h8⟩
+    rw [hp6] at h8
+    split
+    swap
+    · rename_i e
+      split at h8
+      · obtain ⟨_, hc, -⟩ := h8; cases hc
+      rename_i hl8
+      cases h8
+      simp only [WP.spec_ok]
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, except_error_bind]
+      rfl
+    rename_i val8
+    split at h8
+    swap; · cases h8
+    rename_i w8 hl8
+    obtain ⟨v8, hv8, hval8, hp8⟩ := h8
+    cases hv8
+    step as ⟨i3, hi3⟩
+    have hi3v : i3.val = sectionCount := by
+      rw [hi3]; unfold Kernel.flat.SECTIONS; rw [UScalar.cast_val_eq]; simp [sectionCount]
+    split
+    · rename_i hne
+      simp only [WP.spec_ok]
+      rw [bne_val, hi3v, hval8] at hne
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hne, except_error_bind]
+      rfl
+    rename_i hc8
+    rw [bne_val, hi3v, hval8, not_not] at hc8
+    -- the file length
+    step as ⟨r9, p9, h9⟩
+    rw [hp8] at h9
+    split
+    swap
+    · rename_i e
+      split at h9
+      · obtain ⟨_, hc, -⟩ := h9; cases hc
+      rename_i hl9
+      cases h9
+      simp only [WP.spec_ok]
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hc8, hl9, except_error_bind]
+      rfl
+    rename_i val9
+    split at h9
+    swap; · cases h9
+    rename_i w9 hl9
+    obtain ⟨v9, hv9, hval9, hp9⟩ := h9
+    cases hv9
+    have hflv : file_len.val = (bytesOf all).size := by
+      rw [hfl, bytesOf_size, UScalar.cast_val_eq, Slice.len_val]
+      apply Nat.mod_eq_of_lt
+      have := Slice.length_ineq all
+      have : Usize.max < 2 ^ 64 := by simp [Usize.max, Usize.numBits, w64]
+      simp only [UScalarTy.numBits]
+      have : all.length = all.val.length := rfl
+      omega
+    split
+    · rename_i hne
+      simp only [WP.spec_ok]
+      rw [bne_val, hflv, hval9] at hne
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hc8, hl9, hne, except_error_bind]
+      rfl
+    rename_i hc9
+    rw [bne_val, hflv, hval9, not_not] at hc9
+    step with header_spec as ⟨hd, hhd⟩
+    have hload : loadDirectory (formatOf (s1, s2) fp) (bytesOf all) =
+        (readEntries (formatOf (s1, s2) fp) (bytesOf all) 17 0 headerLen 88 >>= fun x =>
+          tailOf (bytesOf all) val7.val x.1 x.2.1 x.2.2) := by
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte, readWord, Nat.reduceAdd, hl1, hver, formatOf, Prod.mk.injEq, and_self, and_true, true_and, not_false_eq_true, hb2, hhs, hl3, hc3, hl4, hl5, hc4, hc5, hl6, gt_iff_lt, hcnt', hl8, hc8, hl9, hc9, hval7, hval6, hc9, not_true_eq_false]
+      rfl
+    rw [hload]
+    have hp9' : p9.val = 88 := by rw [hp9]
+    step with loop_spec all (formatOf (s1, s2) fp) rfl rfl w64 s1 s2 fp file_len hflv val val2 val4 val5 val7
+      Kernel.flat.HASH Kernel.flat.MAGIC Kernel.flat.VERSION Kernel.flat.SECTIONS hd 17 0#usize p9 hd
+      (Array.repeat 17#usize 0#usize) (Array.repeat 17#usize 0#usize) (Array.repeat 17#usize 0#usize) [] []
+      (by simp [sectionCount]) (by simp) (by simp) (by simp) as ⟨sres, hsres⟩
+    rw [hp9', hhd] at hsres
+    split <;> simp only [WP.spec_ok] <;> simpa [SumAgrees] using hsres
   · rename_i e
     split at h0
     · obtain ⟨s, hs, -⟩ := h0; cases hs
