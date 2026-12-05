@@ -1742,7 +1742,7 @@ impl<C: Core> Meta<C> {
         let methods = [("expandMacro?", 3), ("getCurrNamespace", 2), ("hasDecl", 3), ("resolveNamespace", 3), ("resolveGlobalName", 3)]
             .map(|(m, arity)| closure_of(rt.fun_id(mk_name(&format!("leap.macro.{m}"))), arity, Vec::new()));
         let methods = Obj::ctor(0, methods, 0);
-        mark_persistent(methods.borrow().raw());
+        methods.mark_persistent();
         rt.host.macro_methods = methods;
         let ectors = ["bvar", "fvar", "mvar", "sort", "const", "app", "lam", "forallE", "letE", "lit", "mdata", "proj"];
         for (i, c) in ectors.iter().enumerate() {
@@ -2281,7 +2281,7 @@ impl<C: Core> Meta<C> {
             Some(t) => Obj::some(boundary::lean_expr(&mut rt.host, t)),
         };
         let elab_fn = closure(rt, f).map_err(tr)?;
-        let env0 = env::State::retain(spec.borrow().env().raw());
+        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
         let roots = rt.host.term_states.roots();
         let r = lean_rt::calls::run_term(rt, spec, elab_fn, stx, expected, lean_rt::typed::Erased);
         boundary::end_term_state_roots(rt, roots);
@@ -2321,7 +2321,7 @@ impl<C: Core> Meta<C> {
         if let Some(p) = &mut rt.profile {
             p.reset();
         }
-        let env0 = env::State::retain(spec.borrow().env().raw());
+        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
         let roots = rt.host.term_states.roots();
         let recover = rt.elab().tactic_recover;
         let r = lean_rt::calls::run_tactic(rt, spec, tac, elaborator, stx, gl, recover, lean_rt::typed::Erased);
@@ -3591,9 +3591,7 @@ pub fn native_env(args: &[String]) {
     let dir = lib.parent().unwrap();
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let lock = std::fs::File::create(lib.with_extension("lock")).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
-        panic!("locking {}: {}", dir.display(), std::io::Error::last_os_error());
-    }
+    lock.lock().unwrap_or_else(|e| panic!("locking {}: {e}", dir.display()));
     if !lean_native::used(&lib) {
         let names: Vec<String> = toolchain_images(&path).into_iter().map(|(name, _)| name).collect();
         // The functions the runtime does not run from their IR: those the meta layer registers, over every toolchain module.
@@ -5091,8 +5089,7 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("exponent warnings require the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let result = refused.into_iter().try_for_each(|n| {
-            // SAFETY: `mk_nat` gives a `Nat`, owned.
-            let n = unsafe { Obj::from_raw(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n))).cast() };
+            let n = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(n));
             messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_exponent_warning(rt, spec, n, lean_rt::typed::Erased)).map(drop)
         });
         drop(meta);
