@@ -40,8 +40,8 @@ theorem stepRecord_transported (m : WMor Ws₀ Wt₀ φ) (wf : EnvWF Wt₀.E) (w
       TreePlaced (capAt id C s₀ (occ 0) sites.value).cells (capAt id C t₀ (occ' 0) sites'.value).cells ρ v ∧
       TreeRefsPlaced φ ρ (capAt id C s₀ (occ 0) sites.value) (capAt id C t₀ (occ' 0) sites'.value) v)
     (quotPlaced : ∀ sig k, q.submitted = .quotient sig k → CapturePlaced C φ (occ 0) (occ' 0) ∧
-      ∀ s ∈ quotSpellings, ∀ p, supportAt (capAt id C s₀ (occ 0) sites.sig) s = some p →
-        supportAt (capAt id C t₀ (occ' 0) sites'.sig) s = some (φ p))
+      ∀ n p, resolveAt (capAt id C s₀ (occ 0) sites.sig) n = some p →
+        resolveAt (capAt id C t₀ (occ' 0) sites'.sig) (ρ.decl n) = some (φ p))
     (vacantRole : ∀ (k : KQuotKind) (ηQ : Head Ws₀.ζ .quot) (family : Placement),
       (C.quotient (occ 0)).family = some family → Ws₀.coord family = some (.quotTy ηQ) →
       ∀ p, Wt₀.coord p ≠ some (quotRole k (m.ρ.apply ηQ)))

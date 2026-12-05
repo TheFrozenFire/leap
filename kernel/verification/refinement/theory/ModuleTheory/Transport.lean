@@ -130,14 +130,14 @@ theorem ext_of_stepRecord (m : WMor Ws₀ Wt₀ φ)
   case h_5 => exact constCase step
   case h_6 => exact constCase step
   case h_7 =>
-    obtain ⟨_, ηEq, _, _, _, _, _, _, _, _, _, _, _, hζ, hE, _, _, ext, hb'⟩ := step
+    obtain ⟨_, ηEq, _, _, _, _, _, _, _, _, _, _, _, _, hζ, hE, _, _, ext, hb'⟩ := step
     refine snocCase (.quot ηEq) hζ hE hb' ?_
     intro p hp
     rw [List.mem_singleton] at hp
     subst hp
     exact cast_here_position hζ
   case h_8 =>
-    obtain ⟨_, ηQ, family, _, _, _, _, _, _, _, hfam, hcoord, _, _, _, _, _, hζ, hE, ext, hb'⟩ :=
+    obtain ⟨_, ηQ, family, _, _, _, _, _, _, _, _, hfam, hcoord, _, _, _, _, _, hζ, hE, ext, hb'⟩ :=
       step
     have same := bindings_members hb hb'
     have hb'' := bindingsExtend_congr same hb

@@ -10,16 +10,19 @@ namespace Leap.ModuleTheory
 
 open CategoryTheory Metalean Metalean.Checker.Value Leap.EndStatement Leap.SessionTheory
 
-/-- The spellings a quotient primitive's prerequisites are routed by. -/
-def quotSpellings : List Lean.Name := [`Eq, `Quot, `Quot.mk]
+/-- The routed quotient prerequisites are the actual handles returned at this site. -/
+structure QuotOperands where
+  eqFormer : Nat
+  eqCtor : Nat
+  family : Option Nat
+  mkHandle : Option Nat
 
-/-- The routed prerequisites of a quotient primitive at its capture: the spelling `Eq`, for a
-member `Quot` and for an eliminator `Quot.mk` are supported at the captured occurrences. The
-constructor of `Eq` is the constructor slot of the routed `Eq`, which `eqRole` fixes. -/
-def QuotBind (c : Capture Nat) (q : QuotCapture) : Prop :=
-  supportAt c `Eq = some q.eqFormer ∧
-  (∀ p, q.family = some p → supportAt c `Quot = some p) ∧
-  (∀ p, q.mkRow = some p → supportAt c `Quot.mk = some p)
+def QuotOperands.Bind (ops : QuotOperands) (c : Capture Nat) (q : QuotCapture) : Prop :=
+  resolveAt c ops.eqFormer = some q.eqFormer ∧ resolveAt c ops.eqCtor = some q.eqCtor ∧
+  (ops.family = none ∧ q.family = none ∨
+    ∃ n p, ops.family = some n ∧ q.family = some p ∧ resolveAt c n = some p) ∧
+  (ops.mkHandle = none ∧ q.mkRow = none ∨
+    ∃ n p, ops.mkHandle = some n ∧ q.mkRow = some p ∧ resolveAt c n = some p)
 
 /-- A quotient type binds a new head over the captured canonical Eq. -/
 noncomputable def StepQuotTypeAt (C : CaptureData Nat) (h : ModuleCut Nat)
@@ -28,9 +31,9 @@ noncomputable def StepQuotTypeAt (C : CaptureData Nat) (h : ModuleCut Nat)
   let q := C.quotient o
   ∃ (nd : sig.params.Nodup) (ηEq : Head W₀.ζ (.inductive Eq.sig))
     (A : Expr W₀.ζ sig.params.length 0) (u : Level sig.params.length)
-    (Hspec : HeadSpec (W₀.ζ.snoc .quot) sig.params.length),
+    (Hspec : HeadSpec (W₀.ζ.snoc .quot) sig.params.length) (ops : QuotOperands),
     q.row = o ∧ q.kind = .type ∧ q.family = none ∧ q.mkRow = none ∧
-    QuotBind c q ∧ eqRole q W₀ ηEq ∧
+    ops.Bind c q ∧ eqRole q W₀ ηEq ∧
     ClosedReadAt id W₀ c sig.params nd sig.ty A (.sort u) ∧
     quotHeadSpec (W₀.E.snoc (.quot ηEq)) .here .type
       ((List.finRange sig.params.length).map Level.param) = some Hspec ∧
@@ -49,8 +52,8 @@ noncomputable def StepQuotMemberAt (C : CaptureData Nat) (h : ModuleCut Nat)
   let q := C.quotient o
   ∃ (nd : sig.params.Nodup) (ηQ : Head W₀.ζ .quot) (family : Placement)
     (A : Expr W₀.ζ sig.params.length 0) (u : Level sig.params.length)
-    (Hspec : HeadSpec W₀.ζ sig.params.length),
-    q.row = o ∧ q.kind = kind ∧ kind ≠ .type ∧ QuotBind c q ∧ q.family = some family ∧
+    (Hspec : HeadSpec W₀.ζ sig.params.length) (ops : QuotOperands),
+    q.row = o ∧ q.kind = kind ∧ kind ≠ .type ∧ ops.Bind c q ∧ q.family = some family ∧
     W₀.coord family = some (.quotTy ηQ) ∧ eqRole q W₀ (W₀.E.get ηQ).eqHead ∧
     (if kind = .mk then q.mkRow = none else
       ∃ mk, q.mkRow = some mk ∧ W₀.coord mk = some (.quotMk ηQ)) ∧
