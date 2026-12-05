@@ -1,6 +1,6 @@
 import Layered.Check.NdjsonDeps
 import Layered.Check.NameScoping
-import Layered.Check.CheckBlock
+import Layered.Check.CheckBlockBasics
 
 /-!
 # Dependencies of the Validated Block (`inductive.rs:820-836`)
@@ -330,8 +330,12 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
     obtain ⟨hdc2, ht2, he2, hv2, hr2, hdg2, hiter, hrules, hmk2⟩ := hsk' _ rfl
     subst hiter
     simp only [Aeneas.Std.uncurry_apply_pair] at h
-    obtain ⟨⟨r2, t2⟩, hval, h⟩ := bind_eq_ok h
+    obtain ⟨⟨ctx3, input3⟩, hcap, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨hshape3, -⟩ := input_context_progress hcap
+    rw [hshape3] at h
+    obtain ⟨⟨r2, t2⟩, hval, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h hval
     cases r2 with
     | Err e => cases Result.ok_injective h; cases hok
     | Ok _ =>

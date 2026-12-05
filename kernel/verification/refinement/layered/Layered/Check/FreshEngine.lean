@@ -22,6 +22,11 @@ the known names `kn`. -/
 def WorldOf (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (kn : nbe.Known) (W : World) : Prop :=
   ∀ en : nbe.Engine, en.t = t → en.env = ev → en.context = ctx → en.known = kn → engineWorld en = W
 
+/-- The static world is the world of every engine over its terms, environment, context and known constants. -/
+theorem worldOf_static (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (kn : nbe.Known) :
+    WorldOf t ev ctx kn (staticWorld t ev ctx kn) :=
+  fun _ ht hev hctx hkn => engineWorld_eq_staticWorld ht hev hctx hkn
+
 /-- An engine over a store, an environment and a context with no overlays satisfies `OuterOK`. -/
 theorem fresh_engine_outer {rows : U32 → Option env.Decl} {en : nbe.Engine} {t : term.Terms}
     {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {W : World}
