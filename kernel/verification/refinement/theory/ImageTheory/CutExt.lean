@@ -20,9 +20,9 @@ open Metalean Leap.SessionTheory Leap.ModuleTheory
 
 variable {H : Type} (index : H → Nat) (C : CaptureData H)
 
-/-- Two cuts have the same row faces: placements, row views and safety flags. The cells and names
-of their rows may differ (a placed row keeps its relocated record's cells, a file-base row the
-acquisition's). -/
+/-- Two cuts have the same row faces: placements, row views and safety flags. The rows' cells are
+not compared; in two well-formed cuts over one capture data the rows at a placement have the same
+cells anyway, those of the placement's signature capture (`CutWF.cells_eq`). -/
 def RowsAgree (h h' : ModuleCut H) : Prop :=
   ∀ o row s, (∃ r ∈ h.rows index, r.occ = o ∧ r.row = row ∧ r.safeRecord = s) ↔
     (∃ r ∈ h'.rows index, r.occ = o ∧ r.row = row ∧ r.safeRecord = s)
@@ -51,6 +51,13 @@ theorem RowsAgree.occ {h h' : ModuleCut H} (hr : RowsAgree index h h') (p : Plac
   · rintro ⟨r', hm', rfl⟩
     obtain ⟨r, hm, ho, -, -⟩ := hr.face index hm'
     exact ⟨r, hm, ho⟩
+
+/-- Rows at one placement of two well-formed cuts over one capture data have the same cells: each
+row's cells are those of its signature capture. -/
+theorem _root_.Leap.ModuleTheory.CutWF.cells_eq {h h' : ModuleCut H} (wf : CutWF index C h) (wf' : CutWF index C h')
+    {r r' : PlacedRow H} (hr : r ∈ h.rows index) (hr' : r' ∈ h'.rows index) (hocc : r.occ = r'.occ) :
+    r.cells = r'.cells := by
+  rw [← wf.cells r hr .signature trivial, ← wf'.cells r' hr' .signature trivial, hocc]
 
 theorem capAt_ext {h h' : ModuleCut H} (hr : RowsAgree index h h')
     (o : Placement) (site : ReadSite H) : capAt index C h o site = capAt index C h' o site := by
