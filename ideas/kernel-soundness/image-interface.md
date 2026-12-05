@@ -1,0 +1,192 @@
+# Startup images and frozen inputs
+
+**Signed by the Astra reviewer and the Fable reviewer.**
+
+2026-12-05 — These signatures cover startup images, trusted export streams, frozen inputs and thaws. The physical result compares lazy lookups with an independent structural reader. Publication of the staged content uses the named staging ownership premise. Each selected file source has a covering placement into one receiver world, and a thaw retains its producer’s seed, ledger and placements. The snapshot API pin is `574a24aeff` and the quotient-member checks are at `f10ee9d692`.
+
+2026-12-05 — Amended: the two base constructors of `ModuleCut` carry their rows. This is a representation change; no theorem changes meaning.
+
+Milestone 5 extends the [module interface](module-interface.md) to images. A file load starts a new logical base. A thaw starts a new input epoch with the logical history of its freeze producer. This distinction determines which later rollback, query and consistency statements follow for the new input. The [end statement](kernel-end-statement.md) §§1 and 4 supplies the observation and selection types. The [host interface](host-interface.md) supplies a common operational history across receivers, files and mappings. The Rust API pin is `574a24aeff`.
+
+## Calls, products and acquisitions
+
+Use the seven module operations and lifted session operations at the module pin, together with the eight public functions in `kernel/src/snapshot.rs`. Instantiate the module BLAKE3 wrappers at their actual calls. The standalone checking reader has its own consumer graph. The trusted reader invoked inside `create` is part of the image graph.
+
+| Image operation | Input and observable result |
+| --- | --- |
+| `path(export)` | Computes a path from the OS string and build ABI. It creates no receiver, acquisition or publication. |
+| `create(export)` | Opens and consumes a trusted export stream on a private fresh receiver. Record the bytes supplied to the reader, source metadata observations, temporary-file effects, destination rename and pruning. A rename publishes at the private writer cut even on a later returned I/O error. |
+| `load_mapped(export,backing,threads)` | Reads the export's metadata and the caller's immutable mapping. A successful return allocates a fresh non-root input with that mapping and the export-base interpretation. The mapping at the call is the acquired product. |
+| `write_bootstrap(input,destination,sections,toolchain)` | Borrows the receiver. A successful rename publishes its committed catalogue and the represented module registry at the quiescent writer cut. Preserve caller possession and its journal even if there is an inline-only or already-joined suffix. |
+| `load_bootstrap_mapped`, `load_bootstrap_mapped_root` | Read a mapping and the supplied ordered module/digest list, toolchain and thread count. On success allocate a fresh epoch with that decoded registry. The root variant sets the root flag after successful loading. |
+| `freeze(input)` | On success consume the input and produce an immutable allocation with a fresh incarnation. On a returned refusal restore possession of the actual input, its logical journal, old cells and rewind floor. |
+| `thaw(base,threads)` | Borrow a live frozen allocation and allocate a fresh non-root input at identity placement. Frame the producer and every sibling. Clones designate the same live incarnation. |
+
+Let `ImageCall` be this union. In the following telescope `observations`, `Selection`, `Plans`, `RootAssignment`, `PhysicalAt`, `WorldFamily` and `FamilyOK` have their module definitions extended by the image cases below. Retain the single joint selection and include the ancestry of every selected writer. Define
+
+~~~lean
+def ImageReturns (b : BuildIdentity) : Prop :=
+  ∀ p : RustPrefix, (∀ ev ∈ p, ImageCall ev.call) → ExecPinned b p → Live p →
+    (∀ o ∈ observations p, PhysicalAt p o) ∧
+    ∀ (J : Selection p) (plans : Plans p J)
+      (roots : RootAssignment (unionLeaves J plans)),
+      RootPremises J plans roots → DependencyBytesBound J plans roots →
+      StagedWritesBound J plans →
+        ∃ D : WorldFamily p J plans roots, FamilyOK D
+~~~
+
+Pair it with `M1Witnesses b` from the same host interpretation. Prove the inclusion of each inventoried elaborator/CLI call in this union to instantiate the deployed theorem. Type-check and inventory the standalone checker separately.
+
+At a file acquisition retain the backing incarnation, exact extent and bytes read through it, format and checking identity, expected bootstrap order if applicable, and fresh input epoch. At a rename retain the actual destination, renamed object and bytes at that instant. Keep the writer's exact projection and the journal cut from which it was encoded. `create` has an internal acquisition at the writer event. At a freeze retain the producing cut and the handle of its allocation in the host store. At a thaw retain its borrowing event. Keep these records in the event prefix after a caller drops an input, deletes a file, replaces a path or rolls back a later operation. The physical half records actual effects under every legal host return, including failed writes and cleanups.
+
+## Image representation and observations
+
+Represent a mapped base by immutable bytes and the successful directory ranges. Define an independent partial structural interpretation on these bytes. It has observers for indexed cells, declaration lookups, table keys, serialized metadata, bootstrap bindings and installed-record projections. A lookup can terminate with a value, terminate with absence, or encounter malformed data on a needed decode. Model the page range actually decoded by an access; for an unsuccessful lazy decode include failures of other records in that page when initialization forces them. Allocation failure, panic strategy and resource effects belong to the host trace. Composing with an overlay uses its local hit, deletion and base lookup in program order. Use this representation also for the untouched prefix of a sealed or re-staged mapped base.
+
+On an arbitrary returned mapped load the physical conclusion is the exact backing, shape, access functions and effects at the executed binds. For its latent base compare the partial lookup graphs with this independent interpretation at every key, including missing and malformed outcomes. Materialized fresh or overwritten rows, moves, deltas and saved frames retain their ordinary equations. An installed row and a malformed base slot have distinct lookup classifications. Enumerating a directory does not force its records. With a well-formed encoding witness below, every structural base lookup has its ordinary value or absence, and the extensional equality to a unique row catalogue follows. For an image with no mapped prefix, the existing session and module equations apply directly. Any transcribed total lookup obligation for an arbitrary mapped prefix has to use this representation, including at a later untouched cut or saved frame.
+
+Define `ImageProjection` by its independent data: ordered arrays of names with structural components and display strings, levels, nodes and metadata, finite declaration map (parameters in order, type, flags, kind, public body/rules as encoded and retained identity), group count, specified hint/free-variable and reverse lookup data, bootstrap section identities, ordered direct dependencies, qualified row-address tables, owners and copy routing as present. Raw byte slices and padding have their own codec equations. For a freeze extend this projection with all named module identities, the full frozen view and owner map, unowned rows and the captured native-verdict holder at its actual key. The branch that renews decode caches has the same lookup graph and a distinct resource/accounting result. Preserve the numeric handles in an epoch. Distinguish the group counter from the number of declarations, and catalogue order from a traversal sorted by physical name.
+
+Use three independent judgments to connect concrete and logical objects.
+
+~~~lean
+inductive Readback (α : Type) where
+  | present (value : α)
+  | absent
+  | nonreturn
+
+def observe {α : Type} : Result (Option α) → Readback α
+  | .ok (some v) => .present v
+  | .ok none     => .absent
+  | .fail _      => .nonreturn
+  | .div         => .nonreturn
+
+def EncodesAt (f : ImageFormat) (bytes : ByteArray) (S : ImageSource) : Prop :=
+  ∃ V, decodeProjection f bytes = .ok V ∧ sourceProjection f S = V ∧
+    IndexIntegrity f bytes V ∧ MetadataAgrees S V ∧ RegistryAgrees f S V
+~~~
+
+`ImageFormat` carries the actual ABI, version, byte layout and expected bootstrap/source tags. `decodeProjection` walks every record by its section and offset, returning the ordered decoded fields, raw IDs and represented auxiliary tables. The writer and receiver use independent definitions of this traversal and of the linked accessors. `IndexIntegrity` quantifies over all accesses to the stored indices and all represented keys, including absent keys. Its equations specify their result at the reverse index, probing sequence, hint bucket or free-name cache as applicable. `MetadataAgrees` compares the source syntax facts and their stored hints or masks at each represented node. `RegistryAgrees` requires the empty registry for an export and the ordered modules, routing and forward and reverse owner/row projections for a bootstrap. A malformed record can still have a successful field decode. Structural success alone supplies none of the typing judgments on the source.
+
+`MappedAt e a ranges` records the successful acquisition event, the opened mapping incarnation, its bytes, the accepted directory and the actual fresh receiver built from those ranges with empty overlays. Its lookup clause compares `observe` of the linked value computation with the independent evaluator at each numeric key, including every page that this lookup forces. `FrozenAt w a` records the live allocation minted by the freeze event, the projection of all its sealed fields, and the actual captured views, count and recorded verdict holder. Representation and bytes may be shared across distinct allocation events. The equality used for a freeze edge is the allocation incarnation.
+
+For the transcription use the following source and wire types. `WireMeta` consists of the loose-variable bound, key-support data, free-variable field and polymorphic bit decoded by the metadata grammar. `RegistryProjection` consists of ordered module identities, order-preserving direct imports, packed table records, and the forward and reverse owner/row projections. The optional bootstrap data is absent exactly in the export format.
+
+~~~lean
+structure ImageProjection where
+  keys : Array (KeyView Nat)
+  display : Array String
+  levels : Array (LevelView Nat)
+  nodes : Array (NodeView Nat)
+  metadata : Array WireMeta
+  decls : Array (RowView Nat)
+  count : Nat
+  registry : Option RegistryProjection
+structure ImageSource where
+  cut : ModuleCut Nat
+  ordered : List (ModuleItem Nat)
+  projection : ImageProjection
+  placementAt : Nat → Option Placement
+
+def sourceProjection (_f : ImageFormat) (S : ImageSource) := S.projection
+~~~
+
+`RootPremises` identifies `S.ordered` with its certified construction from the private seed, including inherited origins. The handle-indexed syntax in `projection` agrees with its captured cells; `decls` is the complete catalogue in increasing numeric declaration-key order. `placementAt j` returns the occurrence of that exact row in the source history, is absent outside the array, and induces a bijection there. Check the registry and count against the source cut. For a selected writer these data are computed from its producing journal. Raw padding, hash insertion layout, hints and unused portions of the pools can vary between two encodings of the same projection. Keep those bytes in the acquisition; check their effects with the indexed observers below. This lets a source describe the represented values independently of the specific choices made by the encoder.
+
+For `decodeProjection` apply the flat-directory checks of the refinement, traverse the sections in its table, decode all referenced records in their recorded order, and return precisely the fields above. Decode the bootstrap record with its own cursor. `IndexIntegrity f bytes V` requires for every name/component, display string, structural level and numeric declaration key that running the independent probe on its stored index agrees with the source lookup in `V` at that key, including absence and the precise resolved handle on repeated displays. At each hint candidate require the actual bucket, referenced node and equality recheck to agree with the source cell; hints may miss. Every returned free-variable candidate must denote the indicated variable. All indices and ranges forced by these procedures must decode successfully. These are conditions on independently interpreted wire data. They contain no equations about an extracted lookup. `MetadataAgrees S V` is the pointwise loose-variable, support, free-variable and polymorphism specification of each source node used by the linked checker. `RegistryAgrees f S V` is two-sided equality on represented ownership, installed modules and dependency addresses, including canonical quotient naming and completeness of the ownership-aware member enumeration. In the export case establish the canonical quotient names, name-table and unowned-family conditions separately from the empty registry.
+
+Define the overlay observer by the most recent *retained* update for each key. Undo selects the checkpoint's saved update sequence; it is not an ordinary delete. A thaw starts with the frozen descriptor before adding its own updates.
+
+~~~lean
+inductive Update
+  | put (key : U32) (row : Kernel.env.Decl)
+  | erase (key : U32)
+
+def evalOverlay (base : U32 → Readback Kernel.env.Decl)
+    (changes : List Update) (k : U32) : Readback Kernel.env.Decl :=
+  changes.foldl (fun old change => match change with
+    | .put k' row => if k' = k then .present row else old
+    | .erase k' => if k' = k then .absent else old) (base k)
+~~~
+
+This is a non-strict mathematical fold on already classified results. In the executable independent evaluator, inspect the latest local update first and force the partial base decoder only on a miss. This implements the `Map::get` local, removed, base branch order in `storage.rs`. `validOverlayAddresses` is checked on the actual install/remove/restore operations: a put uses the installed declaration key, an erase uses the removed key, and restoration returns the sequence saved by the selected mark. For the dense declaration index, an out-of-range key or zero slot returns absence; a nonzero slot indexes the indicated one-based row and compares its stored key. A malformed page can fail before that comparison. For hash tables bound probing by the actual slot count and compare both the hash and the referenced key.
+
+`EncodesAt` includes structural contents of indices and their agreement with their independent key, decoding and probing functions. For term metadata require the source-side equations for loose variables, free names and universe flags used by the checker. For a free-variable entry check the indexed node, for hints compare the candidate and the actual node-equality test, and for declaration and interner tables check the forward and reverse lookup at every represented key. For bootstrap check the declaration owner, module ordinal and local row in both directions. The implication from these equations to the linked accessor results is a theorem. An outside source supplies the equations on bytes and source cells. A selected writer owes the equations by encoding and its source cut, including preserved bytes of an older image. Byte equality for matching products is literal and includes the actual header and pools.
+
+The transcription changes the following pieces of `EndStatement/Journal.lean` and `Statement.lean` for the image alphabet. `Obs` and captured frames carry a catalogue description made of a base and an ordered overlay. Its materialized case carries the original list of `InstalledEntry`; its mapped case carries the actual acquisition and directory with its ordered local updates. Key uniqueness refers to materialized entries and the unique result of the base observer at a key. Array length alone establishes no occupied declaration. Let `observe` map the extracted lookup to `present d`, `absent` or `nonreturn`, grouping non-ok outcomes. This classification of a hypothetical lookup creates no event on failure.
+
+~~~diff
+- PhysicalCatalogueEq inp entries
++ CatalogueEqAt inp (.materialized entries) := PhysicalCatalogueEq inp entries
++ CatalogueEqAt inp (.mapped base overlay) :=
++   validOverlayAddresses base overlay ∧ ∀ k,
++     observe (lookupDeclInMap inp.env.decls k) = evalOverlay base overlay k
+- PhysicalCatalogueSub inp entries
++ CatalogueSubAt inp (.materialized entries) := PhysicalCatalogueSub inp entries
++ CatalogueSubAt inp (.mapped base overlay) :=
++   validOverlayAddresses base overlay ∧ ∀ k, evalOverlay base overlay k ≠ absent →
++     observe (lookupDeclInMap inp.env.decls k) = evalOverlay base overlay k
+~~~
+
+`validOverlayAddresses` checks the fresh, replacement and deletion events against their recorded numeric keys and saved overlay depths. The evaluator is defined on the format and those journal updates, independently of `lookupDeclInMap`. The pointwise equality includes both implications for nonreturn and for every successfully decoded value, even a value with ill-formed syntax. Instantiate these predicates at the ready/poisoned arms of current state, saved frames, retained and settled cuts and successful query. Use the same representation for a thaw of mapped pages. Prove `physicalAtImage_of_noMappedBase_iff` by induction on the journal: fresh allocation has the materialized list, section replay with materialized declaration maps appends its rows, local edits operate on this list, and rollback restores its saved value. Thus a session or module history from milestone 1–3 has precisely its signed physical proposition. If `EncodesAt` supplies well-formed records and indices, prove graph equivalence to total key lookup and recover the original catalogue clauses for that loaded world.
+
+## Selection and source judgments
+
+Extend evidence plans by whole-base byte acquisitions, the private export read by `create`, and frozen edges. For a byte use enumerate matching earlier writers at a compatible checking and format identity with the same bytes and qualified dependency references. A plan chooses among these if available, else records the actual outside acquisition. The default chooses the least matching writer. An in-process frozen edge always follows the producing allocation event under the identity placement. The internal export read belongs to the `create` cut and searches strictly earlier events. Terminate by the index of the selected writer, using the acquisition at that event once. Cross-process uses enter as outside bytes; an earlier certified writer can discharge that leaf by its writer theorem. An unselected earlier phase has no power to impose roots on a root-free later selection.
+
+Extend the signed module `LeafPrefixesOK` and `SharedDependenciesAgree` to whole-image and trusted-export sources. At each selected outside source give its independently decoded projection, a complete source history and catalogue above the private seed, source bindings at their predecessors or allowed package stages, all flags, full ledger, and the L1–L3 prefix, certified step and forced-overlap equations. Include uniqueness and the resolved prerequisite captures for each quotient family under the same-role restrictions of the module interface. A flat base stores its declarations sorted by name and forgets the order in which the source accepted them. The source supplies a witnessed ordering whose represented fields project exactly to those records. A selected writer supplies its actual history. For a trusted export require source steps against the actual consumed records and index/name resolution, including permitted uninterpreted mutual scope; an erased proof requires its binding. For a bootstrap match the installed section order, sparse/direct references, local row tables, owner and copy projections; bind identities with only a digest at exactly the selected uses. No loader theorem or local checker success occurs in these root premises.
+
+Extend the forced-overlap relation to all source placements that a selected acquisition identifies, including nested writer dependencies, two distinct candidate writers chosen by different observations, and a freeze followed by multiple thaws. Agreement is between source entries, decorated roles, captured prerequisites and ledger after the induced renaming on their common domain. A byte writer whose format omits a field owes only the represented structural projection plus its source-side certified judgments where the logical construction uses them. Do not recover a proof body from its fingerprint. Use the same assignment across all observations of a selection.
+
+## Receiver and writer conclusions
+
+### Cut and diagram at an acquired base
+
+Extend the module theory's cut datatype at its initial constructor, keeping the existing `push` constructor:
+
+~~~lean
+inductive ModuleCut (H : Type) where
+  | fresh (epoch : Nat)
+  | fileBase (epoch acquisition : Nat) (rows : List (PlacedRow H))
+  | thawBase (epoch thaw freeze incarnation : Nat) (rows : List (PlacedRow H))
+  | push (pred : ModuleCut H) (item : ModuleItem H)
+~~~
+
+The natural arguments are positions and allocation incarnations from the actual prefix. A file base is the acquisition itself even if no record has been touched. It starts with no submitted suffix. A thaw names the unique earlier freeze of its borrowed live allocation. File-base rows have placement `⟨epoch, acquisition, j⟩` at declaration-record ordinal `j` in the mapped image. A thaw uses its producer's placements for all inherited rows; its new local submissions use the thaw epoch. Give a file cut its directory-backed catalogue descriptor and a thaw the frozen producer’s descriptor. Neither constructor stores an arbitrarily chosen order of admissions. When a selection provides certified source data, enumerate the represented rows under `EncodesAt` and use the incoming placement for their source roles and entry bindings. Above each of these three initial constructors the defining equations for local and module steps are the same. Each base constructor carries its rows. For a file base they are the rows of `decodeProjection` of the acquired bytes in record-ordinal order at placements `⟨epoch, acquisition, j⟩`, a function of the acquisition alone and independent of any selected source; for a thaw they are exactly the rows of the producer's cut at the freeze, at the producer's placements. The translation from the journal carries the empty list for a base whose projection does not decode; `CutWF.fileBase` then fails and no semantic clause is claimed, while the unconditional physical clause never reads these rows. `CutWF.fileBase` and `CutWF.thawBase` require these equations. Every definition by recursion on the cut has its base equation: scope and installation at a site, safe occurrences, captures, origins and lookup keys. Every base row is in scope for an item pushed above the base. At each site of a file-base row, use the placed capture from the acquisition's representative source. The forced-overlap equations give the same placed capture for every other selected source. At each site of a thawed row, use its producer's capture at the freeze with identity placement.
+
+For each selected file node let `S` be its assigned source, `hS` its full source cut, `Ws` its certified endpoint, `h` the file cut and `W` its one receiver world. Let `RowOcc h` be the subtype of occurrences in the complete public row catalogue including flagged rows. The target for `exactPlacement` is the following data, packed as `Nonempty (FilePlacement O S hS h Ws W)` when used as a proposition.
+
+~~~lean
+structure FilePlacement (O : Origins Nat) (S : ImageSource)
+    (hS h : ModuleCut Nat) (Ws W : TWorld) where
+  rows : RowOcc hS ≃ RowOcc h
+  place : Placement → Placement
+  onRows : ∀ o : RowOcc hS, place o.val = (rows o).val
+  origin : ∀ o : RowOcc hS, O.org o.val = O.org (rows o).val
+  reloc : Reloc
+  addresses : ∀ o : RowOcc hS, rowAddressAt h (rows o) = encodedAddress S o
+  records : ∀ o : RowOcc hS, RowPlaced reloc (rowAt hS o) (rowAt h (rows o))
+  uses : ∀ o : RowOcc hS, RefsPlacedAt reloc place hS o h (rows o)
+  quotient : ∀ o : RowOcc hS, QuotCapturePlacedAt place hS o h (rows o)
+  map : WMor Ws W place
+  ontoHeads : ∀ sig (η : Head W.ζ sig), ∃ ηs : Head Ws.ζ sig, map.ρ.apply ηs = η
+  roles : ∀ o : RowOcc hS, W.coord (rows o).val = (Ws.coord o.val).map (roleCoordMapHead map.ρ)
+  ledger : LedgerImageEq place map.ρ hS h
+  chain : CertifiedPrefixesAt S hS Ws place W map.ρ
+~~~
+
+`encodedAddress` is the source row's actual record ordinal in this encoding plus its qualified module/section row address when represented. Use the same projection at the target. For a flagged row `roles` also reflects absence of a logical coordinate. `RefsPlacedAt` is the module `RefsPlaced` for the two rows' used tree operands and support slots; `QuotCapturePlacedAt` is its `CapturePlaced` implication when the row has a quotient capture. `LedgerImageEq` requires each axiom occurrence in either ledger to have exactly its counterpart, with the type and dependencies mapped through the specified head/placement maps. `WMor.decor` compares the entire decoration at every mapped inductive head. `CertifiedPrefixesAt` takes the source's ordered certified steps from the private seed through its full cut. At each prefix compose its environment embedding into the source endpoint with `map.ρ`; each stored entry, binding, ledger record and certified step maps to its corresponding entries in `W`, with consecutive prefix embeddings commuting. At the endpoint the composite is precisely `map.ρ`. Use the module theory's transport on `StepR` and its certified inductive arm. These equations cover the receiver's whole environment by `ontoHeads` and both directions of `rows`. They allow different certified orders for independent source declarations that have the same encoded projection.
+
+Select the representative of each file acquisition once for `(J,plans,roots)`: take its first matching node in the lexicographic order of (observation index, child-index path in that observation's plan). Use its certified source order to construct the receiver above the private seed and the overlap equations to produce the maps from all the other selected sources into this fixed world. The file presentation reseeds it by taking `ζseed := ζ`, `seedEnv := E`, setting `seedFromPUnit` to the composite private-seed extension and `aboveSeed` to reflexivity. The composite `TWorld.pre` is preserved under this change. A thaw copies the four seed fields, the producer's environment, bindings, decorations and ledger at identity placement.
+
+Define the new base case of `RealizesM` on a file as those reseed equations, nonemptiness of the matching nodes and a `FilePlacement` for every such node. On a thaw use the matching `FrozenAt` and identity equations with its producer. Let `BaseReady fullInd D O h (hh : D.inDom h)` be the conjunction of this base case, `EnvWF (D.world h hh).E`, `CatOKM`, the full ledger judgment, `CutSemM h (D.world h hh)`, `QuotUnique h`, `OrgInj O h` and `∀ {ι} (η : Head (D.world h hh).ζ (.inductive ι)), 0 < ι.nsorts`. Catalogue and ledger are evaluated on all rows, with all captured operands interpreted at their introducing predecessor or package stage. The incoming maps and certified prefixes provide the `Inv.home` witnesses for origins of inherited rows; they remain available to C1 on later steps. `Inv.reflect` on subsequent pushes still follows the actual extension. Prove `BaseReady` and this home association from the selected root judgments, the physical witness and the existing diagram by `base_world` or `thaw_world`. In the induction these conclusions supply the base arm of `CutOKM`; every successor consumes the predecessor's invariant and its own ordinary home or replay evidence. No initial predicate on an arbitrary loaded world becomes a premise of `ImageReturns`.
+
+Add constructors to the extended `CutWF` at each new initial cut. At `fileBase` require unique decoded keys and placements, agreement of stored keys and descriptor cells, and the bijection with represented record ordinals in the selected source. At `thawBase` require the producer's well-formed cut, identity of its inherited rows and placements and the frozen descriptor. These are semantic induction cases; the physical invariant on an arbitrary file load still uses partial lookups. Keep the existing `push` constructor’s predecessor, cell extension and record-shape premises. Row bijection alone supplies neither construction.
+
+The diagram may include auxiliary cuts outside the public journal: `coversReq` supplies coverage in one direction, and `Diagram.extend` only requires closure under predecessors. Use separate virtual root identifiers for each representative chain, disjoint from all physical epochs and other virtual roots in the selection. Its item placements denote the receiver row placements independently of that identifier. Unfold inherited bases via their selected origin chains to construct the entire source presentation from the private seed. The structural facts transport across the virtual terminal cut and the file base by equality of the placed rows, their cells and flags, all captured routing and support lookups, quotient group captures and origins. Keep the diagram-indexed ledger separately. Each receiver axiom has one corresponding source axiom, its actual introducer cut, its canonical type reading there, and the embedding carrying that reading to the receiver entry; every ledger entry is accounted for in the other direction. Use the representative's virtual chain for a prefix witness and the commuting `EnvMap` equations for alternative certified source orders. At a thaw use the producer's ledger witnesses. Reseeding changes the distinguished seed and arrow above it; every later extension is taken from the new distinguished seed.
+
+For every selected node of a file acquisition exhibit `exactPlacement` from its source to the loaded receiver. The placement is injective on the coalesced source addresses, accounts for all public rows, preserves the indicated bindings and ledger, and maps the bootstrap registry to the actual section/module handles of this receiver. The new world's seed is its loaded environment and its arrow above that seed is reflexive. Retain the derivation from the private seed that accounts for all source rows, including axioms and modeled steps. For a thaw retain its producer's seed, environment, whole extension above the seed, bindings, ledger, decorations, and module identities at the same numeric slots. Fresh per-input histories can then diverge. For a later section import use the predecessor's seed and compose the placement-induced delta as in the module theorem. Apply each equation for every selected node of the physical acquisition, in one coherent diagram.
+
+For a file product characterize the bytes flushed on its staging handle by the encoder at the writer’s `H ++ Q` or private trusted-export cut and its emitted registry. Identify the bytes published at the destination through the staging ownership premise below. For a frozen product give the producer's logical world at that same cut and its native receipt evidence. A caller-held borrowed writer input can retain a pending journal suffix even when the product must realize all its checks. An error after a destination rename still emits the product. Define `StagedWritesBound J plans` for every required pathname product, including writer nodes in the selected ancestry. From successful exclusive creation until rename the staging name continues to designate the opened file and its byte contents reflect only writes by that staging operation. This is a filesystem-ownership premise on the surrounding actors. It implies equality of the recorded published bytes with the bytes of the encoder after the completed flush. Managed consumers can discharge it by a namespace ownership argument, with concurrent attempts at the same live staging name subject to exclusive creation. Write `selectedRenames J plans` for the successful destination renames required by the selection, including those on paths through producers, even when the enclosing ABI call subsequently returned an error. For each such event `w`, let `w.handle`, `w.stage`, `w.created` and `w.renamed` be the handle, path and two call positions from its own write trace. Then the premise quantifies over every prefix state between exclusive creation and the rename’s namespace lookup. In each, `w.stage` designates the incarnation allocated for `w.handle`, and its contents equal the result of the staged operation’s completed writes and truncations up to that state, starting with the empty file. Its return lemma follows by specializing to the rename lookup after the successful sync and comparing with the independent encoding of that stream. When the selected history has no such writer the premise is empty. The underlying `PhysicalAt` file effect always identifies the object and bytes actually renamed.
+
+For loaded inputs resume the session and module inductions at the supplied base with the base-holder, physical index and source invariants their proofs consume. A byte load gets the empty native stores of a fresh input. A thaw gets the frozen map and its key; reuse at a later stage requires the matching key and transported receipts. Establish `ImageReturns` and its full-world and visible-only query corollaries at that input. For consistency use the model of the selected roots and the entire transported axiom ledger of the family. A file load with a reflexive above-seed arrow still owes every axiom in its source ledger.

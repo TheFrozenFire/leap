@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ab.sh P ROUNDS BASE_TREE: P's full build in 8 lanes, BASE_TREE's measured binary against this checkout's, alternating
-# (each round's first side swapping from round to round), after an unmeasured full build of each side;
-# a line per build: round, wall, peak Pss (peak.py), modules built and compatible, span (span.py). Each build's
-# status.jsonl (per-module memory and instructions) and trace.jsonl go to
+# (each round's first side swapping from round to round), after an unmeasured full build of each side, stopping at a
+# build that leaves a module unbuilt; a line per build: round, wall, peak Pss (peak.py), modules built and compatible,
+# span (span.py). Each build's status.jsonl (per-module memory and instructions) and trace.jsonl go to
 # ~/code/leap-scratch/memory-census/ab-P-REV/SIDE-rROUND-{status,trace}.jsonl.
 set -euo pipefail
 p=$1 rounds=$2 base=$3
@@ -47,6 +47,12 @@ t = span.in_lanes(span.read(f'{b}/trace.jsonl'))
 sp, total, crit = span.summary(t)
 print(json.dumps({'side': side, 'round': int(rnd), 'wall': int(wall) / 1000, 'peakGiB': round(json.loads(peak)['peakPss'] / 2**30, 2), 'modules': len(rows),
                   'built': built, 'compatible': compat, 'spanG': round(sp / 1e9), 'totalG': round(total / 1e9), 'criticalG': round(crit / 1e9)}))
+# A build that leaves a module unbuilt measures less work than the other side's: the A/B stops at it.
+for r in rows:
+    if r['status'] != 'built':
+        reason = (r.get('reason') or r.get('by') or '').splitlines()
+        sys.exit(f"ab.sh: {side}'s round {rnd} did not build {r['module']} ({r['status']}"
+                 f"{', ' + r['stage'] if r.get('stage') else ''}: {reason[0] if reason else ''}); its rounds are not comparable")
 PY
 }
 # The first full build on a VM fills leap's user caches (~/.cache/leap: startup caches, prepared code), which both
