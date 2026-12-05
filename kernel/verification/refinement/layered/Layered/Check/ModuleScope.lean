@@ -311,6 +311,36 @@ theorem context_scoped {inp out : parse.Input} {ctx : synthetic.Context}
   rw [← input_spelling_physical_iff hRows.map]
   rw [hResolve, hSpelling]
 
+theorem spelling_in_imports {inp : parse.Input} {text : Str} {current key : U32}
+    {rows : U32 → Option env.Decl} (hRows : EnvRows inp.env rows)
+    (hCurrent : inp.views.current = some current)
+    (hOwned : ∀ n d, rows n = some d → ∃ owner index,
+      storage.packed.OwnerMap.lookup_entry inp.views.owners n = ok (some (owner, index)))
+    (found : parse.views.Input.spelling inp text = ok (some key)) :
+    ∃ d owner index, rows key = some d ∧
+      storage.packed.OwnerMap.lookup_entry inp.views.owners key = ok (some (owner, index)) ∧
+      parse.views.ModuleViews.includes inp.views current owner = ok true := by
+  obtain ⟨_, hSome, hVisible, _⟩ := (input_spelling_physical_iff hRows.map text key).mp found
+  obtain ⟨d, hRow⟩ := Option.isSome_iff_exists.mp hSome
+  obtain ⟨owner, index, hOwner⟩ := hOwned key d hRow
+  exact ⟨d, owner, index, hRow, hOwner, (visible_owned hCurrent hOwner).symm.trans hVisible⟩
+
+theorem literal_dependencies_in_imports {inp : parse.Input} {names : Slice Str} {current : U32}
+    {rows : U32 → Option env.Decl} (hRows : EnvRows inp.env rows)
+    (hCurrent : inp.views.current = some current)
+    (hOwned : ∀ n d, rows n = some d → ∃ owner index,
+      storage.packed.OwnerMap.lookup_entry inp.views.owners n = ok (some (owner, index)))
+    (checked : parse.Input.literal_dependencies inp names = ok (.Ok ())) :
+    ∀ text ∈ names.val, ∃ key d owner index,
+      parse.views.Input.spelling inp text = ok (some key) ∧ rows key = some d ∧
+      storage.packed.OwnerMap.lookup_entry inp.views.owners key = ok (some (owner, index)) ∧
+      parse.views.ModuleViews.includes inp.views current owner = ok true := by
+  intro text hText
+  obtain ⟨key, found⟩ := literal_dependencies_spellings checked text hText
+  obtain ⟨d, owner, index, hRow, hOwner, hIncluded⟩ :=
+    spelling_in_imports hRows hCurrent hOwned found
+  exact ⟨key, d, owner, index, found, hRow, hOwner, hIncluded⟩
+
 private noncomputable abbrev moduleMapGet {α : Type} (m : storage.Map U32 α) (key : U32) :
     Result (Option α) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
