@@ -215,4 +215,33 @@ def GenCtorOf [DecidableEq H] (unary binary : H → Bool) (genP : List (OpenBind
     openPis shape (vars genP ++ vars (gc.fields.take ih.field.val)) =
       some (bindRaw false ih.args (apps (memberHead ih.target.val) (vars genP ++ ih.indices)))
 
+
+/-- A generated sort: the family named by its member, its index binders opened from the former type
+after the generator parameters, and its generated constructors. -/
+def GenSortOf [DecidableEq H] (C : Cells H) (rows : H → Option (RowView H)) (genP : List (OpenBinder H))
+    (formerTree : BlockRaw H) (famName : Lean.Name) {k : Nat} (s : GenSort H k) : Prop :=
+  decodeName index C s.family = some famName ∧
+    ∃ l, TeleOpens index C rows formerTree (genP ++ s.indices) (.sort l)
+
+/-- An open tree decodes, at the locals `xs` read as the innermost-last bound variables above
+`depth` binders, to a raw tree. -/
+inductive OpenDecodes [DecidableEq H] (C : Cells H) (xs : List H) : Nat → BlockRaw H → RawExpr → Prop where
+  | bound {d i} : OpenDecodes C xs d (.bound i) (.bound i)
+  | free {d x i} : xs.idxOf? x = some i → OpenDecodes C xs d (.free x) (.bound (d + (xs.length - 1 - i)))
+  | sort {d l u} : RawUnivTreeDenotes index C l u → OpenDecodes C xs d (.sort l) (.sort u)
+  | const {d n us nm rus} : NameDenotes index C.key n nm → List.Forall₂ (RawUnivTreeDenotes index C) us rus →
+      OpenDecodes C xs d (.const n us) (.const nm rus)
+  | app {d f a rf ra} : OpenDecodes C xs d f rf → OpenDecodes C xs d a ra →
+      OpenDecodes C xs d (.app f a) (.app rf ra)
+  | lam {d A b rA rb} : OpenDecodes C xs d A rA → OpenDecodes C xs (d + 1) b rb →
+      OpenDecodes C xs d (.lam A b) (.lam rA rb)
+  | pi {d A b rA rb} : OpenDecodes C xs d A rA → OpenDecodes C xs (d + 1) b rb →
+      OpenDecodes C xs d (.pi A b) (.pi rA rb)
+  | letE {d A v b rA rv rb} : OpenDecodes C xs d A rA → OpenDecodes C xs d v rv →
+      OpenDecodes C xs (d + 1) b rb → OpenDecodes C xs d (.letE A v b) (.letE rA rv rb)
+  | proj {d o i x nm rx} : NameDenotes index C.key o nm → OpenDecodes C xs d x rx →
+      OpenDecodes C xs d (.proj o i x) (.proj nm i rx)
+  | natLit {d n} : OpenDecodes C xs d (.natLit n) (.natLit n)
+  | strLit {d t} : OpenDecodes C xs d (.strLit t) (.strLit t)
+
 end Leap.SessionTheory
