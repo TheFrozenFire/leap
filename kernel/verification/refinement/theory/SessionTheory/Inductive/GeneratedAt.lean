@@ -22,13 +22,23 @@ set_option autoImplicit false
 
 variable {H : Type} (index : H → Nat)
 
-/-- The generated package correspondence at read sites: each recursor row of member `m` is read at
-`Bsite m none` and each of its rules `c` at `Bsite m (some c)`, the stage readings certified; each rule
+/-- The read sites of the installed recursor rows: the owner and the signature of member `m`'s
+recursor, and the constructor label, the staged and the completed right-hand side of its rule `c`. -/
+inductive RecSite where
+  | owner (m : Nat)
+  | sig (m : Nat)
+  | ctor (m c : Nat)
+  | rhsStage (m c : Nat)
+  | rhsAll (m c : Nat)
+
+/-- The generated package correspondence at read sites: each field of a recursor row and of its rules is
+read at its own table `Bsite`, the stage readings certified, and a primary owner and rule constructor
+label resolve to their roles; each rule
 binds the block's source presentation to the lists its inspection selects, with the head reading and
 the recursor reading of its site, and keeps the structural rule clause. -/
 structure GeneratedRecCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : punitEnv.as ⟶ E₀.as) {ι : IndSig}
     (I : Inductive ζ₀ ι) {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as}
-    (Bsite : Nat → Option Nat → BindingTable H (E₀.snoc (.inductive I)) pre₁)
+    (Bsite : RecSite → BindingTable H (E₀.snoc (.inductive I)) pre₁)
     (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
     (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H)
     (installed : List (H × RowView H)) (after : Cells H)
@@ -68,11 +78,14 @@ structure GeneratedRecCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : puni
           (match idx with
            | .inl s =>
              let ind := types[s.val]'(by omega)
-             NameHandleEq index before.key after.key ind.sig.name indName
+             NameHandleEq index before.key after.key ind.sig.name indName ∧
+             ∃ o, (Bsite (.owner s.val)).resolve indName = some o ∧
+               (Bsite (.owner s.val)).coord o = some (.ind .here s)
            | .inr a =>
              ∃ auxOcc,
-               (Bsite (sortMember ι idx) none).resolve indName = some auxOcc ∧
-               (Bsite (sortMember ι idx) none).coord auxOcc = some (.ind (I.auxSorts a).head.there (I.auxSorts a).sort)) ∧
+               (Bsite (.owner (sortMember ι idx))).resolve indName = some auxOcc ∧
+               (Bsite (.owner (sortMember ι idx))).coord auxOcc =
+                 some (.ind (I.auxSorts a).head.there (I.auxSorts a).sort)) ∧
           let ls : Fin ι.nlevels → Level psRec.length := fun j =>
             if hop : decor.onlyProp then
               .param ⟨j.val, by have := j.isLt; simp [hop] at hpsLen; omega⟩
@@ -82,7 +95,7 @@ structure GeneratedRecCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : puni
             if hop : decor.onlyProp then .zero
             else .param ⟨0, by simp [hop] at hpsLen; omega⟩
           (∃ (R_ty : Expr (ζ₀.snoc (.inductive ι)) psRec.length 0) (uR : Level psRec.length),
-            TypedReadC index E₀ pre₀ I stageCRules (Bsite (sortMember ι idx) none) after.node
+            TypedReadC index E₀ pre₀ I stageCRules (Bsite (.sig (sortMember ι idx))) after.node
               after.level psRec hnodup .nil (fun _ => none)
               recDecl.ty R_ty (.sort uR) ∧
             TypeEqR (E₀.snoc (.inductive I)) stageCRules .nil R_ty
@@ -97,11 +110,13 @@ structure GeneratedRecCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : puni
                let ind := types[s.val]'(by omega)
                ∃ hc : c.val < ind.constructors.length,
                  NameHandleEq index before.key after.key
-                   (ind.constructors[c.val]'hc).sig.name rule.ctor
+                   (ind.constructors[c.val]'hc).sig.name rule.ctor ∧
+                 ∃ o, (Bsite (.ctor s.val c.val)).resolve rule.ctor = some o ∧
+                   (Bsite (.ctor s.val c.val)).coord o = some (.ctor .here s c)
              | .inr a, c =>
                ∃ ctorOcc,
-                 (Bsite (sortMember ι idx) (some c.val)).resolve rule.ctor = some ctorOcc ∧
-                 (Bsite (sortMember ι idx) (some c.val)).coord ctorOcc =
+                 (Bsite (.ctor (sortMember ι idx) c.val)).resolve rule.ctor = some ctorOcc ∧
+                 (Bsite (.ctor (sortMember ι idx) c.val)).coord ctorOcc =
                    some (.ctor (I.auxSorts a).head.there (I.auxSorts a).sort
                      (c.cast (I.auxSorts a).nctors_eq.symm))) ∧
             PresentedRuleRhs index decor after (head (sortMember ι idx) c.val) pres psNames
@@ -117,10 +132,10 @@ structure GeneratedRecCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : puni
             let redexRet := publicRuleRedexRet (E₀.snoc (.inductive I)) .here ls decor idx c
             let satRedex := publicRuleSaturatedRedex (E₀.snoc (.inductive I)) .here ls l decor idx c
             ∃ (rhsExpr : Expr (ζ₀.snoc (.inductive ι)) psRec.length 0),
-              TypedReadC index E₀ pre₀ I stageR0Rules (Bsite (sortMember ι idx) (some c.val)) after.node
+              TypedReadC index E₀ pre₀ I stageR0Rules (Bsite (.rhsStage (sortMember ι idx) c.val)) after.node
                 after.level psRec hnodup .nil (fun _ => none)
                 rule.rhs rhsExpr redexPi ∧
-              TypedRead index (E₀.snoc (.inductive I)) .all (Bsite (sortMember ι idx) (some c.val)) after.node
+              TypedRead index (E₀.snoc (.inductive I)) .all (Bsite (.rhsAll (sortMember ι idx) c.val)) after.node
                 after.level psRec hnodup .nil (fun _ => none)
                 rule.rhs rhsExpr redexPi ∧
               let allVars : Fin (ι.casesEnd + ι.allCtorArity idx c) →
@@ -153,11 +168,11 @@ theorem GeneratedRecCorrespAt.session {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ 
     {I : Inductive ζ₀ ι} {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as}
     {B₁ : BindingTable H (E₀.snoc (.inductive I)) pre₁} {decor : IndBlockDecor (E₀.snoc (.inductive I)) .here}
     {params : Nat} {types : List (SubmittedFormer H)} {before : Cells H} {installed : List (H × RowView H)}
-    {after : Cells H} {pres : SourcePresentation Lean.Name}
-    (hg : GeneratedRecCorrespAt index E₀ pre₀ I (fun _ _ => B₁) decor params types before installed after
-      (fun _ _ => NameDenotes index after.key) (sessionRecHead index after installed types) pres) :
+    {after : Cells H} {pres : SourcePresentation SessionHead}
+    (hg : GeneratedRecCorrespAt index E₀ pre₀ I (fun _ => B₁) decor params types before installed after
+      (fun _ _ => sessionHead index after) (sessionRecHead index after installed types) pres) :
     GeneratedRecCorresp index E₀ I B₁ decor params types before installed after
-      (NameDenotes index after.key) pres := by
+      (sessionHead index after) pres := by
   obtain ⟨hrc, hns, recNameFor, hprim, haux, hidx⟩ := hg
   have hrow : ∀ t : ι.SortIdx, ∃ recDecl, installed[recRowPos types (sortMember ι t)]? = some (recNameFor t, recDecl) := by
     intro t
@@ -170,21 +185,29 @@ theorem GeneratedRecCorrespAt.session {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ 
     hrulesLen, hrw, hsafe, hparams, hpsn, hkind, h1, h2, h3, h4, hk, hind, ⟨R_ty, uR, hR, hReq, hRdf⟩, hrules⟩ :=
     hidx idx
   refine ⟨recDecl, nParams, nIndices, nMotives, nMinors, rules, kFlag, indName, psRec, hnodup, psNames, hpsLen,
-    hrulesLen, hrw, hsafe, hparams, hpsn, hkind, h1, h2, h3, h4, hk, hind, ⟨R_ty, uR, hR.forget index, hReq, hRdf⟩,
+    hrulesLen, hrw, hsafe, hparams, hpsn, hkind, h1, h2, h3, h4, hk, ?_, ⟨R_ty, uR, hR.forget index, hReq, hRdf⟩,
     fun c => ?_⟩
+  · revert hind
+    cases idx with
+    | inl s => exact fun h => h.1
+    | inr a => exact id
   obtain ⟨hnf, hctor, hpres, -, rhsExpr, hR0, hAll, hdf⟩ := hrules c
-  refine ⟨hnf, hctor, ?_, rhsExpr, hR0.forget index, hAll, hdf⟩
-  refine PresentedRuleRhs.erase (fun n hd h => ⟨hd, h⟩) (fun t n ⟨k, row, hk, hnk⟩ => ?_) hpres
+  refine ⟨hnf, ?_, ?_, rhsExpr, hR0.forget index, hAll, hdf⟩
+  · revert hctor
+    cases idx with
+    | inl s => exact fun ⟨hc, h, _⟩ => ⟨hc, h⟩
+    | inr a => exact id
+  refine PresentedRuleRhs.erase (fun n hd ⟨nm, h, _⟩ => ⟨nm, h⟩) (fun t n ⟨k, row, hk, hnk⟩ => ?_) hpres
   obtain ⟨recDecl', hrt⟩ := hrow t
   rw [hrt] at hk
   cases hk
   exact hnk
 
-/-- The positional correspondence at read sites: each recursor row of member `m` is read at
-`Bsite m none` and each of its rules `c` at `Bsite m (some c)`. -/
+/-- The positional correspondence at read sites: each recursor signature and rule right-hand side is read
+at its own table `Bsite`. -/
 structure PositionalIndCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as}
-    (Bsite : Nat → Option Nat → BindingTable H (E₀.snoc (.inductive I)) pre₁)
+    (Bsite : RecSite → BindingTable H (E₀.snoc (.inductive I)) pre₁)
     (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
     (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H)
     (installed : List (H × RowView H)) (after : Cells H) : Prop where
@@ -226,7 +249,7 @@ structure PositionalIndCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig}
         nMotives = ι.nsorts + ι.nnested ∧
         nMinors = Fin.sum ι.nctors + Fin.sum ι.auxNctors ∧
         (∃ R_ty uR,
-          TypedRead index (E₀.snoc (.inductive I)) .all (Bsite (sortMember ι idx) none) after.node
+          TypedRead index (E₀.snoc (.inductive I)) .all (Bsite (.sig (sortMember ι idx))) after.node
             after.level psRec hnodup .nil (fun _ => none)
             recDecl.ty R_ty (.sort uR)) ∧
         let ls : Fin ι.nlevels → Level psRec.length := fun j =>
@@ -242,7 +265,7 @@ structure PositionalIndCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig}
           let redexPi := publicRuleRedexPiType (E₀.snoc (.inductive I)) .here ls l decor idx c
           rule.nfields = ι.allCtorArity idx c ∧
           ∃ rhsExpr,
-            TypedRead index (E₀.snoc (.inductive I)) .all (Bsite (sortMember ι idx) (some c.val)) after.node
+            TypedRead index (E₀.snoc (.inductive I)) .all (Bsite (.rhsAll (sortMember ι idx) c.val)) after.node
               after.level psRec hnodup .nil (fun _ => none)
               rule.rhs rhsExpr redexPi
 
@@ -251,7 +274,7 @@ theorem PositionalIndCorrespAt.session {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : I
     {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as} {B₁ : BindingTable H (E₀.snoc (.inductive I)) pre₁}
     {decor : IndBlockDecor (E₀.snoc (.inductive I)) .here} {params : Nat} {types : List (SubmittedFormer H)}
     {before : Cells H} {installed : List (H × RowView H)} {after : Cells H}
-    (hp : PositionalIndCorrespAt index E₀ I (fun _ _ => B₁) decor params types before installed after) :
+    (hp : PositionalIndCorrespAt index E₀ I (fun _ => B₁) decor params types before installed after) :
     PositionalIndCorresp index E₀ I B₁ decor params types before installed after :=
   ⟨hp.wf, hp.nsortsEq, hp.nparamsEq, hp.roleCountEq, hp.kIndDenotes, hp.recursorRulesTyped⟩
 

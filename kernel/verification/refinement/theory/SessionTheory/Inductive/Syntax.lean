@@ -286,24 +286,6 @@ inductive ReplaceBody : Nat → RawExpr → DiscoverState → RawExpr → Discov
   | proj {cb n i x x' σ τ} : ReplaceBody cb x σ x' τ → ReplaceBody cb (.proj n i x) σ (.proj n i x') τ
   | leaf {cb e σ} : LeafPrem containers e → ReplaceBody cb e σ e σ
 
-/-- Forgetting the output recovers discovery. -/
-theorem ReplaceBody.forget {cb e σ out τ}
-    (h : ReplaceBody containers primaryNames np priv lsB cb e σ out τ) :
-    DiscoverExprStep containers primaryNames np cb e σ.1 σ.2 τ.1 τ.2 := by
-  induction h with
-  | existing hp a hk =>
-    obtain ⟨_, h1, h2, h3, h4, h5, h6⟩ := hp
-    exact .hitExisting h1 h2 h3 h4 h5 h6 ⟨_, List.getElem_mem _, hk⟩
-  | allocate hp _ =>
-    obtain ⟨⟨_, h1, h2, h3, h4, h5, h6⟩, hfresh, hso, hsc, hne, hents⟩ := hp
-    exact .hitAlloc h1 h2 h3 h4 h5 h6 hfresh hso hsc hne hents
-  | app hm _ _ ih1 ih2 => exact .missApp hm ih1 ih2
-  | pi _ _ ih1 ih2 => exact .missPi ih1 ih2
-  | lam _ _ ih1 ih2 => exact .missLam ih1 ih2
-  | letE _ _ _ ih1 ih2 ih3 => exact .missLet ih1 ih2 ih3
-  | proj _ ih => exact .missProj ih
-  | leaf hl => exact .missLeaf hl
-
 end Replacement
 
 end Leap.SessionTheory

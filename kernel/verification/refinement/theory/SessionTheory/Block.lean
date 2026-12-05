@@ -1,7 +1,7 @@
 module
 
 public import SessionTheory.World
-public import SessionTheory.Decoded
+public import SessionTheory.Discover
 
 /-!
 # Inductive block correspondences over views
@@ -166,101 +166,6 @@ structure DiscoverAuxEntry where
 /-- Worklist item: constructor bodies peeled past the outer parameters. -/
 abbrev DiscoverWorkItem := List RawExpr
 
-/-- Single-expression nested-occurrence scan. -/
-inductive DiscoverExprStep
-    (containers : Lean.Name → Option PriorContainerSpec)
-    (primaryNames : List Lean.Name) (np : Nat) :
-    Nat → RawExpr → List DiscoverAuxEntry → List DiscoverWorkItem →
-    List DiscoverAuxEntry → List DiscoverWorkItem → Prop where
-  | hitExisting {cb e cName ls args ci absDs reg q} :
-      rawExprSpine e = (.const cName ls, args) →
-      containers cName = some ci →
-      ls.length = ci.nlevels →
-      ci.nparams ≤ args.length →
-      (args.take ci.nparams).any (rawExprMentions (primaryNames ++ reg.map (·.privName))) = true →
-      (args.take ci.nparams).mapM (abstractRawParam np cb 0) = some absDs →
-      (∃ ent ∈ reg, ent.key = ⟨ci.occ, ci.sortIdx, ls, absDs⟩) →
-      DiscoverExprStep containers primaryNames np cb e reg q reg q
-  | hitAlloc {cb e cName ls args ci absDs reg q newEntries} :
-      rawExprSpine e = (.const cName ls, args) →
-      containers cName = some ci →
-      ls.length = ci.nlevels →
-      ci.nparams ≤ args.length →
-      (args.take ci.nparams).any (rawExprMentions (primaryNames ++ reg.map (·.privName))) = true →
-      (args.take ci.nparams).mapM (abstractRawParam np cb 0) = some absDs →
-      (∀ ent ∈ reg, ent.key ≠ ⟨ci.occ, ci.sortIdx, ls, absDs⟩) →
-      (hso : ci.siblingOccs.length = ci.nsorts) →
-      (hsc : ci.siblingCtors.length = ci.nsorts) →
-      (hne : newEntries.length = ci.nsorts) →
-      (∀ (j : Fin ci.nsorts),
-        let ent := newEntries[j.val]'(by omega)
-        let sibOcc := ci.siblingOccs[j.val]'(by omega)
-        let sibCtorTys := ci.siblingCtors[j.val]'(by omega)
-        ent.key = ⟨sibOcc, j.val, ls, absDs⟩ ∧
-        ent.privName = .str .anonymous s!"_aux_{reg.length + j.val}" ∧
-        List.Forall₂ (fun rawCtor specBody =>
-          ∃ peeled, peelRawPis ci.nparams rawCtor = some peeled ∧
-            specBody = rawExprInstParams ci.levelParams ls absDs 0 peeled)
-          sibCtorTys ent.specializedCtorBodies) →
-      DiscoverExprStep containers primaryNames np cb e reg q
-        (reg ++ newEntries) (q ++ newEntries.map (·.specializedCtorBodies))
-  | missApp {cb f a reg₀ q₀ reg₁ q₁ reg₂ q₂} :
-      (¬ ∃ cName ls args ci,
-        rawExprSpine (.app f a) = (.const cName ls, args) ∧
-        containers cName = some ci ∧
-        ls.length = ci.nlevels ∧
-        ci.nparams ≤ args.length ∧
-        (args.take ci.nparams).any (rawExprMentions (primaryNames ++ reg₀.map (·.privName))) = true) →
-      DiscoverExprStep containers primaryNames np cb f reg₀ q₀ reg₁ q₁ →
-      DiscoverExprStep containers primaryNames np cb a reg₁ q₁ reg₂ q₂ →
-      DiscoverExprStep containers primaryNames np cb (.app f a) reg₀ q₀ reg₂ q₂
-  | missPi {cb t b reg₀ q₀ reg₁ q₁ reg₂ q₂} :
-      DiscoverExprStep containers primaryNames np cb t reg₀ q₀ reg₁ q₁ →
-      DiscoverExprStep containers primaryNames np (cb + 1) b reg₁ q₁ reg₂ q₂ →
-      DiscoverExprStep containers primaryNames np cb (.pi t b) reg₀ q₀ reg₂ q₂
-  | missLam {cb t b reg₀ q₀ reg₁ q₁ reg₂ q₂} :
-      DiscoverExprStep containers primaryNames np cb t reg₀ q₀ reg₁ q₁ →
-      DiscoverExprStep containers primaryNames np (cb + 1) b reg₁ q₁ reg₂ q₂ →
-      DiscoverExprStep containers primaryNames np cb (.lam t b) reg₀ q₀ reg₂ q₂
-  | missLet {cb t v b reg₀ q₀ reg₁ q₁ reg₂ q₂ reg₃ q₃} :
-      DiscoverExprStep containers primaryNames np cb t reg₀ q₀ reg₁ q₁ →
-      DiscoverExprStep containers primaryNames np cb v reg₁ q₁ reg₂ q₂ →
-      DiscoverExprStep containers primaryNames np (cb + 1) b reg₂ q₂ reg₃ q₃ →
-      DiscoverExprStep containers primaryNames np cb (.letE t v b) reg₀ q₀ reg₃ q₃
-  | missProj {cb o i s reg₀ q₀ reg₁ q₁} :
-      DiscoverExprStep containers primaryNames np cb s reg₀ q₀ reg₁ q₁ →
-      DiscoverExprStep containers primaryNames np cb (.proj o i s) reg₀ q₀ reg₁ q₁
-  | missLeaf {cb e reg q} :
-      (match e with
-       | .bound _ | .sort _ | .natLit _ | .strLit _ => True
-       | .const cName ls =>
-         ¬ ∃ ci, containers cName = some ci ∧ ls.length = ci.nlevels ∧ ci.nparams = 0 ∧ False
-       | _ => False) →
-      DiscoverExprStep containers primaryNames np cb e reg q reg q
-
-/-- Scan a list of constructor bodies in declaration order. -/
-inductive DiscoverCtorsStep
-    (containers : Lean.Name → Option PriorContainerSpec)
-    (primaryNames : List Lean.Name) (np : Nat) :
-    List RawExpr → List DiscoverAuxEntry → List DiscoverWorkItem →
-    List DiscoverAuxEntry → List DiscoverWorkItem → Prop where
-  | nil {reg q} : DiscoverCtorsStep containers primaryNames np List.nil reg q reg q
-  | cons {c cs reg₀ q₀ reg₁ q₁ reg₂ q₂} :
-      DiscoverExprStep containers primaryNames np 0 c reg₀ q₀ reg₁ q₁ →
-      DiscoverCtorsStep containers primaryNames np cs reg₁ q₁ reg₂ q₂ →
-      DiscoverCtorsStep containers primaryNames np (c :: cs) reg₀ q₀ reg₂ q₂
-
-/-- The FIFO worklist run of discovery, to an empty queue. -/
-inductive DiscoverQueueRun
-    (containers : Lean.Name → Option PriorContainerSpec)
-    (primaryNames : List Lean.Name) (np : Nat) :
-    List DiscoverAuxEntry → List DiscoverWorkItem → List DiscoverAuxEntry → Prop where
-  | done {reg} : DiscoverQueueRun containers primaryNames np reg List.nil reg
-  | step {item rest reg₀ reg₁ q₁ regFinal} :
-      DiscoverCtorsStep containers primaryNames np item reg₀ rest reg₁ q₁ →
-      DiscoverQueueRun containers primaryNames np reg₁ q₁ regFinal →
-      DiscoverQueueRun containers primaryNames np reg₀ (item :: rest) regFinal
-
 /-- The predecessor container catalogue derived from the cut's rows, `B₀` and the cells. -/
 def PriorContainerCatalogue {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as}
     (h : Cut H) (B₀ : BindingTable H E₀ pre₀) (before : Cells H)
@@ -301,103 +206,18 @@ def PriorContainerCatalogue {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv
         B₀.resolve slot = some occ →
         B₀.coord occ ≠ some (.ind (ι := ι_c) η_c s_c)
 
-/-- Reading of a `RawExpr` abstracted over the block parameters. -/
-inductive RawExprReadsIn {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
-    {pre : punitEnv.as ⟶ E.as} (B : BindingTable H E pre)
-    (c : Cells H) (psNames : List Lean.Name) :
-    {n m : Nat} → LocalTele ζ psNames.length n m → RawExpr → Expr ζ psNames.length n → Prop where
-  | bound {n m} {Ξ : LocalTele ζ psNames.length n m} {idx : Nat} (h : idx < n) :
-      RawExprReadsIn E K B c psNames Ξ (.bound idx) (.var ⟨n - 1 - idx, by omega⟩)
-  | sort {n m} {Ξ : LocalTele ζ psNames.length n m} {ru l} :
-      rawUnivToLevel psNames ru = some l →
-      RawExprReadsIn E K B c psNames Ξ (.sort ru) (.sort l)
-  | const {n m} {Ξ : LocalTele ζ psNames.length n m} {nm rus slot occ rc ls e} :
-      NameDenotes index c.key slot nm →
-      B.resolve slot = some occ →
-      B.coord occ = some rc →
-      rus.mapM (rawUnivToLevel psNames) = some ls →
-      denoteCoord E B rc ls = some e →
-      RawExprReadsIn E K B c psNames Ξ (.const nm rus) e.wkClosed
-  | app {n m} {Ξ : LocalTele ζ psNames.length n m} {rf ra ef ea} :
-      RawExprReadsIn E K B c psNames Ξ rf ef →
-      RawExprReadsIn E K B c psNames Ξ ra ea →
-      RawExprReadsIn E K B c psNames Ξ (.app rf ra) (.app ef ea)
-  | lam {n m} {Ξ : LocalTele ζ psNames.length n m} {rt rb et eb} :
-      RawExprReadsIn E K B c psNames Ξ rt et →
-      RawExprReadsIn E K B c psNames (Ξ.snocVar et) rb eb →
-      RawExprReadsIn E K B c psNames Ξ (.lam rt rb) (.lam et eb)
-  | pi {n m} {Ξ : LocalTele ζ psNames.length n m} {rt rb et eb} :
-      RawExprReadsIn E K B c psNames Ξ rt et →
-      RawExprReadsIn E K B c psNames (Ξ.snocVar et) rb eb →
-      RawExprReadsIn E K B c psNames Ξ (.pi rt rb) (.forallE et eb)
-  | letE {n m} {Ξ : LocalTele ζ psNames.length n m} {rt rv rb et ev eb} :
-      RawExprReadsIn E K B c psNames Ξ rt et →
-      RawExprReadsIn E K B c psNames Ξ rv ev →
-      RawExprReadsIn E K B c psNames (Ξ.snocLet et ev) rb eb →
-      RawExprReadsIn E K B c psNames Ξ (.letE rt rv rb) (.letE et ev eb)
-  | natLit {n m} {Ξ : LocalTele ζ psNames.length n m} {k t} :
-      litN E B k = some t →
-      RawExprReadsIn E K B c psNames Ξ (.natLit k) t.wkClosed
-  | strLit {n m} {Ξ : LocalTele ζ psNames.length n m} {s t} :
-      litS E B s = some t →
-      RawExprReadsIn E K B c psNames Ξ (.strLit s) t.wkClosed
-  | proj {ι : IndSig} {η : Head ζ (.inductive ι)} {n m}
-      {Ξ : LocalTele ζ psNames.length n m}
-      {o idx rs slot occ sSort ct hi ls v ps_raw fieldIdx d es} :
-      NameDenotes index c.key slot o →
-      B.resolve slot = some occ → B.coord occ = some (.ind η sSort) →
-      B.indDecor η = some d → (∀ c' : Fin (ι.nctors sSort), c' = ct) →
-      (hlt : idx < ι.allCtorArity (.inl sSort) ct) →
-      fieldIdx = splitFields ((d.ctorPerm (.inl sSort) ct).toMeta ⟨idx, hlt⟩) →
-      RawExprReadsIn E K B c psNames Ξ rs es →
-      E[Ξ.toCtx] ⊢[K] es.subst Ξ.letSubst :
-        .ind η sSort ls (fun p => (ps_raw p).subst Ξ.letSubst) hi.elim →
-      StageOwnerOK K η →
-      TelescopeProjOK E η (Head.here.map pre.sigs) sSort ct hi ls v
-        (d.ctorPerm (.inl sSort) ct) (d.srcFields (.inl sSort) ct) ⟨idx, hlt⟩ →
-      RawExprReadsIn E K B c psNames Ξ (.proj o idx rs)
-        (canonicalProjTerm E η (Head.here.map pre.sigs) sSort ct hi ls v ps_raw fieldIdx es)
-
-/-- Nested discovery: the FIFO run over the submitted constructors ends in a registry matching
-the block's auxiliary sorts position for position. -/
+/-- Nested discovery of a submitted block on the run `w` at the session's heads: a head resolves by
+its structural name in the cut, a private family is its allocation ordinal, every tree is decoded by
+structural names at its cells, a primary family head has its role placement at the record, and each
+older constructor key resolves by its name at its row. -/
 def AuxDiscoverySpec {ζ₀ : Sigs} (h : Cut H) (E₀ : Env ζ₀) {pre₀ : punitEnv.as ⟶ E₀.as}
     (B₀ : BindingTable H E₀ pre₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     (B_F : BindingTable H (E₀.snoc (.inductive I)) (Env.Prefix.trans pre₀ (Env.Prefix.step .refl)))
-    (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H)
-    (ps : List H) (hnl : ι.nlevels = ps.length) : Prop :=
-  ∃ (primaryNames psNames : List Lean.Name)
-    (hpsNames : List.Forall₂ (NameDenotes index before.key) ps psNames)
-    (containers : Lean.Name → Option PriorContainerSpec)
-    (seedQueue : List DiscoverWorkItem)
-    (finalReg : List DiscoverAuxEntry)
-    (hlen : finalReg.length = ι.nnested),
-    List.Forall₂ (NameDenotes index before.key) (types.map fun ty => ty.sig.name) primaryNames ∧
-    PriorContainerCatalogue index h B₀ before containers ∧
-    List.Forall₂ (fun ty item =>
-      List.Forall₂ (fun ct body =>
-        ∃ rawTy, RawExprTreeDenotes index before ct.sig.ty rawTy ∧
-          peelRawPis params rawTy = some body)
-        ty.constructors item)
-      types seedQueue ∧
-    DiscoverQueueRun containers primaryNames params List.nil seedQueue finalReg ∧
-    ∀ (a : Fin ι.nnested),
-      let k := (finalReg[a.val]'(by omega)).key
-      let aux := I.auxSorts a
-      let hpsEq : ι.nlevels = psNames.length := by
-        have := List.Forall₂.length_eq hpsNames; omega
-      B₀.coord k.containerOcc = some (.ind aux.head aux.sort) ∧
-      k.containerSort = aux.sort.val ∧
-      (∃ (hrl : k.rawLevels.length = aux.containerSig.nlevels),
-        ∀ (j : Fin aux.containerSig.nlevels),
-          rawUnivToLevel psNames (k.rawLevels[j.val]'(by omega)) =
-            some (hpsEq ▸ aux.levels j)) ∧
-      (∃ (hap : k.abstractedParams.length = aux.containerSig.nparams),
-        ∀ (q : Fin aux.containerSig.nparams),
-          ∃ eParam,
-            RawExprReadsIn index (E₀.snoc (.inductive I)) stageFRules B_F before psNames
-              (LocalTele.ofCtx (hpsEq ▸ (I.params.map (.step .refl))))
-              (k.abstractedParams[q.val]'(by omega)) eParam ∧
-            HEq eParam (aux.params q))
+    (epoch eventIdx : Nat) (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H)
+    (ps : List H) (hnl : ι.nlevels = ps.length) (w : DiscoveryAt SessionHead) : Prop :=
+  AuxDiscoveryAt index E₀ B₀ I B_F (fun i => ⟨epoch, eventIdx, i⟩) params types before ps hnl w
+    (sessionHdAt index h) (sessionHead index before) (fun _ _ => sessionHead index before) SessionHead.priv
+    (rowsAt index h) (sessionRowKey index h) (fun r => sessionHead index r.cells)
 
 /-- Maximal raw application spine, bounded by `fuel`. -/
 def rawAppSpine (nodes : Nat → Option (NodeView H)) : Nat → H → H × List H
@@ -425,13 +245,13 @@ structure SubmittedIndCorresp {ζ₀ : Sigs} (h : Cut H) (E₀ : Env ζ₀)
     {pre₀ : punitEnv.as ⟶ E₀.as} (B₀ : BindingTable H E₀ pre₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
     (epoch eventIdx : Nat)
-    (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H) : Prop where
+    (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H) (w : DiscoveryAt SessionHead) : Prop where
   nsortsEq : ι.nsorts = types.length
   nparamsEq : ι.nparams = params
   levelsExist : ∃ (ps : List H) (hnodup : ps.Nodup) (hnl : ι.nlevels = ps.length)
       (B_F : BindingTable H (E₀.snoc (.inductive I)) (Env.Prefix.trans pre₀ (Env.Prefix.step .refl))),
     FamilyStageTable index B₀ I types nsortsEq decor epoch eventIdx before B_F ∧
-    AuxDiscoverySpec index h E₀ B₀ I B_F params types before ps hnl ∧
+    AuxDiscoverySpec index h E₀ B₀ I B_F epoch eventIdx params types before ps hnl w ∧
     ∀ (s : Fin ι.nsorts),
       let ind := types[s.val]'(by omega)
       ind.sig.params = ps ∧

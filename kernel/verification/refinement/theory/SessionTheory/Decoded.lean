@@ -98,19 +98,6 @@ def piDomains : Nat → DExpr Hd → Option (List (DExpr Hd))
 
 end DExpr
 
-/-- A structural raw tree as a decoded tree with structural names as heads. -/
-def DExpr.ofRaw : RawExpr → DExpr Lean.Name
-  | .bound i => .bound i
-  | .sort u => .sort u
-  | .const n us => .const n us
-  | .app f a => .app (ofRaw f) (ofRaw a)
-  | .lam t b => .lam (ofRaw t) (ofRaw b)
-  | .pi t b => .pi (ofRaw t) (ofRaw b)
-  | .letE t v b => .letE (ofRaw t) (ofRaw v) (ofRaw b)
-  | .proj o i s => .proj o i (ofRaw s)
-  | .natLit n => .natLit n
-  | .strLit s => .strLit s
-
 variable {H : Type} (index : H → Nat)
 
 /-- Decoding of a closed node cell, reading constants and projection owners through `head`. -/
@@ -168,21 +155,5 @@ and induction hypothesis. -/
 structure SourcePresentation (Hd : Type) where
   domains : Nat → Nat → Nat → List (DExpr Hd)
   indices : Nat → Nat → Nat → List (DExpr Hd)
-
-/-- The session decoder reads structural names: a structural raw decoding is a decoding with
-structural name heads. -/
-theorem DExprDenotes.ofRaw {c : Cells H} {e : H} {r : RawExpr} (h : RawExprTreeDenotes index c e r) :
-    DExprDenotes index (NameDenotes index c.key) c e (DExpr.ofRaw r) := by
-  induction h with
-  | bound hn => exact .bound hn
-  | sort hn hu => exact .sort hn hu
-  | const hn hname hus => exact .const hn hname hus
-  | app hn _ _ ih1 ih2 => exact .app hn ih1 ih2
-  | lam hn _ _ ih1 ih2 => exact .lam hn ih1 ih2
-  | pi hn _ _ ih1 ih2 => exact .pi hn ih1 ih2
-  | letE hn _ _ _ ih1 ih2 ih3 => exact .letE hn ih1 ih2 ih3
-  | proj hn hname _ ih => exact .proj hn hname ih
-  | natLit hn => exact .natLit hn
-  | strLit hn => exact .strLit hn
 
 end Leap.SessionTheory

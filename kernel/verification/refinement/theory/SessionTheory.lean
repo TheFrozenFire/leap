@@ -34,8 +34,6 @@ public import SessionTheory.Inductive.Generate
 public import SessionTheory.Inductive.IHWitness
 public import SessionTheory.Inductive.Presentation
 public import SessionTheory.Inductive.PresentedRule
-public import SessionTheory.Inductive.DiscoverAt
-public import SessionTheory.Inductive.DiscoverRaw
 public import SessionTheory.Inductive.Certified
 public import SessionTheory.Inductive.SubmittedAt
 public import SessionTheory.Inductive.GeneratedAt
@@ -45,3 +43,4 @@ public import SessionTheory.Inductive.Tables
 public import SessionTheory.Inductive.Checked
 public import SessionTheory.Decoded
 public import SessionTheory.RawTrees
+public import SessionTheory.Discover

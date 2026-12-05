@@ -254,12 +254,12 @@ noncomputable def StepBlock (fullInd : Bool) (h : Cut H) (q : RecordView H)
     ∃ B : BindingTable H (W₀.E.snoc (.inductive I)) (Env.Prefix.trans W₀.pre (Env.Prefix.step .refl)),
       HEq (W₁.pub index (h.snoc q) q.after) B ∧ B.indDecor .here = some decor ∧
       (if fullInd then
-        ∃ pres, SessionPresentation index h (W₀.pub index h q.before) q.before params types
-          (memberArity ι) (memberFields ι) pres ∧
-        SubmittedIndCorresp index h W₀.E (W₀.pub index h q.before) I decor q.epoch q.eventIdx
-          params types q.before ∧
-        GeneratedRecCorresp index W₀.E I B decor params types q.before q.rows q.after
-          (NameDenotes index q.after.key) pres
+        ∃ (w : DiscoveryAt SessionHead) (pres : SourcePresentation SessionHead),
+          SessionPresentation index h q.before params types w (memberArity ι) (memberFields ι) pres ∧
+          SubmittedIndCorresp index h W₀.E (W₀.pub index h q.before) I decor q.epoch q.eventIdx
+            params types q.before w ∧
+          GeneratedRecCorresp index W₀.E I B decor params types q.before q.rows q.after
+            (sessionHead index q.after) pres
        else PositionalIndCorresp index W₀.E I B decor params types q.before q.rows q.after)
 
 /-! ### Diagrams -/

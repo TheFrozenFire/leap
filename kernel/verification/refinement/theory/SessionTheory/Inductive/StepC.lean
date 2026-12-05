@@ -11,9 +11,10 @@ public import SessionTheory.Inductive.GeneratedAt
 
 The step of a safe inductive block with its readings given per read site: the role placements, the
 predecessor tables of the former and constructor signatures and of discovery with their family tests,
-the typed head of discovery and its catalogue rows, the tables of the installed recursor rows and
-rules, and the head and recursor readings of each rule. Its stage readings are certified, and every
-generated rule is bound to one source presentation of the block. At the session's readings it gives
+the head readings and resolution of discovery and its catalogue rows, the tables of each field of the
+installed recursor rows and rules, and the head and recursor readings of each rule. Its stage readings
+are certified, and one discovery run gives both the submitted correspondence and the source
+presentation that every generated rule is bound to. At the session's readings it gives
 the signed step.
 -/
 
@@ -40,19 +41,23 @@ structure BlockReads (H : Type) (W₀ W₁ : TWorld) (Hd : Type) where
   discB : BindingTable H W₀.E W₀.pre
   discFam : H → Nat → Prop
   discSpell : Lean.Name → Nat → Prop
-  /-- The typed head of discovery, the private family of each allocation ordinal, and the predecessor
-  rows with their head readings. -/
-  discHead : H → Hd → Prop
+  /-- The placement a head resolves to; the head reading of the primary family names and of each
+  submitted constructor signature; the private family of each allocation ordinal; and the predecessor
+  rows by placement, with the resolution of their keys and their head readings at their own captures. -/
+  hdAt : Hd → Placement → Prop
+  famHead : H → Hd → Prop
+  seedHead : Nat → Nat → H → Hd → Prop
   privAt : Nat → Hd
   rowAt : Placement → Option (PlacedRow H)
+  rowKey : PlacedRow H → H → Placement → Prop
   rowHead : PlacedRow H → H → Hd → Prop
-  /-- The table of the recursor row of member `m` (`none`) and of its rule `c` (`some c`). -/
-  outAt : Nat → Option Nat → BindingTable H W₁.E W₁.pre
+  /-- The table of each field of the installed recursor rows and their rules. -/
+  outAt : RecSite → BindingTable H W₁.E W₁.pre
   /-- The head reading and the recursor reading of rule `c` of member `m`. -/
   head : Nat → Nat → H → Hd → Prop
   recHead : Nat → Nat → H → Nat → Prop
-  /-- The block's source presentations, given index arities and field counts. -/
-  presented : (Nat → Nat) → (Nat → Nat → Nat) → SourcePresentation Hd → Prop
+  /-- The block's source presentations of a discovery run, given index arities and field counts. -/
+  presented : DiscoveryAt Hd → (Nat → Nat) → (Nat → Nat → Nat) → SourcePresentation Hd → Prop
 
 /-- The certified step of a safe inductive block record at the readings `R`. -/
 noncomputable def StepBlockC (fullInd : Bool) {W₀ W₁ : TWorld} {Hd : Type} (R : BlockReads H W₀ W₁ Hd)
@@ -75,13 +80,14 @@ noncomputable def StepBlockC (fullInd : Bool) {W₀ W₁ : TWorld} {Hd : Type} (
     let aux := (List.finRange ι.nnested).map fun a =>
       (R.occ (m + total + m + a.val), RoleCoord.recr η (.inr a))
     BindingsExtendT W₀ W₁ ext (formers ++ ctors ++ primary ++ aux) ∧
-    ∃ Bsite : Nat → Option Nat →
+    ∃ Bsite : RecSite →
         BindingTable H (W₀.E.snoc (.inductive I)) (Env.Prefix.trans W₀.pre (Env.Prefix.step .refl)),
-      (∀ k oc, HEq (R.outAt k oc) (Bsite k oc) ∧ (Bsite k oc).indDecor .here = some decor) ∧
+      (∀ k, HEq (R.outAt k) (Bsite k) ∧ (Bsite k).indDecor .here = some decor) ∧
       (if fullInd then
-        ∃ pres, R.presented (memberArity ι) (memberFields ι) pres ∧
+        ∃ (w : DiscoveryAt Hd) (pres : SourcePresentation Hd), R.presented w (memberArity ι) (memberFields ι) pres ∧
           SubmittedIndCorrespAt index W₀.E W₀.pre I decor R.occ params types before R.formerB R.ctorB
-            R.ctorFam R.ctorSpell R.discB R.discFam R.discSpell R.discHead R.privAt R.rowAt R.rowHead ∧
+            R.ctorFam R.ctorSpell R.discB R.discFam R.discSpell w R.hdAt R.famHead R.seedHead R.privAt R.rowAt
+            R.rowKey R.rowHead ∧
           GeneratedRecCorrespAt index W₀.E W₀.pre I Bsite decor params types before installed after
             R.head R.recHead pres
        else PositionalIndCorrespAt index W₀.E I Bsite decor params types before installed after)
@@ -89,7 +95,7 @@ noncomputable def StepBlockC (fullInd : Bool) {W₀ W₁ : TWorld} {Hd : Type} (
 /-- The session's readings of a block record: one predecessor table at the record's submission cells,
 the completed table after it, structural heads, the `_aux_k` private families, and the cut's rows. -/
 noncomputable def sessionReads (h : Cut H) (q : RecordView H) (params : Nat) (types : List (SubmittedFormer H))
-    (W₀ W₁ : TWorld) : BlockReads H W₀ W₁ Lean.Name where
+    (W₀ W₁ : TWorld) : BlockReads H W₀ W₁ SessionHead where
   occ i := ⟨q.epoch, q.eventIdx, i⟩
   formerB _ := W₀.pub index h q.before
   ctorB _ _ := W₀.pub index h q.before
@@ -98,14 +104,17 @@ noncomputable def sessionReads (h : Cut H) (q : RecordView H) (params : Nat) (ty
   discB := W₀.pub index h q.before
   discFam := sessionFam index q.before types
   discSpell := sessionSpell index q.before types
-  discHead := NameDenotes index q.before.key
-  privAt := auxSpelling
+  hdAt := sessionHdAt index h
+  famHead := sessionHead index q.before
+  seedHead _ _ := sessionHead index q.before
+  privAt := SessionHead.priv
   rowAt := rowsAt index h
-  rowHead r := NameDenotes index r.cells.key
-  outAt _ _ := W₁.pub index (h.snoc q) q.after
-  head _ _ := NameDenotes index q.after.key
+  rowKey := sessionRowKey index h
+  rowHead r := sessionHead index r.cells
+  outAt _ := W₁.pub index (h.snoc q) q.after
+  head _ _ := sessionHead index q.after
   recHead := sessionRecHead index q.after q.rows types
-  presented arity nf pres := SessionPresentation index h (W₀.pub index h q.before) q.before params types arity nf pres
+  presented w arity nf pres := SessionPresentation index h q.before params types w arity nf pres
 
 /-- The certified step at the session's readings gives the signed step. -/
 theorem StepBlockC.session {fullInd : Bool} {h : Cut H} {q : RecordView H} {params : Nat}
@@ -114,15 +123,15 @@ theorem StepBlockC.session {fullInd : Bool} {h : Cut H} {q : RecordView H} {para
       types) :
     StepBlock index fullInd h q params types W₀ W₁ := by
   obtain ⟨ι, I, hζ, hE, decor, ext, hwf, hext, hbind, Bsite, hB, harm⟩ := hs
-  have hconst : Bsite = fun _ _ => Bsite 0 none := by
-    funext k oc
-    exact eq_of_heq ((hB k oc).1.symm.trans (hB 0 none).1)
+  have hconst : Bsite = fun _ => Bsite (.owner 0) := by
+    funext k
+    exact eq_of_heq ((hB k).1.symm.trans (hB (.owner 0)).1)
   rw [hconst] at harm
-  refine ⟨ι, I, hζ, hE, decor, ext, hwf, hext, hbind, Bsite 0 none, (hB 0 none).1, (hB 0 none).2, ?_⟩
+  refine ⟨ι, I, hζ, hE, decor, ext, hwf, hext, hbind, Bsite (.owner 0), (hB (.owner 0)).1, (hB (.owner 0)).2, ?_⟩
   cases fullInd with
   | true =>
-    obtain ⟨pres, hp, hsub, hgen⟩ := harm
-    exact ⟨pres, hp, hsub.session index, hgen.session index⟩
+    obtain ⟨w, pres, hp, hsub, hgen⟩ := harm
+    exact ⟨w, pres, hp, hsub.session index, hgen.session index⟩
   | false => exact harm.session index
 
 end Leap.SessionTheory
