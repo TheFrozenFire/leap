@@ -144,15 +144,19 @@ theorem FilePlacement.rows_bijective {C : CaptureData Nat} {O : Origins Nat} {D 
     exact ⟨r', hr', hocc, fun r₁ hr₁ hocc₁ =>
       List.inj_on_of_nodup_map nodupT hr₁ hr' (hocc₁.trans hocc.symm)⟩
 
-/-- The representative's placed chain: prefixes of its presentation and of the terminal virtual
-cut, in the diagram, each the virtual image of the other, with the placed-step morphisms of PD,
-ending at the presentation and the terminal cut with the placement's own head map. -/
+/-- The representative's placed chain: every prefix of its presentation and of the terminal virtual
+cut, from their roots one push at a time, in the diagram, each the virtual image of the other, with
+the placed-step morphisms of PD, ending at the presentation and the terminal cut with the
+placement's own head map. -/
 def RepresentativeChain (C : CaptureData Nat) (D : TDiagramM) (enc : Cells Nat → Cells Nat)
     (place : Placement → Placement) (presentation terminal : ModuleCut Nat) {Ws W : TWorld}
     (ρ : HeadRen Ws.ζ W.ζ) : Prop :=
-  ∃ (k : Nat) (src tgt : Fin (k + 1) → ModuleCut Nat) (Wsj Wtj : Fin (k + 1) → TWorld)
-    (mor : ∀ j, WMor (Wsj j) (Wtj j) place),
+  ∃ (k : Nat) (src tgt : Fin (k + 1) → ModuleCut Nat) (srcItem tgtItem : Fin k → ModuleItem Nat)
+    (Wsj Wtj : Fin (k + 1) → TWorld) (mor : ∀ j, WMor (Wsj j) (Wtj j) place),
     Nonempty (PlacedChainW k Wsj Wtj place mor) ∧
+    src 0 = presentation.root ∧ (∃ vid, tgt 0 = .fresh vid) ∧
+    (∀ j : Fin k, src j.succ = (src j.castSucc).push (srcItem j)) ∧
+    (∀ j : Fin k, tgt j.succ = (tgt j.castSucc).push (tgtItem j)) ∧
     (∀ j, ∃ hs : D.inDom (src j), D.world _ hs = Wsj j) ∧
     (∀ j, ∃ ht : D.inDom (tgt j), D.world _ ht = Wtj j) ∧
     (∀ j, VirtualOf id C enc place (src j) (tgt j)) ∧
@@ -163,21 +167,24 @@ theorem RepresentativeChain.mono {C : CaptureData Nat} {D D' : TDiagramM} (hle :
     {enc : Cells Nat → Cells Nat} {place : Placement → Placement} {pres term : ModuleCut Nat}
     {Ws W : TWorld} {ρ : HeadRen Ws.ζ W.ζ} (c : RepresentativeChain C D enc place pres term ρ) :
     RepresentativeChain C D' enc place pres term ρ := by
-  obtain ⟨k, src, tgt, Wsj, Wtj, mor, pc, hs, ht, virt, hsrc, htgt, hρ⟩ := c
-  refine ⟨k, src, tgt, Wsj, Wtj, mor, pc, fun j => ?_, fun j => ?_, virt, hsrc, htgt, hρ⟩
+  obtain ⟨k, src, tgt, si, ti, Wsj, Wtj, mor, pc, r₀, v₀, ss, ts, hs, ht, virt, hsrc, htgt, hρ⟩ := c
+  refine ⟨k, src, tgt, si, ti, Wsj, Wtj, mor, pc, r₀, v₀, ss, ts, fun j => ?_, fun j => ?_, virt, hsrc,
+    htgt, hρ⟩
   · obtain ⟨hj, e⟩ := hs j; exact ⟨hle.inDom hj, (hle.world hj _).trans e⟩
   · obtain ⟨hj, e⟩ := ht j; exact ⟨hle.inDom hj, (hle.world hj _).trans e⟩
 
-/-- The base case of `RealizesM` at an initial base. A file base: each selected node is placed onto
-it; the first node is the representative, whose virtual chain under its placement ends at the
-terminal cut; and its world is the terminal cut's reseeded, with the same rows and safe axioms. A thaw: its world is its producer's, with the producer's rows and
+/-- The base case of `RealizesM` at an initial base. A file base: each selected node's cut and
+presentation are in the diagram with the same world up to its seed, and the node is placed onto the
+base; the first node is the representative, whose placed virtual chain under its placement ends at
+the terminal cut; and its world is the terminal cut's reseeded, with the same rows and safe axioms. A thaw: its world is its producer's, with the producer's rows and
 safe axioms. -/
 noncomputable def ImageBase (C : CaptureData Nat) (O : Origins Nat) (sel : ImageSelection) : BasePred :=
   fun D h hh =>
     match h, hh with
     | .fileBase e a rs, hh =>
       let h : ModuleCut Nat := .fileBase e a rs
-      (∀ n ∈ sel.nodes h, ∃ hhP : D.inDom n.presentation,
+      (∀ n ∈ sel.nodes h, ∃ (hhS : D.inDom n.cut) (hhP : D.inDom n.presentation),
+        (D.world n.cut hhS).reseed = (D.world n.presentation hhP).reseed ∧
         Nonempty (FilePlacement C O D n.cut n.presentation h (D.world n.presentation hhP) (D.world h hh))) ∧
       (∃ rep rest, sel.nodes h = rep :: rest ∧ ∃ hhP : D.inDom rep.presentation,
         ∃ p : FilePlacement C O D rep.cut rep.presentation h (D.world rep.presentation hhP) (D.world h hh),
@@ -210,10 +217,11 @@ theorem imageBase_mono (C : CaptureData Nat) (O : Origins Nat) (sel : ImageSelec
   | fileBase e a rs =>
     obtain ⟨placed, ⟨rep, rest, hnodes, hhR, p, virt, chain⟩, hv, hw, rows, ax⟩ := base
     refine ⟨fun hS mem => ?_, ⟨rep, rest, hnodes, hle.inDom hhR, ?_⟩, hle.inDom hv, ?_, rows, ax⟩
-    · obtain ⟨hhS, ⟨p⟩⟩ := placed hS mem
-      refine ⟨hle.inDom hhS, ⟨?_⟩⟩
-      rw [hle.world hhS, hle.world hh]
-      exact p.mono hle
+    · obtain ⟨hhS, hhP, same, ⟨p⟩⟩ := placed hS mem
+      refine ⟨hle.inDom hhS, hle.inDom hhP, ?_, ⟨?_⟩⟩
+      · rw [hle.world hhS, hle.world hhP]; exact same
+      · rw [hle.world hhP, hle.world hh]
+        exact p.mono hle
     · revert p virt chain
       rw [hle.world hhR, hle.world hh]
       intro p virt chain
@@ -315,8 +323,8 @@ theorem file_world {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel
     {e a : Nat} {rs : List (PlacedRow Nat)} (fresh : ¬ D.inDom (.fileBase e a rs))
     (hv : D.inDom (sel.terminal (.fileBase e a rs)))
     (rows : RowsAgree id (sel.terminal (.fileBase e a rs)) (.fileBase e a rs))
-    (placed : ∀ n ∈ sel.nodes (.fileBase e a rs), ∃ hhP : D.inDom n.presentation,
-      Nonempty (FilePlacement C O D n.cut n.presentation (.fileBase e a rs) (D.world n.presentation hhP)
+    (placed : ∀ n ∈ sel.nodes (.fileBase e a rs), ∃ (hhS : D.inDom n.cut) (hhP : D.inDom n.presentation),
+      (D.world n.cut hhS).reseed = (D.world n.presentation hhP).reseed ∧ Nonempty (FilePlacement C O D n.cut n.presentation (.fileBase e a rs) (D.world n.presentation hhP)
         (D.world _ hv).reseed))
     (representative : ∃ rep rest, sel.nodes (.fileBase e a rs) = rep :: rest ∧
       ∃ hhP : D.inDom rep.presentation,
@@ -346,10 +354,11 @@ theorem file_world {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel
   obtain ⟨rep, rest, hnodes, hhR, pR, virt, chain⟩ := representative
   refine ⟨⟨fun hS mem => ?_, ⟨rep, rest, hnodes, hle.inDom hhR, ?_⟩, hv', ?_, rows, axioms⟩, ?_, ?_, ?_, ?_,
     unique, ?_, ?_⟩
-  · obtain ⟨hhS, ⟨p⟩⟩ := placed hS mem
-    refine ⟨hle.inDom hhS, ⟨?_⟩⟩
-    rw [hle.world hhS, hW]
-    exact p.mono hle
+  · obtain ⟨hhS, hhP, same, ⟨p⟩⟩ := placed hS mem
+    refine ⟨hle.inDom hhS, hle.inDom hhP, ?_, ⟨?_⟩⟩
+    · rw [hle.world hhS, hle.world hhP]; exact same
+    · rw [hle.world hhP, hW]
+      exact p.mono hle
   · revert pR virt chain
     rw [hle.world hhR, hW]
     intro pR virt chain
