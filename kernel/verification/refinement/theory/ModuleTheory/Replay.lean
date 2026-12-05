@@ -277,29 +277,34 @@ structure TransportReady (D : TDiagramM) (C : CaptureData Nat) (O : Origins Nat)
     ((TWorld.chkAt (D.world _ h₁) (capAt id C (O.home₁ (O.orgRec y)) o₀ site₀)).support k).map φ) ∨
     Reserved Wt₁ (TWorld.chkAt Wt₁ (capAt id C (t₀.push y) o site))
 
-/-- The retained record of the home item and its placed counterpart: the placed record, its
-occurrences and sites, the placed signature, value and quotient prerequisites, and the supplier of
-the block's transported step. -/
+/-- The home item's certified step on a retained record of it, and the placed counterpart of that
+record: its occurrences and sites, its retained fields (a flagged record's only in that it is not
+a safe mutual definition), the placed signature, kept value and quotient prerequisites of a safe
+record, and the supplier of the block's transported step. The caller chooses the retained record
+whose step is the home's. -/
 def RecordTargetPlaced (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
     {t₀ : ModuleCut Nat} (y : ModuleItem Nat) (ht₀ : D.inDom t₀)
     (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y)))
     {φ : Placement → Placement} (m : WMor (D.world _ h₀) (D.world t₀ ht₀) φ) : Prop :=
-  ∀ q occ sites keep, RetainedAt (O.homeItem (O.orgRec y)) q occ sites keep →
+  ∃ q occ sites keep, RetainedAt (O.homeItem (O.orgRec y)) q occ sites keep ∧
+    StepRecordAt fullInd C (O.home₀ (O.orgRec y)) (O.home₁ (O.orgRec y)) q occ sites keep
+      (D.world _ h₀) (D.world _ h₁) ∧
       ∃ q' occ' sites' ρ, RetainedAt y q' occ' sites' keep ∧ q'.submittedSafe = q.submittedSafe ∧
-        DeclPlaced ρ keep q.submitted q'.submitted ∧ occ' 0 = φ (occ 0) ∧
-        (D.world t₀ ht₀).coord (φ (occ 0)) = none ∧
-        (∀ sig, DeclView.sig? q.submitted = some sig → (sig.params.map ρ.name).Nodup ∧
+        (q.submittedSafe = true → DeclPlaced ρ keep q.submitted q'.submitted) ∧
+        (q.submittedSafe = false → ∀ ds, q'.submitted ≠ .mutualDefs ds .safe) ∧
+        occ' 0 = φ (occ 0) ∧ (D.world t₀ ht₀).coord (φ (occ 0)) = none ∧
+        (q.submittedSafe = true → ∀ sig, DeclView.sig? q.submitted = some sig → (sig.params.map ρ.name).Nodup ∧
           TreePlaced (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig).cells
             (capAt id C t₀ (occ' 0) sites'.sig).cells ρ sig.ty ∧
           TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig)
             (capAt id C t₀ (occ' 0) sites'.sig) sig.ty) ∧
-        (∀ v, DeclView.keptValue? keep q.submitted = some v →
+        (q.submittedSafe = true → ∀ v, DeclView.keptValue? keep q.submitted = some v →
           TreePlaced (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value).cells
             (capAt id C t₀ (occ' 0) sites'.value).cells ρ v ∧
           TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value)
             (capAt id C t₀ (occ' 0) sites'.value) v) ∧
-        (∀ sig k, q.submitted = .quotient sig k → CapturePlaced C φ (occ 0) (occ' 0) ∧
-          ∃ ops : QuotOperands,
+        (q.submittedSafe = true → ∀ sig k, q.submitted = .quotient sig k →
+          CapturePlaced C φ (occ 0) (occ' 0) ∧ ∃ ops : QuotOperands,
             ops.Bind (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) (C.quotient (occ 0)) ∧
             ∀ n ∈ ops.handles, ∀ p,
               resolveAt (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) n = some p →
@@ -485,20 +490,18 @@ theorem transported_step (inv : Inv fullInd C O Base D)
     cellsT, params, reloc, rel, refs, axiomSites, reservedSites⟩ := ready
   obtain ⟨⟨_, wfH₀, catH₀, ledgerH₀⟩, _⟩ := inv.«ok» _ h₀
   have h₁' : D.inDom ((O.home₀ (O.orgRec y)).push (O.homeItem (O.orgRec y))) := h₁
-  obtain ⟨⟨realH₁, wfH₁, catH₁, ledgerH₁⟩, semH₁⟩ := inv.«ok» _ h₁'
+  obtain ⟨⟨-, wfH₁, catH₁, ledgerH₁⟩, semH₁⟩ := inv.«ok» _ h₁'
   obtain ⟨⟨_, wfT₀, catT₀, ledgerT₀⟩, semT₀⟩ := inv.«ok» _ ht₀
-  unfold RealizesM at realH₁
-  obtain ⟨_, homeStep⟩ := realH₁
-  obtain ⟨q, occ, sites, keep, hret, step⟩ := homeStepR homeStep certified
+  obtain ⟨q, occ, sites, keep, hret, step, q', occ', sites', ρ, hret', safe, decl, flaggedShape, hocc,
+    vacant, sigPlaced, valPlaced, quotPlaced, suppliers⟩ := target
   obtain ⟨exts, addeds, homeB⟩ := step.bindings
   have reflect : ∀ {ι} (η : Head (D.world _ h₀).ζ (.inductive ι)) d₁,
       (D.world _ h₁').indDecor (η.map exts.sigs) = some d₁ →
         ∃ d₀, (D.world _ h₀).indDecor η = some d₀ ∧ d₁ = d₀.map exts :=
     fun η d₁ h => inv.reflect (O.home₀ (O.orgRec y)) (O.homeItem (O.orgRec y)) h₁' exts η d₁ h
-  obtain ⟨q', occ', sites', ρ, hret', safe, decl, hocc, vacant, sigPlaced, valPlaced, quotPlaced, suppliers⟩ :=
-    target q occ sites keep hret
   have block := suppliers exts addeds homeB
-  obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf, stepT⟩ := stepRecord_transported m wfT₀ wfH₁ catT₀ safe decl hocc
+  obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf, stepT⟩ := stepRecord_transported m wfT₀ wfH₁ catT₀ safe decl
+    flaggedShape hocc
     step homeB reflect vacant sigPlaced valPlaced quotPlaced
     (fun sig k hs hq => by
       obtain ⟨r₀, hr₀, hocc₀, tag, hk₀⟩ := memberRow q occ sites keep hret sig k hs hq

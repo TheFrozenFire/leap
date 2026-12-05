@@ -14,9 +14,10 @@ input's replayed block takes R (`replay_block`); and a query at a settled cut ta
 (`query_arm`).
 
 This is the theory side of the theorem the refinement composes with. Its first clause takes
-`HomeRecordEvidence`, which keeps of the refinement's `HomeEvidence` exactly what the arms read; its
-block case is the internal hypothesis `HomeBlockStep`, and the bridge from the public `HomeBlock`
-to it is owed. `qualifiedReplay` separates a certified source's replayed block, which takes its
+`HomeRecordEvidence`, which keeps of the refinement's `HomeEvidence` exactly what the arms read.
+Two block suppliers remain hypotheses: at home the internal `HomeBlockStep`, whose bridge from the
+public `HomeBlock` is owed, and away from home the block's transported step inside
+`RecordTargetPlaced` (X2's block case, from `StepBlockC` at the home cuts to `StepBlockC` at `t₀`). `qualifiedReplay` separates a certified source's replayed block, which takes its
 home's certified step (second clause), from an input's own replayed block (third clause).
 -/
 
