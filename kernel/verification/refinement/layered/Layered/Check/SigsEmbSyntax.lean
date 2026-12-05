@@ -1,4 +1,4 @@
-import Layered.Check.SigsEmb
+import SessionTheory.SigsEmb
 import LeapRefinement.EndStatement.Syntax
 
 /-!

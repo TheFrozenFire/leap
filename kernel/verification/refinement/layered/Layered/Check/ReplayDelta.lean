@@ -1,4 +1,4 @@
-import Layered.Check.SigsEmb
+import SessionTheory.SigsEmb
 
 /-! # Transport of environment extensions along head renamings -/
 
