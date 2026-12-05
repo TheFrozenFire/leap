@@ -2082,7 +2082,6 @@ private theorem worldAgrees_restricted_unchanged {S₁ S₂ : RawState} {Keep : 
       (fun n d hg hd hs => .inl (hOldSp `Nat.zero n d hg hd hs))
       (fun n d hg hd hs => .inl (hOldSp `Nat.succ n d hg hd hs))
       (fun n d hg hd hs => .inl (hOldSp `Bool n d hg hd hs))
-      (fun ofL hofL => .inl ⟨ofL, hofL, ((Expr.functor 0 0).map_id_apply L₀'.ζ ofL).symm⟩)
   · exact nativeSound_lift_step (L₁ := LogicalWorld.mk L₀'.ζ L₀'.E L₀'.hE L₀'.pre L₀'.B
         S₂.nodes S₂.srcLevels List.nil .nil false false) hAgrees' .refl hBExt
       (fun cname op x y r occ rc hcls hop hauth hnr hres hco => by
@@ -3090,7 +3089,6 @@ private theorem worldAgrees_full_unchanged {S₁ S₂ : RawState} {newNames : U3
       (fun n d hg hd hs => .inl (hOldSp `Nat.zero n d hg hd hs))
       (fun n d hg hd hs => .inl (hOldSp `Nat.succ n d hg hd hs))
       (fun n d hg hd hs => .inl (hOldSp `Bool n d hg hd hs))
-      (fun ofL hofL => .inl ⟨ofL, hofL, ((Expr.functor 0 0).map_id_apply L₀.ζ ofL).symm⟩)
   · exact nativeSound_lift_step (L₁ := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
         S₂.nodes S₂.srcLevels List.nil .nil false false) hAgrees .refl hBExt
       (fun cname op x y r occ rc hcls hop hauth hnr hres hco => by
@@ -3437,7 +3435,7 @@ private theorem lift_quotMkAt_snoc_keep {ζ : Sigs} {sig : Sig} {E : Env ζ}
   exact ⟨.there ηq, hext.resolve_mono _ _ h1, hext.coord_mono _ _ h2,
     hext.resolve_mono _ _ h3, hext.coord_mono _ _ h4⟩
 
-private theorem exprDenotes_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprDenotes_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e dom cod : U32} {t : Expr ζ ps.length n}
@@ -3451,7 +3449,7 @@ private theorem exprDenotes_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as �
   | pi h1 hd hb => rw [hNode] at h1; cases h1; exact ⟨_, _, rfl, hd, hb⟩
   | _ => simp_all
 
-private theorem exprDenotes_const_nil_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprDenotes_const_nil_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e cname : U32} {us : expr_ast.universe_args.UniverseArgs}
@@ -3982,7 +3980,7 @@ private theorem nativeSound_of_derives_conv {S₁ S₂ : RawState}
           simp only [supportOf, hgBool, hdBool] at hsupBool
           by_cases hsBool : dBool.unsafe_ = false ∧ dBool.partial_ = false
           · obtain ⟨boolT, bt, bf, _, hbt, hbf, hbtTy, hbfTy⟩ :=
-              hAgNoAuth.reservedBuiltins.2.2.2.1 nBool dBool hgBool hdBool hsBool
+              hAgNoAuth.reservedBuiltins.2.2.2 nBool dBool hgBool hdBool hsBool
             have hbt' : litC E₁ B₁ `Bool.true List.nil = some bt := hbt
             have hbf' : litC E₁ B₁ `Bool.false List.nil = some bf := hbf
             rcases hsp with rfl | rfl
@@ -5519,12 +5517,7 @@ private noncomputable def step_snocInductive
           litC (L_cur.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
           litC (L_cur.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
           ((L_cur.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧
-          ((L_cur.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) ∧
-       (∀ ofL : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-        litC (L_cur.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-        ∃ strT A : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-          litC (L_cur.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-          ((L_cur.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk))) →
+          ((L_cur.E.snoc (.inductive I))[.nil] ⊢ bf : boolT))) →
       WorldAgreesC W₂_cur S₂.g (fun _ => True) L₁ := by
     intro W₁_cur W₂_cur L_cur hL₀ hPropSt hSupEq hLnd hLlev hFreshR hRowsW2 hWMono hWBack
       hNodeEq hSrcEq hLvlEq hKnown hNatOpEq hNatBack I dec hBlock hPropHere B₁ L₁ hNewRows hReserved
@@ -5654,77 +5647,6 @@ private noncomputable def step_snocInductive
           exact ⟨rc₀, hcls1, hop1.symm.trans hop, hauth1.mp hauth,
             hNatBack cname op x y r hcls1 (hop1.symm.trans hop) (hauth1.mp hauth) hnr, hr, hco₀, rfl⟩)
       (PropProjMotiveOKStable.to_propProjMotiveOK (propProjMotiveOKStable_snoc_ind I hPropSt hPropHere))
-  have hStrOldInd : ∀ {W₁_cur W₂_cur : World} {L_cur : LogicalWorld}
-      (hSupEq : L_cur.B.support = supportOf S₁.g W₁_cur L_cur.B.resolve)
-      (hFreshR : ∀ r ∈ rows, L_cur.B.resolve r.1 = none ∧ (∀ m, L_cur.B.resolve m ≠ some r.2.2.1) ∧ L_cur.B.coord r.2.2.1 = none)
-      (hWMono : ∀ n d, W₁_cur.decl n = some d → W₂_cur.decl n = some d)
-      (hWBack : ∀ n d, W₂_cur.decl n = some d → ¬ (∃ r ∈ rows, r.1 = n) → W₁_cur.decl n = some d)
-      (hW1Sub : ∀ n, S₁.W.decl n = none → W₁_cur.decl n = none)
-      (I : Inductive L_cur.ζ ι) (dec : IndBlockDecor (L_cur.E.snoc (.inductive I)) .here),
-      let B₁ := extendBindingSnocInd L_cur.B I dec S₂.g W₂_cur rows hRoleInj
-      ∀ ofL : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-        litC (L_cur.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-        ∃ ofL₀ : Expr L_cur.ζ 0 0, litC L_cur.E L_cur.B `String.ofList List.nil = some ofL₀ ∧
-          ofL = ofL₀.map (.step .refl) := by
-    intro W₁_cur W₂_cur L_cur hSupEq hFreshR hWMono hWBack hW1Sub I dec B₁ ofL hofL
-    have hext := bindingTableExtends_snocInd L_cur.B I dec S₁.g S₂.g W₁_cur W₂_cur rows
-      hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshR r hr).1) (fun r hr => (hFreshR r hr).2.2)
-      hSupEq hMono.2.2.2.2.2.2.2.2.2.1 hWMono
-    simp only [litC, Bind.bind, Option.bind_eq_some_iff] at hofL
-    obtain ⟨rc₁, ⟨occ, hsup, hco⟩, hden⟩ := hofL
-    cases hg2 : S₂.g.resolve `String.ofList with
-    | none =>
-      change supportOf S₂.g W₂_cur (fun m => match lookupNewOcc rows m with | some o => some o | none => L_cur.B.resolve m) `String.ofList = some occ at hsup
-      simp [supportOf, hg2] at hsup
-    | some n =>
-      have hnot : ¬ (∃ r ∈ rows, r.1 = n) := fun ⟨r, hr, hEq⟩ => hNotStrOfList r hr (hEq ▸ hg2)
-      have hlo : lookupNewOcc rows n = none := by
-        cases h : lookupNewOcc rows n with
-        | none => rfl
-        | some o =>
-          obtain ⟨d', role', hmem'⟩ := (lookupNewOcc_some_iff hNamesNodup).mp h
-          exact (hnot ⟨(n, d', o, role'), hmem', rfl⟩).elim
-      cases hd2 : W₂_cur.decl n with
-      | none =>
-        change supportOf S₂.g W₂_cur (fun m => match lookupNewOcc rows m with | some o => some o | none => L_cur.B.resolve m) `String.ofList = some occ at hsup
-        simp [supportOf, hg2, hd2] at hsup
-      | some d =>
-        change supportOf S₂.g W₂_cur (fun m => match lookupNewOcc rows m with | some o => some o | none => L_cur.B.resolve m) `String.ofList = some occ at hsup
-        simp only [supportOf, hg2, hd2] at hsup
-        by_cases hs : d.unsafe_ = false ∧ d.partial_ = false
-        · simp only [ite_eq_left hs, hlo] at hsup
-          have hd1 : W₁_cur.decl n = some d := hWBack n d hd2 hnot
-          have hg1 : S₁.g.resolve `String.ofList = some n := by
-            cases hg : S₁.g.resolve `String.ofList with
-            | none =>
-              have hnone := hW1Sub n (hMono.2.2.2.2.2.2.2.2.2.2.1 `String.ofList n hg2 hg)
-              rw [hnone] at hd1; cases hd1
-            | some m =>
-              have hm := hMono.2.2.2.2.2.2.2.2.2.1 `String.ofList m hg
-              rw [hg2] at hm; cases hm; rfl
-          have hsup0 : L_cur.B.support `String.ofList = some occ := by
-            rw [hSupEq]; simp [supportOf, hg1, hd1, hs, hsup]
-          have hlrNone : lookupNewRole rows occ = none := by
-            cases hlr : lookupNewRole rows occ with
-            | none => rfl
-            | some role =>
-              obtain ⟨n', d', hm⟩ := (lookupNewRole_some_iff hOccsNodup).mp hlr
-              exact ((hFreshR _ hm).2.1 n hsup).elim
-          change (match lookupNewRole rows occ with | some role => _ | none => (L_cur.B.coord occ).map (RoleCoord.map (.step .refl))) = some rc₁ at hco
-          rw [hlrNone] at hco; simp only [Option.map_eq_some_iff] at hco
-          obtain ⟨rc₀, hco₀, rfl⟩ := hco
-          have hdecInjStep : ∀ {ι₁ : IndSig} (η : Head L_cur.ζ (.inductive ι₁))
-              (dec₁ : IndBlockDecor (L_cur.E.snoc (.inductive I)) (η.map (.step .refl))),
-              B₁.indDecor (η.map (.step .refl)) = some dec₁ →
-              ∃ dec₀ : IndBlockDecor L_cur.E η, L_cur.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl) := by
-            intro ι₁ η dec₁ h
-            change (L_cur.B.indDecor η).map _ = some dec₁ at h
-            cases h0 : L_cur.B.indDecor η with
-            | none => rw [h0] at h; cases h
-            | some dec₀ => rw [h0] at h; cases h; exact ⟨dec₀, rfl, rfl⟩
-          obtain ⟨ofL₀, hden₀, rfl⟩ := denoteCoord_map_env_inv (.step .refl) hext hdecInjStep hden
-          exact ⟨ofL₀, by simp only [litC, Bind.bind, hsup0, hco₀, hden₀, Option.bind_some], rfl⟩
-        · simp only [ite_eq_right hs] at hsup; cases hsup
   cases hk : Keep r₀.2.2.1 with
   | false =>
     have hFormersFull : ∀ r (hr : r ∈ rows), (∃ s, r.2.2.2 = .ind s) →
@@ -5778,9 +5700,6 @@ private noncomputable def step_snocInductive
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Bool
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
-      (fun ofL hofL => .inl (hStrOldInd (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
-        R.hSupportEq hFreshFull hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
-        (fun _ h => h) I dec ofL hofL))
     have hNewRowsFull : ∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1 :=
       rowReadsAsC_of_indFormerRowPost (L₀ := L₀) (W₂_cur := S₂.W) (hOccsNodup := hOccsNodup)
         (hRowsSafe := hRowsSafe) (hNotDef := hNotDef) hext rfl rfl
@@ -6039,8 +5958,6 @@ private noncomputable def step_snocInductive
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only_mask hMono hOldRes `Bool
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
-      (fun ofL hofL => .inl (hStrOldInd (W₁_cur := W₁') (W₂_cur := W₂') (L_cur := L₀')
-        R.hSupportEq' hFreshRest hWMono' hWBack' mask_w1Sub I' dec' ofL hofL))
     have hNewRowsRest : ∀ r ∈ rows, RowReadsAsC L₁' r.2.1 r.2.2.1 :=
       rowReadsAsC_of_indFormerRowPost (L₀ := L₀') (W₂_cur := W₂') (hOccsNodup := hOccsNodup)
         (hRowsSafe := hRowsSafe) (hNotDef := hNotDef) hext' rfl rfl
@@ -6111,9 +6028,6 @@ private noncomputable def step_snocInductive
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Bool
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
-      (fun ofL hofL => .inl (hStrOldInd (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
-        R.hSupportEq hFreshFull hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
-        (fun _ h => h) I dec ofL hofL))
     have hAg₁ := hBuildIndAgrees (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
       R.hAgrees R.hPropStable R.hSupportEq rfl rfl hFreshFull (fun r hr => (hRowsSafe r hr).2.2.1)
       hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)

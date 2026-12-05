@@ -115,7 +115,6 @@ theorem worldAgreesC_retarget {W₀ W₁ : World} {g₀ g₁ : GenContextC}
       (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.2 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
-      (fun ofL hofL => .inl ⟨ofL, hofL, ((Expr.functor 0 0).map_id_apply L₀.ζ ofL).symm⟩)
   · exact nativeSound_lift_step (L₁ := L₁) hL₀ .refl hBExt
       (fun cname op x y r occ rc hcls hnop hauth hnr hres hco => by
         obtain ⟨hnop0, hauth0, hnr0⟩ := hNatStep cname op x y r occ rc hcls hnop hauth hnr hres hco

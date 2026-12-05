@@ -4033,7 +4033,7 @@ theorem inductive_generate_inner_to_metalean_rows
       hdecInj ?_ hResolveSafe hResolvesFoot hSpellings hKnown
       (fun e nd h => by rw [hW₁node] at h; exact h) (fun e nd h => by rw [hW₁node]; exact h)
       (fun l u h => by rw [hW₁src] at h; exact h) hW₁level
-      ?_ hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect ?_
+      ?_ hNatNew hNatZeroNew hNatSuccNew hBoolNew hNativeSplit hReflect ?_
     · intro n d occ hd hres
       obtain ⟨dRaw, hrFin, rfl⟩ := hW₁decl n _ hd
       rcases foldl_update_mem_index (·.name) (fun x => x) dsMeta _ n dRaw hrFin with

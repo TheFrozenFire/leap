@@ -1092,8 +1092,7 @@ theorem worldAgreesC_of_builder_step {t₀ t₁ : term.Terms} {ev₀ ev₁ : env
         ⟨fun n d hgr hd hs => hL₀.reservedBuiltins.1 n d hgr (by rw [← hDeclEq n]; exact hd) hs,
          fun n d hgr hd hs => hL₀.reservedBuiltins.2.1 n d hgr (by rw [← hDeclEq n]; exact hd) hs,
          fun n d hgr hd hs => hL₀.reservedBuiltins.2.2.1 n d hgr (by rw [← hDeclEq n]; exact hd) hs,
-         fun n d hgr hd hs => hL₀.reservedBuiltins.2.2.2.1 n d hgr (by rw [← hDeclEq n]; exact hd) hs,
-         hL₀.reservedBuiltins.2.2.2.2⟩
+         fun n d hgr hd hs => hL₀.reservedBuiltins.2.2.2 n d hgr (by rw [← hDeclEq n]; exact hd) hs⟩
       nativeSound := fun cname op x y r occ rc hcls hnop hauth hnr hres hco => by
         have hcls0 : W₀.ClassIs cname .Definition := by
           unfold World.ClassIs World.cls at hcls ⊢; rw [← hDeclEq cname]; exact hcls

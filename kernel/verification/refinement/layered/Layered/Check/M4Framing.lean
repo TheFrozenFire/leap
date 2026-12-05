@@ -1875,8 +1875,8 @@ theorem worldAgreesC_view_scoped {inp : parse.Input} {W : World} {g : GenContext
       srcLevelsAgree := hWA.srcLevelsAgree
       levelsAgree := hWA.levelsAgree
       reservedBuiltins := by
-        obtain ⟨hNat, hZ, hS, hBool, hStr⟩ := hWA.reservedBuiltins
-        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        obtain ⟨hNat, hZ, hS, hBool⟩ := hWA.reservedBuiltins
+        refine ⟨?_, ?_, ?_, ?_⟩
         · intro n d hg hd hsafe
           dsimp only [viewScopedWorld] at hd
           split at hd
@@ -1905,22 +1905,6 @@ theorem worldAgreesC_view_scoped {inp : parse.Input} {W : World} {g : GenContext
               litC_viewScoped (hLitKeep `Bool.true (by simp)) h2,
               litC_viewScoped (hLitKeep `Bool.false (by simp)) h3, h4, h5⟩
           · cases hd
-        · intro ofL hofL
-          have hofL0 : litC L.E L.B `String.ofList List.nil = some ofL := by
-            unfold litC at hofL ⊢
-            dsimp only [viewScopedBinding] at hofL
-            cases hg : g.resolve `String.ofList with
-            | none => simp [hg] at hofL
-            | some n =>
-              cases hs : L.B.support `String.ofList with
-              | none => simp [hg, hs] at hofL
-              | some occ =>
-                simp only [hg, hs] at hofL
-                split at hofL
-                · exact hofL
-                · cases hofL
-          obtain ⟨strT, A, h1, h2⟩ := hStr ofL hofL0
-          exact ⟨strT, A, litC_viewScoped (hLitKeep `String (by simp)) h1, h2⟩
       nativeSound := fun cname op x y r occ rc hcls hnop hauth hnr hres hco => by
         dsimp only [viewScopedWorld] at hauth
         obtain ⟨hvis, hauth0⟩ := hauth

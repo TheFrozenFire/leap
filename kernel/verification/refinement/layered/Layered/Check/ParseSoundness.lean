@@ -175,8 +175,7 @@ theorem initWorld_worldAgreesC {W : World} {K : U32 → Prop}
     ⟨(fun _ _ h _ _ => by cases h),
      (fun _ _ h _ _ => by cases h),
      (fun _ _ h _ _ => by cases h),
-     (fun _ _ h _ _ => by cases h),
-     (fun _ h => by simp [litC, initLogicalWorld, emptyBinding] at h)⟩
+     (fun _ _ h _ _ => by cases h)⟩
   nativeSound := fun _ _ _ _ _ _ _ _ _ _ _ hres => by cases hres
   propProjMotiveOK := propProjMotiveOK_init srcLevels
 
@@ -2290,7 +2289,6 @@ theorem const_decl_step_axiom_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC
       (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
-      hReservedStep.2.2.2.2
   · exact nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
       (fun cname op x y r occ rc h1 h2 h3 h4 h5 h6 =>
         .inl (hNatStep cname op x y r occ rc h1 h2 h3 h4 h5 h6))
@@ -2389,7 +2387,6 @@ theorem const_decl_step_opaque_sound {W₀ W₁ : World} {g₀ g₁ : GenContext
       (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
-      hReservedStep.2.2.2.2
   · exact nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
       (fun cname op x y r occ rc h1 h2 h3 h4 h5 h6 =>
         .inl (hNatStep cname op x y r occ rc h1 h2 h3 h4 h5 h6))
@@ -2504,7 +2501,6 @@ theorem const_decl_step_def_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} 
       (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
-      hReservedStep.2.2.2.2
   · exact nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext hNatStep
 
 /-- **Single-step `Quot` (`kind = "type"`) admission:**
@@ -2614,7 +2610,6 @@ theorem quot_decl_step_type_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} 
       (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
-      (fun ofL hofL => .inl (hReservedStep.2.2.2.2 ofL hofL))
   · exact nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
       (fun cname op x y r occ rc h1 h2 h3 h4 h5 h6 =>
         .inl (hNatStep cname op x y r occ rc h1 h2 h3 h4 h5 h6))
@@ -2721,7 +2716,6 @@ theorem quot_decl_step_member_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC
       (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
-      (fun ofL hofL => .inl (hReservedStep.2.2.2.2 ofL hofL))
   · exact nativeSound_lift_step (L₁ := L₁) hL₀ .refl hext
       (fun cname op x y r occ rc h1 h2 h3 h4 h5 h6 =>
         .inl (hNatStep cname op x y r occ rc h1 h2 h3 h4 h5 h6))
@@ -2793,12 +2787,7 @@ theorem inductive_block_step_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC}
           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
           litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
           ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧
-          ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) ∧
-      (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-        litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-        ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-          litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-          ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)))
+          ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)))
     (hNatStep : ∀ cname op x y r occ rc,
       W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
       NativeResult W₁ op x y r → B₁.resolve cname = some occ → B₁.coord occ = some rc →

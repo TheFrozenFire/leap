@@ -467,11 +467,11 @@ private theorem worldAgreesC_of_safe_world {W W' : World} {g : GenContextC} {K :
       srcLevelsAgree := by rw [hSrcLevels]; exact hWA.srcLevelsAgree
       levelsAgree := by rw [hLevels]; exact hWA.levelsAgree
       reservedBuiltins := by
-        obtain ⟨r1, r2, r3, r4, r5⟩ := hWA.reservedBuiltins
+        obtain ⟨r1, r2, r3, r4⟩ := hWA.reservedBuiltins
         exact ⟨fun n d hg hd hs => r1 n d hg (hDeclSafeBack n d hd hs) hs,
           fun n d hg hd hs => r2 n d hg (hDeclSafeBack n d hd hs) hs,
           fun n d hg hd hs => r3 n d hg (hDeclSafeBack n d hd hs) hs,
-          fun n d hg hd hs => r4 n d hg (hDeclSafeBack n d hd hs) hs, r5⟩
+          fun n d hg hd hs => r4 n d hg (hDeclSafeBack n d hd hs) hs⟩
       nativeSound := fun cname op x y r occ rc hcls hnop hauth hnr hres hco => by
         obtain ⟨d0, hd0, hs0⟩ := hWA.resolveSafe cname occ hres
         have hd' := hDeclSafeFwd cname d0 hd0 hs0
