@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ab.sh P ROUNDS BASE_TREE: P's full build in 8 lanes, BASE_TREE's measured binary against this checkout's, alternating
-# (each round's first side swapping from round to round), after an unmeasured full build of each side, stopping at a
-# build that leaves a module unbuilt; a line per build: round, wall, peak Pss (peak.py), modules built and compatible,
-# span (span.py). Each build's status.jsonl (per-module memory and instructions) and trace.jsonl go to
+# (each round's first side swapping from round to round), after an unmeasured full build of each side, stopping at any
+# build, warm-up or round, that leaves a module unbuilt; a line per build: round, wall, peak Pss (peak.py), modules
+# built and compatible, span (span.py). Each build's status.jsonl (per-module memory and instructions) and trace.jsonl go to
 # ~/code/leap-scratch/memory-census/ab-P-REV/SIDE-rROUND-{status,trace}.jsonl.
 set -euo pipefail
 p=$1 rounds=$2 base=$3
@@ -26,6 +26,19 @@ build() {
   LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$1/elab/lean-meta/.lake/build/lib/lean" LEAP_BUILD_LANES=8 exec taskset -c 0-7 \
     "$1/elab/target/measure/leap-elab" build "${checkout[$p]}" "$s/deps/$p" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" "$work/b"
 }
+# complete WHAT: stop the A/B when $work/b's build (WHAT names it) left a module unbuilt: a build that skips a module does
+# less work than the other side's, and a warm-up that does leaves the caches the rounds read different too.
+complete() {
+  python3 -B - "$1" "$work/b/status.jsonl" <<'PY'
+import json, sys
+what, status = sys.argv[1:]
+for r in map(json.loads, open(status)):
+    if r['status'] != 'built':
+        reason = (r.get('reason') or r.get('by') or '').splitlines()
+        sys.exit(f"ab.sh: {what} did not build {r['module']} ({r['status']}"
+                 f"{', ' + r['stage'] if r.get('stage') else ''}: {reason[0] if reason else ''}); the A/B's rounds are not comparable")
+PY
+}
 run() {
   local side=$1 t=$2
   use "$t"
@@ -47,13 +60,8 @@ t = span.in_lanes(span.read(f'{b}/trace.jsonl'))
 sp, total, crit = span.summary(t)
 print(json.dumps({'side': side, 'round': int(rnd), 'wall': int(wall) / 1000, 'peakGiB': round(json.loads(peak)['peakPss'] / 2**30, 2), 'modules': len(rows),
                   'built': built, 'compatible': compat, 'spanG': round(sp / 1e9), 'totalG': round(total / 1e9), 'criticalG': round(crit / 1e9)}))
-# A build that leaves a module unbuilt measures less work than the other side's: the A/B stops at it.
-for r in rows:
-    if r['status'] != 'built':
-        reason = (r.get('reason') or r.get('by') or '').splitlines()
-        sys.exit(f"ab.sh: {side}'s round {rnd} did not build {r['module']} ({r['status']}"
-                 f"{', ' + r['stage'] if r.get('stage') else ''}: {reason[0] if reason else ''}); its rounds are not comparable")
 PY
+  complete "$side's round $r"
 }
 # The first full build on a VM fills leap's user caches (~/.cache/leap: startup caches, prepared code), which both
 # sides share; a measured build after it does more work (span) and peaks higher. An unmeasured full build of each side
@@ -62,6 +70,7 @@ for t in "$base" "$tree"; do
   use "$t"
   rm -rf "$work/b"
   (build "$t") > "$work/warm.log" 2>&1 || { echo "ab.sh: the warm-up build of $t failed:" >&2; tail -n 20 "$work/warm.log" >&2; exit 1; }
+  complete "the warm-up build of $t"
 done
 # The two sides swap order each round (base first in odd rounds, candidate first in even ones), so that a drift over the
 # run (the VM's neighbours, its caches) falls on both alike.
