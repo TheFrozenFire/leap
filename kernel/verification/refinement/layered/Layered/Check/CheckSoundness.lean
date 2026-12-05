@@ -235,48 +235,6 @@ theorem knownOK_of_context {ev : env.Environment} {ctx : synthetic.Context} {kn 
       ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       rw [hres] <;> assumption
 
-/-- Static world determined solely by `(t, ev, ctx, kn)`, equal to `engineWorld en` for every
-engine constructed over those four static components. -/
-noncomputable def staticWorld (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context)
-    (kn : nbe.Known) : World := by
-  classical exact
-  { node := fun e => arenaCell t.scope.nodes e.val
-    srcLevel := fun l => arenaCell t.u.levels l.val
-    level := fun l => if h : ∃ u, LvlEval (arenaCell t.u.levels) l u then some h.choose else none
-    decl := fun n =>
-      if h : ∃ d : env.Decl, (do
-        let r ← env.Environment.get ev n
-        match r with
-        | core.result.Result.Ok val => Result.ok (core.result.Result.Ok (E := nbe.Failure) val)
-        | core.result.Result.Err e => do
-          let e1 ← nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.«from» e
-          Result.ok (core.result.Result.Err (T := env.Decl) e1)) =
-        Result.ok (core.result.Result.Ok d)
-      then some (declInfo h.choose) else none
-    known := kn
-    natOp := fun n =>
-      if h : ∃ op s, (do
-        let a ← env.Environment.impl.names ev
-        let i ← lift (UScalar.cast .Usize n)
-        let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-        Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)
-      then some h.choose else none
-    authorized := fun n =>
-      (∃ op s, (do
-        let a ← env.Environment.impl.names ev
-        let i ← lift (UScalar.cast .Usize n)
-        let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-        Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)) ∧
-      NativeMatch t ev ctx n }
-
-theorem engineWorld_eq_staticWorld {en : nbe.Engine} {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} {kn : nbe.Known}
-    (ht : en.t = t) (henv : en.env = ev) (hctx : en.context = ctx) (hkn : en.known = kn) :
-    engineWorld en = staticWorld t ev ctx kn := by
-  subst ht henv hctx hkn
-  unfold engineWorld staticWorld nbe.View.decl nbe.View.name engineView
-  rfl
-
 /-! ### 2. `DeclCertificate` → Closed `Metalean` Typing & `EnvWF` Extensions -/
 
 /-- Declaration input names: every constant/projection owner occurring in `d.ty` or (when present)

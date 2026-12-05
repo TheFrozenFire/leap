@@ -445,22 +445,34 @@ theorem generate_nested_export {input out : parse.Input} {inds : Slice inductive
       | cases Result.ok_injective hs
 
 /-- The nested pass of `generate_nested` on a block it finds no nested occurrence in
-(`inductive.rs:2120-2170`): `Nested::new` opens the block's parameters in a checker over the input and
-`replace_ctors` rebuilds the constructors' types, so only the terms, which grow and keep their
-invariants, and the checking store, which keeps the store invariant in the world of the grown terms,
-change. -/
+(`inductive.rs:2132-2187`, `inductive.rs:2410-2425`): `Nested::new` opens the block's parameters in a
+checker at the input's captured context and the store `package_store` selects there, and
+`replace_ctors` rebuilds the constructors' types, binding each with a checker at that context. On an
+idle input whose context cache is clean every capture returns the cached context unchanged
+(`parse/views.rs:805-820`), so only the terms, which grow and keep their invariants, and the checking
+store change; the store's verdict map keeps its receipts at its key (the selection may seed it from the
+base map at the captured key, `package_store`), and its values keep the store invariant in the static
+world of the captured context over the grown terms. -/
 def NestedPassFrame : Prop :=
   ∀ (rows : U32 → Option env.Decl) (inp inp1 inp2 : parse.Input) (inds : Slice inductive.Ind)
-    (ctors : Slice inductive.Ctor) (nst nst1 : inductive.Nested) (kn : nbe.Known),
+    (ctors : Slice inductive.Ctor) (nst nst1 : inductive.Nested) (G : Ghost),
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
-    EnvOK inp.t inp.env synthetic.Context.LIVE rows → nbe.Known.new inp.env synthetic.Context.LIVE = ok kn →
-    StoreInvAt inp.t inp.env kn inp.checks →
+    EnvOK inp.t inp.env synthetic.Context.LIVE rows →
+    inp.env.name_map.flat = none → inp.views.current = none →
+    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize →
+    CachedContextOK inp → inp.context_reset = false →
+    inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
+    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
+    StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
     inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
     inductive.Nested.replace_ctors nst inp1 = ok (.Ok (), nst1, inp2) → nst1.mapping.val = [] →
     inp2 = { inp with t := inp2.t, checks := inp2.checks } ∧
       ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
       StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
-      StoreInvAt inp2.t inp.env kn inp2.checks
+      HolderOK inp2.t inp.env inp2.checks.verdict_known inp2.checks.native ∧
+      ∃ G', StoreInv (staticWorld inp2.t inp.env inp.context inp.context.known) G' inp2.checks inp.env
 
 #print axioms generate_nested_flat
 

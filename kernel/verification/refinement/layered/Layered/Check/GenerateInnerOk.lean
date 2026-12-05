@@ -479,6 +479,19 @@ theorem PackageCapture.fields {entry : parse.Input} (p : PackageCapture entry) :
   rw [htk, shape]
   exact ⟨rfl, rfl, rfl⟩
 
+/-- At a capture from an idle input with a clean cache, the live environment invariant holds at the
+captured context, over any terms. -/
+theorem PackageCapture.envCtx {entry : parse.Input} (p : PackageCapture entry) (cache : CachedContextOK entry)
+    (unpacked : entry.env.name_map.flat = none) (idle : entry.views.current = none)
+    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash entry.views.local = ok 0#usize) :
+    ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
+      EnvOK t' p.taken.env synthetic.Context.LIVE rows' → EnvOK t' p.taken.env p.ctx rows' := by
+  intro t' rows' live
+  obtain ⟨-, he, -⟩ := p.fields
+  rw [he] at live ⊢
+  exact input_context_envOK live cache unpacked idle localLen p.capture
+
 include hF in
 /-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its
 run (`generate_inner_calls`). Each stage checker runs at its captured context and selected store; the
