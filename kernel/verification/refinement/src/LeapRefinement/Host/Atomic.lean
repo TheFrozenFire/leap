@@ -149,6 +149,47 @@ theorem PassReads.offset {a : AtomicExecution p} {lane : ResourceId p .lane} {lo
   have eq := ((KernelModel.PollToken.reads_atLoc ..).mp reads).2
   simpa [len] using eq
 
+/-- A finite attempt fixes its consumed answers and leaves the rest of the stream arbitrary. -/
+def answerStream (bits : List Bool) (later : Nat → Bool) (i : Nat) : Bool :=
+  if h : i < bits.length then bits[i] else later (i - bits.length)
+
+theorem reads_answerStream (l : Nat) (bits : List Bool) (later : Nat → Bool) :
+    KernelModel.PollToken.Reads (.atLoc l (answerStream bits later) 0) bits (.atLoc l (answerStream bits later) bits.length) := by
+  apply (KernelModel.PollToken.reads_atLoc ..).2
+  constructor
+  · apply List.ext_getElem
+    · simp
+    · intro i hi _
+      simp [answerStream]
+  · simp
+
+/-- Allocate a pass stream from the finite observations of its lane. The captured token designates the flag. -/
+theorem pass_of_polls {a : AtomicExecution p} (valid : a.Consistent) {lane : ResourceId p .lane}
+    {loc : Flag p} {captured : KernelModel.PollToken} (atCapture : TokenAt loc captured)
+    {positions : List Nat} {bits : List Bool} (observed : a.PollsAt lane loc positions bits)
+    (later : Nat → Bool) : ∃ start finish,
+      captured.StartsAt start ∧ a.PassReads lane loc start finish positions := by
+  cases loc with
+  | never =>
+    cases captured with
+    | atLoc => contradiction
+    | never =>
+      refine ⟨.never, .never, trivial, trivial, bits, observed, KernelModel.PollToken.reads_never.mpr ⟨rfl, ?_⟩⟩
+      intro bit member
+      obtain ⟨j, hj⟩ := List.get_of_mem member
+      obtain ⟨_, length, atPosition⟩ := observed
+      obtain ⟨event, found, _, action⟩ := atPosition (Fin.cast length.symm j)
+      apply valid.never_read_false
+      exact ⟨event, found, action.trans (congrArg (AtomicAction.read .never) hj)⟩
+  | allocated id =>
+    cases captured with
+    | never => contradiction
+    | atLoc l answers i =>
+      obtain ⟨rfl, rfl⟩ := atCapture
+      let stream := answerStream bits later
+      exact ⟨.atLoc id.serial stream 0, .atLoc id.serial stream bits.length, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩,
+        bits, observed, reads_answerStream ..⟩
+
 /-- The witness for a run with no writes reads initialized flags directly, including across worker lanes. -/
 def fromInitial (events : Nat → Option (AtomicEvent p)) (flags : Flag p → Option Bool) : AtomicExecution p :=
   ⟨events, flags, fun _ => .initial, fun _ _ _ => False⟩
