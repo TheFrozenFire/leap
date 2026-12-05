@@ -1,4 +1,5 @@
 import Layered.Check.GenerateInnerBasics
+import Layered.Check.GenerateInnerCalls
 
 /-!
 # Stages of `generate_inner`
@@ -176,5 +177,92 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     exact has_recursive_ctor_false hq1.outer.store.terms.nodesWF hrec
 
 #print axioms generate_phase1
+
+/-- Transport a store's invariant along a world extension while replacing its verdict map, given that
+map's authorization in the target world. The transport passes through the cleared map, which every
+world authorizes. -/
+theorem _root_.Layered.Nbe.Physical.StoreInv.mono_world_with_native {W W' : World} {G : Ghost}
+    (hX : WorldExtends W W') {s : nbe.Store} {ev : env.Environment}
+    {vs : std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global}
+    (hn : NativeOK W' ⟨{ s with native := vs }, ev⟩) (h : StoreInv W G s ev) :
+    StoreInv W' G { s with native := vs } ev := by
+  obtain ⟨vs0, hent⟩ : ∃ vs0 : std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global,
+      vs0.contents.entries = [] := by
+    have hspec := KernelModel.map_clear_spec s.native
+    rw [show std.collections.hash.map.HashMap.clear s.native = ok _ from rfl, WP.spec_ok] at hspec
+    exact ⟨_, hspec⟩
+  have h0 : StoreInv W G { s with native := vs0 } ev :=
+    h.transport (by cases h.clearable; constructor <;> assumption) (fun _ _ h => h) rfl rfl (fun _ _ h => h)
+      h.cache.scopes h.scopesValid h.scopesBound h.lastScopeValid
+      (hnat := fun _ _ hm => by simp [hent] at hm)
+  have h1 : StoreInv W' G { s with native := vs0 } ev :=
+    h0.mono_world_of_native hX (fun _ _ hm => by simp [hent] at hm)
+  exact h1.transport (by cases h1.clearable; constructor <;> assumption) (fun _ _ h => h) rfl rfl (fun _ _ h => h)
+    h1.cache.scopes h1.scopesValid h1.scopesBound h1.lastScopeValid (hnat := hn)
+
+/-- The store `package_store` selects for a stage from the previous checker's store `s`: at a retained
+generation it keeps the ghost and the local context, at a new generation it starts from the initial
+ghost. -/
+theorem stage_store_inv {W W' : World} {G : Ghost} {s s' : nbe.Store} {ev : env.Environment}
+    {ctx : synthetic.Context} {inp taken : parse.Input}
+    (hX : WorldExtends W W') (hs : StoreInv W G s ev) (hck : inp.checks = s)
+    (hsel : parse.Input.package_store inp ctx = ok (s', taken)) (native : NativeOK W' ⟨s', ev⟩)
+    (nativeOld : synthetic.Context.impl.known ctx = ok s.verdict_known → NativeOK W' ⟨s, ev⟩) :
+    ∃ G', StoreInv W' G' s' ev ∧ ((G' = G ∧ s'.context = s.context) ∨ (G' = Ghost.init ∧ s'.context = 0#u32)) := by
+  obtain ⟨fresh, selected, -, -, hfc, hst⟩ := package_store_fields hsel
+  rw [hck] at hfc
+  obtain ⟨G', hs1, -, hret, hres⟩ := store_for_context_inv (W := W') (G := G) (env := ev)
+    (fun _ => ⟨s'.native, hs.mono_world_with_native hX (show NativeOK W' ⟨{ s with native := s'.native }, ev⟩
+      from fun n yes hm => native n yes hm)⟩) nativeOld hfc
+  have hs2 : StoreInv W' G' s' ev := by
+    rw [hst]
+    exact hs1.mono_world_with_native (WorldExtends.refl _) (by rw [hst] at native; exact native)
+  refine ⟨G', hs2, ?_⟩
+  by_cases hr : s.generation = none ∨ s.generation = some ctx.generation
+  · obtain ⟨hg, hc⟩ := hret hr
+    exact .inl ⟨hg, by rw [hst]; exact hc⟩
+  · cases hgen : s.generation with
+    | none => exact absurd (.inl hgen) hr
+    | some g =>
+      obtain ⟨hg, hc, -⟩ := hres g hgen fun e => hr (.inr (e ▸ hgen))
+      exact .inr ⟨hg, by rw [hst]; exact hc⟩
+
+/-- A stage's continuing checker over the store `package_store` selected from the previous checker's
+store: its engine satisfies `Inv` and `OuterOK` in a world extending the previous checker's, with the
+previous ghost locals at a retained generation and none at a new one. -/
+theorem phase_selected {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker} {G : Ghost} {Δ : Ctx}
+    {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp taken : parse.Input}
+    {params : alloc.vec.Vec U32} {unsafe_ : Bool}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (hE' : EnvOK ck.en.t ev' ctx' rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
+    (hnames : ArenaExtends ck.en.env.names ev'.names)
+    (hkn : nbe.Known.new ev' ctx' = ok ck.en.known) (hKO : KnownOK ev' ctx' ck.en.known)
+    (hauth : ∀ n, NativeMatch ck.en.t ck.en.env ck.en.context n → NativeMatch ck.en.t ev' ctx' n)
+    (hck : inp.checks = ck.en.s) (hsel : parse.Input.package_store inp ctx' = ok (s', taken))
+    (native : NativeOK (engineWorld ck2.en) ⟨s', ev'⟩)
+    (nativeOld : synthetic.Context.impl.known ctx' = ok ck.en.s.verdict_known →
+      NativeOK (engineWorld ck2.en) ⟨ck.en.s, ev'⟩)
+    (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
+    (h : check.Checker.continuing ck.en.t ev' ctx' s' params unsafe_ ck.en.locals ck.en.local_binders = ok ck2) :
+    ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
+      WorldExtends (engineWorld ck.en) (engineWorld ck2.en) ∧ (G'.locals = G.locals ∨ G'.locals = Ghost.init.locals) ∧
+      ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
+      ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.«meta».val = [] ∧ ck2.gadgets = none ∧
+      Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧ Δ'.partial_ = false := by
+  have hX := continuing_extends ho hE' hsub hnames hkn hauth h
+  obtain ⟨G', hst, hcase⟩ :=
+    stage_store_inv (ev := ev') hX (StoreInv.env_grow hinv.toStoreInv ho.env hE' hsub) hck hsel native nativeOld
+  have hopen : ∀ (lid : Nat) (l : LocalCode), G'.locals s'.context.val lid = some l →
+      ∃ tyExpr, ck.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
+        Evidence (engineWorld ck2.en) G'.locals (.dependent s'.context.val) (.eval CEnv.empty tyExpr l.ty) := by
+    rcases hcase with ⟨rfl, hc⟩ | ⟨rfl, -⟩
+    · rw [hc]; exact hinv.openLocals_mono hX
+    · intro _ _ hl; cases hl
+  obtain ⟨G'', Δ', hinv2, ho2, -, hGl, rest⟩ :=
+    phase_continuing ho hE' hsub hnames hkn hKO hauth hst hopen hNat h
+  refine ⟨G'', Δ', hinv2, ho2, hX, ?_, rest⟩
+  rcases hcase with ⟨rfl, -⟩ | ⟨rfl, -⟩
+  · exact .inl hGl
+  · exact .inr hGl
 
 end Layered.Check
