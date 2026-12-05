@@ -2112,7 +2112,7 @@ impl Workspace {
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
         unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
-        let cached = plan_cache::lookup(&entry, &path);
+        let cached = plan_cache::lookup(&entry, &path, &resolver_given(&resolver));
         self.cached_plan.set(cached.is_some());
         cached
     }
@@ -2129,7 +2129,7 @@ impl Workspace {
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
         unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
-        let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path) };
+        let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path, &resolver_given(&resolver)) };
         self.cached_plan.set(cached.is_some());
         *self.plan_entry.borrow_mut() = cached.is_some().then(|| entry.clone());
         if let Some(plan) = cached {
@@ -2169,7 +2169,7 @@ impl Workspace {
             let plan = Plan::load(&path);
             let Some(observed) = observed else { return Ok(plan) };
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-            if plan_cache::store(&entry, &path, &plan, &observed) {
+            if plan_cache::store(&entry, &path, &plan, &observed, &resolver_given(&resolver)) {
                 *self.plan_entry.borrow_mut() = Some(entry);
                 return Ok(plan);
             }
@@ -2664,7 +2664,7 @@ impl Workspace {
         if write_kept_dependencies(&self.kept(), dependencies) {
             // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose
             // dependency modules the list now names.
-            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry); }
+            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry, &resolver_given(&resolver(&self.base, &[]))); }
         }
     }
 
@@ -3641,6 +3641,13 @@ fn resolver_githash(resolver: &Path) -> String {
     format!("leap-{}", resolver.parent().and_then(Path::file_name).expect("the resolver's key").to_string_lossy())
 }
 
+/// The environment a run of `resolver` is given whatever its caller's, as the plan cache observes its runs
+/// (`plan_cache::snapshot`): its githash ([`resolver_githash`]), which a build sets in its own environment and the
+/// language server in the run's.
+fn resolver_given(resolver: &Path) -> [(&'static str, String); 1] {
+    [("LEAN_GITHASH", resolver_githash(resolver))]
+}
+
 /// The Lake options (`LakeOptions`' `options`, a JSON object by module) of the modules the file `targets` lists, in the
 /// workspace `dir`, as a file build resolves its project's (`build::options`): run from leap's build of the resolver
 /// over the toolchain set this process runs on (`LEAP_TOOLCHAIN`), or else the installed one ([`toolchain_set`]), on
@@ -3654,7 +3661,7 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
     let prefix = toolchain_prefix();
     let entry = crate::elab::lean_meta::cache_dir().join("options")
         .join(plan_cache::key(&resolver, &leap, dir, &prefix, &[]));
-    let (mut rows, mut observed) = plan_cache::lookup_rows(&entry).unwrap_or_default();
+    let (mut rows, mut observed) = plan_cache::lookup_rows(&entry, &resolver_given(&resolver)).unwrap_or_default();
     let missing: Vec<&str> = modules.iter().copied().filter(|m| !rows.contains_key(*m)).collect();
     if !missing.is_empty() {
         let list = entry.with_extension(format!("modules{}", std::process::id()));
@@ -3668,7 +3675,7 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
         rows.extend(resolved);
         if let Some(run) = run {
             plan_cache::merge(&mut observed, run);
-            plan_cache::store_rows(&entry, &rows, &observed);
+            plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver));
         }
     }
     modules.iter().map(|&m| (m.to_owned(), rows[m].clone())).collect()
@@ -4336,7 +4343,7 @@ fn try_workspace_plan_with_progress(
         .state
         .join("plans")
         .join(plan_cache::key(&resolver, &leap, &ws.dir, &ws.prefix, targets));
-    if let Some(plan) = plan_cache::lookup(&entry, path) {
+    if let Some(plan) = plan_cache::lookup(&entry, path, &resolver_given(&resolver)) {
         crate::build::lsp_env::lsp_phase("plan: cache hit");
         return Ok(plan);
     }
@@ -4370,7 +4377,7 @@ fn try_workspace_plan_with_progress(
     let plan = Plan::load(&path);
     if let Some(observed) = observed {
         let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-        plan_cache::store(&entry, &path, &plan, &observed);
+        plan_cache::store(&entry, path, &plan, &observed, &resolver_given(&resolver));
     }
     Ok(plan)
 }
