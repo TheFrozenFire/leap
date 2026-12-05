@@ -102,7 +102,8 @@ def main():
         example = kernel / "examples/loader_values"
         shutil.copytree(kernel / "src", example)
         shutil.copyfile(LOADER / "values.rs", example / "main.rs")
-        shutil.copyfile(LOADER / "library.rs", example / "library.rs")
+        for module in ("library.rs", "decoder.rs"):
+            shutil.copyfile(LOADER / module, example / module)
         with (example / "flat.rs").open("a") as source:
             source.write("\n" + (LOADER / "rejections.rs").read_text())
         # Cargo executes the stamped build.rs over the original src tree; the probe lives in examples.
@@ -129,6 +130,7 @@ def main():
                      "open Aeneas Aeneas.Std Result Kernel KernelModel.FlatCast"]
         add_checked_case(equations, counts, "flat.fingerprint",
                          f"example : flat.fingerprint = ok 0x{match[1]}#u64 := by rfl")
+        equations.append((LOADER / "DecoderPrelude.lean").read_text())
         seen = []
         rejections = set()
         library_cases = {"slice-array": 0, "range-clone": 0}
@@ -147,6 +149,10 @@ def main():
                 rejections.add(variant)
                 continue
             fields = row.split("\t")
+            if fields[0] == "decoder":
+                _, symbol, command = fields
+                add_checked_case(equations, counts, symbol, command)
+                continue
             if fields[0] in library_cases:
                 names = (["Slice.Insts.CoreCmpPartialEqArray.eq", "Slice.Insts.CoreCmpPartialEqArray.ne"]
                          if fields[0] == "slice-array" else ["core.ops.range.Range.Insts.CoreCloneClone.clone"])
@@ -158,6 +164,10 @@ def main():
             words, result = json.loads(raw), json.loads(observed)
             seen.append((src, dst, result is None))
             add_checked_case(equations, counts, "bytemuck.cast_slice", compare_cast(src, dst, words, result))
+        for name in ("alloc.string.String.from_utf8", "num_bigint.biguint.BigUint.from_bytes_le",
+                     "core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold"):
+            if name not in counts:
+                raise ValueError(f"missing decoder comparison for {name}")
         if not all(library_cases.values()):
             raise ValueError(f"missing library cases: {library_cases}")
         if "Eof" not in rejections:

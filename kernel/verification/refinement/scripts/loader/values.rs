@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 include!("modules.rs");
 mod library;
+mod decoder;
 
 use std::fmt::Debug;
 use std::panic::{catch_unwind, RefUnwindSafe};
@@ -30,6 +31,7 @@ fn main() {
     println!("KERNEL_BASE_ABI\t{}", env!("KERNEL_BASE_ABI"));
     flat::check_rejection_values();
     library::compare();
+    decoder::compare();
     let words = [0x8070_6050_4030_2010u64, 0xff00_3000_2200_0011];
     let bytes = bytemuck::cast_slice::<u64, u8>(&words);
     probe::<u32, u8>("U32", "U8", &[0x8765_4321, 0xff00_1100]);
