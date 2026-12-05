@@ -43,8 +43,9 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
     (hEL : EnvOK ck1.en.t taken.env synthetic.Context.LIVE rows1) (hE1 : EnvOK ck1.en.t taken.env ctx rows1)
     (hsub1 : ∀ n d, rows n = some d → rows1 n = some d)
     (hnames : ArenaExtends ck1.en.env.names taken.env.names)
-    (hkn : nbe.Known.new taken.env ctx = ok ck1.en.known) (hKO : KnownOK taken.env ctx ck1.en.known)
-    (hauth : ∀ n, NativeMatch ck1.en.t ck1.en.env ck1.en.context n → NativeMatch ck1.en.t taken.env ctx n)
+    {kn2 : nbe.Known} (hkn : nbe.Known.new taken.env ctx = ok kn2) (hKO : KnownOK taken.env ctx kn2)
+    (hreuse : (ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation) → kn2 = ck1.en.known ∧
+      ∀ n, NativeMatch ck1.en.t ck1.en.env ck1.en.context n → NativeMatch ck1.en.t taken.env ctx n)
     (hck : captured.checks = ck1.en.s) (hsel : parse.Input.package_store captured ctx = ok (s, taken))
     {ck2 : check.Checker}
     (hc2 : check.Checker.continuing ck1.en.t taken.env ctx s v unsafe_ ck1.en.locals
@@ -63,8 +64,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
     (hdc : inductive.declare_constructors { taken with t := ck3.en.t, checks := ck3.en.s } ctors np = ok (.Ok (), inp2))
     (hfs : ∀ c ∈ ctors.val, DeclFacts ck1.en.t taken.env c.d ∧ c.fields.val ≤ 2 ^ 32) :
     ∃ (G3 : Ghost) (Δ2 : Ctx), Inv (engineWorld ck3.en) G3 Δ2 ck3.en ∧ OuterOK rows1 ck3.en ∧
-      WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧ ck3.en.env = taken.env ∧
-      ck3.en.context = ctx ∧ ck3.en.known = ck1.en.known ∧ ck3.en.«meta».val = [] ∧
+      ck3.en.env = taken.env ∧ ck3.en.context = ctx ∧ ck3.en.known = kn2 ∧ ck3.en.«meta».val = [] ∧
       Δ2.params = v.val ∧ Δ2.unsafe_ = unsafe_ ∧ Δ2.partial_ = false ∧
       ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧ ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added) ∧
@@ -83,8 +83,23 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
       EnvOK ck3.en.t inp2.env synthetic.Context.LIVE (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
           rows1) := by
-  obtain ⟨G2, Δ2', hinv2, ho2, hX2, -, hloc2, -, ht2, hev2, hctx2, hm2, -, hpar2, huns2, hpart2⟩ :=
-    phase_selected hinv1 ho1 hE1 hsub1 hnames hkn hKO hauth hck hsel native nativeOld hNat hc2
+  have hk2 : ck2.en.known = kn2 := Result.ok_injective ((checker_continuing_fields hc2).2.2.2.symm.trans hkn)
+  obtain ⟨G2, Δ2', hinv2, ho2, hloc2, ht2, hev2, hctx2, hm2, hpar2, huns2, hpart2⟩ :
+      ∃ G2 Δ2', Inv (engineWorld ck2.en) G2 Δ2' ck2.en ∧ OuterOK rows1 ck2.en ∧ ck2.en.locals = ck1.en.locals ∧
+        ck2.en.t = ck1.en.t ∧ ck2.en.env = taken.env ∧ ck2.en.context = ctx ∧ ck2.en.«meta».val = [] ∧
+        Δ2'.params = v.val ∧ Δ2'.unsafe_ = unsafe_ ∧ Δ2'.partial_ = false := by
+    by_cases hr : ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation
+    · obtain ⟨rfl, hauth⟩ := hreuse hr
+      obtain ⟨G2, Δ2', hinv2, ho2, -, -, hloc2, -, ht2, hev2, hctx2, hm2, -, hpar2, huns2, hpart2⟩ :=
+        phase_selected hinv1 ho1 hE1 hsub1 hnames hkn hKO hauth hck hsel native nativeOld hNat hc2
+      exact ⟨G2, Δ2', hinv2, ho2, hloc2, ht2, hev2, hctx2, hm2, hpar2, huns2, hpart2⟩
+    · obtain ⟨g, hg, hne⟩ : ∃ g, ck1.en.s.generation = some g ∧ g ≠ ctx.generation := by
+        cases hgen : ck1.en.s.generation with
+        | none => exact absurd (.inl hgen) hr
+        | some g => exact ⟨g, rfl, fun e => hr (.inr (by rw [hgen, e]))⟩
+      obtain ⟨G2, Δ2', hinv2, ho2, -, hloc2, -, ht2, hev2, hctx2, -, hm2, -, hpar2, huns2, hpart2⟩ :=
+        phase_selected_reset ho1 hE1 hkn hKO hck hg hne hsel native nativeOld hNat hc2
+      exact ⟨G2, Δ2', hinv2, ho2, hloc2, ht2, hev2, hctx2, hm2, hpar2, huns2, hpart2⟩
   obtain ⟨G3, hq3, -, hm3, hcerts⟩ := check_ctors_ok hF hcc
     (fun x hx => ⟨hsafe x hx, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2 hm2
     (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps)
@@ -105,7 +120,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
   obtain ⟨hinp2, hn2, hm2', hk2', hi2', hsub2, hE2⟩ := declare_constructors_ok hdc hE3 hcs
   obtain ⟨-, -, -, -, -, -, hEL2⟩ := declare_constructors_ok hdc hEL3 hcs
   obtain ⟨added, hadd⟩ := hq3.locals
-  refine ⟨G3, Δ2', hq3.inv, hq3.outer, hX2.trans hq3.wx, hev3, hctx3, by rw [hq3.known]; exact hX2.known, hm3,
+  refine ⟨G3, Δ2', hq3.inv, hq3.outer, hev3, hctx3, by rw [hq3.known]; exact hk2, hm3,
     hpar2, huns2, hpart2, hxN3, hxL3, ⟨added, by rw [hadd, hloc2]⟩,
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev2], by rw [hc, hctx2], hcert⟩,
     by rw [hinp2], hn2, hm2', hk2', hi2', hsub2, hE2, hEL2⟩
@@ -124,8 +139,9 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
     (hinv3 : Inv (engineWorld ck3.en) G3 Δ3 ck3.en) (ho3 : OuterOK rows1 ck3.en)
     (hE2 : EnvOK ck3.en.t taken.env ctx rows2) (hsub2 : ∀ n d, rows1 n = some d → rows2 n = some d)
     (hnames : ArenaExtends ck3.en.env.names taken.env.names)
-    (hkn : nbe.Known.new taken.env ctx = ok ck3.en.known) (hKO : KnownOK taken.env ctx ck3.en.known)
-    (hauth : ∀ n, NativeMatch ck3.en.t ck3.en.env ck3.en.context n → NativeMatch ck3.en.t taken.env ctx n)
+    {kn4 : nbe.Known} (hkn : nbe.Known.new taken.env ctx = ok kn4) (hKO : KnownOK taken.env ctx kn4)
+    (hreuse : (ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation) → kn4 = ck3.en.known ∧
+      ∀ n, NativeMatch ck3.en.t ck3.en.env ck3.en.context n → NativeMatch ck3.en.t taken.env ctx n)
     (hck : captured.checks = ck3.en.s) (hsel : parse.Input.package_store captured ctx = ok (s, taken))
     {ck4 : check.Checker}
     (hc4 : check.Checker.continuing ck3.en.t taken.env ctx s v unsafe_ ck3.en.locals
@@ -139,24 +155,38 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck3.en.t.scope.nodes)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck3.en.t.scope.nodes ck3.en.locals) params.val pqs) :
     ∃ (G5 : Ghost) (Δ4 : Ctx), Inv (engineWorld ck5.en) G5 Δ4 ck5.en ∧ OuterOK rows2 ck5.en ∧
-      WorldExtends (engineWorld ck3.en) (engineWorld ck5.en) ∧ ck5.en.env = taken.env ∧
-      ck5.en.context = ctx ∧ ck5.en.known = ck3.en.known ∧ ck5.en.«meta».val = [] ∧
+      ck5.en.env = taken.env ∧ ck5.en.context = ctx ∧ ck5.en.known = kn4 ∧ ck5.en.«meta».val = [] ∧
       Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false ∧
       ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧ ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       (b = false → term.Terms.positive ck3.en.t res = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
           RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ4 ck5.en rc params.val.length pqs)) := by
-  obtain ⟨G4, Δ4, hinv4, ho4, hX4, -, hloc4, -, ht4, hev4, hctx4, hm4, -, hpar4, huns4, hpart4⟩ :=
-    phase_selected hinv3 ho3 hE2 hsub2 hnames hkn hKO hauth hck hsel native nativeOld hNat hc4
+  have hk4 : ck4.en.known = kn4 := Result.ok_injective ((checker_continuing_fields hc4).2.2.2.symm.trans hkn)
+  obtain ⟨G4, Δ4, hinv4, ho4, hloc4, ht4, hev4, hctx4, hm4, hpar4, huns4, hpart4⟩ :
+      ∃ G4 Δ4, Inv (engineWorld ck4.en) G4 Δ4 ck4.en ∧ OuterOK rows2 ck4.en ∧ ck4.en.locals = ck3.en.locals ∧
+        ck4.en.t = ck3.en.t ∧ ck4.en.env = taken.env ∧ ck4.en.context = ctx ∧ ck4.en.«meta».val = [] ∧
+        Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false := by
+    by_cases hr : ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation
+    · obtain ⟨rfl, hauth⟩ := hreuse hr
+      obtain ⟨G4, Δ4, hinv4, ho4, -, -, hloc4, -, ht4, hev4, hctx4, hm4, -, hpar4, huns4, hpart4⟩ :=
+        phase_selected hinv3 ho3 hE2 hsub2 hnames hkn hKO hauth hck hsel native nativeOld hNat hc4
+      exact ⟨G4, Δ4, hinv4, ho4, hloc4, ht4, hev4, hctx4, hm4, hpar4, huns4, hpart4⟩
+    · obtain ⟨g, hg, hne⟩ : ∃ g, ck3.en.s.generation = some g ∧ g ≠ ctx.generation := by
+        cases hgen : ck3.en.s.generation with
+        | none => exact absurd (.inl hgen) hr
+        | some g => exact ⟨g, rfl, fun e => hr (.inr (by rw [hgen, e]))⟩
+      obtain ⟨G4, Δ4, hinv4, ho4, -, hloc4, -, ht4, hev4, hctx4, -, hm4, -, hpar4, huns4, hpart4⟩ :=
+        phase_selected_reset ho3 hE2 hkn hKO hck hg hne hsel native nativeOld hNat hc4
+      exact ⟨G4, Δ4, hinv4, ho4, hloc4, ht4, hev4, hctx4, hm4, hpar4, huns4, hpart4⟩
   obtain ⟨G5, hq5, hb⟩ := eliminates_only_into_prop_ok hF heo hinv4 ho4 hm4
     (fun c hc => by rw [ht4]; exact hctys c hc) (by rw [ht4, hloc4]; exact hps)
   have hxN : ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes := by
     have := hq5.xN; rw [ht4] at this; exact this
   have hxL : ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels := by
     have := hq5.xL; rw [ht4] at this; exact this
-  refine ⟨G5, Δ4, hq5.inv, hq5.outer, hX4.trans hq5.wx, by rw [hq5.env, hev4], by rw [hq5.context, hctx4],
-    by rw [hq5.known]; exact hX4.known, by rw [hq5.«meta»]; exact hm4, hpar4, huns4, hpart4, hxN, hxL,
+  refine ⟨G5, Δ4, hq5.inv, hq5.outer, by rw [hq5.env, hev4], by rw [hq5.context, hctx4],
+    by rw [hq5.known]; exact hk4, by rw [hq5.«meta»]; exact hm4, hpar4, huns4, hpart4, hxN, hxL,
     fun hb0 => ?_⟩
   rcases hb hb0 with h | h | ⟨h1, c0, rc, hc0, hr, hf⟩
   · left; rw [ht4] at h; exact h
@@ -336,8 +366,9 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
     (hxN7 : ArenaExtends ck5.en.t.scope.nodes taken.t.scope.nodes)
     (hxL7 : ArenaExtends ck5.en.t.u.levels taken.t.u.levels)
     (hnames7 : ArenaExtends ck5.en.env.names taken.env.names)
-    (hkn7 : nbe.Known.new taken.env ctx = ok ck5.en.known) (hKO7 : KnownOK taken.env ctx ck5.en.known)
-    (hauth7 : ∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n → NativeMatch taken.t taken.env ctx n)
+    {kn7 : nbe.Known} (hkn7 : nbe.Known.new taken.env ctx = ok kn7) (hKO7 : KnownOK taken.env ctx kn7)
+    (hreuse : (ck5.en.s.generation = none ∨ ck5.en.s.generation = some ctx.generation) → kn7 = ck5.en.known ∧
+      ∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n → NativeMatch taken.t taken.env ctx n)
     (hck : captured.checks = ck5.en.s) (hsel : parse.Input.package_store captured ctx = ok (s, taken))
     (hws : check.Checker.with_safety taken.t taken.env ctx s v1 unsafe_ = ok ck7)
     (native : NativeOK (engineWorld ck7.en) ⟨s, taken.env⟩)
@@ -345,14 +376,23 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
       NativeOK (engineWorld ck7.en) ⟨ck5.en.s, taken.env⟩)
     (hNat : ∀ n, (engineWorld ck7.en).authorized n → NatReservedOK (engineWorld ck7.en)) :
     ∃ (G7 : Ghost) (Δ7 : Ctx), Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧ OuterOK rows2 ck7.en ∧
-      WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) ∧ StoreInv (engineWorld ck7.en) G7 ck7.en.s taken.env ∧
-      ck7.en.t = taken.t ∧ ck7.en.env = taken.env ∧ ck7.en.context = ctx ∧ ck7.en.known = ck5.en.known ∧
+      StoreInv (engineWorld ck7.en) G7 ck7.en.s taken.env ∧
+      ck7.en.t = taken.t ∧ ck7.en.env = taken.env ∧ ck7.en.context = ctx ∧ ck7.en.known = kn7 ∧
       ck7.en.locals.val = [] ∧ ck7.en.«meta».val = [] ∧ Δ7.params = v1.val ∧ Δ7.unsafe_ = unsafe_ ∧
       Δ7.partial_ = false := by
-  obtain ⟨G7, Δ7, hinv7, ho7, hX7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7, -⟩ :=
-    phase_selected_fresh hinv5 ho5 hok7 hlw7 hinst7 hE7 (fun _ _ h => h) hxN7 hxL7 hnames7 hkn7 hKO7 hauth7
-      hck hsel native nativeOld hNat hws
-  exact ⟨G7, Δ7, hinv7, ho7, hX7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7⟩
+  by_cases hr : ck5.en.s.generation = none ∨ ck5.en.s.generation = some ctx.generation
+  · obtain ⟨rfl, hauth7⟩ := hreuse hr
+    obtain ⟨G7, Δ7, hinv7, ho7, -, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7, -⟩ :=
+      phase_selected_fresh hinv5 ho5 hok7 hlw7 hinst7 hE7 (fun _ _ h => h) hxN7 hxL7 hnames7 hkn7 hKO7 hauth7
+        hck hsel native nativeOld hNat hws
+    exact ⟨G7, Δ7, hinv7, ho7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7⟩
+  · obtain ⟨g, hg, hne⟩ : ∃ g, ck5.en.s.generation = some g ∧ g ≠ ctx.generation := by
+      cases hgen : ck5.en.s.generation with
+      | none => exact absurd (.inl hgen) hr
+      | some g => exact ⟨g, rfl, fun e => hr (.inr (by rw [hgen, e]))⟩
+    obtain ⟨G7, Δ7, hinv7, ho7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7, -⟩ :=
+      phase_selected_fresh_reset hok7 hlw7 hinst7 hE7 hkn7 hKO7 hck hg hne hsel native nativeOld hNat hws
+    exact ⟨G7, Δ7, hinv7, ho7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7⟩
 
 #print axioms generate_phase4
 
@@ -575,8 +615,9 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     -- the second stage
     (envCtx2 : ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
       EnvOK t' p2.taken.env synthetic.Context.LIVE rows' → EnvOK t' p2.taken.env p2.ctx rows')
-    (hK2 : nbe.Known.new p2.taken.env p2.ctx = ok kn) (hKO2 : KnownOK p2.taken.env p2.ctx kn)
-    (hauth2 : ∀ n, NativeMatch ck1.en.t ck1.en.env ck1.en.context n → NativeMatch ck1.en.t p2.taken.env p2.ctx n)
+    {kn2 : nbe.Known} (hK2 : nbe.Known.new p2.taken.env p2.ctx = ok kn2) (hKO2 : KnownOK p2.taken.env p2.ctx kn2)
+    (hreuse2 : (ck1.en.s.generation = none ∨ ck1.en.s.generation = some p2.ctx.generation) → kn2 = kn ∧
+      ∀ n, NativeMatch ck1.en.t ck1.en.env ck1.en.context n → NativeMatch ck1.en.t p2.taken.env p2.ctx n)
     (native2 : NativeOK (engineWorld ck2.en) ⟨p2.selected, p2.taken.env⟩)
     (nativeOld2 : synthetic.Context.impl.known p2.ctx = ok ck1.en.s.verdict_known →
       NativeOK (engineWorld ck2.en) ⟨ck1.en.s, p2.taken.env⟩)
@@ -584,8 +625,9 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     -- the third stage
     (envCtx3 : ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
       EnvOK t' p3.taken.env synthetic.Context.LIVE rows' → EnvOK t' p3.taken.env p3.ctx rows')
-    (hK3 : nbe.Known.new p3.taken.env p3.ctx = ok kn) (hKO3 : KnownOK p3.taken.env p3.ctx kn)
-    (hauth3 : ∀ n, NativeMatch ck3.en.t ck3.en.env ck3.en.context n → NativeMatch ck3.en.t p3.taken.env p3.ctx n)
+    {kn3 : nbe.Known} (hK3 : nbe.Known.new p3.taken.env p3.ctx = ok kn3) (hKO3 : KnownOK p3.taken.env p3.ctx kn3)
+    (hreuse3 : (ck3.en.s.generation = none ∨ ck3.en.s.generation = some p3.ctx.generation) → kn3 = kn2 ∧
+      ∀ n, NativeMatch ck3.en.t ck3.en.env ck3.en.context n → NativeMatch ck3.en.t p3.taken.env p3.ctx n)
     (native3 : NativeOK (engineWorld ck4.en) ⟨p3.selected, p3.taken.env⟩)
     (nativeOld3 : synthetic.Context.impl.known p3.ctx = ok ck3.en.s.verdict_known →
       NativeOK (engineWorld ck4.en) ⟨ck3.en.s, p3.taken.env⟩)
@@ -593,8 +635,9 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     -- the fourth stage
     (envCtx4 : ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
       EnvOK t' p4.taken.env synthetic.Context.LIVE rows' → EnvOK t' p4.taken.env p4.ctx rows')
-    (hK4 : nbe.Known.new p4.taken.env p4.ctx = ok kn) (hKO4 : KnownOK p4.taken.env p4.ctx kn)
-    (hauth4 : ∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n → NativeMatch p4.taken.t p4.taken.env p4.ctx n)
+    {kn4 : nbe.Known} (hK4 : nbe.Known.new p4.taken.env p4.ctx = ok kn4) (hKO4 : KnownOK p4.taken.env p4.ctx kn4)
+    (hreuse4 : (ck5.en.s.generation = none ∨ ck5.en.s.generation = some p4.ctx.generation) → kn4 = kn3 ∧
+      ∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n → NativeMatch p4.taken.t p4.taken.env p4.ctx n)
     (native4 : NativeOK (engineWorld ck7.en) ⟨p4.selected, p4.taken.env⟩)
     (nativeOld4 : synthetic.Context.impl.known p4.ctx = ok ck5.en.s.verdict_known →
       NativeOK (engineWorld ck7.en) ⟨ck5.en.s, p4.taken.env⟩)
@@ -629,7 +672,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
       ils.val.length = inds.val.length ∧
-      (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = p2.ctx ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧ WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
+      (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = p2.ctx ∧ ck3.en.known = kn2 ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
       LevelArenaWF ck3.en.t.u.levels ∧
       ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
@@ -639,7 +682,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         CtorCert (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
           (engineWorld ck3.en) G3.locals Δ3 ck0 ck3 x inds (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels)
           ul .Positive sh) ctors.val shapes.val ∧
-      Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧ WorldExtends (engineWorld ck3.en) (engineWorld ck5.en) ∧
+      Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧
       LevelArenaWF ck5.en.t.u.levels ∧
       ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧
       ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
@@ -655,7 +698,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
         ck7.en ∧
-      ck7.en.«meta».val = [] ∧ WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) ∧ ck7.en.t = t7 ∧
+      ck7.en.«meta».val = [] ∧ ck7.en.t = t7 ∧
       ck7.en.env = e7 ∧ ck7.en.context = p4.ctx ∧
       (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = ok (n, e7) ∧
@@ -712,11 +755,11 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have hE1L : EnvOK ck1.en.t p2.taken.env synthetic.Context.LIVE
       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) := by
     rw [hpe2]; exact hE1
-  obtain ⟨G3, Δ3, hinv3, ho3, hX3, hev3, hctx3, hk3, hm3, hpar3, huns3, hpart3, hxN3, hxL3, hloc3, hcerts, hinp2,
+  obtain ⟨G3, Δ3, hinv3, ho3, hev3, hctx3, hk3, hm3, hpar3, huns3, hpart3, hxN3, hxL3, hloc3, hcerts, hinp2,
     hn2, hmap2, hkeys2, hint2, hsub2, -, hE2⟩ :=
     generate_phase2 hF hinv1 ho1 hE1L (envCtx2 _ _ hE1L) hsub1
-      (by rw [hpe2, hn1, hev1]; exact ArenaExtends.refl _) (by rw [hkn1]; exact hK2) (by rw [hkn1]; exact hKO2)
-      hauth2 (by rw [hpc2, hb2c]) p2.selectStore hc2 native2 nativeOld2 hNat2 hsafe
+      (by rw [hpe2, hn1, hev1]; exact ArenaExtends.refl _) hK2 hKO2
+      (fun hr => let ⟨e, a⟩ := hreuse2 hr; ⟨e.trans hkn1.symm, a⟩) (by rw [hpc2, hb2c]) p2.selectStore hc2 native2 nativeOld2 hNat2 hsafe
       (fun c hc => Nat.lt_of_lt_of_le (hctys c hc)
         (arenaLen_le_of_extends hokI.terms.nodesWF ho1.store.terms.nodesWF hxN1)) hrl
       (by rw [vec_deref_val]; exact hrun) hcc hdc
@@ -725,7 +768,6 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         obtain ⟨⟨⟨raw, hr, h0⟩, h2, h3⟩, h4⟩ := hcfs c hc
         exact ⟨⟨⟨raw, hr.mono hxN1, h0⟩, fun text hc' ht => h2 text (by rw [← hn1]; exact hc') ht,
           by rw [hn1]; exact h3⟩, h4⟩)
-  have hX13 := hX1.trans hX3
   have hxN13 := hxN1.trans hxN3
   -- phase 3
   obtain ⟨hpt3, hpe3, hpc3⟩ := p3.fields
@@ -737,15 +779,14 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)) := by
     rw [hpe3]; exact hE2
-  obtain ⟨G5, Δ5, hinv5, ho5, hX5, hev5, hctx5, hk5, hm5, hpar5, huns5, hpart5, hxN5, hxL5, hb⟩ :=
+  obtain ⟨G5, Δ5, hinv5, ho5, hev5, hctx5, hk5, hm5, hpar5, huns5, hpart5, hxN5, hxL5, hb⟩ :=
     generate_phase3 hF hinv3 ho3 (envCtx3 _ _ hE2L) hsub2 (by rw [hpe3, hn2, hev3]; exact ArenaExtends.refl _)
-      (by rw [hk3, hkn1]; exact hK3) (by rw [hk3, hkn1]; exact hKO3) hauth3 (by rw [hpc3, hb3c]) p3.selectStore
+      hK3 hKO3 (fun hr => let ⟨e, a⟩ := hreuse3 hr; ⟨e.trans hk3.symm, a⟩) (by rw [hpc3, hb3c]) p3.selectStore
       hc4 native3 nativeOld3 hNat3 heo
       (fun c hc => Nat.lt_of_lt_of_le (hctys c hc)
         (arenaLen_le_of_extends hokI.terms.nodesWF ho3.store.terms.nodesWF hxN13))
       (by rw [vec_deref_val]; exact hrun.1.imp fun _ _ hv => hv.grow hxN3 hloc3)
   rw [vec_deref_val] at hb
-  have hX15 := hX13.trans hX5
   have hxN15 := hxN13.trans hxN5
   have hE5 : EnvOK ck5.en.t p3.taken.env synthetic.Context.LIVE
       (ctors.val.foldl
@@ -848,10 +889,10 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   obtain ⟨hpt4, hpe4, hpc4⟩ := p4.fields
   simp only at hpt4 hpe4 hpc4
   have hE7 := envCtx4 p4.taken.t _ (by rw [hpt4, hpe4]; exact hE7L)
-  obtain ⟨G7, Δ7, hinv7, ho7, hX7, -, ht7, hev7, hctx7, -, -, hm7, hp7, -, -⟩ :=
+  obtain ⟨G7, Δ7, hinv7, ho7, -, ht7, hev7, hctx7, -, -, hm7, hp7, -, -⟩ :=
     generate_phase4 hinv5 ho5 (by rw [hpt4]; exact hok7) (by rw [hpt4]; exact hlw7) (by rw [hpt4]; exact hinst7) hE7
       (by rw [hpt4, hsc7]; exact ArenaExtends.refl _) (by rw [hpt4]; exact hxL7) (by rw [hpe4, hev5]; exact hnm7)
-      (by rw [hk5, hk3, hkn1]; exact hK4) (by rw [hk5, hk3, hkn1]; exact hKO4) hauth4 hpc4 p4.selectStore hws7
+      hK4 hKO4 (fun hr => let ⟨e, a⟩ := hreuse4 hr; ⟨e.trans hk5.symm, a⟩) hpc4 p4.selectStore hws7
       native4 nativeOld4 hNat4
   rw [hpt4] at ht7
   rw [hpe4] at hev7
@@ -912,10 +953,10 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have hL58 : ArenaExtends ck5.en.t.u.levels ck8.en.t.u.levels := hxL7.trans hxL78
   refine ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7, hinv1, hX1, ho1.env, ⟨hev1, by rw [hev3, hpe2, hmap1]⟩,
     hpar1, huns1, hpart1, hrl, hlv, hlvC, hall, hallC, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
-    ⟨hinv3, ho3, hctx3, hk3, by rw [hev3, hpe2, hn1, hev1], hloc3⟩, hX3, ho3.levels, hxN3, hxL3, hpar3, huns3,
+    ⟨hinv3, ho3, hctx3, hk3, by rw [hev3, hpe2, hn1, hev1], hloc3⟩, ho3.levels, hxN3, hxL3, hpar3, huns3,
     hpart3, hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
-    hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7,
-    hinv7, ho7, hm7, hX7, ht7, hev7, hctx7,
+    hinv5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7,
+    hinv7, ho7, hm7, ht7, hev7, hctx7,
     fun hb' => ⟨by rw [(hbte hb').1, hev5], (hbte hb').2⟩,
     fun hb' => by obtain ⟨n, h1, h2⟩ := hbfe hb'; exact ⟨n, by rw [hev5]; exact h1, h2⟩,
     hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen, hkeq, hbt, fun hf => by rw [ht7]; exact hbf hf,
