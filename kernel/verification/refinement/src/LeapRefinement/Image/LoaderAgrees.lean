@@ -751,6 +751,28 @@ theorem slice_getElem? {α : Type} (l : List α) (a b k : Nat) (hk : k < b - a) 
     (List.slice a b l)[k]? = l[a + k]? := by
   simp [List.slice, List.getElem?_take, List.getElem?_drop, hk]
 
+theorem widths_val (j : Nat) (hj : j < 17) : (Kernel.flat.WIDTHS.val[j]!).val = widths.getD j 0 := by
+  unfold Kernel.flat.WIDTHS
+  simp only [Array.make_val]
+  revert j
+  decide
+
+theorem and_not7_bv (x : BitVec 64) : x &&& ~~~7#64 = (x >>> 3) <<< 3 := by bv_decide
+
+/-- `v & !7` rounds a word down to a multiple of eight. -/
+theorem and_not7_val (x : U64) : (x &&& ~~~7#u64).val = alignDown8 x.val := by
+  have h7 : (~~~7#u64 : U64).bv = ~~~7#64 := rfl
+  simp only [UScalar.val, UScalar.bv_and, h7, alignDown8]
+  rw [and_not7_bv, BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
+  have := x.bv.isLt
+  rw [Nat.mod_eq_of_lt (by omega)]
+
+theorem checkedU64_lt {x : Nat} (h : x < 2 ^ 64) : checkedU64 x = some x := by
+  simp only [checkedU64]; rw [if_pos h]
+
+theorem checkedU64_ge {x : Nat} (h : ¬ x < 2 ^ 64) : checkedU64 x = none := by
+  simp only [checkedU64]; rw [if_neg h]
+
 /-- What the directory loop returns, a rejection or the layout, is what the reading gives. -/
 def SumAgrees : (core.result.Result Kernel.flat.Layout Kernel.flat.Rejection ⊕ Kernel.flat.Layout) →
     Except LoadError Directory → Prop
@@ -1233,6 +1255,60 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     rename_i w3 hl3
     obtain ⟨v3, hv3, hval3, hp3⟩ := h3
     cases hv3
+    -- the section's byte size
+    have hU : U64.max = 2 ^ 64 - 1 := by simp [U64.max, U64.numBits]
+    have hmul := U64.checked_mul_bv_spec val2 val1
+    rcases hm : val2.checked_mul val1 with _ | prod
+    · rw [hm] at hmul
+      simp only [hm, lift, bind_ok, core.option.Option.ok_or_none, WP.spec_ok, SumAgrees, Agrees]
+      have hc : checkedU64 (w2 * w1) = none := checkedU64_ge (by rw [← hval2, ← hval1]; omega)
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hc, except_error_bind]
+      rfl
+    rw [hm] at hmul
+    obtain ⟨hmb, hprod, -⟩ := hmul
+    simp only [hm, lift, bind_ok, core.option.Option.ok_or_some]
+    have hcm : checkedU64 (w2 * w1) = some (w2 * w1) := checkedU64_lt (by rw [← hval2, ← hval1]; omega)
+    rw [hval2, hval1] at hprod
+    -- the directory checks
+    have hi1 : (UScalar.cast .U64 (i.wrapping_add 1#usize)).val = i.val + 1 := by
+      have hsz := usize_size_64 w64
+      have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+      have : i.val < 17 := by simp only [sectionCount] at hn; omega
+      rw [UScalar.cast_val_eq, Usize.wrapping_add_val_eq, h1, hsz]
+      simp only [UScalarTy.U64_numBits_eq]; omega
+    rw [arr_index Kernel.flat.WIDTHS i (by simp only [sectionCount] at hn; omega)]
+    have hw := widths_val i.val (by simp only [sectionCount] at hn; omega)
+    by_cases d1 : (val0 != UScalar.cast .U64 (i.wrapping_add 1#usize)) = true
+    · simp only [d1, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [bne_val, hi1, hval0] at d1
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, d1, except_error_bind]
+      rfl
+    simp only [d1, ↓reduceIte, Bool.false_eq_true, bind_ok]
+    rw [bne_val, hi1, hval0, not_not] at d1
+    by_cases d2 : (val1 != Kernel.flat.WIDTHS.val[i.val]!) = true
+    · simp only [d2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [bne_val, hw, hval1] at d2
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, d2, except_error_bind]
+      rfl
+    simp only [d2, ↓reduceIte, Bool.false_eq_true, bind_ok]
+    rw [bne_val, hw, hval1, not_not] at d2
+    by_cases d3 : (val3 != endv) = true
+    · simp only [d3, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [bne_val, hval3] at d3
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, d3, except_error_bind]
+      rfl
+    simp only [d3, ↓reduceIte, Bool.false_eq_true, bind_ok]
+    rw [bne_val, hval3, not_not] at d3
+    step as ⟨i8, hi8⟩
+    have h8 : (8#u64 : U64).val = 8 := by scalar_tac
+    have hz : (0#u64 : U64).val = 0 := by scalar_tac
+    by_cases d4 : (i8 != 0#u64) = true
+    · simp only [d4, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [bne_val, hi8, hz, hval3] at d4
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, d4, except_error_bind]
+      rfl
+    simp only [d4, ↓reduceIte, Bool.false_eq_true, bind_ok]
+    rw [bne_val, hi8, hz, hval3, not_not] at d4
     done
 
 theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
