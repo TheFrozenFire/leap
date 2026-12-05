@@ -198,4 +198,22 @@ def EntryReadings (syn : BlockSyntax index h q np types) (W : TWorld)
         (localMap (syn.P.map Prod.fst) fe.np) (args[i.val]'(by rw [hargs]; exact i.isLt)) X ∧
       HEq X ((entry a).d i)
 
+
+/-- The readings of the former telescopes in the predecessor: each parameter binder of the generator
+and each index binder of member `j` reads as a type convertible to the corresponding entry of
+`fe.params` and `fe.indices j` over the earlier binders. -/
+def FormerReadings (syn : BlockSyntax index h q np types) (W : TWorld)
+    (fe : FormerEv W.E syn.universes.length (types.length + syn.registry.length)) : Prop :=
+  (∃ hP : syn.genP.length = fe.np, ∀ i : Fin fe.np, ∃ D u,
+    TreeReads (index := index) W.E (W.pub index h q.after) q.after syn.universes syn.universes_nodup
+      (LocalTele.ofCtx (teleTake (closedTele fe.params) i i.isLt.le))
+      (localMap ((syn.genP.take i.val).map Prod.fst) (0 + i.val)) (syn.genP[i.val]'(by rw [hP]; exact i.isLt)).2 D ∧
+    W.E[teleTake (closedTele fe.params) i i.isLt.le] ⊢ D ≡ teleAt (closedTele fe.params) i : .sort u) ∧
+  ∀ j, ∃ hI : (syn.genSorts j).indices.length = fe.nidx j, ∀ i : Fin (fe.nidx j), ∃ D u,
+    TreeReads (index := index) W.E (W.pub index h q.after) q.after syn.universes syn.universes_nodup
+      (LocalTele.ofCtx (fe.params ++ teleTake (fe.indices j) i i.isLt.le))
+      (localMap (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take i.val).map Prod.fst) (fe.np + i.val))
+      ((syn.genSorts j).indices[i.val]'(by rw [hI]; exact i.isLt)).2 D ∧
+    W.E[fe.params ++ teleTake (fe.indices j) i i.isLt.le] ⊢ D ≡ teleAt (fe.indices j) i : .sort u
+
 end Leap.SessionTheory
