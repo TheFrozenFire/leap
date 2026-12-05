@@ -169,10 +169,10 @@ independence tests, the exit's validity, and fresh argument locals scoped by the
 def FieldWalkAt [DecidableEq H] (h : Cut H) (C : Cells H) (unary binary : H → Bool) (active : List Lean.Name)
     (memberName : Nat → Lean.Name) (levels : List H) (P : List (OpenBinder H)) (arity : Nat → Nat)
     (earlier : List H) (recIds : List H) {p : Nat} {r : List DiscoverAuxEntry}
-    (dom : BlockRaw H) (args : List (OpenBinder H)) (exit : FieldExit H p r) : Prop :=
+    (dom : BlockRaw H) (args : List (OpenBinder H)) (z : BlockRaw H) (exit : FieldExit H p r) : Prop :=
   let Avoid := fun x => blockMentions (decodeName index C) active natLiteralNames stringLiteralNames x = false
   let Indep := fun x => ∀ y ∈ recIds, freeIn y x = false
-  ∃ e e' z, FieldWalk index C (priorRow index h C) Avoid Indep unary binary e dom args e' z ∧
+  ∃ e e', FieldWalk index C (priorRow index h C) Avoid Indep unary binary e dom args e' z ∧
     ExitAt (decodeName index C) memberName levels P arity (fun x => Avoid x ∧ Indep x) exit z ∧
     (P.map Prod.fst ++ earlier ++ args.map Prod.fst).Nodup ∧
     BinderScope (P.map Prod.fst ++ earlier) args
@@ -344,11 +344,13 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
     Fin (fields j c).length → FieldExit H types.length registry
   args : (j : Fin (memberCount types registry)) → (c : Fin (ctorsOf outss j.val)) →
     Fin (fields j c).length → List (OpenBinder H)
+  tails : (j : Fin (memberCount types registry)) → (c : Fin (ctorsOf outss j.val)) →
+    Fin (fields j c).length → BlockRaw H
   walks : ∀ j c g,
     let active := primaryNames ++ List.ofFn (fun a : Fin registry.length => priv a.val)
     FieldWalkAt index h q.after unary binary active (fun t => active[t]?.getD .anonymous) blockLevels P arity
       (((fields j c).take g.val).map Prod.fst) (recIdsBefore (fields j c) (exits j c) g.val)
-      ((fields j c)[g]).2 (args j c g) (exits j c g)
+      ((fields j c)[g]).2 (args j c g) (tails j c g) (exits j c g)
   /-- The installed metadata of the primary formers. -/
   recursive : Bool
   reflexive : Bool

@@ -111,4 +111,48 @@ def FieldReadings (syn : BlockSyntax index h q np types) (W : TWorld)
       TreeReads (index := index) V.1.E B q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
         (localMap xs (fe.np + g.val)) ((syn.unannotated j c)[g.val]) X ∧ HEq X (teleAt (ctor j c).Φ gc))
 
+
+/-- The readings of each field exit in the expanded family-axiom world: an ordinary exit's reclosed
+tail as `O`; a recursive exit's argument domains as `Δ`, its target as `t` and its indices as `κ`. -/
+def ExitReadings (syn : BlockSyntax index h q np types) (W : TWorld)
+    (fe : FormerEv W.E syn.universes.length (types.length + syn.registry.length))
+    (ctor : (j : Fin (memberCount types syn.registry)) → Fin (ctorsOf syn.outss j.val) → CtorEv fe j)
+    (dims : ∀ j c, (ctor j c).nf = (syn.fields j c).length) : Prop :=
+  let V := axWorld W fe.A (memberPlacements syn) (types.length + syn.registry.length) (Nat.le_refl _)
+  let B := axiomTable index W h q.after fe.A (memberPlacements syn)
+  ∀ j c (g : Fin (syn.fields j c).length),
+    let gc : Fin (ctor j c).nf := ⟨g.val, by rw [dims]; exact g.isLt⟩
+    let xs := syn.P.map Prod.fst ++ ((syn.fields j c).take g.val).map Prod.fst
+    let args := syn.args j c g
+    match syn.exits j c g, (ctor j c).exit gc with
+    | .ordinary, .ordinary O _ => ∃ Γ X,
+        HEq Γ (fe.paramsUp (types.length + syn.registry.length) ++ teleTake (ctor j c).Φ gc gc.isLt.le) ∧
+        TreeReads (index := index) V.1.E B q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+          (localMap xs (fe.np + g.val)) (bindRaw false args (syn.tails j c g)) X ∧ HEq X O
+    | .recursive t idx, .recursive arity Δ t' κ _ _ =>
+        args.length = arity ∧ (FieldExit.recursive t idx).targetNum = some t'.val ∧
+        (∀ (i : Fin arity) (hi : i.val < args.length), ∃ Γ X,
+          HEq Γ (fe.paramsUp (types.length + syn.registry.length) ++ teleTake (ctor j c).Φ gc gc.isLt.le ++
+            teleTake Δ i.val i.isLt.le) ∧
+          TreeReads (index := index) V.1.E B q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+            (localMap (xs ++ (args.take i.val).map Prod.fst) (fe.np + g.val + i.val)) (args[i.val]).2 X ∧
+          HEq X (teleAt Δ i)) ∧
+        (∀ (i : Fin (fe.nidx t')) (hi : i.val < idx.length), ∃ Γ X,
+          HEq Γ (fe.paramsUp (types.length + syn.registry.length) ++ teleTake (ctor j c).Φ gc gc.isLt.le ++ Δ) ∧
+          TreeReads (index := index) V.1.E B q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+            (localMap (xs ++ args.map Prod.fst) (fe.np + g.val + arity)) (idx[i.val]) X ∧ HEq X (κ i))
+    | _, _ => False
+
+/-- The readings of each expanded constructor's return indices over the parameters and all its fields. -/
+def ReturnReadings (syn : BlockSyntax index h q np types) (W : TWorld)
+    (fe : FormerEv W.E syn.universes.length (types.length + syn.registry.length))
+    (ctor : (j : Fin (memberCount types syn.registry)) → Fin (ctorsOf syn.outss j.val) → CtorEv fe j) : Prop :=
+  let V := axWorld W fe.A (memberPlacements syn) (types.length + syn.registry.length) (Nat.le_refl _)
+  let B := axiomTable index W h q.after fe.A (memberPlacements syn)
+  ∀ j c (i : Fin (fe.nidx j)), ∃ (hi : i.val < ((spine (syn.ret j c)).2.drop np).length), ∃ Γ X,
+    HEq Γ (fe.paramsUp (types.length + syn.registry.length) ++ (ctor j c).Φ) ∧
+    TreeReads (index := index) V.1.E B q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+      (localMap (syn.P.map Prod.fst ++ (syn.fields j c).map Prod.fst) (fe.np + (ctor j c).nf))
+      (((spine (syn.ret j c)).2.drop np)[i.val]) X ∧ HEq X ((ctor j c).is i)
+
 end Leap.SessionTheory
