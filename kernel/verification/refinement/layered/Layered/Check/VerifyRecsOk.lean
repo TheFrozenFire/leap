@@ -57,10 +57,9 @@ theorem occ_of_constIn {names : List U32} {natOcc strOcc : Prop} {c : U32} (hc :
 
 /-- `has_occ_any` (`inductive.rs:49-56`) answers `false` only when `has_occ` answers `false` on every
 term. -/
-theorem has_occ_any_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment)
-    (ctx : synthetic.Context) :
-    ∀ (iter : core.slice.iter.Iter U32), inductive.has_occ_any_loop names iter t ev ctx = Result.ok false →
-      ∀ e ∈ sliceRest iter, inductive.has_occ t ev ctx e names = Result.ok false := by
+theorem has_occ_any_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment) :
+    ∀ (iter : core.slice.iter.Iter U32), inductive.has_occ_any_loop names iter t ev = Result.ok false →
+      ∀ e ∈ sliceRest iter, inductive.has_occ t ev e names = Result.ok false := by
   partial_induct inductive.has_occ_any_loop
   intro loop ih iter h e he
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
@@ -92,7 +91,7 @@ theorem reject_omitted_loop_ok (omitted : Slice U32) (input : parse.Input) :
       inductive.reject_omitted_reductions_loop omitted iter input = Result.ok (.Ok ()) →
       ∀ actual ∈ sliceRest iter, ∀ np ni nm nmin rules k ind,
         actual.d.kind = .Recursor np ni nm nmin rules k ind →
-        ∀ r ∈ rules.val, inductive.has_occ input.t input.env synthetic.Context.LIVE r.rhs omitted = Result.ok false := by
+        ∀ r ∈ rules.val, inductive.has_occ input.t input.env r.rhs omitted = Result.ok false := by
   partial_induct inductive.reject_omitted_reductions_loop
   intro loop ih iter h actual ha np ni nm nmin rules k ind hk r hr
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
@@ -138,7 +137,7 @@ theorem reject_omitted_loop_ok (omitted : Slice U32) (input : parse.Input) :
         obtain ⟨it, hit, hb⟩ := bind_eq_ok hb
         unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
         cases Result.ok_injective hit
-        refine has_occ_any_loop_false _ _ _ _ _ hb r.rhs ?_
+        refine has_occ_any_loop_false _ _ _ _ hb r.rhs ?_
         simp only [sliceRest, vec_deref_val, hrv]
         simpa using List.mem_map_of_mem hr
       · exact ih iter1 h3 actual ha np ni nm nmin rules k ind hk r hr
@@ -361,7 +360,7 @@ theorem verify_recs_ok {input out : parse.Input} {recs : Slice inductive.Rec} {g
     simp [sliceRest]
   rw [hsr] at hds' hcert
   have hrej : ∀ actual ∈ recs.val, ∀ np ni nm nmin rules k ind, actual.d.kind = .Recursor np ni nm nmin rules k ind →
-      ∀ r ∈ rules.val, inductive.has_occ input.t input.env synthetic.Context.LIVE r.rhs
+      ∀ r ∈ rules.val, inductive.has_occ input.t input.env r.rhs
         (alloc.vec.Vec.deref omitted) = Result.ok false := by
     unfold inductive.reject_omitted_reductions at hr
     obtain ⟨it3, hit3, hr⟩ := bind_eq_ok hr

@@ -792,9 +792,9 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
         ∀ raw, RawTermDenotes (arenaCell input.t.scope.nodes) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
-            (inductive.literal_has_occ input.env synthetic.Context.LIVE (Array.to_slice term.NAT_LITERAL_NAMES)
+            (inductive.literal_has_occ input.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false)
-            (inductive.literal_has_occ input.env synthetic.Context.LIVE (Array.to_slice term.STRING_LITERAL_NAMES)
+            (inductive.literal_has_occ input.env (Array.to_slice term.STRING_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false) 0 raw) ∧
       recnames.val.length = header.names.val.length ∧
       (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = ok false ∧ rn ∉ header.names.val ∧
@@ -1093,9 +1093,9 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
         ∀ raw, RawTermDenotes (arenaCell input.t.scope.nodes) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
-            (inductive.literal_has_occ input.env synthetic.Context.LIVE (Array.to_slice term.NAT_LITERAL_NAMES)
+            (inductive.literal_has_occ input.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false)
-            (inductive.literal_has_occ input.env synthetic.Context.LIVE (Array.to_slice term.STRING_LITERAL_NAMES)
+            (inductive.literal_has_occ input.env (Array.to_slice term.STRING_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false) 0 raw) ∧
       recnames.val.length = header.names.val.length ∧
       (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = ok false ∧ rn ∉ header.names.val ∧
@@ -1175,9 +1175,9 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
         ∀ raw, RawTermDenotes (arenaCell input.t.scope.nodes) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
-            (inductive.literal_has_occ input.env synthetic.Context.LIVE (Array.to_slice term.NAT_LITERAL_NAMES)
+            (inductive.literal_has_occ input.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false)
-            (inductive.literal_has_occ input.env synthetic.Context.LIVE (Array.to_slice term.STRING_LITERAL_NAMES)
+            (inductive.literal_has_occ input.env (Array.to_slice term.STRING_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false) 0 raw) ∧
       recnames.val.length = header.names.val.length ∧
       (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = ok false ∧ rn ∉ header.names.val ∧

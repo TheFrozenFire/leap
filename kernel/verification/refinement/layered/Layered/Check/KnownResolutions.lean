@@ -1,4 +1,5 @@
 import Layered.Check.EnvInvariant
+import Layered.Check.Unwind
 
 /-! # Resolution of the builtin names in a live or captured checking context -/
 
@@ -114,6 +115,18 @@ theorem knownResolutions_of_live_known {inp : parse.Input} {k : nbe.Known}
   rw [hi, bind_ok]
   simp only [synthetic.Context.LIVE, ↓reduceIte]
   exact call_at (resolved_calls _ hk) ht ho
+
+/-- The selected context and its bookkeeping are the only fields changed by a capture. -/
+theorem input_context_shape {inp out : parse.Input} {ctx : synthetic.Context}
+    (h : parse.views.Input.context inp = ok (ctx, out)) :
+    out = { inp with
+      context := out.context
+      context_source := out.context_source
+      context_reset := out.context_reset
+      generations := out.generations } := by
+  unfold parse.views.Input.context at h
+  unwind h
+  all_goals cases Result.ok_injective h <;> rfl
 
 /-- A context capture keeps the package fields. It either reuses the cached key or constructs
 a context at the incremented generation, whose fourteen resolutions follow from the constructor. -/

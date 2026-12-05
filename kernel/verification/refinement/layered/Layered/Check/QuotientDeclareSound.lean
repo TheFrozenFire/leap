@@ -514,8 +514,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     | Ok _ =>
     try dsimp only at h31
     obtain ⟨⟨t5, _⟩, ht5, h32⟩ := bind_eq_ok h31
-    obtain ⟨s6, hdefault6, h33⟩ := bind_eq_ok h32
-    obtain ⟨v2, hv2, h34⟩ := bind_eq_ok h33
+    obtain ⟨v2, hv2, h34⟩ := bind_eq_ok h32
     obtain ⟨ck, hck, h35⟩ := bind_eq_ok h34
     obtain ⟨⟨r6, ck1⟩, hcqt, h36⟩ := bind_eq_ok h35
     obtain ⟨⟨t6, s7⟩, hip2, h37⟩ := bind_eq_ok h36
@@ -598,7 +597,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
         (eqReflRaw eq eu) := by
       rw [hu6, hvp]; exact hmap
     refine ⟨quot, mk, eq, u, v, eA, eB, e3,
-      { ck with en := { ck.en with t := t6', locals := lv, local_binders := lb } }, rfl, checker_new_default_native hdefault6 hck, hquot, hmk, heq, by
+      { ck with en := { ck.en with t := t6', locals := lv, local_binders := lb } }, rfl, checker_new_default_native (ck := ck) hs4 hck, hquot, hmk, heq, by
         rcases hexp with ⟨hk', he⟩ | ⟨hk', he⟩ | ⟨hk', he⟩ | ⟨hk', he⟩ <;>
           [exact .inl ⟨hk', by rw [hnameCell, hnmEq, he]⟩;
            exact .inr (.inl ⟨hk', by rw [hnameCell, hnmEq, he]⟩);
@@ -613,7 +612,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       hE3.grow hNodes hlw.mem hw6.mem hLev, hckk, hckkn, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hNodes, hLev, ?_⟩
     intro W hw
     obtain ⟨G2, Δ2, hgrown, -, -, hdep2, hpar2, huns2, hpart2, hloc2, -⟩ :=
-      checker_with_safety_grown_inv (store_default_inv (W := W) (env := e3) hdefault6).1 hck
+      checker_with_safety_grown_inv (store_default_inv (W := W) (env := e3) hs4).1 hck
     have hnf := not_hasFree_of_matches hw hok6.terms.nodesWF hnb ⟨T, hT6, hT0⟩
     obtain ⟨_, en1, t', hp, hls, hck1, τ, u', Δ0, hl0, hdep0, hpar0, -, huns0, hpart0, hd1, hd2⟩ :=
       infer_sort_closed_sound W (hgrown t6' lv lb hw) hnf hinf

@@ -1057,7 +1057,7 @@ def _root_.Layered.Nbe.World.withoutAuth (W : World) (nNew : U32) : World :=
   { W with authorized := fun m => m ≠ nNew ∧ W.authorized m }
 
 /-- Whether a `NatOp` returns `Bool` (`Beq`, `Ble`) rather than `Nat`. -/
-def natOpReturnsBool : nbe.NatOp → Bool
+def natOpReturnsBool : native.Op → Bool
   | .Beq | .Ble => true
   | _ => false
 
@@ -1907,7 +1907,7 @@ private theorem nativeResult_step_back {S₁ S₂ : RawState} {newNames : U32 �
     (hMono : RawStepMono S₁ S₂ newNames)
     (hkm₁ : GenKnownMatch S₁.W S₁.g)
     (hDeclEq : ∀ n, (maskWorld S₂.W S_drop₂).decl n = (maskWorld S₁.W S_drop₁).decl n)
-    {op : nbe.NatOp} {x y : Nat} {r : CVal}
+    {op : native.Op} {x y : Nat} {r : CVal}
     (hNR : NativeResult (maskWorld S₂.W S_drop₂) op x y r) :
     NativeResult (maskWorld S₁.W S_drop₁) op x y r := by
   have hResBack : ∀ {slot₂ slot₁ : Option U32} {sp : Lean.Name} {b : U32},
@@ -2939,7 +2939,7 @@ private theorem nativeResult_full_step_back {S₁ S₂ : RawState}
     (hMono : RawStepMono S₁ S₂ newNames)
     (hkm₁ : GenKnownMatch S₁.W S₁.g)
     (hNotBool : ∀ n, newNames n → S₂.g.resolve `Bool.true ≠ some n ∧ S₂.g.resolve `Bool.false ≠ some n)
-    {op : nbe.NatOp} {x y : Nat} {r : CVal}
+    {op : native.Op} {x y : Nat} {r : CVal}
     (hNR : NativeResult S₂.W op x y r) :
     NativeResult S₁.W op x y r := by
   have hResBack : ∀ {slot₂ slot₁ : Option U32} {sp : Lean.Name} {b : U32},
@@ -2997,7 +2997,7 @@ private theorem nativeResult_mask_step_back {S₁ S₂ : RawState} {Keep : Occur
     (hMono : RawStepMono S₁ S₂ newNames)
     (hkm₁ : GenKnownMatch S₁.W S₁.g)
     (hNotBool : ∀ n, newNames n → S₂.g.resolve `Bool.true ≠ some n ∧ S₂.g.resolve `Bool.false ≠ some n)
-    {op : nbe.NatOp} {x y : Nat} {r : CVal}
+    {op : native.Op} {x y : Nat} {r : CVal}
     (hNR : NativeResult (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)) op x y r) :
     NativeResult (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)) op x y r := by
   have hResBack : ∀ {slot₂ slot₁ : Option U32} {sp : Lean.Name} {b : U32},
@@ -3252,7 +3252,7 @@ theorem exprDenotes_const_nil_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as �
   | _ => simp_all
 
 private theorem nativeResult_lift_from_mask {W : World} {S_drop : U32 → Bool}
-    {op : nbe.NatOp} {x y : Nat} {r : CVal}
+    {op : native.Op} {x y : Nat} {r : CVal}
     (h : NativeResult (maskWorld W S_drop) op x y r) :
     NativeResult W op x y r := by
   have hDeclSub : ∀ n d, (maskWorld W S_drop).decl n = some d → W.decl n = some d := by

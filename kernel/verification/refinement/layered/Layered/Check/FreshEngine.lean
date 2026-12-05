@@ -211,6 +211,7 @@ theorem phase_continuing {rows rows' : U32 → Option env.Decl} {ck ck2 : check.
     (hkn : nbe.Known.new ev' synthetic.Context.LIVE = ok ck.en.known)
     (hauth : ∀ n, NativeMatch ck.en.t ck.en.env ck.en.context n →
       NativeMatch ck.en.t ev' synthetic.Context.LIVE n)
+    (native : NativeOK (engineWorld ck2.en) ⟨ck.en.s, ev'⟩)
     (hNR : AuthorizedNatReserved)
     (h : check.Checker.continuing ck.en.t ev' synthetic.Context.LIVE ck.en.s params unsafe_ ck.en.locals
       ck.en.local_binders = ok ck2) :
@@ -228,7 +229,7 @@ theorem phase_continuing {rows rows' : U32 → Option env.Decl} {ck ck2 : check.
       ho.env.table (by rw [hev2]; exact hE'.table) hsub ho.env.namesWF (by rw [hev2]; exact hE'.namesWF)
       (by rw [hev2]; exact hnames) hkn2' (fun n ha => by rw [ht2, hev2, hctx2]; exact hauth n ha)
   have hst : StoreInv (engineWorld ck2.en) G ck.en.s ev' :=
-    (StoreInv.env_grow hinv.toStoreInv ho.env hE' hsub).mono_world hX
+    (StoreInv.env_grow hinv.toStoreInv ho.env hE' hsub).mono_world_of_native hX native
   have hopen : ∀ (lid : Nat) (l : LocalCode), G.locals ck.en.s.context.val lid = some l →
       ∃ tyExpr, ck.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
         Evidence (engineWorld ck2.en) G.locals (.dependent ck.en.s.context.val) (.eval CEnv.empty tyExpr l.ty) := by
@@ -266,7 +267,7 @@ theorem checker_with_safety_extends {rows rows' : U32 → Option env.Decl} {M : 
     (hnames : ArenaExtends M.env.names ev.names) (hkn : nbe.Known.new ev synthetic.Context.LIVE = ok M.known)
     (hauth : ∀ n, NativeMatch M.t M.env M.context n →
       NativeMatch t ev synthetic.Context.LIVE n)
-    (hNR : AuthorizedNatReserved) :
+    (native : NativeOK (engineWorld ck.en) ⟨s, ev⟩) (hNR : AuthorizedNatReserved) :
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows' ck.en ∧
       WorldExtends (engineWorld M) (engineWorld ck.en) ∧ StoreInv (engineWorld ck.en) G' ck.en.s ev ∧
       ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.known = M.known ∧
@@ -281,7 +282,7 @@ theorem checker_with_safety_extends {rows rows' : U32 → Option env.Decl} {M : 
       (by rw [hev]; exact hE.table) hsub hoM.env.namesWF (by rw [hev]; exact hE.namesWF) (by rw [hev]; exact hnames)
       hkn' (fun n ha => by rw [ht, hev, hctx]; exact hauth n ha)
   have hst' : StoreInv (engineWorld ck.en) G s ev :=
-    (StoreInv.env_grow hst hoM.env hE hsub).mono_world hX
+    (StoreInv.env_grow hst hoM.env hE hsub).mono_world_of_native hX native
   obtain ⟨G', Δ, hinv, ho, -, hst2, ht2, hev2, hctx2, hkn2, hl, hm, hpar, huns, hpart, hgad⟩ :=
     checker_with_safety_ok (rows := rows') h hok hlw hinst hE hkn hW
       (hNR.world hE hkn hW ht hev hctx hkn') hst'

@@ -1,4 +1,5 @@
 import Layered.Check.EnvOKSteps
+import Layered.Check.KnownResolutions
 import Layered.Check.Unwind
 
 /-!
@@ -215,6 +216,12 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
     obtain ⟨input2, iter2⟩ := p
     obtain ⟨he2, ht2, hc2⟩ : input2.env = inp.env ∧ input2.t = inp.t ∧ input2.checks = inp.checks := hsk' _ rfl
     simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨ctx, input3⟩, hctx, h⟩ := bind_eq_ok h
+    have shape := input_context_shape hctx
+    have he3 : input3.env = inp.env := by rw [shape]; exact he2
+    have ht3 : input3.t = inp.t := by rw [shape]; exact ht2
+    have hc3 : input3.checks = inp.checks := by rw [shape]; exact hc2
+    simp only [Aeneas.Std.uncurry_apply_pair, lift, alloc.sync.Arc.deref, bind_ok] at h
     obtain ⟨⟨r2, t2⟩, hval, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases r2 with
@@ -230,18 +237,18 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
         · cases Result.ok_injective hsk
       · cases Result.ok_injective hsk; rfl
     subst hiter
-    obtain ⟨hres, hresc, hrest_t, hrest⟩ := ih _ _ _ h hok (by simpa [he2] using hrows) (by simpa [he2] using hnw)
-    refine ⟨hres.trans he2, hresc.trans hc2, by rw [← ht2]; exact .step hval hrest_t, fun n hn => ?_⟩
+    obtain ⟨hres, hresc, hrest_t, hrest⟩ := ih _ _ _ h hok (by simpa [he3] using hrows) (by simpa [he3] using hnw)
+    refine ⟨hres.trans he3, hresc.trans hc3, by rw [← ht3]; exact .step hval hrest_t, fun n hn => ?_⟩
     simp only [hrem, List.mem_cons] at hn
     rcases hn with rfl | hn
     · refine ⟨val, hrx, fun text hc ht => ?_⟩
       obtain ⟨p, hp⟩ := reserved_shape_reserved ht
       have hname := hrows.names n val hrx
       refine validate_shape_safe (nm := text) ?_ hp hval
-      rw [he2]
+      rw [he3]
       exact arena_index_of_cell hnw (by rw [Layered.Terms.cast_usize_val, hname]; exact hc)
     · obtain ⟨d, hd, hs⟩ := hrest n hn
-      exact ⟨d, hd, fun text hc ht => hs text (by simpa [he2] using hc) ht⟩
+      exact ⟨d, hd, fun text hc ht => hs text (by simpa [he3] using hc) ht⟩
   · cases Result.ok_injective h
     exact absurd hok (hskr _ rfl)
 

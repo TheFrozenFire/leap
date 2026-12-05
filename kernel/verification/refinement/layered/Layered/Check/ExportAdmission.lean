@@ -604,7 +604,7 @@ theorem inductive_add_export_generate_inner
                     Result.ok ck0 ∧
                   inductive.check_formers_and_domains ck0 inds.slice ctors.slice i0.params (alloc.vec.Vec.new U32) =
                     Result.ok (.Ok (res, ils), ck1, params) ∧
-                  inductive.has_recursive_ctor ck1.en.t inp2.env synthetic.Context.LIVE ctors.slice
+                  inductive.has_recursive_ctor ck1.en.t inp2.env ctors.slice
                     (alloc.vec.Vec.deref names) = Result.ok recursive ∧
                   inductive.declare_checked_inductives { inp2 with t := ck1.en.t, checks := ck1.en.s } inds.slice
                     ctors.slice (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) =

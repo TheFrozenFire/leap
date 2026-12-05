@@ -754,7 +754,7 @@ theorem natCtor_retag {W : World} {S_new : Std.U32 → Bool} (hS1 : Stage1World 
     exact ⟨s, rekindWorld_reservedSafe_iff.mpr hrs, retagClass S_new s cls, hS1.classFits_retag hf, rfl⟩
 
 theorem nativeResult_retag {W : World} {S_new : Std.U32 → Bool} (hS1 : Stage1World W S_new)
-    {op : nbe.NatOp} {x y : Nat} {r : CVal} (h : NativeResult W op x y r) :
+    {op : native.Op} {x y : Nat} {r : CVal} (h : NativeResult W op x y r) :
     NativeResult (rekindWorld S_new W) op x y (retagVal S_new r) := by
   cases op with
   | Beq =>

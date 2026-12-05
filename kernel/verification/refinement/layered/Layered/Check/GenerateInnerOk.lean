@@ -84,7 +84,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       ok (.Ok (res, ils), ck1, params))
     {names : alloc.vec.Vec U32}
     {recursive : Bool}
-    (hrec : inductive.has_recursive_ctor ck1.en.t inp.env synthetic.Context.LIVE ctors
+    (hrec : inductive.has_recursive_ctor ck1.en.t inp.env ctors
       (alloc.vec.Vec.deref names) = ok recursive)
     {inp1 : parse.Input}
     (hdci : inductive.declare_checked_inductives { inp with t := ck1.en.t, checks := ck1.en.s } inds ctors
@@ -112,9 +112,9 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
-          (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.NAT_LITERAL_NAMES)
+          (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true)
-          (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.STRING_LITERAL_NAMES)
+          (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true) a) ∧
       inp1 = { inp with t := ck1.en.t, checks := ck1.en.s, env := inp1.env } ∧ inp1.env.names = inp.env.names ∧
       inp1.env.name_map = inp.env.name_map ∧ inp1.env.name_keys = inp.env.name_keys ∧
@@ -786,9 +786,9 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
-          (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.NAT_LITERAL_NAMES)
+          (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true)
-          (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.STRING_LITERAL_NAMES)
+          (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true) a) ∧
       (∀ i ∈ inds.val.take ils.val.length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
@@ -822,7 +822,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
         check.Checker.with_safety t0 inp.env synthetic.Context.LIVE inp.checks i0.d.params i0.d.unsafe_ = ok ck0 ∧
         inductive.check_formers_and_domains ck0 inds ctors i0.params (alloc.vec.Vec.new U32) =
           ok (.Ok (res, ils), ck1, params) ∧
-        inductive.has_recursive_ctor ck1.en.t inp.env synthetic.Context.LIVE ctors (alloc.vec.Vec.deref names) =
+        inductive.has_recursive_ctor ck1.en.t inp.env ctors (alloc.vec.Vec.deref names) =
           ok recursive ∧
         inductive.declare_checked_inductives { inp with t := ck1.en.t, checks := ck1.en.s } inds ctors
           (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = ok (.Ok (), input1) ∧

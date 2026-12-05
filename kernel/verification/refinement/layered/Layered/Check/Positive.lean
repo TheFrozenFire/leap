@@ -222,9 +222,9 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
         PosState c ck' rows ∧
         PosOutcome c ck' rows
           (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
-            (inductive.literal_has_occ ev cx (Array.to_slice term.NAT_LITERAL_NAMES)
+            (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref names) = ok true)
-            (inductive.literal_has_occ ev cx (Array.to_slice term.STRING_LITERAL_NAMES)
+            (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES)
               (alloc.vec.Vec.deref names) = ok true) a)
           (fun a => ∀ x ∈ earlier.val, ∀ i, arenaCell nodes0 x.val = some (.Free i) → ¬ FreeIn i a)
           inds params levels e raw xs o := by
@@ -493,9 +493,9 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
     PosState ck ck' rows ∧ ∃ names : alloc.vec.Vec U32, names.val = inds.val.map (·.d.name) ∧
       PosOutcome ck ck' rows
         (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
-          (inductive.literal_has_occ ck.en.env ck.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
+          (inductive.literal_has_occ ck.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true)
-          (inductive.literal_has_occ ck.en.env ck.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
+          (inductive.literal_has_occ ck.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true) a)
         (fun a => ∀ x ∈ earlier.val, ∀ i, arenaCell ck.en.t.scope.nodes x.val = some (.Free i) → ¬ FreeIn i a)
         inds params levels e raw xs o := by

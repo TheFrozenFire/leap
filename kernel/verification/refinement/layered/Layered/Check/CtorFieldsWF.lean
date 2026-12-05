@@ -442,7 +442,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       s'.2.2.val = s.2.2.val ++ [none] → (∃ t, sF.1 = s'.1 ++ t) → (∃ t, sF.2.2.val = s'.2.2.val ++ t) → nm.val = inds.val.map (·.d.name) →
       RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) →
       FieldCert W T Δ d ul →
-      ¬ (PosAvoid ckF.en.env ckF.en.context nm (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) ∧
+      ¬ (PosAvoid ckF.en.env nm (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) ∧
         PosIndep ckF.en.t.scope.nodes (alloc.vec.Vec.deref s.2.1)
           (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0)) →
       φ q.1 = none → P s f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →
@@ -600,7 +600,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
         obtain ⟨rfl, _⟩ := hE2
         exact ⟨hBelow lid l hl hvn.symm, hvn.symm, a1, hrq, hev⟩
       have hfk1 : s'.1.length ≤ np.val → f + 1 = s'.1.length := fun h => by rw [hlen'] at h; omega
-      by_cases hAI : PosAvoid ckF.en.env ckF.en.context nm rr ∧
+      by_cases hAI : PosAvoid ckF.en.env nm rr ∧
           PosIndep ckF.en.t.scope.nodes (alloc.vec.Vec.deref s.2.1) rr
       · have hClean : CleanTerm W S (fun idx => (ρ.loc idx).isSome) d := by
           refine fieldDomain_clean hnd hd (blk := (alloc.vec.Vec.deref nm).val) (fun c hc => ?_) hAI.1
@@ -910,9 +910,9 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
           LvlDenotes L.ps u (levelRecast hnl ((I.ctors s c).ordinary k).level))
     (hFresh : ∀ m ∈ inds.val.map (·.d.name), S m = true)
     (hLitFresh : ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
-      inductive.literal_has_occ ckF.en.env ckF.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
+      inductive.literal_has_occ ckF.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
           (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
-        inductive.literal_has_occ ckF.en.env ckF.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
+        inductive.literal_has_occ ckF.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
           (alloc.vec.Vec.deref nm) ≠ Result.ok true)
     (hNF : sF.2.2.val.countP (·.isNone) = (ι.ctors s c).nfields) (hnpF : np.val ≤ sF.1.length) :
     (∀ k : Fin (ι.ctors s c).nfields,
@@ -1133,7 +1133,7 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       nm.val = inds.val.map (·.d.name) →
       RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) →
       FieldCert W T Δ d ul →
-      ¬ (PosAvoid ckF.en.env ckF.en.context nm (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) ∧
+      ¬ (PosAvoid ckF.en.env nm (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) ∧
         PosIndep ckF.en.t.scope.nodes (alloc.vec.Vec.deref st.2.1)
           (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0)) →
       φ q.1 = none → P st f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →

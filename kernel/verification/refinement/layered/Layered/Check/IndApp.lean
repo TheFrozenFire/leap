@@ -51,8 +51,8 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
       ∃ ns : Slice U32, ns.val = inds.val.map (·.d.name) ∧
         ∀ r ∈ (RawTerm.spine raw).2.drop params.val.length,
           ¬ Occ ns.val
-            (inductive.literal_has_occ ck.en.env ck.en.context (Array.to_slice term.NAT_LITERAL_NAMES) ns = ok true)
-            (inductive.literal_has_occ ck.en.env ck.en.context (Array.to_slice term.STRING_LITERAL_NAMES) ns
+            (inductive.literal_has_occ ck.en.env (Array.to_slice term.NAT_LITERAL_NAMES) ns = ok true)
+            (inductive.literal_has_occ ck.en.env (Array.to_slice term.STRING_LITERAL_NAMES) ns
               = ok true) r := by
   unfold inductive.ind_app at h
   obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
@@ -146,11 +146,11 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
     rename_i hb2f
     have hb2 : b2 = false := by simpa using hb2f
     subst hb2
-    have hocc : ∀ x ∈ s4.val, inductive.has_occ ck.en.t ck.en.env ck.en.context x
+    have hocc : ∀ x ∈ s4.val, inductive.has_occ ck.en.t ck.en.env x
         (alloc.vec.Vec.deref names) = ok false := by
       intro x hx
       unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hany
-      exact any_false (Q := fun x => inductive.has_occ ck.en.t ck.en.env ck.en.context x
+      exact any_false (Q := fun x => inductive.has_occ ck.en.t ck.en.env x
           (alloc.vec.Vec.deref names) = ok false) (p0 := (ck.en.t, ck.en.env, ck.en.context, names))
         slice_pops (fun x b p' hx => by
           simp only [inductive.ind_app.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut,
