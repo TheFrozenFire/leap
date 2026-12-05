@@ -120,7 +120,7 @@ theorem InputCore.intern {inp : parse.Input} {rows : U32 → Option env.Decl} {k
         by rw [hfm]; exact hc.unpacked.2.2.2.2.2.2.1, by rw [hfi]; exact hc.unpacked.2.2.2.2.2.2.2.1,
         by rw [hkept.1]; exact u9⟩
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprints.mono hcells rfl }
+      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys'.tables.2.1 }
 
 theorem InputCore.strName {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
     {part : Str} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)

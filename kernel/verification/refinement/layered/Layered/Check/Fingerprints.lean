@@ -1144,12 +1144,13 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} :
         obtain ⟨hf1, hnoOk⟩ := hsSpec.2.2 p1.1 p1.2 rfl
         exact ⟨hf1, fun hv hok => (hnoOk hv hok).elim⟩
 
-/-- `fingerprint_of` writes only the fingerprint caches and keeps their validity on either verdict. -/
+/-- `fingerprint_of` writes only the fingerprint caches; from a valid entry cache it returns a valid cache on either verdict, and a returned value is the expression's fingerprint at both inputs. -/
 theorem fingerprint_of_valid {inp inp' : parse.Input} {e : U32}
     {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (h : declaration.identical.fingerprint_of inp e = Result.ok (r, inp')) :
     inp' = { inp with fingerprints := inp'.fingerprints } ∧
-    (FingerprintsValidFor inp inp.fingerprints → FingerprintsValidFor inp' inp'.fingerprints) := by
+    (FingerprintsValidFor inp inp.fingerprints →
+      FingerprintsValidFor inp' inp'.fingerprints ∧ (∀ fp, r = .Ok fp → ExprFp inp' e fp ∧ ExprFp inp e fp)) := by
   unfold declaration.identical.fingerprint_of core.mem.take at h
   obtain ⟨⟨f0, f1⟩, htake, h⟩ := bind_eq_ok h
   obtain ⟨fdef, _, htake⟩ := bind_eq_ok htake
@@ -1162,13 +1163,17 @@ theorem fingerprint_of_valid {inp inp' : parse.Input} {e : U32}
   have hAgreeDefTo2 : FingerprintsAgree { inp with fingerprints := fdef } { inp with fingerprints := f2 } :=
     ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
      fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+  have hAgreeDefTo0 : FingerprintsAgree { inp with fingerprints := fdef } inp :=
+    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
   refine ⟨rfl, fun hf => ?_⟩
   unfold declaration.identical.Fingerprints.expr at hexpr
   obtain ⟨_, -, hexpr⟩ := bind_eq_ok hexpr
-  obtain ⟨hf2, -⟩ :=
+  obtain ⟨hf2, hres⟩ :=
     fingerprints_expr_loop_sound _ inp.fingerprints { inp with fingerprints := fdef } e inp.t inp.env r1 f2
       rfl rfl rfl (hf.mono hAgreeToDef) hexpr
-  exact hf2.mono hAgreeDefTo2
+  exact ⟨hf2.mono hAgreeDefTo2,
+    fun fp hok => ⟨(hres fp hok).mono hAgreeDefTo2, (hres fp hok).mono hAgreeDefTo0⟩⟩
 
 /-- `forget_fingerprints` resets the caches to valid empty caches. -/
 theorem forget_fingerprints_valid {inp inp' : parse.Input}
