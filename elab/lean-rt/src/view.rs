@@ -276,6 +276,40 @@ impl<'a, T> Ref<'a, List<T>> {
     }
 }
 
+/// A closure: the function it applies and the arguments it holds.
+#[derive(Clone, Copy)]
+pub struct ClosureView<'a>(Ref<'a>);
+
+impl<'a> Ref<'a> {
+    /// The closure this value is, when it is one.
+    pub fn closure(self) -> Option<ClosureView<'a>> {
+        (self.object_kind() == ObjKind::Closure).then_some(ClosureView(self))
+    }
+}
+
+impl<'a> ClosureView<'a> {
+    /// The function's index in the runtime's function table.
+    pub fn fun_id(self) -> u32 {
+        // SAFETY: a closure's header.
+        unsafe { closure_fun(self.0.raw()) as u32 }
+    }
+    /// How many arguments the function takes.
+    pub fn arity(self) -> usize {
+        // SAFETY: a closure's header.
+        unsafe { closure_arity(self.0.raw()) }
+    }
+    /// How many of them the closure holds.
+    pub fn fixed(self) -> usize {
+        // SAFETY: a closure's header.
+        unsafe { closure_fixed(self.0.raw()) }
+    }
+    /// Its `i`th held argument, borrowed with the closure.
+    pub fn arg(self, i: usize) -> Option<Ref<'a>> {
+        // SAFETY: one of the closure's held arguments, which the closure keeps.
+        (i < self.fixed()).then(|| unsafe { Ref::from_raw(*closure_args(self.0.raw()).add(i)) })
+    }
+}
+
 impl<'a, T> Ref<'a, Opt<T>> {
     #[inline(always)]
     pub fn get(self) -> Option<Ref<'a, T>> {

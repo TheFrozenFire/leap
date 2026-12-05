@@ -371,11 +371,6 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, l
 }
 
 /// [`commit_command_aux`] for a Lean call's Core context and state reference as the interpreter passes them.
-pub(super) fn commit_command_aux_words<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_ref: O) -> R<crate::meta::R<()>> {
-    // SAFETY: a Lean call's `Core.Context` and `ST.Ref Core.State` arguments, borrowed for the call.
-    let (ctx, state) = unsafe { (Ref::from_raw(core_ctx).cast(), Ref::from_raw(core_ref).cast()) };
-    commit_command_aux(rt, ctx, state)
-}
 
 /// `Meta.Context`'s fields, which the tests build by hand.
 #[cfg(test)]
@@ -391,11 +386,6 @@ pub(super) fn enter<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<Entere
     enter_in_view(rt, m, exported)
 }
 
-/// [`enter`] from a raw primitive's words `[ctx, sref, cctx, csref]`, borrowed for the call.
-pub(super) fn enter_words<'a, C: Core>(rt: &mut Rt<H<C>>, a: &'a [u64]) -> R<EnteredMeta<'a>> {
-    // SAFETY: the words are a `MetaM` call's references, which its caller lends for the call.
-    enter(rt, unsafe { MetaRefs::of_words(a) })
-}
 
 /// Set the engine up for a call of the native elaborator from Lean code (Meta context, Meta state, Core context and
 /// Core state references, all borrowed): metavariable context, local context, and every Meta setting of the caller's
@@ -1391,6 +1381,11 @@ pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef
 pub(super) fn state_env(csref: Ref<'_, StRef<lean::CoreState>>) -> O {
     csref.get_owned().borrow().env().raw()
 }
+/// The object `o` Lean code lends for a call, borrowed while it does.
+pub(super) fn lent<'a>(o: O) -> Ref<'a> {
+    // SAFETY: an object Lean code passed, alive for the call.
+    unsafe { Ref::from_raw(o) }
+}
 /// The state reference `cell` Lean code lends for a call, borrowed while it does.
 pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
     // SAFETY: an `ST.Ref` Lean code passed, alive for the call.
@@ -1416,13 +1411,6 @@ impl<'a> MetaRefs<'a> {
     pub(super) fn of(ctx: &'a Obj<lean::MetaContext>, sref: &'a Obj<lean_rt::view::StRef<lean::MetaState>>,
         cctx: &'a Obj<lean::CoreContext>, csref: &'a Obj<lean_rt::view::StRef<lean::CoreState>>) -> Self {
         MetaRefs { ctx: ctx.borrow(), sref: sref.borrow(), cctx: cctx.borrow(), csref: csref.borrow() }
-    }
-    /// Those of a raw primitive's words `[ctx, sref, cctx, csref]`.
-    ///
-    /// # Safety
-    /// The words are a `MetaM` call's references, alive for `'a`.
-    pub(super) unsafe fn of_words(a: &'a [u64]) -> Self {
-        unsafe { MetaRefs { ctx: Ref::from_raw(a[0] as O).cast(), sref: Ref::from_raw(a[1] as O).cast(), cctx: Ref::from_raw(a[2] as O).cast(), csref: Ref::from_raw(a[3] as O).cast() } }
     }
     /// Whether the caller's environment is one the engine elaborates in; Lean's code runs for the others.
     pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
@@ -1496,9 +1484,6 @@ fn mk_app_n_of<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, args: Ref<'_, Arr
 
 pub(super) const MAX_BVAR_RANGE: u32 = (1 << 20) - 1;
 
-pub(super) fn objs(arr: O) -> Vec<O> {
-    (0..unsafe { array_size(arr) }).map(|i| unsafe { array_get(arr, i) }).collect()
-}
 /// The Lean value of store term `e`.
 pub(super) fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
     // SAFETY: `handles::expr` gives an `Expr`.
@@ -2695,8 +2680,7 @@ fn get_match_equations_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>,
         Ok(x) => x,
         Err(e) => return ex_result(rt, e),
     };
-    // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
-    let info = unsafe { Obj::from_raw(super::records::matcher_info(rt, &eqns.splitter_info)?).cast() };
+    let info = super::records::matcher_info(rt, &eqns.splitter_info)?;
     let names = Obj::array_of(eqns.eqn_names.iter().map(|&x| super::syntax::lean_name_owned(&mut rt.host, x)).collect::<Vec<_>>().into_iter());
     let splitter = super::syntax::lean_name_owned(&mut rt.host, eqns.splitter);
     Ok(Obj::<IoResult<lean::MetaMatchMatchEqns>>::ok(lean_rt::calls::match_eqns_of(rt, names, splitter, info)?))
@@ -2847,8 +2831,7 @@ fn matcher_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Na
     }
     let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
     let Some(mi) = rt.elab().m.info().matchers.get(&n).cloned() else { return Ok(r) };
-    // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
-    Ok(Obj::some(unsafe { Obj::from_raw(super::records::matcher_info(rt, &mi)?).cast() }))
+    Ok(Obj::some(super::records::matcher_info(rt, &mi)?))
 }
 
 lean_rt::prim! {

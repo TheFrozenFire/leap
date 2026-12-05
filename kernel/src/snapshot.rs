@@ -163,7 +163,9 @@ fn from_export_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Inp
     if !image.bootstrap().is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "expected an export base"));
     }
-    from_image(image, threads)
+    let input = from_image(image, threads)?;
+    input.check_quotient_members().map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    Ok(input)
 }
 
 const BOOTSTRAP_SOURCE: (u64, u64) = (0, 0);
@@ -194,6 +196,7 @@ pub fn load_bootstrap_mapped(
     let image = Image::load(backing, BOOTSTRAP_SOURCE)?;
     let mut input = from_image(image.clone(), threads)?;
     decode_bootstrap_registry(&mut input, &image, sections, toolchain)
+        .and_then(|()| input.check_quotient_members())
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     Ok(input)
 }

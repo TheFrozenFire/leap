@@ -2808,3 +2808,72 @@ fn concurrent_thaws_commit_what_separate_loads_commit() {
         assert_eq!((bytes, hash), (expected.bytes, expected.hash), "module {i}");
     }
 }
+
+/// The quotient-member rule: a `Quot` has its `Quot.mk`, `Quot.lift` and `Quot.ind` from the module that declares it.
+/// Module A declares `Eq` and `Quot`. A module B importing A cannot declare a `Quot.mk` for A's `Quot`, nor can an
+/// import root over A, whose view sees A's `Quot` (a second `Quot.mk` beside B's); a section B made without the rule
+/// is refused when a root replays it. A module declaring all four primitives replays into a root.
+#[test]
+fn a_quot_has_its_primitives_from_its_own_module() {
+    use crate::declaration::QuotientKind;
+    const OUTSIDE: &str = "quotient primitive outside the module of its Quot";
+    let mut producer = input();
+    let a_module = module(1, "QuotA", &[]);
+    let cp = begin(&mut producer, &a_module);
+    declare_eq(&mut producer, "Eq", EqShape::Primitive);
+    let eq = producer.env.name_map()["Eq"];
+    let quot = primitive(&mut producer, QuotientKind::Type, 0, 0, eq).unwrap();
+    let a = producer.commit_module_artifact(cp, &a_module, Provenance::Source).unwrap();
+    let deps = [Import { module: 1, hash: a.hash }];
+    let b_module = module(2, "QuotB", &deps);
+    let cp = begin(&mut producer, &b_module);
+    let error = primitive(&mut producer, QuotientKind::Constructor, quot, 0, eq).unwrap_err().to_string();
+    assert!(error.contains(OUTSIDE), "{error}");
+    producer.rollback_module_artifact(cp).unwrap();
+    // The same section, made without the rule.
+    let cp = producer.begin_module_artifact(&b_module).unwrap();
+    crate::quotient::MEMBER_RULE.with(|rule| rule.set(false));
+    let made = primitive(&mut producer, QuotientKind::Constructor, quot, 0, eq);
+    crate::quotient::MEMBER_RULE.with(|rule| rule.set(true));
+    made.unwrap();
+    let b = producer.commit_module_artifact(cp, &b_module, Provenance::Source).unwrap();
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    root.name_native_module(1, "QuotA").unwrap();
+    root.import_module_artifact(&a_module, &a.bytes, a.hash).unwrap();
+    root.name_native_module(2, "QuotB").unwrap();
+    let error = root.import_module_artifact(&b_module, &b.bytes, b.hash).unwrap_err().to_string();
+    assert!(error.contains(OUTSIDE), "{error}");
+    let _view = root.checkpoint().unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[1], &[]).unwrap();
+    let root_quot = root.visible_constant(root.env.name_map()["Quot"]);
+    let root_eq = root.visible_constant(root.env.name_map()["Eq"]);
+    let error = primitive(&mut root, QuotientKind::Constructor, root_quot, 0, root_eq).unwrap_err().to_string();
+    assert!(error.contains(OUTSIDE), "{error}");
+    // An image of the replay of A and B, made without the rule, is refused when it is loaded.
+    let mut replay = input();
+    crate::quotient::MEMBER_RULE.with(|rule| rule.set(false));
+    for (m, section) in [(&a_module, &a), (&b_module, &b)] {
+        replay.name_native_module(m.index, m.name).unwrap();
+        replay.import_module_artifact(m, &section.bytes, section.hash).unwrap();
+    }
+    crate::quotient::MEMBER_RULE.with(|rule| rule.set(true));
+    let sections = [(1, a.hash), (2, b.hash)];
+    let file = BootstrapImageFile::new();
+    crate::snapshot::write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).unwrap();
+    let error = crate::snapshot::load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN)
+        .err()
+        .expect("an image breaking the rule")
+        .to_string();
+    assert!(error.contains(OUTSIDE), "{error}");
+    // One module with all four primitives.
+    let mut producer = input();
+    let c_module = module(3, "QuotC", &[]);
+    let cp = begin(&mut producer, &c_module);
+    declare_eq(&mut producer, "Eq", EqShape::Primitive);
+    let eq = producer.env.name_map()["Eq"];
+    root_quotients(&mut producer, eq).unwrap();
+    let c = producer.commit_module_artifact(cp, &c_module, Provenance::Source).unwrap();
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    root.name_native_module(3, "QuotC").unwrap();
+    root.import_module_artifact(&c_module, &c.bytes, c.hash).unwrap();
+}
