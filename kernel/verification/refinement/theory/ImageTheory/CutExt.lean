@@ -54,32 +54,44 @@ theorem rowReadsAt_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ 
   unfold RowReadsAt
   rw [hcap]
 
-theorem demanded_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ r ∈ h'.rows index)
-    (hd : ∀ o site, C.entryDemand h o site ↔ C.entryDemand h' o site) (o : Placement)
-    (site : ReadSite H) : Demanded index C h o site ↔ Demanded index C h' o site := by
-  cases site <;> simp only [Demanded, hr, hd]
+/-- A read site other than an installed field. -/
+def NotInstalled : ReadSite H → Prop
+  | .installed _ => False
+  | _ => True
 
-/-- B1a for the coupling: the installed demands follow from the rows; the cuts' other read
-sites must be demanded alike. -/
-theorem cutSemM_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ r ∈ h'.rows index)
-    (hd : ∀ o site, C.entryDemand h o site ↔ C.entryDemand h' o site)
-    (W : TWorld) : CutSemM index C h W ↔ CutSemM index C h' W := by
+/-- B1a, forward: a cut with the same rows is coupled in `W` when every read site it demands
+beyond its installed fields is demanded by the source cut too, or is reserved directly. -/
+theorem cutSemM_transfer {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ r ∈ h'.rows index)
+    {W : TWorld}
+    (hcov : ∀ o site, NotInstalled site → C.entryDemand h' o site →
+      C.entryDemand h o site ∨ Reserved W (TWorld.chkAt W (capAt index C h' o site)))
+    (S : CutSemM index C h W) : CutSemM index C h' W := by
   have hq := quotCaptures_mem index C hr
-  constructor
-  · intro S
-    refine ⟨fun wf r hm hs => (rowReadsAt_ext index C hr W wf r).mp (S.rows wf r ((hr r).mpr hm) hs),
-      fun r ι η s c hm hc => S.ctorKind r η s c ((hr r).mpr hm) hc,
-      (quotGroups_ext hq W).mp S.quotGroups, (quotKind_ext hq W).mp S.quotKind,
-      fun o site hdem => capAt_ext index C hr o site ▸
-        S.reserved o site ((demanded_ext index C hr hd o site).mpr hdem), S.propProj⟩
-  · intro S
-    have hr' : ∀ r, r ∈ h'.rows index ↔ r ∈ h.rows index := fun r => (hr r).symm
-    have hq' := quotCaptures_mem index C hr'
-    refine ⟨fun wf r hm hs => (rowReadsAt_ext index C hr' W wf r).mp (S.rows wf r ((hr r).mp hm) hs),
-      fun r ι η s c hm hc => S.ctorKind r η s c ((hr r).mp hm) hc,
-      (quotGroups_ext hq' W).mp S.quotGroups, (quotKind_ext hq' W).mp S.quotKind,
-      fun o site hdem => capAt_ext index C hr' o site ▸
-        S.reserved o site ((demanded_ext index C hr hd o site).mp hdem), S.propProj⟩
+  refine ⟨fun wf r hm hs => (rowReadsAt_ext index C hr W wf r).mp (S.rows wf r ((hr r).mpr hm) hs),
+    fun r ι η s c hm hc => S.ctorKind r η s c ((hr r).mpr hm) hc,
+    (quotGroups_ext hq W).mp S.quotGroups, (quotKind_ext hq W).mp S.quotKind,
+    fun o site hdem => ?_, S.propProj⟩
+  by_cases hi : ∃ f, site = .installed f
+  · obtain ⟨f, rfl⟩ := hi
+    obtain ⟨r, hm, ho, hs⟩ := hdem
+    exact capAt_ext index C hr o _ ▸ S.reserved o _ ⟨r, (hr r).mpr hm, ho, hs⟩
+  · have hn : NotInstalled site := by
+      cases site <;> simp_all [NotInstalled]
+    have hdem' : C.entryDemand h' o site := by
+      cases site <;> simp_all [Demanded]
+    rcases hcov o site hn hdem' with hsrc | hres
+    · have hsrc' : Demanded index C h o site := by
+        cases site <;> simp_all [Demanded]
+      exact capAt_ext index C hr o site ▸ S.reserved o site hsrc'
+    · exact hres
+
+/-- B1a, symmetric: cuts with the same rows whose read sites beyond installed fields are demanded
+alike are coupled alike. -/
+theorem cutSemM_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ r ∈ h'.rows index)
+    (hd : ∀ o site, NotInstalled site → (C.entryDemand h o site ↔ C.entryDemand h' o site))
+    (W : TWorld) : CutSemM index C h W ↔ CutSemM index C h' W :=
+  ⟨cutSemM_transfer index C hr fun o site hn hdem => .inl ((hd o site hn).mpr hdem),
+    cutSemM_transfer index C (fun r => (hr r).symm) fun o site hn hdem => .inl ((hd o site hn).mp hdem)⟩
 
 /-- B1a for quotient uniqueness. -/
 theorem quotUniqueAt_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ r ∈ h'.rows index) :

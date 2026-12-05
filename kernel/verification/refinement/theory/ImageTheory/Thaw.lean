@@ -26,18 +26,24 @@ theorem rows_thawBase (e t f i : Nat) (rs : List (PlacedRow H)) :
 theorem rows_fileBase (e a : Nat) (rs : List (PlacedRow H)) :
     (ModuleCut.fileBase e a rs).rows index = rs := rfl
 
-/-- A thaw base of the producer cut `w` has the coupling, quotient uniqueness and origin
-injectivity of `w`. -/
+/-- A thaw base of the producer cut `w` has the quotient uniqueness and origin injectivity of
+`w`, and is coupled in `W` when `w` is and each read site the thaw demands beyond its installed
+fields is demanded at `w` too or is reserved directly (two thaws of one freeze can demand
+different sites). -/
 theorem thaw_transfer {w : ModuleCut H} {e t f i : Nat} {rs : List (PlacedRow H)}
-    (hrows : w.rows index = rs)
-    (hd : ∀ o site, C.entryDemand (.thawBase e t f i rs) o site ↔ C.entryDemand w o site)
-    (W : TWorld) (O : Origins H) :
-    (CutSemM index C (.thawBase e t f i rs) W ↔ CutSemM index C w W) ∧
+    (hrows : w.rows index = rs) {W : TWorld}
+    (hcov : ∀ o site, NotInstalled site → C.entryDemand (.thawBase e t f i rs) o site →
+      C.entryDemand w o site ∨
+        Reserved W (TWorld.chkAt W (capAt index C (.thawBase e t f i rs) o site)))
+    (S : CutSemM index C w W) (O : Origins H) :
+    CutSemM index C (.thawBase e t f i rs) W ∧
       (QuotUniqueAt index C (.thawBase e t f i rs) ↔ QuotUniqueAt index C w) ∧
       (OrgInj index O (.thawBase e t f i rs) ↔ OrgInj index O w) := by
-  have hr : ∀ r, r ∈ (ModuleCut.thawBase e t f i rs).rows index ↔ r ∈ w.rows index := by
+  have hr : ∀ r, r ∈ w.rows index ↔ r ∈ (ModuleCut.thawBase e t f i rs).rows index := by
     intro r; rw [rows_thawBase, hrows]
-  exact ⟨cutSemM_ext index C hr hd W, quotUniqueAt_ext index C hr, orgInj_ext index O hr⟩
+  have hr' : ∀ r, r ∈ (ModuleCut.thawBase e t f i rs).rows index ↔ r ∈ w.rows index :=
+    fun r => (hr r).symm
+  exact ⟨cutSemM_transfer index C hr hcov S, quotUniqueAt_ext index C hr', orgInj_ext index O hr'⟩
 
 theorem thaw_catOKM {w : ModuleCut Nat} {e t f i : Nat} {rs : List (PlacedRow Nat)}
     (hrows : w.rows id = rs) (W : TWorld) : CatOKM (.thawBase e t f i rs) W ↔ CatOKM w W :=
