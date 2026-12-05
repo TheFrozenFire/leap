@@ -133,7 +133,7 @@ pub(in crate::elab::lean_meta) fn parser_prefix<C: Core>(rt: &mut Rt<H<C>>, e: &
             .map_while(|(module, private)| images.get(&module).map(|&image| (image, private))).collect()
     };
     let with_entries = |sources: &[(usize, bool)]| -> Vec<O> {
-        sources.iter().filter_map(|&(m, private)| table.get(m, private)).filter(|&a| unsafe { array_size(a) } > 0).collect()
+        sources.iter().filter(|&&(m, private)| table.has_entries(m, private)).filter_map(|&(m, private)| table.get(m, private)).collect()
     };
     let Some(&first) = targets.first() else { return Ok(None) };
     let first_chain = chain(first);
@@ -149,7 +149,7 @@ pub(in crate::elab::lean_meta) fn parser_prefix<C: Core>(rt: &mut Rt<H<C>>, e: &
     let mut layer = 0;
     for &(m, private) in &first_chain {
         layer = rt.host.exts.imports.extend(layer, ImportSource::Image(m, private));
-        if table.get(m, private).is_some_and(|a| unsafe { array_size(a) } > 0) {
+        if table.has_entries(m, private) {
             seen += 1;
             if seen == common.len() { return Ok(Some((first, layer))); }
         }
@@ -164,37 +164,29 @@ pub(in crate::elab::lean_meta) fn parser_prefix<C: Core>(rt: &mut Rt<H<C>>, e: &
 /// (`ScopedImports`), made persistent and published, so that a lane continues from them without writing their counts
 /// and its publication stops at them.
 pub(in crate::elab::lean_meta) fn warm_parser_prefix<C: Core>(rt: &mut Rt<H<C>>, layer: usize) -> R<()> {
-    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let pexts = State::reference_value(r);
-    let p = (0..unsafe { array_size(pexts.0) }).map(|k| unsafe { array_get(pexts.0, k) })
-        .find(|&p| lean_rt::name::name_string(unsafe { ctor_get(p, 1) }) == PARSER_EXTENSION)
+    let i = extension_names(rt)?.into_iter().find_map(|(i, name)| (name == PARSER_EXTENSION).then_some(i))
         .ok_or_else(|| Trap(format!("{PARSER_EXTENSION} is not registered")))?;
-    let i = ext_idx(unsafe { ctor_get(p, 0) });
+    let p = persistent_ext(rt, i)?.expect("a registered extension");
     let descr = scoped_descr(rt, i)?.ok_or_else(|| Trap(format!("{PARSER_EXTENSION} is not a scoped extension")))?;
     ensure_import_layers(rt);
     let module = rt.elab().module;
-    let env_root = environment(rt, module)?;
-    let env = env_root.0;
+    let env = environment(rt, module)?;
     let opts = super::super::options::header(rt)?;
-    inc(env);
-    let ctx = mk(0, &[env, opts], 0);
+    let ctx = State(mk(0, &[env.into_object(), opts], 0));
     let table = image_entry_table(rt, PARSER_EXTENSION)?;
-    let state = import_work(rt, |rt| scoped_state(rt, p, descr, ctx, layer, |_, m, private| {
+    let state = import_work(rt, |rt| scoped_state(rt, p, descr, ctx.0, layer, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(empty_array_literal))
     }));
-    dec(ctx);
-    let state = state?;
+    let state = State(state?);
     // The fold's states for this chain: the checkpoints a lane continues from, and the finalized state.
     let imports = &rt.host.exts.scoped_imports[&i];
     let mut roots: Vec<O> = imports.states.values().flat_map(|&(s, scoped)| [s, scoped]).collect();
     roots.extend(imports.finalized.values().copied());
-    roots.push(state);
+    roots.push(state.0);
     for &o in &roots { mark_persistent(o); }
     for o in roots {
-        let published = realize::imported_state(rt, &State::retain(o), bx(0))?;
-        dec(published);
+        drop(State(realize::imported_state(rt, &State::retain(o), bx(0))?));
     }
-    dec(state);
     Ok(())
 }
 
