@@ -56,7 +56,9 @@ if [[ "$mode" == "whole" ]]; then
   include=(
     leap_kernel::snapshot::decode
     leap_kernel::snapshot::thaw
-    "$packed::HashSlots" "$packed::DenseIndex" "$packed::_::new"
+    "$packed::HashSlots" "$packed::DenseIndex" "$packed::_::new" "$packed::_::as_slice"
+    "$packed::{impl core::clone::Clone for $packed::HashSlots}"
+    "$packed::{impl core::clone::Clone for $packed::DenseIndex}"
     "$packed::OwnerMap" "$packed::OwnerUndo" "$packed::NO_DECLARATION_ROW"
     "$packed::_::lookup_entry" "$packed::_::owner" "$packed::_::declaration_row"
     "$packed::_::contains_key" "$packed::_::len" "$packed::_::insert"
