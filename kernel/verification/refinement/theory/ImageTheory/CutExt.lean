@@ -22,8 +22,8 @@ open Metalean Leap.SessionTheory Leap.ModuleTheory
 variable {H : Type} (index : H → Nat) (C : CaptureData H)
 
 /-- Two cuts have the same row faces: placements, row views and safety flags. The rows' cells are
-not compared; in two well-formed cuts over one capture data the rows at a placement have the same
-cells anyway, those of the placement's signature capture (`CutWF.cells_eq`). -/
+not compared; in two well-formed cuts over one capture data the rows at a placement agree on what
+they read, each agreeing there with the placement's signature capture (`CutWF.cells_agree`). -/
 def RowsAgree (h h' : ModuleCut H) : Prop :=
   ∀ o row s, (∃ r ∈ h.rows index, r.occ = o ∧ r.row = row ∧ r.safeRecord = s) ↔
     (∃ r ∈ h'.rows index, r.occ = o ∧ r.row = row ∧ r.safeRecord = s)
