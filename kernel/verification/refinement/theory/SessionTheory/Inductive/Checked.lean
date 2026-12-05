@@ -227,7 +227,7 @@ def BlockSyntax.pubToExp (syn : BlockSyntax index h q np types) (s : Fin types.l
     (c : Fin ((types[s]).constructors.length)) : Fin (ctorsOf syn.outss (Fin.castAdd syn.registry.length s).val) :=
   ⟨c.val, by
     have hc := BlockSyntaxCore.ctorsOf_primary index syn.toBlockSyntaxCore s
-    simp only [Fin.coe_castAdd]
+    simp only [Fin.val_castAdd]
     rw [hc]; exact c.isLt⟩
 
 /-- The readings of the support items of qualifying constructors: each field's expanded and public

@@ -1,6 +1,6 @@
 module
 
-public import SessionTheory.Inductive.IHWitness
+public import SessionTheory.Inductive.Presentation
 
 @[expose] public section
 
@@ -135,13 +135,6 @@ def ExitAt [DecidableEq H] (decode : H → Option Lean.Name) (memberName : Nat �
     ∃ n, decode n = some (memberName tn) ∧ spine z = (.const n levels, vars P ++ indices) ∧
       indices.length = arity tn ∧ ∀ i ∈ indices, Clean i
 
-
-/-- Names whose rows support a natural-number literal. -/
-def natLiteralNames : List Lean.Name := [`Nat, `Nat.zero, `Nat.succ]
-
-/-- Names whose rows support a string literal. -/
-def stringLiteralNames : List Lean.Name :=
-  [`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons, `Nat, `Nat.zero, `Nat.succ]
 
 /-- The predecessor row a name handle resolves to at the submission cells. -/
 noncomputable def priorRow (h : Cut H) (C : Cells H) (n : H) : Option (RowView H) :=

@@ -1,7 +1,6 @@
 module
 
 public import SessionTheory.Inductive.Generate
-public import SessionTheory.Inductive.Decoded
 
 @[expose] public section
 
@@ -32,12 +31,6 @@ structure HeadTests (Hd : Type) where
   binary : Hd → Bool
   natSupportActive : Bool
   strSupportActive : Bool
-
-/-- The expected IH domain and index trees of every selected field, by expanded member, constructor
-and induction hypothesis. -/
-structure SourcePresentation (Hd : Type) where
-  domains : Nat → Nat → Nat → List (DExpr Hd)
-  indices : Nat → Nat → Nat → List (DExpr Hd)
 
 namespace HeadTests
 

@@ -167,7 +167,7 @@ def restoreExpr (P : List (OpenBinder H)) (template : H → Option (BlockRaw H))
     BlockRaw H → Option (BlockRaw H)
   | e =>
     let rebuild : Option (BlockRaw H) :=
-      match he : e with
+      match _he : e with
       | .app f a =>
         (restoreExpr P template recName f).bind fun f' => (restoreExpr P template recName a).map (.app f')
       | .lam A b =>
@@ -193,7 +193,7 @@ def restoreExpr (P : List (OpenBinder H)) (template : H → Option (BlockRaw H))
       | none, none => rebuild
     | _ => rebuild
 termination_by e => sizeOf e
-decreasing_by all_goals (first | assumption | (subst he; simp_wf <;> omega))
+decreasing_by all_goals (first | assumption | (subst _he; simp_wf; done) | (subst _he; simp_wf; omega))
 
 /-- Open successive Π or λ bodies at the given locals. -/
 def openBinders : BlockRaw H → List (BlockRaw H) → Option (BlockRaw H)

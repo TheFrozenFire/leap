@@ -1,6 +1,6 @@
 module
 
-public import SessionTheory.Block
+public import SessionTheory.RawTrees
 
 @[expose] public section
 
@@ -162,6 +162,12 @@ over `ps`. -/
 def TreesAtLevelsEq {Hd : Type} (ps : List Lean.Name) (xs : Option (List (DExpr Hd))) (ys : List (DExpr Hd)) :
     Prop :=
   ∃ zs, xs = some zs ∧ List.Forall₂ (DExprAtLevels ps) zs ys
+
+/-- The expected IH domain and index trees of every selected field, by expanded member, constructor
+and induction hypothesis. -/
+structure SourcePresentation (Hd : Type) where
+  domains : Nat → Nat → Nat → List (DExpr Hd)
+  indices : Nat → Nat → Nat → List (DExpr Hd)
 
 /-- The session decoder reads structural names: a structural raw decoding is a decoding with
 structural name heads. -/
