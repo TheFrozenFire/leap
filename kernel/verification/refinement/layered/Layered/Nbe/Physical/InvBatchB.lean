@@ -410,7 +410,7 @@ theorem Inv.of_push_lamType {W G Δ} {en en' : nbe.Engine}
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
-      (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      (by rw [heq]) (by rw [heq]) (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
         hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -521,7 +521,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         (same_vals_dom hinv.cache hx (.refl _ _) rfl)
         (same_vals_red hinv.cache hx (.refl _ _) rfl)
         rfl (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h)
-        rfl rfl rfl rfl (fun _ _ h => h)
+        rfl rfl rfl (fun _ _ h => h)
         ⟨hinv.cache.sorts.mono hx (fun _ _ h => h), hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
         ⟨hinv.cache.vars.mono hx htSub, hinv.cache.varsOrigin_mono hx (.refl _ _) htSub⟩
         ⟨hinv.cache.heads.mono hx rfl (fun _ _ h => h), hinv.cache.headsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
@@ -631,7 +631,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         (by rw [hRdS])
         (fun _ _ hk => by rw [hRdS] at hk; exact hk)
         (fun _ _ hk => by rw [hRdS] at hk; exact hk)
-        (by rw [hRdS]) (by rw [hRdS]) (by rw [hRdS]) (by rw [hRdS])
+        (by rw [hRdS]) (by rw [hRdS]) (by rw [hRdS])
         (fun _ _ hk => by rw [hRdS] at hk; exact hk)
         ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [hRdS] at hk; exact hk),
           hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [hRdS] at hk; exact hk)⟩
@@ -827,7 +827,7 @@ theorem Inv.of_univ_growth {W G Δ} {en : nbe.Engine} {u' : term.Universes}
       (same_vals_dom hinv.cache hx (.refl _ _) rfl)
       (same_vals_red hinv.cache hx (.refl _ _) rfl)
       rfl (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h)
-      rfl rfl rfl rfl (fun _ _ h => h)
+      rfl rfl rfl (fun _ _ h => h)
       ⟨hinv.cache.sorts.mono hx (fun _ _ h => h), hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
       ⟨hinv.cache.vars.mono hx (fun _ _ h => h), hinv.cache.varsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
       ⟨hinv.cache.heads.mono hx rfl (fun _ _ h => h), hinv.cache.headsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
@@ -1269,7 +1269,7 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
             (same_vals_dom hinv.cache hx hg rfl)
             (same_vals_red hinv.cache hx hg rfl)
             rfl (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h)
-            rfl rfl rfl rfl (fun _ _ h => h)
+            rfl rfl rfl (fun _ _ h => h)
             ⟨hinv.cache.sorts.mono hx (fun _ _ h => h), hinv.cache.sortsOrigin_mono hg (fun _ _ h => h)⟩
             ⟨hinv.cache.vars.mono hx (fun _ _ h => h), hinv.cache.varsOrigin_mono hx hg (fun _ _ h => h)⟩
             ⟨hinv.cache.heads.mono hx rfl (fun _ _ h => h), hinv.cache.headsOrigin_mono hx hg (fun _ _ h => h)⟩

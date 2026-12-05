@@ -749,7 +749,7 @@ theorem engine_new_for_context_infer_full_sound {W : World} {g : GenContextC} {G
     (hkm : GenKnownMatch W g)
     (hinv0 : (s0.generation = none ∨ s0.generation = some context.generation) →
       ∃ vs, StoreInv W G0 { s0 with native := vs } env)
-    (hnat : synthetic.Context.heads context = Result.ok s0.verdict_heads → NativeOK W ⟨s0, env⟩)
+    (hnat : synthetic.Context.impl.known context = Result.ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
     (hfc : nbe.Store.for_context s0 context = Result.ok s1)
     (hnlc : nbe.Store.new_local_context s1 = Result.ok s2)
     (hnew : nbe.Engine.new t nodes meta_ env context s2 params false partial_ = Result.ok en)
@@ -803,7 +803,7 @@ theorem engine_new_for_context_check_telescope_sound {W : World} {g : GenContext
     (hkm : GenKnownMatch W g)
     (hinv0 : (s0.generation = none ∨ s0.generation = some context.generation) →
       ∃ vs, StoreInv W G0 { s0 with native := vs } env)
-    (hnat : synthetic.Context.heads context = Result.ok s0.verdict_heads → NativeOK W ⟨s0, env⟩)
+    (hnat : synthetic.Context.impl.known context = Result.ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
     (hfc : nbe.Store.for_context s0 context = Result.ok s1)
     (hnlc : nbe.Store.new_local_context s1 = Result.ok s2)
     (hnew : nbe.Engine.new t nodes meta_ env context s2 params false partial_ = Result.ok en)

@@ -1355,29 +1355,16 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
     exact ⟨cr, .strCtor (hn.symm ▸ h1) dL
       ⟨hk.symm ▸ hkn, d, value, hints, dom, body, (hSub.decl_clean _ hfOl).trans hd, hdk, hs, hn.symm ▸ hval⟩
       h4' dr⟩
-  | stringIO h1 h2 =>
+  | stringIO h1 h2 h3 =>
     have hfStr := hin.1 _ (hk ▸ h1.1)
     obtain ⟨h2', cτ⟩ := hSub.named_of_clean (F_ok := F_ok) hfStr h2
-    exact ⟨cτ, .stringIO (hSub.known_of_clean hfStr ⟨hk.symm ▸ h1.1, h1.2⟩) h2'⟩
+    exact ⟨cτ, .stringIO (hSub.known_of_clean hfStr ⟨hk.symm ▸ h1.1, h1.2⟩) h2'
+      (hSub.stringTypeSchema_of hKnown hin h3)⟩
   | stringFullSchema h1 h2 h3 =>
     have hfStr := hin.1 _ (hk ▸ h1.1)
     obtain ⟨h2', cτ⟩ := hSub.named_of_clean (F_ok := F_ok) hfStr h2
     exact ⟨cτ, .stringFullSchema (hSub.known_of_clean hfStr ⟨hk.symm ▸ h1.1, h1.2⟩) h2'
       (hSub.stringTypeSchema_of hKnown hin h3)⟩
-  | stringFull h1 h2 h3 h4 h5 h6 _ h8 h9 _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
-    have hSK := hin
-    have hfStr := hSK.1 _ (hk ▸ h2.1)
-    have hfOl := hSK.2.1 _ (hk ▸ h8.1)
-    obtain ⟨h3', cτ⟩ := hSub.named_of_clean (F_ok := F_ok) hfStr h3
-    obtain ⟨h9', cOl⟩ := hSub.named_of_clean (F_ok := F_ok) hfOl h9
-    obtain ⟨cL, dL⟩ := ih1 hLoc hSK
-    obtain ⟨cCt, dCt⟩ := ih2 hLoc ⟨cOl, cL⟩
-    obtain ⟨cAct, dAct⟩ := ih3 hLoc cCt
-    exact ⟨cτ, .stringFull (hn.symm ▸ h1)
-      (hSub.known_of_clean hfStr ⟨hk.symm ▸ h2.1, h2.2⟩) h3'
-      ((hSub.decl_clean _ hfStr).trans h4) h5 (fun hu => h6 (hLoc.unsafe_eq ▸ hu))
-      dL (hSub.known_of_clean hfOl ⟨hk.symm ▸ h8.1, h8.2⟩) h9' dCt dAct
-      (fun hd => (ih4 hd hLoc ⟨cAct, cτ⟩).2) (fun hd => (ih5 hd hLoc ⟨cτ, cAct⟩).2)⟩
   | asNatLit _ ih => exact ⟨trivial, .asNatLit (ih hLoc hin).2⟩
   | asNatZero _ h2 ih =>
     obtain ⟨_, d1⟩ := ih hLoc hin

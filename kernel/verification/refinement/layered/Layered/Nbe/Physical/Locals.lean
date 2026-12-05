@@ -196,7 +196,7 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
       (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
       (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
-      (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
+      (by dsimp only [en']; rw [heq])
       (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
       ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk),
         hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)⟩

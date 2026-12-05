@@ -1921,7 +1921,7 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        (by rw [heq]) (by rw [heq]) (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         ⟨hsorts', fun k w hk => by
           rcases hsortsHas k w hk with ⟨_, rfl⟩ | hold
@@ -2001,7 +2001,7 @@ theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUin
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        (by rw [heq]) (by rw [heq]) (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
           hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2094,7 +2094,7 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        (by rw [heq]) (by rw [heq]) (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
           hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2200,7 +2200,7 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
           (same_vals_dom hp1.inv.cache hx2 (.refl _ _) rfl)
           (same_vals_red hp1.inv.cache hx2 (.refl _ _) rfl)
           rfl (fun _ _ hk => hk) (fun _ _ hk => hk) rfl (fun _ _ hk => hk) (fun _ _ hk => hk)
-          rfl rfl rfl rfl (fun _ _ hk => hk)
+          rfl rfl rfl (fun _ _ hk => hk)
           ⟨hp1.inv.cache.sorts.mono hx2 (fun _ _ hk => hk),
             hp1.inv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ hk => hk)⟩
           ⟨hp1.inv.cache.vars.mono hx2 (fun _ _ hk => hk),
@@ -2278,7 +2278,7 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
           (by rw [heq])
           (fun _ _ hk => by rw [heq] at hk; exact hk)
           (fun _ _ hk => by rw [heq] at hk; exact hk)
-          (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+          (by rw [heq]) (by rw [heq]) (by rw [heq])
           (fun _ _ hk => by rw [heq] at hk; exact hk)
           ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
             hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2363,7 +2363,7 @@ theorem Inv.of_import_level_src {W G Δ} {en en' : nbe.Engine} {l r : U32} {u : 
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
-      (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      (by rw [heq]) (by rw [heq]) (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
         hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2442,7 +2442,7 @@ theorem Inv.of_const_levels_src {W G Δ} {en en' : nbe.Engine} {id n : U32}
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
-      (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      (by rw [heq]) (by rw [heq]) (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
         hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2513,7 +2513,7 @@ theorem Inv.of_subst_level {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l 
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
-      (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      (by rw [heq]) (by rw [heq]) (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
         hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2582,7 +2582,7 @@ theorem Inv.of_subst_list {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
-      (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      (by rw [heq]) (by rw [heq]) (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
         hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2682,7 +2682,7 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        (by rw [heq]) (by rw [heq]) (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
           hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2747,7 +2747,7 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        (by rw [heq]) (by rw [heq]) (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
           hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2870,7 +2870,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        (by rw [heq]) (by rw [heq]) (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
           hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -2942,7 +2942,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        (by rw [heq]) (by rw [heq]) (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
           hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
@@ -3063,7 +3063,7 @@ private theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
-      (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      (by rw [heq]) (by rw [heq]) (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
         hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩

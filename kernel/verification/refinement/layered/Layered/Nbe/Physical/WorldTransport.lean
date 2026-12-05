@@ -183,10 +183,6 @@ theorem CacheOK.mono_world (hX : WorldExtends W W') (h : CacheOK W G R) : CacheO
     equal := fun idx tbl ht k u hk => by
       obtain ⟨x, y, a, b, h1, h2, h3, h4⟩ := h.equal idx tbl ht k u hk
       exact ⟨x, y, a, b, h1, h2, h3, h4.mono_world hX⟩
-    stringTypes := fun e sc t hm => by
-      obtain ⟨n, τ, h1, h2, h3, h4, h5, h6⟩ := h.stringTypes e sc t hm
-      refine ⟨n, τ, by rw [hX.known]; exact h1.mono_world hX, ?_, h3, h4, h5, h6.mono_world hX⟩
-      rw [hX.cls_of_decl h1.2]; exact h2
     insts := fun k v hk => by
       obtain ⟨p, a, vp, va, vr, h1, h2, h3, h4, h5, h6, h7⟩ := h.insts k v hk
       exact ⟨p, a, vp, va, vr, h1, h2, h3, h4, h5, h6, h7.mono_world hX⟩

@@ -53,10 +53,8 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | strCons _ h2 h3 h4 h5 h6 h7 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
     intro c; exact .strCons (ih1 c) h2 h3 h4 h5 h6 h7 (ih2 c) (ih3 c) (ih4 c) (ih5 c) (fun hc => ih6 hc c)
   | strCtor h1 _ h3 h4 _ ih1 ih2 => intro c; exact .strCtor h1 (ih1 c) h3 h4 (ih2 c)
-  | stringIO h1 h2 => intro c; exact .stringIO h1 h2
+  | stringIO h1 h2 h3 => intro c; exact .stringIO h1 h2 h3
   | stringFullSchema h1 h2 h3 => intro c; exact .stringFullSchema h1 h2 h3
-  | stringFull h1 h2 h3 h4 h5 h6 _ h8 h9 _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
-    intro c; exact .stringFull h1 h2 h3 h4 h5 h6 (ih1 c) h8 h9 (ih2 c) (ih3 c) (fun hd => ih4 hd c) (fun hd => ih5 hd c)
   | asNatLit _ ih => intro c; exact .asNatLit (ih c)
   | asNatZero _ h2 ih => intro c; exact .asNatZero (ih c) h2
   | asNatSucc _ h2 _ ih1 ih2 => intro c; exact .asNatSucc (ih1 c) h2 (ih2 c)
@@ -271,7 +269,7 @@ private theorem store_clear_levels {s s' : nbe.Store} (h : nbe.Store.clear s = o
     LevelArenaWF s'.u.levels := by
   unfold nbe.Store.clear at h
   obtain ⟨u, hu, h⟩ := bind_eq_ok h
-  iterate 58 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 57 obtain ⟨_, _, h⟩ := bind_eq_ok h
   rcases s.last_scope with ⟨_, _, _, _⟩
   dsimp only at h
   unfold nbe.Store.init at h
@@ -328,7 +326,7 @@ theorem store_release_values_inv {W : World} {G : Ghost} {s s' : nbe.Store}
   have hpost' :
       StorePostInit { s1 with
         native := s.native, signatures := s.signatures,
-        generation := s.generation, verdict_heads := s.verdict_heads } := by
+        generation := s.generation, verdict_known := s.verdict_known } := by
     cases hpost with
     | mk hcl hemp hvals hspines hsa henvs hfv hlists hnats hsubsts hlocals hlids =>
       exact ⟨by cases hcl; constructor <;> assumption,

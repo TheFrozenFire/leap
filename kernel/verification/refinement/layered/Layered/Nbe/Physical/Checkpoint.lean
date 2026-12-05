@@ -223,7 +223,6 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
     cp.infer = en.s.infer ∧
     cp.types = en.s.types ∧
     cp.checked = en.s.checked ∧
-    cp.string_types = en.s.string_types ∧
     cp.props = en.s.props ∧
     cp.closed = en.s.closed ∧
     cp.equal = en.s.equal ∧
@@ -261,7 +260,6 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
   obtain ⟨t12, ht12, h⟩ := bind_eq_ok h
   obtain ⟨hm8, hhm8, h⟩ := bind_eq_ok h
   obtain ⟨t13, ht13, h⟩ := bind_eq_ok h
-  obtain ⟨hm9, hhm9, h⟩ := bind_eq_ok h
   obtain ⟨hm10, hhm10, h⟩ := bind_eq_ok h
   obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
   obtain ⟨a, ha, h⟩ := bind_eq_ok h
@@ -295,7 +293,7 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
      hashmap_clone_id clone_builtin_id clone_v_id hhm6,
      hashmap_clone_id clone_builtin_id clone_v_id hhm7,
      table_clone_id clone_builtin_id ht12, hashmap_clone_id clone_v_id clone_v_id hhm8,
-     table_clone_id clone_v_id ht13, hashmap_clone_id clone_builtin_id clone_v_id hhm9,
+     table_clone_id clone_v_id ht13,
      hashmap_clone_id clone_v_id clone_bool_id hhm10,
      vec_clone_id hcloneOptBool hv2,
      array_clone_id htabUnit ha, array_clone_id htabUnit ha1, array_clone_id htabUnit ha2,
@@ -389,7 +387,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     hcpSpKeys, hcpCompEnvs,
     hcpNats, hcpNatIds, hcpSubsts, hcpLocals, hcpNeus, hcpHeads, hcpVars, hcpSorts, hcpExt,
     hcpSubIds, hcpLocIds, hcpLits, hcpSubLev, hcpSubList, hcpEval, hcpConsts, hcpConstInf, hcpConstSubL,
-    hcpCt, hcpUnf, hcpRules, hcpInf, hcpTypes, hcpChecked, hcpStr, hcpProps, hcpClosed,
+    hcpCt, hcpUnf, hcpRules, hcpInf, hcpTypes, hcpChecked, hcpProps, hcpClosed,
     hcpEq, hcpUneq, hcpIncong, hcpLocInf, hcpLocEval, hcpLocVals⟩ := checkpoint_new_spec hcp
   obtain ⟨hs1, henv1, ht1, hnodes1, hmeta1, hknown1, hlocs1, hpar1, hsc1, huns1, hctx1, hd1, hstr1, htrial1⟩ := hen1'
   unfold nbe.reduction.ReductionCheckpoint.restore at hrest
@@ -481,7 +479,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           const_infer := cp.const_infer, const_subst_lists := cp.const_subst_lists,
           const_types := cp.const_types, unfolded := cp.unfolded, rules := cp.rules,
           infer := cp.infer, types := cp.types, checked := cp.checked,
-          string_types := cp.string_types, props := cp.props, closed := cp.closed,
+          props := cp.props, closed := cp.closed,
           equal := cp.equal, unequal := cp.unequal, incongruent := cp.incongruent },
         local_infer := cp.local_infer, local_eval := cp.local_eval,
         local_values := cp.local_values }).slotVal u = (EngineRd en0).slotVal u := by
@@ -506,7 +504,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           const_infer := cp.const_infer, const_subst_lists := cp.const_subst_lists,
           const_types := cp.const_types, unfolded := cp.unfolded, rules := cp.rules,
           infer := cp.infer, types := cp.types, checked := cp.checked,
-          string_types := cp.string_types, props := cp.props, closed := cp.closed,
+          props := cp.props, closed := cp.closed,
           equal := cp.equal, unequal := cp.unequal, incongruent := cp.incongruent },
         local_infer := cp.local_infer, local_eval := cp.local_eval,
         local_values := cp.local_values }) :=
@@ -540,7 +538,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
         const_infer := cp.const_infer, const_subst_lists := cp.const_subst_lists,
         const_types := cp.const_types, unfolded := cp.unfolded, rules := cp.rules,
         infer := cp.infer, types := cp.types, checked := cp.checked,
-        string_types := cp.string_types, props := cp.props, closed := cp.closed,
+        props := cp.props, closed := cp.closed,
         equal := cp.equal, unequal := cp.unequal, incongruent := cp.incongruent } :=
     { imported := hcl1.imported
       frame_ids := heiFidsR
@@ -595,7 +593,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           const_infer := cp.const_infer, const_subst_lists := cp.const_subst_lists,
           const_types := cp.const_types, unfolded := cp.unfolded, rules := cp.rules,
           infer := cp.infer, types := cp.types, checked := cp.checked,
-          string_types := cp.string_types, props := cp.props, closed := cp.closed,
+          props := cp.props, closed := cp.closed,
           equal := cp.equal, unequal := cp.unequal, incongruent := cp.incongruent },
         local_infer := cp.local_infer, local_eval := cp.local_eval,
         local_values := cp.local_values }) := by
@@ -618,7 +616,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
             const_infer := cp.const_infer, const_subst_lists := cp.const_subst_lists,
             const_types := cp.const_types, unfolded := cp.unfolded, rules := cp.rules,
             infer := cp.infer, types := cp.types, checked := cp.checked,
-            string_types := cp.string_types, props := cp.props, closed := cp.closed,
+            props := cp.props, closed := cp.closed,
             equal := cp.equal, unequal := cp.unequal, incongruent := cp.incongruent },
           local_infer := cp.local_infer, local_eval := cp.local_eval,
           local_values := cp.local_values }).LvlsReads l us := by
@@ -721,10 +719,6 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           obtain ⟨x, y, a0, b0, h0, ha0, hb0, h1⟩ := hinv0.cache.equal idx tbl htbl k u hk
           exact ⟨x, y, a0, b0, h0, ha0.mono hx02, hb0.mono hx02,
             by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hb0]; exact ConversionEvidence.mono_locals hpost1.ghost.locals h1⟩
-        stringTypes := fun e sc t0 hlk => by
-          rw [hcpStr] at hlk
-          obtain ⟨n, τ, hkn, hτEq, hτ, h1, h2, h3⟩ := hinv0.cache.stringTypes e sc t0 hlk
-          exact ⟨n, τ, hkn, hτEq, hτ.mono hx02, h1, (hpost1.ghost.valOrigin hτ).trans h2, h3.mono hpost1.ghost.locals hpost1.ghost.scopes⟩
         insts := fun k u hk => False.elim (hinstEmpty k u hk)
         sorts := hinv0.cache.sorts.mono hx02 (fun _ _ hk => hcpSorts ▸ hk)
         sortsOrigin := hinv0.cache.sortsOrigin_mono hpost1.ghost (fun _ _ hk => hcpSorts ▸ hk)
