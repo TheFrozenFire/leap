@@ -166,3 +166,5 @@ Leap.DoControlResult
 Leap.DoElemResult
 Lean.Elab.InfoTree as InfoTree
 Lean.Elab.InfoState as InfoState
+Lean.Option as LeanOption
+Leap.LakeSetup
