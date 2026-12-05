@@ -4,7 +4,7 @@ This is the module and artifact restriction of the [kernel end statement](kernel
 
 ## Alphabet and observations
 
-Extend the session alphabet with fresh root creation, the module registry, ownership, ordinary and root view entry, routing and inspection, and the four public artifact operations. The view operations are `name_native_module`, `base_modules`, `base_owner`, `declaration_identity`, `enter_module`, `enter_root_view`, `visible_constant`, `declaration_name`, `declared`, `display_name`, `repeated` and `view_generation` (parse/views.rs). Lift session inspections, checking-memory release, the three queries, typed submission and all three checkpoint operations into a view. Keep the receiver ID, original arguments, observation of the returned value or error, and token ownership from the public ABI. Import from caller-supplied bytes is in scope on either kind of input. Image I/O, mapped loads, freeze/thaw and the NDJSON reader enter with their own alphabets. The initial states for this restriction are the empty host, then any number of fresh input allocations. The image extension can also supply the physical and semantic acquisition conclusions at a loaded input.
+At the public API pin `574a24aeff`, extend the session alphabet with fresh root creation, native module naming, root view entry and the four public artifact operations. A non-root input enters a module through the opening of a native artifact for writing or replay. The view operations are `name_native_module`, `enter_root_view`, `visible_constant`, `declaration_name`, `declared`, `display_name`, `repeated` and `view_generation` (parse/views.rs). Lift session inspections, checking-memory release, the three queries, typed submission and all three checkpoint operations into a view. Keep the receiver ID, original arguments, observation of the returned value or error, and token ownership from the public ABI. Import from caller-supplied bytes is in scope on either kind of input. Image I/O, mapped loads, freeze/thaw and the NDJSON reader enter with their own alphabets. The initial states for this restriction are the empty host, then any number of fresh input allocations. The image extension can also supply the physical and semantic acquisition conclusions at a loaded input.
 
 Use the section cases of the predicate below. `ModuleCall` is the union above. `observations`, `Plans`, `RootAssignment`, `RootPremises`, `PhysicalAt`, `WorldFamily` and `FamilyOK` are the §4.1–4.2 objects restricted to this alphabet. This transcription extends the inductives in E/Calls and E/Journal. Their versions at `835d327e5a` omit artifact returns, products, acquisitions and the imported-history constructor.
 
@@ -449,19 +449,9 @@ structure ModuleArg where
   imports : List (U32 × Digest)
   partialAxioms : List (U32 × U32)
 
-inductive IdentityNamespace where
-  | native (name : String)
-  | localIndex (index : U32)
-
 inductive ModuleOp : Type → Type where
   | newRoot (threads : NonZeroUsize) : ModuleOp InputId
   | nameNative (i : InputId) (m : U32) (s : String) : ModuleOp (KR Unit)
-  | declarationIdentity (i : InputId) (key : U32) :
-      ModuleOp (Option (IdentityNamespace × U32))
-  | baseModules (i : InputId) (ms : List (String × List U32)) : ModuleOp (KR Unit)
-  | baseOwner (i : InputId) (key m : U32) : ModuleOp (KR Unit)
-  | enterModule (i : InputId) (m : U32) (s : String) (parents : List U32) :
-      ModuleOp (KR Unit)
   | enterRootView (i : InputId) (m : U32) (s : String) (parents : List U32)
       (mask : List (U32 × U32)) : ModuleOp (KR Unit)
   | beginArtifact (i : InputId) (m : ModuleArg) : ModuleOp (KR TokenId)
@@ -472,13 +462,13 @@ inductive ModuleOp : Type → Type where
       ModuleOp (KR Provenance)
 ~~~
 
-The artifact token ID denotes one caller-owned compound handle carrying the module and publication checkpoint and its toolchain. Internally identify the ordered mark slots by their common creation event. An unsuccessful use can consume the compound handle while leaving both marks live. Keep the handle store separate from the input's mark stack. In `StepPinned`, `newRoot` calls `Input::new_root` and inserts the returned allocation. For the six registry, identity and entry cases call respectively `name_native_module`, `declaration_identity`, `base_modules`, `base_owner`, `enter_module`, `enter_root_view`. For the last four call `begin_module_artifact`, `commit_module_artifact`, `rollback_module_artifact`, `import_module_artifact`. Resolve the receiver and any owned arguments at the pre-state. Record the exact outer normal return, its inner verdict where applicable, the successor receiver and the projected ABI value at that event. Frame the other live inputs. The wrappers of commit and import bind the supplied bytes or returned bytes to the actual section hash. The existing six view-sensitive inspection and naming cases now call their existing functions at arbitrary captures.
+The artifact token ID denotes one caller-owned compound handle carrying the module and publication checkpoint and its toolchain. Internally identify the ordered mark slots by their common creation event. An unsuccessful use can consume the compound handle while leaving both marks live. Keep the handle store separate from the input's mark stack. In `StepPinned`, `newRoot` calls `Input::new_root` and inserts the returned allocation. The naming and root-entry cases call `name_native_module` and `enter_root_view` respectively. For the last four call `begin_module_artifact`, `commit_module_artifact`, `rollback_module_artifact`, `import_module_artifact`. Resolve the receiver and any owned arguments at the pre-state. Record the exact outer normal return, its inner verdict where applicable, the successor receiver and the projected ABI value at that event. Frame the other live inputs. The wrappers of commit and import bind the supplied bytes or returned bytes to the actual section hash. The existing six view-sensitive inspection and naming cases now call their existing functions at arbitrary captures.
 
-Add to the host journal the native index/name bijection per input, the installed registry indexed by caller module index, current view and saved view marks, compound token ownership, and an event-indexed immutable section-product table. View entry under an ordinary mark changes the view on success. Its failure follows the physical cleanup of the attempted view. Registry calls and naming can change physical resolution and generations while preserving the ordered logical history. Ordinary checkpoint close/rollback handles view restoration using the actual saved mark. The immutable product table only gains a row on a returning successful artifact commit.
+Add to the host journal the native index/name bijection per input, the installed registry indexed by caller module index, current view and saved view marks, compound token ownership, and an event-indexed immutable section-product table. Root view entry under an ordinary mark changes the view on success. Its failure follows the physical cleanup of the attempted view. Registry calls and naming can change physical resolution and generations while preserving the ordered logical history. Ordinary checkpoint close/rollback handles view restoration using the actual saved mark. The immutable product table only gains a row on a returning successful artifact commit.
 
 For an event `e`, set `openingSettlement e := opens e ∧ (ok e.ret ∨ drained e.post)` for begin and import. The predicates are evaluated at the observed input and the actual module and byte arguments. `opens` is the preflight relation of §1.2 with the manifest-prefix parser above. On this settlement advance `H := promote H Q` and empty `Q` even if a later bind restores both temporary marks. On successful begin save outer then inner marks. On successful commit finalize the actual module suffix, pop both owned marks, record the installed registry row and emit the immutable product. On successful import append the imported-history node even for zero rows, record registry and byte acquisition, and retain the prior history as its predecessor. On errors read the surviving marks and owner IDs, applying the corresponding restoration in their actual order. A preflight refusal on an already drained receiver emits no opening settlement. The session fold continues to emit the boundary, current states and surviving saved-frame observations on each branch.
 
-The graph below restricts the end-statement call type to two summands. `Call` in the session summand is the signed session alphabet, including its inspections, naming, release and flag retrieval. A newly allocated host ID is the event index. The wrappers `allocate`, `readAt`, `mutateAt`, `makePair` and `movePair` apply the indicated fixed function to the actual arguments, require its recorded outer normal return, and compare the ABI projection and post-state. `readAt` preserves the receiver. `mutateAt` takes the returned mutable receiver even on an inner error. `makePair` stores a newly returned token and gives its ID only on success. `movePair` consumes the named caller handle on either verdict. All five apply the same host pre-call drops and frame other surviving inputs, handles and immutable products.
+The graph below restricts the end-statement call type to two summands. `Call` in the session summand is the signed session alphabet, including its inspections, naming, release and flag retrieval. A newly allocated host ID is the event index. The wrappers `allocate`, `mutateAt`, `makePair` and `movePair` apply the indicated fixed function to the actual arguments, require its recorded outer normal return, and compare the ABI projection and post-state. `mutateAt` takes the returned mutable receiver even on an inner error. `makePair` stores a newly returned token and gives its ID only on success. `movePair` consumes the named caller handle on either verdict. All four apply the same host pre-call drops and frame other surviving inputs, handles and immutable products.
 
 ~~~lean
 inductive EndCall where
@@ -495,10 +485,6 @@ def moduleGraph (b : BuildIdentity) (st : HostState) (ev : Event) : Prop :=
   | .session c => sessionGraph b st c ev
   | .moduleOp (.newRoot n) => allocate st ev Input.new_root n
   | .moduleOp (.nameNative i m s) => mutateAt st ev i Input.name_native_module (m,s)
-  | .moduleOp (.declarationIdentity i k) => readAt st ev i Input.declaration_identity k
-  | .moduleOp (.baseModules i ms) => mutateAt st ev i Input.base_modules ms
-  | .moduleOp (.baseOwner i k m) => mutateAt st ev i Input.base_owner (k,m)
-  | .moduleOp (.enterModule i m s ps) => mutateAt st ev i Input.enter_module (m,s,ps)
   | .moduleOp (.enterRootView i m s ps mask) => mutateAt st ev i Input.enter_root_view (m,s,ps,mask)
   | .moduleOp (.beginArtifact i m) => makePair st ev i Input.begin_module_artifact m
   | .moduleOp (.commitArtifact i tok m tag) =>
@@ -515,11 +501,7 @@ In the module case of `scan` apply this transition after host drops. Use `J` for
 advance(J, e) = match e.call, e.ret with
   newRoot _, i                         => J.allocate(i, root=true, fresh=e.index), []
   nameNative .., r                     => J.observeRegistry(e.post, r), []
-  declarationIdentity .., _            => J, []
-  baseModules .., r                    => J.observeRegistry(e.post, r), []
-  baseOwner .., r                      => J.observeOwners(e.post, r), []
-  enterModule .., r | enterRootView .., r
-                                       => J.observeView(e.post, r), []
+  enterRootView .., r                  => J.observeView(e.post, r), []
   beginArtifact .., r | importArtifact .., r =>
     let (K, extra) := if openingSettlement(e) then promoteWithObservation(J,H,Q) else (J,[])
     match e.call, r with
@@ -544,7 +526,6 @@ promoteAndCloseModule(J,e) = (consumePair(J,e))[H := J.H.appendSubmitted J.Q, Q 
 installRegistryAndClosePublication(K,e) = K[registry := reg(e.post), owners := owners(e.post), view := view(e.post), frames := K.frames.dropLast]
 publish(K,e,product) = K[products[e.index] := (product,producingCutAtInnerClose e)]
 observeRegistry(J,z,r) = J[registry := reg(z), view := view(z)]
-observeOwners(J,z,r) = J[owners := owners(z), view := view(z)]
 observeView(J,z,r) = J[view := view(z), registry := reg(z), owners := owners(z)]
 ~~~
 
@@ -587,7 +568,7 @@ def QueryPostAt (D : ModuleDiagram) (o : QueryObs) : Prop :=
   | _, _ => queryFrame o
 ~~~
 
-The first telescope is used on both sides of defeq. The answer's cells are the returned arena cells. If `answerCapture` tests all returned constants against current visibility, the `x : T` case in the refinement makes the unrestricted `infer` conclusion fail under caller ownership. The visible-only corollary assumes the signed closure of owned bindings. An unrestricted answer table that routes a returned reference to its older introducing occurrence needs its own readback-to-capture theorem. These two possibilities are still part of the output-capture decision.
+Both sides of defeq use the first telescope. For an unrestricted answer, read the returned cells in the full world of the settled cut. The readback proof must relate each returned reference at `answerCapture` to its introducing occurrence through the actual placement, including when a display has several copies. The visible-only corollary of §4.1 also requires closure of the returned syntax under the captured view. For image-less inputs the explicit dependencies of a visible owned ordinary row are visible by registration and transitive import closure, including in a root view that selects a subset of imports. The remaining closure obligations are implicit dependencies, including literal support and quotient family members. The refinement gives the induction and the output-capture obligation.
 
 ## Evidence plans, external sources and replay
 
