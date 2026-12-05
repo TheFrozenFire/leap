@@ -312,4 +312,74 @@ theorem freeze_decls {input : Kernel.parse.Input} {budget : Usize}
     left
     exact hdecls
 
+/-- A packed base over `n` records reading through the cache `p`, as `Base::from_packed` builds one
+and `Base::share`/`Base::renew_pages` keep it. -/
+structure PackedAt {T : Type} (b : Kernel.storage.Base T) (n : Usize)
+    (p : _root_.storage.page_cache.Pages T) : Prop where
+  values : b.values = alloc.vec.Vec.new T
+  flat : ∃ f : Kernel.storage.Flat T, b.flat = some f ∧ f.prefix_len = n ∧ f.sealed_len = n ∧
+    f.tail = alloc.vec.Vec.new T ∧ f.pages = some p
+
+theorem slice_get_new (T : Type) (i : Usize) :
+    core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) (alloc.vec.Vec.new T).deref i =
+      Result.ok none := by
+  simp [core.slice.Slice.get, alloc.vec.Vec.deref, Slice.getElem?_Usize_eq, Slice.from_val]
+
+/-- A packed base reads record `i` from its cache within its records and nothing beyond. -/
+theorem base_get_packed {T : Type} {b : Kernel.storage.Base T} {n : Usize}
+    {p : _root_.storage.page_cache.Pages T} (hb : PackedAt b n p) (i : Usize) :
+    Kernel.storage.Base.get b i =
+      if i.val < n.val then (do let t ← _root_.storage.page_cache.Pages.get p i; Result.ok (some t))
+      else Result.ok none := by
+  obtain ⟨hv, f, hf, hpre, hseal, htail, hpg⟩ := hb
+  unfold Kernel.storage.Base.get Kernel.storage.Base.get_packed
+  rw [hv, hf]
+  simp only [slice_get_new, Std.bind_ok, core.option.Option.is_none, Option.isNone_some,
+    Bool.false_eq_true, if_false, core.option.Option.as_ref, hpre, hseal, htail, hpg]
+  by_cases hi : i.val < n.val
+  · rw [if_neg (by simp only [ge_iff_le, UScalar.le_equiv]; omega),
+      if_pos (by simp only [UScalar.lt_equiv]; omega), if_pos hi]
+  · rw [if_pos (by simp only [ge_iff_le, UScalar.le_equiv]; omega), if_neg hi]
+    simp [lift, Std.bind_ok, slice_get_new]
+
+theorem data_clone_eq (x : Kernel.flat.Data) :
+    Kernel.flat.Data.Insts.CoreCloneClone.clone x = Result.ok x := by
+  cases x <;> simp [Kernel.flat.Data.Insts.CoreCloneClone.clone, lift, alloc.sync.Arc.clone,
+    _root_.flat.Mapped.Insts.CoreCloneClone.clone, core.ops.range.Range.Insts.CoreCloneClone.clone,
+    core.clone.impls.CloneUsize.clone]
+
+/-- `share` keeps a packed base, reading through the cache the `share` closure returns. -/
+theorem share_packed {T : Type} {b b' : Kernel.storage.Base T} {n : Usize}
+    {p : _root_.storage.page_cache.Pages T} (hb : PackedAt b n p)
+    (h : Kernel.storage.Base.share b = Result.ok b') :
+    ∃ q, _root_.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
+        () p = Result.ok q ∧ PackedAt b' n q := by
+  obtain ⟨hv, f, hf, hpre, hseal, htail, hpg⟩ := hb
+  unfold Kernel.storage.Base.share at h
+  rw [hv, hf] at h
+  simp only [alloc.vec.Vec.is_empty, Std.bind_ok, massert, htail, core.option.Option.as_ref, hpg,
+    core.option.Option.map] at h
+  simp only [show (alloc.vec.Vec.new T).val.isEmpty = true from rfl, ite_true, Std.bind_ok] at h
+  obtain ⟨_, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+  obtain ⟨v, -, h3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h2
+  obtain ⟨o1, ho1, h4⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h3
+  obtain ⟨q, hq, ho1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ho1
+  cases Result.ok_injective ho1
+  cases Result.ok_injective h4
+  exact ⟨q, hq, rfl, _, rfl, hpre, hseal, rfl, rfl⟩
+
+/-- `renew_pages` keeps a packed base, reading through the cache `renewed` returns. -/
+theorem renew_packed {T : Type} {b b' : Kernel.storage.Base T} {n : Usize}
+    {p : _root_.storage.page_cache.Pages T} (hb : PackedAt b n p)
+    (h : Kernel.storage.Base.renew_pages b = Result.ok b') :
+    ∃ q, _root_.storage.page_cache.Pages.renewed p = Result.ok q ∧ PackedAt b' n q := by
+  obtain ⟨hv, f, hf, hpre, hseal, htail, hpg⟩ := hb
+  unfold Kernel.storage.Base.renew_pages at h
+  rw [hf] at h
+  simp only [hpg] at h
+  obtain ⟨q, hq, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h1
+  exact ⟨q, hq, hv, _, rfl, hpre, hseal, htail, rfl⟩
+
 end Leap.Image
