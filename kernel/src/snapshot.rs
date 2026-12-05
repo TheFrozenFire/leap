@@ -230,7 +230,8 @@ pub struct Frozen {
     decls: Map<crate::term::Name, Arc<Decl>>,
     views: crate::parse::FrozenViews,
     count: usize,
-    /// The native verdicts of the operations declared, and the engine-known names they were checked with (`native`).
+    /// The native verdicts of the operations the view resolves, and the engine-known names they were checked with
+    /// (`native`).
     verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<crate::term::Name, bool>),
 }
 
@@ -254,12 +255,13 @@ fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Er
     if t.scope.nodes.leased() || t.scope.meta.leased() || t.u.levels.leased() || t.u.map.leased() || input.env.held() {
         return Err((io::Error::other("freezing an input that a fork or a checking family holds"), input));
     }
-    // The native verdicts of the operations declared, those the input's stores hold and the rest checked now, for
-    // every input thawed from the base to start with.
+    // The native verdicts of the operations the view resolves, those the input's stores hold and the rest checked
+    // now, for every input thawed from the base to start with.
     let context = input.context();
     let known = context.known();
     let mut verdicts = input.pooled_verdicts(known);
-    crate::native::record(&mut input.t, &input.env, &context, &mut verdicts);
+    let operations = input.visible_operations();
+    crate::native::record(&mut input.t, &input.env, &context, &mut verdicts, &operations);
     let held = || io::Error::other("freezing an input that a fork or a checking family holds");
     let Some(nodes) = input.t.scope.nodes.seal_shared() else { return Err((held(), input)) };
     let Some(meta) = input.t.scope.meta.seal_shared() else { return Err((held(), input)) };
