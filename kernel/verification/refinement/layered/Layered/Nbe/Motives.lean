@@ -2,6 +2,8 @@ import Layered.Nbe.CTermNames
 import LeapRefinement.EndStatement.Syntax
 import Metalean.Typing.Defs
 import Metalean.Checker.Value.Val
+import Layered.Nbe.CellViews
+import SessionTheory.Rows
 
 /-!
 # Layered Soundness Motives for `Derives`
@@ -751,11 +753,7 @@ def RowReadsAsC (L : LogicalWorld) (d : DeclInfo) (occ : Occurrence) : Prop :=
         (rec = false →
           ι.nnested = 0 ∧
           ∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')), (ι.ctors s' c).nrecFields = 0) ∧
-        (∀ (c : Fin (ι.nctors sSort)),
-          (dec.ctorPerm (.inl sSort) c).TeleMatch
-            ((((L.E.get η).block.ctors sSort c).fieldTele (L.E.get η).block η Level.param .var).castEnd
-              (Nat.add_assoc ..))
-            (dec.srcFields (.inl sSort) c)) ∧
+        (∀ (c : Fin (ι.nctors sSort)), Leap.SessionTheory.RowFieldExchange L.E η dec (.inl sSort) c) ∧
         ((L.E.get η).block.level ≠ .zero →
           (∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')) (f : Fin (ι.ctors s' c).nfields),
             (((L.E.get η).block.ctors s' c).ordinary f).level ≤ (L.E.get η).block.level) ∧
@@ -778,13 +776,8 @@ def RowReadsAsC (L : LogicalWorld) (d : DeclInfo) (occ : Occurrence) : Prop :=
           (hi : IsEmpty (Fin (ι.nindices sSort))) →
           ∀ dec, L.B.indDecor η = some dec →
             ∃ (hEq : ι.nlevels = d.params.length),
-              let ret : Expr L.ζ ι.nlevels (ι.nparams + ι.allCtorArity (.inl sSort) c) :=
-                .ind η sSort Level.param (fun p => .var ⟨p.val, by omega⟩) hi.elim
-              ty₀ = hEq ▸ ((L.E.get η).block.params ++ dec.srcFields (.inl sSort) c).pi ret ∧
-              ∀ (f : Nat) (_ : f < ι.allCtorArity (.inl sSort) c) (b : Std.U32),
-                PiBodyAt L.nodes d.ty (ι.nparams + f) b →
-                SrcFieldUsed dec sSort c f →
-                ¬ NodesAvoids L.nodes b 0)) ∧
+              Leap.SessionTheory.WrittenCtorTele Layered.Session.index L.E η (Layered.Session.tableT L.B)
+                (Layered.Session.nodesV L.nodes) d.ty sSort c hi dec (hEq ▸ ty₀))) ∧
     (∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
       ∃ (ι : IndSig) (η : Head L.ζ (.inductive ι)) (sSort : ι.SortIdx)
         (dec : IndBlockDecor L.E η) (occInd : Occurrence)

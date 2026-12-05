@@ -1,4 +1,5 @@
 import Layered.Session.Agree
+import Layered.Nbe.NodeBridge
 
 /-!
 # Signed and pure readings
@@ -13,31 +14,9 @@ open Metalean Metalean.Checker.Value Layered.Nbe
 
 namespace Layered.Session
 
-/-- The view of a node cell function. -/
-def nodesV (nodes : Nat → Option expr_ast.Node) : Nat → Option (NodeView U32) := fun i => (nodes i).map nodeV
-
-/-- The view of a level cell function. -/
-def levelsV (levels : Nat → Option level_ast.Univ) : Nat → Option (LevelView U32) := fun i => (levels i).map levelV
-
 theorem nodesV_av (a : CapturedArenas) : nodesV a.nodes = (av a).node := rfl
 
 theorem levelsV_av (a : CapturedArenas) : levelsV a.levels = (av a).level := rfl
-
-theorem nodesV_of {nodes : Nat → Option expr_ast.Node} {i : Nat} {X : expr_ast.Node} (h : nodes i = some X) :
-    nodesV nodes i = some (nodeV X) := by
-  simp [nodesV, h]
-
-theorem levelsV_of {levels : Nat → Option level_ast.Univ} {i : Nat} {X : level_ast.Univ} (h : levels i = some X) :
-    levelsV levels i = some (levelV X) := by
-  simp [levelsV, h]
-
-theorem nodesV_inv {nodes : Nat → Option expr_ast.Node} {i : Nat} {X : NodeView U32} (h : nodesV nodes i = some X) :
-    ∃ Y, nodes i = some Y ∧ nodeV Y = X :=
-  Option.map_eq_some_iff.mp h
-
-theorem levelsV_inv {levels : Nat → Option level_ast.Univ} {i : Nat} {X : LevelView U32}
-    (h : levelsV levels i = some X) : ∃ Y, levels i = some Y ∧ levelV Y = X :=
-  Option.map_eq_some_iff.mp h
 
 /-! ### Tables -/
 

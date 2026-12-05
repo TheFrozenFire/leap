@@ -8,6 +8,8 @@ import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.NatOpEquations
 import LeapRefinement.EndStatement.Realizes
 import SessionTheory.HeadsMap
+import SessionTheory.Lift
+import Layered.Nbe.NodeBridge
 
 /-!
 # Physical-to-Logical Inductive Bridge (`InductiveBridge`)
@@ -7977,6 +7979,24 @@ private theorem perm_teleMatch_map {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) 
   have hj := hm j
   rw [tele_entry_map, tele_entry_map, ← Expr.map_rename, ← Expr.map_rename, ← Expr.map_rename, hj]
 
+/-- A checker table extension is a theory table extension of the same tables read at `U32`. -/
+theorem tableExt_tableT {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁}
+    {pre₀ : punitEnv.as ⟶ E₀.as} {pre₁ : punitEnv.as ⟶ E₁.as}
+    {B₀ : BindingTable E₀ pre₀} {B₁ : BindingTable E₁ pre₁} {stepPre : E₀.as ⟶ E₁.as}
+    (h : BindingTableExtends B₀ B₁ stepPre) :
+    Leap.SessionTheory.TableExt (Layered.Session.tableT B₀) (Layered.Session.tableT B₁) stepPre where
+  pre_sigs := h.pre_sigs
+  resolve_mono n occ hr := by
+    simp only [Layered.Session.tableT, Option.map_eq_some_iff] at hr ⊢
+    obtain ⟨o, ho, rfl⟩ := hr
+    exact ⟨o, h.resolve_mono n o ho, rfl⟩
+  coord_mono occ rc hc := h.coord_mono _ rc hc
+  support_mono sp occ hs := by
+    simp only [Layered.Session.tableT, Option.map_eq_some_iff] at hs ⊢
+    obtain ⟨o, ho, rfl⟩ := hs
+    exact ⟨o, h.support_mono sp o ho, rfl⟩
+  indDecor_mono η d hd := h.indDecor_mono η d hd
+
 /-- **Master `RowReadsAsC` Step-Lifting Theorem:** every existing declaration row reading in `L₀`
 lifts automatically across an environment extension `stepPre : L₀.E.as ⟶ L₁.E.as`,
 `BindingTableExtends`, and monotonic node/level arenas to `L₁`. -/
@@ -8030,8 +8050,7 @@ theorem rowReadsAsC_lift_step {L₀ L₁ : LogicalWorld}
       obtain ⟨occC, hresC, hcoC⟩ := hctors j hj
       exact ⟨occC, hext.resolve_mono _ _ hresC, hext.coord_mono _ _ hcoC⟩
     · intro c
-      have hm := perm_teleMatch_map stepPre.sigs (htm c)
-      simpa [IndBlockDecor.map, hblk, Inductive.map, Ctor.map, Ctor.fieldTele_map, Tele.map_castEnd] using hm
+      exact Leap.SessionTheory.rowFieldExchange_map stepPre (htm c)
     · intro hne0
       have hne0' : (L₀.E.get η).block.level ≠ .zero := by simpa [hblk, Inductive.map] using hne0
       obtain ⟨hord, hrecf⟩ := hnonprop hne0'
@@ -8051,18 +8070,20 @@ theorem rowReadsAsC_lift_step {L₀ L₁ : LogicalWorld}
       hext.resolve_mono _ _ hresInd, hext.coord_mono _ _ hcoInd, hnp, hnf, ?_⟩
     intro hl0 huniq hi dec₁ hdec₁
     obtain ⟨dec₀, hdec₀, rfl⟩ := hdecInj η dec₁ hdec₁
-    obtain ⟨hEq, htyEq, hnotav⟩ := hprop (by simpa [hblk, Inductive.map] using hl0) huniq hi dec₀ hdec₀
-    refine ⟨hEq, ?_, ?_⟩
-    · have hcast : ∀ {nl : Nat} (hE : ι.nlevels = nl) (e : Expr L₀.ζ ι.nlevels 0),
-          (hE ▸ e : Expr L₀.ζ nl 0).map stepPre.sigs = hE ▸ (e.map stepPre.sigs) := by
-        intro nl hE e; subst hE; rfl
-      rw [htyEq, hcast hEq, Ctx.map_pi, Ctx.map_append]
-      simp only [hblk, Inductive.map, IndBlockDecor.map, Expr.map]
-      congr 1; congr 1; congr 1; funext i; exact hi.elim i
-    · intro f hf b hpb hused hav1
-      obtain ⟨hpb0, _, _, hptb⟩ := piBodyAt_of_ext hnd htyP hpb
-      have hused0 := (srcFieldUsed_map_iff stepPre dec₀ sSort c f).mp hused
-      exact hnotav f hf b hpb0 hused0 (nodesAvoids_of_ext hnd hptb hav1)
+    obtain ⟨hEq, hwct⟩ := hprop (by simpa [hblk, Inductive.map] using hl0) huniq hi dec₀ hdec₀
+    refine ⟨hEq, ?_⟩
+    have hpt := Layered.Session.projTele_tableT htyP
+    have key : ∀ (n : Nat) (h' : ι.nlevels = n) (e : Expr L₀.ζ n 0),
+        Leap.SessionTheory.WrittenCtorTele Layered.Session.index L₀.E η (Layered.Session.tableT L₀.B)
+          (Layered.Session.nodesV L₀.nodes) d.ty sSort c hi dec₀ (h' ▸ e : Expr L₀.ζ ι.nlevels 0) →
+        Leap.SessionTheory.WrittenCtorTele Layered.Session.index L₁.E (η.map stepPre.sigs)
+          (Layered.Session.tableT L₁.B) (Layered.Session.nodesV L₁.nodes) d.ty sSort c hi (dec₀.map stepPre)
+          (h' ▸ e.map stepPre.sigs : Expr L₁.ζ ι.nlevels 0) := by
+      intro n h' e hw
+      subst h'
+      exact Leap.SessionTheory.writtenCtorTele_lift Layered.Session.index (tableExt_tableT hext)
+        (Layered.Session.nodesV_mono hnd) hpt hw
+    exact key _ hEq ty₀ hwct
   · -- Recursor row
     intro np ni nm nmin rules k ind hk
     obtain ⟨ι, η, sSort, dec, occInd, hpsLen, rfl, hdec, hresInd, hcoInd, hnp, hni, hnm, hnmin,
@@ -8810,11 +8831,7 @@ theorem rowReadsAsC_new_inductive {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig
     (hco : B₁.coord occ = some (.ind .here sSort))
     (hdec : ∃ dec : IndBlockDecor (E₀.snoc (.inductive I)) .here,
       B₁.indDecor .here = some dec ∧
-      (∀ c : Fin (ι.nctors sSort),
-        (dec.ctorPerm (.inl sSort) c).TeleMatch
-          (((((E₀.snoc (.inductive I)).get .here).block.ctors sSort c).fieldTele
-            ((E₀.snoc (.inductive I)).get .here).block .here Level.param .var).castEnd (Nat.add_assoc ..))
-          (dec.srcFields (.inl sSort) c)))
+      (∀ c : Fin (ι.nctors sSort), Leap.SessionTheory.RowFieldExchange (E₀.snoc (.inductive I)) .here dec (.inl sSort) c))
     (hArity : np.val = ι.nparams ∧ ni.val = ι.nindices sSort ∧ all.val.length = ι.nsorts)
     (hCtors : ∃ hct : ctors.val.length = ι.nctors sSort,
       ∀ (j : Nat) (hj : j < ctors.val.length),
@@ -8903,13 +8920,8 @@ theorem rowReadsAsC_new_constructor {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndS
       (hi : IsEmpty (Fin (ι.nindices sSort))) →
       ∀ dec, B₁.indDecor .here = some dec →
         ∃ (hEq : ι.nlevels = d.params.length),
-          let ret : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + ι.allCtorArity (.inl sSort) c) :=
-            .ind .here sSort Level.param (fun p => .var ⟨p.val, by omega⟩) hi.elim
-          ty₀ = hEq ▸ (((E₀.snoc (.inductive I)).get .here).block.params ++ dec.srcFields (.inl sSort) c).pi ret ∧
-          ∀ (f : Nat) (_ : f < ι.allCtorArity (.inl sSort) c) (b : U32),
-            PiBodyAt nodes₁ d.ty (ι.nparams + f) b →
-            SrcFieldUsed dec sSort c f →
-            ¬ NodesAvoids nodes₁ b 0)
+          Leap.SessionTheory.WrittenCtorTele Layered.Session.index (E₀.snoc (.inductive I)) .here
+            (Layered.Session.tableT B₁) (Layered.Session.nodesV nodes₁) d.ty sSort c hi dec (hEq ▸ ty₀))
     (htyD : ExprDenotes (E₀.snoc (.inductive I)) .all B₁ nodes₁ srcLevels₁ d.params hnd .nil (fun _ => none) d.ty ty₀)
     (htyP : ExprProjTeleOK (E₀.snoc (.inductive I)) B₁ nodes₁ d.ty ty₀)
     (htyTy : (E₀.snoc (.inductive I))[.nil] ⊢ ty₀ : .sort u) :
