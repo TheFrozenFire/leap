@@ -1920,14 +1920,19 @@ theorem inductive_generate_inner_of_front
       List.Forall₂ (fun l p => arenaCell ck1.en.t.u.levels l.val = some (.Param p)) levels.val i0.d.params.val ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-      (∀ S, NamesFresh (staticWorld inp2.t inp2.env inp2.context inp2.context.known) S → (∀ ind ∈ inds.val, RawNamed inp2.t.scope.nodes ind.d.ty S) →
-        ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
+      (∀ S, NamesFresh (engineWorld ck1.en) S →
+        (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+        ∀ (s : Fin inds.val.length),
+        ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
           FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
-            (inds.val[s]'hs).d.ty i0.params.val xs ul ∧
+            (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
           (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
           ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
-            (decide (s = 0)) i0.params.val k (xs[k]'hk)) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
+            (decide (s.val = 0)) i0.params.val k (xs[k]'hk)) ∧
+      (∀ (s : Fin inds.val.length),
+        ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) ∧
+      GadgetsInv ck1.en.t rows ck1.gadgets ∧
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
@@ -4315,14 +4320,19 @@ theorem inductive_add_typed_metalean_sound
       List.Forall₂ (fun l p => arenaCell ck1.en.t.u.levels l.val = some (.Param p)) levels.val i0.d.params.val ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-      (∀ S, NamesFresh (staticWorld inp2.t inp2.env inp2.context inp2.context.known) S → (∀ ind ∈ inds.val, RawNamed inp2.t.scope.nodes ind.d.ty S) →
-        ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
+      (∀ S, NamesFresh (engineWorld ck1.en) S →
+        (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+        ∀ (s : Fin inds.val.length),
+        ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
           FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
-            (inds.val[s]'hs).d.ty i0.params.val xs ul ∧
+            (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
           (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
           ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
-            (decide (s = 0)) i0.params.val k (xs[k]'hk)) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
+            (decide (s.val = 0)) i0.params.val k (xs[k]'hk)) ∧
+      (∀ (s : Fin inds.val.length),
+        ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) ∧
+      GadgetsInv ck1.en.t rows ck1.gadgets ∧
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
