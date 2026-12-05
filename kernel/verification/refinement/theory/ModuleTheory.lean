@@ -28,6 +28,7 @@ public import ModuleTheory.Monotone
 public import ModuleTheory.Morphism
 public import ModuleTheory.Placement
 public import ModuleTheory.PresentationTransport
+public import ModuleTheory.Queries
 public import ModuleTheory.Quotients
 public import ModuleTheory.QuotientStep
 public import ModuleTheory.QuotTransport
