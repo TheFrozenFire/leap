@@ -32,7 +32,7 @@ elab/lean-rt/src/tasks/mod.rs	47	58
 elab/lean-rt/src/tasks/sync.rs	3	5
 elab/lean-rt/src/typed.rs	19	10
 elab/lean-rt/src/verified.rs	8	5
-elab/lean-rt/src/view.rs	73	67
+elab/lean-rt/src/view.rs	77	72
 elab/src/artifact.rs	3	0
 elab/src/build/cache.rs	3	0
 elab/src/build/checkpoint.rs	5	0
@@ -49,7 +49,7 @@ elab/src/elab/lean_meta/boundary.rs	12	57
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	1	0
 elab/src/elab/lean_meta/do_handlers.rs	0	2
-elab/src/elab/lean_meta/env.rs	372	860
+elab/src/elab/lean_meta/env.rs	351	845
 elab/src/elab/lean_meta/env/async_consts.rs	12	15
 elab/src/elab/lean_meta/env/compiler.rs	33	96
 elab/src/elab/lean_meta/env/lifetimes.rs	13	18
