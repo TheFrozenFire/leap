@@ -272,7 +272,7 @@ impl<C: Core> Elab<C> {
                 if let Some(r) = reference {
                     m.set_ref(&r);
                 }
-                Err(crate::meta::Ex::Error(m))
+                Err(crate::meta::Ex::error(m))
             }
             r => r,
         }

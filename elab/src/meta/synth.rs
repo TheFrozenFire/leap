@@ -363,7 +363,7 @@ impl Meta {
             let mut nargs = args.to_vec();
             for i in 0..nargs.len() {
                 ct = self.whnf(ct)?;
-                let E::Pi(_, _, d, b) = self.st.get(ct) else { return Err(Ex::Error("type class resolution failed, insufficient number of arguments".into())) };
+                let E::Pi(_, _, d, b) = self.st.get(ct) else { return Err(Ex::error("type class resolution failed, insufficient number of arguments".into())) };
                 if outs.contains(&(i as u32)) {
                     nargs[i] = self.new_mvar(d, MKind::Natural);
                 }
@@ -864,7 +864,7 @@ impl Meta {
         let r = (|| {
             let (_, body) = self.forall_telescope_reducing(ty)?;
             let Some(class) = self.is_class(body)? else {
-                return Err(Ex::Error("type class instance expected".into()));
+                return Err(Ex::error("type class instance expected".into()));
             };
             let reducible_class_field = self.opts.reducible_class_field;
             let cands = match self.star_key(body).map(|key| (key, reducible_class_field)) {
@@ -936,7 +936,7 @@ impl Meta {
             Err(Ex::Error(m)) if runtime(self, &m) => {
                 let tail = format!("\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.", m.native_text());
                 self.hb.timeout = None;
-                Err(Ex::Error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)])))
+                Err(Ex::error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)])))
             }
             r => r,
         };
@@ -1396,7 +1396,8 @@ impl Meta {
                 self.assign(m, v);
                 Ok(true)
             }
-            Ok(None) | Err(Ex::Stuck) => Ok(false),
+            Ok(None) => Ok(false),
+            Err(ex) if ex.is_stuck() => Ok(false),
             Err(e) => Err(e),
         }
     }

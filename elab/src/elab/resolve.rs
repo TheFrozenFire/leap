@@ -285,7 +285,7 @@ impl<C: Core> Elab<C> {
 
     pub fn mk_const(&mut self, c: Name, explicit: &[Level]) -> R<Expr> {
         // `getConstVal`'s `throwUnknownConstant`.
-        let Some(ci) = self.m.find(c) else { return Err(crate::meta::Ex::Error(self.unknown_constant(c))) };
+        let Some(ci) = self.m.find(c) else { return Err(crate::meta::Ex::error(self.unknown_constant(c))) };
         let n = ci.lparams.len();
         if explicit.len() > n {
             return self.throw_msg(crate::md!["too many explicit universe levels for `", MsgData::Name(c), "`"]);
@@ -404,7 +404,7 @@ impl<C: Core> Elab<C> {
                         out.push((c, fs));
                     }
                 }
-                Err(ex @ Ex::Error(_)) if !ex.is_runtime() => {
+                Err(ex) if ex.is_error() => {
                     let Ex::Error(cause) = ex else { unreachable!() };
                     let reference = self.get_ref().clone();
                     let message = self.msg(crate::md![

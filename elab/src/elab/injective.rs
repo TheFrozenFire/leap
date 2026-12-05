@@ -66,7 +66,7 @@ impl<C: Core> Elab<C> {
     /// `mkInjectiveTheoremTypeCore?` up to the statement: the locals pushed (the caller restores the context);
     /// `None` when no field is equated.
     fn inj_shape(&mut self, c: Name, use_eq: bool) -> R<Option<InjShape>> {
-        let ci = self.m.find(c).cloned().ok_or_else(|| crate::meta::Ex::Error("unknown constructor".into()))?;
+        let ci = self.m.find(c).cloned().ok_or_else(|| crate::meta::Ex::error("unknown constructor".into()))?;
         let Kind::Ctor { nparams, .. } = ci.kind else { return err("not a constructor") };
         let ty = self.elim_opt_param(ci.ty);
         let mut params = Vec::new();
@@ -320,7 +320,7 @@ impl<C: Core> Elab<C> {
     fn mk_injective_eq_theorem(&mut self, c: Name) -> R<Const> {
         let saved = self.m.lctx();
         let r = (|| {
-            let s = self.inj_shape(c, true)?.ok_or_else(|| crate::meta::Ex::Error("injectivity: no equated field".into()))?;
+            let s = self.inj_shape(c, true)?.ok_or_else(|| crate::meta::Ex::error("injectivity: no equated field".into()))?;
             let eq = self.mk_eq(s.lhs, s.rhs)?;
             let conj = self.mk_and(&s.eqs);
             let target = self.mk_eq(eq, conj)?;

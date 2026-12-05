@@ -455,7 +455,7 @@ impl<C: Core> Elab<C> {
         let s = self.save_elab();
         match f(self) {
             Ok(e) => Ok(Some(e)),
-            Err(Ex::Postpone) => {
+            Err(ex) if ex.is_postpone() => {
                 self.restore_elab(&s);
                 Ok(None)
             }
@@ -510,7 +510,7 @@ impl<C: Core> Elab<C> {
             Ok(msg)
         })?;
         if !self.err_to_sorry {
-            return Err(Ex::Error(msg));
+            return Err(Ex::error(msg));
         }
         self.log_at(reference, super::log::Severity::Error, msg)?;
         let dup = dec.dup;
@@ -852,7 +852,7 @@ impl<C: Core> Elab<C> {
         }
         let s = self.save_elab();
         match self.elab_do_elems(ctx, Rc::new(elems), dec.clone(), catch_postpone) {
-            Err(Ex::Postpone) if catch_postpone => {
+            Err(ex) if ex.is_postpone() && catch_postpone => {
                 self.restore_elab(&s);
                 let seq = seq.clone();
                 self.postpone_do(ctx, move |me, ctx| me.elab_do_seq(ctx, &seq, dec.clone(), true))
@@ -933,7 +933,7 @@ impl<C: Core> Elab<C> {
             crate::tactic_dump::do_term(self, &stx, expected, value);
         }
         match result {
-            Err(Ex::Postpone) if catch_postpone => {
+            Err(ex) if ex.is_postpone() && catch_postpone => {
                 self.restore_elab(&s);
                 let scope = self.command_scope;
                 self.postpone_do(ctx, move |me, ctx| {

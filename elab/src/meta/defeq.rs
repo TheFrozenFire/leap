@@ -1262,7 +1262,7 @@ impl Meta {
             if !matches!(self.st.get(t), E::Pi(..)) {
                 t = self.whnf(t)?;
             }
-            let E::Pi(_, _, _, b) = self.st.get(t) else { return Err(Ex::Error("function expected".into())) };
+            let E::Pi(_, _, _, b) = self.st.get(t) else { return Err(Ex::error("function expected".into())) };
             t = self.st.instantiate1(b, a);
         }
         Ok(t)
@@ -1292,7 +1292,7 @@ impl Meta {
                         None => self.infer(f)?,
                     };
                     let fty = self.whnf(fty)?;
-                    let E::Pi(_, _, d, b) = self.st.get(fty) else { return Err(Ex::Error("function expected".into())) };
+                    let E::Pi(_, _, d, b) = self.st.get(fty) else { return Err(Ex::error("function expected".into())) };
                     let at = self.infer(a)?;
                     if !self.is_def_eq(d, at)? {
                         // `throwAppTypeMismatch` of the partial application and the argument.
@@ -1302,7 +1302,7 @@ impl Meta {
                         // In the local context it was thrown in, as `throwError`'s `addMessageContext` captures it.
                         let ctx = super::projection::DiagnosticReader::capture(self);
                         let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
-                        return Err(Ex::Error(super::ErrMsg::from("Application type mismatch".to_string()).with_structure(data)));
+                        return Err(Ex::error(super::ErrMsg::from("Application type mismatch".to_string()).with_structure(data)));
                     }
                     // `checkApp` infers each partial application's type, which `instantiateBetaRevRange` beta-reduces
                     // where an argument lands at an application's head.
@@ -1315,13 +1315,13 @@ impl Meta {
                 let n = self.st.lv.list_get(us).len();
                 match self.find(c) {
                     Some(k) if k.lparams.len() == n => Ok(()),
-                    Some(_) => Err(Ex::Error("incorrect number of universe levels".into())),
+                    Some(_) => Err(Ex::error("incorrect number of universe levels".into())),
                     None => {
                         let text = format!("Unknown constant `{}`", self.st.names.display(c));
                         let msg = super::Msg::Throw { lean: super::LeanThrow::UnknownConstant(c), args: Vec::new() };
                         let ctx = super::projection::DiagnosticReader::capture(self);
                         let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
-                        Err(Ex::Error(super::ErrMsg::from(text).with_structure(data)))
+                        Err(Ex::error(super::ErrMsg::from(text).with_structure(data)))
                     }
                 }
             }
@@ -1332,7 +1332,7 @@ impl Meta {
                 let xt = self.whnf(xt)?;
                 let pt = self.infer(e)?;
                 if self.is_prop(xt)? && !self.is_prop(pt)? {
-                    return Err(Ex::Error("invalid projection".into()));
+                    return Err(Ex::error("invalid projection".into()));
                 }
                 Ok(())
             }
@@ -1383,7 +1383,7 @@ impl Meta {
             if let Some(value) = value {
                 let vt = self.infer(value)?;
                 if !self.is_def_eq(ty, vt)? {
-                    return Err(Ex::Error("let declaration type mismatch".into()));
+                    return Err(Ex::error("let declaration type mismatch".into()));
                 }
                 self.check_go(value, &mut seen)?;
             }
@@ -1692,7 +1692,7 @@ impl Meta {
                 LB::False => return Ok(LB::False),
                 LB::Undef => {
                     if self.cfg.stuck_ex {
-                        return Err(Ex::Stuck);
+                        return Err(Ex::stuck());
                     }
                     return Ok(LB::False);
                 }
@@ -2598,7 +2598,7 @@ impl Meta {
                 return Ok(Some(self.instantiate_mvars(e)));
             }
             if self.cfg.stuck_ex && self.mvars[m as usize].depth < self.depth {
-                return Err(Ex::Stuck);
+                return Err(Ex::stuck());
             }
         }
         Ok(None)
@@ -2637,7 +2637,7 @@ impl Meta {
         let saved = self.save();
         let r = match self.on_failure(t, s) {
             Ok(b) => Some(b),
-            Err(Ex::Stuck) => {
+            Err(ex) if ex.is_stuck() => {
                 self.restore(saved);
                 None
             }
@@ -2650,7 +2650,7 @@ impl Meta {
             return Ok(true);
         }
         if r.is_none() {
-            return Err(Ex::Stuck);
+            return Err(Ex::stuck());
         }
         Ok(false)
     }

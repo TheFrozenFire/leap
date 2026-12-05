@@ -283,7 +283,7 @@ impl<C: Core> Elab<C> {
         let made = match &r {
             Ok(x) => mk(self, x),
             // An elaborator that does not take the syntax leaves no node: Lean restores the state it began with.
-            Err(crate::meta::Ex::UnsupportedSyntax) => {
+            Err(ex) if ex.is_unsupported_syntax() => {
                 self.pop_info_frame();
                 return r;
             }
@@ -370,7 +370,7 @@ impl<C: Core> Elab<C> {
         let c = if matches!(c, Context::Command) && self.info_readers > 0 {
             match self.lean_meta_command_info_context() {
                 Some(Ok(context)) => Context::SavedCommand(context),
-                Some(Err(m)) => return Err(crate::meta::Ex::Error(m.into())),
+                Some(Err(m)) => return Err(crate::meta::Ex::error(m.into())),
                 None => c,
             }
         } else {
@@ -446,7 +446,7 @@ impl<C: Core> Elab<C> {
                 if let Some(reference) = reference {
                     msg.set_ref(&reference);
                 }
-                Err(Ex::Error(msg))
+                Err(Ex::error(msg))
             }
             r => r,
         }

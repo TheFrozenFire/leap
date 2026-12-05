@@ -189,7 +189,7 @@ impl<C: Core> Elab<C> {
 
     /// `throwError data`.
     pub(crate) fn throw_msg<T>(&mut self, data: crate::meta::msg_data::MsgData) -> R<T> {
-        Err(Ex::Error(self.msg(data)))
+        Err(Ex::error(self.msg(data)))
     }
 
     /// `throwNamedError name data`.
@@ -214,7 +214,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `throwFailedToSynthesize`, including its diagnostics hint.
     pub(crate) fn throw_failed_to_synthesize<T>(&mut self, ty: crate::expr::Expr) -> R<T> {
         let message = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::FailedToSynthesize, args: vec![ty] };
-        Err(Ex::Error(self.structured_message("failed to synthesize an instance".into(), message)))
+        Err(Ex::error(self.structured_message("failed to synthesize an instance".into(), message)))
     }
 
     pub(crate) fn has_errors(&mut self) -> R<bool> {
@@ -224,7 +224,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `throwMVarError`: after an earlier error the term aborts without another diagnostic.
     pub(crate) fn throw_mvar_error<T>(&mut self, data: crate::meta::msg_data::MsgData) -> R<T> {
         if self.has_errors()? {
-            return Err(Ex::AbortTerm);
+            return Err(Ex::abort_term());
         }
         self.throw_msg(data)
     }
@@ -245,7 +245,9 @@ impl<C: Core> Elab<C> {
     pub(crate) fn log_exception(&mut self, ex: Ex) -> R<()> {
         let caught = match ex.into_caught() {
             Ok(caught) => caught,
-            Err(runtime) => Caught::Error(runtime.report()?),
+            // An interrupt goes on.
+            Err(runtime) if runtime.kind() == crate::meta::RuntimeLimit::Interrupt => return Err(runtime.into()),
+            Err(runtime) => runtime.report(),
         };
         let msg: MessageData = match caught {
             Caught::Abort | Caught::AbortTerm | Caught::AbortTactic => return Ok(()),
@@ -260,6 +262,19 @@ impl<C: Core> Elab<C> {
         };
         let reference = msg.reference().unwrap_or(self.get_ref()).clone();
         self.log_at(&reference, Severity::Error, msg)
+    }
+
+    /// The text of the exception `x` a command or declaration fails with, as a report shows it.
+    pub(crate) fn failure_text(&mut self, x: Ex) -> String {
+        match x.into_caught().unwrap_or_else(crate::meta::Runtime::report) {
+            Caught::Error(s) => self.error_text(&s).to_owned(),
+            Caught::Postpone => "postponed".to_string(),
+            Caught::Stuck => "stuck".to_string(),
+            Caught::Internal(ex) => ex.name,
+            Caught::UnsupportedSyntax => "unsupported syntax".to_string(),
+            Caught::AutoBound(n) => format!("Unknown identifier `{}`", self.m.st().names.display(n)),
+            Caught::Abort | Caught::AbortTerm | Caught::AbortTactic => self.logged_errors_message(),
+        }
     }
 
     /// A parse error of the file (`parseCommand`'s message) at `pos`, with the end of its range when it has one.
@@ -513,8 +528,8 @@ mod tests {
         assert_eq!(el.command_logged_errors(), ["discard"]);
         el.take_module_messages();
         el.restore_elab(&good);
-        el.log_exception(&Ex::Abort).unwrap();
-        el.log_exception(&Ex::AbortTactic).unwrap();
+        el.log_exception(&Ex::abort()).unwrap();
+        el.log_exception(&Ex::abort_tactic()).unwrap();
         assert_eq!(el.take_module_messages(), ["1:0: info: first", "1:0: warning: keep"]);
     }
 

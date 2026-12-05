@@ -210,11 +210,11 @@ impl<C: Core> Elab<C> {
         self.pending = saved_pending;
         self.m.set_lctx(saved_lctx);
         match r {
-            Ok(()) | Err(Ex::AbortTactic) => {
+            Err(ex) if !ex.is_abort_tactic() => Err(ex),
+            _ => {
                 self.prune(&mut goals);
                 Ok(goals)
             }
-            Err(ex) => Err(ex),
         }
     }
 
@@ -817,7 +817,7 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_first {
             let alts = stx.arg(1);
-            let Some((last, earlier)) = alts.args().split_last() else { return Err(Ex::UnsupportedSyntax) };
+            let Some((last, earlier)) = alts.args().split_last() else { return Err(Ex::unsupported_syntax()) };
             for alt in earlier {
                 if self.eval_tactic_alternative(&alt.arg(1), goals)? {
                     return Ok(());
@@ -940,7 +940,7 @@ impl<C: Core> Elab<C> {
                 // `case body =>%byTk with_annotate_state byTk (tacs)`, the `case` syntax at `by` (`withRef byTk`): the
                 // goal tagged `body`, untagged, closed by the tactics or admitted with their unsolved goals reported
                 // from `by` to the end of the tactics (`withCaseRef arr tac <| closeUsingOrAdmit`).
-                let i = self.find_tag(&main, body_id).ok_or_else(|| crate::meta::Ex::Error("Case tag `body` not found.".into()))?;
+                let i = self.find_tag(&main, body_id).ok_or_else(|| crate::meta::Ex::error("Case tag `body` not found.".into()))?;
                 let g = main.remove(i);
                 self.m.set_mvar_user_name(g, Name::ANON);
                 let (by_tk, tacs) = (decl.arg(4).arg(0), decl.arg(4).arg(1));
@@ -979,7 +979,7 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         match self.without_recover(|me| me.discarding(|me| me.eval_tactic(stx, goals))) {
             Ok(()) => Ok(true),
-            Err(ex) if ex.is_runtime() || matches!(&ex, Ex::Internal(e) if e.is_interrupt()) => Err(ex),
+            Err(ex) if ex.is_runtime() => Err(ex),
             Err(_) => {
                 self.restore_elab(&saved);
                 *goals = saved_goals;
@@ -1009,7 +1009,7 @@ impl<C: Core> Elab<C> {
         if let Err(e) = &r {
             // A gap in native coverage would otherwise surface only as a later, different failure.
             if self.trace
-                && let crate::meta::Ex::Error(msg) = e
+                && let Some(msg) = e.error_msg()
                 && let msg = self.error_text(msg)
                 && msg.contains("not supported")
             {
@@ -1049,7 +1049,7 @@ impl<C: Core> Elab<C> {
             }
         }
         if abort {
-            return Err(Ex::AbortTactic);
+            return Err(Ex::abort_tactic());
         }
         *goals = out;
         Ok(())
@@ -1594,7 +1594,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn tactic_error(&mut self, lean: crate::meta::LeanThrow, args: Vec<Expr>, text: String) -> Ex {
-        Ex::Error(self.structured_message(text, crate::meta::Msg::Throw { lean, args }))
+        Ex::error(self.structured_message(text, crate::meta::Msg::Throw { lean, args }))
     }
 
     /// Classify direct occurrences in the declared types. Each partition retains telescope order.
@@ -1670,9 +1670,9 @@ impl<C: Core> Elab<C> {
             let mut postponed = Vec::new();
             for mv in todo {
                 let ty = self.m.infer(mv)?;
-                let result = match self.m.synth_instance(ty) {
+                let result = match self.m.synth_instance(ty).or_else(|ex| if ex.is_stuck() { Ok(None) } else { Err(ex) }) {
                     Ok(Some(value)) => Ok(value),
-                    Ok(None) | Err(Ex::Stuck) => Err(self.tactic_error(crate::meta::LeanThrow::FailedToSynthesize,
+                    Ok(None) => Err(self.tactic_error(crate::meta::LeanThrow::FailedToSynthesize,
                         vec![ty], "failed to synthesize an instance".into())),
                     Err(ex) => Err(ex),
                 };
@@ -1799,7 +1799,7 @@ impl<C: Core> Elab<C> {
                 let fvar = self.m.st().fvar(x);
                 let text = "Type mismatch in the hypothesis annotation".into();
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, args: vec![fvar, original, annotated] };
-                return Err(Ex::Error(self.structured_message(text, msg)));
+                return Err(Ex::error(self.structured_message(text, msg)));
             }
             let annotated = self.m.instantiate_mvars(annotated);
             let mut holes = self.m.get_mvars(annotated);
@@ -2382,7 +2382,7 @@ impl<C: Core> Elab<C> {
             }
             let goal = self.m.st().mvar(g);
             let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AssumptionFailed, args: vec![goal] };
-            Err(Ex::Error(self.structured_message("Tactic `assumption` failed".into(), msg)))
+            Err(Ex::error(self.structured_message("Tactic `assumption` failed".into(), msg)))
         })();
         self.m.set_lctx(saved_ctx);
         result
@@ -2456,14 +2456,14 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn rewrite_error(&mut self, lean: crate::meta::LeanThrow, args: Vec<Expr>, text: String) -> Ex {
-        Ex::Error(self.structured_message(text, crate::meta::Msg::Throw { lean, args }))
+        Ex::error(self.structured_message(text, crate::meta::Msg::Throw { lean, args }))
     }
 
     /// Elaborate the rule in the target's context. Only holes created while elaborating this rule become goals.
     pub(super) fn elab_rewrite(&mut self, g: u32, e: Expr, rule: &Syntax, symm: bool, cfg: &RewriteConfig) -> R<(Expr, Expr, Goals)> {
         let mark = self.m.num_mvars() as u32;
         let term = self.elab_tactic_term(rule, None, Postpone::Yes)?;
-        if self.has_synthetic_sorry(term) { return Err(Ex::AbortTactic); }
+        if self.has_synthetic_sorry(term) { return Err(Ex::abort_tactic()); }
         if self.m.occurs_mvar(g, term) {
             return self.with_ref(rule, |me| {
                 let goal = me.m.st().mvar(g);
@@ -2471,9 +2471,9 @@ impl<C: Core> Elab<C> {
                 Err(me.rewrite_error(crate::meta::LeanThrow::TacticOccurs, vec![term, goal], text))
             });
         }
-        let (next, proof, mut goals) = self.rewrite_core(g, e, term, symm, cfg).map_err(|ex| match ex {
-            Ex::Error(msg) => Ex::Error(self.with_rewrite_diagnostic(msg, "Leap.withInstancesNote", &[e])),
-            other => other,
+        let (next, proof, mut goals) = self.rewrite_core(g, e, term, symm, cfg).map_err(|ex| match ex.into_error() {
+            Ok(msg) => Ex::error(self.with_rewrite_diagnostic(msg, "Leap.withInstancesNote", &[e])),
+            Err(other) => other,
         })?;
         goals.retain(|&m| m >= mark);
         Ok((next, proof, goals))
@@ -2533,9 +2533,9 @@ impl<C: Core> Elab<C> {
         let ety = self.m.infer(e)?;
         let a_name = self.m.n("_a");
         let motive = self.m.st().lam(a_name, BI::Default, alpha, abst);
-        self.m.with_transparency(T::All, |m| m.check(motive)).map_err(|ex| match ex {
-            Ex::Error(msg) => Ex::Error(self.with_rewrite_diagnostic(msg, "Leap.throwRewriteMotive", &[goal, motive])),
-            other => other,
+        self.m.with_transparency(T::All, |m| m.check(motive)).map_err(|ex| match ex.into_error() {
+            Ok(msg) => Ex::error(self.with_rewrite_diagnostic(msg, "Leap.throwRewriteMotive", &[goal, motive])),
+            Err(other) => other,
         })?;
         let saved = self.m.lctx();
         let a = self.m.push_local(a_name, alpha, None, BI::Default, false);
@@ -2861,9 +2861,9 @@ mod tactic_term_tests {
         assert!(el.err_to_sorry);
         let result: R<()> = el.run_term_elab(Postpone::No, |el| {
             assert!(!el.err_to_sorry);
-            Err(Ex::Abort)
+            Err(Ex::abort())
         });
-        assert!(matches!(result, Err(Ex::Abort)));
+        assert!(result.is_err_and(|ex| ex.is_abort()));
         assert!(el.err_to_sorry);
         el.tactic_recover = true;
 
@@ -2875,9 +2875,9 @@ mod tactic_term_tests {
                 Ok(())
             })?;
             assert!(!el.err_to_sorry);
-            Err(Ex::Abort)
+            Err(Ex::abort())
         });
-        assert!(matches!(result, Err(Ex::Abort)));
+        assert!(result.is_err_and(|ex| ex.is_abort()));
         assert!(el.tactic_recover && el.err_to_sorry);
 
         el.err_to_sorry = false;

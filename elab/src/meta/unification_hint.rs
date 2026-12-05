@@ -205,7 +205,8 @@ impl Meta {
             let ty = self.infer(inst)?;
             let value = match self.synth_instance(ty) {
                 Ok(Some(value)) => value,
-                Ok(None) | Err(Ex::Stuck) => return Ok(false),
+                Ok(None) => return Ok(false),
+                Err(ex) if ex.is_stuck() => return Ok(false),
                 Err(e) => return Err(e),
             };
             if !self.is_def_eq(inst, value)? {

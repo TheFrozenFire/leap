@@ -131,7 +131,7 @@ impl<C: Core> Elab<C> {
         let args = field.into_iter().chain([offending, ty]).collect();
         let msg = self.structured_message(text, Msg::Throw { lean: diagnostic, args });
         self.m.set_lctx(outer);
-        Err(crate::meta::Ex::Error(msg))
+        Err(crate::meta::Ex::error(msg))
     }
 
     /// Recover a predefinition body after reporting its unassigned universes. Substitution

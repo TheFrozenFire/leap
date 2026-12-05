@@ -2288,8 +2288,8 @@ impl<C: Core> Meta<C> {
         let r = lean_rt::calls::run_term(rt, spec, elab_fn, stx, expected, lean_rt::typed::Erased);
         boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))?;
-        let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
-        let term = ran.result().map_err(Clone::clone)?.erase();
+        let mut ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
+        let term = ran.result()?.erase();
         // The universe names after it, the oldest first.
         let names = frame::decode_levels(rt, ran.out.borrow().level_names());
         rt.elab().level_names = names;
@@ -2329,19 +2329,20 @@ impl<C: Core> Meta<C> {
         let r = lean_rt::calls::run_tactic(rt, spec, tac, elaborator, stx, gl, recover, lean_rt::typed::Erased);
         boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))?;
-        let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
+        let mut ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
         let gs = match ran.result() {
             Ok(gs) => gs,
-            Err(crate::meta::Ex::UnsupportedSyntax) => return Ok(None),
-            // An exception Lean's `try … catch` lets through (an interrupt), carried on to the enclosing handlers.
-            Err(ex @ crate::meta::Ex::Internal(_)) => return Ok(Some(TacticOut { goals: goals.clone(), result: Err(ex.clone()) })),
-            Err(ex) => return Err(ex.clone()),
+            Err(ex) if ex.is_unsupported_syntax() => return Ok(None),
+            // An exception Lean's `try … catch` lets through (an internal one, an interrupt), carried on to the
+            // enclosing handlers.
+            Err(ex) if ex.is_internal() || ex.is_interrupt() => return Ok(Some(TacticOut { goals: goals.clone(), result: Err(ex) })),
+            Err(ex) => return Err(ex),
         };
         let result = if gs.tag() == 0 {
             Ok(())
         } else {
             match frame::exception(rt, gs.field(1)).map_err(tr)? {
-                crate::meta::Ex::UnsupportedSyntax => return Ok(None),
+                ex if ex.is_unsupported_syntax() => return Ok(None),
                 ex => Err(ex),
             }
         };
@@ -4231,7 +4232,7 @@ impl<C: Core> Meta<C> {
             let term_state = boundary::NativeTermState::capture(self.rt.elab());
             let messages = self.rt.elab().messages.clone();
             let r = self.run_term(f, lstx, expected);
-            if !matches!(r, Ok(_) | Err(crate::meta::Ex::AbortTactic)) {
+            if !r.as_ref().err().is_none_or(crate::meta::Ex::is_abort_tactic) {
                 // Initializing the empty Lean context can fail before creating a version.
                 if !self.rt.host.sync.versions.is_empty() {
                     state::restore_base(&mut self.rt);
@@ -4244,7 +4245,7 @@ impl<C: Core> Meta<C> {
             self.rt.elab().m.set_lctx(lctx);
             self.rt.host.sync.clear();
             match r {
-                Err(crate::meta::Ex::UnsupportedSyntax) => {
+                Err(ex) if ex.is_unsupported_syntax() => {
                     self.rt.elab().messages = messages;
                     continue;
                 }
@@ -4306,7 +4307,7 @@ impl<C: Core> Meta<C> {
                     let source = self.rt.host.source.clone();
                     let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
                     match self.core_run(core, kind, |meta| meta.expand_one(f, l)) {
-                        Ok(Some(e)) => Some(parser::stx_of(&mut self.rt.host, e.borrow()).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?),
+                        Ok(Some(e)) => Some(parser::stx_of(&mut self.rt.host, e.borrow()).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}").into()))?),
                         Ok(None) => None,
                         Err(e) => return Err(e.into_ex()),
                     }
@@ -4448,7 +4449,7 @@ impl<C: Core> Elab<C> {
             Ok(io_value(rt, out, "Leap.derivingHandlersAreToolchain")?.borrow().obj_tag() != 0)
         })();
         drop(meta);
-        r.map_err(|Trap(t)| crate::meta::Ex::Error(format!("deriving handlers: {t}").into()))
+        r.map_err(|Trap(t)| crate::meta::Ex::error(format!("deriving handlers: {t}").into()))
     }
 
     /// Lean's deriving handlers for `class` on `types` (`applyDerivingHandlers`), run as a command on the meta layer:
@@ -4497,7 +4498,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_header_checks(&mut self, header: &crate::syntax::Syntax) -> R<()> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
-        let tr = |Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into());
+        let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}").into());
         let module = rt.elab().module;
         let env = env::environment(rt, module).map_err(tr)?;
         let opts = options::caller(rt).map_err(tr)?;
@@ -4912,7 +4913,7 @@ impl<C: Core> Elab<C> {
     fn take_records(&mut self, recs: Vec<LeanRecord>) -> R<()> {
         for r in recs {
             let rec = crate::record::Record::from_json(&mut self.m.st().names, &crate::json::J::parse(&r.record))
-                .map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {}: {e}", r.record).into()))?;
+                .map_err(|e| crate::meta::Ex::error(format!("meta layer: a record {}: {e}", r.record).into()))?;
             match rec {
                 crate::record::Record::Tag(crate::record::Tag::Namespace, n) => self.register_namespace(n)?,
                 rec => {
@@ -4921,7 +4922,7 @@ impl<C: Core> Elab<C> {
                         let mut meta = Meta::enter(self).expect("records come from the meta layer");
                         let cached = env::retain_record_entries(&mut meta.rt, &logged, r.entries);
                         drop(meta);
-                        cached.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
+                        cached.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}").into()))?;
                     }
                 }
             }
@@ -4992,9 +4993,9 @@ impl<C: Core> Elab<C> {
 
     /// What `ex` says: an error's text, else the exception's name.
     pub(crate) fn ex_text(&mut self, ex: &crate::meta::Ex) -> String {
-        match ex {
-            crate::meta::Ex::Error(msg) => self.error_text(msg).to_owned(),
-            ex => format!("{ex:?}"),
+        match ex.message() {
+            Some(msg) => self.error_text(msg).to_owned(),
+            None => format!("{ex:?}"),
         }
     }
 
@@ -5376,7 +5377,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn instance_diagnostic(&mut self, diagnostic: super::instances::InstanceDiagnostic) -> R<String> {
         use super::instances::InstanceDiagnostic as D;
         let lctx = self.m.lctx();
-        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::Error("instance diagnostics require the Lean meta layer".into()))?;
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("instance diagnostics require the Lean meta layer".into()))?;
         let roots = diagnostic.roots();
         let result = meta.render_string(lctx, &roots, |rt, spec| {
             let host = &mut rt.host;
@@ -5396,7 +5397,7 @@ impl<C: Core> Elab<C> {
             lean_rt::calls::instance_diagnostic(rt, spec, unsafe { Obj::from_raw(problem) }, lean_rt::typed::Erased)
         });
         drop(meta);
-        result.map_err(|e| crate::meta::Ex::Error(e.into()))
+        result.map_err(|e| crate::meta::Ex::error(e.into()))
     }
 
     /// Render the tactic dump's textual goals with Lean's standard delaborator.
@@ -6088,7 +6089,7 @@ impl<C: Core> Elab<C> {
             Ok(Some(kind))
         })();
         drop(meta);
-        r.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))
+        r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}").into()))
     }
 
     /// `f` in the realization context of an equation of `decl` (`realizeConst`'s callback): the options `decl` was
@@ -6280,7 +6281,7 @@ impl<C: Core> Elab<C> {
                 Err(e) => Some(Err(e)),
             },
             Ok(None) => None,
-            Err(e @ crate::meta::Ex::Error(_)) => Some(Err(e)),
+            Err(e) if e.is_error() || e.is_runtime() => Some(Err(e)),
             Err(_) => Some(crate::meta::err("core macro")),
         })
     }
@@ -6516,7 +6517,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn lean_builtin_term(&mut self, name: &str, stx: &Stx, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
-        let Some(mut meta) = Meta::enter(self) else { return Err(crate::meta::Ex::UnsupportedSyntax) };
+        let Some(mut meta) = Meta::enter(self) else { return Err(crate::meta::Ex::unsupported_syntax()) };
         let f = meta.rt.find_str(name).ok_or_else(|| crate::meta::Ex::error(format!("missing term elaborator {name}")))?;
         meta.lean_meta_term_go(name, stx, expected, &[f])
     }
@@ -6599,7 +6600,7 @@ impl<C: Core> Elab<C> {
             for alt in stx.args().to_vec() {
                 let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
                 match &r {
-                    Err(crate::meta::Ex::Error(m)) if m.formatted().is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
+                    Err(ex) if ex.error_msg().and_then(|m| m.formatted()).is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
                     _ => return Some(r),
                 }
             }
@@ -6634,7 +6635,7 @@ impl MacroError {
         if let Some(at) = &self.at {
             msg.set_ref(at);
         }
-        crate::meta::Ex::Error(msg)
+        crate::meta::Ex::error(msg)
     }
 }
 

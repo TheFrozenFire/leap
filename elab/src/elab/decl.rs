@@ -1157,7 +1157,7 @@ impl<C: Core> Elab<C> {
             if !self.is_simproc_decl(name)? {
                 let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() };
-                return self.with_ref(ident, |me| Err(Ex::Error(me.structured_message(text, msg))));
+                return self.with_ref(ident, |me| Err(Ex::error(me.structured_message(text, msg))));
             }
             vec![name]
         };
@@ -1933,7 +1933,7 @@ impl<C: Core> Elab<C> {
                 me.commit_async_decl_body(proof, commit)
             }).or_else(|ex| {
                 me.log_exception(&ex)?;
-                Err(Ex::Abort)
+                Err(Ex::abort())
             }))
         } else {
             self.elaborate_decl_body(inputs)
@@ -1945,7 +1945,7 @@ impl<C: Core> Elab<C> {
             // The proof's tree retains the options in force while its enclosing declaration elaborates.
             let context = match self.lean_meta_command_info_context() {
                 Some(Ok(context)) => Context::SavedCommand(context),
-                Some(Err(message)) => return Err(Ex::Error(message.into())),
+                Some(Err(message)) => return Err(Ex::error(message.into())),
                 None => Context::Command,
             };
             self.info.trees.push(Tree::Context(context, Box::new(body)));
@@ -1977,7 +1977,7 @@ impl<C: Core> Elab<C> {
                 else { unreachable!("a constant binder is not postponed") };
             let context = match self.lean_meta_command_info_context() {
                 Some(Ok(context)) => Context::SavedCommand(context),
-                Some(Err(message)) => return Err(Ex::Error(message.into())),
+                Some(Err(message)) => return Err(Ex::error(message.into())),
                 None => Context::Command,
             };
             self.info.trees.push(Tree::Context(context, Box::new(Tree::Node(binder, Vec::new()))));

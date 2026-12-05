@@ -720,7 +720,8 @@ impl<C: Core> Elab<C> {
                             args.push(v);
                             continue;
                         }
-                        Ok(None) | Err(Ex::Stuck) => {}
+                        Ok(None) => {}
+                        Err(ex) if ex.is_stuck() => {}
                         Err(x) => return Err(x),
                     }
                 }

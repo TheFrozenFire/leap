@@ -420,8 +420,8 @@ impl<C: Core> Elab<C> {
     /// A syntax command's error, at its syntax.
     pub(crate) fn syntax_error<T>(&mut self, e: super::Error) -> crate::meta::R<T> {
         match &e.at {
-            Some(at) => self.with_ref(at, |_| Err(crate::meta::Ex::Error(e.message))),
-            None => Err(crate::meta::Ex::Error(e.message)),
+            Some(at) => self.with_ref(at, |_| Err(crate::meta::Ex::error(e.message))),
+            None => Err(crate::meta::Ex::error(e.message)),
         }
     }
 

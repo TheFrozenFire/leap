@@ -569,8 +569,8 @@ pub(super) fn run_frame<C: Core, T>(
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
         let out = run(rt, spec.clone())?;
         let env0 = env::State::retain(spec.borrow().env().raw());
-        let ran = frame::finish(rt, &env0, out, epoch0)?;
-        Ok(ran.result().map(|value| value.to_owned()).map_err(Clone::clone))
+        let mut ran = frame::finish(rt, &env0, out, epoch0)?;
+        Ok(ran.result().map(|value| value.to_owned()))
     })();
     rt.host.sync.resume(caller);
     result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))

@@ -124,7 +124,7 @@ impl<C: Core> Elab<C> {
                 let (reference, ty) = (p.ref_.clone(), p.ty);
                 p.value = self.with_ref(&reference, |me| me.mk_labeled_sorry(ty, true, true))?;
                 if unassigned(self, p) {
-                    return Err(crate::meta::Ex::Abort);
+                    return Err(crate::meta::Ex::abort());
                 }
             }
         }

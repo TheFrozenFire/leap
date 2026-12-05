@@ -3,7 +3,7 @@
 //! synthesis) on the store's terms.
 pub mod aux;
 mod ex;
-pub use ex::{catch, none_on_error, raise_pending, take_pending, take_swallowed, has_pending, Caught, Ex, Runtime, RuntimeLimit, RuntimeParts, R};
+pub use ex::{catch, none_on_error, raise_pending, take_pending, take_swallowed, has_pending, Caught, Disarmed, Ex, Runtime, RuntimeLimit, RuntimeParts, R};
 pub mod binding;
 pub(crate) mod branch;
 pub mod realize;
@@ -515,7 +515,7 @@ pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reache
 
 pub fn err<T>(s: impl Into<String>) -> R<T> {
     let text: String = s.into();
-    Err(Ex::Error(text.into()))
+    Err(Ex::error(text.into()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

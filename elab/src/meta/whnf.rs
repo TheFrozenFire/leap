@@ -933,7 +933,7 @@ impl Meta {
                     None if !ignore_transparency => {
                         let text = format!("Unknown constant `{}`", self.st.names.display(c));
                         let msg = Msg::Throw { lean: LeanThrow::UnknownConstant(c), args: Vec::new() };
-                        return Err(Ex::Error(ErrMsg::deferred_throw(text, msg)));
+                        return Err(Ex::error(ErrMsg::deferred_throw(text, msg)));
                     }
                     Some(Kind::Def { .. }) => ignore_transparency || self.can_unfold_name(c),
                     Some(Kind::Thm { .. }) => ignore_transparency,

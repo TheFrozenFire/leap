@@ -499,7 +499,8 @@ impl<C: Core> Elab<C> {
                         // `trySynthInstance`: a stuck search is no instance.
                         match self.m.synth_instance(cls_new) {
                             Ok(Some(v)) => v,
-                            Ok(None) | Err(Ex::Stuck) => return Ok(SymRes::RFL),
+                            Ok(None) => return Ok(SymRes::RFL),
+                            Err(ex) if ex.is_stuck() => return Ok(SymRes::RFL),
                             Err(x) => return Err(x),
                         }
                     };

@@ -197,11 +197,14 @@ pub(super) struct Ran<T> {
 }
 
 impl<T> Ran<T> {
-    /// The result borrows from Out, so its owner stays alive for the borrow.
-    pub fn result(&self) -> Result<Ref<'_, T>, &crate::meta::Ex> {
+    /// The value, borrowed from Out, so its owner stays alive for the borrow; or the exception, taken (once).
+    pub fn result(&mut self) -> Result<Ref<'_, T>, crate::meta::Ex> {
+        if let Some(ex) = self.exception.take() {
+            return Err(ex);
+        }
         match self.out.borrow().result().view() {
             ExceptView::Ok(v) => Ok(v.field0()),
-            ExceptView::Error(_) => Err(self.exception.as_ref().expect("a converted frame exception")),
+            ExceptView::Error(_) => panic!("a frame's exception is taken once"),
         }
     }
 }

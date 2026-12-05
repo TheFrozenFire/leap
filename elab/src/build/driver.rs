@@ -1711,12 +1711,18 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, k, Boundary::End, &mut e.m); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
-            if let Err(x) = r.or_else(|x| if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) { Ok(()) } else { Err(x) }) {
+            if let Err(x) = r.or_else(|x| match x.into_caught() {
+                Err(interrupt) if interrupt.kind() == crate::meta::RuntimeLimit::Interrupt => {
+                    interrupt.catch_runtime();
+                    Ok(())
+                }
+                x => Err(crate::meta::Ex::from(x)),
+            }) {
                 if crate::stack::take_exceeded() {
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: "declined: recursion depth".into() });
                 }
                 let x = lean_exception(e, x);
-                if let Err(x) = e.with_ref(&top_ref, |e| e.log_exception(&x)) {
+                if let Err(x) = e.with_ref(&top_ref, |e| e.log_exception(x)) {
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, x) });
                 }
             }
@@ -2775,27 +2781,19 @@ fn decode_lossy_utf8(b: &[u8]) -> String {
 /// The exception `x` a command ends with as Lean has it: a spent heartbeat budget, which a step that cannot fail
 /// (`whnf`) met first, is Lean's `checkSystem "whnf"`.
 pub(super) fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
-    match x {
-        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
-        x => x,
+    match x.error_msg() {
+        Some(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
+        _ => x,
     }
 }
 
 /// An elaboration error as the board shows it.
 pub(super) fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
-    use crate::meta::Ex;
     if crate::stack::take_exceeded() {
         return "declined: recursion depth".to_string();
     }
-    match lean_exception(e, x) {
-        Ex::Error(s) => e.error_text(&s).to_owned(),
-        Ex::Postpone => "postponed".to_string(),
-        Ex::Stuck => "stuck".to_string(),
-        Ex::Internal(ex) => ex.name,
-        Ex::UnsupportedSyntax => "unsupported syntax".to_string(),
-        Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
-        Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => e.logged_errors_message(),
-    }
+    let x = lean_exception(e, x);
+    e.failure_text(x)
 }
 
 /// The imported renames of a module that sees the project modules `visible` accepts: the dependency set's, agreed once,

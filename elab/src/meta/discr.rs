@@ -1399,16 +1399,16 @@ impl Meta {
             E::Const(c, _) => {
                 if self.cfg.stuck_ex && self.st.has_mvar(e) {
                     if self.info.red(c) == crate::info::Red::Reducible {
-                        return Err(Ex::Stuck);
+                        return Err(Ex::stuck());
                     }
                     if let Some(mi) = self.info.matchers.get(&c) {
                         let first = (mi.num_params + 1) as usize;
                         let n = mi.num_discrs as usize;
                         if args.iter().skip(first).take(n).any(|&a| self.st.has_mvar(a)) {
-                            return Err(Ex::Stuck);
+                            return Err(Ex::stuck());
                         }
                     } else if matches!(self.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
-                        return Err(Ex::Stuck);
+                        return Err(Ex::stuck());
                     }
                 }
                 Ok((Key::Const(c, args.len() as u32), rev))

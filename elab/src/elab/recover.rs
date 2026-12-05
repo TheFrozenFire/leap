@@ -61,7 +61,7 @@ impl<C: Core> Elab<C> {
     /// `elabTermEnsuringType`'s recovery of `ensureHasType`'s result `r`.
     pub(crate) fn recover_ensuring(&mut self, stx: &Syntax, r: R<Expr>, expected: Option<Expr>) -> R<Expr> {
         match r {
-            Err(ex @ Ex::Error(_)) if self.err_to_sorry && !ex.is_runtime() => self.with_ref(stx, |me| me.exception_to_sorry(&ex, expected)),
+            Err(ex) if ex.is_error() && self.err_to_sorry => self.with_ref(stx, |me| me.exception_to_sorry(&ex, expected)),
             r => r,
         }
     }
@@ -105,7 +105,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         self.report_unsolved_goals(goals)?;
-        Err(Ex::AbortTactic)
+        Err(Ex::abort_tactic())
     }
 
     /// Lean's `closeUsingOrAdmit`: `f` on the main goal alone, which it must close (`focusAndDone`); under `recover`,
@@ -155,7 +155,7 @@ impl<C: Core> Elab<C> {
         if self.tactic_recover {
             self.log_at(r, super::log::Severity::Error, msg)
         } else {
-            self.with_ref(r, |_| Err(crate::meta::Ex::Error(msg)))
+            self.with_ref(r, |_| Err(crate::meta::Ex::error(msg)))
         }
     }
 

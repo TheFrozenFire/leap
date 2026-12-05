@@ -139,7 +139,7 @@ impl<C: Core> Elab<C> {
             let saved = self.m.lctx();
             let (xs, _) = self.m.forall_telescope_reducing(mt)?;
             let r = (|| {
-                let (last, init) = xs.split_last().ok_or_else(|| crate::meta::Ex::Error("nestedTypeFormers: motive without arguments".into()))?;
+                let (last, init) = xs.split_last().ok_or_else(|| crate::meta::Ex::error("nestedTypeFormers: motive without arguments".into()))?;
                 let t = self.m.infer(*last)?;
                 self.m.mk_forall(init, t)
             })();

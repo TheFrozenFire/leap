@@ -2080,7 +2080,7 @@ impl<C: Core> Elab<C> {
                         }
                         match m.synth_instance(cls) {
                             Ok(v) => Ok(v),
-                            Err(Ex::Stuck) => Ok(None),
+                            Err(ex) if ex.is_stuck() => Ok(None),
                             Err(e) => Err(e),
                         }
                     })?;
@@ -3289,7 +3289,7 @@ impl<C: Core> Elab<C> {
         let (on, set) = self.caller_zeta(ctx);
         let found = self.m.with_zeta_delta(on, set, |m| match m.synth_instance(ty) {
             Ok(v) => Ok(v),
-            Err(crate::meta::Ex::Stuck) => Ok(None),
+            Err(ex) if ex.is_stuck() => Ok(None),
             Err(e) => Err(e),
         })?;
         let origin = self.origin_parts(&label.origin);
@@ -3338,7 +3338,8 @@ impl<C: Core> Elab<C> {
         let (on, set) = self.caller_zeta(ctx);
         self.m.with_zeta_delta(on, set, |m| match m.synth_instance(ty) {
             Ok(Some(v)) => m.with_transparency(T::Instances, |m| m.is_def_eq(x, v)),
-            Ok(None) | Err(crate::meta::Ex::Stuck) => Ok(false),
+            Ok(None) => Ok(false),
+            Err(ex) if ex.is_stuck() => Ok(false),
             Err(e) => Err(e),
         })
     }
@@ -5031,13 +5032,13 @@ impl<C: Core> Elab<C> {
         let goal = self.m.mdecl(g);
         let (target, lctx) = (goal.ty, goal.lctx);
         match run(self) {
-            Err(ex @ Ex::Error(_)) if !ex.is_runtime() => {
+            Err(ex) if ex.is_error() => {
                 let Ex::Error(msg) = ex else { unreachable!() };
                 let outer = self.m.lctx();
                 self.m.set_lctx(lctx);
                 let msg = self.with_rewrite_diagnostic(msg, "Leap.withInstancesNote", &[target]);
                 self.m.set_lctx(outer);
-                Err(Ex::Error(msg))
+                Err(Ex::error(msg))
             }
             result => result,
         }
