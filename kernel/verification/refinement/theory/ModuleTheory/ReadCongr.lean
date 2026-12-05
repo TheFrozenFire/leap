@@ -186,4 +186,20 @@ theorem RowPlaced.levelRoots {a b : Cells Nat} {ρ : Reloc} {s t : RowView Nat}
   rw [p.kind]
   cases s.kind <;> simp [KindView.reloc]
 
+/-- A path through cells that agree with `c` along `c`'s paths is a path through `c`. -/
+theorem Below.transfer {α : Type} {c c' : Nat → Option α} {ch : α → List Nat} {root : Nat}
+    (agree : ∀ j, Below c ch root j → c' j = c j) {i : Nat} (h : Below c' ch root i) :
+    Below c ch root i := by
+  induction h with
+  | root => exact .root
+  | @child i j cell _ hc hj ih => exact .child ih (by rw [← agree i ih]; exact hc) hj
+
+/-- A path through `c` along which `c'` agrees with `c` is a path through `c'`. -/
+theorem Below.transfer_fwd {α : Type} {c c' : Nat → Option α} {ch : α → List Nat} {root : Nat}
+    (agree : ∀ j, Below c ch root j → c' j = c j) {i : Nat} (h : Below c ch root i) :
+    Below c' ch root i := by
+  induction h with
+  | root => exact .root
+  | @child i j cell hb hc hj ih => exact .child ih (by rw [agree i hb]; exact hc) hj
+
 end Leap.ModuleTheory

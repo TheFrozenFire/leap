@@ -21,26 +21,26 @@ namespace Leap.ImageTheory
 
 open Leap.SessionTheory Leap.ModuleTheory
 
-variable {H : Type} (index : H → Nat) (C : CaptureData H) (enc : Cells H → Cells H)
+variable (index : Nat → Nat) (C : CaptureData Nat) (enc : Cells Nat → Cells Nat)
 
 /-- The facts of a relocated item `y` pushed on the virtual cut `v`, supplied by the item
 correspondence: its rows keep the cut's placements and keys unique, its lookup keys, its quotient
 captures, the safety of its quotient-kind rows, its rows' installed captures in their own cells, and
 each of its rows stands at the placement of a row of the source item `x` with that row's encoded
 cells, and each row of `x` has its row at its placement. -/
-structure ItemRelocated (place : Placement → Placement) (x y : ModuleItem H) (v : ModuleCut H) : Prop where
+structure ItemRelocated (place : Placement → Placement) (x y : ModuleItem Nat) (v : ModuleCut Nat) : Prop where
   unique : CutRowsWF index C (v.push y)
   keys : ItemLookupKeys index C y
   quot : QuotCapturesMatch C (y.rows index)
   quotSafe : QuotRowsSafe (y.rows index)
-  installedCells : ∀ r ∈ y.rows index, InstalledCellsMatch C r
+  installedCells : ∀ r ∈ y.rows index, InstalledCellsAgree C r
   placed : ∀ r' ∈ y.rows index, ∃ r ∈ x.rows index, r'.occ = place r.occ ∧ r'.cells = enc r.cells
   forward : ∀ r ∈ x.rows index, ∃ r' ∈ y.rows index, r'.occ = place r.occ
 
 /-- `σ` relocates to the virtual cut `v`, item by item. -/
-inductive VirtualOf (place : Placement → Placement) : ModuleCut H → ModuleCut H → Prop
+inductive VirtualOf (place : Placement → Placement) : ModuleCut Nat → ModuleCut Nat → Prop
   | root (e vid : Nat) : VirtualOf place (.fresh e) (.fresh vid)
-  | submitted {σ v : ModuleCut H} {q q' : RecordView H} :
+  | submitted {σ v : ModuleCut Nat} {q q' : RecordView Nat} :
       VirtualOf place σ v →
       q'.before = enc q.before → q'.after = enc q.after →
       (q'.placed index).length = q'.rows.length → ModuleRecordShape index q' →
@@ -48,7 +48,7 @@ inductive VirtualOf (place : Placement → Placement) : ModuleCut H → ModuleCu
         (.placedSubmitted q' fun i => place ⟨q.epoch, q.eventIdx, i⟩) v →
       VirtualOf place (σ.push (.submitted q))
         (v.push (.placedSubmitted q' fun i => place ⟨q.epoch, q.eventIdx, i⟩))
-  | placed {σ v : ModuleCut H} {q q' : RecordView H} {old : Nat → Placement} :
+  | placed {σ v : ModuleCut Nat} {q q' : RecordView Nat} {old : Nat → Placement} :
       VirtualOf place σ v →
       q'.before = enc q.before → q'.after = enc q.after →
       (q'.placed index).length = q'.rows.length → ModuleRecordShape index q' →
@@ -56,7 +56,7 @@ inductive VirtualOf (place : Placement → Placement) : ModuleCut H → ModuleCu
         (.placedSubmitted q' fun i => place (old i)) v →
       VirtualOf place (σ.push (.placedSubmitted q old))
         (v.push (.placedSubmitted q' fun i => place (old i)))
-  | replay {σ v : ModuleCut H} {b b' : ReplayBlock H} :
+  | replay {σ v : ModuleCut Nat} {b b' : ReplayBlock Nat} :
       VirtualOf place σ v →
       ((ModuleItem.replay b').rows index).length = b'.rows.length →
       ItemRelocated index C enc place (.replay b) (.replay b') v →
@@ -64,7 +64,7 @@ inductive VirtualOf (place : Placement → Placement) : ModuleCut H → ModuleCu
 
 /-- Every row of a virtual cut stands at the placement of a row of its source, with its encoded
 cells. -/
-theorem VirtualOf.cells {place : Placement → Placement} {σ v : ModuleCut H}
+theorem VirtualOf.cells {place : Placement → Placement} {σ v : ModuleCut Nat}
     (hv : VirtualOf index C enc place σ v) :
     ∀ r' ∈ v.rows index, ∃ r ∈ σ.rows index, r'.occ = place r.occ ∧ r'.cells = enc r.cells := by
   induction hv with
@@ -79,7 +79,7 @@ theorem VirtualOf.cells {place : Placement → Placement} {σ v : ModuleCut H}
 
 /-- B1c: the relocation of a well-formed source presentation is well formed. -/
 theorem cutWF_virtual (mono : ∀ a b, CellsLe a b → CellsLe (enc a) (enc b))
-    {place : Placement → Placement} {σ v : ModuleCut H}
+    {place : Placement → Placement} {σ v : ModuleCut Nat}
     (hv : VirtualOf index C enc place σ v) (hσ : CutWF index C σ) : CutWF index C v := by
   induction hv with
   | root e vid => exact .fresh vid

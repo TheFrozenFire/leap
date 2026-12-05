@@ -147,6 +147,61 @@ theorem VirtualOf.root_fresh {C : CaptureData Nat} {enc : Cells Nat → Cells Na
   cases h with
   | root e _ => exact ⟨e, rfl⟩
 
+/-- A row placement moves to cells agreeing with the source below the source row's roots and with
+the target below the target row's roots. -/
+theorem _root_.Leap.ModuleTheory.RowPlaced.through {a a' b b' : Cells Nat} {ρ : Reloc} {d d' : RowView Nat}
+    (p : RowPlaced a b ρ d d')
+    (src : CellsAgreeBelow a a' (RowView.termRoots d) (RowView.levelRoots d))
+    (tgt : CellsAgreeBelow b b' (RowView.termRoots d') (RowView.levelRoots d')) :
+    RowPlaced a' b' ρ d d' where
+  name := p.name
+  params := p.params
+  ty := p.ty
+  kind := p.kind
+  unsafeFlag := p.unsafeFlag
+  partialFlag := p.partialFlag
+  identity := p.identity
+  trees root h := by
+    have h' : ρ.node root ∈ RowView.termRoots d' := by rw [p.termRoots]; exact List.mem_map_of_mem h
+    exact TreePlaced.through (p.trees root h) (src.1 root h) (src.2.1 root h) (tgt.1 _ h') (tgt.2.1 _ h')
+  levels root h := by
+    have h' : ρ.level root ∈ RowView.levelRoots d' := by rw [p.levelRoots]; exact List.mem_map_of_mem h
+    exact LevelsPlaced.through (p.levels root h) (src.2.2 root h) (tgt.2.2 _ h')
+
+/-- The operands and spellings a row reads are those of a row with the same view whose cells agree
+with it on what it reads. -/
+theorem rowOperand_congr {r r' : PlacedRow Nat} (hrow : r.row = r'.row)
+    (agree : CellsAgreeBelow r.cells r'.cells (RowView.termRoots r.row) (RowView.levelRoots r.row)) :
+    RowOperand r = RowOperand r' := by
+  funext n
+  apply propext
+  unfold RowOperand
+  rw [← hrow]
+  constructor
+  · rintro (⟨root, hroot, i, cell, hb, hc, hn⟩ | hk)
+    · exact .inl ⟨root, hroot, i, cell, Below.transfer_fwd (agree.1 root hroot) hb,
+        by rw [agree.1 root hroot i hb]; exact hc, hn⟩
+    · exact .inr hk
+  · rintro (⟨root, hroot, i, cell, hb, hc, hn⟩ | hk)
+    · have hb' := Below.transfer (agree.1 root hroot) hb
+      exact .inl ⟨root, hroot, i, cell, hb', by rw [← agree.1 root hroot i hb']; exact hc, hn⟩
+    · exact .inr hk
+
+theorem rowSpelling_congr {r r' : PlacedRow Nat} (hrow : r.row = r'.row)
+    (agree : CellsAgreeBelow r.cells r'.cells (RowView.termRoots r.row) (RowView.levelRoots r.row)) :
+    RowSpelling r = RowSpelling r' := by
+  funext k
+  apply propext
+  unfold RowSpelling
+  rw [← hrow]
+  constructor
+  · rintro ⟨root, hroot, i, cell, hb, hc, hk⟩
+    exact ⟨root, hroot, i, cell, Below.transfer_fwd (agree.1 root hroot) hb,
+      by rw [agree.1 root hroot i hb]; exact hc, hk⟩
+  · rintro ⟨root, hroot, i, cell, hb, hc, hk⟩
+    have hb' := Below.transfer (agree.1 root hroot) hb
+    exact ⟨root, hroot, i, cell, hb', by rw [← agree.1 root hroot i hb']; exact hc, hk⟩
+
 /-- B1, the representative's file placement from its chain: in an invariant diagram with its origin
 identification holding the presentation `σ` and the terminal virtual cut `v`, with the companions
 relocating their member rows by the file's `R`, the presentation's source locality, the
@@ -181,25 +236,21 @@ theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origi
   have fwd := virtual_forward hv (fun σ₀ x v₀ y hp p q => (companion σ₀ x v₀ y hp p q).reads) relocR loc
   -- a row of the source cut and its presentation row
   have pres : ∀ r ∈ hS.rows id, ∃ rp ∈ σ.rows id, rp.occ = r.occ ∧ rp.row = r.row ∧
-      rp.safeRecord = r.safeRecord ∧ rp.cells = r.cells := by
+      rp.safeRecord = r.safeRecord ∧
+      CellsAgreeBelow rp.cells r.cells (RowView.termRoots rp.row) (RowView.levelRoots rp.row) := by
     intro r hr
     obtain ⟨rp, hrp, hocc, hrow, hsafe⟩ := RowsAgree.face (index := id) (RowsAgree.symm (index := id) rowsSP) hr
-    exact ⟨rp, hrp, hocc, hrow, hsafe, (CutWF.cells_eq id C wfσ wfS hrp hr hocc)⟩
+    exact ⟨rp, hrp, hocc, hrow, hsafe, CutWF.cells_agree wfσ wfS hrp hr hocc hrow⟩
   -- a row of the terminal cut and its file-base row
   have base : ∀ r' ∈ v.rows id, ∃ rh ∈ h.rows id, rh.occ = r'.occ ∧ rh.row = r'.row ∧
-      rh.safeRecord = r'.safeRecord ∧ rh.cells = r'.cells := by
+      rh.safeRecord = r'.safeRecord ∧
+      CellsAgreeBelow r'.cells rh.cells (RowView.termRoots r'.row) (RowView.levelRoots r'.row) := by
     intro r' hr'
     obtain ⟨rh, hrh, hocc, hrow, hsafe⟩ :=
       RowsAgree.face (index := id) (RowsAgree.symm (index := id) rowsVH) hr'
-    exact ⟨rh, hrh, hocc, hrow, hsafe, (CutWF.cells_eq id C wfH wfV hrh hr' hocc)⟩
+    exact ⟨rh, hrh, hocc, hrow, hsafe, CutWF.cells_agree wfV wfH hr' hrh hocc.symm hrow.symm⟩
   have occS : ∀ o, o ∈ (hS.rows id).map (·.occ) ↔ o ∈ (σ.rows id).map (·.occ) :=
     RowsAgree.occ (index := id) rowsSP
-  have operand : ∀ {r rp : PlacedRow Nat}, rp.row = r.row → rp.cells = r.cells →
-      RowOperand rp = RowOperand r := by
-    intro r rp hrow hcells; unfold RowOperand; rw [hrow, hcells]
-  have spelling : ∀ {r rp : PlacedRow Nat}, rp.row = r.row → rp.cells = r.cells →
-      RowSpelling rp = RowSpelling r := by
-    intro r rp hrow hcells; unfold RowSpelling; rw [hrow, hcells]
   let p : FilePlacement C O D hS σ h (D.world σ hσ) (D.world v hvD).reseed :=
     { place := place
       reloc := R
@@ -209,8 +260,8 @@ theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origi
         obtain ⟨r', hr', hocc', hsafe', rel, -, -⟩ := fwd rp hrp
         obtain ⟨rh, hrh, hocch, hrowh, hsafeh, hcellsh⟩ := base r' hr'
         refine ⟨rh, hrh, by rw [hocch, hocc', hocc], by rw [hsafeh, hsafe', hsafe], ?_⟩
-        rw [hrowh, hcellsh, ← hrow, ← hcells]
-        exact rel
+        rw [hrowh, ← hrow]
+        exact rel.through hcells hcellsh
       onto := fun r' hr' => by
         obtain ⟨rv, hrv, hocc, -, -⟩ := RowsAgree.face (index := id) rowsVH hr'
         obtain ⟨rp, hrp, hocc', -⟩ := back rv hrv
@@ -223,8 +274,8 @@ theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origi
         have hsite' : RowReadSite.InRow rp.row site := by rw [hrow]; exact hsite
         have u := uses site hsite'
         rw [capAt_ext id C rowsSP.symm, capAt_ext id C rowsVH, hoccp,
-          show rv.occ = r'.occ by rw [hoccv, hoccp, hocc], operand hrow hcells,
-          spelling hrow hcells] at u
+          show rv.occ = r'.occ by rw [hoccv, hoccp, hocc], rowOperand_congr hrow hcells,
+          rowSpelling_congr hrow hcells] at u
         exact u
       quotient := fun r hr tag hk => by
         obtain ⟨rp, hrp, hoccp, hrow, -, -⟩ := pres r hr

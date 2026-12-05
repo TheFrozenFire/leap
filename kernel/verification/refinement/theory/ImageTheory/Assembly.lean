@@ -162,7 +162,7 @@ theorem transport_virtual {fullInd : Bool} {C : CaptureData Nat} {O : Origins Na
   refine ⟨⟨s.h₀, s.h₁, s.certified, s.φ, s.m, s.embed, s.reads.place, wfH'.rowsWF, wfT.rowsWF,
     wfH'.quotMatch, quotUnique, wfT.quotMatch,
     fun q occ sites keep hret sig k hs hq => memberRow_of_wf wfH' hret hs hq, s.reads.capPlaced,
-    fun r hr => wfH'.cells r (List.mem_append_right _ hr), wfT.cells, s.params, s.reads.reloc,
+    fun r hr => wfH'.cellsAgree r (List.mem_append_right _ hr), wfT.cellsAgree, s.params, s.reads.reloc,
     s.reads.rel, s.reads.refs, s.reads.axiomSites, reserved⟩, fun c => ?_⟩
   let r := s.record c
   obtain ⟨hret, step, bind⟩ := r.home

@@ -2,6 +2,7 @@ module
 
 public import ModuleTheory.Coupling
 public import ModuleTheory.Catalogue
+public import ModuleTheory.ReadCongr
 
 /-!
 # Cuts with the same row faces
@@ -52,12 +53,30 @@ theorem RowsAgree.occ {h h' : ModuleCut H} (hr : RowsAgree index h h') (p : Plac
     obtain ⟨r, hm, ho, -, -⟩ := hr.face index hm'
     exact ⟨r, hm, ho⟩
 
-/-- Rows at one placement of two well-formed cuts over one capture data have the same cells: each
-row's cells are those of its signature capture. -/
-theorem _root_.Leap.ModuleTheory.CutWF.cells_eq {h h' : ModuleCut H} (wf : CutWF index C h) (wf' : CutWF index C h')
-    {r r' : PlacedRow H} (hr : r ∈ h.rows index) (hr' : r' ∈ h'.rows index) (hocc : r.occ = r'.occ) :
-    r.cells = r'.cells := by
-  rw [← wf.cells r hr .signature trivial, ← wf'.cells r' hr' .signature trivial, hocc]
+/-- Rows at one placement and with one row view, of two well-formed cuts over one capture data,
+agree on what the row reads: each agrees there with the placement's signature capture. -/
+theorem _root_.Leap.ModuleTheory.CutWF.cells_agree {index : Nat → Nat} {C : CaptureData Nat}
+    {h h' : ModuleCut Nat} (wf : CutWF index C h) (wf' : CutWF index C h') {r r' : PlacedRow Nat}
+    (hr : r ∈ h.rows index) (hr' : r' ∈ h'.rows index) (hocc : r.occ = r'.occ) (hrow : r.row = r'.row) :
+    CellsAgreeBelow r.cells r'.cells (RowView.termRoots r.row) (RowView.levelRoots r.row) := by
+  obtain ⟨aN, aL, aR⟩ := wf.cellsAgree r hr .signature trivial
+  obtain ⟨bN, bL, bR⟩ := wf'.cellsAgree r' hr' .signature trivial
+  rw [← hocc, ← hrow] at bN bL bR
+  set c := (C.capture r.occ (.installed .signature)).cells
+  -- paths through `r.cells` are paths through the capture, hence through `r'.cells`
+  have pathN : ∀ root ∈ RowView.termRoots r.row, ∀ i, Below r.cells.node NodeView.children root i →
+      Below r'.cells.node NodeView.children root i :=
+    fun root h i hi => Below.transfer (bN root h) (Below.transfer_fwd (aN root h) hi)
+  refine ⟨fun root h i hi => ?_, fun root h i cell hi hc u hu v hv => ?_, fun root h v hv => ?_⟩
+  · rw [← bN root h i (pathN root h i hi), aN root h i hi]
+  · have hi' := pathN root h i hi
+    have hc' : r'.cells.node i = some cell := by
+      rw [← bN root h i hi', aN root h i hi]; exact hc
+    have hvc := Below.transfer_fwd (aL root h i cell hi hc u hu) hv
+    have hv' := Below.transfer (bL root h i cell hi' hc' u hu) hvc
+    rw [← bL root h i cell hi' hc' u hu v hv', aL root h i cell hi hc u hu v hv]
+  · have hv' := Below.transfer (bR root h) (Below.transfer_fwd (aR root h) hv)
+    rw [← bR root h v hv', aR root h v hv]
 
 theorem capAt_ext {h h' : ModuleCut H} (hr : RowsAgree index h h')
     (o : Placement) (site : ReadSite H) : capAt index C h o site = capAt index C h' o site := by

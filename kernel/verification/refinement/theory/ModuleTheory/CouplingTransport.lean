@@ -75,14 +75,6 @@ theorem inRow_reloc (ρ : Reloc) {d : RowView Nat} {site : RowReadSite Nat}
     cases hk : d.kind <;> simp_all [KindView.reloc]
     exact ⟨rule, h, rfl⟩
 
-/-- A path through cells that agree with `c` along `c`'s paths is a path through `c`. -/
-theorem Below.transfer {α : Type} {c c' : Nat → Option α} {ch : α → List Nat} {root : Nat}
-    (agree : ∀ j, Below c ch root j → c' j = c j) {i : Nat} (h : Below c' ch root i) :
-    Below c ch root i := by
-  induction h with
-  | root => exact .root
-  | @child i j cell _ hc hj ih => exact .child ih (by rw [← agree i ih]; exact hc) hj
-
 /-- A level placement moves to cells agreeing with the source below the root and with the target
 below the placed root. -/
 theorem LevelsPlaced.through {a a' b b' : Cells Nat} {ρ : Reloc} {u : Nat} (p : LevelsPlaced a b ρ u)
