@@ -1,12 +1,14 @@
 import Layered.Check.QuotientCalls
 import Layered.Session.ValidateKind
+import Layered.Check.ModuleDeclarationReads
+import ModuleTheory.Coupling
 
 /-! # Quotient display names and the successful member exclusion check -/
 
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory
-open Leap.Refinement.Terms Layered.Terms Layered.Session
+open Leap.Refinement.Terms Leap.Refinement.Fixpoint Layered.Terms Layered.Session
 
 namespace Layered.Check
 
@@ -101,4 +103,114 @@ theorem check_quotient_member_excludes {inp : parse.Input} {quot display : U32} 
   have absent := List.find?_eq_none.mp noneInSlice key inSlice
   exact absent (by simpa using isMember)
 
+private theorem signature_into_decl_loop_fields (sig : declaration.Signature)
+    (input : parse.Input) (unsafeFlag partialFlag : Bool) :
+    ∀ iter result,
+      declaration.Signature.into_decl_loop iter sig input unsafeFlag partialFlag = Result.ok result →
+      match result with
+      | .inl (.Err _) => True
+      | .inl (.Ok _) => False
+      | .inr fields => fields = (sig.name, sig.ty, unsafeFlag, partialFlag) := by
+  partial_induct declaration.Signature.into_decl_loop
+  intro rec ih iter result call
+  obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
+  cases item with
+  | none =>
+    dsimp! only at call
+    obtain ⟨duplicate, _, call⟩ := bind_eq_ok call
+    cases duplicate
+    · simp only [Bool.false_eq_true, ↓reduceIte] at call
+      obtain ⟨status, _, call⟩ := bind_eq_ok call
+      cases status <;> cases Result.ok_injective call <;> first | trivial | rfl
+    · simp only [↓reduceIte] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      trivial
+  | some _ =>
+    dsimp! only at call
+    obtain ⟨status, _, call⟩ := bind_eq_ok call
+    cases status with
+    | Err _ => cases Result.ok_injective call; trivial
+    | Ok _ => exact ih rest result call
+
+/-- A quotient's typed submission constructs exactly the unflagged row passed
+to the primitive checker. -/
+theorem typed_quotient_row {sig : declaration.Signature} {input : parse.Input}
+    {kind : String} {row : env.Decl}
+    (call : declaration.Signature.into_decl sig input (.Quot kind) false false = Result.ok (.Ok row)) :
+    row = ⟨sig.name, sig.params, sig.ty, .Quot kind, false, false, none⟩ := by
+  unfold declaration.Signature.into_decl at call
+  obtain ⟨status, _, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err => cases Result.ok_injective call
+  | Ok _ =>
+    dsimp! only at call
+    obtain ⟨iter, _, call⟩ := bind_eq_ok call
+    obtain ⟨checked, loop, call⟩ := bind_eq_ok call
+    have fields := signature_into_decl_loop_fields sig input false false iter checked loop
+    cases checked with
+    | inl status =>
+      cases Result.ok_injective call
+      exact fields.elim
+    | inr checked =>
+      change checked = _ at fields
+      subst checked
+      exact (core.result.Result.Ok.inj (Result.ok_injective call)).symm
+
+/-- A successful new quotient submission checks this same unflagged row before
+finishing the package. -/
+theorem typed_quotient_admission_at {input output : parse.Input} {sig : declaration.Signature}
+    {kind : declaration.QuotientKind}
+    (fresh : declaration.identical.Input.identical_redeclaration input (.Quotient sig kind) =
+      Result.ok (.Ok false))
+    (call : declaration.Input.declare_inner input (.Quotient sig kind) = Result.ok (.Ok (), output)) :
+    ∃ spelling text row status checked,
+      declaration.QuotientKind.as_str kind = Result.ok spelling ∧
+      core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str spelling = Result.ok text ∧
+      row = ⟨sig.name, sig.params, sig.ty, .Quot text, false, false, none⟩ ∧
+      quotient.declare input row spelling = Result.ok (status, checked) ∧
+      parse.Input.finish_package checked status = Result.ok (.Ok (), output) := by
+  unfold declaration.Input.declare_inner at call
+  rw [fresh] at call
+  simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at call
+  obtain ⟨spelling, spelled, call⟩ := bind_eq_ok call
+  obtain ⟨text, copied, call⟩ := bind_eq_ok call
+  obtain ⟨row, constructed, call⟩ := bind_eq_ok call
+  cases row with
+  | Err err => cases Result.ok_injective call
+  | Ok row =>
+    dsimp! only at call
+    obtain ⟨⟨status, checked⟩, primitive, finished⟩ := bind_eq_ok call
+    exact ⟨spelling, text, row, status, checked, spelled, copied, typed_quotient_row constructed,
+      primitive, finished⟩
+
 end Layered.Check
+
+namespace Layered.Check.ModuleCodec
+
+open Leap.ModuleTheory
+
+/-- A replayed row uses the flags on its decoded declaration when the row is
+placed in the receiving cut. -/
+theorem replay_quotRowsSafe (block : ReplayBlock U32)
+    (decoded : ∀ member ∈ block.rows, ∃ physical input reader tail group index d,
+      (physical : parse.artifact.decls.BlockReader).declaration input reader group index =
+        Result.ok (.Ok d, tail) ∧ member.installed = Layered.Session.rowV d) :
+    QuotRowsSafe (ModuleItem.rows UScalar.val (.replay block)) := by
+  intro r hr tag kind
+  change r ∈ block.rows.filterMap (ReplayRow.placed UScalar.val) at hr
+  obtain ⟨member, memberAt, placed⟩ := List.mem_filterMap.mp hr
+  unfold ReplayRow.placed at placed
+  obtain ⟨decodedKey, _, rfl⟩ := Option.map_eq_some_iff.mp placed
+  obtain ⟨physical, input, reader, tail, group, index, d, read, row⟩ := decoded member memberAt
+  have tagged : d.kind = .Quot tag := by
+    change member.installed.kind = .quotient tag at kind
+    rw [row] at kind
+    cases h : d.kind <;> simp [Layered.Session.rowV, Layered.Session.kindV, h] at kind ⊢
+    exact kind
+  obtain ⟨_, safe, total, _⟩ := replayed_quotient_row_shape read tagged
+  change decide member.installed.Safe = true
+  rw [row]
+  exact decide_eq_true ⟨safe, total⟩
+
+end Layered.Check.ModuleCodec

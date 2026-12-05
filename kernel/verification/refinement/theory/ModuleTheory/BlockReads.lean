@@ -2,6 +2,7 @@ module
 
 public import ModuleTheory.Coupling
 public import ModuleTheory.Discovery
+public import ModuleTheory.PresentationTransport
 public import SessionTheory.Inductive.StepC
 
 /-! # The common block correspondence at fixed module captures -/
@@ -22,13 +23,37 @@ def ResolvedHead.ofSlot : Placement ⊕ Nat → ResolvedHead
   | .inl o => .occurrence o
   | .inr a => .privateFamily a
 
+/-- The allocated private family, when a read's actual slot has that role. -/
+def privateFamilyAt (sites : ModuleBlockSites Nat) (site : ModuleBlockSite) (slot : Nat) : Option Nat :=
+  match sites.roleSlot site slot with
+  | some (.inr ordinal) => some ordinal
+  | _ => none
+
 /-- Private allocation slots have block-local labels. Public operands use the
 route at their read site. -/
 noncomputable def blockHeadAt (C : CaptureData Nat) (cut : ModuleCut Nat)
     (block : Placement) (site : ModuleBlockSite) (slot : Nat) : Option ResolvedHead :=
-  match (C.blockSites block).roleSlot site slot with
-  | some (.inr ordinal) => some (.privateFamily ordinal)
-  | _ => (resolveAt (blockCapture C cut block site) slot).map ResolvedHead.occurrence
+  match privateFamilyAt (C.blockSites block) site slot with
+  | some ordinal => some (.privateFamily ordinal)
+  | none => (resolveAt (blockCapture C cut block site) slot).map ResolvedHead.occurrence
+
+theorem blockHeadAt_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {src dst : Placement}
+    {readSrc readDst : ModuleBlockSite} {sourceSlot targetSlot : Nat} {φ : Placement → Placement}
+    {head : ResolvedHead}
+    (privateRole : privateFamilyAt (C.blockSites dst) readDst targetSlot =
+      privateFamilyAt (C.blockSites src) readSrc sourceSlot)
+    (resolve : ∀ o, resolveAt (blockCapture C s src readSrc) sourceSlot = some o →
+      resolveAt (blockCapture C t dst readDst) targetSlot = some (φ o))
+    (read : blockHeadAt C s src readSrc sourceSlot = some head) :
+    blockHeadAt C t dst readDst targetSlot = some (head.map φ) := by
+  unfold blockHeadAt at read ⊢
+  rw [privateRole]
+  split at read
+  · cases Option.some.inj read
+    rfl
+  · obtain ⟨occ, atSource, rfl⟩ := Option.map_eq_some_iff.mp read
+    rw [resolve occ atSource]
+    rfl
 
 /-- The occurrence guard looks at the raw name-map slot when it tests a
 literal. Even a hidden or provisionally allocated slot can have a role. -/
@@ -38,6 +63,24 @@ def blockLiteralHeads (C : CaptureData Nat) (block : Placement)
   let spellings := if natural then natLiteralNames else stringLiteralNames
   spellings.filterMap fun spelling =>
     ((sites.rawSpelling site spelling).bind (sites.roleSlot site)).map ResolvedHead.ofSlot
+
+/-- A placed guard sees the mapped role of the very slot returned by the
+raw name-map lookup at each fixed spelling, including absent results. -/
+theorem blockLiteralHeads_placed (C : CaptureData Nat) {src dst : Placement}
+    {readSrc readDst : ModuleBlockSite} {natural : Bool} (φ : Placement → Placement)
+    (observations : ∀ k ∈ (if natural then natLiteralNames else stringLiteralNames),
+      let a := C.blockSites src
+      let b := C.blockSites dst
+      ((b.rawSpelling readDst k).bind (b.roleSlot readDst)).map ResolvedHead.ofSlot =
+        ((a.rawSpelling readSrc k).bind (a.roleSlot readSrc)).map
+          (ResolvedHead.map φ ∘ ResolvedHead.ofSlot)) :
+    blockLiteralHeads C dst readDst natural =
+      (blockLiteralHeads C src readSrc natural).map (ResolvedHead.map φ) := by
+  unfold blockLiteralHeads
+  rw [List.map_filterMap]
+  apply List.filterMap_congr
+  intro k hk
+  simpa only [Option.map_map] using observations k hk
 
 noncomputable def rowsByOccurrence (cut : ModuleCut Nat) (o : Placement) :
     Option (PlacedRow Nat) :=
@@ -66,7 +109,7 @@ def GadgetShape (binary : Bool) (value : List Lean.Name × DExpr ResolvedHead) :
 /-- Deterministic field-loop tests on the shared discovery witness. The
 definition and gadget bodies are decoded at the predecessor rows' own sites. -/
 noncomputable def moduleHeadTests (C : CaptureData Nat) (cut : ModuleCut Nat) (block : Placement)
-    (w : DiscoveryAt ResolvedHead) : HeadTests ResolvedHead :=
+    (w : DiscoveryAt ResolvedHead Placement) : HeadTests ResolvedHead :=
   open Classical in
   let member : ResolvedHead → Option Nat := fun hd => match hd with
     | .occurrence _ => w.primary.idxOf? hd
@@ -89,12 +132,48 @@ noncomputable def moduleHeadTests (C : CaptureData Nat) (cut : ModuleCut Nat) (b
 queue and registry used by submission. Universe parameter names stay structural. -/
 def ModulePresentation (C : CaptureData Nat) (cut : ModuleCut Nat) (block : Placement)
     (before : Cells Nat) (params : Nat) (types : List (SubmittedFormer Nat))
-    (w : DiscoveryAt ResolvedHead) (arity : Nat → Nat) (nf : Nat → Nat → Nat)
+    (w : DiscoveryAt ResolvedHead Placement) (arity : Nat → Nat) (nf : Nat → Nat → Nat)
     (pres : SourcePresentation ResolvedHead) : Prop :=
   ∃ universeNames,
     (∀ former ∈ types, List.Forall₂ (NameDenotes id before.key) former.sig.params universeNames) ∧
     SourceFieldPresentations (moduleHeadTests C cut block w) params
       (universeNames.map .param) arity nf w.outss pres
+
+private theorem placedParamReads {before after : Cells Nat} {xs ys : List Nat} {ps : List Lean.Name}
+    (placed : List.Forall₂ (fun x y => ∀ u, NameDenotes id before.key x u → NameDenotes id after.key y u) xs ys)
+    (read : List.Forall₂ (NameDenotes id before.key) xs ps) :
+    List.Forall₂ (NameDenotes id after.key) ys ps := by
+  induction placed generalizing ps with
+  | nil => cases read; exact .nil
+  | cons move _ ih =>
+    cases read with
+    | cons fromSource tail => exact .cons (move _ fromSource) (ih tail)
+
+/-- A block's presentation follows its shared discovery run. The two
+presentations read their definitions and literal guards at their own sites,
+and retain the same ordered structural universe parameters. -/
+theorem modulePresentation_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {src dst : Placement}
+    {before after : Cells Nat} {np : Nat} {typesS typesT : List (SubmittedFormer Nat)}
+    {ws wt : DiscoveryAt ResolvedHead Placement} {arity : Nat → Nat} {nf : Nat → Nat → Nat}
+    {pres : SourcePresentation ResolvedHead} {φ : Placement → Placement} {domain : Set ResolvedHead}
+    (params : ∀ f ∈ typesT, ∃ g ∈ typesS,
+      List.Forall₂ (fun x y => ∀ u, NameDenotes id before.key x u → NameDenotes id after.key y u)
+        g.sig.params f.sig.params)
+    (expanded : wt.outss = ws.outss.map (List.map (DExpr.mapHead (ResolvedHead.map φ))))
+    (tests : HeadTestsMatch (moduleHeadTests C s src ws) (moduleHeadTests C t dst wt)
+      (ResolvedHead.map φ) domain)
+    (defs : ∀ h ∈ domain, ∀ {ps body}, (moduleHeadTests C s src ws).defs h = some (ps, body) →
+      HeadsWithin domain body)
+    (scope : ∀ xs ∈ ws.outss, ∀ tree ∈ xs, HeadsWithin domain tree)
+    (source : ModulePresentation C s src before np typesS ws arity nf pres) :
+    ModulePresentation C t dst after np typesT wt arity nf (pres.mapHead (ResolvedHead.map φ)) := by
+  obtain ⟨names, read, fields⟩ := source
+  refine ⟨names, ?_, ?_⟩
+  · intro former member
+    obtain ⟨g, hg, pair⟩ := params former member
+    exact placedParamReads pair (read g hg)
+  · rw [expanded]
+    exact sourceFieldPresentations_mapHead tests defs scope fields
 
 def ModuleBlockSite.ofRecSite : RecSite → ModuleBlockSite
   | .owner m => .recursorOwner m
@@ -130,8 +209,8 @@ noncomputable def moduleBlockReads (C : CaptureData Nat) (beforeCut afterCut : M
     privAt := .privateFamily
     litSupport := fun natural hd => hd ∈ blockLiteralHeads C block .discoveryGuard natural
     rowAt := rowsByOccurrence beforeCut
-    rowKey := fun r n o =>
-      ∃ (j : Nat) (params indices : Nat) (ctors : List Nat) (recFlag reflFlag : Bool)
+    rowKey := fun r j n o =>
+      ∃ (params indices : Nat) (ctors : List Nat) (recFlag reflFlag : Bool)
         (nested : Nat) (all : List Nat) (result idx : Nat),
         r.row.kind = .former params indices ctors recFlag reflFlag nested all result idx ∧
         ctors[j]? = some n ∧

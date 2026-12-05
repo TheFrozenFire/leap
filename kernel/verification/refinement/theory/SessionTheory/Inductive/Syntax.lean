@@ -38,10 +38,10 @@ deriving DecidableEq
 abbrev OpenBinder (H : Type) := H × BlockRaw H
 
 /-- A member of the expanded block: a primary family or a registry entry. -/
-abbrev Member (p : Nat) (r : List (AuxEntryAt SessionHead)) := Fin p ⊕ Fin r.length
+abbrev Member (p : Nat) (r : List (AuxEntryAt SessionHead Placement)) := Fin p ⊕ Fin r.length
 
 /-- The exit of a constructor field. -/
-inductive FieldExit (H : Type) (p : Nat) (r : List (AuxEntryAt SessionHead)) where
+inductive FieldExit (H : Type) (p : Nat) (r : List (AuxEntryAt SessionHead Placement)) where
   | ordinary
   | recursive (target : Member p r) (indices : List (BlockRaw H))
 

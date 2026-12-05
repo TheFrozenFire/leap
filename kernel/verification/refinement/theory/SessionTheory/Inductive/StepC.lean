@@ -52,7 +52,7 @@ structure BlockReads (H : Type) (W₀ W₁ : TWorld) (Hd : Type) where
   (`false`) literal. -/
   litSupport : Bool → Hd → Prop
   rowAt : Placement → Option (PlacedRow H)
-  rowKey : PlacedRow H → H → Placement → Prop
+  rowKey : PlacedRow H → Nat → H → Placement → Prop
   rowHead : PlacedRow H → H → Hd → Prop
   /-- The table of each field of the installed recursor rows and their rules. -/
   outAt : RecSite → BindingTable H W₁.E W₁.pre
@@ -60,7 +60,7 @@ structure BlockReads (H : Type) (W₀ W₁ : TWorld) (Hd : Type) where
   head : Nat → Nat → H → Hd → Prop
   recHead : Nat → Nat → H → Nat → Prop
   /-- The block's source presentations of a discovery run, given index arities and field counts. -/
-  presented : DiscoveryAt Hd → (Nat → Nat) → (Nat → Nat → Nat) → SourcePresentation Hd → Prop
+  presented : DiscoveryAt Hd Placement → (Nat → Nat) → (Nat → Nat → Nat) → SourcePresentation Hd → Prop
 
 /-- The certified step of a safe inductive block record at the readings `R`. -/
 noncomputable def StepBlockC (fullInd : Bool) {W₀ W₁ : TWorld} {Hd : Type} (R : BlockReads H W₀ W₁ Hd)
@@ -87,7 +87,7 @@ noncomputable def StepBlockC (fullInd : Bool) {W₀ W₁ : TWorld} {Hd : Type} (
         BindingTable H (W₀.E.snoc (.inductive I)) (Env.Prefix.trans W₀.pre (Env.Prefix.step .refl)),
       (∀ k, HEq (R.outAt k) (Bsite k) ∧ (Bsite k).indDecor .here = some decor) ∧
       (if fullInd then
-        ∃ (w : DiscoveryAt Hd) (pres : SourcePresentation Hd), R.presented w (memberArity ι) (memberFields ι) pres ∧
+        ∃ (w : DiscoveryAt Hd Placement) (pres : SourcePresentation Hd), R.presented w (memberArity ι) (memberFields ι) pres ∧
           SubmittedIndCorrespAt index W₀.E W₀.pre I decor R.occ params types before R.formerB R.ctorB
             R.ctorFam R.ctorSpell R.discB R.discFam R.discSpell w R.hdAt R.famHead R.seedHead R.privAt
             R.litSupport R.rowAt R.rowKey R.rowHead ∧

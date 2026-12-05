@@ -10,6 +10,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.EndStatement.ModuleWire
+open Leap.Refinement.Models (vec_push_val)
 
 namespace Layered.Check.ModuleCodec
 
@@ -466,6 +467,12 @@ private theorem canonical_word_reads (word : U32) (suffix : WireBytes) :
 def writerBytes (w : parse.artifact.wire.Writer) : WireBytes :=
   w.bytes.val.map fun b => UInt8.ofNat b.val
 
+theorem writer_u32_fields {before after : parse.artifact.wire.Writer} {word : U32}
+    (call : before.u32 word = ok after) (suffix : WireBytes) :
+    reads readU32 ((writerBytes after).drop (writerBytes before).length ++ suffix) word.val suffix := by
+  simpa only [writerBytes, write_u32_bytes call, List.map_append, List.drop_left] using
+    canonical_word_reads word suffix
+
 theorem writer_row_fields {w w' : parse.artifact.wire.Writer} {row : parse.artifact.wire.Row}
     (h : parse.artifact.wire.Writer.row w row = ok w') (suffix : WireBytes) :
     reads readRawRow ((writerBytes w').drop (writerBytes w).length ++ suffix)
@@ -481,5 +488,61 @@ theorem writer_row_fields {w w' : parse.artifact.wire.Writer} {row : parse.artif
     let (index, rest) ← readU32 mid
     pure ((slot, index), rest)) = _
   simp [hSlot, hIndex, indexBytes]
+
+theorem index32_value {index : Usize} {value : U32}
+    (call : parse.artifact.wire.index32 index = ok (.Ok value)) :
+    value.val = index.val := by
+  unfold parse.artifact.wire.index32 at call
+  obtain ⟨converted, conversion, call⟩ := bind_eq_ok call
+  unfold core.result.Result.map_err at call
+  cases converted with
+  | Err error =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  | Ok word =>
+    have checked := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec index
+    rw [conversion, WP.spec_ok] at checked
+    by_cases bounded : index.val ≤ U32.max
+    · obtain ⟨exactWord, sameWord, equal⟩ := checked.1 bounded
+      have eq := Result.ok_injective call
+      injection eq with wordValue
+      injection sameWord with wordExact
+      exact (congrArg (fun w : U32 => w.val) (wordValue.symm.trans wordExact)).trans equal
+    · cases checked.2 (Nat.lt_of_not_ge bounded)
+
+theorem write_byte_bytes {before after : parse.artifact.wire.Writer} {value : U8}
+    (written : before.byte value = ok after) :
+    after.bytes.val = before.bytes.val ++ [value] := by
+  unfold parse.artifact.wire.Writer.byte at written
+  obtain ⟨bytes, pushed, returned⟩ := bind_eq_ok written
+  cases Result.ok_injective returned
+  exact vec_push_val pushed
+
+theorem written_count_word {before after : parse.artifact.wire.Writer} {count : Usize}
+    (written : parse.artifact.wire.Writer.count before count = ok (.Ok (), after)) :
+    ∃ word, parse.artifact.wire.index32 count = ok (.Ok word) ∧
+      parse.artifact.wire.Writer.u32 before word = ok after := by
+  unfold parse.artifact.wire.Writer.count at written
+  obtain ⟨converted, narrowed, written⟩ := bind_eq_ok written
+  cases converted with
+  | Err error => cases congrArg Prod.fst (Result.ok_injective written)
+  | Ok word =>
+    obtain ⟨after1, wroteWord, returned⟩ := bind_eq_ok written
+    have same : after1 = after := congrArg Prod.snd (Result.ok_injective returned)
+    subst after
+    exact ⟨word, narrowed, wroteWord⟩
+
+theorem write_blob_fields {before after : parse.artifact.wire.Writer} {payload : Slice U8}
+    (written : before.blob payload = ok (.Ok (), after)) :
+    ∃ header, before.count (Slice.len payload) = ok (.Ok (), header) ∧
+      after.bytes.val = header.bytes.val ++ payload.val := by
+  unfold parse.artifact.wire.Writer.blob at written
+  obtain ⟨⟨status, header⟩, counted, written⟩ := bind_eq_ok written
+  cases status with
+  | Err error => cases congrArg Prod.fst (Result.ok_injective written)
+  | Ok accepted =>
+    obtain ⟨bytes, extended, returned⟩ := bind_eq_ok written
+    cases Result.ok_injective returned
+    exact ⟨header, counted, append_bytes extended⟩
 
 end Layered.Check.ModuleCodec

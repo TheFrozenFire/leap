@@ -325,12 +325,12 @@ private theorem idle_spelling {inp : parse.Input} {text : Str} {rows : U32 → O
     cases rows val <;> simp [parse.views.ModuleViews.visible, idle, core.bool.Bool.then_some, lookup]
 
 /-- At the returned capture, positive reserved slots have the same names as in the live environment. -/
-theorem input_context_envOK {inp out : parse.Input} {ctx : synthetic.Context} {rows}
-    (live : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)
+theorem input_context_envOK {inp out : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
+    (live : EnvOK t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)
     (unpacked : inp.env.name_map.flat = none) (idle : inp.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
-    (capture : parse.views.Input.context inp = ok (ctx, out)) : EnvOK inp.t inp.env ctx rows := by
+    (capture : parse.views.Input.context inp = ok (ctx, out)) : EnvOK t inp.env ctx rows := by
   obtain ⟨shape, same, _⟩ := input_context_fields cache.1 capture
   obtain ⟨reset, source, cached⟩ := input_context_cached cache capture
   refine { live with reservedNamed := ?_ }

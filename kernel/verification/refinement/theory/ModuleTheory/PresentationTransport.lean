@@ -1,7 +1,7 @@
 module
 
 public import ModuleTheory.RuleWitnesses
-public import SessionTheory.Inductive.IHWitness
+public import SessionTheory.DiscoverRun
 
 /-! # Naturality of source-field tests under declaration-label placement -/
 

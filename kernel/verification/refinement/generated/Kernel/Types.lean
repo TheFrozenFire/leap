@@ -282,7 +282,7 @@ structure synthetic.Context where
   live : Bool
 
 /-- [leap_kernel::limits::Limits]
-    Source: 'src/limits.rs', lines 51:0-55:1 -/
+    Source: 'src/limits.rs', lines 52:0-56:1 -/
 structure limits.Limits where
   heartbeats : Std.U64
   max_rec_depth : Std.U32
@@ -1206,7 +1206,7 @@ inductive limits.Exceeded where
 | Cancelled : limits.Exceeded
 
 /-- [leap_kernel::limits::Budget]
-    Source: 'src/limits.rs', lines 80:0-84:1 -/
+    Source: 'src/limits.rs', lines 81:0-85:1 -/
 structure limits.Budget where
   left : Std.U64
   cancel : limits.CancelToken

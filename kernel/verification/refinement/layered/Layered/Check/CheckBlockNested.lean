@@ -110,10 +110,6 @@ theorem staticWorld_env_congr (hAC : AuthorizedEnvCongr) {t : term.Terms} {ev ev
   unfold staticWorld
   rw [hg, ha, hnm]
 
-theorem worldOf_static (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (kn : nbe.Known) :
-    WorldOf t ev ctx kn (staticWorld t ev ctx kn) :=
-  fun _ ht hev hctx hkn => engineWorld_eq_staticWorld ht hev hctx hkn
-
 theorem generate_inner_engine {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recnames : Slice U32} {decls : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32}
@@ -169,8 +165,9 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
         res.val < arenaLen out.t.u.levels ∧ ArenaExtends input.env.names out.env.names ∧
         NameTablesOK out.env ∧ ∀ W, StoreInv W Ghost.init out.checks out.env := by
   obtain ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, inpB, inpC, input4, input5, input6, input7, input8,
-    input9, input10, input11, generated, ilsA, s1, v, i0, -, -, hsnc, hrn, hd0, hc0, hn0, hm0, hk0, hi0', ht0,
-    hch0, hgi, hccl, -, -, hrr, hd4, hc4, hn4, hm4, hk4, hi4, ht4, -, -, hi0, hdi, hoc, hocc, hdc, -, hwr, hdcl,
+    input9, input10, input11, generated, ilsA, s1, v, i0, depCtx, known, inputD, -, -, hsnc, hrn, hd0, hc0, hn0, hm0,
+    hk0, hi0', ht0, hch0, hgi, hccl, -, -, hrr, hd4, hc4, hn4, hm4, hk4, hi4, ht4, -, -, hi0, hdi, hoc, hocc, hdc,
+    hdctx, -, -, hwr, hdcl,
     hcar, hcr, hir⟩ := generate_nested_split h hnew hrc hmap
   obtain ⟨hgR, hxNmR, hER, hKR, hstR, hntR, hindR, hctorR, hlenR, hauxR, hnstR, hrecmapR⟩ :=
     hNPre rows input inp1 inp2 inputR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap kn hok hlw hinst

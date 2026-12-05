@@ -451,13 +451,13 @@ axiom parse.checkers.Handle.wait
 @[rust_fun "alloc::fmt::format"]
 axiom alloc.fmt.format : core.fmt.Arguments → Result String
 
-/-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::is_cancelled]:
+/-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
     Source: 'src/limits.rs', lines 44:4-46:5 -/
-axiom limits.CancelToken.is_cancelled : limits.CancelToken → Result Bool
+def limits.CancelToken.poll (t : limits.CancelToken) : Result (Bool × limits.CancelToken) := ok (KernelModel.PollToken.poll t)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::never]:
     Source: 'src/limits.rs', lines 40:4-42:5 -/
-axiom limits.CancelToken.never : Result limits.CancelToken
+def limits.CancelToken.never : Result limits.CancelToken := ok KernelModel.PollToken.never
 
 /-- [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::RangeFrom<usize>}::get_unchecked_mut]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 518:4-518:75
@@ -1016,8 +1016,7 @@ axiom limits.with_limits
 /-- [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::CancelToken}::clone]:
     Source: 'src/limits.rs', lines 35:9-35:14
     Visibility: public -/
-axiom limits.CancelToken.Insts.CoreCloneClone.clone
-  : limits.CancelToken → Result limits.CancelToken
+def limits.CancelToken.Insts.CoreCloneClone.clone (t : limits.CancelToken) : Result limits.CancelToken := ok t
 
 /-- [leap_kernel::main]:
     Source: 'src/main.rs', lines 5:0-77:1 -/

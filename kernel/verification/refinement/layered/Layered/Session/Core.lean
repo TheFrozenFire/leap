@@ -3,11 +3,12 @@ import Layered.Check.InputBuilders
 import Layered.Check.EnvTransaction
 import Layered.Check.EnvInsert
 import LeapRefinement.EndStatement.Statement
+import Layered.Check.Fingerprints
 
 /-!
 # The physical core of a live input
 
-`InputCore inp rows k` is what every live input satisfies after every returned call, on either verdict and also on a failed input, with `k` open frames: its declaration rows, its name tables and keys, its term and level arenas with live references, idle module views and valid fingerprint caches.
+`InputCore inp rows k` is what every live input satisfies after every returned call, on either verdict and also on a failed input, with `k` open frames: its declaration rows, its name tables and keys, its well-formed term and level arenas, idle module views and fingerprint caches valid at the input.
 -/
 
 set_option autoImplicit false
@@ -16,21 +17,6 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refineme
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 
 namespace Layered.Session
-
-/-- The universe cells a universe cell refers to. -/
-def univChildren : level_ast.Univ → List U32
-  | .Succ a => [a]
-  | .Max a b => [a, b]
-  | .IMax a b => [a, b]
-  | _ => []
-
-/-- Name and level references of term cells are live, and children precede parents. -/
-structure TermRefsLive (t : term.Terms) (ev : env.Environment) : Prop where
-  nodeNames : ∀ e nd, arenaCell t.scope.nodes e = some nd → ∀ n ∈ nodeConsts nd, n.val < arenaLen ev.name_keys
-  nodeLevels : ∀ e nd, arenaCell t.scope.nodes e = some nd → NodeLevelsOK (fun l => l.val < arenaLen t.u.levels) nd
-  nodeOrder : ∀ e nd, arenaCell t.scope.nodes e = some nd → ∀ c ∈ nodeChildren nd, c.val < e
-  univNames : ∀ l p, arenaCell t.u.levels l = some (.Param p) → p.val < arenaLen ev.name_keys
-  univOrder : ∀ l u, arenaCell t.u.levels l = some u → ∀ c ∈ univChildren u, c.val < l
 
 structure NameKeysOK (ev : env.Environment) : Prop where
   tables : NameTablesOK ev
@@ -100,35 +86,8 @@ theorem ViewsIdle.congr {inp inp' : parse.Input} {k : Nat} (h : ViewsIdle inp k)
     by rw [hv]; exact v5, by rw [hv]; exact v6, by rw [hv]; exact v7, by rw [hv]; exact v8, by rw [hv]; exact v9,
     by rw [hv]; exact v10, by rw [hv]; exact v11, by rw [hv]; exact v12⟩
 
-/-- Every cached fingerprint is the specified structural fingerprint at the input. -/
-structure FingerprintCacheOK (inp : parse.Input) : Prop where
-  names : ∀ n h, fxGetU32 inp.fingerprints.names n = some h → SpecFpName (arenaCell inp.env.name_keys) n h.val
-  levels : ∀ l h, fxGetU32 inp.fingerprints.levels l = some h →
-    SpecFpLevel (arenaCell inp.env.name_keys) (arenaCell inp.t.u.levels) l h.val
-  constants : ∀ n h, fxGetU32 inp.fingerprints.constants n = some h → SpecFpConstId inp n h.val
-  exprs : ∀ e h, fxGetU32 inp.fingerprints.exprs e = some h → SpecFpExpr inp e h.val
-
-/-! ### Transport of fingerprint derivations along extended cells -/
-
 /-- Every occupied cell of `a` is occupied by the same value in `b`. -/
 def CellsKept {α : Type} (a b : Nat → Option α) : Prop := ∀ i x, a i = some x → b i = some x
-
-theorem _root_.Leap.EndStatement.SpecFpName.mono {keys keys' : Nat → Option env.NameKey} (hk : CellsKept keys keys')
-    {n : U32} {h : Nat} (d : SpecFpName keys n h) : SpecFpName keys' n h := by
-  induction d with
-  | root hn => exact .root (hk _ _ hn)
-  | str hn _ ih => exact .str (hk _ _ hn) ih
-  | num hn _ ih => exact .num (hk _ _ hn) ih
-
-theorem _root_.Leap.EndStatement.SpecFpLevel.mono {keys keys' : Nat → Option env.NameKey} {lv lv' : Nat → Option level_ast.Univ}
-    (hk : CellsKept keys keys') (hl : CellsKept lv lv') {l : U32} {h : Nat}
-    (d : SpecFpLevel keys lv l h) : SpecFpLevel keys' lv' l h := by
-  induction d with
-  | zero hn => exact .zero (hl _ _ hn)
-  | param hn hp => exact .param (hl _ _ hn) (hp.mono hk)
-  | succ hn _ ih => exact .succ (hl _ _ hn) ih
-  | max hn _ _ iha ihb => exact .max (hl _ _ hn) iha ihb
-  | imax hn _ _ iha ihb => exact .imax (hl _ _ hn) iha ihb
 
 /-- `b` keeps every cell and every declaration row of `a`. -/
 structure InputCellsLe (a b : parse.Input) : Prop where
@@ -140,33 +99,54 @@ structure InputCellsLe (a b : parse.Input) : Prop where
 theorem InputCellsLe.refl (a : parse.Input) : InputCellsLe a a :=
   ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩
 
-theorem specFpConstId_mono {a b : parse.Input} (hc : InputCellsLe a b) {n : U32} {h : Nat}
-    (d : SpecFpConstId a n h) : SpecFpConstId b n h :=
-  ⟨let ⟨d0, hd⟩ := d.1; hc.decls n d0 hd, d.2⟩
+/-- Under idle views a name's declaration identity is `Local 0` at its own row exactly when the row is present. -/
+theorem declaration_identity_idle {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k) (n : U32)
+    {d : parse.DeclarationIdentity} :
+    parse.views.Input.declaration_identity inp n = Result.ok (some d) ↔
+      d = { module := .Local 0#u32, row := n } ∧ ∃ x, lookupDeclInMap inp.env.decls n = Result.ok (some x) := by
+  have hdr : storage.packed.OwnerMap.declaration_row inp.views.owners n = Result.ok none := by
+    unfold storage.packed.OwnerMap.declaration_row
+    rw [hv.ownerGet n, bind_ok]
+    rfl
+  have how : storage.packed.OwnerMap.owner inp.views.owners n = Result.ok none := by
+    unfold storage.packed.OwnerMap.owner
+    rw [hv.ownerGet n, bind_ok]
+    rfl
+  unfold parse.views.Input.declaration_identity
+  rw [hdr, bind_ok]
+  simp only
+  rw [how, bind_ok]
+  simp only [bind_ok]
+  unfold env.Environment.impl.decls storage.Map.contains_key
+  simp only [bind_ok]
+  have hget : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) (alloc.sync.Arc.deref inp.env.decls) n = lookupDeclInMap inp.env.decls n := rfl
+  rw [hget]
+  constructor
+  · intro h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    obtain ⟨o, ho, hb⟩ := bind_eq_ok hb
+    cases Result.ok_injective hb
+    cases o with
+    | none => simp [core.option.Option.is_some] at h
+    | some x =>
+      simp [core.option.Option.is_some] at h
+      exact ⟨h.symm, x, ho⟩
+  · rintro ⟨rfl, x, hx⟩
+    rw [hx]
+    simp [bind_ok, core.option.Option.is_some]
 
-theorem _root_.Leap.EndStatement.SpecFpExpr.mono {a b : parse.Input} (hc : InputCellsLe a b) {e : U32} {h : Nat}
-    (d : SpecFpExpr a e h) : SpecFpExpr b e h := by
-  induction d with
-  | bound hn => exact .bound (hc.nodes _ _ hn)
-  | free hn => exact .free (hc.nodes _ _ hn)
-  | sort hn hl => exact .sort (hc.nodes _ _ hn) (hl.mono hc.keys hc.levels)
-  | const hn hid hls =>
-    exact .const (hc.nodes _ _ hn) (specFpConstId_mono hc hid) (hls.imp fun _ _ hl => hl.mono hc.keys hc.levels)
-  | app hn _ _ iha ihb => exact .app (hc.nodes _ _ hn) iha ihb
-  | lam hn _ _ iha ihb => exact .lam (hc.nodes _ _ hn) iha ihb
-  | pi hn _ _ iha ihb => exact .pi (hc.nodes _ _ hn) iha ihb
-  | letE hn _ _ _ iha ihb ihc => exact .letE (hc.nodes _ _ hn) iha ihb ihc
-  | proj hn hid _ iha => exact .proj (hc.nodes _ _ hn) (specFpConstId_mono hc hid) iha
-  | natLit hn => exact .natLit (hc.nodes _ _ hn)
-  | strLit hn => exact .strLit (hc.nodes _ _ hn)
-
-/-- The cached fingerprints stay valid along extended cells when the caches are unchanged. -/
-theorem FingerprintCacheOK.mono {a b : parse.Input} (h : FingerprintCacheOK a) (hc : InputCellsLe a b)
-    (hf : b.fingerprints = a.fingerprints) : FingerprintCacheOK b where
-  names n x hx := (h.names n x (hf ▸ hx)).mono hc.keys
-  levels l x hx := (h.levels l x (hf ▸ hx)).mono hc.keys hc.levels
-  constants n x hx := specFpConstId_mono hc (h.constants n x (hf ▸ hx))
-  exprs e x hx := (h.exprs e x (hf ▸ hx)).mono hc
+/-- Cell extension between two inputs with idle views carries the fingerprint lookups. -/
+theorem fingerprintsAgree_of_cells {a b : parse.Input} {ka kb : Nat} (hcl : InputCellsLe a b)
+    (hva : ViewsIdle a ka) (hvb : ViewsIdle b kb)
+    (hNa : InMemoryArenaWF a.t.scope.nodes) (hNb : InMemoryArenaWF b.t.scope.nodes)
+    (hLa : InMemoryArenaWF a.t.u.levels) (hLb : InMemoryArenaWF b.t.u.levels)
+    (hKa : InMemoryArenaWF a.env.name_keys) (hKb : InMemoryArenaWF b.env.name_keys) : FingerprintsAgree a b :=
+  FingerprintsAgree.of_arenaExtends hcl.nodes hcl.levels hcl.keys hNa hNb hLa hLb hKa hKb fun n d hd => by
+    obtain ⟨rfl, x, hx⟩ := (declaration_identity_idle hva n).mp hd
+    obtain ⟨x', hx'⟩ := hcl.decls n x hx
+    exact (declaration_identity_idle hvb n).mpr ⟨rfl, x', hx'⟩
 
 structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat) : Prop where
   rows : EnvRows inp.env rows
@@ -176,9 +156,17 @@ structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Na
   levels : LevelArenaWF inp.t.u.levels
   inst : InstOK inp.t
   unpacked : InputUnpacked inp
-  refs : TermRefsLive inp.t inp.env
   views : ViewsIdle inp k
-  fingerprints : FingerprintCacheOK inp
+  fingerprints : FingerprintsValidFor inp inp.fingerprints
+
+/-- The fingerprint caches of the core stay valid at an input with idle views and well-formed arenas that keeps every cell and row and the same caches. -/
+theorem InputCore.fingerprintsTo {a b : parse.Input} {rows : U32 → Option env.Decl} {k k' : Nat}
+    (hc : InputCore a rows k) (hcl : InputCellsLe a b) (hfp : b.fingerprints = a.fingerprints)
+    (hvb : ViewsIdle b k') (hsb : StoreOK b.t.u.levels b.t.scope) (hlb : LevelArenaWF b.t.u.levels)
+    (hkb : InMemoryArenaWF b.env.name_keys) : FingerprintsValidFor b b.fingerprints := by
+  rw [hfp]
+  exact hc.fingerprints.mono (fingerprintsAgree_of_cells hcl hc.views hvb hc.store.terms.nodesWF hsb.terms.nodesWF
+    hc.levels.mem hlb.mem hc.keys.tables.2.1 hkb)
 
 /-- A call that leaves the environment, terms, views, root flag and fingerprint caches alone keeps the core. -/
 theorem InputCore.congr {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
@@ -187,14 +175,16 @@ theorem InputCore.congr {inp inp' : parse.Input} {rows : U32 → Option env.Decl
   have hc : InputCellsLe inp inp' :=
     ⟨fun _ _ h => by rw [ht]; exact h, fun _ _ h => by rw [ht]; exact h, fun _ _ h => by rw [he]; exact h,
       fun _ d h => ⟨d, by rw [he]; exact h⟩⟩
-  have hfp := h.fingerprints.mono hc hf
+  have hvi := h.views.congr hv hr
+  have hfp := h.fingerprintsTo hc hf hvi (by rw [ht]; exact h.store) (by rw [ht]; exact h.levels)
+    (by rw [he]; exact h.keys.tables.2.1)
   have hu : InputUnpacked inp' := by
     have h7 := h.unpacked
     unfold InputUnpacked at h7 ⊢
     rw [he, ht]
     exact h7
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, h8, hvi, -⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, -⟩ := h
   exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [ht]; exact h4,
-    by rw [ht]; exact h5, by rw [ht]; exact h6, hu, by rw [he, ht]; exact h8, hvi.congr hv hr, hfp⟩
+    by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi, hfp⟩
 
 end Layered.Session

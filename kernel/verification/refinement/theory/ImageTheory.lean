@@ -9,6 +9,7 @@ public import ImageTheory.Coherence
 public import ImageTheory.Companion
 public import ImageTheory.Compose
 public import ImageTheory.CutExt
+public import ImageTheory.DecodedRows
 public import ImageTheory.FileBuild
 public import ImageTheory.FileLedger
 public import ImageTheory.FileRows

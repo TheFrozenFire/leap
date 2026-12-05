@@ -2997,9 +2997,10 @@ axiom num_bigint.biguint.BigUint.Insts.CoreCloneClone.clone
 axiom num_bigint.biguint.BigUint.Insts.CoreOpsArithAddAssignU32.add_assign
   : num_bigint.biguint.BigUint → Std.U32 → Result num_bigint.biguint.BigUint
 
-/-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::is_cancelled]:
-    Source: 'src/limits.rs', lines 44:4-46:5 -/
-axiom limits.CancelToken.is_cancelled : limits.CancelToken → Result Bool
+/-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
+    Source: 'src/limits.rs', lines 45:4-47:5 -/
+axiom limits.CancelToken.poll
+  : limits.CancelToken → Result (Bool × limits.CancelToken)
 
 /-- [alloc::boxed::{impl core::borrow::Borrow<T> for alloc::boxed::Box<T>}::borrow]:
     Source: '/rustc/library/alloc/src/boxed.rs', lines 2415:4-2415:26
@@ -4074,7 +4075,7 @@ axiom alloc.slice.Slice.sort_by_key
   Slice T → F → Result (Slice T)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::declaring]:
-    Source: 'src/limits.rs', lines 64:4-66:5 -/
+    Source: 'src/limits.rs', lines 65:4-67:5 -/
 axiom limits.Limits.declaring : Result limits.Limits
 
 /-- [std::collections::hash::map::{impl core::iter::traits::collect::IntoIterator<(&'a K, &'a V), std::collections::hash::map::Iter<'a, K, V>> for &'a std::collections::hash::map::HashMap<K, V, S, A>}::into_iter]:

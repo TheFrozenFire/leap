@@ -3,6 +3,7 @@ import Layered.Check.GenerateInnerBasics
 import Layered.Check.InductiveClosed
 import Layered.Check.ReserveNames
 import Layered.Check.Uniform
+import Layered.Check.EnvTransaction
 
 /-!
 # Inductive Block Frames
@@ -192,12 +193,18 @@ theorem DepFields.trans {a b c : parse.Input} (h1 : DepFields a b) (h2 : DepFiel
 
 /-- An input step keeps the environment, the terms, the checking store and the dependency fields. -/
 def InputFrame (i i' : parse.Input) : Prop :=
-  i'.env = i.env ∧ i'.t = i.t ∧ i'.checks = i.checks ∧ DepFields i' i
+  i'.env = i.env ∧ i'.t = i.t ∧ i'.checks = i.checks ∧ DepFields i' i ∧
+    (i'.context = i.context ∧ i'.context_source = i.context_source ∧ i'.context_reset = i.context_reset ∧
+      i'.generations = i.generations ∧ i'.base_verdicts = i.base_verdicts)
 
-theorem InputFrame.refl (i : parse.Input) : InputFrame i i := ⟨rfl, rfl, rfl, DepFields.refl i⟩
+theorem InputFrame.refl (i : parse.Input) : InputFrame i i :=
+  ⟨rfl, rfl, rfl, DepFields.refl i, rfl, rfl, rfl, rfl, rfl⟩
 
-theorem InputFrame.trans {a b c : parse.Input} (h1 : InputFrame a b) (h2 : InputFrame b c) : InputFrame a c :=
-  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.trans h1.2.2.2⟩
+theorem InputFrame.trans {a b c : parse.Input} (h1 : InputFrame a b) (h2 : InputFrame b c) : InputFrame a c := by
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := h2
+  exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, b6.trans a6, b7.trans a7, b8.trans a8,
+    b9.trans a9⟩
 
 theorem string_literal_support_input {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -445,22 +452,76 @@ theorem generate_nested_export {input out : parse.Input} {inds : Slice inductive
       | cases Result.ok_injective hs
 
 /-- The nested pass of `generate_nested` on a block it finds no nested occurrence in
-(`inductive.rs:2120-2170`): `Nested::new` opens the block's parameters in a checker over the input and
-`replace_ctors` rebuilds the constructors' types, so only the terms, which grow and keep their
-invariants, and the checking store, which keeps the store invariant in the world of the grown terms,
-change. -/
+(`inductive.rs:2132-2187`, `inductive.rs:2410-2425`): `Nested::new` opens the block's parameters in a
+checker at the input's captured context and the store `package_store` selects there, and
+`replace_ctors` rebuilds the constructors' types, binding each with a checker at that context. On an
+idle input whose context cache is clean every capture returns the cached context unchanged
+(`parse/views.rs:805-820`), so only the terms, which grow and keep their invariants, and the checking
+store change; the store's verdict map keeps its receipts at its key (the selection may seed it from the
+base map at the captured key, `package_store`), and its values keep the store invariant in the static
+world of the captured context over the grown terms. -/
 def NestedPassFrame : Prop :=
   ∀ (rows : U32 → Option env.Decl) (inp inp1 inp2 : parse.Input) (inds : Slice inductive.Ind)
-    (ctors : Slice inductive.Ctor) (nst nst1 : inductive.Nested) (kn : nbe.Known),
+    (ctors : Slice inductive.Ctor) (nst nst1 : inductive.Nested) (G : Ghost),
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
-    EnvOK inp.t inp.env synthetic.Context.LIVE rows → nbe.Known.new inp.env synthetic.Context.LIVE = ok kn →
-    StoreInvAt inp.t inp.env kn inp.checks →
+    EnvOK inp.t inp.env synthetic.Context.LIVE rows →
+    inp.env.name_map.flat = none → inp.views.current = none →
+    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize →
+    CachedContextOK inp → inp.context_reset = false →
+    inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
+    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
+    StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
     inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
     inductive.Nested.replace_ctors nst inp1 = ok (.Ok (), nst1, inp2) → nst1.mapping.val = [] →
     inp2 = { inp with t := inp2.t, checks := inp2.checks } ∧
       ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
       StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
-      StoreInvAt inp2.t inp.env kn inp2.checks
+      HolderOK inp2.t inp.env inp2.checks.verdict_known inp2.checks.native ∧
+      ∃ G', StoreInv (staticWorld inp2.t inp.env inp.context inp.context.known) G' inp2.checks inp.env
+
+/-- The refusals of the nested pass at its two calls, from the same clean idle input as `NestedPassFrame`:
+`Nested::new` returning a Rust error (`inductive.rs:2132-2168`, which puts the checker's parts back before
+the error), and `replace_ctors` returning one after a successful `Nested::new` (`inductive.rs:2171-2187`).
+Every capture on the path returns the cached context unchanged (`parse/views.rs:805-820`). The entry store
+invariant at the captured context starts the engines whose postconditions hold for every returned result,
+an error included; their runs keep the verdict map, so the holder grows along the terms and names. On the
+first refusal only the terms and the checking store change. On the second the name tables may also have
+grown: four interning sites run before later fallible steps, the `name`, `replace_prefix` and `append_after`
+calls of `auxiliary_name` (`inductive.rs:2649-2661`) and the `replace_prefix` call of `add_auxiliary_ctor`
+(`inductive.rs:2665-2705`). No declaration is written, the synthetic install counter stays, the name tables
+stay consistent, and the journal is kept. `NamesGrow` gives, for each lookup, the old answer or a fresh
+index; equality for a particular old lookup needs its own argument. `NamesKeep` speaks of the old arena
+cells. No value invariant is stated at exit: `finish_package` resets the values on both verdicts. Not
+covered: a refusal of `group_order`, the nested success route, and refusals inside `generate`. -/
+def NestedPassRefusalFrame : Prop :=
+  ∀ (rows : U32 → Option env.Decl) (inp inp1 inp2 : parse.Input) (inds : Slice inductive.Ind)
+    (ctors : Slice inductive.Ctor) (nst nst1 : inductive.Nested) (G : Ghost) (e : error_ast.Error error.Diagnostic),
+    StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
+    EnvOK inp.t inp.env synthetic.Context.LIVE rows →
+    inp.env.name_map.flat = none → inp.views.current = none →
+    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize →
+    CachedContextOK inp → inp.context_reset = false →
+    inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
+    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
+    StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
+    (inductive.Nested.new inp inds ctors = ok (.Err e, inp1) →
+      inp1 = { inp with t := inp1.t, checks := inp1.checks } ∧
+        ArenaExtends inp.t.scope.nodes inp1.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp1.t.u.levels ∧
+        StoreOK inp1.t.u.levels inp1.t.scope ∧ LevelArenaWF inp1.t.u.levels ∧ InstOK inp1.t ∧
+        HolderOK inp1.t inp.env inp1.checks.verdict_known inp1.checks.native) ∧
+    (NameTablesOK inp.env → inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
+      inductive.Nested.replace_ctors nst inp1 = ok (.Err e, nst1, inp2) →
+      inp2 = { inp with t := inp2.t, checks := inp2.checks, env := inp2.env } ∧
+        ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
+        StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
+        inp2.env.decls = inp.env.decls ∧ inp2.env.synthetic_installs = inp.env.synthetic_installs ∧
+        NamesGrow inp.env inp2.env ∧ NamesKeep inp.env inp2.env ∧ ArenaExtends inp.env.name_keys inp2.env.name_keys ∧
+        NameTablesOK inp2.env ∧ (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp2.env snaps) ∧
+        HolderOK inp2.t inp2.env inp2.checks.verdict_known inp2.checks.native)
 
 #print axioms generate_nested_flat
 
@@ -495,6 +556,178 @@ theorem RecGood.mono {ev ev' : env.Environment} {rn : U32} (h : RecGood ev rn) (
   obtain ⟨x, hx0⟩ := arenaCell_of_lt hw hlt
   obtain rfl := Option.some.inj (hc.symm.trans (hx _ _ hx0))
   exact hs text hx0
+
+/-- Writing the name map back keeps the synthetic install counter. -/
+theorem name_map_mut_synthetic_installs {ev : env.Environment} {m : storage.Map (alloc.sync.Arc Str) U32}
+    {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}
+    (h : env.Environment.name_map_mut ev = ok (m, back)) :
+    ∀ m', (back m').synthetic_installs = ev.synthetic_installs := by
+  unfold env.Environment.name_map_mut at h
+  obtain ⟨⟨i, i1⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨m0, mb⟩, hmm, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  intro m'
+  rfl
+
+/-- Interning a name touches only the name tables: the synthetic install counter stays. -/
+theorem intern_name_synthetic_installs {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    (h : env.Environment.intern_name ev key = ok (n, ev')) : ev'.synthetic_installs = ev.synthetic_installs := by
+  unfold env.Environment.intern_name at h
+  obtain ⟨i, -, h⟩ := bind_eq_ok h
+  obtain ⟨r, -, h⟩ := bind_eq_ok h
+  obtain ⟨n0, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨e, back⟩, hent, h⟩ := bind_eq_ok h
+  cases e with
+  | Occupied found =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rfl
+  | Vacant entry =>
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, hV⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok hV
+    cases s with
+    | inr p =>
+      cases key1 with
+      | Root =>
+        cases Result.ok_injective hs
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        rfl
+      | Str pre part =>
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨key2, pre, part⟩ := t
+      simp only [lift, bind_ok, alloc.sync.Arc.clone] at h
+      obtain ⟨display, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨entry2, hins, h⟩ := bind_eq_ok h
+      obtain ⟨a, ha, h⟩ := bind_eq_ok h
+      obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      split at h
+      · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        rfl
+      · obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
+        obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact name_map_mut_synthetic_installs hnm m2
+
+/-- The recursor-name loop keeps the name map's flat table, on consistent name tables, and the synthetic
+install counter. -/
+theorem reserved_recursor_names_loop_fixed :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = ok out → NameTablesOK inp.env →
+      out.2.env.name_map.flat = inp.env.name_map.flat ∧
+        out.2.env.synthetic_installs = inp.env.synthetic_installs := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h hnt
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    simp only at h1
+    cases Result.ok_injective h1
+    exact ⟨rfl, rfl⟩
+  | some n =>
+    simp only at h1
+    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
+    obtain ⟨hnt', -, -, -⟩ := str_name_tables hnt hsn
+    have hsn' := hsn
+    unfold env.Environment.str_name at hsn'
+    obtain ⟨a, -, hin⟩ := bind_eq_ok hsn'
+    obtain ⟨-, -, hflat⟩ := intern_name_shape hnt hin
+    have hsyn := intern_name_synthetic_installs hin
+    obtain ⟨hf, hs⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt'
+    exact ⟨hf.trans hflat, hs.trans hsyn⟩
+
+/-- The spelling of a text (`parse/views.rs`) reads the name map, the declaration map and the views. With no
+local renamings, when the name map keeps its answers and every new answer names no declaration, and the
+declaration map and the views stay, every spelling stays. -/
+theorem spelling_eq_of_names_grow {inp inp' : parse.Input} (hv : inp'.views = inp.views)
+    (hd : inp'.env.decls = inp.env.decls)
+    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (text : Str) (hname : nameGet inp'.env text = nameGet inp.env text ∨
+      (nameGet inp.env text = ok none ∧ ∃ a, nameGet inp'.env text = ok (some a) ∧
+        storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          (core.borrow.Borrow.Blanket U32) (alloc.sync.Arc.deref inp.env.decls) a = ok false)) :
+    parse.views.Input.spelling inp' text = parse.views.Input.spelling inp text := by
+  have hvc : ∀ (x : parse.Input) (v : U32), x.views = inp.views → parse.views.Input.visible_constant x v = ok v := by
+    intro x v hx
+    unfold parse.views.Input.visible_constant
+    rw [hx, hloc]
+    simp
+  unfold parse.views.Input.spelling
+  simp only [env.Environment.impl.name_map, env.Environment.impl.decls, bind_ok]
+  rcases hname with heq | ⟨hnone, a, hsome, hck⟩
+  · unfold nameGet at heq
+    rw [heq]
+    congr 1
+    funext o
+    cases o with
+    | none => rfl
+    | some v => simp only [hvc inp' v hv, hvc inp v rfl, bind_ok, ↓reduceIte, hd, hv]
+  · unfold nameGet at hnone hsome
+    rw [hsome, hnone]
+    simp only [bind_ok, hvc inp' a hv, ↓reduceIte, hd, hck]
+    rfl
+
+/-- The spelling texts of `synthetic::SPELLINGS`. -/
+def spellingStrings : List String :=
+  ["And", "Bool", "Bool.false", "Bool.true", "Char", "Char.ofNat", "Eq", "Iff", "List", "List.cons", "List.nil",
+    "Nat", "Nat.succ", "Nat.zero", "Nonempty", "Quot", "Quot.mk", "String", "String.ofList", "True", "autoParam",
+    "eagerReduce", "optParam", "outParam", "semiOutParam"]
+
+theorem spellingText_mem {text : Str} (h : SpellingText text) : ∃ K ∈ spellingStrings, text = toStr K := by
+  obtain ⟨i, hi⟩ := h
+  have hv : synthetic.SPELLINGS.val = spellingStrings.map toStr := by
+    unfold synthetic.SPELLINGS spellingStrings
+    simp [Aeneas.Std.Array.make]
+  rw [hv, List.getElem?_map] at hi
+  obtain ⟨K, hK, rfl⟩ := Option.map_eq_some_iff.mp hi
+  exact ⟨K, List.mem_of_getElem? hK, rfl⟩
+
+theorem rec_safe_spellings : ∀ K ∈ spellingStrings, K.length ≤ 1000 ∧ K ≠ "rec" ∧ K ≠ "«rec»" ∧
+    ¬ ('.' :: "rec".toList) <:+ K.toList ∧ ¬ ('.' :: "«rec»".toList) <:+ K.toList := by
+  decide
+
+/-- The recursor-name loop keeps the name-map answer of every spelling text, on consistent name tables. -/
+theorem reserved_recursor_names_loop_spellings :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = ok out → NameTablesOK inp.env →
+      ∀ text, SpellingText text → nameGet out.2.env text = nameGet inp.env text := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h hnt text hsp
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    simp only at h1
+    cases Result.ok_injective h1
+    rfl
+  | some n =>
+    simp only at h1
+    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
+    obtain ⟨hnt', hget, -, -⟩ := str_name_tables hnt hsn
+    rw [ih iter1 { inp with env := e } recnames1 out h3 hnt' text hsp]
+    obtain ⟨K, hK, rfl⟩ := spellingText_mem hsp
+    rcases hget (toStr K) with he | ⟨d, hd, hdK, -⟩
+    · exact he
+    · obtain ⟨a, b, c, e', f⟩ := rec_safe_spellings K hK
+      exact absurd hdK.symm (recDisplay_ne hd a b c e' f)
 
 /-- `inductive::reserved_recursor_names` loop (`inductive.rs:796-802`) on consistent name tables keeps
 them consistent, leaves the known texts' lookups as they were, grows the key arena, and interns recursor
@@ -532,6 +765,46 @@ theorem reserved_recursor_names_loop_tables :
       rcases hrn with hrn | rfl
       · exact (hgood rn hrn).mono hnt.1 hnt'.1 (hkeep hnt.1).2
       · exact rec_name_unreserved hnt' hcell
+
+/-- At a captured (non-live) context a resolution reads only the context's slots, not the environment. -/
+theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context} (hl : ctx.live = false)
+    (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+  unfold synthetic.resolve
+  simp only [hl, Bool.false_eq_true, ↓reduceIte]
+
+/-- Interning the recursor names keeps a clean context cache: the cached context resolves as before, the
+synthetic install counter and the views stay, and no spelling text changes its spelling. -/
+theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U32}
+    {recnames : alloc.vec.Vec U32} (hc : CachedContextOK inp) (hnt : NameTablesOK inp.env)
+    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
+    CachedContextOK inp' ∧ inp' = { inp with env := inp'.env } ∧
+      inp'.env.synthetic_installs = inp.env.synthetic_installs ∧ inp'.env.name_map.flat = inp.env.name_map.flat ∧
+      inp'.env.decls = inp.env.decls ∧ ArenaExtends inp.env.name_keys inp'.env.name_keys := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨-, hout, hk, -, -, -⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
+  obtain ⟨hflat, hsyn⟩ := reserved_recursor_names_loop_fixed _ inp _ (recnames, inp') h1 hnt
+  have hsp := reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') h1 hnt
+  obtain ⟨-, -, hxk, -⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt
+  simp only at hout hflat hsyn hsp hxk
+  obtain ⟨hres, hlive, hgen, hspell⟩ := hc
+  have hctx : inp'.context = inp.context := by rw [hout]
+  have hviews : inp'.views = inp.views := by rw [hout]
+  refine ⟨⟨?_, by rw [hctx]; exact hlive, by rw [hctx, show inp'.generations = inp.generations by rw [hout]]; exact hgen,
+    fun hr hsrc text hst o hso => ?_⟩, hout, hsyn, hflat, hk.1, hxk⟩
+  · intro i text o ht hk'
+    rw [hctx, resolve_nonlive_env hlive]
+    exact hres i text o ht (by rw [← hctx]; exact hk')
+  · have hr0 : inp.context_reset = false := by rw [← show inp'.context_reset = inp.context_reset by rw [hout]]; exact hr
+    have hsrc0 : inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) := by
+      rw [← hsyn, ← hviews, ← show inp'.context_source = inp.context_source by rw [hout]]; exact hsrc
+    have hseq := spelling_eq_of_names_grow (inp := inp) (inp' := inp') hviews hk.1 hloc text (.inl (hsp text hst))
+    rw [hctx, resolve_nonlive_env hlive]
+    exact hspell hr0 hsrc0 text hst o (by rw [← hseq]; exact hso)
 
 /-- `inductive::reserved_recursor_names` keeps native authorization: interning the recursor names over
 consistent name tables leaves an authorized name authorized over grown terms and rows. -/
@@ -685,5 +958,20 @@ theorem terms_grow_world (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       rw [hev, hctx] at ha
       rw [hF t t' ev synthetic.Context.LIVE rows n hok hlw hE hxN hxL]
       exact ha)
+
+/-- A store invariant at every live engine survives the growth of the terms. -/
+theorem StoreInvAt.terms_grow (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
+    {ev : env.Environment} {kn : nbe.Known} {s : nbe.Store} (hok : StoreOK t.u.levels t.scope)
+    (hlw : LevelArenaWF t.u.levels) (hE : EnvOK t ev synthetic.Context.LIVE rows)
+    (hE' : EnvOK t' ev synthetic.Context.LIVE rows) (hxN : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hxL : ArenaExtends t.u.levels t'.u.levels) (h : StoreInvAt t ev kn s) : StoreInvAt t' ev kn s := by
+  intro en ht hev hctx hkn
+  obtain ⟨G, hG⟩ := h { en with t := t } rfl hev hctx hkn
+  have hfun : nbe.View.name (engineView en) = nbe.View.name (engineView { en with t := t }) := funext fun n => by
+    simp only [nbe.View.name, engineView, env.Environment.impl.names]
+  exact ⟨G, hG.mono_world (terms_grow_world hF hok hlw hE hE' hxN hxL ht hev hctx) fun n op _ h => by
+    simp only [engineWorld] at h ⊢
+    rw [hfun] at h
+    exact h⟩
 
 end Layered.Check
