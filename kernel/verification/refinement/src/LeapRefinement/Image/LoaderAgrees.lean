@@ -650,6 +650,27 @@ theorem arr_16 {α : Type} [Inhabited α] (a : Array α 17#usize) :
   have h : (16#usize : Usize).val = 16 := by scalar_tac
   rw [arr_index a _ (by omega), h]
 
+theorem arr_update {α : Type} (a : Array α 17#usize) (k : Usize) (h : k.val < 17) (x : α) :
+    a.update k x = ok (a.set k x) := by
+  have hl : a.val.length = 17 := a.property
+  simp only [Array.update, Array.getElem?_Usize_eq]
+  rw [List.getElem?_eq_getElem (by omega)]
+  rfl
+
+theorem set_getElem! {α : Type} [Inhabited α] (a : Array α 17#usize) (k : Usize) (x : α) (j : Nat)
+    (hk : k.val < 17) : (a.set k x).val[j]! = if j = k.val then x else a.val[j]! := by
+  have hl : a.val.length = 17 := a.property
+  simp only [Array.set, Array.from_val, List.getElem!_eq_getElem?_getD, List.getElem?_set]
+  by_cases h : j = k.val
+  · subst h; simp [hl, hk]
+  · simp [h, Ne.symm h]
+
+theorem append_get_lt {l : List Nat} {a j : Nat} (h : j < l.length) : (l ++ [a])[j]! = l[j]! := by
+  simp [List.getElem!_eq_getElem?_getD, List.getElem?_append_left h]
+
+theorem append_get_eq {l : List Nat} {a : Nat} : (l ++ [a])[l.length]! = a := by
+  simp [List.getElem!_eq_getElem?_getD]
+
 theorem shl_one_31_val : ((1#usize).wrapping_shl_IScalar 31#i32).val = 2 ^ 31 := by
   have := usize_size_ge
   have h1 : (1#usize : Usize).val = 1 := by scalar_tac
@@ -1371,8 +1392,49 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       rfl
     rename_i hcnt
     obtain ⟨val7, rfl, hval7⟩ := hr7
+    have hcnt' : ¬ w2 > f.usizeMax := by rw [hfu, ← hval2]; omega
     simp only [core.result.Result.map_err_ok, bind_ok, bind_tc_ok]
-    done
+    -- the next state
+    have hi17 : i.val < 17 := by simp only [sectionCount] at hn; omega
+    simp only [arr_update _ i hi17, bind_ok, uncurry_apply_pair]
+    simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, hfi, e2, hfu, hcnt']
+    have hcnt2 : ¬ Usize.max < w2 := by rw [hval2] at hcnt; omega
+    simp only [hcnt2, ↓reduceIte, except_ok_bind]
+    have hsz := usize_size_64 w64
+    have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+    have hiv : (i.wrapping_add 1#usize).val = i.val + 1 := by
+      rw [Usize.wrapping_add_val_eq, h1, hsz]; omega
+    have hcl : cs.length = i.val := hcs
+    have key := ih (i.wrapping_add 1#usize) p3 (pad &&& ~~~7#u64) (counts.set i val7)
+      (starts.set i (UScalar.cast .Usize val3)) (ends.set i (UScalar.cast .Usize (val3.wrapping_add prod)))
+      (cs ++ [w2]) (offs ++ [w3]) (by rw [hiv]; omega) (by simp [hcs, hiv]) (by simp [hoffs, hiv]) ?inv
+    · rw [hiv, hend, hp3] at key
+      simpa only [List.append_assoc, List.singleton_append] using key
+    case inv =>
+      intro j hj
+      rw [hiv] at hj
+      rw [set_getElem! _ _ _ _ hi17, set_getElem! _ _ _ _ hi17, set_getElem! _ _ _ _ hi17]
+      by_cases hji : j = i.val
+      · subst hji
+        simp only [↓reduceIte]
+        have ec : (cs ++ [w2])[i.val]! = w2 := by rw [← hcl]; exact append_get_eq
+        have eo : (offs ++ [w3])[i.val]! = w3 := by rw [← hoffs]; exact append_get_eq
+        have hwj : widths[i.val]! = w1 := by rw [d2, List.getElem!_eq_getElem?_getD]; rfl
+        rw [ec, eo, hwj]
+        have hw : 2 ^ UScalarTy.Usize.numBits = 2 ^ 64 := by simp [UScalarTy.numBits, w64]
+        have b3 : w3 < 2 ^ 64 := by rw [← hval3]; have := val3.hBounds; simpa using this
+        have bs : w3 + w2 * w1 < 2 ^ 64 := by rw [← hsmv]; have := sm.hBounds; simpa using this
+        refine ⟨by rw [hval7, hval2], ?_, ?_, ?_⟩
+        · rw [UScalar.cast_val_eq, hval3, hw, Nat.mod_eq_of_lt b3]
+        · rw [UScalar.cast_val_eq, U64.wrapping_add_val_eq, hval3, hprod, hw]
+          have : UScalar.size .U64 = 2 ^ 64 := by rw [UScalar.size_def]; rfl
+          rw [this, Nat.mod_eq_of_lt bs, Nat.mod_eq_of_lt bs]
+        · simp only [alignDown8, Nat.not_lt] at e1
+          omega
+      · have hjl : j < i.val := by omega
+        simp only [hji, ↓reduceIte]
+        rw [append_get_lt (by omega), append_get_lt (by omega)]
+        exact hinv j hjl
 
 theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
     (w64 : System.Platform.numBits = 64) :
