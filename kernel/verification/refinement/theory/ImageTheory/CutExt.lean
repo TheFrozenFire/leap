@@ -71,8 +71,8 @@ theorem quotCaptures_mem {h h' : ModuleCut H} (hr : RowsAgree index h h')
     intro h h' hr hc
     simp only [ModuleCut.quotCaptures, List.mem_filterMap] at hc ⊢
     obtain ⟨r, hm, hc⟩ := hc
-    obtain ⟨r', hm', ho, hrow, -⟩ := hr.symm.face index hm
-    exact ⟨r', hm', by rw [ho, hrow]; exact hc⟩
+    obtain ⟨r', hm', ho, hrow, hs⟩ := hr.symm.face index hm
+    exact ⟨r', hm', by rw [ho, hrow, hs]; exact hc⟩
   exact ⟨key hr, key hr.symm⟩
 
 theorem quotGroups_ext {l l' : List QuotCapture} (hm : ∀ c, c ∈ l ↔ c ∈ l') (W : TWorld) :

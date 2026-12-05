@@ -21,16 +21,16 @@ variable {C : CaptureData Nat}
 /-- The quotient captures of an item's rows. -/
 noncomputable def ModuleItem.quotCaptures (C : CaptureData Nat) (x : ModuleItem Nat) : List QuotCapture :=
   (x.rows id).filterMap fun r =>
-    match r.row.kind with
-    | .quotient _ => some (C.quotient r.occ)
-    | _ => none
+    match r.safeRecord, r.row.kind with
+    | true, .quotient _ => some (C.quotient r.occ)
+    | _, _ => none
 
 theorem quotCaptures_push (h : ModuleCut Nat) (x : ModuleItem Nat) :
     (h.push x).quotCaptures id C = h.quotCaptures id C ++ x.quotCaptures C := by
   simp only [ModuleCut.quotCaptures, ModuleItem.quotCaptures, ModuleCut.rows, List.filterMap_append]
   congr 1
   refine List.filterMap_congr fun r _ => ?_
-  cases r.row.kind <;> rfl
+  cases r.safeRecord <;> cases r.row.kind <;> rfl
 
 /-- A row of the extended cut with a coordinate in the predecessor's world is a row of the
 predecessor. -/

@@ -227,16 +227,17 @@ theorem ctorKind_transported (place : ItemPlaced O φ x y)
     exact ⟨_, _, _, by rw [hρ.kind, hk]; rfl⟩
 
 theorem mem_quotCaptures {h : ModuleCut Nat} {c : QuotCapture} :
-    c ∈ h.quotCaptures id C ↔ ∃ r ∈ h.rows id, (∃ tag, r.row.kind = .quotient tag) ∧ c = C.quotient r.occ := by
+    c ∈ h.quotCaptures id C ↔ ∃ r ∈ h.rows id, r.safeRecord = true ∧
+      (∃ tag, r.row.kind = .quotient tag) ∧ c = C.quotient r.occ := by
   unfold ModuleCut.quotCaptures
   rw [List.mem_filterMap]
   constructor
   · rintro ⟨r, hr, hc⟩
     split at hc
-    · rename_i tag hk; cases hc; exact ⟨r, hr, ⟨tag, hk⟩, rfl⟩
+    · rename_i tag hs hk; cases hc; exact ⟨r, hr, hs, ⟨tag, hk⟩, rfl⟩
     · cases hc
-  · rintro ⟨r, hr, ⟨tag, hk⟩, rfl⟩
-    exact ⟨r, hr, by rw [hk]⟩
+  · rintro ⟨r, hr, hs, ⟨tag, hk⟩, rfl⟩
+    exact ⟨r, hr, by rw [hs, hk]⟩
 
 /-- X1, the quotient group clause. -/
 theorem quotGroups_placed (place : ItemPlaced O φ x y) (rowsT : CutRowsWF id C (t₀.push y))
@@ -249,14 +250,14 @@ theorem quotGroups_placed (place : ItemPlaced O φ x y) (rowsT : CutRowsWF id C 
   have G := quotGroups_transported keep m₁ oldG srcG
   intro c hc
   apply G
-  obtain ⟨r, hr, ⟨tag, hk⟩, rfl⟩ := mem_quotCaptures.mp hc
+  obtain ⟨r, hr, hs, ⟨tag, hk⟩, rfl⟩ := mem_quotCaptures.mp hc
   rcases List.mem_append.mp hr with old | new
-  · exact List.mem_append_left _ (mem_quotCaptures.mpr ⟨r, old, ⟨tag, hk⟩, rfl⟩)
-  · obtain ⟨r₀, hr₀, hocc, -, ρ, hρ⟩ := place.pair (nodup_item rowsT) new
+  · exact List.mem_append_left _ (mem_quotCaptures.mpr ⟨r, old, hs, ⟨tag, hk⟩, rfl⟩)
+  · obtain ⟨r₀, hr₀, hocc, hsafe, ρ, hρ⟩ := place.pair (nodup_item rowsT) new
     have hk₀ : r₀.row.kind = .quotient tag := by
       have := hρ.kind; rw [hk] at this; exact reloc_quotient this.symm
     refine List.mem_append_right _ (List.mem_map.mpr ⟨C.quotient r₀.occ,
-      mem_quotCaptures.mpr ⟨r₀, List.mem_append_right _ hr₀, ⟨tag, hk₀⟩, rfl⟩, ?_⟩)
+      mem_quotCaptures.mpr ⟨r₀, List.mem_append_right _ hr₀, hsafe.symm.trans hs, ⟨tag, hk₀⟩, rfl⟩, ?_⟩)
     rw [hocc, capPlaced r₀ hr₀ tag hk₀]
 
 /-- X1, the quotient kind clause. -/
@@ -271,19 +272,19 @@ theorem quotKind_placed (place : ItemPlaced O φ x y) (rowsS : CutRowsWF id C (s
     ModuleTheory.quotKind ((t₀.push y).quotCaptures id C) Wt₁ := by
   refine quotKind_transported step homeB oldK srcK ?_ ?_
   · intro c hc
-    obtain ⟨r, hr, hk, rfl⟩ := mem_quotCaptures.mp hc
-    exact mem_quotCaptures.mpr ⟨r, List.mem_append_left _ hr, hk, rfl⟩
+    obtain ⟨r, hr, hs, hk, rfl⟩ := mem_quotCaptures.mp hc
+    exact mem_quotCaptures.mpr ⟨r, List.mem_append_left _ hr, hs, hk, rfl⟩
   · intro q hq hadded
-    obtain ⟨r₀, hr₀, ⟨tag, hk₀⟩, rfl⟩ := mem_quotCaptures.mp hq
+    obtain ⟨r₀, hr₀, hs₀, ⟨tag, hk₀⟩, rfl⟩ := mem_quotCaptures.mp hq
     obtain ⟨⟨o, rc⟩, hp, ho⟩ := List.mem_map.mp hadded
     obtain ⟨r, hr, hro, -⟩ := added_row homeB catS₀ catS₁ hp
     have hrow := (matchS r₀ hr₀ tag hk₀).1
     have same : r = r₀ := List.inj_on_of_nodup_map rowsS.1 (List.mem_append_right _ hr) hr₀
       (by rw [hro]; exact ho.trans hrow)
     subst same
-    obtain ⟨r'', hr'', hocc'', -, -, ρ, hρ⟩ := place.forward r hr
+    obtain ⟨r'', hr'', hocc'', -, hs'', ρ, hρ⟩ := place.forward r hr
     have hk'' : r''.row.kind = .quotient tag := by rw [hρ.kind, hk₀]; rfl
-    refine mem_quotCaptures.mpr ⟨r'', List.mem_append_right _ hr'', ⟨tag, hk''⟩, ?_⟩
+    refine mem_quotCaptures.mpr ⟨r'', List.mem_append_right _ hr'', hs''.trans hs₀, ⟨tag, hk''⟩, ?_⟩
     rw [hocc'', capPlaced r hr tag hk₀]
 
 /-! ### The projection-motive invariant along a morphism -/
