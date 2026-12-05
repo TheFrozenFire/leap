@@ -2,7 +2,7 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration.
+2026-12-05 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, the projection-motive invariant indexed by the block decoration, and the discovery run over a head type and a placement type, `Placement` in the session.
 
 2026-12-05 — The full arm of `StepBlock` binds one typed discovery run, shared by submission and the source presentation, with private families as heads of their own; the positional arm takes the decoration. The forms are those the inductive interface's statement amendments define.
 
