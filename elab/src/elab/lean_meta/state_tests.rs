@@ -893,3 +893,35 @@ fn the_shared_empty_context_is_a_branch_made_from_nothing() {
         rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
+
+/// A universe metavariable is its name, as an expression metavariable is: Lean declaring a name again after it went
+/// back to a context without it (a restore retired the name's binding) gives the name its engine universe
+/// metavariable again, which the engine's terms made through the name mention, and Lean's assignment reaches it.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn a_redeclared_universe_name_keeps_its_engine_metavariable() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        layer.rt.host.set_test_elab(&mut elab);
+        let rt = &mut layer.rt;
+        let base = initial(rt, &[]).unwrap();
+        let name = lean_rt::images::mk_name("lean.lmvar");
+        mark_persistent(name);
+        let declared = add_level_decl(base.clone(), name, 0, 0);
+        sync_to(rt, declared.borrow()).unwrap();
+        let j = rt.host.hs.lmvar_bindings()[&NameKey(name)];
+        sync_to(rt, base.borrow()).unwrap();
+        let zero = super::super::handles::level(&mut rt.host, crate::level::Level(0)).into_raw();
+        let again = assign_field(add_level_decl(base.clone(), name, 0, 0), mctx::LASSIGNMENT, name, zero);
+        sync_to(rt, again.borrow()).unwrap();
+        assert_eq!(rt.host.hs.lmvar_bindings()[&NameKey(name)], j, "the name keeps its engine universe metavariable");
+        assert_eq!(elab.m.lassignment(j), Some(crate::level::Level(0)), "Lean's assignment reaches it");
+        drop((base, declared, again));
+        rt.host.sync.end_declaration();
+        rt.host.hs.end_declaration();
+        rt.host.set_test_elab(std::ptr::null_mut());
+    }).unwrap().join().unwrap();
+}

@@ -1869,6 +1869,22 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 continue;
             }
         }
+        // A universe metavariable is its name, as an expression metavariable is: a name a restore retired keeps its
+        // engine universe metavariable, which the engine's terms made through the name mention, declared anew.
+        if let Some(j) = rt.host.hs.retired_lmvar(k)
+            && rt.elab().m.lassignment(j).is_none()
+        {
+            if rt.elab().m.lmvar_depth(j) != lean_depth {
+                rt.elab().m.redeclare_lmvar(j, lean_depth);
+            }
+            rt.host.hs.retain_variable_name(key.erase());
+            rt.host.hs.lmvar_name.insert(j, k);
+            rt.host.sync.level_indices.set(j, index);
+            rt.host.hs.bind_lean_mvar(k, j, true);
+            lmvars.insert(j);
+            lopen.insert(j);
+            continue;
+        }
         let lean_name = super::syntax::native_name(&mut rt.host, k);
         let order = super::handles::lmvar_order(&mut rt.host, lean_name);
         set_depth(rt, lean_depth as usize);
