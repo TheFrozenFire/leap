@@ -1,4 +1,5 @@
 import Layered.Check.CheckBlock
+import Layered.Check.InputShape
 
 /-!
 # Restoring the Nested Recursors (`inductive.rs:2330-2843`)
@@ -250,14 +251,6 @@ def RestoreLoopSpec
     (∀ x ∈ sliceRest iter, RawScoped inp.t.scope.nodes x (paramsF pqs)) →
     RawScoped inp.t.scope.nodes template1 (paramsF pqs) →
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope.nodes v (paramsF pqs)
-
-theorem vec_push_val {α : Type} {v v' : alloc.vec.Vec α} {x : α}
-    (h : alloc.vec.Vec.push v x = ok v') : v'.val = v.val ++ [x] := by
-  unfold alloc.vec.Vec.push at h
-  dsimp only at h
-  split at h
-  · cases Result.ok_injective h; simp
-  · simp at h
 
 theorem sliceRest_tail_mem {α : Type} {it it' : core.slice.iter.Iter α} {x : α}
     (hrest : sliceRest it' = (sliceRest it).tail) (hx : x ∈ sliceRest it') : x ∈ sliceRest it := by

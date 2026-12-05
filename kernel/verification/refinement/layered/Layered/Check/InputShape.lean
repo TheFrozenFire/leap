@@ -150,4 +150,12 @@ theorem map_entry_occupied_flat {K V : Type} {H : core.hash.Hash K} {E : core.cm
     · exact hover he
   · exact hover he
 
+theorem vec_push_val {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+    (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; simp
+  · simp at h
+
 end Layered.Check
