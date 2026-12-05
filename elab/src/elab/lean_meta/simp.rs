@@ -289,20 +289,15 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, sext: O, env: O) -> R<Option<env::St
     }
 }
 
-/// The value of the `IO.Ref` constant `n`.
-fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<env::State> {
-    let Some(f) = rt.find_str(n) else { return trap(format!("no constant {n}")) };
-    let r = rt.call(f, &[])? as O;
-    Ok(env::State::reference_value(r))
-}
+/// The extensions by name an `IO.Ref (Std.HashMap Name ScopedEnvExtension)` holds (`simpExtensionMapRef`,
+/// `Simp.simprocExtensionMapRef`).
+type ExtensionMapRef = Obj<StRef<lean::HashMapRaw<lean::Name, Any>>>;
 
-/// The built states of the extensions in the `IO.Ref (Std.HashMap Name ScopedEnvExtension)` constant `map`.
-fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, env::State)>> {
-    let m = ref_const(rt, map)?;
-    // SAFETY: the constant holds a `Std.HashMap Name ScopedEnvExtension`.
-    let entries: Ref<'_, lean::HashMapRaw<lean::Name, Any>> = unsafe { Ref::from_raw(m.0).cast() };
+/// The built states of the extensions in the extension map `map`.
+fn bases<C: Core>(rt: &mut Rt<H<C>>, map: ExtensionMapRef, env: O) -> R<Vec<(O, env::State)>> {
+    let m = map.borrow().get_owned();
     let mut v = Vec::new();
-    for (n, ext) in hashmap_entries(entries) {
+    for (n, ext) in hashmap_entries(m.borrow()) {
         if let Some(s) = scoped_state(rt, ext.raw(), env)? {
             v.push((n.raw(), s));
         }
@@ -518,20 +513,8 @@ impl<C: Core> Elab<C> {
 
 /// The closure's function name, when `c` is one with `fixed` arguments.
 fn closure_of<C: Core>(rt: &Rt<H<C>>, c: Ref<'_>, fixed: usize) -> Option<String> {
-    let c = c.raw();
-    // SAFETY: a closure's header, read once its tag says it is one.
-    unsafe {
-        if is_scalar(c) || tag(c) != CLOSURE || closure_fixed(c) != fixed {
-            return None;
-        }
-        Some(rt.name_of(closure_fun(c) as u32))
-    }
-}
-
-/// The first fixed argument of closure `c`, which has one.
-fn first_fixed(c: Ref<'_>) -> O {
-    // SAFETY: a closure with a fixed argument, as `closure_of` found it.
-    unsafe { *closure_args(c.raw()) }
+    let c = c.closure().filter(|c| c.fixed() == fixed)?;
+    Some(rt.name_of(c.fun_id()))
 }
 
 /// Lean's `DiscrTree.Key` as the native one.
@@ -571,8 +554,11 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     if procs.iter().zip(defaults).any(|(&c, d)| closure_of(rt, c, 1).as_deref() != Some(d)) {
         return unmapped("methods other than mkMethods'");
     }
-    let simprocs = first_fixed(procs[0]);
-    if procs[1..].iter().any(|&c| first_fixed(c) != simprocs) {
+    let pre_default = rt.host.fns.simp_pre_default.expect("the meta layer's functions");
+    let Some(simprocs) = procs[0].closure().and_then(|c| pre_default.fixed_arg::<0>(c)) else {
+        return unmapped("methods other than mkMethods'");
+    };
+    if procs[1..].iter().any(|&c| c.closure().and_then(|c| c.arg(0)).map(Ref::addr) != Some(simprocs.addr())) {
         return unmapped("methods over different simprocs");
     }
     let mut ctx = SimpCtx::new(Vec::new(), cfg);
@@ -582,7 +568,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     // Simp sets: the base set, theorems added (to the first set only, as the native simp has them) and erased,
     // declarations to unfold.
     let thms = sctx.simp_theorems();
-    let simp_bases = bases(rt, "Lean.Meta.simpExtensionMapRef", env).map_err(tr)?;
+    let simp_bases = bases(rt, lean_rt::calls::simp_extension_map_ref(rt).map_err(tr)?, env).map_err(tr)?;
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());
@@ -716,11 +702,9 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
 /// The Lean simprocs of `simprocs` (a `SimprocsArray`, borrowed) that the native simp does not implement, into `ctx`,
 /// called back in the run's context (`SimpCtx::lean_env`): their erasures too, and the native ones on when the array
 /// has the default set.
-fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: O, env: O) -> Result<(), String> {
+fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>>, env: O) -> Result<(), String> {
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
-    let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env).map_err(tr)?;
-    // SAFETY: the methods' simprocs, a `SimprocsArray`.
-    let simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>> = unsafe { Ref::from_raw(simprocs).cast() };
+    let sp_bases = bases(rt, lean_rt::calls::simproc_extension_map_ref(rt).map_err(tr)?, env).map_err(tr)?;
     for sp in simprocs.iter() {
         let s = cached_simprocs_of(rt, sp, &sp_bases)?;
         add_simprocs(ctx, &s);
@@ -1468,7 +1452,7 @@ impl<C: Core> Elab<C> {
                 lean::ExceptView::Error(e) => return Ok(Err(crate::meta::Ex::error(e.field0().as_str().to_string()))),
                 lean::ExceptView::Ok(v) => v.field0(),
             };
-            let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env)?;
+            let sp_bases = bases(rt, lean_rt::calls::simproc_extension_map_ref(rt)?, env)?;
             for sp in simprocs.iter() {
                 let s = match cached_simprocs_of(rt, sp, &sp_bases) {
                     Ok(s) => s,
@@ -1493,11 +1477,9 @@ impl<C: Core> Elab<C> {
         let mut meta = super::Meta::enter(self).expect("the meta layer runs the simp that calls back");
         let rt = &mut meta.rt;
         let r = (|| -> R<crate::meta::R<bool>> {
-            for map in ["Lean.Meta.simpExtensionMapRef", "Lean.Meta.Simp.simprocExtensionMapRef"] {
-                let m = ref_const(rt, map)?;
-                // SAFETY: the constant holds a `Std.HashMap Name ScopedEnvExtension`.
-                let entries: Ref<'_, lean::HashMapRaw<lean::Name, Any>> = unsafe { Ref::from_raw(m.0).cast() };
-                for (k, _) in hashmap_entries(entries) {
+            for map in [lean_rt::calls::simp_extension_map_ref(rt)?, lean_rt::calls::simproc_extension_map_ref(rt)?] {
+                let m = map.borrow().get_owned();
+                for (k, _) in hashmap_entries(m.borrow()) {
                     if native_name_ref(&mut rt.host, k) == n {
                         return Ok(Ok(true));
                     }

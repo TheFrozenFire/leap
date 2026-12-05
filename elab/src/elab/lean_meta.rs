@@ -118,6 +118,8 @@ pub struct HostFns {
     realization_state: [u32; 4],
     never_extract_attr: u32,
     has_tag: u32,
+    /// `Simp.preDefault`, whose closures carry the simprocs `Simp.mkMethods` runs.
+    simp_pre_default: Option<lean_rt::typed::IrFn<lean_rt::overrides::SimpPreDefaultBoxed>>,
 }
 
 /// Extensions a command's environment keeps (carried, the module exports their entries) whose new entries are
@@ -1784,6 +1786,7 @@ impl<C: Core> Meta<C> {
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
            
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
+            simp_pre_default: Some(rt.ir_fn().unwrap_or_else(|e| panic!("meta layer: {}", e.0))),
         };
         // The functions the host calls through `lean_rt::calls`, each as its stub passes it.
         rt.resolve_calls().unwrap_or_else(|e| panic!("meta layer: {e}"));

@@ -424,3 +424,5 @@ Leap.simpUsedSince as simp_used_since
 Leap.simpExtensionName? as simp_extension_name
 Leap.simpCongrEntries as simp_congr_entries
 Leap.simpCongrTheoremsIn as simp_congr_theorems_in
+Lean.Meta.simpExtensionMapRef as simp_extension_map_ref
+Lean.Meta.Simp.simprocExtensionMapRef as simproc_extension_map_ref
