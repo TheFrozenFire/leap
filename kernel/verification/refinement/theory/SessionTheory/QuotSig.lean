@@ -277,7 +277,7 @@ theorem quotMk_converts {E : Env ζ} (hE : EnvWF E) (η : Head ζ .quot) (pu : L
     simpa [Subst.wk] using hQ
   have hrel : E[(#t[.sort pu] : Ctx ζ ℓ 0 1)] ⊢ Quot.relType (.var ⟨0, by omega⟩) :
       .sort (.imax pu (.imax pu .one)) := Quot.relType_congr (var0_alpha pu)
-  show E[.nil] ⊢ quotMkA η pu ≡ .forallE (.sort pu) (.forallE (Quot.relType (.var ⟨0, by omega⟩))
+  change E[.nil] ⊢ quotMkA η pu ≡ .forallE (.sort pu) (.forallE (Quot.relType (.var ⟨0, by omega⟩))
     (.forallE (.var ⟨0, by omega⟩) (.quot η pu (.var ⟨0, by omega⟩) (.var ⟨1, by omega⟩)))) typ
   exact TypeEq.ofDefEq (.forallEDF .sortDF
     (.forallEDF hrel (.forallEDF hv0 hQ' hQ') (.forallEDF hv0 hQ' hQ'))
@@ -414,9 +414,7 @@ theorem mkArgs_typed {E : Env ζ} (η : Head ζ .quot) (pu : Level ℓ) {n : Nat
   | ⟨1, _⟩ =>
     have hv := hΓ.var ⟨1, by omega⟩
     rw [h1] at hv
-    convert hv using 2 <;> first
-      | rfl
-      | simp [Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, Ren.lift, Quot.relType, hn]
+    convert hv using 2
   | ⟨2, _⟩ =>
     have hv := hΓ.var k
     rw [hk] at hv
@@ -460,7 +458,7 @@ theorem quotInd_converts {E : Env ζ} (hE : EnvWF E) (η : Head ζ .quot) (pu : 
   let Γ3a := (Γ2.snoc T3).snoc (.var ⟨0, by omega⟩)
   have hΓ3a : E[Γ3a] ⊢ ok := hΓ3.snoc ⟨_, hv03⟩
   have hget0 : Γ3a.get ⟨0, by omega⟩ = .sort pu := by
-    simp [Γ3a, Γ2, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom]
+    simp [Γ3a, Γ2, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename]
   have hget1 : Γ3a.get ⟨1, by omega⟩ = Quot.relType (.var ⟨0, by omega⟩) := by
     simp [Γ3a, Γ2, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, Ren.lift, Quot.relType]
   have hget3 : Γ3a.get ⟨3, by omega⟩ = .var ⟨0, by omega⟩ := by
@@ -494,7 +492,7 @@ theorem quotInd_converts {E : Env ζ} (hE : EnvWF E) (η : Head ζ .quot) (pu : 
   let Γ4 := (Γ2.snoc T3).snoc T4
   have hΓ4 : E[Γ4] ⊢ ok := hΓ3.snoc ⟨_, hT4⟩
   have hg40 : Γ4.get ⟨0, by omega⟩ = .sort pu := by
-    simp [Γ4, Γ2, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom]
+    simp [Γ4, Γ2, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename]
   have hg41 : Γ4.get ⟨1, by omega⟩ = Quot.relType (.var ⟨0, by omega⟩) := by
     simp [Γ4, Γ2, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, Ren.lift, Quot.relType]
   have hq4' := qApp_conv hE η pu (by omega) hΓ4 (tyArgs_typed η pu (by omega) hΓ4 hg40 hg41)
@@ -508,7 +506,7 @@ theorem quotInd_converts {E : Env ζ} (hE : EnvWF E) (η : Head ζ .quot) (pu : 
     hΓ5.var ⟨4, by omega⟩
   have hq5 : E[Γ5] ⊢ qApp η pu 5 (by omega) : .sort pu := by
     have hg50 : Γ5.get ⟨0, by omega⟩ = .sort pu := by
-      simp [Γ5, Γ4, Γ2, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom]
+      simp [Γ5, Γ4, Γ2, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename]
     have hg51 : Γ5.get ⟨1, by omega⟩ = Quot.relType (.var ⟨0, by omega⟩) := by
       simp [Γ5, Γ4, Γ2, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, Ren.lift, Quot.relType]
     exact (qApp_conv hE η pu (by omega) hΓ5 (tyArgs_typed η pu (by omega) hΓ5 hg50 hg51)).left
@@ -590,7 +588,7 @@ theorem eqHead_conv {E : Env ζ} (hE : EnvWF E) (ηEq : Head ζ (.inductive Eq.s
     funext i; match i with | ⟨0, _⟩ => rfl
   obtain ⟨hTele, hBody⟩ := indHeadSpec_wf (E := E) (η := ηEq) (s := ⟨0, by decide⟩) (ls := ls) hE
   have hxs : E[Γ] ⊢ ![β, x, y] ⊣ (indHeadSpec E ηEq ⟨0, by decide⟩ ls).tele := by
-    show E[Γ] ⊢ ![β, x, y] ⊣ ((E.get ηEq).block.argTele ⟨0, by decide⟩){ls}
+    change E[Γ] ⊢ ![β, x, y] ⊣ ((E.get ηEq).block.argTele ⟨0, by decide⟩){ls}
     rw [hblk]
     intro v
     match v with
@@ -623,7 +621,7 @@ theorem rel_app2 {E : Env ζ} {n : Nat} {Γ : Ctx ζ ℓ 0 n} {α r a b : Expr �
   have hT' : E[Γ.snoc α] ⊢ .forallE α.wk .prop : .sort (.imax u (.succ .zero)) :=
     .forallEDF hαw .sortDF .sortDF
   have e : (Expr.forallE α.wk Expr.prop).inst a = .forallE α .prop := by
-    show Expr.forallE (α.wk.inst a) (Expr.prop.subst _) = _
+    change Expr.forallE (α.wk.inst a) (Expr.prop.subst _) = _
     rw [Expr.inst_wk]; rfl
   have h1 : E[Γ] ⊢ .app r a : .forallE α .prop := by
     have := Defeq.appDF hα hT' hr ha (by rw [e]; exact .forallEDF hα .sortDF .sortDF)

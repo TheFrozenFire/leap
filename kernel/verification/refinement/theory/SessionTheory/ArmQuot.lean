@@ -196,7 +196,7 @@ theorem arm_quot_type {fullInd : Bool} {D : TDiagram H} {h : Cut H} {q : RecordV
       cases η with
       | there η₀ => exact .inl ⟨η₀, rfl⟩
   · -- T10
-    refine cutSem_step index hwf hE₀ hE₁ hcat₀ hB hS₀ hadded ?_ (fun η d₁ hd => hreflect η d₁ hd)
+    refine cutSem_step index hwf hE₀ hE₁ hcat₀ hB hS₀ ?_ (fun η d₁ hd => hreflect η d₁ hd)
       ?_ ?_ ?_ ?_ ?_ ?_
     · intro r' hr' _
       rw [hplaced, List.mem_singleton] at hr'
@@ -472,7 +472,7 @@ theorem arm_quot_member {fullInd : Bool} {D : TDiagram H} {h : Cut H} {q : Recor
     · intro nl η
       exact .inl ⟨η, rfl⟩
   · -- T10
-    refine cutSem_step index hwf hE₀ hE₀ hcat₀ hB hS₀ hadded ?_ (fun η d₁ hd => hreflect η d₁ hd)
+    refine cutSem_step index hwf hE₀ hE₀ hcat₀ hB hS₀ ?_ (fun η d₁ hd => hreflect η d₁ hd)
       ?_ ?_ hS₀.quotOne ?_ ?_ hS₀.propProj
     · intro r' hr' _
       rw [hplaced, List.mem_singleton] at hr'
