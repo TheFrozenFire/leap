@@ -8810,7 +8810,7 @@ fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     super::leave_caller(rt, view);
     let r = r?;
     if async_check {
-        advance_decl_ngen(rt, a[3] as O)?;
+        advance_decl_ngen(rt, super::boundary::lent_cell(a[3] as O))?;
     }
     Ok(r)
 }
@@ -9273,8 +9273,9 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
 
 fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
+    let core_state = super::boundary::lent_cell::<lean_rt::views::CoreState>(a[6] as O);
     // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
-    let core_env = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
+    let core_env = core_state.get(rt).env().raw();
     if !rt.elab().realizes(n) && !hidden(rt, core_env, n) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
@@ -9285,10 +9286,9 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         // What the realization logged, reported to this request as to the first.
         if let Some(task) = rt.host.realization_snapshots.get(&n).cloned() {
             let replay = rt.host.fns.realization_state[3];
-            let state = a[6] as O;
-            let s = State::retain(unsafe { *cell_val(state) });
+            let s = core_state.with_value(rt, |st| State::of(st.erase()));
             let replayed = rt.call_borrowing(replay, &[s.0 as u64, task.borrow().raw() as u64])? as O;
-            replace_cell(state, replayed);
+            replace_cell(a[6] as O, replayed);
         }
         // An enclosing realization's constants include them.
         rt.elab().replayed.extend(made.iter().copied());
@@ -9305,21 +9305,20 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     let meta_ctx = rt.call(fresh, &[bx(0) as u64])? as O;
     let older = !rt.elab().m.is_hidden(for_const);
     let again = rt.elab().m.find(n).is_some();
-    let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
-    inc(env0);
-    let caller_gen = unsafe { ctor_get(*cell_val(a[6] as O), 3) };
-    inc(caller_gen);
+    let env0 = core_state.with_value(rt, |st| State::of(st.env()));
+    let caller_gen = core_state.with_value(rt, |st| st.aux_decl_n_gen().to_owned());
     let prefix = {
         let e = rt.elab();
         if e.m.st_ref().names.is_private(n) { e.mk_private_name(n) } else { n }
     };
-    let prefix = super::syntax::lean_name(&mut rt.host, prefix);
     // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
     let state = a[6] as O;
-    let outer = State::retain(unsafe { *cell_val(state) });
+    let outer = core_state.with_value(rt, |st| State::of(st.erase()));
     let [begin, end, snapshot, _] = rt.host.fns.realization_state;
     replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
-    super::boundary::set_core_decl_ngen(rt, a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0))?;
+    let prefix = super::syntax::lean_name_owned(&mut rt.host, prefix);
+    let nil = Obj::<lean_rt::view::List<lean_rt::view::Nat>>::list_of(std::iter::empty());
+    super::boundary::set_core_decl_ngen(rt, core_state, Obj::<lean_rt::views::DeclNameGenerator>::new(prefix, Obj::<lean_rt::view::Nat>::small(1), nil))?;
     rt.host.realizing.push(older.then_some(for_const));
     let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
     for &state_or_context in &args[1..4] {
@@ -9330,15 +9329,15 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     rt.elab().realizing.push(for_const);
     let r = rt.apply(realize.into_raw(), &args);
     rt.elab().realizing.pop();
-    let inner = unsafe { *cell_val(state) };
+    let inner = core_state.get(rt).raw();
     let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
     let r = match ended {
         Ok(s) => {
             replace_cell(state, s as O);
             rt.call_borrowing(snapshot, &[outer.0 as u64, s]).and_then(|task| {
                 let task = State(task as O);
-                if !is_scalar(task.0) {
-                    let t = unsafe { Ref::from_raw(ctor_get(task.0, 0)) }.to_owned();
+                if !task.ref_handle().is_scalar() {
+                    let t = task.ref_handle().field(0).to_owned();
                     rt.host.realization_snapshots.insert(n, t);
                 }
                 r
@@ -9348,7 +9347,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     };
     rt.host.realizing.pop();
     let realized = matches!(r, Ok(o) if unsafe { tag(o as O) } == 0);
-    let advanced = super::boundary::set_core_decl_ngen(rt, a[6] as O, caller_gen).and_then(|()| advance_decl_ngen(rt, a[6] as O));
+    let advanced = super::boundary::set_core_decl_ngen(rt, core_state, caller_gen).and_then(|()| advance_decl_ngen(rt, core_state));
     rt.elab().note_realized(n);
     let result = (|| {
         advanced?;
@@ -9363,13 +9362,13 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         }
         // Command runners capture their extension changes together when the command returns.
         if super::file_build() && !rt.host.command && !again {
-            let env1 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
-            let changed = changed_extensions(rt, env0, env1)?;
+            let env1 = core_state.get(rt).env().raw();
+            let changed = changed_extensions(rt, env0.0, env1)?;
             let taken: Vec<_> = changed.into_iter().filter(|(name, _, _)|
                 matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "Lean.defeqAttr" | "Lean.backwardDefeqAttr")
             ).collect();
             if !taken.is_empty() {
-                let records = super::new_records(rt, &State::retain(env0), env1, &taken)?;
+                let records = super::new_records(rt, &env0, env1, &taken)?;
                 let pairs: Vec<(String, Obj<lean_rt::view::Array<Any>>)> = records.borrow().iter()
                     .map(|pair| (pair.fst().as_str().to_owned(), pair.snd().to_owned())).collect();
                 drop(records);
@@ -9388,7 +9387,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
     })();
     super::layers::leave_into(rt, layer, state);
-    dec(env0);
+    drop(env0);
     // The realization's constants and records, the metadata just taken among them, are its memo.
     if realized {
         rt.elab().memoize_realization(n, start);
@@ -9399,16 +9398,16 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     result
 }
 
-/// The generator of the Core state `state` (an `ST.Ref`, borrowed) moved past a child (`wrapAsync`'s `mkChild`).
-fn advance_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
-    let g = unsafe { ctor_get(*cell_val(state), 3) };
-    let (p, idx, parents) = unsafe { (ctor_get(g, 0), ctor_get(g, 1), ctor_get(g, 2)) };
-    if !is_scalar(idx) {
+/// The generator of the Core state `state` (borrowed) moved past a child (`wrapAsync`'s `mkChild`).
+fn advance_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, lean_rt::view::StRef<lean_rt::views::CoreState>>) -> R<()> {
+    let (prefix, idx, parents) = state.with_value(rt, |st| {
+        let g = st.aux_decl_n_gen();
+        (g.name_prefix().to_owned(), g.idx().small(), g.parent_idxs().to_owned())
+    });
+    let Some(idx) = idx else {
         return trap("a declaration name generator's index beyond a small number");
-    }
-    inc(p);
-    inc(parents);
-    super::boundary::set_core_decl_ngen(rt, state, mk(0, &[p, bx(unbx(idx) + 1), parents], 0))
+    };
+    super::boundary::set_core_decl_ngen(rt, state, Obj::<lean_rt::views::DeclNameGenerator>::new(prefix, Obj::<lean_rt::view::Nat>::small(idx + 1), parents))
 }
 
 /// Attribute registration changes an IO reference. Retaining its value makes identity an exact key even

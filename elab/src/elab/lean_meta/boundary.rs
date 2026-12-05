@@ -1463,10 +1463,13 @@ pub(super) fn set_state_field<C: Core>(rt: &mut Rt<H<C>>, cell: O, field: usize,
         (st, ())
     })
 }
-/// Set the generator of the Core state `state` (an `ST.Ref`, borrowed) to `g` (consumed).
-pub(super) fn set_core_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, state: O, g: O) -> R<()> {
-    // SAFETY: the generator, owned.
-    set_state_field(rt, state, 3, unsafe { Obj::from_raw(g) })
+/// Set the declaration name generator of the Core state `state` (borrowed) to `g`.
+pub(super) fn set_core_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, lean_rt::view::StRef<lean::CoreState>>, g: Obj<lean::DeclNameGenerator>) -> R<()> {
+    state.modify(rt, |st| {
+        let mut st = st.into_mut();
+        st.set_aux_decl_n_gen(g);
+        (st.into_obj(), ())
+    })
 }
 /// `mkAppN f args`: a left fold of Lean's application constructor over borrowed arguments.
 fn mk_app_n_of<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, args: Ref<'_, Array<lean::Expr>>) -> R<Obj<lean::Expr>> {
