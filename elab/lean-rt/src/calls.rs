@@ -875,13 +875,13 @@ pub fn native_parser_fn<H: Host>(rt: &mut Rt<H>, id: Ref<'_, Nat>, c: Ref<'_, An
 
 /// `Leap.runParserFn : Lean.Parser.ParserFn → String → String → Lean.Environment → Lean.Options → Lean.Name → Lean.Parser.TokenTable → Lean.Parser.CacheableParserContext → Lean.Parser.ParserState → Lean.Parser.ParserState`
 #[inline(always)]
-pub fn run_parser_fn<H: Host>(rt: &mut Rt<H>, p: Obj<Any>, input: Obj<Str>, file_name: Obj<Str>, env: Obj<Any>, opts: Obj<Options>, curr_namespace: Obj<Name>, tokens: Obj<Any>, cc: Obj<Any>, s: Obj<Any>) -> R<Obj<Any>> {
+pub fn run_parser_fn<H: Host>(rt: &mut Rt<H>, p: Obj<Any>, input: Obj<Str>, file_name: Obj<Str>, env: Obj<Any>, opts: Obj<Options>, curr_namespace: Obj<Name>, tokens: Obj<DataTrie<Str>>, cc: Obj<Any>, s: Obj<Any>) -> R<Obj<Any>> {
     rt.call_stub(144, (p, input, file_name, env, opts, curr_namespace, tokens, cc, s, ))
 }
 
 /// `Leap.parserTokens : Array String → Lean.Parser.TokenTable`
 #[inline(always)]
-pub fn parser_tokens<H: Host>(rt: &mut Rt<H>, tokens: Ref<'_, Array<Str>>) -> R<Obj<Any>> {
+pub fn parser_tokens<H: Host>(rt: &mut Rt<H>, tokens: Ref<'_, Array<Str>>) -> R<Obj<DataTrie<Str>>> {
     rt.call_stub(145, (tokens, ))
 }
 
@@ -899,7 +899,7 @@ pub fn parser_state_parts<H: Host>(rt: &mut Rt<H>, s: Ref<'_, Any>) -> R<Obj<Pro
 
 /// `Leap.parserContextParts : Lean.Parser.ParserContext → Prod String (Prod String (Prod Lean.Parser.CacheableParserContext Lean.Parser.TokenTable))`
 #[inline(always)]
-pub fn parser_context_parts<H: Host>(rt: &mut Rt<H>, c: Ref<'_, Any>) -> R<Obj<Prod<Str, Prod<Str, Prod<Any, Any>>>>> {
+pub fn parser_context_parts<H: Host>(rt: &mut Rt<H>, c: Ref<'_, Any>) -> R<Obj<Prod<Str, Prod<Str, Prod<Any, DataTrie<Str>>>>>> {
     rt.call_stub(148, (c, ))
 }
 
@@ -2801,11 +2801,11 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.FrameSpec.coreState", Sig { params: &[<Ref<'static, FrameSpec> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
     ("Lean.FileMap.ofString", Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<FileMap> as Param>::PASS }),
     ("Leap.nativeParserFn", Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.runParserFn", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.parserTokens", Sig { params: &[<Ref<'static, Array<Str>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.runParserFn", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<DataTrie<Str>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.parserTokens", Sig { params: &[<Ref<'static, Array<Str>> as Param>::PASS], result: <Obj<DataTrie<Str>> as Param>::PASS }),
     ("Leap.parserState", Sig { params: &[<Ref<'static, Str> as Param>::PASS, <Obj<SyntaxStack> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Opt<ParserError>> as Param>::PASS, <Obj<Array<Prod<Nat, Prod<SyntaxStack, ParserError>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.parserStateParts", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Prod<SyntaxStack, Prod<Nat, Prod<Nat, Prod<Opt<ParserError>, Array<Prod<Nat, Prod<SyntaxStack, ParserError>>>>>>>> as Param>::PASS }),
-    ("Leap.parserContextParts", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Prod<Str, Prod<Str, Prod<Any, Any>>>> as Param>::PASS }),
+    ("Leap.parserContextParts", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Prod<Str, Prod<Str, Prod<Any, DataTrie<Str>>>>> as Param>::PASS }),
     ("Leap.cacheableContext", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Obj<Array<Str>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.cacheableContextParts", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Prod<Nat, Prod<Nat, Prod<Any, Prod<Opt<Nat>, Array<Str>>>>>> as Param>::PASS }),
     ("Leap.parserInfoParts", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Prod<FirstTokens, Prod<List<Str>, Array<Name>>>> as Param>::PASS }),
