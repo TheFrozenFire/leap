@@ -404,7 +404,7 @@ theorem ledger_placed {D : TDiagramM} (place : ItemPlaced O φ x y)
         rw [hk] at this
         cases hkk : r₀.row.kind <;> simp only [hkk, KindView.reloc, reduceCtorEq] at this
         rfl
-      have mem₀ : (⟨r₀.occ, s₀, r₀.row, axiomSite x⟩ : ModuleAxiom) ∈ (s₀.push x).safeAxioms :=
+      have mem₀ : (⟨r₀.occ, s₀, r₀.row, axiomSite x⟩ : ModuleAxiom) ∈ (s₀.push x).safeAxioms C :=
         List.mem_append_right _ (mem_axiomsOf.mpr ⟨r₀, hr₀, hsafe ▸ hs, hk₀, rfl⟩)
       obtain ⟨_, ext_s, ηs, _, A, hco₀, hread₀, hty₀⟩ := ledgerS₁.1 _ mem₀
       obtain ⟨tp, refs⟩ := sites r₀ hr₀ (hsafe ▸ hs) hk₀ r hr hocc

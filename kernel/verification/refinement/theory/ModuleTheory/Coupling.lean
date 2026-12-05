@@ -64,6 +64,8 @@ structure CaptureData (H : Type) where
   blockSites : Placement → ModuleBlockSites H
   quotDisplay : Placement → Option (QuotDisplay H)
   quotient : Placement → QuotCapture
+  /-- The introducing cut and read site of each inherited axiom row of a base. -/
+  baseAxiomSite : ModuleCut H → Placement → ModuleCut H × ReadSite H
 
 variable {H : Type}
 
