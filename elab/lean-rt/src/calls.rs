@@ -2610,49 +2610,49 @@ pub fn frame_spec_core_context<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, field
 /// `Leap.instanceViewChange : Lean.Environment → Lean.Environment → Option Leap.InstanceViewChange`
 #[inline(always)]
 pub fn instance_view_change<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>) -> R<Obj<Opt<LeapInstanceViewChange>>> {
-    rt.call_stub(425, (field0, env, ))
+    rt.call_stub(433, (field0, env, ))
 }
 
 /// `Leap.instanceScopeChanges : Lean.Environment → Lean.Environment → Array (Prod Nat Leap.InstanceViewChange)`
 #[inline(always)]
 pub fn instance_scope_changes<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>) -> R<Obj<Array<Prod<Nat, LeapInstanceViewChange>>>> {
-    rt.call_stub(426, (field0, env, ))
+    rt.call_stub(434, (field0, env, ))
 }
 
 /// `Leap.envOverlay : Lean.Environment → Lean.Environment → Array Lean.Name → Array Leap.RecordEntry → Array Leap.RecordEntry → Bool → Array Nat → IO (Array String)`
 #[inline(always)]
 pub fn env_overlay<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>, changed: Ref<'_, Array<Name>>, recent: Obj<Array<Any>>, held: Obj<Array<Any>>, is_file_build: bool, compare: Ref<'_, Array<Nat>>, field7: Erased) -> R<Obj<EstOut<Any, Any, Array<Str>>>> {
-    rt.call_stub(427, (field0, env, changed, recent, held, is_file_build, compare, field7, ))
+    rt.call_stub(435, (field0, env, changed, recent, held, is_file_build, compare, field7, ))
 }
 
 /// `Leap.reducibilityScopeChanges : Lean.Environment → Lean.Environment → Array (Prod Lean.Name Lean.ReducibilityStatus)`
 #[inline(always)]
 pub fn reducibility_scope_changes<H: Host>(rt: &mut Rt<H>, base: Obj<Any>, caller: Obj<Any>) -> R<Obj<Array<Prod<Name, ReducibilityStatus>>>> {
-    rt.call_stub(428, (base, caller, ))
+    rt.call_stub(436, (base, caller, ))
 }
 
 /// `Leap.localSimpRecords : Lean.Environment → Lean.Environment → Array Nat → IO (Array String)`
 #[inline(always)]
 pub fn local_simp_records<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>, compare: Ref<'_, Array<Nat>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Str>>>> {
-    rt.call_stub(429, (field0, env, compare, field3, ))
+    rt.call_stub(437, (field0, env, compare, field3, ))
 }
 
 /// `Leap.simpSets : IO (Array (Prod Lean.Name Lean.Meta.SimpExtension))`
 #[inline(always)]
 pub fn simp_sets<H: Host>(rt: &mut Rt<H>, field0: Erased) -> R<Obj<EstOut<Any, Any, Array<Prod<Name, ScopedEnvExtension<MetaSimpEntry, MetaSimpEntry, MetaSimpTheorems>>>>>> {
-    rt.call_stub(430, (field0, ))
+    rt.call_stub(438, (field0, ))
 }
 
 /// `Leap.unificationHintOverlay : Lean.Environment → Lean.Environment → Option Leap.UnificationHintView`
 #[inline(always)]
 pub fn unification_hint_overlay<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>) -> R<Obj<Opt<Prod<Array<Prod<Name, Array<Str>>>, Array<Name>>>>> {
-    rt.call_stub(431, (field0, env, ))
+    rt.call_stub(439, (field0, env, ))
 }
 
 /// `Leap.unificationHintScopeViews : Lean.Environment → Lean.Environment → Array (Prod Nat Leap.UnificationHintView)`
 #[inline(always)]
 pub fn unification_hint_scope_views<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>) -> R<Obj<Array<Prod<Nat, Prod<Array<Prod<Name, Array<Str>>>, Array<Name>>>>>> {
-    rt.call_stub(432, (field0, env, ))
+    rt.call_stub(440, (field0, env, ))
 }
 
 /// Each function's name and signature, by its index.

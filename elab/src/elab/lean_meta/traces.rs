@@ -151,7 +151,7 @@ impl Part<'_> {
             Self::Expr(e) => Obj::<P>::expr(boundary::lean_expr(h, e)),
             Self::Nest(e) => Obj::<P>::nest(boundary::lean_expr(h, e)),
             Self::InlineTrailing(e) => Obj::<P>::inline_trailing(boundary::lean_expr(h, e)),
-            Self::View(stx, ref sources) => Obj::<P>::view(syntax::to_lean_owned(h, stx), exprs(h, sources)),
+            Self::View(stx, ref sources) => Obj::<P>::view_(syntax::to_lean_owned(h, stx), exprs(h, sources)),
             Self::Expanded(ref fields) => {
                 type F = lean::LeapTraceField;
                 let fs: Vec<_> = fields.iter().map(|(name, field)| {

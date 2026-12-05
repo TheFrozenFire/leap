@@ -26512,7 +26512,7 @@ pub enum LeapStructureTracePartView<'a> {
     Expr(LeapStructureTracePartExpr<'a>),
     Nest(LeapStructureTracePartNest<'a>),
     InlineTrailing(LeapStructureTracePartInlineTrailing<'a>),
-    StructView(LeapStructureTracePartStructView<'a>),
+    View(LeapStructureTracePartViewCtor<'a>),
     Expanded(LeapStructureTracePartExpanded<'a>),
     Values(LeapStructureTracePartValues<'a>),
     DefaultVal(LeapStructureTracePartDefaultVal<'a>),
@@ -26726,17 +26726,17 @@ impl<'a> LeapStructureTracePartInlineTrailing<'a> {
     pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(10, 1, 0) } }
 }
 
-/// A `Leap.StructureTracePart.structView`.
-pub struct LeapStructureTracePartStructView<'a>(Ref<'a, LeapStructureTracePart>);
+/// A `Leap.StructureTracePart.view`.
+pub struct LeapStructureTracePartViewCtor<'a>(Ref<'a, LeapStructureTracePart>);
 
-impl<'a> Clone for LeapStructureTracePartStructView<'a> {
+impl<'a> Clone for LeapStructureTracePartViewCtor<'a> {
     #[inline(always)]
     fn clone(&self) -> Self { *self }
 }
 
-impl<'a> Copy for LeapStructureTracePartStructView<'a> {}
+impl<'a> Copy for LeapStructureTracePartViewCtor<'a> {}
 
-impl<'a> LeapStructureTracePartStructView<'a> {
+impl<'a> LeapStructureTracePartViewCtor<'a> {
     #[inline(always)]
     pub fn this(self) -> Ref<'a, LeapStructureTracePart> { self.0 }
     /// `stx : Lean.Syntax`
@@ -26874,7 +26874,7 @@ impl<'a> Ref<'a, LeapStructureTracePart> {
             8 => LeapStructureTracePartView::Expr(LeapStructureTracePartExpr(self)),
             9 => LeapStructureTracePartView::Nest(LeapStructureTracePartNest(self)),
             10 => LeapStructureTracePartView::InlineTrailing(LeapStructureTracePartInlineTrailing(self)),
-            11 => LeapStructureTracePartView::StructView(LeapStructureTracePartStructView(self)),
+            11 => LeapStructureTracePartView::View(LeapStructureTracePartViewCtor(self)),
             12 => LeapStructureTracePartView::Expanded(LeapStructureTracePartExpanded(self)),
             13 => LeapStructureTracePartView::Values(LeapStructureTracePartValues(self)),
             14 => LeapStructureTracePartView::DefaultVal(LeapStructureTracePartDefaultVal(self)),
@@ -26943,8 +26943,8 @@ impl Obj<LeapStructureTracePart> {
         let mut o = Obj::ctor::<1>(10, [e.erase()], 0);
         unsafe { o.cast() }
     }
-    /// `Leap.StructureTracePart.structView`
-    pub fn struct_view(stx: Obj<Syntax>, sources: Obj<Array<Expr>>) -> Self {
+    /// `Leap.StructureTracePart.view`
+    pub fn view_(stx: Obj<Syntax>, sources: Obj<Array<Expr>>) -> Self {
         let mut o = Obj::ctor::<2>(11, [stx.erase(), sources.erase()], 0);
         unsafe { o.cast() }
     }
@@ -26993,7 +26993,7 @@ pub enum LeapStructureTracePartMut {
     Expr(LeapStructureTracePartExprMut),
     Nest(LeapStructureTracePartNestMut),
     InlineTrailing(LeapStructureTracePartInlineTrailingMut),
-    StructView(LeapStructureTracePartStructViewMut),
+    View(LeapStructureTracePartViewCtorMut),
     Expanded(LeapStructureTracePartExpandedMut),
     Values(LeapStructureTracePartValuesMut),
     DefaultVal(LeapStructureTracePartDefaultValMut),
@@ -27235,10 +27235,10 @@ impl LeapStructureTracePartInlineTrailingMut {
     pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
 }
 
-/// A `Leap.StructureTracePart.structView`, owned and exclusive: its fields are replaced, updated and set in place.
-pub struct LeapStructureTracePartStructViewMut(Obj<LeapStructureTracePart>);
+/// A `Leap.StructureTracePart.view`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapStructureTracePartViewCtorMut(Obj<LeapStructureTracePart>);
 
-impl LeapStructureTracePartStructViewMut {
+impl LeapStructureTracePartViewCtorMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, LeapStructureTracePart> { self.0.borrow() }
@@ -27426,7 +27426,7 @@ impl Obj<LeapStructureTracePart> {
             8 => LeapStructureTracePartMut::Expr(LeapStructureTracePartExprMut(self.unshared_obj())),
             9 => LeapStructureTracePartMut::Nest(LeapStructureTracePartNestMut(self.unshared_obj())),
             10 => LeapStructureTracePartMut::InlineTrailing(LeapStructureTracePartInlineTrailingMut(self.unshared_obj())),
-            11 => LeapStructureTracePartMut::StructView(LeapStructureTracePartStructViewMut(self.unshared_obj())),
+            11 => LeapStructureTracePartMut::View(LeapStructureTracePartViewCtorMut(self.unshared_obj())),
             12 => LeapStructureTracePartMut::Expanded(LeapStructureTracePartExpandedMut(self.unshared_obj())),
             13 => LeapStructureTracePartMut::Values(LeapStructureTracePartValuesMut(self.unshared_obj())),
             14 => LeapStructureTracePartMut::DefaultVal(LeapStructureTracePartDefaultValMut(self.unshared_obj())),
@@ -28029,7 +28029,7 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Leap.StructureTracePart.expr", cidx: 8, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.nest", cidx: 9, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.inlineTrailing", cidx: 10, size: 1, usize: 0, ssize: 0 },
-    Layout { name: "Leap.StructureTracePart.structView", cidx: 11, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Leap.StructureTracePart.view", cidx: 11, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.expanded", cidx: 12, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.values", cidx: 13, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.defaultVal", cidx: 14, size: 2, usize: 0, ssize: 0 },
