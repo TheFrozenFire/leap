@@ -6003,12 +6003,11 @@ pub enum ScopeOp {
 /// separated into `Section::Ir`.
 /// `consts` are the module's constants, in the environment's order.
 pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name]) -> R<(O, Option<O>, Vec<String>, O)> {
-    let f = rt.find_str("Leap.exportEntriesUnsafe").expect("Leap.exportEntriesUnsafe");
     let module = rt.elab().module;
     let env_root = environment(rt, module)?;
-    let env = env_root.0;
-    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let pexts = State::reference_value(r);
+    let env = env_root.ref_handle();
+    let r = lean_rt::calls::pexts_ref(rt)?;
+    let pexts = super::boundary::io_ref::<Any>(r.borrow()).get_owned();
     let extra_uses = super::extra_mod_uses_name(rt)?;
     let mut levels: [Vec<(String, Obj)>; 3] = Default::default();
     let mut cold_levels: [Vec<(String, Obj)>; 3] = Default::default();
@@ -6017,19 +6016,19 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     // Decode each native record once. Records for a given extension keep their insertion order.
     let mut by_extension: FxHashMap<String, Vec<State>> = FxHashMap::default();
     for rec in super::records_of(&current, 0) {
-        let entries = record_entries(rt, super::boundary::lent(env), &rec)?;
+        let entries = record_entries(rt, env, &rec)?;
         let entries = entries.ref_handle();
         for j in 0..entries.array_size() {
             let pair = entries.array_get(j);
-            let name = lean_rt::name::name_string(pair.field(0).raw());
+            let name = name_text(pair.field(0));
             by_extension.entry(name).or_default().push(State::of(pair.field(1)));
         }
     }
-    let pexts = pexts.ref_handle();
+    let pexts = pexts.borrow();
     for k in 0..pexts.array_size() {
         let p = pexts.array_get(k);
         let ext_name = p.field(1);
-        let name = lean_rt::name::name_string(ext_name.raw());
+        let name = name_text(ext_name);
         // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
         // an extension and activating namespaces never populate this list.
         let ext = p.field(0);
@@ -6040,29 +6039,28 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
         if name == SPECIALIZATION_CACHE && !by_extension.contains_key(&name) {
             // Lean's specialization cache exports only its list of local entries, which starts empty.
             // Leave the imported map unbuilt when the current environment has no local state.
-            let exts = env_exts(super::boundary::lent(env))?;
+            let exts = env_exts(env)?;
             if !lean_states(exts) && !may_have_local_ext_state(rt, ext, exts_version(exts)?)? {
                 continue;
             }
         }
         // The entries exported at each level: an array each, owned.
         let parts: [Obj; 3] = if name == EXPORTED_AXIOMS {
-            let es = State(exported_axioms(rt, super::boundary::lent(env), p, consts, is_module)?).into_obj();
+            let es = State(exported_axioms(rt, env, p, consts, is_module)?).into_obj();
             [es.clone(), es.clone(), es]
         } else if extra_uses != name && decoded(rt, &name)? {
-            let entries = by_extension.remove(&name).unwrap_or_default().into_iter().map(State::into_object).collect::<Vec<_>>();
-            let entries = State(lean_rt::prims::array::mk_array(&entries));
-            let g = rt.find_str("Leap.recordsExportUnsafe").expect("Leap.recordsExportUnsafe");
-            let out = rt.call_borrowing(g, &[env as u64, p.raw() as u64, entries.0 as u64, bx(0) as u64]);
-            drop(entries);
-            let out = State(est_value(rt, out? as O, "a module's export of its records' entries")?);
-            let out = out.ref_handle();
+            let entries = by_extension.remove(&name).unwrap_or_default().into_iter().map(State::into_obj);
+            let entries = Obj::<lean_rt::view::Array<Any>>::array_of(entries.collect::<Vec<_>>().into_iter());
+            let ext = p.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
+            let out = lean_rt::calls::records_export_unsafe(rt, env.to_owned(), ext, entries.borrow(), Erased)?;
+            let out = est_value_obj(rt, out.erase(), "a module's export of its records' entries")?;
+            let out = out.borrow();
             [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
         } else {
             // A persistent extension can export entries even when the module has not modified it.
-            inc(env);
-            let out = State(helper(rt, f, &[env, p.to_owned().into_raw()])?);
-            let out = out.ref_handle();
+            let ext = p.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
+            let out = lean_rt::calls::export_entries_unsafe(rt, env.to_owned(), ext)?;
+            let out = out.borrow();
             [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
         };
         if !is_module && name == "Lean.IR.declMapExt" {
@@ -6099,7 +6097,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     // Lean.writeModule writes mkIRData only for a module-system file. For a legacy file, `Lean.IR.declMapExt`
     // is split into `Section::Ir` while the remaining private entries stay in `Section::Entries`/`Section::ColdEntries`.
     let ir = if is_module {
-        rt.call(rt.host.fns.export_ir_entries, &[env_root.argument(rt, rt.host.fns.export_ir_entries, 0)])? as O
+        lean_rt::calls::export_ir_entries(rt, env_root.clone().into_obj())?.erase().into_raw()
     } else {
         sorted(legacy_ir).into_raw()
     };
