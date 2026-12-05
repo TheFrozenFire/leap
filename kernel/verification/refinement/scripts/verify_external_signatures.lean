@@ -334,7 +334,7 @@ noncomputable def check_fun_277 : num_bigint.biguint.BigUint → num_bigint.bigu
 noncomputable def check_fun_278 : ∀ {T : Type _} (A : Type _) {R : Type _} (corecloneCloneInst : core.clone.Clone T) (coreopsrangeRangeBoundsRUsizeInst : core.ops.range.RangeBounds R Std.Usize), alloc.vec.Vec T → R → Result (alloc.vec.Vec T) := @alloc.vec.Vec.extend_from_within
 noncomputable def check_fun_279 : num_bigint.biguint.BigUint → Result num_bigint.biguint.BigUint := @num_bigint.biguint.BigUint.Insts.CoreCloneClone.clone
 noncomputable def check_fun_280 : num_bigint.biguint.BigUint → Std.U32 → Result num_bigint.biguint.BigUint := @num_bigint.biguint.BigUint.Insts.CoreOpsArithAddAssignU32.add_assign
-noncomputable def check_fun_281 : limits.CancelToken → Result Bool := @limits.CancelToken.is_cancelled
+noncomputable def check_fun_281 : limits.CancelToken → Result (Bool × limits.CancelToken) := @limits.CancelToken.poll
 noncomputable def check_fun_282 : ∀ {T : Type _} (A : Type _), T → Result T := @Box.Insts.CoreBorrowBorrow.borrow
 noncomputable def check_fun_283 : ∀ {T : Type _} (corecloneCloneInst : core.clone.Clone T), Slice T → Result (Slice T) := @BoxSlice.Insts.CoreConvertFromShared0Slice.from
 noncomputable def check_fun_284 : num_bigint.biguint.BigUint → Result Bool := @num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.is_zero

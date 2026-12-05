@@ -32,12 +32,15 @@ def m2m3EntryPoints : List Name :=
   , `Kernel.parse.query.Input.is_def_eq_under
   ]
 
+def isLinkedModel (modName : Name) : Bool :=
+  modName.toString.startsWith "KernelModel." || modName == `Kernel.TypesExternal || modName == `Kernel.FunsExternal
+
 def isTrackedExternal (env : Environment) (n : Name) : Bool :=
   match env.find? n with
   | some (.axiomInfo _) =>
     n != `propext && n != `Classical.choice && n != `Quot.sound
   | some (.opaqueInfo _) => true
-  | _ => (modNameOf env n).toString.startsWith "KernelModel."
+  | _ => isLinkedModel (modNameOf env n)
 
 def transitiveAxOps (env : Environment) (root : Name) : Array Name := Id.run do
   let mut visited : NameSet := {}
@@ -89,7 +92,6 @@ def dumpClosure (env : Environment) (closureIdx : Std.HashMap String (Array Name
   for (n, pOpt) in parent.toList do
     if let some ci := env.find? n then
       let modName := modNameOf env n
-      let modStr := modName.toString
       let via := match pOpt with | some p => p.toString | none => "<ROOT>"
       match ci with
       | .axiomInfo _ =>
@@ -98,7 +100,7 @@ def dumpClosure (env : Environment) (closureIdx : Std.HashMap String (Array Name
       | .opaqueInfo _ =>
         opaques := opaques.push (n, modName, via)
       | _ =>
-        if modStr.startsWith "KernelModel." then
+        if isLinkedModel modName then
           modelDefs := modelDefs.push (n, modName, via)
   let axiomsSorted := axioms.qsort (fun a b => a.1.toString < b.1.toString)
   let opaquesSorted := opaques.qsort (fun a b => a.1.toString < b.1.toString)
