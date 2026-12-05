@@ -452,6 +452,168 @@ theorem ledger_placed {D : TDiagramM} (place : ItemPlaced O φ x y)
           rw [hocc'']
           exact m₁.coord _ _ hco₀
 
+/-! ### Reserved spellings along a morphism -/
+
+/-- The seven spellings the reserved clause reads. -/
+def reservedNames : List Lean.Name :=
+  [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.true, `Bool.false, `Eq]
+
+/-- The reserved clause moves along a morphism when the target table's reserved supports are the
+placed source supports. -/
+theorem reserved_map {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    {cs ct : Capture Nat}
+    (hsup : ∀ k ∈ reservedNames,
+      (TWorld.chkAt Wt ct).support k = ((TWorld.chkAt Ws cs).support k).map φ)
+    (src : Reserved Ws (TWorld.chkAt Ws cs)) : Reserved Wt (TWorld.chkAt Wt ct) := by
+  have decor : DecorPlaced (TWorld.chkAt Ws cs) (TWorld.chkAt Wt ct) m.ρ := by
+    intro ι η d hd
+    change Wt.indDecor (m.ρ.apply η) = _
+    rw [m.decor η]
+    change Ws.indDecor η = some d at hd
+    rw [hd]
+    rfl
+  have placed : SupportPlaced (TWorld.chkAt Ws cs) (TWorld.chkAt Wt ct) m.ρ reservedNames := by
+    intro k hk o rc hs hc
+    exact ⟨φ o, by rw [hsup k hk, hs]; rfl, m.coord o rc hc⟩
+  have sub : ∀ names : List Lean.Name, names ⊆ reservedNames →
+      SupportPlaced (TWorld.chkAt Ws cs) (TWorld.chkAt Wt ct) m.ρ names :=
+    fun _ hsub k hk => placed k (hsub hk)
+  have back : ∀ k ∈ reservedNames, ∀ occ, (TWorld.chkAt Wt ct).support k = some occ →
+      ∃ occ₀, (TWorld.chkAt Ws cs).support k = some occ₀ ∧ occ = φ occ₀ := by
+    intro k hk occ h
+    rw [hsup k hk] at h
+    obtain ⟨occ₀, h₀, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨occ₀, h₀, rfl⟩
+  have natSub : natLitNames ⊆ reservedNames := by simp [natLitNames, reservedNames]
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro occ h
+    obtain ⟨occ₀, h₀, -⟩ := back _ (by simp [reservedNames]) occ h
+    obtain ⟨natT, hnat, hlits⟩ := src.nat occ₀ h₀
+    refine ⟨natT.mapHead m.ρ, litC_mapHead m.env decor placed (by simp [reservedNames]) hnat, ?_⟩
+    intro k
+    obtain ⟨t, ht, hty⟩ := hlits k
+    exact ⟨t.mapHead m.ρ, litN_mapHead m.env decor (sub _ natSub) ht, defeq_mapHead m.env hty⟩
+  · intro occ h
+    obtain ⟨occ₀, h₀, -⟩ := back _ (by simp [reservedNames]) occ h
+    obtain ⟨t, ht⟩ := src.zero occ₀ h₀
+    exact ⟨t.mapHead m.ρ, litC_mapHead m.env decor placed (by simp [reservedNames]) ht⟩
+  · intro occ h
+    obtain ⟨occ₀, h₀, -⟩ := back _ (by simp [reservedNames]) occ h
+    obtain ⟨t, ht⟩ := src.succ occ₀ h₀
+    exact ⟨t.mapHead m.ρ, litC_mapHead m.env decor placed (by simp [reservedNames]) ht⟩
+  · intro occ h
+    obtain ⟨occ₀, h₀, -⟩ := back _ (by simp [reservedNames]) occ h
+    obtain ⟨boolT, bt, bf, hb, ht, hf, htt, hft⟩ := src.bool occ₀ h₀
+    exact ⟨boolT.mapHead m.ρ, bt.mapHead m.ρ, bf.mapHead m.ρ,
+      litC_mapHead m.env decor placed (by simp [reservedNames]) hb,
+      litC_mapHead m.env decor placed (by simp [reservedNames]) ht,
+      litC_mapHead m.env decor placed (by simp [reservedNames]) hf,
+      defeq_mapHead m.env htt, defeq_mapHead m.env hft⟩
+  · intro occ rc h hc
+    obtain ⟨occ₀, h₀, rfl⟩ := back _ (by simp [reservedNames]) occ h
+    obtain ⟨-, hsome⟩ := onCoordinates_some h₀
+    obtain ⟨rc₀, hc₀⟩ := Option.isSome_iff_exists.mp hsome
+    obtain ⟨ηEq, rfl, hblock⟩ := src.eq occ₀ rc₀ h₀ hc₀
+    have mapped := m.coord occ₀ _ hc₀
+    change Wt.coord (φ occ₀) = some rc at hc
+    rw [hc] at mapped
+    cases mapped
+    exact ⟨m.ρ.apply ηEq, rfl, by rw [EnvMap.get_block m.env ηEq, hblock, eq_block_mapHead]⟩
+
+/-! ### Rows of the predecessor along the receiver's prefix -/
+
+/-- The identity relocation. -/
+def Reloc.id : Reloc := ⟨_root_.id, _root_.id, _root_.id, _root_.id⟩
+
+@[simp] theorem Reloc.id_decl : Reloc.id.decl = _root_.id := rfl
+@[simp] theorem Reloc.id_name : Reloc.id.name = _root_.id := rfl
+@[simp] theorem Reloc.id_node : Reloc.id.node = _root_.id := rfl
+@[simp] theorem Reloc.id_level : Reloc.id.level = _root_.id := rfl
+
+@[simp] theorem NodeView.reloc_id (cell : NodeView Nat) : NodeView.reloc Reloc.id cell = cell := by
+  cases cell <;> simp [NodeView.reloc]
+
+@[simp] theorem LevelView.reloc_id (lv : LevelView Nat) : LevelView.reloc Reloc.id lv = lv := by
+  cases lv <;> simp [LevelView.reloc]
+
+@[simp] theorem RuleView.reloc_id (rule : RuleView Nat) : RuleView.reloc Reloc.id rule = rule := by
+  cases rule; rfl
+
+@[simp] theorem KindView.reloc_id (k : KindView Nat) : KindView.reloc Reloc.id k = k := by
+  have hr : RuleView.reloc Reloc.id = _root_.id := funext RuleView.reloc_id
+  cases k <;> simp [KindView.reloc, hr]
+
+@[simp] theorem IdentityView.reloc_id (i : IdentityView Nat) : IdentityView.reloc Reloc.id i = i := by
+  cases i <;> simp [IdentityView.reloc]
+
+@[simp] theorem RowReadSite.reloc_id (site : RowReadSite Nat) : RowReadSite.reloc Reloc.id site = site := by
+  cases site <;> simp [RowReadSite.reloc]
+
+theorem rowPlaced_id (a : Cells Nat) (d : RowView Nat) : RowPlaced a a Reloc.id d d where
+  name := rfl
+  params := by simp
+  ty := rfl
+  kind := by simp
+  unsafeFlag := rfl
+  partialFlag := rfl
+  identity := by cases d.identity <;> simp
+  trees := fun root _ => ⟨fun _ hc => by rw [NodeView.reloc_id]; exact hc,
+    fun _ _ _ _ hlv => by rw [LevelView.reloc_id]; exact hlv⟩
+  levels := fun _ _ _ _ _ hlv => by rw [LevelView.reloc_id]; exact hlv
+
+theorem Sub.refl' : ∀ h : ModuleCut Nat, Sub h h
+  | .fresh e => .fresh e
+  | .fileBase e a rs => .fileBase e a rs
+  | .thawBase e t f i rs => .thawBase e t f i rs
+  | .push h x => .keep x (Sub.refl' h)
+
+theorem resolveAt_capAt_mono {s t : ModuleCut Nat} (sub : Sub s t) {o : Placement} {site : ReadSite Nat}
+    {n : Nat} {p : Placement} (h : resolveAt (capAt id C s o site) n = some p) :
+    resolveAt (capAt id C t o site) n = some p := by
+  unfold capAt at h ⊢
+  rw [resolveAt_restrict] at h ⊢
+  cases hq : resolveAt (C.capture o site) n with
+  | none => rw [hq] at h; cases h
+  | some q =>
+    rw [hq] at h
+    simp only [Option.filter] at h ⊢
+    split at h
+    · rename_i hk
+      cases h
+      rw [if_pos (inScopeAt_mono id C sub o site _ hk)]
+    · cases h
+
+theorem supportAt_capAt_mono {s t : ModuleCut Nat} (sub : Sub s t) {o : Placement} {site : ReadSite Nat}
+    {k : Lean.Name} {p : Placement} (h : supportAt (capAt id C s o site) k = some p) :
+    supportAt (capAt id C t o site) k = some p := by
+  unfold capAt at h ⊢
+  rw [supportAt_restrict] at h ⊢
+  cases hq : supportAt (C.capture o site) k with
+  | none => rw [hq] at h; cases h
+  | some q =>
+    rw [hq] at h
+    simp only [Option.filter] at h ⊢
+    split at h
+    · rename_i hk
+      cases h
+      rw [if_pos (inScopeAt_mono id C sub o site _ hk)]
+    · cases h
+
+/-- A row of the predecessor reads in the extended world as before. -/
+theorem rowReadsAt_keep {t₀ : ModuleCut Nat} {y : ModuleItem Nat} {Wt₀ Wt₁ : TWorld}
+    (keep : WMor Wt₀ Wt₁ _root_.id) {wf₀ : EnvWF Wt₀.E} {wf₁ : EnvWF Wt₁.E} {r : PlacedRow Nat}
+    (cells : InstalledCellsMatch C r) (reads : RowReadsAt id C t₀ Wt₀ wf₀ r) :
+    RowReadsAt id C (t₀.push y) Wt₁ wf₁ r := by
+  have hnd : r.row.params.Nodup := by
+    unfold RowReadsAt RowReadsWith at reads
+    obtain ⟨_, hnd, _⟩ := reads
+    exact hnd
+  refine rowReadsAt_placed keep (rowPlaced_id r.cells r.row) (by simpa using hnd) rfl cells cells
+    (fun site _ => ?_) reads
+  rw [RowReadSite.reloc_id]
+  exact ⟨fun _ h => resolveAt_capAt_mono (.skip y (Sub.refl' t₀)) h,
+    fun _ h => supportAt_capAt_mono (.skip y (Sub.refl' t₀)) h⟩
+
 end Placed
 
 end Leap.ModuleTheory
