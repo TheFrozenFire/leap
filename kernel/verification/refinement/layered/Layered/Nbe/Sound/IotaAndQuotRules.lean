@@ -432,22 +432,9 @@ theorem sound_kCtor {W : World} {g : GenContextC} {Δ : Ctx}
       have hlvLenC : lvList.length = cd.params.length := by
         obtain ⟨tRep, hdenRep, _⟩ := hdenCAll (List.replicate cd.params.length (Level.zero : Level L.ps.length)) (by simp)
         simpa using denoteCoord_length_unique hdenC hdenRep
-      obtain ⟨tC', hdenC', htC'Ty⟩ := hdenCAll lvList hlvLenC
+      obtain ⟨tC', hdenC', -⟩ := hdenCAll lvList hlvLenC
       rw [hdenC] at hdenC'; cases hdenC'
       have hEx := hExch0 c_idx
-      have hlamOk : ∀ {m0 : Nat} {Δ₀ : Metalean.Ctx L.ζ L.ps.length 0 m0}
-          {body₀ : Expr L.ζ L.ps.length m0} {T₀ : Expr L.ζ L.ps.length 0},
-          (L.E[.nil] ⊢ Δ₀.lam body₀ : T₀) → L.E[Δ₀] ⊢ ok ∧ ∃ U', L.E[Δ₀] ⊢ body₀ : U' := by
-        intro m0 Δ₀
-        induction Δ₀ with
-        | nil => intro body₀ T₀ h; exact ⟨.nil, T₀, h⟩
-        | snoc Δ₁ t₁ ihΔ =>
-          intro body₀ T₀ h
-          obtain ⟨hOk1, U', hU'⟩ := ihΔ (body₀ := .lam t₁ body₀) h
-          obtain ⟨B', hb', hTy⟩ := Defeq.lam_inv hU' hOk1
-          have ⟨_, hPi⟩ := hTy.right
-          have ⟨⟨uD, ht₁⟩, _⟩ := Defeq.forallE_inv hPi
-          exact ⟨hOk1.snoc ⟨uD, ht₁⟩, B', hb'⟩
       have hHC_wf := Layered.Nbe.ctorHeadSpec_wf_of_exchange L.hE hEx lsFun
       have hHC_ty : L.E[Γ] ⊢ HC.term.wkClosed : HC.type.wkClosed :=
         HC.term_hasType hHC_wf.1 hHC_wf.2

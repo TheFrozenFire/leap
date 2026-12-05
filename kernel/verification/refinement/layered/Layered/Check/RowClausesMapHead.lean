@@ -84,7 +84,7 @@ theorem ctxEquiv_mapHead (hE : EnvMap E₁ E₂ r) {ℓ n : Nat} {Γ₁ Γ₂ : 
 
 theorem ctx_split_mapHead {ℓ a b : Nat} (hab : a ≤ b) (k : Nat) :
     ∀ (Δ : Ctx ζ₁ ℓ a (b + k)),
-      Tele.split hab k (Δ.mapHead r) = ((Tele.split hab k Δ).1.mapHead r, (Tele.split hab k Δ).2.mapHead r) := by
+      Tele.split hab k (Δ.mapHead r) = (Ctx.mapHead r (Tele.split hab k Δ).1, Ctx.mapHead r (Tele.split hab k Δ).2) := by
   induction k with
   | zero => intro Δ; rfl
   | succ k ih =>

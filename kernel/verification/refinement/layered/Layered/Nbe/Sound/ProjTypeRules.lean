@@ -2885,9 +2885,7 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
     (hcoI : L.B.coord occI = some (.ind η sSort))
     (hdec : L.B.indDecor η = some dec)
     (hc_uniq : ∀ c' : Fin (ι.nctors sSort), c' = c)
-    (hTeleMatch : (dec.ctorPerm (.inl sSort) c).TeleMatch
-      ((((L.E.get η).block.ctors sSort c).fieldTele (L.E.get η).block η lsFun .var).castEnd (Nat.add_assoc ..))
-      ((dec.srcFields (.inl sSort) c){lsFun}))
+    (hEx : Leap.SessionTheory.RowFieldExchange L.E η dec (.inl sSort) c)
     (_hHC_wf :
       let HC := Metalean.Checker.Value.ctorHeadSpec L.E η sSort c lsFun
         (dec.ctorPerm (.inl sSort) c) ((dec.srcFields (.inl sSort) c){lsFun})
@@ -3168,19 +3166,7 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
         (tele_castEnd_append_aux (Nat.add_assoc ..) _ _).symm
       rw [hteleCast]
       exact hcastWf (Nat.add_assoc ..) _ σ_canon hraw
-    have hcanonCtxOk : L.E[((L.E.get η).block.params{lsFun} ++
-        ((((L.E.get η).block.ctors sSort c).fieldTele (L.E.get η).block η lsFun .var).castEnd (Nat.add_assoc ..)))] ⊢ ok := by
-      have h1 := hfieldTeleWF.appendCtxWF hΓpOk
-      have hteleCast : ((L.E.get η).block.params{lsFun} ++
-          ((((L.E.get η).block.ctors sSort c).fieldTele (L.E.get η).block η lsFun .var).castEnd (Nat.add_assoc ..))) =
-          (((L.E.get η).block.params{lsFun} ++
-            (((L.E.get η).block.ctors sSort c).fieldTele (L.E.get η).block η lsFun .var))).castEnd (Nat.add_assoc ..) :=
-        (tele_castEnd_append_aux (Nat.add_assoc ..) _ _).symm
-      rw [hteleCast]
-      have hcastOk : ∀ {a b : Nat} (heq : a = b) (Δ : Metalean.Ctx L.ζ L.ps.length 0 a),
-          (L.E[Δ] ⊢ ok) → L.E[Δ.castEnd heq] ⊢ ok := by rintro _ _ rfl _ h; exact h
-      exact hcastOk (Nat.add_assoc ..) _ h1
-    have hinvWf := perm.invSubst_wf hcanonCtxOk hTeleMatch
+    have hinvWf := Layered.Nbe.exchange_invSubst hEx lsFun
     have hcomp := hinvWf.comp hcanon_wf
     have hcompEq : Subst.comp perm.invSubst σ_canon = Fin.append ps_raw projs_all := by
       funext v
@@ -3467,7 +3453,7 @@ theorem sound_projType {W : World} {g : GenContextC} {Δ : Ctx}
       obtain ⟨rcI', _, _, _, hcoI', _, _, _, _, _, hindInfo, _, _, _⟩ :=
         hL.declSound n d occI hdecl hresI
       rw [hcoI] at hcoI'; cases hcoI'
-      obtain ⟨ι, η, sSort, dec, rfl, hdec, hnpEq, hniEq, _, ⟨hctLen, hctRes⟩, _, hTeleMatch0, hLevelLe, _⟩ :=
+      obtain ⟨ι, η, sSort, dec, rfl, hdec, hnpEq, hniEq, _, ⟨hctLen, hctRes⟩, _, hExch0, hLevelLe, _⟩ :=
         hindInfo params indices ctors rec refl nst all res idx hkind
       simp only [denoteCoord, Option.map_eq_some_iff] at hdenI
       obtain ⟨lsFun, hlsFun, rfl⟩ := hdenI
@@ -3516,28 +3502,9 @@ theorem sound_projType {W : World} {g : GenContextC} {Δ : Ctx}
       have hlvLenC : lvList.length = cd.params.length := by
         obtain ⟨tRep, hdenRep, _⟩ := hdenCAll (List.replicate cd.params.length (Level.zero : Level L.ps.length)) (by simp)
         simpa using denoteCoord_length_unique hdenC hdenRep
-      obtain ⟨tC', hdenC', htC'Ty⟩ := hdenCAll lvList hlvLenC
+      obtain ⟨tC', hdenC', -⟩ := hdenCAll lvList hlvLenC
       rw [hdenC] at hdenC'; cases hdenC'
-      have hTeleMatch : perm.TeleMatch
-          ((((L.E.get η).block.ctors sSort c).fieldTele (L.E.get η).block η lsFun .var).castEnd (Nat.add_assoc ..))
-          srcF := by
-        have htm := perm_teleMatch_instL_pt lsFun (hTeleMatch0 c)
-        rw [ctx_instL_castEnd_pt, Ctor.fieldTele_instL] at htm
-        simpa [InstLevel.inst_tuple, Level.inst_param, Expr.inst_var] using htm
-      have hlamOk : ∀ {m0 : Nat} {Δ₀ : Metalean.Ctx L.ζ L.ps.length 0 m0}
-          {body₀ : Expr L.ζ L.ps.length m0} {T₀ : Expr L.ζ L.ps.length 0},
-          (L.E[.nil] ⊢ Δ₀.lam body₀ : T₀) → L.E[Δ₀] ⊢ ok ∧ ∃ U', L.E[Δ₀] ⊢ body₀ : U' := by
-        intro m0 Δ₀
-        induction Δ₀ with
-        | nil => intro body₀ T₀ h; exact ⟨.nil, T₀, h⟩
-        | snoc Δ₁ t₁ ihΔ =>
-          intro body₀ T₀ h
-          obtain ⟨hOk1, U', hU'⟩ := ihΔ (body₀ := .lam t₁ body₀) h
-          obtain ⟨B', hb', hTy⟩ := Defeq.lam_inv hU' hOk1
-          have ⟨_, hPi⟩ := hTy.right
-          have ⟨⟨uD, ht₁⟩, _⟩ := Defeq.forallE_inv hPi
-          exact ⟨hOk1.snoc ⟨uD, ht₁⟩, B', hb'⟩
-      have hHC_wf := Metalean.Checker.Value.ctorHeadSpec_wf L.hE (hlamOk htC'Ty).1 hTeleMatch
+      have hHC_wf := Layered.Nbe.ctorHeadSpec_wf_of_exchange L.hE (hExch0 c) lsFun
       have hHC_ty : L.E[Γ] ⊢ HC.term.wkClosed : HC.type.wkClosed := HC.term_hasType hHC_wf.1 hHC_wf.2
       have hsargsRepF : List.Forall₂ (RepC W L Γ ρ) sargs sargs' := by
         rw [List.forall₂_iff_get]
@@ -3629,10 +3596,10 @@ theorem sound_projType {W : World} {g : GenContextC} {Δ : Ctx}
       · exact sound_projType_prop hL hLpp hLpf hLw2 hLdom hLguard hΓ hρ hloc hsB hneuB hT1B
           hsRep hs_ind hst_neu'.right hneuBeta hps_raw hps_wf hresI hcoI hdec hlsI hlsFun
           hlenSargs hsargsRep hnpEq hidxLen.2 htakeEq hsargsRepTake rfl hsargsTyF hc_uniq
-          hresC hcoC' hdeclC htyDen htyPT hlvLenC hTeleMatch0 hTeleMatch hctorInfo
+          hresC hcoC' hdeclC htyDen htyPT hlvLenC hExch0 hctorInfo
           hT1Rep hT1_eq hlv0 ihPP hdCT hdIM hdPF ihPF hdWhnf2 ihWhnf2 hIsPi ihDom ihGuard hIO_proj
       · exact sound_projType_nonprop hLpf hLw2 hLdom hΓ hρ hloc hsB hT1B hsRep hs_ind
-          hps_raw hΓpOk hresI hcoI hdec hc_uniq hTeleMatch hHC_wf hLevelLe
+          hps_raw hΓpOk hresI hcoI hdec hc_uniq (hExch0 c) hHC_wf hLevelLe
           hT1Rep hT1_eq hlv0 ihPF ihWhnf2 hIsPi ihDom
 
 end Layered.Nbe.Sound

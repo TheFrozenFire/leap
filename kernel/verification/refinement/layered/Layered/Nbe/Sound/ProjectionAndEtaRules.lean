@@ -2204,21 +2204,8 @@ theorem sound_structEta {W : World} {g : GenContextC} {Δ : Ctx}
         have hlvLenC : lvList.length = cd.params.length := by
           obtain ⟨tRep, hdenRep, _⟩ := hdenCAll (List.replicate cd.params.length (Level.zero : Level L.ps.length)) (by simp)
           simpa using denoteCoord_length_unique hdenC hdenRep
-        obtain ⟨tC', hdenC', htC'Ty⟩ := hdenCAll lvList hlvLenC
+        obtain ⟨tC', hdenC', -⟩ := hdenCAll lvList hlvLenC
         rw [hdenC] at hdenC'; cases hdenC'
-        have hlamOk : ∀ {m0 : Nat} {Δ₀ : Metalean.Ctx L.ζ L.ps.length 0 m0}
-            {body₀ : Expr L.ζ L.ps.length m0} {T₀ : Expr L.ζ L.ps.length 0},
-            (L.E[.nil] ⊢ Δ₀.lam body₀ : T₀) → L.E[Δ₀] ⊢ ok ∧ ∃ U', L.E[Δ₀] ⊢ body₀ : U' := by
-          intro m0 Δ₀
-          induction Δ₀ with
-          | nil => intro body₀ T₀ h; exact ⟨.nil, T₀, h⟩
-          | snoc Δ₁ t₁ ihΔ =>
-            intro body₀ T₀ h
-            obtain ⟨hOk1, U', hU'⟩ := ihΔ (body₀ := .lam t₁ body₀) h
-            obtain ⟨B', hb', hTy⟩ := Defeq.lam_inv hU' hOk1
-            have ⟨_, hPi⟩ := hTy.right
-            have ⟨⟨uD, ht₁⟩, _⟩ := Defeq.forallE_inv hPi
-            exact ⟨hOk1.snoc ⟨uD, ht₁⟩, B', hb'⟩
         exact Layered.Nbe.ctorHeadSpec_wf_of_exchange L.hE hEx lsFun
       have hRecAll : ∀ j : Fin (ι.ctors sSort c).nfields,
           (L.E.get η).block.RecAllowed lsFun
@@ -2233,15 +2220,15 @@ theorem sound_structEta {W : World} {g : GenContextC} {Δ : Ctx}
           by_cases hblv0 : (L.E.get η).block.level = .zero
           · -- `block.level = .zero`: `RowReadsAsC` `.Constructor` gives `tyC₀ = (params ++ srcFields).pi ret`,
             -- so `exprDenotes_nodesHasPis_of_pi` feeds `NodesHasPis` to `MotiveProofOnly`.
-            obtain ⟨hEqC, htyC₀Eq, _⟩ := hctorPropTy hblv0 hc_uniq hi dec hdec
+            obtain ⟨hEqC, hwct⟩ := hctorPropTy hblv0 hc_uniq hi dec hdec
+            obtain ⟨Pw, w, htyC₀Eq, -⟩ := hwct
             have hNodesAll : NodesHasPis L.nodes (ι.nparams + ι.allCtorArity (.inl sSort) c) cd.ty := by
-              have hpiCast : ∀ {ℓ₁ ℓ₂ a b : Nat} (hEq : ℓ₁ = ℓ₂)
-                  (Δ₀ : Metalean.Ctx L.ζ ℓ₁ a b) (r₀ : Expr L.ζ ℓ₁ b),
-                  (hEq ▸ (Δ₀.pi r₀) : Expr L.ζ ℓ₂ a) =
-                    (hEq ▸ Δ₀ : Metalean.Ctx L.ζ ℓ₂ a b).pi (hEq ▸ r₀) := by
-                rintro _ _ _ _ rfl _ _; rfl
-              rw [hpiCast hEqC] at htyC₀Eq
-              rw [htyC₀Eq] at hdenCty
+              have key : ∀ (n : Nat) (h' : ι.nlevels = n) (e : Expr L.ζ n 0),
+                  (h' ▸ e : Expr L.ζ ι.nlevels 0) = (Pw ++ dec.srcFields (.inl sSort) c).pi w →
+                  e = (h' ▸ (Pw ++ dec.srcFields (.inl sSort) c) :
+                    Metalean.Ctx L.ζ n 0 (ι.nparams + ι.allCtorArity (.inl sSort) c)).pi (h' ▸ w) := by
+                rintro _ rfl e he; exact he
+              rw [key _ hEqC _ htyC₀Eq] at hdenCty
               simpa using exprDenotes_nodesHasPis_of_pi _ _ hdenCty
             have hPO := ihEP.1 hP
             have hLpo : WorldAgreesC W g (Form.inputNames W Δ (.proofOnly induct ls targs)) L :=
@@ -2481,7 +2468,8 @@ theorem sound_structEta {W : World} {g : GenContextC} {Δ : Ctx}
                 rw [hcf, ← tele_append_castEnd (by omega : ι.nparams + (ι.ctors sSort c).nfields = ι.nparams + kAll)]
                 exact defeq_get_castEnd_sort (by omega : ι.nparams + (ι.ctors sSort c).nfields = ι.nparams + kAll) h2
               -- Step 2: Substitute along `perm.toSubst_wf` into `HC.tele`!
-              have hpermSubst := Layered.Nbe.exchange_toSubst hEx lsFun
+              have hpermSubst : L.E[HC.tele] ⊢ perm.toSubst ⊣ ((L.E.get η).block.params{lsFun} ++ canonFields) :=
+                Layered.Nbe.exchange_toSubst hEx lsFun
               have hHCGetTy := hcanonGet.substitution hpermSubst
               have hHCGetSort : L.E[HC.tele] ⊢ HC.tele.get (Fin.natAdd ι.nparams jLean) :
                   .sort (((L.E.get η).block.ctors sSort c).ordinary j).level{lsFun} := by

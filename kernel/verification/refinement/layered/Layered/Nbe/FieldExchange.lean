@@ -30,16 +30,11 @@ section Exchange
 variable {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} {dec : IndBlockDecor E η}
   {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
 
-/-- The canonical field telescope of constructor `(s, c)` at universe instance `ls`. -/
-abbrev canonFields (E : Env ζ) (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) {ℓ : Nat}
-    (ls : Fin ι.nlevels → Level ℓ) :
-    Ctx ζ ℓ ι.nparams (ι.nparams + ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields)) :=
-  ((((E.get η).block.ctors s c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))
-
 theorem posFields_instL {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) :
-    (posFields E η (.inl s) c){ls} = canonFields E η s c ls := by
-  simp [posFields, ctx_castEnd_instL, Env.allFieldTele_inl, Ctor.fieldTele_instL, Level.inst_param_tuple,
-    InstLevel.inst_tuple, Expr.inst_var]
+    (posFields E η (.inl s) c){ls} = ((((E.get η).block.ctors s c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..)) := by
+  unfold posFields
+  rw [ctx_castEnd_instL, Env.allFieldTele_instL, Env.allFieldTele_inl]
+  congr 2
 
 theorem exchange_pub_wf (hex : RowFieldExchange E η dec (.inl s) c) {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) :
     E[(E.get η).block.params{ls} ++ (dec.srcFields (.inl s) c){ls}] ⊢ ok := by
@@ -48,34 +43,40 @@ theorem exchange_pub_wf (hex : RowFieldExchange E η dec (.inl s) c) {ℓ : Nat}
   simpa using this
 
 theorem exchange_pos_wf (hex : RowFieldExchange E η dec (.inl s) c) {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) :
-    E[(E.get η).block.params{ls} ++ canonFields E η s c ls] ⊢ ok := by
+    E[(E.get η).block.params{ls} ++ ((((E.get η).block.ctors s c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))] ⊢ ok := by
   obtain ⟨-, hpos, -⟩ := hex
   have := CtxWFR.instLevel ls hpos
-  simpa [posFields_instL] using this
+  rw [Ctx.instL_append] at this
+  convert this using 3
+  exact (posFields_instL ls).symm
 
 /-- The permutation's renaming is a typed substitution from the canonical field telescope into the written one. -/
 theorem exchange_toSubst (hex : RowFieldExchange E η dec (.inl s) c) {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) :
     E[(E.get η).block.params{ls} ++ (dec.srcFields (.inl s) c){ls}] ⊢ (dec.ctorPerm (.inl s) c).toSubst ⊣
-      (E.get η).block.params{ls} ++ canonFields E η s c ls := by
+      (E.get η).block.params{ls} ++ ((((E.get η).block.ctors s c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..)) := by
   obtain ⟨-, -, hsub, -⟩ := hex
   have := substWFR_instLevel hsub ls
-  simp only [Ctx.instL_append, posFields_instL] at this
-  convert this using 1
-  funext v
-  simp only [Perm.toSubst, Perm.toRen]
-  split <;> rfl
+  simp only [Ctx.instL_append] at this
+  convert this using 2
+  all_goals first
+    | exact (posFields_instL ls).symm
+    | (funext v
+       by_cases hv : v.val < ι.nparams <;>
+         simp [Perm.toSubst, Perm.toRen, hv, InstLevel.inst_apply, Expr.inst_var])
 
 /-- The inverse renaming is a typed substitution from the written field telescope into the canonical one. -/
 theorem exchange_invSubst (hex : RowFieldExchange E η dec (.inl s) c) {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) :
-    E[(E.get η).block.params{ls} ++ canonFields E η s c ls] ⊢ (dec.ctorPerm (.inl s) c).invSubst ⊣
+    E[(E.get η).block.params{ls} ++ ((((E.get η).block.ctors s c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))] ⊢ (dec.ctorPerm (.inl s) c).invSubst ⊣
       (E.get η).block.params{ls} ++ (dec.srcFields (.inl s) c){ls} := by
   obtain ⟨-, -, -, hsub, -⟩ := hex
   have := substWFR_instLevel hsub ls
-  simp only [Ctx.instL_append, posFields_instL] at this
-  convert this using 1
-  funext v
-  simp only [Perm.invSubst, Perm.invRen]
-  split <;> rfl
+  simp only [Ctx.instL_append] at this
+  convert this using 2
+  all_goals first
+    | exact (posFields_instL ls).symm
+    | (funext v
+       by_cases hv : v.val < ι.nparams <;>
+         simp [Perm.invSubst, Perm.invRen, hv, InstLevel.inst_apply, Expr.inst_var])
 
 /-- A constructor head over the written fields of a former row's decoration is well-typed. -/
 theorem ctorHeadSpec_wf_of_exchange (hE : EnvWF E) (hex : RowFieldExchange E η dec (.inl s) c) {ℓ : Nat}

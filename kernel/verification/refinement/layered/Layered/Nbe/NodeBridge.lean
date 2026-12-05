@@ -8,7 +8,7 @@ The theory's Π peeling and avoidance predicates over the view of a node cell fu
 
 set_option autoImplicit false
 
-open Kernel Leap.SessionTheory
+open Aeneas Kernel Leap.SessionTheory
 
 namespace Layered.Session
 

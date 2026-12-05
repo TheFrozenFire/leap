@@ -1768,23 +1768,10 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
               have hdenC' : denoteCoord L.E L.B (.ctor η sSort cIdx) lvList = some HC.term := by
                 simp [denoteCoord, hdec, hlsFun, HC, perm]
               simpa using denoteCoord_length_unique hdenC' hdenRep
-            obtain ⟨tC', hdenC', htC'Ty⟩ := hdenCAll lvList hlvLenC
+            obtain ⟨tC', hdenC', -⟩ := hdenCAll lvList hlvLenC
             have hdenC'' : denoteCoord L.E L.B (.ctor η sSort cIdx) lvList = some HC.term := by
               simp [denoteCoord, hdec, hlsFun, HC, perm]
             rw [hdenC''] at hdenC'; cases hdenC'
-            have hlamOk : ∀ {m0 : Nat} {Δ₀ : Metalean.Ctx L.ζ L.ps.length 0 m0}
-                {body₀ : Expr L.ζ L.ps.length m0} {T₀ : Expr L.ζ L.ps.length 0},
-                (L.E[.nil] ⊢ Δ₀.lam body₀ : T₀) → L.E[Δ₀] ⊢ ok ∧ ∃ U', L.E[Δ₀] ⊢ body₀ : U' := by
-              intro m0 Δ₀
-              induction Δ₀ with
-              | nil => intro body₀ T₀ h; exact ⟨.nil, T₀, h⟩
-              | snoc Δ₁ t₁ ihΔ =>
-                intro body₀ T₀ h
-                obtain ⟨hOk1, U', hU'⟩ := ihΔ (body₀ := .lam t₁ body₀) h
-                obtain ⟨B', hb', hTy⟩ := Defeq.lam_inv hU' hOk1
-                have ⟨_, hPi⟩ := hTy.right
-                have ⟨⟨uD, ht₁⟩, _⟩ := Defeq.forallE_inv hPi
-                exact ⟨hOk1.snoc ⟨uD, ht₁⟩, B', hb'⟩
             exact Layered.Nbe.ctorHeadSpec_wf_of_exchange L.hE hEx lsFun
           let fds_canon : Fin (ι.ctors sSort cIdx).nfields → Expr L.ζ L.ps.length n := fun f =>
             Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs)
