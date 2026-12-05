@@ -995,3 +995,7 @@ First invert each snoc of a reachable prefix using the physical induction. Facto
 ```
 
 For the full signed alphabet of this milestone instantiate `fullInd := true`; `false` gives the positional variant. At milestone 4 instantiate the returned-worker, allocator and native lemmas at the linked build and apply the checked host-to-graph theorem. Supply both returning transcripts of `M1Witnesses b` separately. The signed conjunction is then `⟨witnesses, returns⟩` at this alphabet. Coverage of the complete consumer inventory, including calls beyond this alphabet, belongs to its own milestone.
+
+## Host execution at a deployed build
+
+Use the [host execution graph and per-operation equations](host-interface.md#amendment-of-the-session-and-module-graphs) for the concrete `session_returns` theorem. Its worker argument is `workers : ReturnedWorkersAt b`. The reachability witness for `ReturnedOwners b A`, `BlockCalls fullInd b A` and every successor in the session induction threads the same hidden runtime through `ExecTo.snoc`. At an effected bind invert the recorded equation at that invocation and its position in that runtime. In particular a successful wait supplies the executed closure segment on its delivery channel, and the recursive checker loop consumes the token at each actual pass. At a body independent of the recorded sites the core projection gives the original generated equation. The host interface specifies the public projection for each arm. The session, block and module postconditions retain their displayed telescopes under this execution graph.
