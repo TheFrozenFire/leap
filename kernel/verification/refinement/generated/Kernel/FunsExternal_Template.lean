@@ -3853,7 +3853,7 @@ axiom std.collections.hash.set.HashSet.len
   std.collections.hash.set.HashSet T S A → Result Std.Usize
 
 /-- [leap_kernel::parse::catch_worker]:
-    Source: 'src/parse.rs', lines 2543:0-2545:1 -/
+    Source: 'src/parse.rs', lines 2568:0-2570:1 -/
 axiom parse.catch_worker
   {S : Type _} {O : Type _} {R : Type _} {F : Type _}
   (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
@@ -4033,18 +4033,6 @@ axiom alloc.string.String.with_capacity : Std.Usize → Result String
 axiom alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from
   : Str → Result (alloc.sync.Arc Str)
 
-/-- [std::collections::hash::map::{impl core::iter::traits::collect::IntoIterator<(&'a K, &'a V), std::collections::hash::map::Iter<'a, K, V>> for &'a std::collections::hash::map::HashMap<K, V, S, A>}::into_iter]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2053:4-2053:40
-    Name pattern: [std::collections::hash::map::{core::iter::traits::collect::IntoIterator<&'a std::collections::hash::map::HashMap<@K, @V, @S, @A>, (&'a @K, &'a @V), std::collections::hash::map::Iter<'a, @K, @V>>}::into_iter]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{core::iter::traits::collect::IntoIterator<&'a std::collections::hash::map::HashMap<@K, @V, @S, @A>, (&'a @K, &'a @V), std::collections::hash::map::Iter<'a, @K, @V>>}::into_iter"]
-axiom
-  SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.map.HashMap K V S A → Result
-    (std.collections.hash.map.Iter K V)
-
 /-- [leap_kernel::parse::checkers::run]:
     Source: 'src/parse/checkers.rs', lines 88:0-92:1 -/
 axiom parse.checkers.run
@@ -4062,7 +4050,7 @@ axiom core.slice.Slice.last_mut
   {T : Type _} : Slice T → Result ((Option T) × (Option T → Slice T))
 
 /-- [leap_kernel::parse::claim_range]:
-    Source: 'src/parse.rs', lines 2459:0-2498:1 -/
+    Source: 'src/parse.rs', lines 2484:0-2523:1 -/
 axiom parse.claim_range
   :
   Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
@@ -4091,6 +4079,18 @@ axiom alloc.slice.Slice.sort_by_key
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::declaring]:
     Source: 'src/limits.rs', lines 64:4-66:5 -/
 axiom limits.Limits.declaring : Result limits.Limits
+
+/-- [std::collections::hash::map::{impl core::iter::traits::collect::IntoIterator<(&'a K, &'a V), std::collections::hash::map::Iter<'a, K, V>> for &'a std::collections::hash::map::HashMap<K, V, S, A>}::into_iter]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2053:4-2053:40
+    Name pattern: [std::collections::hash::map::{core::iter::traits::collect::IntoIterator<&'a std::collections::hash::map::HashMap<@K, @V, @S, @A>, (&'a @K, &'a @V), std::collections::hash::map::Iter<'a, @K, @V>>}::into_iter]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::collect::IntoIterator<&'a std::collections::hash::map::HashMap<@K, @V, @S, @A>, (&'a @K, &'a @V), std::collections::hash::map::Iter<'a, @K, @V>>}::into_iter"]
+axiom
+  SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter
+  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
+  std.collections.hash.map.HashMap K V S A → Result
+    (std.collections.hash.map.Iter K V)
 
 /-- [alloc::vec::{impl core::iter::traits::collect::Extend<T> for alloc::vec::Vec<T>}::extend]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 4107:4-4107:60
