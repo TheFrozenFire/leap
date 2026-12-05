@@ -95,6 +95,27 @@ theorem env_insert_decls_flat {ev ev' : env.Environment} {d : env.Decl}
     iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases (Prod.mk.inj (Result.ok_injective h)).1
 
+/-- A refused insertion returns the environment unchanged. -/
+theorem env_insert_err {ev ev' : env.Environment} {d : env.Decl} {e : error_ast.Error error.Diagnostic}
+    (h : env.Environment.insert ev d = Result.ok (.Err e, ev')) : ev' = ev := by
+  unfold env.Environment.insert env.Environment.insert_arc at h
+  simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] at h
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  cases b
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+  · simp only [↓reduceIte] at h
+    iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+
 /-- Inserting a row keeps the core with the row function updated at its name. -/
 theorem InputCore.envInsert {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {d : env.Decl}
     {e : env.Environment} (hc : InputCore inp rows k) (hpart : d.«partial» = true → plainKind d.kind)
