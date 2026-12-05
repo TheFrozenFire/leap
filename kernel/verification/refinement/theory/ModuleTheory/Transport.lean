@@ -153,9 +153,7 @@ theorem ext_of_stepRecord (m : WMor Ws₀ Wt₀ φ)
     obtain ⟨ι, I, hζ, hE, decor, ext, _, _, hb', _⟩ := step
     refine snocCase (.inductive I) hζ hE hb' ?_
     intro p hp
-    simp only [List.mem_append, List.mem_map, List.mem_flatMap, List.mem_finRange, true_and] at hp
-    rcases hp with ((⟨s, rfl⟩ | ⟨s, c, rfl⟩) | ⟨s, rfl⟩) | ⟨a, rfl⟩ <;>
-      exact cast_here_position hζ
+    exact (blockRoles_entryIndex hp).trans (cast_here_position hζ)
   all_goals exact step.elim
 
 end

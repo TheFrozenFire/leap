@@ -35,6 +35,14 @@ theorem recursorOrdinal_reloc (ρ : Reloc) {ι : IndSig} (types : List (Submitte
     recursorOrdinal (types.map (SubmittedFormer.reloc ρ)) sort = recursorOrdinal types sort := by
   cases sort <;> simp only [recursorOrdinal, recrOrd, auxRecrOrd, List.length_map, ctorCount_reloc]
 
+theorem blockRoles_reloc {ζs ζt : Sigs} {ι : IndSig} (r : HeadRen ζs ζt)
+    (η : Head ζs (.inductive ι)) (occ : Nat → Placement) (φ : Placement → Placement)
+    (types : List (SubmittedFormer Nat)) (ρ : Reloc) :
+    (blockRoles η occ types).map (fun p => (φ p.1, roleCoordMapHead r p.2)) =
+      blockRoles (r.apply η) (φ ∘ occ) (types.map (SubmittedFormer.reloc ρ)) := by
+  simp only [blockRoles, List.map_append, List.map_map, List.map_flatMap, List.length_map,
+    ctorCount_reloc, ← List.map_take, Function.comp_def, roleCoordMapHead]
+
 private theorem aritySort {ζ : Sigs} {u v n : Nat} (h : u = v) (l : Level u) :
     arityExpr h (.sort l : Expr ζ u n) = .sort (arityLevel h l) := by
   cases h
@@ -190,5 +198,51 @@ theorem ExtAt.snocHeadRen {Ws₀ Ws₁ Wt₀ Wt₁ : TWorld} {φ : Placement →
   cases η with
   | here => exact new
   | there η => exact old η
+
+private theorem apply_cast_here {ζs ζt ζs' ζt' : Sigs} {sig : Sig}
+    {r : HeadRen ζs ζt} {r' : HeadRen ζs' ζt'}
+    (source : ζs' = ζs.snoc sig) (target : ζt' = ζt.snoc sig) (lifted : HEq r' (r.liftSelf sig)) :
+    r'.apply (source ▸ Head.here : Head ζs' sig) = (target ▸ Head.here : Head ζt' sig) := by
+  subst ζs' ζt'
+  cases lifted
+  rfl
+
+/-- Extending the receiver for a block creates the mapped entry and installs
+the relocated public block roles in the receiver's binding table. -/
+theorem blockExtension_placed {Ws₀ Ws₁ Wt₀ : TWorld} {φ : Placement → Placement}
+    (m : WMor Ws₀ Wt₀ φ) {ι : IndSig} {I : Inductive Ws₀.ζ ι}
+    (sourceSig : Ws₁.ζ = Ws₀.ζ.snoc (.inductive ι))
+    (sourceEnv : HEq Ws₁.E (Ws₀.E.snoc (.inductive I)))
+    {occ : Nat → Placement} {types : List (SubmittedFormer Nat)} (ρ : Reloc)
+    {exts ext : Ws₀.E.as ⟶ Ws₁.E.as} {added : List (Placement × RoleCoord (ζ := Ws₁.ζ))}
+    (sourceBinds : BindingsExtendT Ws₀ Ws₁ ext (blockRoles (sourceSig ▸ Head.here) occ types))
+    (binds : BindingsExtendT Ws₀ Ws₁ exts added)
+    (reflect : ∀ {i} (η : Head Ws₀.ζ (.inductive i)) d₁, Ws₁.indDecor (η.map exts.sigs) = some d₁ →
+      ∃ d₀, Ws₀.indDecor η = some d₀ ∧ d₁ = d₀.map exts)
+    (vacant : ∀ p ∈ added, Wt₀.coord (φ p.1) = none)
+    (places : ∀ {p q : Placement × RoleCoord (ζ := Ws₁.ζ)}, p ∈ added → q ∈ added →
+      φ p.1 = φ q.1 → p.1 = q.1)
+    (wf : EnvWF Wt₀.E) (blockWF : InductiveBlockWF Ws₀.E I) :
+    ∃ Wt₁, EnvWF Wt₁.E ∧
+      ∃ (targetSig : Wt₁.ζ = Wt₀.ζ.snoc (.inductive ι))
+        (_ : HEq Wt₁.E (Wt₀.E.snoc (.inductive (inductiveMapHead m.ρ I))))
+        (extt : Wt₀.E.as ⟶ Wt₁.E.as) (m₁ : WMor Ws₁ Wt₁ φ),
+        ExtAt m exts added Wt₁ extt m₁ ∧
+        BindingsExtendT Wt₀ Wt₁ extt
+          (blockRoles (targetSig ▸ Head.here) (φ ∘ occ) (types.map (SubmittedFormer.reloc ρ))) := by
+  have same := bindings_members binds sourceBinds
+  obtain ⟨Wt₁, ⟨extt, m₁, moved⟩, hWF, targetSig, targetEnv⟩ :=
+    ext_exists_snoc m sourceSig sourceEnv binds
+      (fun p hp => (blockRoles_entryIndex ((same p).mp hp)).trans (cast_here_position sourceSig))
+      reflect vacant places wf (.inductive blockWF)
+  have headAt := apply_cast_here sourceSig targetSig (moved.snocHeadRen sourceSig sourceEnv targetSig targetEnv)
+  have mapped := moved.2.1
+  have sameMap : ∀ p, p ∈ added.map (fun q => (φ q.1, roleCoordMapHead m₁.ρ q.2)) ↔
+      p ∈ (blockRoles (sourceSig ▸ Head.here) occ types).map (fun q => (φ q.1, roleCoordMapHead m₁.ρ q.2)) := by
+    intro p
+    simp only [List.mem_map, same]
+  have targetRoles := bindingsExtend_congr sameMap mapped
+  rw [blockRoles_reloc, headAt] at targetRoles
+  exact ⟨Wt₁, hWF, targetSig, targetEnv, extt, m₁, moved, targetRoles⟩
 
 end Leap.ModuleTheory

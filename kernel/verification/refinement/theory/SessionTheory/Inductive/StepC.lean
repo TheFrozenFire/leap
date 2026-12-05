@@ -62,27 +62,39 @@ structure BlockReads (H : Type) (W₀ W₁ : TWorld) (Hd : Type) where
   /-- The block's source presentations of a discovery run, given index arities and field counts. -/
   presented : DiscoveryAt Hd Placement → (Nat → Nat) → (Nat → Nat → Nat) → SourcePresentation Hd → Prop
 
+/-- The installed block roles in the record's public ordinal order. -/
+def blockRoles {ζ : Sigs} {ι : IndSig} (η : Head ζ (.inductive ι)) (occ : Nat → Placement)
+    (types : List (SubmittedFormer H)) : List (Placement × RoleCoord (ζ := ζ)) :=
+  let m := types.length
+  let total := ctorCount types
+  let formers := (List.finRange ι.nsorts).map fun s => (occ s.val, RoleCoord.ind η s)
+  let ctors := (List.finRange ι.nsorts).flatMap fun s =>
+    (List.finRange (ι.nctors s)).map fun c =>
+      (occ (m + ctorCount (types.take s.val) + c.val), RoleCoord.ctor η s c)
+  let primary := (List.finRange ι.nsorts).map fun s =>
+    (occ (m + total + s.val), RoleCoord.recr η (.inl s))
+  let aux := (List.finRange ι.nnested).map fun a =>
+    (occ (m + total + m + a.val), RoleCoord.recr η (.inr a))
+  formers ++ ctors ++ primary ++ aux
+
+theorem blockRoles_entryIndex {ζ : Sigs} {ι : IndSig} {η : Head ζ (.inductive ι)}
+    {occ : Nat → Placement} {types : List (SubmittedFormer H)}
+    {p : Placement × RoleCoord (ζ := ζ)} (member : p ∈ blockRoles η occ types) :
+    p.2.entryIndex = η.position := by
+  simp only [blockRoles, List.mem_append, List.mem_map, List.mem_flatMap, List.mem_finRange, true_and] at member
+  rcases member with ((⟨_, rfl⟩ | ⟨_, _, rfl⟩) | ⟨_, rfl⟩) | ⟨_, rfl⟩ <;>
+    rfl
+
 /-- The certified step of a safe inductive block record at the readings `R`. -/
 noncomputable def StepBlockC (fullInd : Bool) {W₀ W₁ : TWorld} {Hd : Type} (R : BlockReads H W₀ W₁ Hd)
     (before after : Cells H) (installed : List (H × RowView H)) (params : Nat)
     (types : List (SubmittedFormer H)) : Prop :=
-  let count (ts : List (SubmittedFormer H)) := ts.foldl (fun k t => k + t.constructors.length) 0
-  let m := types.length
-  let total := count types
   ∃ (ι : IndSig) (I : Inductive W₀.ζ ι) (hζ : W₁.ζ = W₀.ζ.snoc (.inductive ι))
     (_ : HEq W₁.E (W₀.E.snoc (.inductive I)))
     (decor : IndBlockDecor (W₀.E.snoc (.inductive I)) .here) (ext : W₀.E.as ⟶ W₁.E.as),
     InductiveBlockWF W₀.E I ∧ HEq (Env.Prefix.step (E₁ := W₀.E) (entry := .inductive I) .refl) ext ∧
     let η : Head W₁.ζ (.inductive ι) := hζ ▸ Head.here
-    let formers := (List.finRange ι.nsorts).map fun s => (R.occ s.val, RoleCoord.ind η s)
-    let ctors := (List.finRange ι.nsorts).flatMap fun s =>
-      (List.finRange (ι.nctors s)).map fun c =>
-        (R.occ (m + count (types.take s.val) + c.val), RoleCoord.ctor η s c)
-    let primary := (List.finRange ι.nsorts).map fun s =>
-      (R.occ (m + total + s.val), RoleCoord.recr η (.inl s))
-    let aux := (List.finRange ι.nnested).map fun a =>
-      (R.occ (m + total + m + a.val), RoleCoord.recr η (.inr a))
-    BindingsExtendT W₀ W₁ ext (formers ++ ctors ++ primary ++ aux) ∧
+    BindingsExtendT W₀ W₁ ext (blockRoles η R.occ types) ∧
     ∃ Bsite : RecSite →
         BindingTable H (W₀.E.snoc (.inductive I)) (Env.Prefix.trans W₀.pre (Env.Prefix.step .refl)),
       (∀ k, HEq (R.outAt k) (Bsite k) ∧ (Bsite k).indDecor .here = some decor) ∧
