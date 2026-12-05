@@ -2004,13 +2004,11 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
                 return 1;
             }
         };
-        let base_set = load_set(&ws.base);
-        let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
-        let ws_imports: Vec<String> = imports
-            .iter()
-            .map(|i| i.module.clone())
-            .filter(|m| !base_names.contains(m.as_str()))
-            .collect();
+        let ws_imports: Vec<String> = {
+            let base_set = load_set(&ws.base);
+            let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+            imports.iter().map(|i| i.module.clone()).filter(|m| !base_names.contains(m.as_str())).collect()
+        };
         if ws_imports.is_empty() {
             return build_standalone_file(&ws.base, &file_abs, &ws.dir, is_module, &imports, cfg);
         }
@@ -2376,20 +2374,30 @@ impl Workspace {
             if let Some(j) = cfg.jobs {
                 build.env("LEAP_BUILD_LANES", j.to_string());
             }
+            // While the build runs, this process holds none of the sets it read to plan it.
+            let unbuilt = unbuilt.len();
+            drop(targets);
+            drop(cached);
+            drop(hits);
+            drop(present);
+            drop(base_set);
+            drop(cache);
+            release_loaded_sets();
+            crate::elab::return_freed_memory();
             let failed = run_build_streaming(
                 build.current_dir(&self.dir).stdin(Stdio::null()),
                 out,
                 &out.with_extension("log"),
                 &self.dir,
                 plan,
-                unbuilt.len(),
+                unbuilt,
                 cfg,
                 is_deps,
             );
             // The modules the build took from the user's cache, which it lists only when verbose.
             let cached = std::fs::read_to_string(out.join("status.jsonl")).map_or(0, |text| text.lines().filter(|l| l.contains("\"cached\":true")).count());
             if cached > 0 && !cfg.is_verbose() {
-                let built = unbuilt.len().saturating_sub(cached);
+                let built = unbuilt.saturating_sub(cached);
                 log_line(cfg, &format!("{cached} {} cached, {built} built", if cached == 1 { "module" } else { "modules" }));
             }
             failed
@@ -3566,15 +3574,23 @@ pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn Fn
     program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on])
 }
 
+thread_local! {
+    /// The dependency sets this command has loaded, by directory ([`load_set`]).
+    static LOADED_SETS: std::cell::RefCell<rustc_hash::FxHashMap<PathBuf, std::rc::Rc<crate::build::deps::DependencySet>>> = Default::default();
+}
+
 /// The dependency set in `dir`, loaded once by this command: the sets a command reads other than the workspace's own
 /// (`.lake/leap/set`, which its build replaces), the toolchain's and those of `~/.cache/leap/sets`, are written once
 /// and never rewritten.
 fn load_set(dir: &Path) -> std::rc::Rc<crate::build::deps::DependencySet> {
-    thread_local! {
-        static LOADED: std::cell::RefCell<rustc_hash::FxHashMap<PathBuf, std::rc::Rc<crate::build::deps::DependencySet>>> = Default::default();
-    }
-    LOADED.with_borrow_mut(|loaded| loaded.entry(dir.to_path_buf())
+    LOADED_SETS.with_borrow_mut(|loaded| loaded.entry(dir.to_path_buf())
         .or_insert_with(|| std::rc::Rc::new(crate::build::deps::DependencySet::load(dir))).clone())
+}
+
+/// Forget the sets [`load_set`] holds: a command that waits for a build process holds none of them meanwhile (a set
+/// over Mathlib is a few hundred MiB), and loads a set again if it reads one after.
+fn release_loaded_sets() {
+    LOADED_SETS.with_borrow_mut(|loaded| loaded.clear());
 }
 
 /// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it ([`program_set`], the build with
