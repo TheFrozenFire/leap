@@ -566,7 +566,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     // Simp sets: the base set, theorems added (to the first set only, as the native simp has them) and erased,
     // declarations to unfold.
     let thms = sctx.simp_theorems();
-    let simp_bases = bases(rt, lean_rt::calls::simp_extension_map_ref(rt).map_err(tr)?, env).map_err(tr)?;
+    let map = lean_rt::calls::simp_extension_map_ref(rt).map_err(tr)?;
+    let simp_bases = bases(rt, map, env).map_err(tr)?;
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());
@@ -702,7 +703,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
 /// has the default set.
 fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>>, env: O) -> Result<(), String> {
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
-    let sp_bases = bases(rt, lean_rt::calls::simproc_extension_map_ref(rt).map_err(tr)?, env).map_err(tr)?;
+    let map = lean_rt::calls::simproc_extension_map_ref(rt).map_err(tr)?;
+    let sp_bases = bases(rt, map, env).map_err(tr)?;
     for sp in simprocs.iter() {
         let s = cached_simprocs_of(rt, sp, &sp_bases)?;
         add_simprocs(ctx, &s);
@@ -711,7 +713,7 @@ fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_
 }
 
 /// `simprocs_of` of `sp` (borrowed), cached per its trees and its default-set interpretation under `sp_bases`.
-fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &Bases<lean::MetaSimpSimprocs>) -> Result<Rc<SimprocsOf>, String> {
+fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &[(Obj<lean::Name>, Obj<lean::MetaSimpSimprocs>)]) -> Result<Rc<SimprocsOf>, String> {
     // A reference-counted state, held by the cache, keeps its address while the entry lives; a persistent one can be
     // reclaimed with its environment, so it is converted on each call.
     let cached = !sp.is_persistent();
@@ -744,7 +746,7 @@ pub struct SimprocsOf {
 }
 
 /// Whether `sp` extends the default set in this environment's extension registry.
-fn default_simprocs(sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &Bases<lean::MetaSimpSimprocs>) -> bool {
+fn default_simprocs(sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &[(Obj<lean::Name>, Obj<lean::MetaSimpSimprocs>)]) -> bool {
     let default_n = Obj::<lean::Name>::of_str("simprocAttr");
     // SAFETY: the bases' keys are the extensions' names.
     closest(sp_bases, sp).is_some_and(|j| sp_bases[j].0.borrow().eq(default_n.borrow()))
@@ -1450,7 +1452,8 @@ impl<C: Core> Elab<C> {
                 lean::ExceptView::Error(e) => return Ok(Err(crate::meta::Ex::error(e.field0().as_str().to_string()))),
                 lean::ExceptView::Ok(v) => v.field0(),
             };
-            let sp_bases = bases(rt, lean_rt::calls::simproc_extension_map_ref(rt)?, env)?;
+            let map = lean_rt::calls::simproc_extension_map_ref(rt)?;
+            let sp_bases = bases(rt, map, env)?;
             for sp in simprocs.iter() {
                 let s = match cached_simprocs_of(rt, sp, &sp_bases) {
                     Ok(s) => s,
@@ -1475,15 +1478,11 @@ impl<C: Core> Elab<C> {
         let mut meta = super::Meta::enter(self).expect("the meta layer runs the simp that calls back");
         let rt = &mut meta.rt;
         let r = (|| -> R<crate::meta::R<bool>> {
-            for map in [lean_rt::calls::simp_extension_map_ref(rt)?, lean_rt::calls::simproc_extension_map_ref(rt)?] {
-                let m = map.borrow().get_owned();
-                for (k, _) in hashmap_entries(m.borrow()) {
-                    if native_name_ref(&mut rt.host, k) == n {
-                        return Ok(Ok(true));
-                    }
-                }
-            }
-            Ok(Ok(false))
+            let simp = lean_rt::calls::simp_extension_map_ref(rt)?.borrow().get_owned();
+            let simprocs = lean_rt::calls::simproc_extension_map_ref(rt)?.borrow().get_owned();
+            let mut names = hashmap_entries(simp.borrow()).into_iter().map(|(k, _)| k)
+                .chain(hashmap_entries(simprocs.borrow()).into_iter().map(|(k, _)| k));
+            Ok(Ok(names.any(|k| native_name_ref(&mut rt.host, k) == n)))
         })();
         drop(meta);
         engine::<C, _>(r)
