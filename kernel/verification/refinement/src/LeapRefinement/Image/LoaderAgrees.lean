@@ -15,7 +15,7 @@ extracted, returns on every byte slice, and on a 64-bit target what it returns i
 corresponding error on rejection. The directory loop is `loop_spec`, by induction on the sections
 left; the checks after it are its base case.
 
-`Image::from_mapped` over a backing observed 8-byte aligned returns the image of that directory: its
+`Image::load` (`load_spec`) and `Image::from_mapped` over a backing observed 8-byte aligned return the image of that directory: its
 count and each section the backing's range (`from_mapped_spec`, `ImageOf`). The accessors of such an
 image read the file as the reading does: a section's bytes are the file's range of it
 (`section_bytes_spec`), its `u32` and `u64` words are `u32At` and `u64At` (`u32s_spec`, `u64s_spec`),
@@ -1879,6 +1879,16 @@ theorem from_mapped_spec (mapped : _root_.flat.Mapped) (source : U64 × U64) (al
     simp [alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val, List.getElem?_zipWith, List.getElem!_eq_getElem?_getD,
       List.getElem?_eq_getElem (by omega : i < l.starts.val.length),
       List.getElem?_eq_getElem (by omega : i < l.ends.val.length)]
+
+/-- `Image::load`, the loader's entry point, over a backing observed 8-byte aligned. -/
+theorem load_spec (backing : alloc.sync.Arc (Dyn (fun t => core.convert.AsRef t (Slice U8))))
+    (source : U64 × U64) (all : Slice U8)
+    (hobs : _root_.flat.observe (_root_.flat.packBacking backing) = ok (all, true))
+    (w64 : System.Platform.numBits = 64) :
+    _root_.flat.Image.load backing source ⦃ r =>
+      ImageOf (_root_.flat.packBacking backing) r
+        (loadDirectory (formatOf source 0xe2346fa2450b3248#u64) (bytesOf all)) ⦄ :=
+  from_mapped_spec _ source all hobs w64
 
 /-! ### The section accessors -/
 
