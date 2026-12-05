@@ -1031,8 +1031,8 @@ pub struct Exts {
     /// and fields made so far, and the object of each image and level.
     module_data_views: Vec<ModuleDataView>,
     module_data_objects: FxHashMap<(usize, bool), O>,
-    /// Lazy value roots made and read ([`super::lazy_value`]).
-    pub(super) lazy_values: super::lazy_value::LazyValues,
+    /// Lazy imported `TheoremVal` external objects (`K_THM_VAL`), whose field 1 (`value`) decodes on first projection.
+    thm_val_views: Vec<ThmValView>,
     /// The simp theorem tries' lazy root subtrees (`K_LAZY_TRIE`).
     pub(in crate::elab::lean_meta) lazy_tries: super::simp::trie::lazy::LazyTries,
     /// The extensions in `base` that are not persistent (their state is their initial state).
@@ -2206,30 +2206,34 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> O {
         return o;
     }
     h.elab_held();
-    let o = match h.elab_ref().m.env().unmaterialized_source(i) {
-        // Not decoded yet: the record with its type; a definition's or opaque's value a lazy root
-        // ([`super::lazy_value`]), an axiom form without its value.
-        Some(source) => {
-            let (c, node) = { let e = &h.elab_ref().m; e.env().decode_typed_shell(e.st_ref(), source) };
-            let c = if axiom { c.exported_axiom() } else { c };
-            let ty = expr(h, c.ty).into_raw();
-            let value = match node {
-                _ if axiom => None,
-                Some(node) => {
-                    let kind = if matches!(c.kind, Kind::Opaque { .. }) { super::lazy_value::OPAQUE } else { super::lazy_value::DEFINITION };
-                    Some(super::lazy_value::make(h, (source.0, node), kind).into_raw())
-                }
-                None => c.value_if_ready().map(|v| expr(h, v).into_raw()),
-            };
-            encode_constant_terms(h, &c, ty, value)
-        }
-        None => {
-            let c = h.elab_ref().m.materialize(Resolved::Indexed { i, axiom }).clone();
-            encode_constant_info(h, &c)
-        }
-    };
+    let c = h.elab_ref().m.materialize(Resolved::Indexed { i, axiom }).clone();
+    let o = encode_constant_info(h, &c);
     h.exts.imported_consts.insert((i, axiom), o);
     o
+}
+
+/// External objects standing for a lazy imported `TheoremVal` whose proof (`field 1`) decodes on first projection.
+pub const K_THM_VAL: usize = 18;
+
+struct ThmValView {
+    fields: [O; 3],
+    source: (u32, u32),
+}
+
+pub(super) fn thm_val_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R<O> {
+    let k = unsafe { external_data(o) };
+    let field = rt.host.exts.thm_val_views[k].fields.get(i).copied().ok_or_else(|| Trap(format!("TheoremVal field {i}")))?;
+    if !field.is_null() { return Ok(field); }
+    let (mod_idx, node_idx) = rt.host.exts.thm_val_views[k].source;
+    let proof = {
+        let m = &rt.elab().m;
+        m.env().decode_lazy_expr(m.st_ref(), mod_idx, node_idx)
+    };
+    let field = expr(&mut rt.host, proof).into_raw();
+    mark_persistent(field);
+    rt.host.exts.thm_val_views[k].fields[1] = field;
+    unsafe { set_external_field(o, 1, field) };
+    Ok(field)
 }
 
 /// The version of a constant a cached `ConstantInfo` encodes: its kind, type and value.
@@ -2280,11 +2284,20 @@ fn encode_constant_terms<C: Core>(h: &mut H<C>, c: &Const, ty: O, value: Option<
         }
         Kind::Thm { value: thm_val, .. } => match value {
             Some(v) => (2, mk(0, &[cv, v, all1(h)], 0)),
-            // A lazy proof: a lazy value root in the real `TheoremVal`.
             None => {
                 let source = thm_val.source().expect("lazy theorem proof source");
-                let root = super::lazy_value::make(h, source, super::lazy_value::THEOREM).into_raw();
-                (2, mk(0, &[cv, root, all1(h)], 0))
+                let all = all1(h);
+                mark_persistent(cv);
+                mark_persistent(all);
+                let k = h.exts.thm_val_views.len();
+                h.exts.thm_val_views.push(ThmValView { fields: [cv, std::ptr::null_mut(), all], source });
+                let o = unsafe { alloc_external_fields(K_THM_VAL, k, 0) };
+                mark_persistent(o);
+                unsafe {
+                    set_external_field(o, 0, cv);
+                    set_external_field(o, 2, all);
+                }
+                (2, o)
             }
         },
         Kind::Opaque { .. } => {
@@ -4014,12 +4027,15 @@ fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(constants_find(rt, consts, key)?.is_some() as u64)
 }
 // `SMap.insert (m) (k) (v)` and `SMap.insert' (m) (k) (v)`, each specialization, on the engine's constant map:
-// inserts into the handle's `extra` overlay without materializing `SMap.map₁` (`imported_constant_map`).
+// inserts into the handle's `extra` overlay without materializing `SMap.map₁` (`imported_constant_map`). It takes
+// its arguments as the declaration does, so that another map's insert, which runs the IR, gets the map it owns.
 fn smap_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let Some(i) = constants_arg_index(rt, a) else { return rt.fallback(a) };
-    let (Some(&key), Some(&val)) = (a.get(i + 1), a.get(i + 2)) else { return rt.fallback(a) };
-    Ok(constants_insert(rt, arg_obj(a[i]), arg_obj(key), arg_obj(val)) as u64)
+    let Some(i) = constants_arg_index(rt, a) else { return rt.fallback_given(a) };
+    let (Some(&key), Some(&val)) = (a.get(i + 1), a.get(i + 2)) else { return rt.fallback_given(a) };
+    let next = constants_insert(rt, arg_obj(a[i]), arg_obj(key), arg_obj(val));
+    rt.release_given(a);
+    Ok(next as u64)
 }
 // `_private.Lean.Environment.0.Lean.Kernel.Environment.add (env) (cinfo)` (`@[export lean_environment_add]`):
 // inserts `cinfo` into `env.constants` lazily even when Lean inlines `SMap.insert`.
@@ -8138,7 +8154,7 @@ pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> 
 lean_rt::prim! {
     /// Run the environment's `main` with the shell arguments and return its process exit code.
     pub(super) fn run_main[C: Core](rt: H<C>, env: Ref, _opts: Ref, args: Ref, _w: Erased) -> u32 {
-        let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
+        let main = Obj::<lean_rt::views::Name>::of_str("main").erase();
         rt.host.eval_envs.push(env.raw());
         let result = run_main_in(rt, env, main.borrow(), args);
         rt.host.eval_envs.pop();
@@ -8153,9 +8169,8 @@ lean_rt::prim! {
 pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String], app_path: &str) -> R<u32> {
     let module = rt.elab().module;
     let env = environment(rt, module)?;
-    let list = args.iter().rev().fold(bx(0), |tail, a| mk(1, &[lean_rt::obj::mk_string(a), tail], 0));
-    let list = unsafe { Obj::from_raw(list) };
-    let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
+    let list = args.iter().rev().fold(Obj::scalar(0), |tail, a| Obj::ctor(1, [Obj::string(a), tail], 0));
+    let main = Obj::<lean_rt::views::Name>::of_str("main").erase();
     // The process's standard streams, not those the build's commands set up (`#eval`'s isolated streams), written to
     // the process rather than to the command's messages.
     let streams = rt.io.take_streams();
@@ -8163,7 +8178,7 @@ pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String], app_p
     // The program's own executable, which a program that runs itself again (`IO.appPath`) runs.
     let toolchain_app = std::mem::replace(&mut rt.io.app_path, app_path.to_owned());
     rt.host.eval_envs.push(env.0);
-    let result = run_inits_and_main(rt, env.0, main.borrow(), list.borrow());
+    let result = run_inits_and_main(rt, env.ref_handle(), main.borrow(), list.borrow());
     rt.host.eval_envs.pop();
     rt.host.console_to_process = to_process;
     rt.io.app_path = toolchain_app;
@@ -8171,11 +8186,11 @@ pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String], app_p
     result
 }
 
-fn run_inits_and_main<C: Core>(rt: &mut Rt<H<C>>, env: O, main: Ref<'_>, args: Ref<'_>) -> R<u32> {
+fn run_inits_and_main<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Ref<'_>) -> R<u32> {
     let f = super::fun(rt, "Leap.runMainModuleInits");
     let opts = super::options::header(rt)?;
     rt.initializing += 1;
-    let out = rt.call(f, &[borrowed_argument(rt, f, 0, env), opts as u64, bx(0) as u64]);
+    let out = rt.call(f, &[borrowed_argument(rt, f, 0, env.raw()), opts as u64, bx(0) as u64]);
     rt.initializing -= 1;
     let out = unsafe { Obj::from_raw(out? as O) };
     if out.borrow().tag() != 0 {
@@ -8184,7 +8199,7 @@ fn run_inits_and_main<C: Core>(rt: &mut Rt<H<C>>, env: O, main: Ref<'_>, args: R
         eprintln!("uncaught exception: {}", message.borrow().str());
         return Ok(1);
     }
-    run_main_in(rt, unsafe { Ref::from_raw(env) }, main, args)
+    run_main_in(rt, env, main, args)
 }
 
 fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Ref<'_>) -> R<u32> {
@@ -8195,13 +8210,11 @@ fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Re
     let f = rt.fun_id(main.raw());
     let arity = rt.arity(f).expect("main's loaded IR");
     let action = value.borrow().field(0).to_owned();
-    let world = bx(0);
-    let result = match arity {
-        1 => rt.apply(action.into_raw(), &[world])?,
-        2 => rt.apply(action.into_raw(), &[args.to_owned().into_raw(), world])?,
+    let result: Obj = match arity {
+        1 => rt.apply_obj(action, [Obj::scalar(0)])?,
+        2 => rt.apply_obj(action, [args.to_owned(), Obj::scalar(0)])?,
         _ => return trap("invalid arity of 'main'"),
     };
-    let result = unsafe { Obj::from_raw(result) };
     // As a compiled program's `main` does after the user's: the tasks it left running finish first.
     lean_rt::tasks::finish(rt)?;
     if result.borrow().tag() != 0 {
@@ -8232,13 +8245,10 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<O> {
     let module_env = module_env_root.0;
     let find = |rt: &mut Rt<H<C>>, env: O, m: O| -> R<Option<O>> {
         inc(m);
-        let d = rt.call(rt.host.fns.find_ir_decl, &[borrowed_argument(rt, rt.host.fns.find_ir_decl, 0, env), m as u64])? as O;
-        Ok((!is_scalar(d)).then(|| {
-            let decl = unsafe { ctor_get(d, 0) };
-            inc(decl);
-            dec(d);
-            decl
-        }))
+        // `Option Decl`, owned.
+        let d = State(rt.call(rt.host.fns.find_ir_decl, &[borrowed_argument(rt, rt.host.fns.find_ir_decl, 0, env), m as u64])? as O);
+        let d = d.ref_handle();
+        Ok((!d.is_scalar()).then(|| d.field(0).to_owned().into_raw()))
     };
     let mut seen: rustc_hash::FxHashSet<u32> = Default::default();
     let mut own = Vec::new();
@@ -8273,10 +8283,12 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<O> {
         };
         if loaded && let Some(d) = find(rt, env, m)? {
             let f = rt.host.fns.ir_uses;
-            let uses = rt.call(f, &[borrowed_argument(rt, f, 0, env), borrowed_argument(rt, f, 1, d)])? as O;
+            let uses = State(rt.call(f, &[borrowed_argument(rt, f, 0, env), borrowed_argument(rt, f, 1, d)])? as O);
             dec(d);
-            mark_persistent(uses);
-            todo.extend((0..unsafe { array_size(uses) }).map(|i| unsafe { array_get(uses, i) }));
+            // The names it uses stay: the runtime's function table keeps them.
+            mark_persistent(uses.0);
+            let uses = uses.ref_handle();
+            todo.extend((0..uses.array_size()).map(|i| uses.array_get(i).raw()));
         }
     }
     if own.is_empty() {
@@ -8294,11 +8306,11 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<O> {
     let scope = super::fun(rt, "Leap.scopeIRDecls");
     let decls = lean_rt::prims::array::mk_array(&own);
     inc(n);
-    let out = rt.call(scope, &[bx(k) as u64, decls as u64, n as u64])? as O;
-    mark_persistent(out);
-    let (decls, scoped) = unsafe { (ctor_get(out, 0), ctor_get(out, 1)) };
-    for i in 0..unsafe { array_size(decls) } {
-        rt.add_decl(unsafe { array_get(decls, i) });
+    let out = State(rt.call(scope, &[bx(k) as u64, decls as u64, n as u64])? as O);
+    mark_persistent(out.0);
+    let (decls, scoped) = (out.ref_handle().field(0), out.ref_handle().field(1).raw());
+    for i in 0..decls.array_size() {
+        rt.add_decl(decls.array_get(i).raw());
     }
     rt.refuse_signature_errors();
     rt.host.exts.eval_scoped.insert(key, scoped);
@@ -8306,10 +8318,10 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<O> {
 }
 fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
     let get_sorry_dep = super::fun(rt, "Lean.IR.getSorryDep");
-    let dep = rt.call(get_sorry_dep, &[borrowed_argument(rt, get_sorry_dep, 0, env), borrowed_argument(rt, get_sorry_dep, 1, n)])? as O;
-    if !is_scalar(dep) {
-        let culprit = lean_rt::name::name_string(unsafe { ctor_get(dep, 0) });
-        dec(dep);
+    let dep = State(rt.call(get_sorry_dep, &[borrowed_argument(rt, get_sorry_dep, 0, env), borrowed_argument(rt, get_sorry_dep, 1, n)])? as O);
+    if !dep.ref_handle().is_scalar() {
+        let culprit = lean_rt::name::name_string(dep.ref_handle().field(0).raw());
+        drop(dep);
         let msg = format!("cannot evaluate code because '{culprit}' uses 'sorry' and/or contains errors");
         return Ok(mk(0, &[mk_string(&msg)], 0) as u64);
     }
@@ -8366,7 +8378,7 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: O, opts
     let g = super::fun(rt, "Leap.initsToRun");
     let runs = State(rt.call_borrowing(g, &[env as u64, opts as u64, import as u64, decls.0 as u64])? as O);
     for (k, f) in inits.into_iter().enumerate() {
-        if unbx(unsafe { array_get(runs.0, k) }) == 0 { continue; }
+        if runs.ref_handle().array_get(k).unbox() == 0 { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
             return Ok(Err(e.into_raw()));
         }
@@ -8469,9 +8481,10 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
 pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, String>> {
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let exts = State::reference_value(r);
-    Ok((0..unsafe { array_size(exts.0) }).map(|k| unsafe {
-        let p = array_get(exts.0, k);
-        (ext_idx(ctor_get(p, 0)), lean_rt::name::name_string(ctor_get(p, 1)))
+    let exts = exts.ref_handle();
+    Ok((0..exts.array_size()).map(|k| {
+        let p = exts.array_get(k);
+        (ext_idx(p.field(0).raw()), lean_rt::name::name_string(p.field(1).raw()))
     }).collect())
 }
 
@@ -8829,7 +8842,12 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
     for x in decls {
         // A `mutualDefnDecl` lists `DefinitionVal`s, the others hold their value in field 0.
         let (t, v) = if mutual { (1, x.field(0)) } else { (d.obj_tag(), d.field(0)) };
-        let cv = v.field(0);
+        // An imported theorem read lazily (`K_THM_VAL`) has its fields through `thm_val_field`.
+        // SAFETY: an external object's kind word.
+        let lazy_thm = t == 2 && v.is_external() && unsafe { external_kind(v.raw()) } == K_THM_VAL;
+        // SAFETY: `thm_val_field`'s fields are persistent.
+        let thm_field = |rt: &mut Rt<H<C>>, i: usize| -> R<Ref<'static>> { Ok(unsafe { Ref::from_raw(thm_val_field(rt, v.raw(), i)?) }) };
+        let cv = if lazy_thm { thm_field(rt, 0)? } else { v.field(0) };
         let name = native_name(&mut rt.host, cv.field(0).raw());
         // SAFETY: a `ConstantVal`'s universe parameters, a `List Name`.
         let lparams = super::scopes::names_of(&mut rt.host, unsafe { cv.field(1).cast() });
@@ -8837,6 +8855,9 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
         // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
         let value = if t == 0 {
             ty
+        } else if lazy_thm {
+            let f = thm_field(rt, 1)?;
+            super::handles::to_expr(&mut rt.host, f)?
         } else {
             super::handles::to_expr(&mut rt.host, v.field(1))?
         };
@@ -8846,6 +8867,7 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
         let all_field = match t {
             0 => None,
             1 => Some(v.field(3)),
+            _ if lazy_thm => Some(thm_field(rt, 2)?),
             _ => Some(v.field(2)),
         };
         // SAFETY: a declaration value's `all`, a `List Name`.
@@ -9638,9 +9660,12 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         rt.over(n, parametric_attribute_get, Own::Borrow);
     }
     let specialized: &[(&str, Prim<H<C>>)] =
-        &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains), ("Lean.SMap.insert", smap_insert), ("Lean.SMap.insert'", smap_insert)];
+        &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];
     for (n, f) in specialized {
         rt.over_specialized(n, *f, Own::Borrow);
+    }
+    for n in ["Lean.SMap.insert", "Lean.SMap.insert'"] {
+        rt.over_specialized(n, smap_insert, Own::Decl);
     }
     maps::register(rt);
 }
