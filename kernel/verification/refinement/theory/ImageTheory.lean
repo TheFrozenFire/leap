@@ -2,6 +2,7 @@ module
 
 public import ImageTheory.BaseReady
 public import ImageTheory.CutExt
+public import ImageTheory.ImageBase
 public import ImageTheory.Inverse
 public import ImageTheory.Seeds
 public import ImageTheory.Thaw
