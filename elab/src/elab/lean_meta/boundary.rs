@@ -134,7 +134,7 @@ struct SynthesisScope {
 pub(super) struct TermStates {
     /// Active root references `(r, owner, last_state_ptr)`. Tracking `last_state_ptr` per root ref
     /// prevents an untouched outer root from appearing restored after a nested root advances `owner`.
-    roots: Vec<(O, usize, usize)>,
+    roots: Vec<(Obj<StRef<lean::TermState>>, usize, usize)>,
     own: rustc_hash::FxHashMap<usize, TermStateSlot>,
     /// The term state whose list the engine's is: a reference of Lean code's own, 0 for the native caller's.
     pub current: usize,
@@ -146,27 +146,23 @@ impl TermStates {
     pub fn roots(&self) -> usize {
         self.roots.len()
     }
-    fn is_root(&self, r: O) -> bool {
-        self.roots.iter().any(|&(root, _, _)| root == r)
+    fn is_root(&self, r: Ref<'_, StRef<lean::TermState>>) -> bool {
+        self.roots.iter().any(|(root, _, _)| root.borrow().addr() == r.addr())
     }
-    fn root_owner(&self, r: O) -> Option<usize> {
-        self.roots.iter().rev().find_map(|&(root, owner, _)| (root == r).then_some(owner))
+    /// The owner of the term state reference `r`: the root's it was pushed with, else its own.
+    fn owner_of(&self, r: Ref<'_, StRef<lean::TermState>>) -> usize {
+        self.roots.iter().rev().find_map(|(root, owner, _)| (root.borrow().addr() == r.addr()).then_some(*owner)).unwrap_or(r.addr())
     }
-    fn last_of(&self, r: O, owner: usize) -> Option<usize> {
-        self.roots.iter().rev().find_map(|&(root, _, last)| (root == r).then_some(last))
+    fn last_of(&self, r: Ref<'_, StRef<lean::TermState>>, owner: usize) -> Option<usize> {
+        self.roots.iter().rev().find_map(|(root, _, last)| (root.borrow().addr() == r.addr()).then_some(*last))
             .or_else(|| self.own.get(&owner).and_then(|slot| slot.last))
     }
-    fn set_last_of(&mut self, r: O, owner: usize, key: usize) {
-        if let Some(entry) = self.roots.iter_mut().rev().find(|entry| entry.0 == r) {
+    fn set_last_of(&mut self, r: Ref<'_, StRef<lean::TermState>>, owner: usize, key: usize) {
+        if let Some(entry) = self.roots.iter_mut().rev().find(|entry| entry.0.borrow().addr() == r.addr()) {
             entry.2 = key;
         }
         if let Some(slot) = self.own.get_mut(&owner) {
             slot.last = Some(key);
-        }
-    }
-    fn drop_roots(&mut self, mark: usize) {
-        for (r, _, _) in self.roots.drain(mark..) {
-            dec(r);
         }
     }
     pub fn clear(&mut self) {
@@ -188,12 +184,6 @@ impl TermStates {
     }
 }
 
-impl Drop for TermStates {
-    fn drop(&mut self) {
-        self.drop_roots(0);
-    }
-}
-
 /// `Leap.termStateRoot r`: `r` is the term state of the `runTerm` or `runTactic` running.
 fn term_state_root_of<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) -> R<Obj<Any>> {
     let owner = rt.host.term_states.current;
@@ -208,19 +198,18 @@ fn term_state_root_of<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermSta
     let key = st.borrow().addr();
     let captured = NativeTermState::capture(rt.elab());
     rt.host.term_states.own.entry(owner).or_default().record_version(key, st.erase(), captured);
-    rt.host.term_states.roots.push((r.erase().to_owned().into_raw(), owner, key));
+    rt.host.term_states.roots.push((r.to_owned(), owner, key));
     Ok(Obj::scalar(0))
 }
 
 /// Release the root term states pushed since `mark`, syncing any direct `Term.State` restore they left behind.
 pub(super) fn end_term_state_roots<C: Core>(rt: &mut Rt<H<C>>, mark: usize) {
-    let popped: Vec<(O, usize, usize)> = rt.host.term_states.roots.drain(mark..).collect();
+    let popped: Vec<_> = rt.host.term_states.roots.drain(mark..).collect();
     for (r, owner, last) in popped.into_iter().rev() {
-        let key = lent_cell::<lean::TermState>(r).with_value(rt, |st| st.addr());
+        let key = r.borrow().with_value(rt, |st| st.addr());
         if key != last {
-            sync_restored_term_state_from(rt, r, owner, key);
+            sync_restored_term_state_from(rt, r.borrow(), owner, key);
         }
-        dec(r);
     }
 }
 
@@ -246,8 +235,8 @@ fn restore_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize, saved: NativeTer
 
 /// If Lean restored `*r` (or a `Term.SavedState`'s `s.elab`) to an earlier recorded `Term.State` for `owner`,
 /// restore its native term state and bind the post-restore `*r` pointer (which `setInfoState` may have copied) to it.
-fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize, saved_key: usize) {
-    let cell = lent_cell::<lean::TermState>(r);
+fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>, owner: usize, saved_key: usize) {
+    let cell = r;
     let after_key = cell.with_value(rt, |st| st.addr());
     let restored = {
         let Some(slot) = rt.host.term_states.own.get(&owner) else { return };
@@ -272,8 +261,8 @@ fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize,
 }
 
 /// Sync the currently installed owner's native term state with `*r` on entry to a native `TermElabM` call.
-fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
-    let cell = lent_cell::<lean::TermState>(r);
+fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) {
+    let cell = r;
     let owner = rt.host.term_states.current;
     let key = cell.with_value(rt, |st| st.addr());
     if rt.host.term_states.last_of(r, owner) == Some(key) {
@@ -293,8 +282,8 @@ fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
 }
 
 /// Publish native term-state changes on `*r` so an earlier `Term.SavedState` keeps its own `Term.State` pointer.
-fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
-    let cell = lent_cell::<lean::TermState>(r);
+fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) {
+    let cell = r;
     let owner = rt.host.term_states.current;
     let key = cell.with_value(rt, |st| st.addr());
     let existing_holds = {
@@ -322,14 +311,11 @@ fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
 }
 
 /// Keep the term state installed and synchronized with Lean's `Term.State` reference across a native call.
-fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
-    let owner = rt.host.term_states.root_owner(r).unwrap_or(r as usize);
+fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let owner = rt.host.term_states.owner_of(r);
     let switched = if rt.host.term_states.current != owner {
         if owner != 0 {
-            rt.host.term_states.own.entry(owner).or_insert_with(|| {
-                inc(r);
-                TermStateSlot { _reference: Some(unsafe { Obj::from_raw(r) }), ..Default::default() }
-            });
+            rt.host.term_states.own.entry(owner).or_insert_with(|| TermStateSlot { _reference: Some(r.erase().to_owned()), ..Default::default() });
         } else {
             rt.host.term_states.own.entry(0).or_default();
         }
@@ -459,9 +445,9 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     }
     let (track, univ_approx, in_tc) = (mctx.track_zeta_delta(), mctx.univ_approx(), mctx.in_type_class_resolution());
     let can_unfold: Option<crate::meta::CanUnfold> = mctx.custom_can_unfold_predicate().get().map(|custom| {
-        // The predicate and configuration, which the caller holds for the call, as words the closure carries.
-        let (p, cfg) = (custom.raw() as usize, mctx.keyed_config().config().raw() as usize);
-        let (core_ctx, cs_ref) = (m.cctx.raw() as usize, m.csref.raw() as usize);
+        // The predicate and configuration, and the caller's Core context and state, held by the closure.
+        let (p, cfg) = (custom.to_owned(), mctx.keyed_config().config().to_owned());
+        let (core_ctx, csref) = (m.cctx.to_owned(), m.csref.to_owned());
         let el = rt.elab();
         let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
         // The elaborators the predicate's calls hold the lending engine's data in, one per nested call.
@@ -479,7 +465,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
             let r = {
                 let mut meta = super::Meta::enter(&mut el).expect("a loaded meta layer");
                 let rt = &mut meta.rt;
-                match custom_can_unfold(rt, p as O, cfg as O, core_ctx as O, cs_ref as O, n) {
+                match custom_can_unfold(rt, p.borrow().erase(), cfg.borrow().erase(), core_ctx.borrow(), csref.borrow(), n) {
                     Ok(Ok(b)) => b,
                     Ok(Err(msg)) | Err(lean_rt::interp::Trap(msg)) => {
                         rt.host.unfold_failure.get_or_insert(msg);
@@ -530,34 +516,29 @@ pub(super) fn core_heartbeat_budget(ctx: Ref<'_, lean::CoreContext>) -> (u64, u6
 }
 
 /// Continue in an existing Core reader at the native caller's current recursion depth.
-pub(super) fn core_at_depth(ctx: O, depth: u32) -> O {
-    let ctx = lent_core_context(ctx);
+pub(super) fn core_at_depth(ctx: Ref<'_, lean::CoreContext>, depth: u32) -> Obj<lean::CoreContext> {
     if ctx.curr_rec_depth().small() == Some(depth as usize) {
-        return ctx.to_owned().into_raw();
+        return ctx.to_owned();
     }
     let mut ctx = ctx.to_owned().into_mut();
     ctx.set_curr_rec_depth(Obj::<Nat>::small(depth as usize));
-    ctx.into_obj().into_raw()
+    ctx.into_obj()
 }
 
 /// Lean code's unfolding predicate `p` (`Config → ConstantInfo → CoreM Bool`) on the definition `n` with `cfg`, in
 /// the caller's Core context and state (all borrowed); `Err` with an exception's message.
-fn custom_can_unfold<C: Core>(rt: &mut Rt<H<C>>, p: O, cfg: O, core_ctx: O, cs_ref: O, n: crate::name::Name) -> R<Result<bool, String>> {
-    let env = unsafe { ctor_get(*cell_val(cs_ref), 0) };
-    let name = super::syntax::lean_name(&mut rt.host, n);
-    let Some(info) = super::env::lookup_constant(rt, env, name)? else { return Ok(Ok(false)) };
+fn custom_can_unfold<C: Core>(
+    rt: &mut Rt<H<C>>, p: Ref<'_>, cfg: Ref<'_>, core_ctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>, n: crate::name::Name,
+) -> R<Result<bool, String>> {
+    let env = csref.with_value(rt, |st| st.env().to_owned());
+    let name = super::syntax::lean_name_owned(&mut rt.host, n);
+    let Some(info) = super::env::lookup_constant_info(rt, env.borrow(), name.borrow())? else { return Ok(Ok(false)) };
     let core_ctx = core_at_depth(core_ctx, rt.elab().m.recursion_depth().current);
-    for o in [p, cfg, info.0, cs_ref] {
-        inc(o);
-    }
-    let r = rt.apply(p, &[cfg, info.0, core_ctx, cs_ref, bx(0)])?;
-    let out = if unsafe { tag(r) } == 0 {
-        Ok(unsafe { ctor_get(r, 0) } != bx(0))
-    } else {
-        Err("a custom unfolding predicate threw an exception".to_string())
-    };
-    dec(r);
-    Ok(out)
+    let r: Obj<IoResult<Any>> = rt.apply_obj(p.to_owned(), [cfg.to_owned(), info.erase(), core_ctx.erase(), csref.erase().to_owned(), Obj::scalar(0)])?;
+    Ok(match r.into_result() {
+        Ok(b) => Ok(b.borrow().unbox() != 0),
+        Err(_) => Err("a custom unfolding predicate threw an exception".to_string()),
+    })
 }
 
 macro_rules! entered_try {
@@ -744,17 +725,22 @@ pub(super) fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::Expr>) -
 
 /// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
 pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
+    meta_result::<C, Any>(rt, msg).map(|r| r.into_raw() as u64)
+}
+
+/// The `IO` error result of Lean's `throwError msg`.
+pub(super) fn meta_result<C: Core, T>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj<IoResult<T>>> {
     if rt.trace_frames {
         eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
     let e = lean_rt::calls::mk_error(rt, Obj::string_of(msg))?;
-    Ok(Obj::<IoResult<Any>>::error(e).into_raw() as u64)
+    Ok(Obj::<IoResult<T>>::error(e))
 }
 
-fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<u64>> {
+fn engine_err<C: Core, T, U>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<Obj<IoResult<U>>>> {
     match r {
         Ok(v) => Ok(v),
-        Err(e) => Err(ex_error(rt, e)),
+        Err(e) => Err(ex_result(rt, e)),
     }
 }
 
@@ -782,7 +768,7 @@ fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, 
     let info = rt.elab().m.info();
     if info.matchers.contains_key(&name) || info.projections.contains_key(&name) { return Ok(None); }
     let mut depth = core_recursion_depth(m.cctx);
-    if let Err(error) = depth.enter(0) { return io_result(ex_error(rt, error)).map(Some); }
+    if let Err(error) = depth.enter(0) { return ex_result(rt, error).map(Some); }
     let label = Obj::<lean_rt::view::Str>::string_of("whnf");
     let checked = check_system_of(rt, label.borrow(), m.cctx, m.csref)?;
     if checked.borrow().tag() != 0 { return Ok(Some(checked.rethrow())); }
@@ -801,12 +787,12 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     if rt.elab().m.take_rec_depth_exceeded() {
         leave(rt, old, &[])?;
-        return io_result(ex_error(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into())));
+        return ex_result(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
     }
     leave(rt, old, &[r])?;
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
@@ -851,7 +837,7 @@ fn local_decl(context: O, id: O) -> R<Option<O>> {
 /// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` with the term state reference `tsref`: Lean's body
 /// (`lean`), whose `pendingMVars := []` and `pendingMVars ++ pendingMVarsSaved` scope the engine's pending list too,
 /// so that its synthesis sees only what `k` registered.
-fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: O, lean: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: Ref<'_, StRef<lean::TermState>>, lean: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     with_term_state(rt, tsref, |rt| {
         let saved = std::mem::take(&mut rt.elab().pending);
         let owner = rt.host.term_states.current;
@@ -879,12 +865,12 @@ fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: O, lean: impl FnOn
 /// `Lean.Elab.Term.saveState` (and `._redArg`), Lean's result `r` for the term state reference `tsref`: record the
 /// saved `Term.State` pointer with the owner's current native term state so a later `SavedState.restore` always finds
 /// it, even if Lean mutated `Term.State` between native calls before calling `saveState`.
-fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean::TermSavedState>>) -> R<Obj<IoResult<lean::TermSavedState>>> {
+fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: Ref<'_, StRef<lean::TermState>>, r: Obj<IoResult<lean::TermSavedState>>) -> R<Obj<IoResult<lean::TermSavedState>>> {
     let (saved, key) = match r.borrow().view() {
         lean::EstOutView::Ok(v) => (v.field0().to_owned(), v.field0().elab().addr()),
         lean::EstOutView::Error(_) => return Ok(r),
     };
-    let owner = rt.host.term_states.root_owner(tsref).unwrap_or(tsref as usize);
+    let owner = rt.host.term_states.owner_of(tsref);
     let is_current = owner == rt.host.term_states.current;
     // If Lean restored `*tsref` to an earlier recorded `Term.State` (e.g. `set s` in
     // `withoutModifyingElabMetaStateWithInfo`) before calling `saveState`, restore that snapshot
@@ -914,7 +900,7 @@ fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean
             drop(r);
             let fresh = saved.borrow().elab().copy_ctor();
             let fresh_key = fresh.borrow().addr();
-            let cell = lent_cell::<lean::TermState>(tsref);
+            let cell = tsref;
             if cell.with_value(rt, |st| st.addr()) == key {
                 drop(cell.swap(rt, fresh.clone())?);
             }
@@ -934,7 +920,7 @@ fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean
                 };
                 if !is_current && owner != 0 {
                     rt.host.term_states.own.entry(owner).or_insert_with(|| {
-                        TermStateSlot { _reference: Some(lent_cell::<lean::TermState>(tsref).erase().to_owned()), ..Default::default() }
+                        TermStateSlot { _reference: Some(tsref.erase().to_owned()), ..Default::default() }
                     });
                 }
                 let elab = saved.borrow().elab().to_owned();
@@ -950,11 +936,11 @@ fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean
 /// `s.meta`, writes `s.elab` into `tsref`, and (when `restoreInfo == false`) calls `setInfoState`, which allocates a
 /// fresh `Term.State` copy in `tsref`: look up `s.elab` to restore the native term state and record the post-restore
 /// `*tsref` pointer.
-fn term_saved_state_restore_of<C: Core>(rt: &mut Rt<H<C>>, s: Ref<'_, lean::TermSavedState>, tsref: O, lean: impl FnOnce(&mut Rt<H<C>>) -> R<Obj<IoResult<Any>>>) -> R<Obj<IoResult<Any>>> {
+fn term_saved_state_restore_of<C: Core>(rt: &mut Rt<H<C>>, s: Ref<'_, lean::TermSavedState>, tsref: Ref<'_, StRef<lean::TermState>>, lean: impl FnOnce(&mut Rt<H<C>>) -> R<Obj<IoResult<Any>>>) -> R<Obj<IoResult<Any>>> {
     let saved_key = s.elab().addr();
     let r = lean(rt)?;
     if r.borrow().tag() == 0 {
-        let owner = rt.host.term_states.root_owner(tsref).unwrap_or(tsref as usize);
+        let owner = rt.host.term_states.owner_of(tsref);
         sync_restored_term_state_from(rt, tsref, owner, saved_key);
     }
     Ok(r)
@@ -984,7 +970,7 @@ fn whnf_core_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[r])?;
@@ -1122,7 +1108,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[r])?;
@@ -1162,7 +1148,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[])?;
@@ -1177,7 +1163,7 @@ fn is_level_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, u: Ref<'_, lean::Level>, v: Re
     leave(rt, old, &[])?;
     match r {
         Ok(equal) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(equal as usize))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 /// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
@@ -1223,7 +1209,7 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[e])?;
@@ -1264,7 +1250,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, r.as_slice())?;
@@ -1482,12 +1468,6 @@ fn command_options<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandSta
         Some((scope, _)) => Ok(scope.opts().to_owned()),
         None => trap("a command state without scopes"),
     })
-}
-
-/// A raw result word (`ok`, `ex_error`): an `IO` result.
-fn io_result<T>(r: R<u64>) -> R<Obj<IoResult<T>>> {
-    // SAFETY: the words those give are owned `IO` results.
-    r.map(|w| unsafe { Obj::from_raw(w as O).cast() })
 }
 
 /// Set field `field` of the structure the state reference `cell` (borrowed) holds to `v`: taken, updated in place when
@@ -1761,7 +1741,7 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     drop(goals_ref.swap(rt, gl)?);
     match r {
         Ok(()) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2083,13 +2063,18 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
 
 /// An exception crosses the boundary with the message data and source reference it acquired when raised.
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
+    ex_result::<C, Any>(rt, e).map(|r| r.into_raw() as u64)
+}
+
+/// The `IO` error result of the engine's exception `e`.
+pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
     use crate::meta::Ex;
     let ex: Obj = match e {
         Ex::Error(msg) => match observed_structure(rt, &msg)? {
             None => {
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
-                let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &text) };
+                let Some(reference) = msg.reference().cloned() else { return meta_result(rt, &text) };
                 let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
             }
@@ -2113,7 +2098,7 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
         Ex::Internal(ex) => ex.value.into_obj(),
         Ex::UnsupportedSyntax => lean_rt::calls::mk_unsupported_syntax_exception(rt, Obj::scalar(0))?,
     };
-    Ok(Obj::<IoResult<Any>>::error(ex).into_raw() as u64)
+    Ok(Obj::<IoResult<T>>::error(ex))
 }
 
 
@@ -2127,7 +2112,7 @@ enum CommandEntry {
 // caller and back; the native elaborator and the Lean code it runs have metavariable versions of their own.
 fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cctx: Ref<'_, lean::CommandContext>, csref: Ref<'_, StRef<lean::CommandState>>, entry: CommandEntry) -> R<Obj<IoResult<Any>>> {
     let s_ref = csref.raw();
-    let stx = super::parser::decode_stx(&mut rt.host, syntax.raw())?;
+    let stx = super::parser::stx_of(&mut rt.host, syntax)?;
     let suppress = cctx.suppress_elab_errors();
     csref.with_value(rt, |st| super::advance_macro_scope(st.next_macro_scope()))?;
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
@@ -2184,11 +2169,11 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
             CommandEntry::Command => super::kernel_exception::log(rt, syntax, cctx, csref, &report),
             CommandEntry::Declaration => {
                 let opts = command_options(rt, csref)?;
-                io_result(super::kernel_exception::kernel_error(rt, Some(&report), "", opts.borrow().raw()))
+                super::kernel_exception::kernel_result(rt, Some(&report), "", opts.borrow().raw())
             }
         },
         Ok(None) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
-        Err(ex) => io_result(ex_error(rt, ex)),
+        Err(ex) => ex_result(rt, ex),
     }
 }
 
@@ -2435,7 +2420,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     }
     // The `let rec`s registered for a term state of Lean code's own are that term state's, as Lean's `elabLetRec`
     // registers them in the caller's; a root's is the native caller's, whose declaration lifts them.
-    let let_recs = if rt.host.term_states.is_root(t.tsref.raw()) {
+    let let_recs = if rt.host.term_states.is_root(t.tsref) {
         Vec::new()
     } else {
         let e = rt.elab();
@@ -2481,7 +2466,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     }
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2519,7 +2504,7 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
 fn term_callback_of<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Expr>>, t: TermRefs<'_>,
     call: impl FnOnce(&mut Rt<H<C>>, Option<Expr>) -> R<crate::meta::R<Expr>>,
 ) -> R<Obj<IoResult<lean::Expr>>> {
-    with_term_state(rt, t.tsref.raw(), |rt| term_callback_body(rt, expected, t, call))
+    with_term_state(rt, t.tsref, |rt| term_callback_body(rt, expected, t, call))
 }
 
 fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Expr>>, t: TermRefs<'_>,
@@ -2554,7 +2539,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Ex
     hand_mvar_errors(rt, &errors0, t.tsref)?;
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 fn postpone(b: u8) -> crate::elab::Postpone {
@@ -2588,7 +2573,7 @@ fn synthesize_of<C: Core>(
     hand_info_trees(rt, trees0, t.m)?;
     match r {
         Ok(value) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(value))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2608,7 +2593,7 @@ fn term_registry_of<C: Core, T>(
 /// A registration of Lean code (`registerMVarErrorInfo`, `registerMVarArgName`, `registerLevelMVarErrorInfo`, each
 /// variant of which passes the term state `ts_ref`) in that term state's registries.
 fn register_in<C: Core>(rt: &mut Rt<H<C>>, ts_ref: Ref<'_>, make: impl FnOnce(&mut Rt<H<C>>) -> R<super::LeanRegistration>) -> R<Obj<IoResult<Any>>> {
-    with_term_state(rt, ts_ref.raw(), |rt| {
+    with_term_state(rt, io_ref::<lean::TermState>(ts_ref), |rt| {
         let registration = make(rt)?;
         rt.elab().push_lean_registration(registration);
         Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
@@ -2627,7 +2612,7 @@ fn log_unassigned_using_error_infos_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<
     })?;
     match r {
         Ok(logged) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(usize::from(logged)))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2639,7 +2624,7 @@ fn log_unassigned_levels_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<'_, Array<l
     })?;
     match r {
         Ok(logged) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(usize::from(logged)))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2690,7 +2675,7 @@ fn binding_of<C: Core>(rt: &mut Rt<H<C>>, xs: Ref<'_, Array<lean::Expr>>, e: Obj
     leave(rt, old, r.as_ref().ok().copied().as_slice())?;
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 fn binder_info(b: u8) -> crate::expr::BI {
@@ -2712,7 +2697,7 @@ fn get_match_equations_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>,
     leave(rt, old, &[])?;
     let eqns = match r {
         Ok(x) => x,
-        Err(e) => return io_result(ex_error(rt, e)),
+        Err(e) => return ex_result(rt, e),
     };
     // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
     let info = unsafe { Obj::from_raw(super::records::matcher_info(rt, &eqns.splitter_info)?).cast() };
@@ -2756,7 +2741,7 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
         Ok(b) => b,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     let app = rt.elab().m.st().apps(built.head, &built.args);
@@ -2779,12 +2764,12 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
 /// `addDecl`s put them there.
 fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Prod<lean::Name, Array<lean::Name>>>>, m: MetaRefs<'_>) -> R<Obj<IoResult<Any>>> {
     if !(rt.host.command && rt.host.realizing.is_empty()) {
-        return io_result(meta_error(rt, "setComputedFields from Lean code outside a command elaborator"));
+        return meta_result(rt, "setComputedFields from Lean code outside a command elaborator");
     }
     let old = enter_elaborator(rt, m)?;
     if let Err(e) = entered_try!(rt, old, commit_command_aux(rt, m.cctx, m.csref)) {
         leave(rt, old, &[])?;
-        return io_result(ex_error(rt, e));
+        return ex_result(rt, e);
     }
     let env = state_env(m.csref);
     let mut blocks = Vec::new();
@@ -2810,7 +2795,7 @@ fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Pr
     super::env::added_constants(rt, &names, m.csref.raw());
     if let Err(e) = engine_err(rt, r) {
         leave(rt, old, &[])?;
-        return io_result(e);
+        return e;
     }
     leave(rt, old, &[])?;
     Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
@@ -2849,7 +2834,7 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[r])?;
@@ -3374,7 +3359,7 @@ lean_rt::prim! {
     fn eval_tactic[C: Core](rt: H<C>) for lean_rt::overrides::TacticEvalTactic => (stx, tac, goals, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((stx, tac, goals, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| eval_tactic_of(rt, stx.borrow(), tac, goals, t))
+        with_term_state(rt, tsref, |rt| eval_tactic_of(rt, stx.borrow(), tac, goals, t))
     }
 }
 
@@ -3383,7 +3368,7 @@ lean_rt::prim! {
     fn elab_term[C: Core](rt: H<C>) for lean_rt::overrides::TermElabTerm => (stx, expected, catch, implicit, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((stx, expected, catch, implicit, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| elab_term_of(rt, stx.borrow(), expected.borrow(), catch, implicit, t))
+        with_term_state(rt, tsref, |rt| elab_term_of(rt, stx.borrow(), expected.borrow(), catch, implicit, t))
     }
 }
 
@@ -3438,7 +3423,7 @@ lean_rt::prim! {
     fn synthesize[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeSyntheticMVars => (mode, ignore, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((mode, ignore, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(postpone(mode), ignore).map(|()| 0)))
+        with_term_state(rt, tsref, |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(postpone(mode), ignore).map(|()| 0)))
     }
 }
 
@@ -3447,7 +3432,7 @@ lean_rt::prim! {
     fn synthesize_no_postponing[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeSyntheticMVarsNoPostponing => (ignore, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((ignore, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore).map(|()| 0)))
+        with_term_state(rt, tsref, |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore).map(|()| 0)))
     }
 }
 
@@ -3456,7 +3441,7 @@ lean_rt::prim! {
     fn synthesize_using_default[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeUsingDefault => (tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_using_default_pub().map(usize::from)))
+        with_term_state(rt, tsref, |rt| synthesize_of(rt, t, |e| e.synthesize_using_default_pub().map(usize::from)))
     }
 }
 
@@ -3507,7 +3492,7 @@ lean_rt::prim! {
     fn log_unassigned_using_error_infos[C: Core](rt: H<C>) for lean_rt::overrides::TermLogUnassignedUsingErrorInfos => (pending, extra, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((pending, extra, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| log_unassigned_using_error_infos_of(rt, pending, extra.borrow(), t))
+        with_term_state(rt, tsref, |rt| log_unassigned_using_error_infos_of(rt, pending, extra.borrow(), t))
     }
 }
 
@@ -3516,7 +3501,7 @@ lean_rt::prim! {
     fn log_unassigned_levels[C: Core](rt: H<C>) for lean_rt::overrides::TermLogUnassignedLevelMVarsUsingErrorInfos => (pending, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((pending, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| log_unassigned_levels_of(rt, pending, t))
+        with_term_state(rt, tsref, |rt| log_unassigned_levels_of(rt, pending, t))
     }
 }
 
@@ -3597,28 +3582,28 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `withSynthesizeImp (k) (postpone)` in `TermElabM`.
     fn with_synthesize[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImp => (ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 lean_rt::prim! {
     /// `withSynthesizeImp._redArg (k) (postpone)` in `TermElabM`.
     fn with_synthesize_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImpRedArg => (k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 lean_rt::prim! {
     /// `withSynthesizeLightImp (k)` in `TermElabM`.
     fn with_synthesize_light[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImp => (ty, k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((ty, k, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((ty, k, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 lean_rt::prim! {
     /// `withSynthesizeLightImp._redArg (k)` in `TermElabM`.
     fn with_synthesize_light_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImpRedArg => (k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
@@ -3626,7 +3611,7 @@ lean_rt::prim! {
     /// `Term.saveState` in `TermElabM`.
     fn save_state[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveState => (tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
         let r = rt.fallback_fn((tctx, tsref, ctx, sref, cctx, csref, w))?;
-        term_save_state_of(rt, tsref.raw(), r)
+        term_save_state_of(rt, tsref, r)
     }
 }
 
@@ -3634,7 +3619,7 @@ lean_rt::prim! {
     /// `Term.saveState._redArg (tsref) (sref) (csref)`.
     fn save_state_red[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveStateRedArg => (tsref, sref, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
         let r = rt.fallback_fn((tsref, sref, csref, w))?;
-        term_save_state_of(rt, tsref.raw(), r)
+        term_save_state_of(rt, io_ref::<lean::TermState>(tsref), r)
     }
 }
 
@@ -3642,7 +3627,7 @@ lean_rt::prim! {
     /// `Term.SavedState.restore (s) (restoreInfo)` in `TermElabM`.
     fn saved_state_restore[C: Core](rt: H<C>) for lean_rt::overrides::TermSavedStateRestore => (s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let saved = s.clone();
-        term_saved_state_restore_of(rt, saved.borrow(), tsref.raw(), |rt| rt.fallback_fn((s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w)))
+        term_saved_state_restore_of(rt, saved.borrow(), tsref, |rt| rt.fallback_fn((s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 

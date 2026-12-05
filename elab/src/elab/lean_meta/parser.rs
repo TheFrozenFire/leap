@@ -405,7 +405,7 @@ fn pair_tag(t: u8, a: O, b: O) -> O {
 
 /// `SyntaxStack`: `raw` and `drop`.
 fn syntax_stack<C: Core>(h: &mut H<C>, inp: O, raw: &[Stx], drop: usize) -> O {
-    let xs: Vec<O> = raw.iter().map(|s| encode_stx(h, inp, s)).collect();
+    let xs: Vec<O> = raw.iter().map(|s| encode_raw(h, inp, s)).collect();
     pair(mk_array(&xs), bx(drop))
 }
 
@@ -413,7 +413,7 @@ fn syntax_stack<C: Core>(h: &mut H<C>, inp: O, raw: &[Stx], drop: usize) -> O {
 fn error<C: Core>(h: &mut H<C>, inp: O, e: &Error) -> O {
     unsafe {
         let o = alloc_ctor(0, 3, 0);
-        ctor_set(o, 0, encode_stx(h, inp, &e.unexpected_tk));
+        ctor_set(o, 0, encode_raw(h, inp, &e.unexpected_tk));
         ctor_set(o, 1, mk_string(&e.unexpected));
         ctor_set(o, 2, string_list(&e.expected));
         o
@@ -461,13 +461,18 @@ pub(super) fn encode_info(inp: O, i: Info) -> O {
         }
     }
 }
+/// `Syntax` `s` over the input `inp`, owned.
+pub(super) fn encode_stx<C: Core>(h: &mut H<C>, inp: O, s: &Stx) -> Obj<lean::Syntax> {
+    // SAFETY: `encode_raw` gives a `Syntax`, owned.
+    unsafe { Obj::from_raw(encode_raw(h, inp, s)).cast() }
+}
 /// `Syntax`: `missing`, `node` (info, kind, args), `atom` (info, val), `ident` (info, rawVal, val, preresolved).
-pub(super) fn encode_stx<C: Core>(h: &mut H<C>, inp: O, s: &Stx) -> O {
+fn encode_raw<C: Core>(h: &mut H<C>, inp: O, s: &Stx) -> O {
     unsafe {
         match s {
             Stx::Missing => bx(0),
             Stx::Node(i, k, args) => {
-                let xs: Vec<O> = args.iter().map(|a| encode_stx(h, inp, a)).collect();
+                let xs: Vec<O> = args.iter().map(|a| encode_raw(h, inp, a)).collect();
                 let o = alloc_ctor(1, 3, 0);
                 ctor_set(o, 0, encode_info(inp, *i));
                 ctor_set(o, 1, lean_name(h, *k));
@@ -525,11 +530,7 @@ pub(super) fn encode_preresolved<C: Core>(h: &mut H<C>, pre: &[crate::syntax::Pr
         l
     }
 }
-pub(super) fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
-    // SAFETY: the caller lends a `Syntax`.
-    stx_of(h, unsafe { Ref::from_raw(o).cast() })
-}
-fn stx_of<C: Core>(h: &mut H<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> {
+pub(super) fn stx_of<C: Core>(h: &mut H<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> {
     use super::syntax::info_of;
     use lean::{PreresolvedView, SyntaxView};
     Ok(match s.view() {
