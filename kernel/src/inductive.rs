@@ -470,7 +470,7 @@ fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<E
         Ok(Some(ck.checked_local(a, Some(binder))?))
     })
 }
-pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
+pub(crate) fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     exactly(v, &["types", "ctors", "recs"])?;
     let inds = read_inds(input, v.field("types")?)?;
     let header = block_header(input, &inds)?;

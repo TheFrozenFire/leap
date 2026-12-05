@@ -23,7 +23,7 @@ pub(crate) mod packed;
 #[path = "storage/producer.rs"]
 mod producer;
 
-pub struct Base<T> {
+pub(crate) struct Base<T> {
     values: Vec<T>,
     len: usize,
     flat: Option<Flat<T>>,
@@ -48,7 +48,7 @@ impl<T> Default for Base<T> {
     }
 }
 impl<T> Base<T> {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             values: Vec::new(),
             len: 0,
@@ -124,16 +124,16 @@ impl<T> Base<T> {
         }
     }
     #[inline(always)]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.len
     }
     /// Direct slice for ordinary frozen terms; packed bases use indexed access.
     #[inline]
-    pub fn contiguous(&self) -> &[T] {
+    pub(crate) fn contiguous(&self) -> &[T] {
         &self.values
     }
     #[inline(always)]
-    pub fn get(&self, i: usize) -> Option<&T> {
+    pub(crate) fn get(&self, i: usize) -> Option<&T> {
         if let Some(value) = self.values.get(i) { return Some(value); }
         if self.flat.is_none() { return None; }
         self.get_packed(i)
@@ -143,7 +143,7 @@ impl<T> Base<T> {
     /// suffix bounds check before the cold lookup; a well-formed arena cannot
     /// span that wrap.
     #[inline(always)]
-    pub fn get_with_tail<'a>(&'a self, i: usize, tail: &'a [T]) -> Option<&'a T> {
+    pub(crate) fn get_with_tail<'a>(&'a self, i: usize, tail: &'a [T]) -> Option<&'a T> {
         if let Some(value) = self.values.get(i) { return Some(value); }
         if let Some(value) = tail.get(i.wrapping_sub(self.len)) { return Some(value); }
         self.get_packed(i)
@@ -158,21 +158,21 @@ impl<T> Base<T> {
         let chunk = &flat.chunks[at];
         chunk.values.get(i - chunk.start)
     }
-    pub fn capacity(&self) -> usize {
+    pub(crate) fn capacity(&self) -> usize {
         match &self.flat {
             Some(flat) => flat.sealed_len + flat.tail.capacity(),
             None => self.values.capacity(),
         }
     }
     #[inline]
-    pub fn is_empty(&self) -> bool { self.len == 0 }
-    pub fn reserve(&mut self, n: usize) {
+    pub(crate) fn is_empty(&self) -> bool { self.len == 0 }
+    pub(crate) fn reserve(&mut self, n: usize) {
         match &mut self.flat {
             Some(flat) => flat.tail.reserve(n),
             None => self.values.reserve(n),
         }
     }
-    pub fn append(&mut self, tail: &mut Vec<T>) {
+    pub(crate) fn append(&mut self, tail: &mut Vec<T>) {
         self.len += tail.len();
         let values = match &mut self.flat {
             Some(flat) => &mut flat.tail,
@@ -182,7 +182,7 @@ impl<T> Base<T> {
         if values.is_empty() && tail.capacity() >= values.capacity() { std::mem::swap(values, tail); }
         else { values.append(tail); }
     }
-    pub fn push(&mut self, value: T) {
+    pub(crate) fn push(&mut self, value: T) {
         let len = self.len.checked_add(1).expect("base length overflow");
         match &mut self.flat {
             Some(flat) => flat.tail.push(value),
@@ -191,7 +191,7 @@ impl<T> Base<T> {
         self.len = len;
     }
     /// Take the last value back, which must not be sealed.
-    pub fn pop(&mut self) -> Option<T> {
+    pub(crate) fn pop(&mut self) -> Option<T> {
         let value = match &mut self.flat {
             Some(flat) => {
                 if self.len > 0 && self.len == flat.sealed_len { panic!("pop a sealed value"); }
@@ -202,20 +202,20 @@ impl<T> Base<T> {
         if value.is_some() { self.len -= 1; }
         value
     }
-    pub fn can_rewind(&self, n: usize) -> bool {
+    pub(crate) fn can_rewind(&self, n: usize) -> bool {
         match &self.flat {
             None => true,
             Some(flat) => n >= flat.sealed_len,
         }
     }
-    pub fn truncate(&mut self, n: usize) {
+    pub(crate) fn truncate(&mut self, n: usize) {
         match &mut self.flat {
             Some(flat) => flat.tail.truncate(n.checked_sub(flat.sealed_len).expect("rewind below base")),
             None => self.values.truncate(n),
         }
         self.len = self.len.min(n);
     }
-    pub fn split_off(&mut self, n: usize) -> Vec<T> {
+    pub(crate) fn split_off(&mut self, n: usize) -> Vec<T> {
         let result = match &mut self.flat {
             Some(flat) => flat.tail.split_off(n.checked_sub(flat.sealed_len).expect("rewind below base")),
             None => self.values.split_off(n),
@@ -223,22 +223,23 @@ impl<T> Base<T> {
         self.len = n;
         result
     }
-    pub fn iter(&self) -> impl Iterator<Item = &T> {
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
         (0..self.len()).map(|i| &self[i])
     }
     #[cfg(test)]
-    pub fn decoded_pages(&self) -> usize {
+    pub(crate) fn decoded_pages(&self) -> usize {
         self.flat
             .as_ref()
             .and_then(|f| f.pages.as_ref())
             .map_or(0, |p| p.decoded_pages())
     }
     #[cfg(test)]
-    pub fn as_ptr(&self) -> *const T {
+    pub(crate) fn as_ptr(&self) -> *const T {
         self.values.as_ptr()
     }
     #[cfg(test)]
-    pub fn as_slice(&self) -> &[T] {
+    pub(crate) fn as_slice(&self) -> &[T] {
         assert!(self.flat.is_none());
         &self.values
     }
@@ -253,13 +254,13 @@ impl<T> Index<usize> for Base<T> {
 
 /// Stable, kernel-owned `leap-splitmix32-v1` hashing. Equal borrowed and owned
 /// keys have equal hashes. The on-disk algorithm is independent of crate Hash.
-pub trait StableHash {
+pub(crate) trait StableHash {
     fn stable_hash(&self) -> u32;
     fn dense_id(&self) -> Option<usize> {
         None
     }
 }
-pub fn mix(mut h: u64, word: u64) -> u64 {
+pub(crate) fn mix(mut h: u64, word: u64) -> u64 {
     h ^= word;
     h = h.wrapping_mul(0x9e3779b97f4a7c15);
     h ^= h >> 31;
@@ -267,7 +268,7 @@ pub fn mix(mut h: u64, word: u64) -> u64 {
     h ^= h >> 29;
     h.wrapping_mul(0x94d049bb133111eb)
 }
-pub fn words_hash(words: &[u32]) -> u32 {
+pub(crate) fn words_hash(words: &[u32]) -> u32 {
     let mut h = 0u64;
     for &word in words {
         h = mix(h, word as u64);
@@ -301,10 +302,10 @@ impl StableHash for Arc<str> {
         (**self).stable_hash()
     }
 }
-pub fn slot(hash: u32, len: usize) -> usize {
+pub(crate) fn slot(hash: u32, len: usize) -> usize {
     ((hash as u64).wrapping_mul(0x9e3779b97f4a7c15) >> 32) as usize & (len - 1)
 }
-pub fn table(hashes: &[u32]) -> Vec<u64> {
+pub(crate) fn table(hashes: &[u32]) -> Vec<u64> {
     let cap = hashes
         .len()
         .checked_mul(2)
@@ -328,16 +329,14 @@ pub fn table(hashes: &[u32]) -> Vec<u64> {
 
 #[derive(Clone)]
 enum Lookup {
-    Hash(Arc<Vec<u64>>),
-    Dense(Arc<Vec<u32>>),
     MappedHash(packed::HashSlots),
     MappedDense(packed::DenseIndex),
 }
-pub struct FlatMap<K, V> {
+pub(crate) struct FlatMap<K, V> {
     entries: Base<(K, V)>,
     lookup: Lookup,
 }
-pub struct Map<K, V> {
+pub(crate) struct Map<K, V> {
     flat: Option<Arc<FlatMap<K, V>>>,
     local: FxHashMap<K, V>,
     removed: FxHashSet<K>,
@@ -430,7 +429,7 @@ pub(crate) enum VacantEntry<'a, K, V> {
     Overlay(&'a mut Map<K, V>, K),
 }
 impl<K: Hash + Eq + StableHash + Clone, V> VacantEntry<'_, K, V> {
-    pub fn with_key(self) -> (K, Self) {
+    pub(crate) fn with_key(self) -> (K, Self) {
         match self {
             Self::Local(entry) => {
                 let key = entry.key().clone();
@@ -439,7 +438,7 @@ impl<K: Hash + Eq + StableHash + Clone, V> VacantEntry<'_, K, V> {
             Self::Overlay(map, key) => (key.clone(), Self::Overlay(map, key)),
         }
     }
-    pub fn insert(self, value: V) {
+    pub(crate) fn insert(self, value: V) {
         match self {
             Self::Local(entry) => { entry.insert(value); }
             Self::Overlay(map, key) => map.insert(key, value),
@@ -494,12 +493,6 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
         };
         self.flat = Some(renewed);
     }
-    pub fn from_flat(entries: Base<(K, V)>, slots: Arc<Vec<u64>>) -> Self {
-        Self::from_lookup(entries, Lookup::Hash(slots))
-    }
-    pub fn from_dense(entries: Base<(K, V)>, index: Arc<Vec<u32>>) -> Self {
-        Self::from_lookup(entries, Lookup::Dense(index))
-    }
     pub(crate) fn from_mapped_hash(entries: Base<(K, V)>, slots: packed::HashSlots) -> Self {
         Self::from_lookup(entries, Lookup::MappedHash(slots))
     }
@@ -516,13 +509,13 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
             undo: None,
         }
     }
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         if self.flat.is_none() { self.local.len() } else { self.len }
     }
-    pub fn reserve(&mut self, additional: usize) {
+    pub(crate) fn reserve(&mut self, additional: usize) {
         self.local.reserve(additional);
     }
-    pub fn is_local_only(&self) -> bool {
+    pub(crate) fn is_local_only(&self) -> bool {
         self.flat.is_none()
     }
     /// The entries of a map without a flat base ([`Map::is_local_only`]).
@@ -530,17 +523,15 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
         assert!(self.flat.is_none(), "the local entries of a map with a flat base are not all of it");
         self.local.iter()
     }
-    pub fn capacity(&self) -> usize {
+    pub(crate) fn capacity(&self) -> usize {
         self.local.capacity()
             + self.flat.as_ref().map_or(0, |f| match &f.lookup {
-                Lookup::Hash(s) => s.len(),
-                Lookup::Dense(s) => s.len(),
                 Lookup::MappedHash(s) => s.as_slice().len(),
                 Lookup::MappedDense(s) => s.as_slice().len(),
             })
     }
     #[inline(always)]
-    pub fn get<Q: Hash + Eq + StableHash + ?Sized>(&self, key: &Q) -> Option<&V>
+    pub(crate) fn get<Q: Hash + Eq + StableHash + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
     {
@@ -559,16 +550,7 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
     {
         let flat = self.flat.as_ref()?;
         let slots = match &flat.lookup {
-            Lookup::Hash(slots) => slots.as_slice(),
             Lookup::MappedHash(slots) => slots.as_slice(),
-            Lookup::Dense(index) => {
-                let id = *index.get(key.dense_id()?)?;
-                if id == 0 {
-                    return None;
-                }
-                let (k, v) = &flat.entries[id as usize - 1];
-                return if k.borrow() == key { Some(v) } else { None };
-            }
             Lookup::MappedDense(index) => {
                 let id = *index.as_slice().get(key.dense_id()?)?;
                 if id == 0 {
@@ -599,14 +581,14 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
         }
         None
     }
-    pub fn contains_key<Q: Hash + Eq + StableHash + ?Sized>(&self, key: &Q) -> bool
+    pub(crate) fn contains_key<Q: Hash + Eq + StableHash + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
     {
         self.get(key).is_some()
     }
     #[inline]
-    pub fn insert(&mut self, key: K, value: V) where K: Clone {
+    pub(crate) fn insert(&mut self, key: K, value: V) where K: Clone {
         if self.flat.is_none() && self.undo.is_none() {
             self.local.insert(key, value);
             return;
@@ -621,7 +603,7 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
             self.undo.as_mut().unwrap().entries.push((key, old, removed));
         }
     }
-    pub fn remove(&mut self, key: &K) -> bool
+    pub(crate) fn remove(&mut self, key: &K) -> bool
     where
         K: Clone,
     {
@@ -737,7 +719,7 @@ mod tests {
     fn probing_compares_full_keys_and_overlays_shadow_shared_entries() {
         let mut base = Base::new();
         base.append(&mut vec![(Key(1), 10), (Key(2), 20), (Key(3), 30)]);
-        let mut map = Map::from_flat(base, Arc::new(table(&[7, 7, 7])));
+        let mut map = Map::from_mapped_hash(base, packed::HashSlots::owned(table(&[7, 7, 7])));
         let fork = map.clone();
         assert_eq!(map.get(&Key(2)), Some(&20));
         assert_eq!(map.get(&Key(4)), None);
@@ -758,7 +740,7 @@ mod tests {
     fn transaction_restores_shadows_tombstones_and_copy_on_write_changes() {
         let mut base = Base::new();
         base.append(&mut vec![(Key(1), 10), (Key(2), 20), (Key(3), 30)]);
-        let mut map = Map::from_flat(base, Arc::new(table(&[7, 7, 7])));
+        let mut map = Map::from_mapped_hash(base, packed::HashSlots::owned(table(&[7, 7, 7])));
         map.remove(&Key(1));
         map.insert(Key(2), 22);
         map.insert(Key(4), 40);
@@ -786,7 +768,7 @@ mod tests {
     fn nested_journals_restore_repeated_writes_and_flat_tombstones() {
         let mut base = Base::new();
         base.append(&mut vec![(Key(1), 10), (Key(2), 20), (Key(3), 30)]);
-        let mut map = Map::from_flat(base, Arc::new(table(&[7, 7, 7])));
+        let mut map = Map::from_mapped_hash(base, packed::HashSlots::owned(table(&[7, 7, 7])));
         map.begin();
         map.insert(Key(1), 11);
         map.begin();

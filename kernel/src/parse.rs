@@ -175,7 +175,7 @@ enum Constant {
 /// The module namespace of a declaration identity.
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[cfg_attr(test, derive(Debug))]
-pub enum ModuleIdentity<'a> {
+pub(crate) enum ModuleIdentity<'a> {
     Native(&'a str),
     Local(u32),
 }
@@ -183,7 +183,7 @@ pub enum ModuleIdentity<'a> {
 /// A declaration's position in its original module, independent of replay handles.
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[cfg_attr(test, derive(Debug))]
-pub struct DeclarationIdentity<'a> {
+pub(crate) struct DeclarationIdentity<'a> {
     pub module: ModuleIdentity<'a>,
     pub row: u32,
 }
@@ -301,7 +301,7 @@ struct Clique {
 }
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few
 /// of them cannot overflow.
-pub fn uint(v: Value<'_>, k: &str) -> Result<usize> {
+pub(crate) fn uint(v: Value<'_>, k: &str) -> Result<usize> {
     let n = v
         .field(k)?
         .as_u64()
@@ -310,7 +310,7 @@ pub fn uint(v: Value<'_>, k: &str) -> Result<usize> {
         .map(|n| n as usize)
         .map_err(|_| "integer too large".into())
 }
-pub fn flag(v: Value<'_>, k: &str) -> Result<bool> {
+pub(crate) fn flag(v: Value<'_>, k: &str) -> Result<bool> {
     v.field(k)?
         .as_bool()
         .map_err(|_| format!("expected boolean {k}").into())
@@ -483,7 +483,7 @@ impl Input {
         }
         self.t.node(node)
     }
-    pub fn name(&self, v: Value<'_>) -> Result<Name> {
+    pub(crate) fn name(&self, v: Value<'_>) -> Result<Name> {
         self.names
             .get(&index(v)?)
             .copied()
@@ -501,20 +501,20 @@ impl Input {
         }
         Ok(names)
     }
-    pub fn expr(&self, v: Value<'_>) -> Result<Expr> {
+    pub(crate) fn expr(&self, v: Value<'_>) -> Result<Expr> {
         self.exprs
             .get(&index(v)?)
             .copied()
             .ok_or_else(|| "unknown expression index".into())
     }
-    pub fn names(&self, v: Value<'_>) -> Result<Vec<Name>> {
+    pub(crate) fn names(&self, v: Value<'_>) -> Result<Vec<Name>> {
         let mut names = Vec::new();
         for v in v.elements()? {
             names.push(self.name(v)?);
         }
         Ok(names)
     }
-    pub fn base_decl(&self, v: Value<'_>, kind: Kind) -> Result<Decl> {
+    pub(crate) fn base_decl(&self, v: Value<'_>, kind: Kind) -> Result<Decl> {
         let ps = self.names(v.field("levelParams")?)?;
         if has_duplicates(&ps) {
             return Err(crate::error::duplicate_universe(&self.env, &ps));
@@ -2133,7 +2133,7 @@ impl Input {
 }
 
 /// Stack of every checking thread; the engine's recursion is bounded.
-pub const STACK_BYTES: usize = 1 << 30;
+pub(crate) const STACK_BYTES: usize = 1 << 30;
 /// Size of the entries at which a worker starts its value store afresh: large
 /// enough that little is recomputed, small enough to bound each worker's memory.
 const STORE_BYTES: usize = 216 << 20;
