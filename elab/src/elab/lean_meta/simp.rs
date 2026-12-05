@@ -940,8 +940,8 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<u64> {
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(Some(refs.csref.raw()));
     // In the caller's options (`diagnostics` decides what the run counts).
-    let r = rt.call_borrowing(rt.host.fns.core_options, &[refs.cctx.raw() as u64])
-        .and_then(|opts| super::options::with_native(rt, opts as O, |rt| native_simp(rt, &mut m, args.e.borrow().raw())));
+    let r = lean_rt::calls::core_options(rt, refs.cctx)
+        .and_then(|opts| super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, args.e.borrow().raw())));
     rt.host.core_state.set(outer_core);
     let t_simp = crate::instr::count();
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
