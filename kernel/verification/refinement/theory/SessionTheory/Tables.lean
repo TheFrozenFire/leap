@@ -125,7 +125,7 @@ theorem tableExt_cells_pub (W : TWorld) (h : Cut H) {a b : Cells H} (hab : Cells
     simp only [TWorld.pub, envPrefix_refl_sigs, roleCoord_map_refl]; exact h
   support_mono _ _ h := h
   indDecor_mono η d h := by
-    show W.indDecor η = some (d.map .refl)
+    change W.indDecor η = some (d.map .refl)
     rw [indBlockDecor_map_refl]; exact h
 
 theorem tableExt_cells (W : TWorld) (h : Cut H) {a b : Cells H} (hab : CellsLe a b) :
@@ -143,7 +143,7 @@ theorem tableExt_cells (W : TWorld) (h : Cut H) {a b : Cells H} (hab : CellsLe a
     simp only [TWorld.chk, TWorld.pub, envPrefix_refl_sigs, roleCoord_map_refl]; exact h
   support_mono _ _ h := h
   indDecor_mono η d h := by
-    show W.indDecor η = some (d.map .refl)
+    change W.indDecor η = some (d.map .refl)
     rw [indBlockDecor_map_refl]; exact h
 
 /-! ### T5, T6: the public and checker tables agree on readings -/
@@ -286,7 +286,7 @@ theorem supportAt_append_left {rows new : List NamedPlacement} {sp : List Lean.N
     supportAt (rows ++ new) sp k = some o := by
   unfold supportAt at h ⊢
   split at h
-  · rw [if_pos ‹_›]; exact atName_append_left h
+  · rw [ite_eq_left ‹_›]; exact atName_append_left h
   · cases h
 
 /-- T4. -/
