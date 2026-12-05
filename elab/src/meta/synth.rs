@@ -930,16 +930,13 @@ impl Meta {
         // budget ended, which a step that cannot fail (`whnf`) met first.
         let r = match r {
             Err(ex) => match ex.into_caught() {
-                Err(runtime) => {
-                    let caught = runtime.catch_runtime();
-                    match caught.message() {
-                        Some(m) => {
-                            let text = m.native_text().to_owned();
-                            Err(self.failed_to_synthesize(ty, &text))
-                        }
-                        None => Err(caught.rethrow()),
+                Err(runtime) => match runtime.catch_runtime() {
+                    Ok(caught) => {
+                        let text = caught.message().native_text().to_owned();
+                        Err(self.failed_to_synthesize(ty, &text))
                     }
-                }
+                    Err(interrupt) => Err(interrupt.raise()),
+                },
                 Ok(super::Caught::Error(m)) if self.hb.timeout.is_some() && !m.native_text().starts_with("failed to synthesize") => {
                     Err(self.failed_to_synthesize(ty, m.native_text()))
                 }

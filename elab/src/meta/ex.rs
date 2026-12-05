@@ -2,7 +2,7 @@
 //! exception apart with [`Ex::into_caught`], which hands back a runtime exception ([`Runtime`]: a resource limit or an
 //! interrupt) as a value of its own, as Lean's `try … catch` lets those through. A runtime exception is armed until one
 //! of the places that end it consumes it ([`Runtime::into_parts`] at the boundary into Lean code, [`Runtime::report`]
-//! in the command's error log, [`Runtime::catch_runtime`] in a native `tryCatchRuntimeEx`); one dropped otherwise is
+//! in the command's error log, [`Ex::catch_runtime`] in a native `tryCatchRuntimeEx`); one dropped otherwise is
 //! a swallow, which the next limit check or the command's end raises again and [`take_swallowed`] counts.
 use super::ErrMsg;
 use std::cell::{Cell, RefCell};
@@ -155,31 +155,57 @@ impl Runtime {
             RuntimeParts::Interrupt(ex) => Caught::Internal(ex),
         }
     }
-    /// Consumed by a native `tryCatchRuntimeEx`, whose handler takes it: handled when dropped, the same exception when
-    /// rethrown.
-    pub fn catch_runtime(self) -> Disarmed {
-        Disarmed(self.disarm())
+    /// Consumed by a native `tryCatchRuntimeEx`, whose handler takes a limit: handled when dropped, the same exception
+    /// when rethrown. An interrupt goes on, as Lean's does.
+    pub fn catch_runtime(self) -> Result<Disarmed, Runtime> {
+        match self.parts() {
+            RuntimeParts::Interrupt(_) => Err(self),
+            RuntimeParts::Limit(..) => match self.disarm() {
+                RuntimeParts::Limit(limit, msg) => Ok(Disarmed(limit, msg)),
+                RuntimeParts::Interrupt(_) => unreachable!("a limit"),
+            },
+        }
     }
 }
 
-/// A runtime exception a native `tryCatchRuntimeEx` caught: dropped, it is handled; [`Disarmed::rethrow`] raises it
-/// again as the runtime exception it was, as Lean's handler's `throw e` does.
+/// A runtime limit a native `tryCatchRuntimeEx` caught: dropped, it is handled; [`Disarmed::rethrow`] raises it again
+/// as the runtime exception it was, as Lean's handler's `throw e` does.
 #[derive(Debug)]
-pub struct Disarmed(RuntimeParts);
+pub struct Disarmed(RuntimeLimit, ErrMsg);
 
 impl Disarmed {
     pub fn kind(&self) -> RuntimeLimit {
-        self.0.limit()
+        self.0
     }
-    /// A limit's message (an interrupt's is Lean's).
-    pub fn message(&self) -> Option<&ErrMsg> {
-        match &self.0 {
-            RuntimeParts::Limit(_, msg) => Some(msg),
-            RuntimeParts::Interrupt(_) => None,
-        }
+    pub fn message(&self) -> &ErrMsg {
+        &self.1
     }
     pub fn rethrow(self) -> Ex {
-        Runtime { parts: Some(self.0) }.raise()
+        Runtime { parts: Some(RuntimeParts::Limit(self.0, self.1)) }.raise()
+    }
+}
+
+/// What a native `tryCatchRuntimeEx` caught: a catchable exception or a runtime limit.
+#[derive(Debug)]
+pub enum Handled {
+    Caught(Caught),
+    Limit(Disarmed),
+}
+
+impl Handled {
+    /// The exception raised again as it was: a limit still a runtime exception.
+    pub fn rethrow(self) -> Ex {
+        match self {
+            Handled::Caught(c) => c.raise(),
+            Handled::Limit(d) => d.rethrow(),
+        }
+    }
+    /// The exception as its report (Lean's `logException`) reads it: a limit as its error.
+    pub fn report(self) -> Caught {
+        match self {
+            Handled::Caught(c) => c,
+            Handled::Limit(d) => Caught::Error(d.1),
+        }
     }
 }
 
@@ -195,6 +221,7 @@ impl Drop for Runtime {
             }
         });
         HAS_PENDING.with(|h| h.set(true));
+        }
         // `LEAP_ALLOW_RUNTIME_SWALLOW` lets a run go on to collect the swallowing sites, until none is left and the
         // assertion becomes an error in tests.
         debug_assert!(std::thread::panicking() || std::env::var_os("LEAP_ALLOW_RUNTIME_SWALLOW").is_some(),
@@ -267,6 +294,14 @@ impl Ex {
         match self.0 {
             Repr::Caught(c) => Ok(c),
             Repr::Runtime(r) => Err(r),
+        }
+    }
+
+    /// Lean's `tryCatchRuntimeEx`: the exception, a runtime limit included, for the handler; an interrupt goes on.
+    pub fn catch_runtime(self) -> Result<Handled, Ex> {
+        match self.0 {
+            Repr::Caught(c) => Ok(Handled::Caught(c)),
+            Repr::Runtime(r) => r.catch_runtime().map(Handled::Limit).map_err(Runtime::raise),
         }
     }
 
@@ -393,14 +428,14 @@ mod tests {
     fn catch_takes_a_catchable_exception_and_lets_a_runtime_one_through() {
         assert!(catch::<()>(Err(Ex::stuck()), |c| { assert!(matches!(c, Caught::Stuck)); Ok(()) }).is_ok());
         let through = catch::<()>(Err(limit().raise()), |_| panic!("a runtime exception is not caught"));
-        let caught = through.unwrap_err().into_caught().unwrap_err().catch_runtime();
+        let Ok(Handled::Limit(caught)) = through.unwrap_err().catch_runtime() else { panic!("a limit") };
         assert_eq!(caught.kind(), RuntimeLimit::Heartbeats);
         assert!(none_on_error::<()>(Err(Ex::error("no"))).unwrap().is_none());
     }
 
     #[test]
     fn a_caught_runtime_exception_rethrown_is_still_one() {
-        let rethrown = limit().catch_runtime().rethrow();
+        let rethrown = limit().catch_runtime().unwrap().rethrow();
         assert_eq!(rethrown.runtime_kind(), Some(RuntimeLimit::Heartbeats));
         assert!(matches!(rethrown.into_caught().unwrap_err().report(), Caught::Error(_)));
     }
@@ -429,7 +464,7 @@ mod tests {
         drop(Runtime::limit(RuntimeLimit::RecDepth, "deep"));
         let ended = raise_pending::<()>(Err(limit().raise())).unwrap_err();
         assert!(!has_pending());
-        assert_eq!(ended.into_caught().unwrap_err().catch_runtime().kind(), RuntimeLimit::Heartbeats);
+        assert_eq!(ended.into_caught().unwrap_err().catch_runtime().unwrap().kind(), RuntimeLimit::Heartbeats);
         take_swallowed();
     }
 }

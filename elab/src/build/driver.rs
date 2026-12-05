@@ -1713,7 +1713,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             // elaborates.
             if let Err(x) = r.or_else(|x| match x.into_caught() {
                 Err(interrupt) if interrupt.kind() == crate::meta::RuntimeLimit::Interrupt => {
-                    interrupt.catch_runtime();
+                    interrupt.report();
                     Ok(())
                 }
                 x => Err(x.map_or_else(crate::meta::Runtime::raise, crate::meta::Caught::raise)),

@@ -752,15 +752,15 @@ impl<C: Core> Elab<C> {
                 }
                 Err(runtime) => {
                     use crate::meta::{msg_data::MsgData, RuntimeLimit};
-                    let caught = runtime.catch_runtime();
+                    let caught = runtime.catch_runtime().map_err(crate::meta::Runtime::raise)?;
                     self.report_simp_diag(&ctx.stats.diag)?;
                     let tag = match caught.kind() {
                         RuntimeLimit::RecDepth => "nested.runtime.maxRecDepth",
                         RuntimeLimit::Heartbeats => "nested.runtime.maxHeartbeats",
-                        RuntimeLimit::Interrupt => return Err(caught.rethrow()),
+                        RuntimeLimit::Interrupt => unreachable!("an interrupt is not caught"),
                     };
                     let tag = self.m.n(tag);
-                    let m = caught.message().expect("a limit's message").clone();
+                    let m = caught.message().clone();
                     let message = crate::md!["Tactic `simp` failed with a nested error:\n", MsgData::Captured(m)];
                     self.throw_msg(MsgData::Tagged(tag, Box::new(message)))
                 }

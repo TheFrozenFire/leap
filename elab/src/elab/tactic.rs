@@ -161,11 +161,12 @@ impl<C: Core> Elab<C> {
         let r = match r {
             // `tryCatchRuntimeEx`; the native stack guard's failure is not Lean's.
             Err(ex) if !crate::stack::exceeded() => (|| {
+                let handled = ex.catch_runtime()?;
                 self.log_tactic_kind_error(by, kind)?;
                 if !self.err_to_sorry {
-                    return Err(ex);
+                    return Err(handled.rethrow());
                 }
-                self.log_exception(ex)?;
+                self.log_caught(handled.report())?;
                 let g = self.m.st().mvar(goal);
                 let g = self.m.instantiate_mvars(g);
                 for m in self.m.get_mvars(g) {
