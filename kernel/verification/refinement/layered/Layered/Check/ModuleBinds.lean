@@ -1,4 +1,4 @@
-import Layered.Check.ModuleCodec
+import Layered.Check.ModuleManifest
 import LeapRefinement.Models.Host
 
 /-! # Successful section publication and acquisition binds -/
@@ -9,48 +9,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Models (usize_wrapping_succ_val vec_push_val)
 
 namespace Layered.Check.ModuleCodec
-
-private theorem u8_list_zip_eq : ∀ (a b : List U8), a.length = b.length →
-    List.allM (fun (x, y) => core.cmp.PartialEqU8.eq x y) (a.zip b) = Result.ok (decide (a = b))
-  | [], [], _ => rfl
-  | x :: xs, y :: ys, hl => by
-    simp only [List.zip_cons_cons, List.allM]
-    have hxy : liftFun2 core.cmp.impls.PartialEqU8.eq x y = Result.ok (decide (x = y)) := by
-      by_cases h : x = y <;> simp [liftFun2, core.cmp.impls.PartialEqU8.eq, h]
-    rw [hxy]
-    change (Std.bind (Result.ok (decide (x = y))) _) = _
-    rw [bind_ok]
-    by_cases h : x = y
-    · subst h
-      simp only [decide_true]
-      exact (u8_list_zip_eq xs ys (by simpa using hl)).trans (by simp)
-    · simp [h, Pure.pure]
-
-private theorem u8_array_eq {n : Usize} (a b : Array U8 n) :
-    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 a b = Result.ok (decide (a = b)) := by
-  unfold core.array.equality.PartialEqArray.eq
-  have hlen : a.val.length = b.val.length := a.property.trans b.property.symm
-  simp only [hlen, ↓reduceIte]
-  have compare :
-      (fun p : U8 × U8 => match p with
-        | (x, y) => do
-          let different ← core.cmp.PartialEqU8.ne x y
-          Result.ok (decide (different ≠ true))) =
-      (fun (x, y) => core.cmp.PartialEqU8.eq x y) := by
-    funext p
-    rcases p with ⟨x, y⟩
-    by_cases same : x = y <;> simp [liftFun2, core.cmp.impls.PartialEqU8.eq, same]
-  rw [compare, u8_list_zip_eq _ _ hlen]
-  by_cases same : a.val = b.val
-  · simp only [Std.Array.ext _ _ same, decide_true]
-  · have different : a ≠ b := fun eq => same (congrArg Std.Array.val eq)
-    simp only [same, different, decide_false]
-
-private theorem u8_array_ne {n : Usize} (a b : Array U8 n) :
-    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a b = Result.ok (decide (a ≠ b)) := by
-  unfold core.array.equality.PartialEqArray.ne
-  rw [u8_array_eq]
-  by_cases same : a = b <;> simp [same]
 
 structure RegistryBinds (before after : parse.Input) (cp : parse.transaction.Checkpoint)
     (arg : parse.artifact.Module) (tag : parse.artifact.manifest.Provenance)
@@ -376,5 +334,38 @@ theorem reader_binds {H : Type} {inst : parse.artifact.SectionHasher H} {hasher 
   · simp only [decide_eq_true hExpected, ↓reduceIte] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
+
+open Leap.EndStatement.ModuleWire in
+/-- The original acquisition bytes contain the manifest whose sparse vector feeds the replay tables. -/
+theorem ReaderBinds.manifest_fields {H : Type}
+    {inst : parse.artifact.SectionHasher H} {hasher : H} {before after : parse.Input}
+    {arg : parse.artifact.Module} {bytes : Slice U8} {expected : Array U8 32#usize}
+    {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag) :
+    ∃ (records : Manifest) (refs : List SparseRef),
+      reads (do let hd ← readManifestPrefix; let sparse ← readVec 36 readDependency;
+                pure { hd with sparse }) (bytes.val.map fun b => UInt8.ofNat b.val)
+        records (remainingBytes call.replay.refsTail) ∧
+      Leap.EndStatement.strToUTF8? arg.name = some records.name ∧
+      records.toolchain.toArray = (arg.toolchain.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
+      records.tag = provenanceView tag ∧
+      List.Forall₂ DirectRefAt call.imports.modules.deref.val records.direct ∧
+      records.sparse = refs.map Prod.fst ∧
+      call.replay.imported.val = refs.map (fun ref => (alloc.sync.Arc.deref ref.2.2).rows) ∧
+      (refs.map (·.2.1)).Nodup ∧ ∀ ref ∈ refs, SparseRefAt call.opened arg.index arg.toolchain ref := by
+  obtain ⟨manifest, prefixRead, nameRead, toolchain, provenance, _, direct⟩ := read_manifest_fields call.manifest
+  obtain ⟨refs, sparse, installed, distinct, lookup⟩ := read_references_fields call.replay.readRefs
+  have initialized := call.initReader
+  change ok {remaining := bytes} = ok call.start at initialized
+  have startBytes := congrArg remainingBytes (Result.ok_injective initialized)
+  change bytes.val.map (fun b => UInt8.ofNat b.val) = remainingBytes call.start at startBytes
+  have imported : call.replay.imported.val = refs.map (fun ref => (alloc.sync.Arc.deref ref.2.2).rows) := by
+    rw [call.replay.importedRows, installed, List.map_map]
+    rfl
+  refine ⟨{ manifest with sparse := refs.map Prod.fst }, refs, ?_, nameRead, toolchain,
+    provenance, direct, rfl, imported, distinct, lookup⟩
+  simp only [reads] at prefixRead sparse ⊢
+  simp only [startBytes, Bind.bind, StateT.bind, prefixRead, Option.bind_some, sparse]
+  rfl
 
 end Layered.Check.ModuleCodec

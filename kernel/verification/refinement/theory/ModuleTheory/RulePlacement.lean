@@ -91,4 +91,117 @@ theorem AppSpineAt.rawAppSpine {nodes : Nat → Option (NodeView Nat)}
       have prior := ih fuel (by simp only [List.length_append, List.length_singleton] at enough; omega)
       simp [Leap.SessionTheory.rawAppSpine, atCell, prior]
 
+theorem AppSpineAt.length_le {nodes : Nat → Option (NodeView Nat)} {rank : Nat → Nat}
+    {e head : Nat} {args : List Nat} (spine : AppSpineAt nodes e head args)
+    (earlier : ∀ {i f x}, nodes i = some (.app f x) → rank f < rank i) :
+    args.length ≤ rank e := by
+  induction spine with
+  | head => simp
+  | app atCell _ ih =>
+    have child := earlier atCell
+    simp only [List.length_append, List.length_singleton]
+    omega
+
+/-- An occupied node whose function operands are occupied and have smaller ranks has a full application spine. -/
+theorem appSpineAt_of_earlier {nodes : Nat → Option (NodeView Nat)} {rank : Nat → Nat}
+    (earlier : ∀ {i f x}, nodes i = some (.app f x) → rank f < rank i ∧ (nodes f).isSome)
+    {e : Nat} (occupied : (nodes e).isSome) :
+    ∃ head args, AppSpineAt nodes e head args := by
+  induction e using (measure rank).wf.induction with
+  | h e ih =>
+    obtain ⟨cell, atCell⟩ := Option.isSome_iff_exists.mp occupied
+    by_cases isApp : ∃ f x, cell = .app f x
+    · obtain ⟨f, x, rfl⟩ := isApp
+      obtain ⟨lt, hf⟩ := earlier atCell
+      obtain ⟨head, args, spine⟩ := ih f lt hf
+      exact ⟨head, args ++ [x], .app atCell spine⟩
+    · exact ⟨e, [], .head atCell (fun f x same => isApp ⟨f, x, same⟩)⟩
+
+theorem rawAppSpine_placed {a b : Cells Nat} {ρ : Reloc} {root e head : Nat}
+    {sourceRank targetRank : Nat → Nat} {args : List Nat} (placed : TreePlaced a b ρ root)
+    (below : Below a.node NodeView.children root e)
+    (occupied : (a.node e).isSome)
+    (sourceEarlier : ∀ {i f x}, a.node i = some (.app f x) → sourceRank f < sourceRank i ∧ (a.node f).isSome)
+    (targetEarlier : ∀ {i f x}, b.node i = some (.app f x) → targetRank f < targetRank i)
+    (sourceBound : sourceRank e < a.nodeCount) (targetBound : targetRank (ρ.node e) < b.nodeCount)
+    (read : rawAppSpine id a.node a.nodeCount e = (head, args)) :
+    rawAppSpine id b.node b.nodeCount (ρ.node e) = (ρ.node head, args.map ρ.node) ∧
+      Below a.node NodeView.children root head ∧
+      ∀ arg ∈ args, Below a.node NodeView.children root arg := by
+  obtain ⟨_, _, spine⟩ := appSpineAt_of_earlier sourceEarlier occupied
+  have sourceSize := spine.length_le (fun h => (sourceEarlier h).1)
+  have same := (spine.rawAppSpine a.nodeCount (sourceSize.trans_lt sourceBound)).symm.trans read
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj same
+  obtain ⟨target, headBelow, argsBelow⟩ := spine.placed placed below
+  have targetSize := target.length_le targetEarlier
+  exact ⟨target.rawAppSpine b.nodeCount (targetSize.trans_lt targetBound), headBelow, argsBelow⟩
+
+private theorem univTreeEq_refl_of_earlier {a : Cells Nat} {rank : Nat → Nat}
+    (earlier : ∀ {i cell}, a.level i = some cell → ∀ j ∈ LevelView.children cell,
+      rank j < rank i ∧ (a.level j).isSome)
+    (paramName : ∀ {i p}, a.level i = some (.param p) → ∃ nm, NameDenotes id a.key p nm)
+    {i : Nat} (occupied : (a.level i).isSome) : UnivTreeEq id a a i i := by
+  induction i using (measure rank).wf.induction with
+  | h i ih =>
+    obtain ⟨cell, atCell⟩ := Option.isSome_iff_exists.mp occupied
+    have children : ∀ j ∈ LevelView.children cell, UnivTreeEq id a a j j := fun j hj =>
+      let ⟨lt, hasCell⟩ := earlier atCell j hj
+      ih j lt hasCell
+    cases cell with
+    | zero => exact .zero atCell atCell
+    | param p =>
+      obtain ⟨nm, name⟩ := paramName atCell
+      exact .param atCell atCell ⟨nm, name, name⟩
+    | succ x => exact .succ atCell atCell (children x (by simp [LevelView.children]))
+    | max x y =>
+      exact .max atCell atCell (children x (by simp [LevelView.children]))
+        (children y (by simp [LevelView.children]))
+    | imax x y =>
+      exact .imax atCell atCell (children x (by simp [LevelView.children]))
+        (children y (by simp [LevelView.children]))
+
+theorem exprTreeEq_refl_of_earlier {a : Cells Nat} {nodeRank levelRank : Nat → Nat}
+    (earlier : ∀ {i cell}, a.node i = some cell → ∀ j ∈ NodeView.children cell,
+      nodeRank j < nodeRank i ∧ (a.node j).isSome)
+    (levelEarlier : ∀ {i cell}, a.level i = some cell → ∀ j ∈ LevelView.children cell,
+      levelRank j < levelRank i ∧ (a.level j).isSome)
+    (levelOperand : ∀ {i cell}, a.node i = some cell → ∀ l ∈ NodeView.levels cell, (a.level l).isSome)
+    (paramName : ∀ {i p}, a.level i = some (.param p) → ∃ nm, NameDenotes id a.key p nm)
+    (constName : ∀ {i name ls}, a.node i = some (.const name ls) → ∃ nm, NameDenotes id a.key name nm)
+    (projName : ∀ {i name field subject}, a.node i = some (.proj name field subject) →
+      ∃ nm, NameDenotes id a.key name nm)
+    {i : Nat} (occupied : (a.node i).isSome) : ExprTreeEq id a a i i := by
+  induction i using (measure nodeRank).wf.induction with
+  | h i ih =>
+    obtain ⟨cell, atCell⟩ := Option.isSome_iff_exists.mp occupied
+    have children : ∀ j ∈ NodeView.children cell, ExprTreeEq id a a j j := fun j hj =>
+      let ⟨lt, hasCell⟩ := earlier atCell j hj
+      ih j lt hasCell
+    have levels : ∀ l ∈ NodeView.levels cell, UnivTreeEq id a a l l := fun l hl =>
+      univTreeEq_refl_of_earlier levelEarlier paramName (levelOperand atCell l hl)
+    cases cell with
+    | bound n => exact .bound atCell atCell
+    | free n => exact .free atCell atCell
+    | sort l => exact .sort atCell atCell (levels l (by simp [NodeView.levels]))
+    | const h ls =>
+      obtain ⟨nm, name⟩ := constName atCell
+      exact .const atCell atCell ⟨nm, name, name⟩ (List.forall₂_same.mpr levels)
+    | app f x =>
+      exact .app atCell atCell (children f (by simp [NodeView.children]))
+        (children x (by simp [NodeView.children]))
+    | lam d b =>
+      exact .lam atCell atCell (children d (by simp [NodeView.children]))
+        (children b (by simp [NodeView.children]))
+    | pi d b =>
+      exact .pi atCell atCell (children d (by simp [NodeView.children]))
+        (children b (by simp [NodeView.children]))
+    | letE t v b =>
+      exact .letE atCell atCell (children t (by simp [NodeView.children]))
+        (children v (by simp [NodeView.children])) (children b (by simp [NodeView.children]))
+    | proj h j x =>
+      obtain ⟨nm, name⟩ := projName atCell
+      exact .proj atCell atCell ⟨nm, name, name⟩ (children x (by simp [NodeView.children]))
+    | natLit n => exact .natLit atCell atCell
+    | strLit s => exact .strLit atCell atCell
+
 end Leap.ModuleTheory

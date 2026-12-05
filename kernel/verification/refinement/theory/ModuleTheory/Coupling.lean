@@ -1,0 +1,139 @@
+module
+
+public import ModuleTheory.Capture
+public import ModuleTheory.Quotients
+
+/-! # Well-formed module cuts and their captured readings -/
+
+@[expose] public section
+
+namespace Leap.ModuleTheory
+
+open Metalean Metalean.Checker.Value Leap.SessionTheory Leap.EndStatement
+
+/-- An operand read while checking a submission or at a public query. Package
+sites carry the index of the actual stage and of the operand in that stage. -/
+inductive ReadSite (H : Type) where
+  | submittedSignature (slot : Nat)
+  | submittedValue (slot : Nat)
+  | package (stage operand : Nat)
+  | installed (field : RowReadSite H)
+  | queryOperand (slot : Nat)
+  | queryAnswer (slot : Nat)
+
+/-- The name inspected by the quotient display check in the introducing view. -/
+structure QuotDisplay (H : Type) where
+  input : H
+  display : H
+  root : Bool
+  cells : Cells H
+
+/-- The lookup keys and read sites recorded by one history and source assignment.
+Passing to a predecessor restricts the domain of these data. -/
+structure CaptureData (H : Type) where
+  key : Placement → CapKey
+  qualifiedReplay : ReplayBlock H → Bool
+  capture : Placement → ReadSite H → Capture H
+  provisional : Placement → Nat → Nat → Placement → Bool
+  quotDisplay : Placement → Option (QuotDisplay H)
+  quotient : Placement → QuotCapture
+
+variable {H : Type}
+
+noncomputable def capAt (index : H → Nat) (C : CaptureData H) (h : ModuleCut H)
+    (o : Placement) (site : ReadSite H) : Capture H :=
+  (C.capture o site).restrict fun p =>
+    ((h.rows index).map (·.occ)).contains p ||
+      match site with
+      | .package stage operand => C.provisional o stage operand p
+      | _ => false
+
+def quotCaptureTag : KQuotKind → String
+  | .type => "type"
+  | .mk => "ctor"
+  | .lift => "lift"
+  | .ind => "ind"
+
+/-- The quotient capture of every retained quotient row, in cut order. -/
+noncomputable def ModuleCut.quotCaptures (index : H → Nat) (C : CaptureData H)
+    (h : ModuleCut H) : List QuotCapture :=
+  (h.rows index).filterMap fun r =>
+    match r.row.kind with
+    | .quotient _ => some (C.quotient r.occ)
+    | _ => none
+
+def QuotUniqueAt (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) : Prop :=
+  QuotUnique (h.quotCaptures index C)
+
+/-- The check decodes the recorded display, while the installed single-row
+shape keeps the actual key used by the introduction. -/
+def QuotDisplayOK (index : H → Nat) (d : QuotDisplay H) (name : H)
+    (kind : Export.QuotKind) : Prop :=
+  d.input = name ∧ (d.root = false → d.display = name) ∧
+    NameDenotes index d.cells.key d.display (quotName kind)
+
+def ModuleRecordShape (index : H → Nat) (C : CaptureData H) (q : RecordView H) : Prop :=
+  match q.submittedSafe, q.submitted with
+  | true, .quotient sig kind =>
+    SingleRowShape index q sig (· = .quotient (quotTag kind)) ∧
+      ∃ display, C.quotDisplay ⟨q.epoch, q.eventIdx, 0⟩ = some display ∧
+        QuotDisplayOK index display sig.name kind
+  | _, _ => RecordShape index q
+
+def ItemLookupKeys (index : H → Nat) (C : CaptureData H) : ModuleItem H → Prop
+  | .submitted q => ∀ r ∈ q.placed index, C.key r.occ = .physical r.name
+  | .replay b => ∀ raw ∈ b.rows, ∀ r, raw.placed index = some r →
+      C.key r.occ = if C.qualifiedReplay b then .qualified raw.address else .physical r.name
+
+def CutRowsWF (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) : Prop :=
+  ((h.rows index).map (·.occ)).Nodup ∧
+  ((h.rows index).map fun r => C.key r.occ).Nodup
+
+def QuotCapturesMatch (C : CaptureData H) (rs : List (PlacedRow H)) : Prop :=
+  ∀ r ∈ rs, ∀ tag, r.row.kind = .quotient tag →
+    (C.quotient r.occ).row = r.occ ∧ quotCaptureTag (C.quotient r.occ).kind = tag
+
+inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
+  | fresh (epoch : Nat) : CutWF index C (.fresh epoch)
+  | submitted {h : ModuleCut H} {q : RecordView H} :
+      CutWF index C h →
+      CutRowsWF index C (h.push (.submitted q)) →
+      ItemLookupKeys index C (.submitted q) →
+      (q.placed index).length = q.rows.length →
+      CellsLe q.before q.after →
+      (∀ r ∈ h.rows index, CellsLe r.cells q.before) →
+      ModuleRecordShape index C q →
+      QuotCapturesMatch C (q.placed index) →
+      CutWF index C (h.push (.submitted q))
+  | replay {h : ModuleCut H} {b : ReplayBlock H} :
+      CutWF index C h →
+      CutRowsWF index C (h.push (.replay b)) →
+      ItemLookupKeys index C (.replay b) →
+      ((ModuleItem.replay b).rows index).length = b.rows.length →
+      QuotCapturesMatch C ((ModuleItem.replay b).rows index) →
+      CutWF index C (h.push (.replay b))
+
+def TWorld.logicalAt (W : TWorld) (wf : EnvWF W.E) (c : Capture H)
+    (ps : List H) (nd : ps.Nodup) : LogicalWorld H :=
+  ⟨W.ζ, W.E, wf, W.pre, TWorld.chkAt W c, c.cells.node, c.cells.level, ps, nd, false, false⟩
+
+noncomputable def RowReadsAt (index : H → Nat) (C : CaptureData H) (h : ModuleCut H)
+    (W : TWorld) (wf : EnvWF W.E) (r : PlacedRow H) : Prop :=
+  let atField := fun site => capAt index C h r.occ (.installed site)
+  let L := TWorld.logicalAt W wf (atField .signature) List.nil .nil
+  let field : RowReadSite H → RowFieldWorld L := fun site =>
+    let c := atField site
+    ⟨TWorld.chkAt W c, c.cells.node, c.cells.level⟩
+  RowReadsWith index L field r.row r.occ
+
+structure CutSemM (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) (W : TWorld) : Prop where
+  rows : ∀ (wf : EnvWF W.E) (r : PlacedRow H), r ∈ h.rows index → r.safeRecord = true →
+    RowReadsAt index C h W wf r
+  ctorKind : ∀ (r : PlacedRow H) {ι} (η : Head W.ζ (.inductive ι)) s c, r ∈ h.rows index →
+    W.coord r.occ = some (.ctor η s c) → ∃ parent np nf, r.row.kind = .ctor parent np nf
+  quotGroups : QuotGroups (h.quotCaptures index C) W
+  quotKind : ModuleTheory.quotKind (h.quotCaptures index C) W
+  reserved : ∀ o site, Reserved W (TWorld.chkAt W (capAt index C h o site))
+  propProj : PropProjMotiveOKStable W.E W.pre W.indDecor
+
+end Leap.ModuleTheory
