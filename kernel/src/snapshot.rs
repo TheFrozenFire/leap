@@ -824,6 +824,7 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
 
 #[cfg(test)]
 mod tests {
+    use super::thaw::freeze_within;
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[test]

@@ -53,9 +53,9 @@ if [[ "$mode" == "whole" ]]; then
   transparent+=(
     leap_kernel::snapshot::thaw
     leap_kernel::storage::packed::HashSlots
-    "leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}"
+    "leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}::_"
     leap_kernel::storage::packed::DenseIndex
-    "leap_kernel::storage::packed::{leap_kernel::storage::packed::DenseIndex}"
+    "leap_kernel::storage::packed::{leap_kernel::storage::packed::DenseIndex}::_"
   )
   opaque=(
     leap_kernel::main
@@ -75,6 +75,7 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::limits::_::poll
     "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
     "leap_kernel::snapshot::_"
+    leap_kernel::snapshot::thaw::refused
     leap_kernel::snapshot::create
     leap_kernel::snapshot::write
     leap_kernel::snapshot::load

@@ -50,7 +50,7 @@ pub(super) fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Froze
         return Err((error, input));
     }
     if input.in_module() {
-        return Err((io::Error::other("freezing an input inside a module"), input));
+        return Err((refused("freezing an input inside a module"), input));
     }
     // Every refusal before anything is sealed: a refused input keeps its rewind floor.
     let t = &input.t;
@@ -98,9 +98,14 @@ pub(super) fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Froze
     Ok(Arc::new(frozen))
 }
 
+/// A refused freeze's error.
+fn refused(message: &str) -> io::Error {
+    io::Error::other(message)
+}
+
 /// The refusal of an input a fork or a checking family holds.
 fn held() -> io::Error {
-    io::Error::other("freezing an input that a fork or a checking family holds")
+    refused("freezing an input that a fork or a checking family holds")
 }
 
 impl Frozen {
