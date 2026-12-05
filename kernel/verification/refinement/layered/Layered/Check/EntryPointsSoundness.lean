@@ -1,8 +1,8 @@
 import Layered.Check.FlushBinds
+import Layered.Check.StorePool
 import Layered.Check.InputBuilders
 import Layered.Check.ParseSoundness
 import Layered.Check.InstallFrame
-import Layered.Check.InductiveEndToEnd
 import Layered.Check.CtorFieldsWF
 import Layered.Check.CtorWorld
 import Layered.Check.QuotientDeclareSound
@@ -2605,24 +2605,6 @@ private theorem storeInv_of_rows_extend {W : World} {G : Ghost} {s : nbe.Store}
   · obtain ⟨b, hb⟩ := contains_decl_total hE'.table n
     have h2 := (contains_decl_rows hE'.table hb).mpr (by simp [hd'])
     rwa [h2] at hb
-
-/-- Invariant on every cached worker `nbe.Store` in `inp.stores.val`: either freshly cleared
-(`generation = none`, holding `StoreInv W' Ghost.init` for every world and environment) or tagged
-with a valid dead context `ctx` (`generation ≤ inp.generations`, agreeing with `inp.context` and
-every queued job of the same generation) satisfying `StoreInv` on `(inp.t, inp.env, ctx)`. -/
-def StorePoolEntryOK (inp : parse.Input) (rows : U32 → Option env.Decl) (s : nbe.Store) : Prop :=
-  (s.generation = none ∧
-    ∀ W' ev', StoreInv W' Ghost.init s ev' ∧ ∀ lid, Ghost.init.locals s.context.val lid = none) ∨
-  (∃ (ctx : synthetic.Context) (G : Ghost),
-    s.generation = some ctx.generation ∧
-    ctx.live = false ∧
-    ctx.generation.val ≤ inp.generations.val ∧
-    (ctx.generation = inp.context.generation → ctx = inp.context) ∧
-    (∀ j ∈ inp.jobs.val, j.context.generation = ctx.generation → j.context = ctx) ∧
-    KnownOK inp.env ctx ctx.known ∧
-    EnvOK inp.t inp.env ctx rows ∧
-    StoreInv (staticWorld inp.t inp.env ctx ctx.known) G s inp.env ∧
-    ∀ lid, G.locals s.context.val lid = none)
 
 private theorem worker_entry_store_ok {T0 : Type} (RangesInst : parse.Ranges T0)
     (hCatch : ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
