@@ -381,6 +381,17 @@ pub trait Signature {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_>;
 }
 
+/// The IR of the function of generated signature `S`, its declaration checked against the signature ([`Rt::ir_fn`]).
+pub struct IrFn<S>(u32, std::marker::PhantomData<fn() -> S>);
+
+impl<S> Clone for IrFn<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for IrFn<S> {}
+
 /// A primitive replacing a function of a generated signature: it reads its arguments through the signature.
 pub type SigPrim<H> = fn(&mut crate::interp::Rt<H>, PrimArgs<'_>) -> crate::interp::R<u64>;
 
@@ -458,6 +469,28 @@ impl<H: Host> crate::interp::Rt<H> {
     pub fn apply_obj<T: Param>(&mut self, f: Obj, args: impl IntoIterator<Item = Obj>) -> crate::interp::R<T> {
         let args: smallvec::SmallVec<[O; 4]> = args.into_iter().map(Obj::into_raw).collect();
         self.apply(f.into_raw(), &args).map(|o| result(o as u64))
+    }
+
+    /// The IR of the function of generated signature `S`, for [`Rt::call_ir_sig`]: a trap when the runtime has no such
+    /// function or its declaration passes the parameters or result otherwise.
+    pub fn ir_fn<S: Signature>(&self) -> crate::interp::R<IrFn<S>> {
+        let Some(f) = self.find_str(S::NAME) else { return crate::interp::trap(format!("no function {}", S::NAME)) };
+        let Some(head) = self.fns[f as usize].head.as_ref() else { return crate::interp::trap(format!("{} has no declaration", S::NAME)) };
+        if let Err(e) = S::SIG.check(head) {
+            return crate::interp::trap(format!("{}: {e}", S::NAME));
+        }
+        Ok(IrFn(f, std::marker::PhantomData))
+    }
+
+    /// The IR of `f` (never the host's replacement of it) on `args` as its signature takes them, lending its [`Ref`]s
+    /// and giving its [`Obj`]s: what a replacement stands in for.
+    pub fn call_ir_sig<'a, S: Signature>(&mut self, f: IrFn<S>, args: S::Params<'a>) -> crate::interp::R<S::Result>
+    where
+        S::Params<'a>: Args,
+        S::Result: Param,
+    {
+        let words = args.words();
+        self.call_ir(f.0, words.as_ref()).map(result)
     }
 
     /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to

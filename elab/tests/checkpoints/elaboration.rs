@@ -572,3 +572,9 @@ fn refine_lift_syntax_has_its_reference_positions() {
 fn cdot_expansion_nodes_are_synthetic() {
     check_project(&[("CompPoly", include_str!("../fixtures/cdot_deprecated_syntax.lean"))]);
 }
+
+/// A `Simp.mainCore` run on the state an earlier one returned finds what that one simplified in its cache.
+#[test]
+fn simp_state_carries_its_cache() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_state_cache.lean"))]);
+}
