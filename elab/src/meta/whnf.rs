@@ -1680,14 +1680,15 @@ impl Meta {
 
     /// Lean's timeout when a heartbeat budget is spent, or the native recursion limit.
     pub fn limit_error(&self, site: &str) -> super::Ex {
+        use super::{ErrMsg, RuntimeLimit};
         super::Ex::Error(match self.hb.timeout {
-            Some(super::Timeout::Synth) => super::timeout_message(self.opts.module_name_at_timeout.then_some("typeclass"),
-                "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats),
-            Some(super::Timeout::Core) => super::timeout_message(self.opts.module_name_at_timeout.then_some(site),
-                "maxHeartbeats", self.opts.max_heartbeats),
-            Some(super::Timeout::RecDepth) => super::MAX_REC_DEPTH_MESSAGE.into(),
-            None => format!("{site}: maximum recursion depth reached"),
-        }.into())
+            Some(super::Timeout::Synth) => ErrMsg::runtime(RuntimeLimit::Heartbeats, super::timeout_message(
+                self.opts.module_name_at_timeout.then_some("typeclass"), "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats)),
+            Some(super::Timeout::Core) => ErrMsg::runtime(RuntimeLimit::Heartbeats, super::timeout_message(
+                self.opts.module_name_at_timeout.then_some(site), "maxHeartbeats", self.opts.max_heartbeats)),
+            Some(super::Timeout::RecDepth) => ErrMsg::runtime(RuntimeLimit::RecDepth, super::MAX_REC_DEPTH_MESSAGE.into()),
+            None => format!("{site}: maximum recursion depth reached").into(),
+        })
     }
 }
 
