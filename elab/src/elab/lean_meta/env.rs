@@ -3502,9 +3502,9 @@ fn module_constant_map_in<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>) -> R<O> {
     if cacheable && let Some((m, e, r, o)) = &rt.host.exts.module_constant_map
         && *m == module.0 && *e == epoch && *r == revision
     {
-        inc(o.0);
-        constants.materialized.set((revision, o.0));
-        return Ok(o.0);
+        let o = o.clone().into_object();
+        constants.materialized.set((revision, o));
+        return Ok(o);
     }
     let mut names = rt.elab().m.module_constants(module, true);
     // The native module index contains committed declarations. Lean's local map
@@ -3521,17 +3521,15 @@ fn module_constant_map_in<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>) -> R<O> {
         }));
     }
     let find = |rt: &Rt<H<C>>, n: &str| rt.find_str(n).unwrap_or_else(|| panic!("{n}"));
-    let (beq, hashable) = (rt.call(find(rt, "Lean.Name.instBEq"), &[])? as O, rt.call(find(rt, "Lean.instHashableName"), &[])? as O);
+    let (beq, hashable) = (lean_rt::calls::name_inst_beq(rt)?, lean_rt::calls::inst_hashable_name(rt)?);
     let insert = find(rt, "Lean.PersistentHashMap.insert._redArg");
-    let mut map = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, beq as u64, hashable as u64])? as O;
+    let mut map = lean_rt::calls::phm_empty(rt, Erased, Erased, beq.borrow(), hashable.borrow())?.erase();
     for n in names {
         let Some(ci) = constant_at(rt, consts, n) else { continue };
-        let key = lean_name(&mut rt.host, n);
-        for o in [beq, hashable, key] {
-            inc(o);
-        }
-        map = rt.call(insert, &[beq as u64, hashable as u64, map as u64, key as u64, ci.into_object() as u64])? as O;
+        let key = super::syntax::lean_name_owned(&mut rt.host, n).erase();
+        map = helper_obj(rt, insert, [beq.clone(), hashable.clone(), map, key, ci.into_obj()])?;
     }
+    let map = map.into_raw();
     constants.materialized.set((revision, map));
     if cacheable {
         rt.host.exts.module_constant_map = Some((module.0, epoch, revision, State::retain(map)));
@@ -7767,7 +7765,7 @@ lean_rt::prim! {
     /// `MapDeclarationExtension.find?._redArg (inst) (ext : @&) (env) (declName) (asyncMode : @&) (level)`.
     fn map_declaration_find[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj, async_mode: Ref, level: u8) -> Obj {
         let (env, name) = (env.borrow(), name.borrow());
-        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.raw() as u64, name.raw() as u64, async_mode.raw() as u64, level as u64];
+        let a = lean_rt::typed::Args::words((inst.borrow(), ext, env, name, async_mode, level));
         owned(kept_query(rt, env, 0, ext, name, level as u64, 0, true,
             |rt| imported_value(rt, ext, env, name, level as u64, DeclarationKeys::SortedPairs), |rt| map_declaration_find_active(rt, &a, ext, env, name, async_mode)))
     }
@@ -7786,7 +7784,7 @@ lean_rt::prim! {
     /// `MapDeclarationExtension.contains._redArg (inst) (ext : @&) (env) (declName)`.
     fn map_declaration_contains[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj) -> u8 {
         let (env, name) = (env.borrow(), name.borrow());
-        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.raw() as u64, name.raw() as u64];
+        let a = lean_rt::typed::Args::words((inst.borrow(), ext, env, name));
         Ok(kept_query(rt, env, 1, ext, name, 0, 0, false,
             |rt| imported_contains(rt, ext, env, name, DeclarationKeys::SortedPairs), |rt| {
             match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::SortedPairs)? {
@@ -7801,13 +7799,12 @@ lean_rt::prim! {
 /// Look up an imported `Lean.Elab.PartialFixpoint.eqnInfoExt` entry for `c` from the module's
 /// imported extension entries (sorted pairs). Returns the `PartialFixpoint.EqnInfo` value.
 pub(super) fn imported_partial_fixpoint_entry<C: Core>(rt: &mut Rt<H<C>>, c: Name) -> Option<State> {
-    let ext_fn = rt.find_str("Lean.Elab.PartialFixpoint.eqnInfoExt")?;
-    let ext = State(rt.call(ext_fn, &[]).ok()? as O);
+    let ext = lean_rt::calls::partial_fixpoint_eqn_info_ext(rt).ok()?;
     let module = rt.elab().module;
     let env = environment(rt, module).ok()?;
-    let lname = State(super::syntax::lean_name(&mut rt.host, c));
-    match declaration_entry(rt, ext.ref_handle(), env.ref_handle(), lname.ref_handle(), 0, DeclarationKeys::SortedPairs).ok()? {
-        Lookup::Imported(Some(entry)) => Some(State(entry.ref_handle().field(1).to_owned().into_raw())),
+    let lname = super::syntax::lean_name_owned(&mut rt.host, c);
+    match declaration_entry(rt, ext.borrow().erase(), env.ref_handle(), lname.borrow().erase(), 0, DeclarationKeys::SortedPairs).ok()? {
+        Lookup::Imported(Some(entry)) => Some(State::of(entry.ref_handle().field(1))),
         _ => None,
     }
 }
@@ -7816,7 +7813,7 @@ lean_rt::prim! {
     /// `TagDeclarationExtension.isTagged (ext : @&) (env) (declName) (asyncMode : @&)`.
     fn tag_declaration_contains[C: Core](rt: H<C>, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {
         let (env, name) = (env.borrow(), name.borrow());
-        let a = [ext.raw() as u64, env.raw() as u64, name.raw() as u64, async_mode.raw() as u64];
+        let a = lean_rt::typed::Args::words((ext, env, name, async_mode));
         Ok(kept_query(rt, env, 2, ext, name, 0, 0, false,
             |rt| imported_contains(rt, ext, env, name, DeclarationKeys::Names), |rt| {
             // A `SimplePersistentEnvExtension`'s state is `(entries, state)`.
@@ -7835,7 +7832,7 @@ lean_rt::prim! {
     fn attribute_has_tag[C: Core](rt: H<C>, attr: Ref, env: Obj, name: Obj) -> u8 {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let (env, name, ext) = (env.borrow(), name.borrow(), attr.field(1));
-        let a = [attr.raw() as u64, env.raw() as u64, name.raw() as u64];
+        let a = lean_rt::typed::Args::words((attr, env, name));
         Ok(kept_query(rt, env, 3, attr, name, 0, 0, false,
             |rt| imported_contains(rt, ext, env, name, DeclarationKeys::Names), |rt| {
             match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::Names)? {
@@ -8197,9 +8194,8 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     }
     // `updateEnvAttributes`: the attributes they registered join `attributeExtension`'s state, which its
     // `addImportedFn` takes from `attributeMapRef`.
-    let attrs = rt.find_str("Lean.attributeExtension").expect("attributeExtension");
-    let p = super::boundary::lent(rt.call(attrs, &[])? as O);
-    let i = ext_idx(p.field(0));
+    let p = lean_rt::calls::attribute_extension(rt)?;
+    let i = ext_idx(p.borrow().erase().field(0));
     if rt.host.exts.lane_mode {
         rt.host.exts.lane_invalidated_deps.insert(i);
         rt.host.exts.lane_dependency_states.retain(|&(_, j), _| j != i);

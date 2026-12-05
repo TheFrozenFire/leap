@@ -2745,6 +2745,30 @@ pub fn environment_find<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>, sk
     rt.call_stub(455, (env, n, skip_realize, ))
 }
 
+/// `Lean.Elab.PartialFixpoint.eqnInfoExt : Lean.MapDeclarationExtension Lean.Elab.PartialFixpoint.EqnInfo`
+#[inline(always)]
+pub fn partial_fixpoint_eqn_info_ext<H: Host>(rt: &mut Rt<H>) -> R<Obj<PersistentEnvExtension<Prod<Name, PartialFixpointEqnInfo>, Prod<Name, PartialFixpointEqnInfo>, TreeImpl<Name, Any>>>> {
+    rt.call_stub(456, ())
+}
+
+/// `Lean.attributeExtension : Lean.AttributeExtension`
+#[inline(always)]
+pub fn attribute_extension<H: Host>(rt: &mut Rt<H>) -> R<Obj<PersistentEnvExtension<Any, Prod<Any, Any>, Any>>> {
+    rt.call_stub(457, ())
+}
+
+/// `Lean.Name.instBEq : BEq Lean.Name`
+#[inline(always)]
+pub fn name_inst_beq<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+    rt.call_stub(458, ())
+}
+
+/// `Lean.instHashableName : Hashable Lean.Name`
+#[inline(always)]
+pub fn inst_hashable_name<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+    rt.call_stub(459, ())
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3203,4 +3227,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Task.get", Sig { params: &[<Erased as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Lean.Kernel.Environment.find?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<ConstantInfo>> as Param>::PASS }),
     ("Lean.Environment.find?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Opt<ConstantInfo>> as Param>::PASS }),
+    ("Lean.Elab.PartialFixpoint.eqnInfoExt", Sig { params: &[], result: <Obj<PersistentEnvExtension<Prod<Name, PartialFixpointEqnInfo>, Prod<Name, PartialFixpointEqnInfo>, TreeImpl<Name, Any>>> as Param>::PASS }),
+    ("Lean.attributeExtension", Sig { params: &[], result: <Obj<PersistentEnvExtension<Any, Prod<Any, Any>, Any>> as Param>::PASS }),
+    ("Lean.Name.instBEq", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.instHashableName", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
 ];
