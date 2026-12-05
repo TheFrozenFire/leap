@@ -265,46 +265,48 @@ pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, 
 
 /// `o` (borrowed) made lasting with its immutable compound values published, so that later values sharing them
 /// convert only what they add.
-pub(in crate::elab::lean_meta) fn published<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {
+pub(in crate::elab::lean_meta) fn published<C: Core, T>(rt: &mut Rt<H<C>>, o: Ref<'_, T>) -> R<Obj<T>> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_published(rt, unsafe { Ref::from_raw(o) });
+    let r = objects.copy_published(rt, o.erase());
     rt.host.exts.realizations.objects = objects;
-    r.map(Obj::into_raw)
+    // SAFETY: the copy of a `T` is one.
+    r.map(|value| unsafe { value.cast() })
 }
 
 /// State `o` (owned) that replaces one of extension version `v`'s: lasting when the declaration made the version's
 /// states lasting (`own_extension_version`).
 pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: Obj) -> R<State> {
     if !rt.host.exts.realizations.objects.owned_versions.contains_key(&v) { return Ok(State::from(o)); }
-    let lasting = published(rt, o.borrow().raw())?;
-    rt.host.exts.realizations.objects.owned_states.insert(lasting as usize);
-    Ok(State(lasting))
+    let lasting = published(rt, o.borrow())?;
+    rt.host.exts.realizations.objects.owned_states.insert(lasting.borrow().addr());
+    Ok(State::from(lasting))
 }
 
 /// Make a borrowed value lasting, preserving immutable or persistent objects and copying shared mutable objects.
 pub(in crate::elab::lean_meta) fn owned<C: Core, T>(rt: &mut Rt<H<C>>, value: Ref<'_, T>) -> R<Obj<T>> {
-    owned_state(rt, value.raw()).map(|(value, _)| unsafe { Obj::from_raw(value).cast() })
+    // SAFETY: the copy of a `T` is one.
+    owned_state(rt, value.erase()).map(|(value, _)| unsafe { value.cast() })
 }
 
-fn owned_state<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<(O, bool)> {
+fn owned_state<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>) -> R<(Obj, bool)> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_immutable_indexed(rt, unsafe { Ref::from_raw(o) });
+    let r = objects.copy_immutable_indexed(rt, o);
     rt.host.exts.realizations.objects = objects;
-    r.map(|(value, stable)| (value.into_raw(), stable))
+    r
 }
 
-pub(super) fn updated_state<C: Core>(rt: &mut Rt<H<C>>, o: O, previous: O) -> R<(O, bool)> {
+pub(super) fn updated_state<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, previous: Ref<'_>) -> R<(Obj, bool)> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_delta(rt, unsafe { Ref::from_raw(o) }, unsafe { Ref::from_raw(previous) });
+    let r = objects.copy_delta(rt, o, previous);
     rt.host.exts.realizations.objects = objects;
-    r.map(|(value, stable)| (value.into_raw(), stable))
+    r
 }
 
-pub(super) fn imported_state<C: Core>(rt: &mut Rt<H<C>>, input: &State, previous: O) -> R<O> {
+pub(super) fn imported_state<C: Core>(rt: &mut Rt<H<C>>, input: Ref<'_>, previous: Ref<'_>) -> R<Obj> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_import(rt, unsafe { Ref::from_raw(input.0) }, unsafe { Ref::from_raw(previous) });
+    let r = objects.copy_import(rt, input, previous);
     rt.host.exts.realizations.objects = objects;
-    r.map(Obj::into_raw)
+    r
 }
 
 impl Scopes {
@@ -440,8 +442,9 @@ pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> ExtensionState
 /// A Lean frame can carry transient states in its version overlay until it escapes.
 fn capture_version_state<C: Core>(rt: &mut Rt<H<C>>, base: &mut ExtensionStates, i: usize, input: State) -> R<()> {
     if base.get(&i).is_none_or(|state| state.0 != input.0) {
-        let prior = base.get(&i).map_or(bx(0), |s| s.0);
-        base.insert(i, State(updated_state(rt, input.0, prior)?.0));
+        let prior = base.get(&i).map_or(Ref::scalar(0), |s| s.ref_handle());
+        let state = State::from(updated_state(rt, input.ref_handle(), prior)?.0);
+        base.insert(i, state);
     }
     Ok(())
 }
@@ -800,7 +803,7 @@ pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, add: impl F
     if id == 0 || rt.host.exts.realizations.active == id { return add(rt); }
     let template = rt.host.exts.realizations.context(id).template.clone();
     isolated_scope(rt, id, false, |rt| {
-        let r = State(add(rt)? as O).into_obj();
+        let r = super::super::owned(add(rt))?;
         if r.borrow().obj_tag() != 1 { return Ok(r.into_raw() as u64); }
         let out = r.borrow().field(0);
         let branch = if out.num_objs() == 6 { freeze_kernel(rt, out, template)? } else { freeze(rt, out, false)? };
@@ -871,12 +874,13 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>, result:
 }
 
 pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if a.len() < 2 { return rt.fallback(a); }
-    let (map, name) = (a[a.len() - 2] as O, a[a.len() - 1] as O);
-    if is_scalar(map) || unsafe { tag(map) != EXTERNAL || external_kind(map) != K_MODULES } {
+    let n = a.len();
+    if n < 2 { return rt.fallback(a); }
+    let (Some(map), Some(name)) = (rt.object_arg(a, n - 2), rt.object_arg(a, n - 1)) else { return rt.fallback(a) };
+    if map.external_word().is_none_or(|(kind, _)| kind != K_MODULES) {
         return rt.fallback(a);
     }
-    with_scope(rt, modules_scope(crate::elab::lean_meta::boundary::lent(map)), |rt| Ok(lean_module_idx(rt, crate::elab::lean_meta::boundary::lent(name))?.is_some() as u64))
+    with_scope(rt, modules_scope(map), |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
 }
 
 /// The `const2ModIdx` of context `id`'s module (borrowed from the context), materialized in that context.
@@ -996,30 +1000,28 @@ mod tests {
 
     #[test]
     fn realization_templates_release_replaced_native_fields() {
-        let state = State(mk_string("native environment state"));
-        let retained = || { inc(state.0); state.0 };
-        let kernel = mk(0, &[retained(), bx(2), retained(), retained(), bx(3), bx(4)], 1);
-        unsafe { *ctor_scalar(kernel, 6, 0) = 1; }
-        inc(kernel);
-        inc(kernel);
-        let base = mk(0, &[kernel, kernel], 0);
-        let task = unsafe { completed_task(kernel, 1) };
+        let state = Obj::string("native environment state");
+        let mut kernel = Obj::ctor(0, [state.clone(), Obj::scalar(2), state.clone(), state.clone(), Obj::scalar(3), Obj::scalar(4)], 1);
+        kernel.set_scalar_field::<u8>(6, 0, 1);
+        let base = Obj::ctor(0, [kernel.clone(), kernel.clone()], 0);
+        let task = Obj::completed_task(kernel, 1);
         // `asyncConstsMap`: a collection Lean code made at the private level, none at the public one.
-        let collection = mk_string("collection Lean code made");
-        let async_consts = mk(0, &[collection, bx(0)], 0);
-        let env = State(mk(0, &[base, retained(), task, async_consts, bx(6), bx(7), bx(8)], 0));
+        let collection = Obj::string("collection Lean code made");
+        let collection_at = collection.borrow().addr();
+        let async_consts = Obj::ctor(0, [collection, Obj::scalar(0)], 0);
+        let env = State::from(Obj::ctor(0, [base, state.clone(), task, async_consts, Obj::scalar(6), Obj::scalar(7), Obj::scalar(8)], 0));
         let template = environment_template(env.ref_handle());
         drop(env);
-        assert_eq!(unsafe { ref_count(state.0) }, 1, "the template must not retain overwritten native state");
-        unsafe {
-            let kernel = ctor_get(ctor_get(template.0, 0), 0);
-            assert_eq!([ctor_get(kernel, 1), ctor_get(kernel, 4), ctor_get(kernel, 5)], [bx(2), bx(3), bx(4)]);
-            assert_eq!(*ctor_scalar(kernel, 6, 0), 1);
-            let map = ctor_get(template.0, 3);
-            assert_eq!([ctor_get(map, 0), ctor_get(map, 1)], [collection, bx(0)]);
-            assert_eq!(ref_count(collection), 1, "the template keeps the collection as the base of later views");
-            for i in 4..7 { assert_eq!(ctor_get(template.0, i), bx(i + 2)); }
-        }
+        assert_eq!(state.borrow().ref_count(), 1, "the template must not retain overwritten native state");
+        let template = template.ref_handle();
+        let kernel = template.field(0).field(0);
+        assert!([1, 4, 5].iter().zip([2, 3, 4]).all(|(&i, n)| kernel.field(i).same(Ref::scalar(n))));
+        assert_eq!(kernel.scalar_field::<u8>(6, 0), 1);
+        let map = template.field(3);
+        assert_eq!(map.field(0).addr(), collection_at);
+        assert!(map.field(1).same(Ref::scalar(0)));
+        assert_eq!(map.field(0).ref_count(), 1, "the template keeps the collection as the base of later views");
+        for i in 4..7 { assert!(template.field(i).same(Ref::scalar(i + 2))); }
     }
 
     #[test]
@@ -1027,11 +1029,11 @@ mod tests {
         let mut exts = Exts::default();
         for _ in 0..7 { exts.enter_constants_epoch(Name(2), exts.newest_epoch(), &[]); }
         exts.added_at.insert(10, Binding::new(Name(2), 3, None), 7);
-        exts.envs.insert(1, State(bx(11)));
-        exts.consts.insert(2, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, State(bx(12))));
-        let found = lean_rt::name::mk_name_str(bx(0), "found");
-        exts.found.insert(crate::elab::lean_meta::boundary::lent(found));
-        let checked = State(mk_string("checked environment"));
+        exts.envs.insert(1, State::from(Obj::scalar(11)));
+        exts.consts.insert(2, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, State::from(Obj::scalar(12))));
+        let found = Obj::<lean_rt::views::Name>::of_str("found");
+        exts.found.insert(found.borrow().erase());
+        let checked = State::from(Obj::string("checked environment"));
         exts.checked_env = Some(CheckedEnvironment { object: checked.clone(), scope: 0, exporting: false });
         let dependency = exts.intern_module("Dependency");
         exts.order = vec![(dependency, true)].into();
@@ -1042,12 +1044,12 @@ mod tests {
         assert!(captured.consts.is_empty());
         assert!(captured.found.is_empty());
         assert!(captured.checked_env.is_none());
-        assert_eq!(exts.envs[&1].0, bx(11));
-        assert_eq!(exts.consts[&2].1.0, bx(12));
-        assert!(exts.found.contains(crate::elab::lean_meta::boundary::lent(found)));
-        dec(found);
-        assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
-        assert_eq!(unsafe { ref_count(checked.0) }, 2);
+        assert!(exts.envs[&1].ref_handle().same(Ref::scalar(11)));
+        assert!(exts.consts[&2].1.ref_handle().same(Ref::scalar(12)));
+        assert!(exts.found.contains(found.borrow().erase()));
+        drop(found);
+        assert!(exts.checked_env.as_ref().is_some_and(|s| s.object.ref_handle().same(checked.ref_handle())));
+        assert_eq!(checked.ref_handle().ref_count(), 2);
         assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());
         assert!(captured.is_current(&exts));
         let project = exts.intern_module("Project");
@@ -1055,7 +1057,7 @@ mod tests {
         assert_eq!(captured.order.len(), 1);
         assert!(!captured.is_current(&exts));
         let again = View::capture(&exts);
-        exts.base.insert(4, State(bx(14)));
+        exts.base.insert(4, State::from(Obj::scalar(14)));
         assert!(again.base.is_empty());
         assert!(!again.is_current(&exts));
         exts.added_at.insert(10, Binding::new(Name(2), 8, None), 8);
@@ -1064,7 +1066,7 @@ mod tests {
         assert!(!captured.added_at.contains_key(&20));
         exts.forget_terms();
         assert!(exts.checked_env.is_none());
-        assert_eq!(unsafe { ref_count(checked.0) }, 1);
+        assert_eq!(checked.ref_handle().ref_count(), 1);
     }
 
     #[test]
@@ -1072,182 +1074,173 @@ mod tests {
     fn generic_realizations_keep_their_context_and_discard_computation_state() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
+            use super::super::super::owned as owned_word;
             super::super::super::set_imports(&["RealizeTests".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(vec![]), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let graph = mk(0, &[mk_string("command-local conversion memo")], 0);
-            let retained = owned(rt, unsafe { Ref::from_raw(graph) }).unwrap().into_raw();
-            dec(graph);
-            assert!(!unsafe { is_exclusive(retained) });
+            let graph = Obj::ctor(0, [Obj::string("command-local conversion memo")], 0);
+            let retained = owned(rt, graph.borrow()).unwrap();
+            drop(graph);
+            assert!(!retained.is_exclusive());
             rt.host.exts.forget_file_terms();
             // The conversion memo let it go; the index of published immutable graphs keeps it while anything else does.
-            assert_eq!(unsafe { ref_count(retained) }, 2);
-            assert_eq!(unsafe { str_ref(ctor_get(retained, 0)) }, "command-local conversion memo");
-            dec(retained);
-            let opts = super::super::super::options::caller(rt).unwrap().into_raw();
+            assert_eq!(retained.borrow().ref_count(), 2);
+            assert_eq!(retained.borrow().field(0).str(), "command-local conversion memo");
+            drop(retained);
+            let opts = super::super::super::options::caller(rt).unwrap().erase();
             let profile = rt.profile.replace(lean_rt::interp::Profile::new(u64::MAX, || 0));
-            let original = native_options(rt, opts).unwrap();
+            let original = native_options(rt, opts.borrow()).unwrap();
             let calls = rt.profile.as_ref().unwrap().calls;
-            assert_eq!(native_options(rt, opts).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
+            assert_eq!(native_options(rt, opts.borrow()).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
             assert_eq!(rt.profile.as_ref().unwrap().calls, calls);
             rt.profile = profile;
             rt.elab().scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
-            let changed = super::super::super::options::caller(rt).unwrap().into_raw();
+            let changed = super::super::super::options::caller(rt).unwrap().erase();
             rt.elab().scope.options.pop();
-            assert_eq!(native_options(rt, changed).unwrap().max_synth_pending_depth, 9);
-            assert_eq!(native_options(rt, opts).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
-            dec(changed); dec(opts);
-            let state = mk_string("retained extension state");
-            inc(state);
+            assert_eq!(native_options(rt, changed.borrow()).unwrap().max_synth_pending_depth, 9);
+            assert_eq!(native_options(rt, opts.borrow()).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
+            drop((changed, opts));
+            let state = Obj::string("retained extension state");
             let mut states = ExtensionStates::default();
-            states.insert(0, State(state));
+            states.insert(0, State::of(state.borrow()));
             let version = rt.host.exts.push_version(states, 0);
             let index = exts_version(version.borrow()).unwrap();
-            let root = mk(0, &[version.into_raw()], 0);
-            let retained = owned(rt, unsafe { Ref::from_raw(root) }).unwrap().into_raw();
-            dec(root);
+            let root = Obj::ctor(0, [version.erase()], 0);
+            let retained = owned(rt, root.borrow()).unwrap();
+            drop(root);
             rt.host.exts.realizations.end_declaration();
             rt.host.exts.collect_versions();
-            assert_eq!(unsafe { ref_count(state) }, 2);
-            assert_eq!(rt.host.exts.versions[index - 1][&0].0, state);
-            dec(retained);
+            assert_eq!(state.borrow().ref_count(), 2);
+            assert!(rt.host.exts.versions[index - 1][&0].ref_handle().same(state.borrow()));
+            drop(retained);
             rt.host.exts.collect_versions();
             assert!(rt.host.exts.versions[index - 1].is_empty());
-            assert_eq!(unsafe { ref_count(state) }, 1);
-            dec(state);
-            let tasks = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.tasks")).unwrap();
-            let out = rt.call_borrowing(tasks, &[bx(0) as u64]).unwrap();
-            dec(est_value(rt, out as O, "promise semantics").unwrap());
+            assert_eq!(state.borrow().ref_count(), 1);
+            drop(state);
+            let tasks = rt.find_str("Leap.RealizeTests.tasks").unwrap();
+            let out = owned_word(rt.call_borrowing(tasks, &[bx(0) as u64])).unwrap();
+            drop(est_value_obj(rt, out, "promise semantics").unwrap());
             let n = rt.elab().m.n("realizationFixture");
             let ty = rt.elab().m.st().prop();
             let ty = rt.elab().m.st().persist(ty).unwrap();
             rt.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let key = rt.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
             let key_handle = expr(&mut rt.host, key);
-            let key = key_handle.borrow().raw();
+            let key = key_handle.borrow();
             let bootstrap_child = super::super::super::fun(rt, "Leap.RealizeTests.bootstrapChild");
-            let reference = State(rt.call(bootstrap_child, &[bx(0) as u64]).unwrap() as O);
-            drop(lean_rt::prims::sys::swap_ref(rt, reference.0, key_handle.clone().erase()).unwrap());
+            let reference = owned_word(rt.call(bootstrap_child, &[bx(0) as u64])).unwrap();
+            let cell = crate::elab::lean_meta::boundary::io_ref::<Any>(reference.borrow());
+            drop(cell.swap(rt, key_handle.clone()).unwrap());
             // A nonpersistent child was written into a persistent reference during initialization.
-            assert_ne!(unsafe { *cell_val(reference.0) }, key);
-            assert_eq!(unsafe { lean_rt::obj::cell_context(reference.0) }, ESCAPED_CONTEXT);
-            let closed = expr(&mut rt.host, ty).into_raw();
-            let first = mk(0, &[closed], 0);
-            super::super::super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(first) }, Ref::scalar(0)).unwrap();
-            dec(first);
-            inc(key);
-            let reused = mk(0, &[key], 0);
-            assert_eq!(reused, first);
-            assert!(super::super::super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(reused) }, Ref::scalar(0)).is_err());
-            dec(reused);
+            assert!(!cell.get_owned().borrow().same(key));
+            assert_eq!(cell.cell_context(), ESCAPED_CONTEXT);
+            let closed = expr(&mut rt.host, ty);
+            let first = Obj::ctor(0, [closed], 0);
+            super::super::super::handles::make_lasting(&mut rt.host, first.borrow(), Ref::scalar(0)).unwrap();
+            let first_at = first.borrow().addr();
+            drop(first);
+            let reused = Obj::ctor(0, [key.to_owned()], 0);
+            assert_eq!(reused.borrow().addr(), first_at);
+            assert!(super::super::super::handles::make_lasting(&mut rt.host, reused.borrow(), Ref::scalar(0)).is_err());
+            drop(reused);
             // A local handle beside a reference back to its parent requires a copied cyclic graph.
-            unsafe {
-                let reference = alloc_cell(REF, bx(0), bx(0));
-                inc(key);
-                let graph = mk(0, &[reference, key], 0);
-                inc(graph); *cell_val(reference) = graph;
-                let copy = owned(rt, Ref::from_raw(graph)).unwrap().into_raw();
-                assert_ne!(copy, graph);
-                assert_eq!(ctor_get(copy, 0), reference);
-                assert_eq!(*cell_val(reference), copy);
-                assert_ne!(ctor_get(copy, 1), key);
-                let old = *cell_val(reference); *cell_val(reference) = bx(0); dec(old);
-                dec(copy); dec(graph);
-            }
+            let reference = Obj::<lean_rt::view::StRef<Any>>::unattached(Obj::scalar(0));
+            let graph = Obj::ctor(0, [reference.clone().erase(), key.to_owned()], 0);
+            reference.borrow().update_in_place(rt, |_, _| Ok((graph.clone(), ()))).unwrap();
+            let copy = owned(rt, graph.borrow()).unwrap();
+            assert!(!copy.borrow().same(graph.borrow()));
+            assert!(copy.borrow().field(0).same(reference.borrow()));
+            assert!(reference.borrow().get(rt).same(copy.borrow()));
+            assert!(!copy.borrow().field(1).same(key));
+            reference.borrow().update_in_place(rt, |_, _| Ok((Obj::scalar(0), ()))).unwrap();
+            drop((copy, graph));
             let env_root = environment(rt, Name::ANON).unwrap();
-            let env = env_root.0;
+            let env = env_root.ref_handle();
             let auxiliary = rt.elab().m.n("isolatedAuxiliary");
             rt.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
             let cached_index = usize::MAX >> 2;
-            let cached = mk_string("captured extension state");
-            rt.host.exts.base.insert(cached_index, State(cached));
-            let frozen = freeze(rt, crate::elab::lean_meta::boundary::lent(env), false).unwrap().into_raw();
-            let ext = mk(0, &[bx(cached_index)], 0);
+            let cached = Obj::string("captured extension state");
+            let cached_at = cached.borrow().addr();
+            rt.host.exts.base.insert(cached_index, State::from(cached));
+            let frozen = freeze(rt, env, false).unwrap();
+            let ext = Obj::ctor(0, [Obj::scalar(cached_index)], 0);
             let invocation = rt.host.exts.realizations.next_invocation;
-            let version = exts_version(env_exts(crate::elab::lean_meta::boundary::lent(frozen)).unwrap()).unwrap();
-            assert_eq!(super::super::state(rt, crate::elab::lean_meta::boundary::lent(ext), version).unwrap().0, cached);
-            assert_eq!(built_state(rt, crate::elab::lean_meta::boundary::lent(ext), crate::elab::lean_meta::boundary::lent(frozen)).unwrap().unwrap().0, cached);
+            let version = exts_version(env_exts(frozen.borrow()).unwrap()).unwrap();
+            assert_eq!(super::super::state(rt, ext.borrow(), version).unwrap().ref_handle().addr(), cached_at);
+            assert_eq!(built_state(rt, ext.borrow(), frozen.borrow()).unwrap().unwrap().ref_handle().addr(), cached_at);
             {
-                let context = rt.host.exts.realizations.context(scope(crate::elab::lean_meta::boundary::lent(frozen)));
+                let context = rt.host.exts.realizations.context(scope(frozen.borrow()));
                 assert!(context.view.base.ptr_eq(&rt.host.exts.base));
-                install_state(rt, cached_index, State(mk_string("later state")), "test").unwrap();
+                install_state(rt, cached_index, State::from(Obj::string("later state")), "test").unwrap();
                 assert!(!context.view.base.ptr_eq(&rt.host.exts.base));
-                assert_eq!(version_state(rt, version, cached_index), Some(cached));
+                assert_eq!(version_state(rt, version, cached_index).map(|o| o as usize), Some(cached_at));
             }
             assert_eq!(rt.host.exts.realizations.next_invocation, invocation);
-            dec(ext);
-            let auxiliary = lean_name(&mut rt.host, auxiliary);
-            let constant = lookup_constant(rt, crate::elab::lean_meta::boundary::lent(frozen), crate::elab::lean_meta::boundary::lent(auxiliary)).unwrap().unwrap();
+            drop(ext);
+            let auxiliary = super::super::super::syntax::lean_name_owned(&mut rt.host, auxiliary);
+            let auxiliary = auxiliary.borrow().erase();
+            let constant = lookup_constant(rt, frozen.borrow(), auxiliary).unwrap().unwrap();
             assert_eq!(constant.ref_handle().obj_tag(), 0);
             // Ours and the frozen context's kept answer, which a second lookup returns.
-            assert_eq!(unsafe { ref_count(constant.ref_handle().raw()) }, 2);
-            let again = lookup_constant(rt, crate::elab::lean_meta::boundary::lent(frozen), crate::elab::lean_meta::boundary::lent(auxiliary)).unwrap().unwrap();
-            assert_eq!(again.0, constant.0);
+            assert_eq!(constant.ref_handle().ref_count(), 2);
+            let again = lookup_constant(rt, frozen.borrow(), auxiliary).unwrap().unwrap();
+            assert!(again.ref_handle().same(constant.ref_handle()));
             drop(again);
-            let map = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
-            let from_map = constants_find(rt, crate::elab::lean_meta::boundary::lent(map), crate::elab::lean_meta::boundary::lent(auxiliary)).unwrap().unwrap();
+            let map = frozen.borrow().field(0).field(0).field(0);
+            let from_map = constants_find(rt, map, auxiliary).unwrap().unwrap();
             assert_eq!(from_map.ref_handle().obj_tag(), 0);
-            assert_eq!(unsafe { ref_count(from_map.ref_handle().raw()) }, 1);
+            assert_eq!(from_map.ref_handle().ref_count(), 1);
             drop(constant);
             drop(from_map);
-            let temporary = mk_string("isolated constant cache");
-            inc(temporary);
-            with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
-                assert!(rt.host.exts.consts.insert(u32::MAX, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, State(temporary))).is_none());
+            let id = scope(frozen.borrow());
+            let temporary = Obj::string("isolated constant cache");
+            with_scope(rt, id, |rt| {
+                let version = (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, State::of(temporary.borrow()));
+                assert!(rt.host.exts.consts.insert(u32::MAX, version).is_none());
                 Ok(())
             }).unwrap();
-            assert_eq!(unsafe { ref_count(temporary) }, 1);
-            dec(temporary);
-            let state = mk_string("isolated extension state");
-            let descriptor = mk_string("isolated extension descriptor");
-            inc(state);
-            inc(descriptor);
-            let retained = with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
-                assert!(rt.host.exts.base.insert(usize::MAX, State(state)).is_none());
-                assert!(rt.host.exts.applied.insert(usize::MAX, (State(descriptor), 0)).is_none());
-                Ok(State::retain(state))
+            assert_eq!(temporary.borrow().ref_count(), 1);
+            drop(temporary);
+            let state = Obj::string("isolated extension state");
+            let descriptor = Obj::string("isolated extension descriptor");
+            let retained = with_scope(rt, id, |rt| {
+                assert!(rt.host.exts.base.insert(usize::MAX, State::of(state.borrow())).is_none());
+                assert!(rt.host.exts.applied.insert(usize::MAX, (State::of(descriptor.borrow()), 0)).is_none());
+                Ok(State::of(state.borrow()))
             }).unwrap();
-            assert_eq!(unsafe { ref_count(state) }, 2);
-            assert_eq!(unsafe { ref_count(descriptor) }, 1);
+            assert_eq!(state.borrow().ref_count(), 2);
+            assert_eq!(descriptor.borrow().ref_count(), 1);
             drop(retained);
-            assert_eq!(unsafe { ref_count(state) }, 1);
-            dec(state);
-            dec(descriptor);
-            let borrowed = mk_string("isolated built-state lookup");
-            inc(borrowed);
+            assert_eq!(state.borrow().ref_count(), 1);
+            drop((state, descriptor));
+            let borrowed = Obj::string("isolated built-state lookup");
             let index = usize::MAX >> 1;
-            let ext = mk(0, &[bx(index)], 0);
-            let retained = with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
-                assert!(rt.host.exts.base.insert(index, State(borrowed)).is_none());
-                Ok(built_state(rt, crate::elab::lean_meta::boundary::lent(ext), crate::elab::lean_meta::boundary::lent(frozen))?.unwrap())
+            let ext = Obj::ctor(0, [Obj::scalar(index)], 0);
+            let retained = with_scope(rt, id, |rt| {
+                assert!(rt.host.exts.base.insert(index, State::of(borrowed.borrow())).is_none());
+                Ok(built_state(rt, ext.borrow(), frozen.borrow())?.unwrap())
             }).unwrap();
-            assert_eq!(unsafe { ref_count(borrowed) }, 2);
+            assert_eq!(borrowed.borrow().ref_count(), 2);
             drop(retained);
-            assert_eq!(unsafe { ref_count(borrowed) }, 1);
-            dec(borrowed);
-            dec(ext);
-            let discarded = mk_string("failed realization extension state");
-            inc(discarded);
-            let result: R<()> = with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
-                assert!(rt.host.exts.base.insert(usize::MAX, State(discarded)).is_none());
+            assert_eq!(borrowed.borrow().ref_count(), 1);
+            drop((borrowed, ext));
+            let discarded = Obj::string("failed realization extension state");
+            let result: R<()> = with_scope(rt, id, |rt| {
+                assert!(rt.host.exts.base.insert(usize::MAX, State::of(discarded.borrow())).is_none());
                 trap("realization fixture failure")
             });
             assert!(result.is_err());
-            assert_eq!(unsafe { ref_count(discarded) }, 1);
-            dec(discarded);
-            let id = scope(crate::elab::lean_meta::boundary::lent(frozen));
-            let branch = rt.host.exts.push_version(Default::default(), id).into_raw();
-            let constants = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
-            inc(constants);
-            let root = mk(0, &[constants], 0);
-            drop(owned(rt, unsafe { Ref::from_raw(root) }).unwrap());
-            dec(root);
-            dec(frozen);
+            assert_eq!(discarded.borrow().ref_count(), 1);
+            drop(discarded);
+            let branch = rt.host.exts.push_version(Default::default(), id);
+            let root = Obj::ctor(0, [frozen.borrow().field(0).field(0).field(0).to_owned()], 0);
+            drop(owned(rt, root.borrow()).unwrap());
+            drop((root, frozen));
             rt.host.exts.forget_file_terms();
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_some());
-            dec(branch);
+            drop(branch);
             rt.host.exts.forget_file_terms();
             // The index of published immutable graphs keeps the converted root, and the branch's extension states its
             // context, until they are swept: the module's end releases what only the index holds, and the declaration's
@@ -1257,12 +1250,12 @@ mod tests {
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_none());
             rt.host.exts.realizations.forget_imported();
             rt.host.exts.forget_terms();
-            let held = State(freeze(rt, crate::elab::lean_meta::boundary::lent(env), false).unwrap().into_raw());
+            let held = State::from(freeze(rt, env, false).unwrap());
             let held_id = scope(held.ref_handle());
             let held_context = rt.host.exts.realizations.context(held_id);
             let slots = rt.host.exts.realizations.contexts.len();
             for _ in 0..8 {
-                let temporary = State(freeze(rt, crate::elab::lean_meta::boundary::lent(env), false).unwrap().into_raw());
+                let temporary = State::from(freeze(rt, env, false).unwrap());
                 let temporary_id = scope(temporary.ref_handle());
                 assert_ne!(temporary_id, held_id);
                 let context = rt.host.exts.realizations.context(temporary_id);
@@ -1278,54 +1271,53 @@ mod tests {
             drop(held_context);
             drop(held);
             rt.host.exts.forget_terms();
-            let cell = unsafe { alloc_cell(REF, bx(0), bx(0)) };
-            let (_, immutable) = owned_state(rt, cell).unwrap();
+            let cell = Obj::<lean_rt::view::StRef<Any>>::unattached(Obj::scalar(0)).erase();
+            let (copy, immutable) = owned_state(rt, cell.borrow()).unwrap();
             assert!(!immutable);
-            dec(cell);
-            dec(cell);
-            let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.asyncExtensions")).unwrap();
-            let branch = rt.call_borrowing(f, &[env as u64, bx(0) as u64]).unwrap() as O;
-            let completed = State::from(completed_environment(rt, crate::elab::lean_meta::boundary::lent(env), crate::elab::lean_meta::boundary::lent(branch)).unwrap());
-            let indices = changed_plain_extensions(rt, crate::elab::lean_meta::boundary::lent(env), completed.ref_handle()).unwrap();
+            drop((copy, cell));
+            let f = rt.find_str("Leap.RealizeTests.asyncExtensions").unwrap();
+            let branch = owned_word(rt.call_borrowing(f, &[env.word(), bx(0) as u64])).unwrap();
+            let completed = State::from(completed_environment(rt, env, branch.borrow()).unwrap());
+            let indices = changed_plain_extensions(rt, env, completed.ref_handle()).unwrap();
             assert_eq!(indices.len(), 2);
             carry(rt, completed.ref_handle(), &indices).unwrap();
-            let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.checkAsyncExtensions")).unwrap();
-            let out = rt.call_borrowing(f, &[env as u64, bx(0) as u64]).unwrap();
-            dec(est_value(rt, out as O, "completed command extensions").unwrap());
-            dec(branch);
-            drop(completed);
+            let f = rt.find_str("Leap.RealizeTests.checkAsyncExtensions").unwrap();
+            let out = owned_word(rt.call_borrowing(f, &[env.word(), bx(0) as u64])).unwrap();
+            drop(est_value_obj(rt, out, "completed command extensions").unwrap());
+            drop((branch, completed));
             rt.host.exts.base.clear();
-            let name = lean_name(&mut rt.host, n);
-            let first = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.first")).unwrap();
-            let args = [env as u64, name as u64, key as u64, bx(0) as u64];
-            let out = rt.call_borrowing(first, &args).unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames())) as O;
-            let out = est_value(rt, out, "realization first phase").unwrap();
-            let retained = owned(rt, unsafe { Ref::from_raw(out) }).unwrap().into_raw();
-            dec(out);
+            let name = super::super::super::syntax::lean_name_owned(&mut rt.host, n);
+            let name = name.borrow().word();
+            let first = rt.find_str("Leap.RealizeTests.first").unwrap();
+            let args = [env.word(), name, key.word(), bx(0) as u64];
+            let out = owned_word(rt.call_borrowing(first, &args)).unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
+            let out = est_value_obj(rt, out, "realization first phase").unwrap();
+            let retained = owned(rt, out.borrow()).unwrap();
+            drop(out);
             rt.host.hs.end_declaration();
             rt.host.sync.end_declaration();
             rt.host.exts.end_declaration();
             rt.elab().m.reset();
             drop(super::super::super::state::initial(rt, &[]).unwrap());
-            let (env, key, result, level) = unsafe {
-                let tail = ctor_get(retained, 1);
-                let result = ctor_get(tail, 1);
-                (ctor_get(retained, 0), ctor_get(tail, 0), ctor_get(result, 0), ctor_get(result, 1))
+            let (env, key, result, level) = {
+                let retained = retained.borrow();
+                let tail = retained.field(1);
+                let result = tail.field(1);
+                (retained.field(0).word(), tail.field(0).word(), result.field(0).word(), result.field(1).word())
             };
-            let second = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.second")).unwrap();
-            let args = [env as u64, name as u64, key as u64, result as u64, level as u64, bx(0) as u64];
-            let out = rt.call_borrowing(second, &args).unwrap() as O;
-            let out = est_value(rt, out, "realization second phase").unwrap();
-            dec(out);
+            let second = rt.find_str("Leap.RealizeTests.second").unwrap();
+            let args = [env, name, key, result, level, bx(0) as u64];
+            let out = owned_word(rt.call_borrowing(second, &args)).unwrap();
+            drop(est_value_obj(rt, out, "realization second phase").unwrap());
             rt.host.hs.end_declaration();
             rt.host.sync.end_declaration();
             rt.host.exts.end_declaration();
             rt.elab().m.reset();
             drop(super::super::super::state::initial(rt, &[]).unwrap());
-            let third = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.third")).unwrap();
-            let out = rt.call_borrowing(third, &[env as u64, name as u64, key as u64, bx(0) as u64]).unwrap() as O;
-            dec(est_value(rt, out, "late mutable realization result").unwrap());
-            dec(retained);
+            let third = rt.find_str("Leap.RealizeTests.third").unwrap();
+            let out = owned_word(rt.call_borrowing(third, &[env, name, key, bx(0) as u64])).unwrap();
+            drop(est_value_obj(rt, out, "late mutable realization result").unwrap());
+            drop(retained);
             let dir = std::env::temp_dir().join(format!("leap-realization-imports-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("modules.txt"), "RealizeTests\nSource\n").unwrap();
@@ -1344,15 +1336,13 @@ mod tests {
             let module = e.module;
             enter_module(rt, &[("RealizeTests".into(), true), ("Source".into(), true)], &[("RealizeTests".into(), true)], |_| true);
             let env_root = environment(rt, module).unwrap();
-            let env = env_root.0;
-            let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.imported")).unwrap();
-            let out = rt.call_borrowing(f, &[env as u64, name as u64, bx(0) as u64])
-                .unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
-            dec(est_value(rt, out as O, "imported realizations").unwrap());
-            let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.importedBranch")).unwrap();
-            let out = rt.call_borrowing(f, &[env as u64, bx(0) as u64])
-                .unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
-            dec(est_value(rt, out as O, "imported environment branches").unwrap());
+            let env = env_root.ref_handle().word();
+            let f = rt.find_str("Leap.RealizeTests.imported").unwrap();
+            let out = owned_word(rt.call_borrowing(f, &[env, name, bx(0) as u64])).unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
+            drop(est_value_obj(rt, out, "imported realizations").unwrap());
+            let f = rt.find_str("Leap.RealizeTests.importedBranch").unwrap();
+            let out = owned_word(rt.call_borrowing(f, &[env, bx(0) as u64])).unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
+            drop(est_value_obj(rt, out, "imported environment branches").unwrap());
             std::fs::remove_dir_all(dir).unwrap();
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();

@@ -184,7 +184,7 @@ pub(in crate::elab::lean_meta) fn warm_parser_prefix<C: Core>(rt: &mut Rt<H<C>>,
     roots.push(state);
     for o in &roots { o.ref_handle().lasting(); }
     for o in roots {
-        drop(State(realize::imported_state(rt, &o, bx(0))?));
+        drop(realize::imported_state(rt, o.ref_handle(), Ref::scalar(0))?);
     }
     Ok(())
 }

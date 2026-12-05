@@ -454,6 +454,14 @@ impl<'a, T> Ref<'a, StRef<T>> {
         }
     }
 
+    /// The native context the cell belongs to ([`crate::interp::Host::cell_context`]).
+    pub fn cell_context(self) -> usize {
+        let cell = self.raw();
+        assert!(!is_scalar(cell), "a cell view of another value");
+        // SAFETY: a cell's context word.
+        unsafe { cell_context(cell) }
+    }
+
     /// Replace the cell's value, taking ownership of the reference the cell held.
     #[inline(always)]
     pub fn swap<H: Host>(self, rt: &mut Rt<H>, value: Obj<T>) -> R<Obj<T>> {

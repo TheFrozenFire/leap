@@ -1614,11 +1614,10 @@ pub(super) fn own_diagnostic_environment<C: Core>(
         base.owned.clone()
     } else {
         let previous = rt.host.exts.diagnostic_env.as_ref().map(|base| base.owned.clone());
-        let value = match previous {
-            Some(previous) => realize::updated_state(rt, current.env.0, previous.0)?.0,
-            None => retain_value(rt, current.env.ref_handle())?.into_raw(),
-        };
-        let owned = State(value);
+        let owned = State::from(match previous {
+            Some(previous) => realize::updated_state(rt, current.env.ref_handle(), previous.ref_handle())?.0,
+            None => retain_value(rt, current.env.ref_handle())?,
+        });
         rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current.env), owned: owned.clone(), extensions: None });
         owned
     };
@@ -1636,7 +1635,7 @@ pub(super) fn own_diagnostic_environment<C: Core>(
                 let (caught_up, marks) = caught_up_pins(rt, &pinned)?;
                 let extensions = rt.host.exts.push_marked_version(caught_up, 0, marks);
                 let environment = State::from(with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), base.ref_handle(), |kernel| replace_field(kernel, 3, extensions)));
-                let environment = State(realize::updated_state(rt, environment.0, base.0)?.0);
+                let environment = State::from(realize::updated_state(rt, environment.ref_handle(), base.ref_handle())?.0);
                 rt.host.exts.diagnostic_env.as_mut().expect("owned diagnostic base").extensions = Some((states, environment.clone()));
                 environment
             }
@@ -1683,7 +1682,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
         }
     }
     // The new wrapper shares the already-owned environment fields and extension roots.
-    Ok(State(realize::updated_state(rt, env.0, base.0)?.0))
+    Ok(State::from(realize::updated_state(rt, env.ref_handle(), base.ref_handle())?.0))
 }
 
 /// Lean's `Import`.
@@ -1887,7 +1886,7 @@ impl ImportState {
                 }
             })
             .and_then(|layer| rt.host.exts.dependency_state_get((layer, index)));
-        let published = realize::imported_state(rt, &payload, previous.as_ref().map_or(bx(0), |s| s.0))?;
+        let published = realize::imported_state(rt, payload.ref_handle(), previous.as_ref().map_or(Ref::scalar(0), |s| s.ref_handle()))?;
         if let Some(layer) = scoped_layer {
             if rt.host.exts.lane_mode {
                 rt.host.exts.lane_published_layer.insert(index, layer);
@@ -1896,8 +1895,8 @@ impl ImportState {
             }
         }
         Ok(match entries {
-            Some(entries) => State::from(Obj::ctor(0, [entries.into_obj(), State(published).into_obj()], 0)),
-            None => State(published),
+            Some(entries) => State::from(Obj::ctor(0, [entries.into_obj(), published], 0)),
+            None => State::from(published),
         })
     }
 }
@@ -4947,10 +4946,10 @@ fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State, path: &
         return Ok(input);
     }
     let prior = rt.host.exts.base.get(&index).cloned();
-    let previous = prior.as_ref().map_or(bx(0), |s| s.0);
-    let state = super::meters::publication(index, path, || realize::updated_state(rt, input.0, previous),
-        |r| r.as_ref().is_ok_and(|(o, _)| *o == input.0))?.0;
-    let state = State(state);
+    let previous = prior.as_ref().map_or(Ref::scalar(0), |s| s.ref_handle());
+    let state = super::meters::publication(index, path, || realize::updated_state(rt, input.ref_handle(), previous),
+        |r| r.as_ref().is_ok_and(|(o, _)| o.borrow().same(input.ref_handle())))?.0;
+    let state = State::from(state);
     rt.host.exts.base.insert(index, state.clone());
     Ok(state)
 }

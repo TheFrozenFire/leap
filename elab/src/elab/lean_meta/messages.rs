@@ -994,7 +994,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
     let environment = logging_environment(rt);
     for i in shared..sequence::len(log.0)? {
         let message = sequence::message(log.0, i)?;
-        let kept = env::State(env::publish_value(rt, message)?);
+        let kept = env::State::from(env::publish_value(rt, super::boundary::lent(message))?);
         if kept.0 != message {
             let index = env::State(lean_rt::prims::num::mk_nat_u64(i as u64));
             log = env::State(rt.call_borrowing(rt.host.fns.messages.set, &[log.0 as u64, index.0 as u64, kept.0 as u64])? as O);
