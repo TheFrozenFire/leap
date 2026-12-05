@@ -221,7 +221,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
     have he3 : input3.env = inp.env := by rw [shape]; exact he2
     have ht3 : input3.t = inp.t := by rw [shape]; exact ht2
     have hc3 : input3.checks = inp.checks := by rw [shape]; exact hc2
-    simp only [Aeneas.Std.uncurry_apply_pair, lift, alloc.sync.Arc.deref, bind_ok] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨⟨r2, t2⟩, hval, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases r2 with
