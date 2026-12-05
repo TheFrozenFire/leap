@@ -40,7 +40,8 @@ theorem encoder_section_declaration_miss {e e' : parse.artifact.arena.Encoder} {
       (encoderGet e.import_slots dep = ok (some ref.slot) ∧ e'.imported = e.imported ∨
         encoderGet e.import_slots dep = ok none ∧
         parse.artifact.wire.index32 e.imported.len = ok (.Ok ref.slot) ∧
-        e'.imported.val = e.imported.val ++ [installed]) := by
+        e'.imported.val = e.imported.val ++ [installed]) ∧
+      e' = { e with declarations := e'.declarations, imported := e'.imported, import_slots := e'.import_slots } := by
   unfold parse.artifact.arena.Encoder.declaration at h
   unfold encoderGet at miss
   rw [miss, bind_ok, sectionMode] at h
@@ -59,7 +60,8 @@ theorem encoder_section_declaration_miss {e e' : parse.artifact.arena.Encoder} {
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨hRef, hState⟩ := Prod.mk.inj (Result.ok_injective h)
       cases core.result.Result.Ok.inj hRef
-      exact ⟨dep, installed, hDep, .inl ⟨hSlot, by cases hState; rfl⟩⟩
+      cases hState
+      exact ⟨dep, installed, hDep, .inl ⟨hSlot, rfl⟩, by rw [sectionMode]⟩
     | none =>
       obtain ⟨ordinal, hOrdinal, h⟩ := bind_eq_ok h
       cases ordinal with
@@ -71,6 +73,24 @@ theorem encoder_section_declaration_miss {e e' : parse.artifact.arena.Encoder} {
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨hRef, hState⟩ := Prod.mk.inj (Result.ok_injective h)
         cases core.result.Result.Ok.inj hRef
-        exact ⟨dep, installed, hDep, .inr ⟨hSlot, hOrdinal, by cases hState; exact vec_push_val hImports⟩⟩
+        cases hState
+        exact ⟨dep, installed, hDep, .inr ⟨hSlot, hOrdinal, vec_push_val hImports⟩, by rw [sectionMode]⟩
+
+/-- Section declaration operands leave the three syntax tables and source input unchanged. -/
+theorem encoder_section_declaration_frame {e e' : parse.artifact.arena.Encoder} {key : U32}
+    {ref : parse.artifact.wire.Row} (sectionMode : e.addresses = none)
+    (call : e.declaration key = ok (.Ok ref, e')) :
+    e' = { e with
+      declarations := e'.declarations, imported := e'.imported, import_slots := e'.import_slots } := by
+  have observed := call
+  unfold parse.artifact.arena.Encoder.declaration at observed
+  obtain ⟨hit, selected, _⟩ := bind_eq_ok observed
+  cases hit with
+  | none =>
+    obtain ⟨_, _, _, _, frame⟩ := encoder_section_declaration_miss selected sectionMode call
+    exact frame
+  | some old =>
+    obtain ⟨_, rfl⟩ := encoder_declaration_hit selected call
+    rfl
 
 end Layered.Check.ModuleCodec

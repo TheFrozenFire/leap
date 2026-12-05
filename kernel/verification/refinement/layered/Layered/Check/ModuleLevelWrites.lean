@@ -267,14 +267,17 @@ theorem level_write_steps {before final : Encoder} {root : U32} {row : Row}
 /-- Universe row writes preserve the sender input and the term payload. -/
 theorem LevelWriteSteps.term_frame {before final : Encoder}
     (steps : LevelWriteSteps before final) :
-    final.input = before.input ∧ final.terms = before.terms := by
+    final.input = before.input ∧ final.terms = before.terms ∧
+      final.rows.terms = before.rows.terms ∧ final.addresses = before.addresses := by
   induction steps with
-  | nil => exact ⟨rfl, rfl⟩
+  | nil => exact ⟨rfl, rfl, rfl, rfl⟩
   | cons _ _ fields _ _ _ _ _ _ ih =>
     cases fields with
     | param encoded _ _ =>
       obtain ⟨names, _, _⟩ := name_write_steps encoded
-      exact ⟨ih.1.trans names.term_frame.1, ih.2.trans names.term_frame.2.1⟩
+      have frame := names.term_frame
+      exact ⟨ih.1.trans frame.1, ih.2.1.trans frame.2.1, ih.2.2.1.trans frame.2.2.1,
+        ih.2.2.2.trans frame.2.2.2.2.2.2⟩
     | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact ih
 
 /-- Every saved level ID selects the original handle in the level table, and
