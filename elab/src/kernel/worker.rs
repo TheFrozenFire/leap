@@ -2321,8 +2321,9 @@ fn write_bootstrap_image_bounded(
             replay_bootstrap_sections(&mut kernel, &sections[start..])?;
             return save(&kernel, path, sections.len());
         }
-        // Fill the later batches so the first checkpoint copies the shortest prefix that fits the budget.
-        let first = (remaining - 1) % replay_bytes + 1;
+        // Divide the remaining bytes among the fewest batches that fit the budget before rounding to module boundaries.
+        let batches = remaining.div_ceil(replay_bytes);
+        let first = remaining.div_ceil(batches);
         let mut bytes = 0;
         let end = (start..sections.len()).find_map(|k| {
             bytes += sections[k].1.len;

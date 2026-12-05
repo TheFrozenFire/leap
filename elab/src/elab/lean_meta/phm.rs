@@ -149,11 +149,17 @@ fn unary<'a, K, V>(node: Ref<'a, PhmNode<K, V>>) -> Option<(Ref<'a, K>, Ref<'a, 
     }
 }
 
-/// Whether the map has no entries.
+/// Whether the map has no entries, stopping at the first one found: a non-empty map is decided along one path. (A
+/// node can be left empty under a reference by erasure, so a reference alone does not mean an entry.)
 pub fn phm_empty<K, V>(n: Ref<PhmNode<K, V>>) -> bool {
-    let mut v = Vec::new();
-    phm_all(n, &mut v);
-    v.is_empty()
+    match n.view() {
+        PhmNodeView::Entries(e) => e.es().iter().all(|entry| match entry.view() {
+            PhmEntryView::Null => true,
+            PhmEntryView::Entry(_) => false,
+            PhmEntryView::Ref(r) => phm_empty(r.node()),
+        }),
+        PhmNodeView::Collision(c) => c.ks().is_empty(),
+    }
 }
 
 /// The map's entries, in Lean's order of nodes.
