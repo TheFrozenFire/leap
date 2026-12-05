@@ -78,6 +78,19 @@ inductive SourceAt (C : CaptureData Nat) (O : Origins Nat) (σ₀ : ModuleCut Na
       OriginEmbedding id O (O.home₁ (O.orgRec x)) (σ₀.push x) φ →
       ItemReads C O φ (O.home₀ (O.orgRec x)) (O.homeItem (O.orgRec x)) σ₀ x → SourceAt C O σ₀ x
 
+/-- The selected history obtains the source reads from the transport witness
+of the actual push. -/
+def SourceAt.ofTransportReady {D : TDiagramM} {C : CaptureData Nat} {O : Origins Nat}
+    {σ₀ : ModuleCut Nat} {x : ModuleItem Nat} {hσ : D.inDom σ₀}
+    (ready : TransportReady D C O σ₀ x hσ) : SourceAt C O σ₀ x :=
+  .placed ready.φ ready.embed
+    { place := ready.place
+      reloc := ready.reloc
+      rel := ready.rel
+      refs := ready.refs
+      capPlaced := ready.capPlaced
+      axiomSites := ready.axiomSites }
+
 /-- The encoding's companion of a virtual push `v₀.push y` relocating the source push `σ₀.push x`
 under `place`: the same origin record, the item reads and the parameters of the new rows. -/
 structure Companion (C : CaptureData Nat) (O : Origins Nat) (place : Placement → Placement)
