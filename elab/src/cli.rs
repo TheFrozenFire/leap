@@ -3567,11 +3567,15 @@ const LEAP_SERVER: &str = include_str!("../lean-meta/LeapServer.lean");
 /// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`),
 /// emitting a progress line when the one-time build is needed.
 pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn FnMut(&str)) -> PathBuf {
-    if !program_set_cached(base, "lsp-server", LEAP_SERVER) {
+    let cached = program_set_cached(base, "lsp-server", LEAP_SERVER);
+    crate::build::lsp_env::lsp_phase(if cached { "server set: cached check (hit)" } else { "server set: cached check (miss)" });
+    if !cached {
         on_progress("Preparing language server runtime (one-time)...");
     }
     let on = ("LEAP_TOOLCHAIN", base.display().to_string());
-    program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on])
+    let r = program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on]);
+    crate::build::lsp_env::lsp_phase("server set: program_set");
+    r
 }
 
 thread_local! {
@@ -4649,6 +4653,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         .ok()
         .map(module_of)
         .filter(|m| !m.is_empty());
+    crate::build::lsp_env::lsp_phase("setup: toolchain and workspace");
     let plan = match try_workspace_plan_with_progress(&ws, &[], on_progress) {
         Ok(p) => {
             let file_canon = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
@@ -4681,6 +4686,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         }
     };
 
+    crate::build::lsp_env::lsp_phase("setup: workspace plan");
     let file_canon = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
     let settings_map = plan.settings();
     let plan_mod = plan.modules.iter().find(|m| {
@@ -4732,6 +4738,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         }
     }
 
+    crate::build::lsp_env::lsp_phase("setup: import closure");
     let ws_set = ws.set();
     let mut dep_build_error: Option<String> = None;
     let set_dir = if needed_ws_imports.is_empty() {
@@ -4788,6 +4795,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         }
     };
 
+    crate::build::lsp_env::lsp_phase("setup: dependency set");
     let plan_path = ws.state.join("plan.json");
     let natives: Vec<(String, String)> = if ws.state.join("natives.json").is_file() {
         plan.native_files(&plan_path)
@@ -4798,6 +4806,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         Vec::new()
     };
 
+    crate::build::lsp_env::lsp_phase("setup: natives");
     let src_search_path = plan_src_search_path(Some(&plan));
     let workspace_modules: Vec<crate::lsp::refs::WorkspaceModuleInfo> = plan
         .modules
