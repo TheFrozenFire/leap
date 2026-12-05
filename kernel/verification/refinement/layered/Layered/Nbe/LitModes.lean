@@ -183,4 +183,84 @@ def LitOutputs (W : World) (g : LitGate) : Form → Prop
   | .projFields _ _ _ _ _ _ R => LitVal W g R
   | .checkValue .. => True
 
+section Lemmas
+variable {W : World} {g : LitGate}
+
+theorem litCells_iff : ∀ {cs : List (Option CVal)}, LitCells W g cs ↔ ∀ (i : Nat) (a : CVal), (cs[i]?).join = some a → LitVal W g a
+  | [] => by simp [LitCells]
+  | none :: cs => by
+    rw [LitCells, litCells_iff]
+    constructor
+    · intro h i a hi
+      cases i with
+      | zero => simp at hi
+      | succ i => exact h i a (by simpa using hi)
+    · intro h i a hi
+      exact h (i + 1) a (by simpa using hi)
+  | some x :: cs => by
+    rw [LitCells, litCells_iff]
+    constructor
+    · rintro ⟨hx, h⟩ i a hi
+      cases i with
+      | zero => simp at hi; exact hi ▸ hx
+      | succ i => exact h i a (by simpa using hi)
+    · intro h
+      exact ⟨h 0 x (by simp), fun i a hi => h (i + 1) a (by simpa using hi)⟩
+
+theorem litEnv_iff {σ : CEnv} : LitEnv W g σ ↔ ∀ i a, σ.cell i = some a → LitVal W g a := by
+  cases σ with
+  | mk s cs => rw [LitEnv, litCells_iff]; rfl
+
+theorem LitEnv.cell {σ : CEnv} {i : Nat} {a : CVal} (h : LitEnv W g σ) (hc : σ.cell i = some a) : LitVal W g a :=
+  litEnv_iff.mp h i a hc
+
+theorem LitEnv.push {σ : CEnv} {a : CVal} (h : LitEnv W g σ) (ha : LitVal W g a) : LitEnv W g (σ.push a) := by
+  rw [litEnv_iff] at h ⊢
+  intro i x hx
+  cases i with
+  | zero => simp at hx; exact hx ▸ ha
+  | succ i => exact h i x (by simpa using hx)
+
+theorem LitEnv.restricts {σ σ' : CEnv} (h : LitEnv W g σ) (hr : σ'.Restricts σ) : LitEnv W g σ' := by
+  rw [litEnv_iff] at h ⊢
+  exact fun i x hx => h i x (hr.2 i x hx)
+
+theorem litEnv_empty : LitEnv W g CEnv.empty := by simp [CEnv.empty, LitEnv, LitCells]
+
+theorem litSpine_iff : ∀ {xs : List CVal}, LitSpine W g xs ↔ ∀ x ∈ xs, LitVal W g x
+  | [] => by simp [LitSpine]
+  | x :: xs => by rw [LitSpine, litSpine_iff]; simp
+
+theorem LitTerm.app {e f a : Std.U32} (h : W.node e = some (.App f a)) (hl : LitTerm W g e) :
+    LitTerm W g f ∧ LitTerm W g a :=
+  ⟨fun h' => hl (.appL h h'), fun h' => hl (.appR h h')⟩
+
+theorem LitTerm.lam {e d b : Std.U32} (h : W.node e = some (.Lam d b)) (hl : LitTerm W g e) :
+    LitTerm W g d ∧ LitTerm W g b :=
+  ⟨fun h' => hl (.lamDom h h'), fun h' => hl (.lamBody h h')⟩
+
+theorem LitTerm.pi {e d b : Std.U32} (h : W.node e = some (.Pi d b)) (hl : LitTerm W g e) :
+    LitTerm W g d ∧ LitTerm W g b :=
+  ⟨fun h' => hl (.piDom h h'), fun h' => hl (.piBody h h')⟩
+
+theorem LitTerm.letE {e t v b : Std.U32} (h : W.node e = some (.Let t v b)) (hl : LitTerm W g e) :
+    LitTerm W g t ∧ LitTerm W g v ∧ LitTerm W g b :=
+  ⟨fun h' => hl (.letTy h h'), fun h' => hl (.letVal h h'), fun h' => hl (.letBody h h')⟩
+
+theorem LitTerm.proj {e s : Std.U32} {n i : Std.U32} (h : W.node e = some (.Proj n i s)) (hl : LitTerm W g e) :
+    LitTerm W g s :=
+  fun h' => hl (.projRecv h h')
+
+theorem LitTerm.nat {e : Std.U32} {k : alloc.sync.Arc num_bigint.biguint.BigUint} (h : W.node e = some (.Nat k)) (hl : LitTerm W g e) : g.nat = false := by
+  cases hg : g.nat
+  · rfl
+  · exact absurd (.nat hg h) hl
+
+theorem LitTerm.str {e : Std.U32} {s : alloc.sync.Arc String} (h : W.node e = some (.Str s)) (hl : LitTerm W g e) : g.str = false := by
+  cases hg : g.str
+  · rfl
+  · exact absurd (.str hg h) hl
+
+end Lemmas
+
 end Layered.Nbe
