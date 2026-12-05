@@ -35,16 +35,18 @@ The proofs of section 4 are those of Metalean's verified accelerations, which th
 Fix `ζ : Sigs`, `E : Env ζ` with `EnvWF E`. Write `E ⊢₀ a ≡ b : t` for `E[(.nil : Ctx ζ 0 0 0)] ⊢ a ≡ b : t` and `E ⊢₀ a : t` for its diagonal. A head is a closed expression `Expr ζ 0 0`. `ap f [a₁, …, aₖ]` is the left-nested application.
 
 ```lean
+def numeral (zero succ : Expr ζ 0 0) : Nat → Expr ζ 0 0
+  | 0 => zero
+  | k + 1 => .app succ (numeral zero succ k)
+
 /-- `Nat`, `Nat.zero` and `Nat.succ` as closed heads, with every numeral typed. -/
 structure Peano (E : Env ζ) where
   nat : Expr ζ 0 0
   zero : Expr ζ 0 0
   succ : Expr ζ 0 0
-  lit_ty : ∀ k, E ⊢₀ lit k : nat   -- with `lit` below
+  lit_ty : ∀ k, E ⊢₀ numeral zero succ k : nat
 
-def Peano.lit (P : Peano E) : Nat → Expr ζ 0 0
-  | 0 => P.zero
-  | k + 1 => .app P.succ (P.lit k)
+def Peano.lit (P : Peano E) (k : Nat) : Expr ζ 0 0 := numeral P.zero P.succ k
 
 /-- `Bool` and its two literals as closed heads. -/
 structure Bools (E : Env ζ) where
@@ -61,7 +63,7 @@ def BoolEq (P : Peano E) (Bl : Bools E) (op : Expr ζ 0 0) (f : Nat → Nat → 
   ∀ a b, E ⊢₀ ap op [P.lit a, P.lit b] ≡ Bl.lit (f a b) : Bl.bool
 ```
 
-`Peano.lit` is `litN E B` whenever `litC E B \`Nat.zero [] = some P.zero` and `litC E B \`Nat.succ [] = some P.succ`, by unfolding `litN` (E/Syntax:524-530); the two are syntactically equal, no conversion. `lit_ty` is a field and is not derived from schemas: the consumer has it from `WorldAgreesC.reservedBuiltins` (MO:890-893).
+`Peano.lit` is `litN E B` whenever `litC E B \`Nat.zero [] = some P.zero` and `litC E B \`Nat.succ [] = some P.succ`, by unfolding `litN` (E/Syntax:524-530); the two are syntactically equal, no conversion. `lit_ty` is a field and is not derived from schemas. Its source is the reserved-`Nat` clause (the first conjunct of `reservedBuiltins`, MO:890-893), which is conditional on a resolved safe `Nat`; a `Peano` therefore exists only where an operation is authorized, and section 4.4 asks for it there and nowhere else.
 
 The function computed by an operation: `natFn : nbe.NatOp → Option (Nat → Nat → Nat)` is `Nat.add`, `Nat.sub`, `Nat.mul`, `Nat.pow`, `(· / ·)`, `(· % ·)`, `Nat.gcd`, `(· &&& ·)`, `(· ||| ·)`, `(· ^^^ ·)`, `(· <<< ·)`, `(· >>> ·)` on the twelve numeric constructors and `none` on `.Beq`, `.Ble`; `boolFn` is `(· == ·)` on `.Beq`, `decide (· ≤ ·)` on `.Ble` and `none` elsewhere. These are the right-hand sides of `NativeResult` (Judgments:323-342).
 
@@ -222,44 +224,58 @@ The premises of each constructor are the schemas the verifier checks for that op
 **F (`nativeField_of_verified`).**
 
 ```lean
-theorem nativeField_of_verified {W : World} {pre} {B : BindingTable E pre}
-    (P : Peano E) (Bl : Option (Bools E))
-    (hz : litC E B `Nat.zero [] = some P.zero) (hs : litC E B `Nat.succ [] = some P.succ)
-    (hb : ∀ Bo, Bl = some Bo →
+/-- What one authorized operation supplies: its own Peano system, the reading of its numerals and
+boolean results in this table, and its verified head. -/
+def OpReceipt (W : World) (E : Env ζ) {pre} (B : BindingTable E pre) (op : nbe.NatOp)
+    (rc : RoleCoord (ζ := ζ)) : Prop :=
+  ∃ (P : Peano E) (Bl : Option (Bools E)) (h : Expr ζ 0 0),
+    litC E B `Nat.zero [] = some P.zero ∧ litC E B `Nat.succ [] = some P.succ ∧
+    (∀ Bo, Bl = some Bo →
       (∀ b, W.ReservedSafe W.known.bool_true b → ∃ bocc brc, B.resolve b = some bocc ∧
         B.coord bocc = some brc ∧ denoteCoord E B brc [] = some Bo.tt) ∧
       (∀ b, W.ReservedSafe W.known.bool_false b → ∃ bocc brc, B.resolve b = some bocc ∧
-        B.coord bocc = some brc ∧ denoteCoord E B brc [] = some Bo.ff))
+        B.coord bocc = some brc ∧ denoteCoord E B brc [] = some Bo.ff)) ∧
+    denoteCoord E B rc [] = some h ∧ Verified P Bl op h
+
+theorem nativeField_of_verified {W : World} {pre} {B : BindingTable E pre}
     (ops : ∀ cname op occ rc, W.ClassIs cname .Definition → W.natOp cname = some op →
       W.authorized cname → B.resolve cname = some occ → B.coord occ = some rc →
-      ∃ h, denoteCoord E B rc [] = some h ∧ Verified P Bl op h) :
+      OpReceipt W E B op rc) :
     NativeField W E B
 ```
 
-*Proof.* Take the hypotheses of the field and `h` with `Verified P Bl op h` from `ops`; E gives `OpEq`. `litN E B k = some (P.lit k)` for every `k` by induction from `hz`, `hs`. For a numeric `op`, `NativeResult` gives `r = .nat (f x y)`; take `h' := h`, `a' := P.lit x`, `b' := P.lit y`, `T := P.nat`, `r' := P.lit (f x y)`; the bool clause is vacuous and the equation is `NatEq` at `x`, `y`. For `.Beq` and `.Ble`, `OpEq` gives `Bo` with `Bl = some Bo` and `BoolEq`; `NativeResult` gives a name `b` with `W.ReservedSafe` of `bool_true` or `bool_false` according to the test and `r` the constant `b`, so `hb` supplies its occurrence and `r' := Bo.lit (f x y)`, `T := Bo.bool`; the numeral clause is vacuous. This is the case analysis of `nativeSound_of_all_natOpEq` (NatOpEquations:1110ff) without its two congruence lemmas, which are not needed because the numerals of the field are the numerals of the equation.
+The Peano system is inside the implication: a world in which no operation is authorized, for instance a fresh one without `Nat.zero`, has a vacuous field and owes no `Peano`. The supplier builds `P` from the receipt of the operation at hand and from the reserved clauses taken as separate hypotheses, never from the `WorldAgreesC` whose `nativeSound` field is being filled.
 
-**N (`hNatStep`).** The binder `hNatStep` occurs in the constructors `snocAxiom`, `snocOpaque`, `snocDef` of `FlushBatchAdmit` and in `declareConst`, `declareQuotType`, `declareQuotMember` of `M1EntryStep` (`layered/Layered/Check/EntryPointsSoundness.lean:7300, 7413, 7529, 7851, 8033, 8172`), four of them registered contract binders. It is consumed by `nativeSound_lift_step` (`InductiveBridge.lean:8640-8662`), whose conclusion is `NativeField W₁ L₁.E L₁.B` for the world, environment and table after the step, and in the `declareConst` arm by `worldAgreesC_retarget` (`EntryPointsSoundness.lean:9808-9814`, `NdjsonCouple.lean:252-259`), which builds the agreement of the target world over the same table; in both the binder serves only to fill the `nativeSound` field of the target. It has three shapes. In `snocDef` and `declareQuotMember` it is a disjunction whose second arm is, word for word, the body of `NativeField W₁ E₁ B₁`; there `NativeField W₁ E₁ B₁ → hNatStep` by the right injection. In `snocAxiom`, `snocOpaque` and `declareQuotType` it asks that an authorized definition resolving in the new table resolve in the old one at the mapped coordinate, a fact about tables and not about arithmetic. In `declareConst` it asks for the authorization and the result in the static world before the call, a backward transport of a verifier receipt along the call. With F the field is available at the target directly, so none of the three is needed as a hypothesis: each constructor fills `nativeSound` of its target with F at `(W₁, E₁, B₁)`, through the variants of the two lemmas that take the target's field in place of the binder, and its `hNatStep` binder is deleted. That changes the statement of the four registered contracts by removing a premise; it is their next predicate revision. No transport of the old world's equations along a step is used anywhere, and the backward transport of `declareConst` is never proved.
+*Proof.* Take the hypotheses of the field and the receipt from `ops`; E gives `OpEq`. `litN E B k = some (P.lit k)` for every `k` by induction from the two `litC` equations and the definition of `numeral`. For a numeric `op`, `NativeResult` gives `r = .nat (f x y)`; take `h' := h`, `a' := P.lit x`, `b' := P.lit y`, `T := P.nat`, `r' := P.lit (f x y)`; the bool clause is vacuous and the equation is `NatEq` at `x`, `y`. For `.Beq` and `.Ble`, `OpEq` gives `Bo` with `Bl = some Bo` and `BoolEq`; `NativeResult` gives a name `b` with `W.ReservedSafe` of `bool_true` or `bool_false` according to the test and `r` the constant `b`, so the receipt's third conjunct supplies its occurrence and `r' := Bo.lit (f x y)`, `T := Bo.bool`; the numeral clause is vacuous. This is the case analysis of `nativeSound_of_all_natOpEq` (NatOpEquations:1110ff) without its two congruence lemmas, which are not needed because the numerals of the field are the numerals of the equation.
+
+**N (`hNatStep`).** The binder `hNatStep` is registered at eight paths of `audit/contracts/expected.tsv`: `Layered.Check.FlushBatchAdmit.snocAxiom` (035), `.snocDef` (040), `.snocOpaque` (036), `Layered.Check.M1EntryStep.declareConst` (014), `.declareQuotMember` (037), `.declareQuotType` (034), `Layered.Check.ReadStep.quotMember` (072), `.quotType` (064). It is consumed by `nativeSound_lift_step` (`layered/Layered/Check/InductiveBridge.lean:8640-8662`), whose conclusion is `NativeField W₁ L₁.E L₁.B` for the world, environment and table after the step, and in the `declareConst` arm by `worldAgreesC_retarget` (`EntryPointsSoundness.lean:9808-9814`, `NdjsonCouple.lean:252-259`), which builds the agreement of the target world over the same table. In both the binder serves only to fill the `nativeSound` field of the target. It has three shapes (EPS:7300, 7413, 7529, 7851, 8033, 8172).
+
+1. In `snocDef` and the quotient-member constructors it is a disjunction whose second arm is, word for word, the body of `NativeField W₁ E₁ B₁`. `NativeField W₁ E₁ B₁ → hNatStep` by the right injection.
+2. In `snocAxiom`, `snocOpaque` and the quotient-type constructors it asks that an authorized definition resolving in the new table resolve in the old one at the mapped coordinate. This is a fact about the step's table and not about arithmetic: the name has class `Definition` in the target world, the new row does not, so the name is old; the step's table extension gives the old resolution and the mapped coordinate. Its provider is the lemma that builds the step's table.
+3. In `declareConst` it asks for the authorization and the result in the static world before the call, from those after it. `authorized` unfolds to `NativeMatch` at the input's terms, environment and context (`layered/Layered/Check/EngineWorld.lean:64-65`), so this is a transport of a verifier receipt backwards along a call that adds a row. Neither F nor a constructor of `NativeMatch` gives it; a proof would have to show that the returned `native.verify` is unchanged when the new row is removed.
+
+The internal admission and retarget lemmas take the target's field from F at `(W₁, E₁, B₁)` and do not use the binder. The registered constructors and the versioned contracts keep their statements at their pins. Whether a registered path is edited is decided per path with the extraction worker, on this basis: shapes 1 and 2 can be supplied as stated by whoever builds the trace; shape 3 at `M1EntryStep.declareConst` (014) cannot be supplied from this milestone's theorems, so a from-new result through that constructor either carries the binder as a premise or the constructor takes the target's field in its place.
 
 ## 5. Composition with a returned run
 
-The session and module theorems conclude, for every `p` with `ExecPinned b p` and `Live p` in their alphabet, the clauses of `KernelSound` at `p`. The host interface defines a run of the linked kernel with its threaded host state and proves `returned_prefix_adequate : Run b initial xs s → ExecPinned b (project xs) ∧ HostRep b s (endState (project xs))`. The composition is the instance:
+The session theorem concludes, for every `p` with `ExecPinned b p` and `Live p` in its alphabet, the clauses of `KernelSound` at `p`. The host interface defines the initial machines `InitialMachine b s₀`, the runs `Run b s₀ xs s` of the linked kernel with its threaded host state, the projection `project` of one returned call to its event, and proves that a run from an initial machine projects to a pinned prefix, `returned_prefix_adequate : InitialMachine b s₀ → Run b s₀ xs s → ExecPinned b (xs.map project) ∧ HostRep b s (endState (xs.map project))`. The composition for the fresh session slice is the instance:
 
 ```lean
 theorem run_sound (b : BuildIdentity) (A : Call → Prop)
-    (sound : KernelSound b A) {xs s} (run : Run b initial xs s)
-    (alpha : ∀ ev ∈ project xs, A ev.call) (live : Live (project xs)) :
-    (∀ o ∈ observations (project xs), PhysicalAt (project xs) o) ∧
-    ∀ J : Selection (project xs), ∃ D : WorldFamily (project xs) J, FamilyOK D
+    (sound : KernelSound b A) {s₀ xs s} (init : InitialMachine b s₀) (run : Run b s₀ xs s)
+    (alpha : ∀ ev ∈ xs.map project, A ev.call) (live : Live (xs.map project)) :
+    (∀ o ∈ observations (xs.map project), PhysicalAt (xs.map project) o) ∧
+    ∀ J : Selection (xs.map project), ∃ D : WorldFamily (xs.map project) J, FamilyOK D
 ```
 
-*Proof.* `sound.2 (project xs) alpha (returned_prefix_adequate run).1 live`. The positional arm is the same with `PositionalInductiveOnlySound` and `FamilyOKCore false`.
+*Proof.* `sound.2 (xs.map project) alpha (returned_prefix_adequate init run).1 live`. The positional arm is the same with `PositionalInductiveOnlySound` and `FamilyOKCore false`.
 
-`KernelSound b A` itself is the pair of `M1Witnesses b` (native refinement, on the same run relation) and the per-prefix theorem of the session or module milestone with its suppliers: `ExtractionAndHostPremises b`, the worker and owner clauses in the form the host interface gives them, `VerifierFrame` and `NativeChecks` from the native refinement, and `BlockCalls` from the inductive milestone.
+`KernelSound b A` in this unconditional form is available for the session alphabet only: it is the pair of `M1Witnesses b` (native refinement, on the same run relation) and the per-prefix theorem of the session milestone with its suppliers, `ExtractionAndHostPremises b`, the worker and owner clauses in the form the host interface gives them, `VerifierFrame` and `NativeChecks` from the native refinement, and `BlockCalls` from the inductive milestone. For the module alphabet the same instance is taken of `ModuleReturns b` at `xs.map project`, and its conclusion is the module theorem's own, unchanged: the selection `J`, the plans and roots, and the external-source premises including `DependencyBytesBound` stay where the module interface puts them. No statement here removes or weakens one of them.
 
 ## 6. What the theory needs
 
-1. From the native refinement, at each consumer world `(W, E, B)`: a `Peano E` and optional `Bools E` with `hz`, `hs`, `hb` of F, and for every authorized operation name a head with `Verified`. Then F gives `NativeField`, which is `NativeAt` and the second arm of `hNatStep`.
+1. From the native refinement, at each consumer world `(W, E, B)` and for every authorized operation name resolving in `B`: `OpReceipt W E B op rc`. Then F gives `NativeField`, which is `NativeAt` and the second arm of `hNatStep`.
 2. From the native refinement, for each schema of a `Verified` constructor: `ClosedCheck` at the schema's telescope and builders. S3 turns it into the family's field.
-3. From the host interface: `Run`, `project`, `initial`, `returned_prefix_adequate` with the redefined `ExecPinned`.
+3. From the host interface: `InitialMachine`, `Run`, `project`, `returned_prefix_adequate` with the redefined `ExecPinned`, and the law `poll_never` for the fixed and unlimited budgets, which the native refinement uses.
 
 Risk: the term-level comparison of the fix, gcd and bitwise schemas (26 + 4 + 13 entries) is by list, not by term, so a deviation in one of them would surface as a failing step when the cited Metalean proof is transcribed. The remedy in that case is local: the instance that failed is restated as the kernel checks it and the one proof step is redone; no other family depends on the shape of another's schemas, only on its `NatEq` or `BoolEq`.
