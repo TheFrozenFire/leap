@@ -251,8 +251,9 @@ theorem ValsStrOK.mono_world (hX : WorldExtends W W') (h : ValsStrOK W R) : Vals
     exact ⟨s, hX.node _ _ hs⟩
 
 theorem NativeOK.mono_world (hX : WorldExtends W W')
-    (href : ∀ n op, W'.natOp n = some op → W.natOp n = some op) (h : NativeOK W R) : NativeOK W' R :=
-  fun n yes hm hy op hop => hX.authorized n (h n yes hm hy op (href n op hop))
+    (href : ∀ n op, (n, true) ∈ R.s.native.contents.entries →
+      W'.natOp n = some op → W.natOp n = some op) (h : NativeOK W R) : NativeOK W' R :=
+  fun n yes hm hy op hop => hX.authorized n (h n yes hm hy op (href n op (hy ▸ hm) hop))
 
 theorem RulesOK.mono_world (hX : WorldExtends W W') (h : RulesOK W G R) : RulesOK W' G R :=
   fun n rhs l v hmem => by
@@ -301,7 +302,7 @@ theorem LocalsAndExtraOK.mono_world (hX : WorldExtends W W')
     LocalsAndExtraOK W' G Δ en :=
   { h with
     openLocals := h.openLocals.mono_world hX
-    native := h.native.mono_world hX href
+    native := h.native.mono_world hX (fun n op _ => href n op)
     rules := h.rules.mono_world hX
     valsStr := h.valsStr.mono_world hX
     localInfer := h.localInfer.mono_world hX
@@ -335,18 +336,12 @@ theorem StoreInv.mono_world_of_native (hX : WorldExtends W W') {s : nbe.Store} {
     constInfer := h.constInfer.mono_world hX
     signatures := h.signatures.mono_world hX }
 
-/-- The store invariant holds in every extension of its world. -/
+/-- Transport the store when the target's recognized native operations on retained positive
+entries are recognized in the source. -/
 theorem StoreInv.mono_world (hX : WorldExtends W W') {s : nbe.Store} {env : env.Environment}
-    (h : StoreInv W G s env) : StoreInv W' G s env :=
-  { h with
-    cache := h.cache.mono_world hX
-    valsClass := h.valsClass.mono_world hX
-    closureOrigin := h.closureOrigin.mono_world hX
-    native := h.native.mono_world hX
-    rules := h.rules.mono_world hX
-    valsStr := h.valsStr.mono_world hX
-    constInfer := h.constInfer.mono_world hX
-    signatures := h.signatures.mono_world hX }
+    (href : ∀ n op, (n, true) ∈ s.native.contents.entries →
+      W'.natOp n = some op → W.natOp n = some op) (h : StoreInv W G s env) : StoreInv W' G s env :=
+  h.mono_world_of_native hX (h.native.mono_world hX href)
 
 #print axioms Inv.mono_world
 #print axioms StoreInv.mono_world
