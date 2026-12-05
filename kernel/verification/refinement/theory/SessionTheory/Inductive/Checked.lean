@@ -2,6 +2,7 @@ module
 
 public import SessionTheory.Inductive.Tables
 public import SessionTheory.Inductive.Evidence
+public import SessionTheory.Interface
 
 @[expose] public section
 
@@ -229,6 +230,41 @@ def BlockSyntax.pubToExp (syn : BlockSyntax index h q np types) (s : Fin types.l
     simp only [Fin.coe_castAdd]
     rw [hc]; exact c.isLt⟩
 
+/-- The readings of the support items of qualifying constructors: each field's expanded and public
+written domains read, over the parameters and the field's own support, as its support item. -/
+def SupportReadings (syn : BlockSyntax index h q np types) (W : TWorld)
+    (fe : FormerEv W.E syn.universes.length (types.length + syn.registry.length))
+    (ctor : (j : Fin (memberCount types syn.registry)) → Fin (ctorsOf syn.outss j.val) → CtorEv fe j)
+    (pubCtor : (s : Fin types.length) → Fin ((types[s]).constructors.length) → PubCtorEv fe s)
+    (nf_eq : ∀ s c, (pubCtor s c).nf = (ctor (Fin.castAdd syn.registry.length s) (syn.pubToExp s c)).nf)
+    (support : ∀ s c, Qualifies fe (fun s => (types[s]).constructors.length) s →
+      ∀ g, SupportEv fe (ctor (Fin.castAdd syn.registry.length s) (syn.pubToExp s c)) (pubCtor s c) (nf_eq s c)
+        (fun g => supportFins (syn.pubFields s c) g.val) g)
+    (inc : ∀ s c (_ : Qualifies fe (fun s => (types[s]).constructors.length) s)
+      (g : Fin (ctor (Fin.castAdd syn.registry.length s) (syn.pubToExp s c)).nf)
+      (i : Fin (supportFins (syn.pubFields s c) g.val).length),
+      Fin (fe.np + (supportFins (syn.pubFields s c)
+        (supportField fe g ((supportFins (syn.pubFields s c) g.val).get i)).val).length) → Fin (fe.np + i)) :
+    Prop :=
+  let A := fun s : Fin types.length => fe.A (Fin.castAdd syn.registry.length s)
+  let V₀ := axWorld W A (primaryPlacements syn) types.length (Nat.le_refl _)
+  let B₀ := axiomTable index W h q.before A (primaryPlacements syn)
+  let V := axWorld W fe.A (memberPlacements syn) (types.length + syn.registry.length) (Nat.le_refl _)
+  let B := axiomTable index W h q.after fe.A (memberPlacements syn)
+  ∀ s c hq g,
+    let j := Fin.castAdd syn.registry.length s
+    let L := supportFins (syn.pubFields s c) g.val
+    let expIds := L.filterMap fun i => ((syn.fields j (syn.pubToExp s c))[i.val]?).map Prod.fst
+    let pubIds := L.filterMap fun i => ((syn.pubFields s c)[i.val]?).map Prod.fst
+    (∃ x dom Γ X, (syn.fields j (syn.pubToExp s c))[g.val]? = some (x, dom) ∧
+      HEq Γ (fe.paramsUp (types.length + syn.registry.length) ++ supportTele fe (support s c hq) (inc s c hq) g) ∧
+      TreeReads (index := index) V.1.E B q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+        (localMap (syn.P.map Prod.fst ++ expIds) (fe.np + L.length)) dom X ∧ HEq X (support s c hq g).dom) ∧
+    ∃ x dom Γ X, (syn.pubFields s c)[g.val]? = some (x, dom) ∧
+      HEq Γ (fe.paramsUp types.length ++ supportTeleW fe (support s c hq) (inc s c hq) g) ∧
+      TreeReads (index := index) V₀.1.E B₀ q.before syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+        (localMap (syn.P.map Prod.fst ++ pubIds) (fe.np + L.length)) dom X ∧ HEq X (support s c hq g).domW
+
 /-- The checked evidence of a block over a predecessor world: former, entry and constructor evidence
 with dimensions tied to the syntax, the support items of qualifying constructors, the chosen readings
 and the elimination decision. -/
@@ -260,6 +296,21 @@ structure CheckedBlock (syn : BlockSyntax index h q np types) (W : TWorld) where
   reads : RootReadings syn W fe ctor pubCtor ∧ FieldReadings syn W fe ctor dims_ctor ∧
     ExitReadings syn W fe ctor dims_ctor ∧ ReturnReadings syn W fe ctor ∧ PublicReadings syn W fe pubCtor ∧
     EntryReadings syn W fe entry ∧ FormerReadings syn W fe
+  restrictedReads : SupportReadings syn W fe ctor pubCtor nf_eq support inc
   elimination : syn.EliminationEv fe ctor dims_ctor
+
+
+variable (index) in
+/-- The evidence a successful, safe inductive block record supplies after a cut: its submission and
+fresh placement, its syntax, and for every coupled predecessor world its checked evidence. -/
+structure BlockEvidence (h : Cut H) (q : RecordView H) where
+  np : Nat
+  types : List (SubmittedFormer H)
+  submission : q.submitted = .block np types
+  safe : q.submittedSafe = true
+  fresh : CutWF index (h.snoc q)
+  nonempty : types ≠ List.nil
+  syn : BlockSyntax index h q np types
+  checked : ∀ W : TWorld, EnvWF W.E → CatOK index h W → CutSem index h W → Nonempty (CheckedBlock syn W)
 
 end Leap.SessionTheory
