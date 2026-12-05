@@ -15,7 +15,7 @@ elab/lean-rt/src/obj.rs	323	98
 elab/lean-rt/src/prepared.rs	2	1
 elab/lean-rt/src/prims/array.rs	1	1
 elab/lean-rt/src/prims/compacted.rs	6	11
-elab/lean-rt/src/prims/io.rs	44	26
+elab/lean-rt/src/prims/io.rs	37	7
 elab/lean-rt/src/prims/json.rs	6	23
 elab/lean-rt/src/prims/json/printer.rs	5	20
 elab/lean-rt/src/prims/llvm.rs	2	3
