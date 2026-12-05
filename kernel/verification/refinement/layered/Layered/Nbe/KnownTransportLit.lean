@@ -56,6 +56,11 @@ theorem LitSpine.append {xs ys : List CVal} (h1 : LitSpine W g xs) (h2 : LitSpin
     LitSpine W g (xs ++ ys) :=
   litSpine_iff.mpr fun x hx => (List.mem_append.mp hx).elim (litSpine_iff.mp h1 x) (litSpine_iff.mp h2 x)
 
+theorem LitSpine.split_last {xs : List CVal} {a : CVal} (h : LitSpine W g (xs ++ [a])) :
+    LitSpine W g xs ∧ LitVal W g a :=
+  ⟨litSpine_iff.mpr fun x hx => litSpine_iff.mp h x (List.mem_append_left _ hx),
+    litSpine_iff.mp h a (List.mem_append_right _ (List.mem_singleton_self a))⟩
+
 theorem LitSpine.take {xs : List CVal} (h : LitSpine W g xs) (n : Nat) : LitSpine W g (xs.take n) :=
   litSpine_iff.mpr fun x hx => litSpine_iff.mp h x (List.mem_of_mem_take hx)
 
@@ -581,6 +586,120 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     obtain ⟨o12, d12⟩ := ih12 hΔ hin.2
     exact ⟨trivial, .convUnit h1 h2 d3 d4 h5 h6 h7 h8 h9 h10 h11 d12 (fun hd => (ih13 hd hΔ ⟨o4, o12⟩).2)
       (fun hd => (ih14 hd hΔ ⟨o12, o4⟩).2)⟩
+  case etaConv h1 h2 h3 h4 h5 _ _ _ _ _ ih6 ih7 ih8 ih9 ih10 =>
+    intro hΔ hin
+    obtain ⟨o6, d6⟩ := ih6 hΔ hin.1
+    obtain ⟨o7, d7⟩ := ih7 hΔ hin.2
+    exact ⟨trivial, .etaConv h1 h2 h3 h4 h5 d6 d7 (fun hd => (ih8 hd hΔ ⟨o6, o7⟩).2)
+      (fun hd => (ih9 hd hΔ ⟨o7, o6⟩).2) (ih10 hΔ ⟨hin.1, hin.2.2.drop _⟩).2⟩
+  case etaConvFieldsNil => intro _ _; exact ⟨trivial, .etaConvFieldsNil⟩
+  case etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    exact ⟨trivial, .etaConvFieldsCons d1 (fun hd => (ih2 hd hΔ ⟨o1, hin.2.1⟩).2)
+      (fun hd => (ih3 hd hΔ ⟨hin.2.1, o1⟩).2) (ih4 hΔ ⟨hin.1, hin.2.2⟩).2⟩
+  case spinesNil => intro _ _; exact ⟨trivial, .spinesNil⟩
+  case spinesApp _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨lxs, la⟩ := hin.2.1.split_last
+    obtain ⟨lys, lb⟩ := hin.2.2.split_last
+    exact ⟨trivial, .spinesApp (ih1 hΔ ⟨hin.1, lxs, lys⟩).2 (fun hd => (ih2 hd hΔ ⟨la, lb⟩).2)
+      (fun hd => (ih3 hd hΔ ⟨lb, la⟩).2)⟩
+  case spinesProof _ h2 _ ih1 ih3 =>
+    intro hΔ hin
+    exact ⟨trivial, .spinesProof (ih1 hΔ ⟨hin.1, hin.2.1.split_last.1, hin.2.2.split_last.1⟩).2 h2
+      (ih3 hΔ trivial).2⟩
+  case spinesAbsent _ h2 h3 ih1 =>
+    intro hΔ hin
+    exact ⟨trivial, .spinesAbsent (ih1 hΔ ⟨hin.1, hin.2.1.split_last.1, hin.2.2.split_last.1⟩).2 h2 h3.known⟩
+  case sigArg h1 _ _ ih2 ih3 =>
+    intro hΔ _
+    obtain ⟨o2, d2⟩ := ih2 hΔ trivial
+    exact ⟨trivial, .sigArg h1 d2 (ih3 hΔ o2).2⟩
+  case teleHere _ h2 _ _ h5 ih1 ih3 ih4 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o3, d3⟩ := ih3 hΔ o1
+    exact ⟨trivial, .teleHere d1 h2 d3 (ih4 hΔ o3).2 h5⟩
+  case teleNext h1 _ h3 _ h5 h6 _ _ ih2 ih4 ih7 ih8 =>
+    intro hΔ hin
+    obtain ⟨o2, d2⟩ := ih2 hΔ hin
+    obtain ⟨o4, d4⟩ := ih4 hΔ o2
+    obtain ⟨o7, d7⟩ := ih7 hΔ ⟨o2, o4.rigidVar _⟩
+    exact ⟨trivial, .teleNext h1 d2 h3 d4 h5 h6 d7 (ih8 hΔ o7).2⟩
+  case congRefl => intro _ _; exact ⟨trivial, .congRefl⟩
+  case congClosure h1 => intro _ _; exact ⟨trivial, .congClosure h1.known⟩
+  case congConv _ _ ih1 ih2 =>
+    intro hΔ hin
+    exact ⟨trivial, .congConv (fun hd => (ih1 hd hΔ hin).2) (fun hd => (ih2 hd hΔ ⟨hin.2, hin.1⟩).2)⟩
+  case congOfBody _ ih => intro hΔ hin; exact ⟨trivial, .congOfBody (ih hΔ hin).2⟩
+  case congNeutral h1 _ ih => intro hΔ hin; exact ⟨trivial, .congNeutral h1 (ih hΔ ⟨hin.1.2, hin.2.2⟩).2⟩
+  case congPi _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih9 ih10 ih11 ih12 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1, o1.rigidVar _⟩
+    obtain ⟨o10, d10⟩ := ih10 hΔ ⟨hin.2, o1.rigidVar _⟩
+    exact ⟨trivial, .congPi d1 d2 (fun hd => (ih3 hd hΔ ⟨o1, o2⟩).2) (fun hd => (ih4 hd hΔ ⟨o2, o1⟩).2)
+      h5 h6 h7 h8 d9 d10 (fun hd => (ih11 hd hΔ ⟨o9, o10⟩).2) (fun hd => (ih12 hd hΔ ⟨o10, o9⟩).2)⟩
+  case congArgsNil => intro _ _; exact ⟨trivial, .congArgsNil⟩
+  case congArgsCons _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    exact ⟨trivial, .congArgsCons (fun hd => (ih1 hd hΔ ⟨hin.1.1, hin.2.1⟩).2)
+      (fun hd => (ih2 hd hΔ ⟨hin.2.1, hin.1.1⟩).2) (ih3 hΔ ⟨hin.1.2, hin.2.2⟩).2⟩
+  case congBodyRefl => intro _ _; exact ⟨trivial, .congBodyRefl⟩
+  case congBodyClosure h1 => intro _ _; exact ⟨trivial, .congBodyClosure h1.known⟩
+  case congBodyNeutral h1 _ ih =>
+    intro hΔ hin; exact ⟨trivial, .congBodyNeutral h1 (ih hΔ ⟨hin.1.2, hin.2.2⟩).2⟩
+  case congBodyProj _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    exact ⟨trivial, .congBodyProj (fun hd => (ih1 hd hΔ ⟨hin.1.1, hin.2.1⟩).2)
+      (fun hd => (ih2 hd hΔ ⟨hin.2.1, hin.1.1⟩).2) (ih3 hΔ ⟨hin.1.2, hin.2.2⟩).2⟩
+  case congBodyLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih9 ih10 ih11 ih12 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1, o1.rigidVar _⟩
+    obtain ⟨o10, d10⟩ := ih10 hΔ ⟨hin.2, o1.rigidVar _⟩
+    exact ⟨trivial, .congBodyLam d1 d2 (fun hd => (ih3 hd hΔ ⟨o1, o2⟩).2) (fun hd => (ih4 hd hΔ ⟨o2, o1⟩).2)
+      h5 h6 h7 h8 d9 d10 (fun hd => (ih11 hd hΔ ⟨o9, o10⟩).2) (fun hd => (ih12 hd hΔ ⟨o10, o9⟩).2)⟩
+  case congBodyPi _ ih => intro hΔ hin; exact ⟨trivial, .congBodyPi (ih hΔ hin).2⟩
+  case domLam _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ ⟨hin.2.2, hin.1⟩
+    exact ⟨o, .domLam d⟩
+  case domPi _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ ⟨hin.2.2, hin.1⟩
+    exact ⟨o, .domPi d⟩
+  case domLamType => intro _ hin; exact ⟨hin.1, .domLamType⟩
+  case constType h1 h2 h3 _ ih =>
+    intro hΔ _
+    obtain ⟨o, d⟩ := ih hΔ ⟨IsRoot.lit h3, (hWorld _ _ h1).1⟩
+    exact ⟨o, .constType h1 h2 h3 d⟩
+  case headRigid => intro _ hin; exact ⟨hin, .headRigid⟩
+  case headLoc => intro _ hin; exact ⟨hin.1, .headLoc⟩
+  case headConst h1 h2 h3 _ ih =>
+    intro hΔ _
+    obtain ⟨o, d⟩ := ih hΔ trivial
+    exact ⟨o, .headConst h1 h2 h3 d⟩
+  case headProj _ _ ih1 ih2 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin, o1⟩
+    exact ⟨o2, .headProj d1 d2⟩
+  case inferBound h1 h2 _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ (hin.1.cell h2)
+    exact ⟨o, .inferBound h1 h2 d⟩
+  case inferFree h1 h2 h3 => intro hΔ _; exact ⟨(hΔ _ _ h2).1, .inferFree h1 h2 h3⟩
+  case inferSort h1 h2 h3 =>
+    intro _ _
+    exact ⟨trivial, .inferSort h1 h2 fun hg => ⟨(h3 hg).1, fun hs => ((h3 hg).2 hs).known⟩⟩
+  case inferConst h1 h2 h3 h4 h5 _ ih =>
+    intro hΔ _
+    obtain ⟨o, d⟩ := ih hΔ trivial
+    exact ⟨o, .inferConst h1 h2 h3 h4 (fun hg => ⟨(h5 hg).1, (h5 hg).2.1, fun hs j hj => ((h5 hg).2.2 hs j hj).known⟩) d⟩
   all_goals sorry
 
 end Layered.Nbe
