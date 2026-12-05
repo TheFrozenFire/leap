@@ -61,7 +61,7 @@ theorem projTypeWith_congr
   rw [Ctx.instL_append] at hfield
   have hsourceInst := hsource.instLevel (Q := fun _ => True) ls fun _ => trivial
   rw [Ctx.instL_append] at hsourceInst
-  have hfield := hsourceInst.substitution_congr hfullEq hfield
+  have hfield := TeleWF.substitution_congr hsourceInst hfullEq hfield
   simpa [projTypeWith] using hfield
 
 structure Projection

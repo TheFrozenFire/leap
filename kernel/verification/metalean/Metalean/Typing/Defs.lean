@@ -86,6 +86,15 @@ theorem MapsTo.all_right {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) (K₁ : He
     MapsTo pre K₁ .all :=
   fun _ _ _ => trivial
 
+theorem MapsTo.comp {ζ₁ ζ₂ ζ₃ : Sigs} {p₁ : ζ₁ ⟶ ζ₂} {p₂ : ζ₂ ⟶ ζ₃} {K₁ : HeadRuleSet ζ₁}
+    {K₂ : HeadRuleSet ζ₂} {K₃ : HeadRuleSet ζ₃} (h₁ : MapsTo p₁ K₁ K₂) (h₂ : MapsTo p₂ K₂ K₃) :
+    MapsTo (p₁ ≫ p₂) K₁ K₃ := by
+  intro sig η k hk
+  have hmap := ConcreteCategory.congr_hom ((Head.functor sig).map_comp p₁ p₂) η
+  dsimp at hmap
+  rw [hmap]
+  exact h₂ _ _ (h₁ _ _ hk)
+
 theorem Le.all_right {ζ : Sigs} (K : HeadRuleSet ζ) : Le K .all :=
   fun _ _ _ => trivial
 
@@ -706,6 +715,7 @@ abbrev SubstEq (E : Env ζ) {ℓ n m : Nat} (Γ₁ : Ctx ζ ℓ 0 n) (Γ₂ : Ct
   SubstEqR E .all Γ₁ Γ₂ σ₁ σ₂
 
 notation:65 E "[" Γ₂ "]" " ⊢ " σ₁:51 " ≡ " σ₂:51 " ⊣ " Γ₁:51 => SubstEq E Γ₁ Γ₂ σ₁ σ₂
+notation:65 E "[" Γ₂ "]" " ⊢[" K "] " σ₁:51 " ≡ " σ₂:51 " ⊣ " Γ₁:51 => SubstEqR E K Γ₁ Γ₂ σ₁ σ₂
 
 @[app_unexpander SubstEq]
 meta def SubstEq.unexpand : Lean.PrettyPrinter.Unexpander
@@ -721,6 +731,7 @@ abbrev SubstWF (E : Env ζ) {ℓ n m : Nat} (Γ₁ : Ctx ζ ℓ 0 n) (Γ₂ : Ct
   SubstWFR E .all Γ₁ Γ₂ σ
 
 notation:65 E "[" Γ₂ "]" " ⊢ " σ:51 " ⊣ " Γ₁:51 => SubstWF E Γ₁ Γ₂ σ
+notation:65 E "[" Γ₂ "]" " ⊢[" K "] " σ:51 " ⊣ " Γ₁:51 => SubstWFR E K Γ₁ Γ₂ σ
 
 @[app_unexpander SubstWF]
 meta def SubstWF.unexpand : Lean.PrettyPrinter.Unexpander
@@ -773,13 +784,13 @@ abbrev TeleWFNoRec {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductiv
 variable (E) {ι : IndSig} (I : Inductive ζ ι) {nfields : Nat} {s : Fin ι.nsorts}
 
 def Inductive.IdxWF (Γ : Ctx ζ ℓ 0 n) (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ)
-    (ps : Fin ι.nparams → Expr ζ ℓ n) (is : Fin (ι.nindices s) → Expr ζ ℓ n) : Prop :=
-  ∀ i, E[Γ] ⊢ is i : I.indexType ls s ps is i
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (is : Fin (ι.nindices s) → Expr ζ ℓ n) (K : HeadRuleSet ζ := .all) : Prop :=
+  ∀ i, E[Γ] ⊢[K] is i : I.indexType ls s ps is i
 
 /-- (M3) Unrestricted ordinary field formation: no `I.LevelOK` bound. -/
 structure FieldWF (Γ : Ctx ζ ι.nlevels 0 (ι.nparams + nfields))
-    (fd : Field ζ ι nfields) : Prop where
-  typeExact : E[Γ] ⊢ fd.type : .sort fd.level
+    (fd : Field ζ ι nfields) (K : HeadRuleSet ζ := .all) : Prop where
+  typeExact : E[Γ] ⊢[K] fd.type : .sort fd.level
 
 /-- (M4) Unrestricted primary recursive-field formation with `DefeqNoRec` target indices. -/
 structure RecFieldWF (Γ : Ctx ζ ι.nlevels 0 (ι.nparams + nfields))
