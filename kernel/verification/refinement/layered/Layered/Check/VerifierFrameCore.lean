@@ -59,7 +59,9 @@ theorem built_frame {rows Δ} {v w : native.Verifier} (hv : VS rows Δ v)
   rw [hen]
   exact (s.terms growth).1
 
-/-- A refusal of a schema check privately extends the term store and the metadata arena. -/
+/-- A refusal of a schema check privately extends the term store and the metadata arena. It is
+stated for the verifier's engines (`VerifierState`: an empty metadata overlay, the `natFree` world),
+and covers both kinds of refusal: a false verdict, and a failure read back by `diagnostic::verdict`. -/
 def HoldsRefusalFrame (rows : U32 → Option env.Decl) : Prop :=
   ∀ {G Δ} {v w : native.Verifier} {ctx : Slice (U32 × U32)} {ty lhs rhs : U32},
     VerifierState rows G Δ v.en →
