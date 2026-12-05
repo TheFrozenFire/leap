@@ -17,6 +17,34 @@ namespace Leap.ModuleTheory
 
 open CategoryTheory Metalean Metalean.Checker.Value Leap.EndStatement Leap.SessionTheory Layered.Check
 
+theorem indBlockDecorMapHead_id {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)}
+    (d : IndBlockDecor E η) : indBlockDecorMapHead (E₂ := E) HeadRen.id d = d := by
+  cases d
+  simp [indBlockDecorMapHead]
+
+theorem decor_of_eq_id {W : TWorld} {r : HeadRen W.ζ W.ζ} (hr : r = HeadRen.id) {ι : IndSig}
+    (η : Head W.ζ (.inductive ι)) :
+    W.indDecor (r.apply η) = (W.indDecor η).map (indBlockDecorMapHead r) := by
+  subst hr
+  change W.indDecor η = _
+  cases W.indDecor η with
+  | none => rfl
+  | some d => exact congrArg some (indBlockDecorMapHead_id d).symm
+
+/-- The identity morphism of a world over the identity placement map. -/
+def WMor.id (W : TWorld) : WMor W W _root_.id where
+  ρ := HeadRen.id
+  env := fun η => (entryMapHead_id (W.E.get η)).symm
+  inj := fun h => h
+  seed := rfl
+  coord o rc h := by rw [roleCoordMapHead_id]; exact h
+  decor η := decor_of_eq_id rfl η
+
+/-- A morphism depends on its placement map only at the bound placements. -/
+def WMor.congr {Ws Wt : TWorld} {φ ψ : Placement → Placement} (m : WMor Ws Wt φ)
+    (h : ∀ o rc, Ws.coord o = some rc → φ o = ψ o) : WMor Ws Wt ψ :=
+  { m with coord := fun o rc hc => h o rc hc ▸ m.coord o rc hc }
+
 /-- The position of the private seed head, the same in every world. -/
 abbrev seedPos : Nat := (Head.here : Head punitSigs (.inductive PUnit.sig)).position
 
@@ -207,7 +235,7 @@ theorem glueRen_old {sig : Sig} (η₀ : Head Wu₀.ζ sig) :
     (glueRen step n₀ n₁).apply (η₀.map extu.sigs) = n₀.ρ.apply η₀ := by
   have h : ∃ a : Head Wu₀.ζ sig, η₀.map extu.sigs = a.map extu.sigs := ⟨η₀, rfl⟩
   simp only [glueRen]
-  rw [dite_cond_eq_true (eq_true h)]
+  rw [dite_eq_left_of_eq_true (eq_true h)]
   congr 1
   exact (HeadRen.Injective.ofPrefix extu.sigs (Classical.choose_spec h)).symm
 
@@ -232,7 +260,7 @@ theorem glueRen_new (home : BindingsExtendT Wh₀ Wh₁ exts addeds)
       rintro ⟨η₀, h⟩
       exact new_image_fresh step home hRoles hFormers uRoles uFormers ηs new η₀ h
     simp only [glueRen]
-    rw [dite_cond_eq_false (eq_false notOld)]
+    rw [dite_eq_right_of_eq_false (eq_false notOld)]
     congr 1
     exact mu₁.inj (Classical.choose_spec ((step.2.2.1 (mu₁.ρ.apply ηs)).resolve_left notOld)).1.symm
 
@@ -263,8 +291,6 @@ theorem glue_apart (home : BindingsExtendT Wh₀ Wh₁ exts addeds)
     (uFormers : ∀ {ι} (η : Head Wu₀.ζ (.inductive ι)),
       η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Wu₀.pre.sigs).position →
       0 < ι.nsorts)
-    (square : ∀ {sig} (η : Head Wh₀.ζ sig),
-      n₀.ρ.apply (mu.ρ.apply η) = n₁.ρ.apply (η.map exts.sigs))
     (agree : ∀ p ∈ addeds, φ (φu p.1) = χ p.1)
     (injφ : ∀ a b rca rcb, Wu.coord a = some rca → Wu.coord b = some rcb → φ a = φ b → a = b)
     {sig : Sig} (a : Head Wu₀.ζ sig) (b : Head Wh₁.ζ sig)
@@ -333,7 +359,7 @@ noncomputable def WMor.glue (home : BindingsExtendT Wh₀ Wh₁ exts addeds)
       fun ηs => glueRen_new step n₀ n₁ home hRoles hFormers uRoles uFormers square ηs
     have hapart : ∀ {sig} (a : Head Wu₀.ζ sig) (b : Head Wh₁.ζ sig),
         (∀ c : Head Wh₀.ζ sig, b ≠ c.map exts.sigs) → n₀.ρ.apply a ≠ n₁.ρ.apply b :=
-      fun a b => glue_apart step n₀ n₁ home hRoles hFormers uRoles uFormers square agree injφ a b
+      fun a b => glue_apart step n₀ n₁ home hRoles hFormers uRoles uFormers agree injφ a b
     rcases step.2.2.1 a with ⟨a₀, rfl⟩ | ⟨as, rfl, newA⟩ <;>
       rcases step.2.2.1 b with ⟨b₀, rfl⟩ | ⟨bs, rfl, newB⟩
     · rw [glueRen_old, glueRen_old] at hab
@@ -388,6 +414,94 @@ noncomputable def WMor.glue (home : BindingsExtendT Wh₀ Wh₁ exts addeds)
       cases Wh₁.indDecor ηs with
       | none => rfl
       | some d => exact congrArg some (indBlockDecorMapHead_comp _ _ d).symm
+
+/-- Without new bindings the home step adds no head, so every head of the pushed world is old. -/
+theorem old_of_empty (home : BindingsExtendT Wh₀ Wh₁ exts addeds) (empty : addeds = [])
+    (hRoles : ∀ sig (η : Head Wh₁.ζ sig), RolesBound Wh₁ sig η)
+    (hFormers : ∀ {ι} (η : Head Wh₁.ζ (.inductive ι)),
+      η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Wh₁.pre.sigs).position →
+      0 < ι.nsorts)
+    {sig : Sig} (η : Head Wu.ζ sig) : ∃ η₀ : Head Wu₀.ζ sig, η = η₀.map extu.sigs := by
+  rcases step.2.2.1 η with old | ⟨ηs, -, new⟩
+  · exact old
+  · obtain ⟨o, rc, -, hmem⟩ := new_bound home hRoles hFormers ηs new
+    rw [empty] at hmem
+    cases hmem
+
+/-- The renaming of a pushed world all of whose heads are old: `n₀` read through the prefix. -/
+noncomputable def oldRen (allOld : ∀ {sig} (η : Head Wu.ζ sig), ∃ η₀ : Head Wu₀.ζ sig, η = η₀.map extu.sigs) :
+    HeadRen Wu.ζ Wt.ζ :=
+  ⟨fun η => n₀.ρ.apply (Classical.choose (allOld η))⟩
+
+omit step in
+theorem oldRen_comp (allOld : ∀ {sig} (η : Head Wu.ζ sig), ∃ η₀ : Head Wu₀.ζ sig, η = η₀.map extu.sigs) :
+    (oldRen n₀ allOld).comp extu.sigs.toHeadRen = n₀.ρ := by
+  ext sig η₀
+  change n₀.ρ.apply (Classical.choose (allOld (η₀.map extu.sigs))) = n₀.ρ.apply η₀
+  congr 1
+  exact (HeadRen.Injective.ofPrefix extu.sigs (Classical.choose_spec (allOld (η₀.map extu.sigs)))).symm
+
+/-- The morphism from the pushed cut's world into the target when the home step binds nothing. -/
+noncomputable def WMor.extendOld (home : BindingsExtendT Wh₀ Wh₁ exts addeds) (empty : addeds = [])
+    (hRoles : ∀ sig (η : Head Wh₁.ζ sig), RolesBound Wh₁ sig η)
+    (hFormers : ∀ {ι} (η : Head Wh₁.ζ (.inductive ι)),
+      η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Wh₁.pre.sigs).position →
+      0 < ι.nsorts) :
+    WMor Wu Wt φ :=
+  have allOld : ∀ {sig} (η : Head Wu.ζ sig), ∃ η₀ : Head Wu₀.ζ sig, η = η₀.map extu.sigs :=
+    fun η => old_of_empty step home empty hRoles hFormers η
+  { ρ := oldRen n₀ allOld
+    env := by
+      intro sig η
+      obtain ⟨η₀, rfl⟩ := allOld η
+      change Wt.E.get (((oldRen n₀ allOld).comp extu.sigs.toHeadRen).apply η₀) =
+        entryMapHead (oldRen n₀ allOld) (Wu.E.get (extu.sigs.toHeadRen.apply η₀))
+      rw [EnvMap.ofPrefix extu η₀, entryMapHead_comp, oldRen_comp]
+      exact n₀.env η₀
+    inj := by
+      intro sig a b hab
+      obtain ⟨a₀, rfl⟩ := allOld a
+      obtain ⟨b₀, rfl⟩ := allOld b
+      change ((oldRen n₀ allOld).comp extu.sigs.toHeadRen).apply a₀ =
+        ((oldRen n₀ allOld).comp extu.sigs.toHeadRen).apply b₀ at hab
+      rw [oldRen_comp] at hab
+      rw [n₀.inj hab]
+    seed := by
+      rw [← seed_map extu]
+      change ((oldRen n₀ allOld).comp extu.sigs.toHeadRen).apply _ = _
+      rw [oldRen_comp]
+      exact n₀.seed
+    coord := by
+      intro o rc hc
+      rcases step.2.1.2.2.2.2.1 o rc hc with ⟨rc₀, h₀, rfl⟩ | hmem
+      · rw [← roleCoordMapHead_prefix extu.sigs rc₀, roleCoordMapHead_comp, oldRen_comp]
+        exact n₀.coord o rc₀ h₀
+      · rw [empty] at hmem
+        cases hmem
+    decor := by
+      intro ι η
+      obtain ⟨η₀, rfl⟩ := allOld η
+      have hu : Wu.indDecor (extu.sigs.toHeadRen.apply η₀) =
+          (Wu₀.indDecor η₀).map (indBlockDecorMapHead extu.sigs.toHeadRen) := by
+        cases h₀ : Wu₀.indDecor η₀ with
+        | some d =>
+          rw [Option.map_some, indBlockDecorMapHead_prefix]
+          exact step.2.1.2.2.2.2.2.2 η₀ d h₀
+        | none =>
+          cases h₁ : Wu.indDecor (extu.sigs.toHeadRen.apply η₀) with
+          | none => rfl
+          | some d₁ =>
+            obtain ⟨d₀, hd₀, -⟩ := step.2.2.2 η₀ d₁ h₁
+            rw [h₀] at hd₀
+            cases hd₀
+      change Wt.indDecor (((oldRen n₀ allOld).comp extu.sigs.toHeadRen).apply η₀) =
+        (Wu.indDecor (extu.sigs.toHeadRen.apply η₀)).map _
+      have key := n₀.decor η₀
+      rw [← oldRen_comp n₀ allOld] at key
+      rw [hu, key]
+      cases Wu₀.indDecor η₀ with
+      | none => rfl
+      | some d => exact congrArg some (indBlockDecorMapHead_comp _ _ d).symm }
 
 end Glue
 

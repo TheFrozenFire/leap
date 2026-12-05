@@ -1,5 +1,6 @@
 module
 
+public import ModuleTheory.Glue
 public import ModuleTheory.Morphism
 
 /-!
@@ -16,20 +17,6 @@ namespace Leap.ImageTheory
 
 open CategoryTheory Metalean Metalean.Checker.Value Leap.EndStatement Leap.SessionTheory
   Layered.Check Leap.ModuleTheory
-
-theorem indBlockDecorMapHead_id {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)}
-    (d : IndBlockDecor E η) : indBlockDecorMapHead (E₂ := E) HeadRen.id d = d := by
-  cases d
-  simp [indBlockDecorMapHead]
-
-theorem decor_of_eq_id {W : TWorld} {r : HeadRen W.ζ W.ζ} (hr : r = HeadRen.id) {ι : IndSig}
-    (η : Head W.ζ (.inductive ι)) :
-    W.indDecor (r.apply η) = (W.indDecor η).map (indBlockDecorMapHead r) := by
-  subst hr
-  change W.indDecor η = _
-  cases W.indDecor η with
-  | none => rfl
-  | some d => exact congrArg some (indBlockDecorMapHead_id d).symm
 
 /-- The inverse of an onto, injective head renaming. -/
 noncomputable def _root_.Metalean.HeadRen.inv {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂)
