@@ -558,3 +558,9 @@ fn declining_term_elaborator_restores_pending_work() {
         ("CompPoly", include_str!("../fixtures/term_elab_decline_consumer.lean")),
     ]);
 }
+
+/// A `Simp.mainCore` run on the state an earlier one returned finds what that one simplified in its cache.
+#[test]
+fn simp_state_carries_its_cache() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_state_cache.lean"))]);
+}

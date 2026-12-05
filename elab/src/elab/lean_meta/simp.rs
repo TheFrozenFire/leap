@@ -931,6 +931,12 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<u64> {
     state::run_entered(rt, run);
     let t = crate::instr::count();
     m.ctx.steps = simp_state.num_steps().to_machine().unwrap_or(u32::MAX);
+    // The caches a `Simp.State` carries from one `mainCore` to the next: those of the state this run is handed, when
+    // it is the one the last run returned.
+    if rt.host.simp_state_caches.as_ref().is_some_and(|(s, _)| s.0 as usize == args.s.borrow().addr()) {
+        let (_, caches) = rt.host.simp_state_caches.take().expect("the state's caches");
+        m.ctx.set_caches(caches);
+    }
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(Some(refs.csref.raw()));
     // In the caller's options (`diagnostics` decides what the run counts).
@@ -939,6 +945,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<u64> {
     rt.host.core_state.set(outer_core);
     let t_simp = crate::instr::count();
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
+    let caches = rec.is_some().then(|| m.ctx.take_caches());
     drop(m);
     // Lean's metavariable context from the run's last callback's (else the entry one) and what the engine added
     // since: stock's callbacks run in the caller's `MetaM`.
@@ -969,6 +976,12 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<u64> {
             let [u, uc, tc, cc, bk, steps] = rec.expect("a successful run's records");
             let f = rt.find_str("Leap.simpStateWith").expect("Leap.simpStateWith");
             let state = rt.call(f, &[args.s.clone().erase().into_raw() as u64, u as u64, uc as u64, tc as u64, cc as u64, bk as u64, steps as u64])? as O;
+            // The run's caches are the returned state's, kept here under its identity (a reference-counted state's
+            // address is its own while held): its Lean `cache`, `dsimpCache` and `congrCache` stay as the run was
+            // handed them. Persistent values belong to their image and are not keys.
+            if !is_scalar(state) && !is_persistent(state) {
+                rt.host.simp_state_caches = Some((env::State::retain(state), caches.expect("a successful run's caches")));
+            }
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, ro);
             ctor_set(pair, 1, state);

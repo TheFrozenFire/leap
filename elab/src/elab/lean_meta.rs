@@ -214,6 +214,9 @@ pub struct MetaHost<C: Core> {
     simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
     /// The last immutable `SimpCongrTheorems` state seen across the Lean boundary.
     simp_congr_cache: Option<(env::State, simp::CongrView)>,
+    /// The native caches of the `Simp.State` the last native `mainCore` returned, for the call that is handed that
+    /// state back (grind's simp calls): the engine terms they hold live until the declaration ends.
+    simp_state_caches: Option<(env::State, crate::elab::simp::SimpCaches)>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
@@ -1542,6 +1545,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         simp_runs: Vec::new(),
         simprocs_cache: Default::default(),
         simp_congr_cache: None,
+        simp_state_caches: None,
         grind_simprocs: grind::Simprocs::default(),
         sync_instr: 0,
         core_state: Default::default(),
@@ -4158,6 +4162,7 @@ pub fn end_declaration<C: Core>() {
         m.rt.host.exts.found.clear();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
+        m.rt.host.simp_state_caches = None;
         m.rt.host.macro_stacks.clear();
         m.rt.host.exts.end_declaration();
         m.rt.tasks.end_declaration();
