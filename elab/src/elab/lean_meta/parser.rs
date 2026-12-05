@@ -7,7 +7,7 @@
 //!
 //! Lean parsers receive the token trie of the active parser scope. Native callbacks recover the scope from the
 //! enclosing parse and the cacheable fields from the context supplied by Lean.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 use super::lend::Lend;
 use super::syntax::{lean_name, native_name_ref};
 use super::{Meta, MetaHost};
@@ -83,7 +83,7 @@ pub fn registered_aliases<C: Core>(e: &mut Elab<C>) -> Result<Vec<(Name, AliasIn
     let Some(mut meta) = Meta::enter(e) else { return Ok(Vec::new()) };
     let rt = &mut meta.rt;
     let cell = lean_rt::calls::parser_aliases_ref(rt).map_err(msg)?;
-    let aliases = super::boundary::io_ref::<lean::TreeImpl<lean::Name, Any>>(cell.borrow()).get_owned();
+    let aliases = cell.borrow().get_owned();
     if rt.host.parsing.aliases.as_ref().is_some_and(|a| a.borrow().addr() == aliases.borrow().addr()) {
         return Ok(Vec::new());
     }
