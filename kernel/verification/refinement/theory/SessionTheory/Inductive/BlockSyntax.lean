@@ -38,6 +38,7 @@ structure BlockSyntaxCore (h : Cut H) (q : RecordView H) (np : Nat) (types : Lis
   /-- The common ordered universe parameters of every signature. -/
   universes : List H
   universes_eq : ∀ t ∈ types, t.sig.params = universes
+  universes_nodup : universes.Nodup
   /-- The block levels read as those parameters in the return cells. -/
   blockLevels : List H
   blockLevels_read : LevelsRead index q.after blockLevels universes
