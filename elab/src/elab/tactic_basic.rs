@@ -1035,8 +1035,16 @@ impl<C: Core> Elab<C> {
 
         let tru = self.mk_const_app("Bool.true", &[], &[]);
         let t = if self.m.transparency() == T::All { T::All } else { T::Default };
-        let reduced = self.m.with_transparency(t, |m| m.whnf(d));
-        if matches!(reduced, Ok(r) if r != tru) {
+        // `tryCatchRuntimeEx … fun _ => return ex.toMessageData`: a diagnosis that fails, a runtime limit included,
+        // gives the kernel's message; an interrupt goes on.
+        let reduced = match self.m.with_transparency(t, |m| m.whnf(d)) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                e.catch_runtime()?;
+                None
+            }
+        };
+        if matches!(reduced, Some(r) if r != tru) {
             let goal = self.m.st().mvar(g);
             let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DecideFailed, args: vec![goal] };
             return Err(Ex::error(self.structured_message("decide: the proposition did not reduce to true".into(), msg)));
@@ -1045,7 +1053,7 @@ impl<C: Core> Elab<C> {
             Some(report) => self.kernel_refusal_exception(report)?,
             None => ex,
         };
-        if reduced.is_err() || !kernel.is_error() {
+        if reduced.is_none() || !kernel.is_error() {
             return Err(kernel);
         }
         let Ok(kernel) = kernel.into_error() else { unreachable!("an error") };
