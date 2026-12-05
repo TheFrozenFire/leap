@@ -1,5 +1,6 @@
 import Layered.Check.ModuleDeclarationReads
 import Layered.Check.ModuleTermReads
+import Layered.Check.ModulePacked
 
 /-! # Declaration payload reads in section order -/
 
@@ -288,13 +289,21 @@ private theorem TermRowsRead.declarations_unchanged {imports input reader rows n
   | nil => rfl
   | cons _ _ _ _ _ _ ih => exact ih
 
+/-- The section part of a qualified address is built from the producing or
+acquiring module's actual name, toolchain and section digest. -/
+def physicalSectionId (arg : parse.artifact.Module) (hash : Array U8 32#usize) : Option SectionId :=
+  (Leap.EndStatement.strToUTF8? arg.name).map fun text =>
+    ⟨text, ⟨(arg.toolchain.val.map fun b => UInt8.ofNat b.val).toArray, by simp [arg.toolchain.property]⟩,
+      ⟨(hash.val.map fun b => UInt8.ofNat b.val).toArray, by simp [hash.property]⟩⟩
+
 /-- The declarations reserved by the directory are the declaration array at
 the actual payload reads and the array passed to registration. -/
 theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.SectionHasher H}
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag) :
-    ∃ (blocks : List DirectoryBlockRead) (declarations : List (List env.Decl)),
+    ∃ (sectionId : SectionId) (blocks : List DirectoryBlockRead) (declarations : List (List env.Decl)),
+      physicalSectionId arg expected = some sectionId ∧
       reads (readVec 37 (readDirBlock (provenanceView tag))) (remainingBytes call.replay.tablesTail)
         (blocks.map DirectoryBlockRead.record) (remainingBytes call.replay.dirTail) ∧
       DirectoryMembersAligned blocks ∧
@@ -302,16 +311,26 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
         call.replay.directory 0#usize 0#usize call.replay.afterTerms call.replay.termsTail
         declarations call.replayed call.replay.finalTail ∧
       (blocks.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
-      ∀ sectionId address ordinal member,
+      ∀ address ordinal member,
         localDirectoryMember sectionId blocks address = some (ordinal, member) →
+        DirectoryMemberFields call.replay.tables call.replay.imported.deref member ∧
         call.rows.declarations.val[address.index]? = some member.key ∧
         call.replay.directory.display.val[address.index]? = some member.display ∧
         call.replay.directory.generated.val[address.index]? = some member.generated ∧
         call.replay.directory.arities.val[address.index]? = some member.arity ∧
         call.replay.directory.blocks.val[address.index]? = some ordinal ∧
         call.addresses.val[address.index]? = some (member.digest, member.member) ∧
-        ∃ row : env.Decl, declarations.flatten[address.index]? = some row ∧ row.name = member.key := by
-  obtain ⟨blocks, read, _, aligned, columns, fresh, addresses⟩ := call.directory_members
+        (∃ row : env.Decl, declarations.flatten[address.index]? = some row ∧ row.name = member.key) ∧
+        ∃ index : Usize, index.val = address.index ∧
+          call.publish.packed.get .Declarations index = ok (some member.key) ∧
+          call.publish.packed.address index = ok (some (member.digest, member.member)) := by
+  obtain ⟨manifest, _, _, nameAt, _⟩ := call.manifest_fields
+  have identified : ∃ sectionId, physicalSectionId arg expected = some sectionId := by
+    unfold physicalSectionId
+    rw [nameAt]
+    exact ⟨_, rfl⟩
+  obtain ⟨sectionId, sectionAt⟩ := identified
+  obtain ⟨blocks, read, _, aligned, columns, fresh, fields, addresses⟩ := call.directory_members
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, _, levels⟩ := read_tables_rows call.replay.readTables
   obtain ⟨_, _, _, _, _, terms⟩ := read_terms_decoded call.replay.readTerms
   have initialized := call.replay.init
@@ -334,8 +353,8 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
     rw [terms.declarations_unchanged, columns.2.2.1, tableEmpty, List.nil_append]
   have flatCount : declarations.flatten.length = call.rows.declarations.val.length := by
     rw [List.length_flatten, decodedSizes, keyColumn, aligned.key_count]
-  refine ⟨blocks, declarations, read, aligned, trace, fresh, ?_⟩
-  intro sectionId address ordinal member memberAt
+  refine ⟨sectionId, blocks, declarations, sectionAt, read, aligned, trace, fresh, ?_⟩
+  intro address ordinal member memberAt
   obtain ⟨key, display, generated, arity, block, _⟩ := columns.localMember memberAt
   rw [tableEmpty, List.length_nil, Nat.zero_add] at key
   have key : call.rows.declarations.val[address.index]? = some member.key := by
@@ -349,7 +368,13 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
   have readKey := trace.key_at fetched (by simpa using indexBound)
   simp only [show (0#usize).val = 0 from rfl, Nat.zero_add] at readKey
   have equality : row.name = member.key := Option.some.inj (readKey.symm.trans key)
-  exact ⟨key, display, generated, arity, block, addresses sectionId address ordinal member memberAt,
-    row, fetched, equality⟩
+  have addressAt := addresses sectionId address ordinal member memberAt
+  have fits : address.index < 2 ^ UScalarTy.Usize.numBits := by
+    simp only [Usize.max, UScalarTy.numBits, Usize.numBits] at indexBound ⊢
+    omega
+  let index : Usize := UScalar.ofNatCore address.index fits
+  have packed := call.publish.packed_member_at (index := index) key addressAt
+  exact ⟨localDirectoryMember.fields fields memberAt, key, display, generated, arity, block, addressAt,
+    ⟨row, fetched, equality⟩, index, rfl, packed.1, packed.2.1⟩
 
 end Layered.Check.ModuleCodec
