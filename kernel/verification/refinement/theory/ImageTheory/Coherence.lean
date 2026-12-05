@@ -16,8 +16,9 @@ placement of the base is the placement of exactly one row of the source.
 
 namespace Leap.ImageTheory
 
-open Classical Leap.SessionTheory Leap.ModuleTheory Metalean Metalean.Checker.Value Layered.Check
+open Leap.SessionTheory Leap.ModuleTheory Metalean Metalean.Checker.Value Layered.Check
 
+open Classical in
 /-- The inverse of a file placement on the base's rows: the source row placed at each base row. -/
 noncomputable def FilePlacement.back {C : CaptureData Nat} {O : Origins Nat} {D : TDiagramM}
     {hS pres h : ModuleCut Nat} {Ws W : TWorld} (p : FilePlacement C O D hS pres h Ws W)
@@ -29,7 +30,7 @@ theorem FilePlacement.back_place {C : CaptureData Nat} {O : Origins Nat} {D : TD
     {r : PlacedRow Nat} (hr : r ∈ hS.rows id) : p.back (p.place r.occ) = r.occ := by
   have e : ∃ r' ∈ hS.rows id, p.place r'.occ = p.place r.occ := ⟨r, hr, rfl⟩
   unfold FilePlacement.back
-  rw [dif_pos e]
+  rw [dite_eq_left_of_eq_true (eq_true e)]
   exact p.injective (List.mem_map_of_mem e.choose_spec.1) (List.mem_map_of_mem hr) e.choose_spec.2
 
 /-- B1b at a file base: the placement's world morphism has an inverse over `back`. -/
