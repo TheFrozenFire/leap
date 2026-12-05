@@ -1,6 +1,7 @@
 module
 
 public import SessionTheory.Inductive.FamAx
+public import SessionTheory.Rows
 
 @[expose] public section
 
@@ -133,5 +134,27 @@ structure PubCtorEv (fe : FormerEv E₀ ℓ₀ (p + r)) (s : Fin p) where
   uW : Fin nf → Level ℓ₀
   W_typed : ∀ g : Fin nf, fe.pubEnv[fe.paramsUp p ++ teleTake Wu g g.isLt.le] ⊢ teleAt W g : .sort (uW g)
   ann_conv : ∀ g : Fin nf, fe.pubEnv[fe.paramsUp p ++ teleTake Wu g g.isLt.le] ⊢ teleAt W g ≡ teleAt Wu g : .sort (uW g)
+
+
+/-- The thinning of a field's support: parameters stay, the `i`-th support variable goes to its field. -/
+def supportThin {np g : Nat} (L : List (Fin g)) (a : Nat) (ha : a ≤ L.length) : Fin (np + a) → Fin (np + g) :=
+  fun v => if h : v.val < np then ⟨v.val, by omega⟩ else
+    ⟨np + (L[v.val - np]'(by have := v.isLt; omega)).val, by
+      have := (L[v.val - np]'(by have := v.isLt; omega)).isLt; omega⟩
+
+/-- A constructor of a qualifying primary member: result level zero, one constructor, no indices. -/
+def Qualifies (fe : FormerEv E₀ ℓ₀ (p + r)) (nctors : Fin p → Nat) (s : Fin p) : Prop :=
+  fe.level = .zero ∧ nctors s = 1 ∧ fe.nidx (Fin.castAdd r s) = 0
+
+/-- Per written field `g` of a qualifying constructor: its expanded and public written domains in
+their own support `L g`, renaming to the full entries. -/
+structure SupportEv (fe : FormerEv E₀ ℓ₀ (p + r)) {s : Fin p} (c : CtorEv fe (Fin.castAdd r s))
+    (pc : PubCtorEv fe s) (hnf : pc.nf = c.nf) (L : (g : Fin c.nf) → List (Fin g.val)) (g : Fin c.nf) where
+  dom : Expr (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + (L g).length)
+  domW : Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ (fe.np + (L g).length)
+  uW : Level ℓ₀
+  dom_ren : dom.subst (Ren.toSubst (supportThin (L g) (L g).length (Nat.le_refl _))) = c.Φw g
+  domW_ren : domW.subst (Ren.toSubst (supportThin (L g) (L g).length (Nat.le_refl _))) =
+    teleAt pc.W ⟨g.val, by rw [hnf]; exact g.isLt⟩
 
 end Leap.SessionTheory
