@@ -2,6 +2,7 @@
 //! values and whose constant map and extension states are the engine's. Constants are looked up through the
 //! engine (so the hidden target stays hidden from meta code) and become Lean `ConstantInfo`s; extension states
 //! live in [`Exts`], versioned so that an environment Lean modifies keeps its own.
+#![deny(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, owned};
 use super::handles::expr;
@@ -43,6 +44,8 @@ impl ImageEntryTable {
     }
 }
 
+// These submodules read Lean objects raw.
+#[allow(unsafe_code)]
 #[path = "env/realize.rs"]
 mod realize;
 
@@ -73,10 +76,14 @@ pub(super) fn swap_checkpoint_extensions(exts: &mut Exts, saved: &mut Checkpoint
 pub(super) fn checkpoint_extensions_current(exts: &Exts, saved: &Checkpoint) -> bool {
     saved.0.extensions_current(exts)
 }
+#[allow(unsafe_code)]
 mod async_consts;
+#[allow(unsafe_code)]
 mod compiler;
 mod epochs;
+#[allow(unsafe_code)]
 pub(super) mod lifetimes;
+#[allow(unsafe_code)]
 mod maps;
 pub(super) use realize::{K_MODULES, cell_context, owned as retain_value, published as publish_value, retain_cell_value};
 
@@ -329,35 +336,6 @@ fn compact_entries(ext_names: &mut ExtNames, raw: Ref<'static>) -> ModuleEntryPa
     entries.into_boxed_slice()
 }
 
-/// Whether Lean `Name` object `o` equals dotted name `dotted`, with zero heap allocation.
-fn lean_name_eq_dotted(mut o: Ref<'_>, dotted: &str) -> bool {
-    if dotted.is_empty() {
-        return o.is_scalar();
-    }
-    for part in dotted.rsplit('.') {
-        if o.is_scalar() {
-            return false;
-        }
-        match o.tag() {
-            1 => {
-                if o.field(1).bytes() != part.as_bytes() {
-                    return false;
-                }
-                o = o.field(0);
-            }
-            2 => {
-                let Ok(n) = part.parse::<usize>() else { return false };
-                if o.field(1).index() != n {
-                    return false;
-                }
-                o = o.field(0);
-            }
-            _ => return false,
-        }
-    }
-    o.is_scalar()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ImportSource {
     Image(usize, bool),
@@ -452,8 +430,8 @@ struct PersistentRegistry {
 /// An owned extension-state root. Persistent map branches retain the versions they share.
 pub(in crate::elab) use lean_rt::obj::Root as State;
 
-pub(super) fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: O) -> u64 {
-    State::of(super::boundary::lent(o)).argument(rt, f, index)
+pub(super) fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: Ref<'_>) -> u64 {
+    State::of(o).argument(rt, f, index)
 }
 
 /// Extension roots owned by the module environment. A realization retains the same
@@ -3246,7 +3224,6 @@ impl Constant {
     fn of(o: Ref<'_>) -> Self { Self(State::of(o)) }
     /// The constant, borrowed.
     fn ref_handle(&self) -> Ref<'_> { self.0.ref_handle() }
-    pub(super) fn into_object(self) -> O { self.0.into_object() }
     pub(super) fn into_obj(self) -> Obj { self.0.into_obj() }
     /// The constant's `ConstantInfo`, owned.
     pub(super) fn into_info(self) -> Obj<lean::ConstantInfo> {
@@ -4064,8 +4041,8 @@ fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name) 
 /// compiled code it is, as `getModuleIdxFor?` answers ([`module_idx_of`]: the holder of a declaration, the module
 /// whose IR declares a function a compiler made); none when no import has `f`.
 pub(crate) fn ir_definer<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name) -> R<Option<Name>> {
-    let n = lean_name(&mut rt.host, f);
-    let Some(p) = module_idx_of(rt, module, crate::elab::lean_meta::boundary::lent(n), f)? else { return Ok(None) };
+    let n = super::syntax::lean_name_owned(&mut rt.host, f);
+    let Some(p) = module_idx_of(rt, module, n.borrow().erase(), f)? else { return Ok(None) };
     Ok(rt.host.exts.headers[&module.0].by_native_module.iter().find_map(|(&m, &k)| (k == p).then_some(m)))
 }
 
@@ -6248,12 +6225,6 @@ pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'stat
         }
     }
     None
-}
-
-/// The build's modules among those module `module`'s environment imports.
-pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>> {
-    let builds: Vec<Name> = imported(rt, module)?.srcs.iter().filter_map(|(s, _)| match s { Src::Build(n) => Some(*n), Src::Image(_) => None }).collect();
-    Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
 /// Unmapped `Section::Ir` descriptor for a build module, mapped on first IR access.
@@ -9028,6 +8999,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)]
 #[path = "env_tests.rs"]
 mod tests;
 
@@ -9042,65 +9014,64 @@ mod import_tests {
         let mut m = crate::meta::Meta::new(st, crate::env::Env::new(Vec::new()), crate::info::Info::default());
         let mut memo = FindMemo::default();
         let bindings = Bindings::default();
-        let (name, value) = (mk(0, &[], 0), mk(0, &[], 0));
+        let (name, value) = (Obj::ctor(0, [], 0), Obj::ctor(0, [], 0));
         let stamp = |memo: &mut FindMemo, m: &crate::meta::Meta, b: &Bindings| {
             let (found, revision) = m.find_revision();
             if memo.stamped(found, revision, b) { memo.generation } else { memo.restamp(found.clone(), revision, b.clone()) }
         };
         let g = stamp(&mut memo, &m, &bindings);
-        let name_ref = crate::elab::lean_meta::boundary::lent(name);
-        memo.insert(name_ref, &bindings, false, g, State::retain(value));
+        let name_ref = name.borrow();
+        memo.insert(name_ref, &bindings, false, g, State::of(value.borrow()));
         assert_eq!(stamp(&mut memo, &m, &bindings), g);
-        let i = memo.get(crate::elab::lean_meta::boundary::lent(name), &bindings, false, g).expect("the entry");
-        assert_eq!(memo.slots[i].as_ref().unwrap().value.0, value);
+        let i = memo.get(name_ref, &bindings, false, g).expect("the entry");
+        assert!(memo.slots[i].as_ref().unwrap().value.ref_handle().same(value.borrow()));
         // A form made for the entry goes with it.
-        inc(value);
-        memo.slots[i].as_mut().unwrap().forms[Form::Info as usize] = Some(State(some(value)));
-        assert_eq!(memo.get(crate::elab::lean_meta::boundary::lent(name), &bindings, true, g), None);
+        memo.slots[i].as_mut().unwrap().forms[Form::Info as usize] = Some(State::from(some_obj(value.clone())));
+        assert_eq!(memo.get(name_ref, &bindings, true, g), None);
         // A constants map with other bindings.
         let mut bound = bindings.clone();
         bound.insert(x.0, Binding::new(x, 1, None));
-        assert_eq!(memo.get(crate::elab::lean_meta::boundary::lent(name), &bound, false, g), None);
+        assert_eq!(memo.get(name_ref, &bound, false, g), None);
         // Other bindings in force, and back to the entry's: the entry stays stale.
         let g1 = stamp(&mut memo, &m, &bound);
         let g2 = stamp(&mut memo, &m, &bindings);
         assert!(g < g1 && g1 < g2);
-        assert_eq!(memo.get(crate::elab::lean_meta::boundary::lent(name), &bindings, false, g2), None);
+        assert_eq!(memo.get(name_ref, &bindings, false, g2), None);
         // Another engine state.
-        memo.insert(name_ref, &bindings, false, g2, State::retain(value));
+        memo.insert(name_ref, &bindings, false, g2, State::of(value.borrow()));
         m.set_hidden_names(&[x]);
         let g3 = stamp(&mut memo, &m, &bindings);
         assert!(g3 > g2);
-        assert_eq!(memo.get(crate::elab::lean_meta::boundary::lent(name), &bindings, false, g3), None);
+        assert_eq!(memo.get(name_ref, &bindings, false, g3), None);
         // A new declaration's record of found constants.
-        memo.insert(name_ref, &bindings, false, g3, State::retain(value));
+        memo.insert(name_ref, &bindings, false, g3, State::of(value.borrow()));
         m.reset();
         assert!(stamp(&mut memo, &m, &bindings) > g3);
         memo.clear();
-        for o in [name, value] { dec(o); }
     }
 
     #[test]
     fn epoch_cache_eviction_keeps_borrowed_maps_until_their_environment_dies() {
         let mut exts = Exts::default();
         let version = exts.push_version(Default::default(), 0);
-        let map = mk(0, &[version.into_raw()], 0);
+        let map = Obj::ctor(0, [version.erase()], 0).into_raw();
         let payload = Constants { bindings: Default::default(), epoch_scope: 7, extra: None, materialized: std::cell::Cell::new((0, map)), imported: std::cell::Cell::new(std::ptr::null_mut()), async_consts: std::array::from_fn(|_| std::cell::Cell::new((0, std::ptr::null_mut()))), retired: exts.retired_objects.clone(), live: exts.live_epochs.clone(), _scope: None };
         *exts.live_epochs.borrow_mut().entry(realize::epoch(7)).or_insert(0) += 1;
-        let consts = Obj::<lean_rt::containers::External<Constants>>::new(payload).erase().into_raw();
-        let saved = State(mk(0, &[consts], 0));
+        let consts = Obj::<lean_rt::containers::External<Constants>>::new(payload).erase();
+        let consts_at = consts.borrow().addr();
+        let saved = State::from(Obj::ctor(0, [consts], 0));
         exts.envs.insert(0, saved.clone());
         exts.module_constant_map = Some((0, 7, 0, State::retain(map)));
         exts.envs.clear();
         exts.module_constant_map = None;
         assert!(exts.retired_objects.borrow().is_empty());
-        assert_eq!(constants_data(crate::elab::lean_meta::boundary::lent(consts)), 7);
+        assert_eq!(constants_data(saved.ref_handle().field(0)), 7);
         // Lean's own constant map, of an environment Lean code made.
-        let lean_map = mk(0, &[bx(0), bx(0)], 0);
-        assert_eq!(constants_data(crate::elab::lean_meta::boundary::lent(lean_map)), 0);
-        dec(lean_map);
-        assert_eq!(unsafe { ctor_get(saved.0, 0) }, consts);
-        assert_eq!(constants_ref(crate::elab::lean_meta::boundary::lent(consts)).materialized.get().1, map);
+        let lean_map = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0)], 0);
+        assert_eq!(constants_data(lean_map.borrow()), 0);
+        drop(lean_map);
+        assert_eq!(saved.ref_handle().field(0).addr(), consts_at);
+        assert_eq!(constants_ref(saved.ref_handle().field(0)).materialized.get().1, map);
         drop(saved);
         assert!(exts.live_epochs.borrow().is_empty());
         assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.0).collect::<Vec<_>>(), [map]);
@@ -9112,39 +9083,38 @@ mod import_tests {
 
     #[test]
     fn extension_entry_index_preserves_first_match_and_absence() {
-        let make = |n, value| mk(0, &[lean_rt::images::mk_name(n), bx(value)], 0);
-        let entries = lean_rt::prims::array::mk_array(&[make("A", 1), make("B", 2), make("A", 3)]);
-        let root = mk(0, &[bx(0), bx(0), bx(0), bx(0), entries], 0);
-        let index = Images::index_entries(crate::elab::lean_meta::boundary::lent(entries));
+        let make = |n: &str, value: usize| Obj::ctor(0, [Obj::<lean::Name>::of_str(n).erase(), Obj::scalar(value)], 0);
+        let entries = Obj::array([make("A", 1), make("B", 2), make("A", 3)].into_iter());
+        let root = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0), entries], 0);
+        let index = Images::index_entries(root.borrow().field(lean_rt::region::module_data::ENTRIES));
         for name in ["A", "B", "missing"] {
-            assert_eq!(index.get(name).map(|es| es.addr()), lean_rt::images::Images::entries(root, name).map(|es| es as usize));
+            assert_eq!(index.get(name).map(|es| es.addr()), Images::entries(root.borrow(), name).map(|es| es.addr()));
         }
-        dec(root);
     }
 
-    pub(super) fn same(a: O, b: O) -> bool {
+    /// Whether `a` and `b` are equal values: the same constructors, scalars, arrays, strings and numbers.
+    pub(super) fn same(a: Ref<'_>, b: Ref<'_>) -> bool {
         let mut todo = vec![(a, b)];
         while let Some((a, b)) = todo.pop() {
-            if a == b { continue; }
-            if is_scalar(a) || is_scalar(b) { return false; }
-            unsafe {
-                if tag(a) != tag(b) { return false; }
-                match tag(a) {
-                    0..=MAX_CTOR_TAG => {
-                        let n = ctor_num_objs(a);
-                        if n != ctor_num_objs(b) || (*a).cs_sz != (*b).cs_sz { return false; }
-                        let len = (*a).cs_sz as usize - 8 - 8 * n;
-                        if std::slice::from_raw_parts(ctor_scalar(a, n, 0), len) != std::slice::from_raw_parts(ctor_scalar(b, n, 0), len) { return false; }
-                        for i in 0..n { todo.push((ctor_get(a, i), ctor_get(b, i))); }
-                    }
-                    ARRAY => {
-                        if array_size(a) != array_size(b) { return false; }
-                        for i in 0..array_size(a) { todo.push((array_get(a, i), array_get(b, i))); }
-                    }
-                    STRING => if str_ref(a) != str_ref(b) { return false; },
-                    MPZ => if mpz_value(a) != mpz_value(b) { return false; },
-                    t => panic!("unexpected extension data tag {t}"),
+            if a.same(b) { continue; }
+            if a.is_scalar() || b.is_scalar() { return false; }
+            match (a.object_kind(), b.object_kind()) {
+                (ObjKind::Ctor(t), ObjKind::Ctor(u)) => {
+                    let n = a.num_objs();
+                    if t != u || n != b.num_objs() || a.scalars() != b.scalars() { return false; }
+                    for i in 0..n { todo.push((a.field(i), b.field(i))); }
                 }
+                (ObjKind::Array, ObjKind::Array) => {
+                    if a.array_size() != b.array_size() { return false; }
+                    for i in 0..a.array_size() { todo.push((a.array_get(i), b.array_get(i))); }
+                }
+                (ObjKind::String, ObjKind::String) => if a.str() != b.str() { return false },
+                (ObjKind::BigNum, ObjKind::BigNum) => {
+                    let big = |n: Ref<'_>| n.downcast::<lean_rt::view::Nat>().expect("a number").big();
+                    if big(a) != big(b) { return false; }
+                }
+                (t, u) if t != u => return false,
+                _ => panic!("unexpected extension data"),
             }
         }
         true
@@ -9153,6 +9123,7 @@ mod import_tests {
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn declaration_extension_queries_match_lean_on_imported_and_local_names() {
+        use lean_rt::typed::Arg;
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             super::super::set_imports(&["Lean".into()]);
@@ -9161,42 +9132,41 @@ mod import_tests {
             layer.rt.host.set_test_elab(&mut e);
             let rt = &mut layer.rt;
             let env_root = environment(rt, Name::ANON).unwrap();
-            let env = env_root.0;
-            let lt = rt.find(lean_rt::images::mk_name("Lean.Name.quickLt")).unwrap();
+            let env = env_root.ref_handle();
+            let lt = rt.find_str("Lean.Name.quickLt").unwrap();
             rt.fns[lt as usize].kind = lean_rt::interp::Kind::Ir;
             rt.fns[lt as usize].host = false;
             for (ext_name, pair) in [("Lean.projectionFnInfoExt", true), ("Lean.noConfusionExt", true), ("Lean.auxRecExt", false), ("Lean.protectedExt", false)] {
-                let ext_f = rt.find(lean_rt::images::mk_name(ext_name)).expect("declaration extension");
-                let ext = rt.call(ext_f, &[]).unwrap() as O;
+                let ext_f = rt.find_str(ext_name).expect("declaration extension");
+                let ext = rt.call_objs(ext_f, Vec::new()).unwrap();
                 let queries: &[(&str, Typed<MetaHost<Native>>, bool)] = if pair { &[
                     ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find::<Native>(), false),
                     ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains::<Native>(), true),
                 ] } else { &[("Lean.TagDeclarationExtension.isTagged", tag_declaration_contains::<Native>(), true)] };
                 for &(query, native, boolean) in queries {
-                    let f = rt.find(lean_rt::images::mk_name(query)).unwrap();
+                    let f = rt.find_str(query).unwrap();
                     for name in ["Prod.fst", "Prod.snd", "Lean.Environment.base", "Nat.noConfusion", "Nat.casesOn", "Nat.add", "Nat.rec", "DeclarationExtensionTest.absent"] {
-                        let name = lean_rt::images::mk_name(name);
+                        let name = Obj::<lean::Name>::of_str(name);
+                        let words = [ext.borrow().word(), env.word(), name.borrow().word()];
                         for level in 0..3 {
-                            let args = if !pair { vec![ext as u64, env as u64, name as u64, bx(0) as u64] }
-                                else if boolean { vec![bx(0) as u64, ext as u64, env as u64, name as u64] }
-                                else { vec![bx(0) as u64, ext as u64, env as u64, name as u64, bx(0) as u64, level] };
+                            let args = if !pair { vec![words[0], words[1], words[2], bx(0) as u64] }
+                                else if boolean { vec![bx(0) as u64, words[0], words[1], words[2]] }
+                                else { vec![bx(0) as u64, words[0], words[1], words[2], bx(0) as u64, level] };
                             assert_eq!(rt.arity(f), Some(args.len()));
                             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                             rt.fns[f as usize].host = false;
-                            let expected = rt.call_borrowing(f, &args).unwrap();
+                            let expected = rt.call_borrowing(f, &args);
                             rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
                             rt.fns[f as usize].host = true;
-                            let actual = rt.call_borrowing(f, &args).unwrap();
-                            if boolean { assert_eq!(actual, expected, "{ext_name} {query}"); }
+                            let actual = rt.call_borrowing(f, &args);
+                            if boolean { assert_eq!(actual.unwrap(), expected.unwrap(), "{ext_name} {query}"); }
                             else {
-                                assert!(same(actual as O, expected as O), "{ext_name} {query}");
-                                dec(actual as O); dec(expected as O);
+                                let (actual, expected) = (owned(actual).unwrap(), owned(expected).unwrap());
+                                assert!(same(actual.borrow(), expected.borrow()), "{ext_name} {query}");
                             }
                         }
-                        dec(name);
                     }
                 }
-                dec(ext);
             }
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
@@ -9222,14 +9192,15 @@ mod import_tests {
             let full = constant_info(&mut rt.host, name).unwrap();
             assert_eq!(full.ref_handle().obj_tag(), 1);
             let env = environment(rt, Name::ANON).unwrap();
-            let query = lean_name(&mut rt.host, name);
-            assert_eq!(environment_contains(rt, env.ref_handle(), crate::elab::lean_meta::boundary::lent(query), false).unwrap(), 1);
-            assert_eq!(environment_contains(rt, env.ref_handle(), crate::elab::lean_meta::boundary::lent(query), false).unwrap(), 1);
+            let query = super::super::syntax::lean_name_owned(&mut rt.host, name);
+            let query = query.borrow().erase();
+            assert_eq!(environment_contains(rt, env.ref_handle(), query, false).unwrap(), 1);
+            assert_eq!(environment_contains(rt, env.ref_handle(), query, false).unwrap(), 1);
             e.async_realized.insert(name);
-            assert_eq!(environment_contains(rt, env.ref_handle(), crate::elab::lean_meta::boundary::lent(query), true).unwrap(), 0);
-            assert_eq!(environment_contains(rt, env.ref_handle(), crate::elab::lean_meta::boundary::lent(query), false).unwrap(), 1);
+            assert_eq!(environment_contains(rt, env.ref_handle(), query, true).unwrap(), 0);
+            assert_eq!(environment_contains(rt, env.ref_handle(), query, false).unwrap(), 1);
             e.branch_realized.insert(name);
-            assert_eq!(environment_contains(rt, env.ref_handle(), crate::elab::lean_meta::boundary::lent(query), true).unwrap(), 1);
+            assert_eq!(environment_contains(rt, env.ref_handle(), query, true).unwrap(), 1);
             e.async_realized.clear();
             e.branch_realized.clear();
             e.m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original }, crate::modules::Exported::AsIs);
@@ -9246,8 +9217,8 @@ mod import_tests {
             e.m.add_const(crate::env::Const { name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
             let replacement = constant_info(&mut rt.host, name).unwrap();
             assert_eq!(replacement.ref_handle().obj_tag(), 0);
-            let replacement_ty = unsafe { ctor_get(ctor_get(ctor_get(replacement.0, 0), 0), 2) };
-            assert_eq!(super::super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(replacement_ty) }).unwrap(), e.m.st.persist(prop).unwrap());
+            let replacement_ty = replacement.ref_handle().field(0).field(0).field(2);
+            assert_eq!(super::super::handles::to_expr(&mut rt.host, replacement_ty).unwrap(), e.m.st.persist(prop).unwrap());
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -9262,28 +9233,23 @@ mod import_tests {
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut e);
             let rt = &mut layer.rt;
-            let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
-            let registered = unsafe { *cell_val(r) };
+            let registered = lean_rt::calls::pexts_ref(rt).unwrap().borrow().get_owned().erase();
             for extension in [".Lean.Meta.Grind.symbolPrioExt", "reducibilityExtra"] {
-                let p = (0..unsafe { array_size(registered) }).map(|k| unsafe { array_get(registered, k) })
-                    .find(|&p| lean_rt::name::name_string(unsafe { ctor_get(p, 1) }).ends_with(extension)).expect("test extension");
-                let i = ext_idx(unsafe { crate::elab::lean_meta::boundary::lent(ctor_get(p, 0)) });
+                let registered = registered.borrow();
+                let p = (0..registered.array_size()).map(|k| registered.array_get(k))
+                    .find(|p| name_text(p.field(1)).ends_with(extension)).expect("test extension");
+                let i = ext_idx(p.field(0));
                 let descr = scoped_descr(rt, i).unwrap().expect("scoped descriptor");
                 let env_root = environment(rt, Name::ANON).unwrap();
-                let env = env_root.0;
-                let opts = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
-                inc(env);
-                let ctx = mk(0, &[env, opts], 0);
-                let symbol = lean_rt::images::mk_name("ImportTest.symbol");
-                let ns = lean_rt::images::mk_name("ImportTest.scoped");
-                let a = lean_rt::prims::array::mk_array(&[
-                    mk(0, &[mk(0, &[symbol, bx(0)], 0)], 0),
-                    mk(1, &[ns, mk(0, &[symbol, bx(2)], 0)], 0),
-                ]);
-                let b = lean_rt::prims::array::mk_array(&[mk(0, &[mk(0, &[symbol, bx(1)], 0)], 0)]);
-                inc(a);
-                inc(b);
-                let entries = lean_rt::prims::array::mk_array(&[a, b]);
+                let opts = lean_rt::calls::options_empty(rt).unwrap();
+                let ctx = Obj::ctor(0, [env_root.ref_handle().to_owned(), opts.erase()], 0);
+                let ctx = ctx.borrow();
+                let symbol = Obj::<lean::Name>::of_str("ImportTest.symbol").erase();
+                let ns = Obj::<lean::Name>::of_str("ImportTest.scoped").erase();
+                let entry = |tag, at: usize| Obj::ctor(tag, [Obj::ctor(0, [symbol.clone(), Obj::scalar(at)], 0)], 0);
+                // The entry arrays live for the test, as an image's do.
+                let a = Obj::array([entry(0, 0), Obj::ctor(1, [ns.clone(), Obj::ctor(0, [symbol.clone(), Obj::scalar(2)], 0)], 0)].into_iter()).persist();
+                let b = Obj::array([entry(0, 1)].into_iter()).persist();
                 let first = rt.host.exts.imports.extend(0, ImportSource::Image(0, false));
                 let second = rt.host.exts.imports.extend(first, ImportSource::Image(1, false));
                 let alternate = rt.host.exts.imports.extend(0, ImportSource::Image(0, true));
@@ -9291,26 +9257,23 @@ mod import_tests {
                 let after_gap = rt.host.exts.imports.extend(gap, ImportSource::Image(1, true));
                 let reverse = rt.host.exts.imports.extend(0, ImportSource::Image(1, false));
                 let reverse = rt.host.exts.imports.extend(reverse, ImportSource::Image(0, false));
-                inc(a);
-                inc(b);
-                let dependency_entries = lean_rt::prims::array::mk_array(&[a, b, lean_rt::prims::array::mk_array(&[])]);
-                let mut first_state = None;
+                let dependency_entries = [a, b, Persistent::empty_array().get()];
+                let image = |_: &mut Rt<H<Native>>, m: usize, _| Ok(dependency_entries[m]);
+                let add = p.field(2);
+                let reference = |rt: &mut Rt<H<Native>>, arrays: &[Ref<'static>], what: &str| {
+                    let entries = Obj::array(arrays.iter().map(|&es| es.to_owned()));
+                    let out = rt.apply_obj(add.to_owned(), [entries, ctx.to_owned(), Obj::scalar(0)]).unwrap();
+                    est_value_obj(rt, out, what).unwrap()
+                };
+                let mut first_state: Option<State> = None;
                 for (target, arrays) in [(first, vec![a]), (second, vec![a, b]), (alternate, vec![a]),
                     (after_gap, vec![a, b]), (reverse, vec![b, a])] {
-                    for &es in &arrays { inc(es); }
-                    let expected_entries = lean_rt::prims::array::mk_array(&arrays);
                     rt.host.exts.dependency_layer = target;
-                    let got = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), target, |_, m, _| Ok(crate::elab::lean_meta::boundary::lent(unsafe { array_get(dependency_entries, m) }))).unwrap().into_object();
-                    if target == first { first_state = Some(got); }
-                    if target == alternate { assert_eq!(Some(got), first_state); }
-                    let add = unsafe { ctor_get(p, 2) };
-                    for o in [add, expected_entries, ctx] { inc(o); }
-                    let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
-                    let expected = est_value(rt, out, "reference import").unwrap();
-                    assert!(same(got, expected));
-                    dec(expected_entries);
-                    dec(got);
-                    dec(expected);
+                    let got = scoped_state(rt, p, descr.ref_handle(), ctx, target, image).unwrap();
+                    if target == first { first_state = Some(got.clone()); }
+                    if target == alternate { assert_eq!(Some(got.0), first_state.as_ref().map(|s| s.0)); }
+                    let expected = reference(rt, &arrays, "reference import");
+                    assert!(same(got.ref_handle(), expected.borrow()));
                 }
                 assert_eq!(rt.host.exts.scoped_imports[&i].states.len(), 4);
                 assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 3);
@@ -9323,41 +9286,25 @@ mod import_tests {
                 for (target, count, extra) in [(prefixes[128], 128, false), (prefixes[103], 103, false), (branch, 99, true)] {
                     let mut arrays: Vec<_> = (0..count).map(|k| if k % 2 == 0 { a } else { b }).collect();
                     if extra { arrays.push(a); }
-                    for &es in &arrays { inc(es); }
-                    let expected_entries = lean_rt::prims::array::mk_array(&arrays);
-                    let got = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), target, |_, m, _| Ok(crate::elab::lean_meta::boundary::lent(unsafe { array_get(dependency_entries, m) }))).unwrap().into_object();
-                    let add = unsafe { ctor_get(p, 2) };
-                    for o in [add, ctx] { inc(o); }
-                    let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
-                    let expected = est_value(rt, out, "reference long import").unwrap();
-                    assert!(same(got, expected));
-                    dec(got);
-                    dec(expected);
+                    let got = scoped_state(rt, p, descr.ref_handle(), ctx, target, image).unwrap();
+                    let expected = reference(rt, &arrays, "reference long import");
+                    assert!(same(got.ref_handle(), expected.borrow()));
                 }
                 assert!(rt.host.exts.scoped_imports[&i].states.len() < 12);
-                let extension = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+                let extension = name_text(p.field(1));
                 let ext_id = rt.host.exts.ext_names.intern(&extension);
                 let module = rt.host.exts.intern_module("ImportTest.project");
-                rt.host.exts.module_entries.insert(module,
-                    [Box::from([(ext_id, crate::elab::lean_meta::boundary::lent(b))]), Box::from([]), Box::from([])]);
+                rt.host.exts.module_entries.insert(module, [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
                 let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
-                let got = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), project, |_, m, _| Ok(crate::elab::lean_meta::boundary::lent(unsafe { array_get(dependency_entries, m) }))).unwrap().into_object();
+                let got = scoped_state(rt, p, descr.ref_handle(), ctx, project, image).unwrap();
                 let dependency = rt.host.exts.dependency_states[&(second, i)].0;
-                for o in [a, b, b] { inc(o); }
-                let expected_entries = lean_rt::prims::array::mk_array(&[a, b, b]);
-                let add = unsafe { ctor_get(p, 2) };
-                for o in [add, ctx] { inc(o); }
-                let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
-                let expected = est_value(rt, out, "reference project import").unwrap();
+                let expected = reference(rt, &[a, b, b], "reference project import");
                 rt.host.exts.forget_project_imports();
                 assert_eq!(rt.host.exts.dependency_states[&(second, i)].0, dependency);
                 assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
-                assert!(same(got, expected));
-                let rebuilt = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), project, |_, m, _| Ok(crate::elab::lean_meta::boundary::lent(unsafe { array_get(dependency_entries, m) }))).unwrap().into_object();
-                assert!(same(rebuilt, expected));
-                for o in [got, rebuilt, expected] { dec(o); }
-                dec(dependency_entries);
-                dec(entries);
+                assert!(same(got.ref_handle(), expected.borrow()));
+                let rebuilt = scoped_state(rt, p, descr.ref_handle(), ctx, project, image).unwrap();
+                assert!(same(rebuilt.ref_handle(), expected.borrow()));
             }
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
@@ -9371,50 +9318,42 @@ mod import_tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
             for (name, source) in [("Leap.simpSets", "Lean.Meta.simpExtensionMapRef"), ("Leap.grindExtensions", "Lean.Meta.Grind.extensionMapRef")] {
-                let f = rt.find(lean_rt::images::mk_name(name)).unwrap();
-                let source = rt.find(lean_rt::images::mk_name(source)).unwrap();
-                let reference = rt.call(source, &[]).unwrap() as O;
-                unsafe {
-                    let original = *cell_val(reference);
-                    inc(original);
-                    for phase in 0..3 {
-                        if phase == 1 {
-                            // A registry with no registered attributes, retaining its bucket count.
-                            let empty = copy_ctor(original);
-                            dec(ctor_get(empty, 0));
-                            ctor_set(empty, 0, bx(0));
-                            let buckets = ctor_get(empty, 1);
-                            let n = array_size(buckets);
-                            dec(buckets);
-                            ctor_set(empty, 1, lean_rt::prims::array::mk_array(&vec![bx(0); n]));
-                            dec(*cell_val(reference));
-                            *cell_val(reference) = empty;
-                        } else if phase == 2 {
-                            dec(*cell_val(reference));
-                            *cell_val(reference) = original;
+                let f = rt.find_str(name).unwrap();
+                let source = rt.find_str(source).unwrap();
+                let reference = rt.call_objs(source, Vec::new()).unwrap();
+                let cell = crate::elab::lean_meta::boundary::io_ref::<Any>(reference.borrow());
+                let original = cell.get_owned();
+                for phase in 0..3 {
+                    if phase == 1 {
+                        // A registry with no registered attributes, retaining its bucket count.
+                        let mut empty = original.borrow().copy_ctor();
+                        empty.set(0, Obj::scalar(0));
+                        let n = original.borrow().field(1).array_size();
+                        empty.set(1, Obj::array((0..n).map(|_| Obj::scalar(0))));
+                        cell.update_in_place(rt, |_, _| Ok((empty, ()))).unwrap();
+                    } else if phase == 2 {
+                        let original = original.clone();
+                        cell.update_in_place(rt, |_, _| Ok((original, ()))).unwrap();
+                    }
+                    let expected = owned(rt.call_ir(f, &[bx(0) as u64])).unwrap();
+                    let expected = est_value_obj(rt, expected, "sorted registry").unwrap();
+                    for _ in 0..2 {
+                        let actual = owned(rt.call(f, &[bx(0) as u64])).unwrap();
+                        let actual = est_value_obj(rt, actual, "cached sorted registry").unwrap();
+                        let (x, y) = (expected.borrow(), actual.borrow());
+                        assert_eq!(x.array_size(), y.array_size());
+                        for j in 0..x.array_size() {
+                            let (a, b) = (x.array_get(j), y.array_get(j));
+                            assert!(lean_rt::name::name_eq(a.field(0), b.field(0)));
+                            assert!(a.field(1).same(b.field(1)));
                         }
-                        let expected = rt.call_ir(f, &[bx(0) as u64]).unwrap() as O;
-                        let expected = est_value(rt, expected, "sorted registry").unwrap();
-                        for _ in 0..2 {
-                            let actual = rt.call(f, &[bx(0) as u64]).unwrap() as O;
-                            let actual = est_value(rt, actual, "cached sorted registry").unwrap();
-                            assert_eq!(array_size(expected), array_size(actual));
-                            for j in 0..array_size(expected) {
-                                let (a, b) = (array_get(expected, j), array_get(actual, j));
-                                assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))));
-                                assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
-                            }
-                            assert_eq!(rt.host.exts.registries[&f].input.0, *cell_val(reference));
-                            // A consumer may mutate its returned array without changing the cached one.
-                            let actual = lean_rt::containers::exclusive_array(actual, 0);
-                            for j in 0..array_size(actual) { dec(array_get(actual, j)); }
-                            set_array_size(actual, 0);
-                            dec(actual);
-                        }
-                        dec(expected);
+                        assert!(rt.host.exts.registries[&f].input.ref_handle().same(cell.get_owned().borrow()));
+                        // A consumer may update its returned array without changing the cached one.
+                        let returned = actual.borrow().downcast::<lean_rt::view::Array<Any>>().unwrap().to_owned();
+                        drop(actual);
+                        if returned.borrow().len() > 0 { drop(returned.set(0, Obj::scalar(0))); }
                     }
                 }
-                dec(reference);
             }
         }).unwrap().join().unwrap();
     }

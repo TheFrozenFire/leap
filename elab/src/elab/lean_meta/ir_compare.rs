@@ -838,8 +838,8 @@ pub fn ir_difference<C: Core>(
         // The olean's IR entries include the compiler's public signatures, even
         // when the corresponding bodies live in the separate IR image.
         for level in &olean {
-            if let Some(ds) = Images::entries(level.root, ir) {
-                protected[1].extend(array(ds).map(decl_name));
+            if let Some(ds) = Images::entries(level.root(), ir) {
+                protected[1].extend(array(ds.raw()).map(decl_name));
             }
             let consts = unsafe { ctor_get(level.root, lean_rt::region::module_data::CONST_NAMES) };
             protected[1].extend(array(consts).map(NameKey));

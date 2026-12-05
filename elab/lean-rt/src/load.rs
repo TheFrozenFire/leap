@@ -52,9 +52,9 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     for pass in [true, false] {
         for (i, m) in im.modules().iter().enumerate().skip(start_mod) {
             if marked(i) != pass { continue; }
-            if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
-                for k in 0..unsafe { array_size(ds) } {
-                    rt.add_decl(unsafe { array_get(ds, k) });
+            if let Some(ds) = Images::entries(m.ir.root(), "Lean.IR.declMapExt") {
+                for k in 0..ds.array_size() {
+                    rt.add_decl(ds.array_get(k).raw());
                 }
             }
         }

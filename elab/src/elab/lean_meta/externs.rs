@@ -125,9 +125,9 @@ mod tests {
                     kinds.insert(name_string(array_get(ns, k)), tag(array_get(cs, k)));
                 }
             }
-            if let Some(es) = Images::entries(root, "Lean.exportAttr") {
-                for k in 0..unsafe { array_size(es) } {
-                    exported.insert(name_string(unsafe { ctor_get(array_get(es, k), 1) }));
+            if let Some(es) = Images::entries(im.olean(i).expect("an .olean")[2].root(), "Lean.exportAttr") {
+                for k in 0..es.array_size() {
+                    exported.insert(name_string(es.array_get(k).field(1).raw()));
                 }
             }
         }

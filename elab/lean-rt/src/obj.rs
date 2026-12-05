@@ -1790,6 +1790,13 @@ impl<'a> Ref<'a> {
     pub(crate) fn scalar_in_bounds(self, n: usize, off: usize, len: usize) -> bool {
         self.ctor_layout().is_some_and(|(objs, bytes)| n >= objs && 8 + 8 * n + off + len <= bytes)
     }
+    /// The scalar bytes of a constructor: those past its object fields, within its size.
+    #[track_caller]
+    pub fn scalars(self) -> &'a [u8] {
+        let Some((objs, bytes)) = self.ctor_layout() else { misuse("reading a constructor's scalars", self.0) };
+        // SAFETY: the constructor's bytes past its header and object fields.
+        unsafe { std::slice::from_raw_parts(ctor_scalar(self.0, objs, 0) as *const u8, bytes - 8 - 8 * objs) }
+    }
     /// The object fields and byte size of a constructor; none for another value.
     #[inline(always)]
     pub(crate) fn ctor_layout(self) -> Option<(usize, usize)> {

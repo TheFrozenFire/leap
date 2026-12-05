@@ -501,17 +501,17 @@ mod tests {
                 inc(add); inc(ctx.0);
                 let out = rt.apply(add, &[entries, ctx.0, bx(0)]).unwrap();
                 let expected = State(est_value(rt, out, "reference import fold").unwrap());
-                assert!(super::super::import_tests::same(got.0, expected.0));
+                assert!(super::super::import_tests::same(got.ref_handle(), expected.ref_handle()));
                 if *module == "Alias" { assert_eq!(got.0, saved[0].0.0); }
                 if *module == "Reverse" {
                     let prefix = rt.host.exts.entry_key_ids[&(i, 0, b.0 as usize)];
                     assert!(rt.host.exts.scoped_imports[&i].states.contains_key(&prefix));
                 }
-                if *module == "Private" { assert!(!super::super::import_tests::same(got.0, saved[0].0.0)); }
+                if *module == "Private" { assert!(!super::super::import_tests::same(got.ref_handle(), saved[0].0.ref_handle())); }
                 saved.push((got, expected));
             }
             assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 1);
-            for (got, expected) in saved { assert!(super::super::import_tests::same(got.0, expected.0)); }
+            for (got, expected) in saved { assert!(super::super::import_tests::same(got.ref_handle(), expected.ref_handle())); }
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }

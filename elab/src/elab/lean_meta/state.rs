@@ -1654,7 +1654,7 @@ fn add_delayed_value<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarCont
     let da = Obj::ctor(0, [Obj::array(xs.into_iter()), pending.erase()], 0).into_raw();
     let beq = call(rt, f.beq_mvar, &[])?;
     let hash = call(rt, f.hash_mvar, &[])?;
-    let name = super::env::borrowed_argument(rt, f.phm_insert, 5, name.borrow().raw());
+    let name = super::env::borrowed_argument(rt, f.phm_insert, 5, name.borrow().erase());
     let m = m.into_mut().try_update_d_assignment(|map| {
         let map2 = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, map.into_raw() as u64, name, da as u64])?;
         Ok(unsafe { Obj::from_raw(map2).cast() })

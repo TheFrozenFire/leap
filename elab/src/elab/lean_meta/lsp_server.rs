@@ -20,7 +20,7 @@ enum Arg {
 
 fn pass_arg<C: Core>(rt: &Rt<H<C>>, f: u32, idx: usize, arg: Arg) -> u64 {
     match arg {
-        Arg::Obj(o) => env::borrowed_argument(rt, f, idx, o),
+        Arg::Obj(o) => env::borrowed_argument(rt, f, idx, super::boundary::lent(o)),
         Arg::Scalar(v) => v,
     }
 }

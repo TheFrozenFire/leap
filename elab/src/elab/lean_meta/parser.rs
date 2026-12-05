@@ -155,7 +155,7 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -
                 return Err(format!("no IR for parser {}", lean_rt::name::name_string(n)));
             }
             let arguments: Vec<_> = args.iter().enumerate()
-                .map(|(i, arg)| super::env::borrowed_argument(rt, f, i, arg.borrow().raw()))
+                .map(|(i, arg)| super::env::borrowed_argument(rt, f, i, arg.borrow().erase()))
                 .collect();
             let obj = rt.call(f, &arguments).map_err(msg)? as O;
             // A nullary declaration's value is held by the runtime.

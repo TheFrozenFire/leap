@@ -246,9 +246,9 @@ impl Images {
         for i in range {
             let module = &self.modules()[i];
             let root = if module.ir_provided {
-                self.olean(i)?[2].root
+                self.olean(i)?[2].root()
             } else if module.ir_sig.is_none() {
-                module.ir.root
+                module.ir.root()
             } else {
                 if module.ir_olean.get().is_none() {
                     let _mapping = self.mapped.mapping.lock().unwrap();
@@ -258,17 +258,17 @@ impl Images {
                         module.ir_olean.set(image).expect("the first IR image mapping of a module");
                     }
                 }
-                module.ir_olean.get().expect("loaded above").root
+                module.ir_olean.get().expect("loaded above").root()
             };
             let found = Self::entries(root, ext).or_else(|| {
                 if module.ir_provided {
-                    module.cold_olean.and_then(|cold| Self::entries(cold[2].root, ext))
+                    module.cold_olean.and_then(|cold| Self::entries(cold[2].root(), ext))
                 } else {
                     None
                 }
             });
             if let Some(es) = found {
-                out.push((i, es));
+                out.push((i, es.raw()));
             }
         }
         Ok(out)
@@ -373,17 +373,17 @@ impl Images {
     }
 
     /// The entries of extension `ext` in module `m`'s image root (`ModuleData.entries`).
-    pub fn entries(root: O, ext: &str) -> Option<O> {
-        // SAFETY: a module image's root, its `ModuleData`, which the image keeps.
-        let es = unsafe { Ref::from_raw(root) }.field(module_data::ENTRIES);
-        (0..es.array_size()).map(|i| es.array_get(i)).find(|p| crate::name::to_string(unsafe { p.field(0).cast() }) == ext).map(|p| p.field(1).raw())
+    pub fn entries<'a>(root: Ref<'a>, ext: &str) -> Option<Ref<'a>> {
+        let es = root.field(module_data::ENTRIES);
+        // SAFETY: an entry's first component is its extension's name.
+        (0..es.array_size()).map(|i| es.array_get(i)).find(|p| crate::name::to_string(unsafe { p.field(0).cast() }) == ext).map(|p| p.field(1))
     }
 
     /// Module `m`'s IR declarations (`Lean.IR.declMapExt`'s entries), which its mapped image holds.
     pub fn ir_decls(m: &Module) -> Option<Ref<'_, crate::view::Array<crate::views::IrDecl>>> {
         // SAFETY: an IR image's `declMapExt` entries are its `Lean.IR.Decl`s, which live while the module's image is
         // mapped, as long as `m` is borrowed.
-        Self::entries(m.ir.root, "Lean.IR.declMapExt").map(|e| unsafe { Ref::from_raw(e).cast() })
+        Self::entries(m.ir.root(), "Lean.IR.declMapExt").map(|e| unsafe { e.cast() })
     }
 
     /// Map module `i`'s `.olean` parts (a module outside the module system has one, its IR image).
