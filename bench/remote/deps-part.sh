@@ -46,7 +46,8 @@ fi
 tree() { local p; for p in $(ps -o pid= --ppid "$1"); do tree "$p"; done; echo "$1"; }
 # The build runs in a cgroup of its own: its anonymous memory's peak (bench/cgroup-anon-peak.py, each page once however
 # many lanes share it) and its process tree's total Pss (bench/memory-census/peak.py) join the build's memory.json
-# (peakCgroup and its parts, peakTreePss) beside the build's own samples.
+# (peakCgroup and its parts, peakTreePss) beside the build's own samples, with the Mathlib pin the build read (mathlib:
+# the projects' packages' Mathlib checkout), which the dashboard compares against stock's runs of that pin.
 XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$w.peak PSS=$w.pss SAMPLER=bench/cgroup-anon-peak.py PEAKPY=bench/memory-census/peak.py \
   PYTHONUNBUFFERED=1 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c '
     python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
@@ -76,12 +77,14 @@ for f in status.jsonl memory.json memory-samples.jsonl; do [ ! -e "$w/build/$f" 
 if [ -s "$w.peak" ] && [ -s "$w.pss" ] && [ -e "$out/$part/memory.json" ]; then
   python3 -c '
 import json, sys
-memory, peak, pss = sys.argv[1:]
+memory, peak, pss, mathlib = sys.argv[1:]
 m = json.load(open(memory))
+m["mathlib"] = mathlib
 (m["peakCgroup"], m["peakCgroupMillis"], m["peakMemory"], m["peakMemoryMillis"], m["peakMemoryAnon"], m["peakMemoryFile"],
  m["peakCgroupPrivate"], m["peakCgroupShmem"], m["peakCgroupMapped"]) = map(int, open(peak).read().split())
 m["peakTreePss"] = json.load(open(pss))["peakPss"]
-json.dump(m, open(memory, "w"))' "$out/$part/memory.json" "$w.peak" "$w.pss"
+json.dump(m, open(memory, "w"))' "$out/$part/memory.json" "$w.peak" "$w.pss" \
+    "$(git -C "$HOME/code/leap-scratch/projects/CompPoly/.lake/packages/mathlib" rev-parse HEAD)"
 fi
 rm -f "$w.peak" "$w.pss"
 for f in "$w"/packages/*/status.jsonl; do
