@@ -74,6 +74,16 @@ theorem NatCtor.lit (hg : g.nat = false) {k : Nat} {c : CVal} (h : NatCtor W k c
   | zero => obtain ⟨z, -, hz⟩ := h; exact Named.lit hz
   | succ k => obtain ⟨s, -, cls, -, rfl⟩ := h; exact ⟨trivial, hg, trivial⟩
 
+theorem LitVal.rigidVar {d : CVal} (k : Nat) (h : LitVal W g d) : LitVal W g (CVal.rigidVar k d) := by
+  simp only [CVal.rigidVar, LitVal, LitHead, LitSpine]; exact ⟨h, trivial⟩
+
+theorem NatPredV.lit {x px : CVal} (h : NatPredV W x px) (hx : LitVal W g x) : LitVal W g px := by
+  unfold NatPredV at h
+  split at h
+  · subst h; exact hx
+  · obtain ⟨-, rfl⟩ := h; exact hx.2.1
+  · exact h.elim
+
 theorem LitCtx.code {Δ : Ctx} (hΔ : LitCtx W g Δ) {lid : Nat} {l : LocalCode} (hl : Δ.locals lid = some l) :
     LitVal W g (l.code lid) :=
   ⟨⟨(hΔ lid l hl).1, (hΔ lid l hl).2⟩, trivial⟩
@@ -437,6 +447,140 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     obtain ⟨-, d4⟩ := ih4 hΔ ⟨o1.2, o2.2⟩
     exact ⟨trivial, .sameFamily d1 d2 h3 d4⟩
   case convArgsNil => intro _ _; exact ⟨trivial, .convArgsNil⟩
+  case convArgsCons _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    exact ⟨trivial, .convArgsCons (fun hd => (ih1 hd hΔ ⟨hin.1.1, hin.2.1⟩).2)
+      (fun hd => (ih2 hd hΔ ⟨hin.2.1, hin.1.1⟩).2) (ih3 hΔ ⟨hin.1.2, hin.2.2⟩).2⟩
+  case convRefl => intro _ _; exact ⟨trivial, .convRefl⟩
+  case convCong _ ih => intro hΔ hin; exact ⟨trivial, .convCong (ih hΔ hin).2⟩
+  case convStepL _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    exact ⟨trivial, .convStepL d1 (fun hd => (ih2 hd hΔ ⟨o1, hin.2⟩).2) (fun hd => (ih3 hd hΔ ⟨hin.2, o1⟩).2)⟩
+  case convStepR _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.2
+    exact ⟨trivial, .convStepR d1 (fun hd => (ih2 hd hΔ ⟨hin.1, o1⟩).2) (fun hd => (ih3 hd hΔ ⟨o1, hin.1⟩).2)⟩
+  case convWhnfL _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    exact ⟨trivial, .convWhnfL d1 (fun hd => (ih2 hd hΔ ⟨o1, hin.2⟩).2) (fun hd => (ih3 hd hΔ ⟨hin.2, o1⟩).2)⟩
+  case convWhnfR _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.2
+    exact ⟨trivial, .convWhnfR d1 (fun hd => (ih2 hd hΔ ⟨hin.1, o1⟩).2) (fun hd => (ih3 hd hΔ ⟨o1, hin.1⟩).2)⟩
+  case convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih9 ih10 ih11 ih12 ih13 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1, o1.rigidVar _⟩
+    obtain ⟨o10, d10⟩ := ih10 hΔ ⟨hin.2, o1.rigidVar _⟩
+    obtain ⟨-, d11⟩ := ih11 hΔ ⟨hin.1.1, hin.1.2.1, hin.1.2.2, hin.2.1, hin.2.2.1, hin.2.2.2, o1⟩
+    exact ⟨trivial, .convLam d1 d2 (fun hd => (ih3 hd hΔ ⟨o1, o2⟩).2) (fun hd => (ih4 hd hΔ ⟨o2, o1⟩).2)
+      h5 h6 h7 h8 d9 d10 d11 (fun hd => (ih12 hd hΔ ⟨o9, o10⟩).2) (fun hd => (ih13 hd hΔ ⟨o10, o9⟩).2)⟩
+  case convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih9 ih10 ih13 ih14 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1, o1.rigidVar _⟩
+    obtain ⟨o10, d10⟩ := ih10 hΔ ⟨hin.2, o1.rigidVar _⟩
+    exact ⟨trivial, .convLamNested d1 d2 (fun hd => (ih3 hd hΔ ⟨o1, o2⟩).2) (fun hd => (ih4 hd hΔ ⟨o2, o1⟩).2)
+      h5 h6 h7 h8 d9 d10 h11 h12 (fun hd => (ih13 hd hΔ ⟨o9, o10⟩).2) (fun hd => (ih14 hd hΔ ⟨o10, o9⟩).2)⟩
+  case bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
+    intro hΔ hin
+    obtain ⟨ld1, lb1, ls1, ld2, lb2, ls2, ldx⟩ := hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ ⟨ls1.push (ldx.rigidVar _), lb1⟩
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨ls2.push (ldx.rigidVar _), lb2⟩
+    exact ⟨trivial, .bodiesTyped d1 d2 (fun hd => (ih3 hd hΔ ⟨o1, o2⟩).2) (fun hd => (ih4 hd hΔ ⟨o2, o1⟩).2)⟩
+  case convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih3 ih4 ih5 ih6 ih11 ih12 ih13 ih14 =>
+    intro hΔ hin
+    obtain ⟨o3, d3⟩ := ih3 hΔ hin.1
+    obtain ⟨o4, d4⟩ := ih4 hΔ hin.2
+    obtain ⟨o11, d11⟩ := ih11 hΔ ⟨hin.1, o3.rigidVar _⟩
+    obtain ⟨o12, d12⟩ := ih12 hΔ ⟨hin.2, o3.rigidVar _⟩
+    exact ⟨trivial, .convPi h1 h2 d3 d4 (fun hd => (ih5 hd hΔ ⟨o3, o4⟩).2) (fun hd => (ih6 hd hΔ ⟨o4, o3⟩).2)
+      h7 h8 h9 h10 d11 d12 (fun hd => (ih13 hd hΔ ⟨o11, o12⟩).2) (fun hd => (ih14 hd hΔ ⟨o12, o11⟩).2)⟩
+  case convPiUnused h1 h2 h3 h4 _ _ _ _ _ _ _ _ ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 =>
+    intro hΔ hin
+    obtain ⟨o5, d5⟩ := ih5 hΔ hin.1
+    obtain ⟨o6, d6⟩ := ih6 hΔ hin.2
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1, trivial⟩
+    obtain ⟨o10, d10⟩ := ih10 hΔ ⟨hin.2, trivial⟩
+    exact ⟨trivial, .convPiUnused h1 h2 h3.known h4.known d5 d6 (fun hd => (ih7 hd hΔ ⟨o5, o6⟩).2)
+      (fun hd => (ih8 hd hΔ ⟨o6, o5⟩).2) d9 d10 (fun hd => (ih11 hd hΔ ⟨o9, o10⟩).2)
+      (fun hd => (ih12 hd hΔ ⟨o10, o9⟩).2)⟩
+  case convNeutral h1 _ ih =>
+    intro hΔ hin
+    exact ⟨trivial, .convNeutral h1 (ih hΔ ⟨hin.1.1, hin.1.2, hin.2.2⟩).2⟩
+  case convProj _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    exact ⟨trivial, .convProj (fun hd => (ih1 hd hΔ ⟨hin.1.1, hin.2.1⟩).2) (fun hd => (ih2 hd hΔ ⟨hin.2.1, hin.1.1⟩).2)
+      (ih3 hΔ ⟨hin.1.1, hin.1.2, hin.2.2⟩).2⟩
+  case convStrEq h1 h2 => intro _ _; exact ⟨trivial, .convStrEq h1 h2⟩
+  case convNatZero h1 h2 => intro _ _; exact ⟨trivial, .convNatZero (NatZeroV.known hZ h1) (NatZeroV.known hZ h2)⟩
+  case convNatPred h1 h2 _ _ ih3 ih4 =>
+    intro hΔ hin
+    have px := h1.lit hin.1
+    have py := h2.lit hin.2
+    exact ⟨trivial, .convNatPred (NatPredV.known hS h1) (NatPredV.known hS h2) (fun hd => (ih3 hd hΔ ⟨px, py⟩).2)
+      (fun hd => (ih4 hd hΔ ⟨py, px⟩).2)⟩
+  case convProof h1 h2 _ _ _ _ _ ih3 ih4 ih5 ih6 ih7 =>
+    intro hΔ hin
+    obtain ⟨o3, d3⟩ := ih3 hΔ hin.1
+    obtain ⟨-, d4⟩ := ih4 hΔ o3
+    obtain ⟨o5, d5⟩ := ih5 hΔ hin.2
+    exact ⟨trivial, .convProof h1 h2 d3 d4 d5 (fun hd => (ih6 hd hΔ ⟨o3, o5⟩).2) (fun hd => (ih7 hd hΔ ⟨o5, o3⟩).2)⟩
+  case convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih4 ih5 ih6 ih7 ih13 ih14 ih15 ih16 ih17 ih18 ih19 ih20 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    obtain ⟨o4, d4⟩ := ih4 hΔ hin.1
+    obtain ⟨o5, d5⟩ := ih5 hΔ o2
+    obtain ⟨o13, d13⟩ := ih13 hΔ ⟨hin.1, o4.rigidVar _⟩
+    obtain ⟨o14, d14⟩ := ih14 hΔ ⟨hin.2, o4.rigidVar _⟩
+    obtain ⟨o15, d15⟩ := ih15 hΔ ⟨hin.1.2.2.push (o4.rigidVar _), hin.1.2.1⟩
+    obtain ⟨o16, d16⟩ := ih16 hΔ o14
+    exact ⟨trivial, .convEta d1 d2 h3 d4 d5 (fun hd => (ih6 hd hΔ ⟨o4, o5⟩).2) (fun hd => (ih7 hd hΔ ⟨o5, o4⟩).2)
+      h8 h9 h10 h11 h12 d13 d14 d15 d16 (fun hd => (ih17 hd hΔ ⟨o15, o16⟩).2) (fun hd => (ih18 hd hΔ ⟨o16, o15⟩).2)
+      (fun hd => (ih19 hd hΔ ⟨o13, o14⟩).2) (fun hd => (ih20 hd hΔ ⟨o14, o13⟩).2)⟩
+  case convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih4 ih5 ih6 ih7 ih13 ih14 ih15 ih16 ih17 ih18 ih19 ih20 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    obtain ⟨o4, d4⟩ := ih4 hΔ hin.2
+    obtain ⟨o5, d5⟩ := ih5 hΔ o2
+    obtain ⟨o13, d13⟩ := ih13 hΔ ⟨hin.2, o4.rigidVar _⟩
+    obtain ⟨o14, d14⟩ := ih14 hΔ ⟨hin.1, o4.rigidVar _⟩
+    obtain ⟨o15, d15⟩ := ih15 hΔ ⟨hin.2.2.2.push (o4.rigidVar _), hin.2.2.1⟩
+    obtain ⟨o16, d16⟩ := ih16 hΔ o14
+    exact ⟨trivial, .convEtaR d1 d2 h3 d4 d5 (fun hd => (ih6 hd hΔ ⟨o4, o5⟩).2) (fun hd => (ih7 hd hΔ ⟨o5, o4⟩).2)
+      h8 h9 h10 h11 h12 d13 d14 d15 d16 (fun hd => (ih17 hd hΔ ⟨o15, o16⟩).2) (fun hd => (ih18 hd hΔ ⟨o16, o15⟩).2)
+      (fun hd => (ih19 hd hΔ ⟨o13, o14⟩).2) (fun hd => (ih20 hd hΔ ⟨o14, o13⟩).2)⟩
+  case convNatL h1 _ ih =>
+    intro hΔ hin
+    exact ⟨trivial, .convNatL (NatCtor.known hZ hS h1) (ih hΔ ⟨NatCtor.lit hin.1 h1, hin.2⟩).2⟩
+  case convNatR h1 _ ih =>
+    intro hΔ hin
+    exact ⟨trivial, .convNatR (NatCtor.known hZ hS h1) (ih hΔ ⟨hin.1, NatCtor.lit hin.2 h1⟩).2⟩
+  case convStrL _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    exact ⟨trivial, .convStrL d1 d2 (ih3 hΔ ⟨o2, hin.2⟩).2⟩
+  case convStrR _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    exact ⟨trivial, .convStrR d1 d2 (ih3 hΔ ⟨hin.1, o2⟩).2⟩
+  case convStructEta _ ih => intro hΔ hin; exact ⟨trivial, .convStructEta (ih hΔ hin).2⟩
+  case convStructEtaR _ ih => intro hΔ hin; exact ⟨trivial, .convStructEtaR (ih hΔ ⟨hin.2, hin.1⟩).2⟩
+  case convUnit h1 h2 _ _ h5 h6 h7 h8 h9 h10 h11 _ _ _ ih3 ih4 ih12 ih13 ih14 =>
+    intro hΔ hin
+    obtain ⟨o3, d3⟩ := ih3 hΔ hin.1
+    obtain ⟨o4, d4⟩ := ih4 hΔ o3
+    obtain ⟨o12, d12⟩ := ih12 hΔ hin.2
+    exact ⟨trivial, .convUnit h1 h2 d3 d4 h5 h6 h7 h8 h9 h10 h11 d12 (fun hd => (ih13 hd hΔ ⟨o4, o12⟩).2)
+      (fun hd => (ih14 hd hΔ ⟨o12, o4⟩).2)⟩
   all_goals sorry
 
 end Layered.Nbe
