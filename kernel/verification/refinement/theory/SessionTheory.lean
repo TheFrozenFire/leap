@@ -34,3 +34,4 @@ public import SessionTheory.Inductive.Generate
 public import SessionTheory.Inductive.IHWitness
 public import SessionTheory.Inductive.BlockSyntax
 public import SessionTheory.Inductive.Tables
+public import SessionTheory.Inductive.Checked
