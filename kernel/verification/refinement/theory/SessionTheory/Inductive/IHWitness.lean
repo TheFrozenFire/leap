@@ -214,4 +214,57 @@ def SourceFieldPresentations (containers : Lean.Name → Option PriorContainerSp
           pres.indices j c q = is.map
             (closeToRule (nf j c) (sel[q]).val nM nm (argss[(sel[q]).val]?.getD List.nil).length)
 
+
+section Runs
+
+variable {containers : Lean.Name → Option PriorContainerSpec} {primaryNames : List Lean.Name} {np : Nat}
+  {priv : Nat → Lean.Name} {lsB : List RawUniv}
+
+/-- Replacement only appends to the queue. -/
+theorem ReplaceBody.queue_prefix {cb e σ out τ}
+    (h : ReplaceBody containers primaryNames np priv lsB cb e σ out τ) : σ.2 <+: τ.2 := by
+  induction h with
+  | existing => exact List.prefix_refl _
+  | allocate => exact List.prefix_append _ _
+  | app _ _ _ ih1 ih2 => exact ih1.trans ih2
+  | pi _ _ ih1 ih2 => exact ih1.trans ih2
+  | lam _ _ ih1 ih2 => exact ih1.trans ih2
+  | letE _ _ _ ih1 ih2 ih3 => exact (ih1.trans ih2).trans ih3
+  | proj _ ih => exact ih
+  | leaf => exact List.prefix_refl _
+
+/-- A constructor run has one output per input and only appends to the queue. -/
+theorem ReplaceCtorsRun.length_prefix {cs σ outs τ}
+    (h : ReplaceCtorsRun containers primaryNames np priv lsB cs σ outs τ) : outs.length = cs.length ∧ σ.2 <+: τ.2 := by
+  induction h with
+  | nil => exact ⟨rfl, List.prefix_refl _⟩
+  | cons hb _ ih => exact ⟨by simp [ih.1], hb.queue_prefix.trans ih.2⟩
+
+/-- The output list of a queue run has, at every position of its initial queue, the length of that
+work item. -/
+theorem ReplaceQueueRun.lengths {reg q outss regF}
+    (h : ReplaceQueueRun containers primaryNames np priv lsB reg q outss regF) :
+    ∀ j (hj : j < q.length), ∃ outs, outss[j]? = some outs ∧ outs.length = (q[j]'hj).length := by
+  induction h with
+  | done => intro j hj; simp at hj
+  | @step item rest outs outss reg₀ reg₁ q₁ regF hc _ ih =>
+    obtain ⟨hlen, hpre⟩ := hc.length_prefix
+    intro j hj
+    cases j with
+    | zero => exact ⟨outs, rfl, hlen⟩
+    | succ j =>
+      have hj' : j < rest.length := by simpa using hj
+      obtain ⟨tl, htl⟩ := hpre
+      have hjq : j < q₁.length := by
+        simp only at htl; rw [← htl, List.length_append]; omega
+      obtain ⟨o, ho, hol⟩ := ih j hjq
+      refine ⟨o, by simpa using ho, ?_⟩
+      rw [hol]
+      simp only at htl
+      simp only [List.getElem_cons_succ]
+      congr 1
+      simp [← htl, List.getElem_append_left hj']
+
+end Runs
+
 end Leap.SessionTheory

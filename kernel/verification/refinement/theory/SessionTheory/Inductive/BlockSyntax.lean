@@ -427,4 +427,15 @@ def supportOf [DecidableEq H] (fields : List (OpenBinder H)) : Nat → List Nat
       j :: supportOf fields j).dedup.mergeSort (· ≤ ·)
 termination_by g => g
 
+
+/-- A primary member has as many expanded constructors as submitted ones. -/
+theorem BlockSyntaxCore.ctorsOf_primary {h : Cut H} {q : RecordView H} {np : Nat}
+    {types : List (SubmittedFormer H)} (S : BlockSyntaxCore index h q np types) (s : Fin types.length) :
+    ctorsOf S.outss s.val = (types[s]).constructors.length := by
+  have hlen := S.seeds_dec.length_eq
+  obtain ⟨outs, ho, hl⟩ := S.queueRun.lengths s.val (by omega)
+  unfold ctorsOf
+  rw [ho, Option.getD_some, hl]
+  exact ((List.forall₂_iff_get.mp S.seeds_dec).2 s.val s.isLt (by omega)).length_eq.symm
+
 end Leap.SessionTheory
