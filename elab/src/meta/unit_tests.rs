@@ -321,3 +321,22 @@ fn a_closed_node_counts_once_per_declaration_that_uses_it() {
     assert_eq!(m.st.app(one, two), app);
     assert_eq!(m.st.ex.made_nodes(), made + 1, "once");
 }
+
+/// A term decoded from an imported constant during the declaration is not the declaration's: its first use counts as
+/// making it, as where the constant was decoded before (ideas/heartbeats.md, rule 6).
+#[test]
+fn a_term_decoded_during_the_declaration_counts_at_its_first_use() {
+    let mut m = meta();
+    let one = m.st.nat_lit(1);
+    let two = m.st.nat_lit(2);
+    let one = m.st.persist(one).unwrap();
+    let two = m.st.persist(two).unwrap();
+    m.st.ex.rewind();
+    let node = crate::expr::Node::of(crate::expr::E::App(one, two));
+    let decoded = m.st.ex.intern_persisted_shared(&m.st.lv, node).unwrap();
+    let made = m.st.ex.made_nodes();
+    assert_eq!(m.st.app(one, two), decoded);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
+    assert_eq!(m.st.app(one, two), decoded);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "once");
+}

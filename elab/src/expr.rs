@@ -1190,12 +1190,11 @@ impl Exprs {
         crate::units::unit(crate::units::Path::Store);
         let h = hash_node(&n);
         let f = self.front[(h >> self.front_shift) as usize].get();
+        // The front holds only the terms the declaration interned or made (it is emptied at each checkpoint and rewind,
+        // and decoding an imported constant does not fill it), so a persisted term found there is the declaration's
+        // already (`note_persisted_use`).
         if f != 0 && self.same_term(Expr(f - 1), &n) {
-            let e = Expr(f - 1);
-            if e.0 >= self.persist_start() {
-                self.note_persisted_use((e.0 - self.persist_start()) as usize);
-            }
-            return e;
+            return Expr(f - 1);
         }
         let e = self.intern_slow(lv, n, h);
         self.front_misses += 1;
@@ -1401,9 +1400,7 @@ impl Exprs {
         self.nodes.persist_shared(StoredNode::pack(self.cache_spine(n)));
         self.properties.persist_shared(properties);
         pindex.insert(slot, h, idx, self.nodes.persisted());
-        let e = Expr(self.persist_start() + idx);
-        self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
-        Some(e)
+        Some(Expr(self.persist_start() + idx))
     }
     /// The position in the persistent segment of the persisted term equal to `n` (hash `h`): the zygote's, then this
     /// process's own.
@@ -1497,6 +1494,7 @@ impl Exprs {
         (self.base_len + self.checkpoint.0 as u32, self.checkpoint.1 as u32, self.checkpoint.2 as u32)
     }
     pub fn set_checkpoint(&mut self) {
+        for c in &mut *self.front { *c.get_mut() = 0; }
         self.closed_made = 0;
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
     }
