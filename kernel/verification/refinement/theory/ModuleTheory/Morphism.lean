@@ -43,14 +43,17 @@ theorem indBlockDecorMapHead_comp {ζ₁ ζ₂ ζ₃ : Sigs} {E₁ : Env ζ₁} 
 def WMor.comp {W₁ W₂ W₃ : TWorld} {φ ψ : Placement → Placement}
     (g : WMor W₂ W₃ ψ) (f : WMor W₁ W₂ φ) : WMor W₁ W₃ (ψ ∘ φ) where
   ρ := g.ρ.comp f.ρ
-  env := g.env.comp f.env
+  env := EnvMap.comp g.env f.env
   inj := fun h => f.inj (g.inj h)
   seed := by rw [HeadRen.comp_apply, f.seed, g.seed]
   coord o rc h := by
     simpa only [Function.comp_apply, roleCoordMapHead_comp] using g.coord (φ o) _ (f.coord o rc h)
   decor η := by
-    rw [HeadRen.comp_apply, g.decor, f.decor, Option.map_map]
-    cases W₁.indDecor η <;> simp [Function.comp_apply, indBlockDecorMapHead_comp]
+    change W₃.indDecor (g.ρ.apply (f.ρ.apply η)) = _
+    rw [g.decor, f.decor]
+    cases W₁.indDecor η with
+    | none => rfl
+    | some d => exact congrArg some (indBlockDecorMapHead_comp g.ρ f.ρ d)
 
 private theorem headPositionLt {ζ : Sigs} {sig : Sig} (η : Head ζ sig) : η.position < ζ.length := by
   induction η with
@@ -96,7 +99,7 @@ theorem wmor_unique {Ws Wt : TWorld} {φ : Placement → Placement} (m m' : WMor
   | quot =>
     obtain ⟨_, h⟩ := roles .quot η
     exact RoleCoord.quotTy.inj (mapped h)
-  | inductive ι =>
+  | «inductive» ι =>
     let seed := (Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws.pre.sigs
     by_cases h : η.position = seed.position
     · obtain ⟨hSig, hHead⟩ := headPositionInj h
@@ -106,7 +109,7 @@ theorem wmor_unique {Ws Wt : TWorld} {φ : Placement → Placement} (m m' : WMor
       exact m.seed.trans m'.seed.symm
     · have hRoles := roles (.inductive ι) η
       change η.position ≠ _ at h
-      rw [RolesBound, if_neg h] at hRoles
+      rw [RolesBound, ite_eq_right h] at hRoles
       obtain ⟨_, h⟩ := hRoles.2.1 ⟨0, formers η h⟩
       exact eq_of_heq (RoleCoord.ind.inj (mapped h)).2.1
 
@@ -117,7 +120,8 @@ def ExtAt {Ws₀ Ws₁ Wt₀ : TWorld} {φ : Placement → Placement} (m : WMor 
   BindingsExtendT Wt₀ Wt₁ extt (added.map fun (o, rc) => (φ o, roleCoordMapHead m₁.ρ rc)) ∧
   (∀ {sig} (η : Head Wt₁.ζ sig),
     (∃ η₀ : Head Wt₀.ζ sig, η = η₀.map extt.sigs) ∨
-    (∃ ηs : Head Ws₁.ζ sig, η = m₁.ρ.apply ηs ∧ ∀ ηs₀, ηs ≠ ηs₀.map exts.sigs)) ∧
+    (∃ ηs : Head Ws₁.ζ sig, η = m₁.ρ.apply ηs ∧
+      ∀ ηs₀ : Head Ws₀.ζ sig, ηs ≠ ηs₀.map exts.sigs)) ∧
   (∀ {ι} (η : Head Wt₀.ζ (.inductive ι)) d₁, Wt₁.indDecor (η.map extt.sigs) = some d₁ →
     ∃ d₀, Wt₀.indDecor η = some d₀ ∧ d₁ = d₀.map extt)
 

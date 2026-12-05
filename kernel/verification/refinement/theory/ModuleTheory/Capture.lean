@@ -34,9 +34,9 @@ variable {H : Type}
 def available (c : Capture H) (k : CapKey) (o : Placement) : Prop :=
   ∃ r, c.row k = some r ∧ r.occurrence = o ∧ c.visible k ∧ c.permits o
 
-private def capturedRow (c : Capture H) (k : CapKey) : Option Placement := do
-  let row ← c.row k
-  if c.visible k && c.permits row.occurrence then some row.occurrence else none
+def capturedRow (c : Capture H) (k : CapKey) : Option Placement :=
+  (c.row k).bind fun row =>
+    if c.visible k && c.permits row.occurrence then some row.occurrence else none
 
 def resolveAt (c : Capture H) (n : H) : Option Placement :=
   (c.operandKey n).bind (capturedRow c)
@@ -47,10 +47,15 @@ def supportAt (c : Capture H) (s : Lean.Name) : Option Placement :=
 private theorem capturedRow_graph (c : Capture H) (k : CapKey) (o : Placement) :
     capturedRow c k = some o ↔ available c k o := by
   simp only [capturedRow, available, Option.bind_eq_some_iff]
-  apply exists_congr
-  intro r
-  by_cases hv : c.visible k <;> by_cases hp : c.permits r.occurrence <;>
-    simp [hv, hp]
+  constructor
+  · rintro ⟨row, hRow, h⟩
+    split at h
+    · rename_i access
+      obtain rfl := Option.some.inj h
+      exact ⟨row, hRow, rfl, by simpa only [Bool.and_eq_true] using access⟩
+    · cases h
+  · rintro ⟨row, hRow, rfl, visible, permitted⟩
+    exact ⟨row, hRow, by simp [visible, permitted]⟩
 
 theorem resolveAt_graph (c : Capture H) (n : H) (o : Placement) :
     resolveAt c n = some o ↔ ∃ k, c.operandKey n = some k ∧ available c k o := by
@@ -67,12 +72,12 @@ private theorem capturedRow_restrict (c : Capture H) (keep : Placement → Bool)
     capturedRow (c.restrict keep) k = (capturedRow c k).filter keep := by
   unfold capturedRow Capture.restrict
   cases h : c.row k with
-  | none => rfl
+  | none => simp [h]
   | some row =>
     cases hk : keep row.occurrence <;>
       cases hv : c.visible k <;>
       cases hp : c.permits row.occurrence <;>
-      simp [Option.filter, h, hk, hv, hp]
+      simp [h, Option.filter, hk, hp]
 
 theorem resolveAt_restrict (c : Capture H) (keep : Placement → Bool) (n : H) :
     resolveAt (c.restrict keep) n = (resolveAt c n).filter keep := by

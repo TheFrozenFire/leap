@@ -77,15 +77,10 @@ theorem typedFieldExchange_mapHead {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂
         indBlockDecorMapHead, mapFieldVariable] using
         defeqR_mapHead he hk hPos
   · intro q
-    have orderMap : publicIhCoreIdx
-        (indBlockDecorMapHead (E₂ := E₂.snoc (.inductive (inductiveMapHead ρ I)))
-          (ρ.liftSelf (.inductive ι)) d) s c q =
-        publicIhCoreIdx d s c q := rfl
-    erw [orderMap]
     have field := typeEqR_mapHead he hk (ihTypes q)
     simp only [← ctx_get_mapHead, Ctx.mapHead_append, hp, ctx_castEnd_mapHead,
       env_allFieldTele_mapHead he, hHere, Expr.mapHead, indBlockDecorMapHead,
-      Expr.mapHead_subst, mapFieldVariable, r] at field ⊢
+      publicIhCoreIdx, publicIhOrder, Expr.mapHead_subst, mapFieldVariable, r] at field ⊢
     exact field
 
 end Layered.Check

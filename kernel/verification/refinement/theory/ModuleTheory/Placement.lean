@@ -144,7 +144,8 @@ private theorem rawUnivDenotes_placed {a b : Cells Nat} {ρ : Reloc} {root : Nat
     exact .zero (hCells hBelow cell)
   | param cell value =>
     rw [castRawLevel_param]
-    exact .param (hCells hBelow cell) (by simpa only [List.getElem_map, Fin.val_cast] using congrArg ρ.name value)
+    exact .param (hCells hBelow cell)
+      (by simpa only [Fin.getElem_fin, List.getElem_map, Fin.val_cast] using congrArg ρ.name value)
   | succ cell _ ih =>
     rw [castRawLevel_succ]
     exact .succ (hCells hBelow cell) (ih (.child hBelow cell (by simp [LevelView.children])))

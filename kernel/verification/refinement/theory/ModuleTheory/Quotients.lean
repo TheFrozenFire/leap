@@ -16,7 +16,7 @@ structure QuotCapture where
   eqFormer : Placement
   eqCtor : Placement
   family : Option Placement
-  mk : Option Placement
+  mkRow : Option Placement
 
 def quotRole {ζ : Sigs} (k : KQuotKind) (h : Head ζ .quot) : RoleCoord (ζ := ζ) :=
   match k with
@@ -39,11 +39,11 @@ def QuotGroups (captures : List QuotCapture) (W : TWorld) : Prop :=
     eqRole c W ηEq ∧ (W.E.get ηQ).eqHead = ηEq ∧
     W.coord c.row = some (quotRole c.kind ηQ) ∧
     (match c.kind with
-     | .type => c.family = none ∧ c.mk = none
-     | .mk => (∃ o, c.family = some o ∧ W.coord o = some (.quotTy ηQ)) ∧ c.mk = none
+     | .type => c.family = none ∧ c.mkRow = none
+     | .mk => (∃ o, c.family = some o ∧ W.coord o = some (.quotTy ηQ)) ∧ c.mkRow = none
      | .lift | .ind =>
        (∃ o, c.family = some o ∧ W.coord o = some (.quotTy ηQ)) ∧
-       (∃ o, c.mk = some o ∧ W.coord o = some (.quotMk ηQ)))
+       (∃ o, c.mkRow = some o ∧ W.coord o = some (.quotMk ηQ)))
 
 def QuotUnique (captures : List QuotCapture) : Prop :=
   ∀ c ∈ captures, ∀ d ∈ captures, ∀ o,
