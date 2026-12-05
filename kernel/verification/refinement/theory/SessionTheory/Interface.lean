@@ -256,7 +256,7 @@ noncomputable def StepBlock (fullInd : Bool) (h : Cut H) (q : RecordView H)
         SubmittedIndCorresp index h W₀.E (W₀.pub index h q.before) I decor q.epoch q.eventIdx
           params types q.before ∧
         GeneratedRecCorresp index W₀.E I B decor params types q.before q.rows q.after
-       else PositionalIndCorresp index W₀.E I B params types q.before q.rows q.after)
+       else PositionalIndCorresp index W₀.E I B decor params types q.before q.rows q.after)
 
 /-! ### Diagrams -/
 

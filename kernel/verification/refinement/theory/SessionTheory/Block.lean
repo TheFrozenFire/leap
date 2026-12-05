@@ -691,6 +691,7 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
 structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as}
     (B₁ : BindingTable H (E₀.snoc (.inductive I)) pre₁)
+    (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
     (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H)
     (installed : List (H × RowView H)) (after : Cells H) : Prop where
   wf : InductiveBlockWF E₀ I
@@ -744,7 +745,7 @@ structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (
           else .param ⟨0, by simp [hop] at hpsLen; omega⟩
         ∀ (c : Fin (ι.allNctors idx)),
           let rule := rules[c.val]'(by omega)
-          let redexPi := posRuleRedexPiType (E₀.snoc (.inductive I)) .here ls l idx c
+          let redexPi := publicRuleRedexPiType (E₀.snoc (.inductive I)) .here ls l decor idx c
           rule.nfields = ι.allCtorArity idx c ∧
           ∃ rhsExpr,
             TypedRead index (E₀.snoc (.inductive I)) .all B₁ after.node
