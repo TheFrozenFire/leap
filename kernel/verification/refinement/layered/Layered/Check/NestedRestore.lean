@@ -1,5 +1,6 @@
 import Layered.Check.NestedRestoreBasics
 import Layered.Check.InputShape
+import Layered.Check.PackageVerdicts
 
 /-!
 # Restoring the Nested Recursors (`inductive.rs:2330-2843`)
@@ -29,12 +30,17 @@ theorem nested_bind_ok {nst : inductive.Nested} {inp inp' : parse.Input} {e r : 
     (h : inductive.Nested.bind nst inp e lambda = ok (r, inp')) :
     RestoreStep inp inp' ∧ RawScoped inp'.t.scope.nodes r (fun _ => False) := by
   unfold inductive.Nested.bind at h
+  obtain ⟨⟨ctx, inp1⟩, hctx, h⟩ := bind_eq_ok h
+  have hs1 := input_context_shape hctx
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨store, inp2⟩, hst, h⟩ := bind_eq_ok h
+  obtain ⟨fresh, -, -, hs2, -, -⟩ := package_store_fields hst
+  have ht2 : inp2.t = inp.t := by rw [hs2, hs1]
   obtain ⟨⟨t, d⟩, ht, h⟩ := bind_eq_ok h
   cases take_terms ht
-  obtain ⟨⟨s, d1⟩, -, h⟩ := bind_eq_ok h
   obtain ⟨v, -, h⟩ := bind_eq_ok h
   obtain ⟨ck, hck, h⟩ := bind_eq_ok h
-  have hckt := checker_new_terms hck
+  have hckt : ck.en.t = inp.t := (checker_new_terms hck).trans ht2
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
   rw [vec_clone_ok (fun _ => rfl)] at hv1
   cases Result.ok_injective hv1
@@ -56,7 +62,10 @@ theorem nested_bind_ok {nst : inductive.Nested} {inp inp' : parse.Input} {e r : 
   have hs := checker_bind_scopeOnly hb
   subst hck1
   simp only [hckt] at hx hs hr
-  refine ⟨⟨t', ck.en.s, rfl, hok', hx, hs⟩, ⟨_, hr, fun i hi => ?_⟩⟩
+  refine ⟨⟨?_, hok', hx, hs⟩, ⟨_, hr, fun i hi => ?_⟩⟩
+  · change { inp2 with t := t', checks := ck.en.s } = _
+    rw [hs2]
+    conv_lhs => rw [hs1]
   exact bindRaw_scoped hn.2.2.1 (fun j hj => hfb j hj) i hi
 
 /-! ### The `restore` block -/
@@ -837,9 +846,7 @@ theorem restore_recursors_loop_ok (recmap : Slice (U32 × U32)) (self : inductiv
   · obtain ⟨⟨r, input1⟩, hr, h⟩ := bind_eq_ok h
     obtain ⟨hst1, hv1⟩ := restore_recursor_ok hr hok hn hrec (hit d (by rw [hval]; exact List.mem_cons_self))
     have hg1 := hst1.grow
-    have henv : input1.env = input.env := by
-      obtain ⟨t, c, he, -⟩ := hst1
-      rw [he]
+    have henv : input1.env = input.env := by have e := congrArg parse.Input.env hst1.1; exact e
     cases r with
     | Ok val =>
       obtain ⟨res1, hpush, h⟩ := bind_eq_ok h
@@ -880,7 +887,13 @@ theorem restore_recursors_ok {nst : inductive.Nested} {inp inp' : parse.Input}
     (h : inductive.Nested.restore_recursors nst inp generated recmap = ok (.Ok restored, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hnst : NestedRestoreOK inp.t nst)
     (hrecmap : ∀ p ∈ recmap.val, RecGood inp.env p.2) (hrows : ∀ d ∈ generated.val, RowOK inp.t inp.env d) :
-    inp' = { inp with t := inp'.t, checks := inp'.checks } ∧ TermsGrow inp.t inp'.t ∧
+    inp' = { inp with
+      t := inp'.t
+      checks := inp'.checks
+      context := inp'.context
+      context_source := inp'.context_source
+      context_reset := inp'.context_reset
+      generations := inp'.generations } ∧ TermsGrow inp.t inp'.t ∧
       ∀ d ∈ restored.val, RowOK inp'.t inp.env d := by
   obtain ⟨pqs, hn⟩ := hnst
   unfold inductive.Nested.restore_recursors at h
@@ -889,10 +902,9 @@ theorem restore_recursors_ok {nst : inductive.Nested} {inp inp' : parse.Input}
   cases Result.ok_injective hiter
   obtain ⟨hst, hv⟩ := restore_recursors_loop_ok recmap nst pqs _ _ _ _ h hok hn hrecmap hrows
     (fun d hd => by simp [alloc.vec.Vec.new] at hd)
-  obtain ⟨t, c, he, hg⟩ := hst
-  change inp' = _ at he
-  subst he
-  exact ⟨rfl, hg.termsGrow, hv _ rfl⟩
+  obtain ⟨he, hg⟩ := hst
+  refine ⟨he, hg.termsGrow, fun d hd => ?_⟩
+  exact hv _ rfl d hd
 
 #print axioms restore_recursors_ok
 
