@@ -49,4 +49,25 @@ def baseDecl (b : ByteArray) (d : Directory) (k : Nat) : Readback (RowView Nat) 
       | some (k', row) => if k' = k then .present row else .absent
   else .absent
 
+/-- A cell of a packed base sequence of `len` records: present when its page decodes, absent
+outside the sequence (`Base::get` returns `None` there), no return on a malformed page. -/
+def baseCell {α : Type} (decode : Nat → Option α) (len i : Nat) : Readback α :=
+  if i < len then
+    match pageGet decode len i with
+    | some v => .present v
+    | none => .nonreturn
+  else .absent
+
+/-- The node, metadata, level, name-key and display cells of a mapped base. -/
+def nodeCell (b : ByteArray) (d : Directory) : Nat → Readback (NodeView Nat) :=
+  baseCell (decodeNode b d) (d.countOf NODES)
+def metaCell (b : ByteArray) (d : Directory) : Nat → Readback WireMeta :=
+  baseCell (decodeMeta b d) (d.countOf META)
+def levelCell (b : ByteArray) (d : Directory) : Nat → Readback (LevelView Nat) :=
+  baseCell (decodeLevel b d) (d.countOf LEVELS)
+def keyCell (b : ByteArray) (d : Directory) : Nat → Readback (KeyView Nat) :=
+  baseCell (decodeName b d) (d.countOf NAMES)
+def displayCell (b : ByteArray) (d : Directory) : Nat → Readback String :=
+  baseCell (decodeDisplay b d) (d.countOf NAMES)
+
 end Leap.Image
