@@ -64,13 +64,13 @@ impl<C: Core> Elab<C> {
             boundary::end_term_state_roots(rt, mark);
             let env0 = env::State::retain(spec.borrow().env().raw());
             let out = out.map_err(trap)?;
-            let ran = frame::finish(rt, &env0, out, epoch0).map_err(trap)?;
+            let mut ran = frame::finish(rt, &env0, out, epoch0).map_err(trap)?;
             let levels = frame::decode_levels(rt, ran.out.borrow().level_names());
             rt.elab().level_names = levels;
             register_pending(rt, ran.out.borrow().pending()).map_err(trap)?;
-            match ran.result() {
-                Ok(value) => decode(rt, value).map_err(trap),
-                Err(ex) => Err(ex.clone()),
+            match ran.check() {
+                Ok(()) => decode(rt, ran.value()).map_err(trap),
+                Err(ex) => Err(ex),
             }
         })();
         let el = rt.elab();

@@ -147,6 +147,38 @@ impl Param for f64 {
 }
 
 /// A primitive's result type.
+/// A primitive's result, which [`Host::est_return`] sees when it is an `IO` result (`Returned::returned`): chosen by
+/// method resolution on the result's type, as `prim!` calls it on a reference to it.
+pub struct Returned<T>(pub std::cell::Cell<Option<T>>);
+
+/// [`Returned`] of an `IO` result.
+pub trait ReturnedEst<H: Host> {
+    type Out;
+    fn returned(&self, rt: &mut crate::interp::Rt<H>) -> crate::interp::R<Self::Out>;
+}
+
+impl<H: Host, T> ReturnedEst<H> for Returned<Obj<crate::view::IoResult<T>>> {
+    type Out = Obj<crate::view::IoResult<T>>;
+    #[inline(always)]
+    fn returned(&self, rt: &mut crate::interp::Rt<H>) -> crate::interp::R<Self::Out> {
+        H::est_return(rt, self.0.take().expect("a primitive's result"))
+    }
+}
+
+/// [`Returned`] of any other result.
+pub trait ReturnedOther<H: Host> {
+    type Out;
+    fn returned(&self, rt: &mut crate::interp::Rt<H>) -> crate::interp::R<Self::Out>;
+}
+
+impl<H: Host, T> ReturnedOther<H> for &Returned<T> {
+    type Out = T;
+    #[inline(always)]
+    fn returned(&self, _: &mut crate::interp::Rt<H>) -> crate::interp::R<T> {
+        Ok(self.0.take().expect("a primitive's result"))
+    }
+}
+
 pub trait Give {
     const PASS: Pass;
     /// The result word, as the IR takes it.
@@ -576,7 +608,10 @@ macro_rules! prim {
             #[inline(always)]
             fn typed<$($gen)*>($rt: &mut $crate::interp::Rt<$host>, ($($p,)*): <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<$ret> $body
             let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
-            typed(__rt, <$sig as $crate::typed::Signature>::unpack(__args)).map($crate::typed::Give::give)
+            let __r = typed(__rt, <$sig as $crate::typed::Signature>::unpack(__args))?;
+            #[allow(unused_imports)]
+            use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+            (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
         }
     };
     ($(#[$m:meta])* $vis:vis fn $name:ident($rt:ident) for $sig:path => ($($p:ident),* $(,)?) -> $ret:ty $body:block) => {
@@ -586,7 +621,10 @@ macro_rules! prim {
             #[inline(always)]
             fn typed<H: $crate::interp::Host>($rt: &mut $crate::interp::Rt<H>, ($($p,)*): <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<$ret> $body
             let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
-            typed(__rt, <$sig as $crate::typed::Signature>::unpack(__args)).map($crate::typed::Give::give)
+            let __r = typed(__rt, <$sig as $crate::typed::Signature>::unpack(__args))?;
+            #[allow(unused_imports)]
+            use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+            (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
         }
     };
     ($(#[$m:meta])* $vis:vis fn $name:ident[$($gen:tt)*]($rt:ident: $host:ty $(, $p:ident: $t:ty)* $(,)?) -> $ret:ty $body:block) => {
@@ -598,9 +636,10 @@ macro_rules! prim {
             let raw: $crate::interp::Prim<$host> = |__rt: &mut $crate::interp::Rt<$host>, __args: &[u64]| -> $crate::interp::R<u64> {
                 let mut __i = 0usize;
                 $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
-                let $rt = __rt;
-                let mut typed = move || -> $crate::interp::R<$ret> { $body };
-                typed().map($crate::typed::Give::give)
+                let __r = { let $rt = &mut *__rt; let mut typed = move || -> $crate::interp::R<$ret> { $body }; typed()? };
+                #[allow(unused_imports)]
+                use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+                (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
             };
             const SIG: $crate::typed::Sig = $crate::typed::Sig {
                 params: &[$(<$t as $crate::typed::Param>::PASS),*],
@@ -620,7 +659,10 @@ macro_rules! prim {
             fn raw<H: $crate::interp::Host>(__rt: &mut $crate::interp::Rt<H>, __args: &[u64]) -> $crate::interp::R<u64> {
                 let mut __i = 0usize;
                 $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
-                typed(__rt $(, $p)*).map($crate::typed::Give::give)
+                let __r = typed(__rt $(, $p)*)?;
+                #[allow(unused_imports)]
+                use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+                (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
             }
             const SIG: $crate::typed::Sig = $crate::typed::Sig {
                 params: &[$(<$t as $crate::typed::Param>::PASS),*],
@@ -629,4 +671,44 @@ macro_rules! prim {
             $crate::typed::Typed { imp: raw::<H>, sig: &SIG }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::interp::{Host, R, Rt};
+    use crate::obj::*;
+    use crate::views::EstOut;
+    use std::cell::Cell;
+
+    thread_local! {
+        static SEEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    struct ReturnHost;
+    impl Host for ReturnHost {
+        fn can_hold_local_handles(&self) -> bool { false }
+        fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
+        fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
+        fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+        fn est_return<T>(_: &mut Rt<Self>, r: Obj<crate::view::IoResult<T>>) -> R<Obj<crate::view::IoResult<T>>> {
+            SEEN.with(|s| s.set(s.get() + 1));
+            Ok(r)
+        }
+    }
+
+    crate::prim! {
+        fn est_result(rt) -> Obj<EstOut<Any, Any, Any>> { Ok(Obj::<EstOut<Any, Any, Any>>::ok(Obj::scalar(1))) }
+    }
+    crate::prim! {
+        fn plain_result(rt) -> Obj { Ok(Obj::scalar(1)) }
+    }
+
+    #[test]
+    fn only_an_est_out_result_goes_through_est_return() {
+        let mut rt = Rt::new(ReturnHost);
+        (plain_result::<ReturnHost>().imp)(&mut rt, &[]).unwrap();
+        assert_eq!(SEEN.with(Cell::get), 0);
+        (est_result::<ReturnHost>().imp)(&mut rt, &[]).unwrap();
+        assert_eq!(SEEN.with(Cell::get), 1);
+    }
 }

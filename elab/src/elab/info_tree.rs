@@ -283,7 +283,7 @@ impl<C: Core> Elab<C> {
         let made = match &r {
             Ok(x) => mk(self, x),
             // An elaborator that does not take the syntax leaves no node: Lean restores the state it began with.
-            Err(crate::meta::Ex::UnsupportedSyntax) => {
+            Err(ex) if ex.is_unsupported_syntax() => {
                 self.pop_info_frame();
                 return r;
             }
@@ -370,7 +370,7 @@ impl<C: Core> Elab<C> {
         let c = if matches!(c, Context::Command) && self.info_readers > 0 {
             match self.lean_meta_command_info_context() {
                 Some(Ok(context)) => Context::SavedCommand(context),
-                Some(Err(m)) => return Err(crate::meta::Ex::Error(m.into())),
+                Some(Err(m)) => return Err(crate::meta::Ex::error(m)),
                 None => c,
             }
         } else {
@@ -433,7 +433,8 @@ impl<C: Core> Elab<C> {
     pub(crate) fn add_macro_stack<T>(&mut self, r: R<T>) -> R<T> {
         use crate::meta::msg_data::MsgData;
         match r {
-            Err(Ex::Error(e)) if self.m.opts().pp_macro_stack && !e.has_macro_stack() && !self.term_reader.expansions.is_empty() => {
+            Err(ex) if self.m.opts().pp_macro_stack && ex.error_msg().is_some_and(|e| !e.has_macro_stack()) && !self.term_reader.expansions.is_empty() => {
+                let Ok(e) = ex.into_error() else { unreachable!("an error") };
                 let reference = e.reference().cloned();
                 let stack: Vec<(Syntax, Syntax)> = self.term_reader.expansions.iter().rev().cloned().collect();
                 let indent = |m: MsgData| MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, m])));
@@ -446,7 +447,7 @@ impl<C: Core> Elab<C> {
                 if let Some(reference) = reference {
                     msg.set_ref(&reference);
                 }
-                Err(Ex::Error(msg))
+                Err(Ex::error(msg))
             }
             r => r,
         }
