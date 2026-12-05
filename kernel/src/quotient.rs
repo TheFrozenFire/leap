@@ -58,9 +58,7 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     }
     let eq = prerequisite(input, "Eq");
     input.check_dependency_visibility(eq)?;
-    if let Ok(Kind::Inductive { ctors, .. }) = input.env.get(eq).map(|e| &e.kind)
-        && let Some(&ctor) = ctors.first()
-    {
+    if let Some(ctor) = first_constructor(input, eq) {
         input.check_dependency_visibility(ctor)?;
     }
     check_primitive(input, &d, kind, quot, mk, Some(eq))?;
@@ -69,6 +67,22 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     }
     crate::builtins::validate(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, &d)?;
     input.env.insert(d)
+}
+/// The first constructor of `n`, when `n` is an installed inductive type with one.
+fn first_constructor(input: &Input, n: Name) -> Option<Name> {
+    match input.env.get(n) {
+        Ok(d) => match &d.kind {
+            Kind::Inductive { ctors, .. } => {
+                if ctors.is_empty() {
+                    None
+                } else {
+                    Some(ctors[0])
+                }
+            }
+            _ => None,
+        },
+        Err(_) => None,
+    }
 }
 /// Check quotient primitive `d`, read from a kernel artifact under display name `display`, as [`declare`] checks a
 /// declared one: its name, its type over the `Quot` its type names (its family) and that `Quot`'s `Quot.mk`, the
