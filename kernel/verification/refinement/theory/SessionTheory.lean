@@ -33,6 +33,7 @@ public import SessionTheory.Inductive.Syntax
 public import SessionTheory.Inductive.Generate
 public import SessionTheory.Inductive.IHWitness
 public import SessionTheory.Inductive.Presentation
+public import SessionTheory.Inductive.PresentedRule
 public import SessionTheory.Inductive.BlockSyntax
 public import SessionTheory.Inductive.Tables
 public import SessionTheory.Inductive.Checked
