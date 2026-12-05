@@ -1809,13 +1809,9 @@ struct Added<'m> {
 }
 
 /// Whether context `m` is a context made from nothing: its counters at zero and its maps empty. Every declaration
-/// counts, so a context with a nonzero counter is decided at once, without reading its maps.
+/// counts, so a context with a nonzero counter is decided at once, and a non-empty map at its first entry.
 fn is_empty(m: Ref<'_, lean::MetavarContext>) -> bool {
-    fn none<V>(n: Ref<'_, PhmNode<lean::Name, V>>) -> bool {
-        let (mut changes, mut removed) = (Vec::new(), false);
-        super::phm::phm_diff(None, n, &|x, y| x.eq(y), &mut changes, &mut removed);
-        changes.is_empty()
-    }
+    use super::phm::phm_empty as none;
     m.mvar_counter().to_machine::<u64>() == Some(0) && m.lmvar_counter().to_machine::<u64>() == Some(0)
         && none(m.decls()) && none(m.e_assignment()) && none(m.d_assignment()) && none(m.l_decls()) && none(m.l_assignment())
 }
