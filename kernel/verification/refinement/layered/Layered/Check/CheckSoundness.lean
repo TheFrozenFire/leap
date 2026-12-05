@@ -17,7 +17,7 @@ Composes the outer physical refinement (`Layered.Check.CheckTyped`, `Layered.Che
   `Metalean.EnvWF` extensions (`EnvWF (L.E.snoc (.axiom ty'))`, `EnvWF (L.E.snoc (.def ty' v'))`,
   `EnvWF (L.E.snoc (.opaque ty'))`).
 - `check_typed_metalean_sound` — end-to-end Metalean soundness for `check.check_typed`.
-- `quotient_declare_metalean_sound` derives a closed typing judgment for the accepted quotient signature using the package's live verifier receipts.
+- `quotient_declare_metalean_sound` derives a closed typing judgment for the accepted quotient signature in the private signature checker's world.
 -/
 
 set_option autoImplicit false
@@ -486,7 +486,7 @@ theorem check_typed_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ
 
 /-! ### 4. End-to-End Metalean Soundness for `quotient.declare` -/
 
-/-- The quotient checker validates the primitive's canonical signature and prerequisites. Live receipts from the recorded package map authorize the check in the checker's world, where `derives_sound` yields the closed typing judgment. -/
+/-- The quotient checker validates the primitive's canonical signature and prerequisites. The private checker starts with an empty verdict map. In its world, `derives_sound` yields the closed typing judgment. -/
 theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str}
     {k : String} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
@@ -496,7 +496,8 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
       inp'.checks = inp.checks ∧ ck6.en.s.native.contents.entries = [] ∧
-      env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
+      ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨
+       (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
       env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
       env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3) ∧
       ((kind = toStr "type" ∧ arenaCell inp.env.names d.name.val = some (toStr "Quot")) ∨

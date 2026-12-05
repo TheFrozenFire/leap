@@ -57919,7 +57919,7 @@ def parse.views.ModuleViews.visible
     | some owner => parse.views.ModuleViews.includes self current owner
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_dependency_visibility]:
-    Source: 'src/parse/views.rs', lines 935:4-940:5 -/
+    Source: 'src/parse/views.rs', lines 1004:4-1009:5 -/
 def parse.views.Input.check_dependency_visibility
   (self : parse.Input) («name» : Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -57930,237 +57930,6 @@ def parse.views.Input.check_dependency_visibility
   else
     let e ← env.Environment.unknown_constant self.env «name»
     ok (core.result.Result.Err e)
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::level_of_sort]:
-    Source: 'src/nbe.rs', lines 5758:4-5761:5 -/
-def nbe.Engine.level_of_sort
-  (self : nbe.Engine) (v : nbe.V) :
-  Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
-    nbe.Engine)
-  := do
-  let (r, self1) ← nbe.Engine.sort_level self v
-  nbe.diagnostic.verdict self1 r
-
-/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/check.rs', lines 345:45-351:9 -/
-def
-  check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
-  (c : check.Checker.infer_sort.closure)
-  (tupled_args : error_ast.Error error.Diagnostic) :
-  Result (error_ast.Error error.Diagnostic)
-  := do
-  let (e, args) := c
-  let a ← core.fmt.rt.Argument.new_display U32.Insts.CoreFmtDisplay args
-  let a1 ←
-    core.fmt.Arguments.new
-      (Array.make 43#usize [
-        40#u8, 115#u8, 111#u8, 114#u8, 116#u8, 32#u8, 101#u8, 120#u8, 112#u8,
-        101#u8, 99#u8, 116#u8, 101#u8, 100#u8, 32#u8, 97#u8, 115#u8, 32#u8,
-        116#u8, 104#u8, 101#u8, 32#u8, 116#u8, 121#u8, 112#u8, 101#u8, 32#u8,
-        111#u8, 102#u8, 32#u8, 101#u8, 120#u8, 112#u8, 114#u8, 101#u8, 115#u8,
-        115#u8, 105#u8, 111#u8, 110#u8, 32#u8, 192#u8, 0#u8
-        ]) (Array.make 1#usize [ a ])
-  let s ← alloc.fmt.format a1
-  let s1 ← core.hint.must_use s
-  nbe.Engine.type_expected (core.convert.IntoFrom (core.convert.FromSame
-    String)) e tupled_args args s1
-
-/-- Trait implementation: [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/check.rs', lines 345:45-351:9 -/
-@[reducible]
-def
-  check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
-  : core.ops.function.FnOnce check.Checker.infer_sort.closure (error_ast.Error
-  error.Diagnostic) (error_ast.Error error.Diagnostic) := {
-  call_once :=
-    check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
-}
-
-/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort]:
-    Source: 'src/check.rs', lines 342:4-353:5 -/
-def check.Checker.infer_sort
-  (self : check.Checker) (e : Std.U32) (check1 : Bool) :
-  Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
-    check.Checker)
-  := do
-  let (r, en) ← nbe.Engine.infer_term self.en check1 e
-  match r with
-  | core.result.Result.Ok val =>
-    let (r1, en1) ← nbe.Engine.level_of_sort en val
-    let r2 ←
-      core.result.Result.map_err
-        check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
-        r1 (en1, e)
-    match r2 with
-    | core.result.Result.Ok val1 =>
-      let (i, e1) ← nbe.Engine.export_level en1 val1
-      ok (core.result.Result.Ok i, { self with en := e1 })
-    | core.result.Result.Err _ => ok (r2, { self with en := en1 })
-  | core.result.Result.Err e1 =>
-    ok (core.result.Result.Err e1, { self with en })
-
-/-- [leap_kernel::quotient::check_quotient_type]:
-    Source: 'src/quotient.rs', lines 158:0-218:1 -/
-def quotient.check_quotient_type
-  (ck : check.Checker) (d : env.Decl) (kind : Str) (quot : Std.U32)
-  (mk : Std.U32) (eq : Std.U32) (u : Std.U32) (v : Std.U32) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    check.Checker)
-  := do
-  let (su, t) ← term.Terms.node ck.en.t (expr_ast.Node.Sort u)
-  let (prop, t1) ← term.Terms.node t (expr_ast.Node.Sort 0#u32)
-  let (alpha, ck1) ←
-    check.Checker.local { ck with en := { ck.en with t := t1 } } su none none
-  let (a, ck2) ← check.Checker.local ck1 alpha none none
-  let (b, ck3) ← check.Checker.local ck2 alpha none none
-  let s ← lift (Array.to_slice (Array.make 2#usize [ a, b ]))
-  let (rt, ck4) ← check.Checker.bind ck3 s prop false
-  let (rel, ck5) ← check.Checker.local ck4 rt none none
-  let s1 ← lift (Array.to_slice (Array.make 1#usize [ u ]))
-  let (q, t2) ← term.Terms.constant ck5.en.t quot s1
-  let s2 ← lift (Array.to_slice (Array.make 2#usize [ alpha, rel ]))
-  let (q1, t3) ← term.Terms.apps t2 q s2
-  let b1 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
-  let (ck6, expected) ←
-    if b1
-    then
-      do
-      let s3 ← lift (Array.to_slice (Array.make 2#usize [ alpha, rel ]))
-      let (expected1, ck7) ←
-        check.Checker.bind { ck5 with en := { ck5.en with t := t3 } } s3 su
-          false
-      ok (ck7, expected1)
-    else
-      do
-      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ctor")
-      if b2
-      then
-        let s3 ← lift (Array.to_slice (Array.make 3#usize [ alpha, rel, a ]))
-        let (expected1, ck7) ←
-          check.Checker.bind { ck5 with en := { ck5.en with t := t3 } } s3 q1
-            false
-        ok (ck7, expected1)
-      else
-        let b3 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
-        if b3
-        then
-          let (sv, t4) ← term.Terms.node t3 (expr_ast.Node.Sort v)
-          let (beta, ck7) ←
-            check.Checker.local { ck5 with en := { ck5.en with t := t4 } } sv
-              none none
-          let s3 ← lift (Array.to_slice (Array.make 1#usize [ a ]))
-          let (ft, ck8) ← check.Checker.bind ck7 s3 beta false
-          let (f, ck9) ← check.Checker.local ck8 ft none none
-          let s4 ← lift (Array.to_slice (Array.make 2#usize [ a, b ]))
-          let (rab, t5) ← term.Terms.apps ck9.en.t rel s4
-          let (h, ck10) ←
-            check.Checker.local { ck9 with en := { ck9.en with t := t5 } } rab
-              none none
-          let (fa, t6) ← term.Terms.app ck10.en.t f a
-          let (fb, t7) ← term.Terms.app t6 f b
-          let s5 ← lift (Array.to_slice (Array.make 1#usize [ v ]))
-          let (eq1, t8) ← term.Terms.constant t7 eq s5
-          let s6 ← lift (Array.to_slice (Array.make 3#usize [ beta, fa, fb ]))
-          let (eq2, t9) ← term.Terms.apps t8 eq1 s6
-          let s7 ← lift (Array.to_slice (Array.make 3#usize [ a, b, h ]))
-          let (ht, ck11) ←
-            check.Checker.bind { ck10 with en := { ck10.en with t := t9 } } s7
-              eq2 false
-          let (h1, ck12) ← check.Checker.local ck11 ht none none
-          let (x, ck13) ← check.Checker.local ck12 q1 none none
-          let s8 ←
-            lift (Array.to_slice
-              (Array.make 6#usize [ alpha, rel, beta, f, h1, x ]))
-          let (expected1, ck14) ← check.Checker.bind ck13 s8 beta false
-          ok (ck14, expected1)
-        else
-          let b4 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
-          massert b4
-          let (x, ck7) ←
-            check.Checker.local { ck5 with en := { ck5.en with t := t3 } } q1
-              none none
-          let s3 ← lift (Array.to_slice (Array.make 1#usize [ x ]))
-          let (bt, ck8) ← check.Checker.bind ck7 s3 prop false
-          let (beta, ck9) ← check.Checker.local ck8 bt none none
-          let s4 ← lift (Array.to_slice (Array.make 1#usize [ u ]))
-          let (ctor, t4) ← term.Terms.constant ck9.en.t mk s4
-          let s5 ← lift (Array.to_slice (Array.make 3#usize [ alpha, rel, a ]))
-          let (ctor1, t5) ← term.Terms.apps t4 ctor s5
-          let (ba, t6) ← term.Terms.app t5 beta ctor1
-          let s6 ← lift (Array.to_slice (Array.make 1#usize [ a ]))
-          let (ht, ck10) ←
-            check.Checker.bind { ck9 with en := { ck9.en with t := t6 } } s6 ba
-              false
-          let (h, ck11) ← check.Checker.local ck10 ht none none
-          let (x1, ck12) ← check.Checker.local ck11 q1 none none
-          let (bx, t7) ← term.Terms.app ck12.en.t beta x1
-          let s7 ←
-            lift (Array.to_slice
-              (Array.make 5#usize [ alpha, rel, beta, h, x1 ]))
-          let (expected1, ck13) ←
-            check.Checker.bind { ck12 with en := { ck12.en with t := t7 } } s7
-              bx false
-          ok (ck13, expected1)
-  let b2 ← term.Terms.same_structure ck6.en.t d.ty expected
-  if b2
-  then
-    let (r, ck7) ← check.Checker.infer_sort ck6 d.ty true
-    match r with
-    | core.result.Result.Ok _ => ok (core.result.Result.Ok (), ck7)
-    | core.result.Result.Err e => ok (core.result.Result.Err e, ck7)
-  else
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-        "quotient declaration type mismatch")
-    ok (core.result.Result.Err e, ck6)
-
-/-- [leap_kernel::quotient::check_eq]:
-    Source: 'src/quotient.rs', lines 127:0-154:1 -/
-def quotient.check_eq
-  (ck : check.Checker) (eq : Std.U32) (eu : Std.U32) (eq_info : env.Decl)
-  (eq_ctor : env.Decl) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    check.Checker)
-  := do
-  let (sort, t) ← term.Terms.node ck.en.t (expr_ast.Node.Sort eu)
-  let (prop, t1) ← term.Terms.node t (expr_ast.Node.Sort 0#u32)
-  let (a, ck1) ←
-    check.Checker.local { ck with en := { ck.en with t := t1 } } sort none none
-  let (x, ck2) ← check.Checker.local ck1 a none none
-  let (y, ck3) ← check.Checker.local ck2 a none none
-  let s ← lift (Array.to_slice (Array.make 3#usize [ a, x, y ]))
-  let (expected_eq, ck4) ← check.Checker.bind ck3 s prop false
-  let b ← term.Terms.same_structure ck4.en.t expected_eq eq_info.ty
-  if b
-  then
-    let s1 ← lift (Array.to_slice (Array.make 1#usize [ eu ]))
-    let (ef, t2) ← term.Terms.constant ck4.en.t eq s1
-    let s2 ← lift (Array.to_slice (Array.make 3#usize [ a, x, x ]))
-    let (et, t3) ← term.Terms.apps t2 ef s2
-    let s3 ← lift (Array.to_slice (Array.make 2#usize [ a, x ]))
-    let (expected_ctor, ck5) ←
-      check.Checker.bind { ck4 with en := { ck4.en with t := t3 } } s3 et false
-    let s4 := alloc.vec.Vec.deref eq_ctor.params
-    let s5 ← lift (Array.to_slice (Array.make 1#usize [ eu ]))
-    let (actual_ctor, t4) ←
-      term.Terms.instantiate_levels ck5.en.t eq_ctor.ty s4 s5
-    let b1 ← term.Terms.same_structure t4 expected_ctor actual_ctor
-    if b1
-    then
-      ok (core.result.Result.Ok (), { ck5 with en := { ck5.en with t := t4 } })
-    else
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-          "quotient package Eq constructor type mismatch")
-      ok (core.result.Result.Err e, { ck5 with en := { ck5.en with t := t4 } })
-  else
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-        "quotient package Eq type mismatch")
-    ok (core.result.Result.Err e, ck4)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::is_root]:
     Source: 'src/parse.rs', lines 338:4-340:5 -/
@@ -59050,7 +58819,7 @@ def env.Environment.name
   | some n => ok (n, self)
 
 /-- [leap_kernel::quotient::prerequisite]:
-    Source: 'src/quotient.rs', lines 116:0-119:1 -/
+    Source: 'src/quotient.rs', lines 245:0-248:1 -/
 def quotient.prerequisite
   (input : parse.Input) (text : Str) : Result (Std.U32 × parse.Input) := do
   let (n, e) ← env.Environment.name input.env text
@@ -59061,12 +58830,647 @@ def quotient.prerequisite
     ok (n1, { input with env := e })
   else ok (n, { input with env := e })
 
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::level_of_sort]:
+    Source: 'src/nbe.rs', lines 5758:4-5761:5 -/
+def nbe.Engine.level_of_sort
+  (self : nbe.Engine) (v : nbe.V) :
+  Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
+    nbe.Engine)
+  := do
+  let (r, self1) ← nbe.Engine.sort_level self v
+  nbe.diagnostic.verdict self1 r
+
+/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
+    Source: 'src/check.rs', lines 345:45-351:9 -/
+def
+  check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+  (c : check.Checker.infer_sort.closure)
+  (tupled_args : error_ast.Error error.Diagnostic) :
+  Result (error_ast.Error error.Diagnostic)
+  := do
+  let (e, args) := c
+  let a ← core.fmt.rt.Argument.new_display U32.Insts.CoreFmtDisplay args
+  let a1 ←
+    core.fmt.Arguments.new
+      (Array.make 43#usize [
+        40#u8, 115#u8, 111#u8, 114#u8, 116#u8, 32#u8, 101#u8, 120#u8, 112#u8,
+        101#u8, 99#u8, 116#u8, 101#u8, 100#u8, 32#u8, 97#u8, 115#u8, 32#u8,
+        116#u8, 104#u8, 101#u8, 32#u8, 116#u8, 121#u8, 112#u8, 101#u8, 32#u8,
+        111#u8, 102#u8, 32#u8, 101#u8, 120#u8, 112#u8, 114#u8, 101#u8, 115#u8,
+        115#u8, 105#u8, 111#u8, 110#u8, 32#u8, 192#u8, 0#u8
+        ]) (Array.make 1#usize [ a ])
+  let s ← alloc.fmt.format a1
+  let s1 ← core.hint.must_use s
+  nbe.Engine.type_expected (core.convert.IntoFrom (core.convert.FromSame
+    String)) e tupled_args args s1
+
+/-- Trait implementation: [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{closure}<'a, '_1, '_2, '_3, '_4>}]
+    Source: 'src/check.rs', lines 345:45-351:9 -/
+@[reducible]
+def
+  check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
+  : core.ops.function.FnOnce check.Checker.infer_sort.closure (error_ast.Error
+  error.Diagnostic) (error_ast.Error error.Diagnostic) := {
+  call_once :=
+    check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+}
+
+/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort]:
+    Source: 'src/check.rs', lines 342:4-353:5 -/
+def check.Checker.infer_sort
+  (self : check.Checker) (e : Std.U32) (check1 : Bool) :
+  Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
+    check.Checker)
+  := do
+  let (r, en) ← nbe.Engine.infer_term self.en check1 e
+  match r with
+  | core.result.Result.Ok val =>
+    let (r1, en1) ← nbe.Engine.level_of_sort en val
+    let r2 ←
+      core.result.Result.map_err
+        check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
+        r1 (en1, e)
+    match r2 with
+    | core.result.Result.Ok val1 =>
+      let (i, e1) ← nbe.Engine.export_level en1 val1
+      ok (core.result.Result.Ok i, { self with en := e1 })
+    | core.result.Result.Err _ => ok (r2, { self with en := en1 })
+  | core.result.Result.Err e1 =>
+    ok (core.result.Result.Err e1, { self with en })
+
+/-- [leap_kernel::quotient::check_quotient_type]:
+    Source: 'src/quotient.rs', lines 287:0-347:1 -/
+def quotient.check_quotient_type
+  (ck : check.Checker) (d : env.Decl) (kind : Str) (quot : Std.U32)
+  (mk : Std.U32) (eq : Std.U32) (u : Std.U32) (v : Std.U32) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    check.Checker)
+  := do
+  let (su, t) ← term.Terms.node ck.en.t (expr_ast.Node.Sort u)
+  let (prop, t1) ← term.Terms.node t (expr_ast.Node.Sort 0#u32)
+  let (alpha, ck1) ←
+    check.Checker.local { ck with en := { ck.en with t := t1 } } su none none
+  let (a, ck2) ← check.Checker.local ck1 alpha none none
+  let (b, ck3) ← check.Checker.local ck2 alpha none none
+  let s ← lift (Array.to_slice (Array.make 2#usize [ a, b ]))
+  let (rt, ck4) ← check.Checker.bind ck3 s prop false
+  let (rel, ck5) ← check.Checker.local ck4 rt none none
+  let s1 ← lift (Array.to_slice (Array.make 1#usize [ u ]))
+  let (q, t2) ← term.Terms.constant ck5.en.t quot s1
+  let s2 ← lift (Array.to_slice (Array.make 2#usize [ alpha, rel ]))
+  let (q1, t3) ← term.Terms.apps t2 q s2
+  let b1 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
+  let (ck6, expected) ←
+    if b1
+    then
+      do
+      let s3 ← lift (Array.to_slice (Array.make 2#usize [ alpha, rel ]))
+      let (expected1, ck7) ←
+        check.Checker.bind { ck5 with en := { ck5.en with t := t3 } } s3 su
+          false
+      ok (ck7, expected1)
+    else
+      do
+      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ctor")
+      if b2
+      then
+        let s3 ← lift (Array.to_slice (Array.make 3#usize [ alpha, rel, a ]))
+        let (expected1, ck7) ←
+          check.Checker.bind { ck5 with en := { ck5.en with t := t3 } } s3 q1
+            false
+        ok (ck7, expected1)
+      else
+        let b3 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
+        if b3
+        then
+          let (sv, t4) ← term.Terms.node t3 (expr_ast.Node.Sort v)
+          let (beta, ck7) ←
+            check.Checker.local { ck5 with en := { ck5.en with t := t4 } } sv
+              none none
+          let s3 ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+          let (ft, ck8) ← check.Checker.bind ck7 s3 beta false
+          let (f, ck9) ← check.Checker.local ck8 ft none none
+          let s4 ← lift (Array.to_slice (Array.make 2#usize [ a, b ]))
+          let (rab, t5) ← term.Terms.apps ck9.en.t rel s4
+          let (h, ck10) ←
+            check.Checker.local { ck9 with en := { ck9.en with t := t5 } } rab
+              none none
+          let (fa, t6) ← term.Terms.app ck10.en.t f a
+          let (fb, t7) ← term.Terms.app t6 f b
+          let s5 ← lift (Array.to_slice (Array.make 1#usize [ v ]))
+          let (eq1, t8) ← term.Terms.constant t7 eq s5
+          let s6 ← lift (Array.to_slice (Array.make 3#usize [ beta, fa, fb ]))
+          let (eq2, t9) ← term.Terms.apps t8 eq1 s6
+          let s7 ← lift (Array.to_slice (Array.make 3#usize [ a, b, h ]))
+          let (ht, ck11) ←
+            check.Checker.bind { ck10 with en := { ck10.en with t := t9 } } s7
+              eq2 false
+          let (h1, ck12) ← check.Checker.local ck11 ht none none
+          let (x, ck13) ← check.Checker.local ck12 q1 none none
+          let s8 ←
+            lift (Array.to_slice
+              (Array.make 6#usize [ alpha, rel, beta, f, h1, x ]))
+          let (expected1, ck14) ← check.Checker.bind ck13 s8 beta false
+          ok (ck14, expected1)
+        else
+          let b4 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
+          massert b4
+          let (x, ck7) ←
+            check.Checker.local { ck5 with en := { ck5.en with t := t3 } } q1
+              none none
+          let s3 ← lift (Array.to_slice (Array.make 1#usize [ x ]))
+          let (bt, ck8) ← check.Checker.bind ck7 s3 prop false
+          let (beta, ck9) ← check.Checker.local ck8 bt none none
+          let s4 ← lift (Array.to_slice (Array.make 1#usize [ u ]))
+          let (ctor, t4) ← term.Terms.constant ck9.en.t mk s4
+          let s5 ← lift (Array.to_slice (Array.make 3#usize [ alpha, rel, a ]))
+          let (ctor1, t5) ← term.Terms.apps t4 ctor s5
+          let (ba, t6) ← term.Terms.app t5 beta ctor1
+          let s6 ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+          let (ht, ck10) ←
+            check.Checker.bind { ck9 with en := { ck9.en with t := t6 } } s6 ba
+              false
+          let (h, ck11) ← check.Checker.local ck10 ht none none
+          let (x1, ck12) ← check.Checker.local ck11 q1 none none
+          let (bx, t7) ← term.Terms.app ck12.en.t beta x1
+          let s7 ←
+            lift (Array.to_slice
+              (Array.make 5#usize [ alpha, rel, beta, h, x1 ]))
+          let (expected1, ck13) ←
+            check.Checker.bind { ck12 with en := { ck12.en with t := t7 } } s7
+              bx false
+          ok (ck13, expected1)
+  let b2 ← term.Terms.same_structure ck6.en.t d.ty expected
+  if b2
+  then
+    let (r, ck7) ← check.Checker.infer_sort ck6 d.ty true
+    match r with
+    | core.result.Result.Ok _ => ok (core.result.Result.Ok (), ck7)
+    | core.result.Result.Err e => ok (core.result.Result.Err e, ck7)
+  else
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+        "quotient declaration type mismatch")
+    ok (core.result.Result.Err e, ck6)
+
+/-- [leap_kernel::quotient::check_eq]:
+    Source: 'src/quotient.rs', lines 256:0-283:1 -/
+def quotient.check_eq
+  (ck : check.Checker) (eq : Std.U32) (eu : Std.U32) (eq_info : env.Decl)
+  (eq_ctor : env.Decl) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    check.Checker)
+  := do
+  let (sort, t) ← term.Terms.node ck.en.t (expr_ast.Node.Sort eu)
+  let (prop, t1) ← term.Terms.node t (expr_ast.Node.Sort 0#u32)
+  let (a, ck1) ←
+    check.Checker.local { ck with en := { ck.en with t := t1 } } sort none none
+  let (x, ck2) ← check.Checker.local ck1 a none none
+  let (y, ck3) ← check.Checker.local ck2 a none none
+  let s ← lift (Array.to_slice (Array.make 3#usize [ a, x, y ]))
+  let (expected_eq, ck4) ← check.Checker.bind ck3 s prop false
+  let b ← term.Terms.same_structure ck4.en.t expected_eq eq_info.ty
+  if b
+  then
+    let s1 ← lift (Array.to_slice (Array.make 1#usize [ eu ]))
+    let (ef, t2) ← term.Terms.constant ck4.en.t eq s1
+    let s2 ← lift (Array.to_slice (Array.make 3#usize [ a, x, x ]))
+    let (et, t3) ← term.Terms.apps t2 ef s2
+    let s3 ← lift (Array.to_slice (Array.make 2#usize [ a, x ]))
+    let (expected_ctor, ck5) ←
+      check.Checker.bind { ck4 with en := { ck4.en with t := t3 } } s3 et false
+    let s4 := alloc.vec.Vec.deref eq_ctor.params
+    let s5 ← lift (Array.to_slice (Array.make 1#usize [ eu ]))
+    let (actual_ctor, t4) ←
+      term.Terms.instantiate_levels ck5.en.t eq_ctor.ty s4 s5
+    let b1 ← term.Terms.same_structure t4 expected_ctor actual_ctor
+    if b1
+    then
+      ok (core.result.Result.Ok (), { ck5 with en := { ck5.en with t := t4 } })
+    else
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "quotient package Eq constructor type mismatch")
+      ok (core.result.Result.Err e, { ck5 with en := { ck5.en with t := t4 } })
+  else
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+        "quotient package Eq type mismatch")
+    ok (core.result.Result.Err e, ck4)
+
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::LIVE]
     Source: 'src/synthetic.rs', lines 73:4-73:139 -/
 @[global_simps, irreducible]
 def synthetic.Context.LIVE : synthetic.Context :=
   let a := Array.repeat 25#usize none
   { generation := 0#u64, names := a, known := nbe.Known.NONE, live := true }
+
+/-- [leap_kernel::quotient::check_primitive]:
+    Source: 'src/quotient.rs', lines 165:0-242:1 -/
+def quotient.check_primitive
+  (input : parse.Input) (d : env.Decl) (kind : Str) (quot : Std.U32)
+  (mk : Std.U32) (eq : Option Std.U32) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
+  let count ← if b
+              then ok 2#usize
+              else ok 1#usize
+  let i := alloc.vec.Vec.len d.params
+  if i != count
+  then
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+        "quotient universe arity")
+    ok (core.result.Result.Err e, input)
+  else
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        d.params 0#usize
+    let (u, t) ← term.Terms.level input.t (level_ast.Univ.Param i1)
+    let (t1, v) ←
+      if count = 2#usize
+      then
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            d.params 1#usize
+        let (v1, t2) ← term.Terms.level t (level_ast.Univ.Param i2)
+        ok (t2, v1)
+      else ok (t, 0#u32)
+    let b1 ←
+      core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr kind
+        (toStr "type")
+    let s : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+      error.Diagnostic)) × _) ←
+      if b1
+      then
+        do
+        let r ← env.Environment.get input.env quot
+        match r with
+        | core.result.Result.Ok val =>
+          let (d1, b2) ←
+            match val.kind with
+            | env.Kind.Quot k =>
+              do
+              let b3 ←
+                alloc.string.String.Insts.CoreCmpPartialEqStr.eq k (toStr
+                  "type")
+              if b3
+              then ok (val, true)
+              else ok (val, false)
+            | _ => ok (val, false)
+          if b2
+          then
+            if d1.unsafe_
+            then
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                  (toStr "quotient package requires the primitive Quot type")
+              ok (Sum.inr (core.result.Result.Err e, { input with t := t1 }))
+            else
+              if d1.partial
+              then
+                let e ←
+                  core.convert.IntoFrom.into
+                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                    (toStr "quotient package requires the primitive Quot type")
+                ok (Sum.inr (core.result.Result.Err e, { input with t := t1 }))
+              else ok (Sum.inl ())
+          else
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                (toStr "quotient package requires the primitive Quot type")
+            ok (Sum.inr (core.result.Result.Err e, { input with t := t1 }))
+        | core.result.Result.Err e =>
+          ok (Sum.inr (core.result.Result.Err e, { input with t := t1 }))
+      else ok (Sum.inl ())
+    match s with
+    | Sum.inl _ =>
+      let b2 ←
+        if b
+        then ok true
+        else
+          do
+          let b3 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
+          if b3
+          then ok true
+          else ok false
+      let s1 : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+        error.Diagnostic)) × _) ←
+        if b2
+        then
+          do
+          let r ← env.Environment.get input.env mk
+          match r with
+          | core.result.Result.Ok val =>
+            let (d1, b3) ←
+              match val.kind with
+              | env.Kind.Quot k =>
+                do
+                let b4 ←
+                  alloc.string.String.Insts.CoreCmpPartialEqStr.eq k (toStr
+                    "ctor")
+                if b4
+                then ok (val, true)
+                else ok (val, false)
+              | _ => ok (val, false)
+            if b3
+            then
+              if d1.unsafe_
+              then
+                let e ←
+                  core.convert.IntoFrom.into
+                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                    (toStr
+                    "quotient eliminators require the primitive Quot.mk constructor")
+                ok (Sum.inr (core.result.Result.Err e, { input with t := t1 }))
+              else
+                if d1.partial
+                then
+                  let e ←
+                    core.convert.IntoFrom.into
+                      error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                      (toStr
+                      "quotient eliminators require the primitive Quot.mk constructor")
+                  ok (Sum.inr (core.result.Result.Err e,
+                    { input with t := t1 }))
+                else ok (Sum.inl ())
+            else
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                  (toStr
+                  "quotient eliminators require the primitive Quot.mk constructor")
+              ok (Sum.inr (core.result.Result.Err e, { input with t := t1 }))
+          | core.result.Result.Err e =>
+            ok (Sum.inr (core.result.Result.Err e, { input with t := t1 }))
+        else ok (Sum.inl ())
+      match s1 with
+      | Sum.inl _ =>
+        let s2 : _root_.Sum (_ × (Option Std.U32)) ((core.result.Result Unit
+          (error_ast.Error error.Diagnostic)) × _) ←
+          match eq with
+          | none => ok (Sum.inl (t1, none))
+          | some eq1 =>
+            do
+            let r ← env.Environment.get input.env eq1
+            match r with
+            | core.result.Result.Ok val =>
+              match val.kind with
+              | env.Kind.Inductive i2 i3 ctors _ _ nested all _ _ =>
+                match i2.val with
+                | 2 =>
+                  match i3.val with
+                  | 1 =>
+                    let s3 ← alloc.vec.Vec.as_slice alloc.alloc.Global all
+                    let b3 ←
+                      Shared0Slice.Insts.CoreCmpPartialEqArray.ne
+                        core.cmp.PartialEqU32 s3 (Array.make 1#usize [ eq1 ])
+                    if b3
+                    then
+                      let e ←
+                        core.convert.IntoFrom.into
+                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                          (toStr
+                          "quotient package requires Eq to be an inductive of its own block")
+                      ok (Sum.inr (core.result.Result.Err e,
+                        { input with t := t1 }))
+                    else
+                      if nested != 0#usize
+                      then
+                        let e ←
+                          core.convert.IntoFrom.into
+                            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                            (toStr
+                            "quotient package requires Eq to be an inductive of its own block")
+                        ok (Sum.inr (core.result.Result.Err e,
+                          { input with t := t1 }))
+                      else
+                        let i4 := alloc.vec.Vec.len val.params
+                        if i4 != 1#usize
+                        then
+                          let e ←
+                            core.convert.IntoFrom.into
+                              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                              (toStr
+                              "quotient package requires the primitive Eq signature")
+                          ok (Sum.inr (core.result.Result.Err e,
+                            { input with t := t1 }))
+                        else
+                          let i5 := alloc.vec.Vec.len ctors
+                          if i5 != 1#usize
+                          then
+                            let e ←
+                              core.convert.IntoFrom.into
+                                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                                (toStr
+                                "quotient package requires the primitive Eq signature")
+                            ok (Sum.inr (core.result.Result.Err e,
+                              { input with t := t1 }))
+                          else
+                            let i6 ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                                ctors 0#usize
+                            let r1 ← env.Environment.get input.env i6
+                            match r1 with
+                            | core.result.Result.Ok val1 =>
+                              let (d1, b4) ←
+                                match val1.kind with
+                                | env.Kind.Constructor induct i7 i8 =>
+                                  match i7.val with
+                                  | 2 =>
+                                    match i8.val with
+                                    | 0 =>
+                                      if induct = eq1
+                                      then ok (val1, true)
+                                      else ok (val1, false)
+                                    | _ => ok (val1, false)
+                                  | _ => ok (val1, false)
+                                | _ => ok (val1, false)
+                              if b4
+                              then
+                                if val.unsafe_
+                                then
+                                  let e ←
+                                    core.convert.IntoFrom.into
+                                      error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                                      (toStr
+                                      "quotient package requires a safe Eq")
+                                  ok (Sum.inr (core.result.Result.Err e,
+                                    { input with t := t1 }))
+                                else
+                                  if val.partial
+                                  then
+                                    let e ←
+                                      core.convert.IntoFrom.into
+                                        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                                        (toStr
+                                        "quotient package requires a safe Eq")
+                                    ok (Sum.inr (core.result.Result.Err e,
+                                      { input with t := t1 }))
+                                  else
+                                    if d1.unsafe_
+                                    then
+                                      let e ←
+                                        core.convert.IntoFrom.into
+                                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                                          (toStr
+                                          "quotient package requires a safe Eq")
+                                      ok (Sum.inr (core.result.Result.Err e,
+                                        { input with t := t1 }))
+                                    else
+                                      if d1.partial
+                                      then
+                                        let e ←
+                                          core.convert.IntoFrom.into
+                                            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                                            (toStr
+                                            "quotient package requires a safe Eq")
+                                        ok (Sum.inr (core.result.Result.Err e,
+                                          { input with t := t1 }))
+                                      else
+                                        let i7 ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexUsizeSlice
+                                            Std.U32) val.params 0#usize
+                                        let (eu, t2) ←
+                                          term.Terms.level t1
+                                            (level_ast.Univ.Param i7)
+                                        let (t3, _) ←
+                                          core.mem.take
+                                            term.Terms.Insts.CoreDefaultDefault
+                                            t2
+                                        let s4 ←
+                                          nbe.Store.Insts.CoreDefaultDefault.default
+                                        let v1 ←
+                                          alloc.vec.CloneVec.clone
+                                            core.clone.CloneU32 val.params
+                                        let eqcheck ←
+                                          check.Checker.new t3 input.env
+                                            synthetic.Context.LIVE s4 v1
+                                        let (r2, eqcheck1) ←
+                                          quotient.check_eq eqcheck eq1 eu val
+                                            d1
+                                        let (t4, _) ←
+                                          check.Checker.into_parts eqcheck1
+                                        match r2 with
+                                        | core.result.Result.Ok _ =>
+                                          ok (Sum.inl (t4, eq))
+                                        | core.result.Result.Err _ =>
+                                          ok (Sum.inr (r2,
+                                            { input with t := t4 }))
+                              else
+                                let e ←
+                                  core.convert.IntoFrom.into
+                                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                                    (toStr
+                                    "quotient package requires Eq's constructor of no fields")
+                                ok (Sum.inr (core.result.Result.Err e,
+                                  { input with t := t1 }))
+                            | core.result.Result.Err e =>
+                              ok (Sum.inr (core.result.Result.Err e,
+                                { input with t := t1 }))
+                  | _ =>
+                    let e ←
+                      core.convert.IntoFrom.into
+                        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                        (toStr
+                        "quotient package requires the primitive Eq inductive")
+                    ok (Sum.inr (core.result.Result.Err e,
+                      { input with t := t1 }))
+                | _ =>
+                  let e ←
+                    core.convert.IntoFrom.into
+                      error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                      (toStr
+                      "quotient package requires the primitive Eq inductive")
+                  ok (Sum.inr (core.result.Result.Err e,
+                    { input with t := t1 }))
+              | _ =>
+                let e ←
+                  core.convert.IntoFrom.into
+                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                    (toStr
+                    "quotient package requires the primitive Eq inductive")
+                ok (Sum.inr (core.result.Result.Err e, { input with t := t1 }))
+            | core.result.Result.Err e =>
+              ok (Sum.inr (core.result.Result.Err e, { input with t := t1 }))
+        match s2 with
+        | Sum.inl p =>
+          let (t2, eq1) := p
+          let (t3, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t2
+          let s3 ← nbe.Store.Insts.CoreDefaultDefault.default
+          let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
+          let ck ← check.Checker.new t3 input.env synthetic.Context.LIVE s3 v1
+          let i2 ← lift (core.option.Option.unwrap_or eq1 0#u32)
+          let (r, ck1) ← quotient.check_quotient_type ck d kind quot mk i2 u v
+          let (t4, _) ← check.Checker.into_parts ck1
+          ok (r, { input with t := t4 })
+        | Sum.inr p => ok p
+      | Sum.inr p => ok p
+    | Sum.inr p => ok p
+
+/-- [leap_kernel::quotient::first_constructor]:
+    Source: 'src/quotient.rs', lines 72:0-86:1 -/
+def quotient.first_constructor
+  (input : parse.Input) (n : Std.U32) : Result (Option Std.U32) := do
+  let r ← env.Environment.get input.env n
+  match r with
+  | core.result.Result.Ok d =>
+    match d.kind with
+    | env.Kind.Inductive _ _ ctors _ _ _ _ _ _ =>
+      let b ← alloc.vec.Vec.is_empty alloc.alloc.Global ctors
+      if b
+      then ok none
+      else
+        let i ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            ctors 0#usize
+        ok (some i)
+    | _ => ok none
+  | core.result.Result.Err _ => ok none
+
+/-- [leap_kernel::quotient::member_rule]:
+    Source: 'src/quotient.rs', lines 33:0-38:1 -/
+def quotient.member_rule : Result Bool := do
+  ok true
+
+/-- [leap_kernel::quotient::primitive_name]:
+    Source: 'src/quotient.rs', lines 17:0-25:1 -/
+def quotient.primitive_name
+  (kind : Str) :
+  Result (core.result.Result Str (error_ast.Error error.Diagnostic))
+  := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
+  if b
+  then ok (core.result.Result.Ok (toStr "Quot"))
+  else
+    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ctor")
+    if b1
+    then ok (core.result.Result.Ok (toStr "Quot.mk"))
+    else
+      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
+      if b2
+      then ok (core.result.Result.Ok (toStr "Quot.lift"))
+      else
+        let b3 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
+        if b3
+        then ok (core.result.Result.Ok (toStr "Quot.ind"))
+        else
+          let e ←
+            core.convert.IntoFrom.into
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+              "unknown quotient kind")
+          ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_closed]:
     Source: 'src/parse.rs', lines 1353:4-1361:5 -/
@@ -59103,16 +59507,357 @@ def parse.Input.check_closed
         «name» root) s2
     ok (core.result.Result.Err e)
 
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::get_dependency]:
-    Source: 'src/parse/views.rs', lines 931:4-934:5 -/
-def parse.views.Input.get_dependency
-  (self : parse.Input) («name» : Std.U32) :
-  Result (core.result.Result env.Decl (error_ast.Error error.Diagnostic))
+/-- [leap_kernel::quotient::single_constant::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::quotient::single_constant::{closure#1}<'_0, T0>}::call_once]:
+    Source: 'src/quotient.rs', lines 142:41-142:51 -/
+def
+  quotient.single_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+  {T0 : Type _} (coreopsfunctionFnT0TupleShared0KindBoolInst :
+  core.ops.function.Fn T0 env.Kind Bool)
+  (c : quotient.single_constant.closure_1 T0) (tupled_args : Std.U32) :
+  Result Bool
   := do
-  let r ← parse.views.Input.check_dependency_visibility self «name»
-  match r with
-  | core.result.Result.Ok _ => env.Environment.get self.env «name»
-  | core.result.Result.Err e => ok (core.result.Result.Err e)
+  ok (tupled_args != c)
+
+/-- Trait implementation: [leap_kernel::quotient::single_constant::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::quotient::single_constant::{closure#1}<'_0, T0>}]
+    Source: 'src/quotient.rs', lines 142:41-142:51 -/
+@[reducible]
+def quotient.single_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+  {T0 : Type _} (coreopsfunctionFnT0TupleShared0KindBoolInst :
+  core.ops.function.Fn T0 env.Kind Bool) : core.ops.function.FnOnce
+  (quotient.single_constant.closure_1 T0) Std.U32 Bool := {
+  call_once :=
+    quotient.single_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+    coreopsfunctionFnT0TupleShared0KindBoolInst
+}
+
+/-- [leap_kernel::quotient::single_constant::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::env::Decl>,), bool> for leap_kernel::quotient::single_constant::{closure}<'_0, '_1, T0>}::call_once]:
+    Source: 'src/quotient.rs', lines 141:57-141:76 -/
+def
+  quotient.single_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcDeclBool.call_once
+  {T0 : Type _} (coreopsfunctionFnT0TupleShared0KindBoolInst :
+  core.ops.function.Fn T0 env.Kind Bool)
+  (c : quotient.single_constant.closure T0)
+  (tupled_args : alloc.sync.Arc env.Decl) :
+  Result Bool
+  := do
+  let d ← lift (alloc.sync.Arc.deref tupled_args)
+  coreopsfunctionFnT0TupleShared0KindBoolInst.call c d.kind
+
+/-- Trait implementation: [leap_kernel::quotient::single_constant::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::env::Decl>,), bool> for leap_kernel::quotient::single_constant::{closure}<'_0, '_1, T0>}]
+    Source: 'src/quotient.rs', lines 141:57-141:76 -/
+@[reducible]
+def
+  quotient.single_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcDeclBool
+  {T0 : Type _} (coreopsfunctionFnT0TupleShared0KindBoolInst :
+  core.ops.function.Fn T0 env.Kind Bool) : core.ops.function.FnOnce
+  (quotient.single_constant.closure T0) (alloc.sync.Arc env.Decl) Bool := {
+  call_once :=
+    quotient.single_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcDeclBool.call_once
+    coreopsfunctionFnT0TupleShared0KindBoolInst
+}
+
+/-- [leap_kernel::quotient::single_constant]: loop 0:
+    Source: 'src/quotient.rs', lines 135:14-162:1 -/
+@[rust_loop]
+def quotient.single_constant_loop
+  {T0 : Type _} (coreopsfunctionFnT0TupleSharedKindBoolInst :
+  core.ops.function.Fn T0 env.Kind Bool) (todo : alloc.vec.Vec Std.U32)
+  (input : parse.Input) (wanted : T0) (found : Option Std.U32)
+  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+  alloc.alloc.Global) :
+  Result (Option Std.U32)
+  := do
+  let (o, todo1) ← alloc.vec.Vec.pop alloc.alloc.Global todo
+  match o with
+  | none => ok found
+  | some e =>
+    let (b, seen1) ←
+      std.collections.hash.set.HashSet.insert core.cmp.EqU32
+        U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen e
+    if b
+    then
+      let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+      let i ← lift (UScalar.cast .Usize e)
+      let n ←
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s.nodes i
+      let s1 : _root_.Sum _ (_root_.Sum ((Option Std.U32) × _ × _) (Option
+        Std.U32)) ←
+        match n with
+        | expr_ast.Node.Const n1 _ =>
+          do
+          let m ← env.Environment.impl.decls input.env
+          let o1 ←
+            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+              (core.borrow.Borrow.Blanket Std.U32) m n1
+          let b1 ←
+            core.option.Option.is_some_and
+              (quotient.single_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcDeclBool
+              coreopsfunctionFnT0TupleSharedKindBoolInst) o1 wanted
+          if b1
+          then
+            let b2 ←
+              core.option.Option.is_some_and
+                (quotient.single_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+                coreopsfunctionFnT0TupleSharedKindBoolInst) found n1
+            if b2
+            then ok (Sum.inr (Sum.inr none))
+            else ok (Sum.inr (Sum.inl (some n1, todo1, seen1)))
+          else ok (Sum.inr (Sum.inl (found, todo1, seen1)))
+        | expr_ast.Node.App a b1 => ok (Sum.inl (todo1, seen1, a, b1))
+        | expr_ast.Node.Lam a b1 => ok (Sum.inl (todo1, seen1, a, b1))
+        | expr_ast.Node.Pi a b1 => ok (Sum.inl (todo1, seen1, a, b1))
+        | expr_ast.Node.Let a b1 c =>
+          do
+          let todo2 ← alloc.vec.Vec.push todo1 a
+          let todo3 ← alloc.vec.Vec.push todo2 b1
+          let todo4 ← alloc.vec.Vec.push todo3 c
+          ok (Sum.inr (Sum.inl (found, todo4, seen1)))
+        | expr_ast.Node.Proj _ _ a =>
+          do
+          let todo2 ← alloc.vec.Vec.push todo1 a
+          ok (Sum.inr (Sum.inl (found, todo2, seen1)))
+        | _ => ok (Sum.inr (Sum.inl (found, todo1, seen1)))
+      let s2 : _root_.Sum ((Option Std.U32) × (alloc.vec.Vec Std.U32) ×
+        (std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+        alloc.alloc.Global)) (Option Std.U32) ←
+        match s1 with
+        | Sum.inl t =>
+          do
+          let (todo2, seen2, a, b1) := t
+          let todo3 ← alloc.vec.Vec.push todo2 a
+          let todo4 ← alloc.vec.Vec.push todo3 b1
+          ok (Sum.inl (found, todo4, seen2))
+        | Sum.inr s3 => ok s3
+      match s2 with
+      | Sum.inl t =>
+        let (found1, todo2, seen2) := t
+        quotient.single_constant_loop
+          coreopsfunctionFnT0TupleSharedKindBoolInst todo2 input wanted found1
+          seen2
+      | Sum.inr o1 => ok o1
+    else
+      quotient.single_constant_loop coreopsfunctionFnT0TupleSharedKindBoolInst
+        todo1 input wanted found seen1
+partial_fixpoint
+
+/-- [leap_kernel::quotient::single_constant]:
+    Source: 'src/quotient.rs', lines 131:0-162:1 -/
+def quotient.single_constant
+  {T0 : Type _} (coreopsfunctionFnT0TupleShared0KindBoolInst :
+  core.ops.function.Fn T0 env.Kind Bool) (input : parse.Input) (ty : Std.U32)
+  (wanted : T0) :
+  Result (Option Std.U32)
+  := do
+  let y ←
+    lift (Std.Array.to_slice (Array.make 1#usize [ ty ] : Array Std.U32
+      1#usize))
+  let ret := alloc.slice.Slice.into_vec y
+  let seen ←
+    std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+      Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  quotient.single_constant_loop coreopsfunctionFnT0TupleShared0KindBoolInst ret
+    input wanted none seen
+
+/-- [leap_kernel::quotient::family::{impl core::ops::function::Fn<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}::call]:
+    Source: 'src/quotient.rs', lines 124:33-124:78 -/
+def quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool.call
+  (c : quotient.family.closure) (tupled_args : env.Kind) : Result Bool := do
+  match tupled_args with
+  | env.Kind.Quot q =>
+    let b ← alloc.string.String.Insts.CoreCmpPartialEqStr.eq q (toStr "type")
+    if b
+    then ok true
+    else ok false
+  | _ => ok false
+
+/-- [leap_kernel::quotient::family::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}::call_mut]:
+    Source: 'src/quotient.rs', lines 124:33-124:78 -/
+def
+  quotient.family.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool.call_mut
+  (state : quotient.family.closure) (args : env.Kind) :
+  Result (Bool × quotient.family.closure)
+  := do
+  let b ←
+    quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool.call
+      state args
+  ok (b, state)
+
+/-- [leap_kernel::quotient::family::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}::call_once]:
+    Source: 'src/quotient.rs', lines 124:33-124:78 -/
+def
+  quotient.family.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool.call_once
+  (c : quotient.family.closure) (k : env.Kind) : Result Bool := do
+  let (b, _) ←
+    quotient.family.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool.call_mut
+      c k
+  ok b
+
+/-- Trait implementation: [leap_kernel::quotient::family::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}]
+    Source: 'src/quotient.rs', lines 124:33-124:78 -/
+@[reducible]
+def quotient.family.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool :
+  core.ops.function.FnOnce quotient.family.closure env.Kind Bool := {
+  call_once :=
+    quotient.family.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool.call_once
+}
+
+/-- Trait implementation: [leap_kernel::quotient::family::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}]
+    Source: 'src/quotient.rs', lines 124:33-124:78 -/
+@[reducible]
+def quotient.family.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool :
+  core.ops.function.FnMut quotient.family.closure env.Kind Bool := {
+  FnOnceInst :=
+    quotient.family.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool
+  call_mut :=
+    quotient.family.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool.call_mut
+}
+
+/-- Trait implementation: [leap_kernel::quotient::family::{impl core::ops::function::Fn<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}]
+    Source: 'src/quotient.rs', lines 124:33-124:78 -/
+@[reducible]
+def quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool :
+  core.ops.function.Fn quotient.family.closure env.Kind Bool := {
+  FnMutInst :=
+    quotient.family.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool
+  call :=
+    quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool.call
+}
+
+/-- [leap_kernel::quotient::family]:
+    Source: 'src/quotient.rs', lines 117:0-125:1 -/
+def quotient.family
+  (input : parse.Input) (d : env.Decl) : Result (Option Std.U32) := do
+  match d.kind with
+  | env.Kind.Quot kind =>
+    let b ←
+      alloc.string.String.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
+    if b
+    then ok (some d.name)
+    else
+      quotient.single_constant
+        quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool
+        input d.ty ()
+  | _ => ok none
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::quotient_member_among]: loop 0:
+    Source: 'src/parse/views.rs', lines 938:14-948:5 -/
+@[rust_loop]
+def parse.views.Input.quotient_member_among_loop
+  (candidates : Slice Std.U32) (kind : Str) (self : parse.Input)
+  (quot : Std.U32) (i : Std.Usize) :
+  Result (Option Std.U32)
+  := do
+  let i1 := Slice.len candidates
+  if i < i1
+  then
+    let m ← env.Environment.impl.decls self.env
+    let i2 ← Slice.index_usize candidates i
+    let o ←
+      storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        (core.borrow.Borrow.Blanket Std.U32) m i2
+    let s : _root_.Sum Unit (Option Std.U32) ←
+      match o with
+      | none => ok (Sum.inl ())
+      | some d =>
+        do
+        let d1 ← lift (alloc.sync.Arc.deref d)
+        let b ←
+          match d1.kind with
+          | env.Kind.Quot k =>
+            do
+            let b1 ← alloc.string.String.Insts.CoreCmpPartialEqStr.eq k kind
+            if b1
+            then ok true
+            else ok false
+          | _ => ok false
+        let s1 : _root_.Sum _ (Option Std.U32) ←
+          if b
+          then
+            do
+            let d2 ← lift (alloc.sync.Arc.deref d)
+            let o1 ← quotient.family self d2
+            let b1 ←
+              core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                core.cmp.PartialEqU32 o1 (some quot)
+            if b1
+            then ok (Sum.inr (some i2))
+            else ok (Sum.inl ())
+          else ok (Sum.inl ())
+        match s1 with
+        | Sum.inl _ => ok (Sum.inl ())
+        | Sum.inr _ => ok s1
+    match s with
+    | Sum.inl _ =>
+      let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
+      parse.views.Input.quotient_member_among_loop candidates kind self quot i3
+    | Sum.inr o1 => ok o1
+  else ok none
+partial_fixpoint
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::quotient_member_among]:
+    Source: 'src/parse/views.rs', lines 936:4-948:5 -/
+@[reducible]
+def parse.views.Input.quotient_member_among
+  (self : parse.Input) (candidates : Slice Std.U32) (quot : Std.U32)
+  (kind : Str) :
+  Result (Option Std.U32)
+  := do
+  parse.views.Input.quotient_member_among_loop candidates kind self quot
+    0#usize
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::quotient_member]:
+    Source: 'src/parse/views.rs', lines 929:4-934:5 -/
+def parse.views.Input.quotient_member
+  (self : parse.Input) (quot : Std.U32) (kind : Str) (display : Std.U32) :
+  Result (Option Std.U32)
+  := do
+  let o ←
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket Std.U32) self.views.copies display
+  match o with
+  | none =>
+    let s ← lift (Array.to_slice (Array.make 1#usize [ display ]))
+    parse.views.Input.quotient_member_among self s quot kind
+  | some copies =>
+    let s ← alloc.vec.Vec.as_slice alloc.alloc.Global copies
+    parse.views.Input.quotient_member_among self s quot kind
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_member]:
+    Source: 'src/parse/views.rs', lines 953:4-961:5 -/
+def parse.views.Input.check_quotient_member
+  (self : parse.Input) (quot : Std.U32) (kind : Str) (display : Std.U32) :
+  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+  := do
+  let o ← storage.packed.OwnerMap.owner self.views.owners quot
+  let b ←
+    core.cmp.PartialEq.ne.trait_default
+      (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32) o
+      self.views.current
+  if b
+  then
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+        "quotient primitive outside the module of its Quot")
+    ok (core.result.Result.Err e)
+  else
+    let o1 ← parse.views.Input.quotient_member self quot kind display
+    let b1 := core.option.Option.is_some o1
+    if b1
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "second quotient primitive of its kind for one Quot")
+      ok (core.result.Result.Err e)
+    else ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{impl core::ops::function::FnOnce<(), core::option::Option<&'_0 u32>> for leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{closure}<'_0, '_1, '_2>}::call_once]:
     Source: 'src/parse/views.rs', lines 834:61-834:89 -/
@@ -59367,7 +60112,7 @@ def env.Environment.insert
   env.Environment.insert_arc self a
 
 /-- [leap_kernel::quotient::declare]:
-    Source: 'src/quotient.rs', lines 19:0-113:1 -/
+    Source: 'src/quotient.rs', lines 44:0-70:1 -/
 def quotient.declare
   (input : parse.Input) (d : env.Decl) (kind : Str) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -59376,35 +60121,12 @@ def quotient.declare
   let r ← parse.Input.check_closed input d.name d.ty
   match r with
   | core.result.Result.Ok _ =>
-    let b ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
-    let s : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
-      error.Diagnostic)) × _) ←
-      if b
-      then ok (Sum.inl (toStr "Quot"))
-      else
-        do
-        let b1 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ctor")
-        if b1
-        then ok (Sum.inl (toStr "Quot.mk"))
-        else
-          let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
-          if b2
-          then ok (Sum.inl (toStr "Quot.lift"))
-          else
-            let b3 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
-            if b3
-            then ok (Sum.inl (toStr "Quot.ind"))
-            else
-              let e ←
-                core.convert.IntoFrom.into
-                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                  (toStr "unknown quotient kind")
-              ok (Sum.inr (core.result.Result.Err e, input))
-    match s with
-    | Sum.inl expected =>
-      let b1 ← parse.Input.is_root input
+    let r1 ← quotient.primitive_name kind
+    match r1 with
+    | core.result.Result.Ok val =>
+      let b ← parse.Input.is_root input
       let (input1, display) ←
-        if b1
+        if b
         then
           do
           let (display1, input2) ← parse.views.Input.display_name input d.name
@@ -59413,11 +60135,10 @@ def quotient.declare
       let a ← env.Environment.impl.names input1.env
       let i ← lift (UScalar.cast .Usize display)
       let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-      let s1 ← lift (alloc.sync.Arc.as_ref a1)
-      let b2 ←
-        core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s1
-          expected
-      if b2
+      let s ← lift (alloc.sync.Arc.as_ref a1)
+      let b1 ←
+        core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s val
+      if b1
       then
         let e ←
           core.convert.IntoFrom.into
@@ -59425,381 +60146,103 @@ def quotient.declare
             "invalid quotient name")
         ok (core.result.Result.Err e, input1)
       else
-        let b3 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
-        let count ← if b3
-                    then ok 2#usize
-                    else ok 1#usize
-        let i1 := alloc.vec.Vec.len d.params
-        if i1 != count
-        then
-          let e ←
-            core.convert.IntoFrom.into
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-              "quotient universe arity")
-          ok (core.result.Result.Err e, input1)
-        else
-          let i2 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-              d.params 0#usize
-          let (u, t) ← term.Terms.level input1.t (level_ast.Univ.Param i2)
-          let (t1, v) ←
-            if count = 2#usize
-            then
-              do
-              let i3 ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  Std.U32) d.params 1#usize
-              let (v1, t2) ← term.Terms.level t (level_ast.Univ.Param i3)
-              ok (t2, v1)
-            else ok (t, 0#u32)
-          let (quot, input2) ←
-            quotient.prerequisite { input1 with t := t1 } (toStr "Quot")
-          let (mk, input3) ← quotient.prerequisite input2 (toStr "Quot.mk")
-          let b4 ←
-            core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr
-              kind (toStr "type")
-          let s2 : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
-            error.Diagnostic)) × _) ←
+        let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
+        let (input2, quot) ←
+          if b2
+          then ok (input1, d.name)
+          else
+            do
+            let (quot1, input3) ← quotient.prerequisite input1 (toStr "Quot")
+            ok (input3, quot1)
+        let (mk, input3) ← quotient.prerequisite input2 (toStr "Quot.mk")
+        let b3 ←
+          core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr kind
+            (toStr "type")
+        let s1 ←
+          if b3
+          then
+            do
+            let r2 ← parse.views.Input.check_dependency_visibility input3 quot
+            match r2 with
+            | core.result.Result.Ok _ => ok (Sum.inl input3)
+            | core.result.Result.Err _ => ok (Sum.inr (r2, input3))
+          else ok (Sum.inl input3)
+        match s1 with
+        | Sum.inl input4 =>
+          let b4 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
+          let b5 ←
             if b4
+            then ok true
+            else
+              do
+              let b6 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
+              if b6
+              then ok true
+              else ok false
+          let s2 ←
+            if b5
             then
               do
-              let r1 ← parse.views.Input.get_dependency input3 quot
-              match r1 with
-              | core.result.Result.Ok val =>
-                let (d1, b5) ←
-                  match val.kind with
-                  | env.Kind.Quot k =>
-                    do
-                    let b6 ←
-                      alloc.string.String.Insts.CoreCmpPartialEqStr.eq k (toStr
-                        "type")
-                    if b6
-                    then ok (val, true)
-                    else ok (val, false)
-                  | _ => ok (val, false)
-                if b5
-                then
-                  if d1.unsafe_
-                  then
-                    let e ←
-                      core.convert.IntoFrom.into
-                        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                        (toStr
-                        "quotient package requires the primitive Quot type")
-                    ok (Sum.inr (core.result.Result.Err e, input3))
-                  else
-                    if d1.partial
-                    then
-                      let e ←
-                        core.convert.IntoFrom.into
-                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                          (toStr
-                          "quotient package requires the primitive Quot type")
-                      ok (Sum.inr (core.result.Result.Err e, input3))
-                    else ok (Sum.inl input3)
-                else
-                  let e ←
-                    core.convert.IntoFrom.into
-                      error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                      (toStr
-                      "quotient package requires the primitive Quot type")
-                  ok (Sum.inr (core.result.Result.Err e, input3))
-              | core.result.Result.Err e =>
-                ok (Sum.inr (core.result.Result.Err e, input3))
-            else ok (Sum.inl input3)
+              let r2 ← parse.views.Input.check_dependency_visibility input4 mk
+              match r2 with
+              | core.result.Result.Ok _ => ok (Sum.inl ())
+              | core.result.Result.Err _ => ok (Sum.inr (r2, input4))
+            else ok (Sum.inl ())
           match s2 with
-          | Sum.inl input4 =>
-            let b5 ←
-              if b3
-              then ok true
-              else
-                do
-                let b6 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
-                if b6
-                then ok true
-                else ok false
-            let s3 : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
-              error.Diagnostic)) × _) ←
-              if b5
-              then
-                do
-                let r1 ← parse.views.Input.get_dependency input4 mk
-                match r1 with
-                | core.result.Result.Ok val =>
-                  let (d1, b6) ←
-                    match val.kind with
-                    | env.Kind.Quot k =>
-                      do
-                      let b7 ←
-                        alloc.string.String.Insts.CoreCmpPartialEqStr.eq k
-                          (toStr "ctor")
-                      if b7
-                      then ok (val, true)
-                      else ok (val, false)
-                    | _ => ok (val, false)
-                  if b6
-                  then
-                    if d1.unsafe_
+          | Sum.inl _ =>
+            let (eq, input5) ← quotient.prerequisite input4 (toStr "Eq")
+            let r2 ← parse.views.Input.check_dependency_visibility input5 eq
+            match r2 with
+            | core.result.Result.Ok _ =>
+              let o ← quotient.first_constructor input5 eq
+              let s3 ←
+                match o with
+                | none => ok (Sum.inl ())
+                | some ctor =>
+                  do
+                  let r3 ←
+                    parse.views.Input.check_dependency_visibility input5 ctor
+                  match r3 with
+                  | core.result.Result.Ok _ => ok (Sum.inl ())
+                  | core.result.Result.Err _ => ok (Sum.inr (r3, input5))
+              match s3 with
+              | Sum.inl _ =>
+                let (r3, input6) ←
+                  quotient.check_primitive input5 d kind quot mk (some eq)
+                match r3 with
+                | core.result.Result.Ok _ =>
+                  let s4 ←
+                    if b3
                     then
-                      let e ←
-                        core.convert.IntoFrom.into
-                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                          (toStr
-                          "quotient eliminators require the primitive Quot.mk constructor")
-                      ok (Sum.inr (core.result.Result.Err e, input4))
-                    else
-                      if d1.partial
+                      do
+                      let b6 ← quotient.member_rule
+                      if b6
                       then
-                        let e ←
-                          core.convert.IntoFrom.into
-                            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                            (toStr
-                            "quotient eliminators require the primitive Quot.mk constructor")
-                        ok (Sum.inr (core.result.Result.Err e, input4))
-                      else ok (Sum.inl ())
-                  else
-                    let e ←
-                      core.convert.IntoFrom.into
-                        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                        (toStr
-                        "quotient eliminators require the primitive Quot.mk constructor")
-                    ok (Sum.inr (core.result.Result.Err e, input4))
-                | core.result.Result.Err e =>
-                  ok (Sum.inr (core.result.Result.Err e, input4))
-              else ok (Sum.inl ())
-            match s3 with
-            | Sum.inl _ =>
-              let (eq, input5) ← quotient.prerequisite input4 (toStr "Eq")
-              let r1 ← parse.views.Input.check_dependency_visibility input5 eq
-              match r1 with
-              | core.result.Result.Ok _ =>
-                let r2 ← env.Environment.get input5.env eq
-                match r2 with
-                | core.result.Result.Ok val =>
-                  match val.kind with
-                  | env.Kind.Inductive i3 i4 ctors _ _ nested all _ _ =>
-                    match i3.val with
-                    | 2 =>
-                      match i4.val with
-                      | 1 =>
-                        let s4 ← alloc.vec.Vec.as_slice alloc.alloc.Global all
-                        let b6 ←
-                          Shared0Slice.Insts.CoreCmpPartialEqArray.ne
-                            core.cmp.PartialEqU32 s4
-                            (Array.make 1#usize [ eq ])
-                        if b6
-                        then
-                          let e ←
-                            core.convert.IntoFrom.into
-                              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                              (toStr
-                              "quotient package requires Eq to be an inductive of its own block")
-                          ok (core.result.Result.Err e, input5)
-                        else
-                          if nested != 0#usize
-                          then
-                            let e ←
-                              core.convert.IntoFrom.into
-                                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                                (toStr
-                                "quotient package requires Eq to be an inductive of its own block")
-                            ok (core.result.Result.Err e, input5)
-                          else
-                            let i5 := alloc.vec.Vec.len val.params
-                            if i5 != 1#usize
-                            then
-                              let e ←
-                                core.convert.IntoFrom.into
-                                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                                  (toStr
-                                  "quotient package requires the primitive Eq signature")
-                              ok (core.result.Result.Err e, input5)
-                            else
-                              let i6 := alloc.vec.Vec.len ctors
-                              if i6 != 1#usize
-                              then
-                                let e ←
-                                  core.convert.IntoFrom.into
-                                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                                    (toStr
-                                    "quotient package requires the primitive Eq signature")
-                                ok (core.result.Result.Err e, input5)
-                              else
-                                let i7 ←
-                                  alloc.vec.Vec.index
-                                    (core.slice.index.SliceIndexUsizeSlice
-                                    Std.U32) ctors 0#usize
-                                let r3 ←
-                                  parse.views.Input.check_dependency_visibility
-                                    input5 i7
-                                match r3 with
-                                | core.result.Result.Ok _ =>
-                                  let r4 ← env.Environment.get input5.env i7
-                                  match r4 with
-                                  | core.result.Result.Ok val1 =>
-                                    let (d1, b7) ←
-                                      match val1.kind with
-                                      | env.Kind.Constructor induct i8 i9 =>
-                                        match i8.val with
-                                        | 2 =>
-                                          match i9.val with
-                                          | 0 =>
-                                            if induct = eq
-                                            then ok (val1, true)
-                                            else ok (val1, false)
-                                          | _ => ok (val1, false)
-                                        | _ => ok (val1, false)
-                                      | _ => ok (val1, false)
-                                    if b7
-                                    then
-                                      if val.unsafe_
-                                      then
-                                        let e ←
-                                          core.convert.IntoFrom.into
-                                            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                                            (toStr
-                                            "quotient package requires a safe Eq")
-                                        ok (core.result.Result.Err e, input5)
-                                      else
-                                        if val.partial
-                                        then
-                                          let e ←
-                                            core.convert.IntoFrom.into
-                                              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                                              (toStr
-                                              "quotient package requires a safe Eq")
-                                          ok (core.result.Result.Err e, input5)
-                                        else
-                                          if d1.unsafe_
-                                          then
-                                            let e ←
-                                              core.convert.IntoFrom.into
-                                                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                                                (toStr
-                                                "quotient package requires a safe Eq")
-                                            ok (core.result.Result.Err e,
-                                              input5)
-                                          else
-                                            if d1.partial
-                                            then
-                                              let e ←
-                                                core.convert.IntoFrom.into
-                                                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                                                  (toStr
-                                                  "quotient package requires a safe Eq")
-                                              ok (core.result.Result.Err e,
-                                                input5)
-                                            else
-                                              let i8 ←
-                                                alloc.vec.Vec.index
-                                                  (core.slice.index.SliceIndexUsizeSlice
-                                                  Std.U32) val.params 0#usize
-                                              let (eu, t2) ←
-                                                term.Terms.level input5.t
-                                                  (level_ast.Univ.Param i8)
-                                              let (t3, _) ←
-                                                core.mem.take
-                                                  term.Terms.Insts.CoreDefaultDefault
-                                                  t2
-                                              let s5 ←
-                                                nbe.Store.Insts.CoreDefaultDefault.default
-                                              let v1 ←
-                                                alloc.vec.CloneVec.clone
-                                                  core.clone.CloneU32
-                                                  val.params
-                                              let eqcheck ←
-                                                check.Checker.new t3
-                                                  input5.env
-                                                  synthetic.Context.LIVE s5 v1
-                                              let (r5, eqcheck1) ←
-                                                quotient.check_eq eqcheck eq eu
-                                                  val d1
-                                              let (t4, _) ←
-                                                check.Checker.into_parts
-                                                  eqcheck1
-                                              match r5 with
-                                              | core.result.Result.Ok _ =>
-                                                let (t5, _) ←
-                                                  core.mem.take
-                                                    term.Terms.Insts.CoreDefaultDefault
-                                                    t4
-                                                let v2 ←
-                                                  alloc.vec.CloneVec.clone
-                                                    core.clone.CloneU32
-                                                    d.params
-                                                let ck ←
-                                                  check.Checker.new t5
-                                                    input5.env
-                                                    synthetic.Context.LIVE s5
-                                                    v2
-                                                let (r6, ck1) ←
-                                                  quotient.check_quotient_type
-                                                    ck d kind quot mk eq u v
-                                                let (t6, _) ←
-                                                  check.Checker.into_parts ck1
-                                                match r6 with
-                                                | core.result.Result.Ok _ =>
-                                                  let (r7, t7) ←
-                                                    builtins.validate t6
-                                                      input5.env
-                                                      synthetic.Context.LIVE d
-                                                  match r7 with
-                                                  | core.result.Result.Ok _ =>
-                                                    let (r8, e) ←
-                                                      env.Environment.insert
-                                                        input5.env d
-                                                    ok (r8,
-                                                      {
-                                                        input5
-                                                          with
-                                                          t := t7, env := e
-                                                      })
-                                                  | core.result.Result.Err _ =>
-                                                    ok (r7,
-                                                      { input5 with t := t7 })
-                                                | core.result.Result.Err _ =>
-                                                  ok (r6,
-                                                    { input5 with t := t6 })
-                                              | core.result.Result.Err _ =>
-                                                ok (r5,
-                                                  { input5 with t := t4 })
-                                    else
-                                      let e ←
-                                        core.convert.IntoFrom.into
-                                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                                          (toStr
-                                          "quotient package requires Eq's constructor of no fields")
-                                      ok (core.result.Result.Err e, input5)
-                                  | core.result.Result.Err e =>
-                                    ok (core.result.Result.Err e, input5)
-                                | core.result.Result.Err _ => ok (r3, input5)
-                      | _ =>
-                        let e ←
-                          core.convert.IntoFrom.into
-                            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                            (toStr
-                            "quotient package requires the primitive Eq inductive")
-                        ok (core.result.Result.Err e, input5)
-                    | _ =>
-                      let e ←
-                        core.convert.IntoFrom.into
-                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                          (toStr
-                          "quotient package requires the primitive Eq inductive")
-                      ok (core.result.Result.Err e, input5)
-                  | _ =>
-                    let e ←
-                      core.convert.IntoFrom.into
-                        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                        (toStr
-                        "quotient package requires the primitive Eq inductive")
-                    ok (core.result.Result.Err e, input5)
-                | core.result.Result.Err e =>
-                  ok (core.result.Result.Err e, input5)
-              | core.result.Result.Err _ => ok (r1, input5)
-            | Sum.inr p => ok p
+                        let r4 ←
+                          parse.views.Input.check_quotient_member input6 quot
+                            kind display
+                        match r4 with
+                        | core.result.Result.Ok _ => ok (Sum.inl input6)
+                        | core.result.Result.Err _ => ok (Sum.inr (r4, input6))
+                      else ok (Sum.inl input6)
+                    else ok (Sum.inl input6)
+                  match s4 with
+                  | Sum.inl input7 =>
+                    let (r4, t) ←
+                      builtins.validate input7.t input7.env
+                        synthetic.Context.LIVE d
+                    match r4 with
+                    | core.result.Result.Ok _ =>
+                      let (r5, e) ← env.Environment.insert input7.env d
+                      ok (r5, { input7 with t, env := e })
+                    | core.result.Result.Err _ => ok (r4, { input7 with t })
+                  | Sum.inr p => ok p
+                | core.result.Result.Err _ => ok (r3, input6)
+              | Sum.inr p => ok p
+            | core.result.Result.Err _ => ok (r2, input5)
           | Sum.inr p => ok p
-    | Sum.inr p => ok p
+        | Sum.inr p => ok p
+    | core.result.Result.Err e => ok (core.result.Result.Err e, input)
   | core.result.Result.Err _ => ok (r, input)
 
 /-- [leap_kernel::parse::BATCH]
@@ -61750,6 +62193,17 @@ def
   call_once :=
     parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
 }
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::get_dependency]:
+    Source: 'src/parse/views.rs', lines 1000:4-1003:5 -/
+def parse.views.Input.get_dependency
+  (self : parse.Input) («name» : Std.U32) :
+  Result (core.result.Result env.Decl (error_ast.Error error.Diagnostic))
+  := do
+  let r ← parse.views.Input.check_dependency_visibility self «name»
+  match r with
+  | core.result.Result.Ok _ => env.Environment.get self.env «name»
+  | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]: loop 0:
     Source: 'src/parse.rs', lines 1740:20-1748:5 -/
@@ -73669,7 +74123,7 @@ def nbe.recursor_dependency_names
     Array.make 2#usize [ known.list_cons, known.char_of_nat ])
 
 /-- [leap_kernel::quotient::prerequisite_of]:
-    Source: 'src/quotient.rs', lines 121:0-124:1 -/
+    Source: 'src/quotient.rs', lines 250:0-253:1 -/
 def quotient.prerequisite_of
   (input : parse.Input) (text : Str) : Result (Option Std.U32) := do
   let m ← env.Environment.impl.name_map input.env
@@ -90296,6 +90750,208 @@ def parse.artifact.decls.BlockReader.declaration
     | core.result.Result.Err e => ok (core.result.Result.Err e, reader2)
   | core.result.Result.Err e => ok (core.result.Result.Err e, reader1)
 
+/-- [leap_kernel::quotient::single_inductive::{impl core::ops::function::Fn<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}::call]:
+    Source: 'src/quotient.rs', lines 128:31-128:70 -/
+def
+  quotient.single_inductive.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool.call
+  (c : quotient.single_inductive.closure) (tupled_args : env.Kind) :
+  Result Bool
+  := do
+  match tupled_args with
+  | env.Kind.Inductive _ _ _ _ _ _ _ _ _ => ok true
+  | _ => ok false
+
+/-- [leap_kernel::quotient::single_inductive::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}::call_mut]:
+    Source: 'src/quotient.rs', lines 128:31-128:70 -/
+def
+  quotient.single_inductive.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool.call_mut
+  (state : quotient.single_inductive.closure) (args : env.Kind) :
+  Result (Bool × quotient.single_inductive.closure)
+  := do
+  let b ←
+    quotient.single_inductive.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool.call
+      state args
+  ok (b, state)
+
+/-- [leap_kernel::quotient::single_inductive::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}::call_once]:
+    Source: 'src/quotient.rs', lines 128:31-128:70 -/
+def
+  quotient.single_inductive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool.call_once
+  (c : quotient.single_inductive.closure) (k : env.Kind) : Result Bool := do
+  let (b, _) ←
+    quotient.single_inductive.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool.call_mut
+      c k
+  ok b
+
+/-- Trait implementation: [leap_kernel::quotient::single_inductive::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}]
+    Source: 'src/quotient.rs', lines 128:31-128:70 -/
+@[reducible]
+def
+  quotient.single_inductive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool
+  : core.ops.function.FnOnce quotient.single_inductive.closure env.Kind Bool
+  := {
+  call_once :=
+    quotient.single_inductive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool.call_once
+}
+
+/-- Trait implementation: [leap_kernel::quotient::single_inductive::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}]
+    Source: 'src/quotient.rs', lines 128:31-128:70 -/
+@[reducible]
+def
+  quotient.single_inductive.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool
+  : core.ops.function.FnMut quotient.single_inductive.closure env.Kind Bool
+  := {
+  FnOnceInst :=
+    quotient.single_inductive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool
+  call_mut :=
+    quotient.single_inductive.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool.call_mut
+}
+
+/-- Trait implementation: [leap_kernel::quotient::single_inductive::{impl core::ops::function::Fn<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}]
+    Source: 'src/quotient.rs', lines 128:31-128:70 -/
+@[reducible]
+def
+  quotient.single_inductive.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool
+  : core.ops.function.Fn quotient.single_inductive.closure env.Kind Bool := {
+  FnMutInst :=
+    quotient.single_inductive.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool
+  call :=
+    quotient.single_inductive.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool.call
+}
+
+/-- [leap_kernel::quotient::single_inductive]:
+    Source: 'src/quotient.rs', lines 127:0-129:1 -/
+def quotient.single_inductive
+  (input : parse.Input) (ty : Std.U32) : Result (Option Std.U32) := do
+  quotient.single_constant
+    quotient.single_inductive.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool
+    input ty ()
+
+/-- [leap_kernel::quotient::check_replayed]:
+    Source: 'src/quotient.rs', lines 90:0-115:1 -/
+def quotient.check_replayed
+  (input : parse.Input) (d : env.Decl) (display : Std.U32) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  match d.kind with
+  | env.Kind.Quot kind =>
+    let kind1 ← alloc.string.String.Insts.CoreCloneClone.clone kind
+    let a ← env.Environment.impl.names input.env
+    let i ← lift (UScalar.cast .Usize display)
+    let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+    let s ← lift (alloc.sync.Arc.as_ref a1)
+    let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref kind1
+    let r ← quotient.primitive_name s1
+    match r with
+    | core.result.Result.Ok val =>
+      let b ←
+        core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s val
+      if b
+      then
+        let e ←
+          core.convert.IntoFrom.into
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+            "invalid kernel artifact quotient name")
+        ok (core.result.Result.Err e, input)
+      else
+        let o ← quotient.family input d
+        let r1 ←
+          core.option.Option.ok_or o (toStr
+            "kernel artifact quotient primitive names no single Quot")
+        match r1 with
+        | core.result.Result.Ok val1 =>
+          let s2 ← alloc.string.String.as_str kind1
+          let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s2 (toStr "lift")
+          let b2 ←
+            if b1
+            then ok true
+            else
+              do
+              let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s2 (toStr "ind")
+              if b3
+              then ok true
+              else ok false
+          let s3 : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+            error.Diagnostic)) × _) ←
+            if b2
+            then
+              do
+              let (mk_display, e) ←
+                env.Environment.name input.env (toStr "Quot.mk")
+              let o1 ←
+                parse.views.Input.quotient_member { input with env := e } val1
+                  (toStr "ctor") mk_display
+              let r2 ←
+                core.option.Option.ok_or o1 (toStr
+                  "kernel artifact quotient eliminator has no Quot.mk")
+              match r2 with
+              | core.result.Result.Ok val2 => ok (Sum.inl (e, val2))
+              | core.result.Result.Err e1 =>
+                let e2 ←
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                    e1
+                ok (Sum.inr (core.result.Result.Err e2,
+                  { input with env := e }))
+            else ok (Sum.inl (input.env, 0#u32))
+          match s3 with
+          | Sum.inl p =>
+            let (e, mk) := p
+            let b3 ←
+              alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq kind1
+                (toStr "lift")
+            let s4 : _root_.Sum (Option Std.U32) ((core.result.Result Unit
+              (error_ast.Error error.Diagnostic)) × _) ←
+              if b3
+              then
+                do
+                let o1 ← quotient.single_inductive { input with env := e } d.ty
+                let r2 ←
+                  core.option.Option.ok_or o1 (toStr
+                    "kernel artifact Quot.lift names no single Eq")
+                match r2 with
+                | core.result.Result.Ok val2 => ok (Sum.inl (some val2))
+                | core.result.Result.Err e1 =>
+                  let e2 ←
+                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                      e1
+                  ok (Sum.inr (core.result.Result.Err e2,
+                    { input with env := e }))
+              else ok (Sum.inl none)
+            match s4 with
+            | Sum.inl eq =>
+              let (r2, input1) ←
+                quotient.check_primitive { input with env := e } d s1 val1 mk
+                  eq
+              match r2 with
+              | core.result.Result.Ok _ =>
+                let b4 ←
+                  alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne kind1
+                    (toStr "type")
+                if b4
+                then
+                  let b5 ← quotient.member_rule
+                  if b5
+                  then
+                    let r3 ←
+                      parse.views.Input.check_quotient_member input1 val1 s1
+                        display
+                    match r3 with
+                    | core.result.Result.Ok _ =>
+                      ok (core.result.Result.Ok (), input1)
+                    | core.result.Result.Err _ => ok (r3, input1)
+                  else ok (core.result.Result.Ok (), input1)
+                else ok (core.result.Result.Ok (), input1)
+              | core.result.Result.Err _ => ok (r2, input1)
+            | Sum.inr p1 => ok p1
+          | Sum.inr p => ok p
+        | core.result.Result.Err e =>
+          let e1 ←
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+          ok (core.result.Result.Err e1, input)
+    | core.result.Result.Err e => ok (core.result.Result.Err e, input)
+  | _ => fail panic
+
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::push]:
     Source: 'src/storage.rs', lines 185:4-192:5 -/
 def storage.Base.push
@@ -90495,7 +91151,7 @@ def parse.views.ModuleViews.register
           }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_artifact_declaration]:
-    Source: 'src/parse/views.rs', lines 927:4-929:5 -/
+    Source: 'src/parse/views.rs', lines 996:4-998:5 -/
 def parse.views.Input.register_artifact_declaration
   (self : parse.Input) («name» : Std.U32) (display : Std.U32) :
   Result parse.Input
@@ -90512,7 +91168,7 @@ def parse.views.Input.has_partial_axioms
   ok (¬ b)
 
 /-- [leap_kernel::parse::artifact::decls::{leap_kernel::parse::artifact::decls::InductiveMember}::from_kind]:
-    Source: 'src/artifact/decls.rs', lines 753:4-759:5 -/
+    Source: 'src/artifact/decls.rs', lines 756:4-762:5 -/
 def parse.artifact.decls.InductiveMember.from_kind
   (kind : env.Kind) : Result parse.artifact.decls.InductiveMember := do
   match kind with
@@ -90523,7 +91179,7 @@ def parse.artifact.decls.InductiveMember.from_kind
   | _ => ok parse.artifact.decls.InductiveMember.Other
 
 /-- [leap_kernel::parse::artifact::decls::{impl core::clone::Clone for leap_kernel::parse::artifact::decls::InductiveMember}::clone]:
-    Source: 'src/artifact/decls.rs', lines 745:9-745:14
+    Source: 'src/artifact/decls.rs', lines 748:9-748:14
     Visibility: public -/
 def parse.artifact.decls.InductiveMember.Insts.CoreCloneClone.clone
   (self : parse.artifact.decls.InductiveMember) :
@@ -90532,7 +91188,7 @@ def parse.artifact.decls.InductiveMember.Insts.CoreCloneClone.clone
   ok self
 
 /-- Trait implementation: [leap_kernel::parse::artifact::decls::{impl core::clone::Clone for leap_kernel::parse::artifact::decls::InductiveMember}]
-    Source: 'src/artifact/decls.rs', lines 745:9-745:14 -/
+    Source: 'src/artifact/decls.rs', lines 748:9-748:14 -/
 @[reducible]
 def parse.artifact.decls.InductiveMember.Insts.CoreCloneClone :
   core.clone.Clone parse.artifact.decls.InductiveMember := {
@@ -90540,7 +91196,7 @@ def parse.artifact.decls.InductiveMember.Insts.CoreCloneClone :
 }
 
 /-- Trait implementation: [leap_kernel::parse::artifact::decls::{impl core::marker::Copy for leap_kernel::parse::artifact::decls::InductiveMember}]
-    Source: 'src/artifact/decls.rs', lines 745:16-745:20 -/
+    Source: 'src/artifact/decls.rs', lines 748:16-748:20 -/
 @[reducible]
 def parse.artifact.decls.InductiveMember.Insts.CoreMarkerCopy :
   core.marker.Copy parse.artifact.decls.InductiveMember := {
@@ -90548,7 +91204,7 @@ def parse.artifact.decls.InductiveMember.Insts.CoreMarkerCopy :
 }
 
 /-- [leap_kernel::parse::artifact::decls::resolve_member]:
-    Source: 'src/artifact/decls.rs', lines 844:0-856:1 -/
+    Source: 'src/artifact/decls.rs', lines 847:0-859:1 -/
 def parse.artifact.decls.resolve_member
   (input : parse.Input)
   («local» : std.collections.hash.map.HashMap Std.U32
@@ -90574,7 +91230,7 @@ def parse.artifact.decls.resolve_member
   | some member => ok member
 
 /-- [leap_kernel::parse::artifact::decls::validate_rules]: loop 0:
-    Source: 'src/artifact/decls.rs', lines 871:4-879:1 -/
+    Source: 'src/artifact/decls.rs', lines 874:4-882:1 -/
 @[rust_loop]
 def parse.artifact.decls.validate_rules_loop
   («local» : std.collections.hash.map.HashMap Std.U32
@@ -90609,7 +91265,7 @@ def parse.artifact.decls.validate_rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::artifact::decls::validate_rules]:
-    Source: 'src/artifact/decls.rs', lines 858:0-879:1 -/
+    Source: 'src/artifact/decls.rs', lines 861:0-882:1 -/
 def parse.artifact.decls.validate_rules
   (input : parse.Input)
   («local» : std.collections.hash.map.HashMap Std.U32
@@ -90638,7 +91294,7 @@ def parse.artifact.decls.validate_rules
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::artifact::decls::validate_family]: loop 1:
-    Source: 'src/artifact/decls.rs', lines 834:4-840:5 -/
+    Source: 'src/artifact/decls.rs', lines 837:4-843:5 -/
 @[rust_loop]
 def parse.artifact.decls.validate_family_loop0_loop0
   («local» : std.collections.hash.map.HashMap Std.U32
@@ -90685,7 +91341,7 @@ def parse.artifact.decls.validate_family_loop0_loop0
 partial_fixpoint
 
 /-- [leap_kernel::parse::artifact::decls::validate_family]: loop 0:
-    Source: 'src/artifact/decls.rs', lines 826:4-842:1 -/
+    Source: 'src/artifact/decls.rs', lines 829:4-845:1 -/
 @[rust_loop]
 def parse.artifact.decls.validate_family_loop0
   («local» : std.collections.hash.map.HashMap Std.U32
@@ -90745,7 +91401,7 @@ def parse.artifact.decls.validate_family_loop0
 partial_fixpoint
 
 /-- [leap_kernel::parse::artifact::decls::validate_family]:
-    Source: 'src/artifact/decls.rs', lines 812:0-842:1 -/
+    Source: 'src/artifact/decls.rs', lines 815:0-845:1 -/
 def parse.artifact.decls.validate_family
   («local» : std.collections.hash.map.HashMap Std.U32
   parse.artifact.decls.InductiveMember rustc_hash.FxBuildHasher
@@ -90788,7 +91444,7 @@ def parse.artifact.decls.validate_family
         | Sum.inr _ => ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::parse::artifact::decls::add_constructors]: loop 0:
-    Source: 'src/artifact/decls.rs', lines 806:4-809:5 -/
+    Source: 'src/artifact/decls.rs', lines 809:4-812:5 -/
 @[rust_loop]
 def parse.artifact.decls.add_constructors_loop
   (ctors : Slice Std.U32)
@@ -90811,7 +91467,7 @@ def parse.artifact.decls.add_constructors_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::artifact::decls::add_constructors]:
-    Source: 'src/artifact/decls.rs', lines 804:0-810:1 -/
+    Source: 'src/artifact/decls.rs', lines 807:0-813:1 -/
 @[reducible]
 def parse.artifact.decls.add_constructors
   (ctors : Slice Std.U32)
@@ -90823,7 +91479,7 @@ def parse.artifact.decls.add_constructors
   parse.artifact.decls.add_constructors_loop ctors listed 0#usize
 
 /-- [leap_kernel::parse::artifact::decls::validate_inductive_links]: loop 0:
-    Source: 'src/artifact/decls.rs', lines 767:4-778:5 -/
+    Source: 'src/artifact/decls.rs', lines 770:4-781:5 -/
 @[rust_loop]
 def parse.artifact.decls.validate_inductive_links_loop0
   (declarations : Slice env.Decl)
@@ -90865,7 +91521,7 @@ def parse.artifact.decls.validate_inductive_links_loop0
 partial_fixpoint
 
 /-- [leap_kernel::parse::artifact::decls::validate_inductive_links]: loop 1:
-    Source: 'src/artifact/decls.rs', lines 780:4-802:1 -/
+    Source: 'src/artifact/decls.rs', lines 783:4-805:1 -/
 @[rust_loop]
 def parse.artifact.decls.validate_inductive_links_loop1
   (declarations : Slice env.Decl) (input : parse.Input)
@@ -90961,7 +91617,7 @@ def parse.artifact.decls.validate_inductive_links_loop1
 partial_fixpoint
 
 /-- [leap_kernel::parse::artifact::decls::validate_inductive_links]:
-    Source: 'src/artifact/decls.rs', lines 762:0-802:1 -/
+    Source: 'src/artifact/decls.rs', lines 765:0-805:1 -/
 def parse.artifact.decls.validate_inductive_links
   (input : parse.Input) (declarations : Slice env.Decl) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -91106,12 +91762,12 @@ def parse.artifact.decls.BlockReader.read_block_loop0_loop0
 partial_fixpoint
 
 /-- [leap_kernel::parse::artifact::decls::{leap_kernel::parse::artifact::decls::BlockReader<'_0>}::read_block]: loop 2:
-    Source: 'src/artifact/decls.rs', lines 735:8-740:9 -/
+    Source: 'src/artifact/decls.rs', lines 738:8-743:9 -/
 @[rust_loop]
 def parse.artifact.decls.BlockReader.read_block_loop0_loop1
-  (self : parse.artifact.decls.BlockReader)
-  (declarations : alloc.vec.Vec env.Decl) (input : parse.Input)
-  (r : parse.artifact.wire.Reader) (start : Std.Usize) (i : Std.Usize) :
+  (d : parse.artifact.decls.Directory) (declarations : alloc.vec.Vec env.Decl)
+  (input : parse.Input) (r : parse.artifact.wire.Reader) (start : Std.Usize)
+  (i : Std.Usize) :
   Result (_root_.Sum (parse.Input × parse.artifact.wire.Reader)
     ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input
     × parse.artifact.wire.Reader))
@@ -91126,18 +91782,18 @@ def parse.artifact.decls.BlockReader.read_block_loop0_loop1
       let i1 ← lift (Std.Usize.wrapping_add start i)
       let i2 ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          self.directory.display i1
+          d.display i1
       let input1 ←
         parse.views.Input.register_artifact_declaration { input with env := e }
           declaration1.name i2
       let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
-      parse.artifact.decls.BlockReader.read_block_loop0_loop1 self
-        declarations1 input1 r start i3
+      parse.artifact.decls.BlockReader.read_block_loop0_loop1 d declarations1
+        input1 r start i3
     | core.result.Result.Err _ => ok (Sum.inr (r1, { input with env := e }, r))
 partial_fixpoint
 
 /-- [leap_kernel::parse::artifact::decls::{leap_kernel::parse::artifact::decls::BlockReader<'_0>}::read_block]: loop 0:
-    Source: 'src/artifact/decls.rs', lines 698:8-742:5 -/
+    Source: 'src/artifact/decls.rs', lines 698:8-745:5 -/
 @[rust_loop]
 def parse.artifact.decls.BlockReader.read_block_loop0
   (self : parse.artifact.decls.BlockReader) (i : Std.U32) (input : parse.Input)
@@ -91281,45 +91937,84 @@ def parse.artifact.decls.BlockReader.read_block_loop0
         match s2 with
         | Sum.inl _ =>
           let b3 ←
-            match group with
-            | parse.artifact.decls.Group.Inductive => ok true
-            | parse.artifact.decls.Group.BootstrapInductive => ok true
-            | _ => ok false
-          let size1 ← if b3
-                      then ok 1#usize
-                      else ok size
-          let o ← lift (Usize.checked_add input.count size1)
-          let r ←
-            core.option.Option.ok_or o (toStr
-              "kernel artifact declaration count overflow")
-          match r with
-          | core.result.Result.Ok val =>
-            let (s3, deref_mut_back) ←
-              lift (alloc.vec.Vec.deref_mut declarations)
-            let s4 ← lift (core.slice.Slice.reverse s3)
-            let declarations1 := deref_mut_back s4
-            let s5 : _root_.Sum (parse.Input × parse.artifact.wire.Reader)
-              ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-              parse.Input × parse.artifact.wire.Reader) ←
-              parse.artifact.decls.BlockReader.read_block_loop0_loop1 self
-                declarations1 { input with count := val } reader start 0#usize
-            match s5 with
-            | Sum.inl p =>
-              let (input1, r1) := p
-              ok (core.result.Result.Ok (), input1, r1)
-            | Sum.inr t => ok t
-          | core.result.Result.Err e =>
-            let e1 ←
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
-                e
-            ok (core.result.Result.Err e1, input, reader)
+            parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq group
+              parse.artifact.decls.Group.Single
+          let s3 : _root_.Sum (parse.artifact.decls.Directory × parse.Input)
+            ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+            parse.Input × parse.artifact.wire.Reader) ←
+            if b3
+            then
+              do
+              let d ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  env.Decl) declarations 0#usize
+              let b4 ←
+                match d.kind with
+                | env.Kind.Quot _ => ok true
+                | _ => ok false
+              let s4 ←
+                if b4
+                then
+                  do
+                  let i2 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U32) self.directory.display start
+                  let (r, input1) ← quotient.check_replayed input d i2
+                  match r with
+                  | core.result.Result.Ok _ =>
+                    ok (Sum.inl (self.directory, input1))
+                  | core.result.Result.Err _ =>
+                    ok (Sum.inr (r, input1, reader))
+                else ok (Sum.inl (self.directory, input))
+              match s4 with
+              | Sum.inl _ => ok s4
+              | Sum.inr _ => ok s4
+            else ok (Sum.inl (self.directory, input))
+          match s3 with
+          | Sum.inl p =>
+            let (d, input1) := p
+            let b4 ←
+              match group with
+              | parse.artifact.decls.Group.Inductive => ok true
+              | parse.artifact.decls.Group.BootstrapInductive => ok true
+              | _ => ok false
+            let size1 ← if b4
+                        then ok 1#usize
+                        else ok size
+            let o ← lift (Usize.checked_add input1.count size1)
+            let r ←
+              core.option.Option.ok_or o (toStr
+                "kernel artifact declaration count overflow")
+            match r with
+            | core.result.Result.Ok val =>
+              let (s4, deref_mut_back) ←
+                lift (alloc.vec.Vec.deref_mut declarations)
+              let s5 ← lift (core.slice.Slice.reverse s4)
+              let declarations1 := deref_mut_back s5
+              let s6 : _root_.Sum (parse.Input × parse.artifact.wire.Reader)
+                ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+                parse.Input × parse.artifact.wire.Reader) ←
+                parse.artifact.decls.BlockReader.read_block_loop0_loop1 d
+                  declarations1 { input1 with count := val } reader start
+                  0#usize
+              match s6 with
+              | Sum.inl p1 =>
+                let (input2, r1) := p1
+                ok (core.result.Result.Ok (), input2, r1)
+              | Sum.inr t => ok t
+            | core.result.Result.Err e =>
+              let e1 ←
+                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                  e
+              ok (core.result.Result.Err e1, input1, reader)
+          | Sum.inr t => ok t
         | Sum.inr t => ok t
       | Sum.inr t => ok t
     | Sum.inr t => ok t
 partial_fixpoint
 
 /-- [leap_kernel::parse::artifact::decls::{leap_kernel::parse::artifact::decls::BlockReader<'_0>}::read_block]:
-    Source: 'src/artifact/decls.rs', lines 688:4-742:5 -/
+    Source: 'src/artifact/decls.rs', lines 688:4-745:5 -/
 @[reducible]
 def parse.artifact.decls.BlockReader.read_block
   (self : parse.artifact.decls.BlockReader) (input : parse.Input)
@@ -95784,7 +96479,7 @@ def declaration.Declaration.names
     ok (names, alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{closure}<'_0>}::call_once]:
-    Source: 'src/parse/views.rs', lines 970:42-970:99 -/
+    Source: 'src/parse/views.rs', lines 1039:42-1039:99 -/
 def
   parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
   (c : parse.views.Input.register_installed.closure) (tupled_args : Std.U32) :
@@ -95795,7 +96490,7 @@ def
   ok (core.option.Option.is_some o)
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{closure}<'_0>}]
-    Source: 'src/parse/views.rs', lines 970:42-970:99 -/
+    Source: 'src/parse/views.rs', lines 1039:42-1039:99 -/
 @[reducible]
 def
   parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -95806,7 +96501,7 @@ def
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]: loop 0:
-    Source: 'src/parse/views.rs', lines 946:8-949:9 -/
+    Source: 'src/parse/views.rs', lines 1015:8-1018:9 -/
 @[rust_loop]
 def parse.views.Input.register_installed_loop0
   (types : Slice Std.U32) (self : parse.Input)
@@ -95826,7 +96521,7 @@ def parse.views.Input.register_installed_loop0
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]: loop 1:
-    Source: 'src/parse/views.rs', lines 956:12-973:5 -/
+    Source: 'src/parse/views.rs', lines 1025:12-1042:5 -/
 @[rust_loop]
 def parse.views.Input.register_installed_loop1
   (i : parse.Input) (installed : alloc.vec.Vec Std.U32) (i1 : Std.Usize)
@@ -95849,7 +96544,7 @@ def parse.views.Input.register_installed_loop1
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]: loop 2:
-    Source: 'src/parse/views.rs', lines 964:8-969:9 -/
+    Source: 'src/parse/views.rs', lines 1033:8-1038:9 -/
 @[rust_loop]
 def parse.views.Input.register_installed_loop2
   (self : parse.Input) (installed : alloc.vec.Vec Std.U32) (i : Std.Usize) :
@@ -95870,7 +96565,7 @@ def parse.views.Input.register_installed_loop2
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]:
-    Source: 'src/parse/views.rs', lines 943:4-973:5 -/
+    Source: 'src/parse/views.rs', lines 1012:4-1042:5 -/
 def parse.views.Input.register_installed
   (self : parse.Input) (names : Slice Std.U32) (types : Slice Std.U32) :
   Result parse.Input
@@ -104653,6 +105348,168 @@ def parse.views.Input.read_name_part
       ok { self with views := { self.views with read_copy_component := true } }
     else ok self
   else ok self
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_bucket]: loop 0:
+    Source: 'src/parse/views.rs', lines 979:8-995:5 -/
+@[rust_loop]
+def parse.views.Input.check_quotient_bucket_loop
+  (candidates : Slice Std.U32) (kind : Str) (self : parse.Input)
+  (families : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+  := do
+  let i1 := Slice.len candidates
+  if i < i1
+  then
+    let m ← env.Environment.impl.decls self.env
+    let i2 ← Slice.index_usize candidates i
+    let o ←
+      storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        (core.borrow.Borrow.Blanket Std.U32) m i2
+    let s : _root_.Sum _ (core.result.Result Unit (error_ast.Error
+      error.Diagnostic)) ←
+      match o with
+      | none => ok (Sum.inl (self.views, families))
+      | some d =>
+        do
+        let d1 ← lift (alloc.sync.Arc.deref d)
+        let b ←
+          match d1.kind with
+          | env.Kind.Quot k =>
+            do
+            let b1 ← alloc.string.String.Insts.CoreCmpPartialEqStr.eq k kind
+            if b1
+            then ok true
+            else ok false
+          | _ => ok false
+        if b
+        then
+          let d2 ← lift (alloc.sync.Arc.deref d)
+          let o1 ← quotient.family self d2
+          let r ←
+            core.option.Option.ok_or o1 (toStr
+              "quotient primitive names no single Quot")
+          match r with
+          | core.result.Result.Ok val =>
+            let o2 ← storage.packed.OwnerMap.owner self.views.owners i2
+            let o3 ← storage.packed.OwnerMap.owner self.views.owners val
+            let b1 ←
+              core.cmp.PartialEq.ne.trait_default
+                (core.option.Option.Insts.CoreCmpPartialEqOption
+                core.cmp.PartialEqU32) o2 o3
+            if b1
+            then
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                  (toStr "quotient primitive outside the module of its Quot")
+              ok (Sum.inr (core.result.Result.Err e))
+            else
+              let s1 := alloc.vec.Vec.deref families
+              let b2 ← core.slice.Slice.contains core.cmp.PartialEqU32 s1 val
+              if b2
+              then
+                let e ←
+                  core.convert.IntoFrom.into
+                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                    (toStr
+                    "second quotient primitive of its kind for one Quot")
+                ok (Sum.inr (core.result.Result.Err e))
+              else
+                let families1 ← alloc.vec.Vec.push families val
+                ok (Sum.inl (self.views, families1))
+          | core.result.Result.Err e =>
+            let e1 ←
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                e
+            ok (Sum.inr (core.result.Result.Err e1))
+        else ok (Sum.inl (self.views, families))
+    match s with
+    | Sum.inl p =>
+      let (mv, families1) := p
+      let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
+      parse.views.Input.check_quotient_bucket_loop candidates kind
+        { self with views := mv } families1 i3
+    | Sum.inr r => ok r
+  else ok (core.result.Result.Ok ())
+partial_fixpoint
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_bucket]:
+    Source: 'src/parse/views.rs', lines 976:4-995:5 -/
+@[reducible]
+def parse.views.Input.check_quotient_bucket
+  (self : parse.Input) (candidates : Slice Std.U32) (kind : Str) :
+  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+  := do
+  parse.views.Input.check_quotient_bucket_loop candidates kind self
+    (alloc.vec.Vec.new Std.U32) 0#usize
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_members]: loop 0:
+    Source: 'src/parse/views.rs', lines 965:8-973:5 -/
+@[rust_loop]
+def parse.views.Input.check_quotient_members_loop
+  (iter : core.array.iter.IntoIter (Str × Str) 3#usize) (self : parse.Input) :
+  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+  := do
+  let (o, iter1) ←
+    core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next iter
+  match o with
+  | none => ok (core.result.Result.Ok ())
+  | some p =>
+    let (kind, text) := p
+    let m ← env.Environment.impl.name_map self.env
+    let o1 ←
+      storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
+        Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
+        alloc.alloc.Global Str.Insts.CoreCmpEq)
+        alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+        Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
+        Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str) m
+        text
+    match o1 with
+    | none => parse.views.Input.check_quotient_members_loop iter1 self
+    | some display =>
+      let o2 ←
+        storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          (core.borrow.Borrow.Blanket Std.U32) self.views.copies display
+      let s ←
+        match o2 with
+        | none =>
+          do
+          let s1 ← lift (Array.to_slice (Array.make 1#usize [ display ]))
+          let r ← parse.views.Input.check_quotient_bucket self s1 kind
+          match r with
+          | core.result.Result.Ok _ => ok (Sum.inl iter1)
+          | core.result.Result.Err _ => ok (Sum.inr r)
+        | some copies =>
+          do
+          let s1 ← alloc.vec.Vec.as_slice alloc.alloc.Global copies
+          let r ← parse.views.Input.check_quotient_bucket self s1 kind
+          match r with
+          | core.result.Result.Ok _ => ok (Sum.inl iter1)
+          | core.result.Result.Err _ => ok (Sum.inr r)
+      match s with
+      | Sum.inl iter2 =>
+        parse.views.Input.check_quotient_members_loop iter2 self
+      | Sum.inr r => ok r
+partial_fixpoint
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_members]:
+    Source: 'src/parse/views.rs', lines 964:4-973:5 -/
+def parse.views.Input.check_quotient_members
+  (self : parse.Input) :
+  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+  := do
+  let iter ←
+    Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+      (Array.make 3#usize [
+        (toStr "ctor", toStr "Quot.mk"), (toStr "lift", toStr "Quot.lift"),
+        (toStr "ind", toStr "Quot.ind")
+        ])
+  parse.views.Input.check_quotient_members_loop iter self
 
 /-- [leap_kernel::parse::{impl core::default::Default for leap_kernel::parse::IndexMap}::default]:
     Source: 'src/parse.rs', lines 15:9-15:16
