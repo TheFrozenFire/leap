@@ -3,7 +3,7 @@ import Layered.Check.EnvTransaction
 import Layered.Check.NativeMatches
 
 /-!
-# M4 Part I (Step 3): Module Views & Partial-Axiom Masks (`enter_module`, `enter_root_view`)
+# M4 Part I (Step 3): Module Views & Partial-Axiom Masks (`enter_root_view`)
 
 Implements Step 3 of `ideas/m4-entry-points-and-footprint.md` Part I:
 
@@ -23,16 +23,12 @@ Implements Step 3 of `ideas/m4-entry-points-and-footprint.md` Part I:
      `partial_definitions` to `[]`, restores every masked declaration (recovering exact `rows_orig`
      when restoring a fresh mask), clears `stores` and resets `checks` to fresh default `StoreInv`,
      preserving `M4InputCoupled` and `WorldAgreesC`.
-3. **View selection & entry (`select_all`, `enter_module_view`, `enter_module`, `enter_root_view`):**
+3. **View selection & entry (`select_all`, `enter_module_view`, `enter_root_view`):**
    - `select_all_views_frame`: `ModuleViews.select_all` only touches `views.{local, generation}`
      (and leaves `mv` unchanged on `.Err`).
    - `enter_module_view_coupled`: preserves `M4InputCoupled`, `WorldAgreesC`, and `EnvJournaled`
      on BOTH `.Ok ()` and `.Err e` (including rollback of `select_partial_axioms` / `select_all`
      failures).
-   - `enter_module_coupled`: refuses root inputs (`inp.root = true`), models `enter_module` as-is
-     on both unpoisoned and poisoned inputs (`transaction_failed` unchanged), leaves `env`, `t`,
-     `context`, `stores`, `checks`, and `jobs` unchanged, and preserves `M4InputCoupled`,
-     `WorldAgreesC`, and `EnvJournaled`.
    - `enter_root_view_coupled`: refuses non-root or poisoned inputs, activates root view
      (`inp'.root_view = some module`) and partial-axiom mask on `.Ok ()`, and preserves
      `M4InputCoupled`, `WorldAgreesC`, and `EnvJournaled`.
@@ -1486,7 +1482,7 @@ theorem input_restore_partial_definitions_coupled (hArc : ArcGetMutLaw)
       exact ⟨masked, hm, (rowKept_mask hp hk hu ht).1⟩
     · exact (hne (hOther m (fun orig ho he => hmem ⟨orig, ho, he⟩))).elim
 
-/-! ### 3. Active-View Copy Selection (`select`, `select_all`) & Entry (`enter_module_view`, `enter_module`, `enter_root_view`) -/
+/-! ### 3. Active-View Copy Selection (`select`, `select_all`) & Entry (`enter_module_view`, `enter_root_view`) -/
 
 /-- Reflexive-transitive closure of `parse.views.subsumes t ev`: `a` subsumes `b` (directly or via
 the tournament chain of `select_loop`). -/
@@ -2554,62 +2550,6 @@ theorem enter_module_view_scoped_worldAgreesC (hArc : ArcGetMutLaw)
   obtain ⟨B_phys, hBtv⟩ := bindingTableAtView_of_coupled hE'.table hSettled hWA' hGenName occNone hOccNone
   exact ⟨rows', B_phys, hE'.table, hBtv⟩
 
-/-- **Headline Theorem (`parse.views.Input.enter_module` Soundness):**
-refuses root inputs (`inp.root = true`) with `inp' = inp`, models `enter_module` honestly on both
-unpoisoned and poisoned inputs (`transaction_failed` unchanged), leaves `t`, `env`, `context`,
-`stores`, `checks`, and `jobs` completely unchanged, proves `SelectWinner` routing on `.Ok ()`,
-and preserves `M4InputCoupled` and `EnvJournaled` unconditionally (and `WorldAgreesC` when
-unpoisoned and non-reset). -/
-theorem enter_module_coupled (hArc : ArcGetMutLaw)
-    {inp inp' : parse.Input} {module : U32} {nm : Str} {imports : Slice U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {T : M4Target}
-    (hC : M4InputCoupled inp T)
-    (h : parse.views.Input.enter_module inp module nm imports = Result.ok (r, inp')) :
-    (inp.root = true → (∃ e, r = .Err e) ∧ inp' = inp) ∧
-    inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.context = inp.context ∧
-    inp'.context_reset = inp.context_reset ∧
-    inp'.root = inp.root ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
-    inp'.jobs = inp.jobs ∧ inp'.transaction = inp.transaction ∧
-    inp'.transaction_failed = inp.transaction_failed ∧ inp'.root_view = inp.root_view ∧
-    (r = .Ok () →
-      inp.root = false ∧ inp.transaction.isSome = true ∧ inp.views.current = none ∧
-      inp'.views.current.isSome = true ∧
-      ∀ d c, mapGetU32 inp'.views.«local» d = Result.ok (some c) →
-        c ≠ d ∧ SelectWinner inp'.views inp'.t inp'.env d c) ∧
-    M4InputCoupled inp' T ∧
-    (∀ hist, EnvJournaled inp.env hist → EnvJournaled inp'.env hist) ∧
-    (∀ {hE₀ : EnvWF T.base.E},
-      inp.transaction_failed = false →
-      inp.context_reset = false →
-      inp.pending_batch = none →
-      WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
-        (T.toLogicalWorld inp hE₀) →
-      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
-        (T.toLogicalWorld inp' hE₀)) := by
-  unfold parse.views.Input.enter_module at h
-  obtain ⟨ready, _, h⟩ := bind_eq_ok h
-  cases ready with
-  | Err err =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨fun _ => ⟨⟨err, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ _ hWA => hWA⟩
-  | Ok _ =>
-    by_cases hrt : inp.root = true
-    · simp only [hrt, ↓reduceIte] at h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨fun _ => ⟨⟨_, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-        (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ _ hWA => hWA⟩
-    · have hrtF : inp.root = false := by cases hc : inp.root <;> simp_all
-      simp only [hrtF, Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
-      have hempty : (Array.to_slice (Std.Array.empty (U32 × U32))).val = [] := rfl
-      obtain ⟨ht, hctx, _, hroot, htx, htf, _, hjb, _, hrv, hNoPart, _, hOk, hC', hJ', hWA'⟩ :=
-        enter_module_view_coupled hArc hC h
-      obtain ⟨hev, hst, hchk, hcr, _⟩ := hNoPart hempty
-      exact ⟨(fun hc => by rw [hrtF] at hc; cases hc), ht, hev, hctx, hcr, hroot, hst, hchk, hjb, htx, htf, hrv,
-        fun hr => ⟨hrtF, hOk hr⟩, hC', hJ', hWA'⟩
-
 /-- **Headline Theorem (`parse.views.Input.enter_root_view` Soundness):**
 refuses non-root (`inp.root = false`) or poisoned (`inp.transaction_failed = true`) inputs with
 `inp' = inp`, activates root view (`inp'.root_view = some module`), `SelectWinner` routing, and
@@ -2713,7 +2653,6 @@ theorem enter_root_view_coupled (hArc : ArcGetMutLaw)
 #print axioms select_all_viewRoutingCoherent
 #print axioms enter_module_view_coupled
 #print axioms enter_module_view_scoped_worldAgreesC
-#print axioms enter_module_coupled
 #print axioms enter_root_view_coupled
 
 end Layered.Check

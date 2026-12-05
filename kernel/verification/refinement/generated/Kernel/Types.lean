@@ -66,18 +66,16 @@ structure core.hash.BuildHasher (Self : Type _) (Self_Hasher : Type _) where
 def core.marker.PhantomData (T : Type _) := Unit
 
 /-- [leap_kernel::storage::MapUndo]
-    Source: 'src/storage.rs', lines 348:0-352:1 -/
+    Source: 'src/storage.rs', lines 347:0-351:1 -/
 structure storage.MapUndo (K : Type _) (V : Type _) where
   len : Std.Usize
   entries : alloc.vec.Vec (K × (Option V) × Bool)
   checkpoints : alloc.vec.Vec (Std.Usize × Std.Usize)
 
 /-- [leap_kernel::storage::Lookup]
-    Source: 'src/storage.rs', lines 330:0-335:1 -/
+    Source: 'src/storage.rs', lines 331:0-334:1 -/
 @[discriminant isize]
 inductive storage.Lookup where
-| Hash : alloc.sync.Arc (alloc.vec.Vec Std.U64) → storage.Lookup
-| Dense : alloc.sync.Arc (alloc.vec.Vec Std.U32) → storage.Lookup
 | MappedHash : storage.packed.HashSlots → storage.Lookup
 | MappedDense : storage.packed.DenseIndex → storage.Lookup
 
@@ -97,16 +95,14 @@ structure storage.Flat (T : Type _) where
   pages : Option (storage.packed.Pages T)
 
 /-- [leap_kernel::storage::Base]
-    Source: 'src/storage.rs', lines 26:0-30:1
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 26:0-30:1 -/
 structure storage.Base (T : Type _) where
   values : alloc.vec.Vec T
   len : Std.Usize
   flat : Option (storage.Flat T)
 
 /-- [leap_kernel::storage::FlatMap]
-    Source: 'src/storage.rs', lines 336:0-339:1
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 335:0-338:1 -/
 structure storage.FlatMap (K : Type _) (V : Type _) where
   entries : storage.Base (K × V)
   lookup : storage.Lookup
@@ -119,8 +115,7 @@ structure storage.FlatMap (K : Type _) (V : Type _) where
 def rustc_hash.FxBuildHasher := Unit
 
 /-- [leap_kernel::storage::Map]
-    Source: 'src/storage.rs', lines 340:0-346:1
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 339:0-345:1 -/
 structure storage.Map (K : Type _) (V : Type _) where
   flat : Option (alloc.sync.Arc (storage.FlatMap K V))
   «local» : std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher
@@ -131,7 +126,7 @@ structure storage.Map (K : Type _) (V : Type _) where
   undo : Option (storage.MapUndo K V)
 
 /-- [leap_kernel::storage::VacantEntry]
-    Source: 'src/storage.rs', lines 428:0-431:1 -/
+    Source: 'src/storage.rs', lines 427:0-430:1 -/
 @[discriminant isize]
 inductive storage.VacantEntry (K : Type _) (V : Type _) where
 | Local :
@@ -170,8 +165,7 @@ inductive level_ast.Univ where
 | IMax : Std.U32 → Std.U32 → level_ast.Univ
 
 /-- [leap_kernel::term::Universes]
-    Source: 'src/term.rs', lines 403:0-406:1
-    Visibility: public -/
+    Source: 'src/term.rs', lines 404:0-407:1 -/
 structure term.Universes where
   levels : verified_arena.Arena level_ast.Univ
   map : verified_interner.Interner level_ast.Univ Std.U32
@@ -191,8 +185,7 @@ structure hint_index.HintIndex where
   names : Std.U32
 
 /-- [leap_kernel::scope_backend::TermHints]
-    Source: 'src/scope_backend.rs', lines 153:0-157:1
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 153:0-157:1 -/
 structure scope_backend.TermHints where
   packed : Option (alloc.sync.Arc hint_index.HintIndex)
   heads : verified_interner.Interner Std.U32 Std.U32
@@ -207,8 +200,7 @@ inductive scope_backend.KeySupport where
 | Sparse : scope_backend.KeySupport
 
 /-- [leap_kernel::scope_backend::Meta]
-    Source: 'src/scope_backend.rs', lines 50:0-59:1
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 50:0-59:1 -/
 structure scope_backend.Meta where
   support_or_bound : Std.U64
   short_bound : Std.U16
@@ -241,8 +233,7 @@ inductive expr_ast.Node where
 | Str : alloc.sync.Arc String → expr_ast.Node
 
 /-- [leap_kernel::scope_backend::Storage]
-    Source: 'src/scope_backend.rs', lines 137:0-147:1
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 137:0-147:1 -/
 structure scope_backend.Storage where
   nodes : verified_arena.Arena expr_ast.Node
   «meta» : verified_arena.Arena scope_backend.Meta
@@ -255,8 +246,7 @@ structure scope_backend.Storage where
   base_len : Std.Usize
 
 /-- [leap_kernel::term::Terms]
-    Source: 'src/term.rs', lines 76:0-82:1
-    Visibility: public -/
+    Source: 'src/term.rs', lines 76:0-82:1 -/
 structure term.Terms where
   scope : scope_backend.Storage
   u : term.Universes
@@ -414,8 +404,7 @@ inductive env.NameKey where
 | Num : Std.U32 → num_bigint.biguint.BigUint → env.NameKey
 
 /-- [leap_kernel::env::Environment]
-    Source: 'src/env.rs', lines 137:0-154:1
-    Visibility: public -/
+    Source: 'src/env.rs', lines 137:0-154:1 -/
 structure env.Environment where
   synthetic_installs : Std.U64
   decls : alloc.sync.Arc (storage.Map Std.U32 (alloc.sync.Arc env.Decl))
@@ -485,8 +474,7 @@ structure table.LossySlot (T : Type _) where
   value : T
 
 /-- [leap_kernel::table::Lossy]
-    Source: 'src/table.rs', lines 208:0-211:1
-    Visibility: public -/
+    Source: 'src/table.rs', lines 208:0-211:1 -/
 structure table.Lossy (T : Type _) (BITS : Std.U32) where
   slots : alloc.vec.Vec (table.LossySlot T)
   epoch : Std.U32
@@ -498,8 +486,7 @@ structure table.Slot (T : Type _) where
   value : T
 
 /-- [leap_kernel::table::Table]
-    Source: 'src/table.rs', lines 20:0-27:1
-    Visibility: public -/
+    Source: 'src/table.rs', lines 20:0-27:1 -/
 structure table.Table (T : Type _) where
   slots : alloc.vec.Vec (table.Slot T)
   len : Std.Usize
@@ -508,8 +495,7 @@ structure table.Table (T : Type _) where
   filler : T
 
 /-- [leap_kernel::nbe::V]
-    Source: 'src/nbe.rs', lines 117:0-117:18
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 117:0-117:25 -/
 @[reducible]
 def nbe.V := Std.U32
 
@@ -530,14 +516,12 @@ structure nbe.Signature where
   proofs : Std.U64
 
 /-- [leap_kernel::nbe::List]
-    Source: 'src/nbe.rs', lines 139:0-139:21
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 139:0-139:28 -/
 @[reducible]
 def nbe.List := Std.U32
 
 /-- [leap_kernel::nbe::EnvId]
-    Source: 'src/nbe.rs', lines 119:0-119:22
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 119:0-119:29 -/
 @[reducible]
 def nbe.EnvId := Std.U32
 
@@ -626,8 +610,7 @@ structure nbe.env_index.EnvIndex where
   id_mask : Std.U32
 
 /-- [leap_kernel::nbe::Store]
-    Source: 'src/nbe.rs', lines 367:0-458:1
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 367:0-458:1 -/
 structure nbe.Store where
   u : term.Universes
   level_eqs : std.collections.hash.map.HashMap (Std.U32 × Std.U32) Bool
@@ -912,8 +895,7 @@ structure parse.DepGraph where
   edges : alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [leap_kernel::ingest::Index]
-    Source: 'src/ingest.rs', lines 15:0-18:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 15:0-18:1 -/
 @[discriminant isize]
 inductive ingest.Index where
 | Small : Std.U64 → ingest.Index
@@ -936,13 +918,13 @@ structure parse.IndexMap where
   undo : Option parse.IndexUndo
 
 /-- [leap_kernel::storage::packed::OwnerUndo]
-    Source: 'src/storage/packed.rs', lines 263:0-266:1 -/
+    Source: 'src/storage/packed.rs', lines 271:0-274:1 -/
 structure storage.packed.OwnerUndo where
   entries : alloc.vec.Vec (Std.U32 × (Option (Std.U32 × Std.U32)))
   checkpoints : alloc.vec.Vec (Std.Usize × Std.Usize)
 
 /-- [leap_kernel::storage::packed::OwnerMap]
-    Source: 'src/storage/packed.rs', lines 271:0-276:1 -/
+    Source: 'src/storage/packed.rs', lines 279:0-284:1 -/
 structure storage.packed.OwnerMap where
   base : Option (alloc.sync.Arc storage.packed.MappedOwnerBase)
   «local» : std.collections.hash.map.HashMap Std.U32 (Std.U32 × Std.U32)
@@ -1083,7 +1065,7 @@ def parse.Input.settle_batch.closure := term.Terms
 def parse.Input.flush.closure := parse.Input
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure#1}]
-    Source: 'src/parse/views.rs', lines 655:22-655:68 -/
+    Source: 'src/parse/views.rs', lines 658:22-658:68 -/
 def parse.views.Input.enter_module_view.closure_1 :=
   term.Terms × env.Environment × parse.views.ModuleViews
 
@@ -1165,8 +1147,7 @@ structure core.ops.range.RangeBounds (Self : Type _) (T : Type _) where
   end_bound : Self → Result (core.ops.range.Bound T)
 
 /-- Trait declaration: [leap_kernel::storage::StableHash]
-    Source: 'src/storage.rs', lines 256:0-261:1
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 257:0-262:1 -/
 structure storage.StableHash (Self : Type _) where
   stable_hash : Self → Result Std.U32
   dense_id : Self → Result (Option Std.Usize)
@@ -1177,7 +1158,7 @@ structure storage.StableHash (Self : Type _) where
 def parse.keep_earliest.closure := Std.Usize
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}]
-    Source: 'src/storage.rs', lines 617:46-617:61 -/
+    Source: 'src/storage.rs', lines 599:46-599:61 -/
 @[reducible]
 def storage.Map.insert.closure (K : Type _) (V : Type _) := K
 
@@ -1232,8 +1213,7 @@ structure limits.Budget where
   reached : Option limits.Exceeded
 
 /-- [leap_kernel::nbe::Engine]
-    Source: 'src/nbe.rs', lines 920:0-971:1
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 920:0-971:1 -/
 structure nbe.Engine where
   t : term.Terms
   nodes : Slice expr_ast.Node
@@ -1272,8 +1252,7 @@ structure inductive.Gadgets where
   binary : Array (Option Std.U32) 2#usize
 
 /-- [leap_kernel::check::Checker]
-    Source: 'src/check.rs', lines 158:0-166:1
-    Visibility: public -/
+    Source: 'src/check.rs', lines 158:0-166:1 -/
 structure check.Checker where
   en : nbe.Engine
   gadgets : Option inductive.Gadgets
@@ -1378,20 +1357,20 @@ def synthetic.require.closure := env.Environment × Str
 def synthetic.resolve.closure := synthetic.Context
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get::{closure#3}]
-    Source: 'src/env.rs', lines 638:24-638:51 -/
+    Source: 'src/env.rs', lines 639:24-639:51 -/
 def env.Environment.get.closure_3 := env.Environment × Std.U32
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get::{closure#2}]
-    Source: 'src/env.rs', lines 633:28-633:55 -/
+    Source: 'src/env.rs', lines 634:28-634:55 -/
 def env.Environment.get.closure_2 := env.Environment × Std.U32
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get::{closure#1}]
-    Source: 'src/env.rs', lines 632:26-632:42 -/
+    Source: 'src/env.rs', lines 633:26-633:42 -/
 @[reducible]
 def env.Environment.get.closure_1 := Unit
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get::{closure}]
-    Source: 'src/env.rs', lines 629:60-629:88 -/
+    Source: 'src/env.rs', lines 630:60-630:88 -/
 @[reducible]
 def env.Environment.get.closure := Unit
 
@@ -1432,8 +1411,7 @@ structure scope_store.Store (Self : Type _) where
   intern : Self → scope_store.Shape → Result ((Option Std.U32) × Self)
 
 /-- [leap_kernel::term::Frozen]
-    Source: 'src/term.rs', lines 101:0-104:1
-    Visibility: public -/
+    Source: 'src/term.rs', lines 101:0-104:1 -/
 structure term.Frozen where
   nodes : alloc.sync.Arc (storage.Base expr_ast.Node)
   «meta» : alloc.sync.Arc (storage.Base scope_backend.Meta)
@@ -1572,8 +1550,7 @@ inductive nbe.diagnostic.DiagnosticKind where
   nbe.diagnostic.DiagnosticKind
 
 /-- [leap_kernel::nbe::diagnostic::PendingDiagnostic]
-    Source: 'src/nbe/diagnostic.rs', lines 50:0-54:1
-    Visibility: public -/
+    Source: 'src/nbe/diagnostic.rs', lines 50:0-54:1 -/
 structure nbe.diagnostic.PendingDiagnostic where
   kind : nbe.diagnostic.DiagnosticKind
   state : nbe.diagnostic.DiagnosticState
@@ -1581,8 +1558,7 @@ structure nbe.diagnostic.PendingDiagnostic where
     Std.U32))
 
 /-- [leap_kernel::nbe::Failure]
-    Source: 'src/nbe.rs', lines 42:0-45:1
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 42:0-45:1 -/
 @[discriminant isize]
 inductive nbe.Failure where
 | Error : error_ast.Error error.Diagnostic → nbe.Failure
@@ -1683,8 +1659,7 @@ def nbe.Engine.check_constant.closure := term.Universes × alloc.vec.Vec Std.U32
 def nbe.Engine.value_type.closure := nbe.Head × Std.U32
 
 /-- [leap_kernel::table::Probe]
-    Source: 'src/table.rs', lines 30:0-33:1
-    Visibility: public -/
+    Source: 'src/table.rs', lines 30:0-33:1 -/
 @[discriminant isize]
 inductive table.Probe (T : Type _) where
 | Found : T → table.Probe T
@@ -1717,12 +1692,12 @@ def nbe.View.class.closure_1 := Unit
 def nbe.View.class.closure := Unit
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{closure#1}]
-    Source: 'src/env.rs', lines 643:52-643:72 -/
+    Source: 'src/env.rs', lines 644:52-644:72 -/
 @[reducible]
 def env.Environment.contains_decl.closure_1 := Unit
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{closure}]
-    Source: 'src/env.rs', lines 642:59-642:85 -/
+    Source: 'src/env.rs', lines 643:59-643:85 -/
 @[reducible]
 def env.Environment.contains_decl.closure := Unit
 
@@ -2324,7 +2299,7 @@ def parse.Input.settle_batch.closure_1 := Unit
 def std.sync.mpsc.RecvError := Unit
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::owner::{closure}]
-    Source: 'src/storage/packed.rs', lines 311:36-311:46 -/
+    Source: 'src/storage/packed.rs', lines 319:36-319:46 -/
 @[reducible]
 def storage.packed.OwnerMap.owner.closure := Unit
 
@@ -2338,14 +2313,14 @@ def parse.views.ModuleViews.includes.closure := Std.U32
 def check.Checker.infer_sort.closure := nbe.Engine × Std.U32
 
 /-- [leap_kernel::storage::Entry]
-    Source: 'src/storage.rs', lines 424:0-427:1 -/
+    Source: 'src/storage.rs', lines 423:0-426:1 -/
 @[discriminant isize]
 inductive storage.Entry (K : Type _) (V : Type _) where
 | Occupied : V → storage.Entry K V
 | Vacant : storage.VacantEntry K V → storage.Entry K V
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{closure}]
-    Source: 'src/parse/views.rs', lines 831:61-831:89 -/
+    Source: 'src/parse/views.rs', lines 834:61-834:89 -/
 def parse.views.Input.display.closure := storage.Map Std.U32 Std.U32 × Std.U32
 
 /-- [leap_kernel::synthetic::is_spelling::{closure}]
@@ -2456,22 +2431,20 @@ def synthetic.Context.new.closure.closure := Array (Option Std.U32) 25#usize
 def synthetic.Context.new.closure := Array (Option Std.U32) 25#usize
 
 /-- [leap_kernel::parse::ModuleIdentity]
-    Source: 'src/parse.rs', lines 178:0-181:1
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 178:0-181:1 -/
 @[discriminant isize]
 inductive parse.ModuleIdentity where
 | Native : Str → parse.ModuleIdentity
 | Local : Std.U32 → parse.ModuleIdentity
 
 /-- [leap_kernel::parse::DeclarationIdentity]
-    Source: 'src/parse.rs', lines 186:0-189:1
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 186:0-189:1 -/
 structure parse.DeclarationIdentity where
   module : parse.ModuleIdentity
   row : Std.U32
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::declaration_row::{closure}]
-    Source: 'src/storage/packed.rs', lines 316:41-316:93 -/
+    Source: 'src/storage/packed.rs', lines 324:41-324:93 -/
 @[reducible]
 def storage.packed.OwnerMap.declaration_row.closure := Unit
 
@@ -3341,7 +3314,7 @@ structure parse.artifact.ModuleCheckpoint where
   toolchain : Array Std.U8 32#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure}]
-    Source: 'src/parse/views.rs', lines 649:55-649:82 -/
+    Source: 'src/parse/views.rs', lines 652:55-652:82 -/
 @[reducible]
 def parse.views.Input.enter_module_view.closure := Str
 
@@ -3356,7 +3329,7 @@ def parse.views.ModuleViews.add_module.closure := Unit
 def parse.Input.flush.closure_1 := parse.Input
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{closure}]
-    Source: 'src/storage/packed.rs', lines 342:48-345:9 -/
+    Source: 'src/storage/packed.rs', lines 350:48-353:9 -/
 @[reducible]
 def storage.packed.OwnerMap.begin.closure := Unit
 
@@ -3366,11 +3339,11 @@ def storage.packed.OwnerMap.begin.closure := Unit
 def parse.Input.in_root_view.closure := parse.Input
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}]
-    Source: 'src/parse/views.rs', lines 916:39-916:98 -/
+    Source: 'src/parse/views.rs', lines 919:39-919:98 -/
 def parse.views.Input.current_module_is.closure := parse.Input × Std.U32
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{closure}]
-    Source: 'src/parse/views.rs', lines 967:42-967:99 -/
+    Source: 'src/parse/views.rs', lines 970:42-970:99 -/
 @[reducible]
 def parse.views.Input.register_installed.closure :=
   storage.Base (Option (alloc.sync.Arc Str))
@@ -3386,7 +3359,7 @@ def declaration.Input.root_declaration.closure := parse.Input
 def declaration.Input.declare.closure := env.Environment
 
 /-- Trait declaration: [leap_kernel::storage::PageCache]
-    Source: 'src/storage.rs', lines 377:0-381:1 -/
+    Source: 'src/storage.rs', lines 376:0-380:1 -/
 structure storage.PageCache (Self : Type _) (Self_Record : Type _) where
   pages : Self → Result (Option (storage.packed.Pages Self_Record))
   pages_mut : Self → Result ((Option (storage.packed.Pages Self_Record)) ×
@@ -3445,16 +3418,14 @@ inductive json.Item where
 | Object : Std.U32 → Std.U32 → json.Item
 
 /-- [leap_kernel::json::Document]
-    Source: 'src/json.rs', lines 28:0-32:1
-    Visibility: public -/
+    Source: 'src/json.rs', lines 28:0-32:1 -/
 structure json.Document where
   items : alloc.vec.Vec json.Item
   links : alloc.vec.Vec Std.U32
   stack : alloc.vec.Vec Std.U32
 
 /-- [leap_kernel::json::Value]
-    Source: 'src/json.rs', lines 35:0-39:1
-    Visibility: public -/
+    Source: 'src/json.rs', lines 35:0-39:1 -/
 structure json.Value where
   text : Str
   doc : json.Document
@@ -3486,8 +3457,7 @@ def json.unicode_escape.closure := Unit
 def ingest.exactly.closure := json.Value
 
 /-- [leap_kernel::json::Elements]
-    Source: 'src/json.rs', lines 360:0-365:1
-    Visibility: public -/
+    Source: 'src/json.rs', lines 360:0-365:1 -/
 structure json.Elements where
   array : json.Value
   next : Std.Usize
@@ -3544,16 +3514,14 @@ def parse.uint.closure := Unit
 def json.Value.as_u64.closure := Unit
 
 /-- [leap_kernel::ingest::NamePart]
-    Source: 'src/ingest.rs', lines 21:0-24:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 21:0-24:1 -/
 @[discriminant isize]
 inductive ingest.NamePart where
 | Str : Str → ingest.NamePart
 | Num : num_bigint.biguint.BigUint → ingest.NamePart
 
 /-- [leap_kernel::ingest::LevelRecord]
-    Source: 'src/ingest.rs', lines 27:0-32:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 27:0-32:1 -/
 @[discriminant isize]
 inductive ingest.LevelRecord where
 | Succ : ingest.Index → ingest.LevelRecord
@@ -3562,8 +3530,7 @@ inductive ingest.LevelRecord where
 | IMax : ingest.Index → ingest.Index → ingest.LevelRecord
 
 /-- [leap_kernel::ingest::ExprRecord]
-    Source: 'src/ingest.rs', lines 35:0-48:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 35:0-48:1 -/
 @[discriminant isize]
 inductive ingest.ExprRecord where
 | BVar : Std.U32 → ingest.ExprRecord
@@ -3588,8 +3555,7 @@ inductive ingest.ExprRecord where
 | MData : ingest.Index → ingest.ExprRecord
 
 /-- [leap_kernel::ingest::Record]
-    Source: 'src/ingest.rs', lines 50:0-56:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 50:0-56:1 -/
 @[discriminant isize]
 inductive ingest.Record where
 | Name : ingest.Index → ingest.Index → ingest.NamePart → ingest.Record
@@ -3633,8 +3599,7 @@ def ingest.expression.closure := Unit
 def ingest.decode.closure := json.Value
 
 /-- [leap_kernel::ingest::Exact]
-    Source: 'src/ingest.rs', lines 214:0-217:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 214:0-217:1 -/
 structure ingest.Exact where
   bytes : Slice Std.U8
   «at» : Std.Usize
@@ -3689,7 +3654,7 @@ inductive parse.Constant where
 | Theorem : parse.Constant
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}]
-    Source: 'src/storage.rs', lines 535:43-540:13 -/
+    Source: 'src/storage.rs', lines 528:43-531:13 -/
 @[reducible]
 def storage.Map.capacity.closure (K : Type _) (V : Type _) := Unit
 
@@ -3758,13 +3723,8 @@ def parse.Input.read_inner.closure.closure_1 (T0 : Type _) := Std.U64
 @[reducible]
 def parse.Input.read_inner.closure.closure (T0 : Type _) := Std.Usize
 
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{closure}]
-    Source: 'src/storage.rs', lines 227:28-227:40 -/
-@[reducible]
-def storage.Base.iter.closure (T : Type _) := storage.Base T
-
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}]
-    Source: 'src/storage.rs', lines 479:88-479:109 -/
+    Source: 'src/storage.rs', lines 478:88-478:109 -/
 @[reducible]
 def storage.Map.shared_page_bytes.closure (K : Type _) (V : Type _) := Unit
 

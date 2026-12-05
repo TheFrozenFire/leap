@@ -2319,7 +2319,7 @@ axiom core.slice.Slice.partition_point
   Slice T → P → Result Std.Usize
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::DenseIndex}::as_slice]:
-    Source: 'src/storage/packed.rs', lines 227:4-229:5 -/
+    Source: 'src/storage/packed.rs', lines 235:4-237:5 -/
 axiom storage.packed.DenseIndex.as_slice
   : storage.packed.DenseIndex → Result (Slice Std.U32)
 
@@ -2327,14 +2327,6 @@ axiom storage.packed.DenseIndex.as_slice
     Source: 'src/storage/packed.rs', lines 213:4-215:5 -/
 axiom storage.packed.HashSlots.as_slice
   : storage.packed.HashSlots → Result (Slice Std.U64)
-
-/-- [alloc::vec::{alloc::vec::Vec<T>}::as_slice]:
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1856:4-1856:40
-    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::as_slice]
-    Visibility: public -/
-@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::as_slice"]
-axiom alloc.vec.Vec.as_slice
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (Slice T)
 
 /-- [rustc_hash::{impl core::hash::BuildHasher<rustc_hash::FxHasher> for rustc_hash::FxBuildHasher}::build_hasher]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 324:4-324:38
@@ -2576,6 +2568,14 @@ axiom alloc.vec.Vec.pop
   {T : Type _} (A : Type _) :
   alloc.vec.Vec T → Result ((Option T) × (alloc.vec.Vec T))
 
+/-- [alloc::vec::{alloc::vec::Vec<T>}::as_slice]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1856:4-1856:40
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::as_slice]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::as_slice"]
+axiom alloc.vec.Vec.as_slice
+  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (Slice T)
+
 /-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 771:4-771:43
     Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits]
@@ -2797,18 +2797,15 @@ axiom num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq
   : num_bigint.biguint.BigUint → num_bigint.biguint.BigUint → Result Bool
 
 /-- [leap_kernel::flat::{leap_kernel::flat::Image}::u32s]:
-    Source: 'src/flat.rs', lines 90:4-92:5
-    Visibility: public -/
+    Source: 'src/flat.rs', lines 91:4-93:5 -/
 axiom flat.Image.u32s : flat.Image → Std.Usize → Result (Slice Std.U32)
 
 /-- [leap_kernel::flat::HINT_TABLE]
-    Source: 'src/flat.rs', lines 19:0-19:33
-    Visibility: public -/
+    Source: 'src/flat.rs', lines 18:0-18:40 -/
 axiom flat.HINT_TABLE : Result Std.Usize
 
 /-- [leap_kernel::flat::HINTS]
-    Source: 'src/flat.rs', lines 18:0-18:28
-    Visibility: public -/
+    Source: 'src/flat.rs', lines 17:0-17:35 -/
 axiom flat.HINTS : Result Std.Usize
 
 /-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a [T]> for core::slice::iter::ChunksExact<'a, T>}::count]:
@@ -3868,7 +3865,7 @@ axiom parse.checkers.Handle.wait
     std.sync.mpsc.RecvError)
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedOwnerBase}::get]:
-    Source: 'src/storage/packed.rs', lines 245:4-259:5 -/
+    Source: 'src/storage/packed.rs', lines 253:4-267:5 -/
 axiom storage.packed.MappedOwnerBase.get
   :
   storage.packed.MappedOwnerBase → Std.U32 → Result (Option (Std.U32 ×
@@ -4726,36 +4723,36 @@ axiom num_bigint.ParseBigIntError.Insts.CoreFmtDebug.fmt
     ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::declaration]:
-    Source: 'src/storage/packed.rs', lines 522:4-524:5 -/
+    Source: 'src/storage/packed.rs', lines 530:4-532:5 -/
 axiom storage.packed.MappedArtifactRows.declaration
   : storage.packed.MappedArtifactRows → Std.Usize → Result (Option Std.U32)
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::term]:
-    Source: 'src/storage/packed.rs', lines 517:4-520:5 -/
+    Source: 'src/storage/packed.rs', lines 525:4-528:5 -/
 axiom storage.packed.MappedArtifactRows.term
   : storage.packed.MappedArtifactRows → Std.Usize → Result (Option Std.U32)
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::level]:
-    Source: 'src/storage/packed.rs', lines 508:4-515:5 -/
+    Source: 'src/storage/packed.rs', lines 516:4-523:5 -/
 axiom storage.packed.MappedArtifactRows.level
   :
   storage.packed.MappedArtifactRows → Std.Usize → Result (Option (Std.U32 ×
     Bool))
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::name]:
-    Source: 'src/storage/packed.rs', lines 503:4-506:5 -/
+    Source: 'src/storage/packed.rs', lines 511:4-514:5 -/
 axiom storage.packed.MappedArtifactRows.name
   : storage.packed.MappedArtifactRows → Std.Usize → Result (Option Std.U32)
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::address]:
-    Source: 'src/storage/packed.rs', lines 526:4-531:5 -/
+    Source: 'src/storage/packed.rs', lines 534:4-539:5 -/
 axiom storage.packed.MappedArtifactRows.address
   :
   storage.packed.MappedArtifactRows → Std.Usize → Result (Option ((Array Std.U8
     32#usize) × Std.U32))
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::from_owned]:
-    Source: 'src/storage/packed.rs', lines 418:4-489:5 -/
+    Source: 'src/storage/packed.rs', lines 426:4-497:5 -/
 axiom storage.packed.MappedArtifactRows.from_owned
   :
   Slice Std.U32 → Slice Std.U32 → Slice Bool → Slice Std.U32 → Slice Std.U32 →
@@ -4805,18 +4802,15 @@ axiom
   Unit → storage.packed.Pages T → Result (storage.packed.Pages T)
 
 /-- [leap_kernel::flat::NODES]
-    Source: 'src/flat.rs', lines 9:0-9:27
-    Visibility: public -/
+    Source: 'src/flat.rs', lines 8:0-8:34 -/
 axiom flat.NODES : Result Std.Usize
 
 /-- [leap_kernel::flat::NAMES]
-    Source: 'src/flat.rs', lines 14:0-14:27
-    Visibility: public -/
+    Source: 'src/flat.rs', lines 13:0-13:34 -/
 axiom flat.NAMES : Result Std.Usize
 
 /-- [leap_kernel::flat::{leap_kernel::flat::Image}::records]:
-    Source: 'src/flat.rs', lines 122:4-124:5
-    Visibility: public -/
+    Source: 'src/flat.rs', lines 123:4-125:5 -/
 axiom flat.Image.records : flat.Image → Std.Usize → Result Std.Usize
 
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::count]:
@@ -4897,8 +4891,7 @@ axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.sum
   json.Elements → Result S
 
 /-- [leap_kernel::ingest::lines]:
-    Source: 'src/ingest.rs', lines 363:0-397:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 363:0-397:1 -/
 axiom ingest.lines
   {T0 : Type _} {T1 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
   (coreopsfunctionFnMutT1PairU64SharedSliceU8ResultUsizeErrorDiagnosticInst :
@@ -4907,8 +4900,7 @@ axiom ingest.lines
   T0 → T1 → Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
 
 /-- [leap_kernel::ingest::lines::<_, leap_kernel::parse::{leap_kernel::parse::Input}::read_inner::{closure}<_, _, _, _>>]:
-    Source: 'src/ingest.rs', lines 363:0-397:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 363:0-397:1 -/
 axiom ingest.linesT0read_innerclosure
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
   (allocioreadReadInst1 : alloc.io.read.Read T0) :
@@ -4964,14 +4956,13 @@ axiom storage.packed.HashSlots.Insts.CoreCloneClone.clone
   : storage.packed.HashSlots → Result storage.packed.HashSlots
 
 /-- [leap_kernel::storage::packed::{impl core::clone::Clone for leap_kernel::storage::packed::DenseIndex}::clone]:
-    Source: 'src/storage/packed.rs', lines 219:9-219:14
+    Source: 'src/storage/packed.rs', lines 227:9-227:14
     Visibility: public -/
 axiom storage.packed.DenseIndex.Insts.CoreCloneClone.clone
   : storage.packed.DenseIndex → Result storage.packed.DenseIndex
 
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::iter]:
-    Source: 'src/storage/producer.rs', lines 70:4-86:5
-    Visibility: public -/
+    Source: 'src/storage/producer.rs', lines 70:4-86:5 -/
 axiom storage.producer.Map.iter
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :

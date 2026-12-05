@@ -69,7 +69,7 @@ axiom core.cell.Cell (T : Type _) : Type
 axiom core.io.error.Error : Type
 
 /-- [leap_kernel::storage::packed::DenseIndex]
-    Source: 'src/storage/packed.rs', lines 220:0-220:35 -/
+    Source: 'src/storage/packed.rs', lines 228:0-228:35 -/
 axiom storage.packed.DenseIndex : Type
 
 /-- [leap_kernel::storage::packed::HashSlots]
@@ -105,8 +105,7 @@ axiom std.collections.hash.map.VacantEntry (K : Type _) (V : Type _) (A :
   Type _) : Type
 
 /-- [leap_kernel::flat::Image]
-    Source: 'src/flat.rs', lines 62:0-65:1
-    Visibility: public -/
+    Source: 'src/flat.rs', lines 63:0-66:1 -/
 axiom flat.Image : Type
 
 /-- [num_bigint::biguint::BigUint]
@@ -121,16 +120,15 @@ axiom num_bigint.biguint.BigUint : Type
 axiom limits.CancelToken : Type
 
 /-- [leap_kernel::parse::checkers::Handle]
-    Source: 'src/parse/checkers.rs', lines 10:0-10:41
-    Visibility: public -/
+    Source: 'src/parse/checkers.rs', lines 10:0-10:48 -/
 axiom parse.checkers.Handle (T : Type _) : Type
 
 /-- [leap_kernel::storage::packed::MappedOwnerBase]
-    Source: 'src/storage/packed.rs', lines 236:0-241:1 -/
+    Source: 'src/storage/packed.rs', lines 244:0-249:1 -/
 axiom storage.packed.MappedOwnerBase : Type
 
 /-- [leap_kernel::storage::packed::MappedArtifactRows]
-    Source: 'src/storage/packed.rs', lines 405:0-414:1 -/
+    Source: 'src/storage/packed.rs', lines 413:0-422:1 -/
 axiom storage.packed.MappedArtifactRows : Type
 
 /-- [core::num::nonzero::NonZero]
