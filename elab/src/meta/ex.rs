@@ -1,0 +1,297 @@
+//! The elaborator's exceptions. An exception is opaque: the catchable ones (`Caught`) are read by taking the
+//! exception apart with [`Ex::into_caught`], which hands back a runtime exception ([`Runtime`]: a resource limit or an
+//! interrupt) as a value of its own, as Lean's `try … catch` lets those through. A runtime exception is armed until one
+//! of the places that end it consumes it ([`Runtime::into_parts`] at the boundary into Lean code, [`Runtime::report`]
+//! in the command's error log, [`Runtime::catch_runtime`] in a native `tryCatchRuntimeEx`); one dropped otherwise is
+//! a swallow, which the next limit check or the command's end raises again and [`take_swallowed`] counts.
+use super::ErrMsg;
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A catchable exception: what Lean's `try … catch` catches.
+#[derive(Debug, Clone)]
+pub enum Caught {
+    Error(ErrMsg),
+    /// Elaboration must wait for more information (Lean's `postpone`).
+    Postpone,
+    /// Unification is stuck on an unassigned metavariable (`isDefEqStuck`).
+    Stuck,
+    /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
+    AutoBound(crate::name::Name),
+    /// The command stopped after logging its errors (Lean's `throwAbortCommand`), which fail it at its end.
+    Abort,
+    /// A term's elaboration stopped after logging its errors (Lean's `throwAbortTerm`): `sorry` under `errToSorry`.
+    AbortTerm,
+    /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
+    AbortTactic,
+    /// No native elaborator of a term's kind applies (Lean's `throwUnsupportedSyntax` from its builtin
+    /// elaborators): the term goes on to its macros and Lean's elaborators, outside `errToSorry`.
+    UnsupportedSyntax,
+    Internal(crate::elab::lean_meta::InternalException),
+}
+
+/// The limit of a runtime exception.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeLimit {
+    /// `maxRecDepth` (`throwMaxRecDepthAt`).
+    RecDepth,
+    /// `maxHeartbeats` or `synthInstance.maxHeartbeats` (`throwMaxHeartbeat`).
+    Heartbeats,
+    /// A cancellation (`throwInterruptException`).
+    Interrupt,
+}
+
+impl RuntimeLimit {
+    /// The tag of a limit's message (`Exception.isMaxRecDepth`, `isMaxHeartbeat`); an interrupt is an internal
+    /// exception.
+    pub fn tag(self) -> Option<&'static str> {
+        match self {
+            RuntimeLimit::RecDepth => Some("runtime.maxRecDepth"),
+            RuntimeLimit::Heartbeats => Some("runtime.maxHeartbeats"),
+            RuntimeLimit::Interrupt => None,
+        }
+    }
+}
+
+/// What a runtime exception holds: a limit's message, or an interrupt's Lean exception.
+#[derive(Debug)]
+pub enum RuntimeParts {
+    Limit(RuntimeLimit, ErrMsg),
+    Interrupt(crate::elab::lean_meta::InternalException),
+}
+
+impl RuntimeParts {
+    fn limit(&self) -> RuntimeLimit {
+        match self {
+            RuntimeParts::Limit(limit, _) => *limit,
+            RuntimeParts::Interrupt(_) => RuntimeLimit::Interrupt,
+        }
+    }
+}
+
+/// A runtime exception: armed until consumed. Not `Clone`: there is one of it, and it ends once.
+pub struct Runtime {
+    parts: Option<RuntimeParts>,
+}
+
+thread_local! {
+    /// The runtime exception dropped without being consumed, which the next limit check raises again.
+    static PENDING: RefCell<Option<RuntimeParts>> = const { RefCell::new(None) };
+}
+
+/// The runtime exceptions dropped without being consumed since [`take_swallowed`].
+static SWALLOWED: AtomicU64 = AtomicU64::new(0);
+
+impl Runtime {
+    /// The exception of a limit, with its message.
+    pub fn limit(limit: RuntimeLimit, msg: impl Into<ErrMsg>) -> Self {
+        debug_assert!(limit != RuntimeLimit::Interrupt, "an interrupt is Lean's internal exception");
+        Runtime { parts: Some(RuntimeParts::Limit(limit, msg.into())) }
+    }
+    /// An interrupt, Lean's exception.
+    pub fn interrupt(ex: crate::elab::lean_meta::InternalException) -> Self {
+        Runtime { parts: Some(RuntimeParts::Interrupt(ex)) }
+    }
+    fn parts(&self) -> &RuntimeParts {
+        self.parts.as_ref().expect("an armed runtime exception")
+    }
+    pub fn kind(&self) -> RuntimeLimit {
+        self.parts().limit()
+    }
+    /// A limit's message (an interrupt's is Lean's).
+    pub fn message(&self) -> Option<&ErrMsg> {
+        match self.parts() {
+            RuntimeParts::Limit(_, msg) => Some(msg),
+            RuntimeParts::Interrupt(_) => None,
+        }
+    }
+    pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
+        if let Some(RuntimeParts::Limit(_, msg)) = &mut self.parts {
+            msg.set_ref(reference);
+        }
+    }
+    fn disarm(mut self) -> RuntimeParts {
+        self.parts.take().expect("an armed runtime exception")
+    }
+    /// Consumed at the boundary, which raises it into Lean code as Lean's exception.
+    pub(crate) fn into_parts(self) -> RuntimeParts {
+        self.disarm()
+    }
+    /// Consumed by the command's error log (Lean's `logException`), which logs a limit's message as an error; an
+    /// interrupt goes on.
+    pub fn report(self) -> Result<ErrMsg, Runtime> {
+        match self.parts() {
+            RuntimeParts::Limit(..) => match self.disarm() {
+                RuntimeParts::Limit(_, msg) => Ok(msg),
+                RuntimeParts::Interrupt(_) => unreachable!("a limit"),
+            },
+            RuntimeParts::Interrupt(_) => Err(self),
+        }
+    }
+    /// Consumed by a native `tryCatchRuntimeEx`, whose handler takes it as it takes any exception.
+    pub fn catch_runtime(self) -> Caught {
+        match self.disarm() {
+            RuntimeParts::Limit(_, msg) => Caught::Error(msg),
+            RuntimeParts::Interrupt(ex) => Caught::Internal(ex),
+        }
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        let Some(parts) = self.parts.take() else { return };
+        // A swallow: raised again at the next limit check, and counted.
+        SWALLOWED.fetch_add(1, Ordering::Relaxed);
+        PENDING.with(|p| {
+            let mut p = p.borrow_mut();
+            if p.is_none() {
+                *p = Some(parts);
+            }
+        });
+        debug_assert!(std::thread::panicking() || std::env::var_os("LEAP_ALLOW_RUNTIME_SWALLOW").is_some(),
+            "a runtime exception was dropped without being propagated or consumed");
+    }
+}
+
+impl std::fmt::Debug for Runtime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.parts {
+            Some(parts) => write!(f, "Runtime({parts:?})"),
+            None => f.write_str("Runtime(consumed)"),
+        }
+    }
+}
+
+/// The runtime exception a swallow left pending, armed again: the limit checks raise it.
+pub fn take_pending() -> Option<Runtime> {
+    PENDING.with(|p| p.borrow_mut().take()).map(|parts| Runtime { parts: Some(parts) })
+}
+
+/// Whether a swallowed runtime exception waits to be raised again.
+pub fn has_pending() -> bool {
+    PENDING.with(|p| p.borrow().is_some())
+}
+
+/// `r`, ended as a runtime exception swallowed while computing it would have ended it: the region's end (a command's)
+/// raises a pending swallow again. A runtime exception `r` ends with already stands for it.
+pub fn raise_pending<T>(r: R<T>) -> R<T> {
+    let Some(parts) = PENDING.with(|p| p.borrow_mut().take()) else { return r };
+    match r {
+        Err(ex) if ex.is_runtime() => Err(ex),
+        _ => Err(Runtime { parts: Some(parts) }.into()),
+    }
+}
+
+/// The runtime exceptions swallowed since the last call.
+pub fn take_swallowed() -> u64 {
+    SWALLOWED.swap(0, Ordering::Relaxed)
+}
+
+enum Repr {
+    Caught(Caught),
+    Runtime(Runtime),
+}
+
+/// An exception. Opaque: [`Ex::into_caught`] takes it apart, the queries read it.
+pub struct Ex(Repr);
+
+pub type R<T> = Result<T, Ex>;
+
+impl Ex {
+    pub fn error(msg: impl Into<ErrMsg>) -> Ex { Ex(Repr::Caught(Caught::Error(msg.into()))) }
+    pub fn postpone() -> Ex { Ex(Repr::Caught(Caught::Postpone)) }
+    pub fn stuck() -> Ex { Ex(Repr::Caught(Caught::Stuck)) }
+    pub fn auto_bound(n: crate::name::Name) -> Ex { Ex(Repr::Caught(Caught::AutoBound(n))) }
+    pub fn abort() -> Ex { Ex(Repr::Caught(Caught::Abort)) }
+    pub fn abort_term() -> Ex { Ex(Repr::Caught(Caught::AbortTerm)) }
+    pub fn abort_tactic() -> Ex { Ex(Repr::Caught(Caught::AbortTactic)) }
+    pub fn unsupported_syntax() -> Ex { Ex(Repr::Caught(Caught::UnsupportedSyntax)) }
+    pub fn internal(e: crate::elab::lean_meta::InternalException) -> Ex { Ex(Repr::Caught(Caught::Internal(e))) }
+    pub fn runtime(r: Runtime) -> Ex { Ex(Repr::Runtime(r)) }
+
+    /// A failure of the Lean runtime as an error, for `map_err`.
+    pub fn trap(lean_rt::interp::Trap(text): lean_rt::interp::Trap) -> Ex {
+        Ex::error(text)
+    }
+
+    /// The catchable exception, or the runtime exception to propagate or consume.
+    pub fn into_caught(self) -> Result<Caught, Runtime> {
+        match self.0 {
+            Repr::Caught(c) => Ok(c),
+            Repr::Runtime(r) => Err(r),
+        }
+    }
+
+    /// The catchable exception, read.
+    pub fn caught(&self) -> Option<&Caught> {
+        match &self.0 {
+            Repr::Caught(c) => Some(c),
+            Repr::Runtime(_) => None,
+        }
+    }
+
+    /// Lean's `Exception.isRuntime` or `isInterrupt`: what `try … catch` lets through.
+    pub fn is_runtime(&self) -> bool {
+        matches!(self.0, Repr::Runtime(_))
+    }
+    pub fn runtime_kind(&self) -> Option<RuntimeLimit> {
+        match &self.0 {
+            Repr::Runtime(r) => Some(r.kind()),
+            Repr::Caught(_) => None,
+        }
+    }
+    /// The message of an error, or of a runtime limit.
+    pub fn message(&self) -> Option<&ErrMsg> {
+        match &self.0 {
+            Repr::Caught(Caught::Error(msg)) => Some(msg),
+            Repr::Runtime(r) => r.message(),
+            Repr::Caught(_) => None,
+        }
+    }
+    pub fn is_error(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Error(_))) }
+    pub fn is_postpone(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Postpone)) }
+    pub fn is_stuck(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Stuck)) }
+    pub fn is_abort(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Abort)) }
+    pub fn is_abort_term(&self) -> bool { matches!(self.0, Repr::Caught(Caught::AbortTerm)) }
+    pub fn is_abort_tactic(&self) -> bool { matches!(self.0, Repr::Caught(Caught::AbortTactic)) }
+    pub fn is_unsupported_syntax(&self) -> bool { matches!(self.0, Repr::Caught(Caught::UnsupportedSyntax)) }
+
+    /// Set the reference of an error or a limit that has none.
+    pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
+        match &mut self.0 {
+            Repr::Caught(Caught::Error(msg)) => msg.set_ref(reference),
+            Repr::Runtime(r) => r.set_ref(reference),
+            Repr::Caught(_) => {}
+        }
+    }
+}
+
+impl From<Caught> for Ex {
+    fn from(c: Caught) -> Ex { Ex(Repr::Caught(c)) }
+}
+
+impl From<Runtime> for Ex {
+    fn from(r: Runtime) -> Ex { Ex(Repr::Runtime(r)) }
+}
+
+impl std::fmt::Debug for Ex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Repr::Caught(c) => std::fmt::Debug::fmt(c, f),
+            Repr::Runtime(r) => std::fmt::Debug::fmt(r, f),
+        }
+    }
+}
+
+/// Lean's `try x catch e => h e`: `h` takes a catchable exception; a runtime exception goes through.
+pub fn catch<T>(r: R<T>, h: impl FnOnce(Caught) -> R<T>) -> R<T> {
+    match r {
+        Ok(v) => Ok(v),
+        Err(ex) => h(ex.into_caught()?),
+    }
+}
+
+/// Lean's `try x catch _ => return none`: a catchable exception is none, and a runtime exception goes through.
+pub fn none_on_error<T>(r: R<Option<T>>) -> R<Option<T>> {
+    catch(r, |_| Ok(None))
+}

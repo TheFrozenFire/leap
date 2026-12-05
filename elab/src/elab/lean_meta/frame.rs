@@ -291,29 +291,49 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
 /// The Lean exception `ex` (borrowed) as the native elaborator's, as `Leap.exceptionInfo` classifies it: an error
 /// keeps its `MessageData` and its reference as thrown, an internal exception its identity.
 pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::meta::Ex> {
-    use crate::meta::Ex;
+    use crate::meta::{Ex, Runtime, RuntimeLimit};
     let out = calls::exception_info(rt, ex.to_owned(), Erased)?;
     let info = super::io_value(rt, out, "an exception")?;
     let Some(k) = info.borrow().fst().small() else { return lean_rt::interp::trap("exception kind out of range") };
     let text = || info.borrow().snd().as_str().to_string();
     Ok(match k {
-        // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
-        0 | 8 => {
+        0 => {
             let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
             let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
-            Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
+            Ex::error(crate::meta::ErrMsg::thrown(reference, data, None))
         }
-        1 => Ex::Postpone,
-        2 => Ex::Stuck,
-        3 => Ex::UnsupportedSyntax,
-        4 => Ex::Abort,
-        6 => Ex::AbortTactic,
-        7 => Ex::AbortTerm,
+        // A runtime error (`Exception.isRuntime`), whose limit native code reads from its text.
+        8 => {
+            let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
+            let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
+            let text = text();
+            let limit = if text.contains("maximum recursion depth") { RuntimeLimit::RecDepth } else { RuntimeLimit::Heartbeats };
+            Runtime::limit(limit, crate::meta::ErrMsg::thrown(reference, data, Some(text))).into()
+        }
+        1 => Ex::postpone(),
+        2 => Ex::stuck(),
+        3 => Ex::unsupported_syntax(),
+        4 => Ex::abort(),
+        6 => Ex::abort_tactic(),
+        7 => Ex::abort_term(),
         _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
-            None => Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() }),
-            Some(n) => Ex::AutoBound(syntax::native_name_ref(&mut rt.host, n)),
+            None => {
+                let internal = super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() };
+                if internal.is_interrupt() { Runtime::interrupt(internal).into() } else { Ex::internal(internal) }
+            }
+            Some(n) => Ex::auto_bound(syntax::native_name_ref(&mut rt.host, n)),
         },
     })
+}
+
+/// A Lean stub's result `r` as Lean's `try … catch _ => …` reads it: its value, or none for a catchable exception;
+/// a runtime exception (`Exception.isRuntime`, `isInterrupt`) goes through, raised again with `boundary::ex_result`.
+pub(super) fn ok_or_runtime<'a, C: Core, T>(rt: &mut Rt<H<C>>, r: Ref<'a, lean_rt::view::IoResult<T>>) -> R<Result<Option<Ref<'a, T>>, crate::meta::Runtime>> {
+    if let Some(value) = r.ok() {
+        return Ok(Ok(Some(value)));
+    }
+    let ex = r.error().expect("an error result");
+    Ok(exception(rt, ex)?.into_caught().map(|_| None))
 }
 
 #[cfg(test)]

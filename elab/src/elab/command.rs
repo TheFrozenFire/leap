@@ -563,10 +563,12 @@ impl<C: Core> Elab<C> {
         r.and(flushed)
     }
 
-    /// `elabCommand`'s `withLogging`: the command's exception logged (the native stack guard's failure is not Lean's).
+    /// `elabCommand`'s `withLogging`: the command's exception logged (the native stack guard's failure is not Lean's),
+    /// and a runtime exception the command swallowed, which Lean's would have ended it with.
     fn with_command_logging(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
-        match f(self) {
-            Err(ex) if !crate::stack::exceeded() => self.log_exception(&ex),
+        let r = crate::meta::raise_pending(f(self));
+        match r {
+            Err(ex) if !crate::stack::exceeded() => self.log_exception(ex),
             r => r,
         }
     }

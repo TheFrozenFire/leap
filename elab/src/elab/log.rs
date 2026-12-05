@@ -1,6 +1,6 @@
 //! Command messages in emission order, shared by native and interpreted elaboration.
 use super::{Elab, lean_meta::{LeanMessage, LeanMessageLog, LeanSnapshotTasks}};
-use crate::{core::Core, meta::{Ex, R}, syntax::Syntax};
+use crate::{core::Core, meta::{Caught, Ex, R}, syntax::Syntax};
 use std::rc::Rc;
 
 pub(crate) use crate::meta::ErrMsg as MessageData;
@@ -242,17 +242,21 @@ impl<C: Core> Elab<C> {
         self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 
-    pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {
-        let msg: MessageData = match ex {
-            Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => return Ok(()),
-            Ex::Error(msg) => match self.add_macro_stack::<()>(Err(Ex::Error(msg.clone()))) {
-                Err(Ex::Error(msg)) => msg,
+    pub(crate) fn log_exception(&mut self, ex: Ex) -> R<()> {
+        let caught = match ex.into_caught() {
+            Ok(caught) => caught,
+            Err(runtime) => Caught::Error(runtime.report()?),
+        };
+        let msg: MessageData = match caught {
+            Caught::Abort | Caught::AbortTerm | Caught::AbortTactic => return Ok(()),
+            Caught::Error(msg) => match self.add_macro_stack::<()>(Err(Ex::error(msg))).map_err(Ex::into_caught) {
+                Err(Ok(Caught::Error(msg))) => msg,
                 _ => unreachable!("an error stays an error"),
             },
-            Ex::Postpone => "internal exception: postpone".into(),
-            Ex::Stuck => "internal exception: isDefEqStuck".into(),
-            Ex::Internal(_) | Ex::UnsupportedSyntax => return Err(ex.clone()),
-            Ex::AutoBound(_) => "internal exception: autoBoundImplicit".into(),
+            Caught::Postpone => "internal exception: postpone".into(),
+            Caught::Stuck => "internal exception: isDefEqStuck".into(),
+            c @ (Caught::Internal(_) | Caught::UnsupportedSyntax) => return Err(c.into()),
+            Caught::AutoBound(_) => "internal exception: autoBoundImplicit".into(),
         };
         let reference = msg.reference().unwrap_or(self.get_ref()).clone();
         self.log_at(&reference, Severity::Error, msg)
