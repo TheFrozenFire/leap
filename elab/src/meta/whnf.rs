@@ -933,7 +933,7 @@ impl Meta {
                     None if !ignore_transparency => {
                         let text = format!("Unknown constant `{}`", self.st.names.display(c));
                         let msg = Msg::Throw { lean: LeanThrow::UnknownConstant(c), args: Vec::new() };
-                        return Err(Ex::Error(ErrMsg::deferred_throw(text, msg)));
+                        return Err(Ex::error(ErrMsg::deferred_throw(text, msg)));
                     }
                     Some(Kind::Def { .. }) => ignore_transparency || self.can_unfold_name(c),
                     Some(Kind::Thm { .. }) => ignore_transparency,
@@ -1269,7 +1269,7 @@ impl Meta {
             return Ok(e);
         }
         // `whnfImp`'s `withIncRecDepth`, counted once per call that gets past the easy cases.
-        if self.recursion_depth.enter(self.opts.max_rec_depth).is_err() {
+        if !self.recursion_depth.try_enter(self.opts.max_rec_depth) {
             self.hb.timeout = Some(super::Timeout::RecDepth);
             return Ok(e);
         }
@@ -1563,12 +1563,12 @@ impl Meta {
     /// Lean's `checkSystem` where Lean calls it on every step (`evalTactic`'s "tactic execution"): whether the core
     /// heartbeat budget and the native recursion stack allow going on, checked now rather than every so many ticks.
     pub fn check_system(&mut self) -> bool {
-        self.hb.timeout != Some(super::Timeout::RecDepth) && crate::stack::ok() && !self.over_heartbeats()
+        self.hb.timeout != Some(super::Timeout::RecDepth) && !super::has_pending() && crate::stack::ok() && !self.over_heartbeats()
     }
 
     /// Check Lean's heartbeat budget and the native recursion stack periodically.
     pub fn tick(&mut self) -> bool {
-        if self.hb.timeout == Some(super::Timeout::RecDepth) {
+        if self.hb.timeout == Some(super::Timeout::RecDepth) || super::has_pending() {
             return false;
         }
         self.caches.ticks = self.caches.ticks.wrapping_add(1);
@@ -1678,17 +1678,24 @@ impl Meta {
         false
     }
 
-    /// Lean's timeout when a heartbeat budget is spent, or the native recursion limit.
+    /// Lean's timeout when a heartbeat budget is spent, or the native recursion limit; first, a runtime exception
+    /// swallowed since, raised again.
     pub fn limit_error(&self, site: &str) -> super::Ex {
-        use super::{ErrMsg, RuntimeLimit};
-        super::Ex::Error(match self.hb.timeout {
-            Some(super::Timeout::Synth) => ErrMsg::runtime(RuntimeLimit::Heartbeats, super::timeout_message(
-                self.opts.module_name_at_timeout.then_some("typeclass"), "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats)),
-            Some(super::Timeout::Core) => ErrMsg::runtime(RuntimeLimit::Heartbeats, super::timeout_message(
-                self.opts.module_name_at_timeout.then_some(site), "maxHeartbeats", self.opts.max_heartbeats)),
-            Some(super::Timeout::RecDepth) => ErrMsg::runtime(RuntimeLimit::RecDepth, super::MAX_REC_DEPTH_MESSAGE.into()),
-            None => format!("{site}: maximum recursion depth reached").into(),
-        })
+        use super::{Runtime, RuntimeLimit};
+        if let Some(pending) = super::take_pending() {
+            return pending.raise();
+        }
+        Runtime::limit(match self.hb.timeout {
+            Some(super::Timeout::Synth) | Some(super::Timeout::Core) => RuntimeLimit::Heartbeats,
+            Some(super::Timeout::RecDepth) | None => RuntimeLimit::RecDepth,
+        }, match self.hb.timeout {
+            Some(super::Timeout::Synth) => super::timeout_message(
+                self.opts.module_name_at_timeout.then_some("typeclass"), "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats),
+            Some(super::Timeout::Core) => super::timeout_message(
+                self.opts.module_name_at_timeout.then_some(site), "maxHeartbeats", self.opts.max_heartbeats),
+            Some(super::Timeout::RecDepth) => super::MAX_REC_DEPTH_MESSAGE.into(),
+            None => format!("{site}: maximum recursion depth reached"),
+        }).raise()
     }
 }
 
@@ -2061,7 +2068,7 @@ mod tests {
 
         assert_eq!(m.whnf(function).unwrap(), function);
         assert_eq!(m.unfold_definition_any(application).unwrap(), None);
-        let Err(Ex::Error(error)) = m.whnf(application) else {
+        let Some(Ok(error)) = m.whnf(application).err().map(Ex::into_error) else {
             panic!("whnf should reject an application of an unknown constant");
         };
         assert!(matches!(error.deferred(), Some(Msg::Throw { lean: LeanThrow::UnknownConstant(n), .. }) if *n == name));

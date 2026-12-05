@@ -1,9 +1,16 @@
 use super::*;
+use lean_rt::typed::Value;
 use crate::elab::Elab;
 use crate::env::{Env, Store};
 use crate::info::Info;
 
 /// The one declaration of context `m`.
+/// The object `o` of the test, borrowed, as the Lean type its use names.
+fn typed_ref<'a, T>(o: O) -> Ref<'a, T> {
+    // SAFETY: each test object is of the type its use names, and the test holds it while the reference is used.
+    unsafe { Ref::from_raw(o).cast() }
+}
+
 fn declaration(m: Ref<'_, lean::MetavarContext>) -> Ref<'_, lean::MetavarDecl> {
     let mut entries = Vec::new();
     super::super::phm::phm_all(m.decls(), &mut entries);
@@ -97,7 +104,7 @@ fn check_goal_tags() {
     let extended = elab.m.lctx();
     let mut decl = declaration(fresh.borrow()).to_owned().into_mut();
     decl.set_lctx(lean_lctx(rt, extended).unwrap());
-    let context_only = assign_field(fresh.clone(), mctx::DECLS, name, decl.into_obj().into_raw());
+    let context_only = add_decl_of(fresh.clone(), typed_ref(name), decl.into_obj());
     sync_to(rt, context_only.borrow()).unwrap();
     assert_eq!(elab.m.mdecl(first).lctx, extended);
     sync_to(rt, fresh.borrow()).unwrap();
@@ -405,11 +412,10 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
             let (query, name) = match kind {
                 0 => (get_expr, mvar_name(&mut rt.host, ids[0]).erase()),
                 1 => (get_delayed, mvar_name(&mut rt.host, ids[1]).erase()),
-                _ => (get_level, universe_name.clone()),
+                _ => (get_level, universe_name.clone().erase()),
             };
-            let value = rt.call_borrowing(query, &[out.borrow().raw() as u64, name.borrow().raw() as u64]).unwrap() as O;
-            // SAFETY: the query's owned `Option`.
-            let value: Obj<Opt<Any>> = unsafe { Obj::from_raw(value).cast() };
+            let value = rt.call_values(query, vec![Value::Obj(out.clone().erase()), Value::Obj(name)]).unwrap();
+            let value = value.borrow().downcast::<Opt<Any>>().unwrap().to_owned();
             let value = value.borrow().get().expect("an assignment");
             match kind {
                 0 => assert_eq!(to_expr(&mut rt.host, value).unwrap(), prop),
@@ -524,7 +530,7 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
         assert_eq!(elab.m.fdecl(x).home, crate::meta::UNDECLARED);
         // Looking its declaration up is Lean's error, under Lean's display of the variable.
         match elab.m.infer(e) {
-            Err(crate::meta::Ex::Error(msg)) => assert_eq!(msg.native_text(), "unknown free variable `_fvar.4242`"),
+            Err(ex) if ex.is_error() => assert_eq!(ex.error_msg().unwrap().native_text(), "unknown free variable `_fvar.4242`"),
             r => panic!("{r:?}"),
         }
         // It is Lean's variable back: its ID names it.
@@ -600,21 +606,22 @@ fn check_native_updates() {
         let user = if i % 3 == 0 { bx(0) } else { lean_rt::images::mk_name(&format!("user{}", i % 7)) };
         if !is_scalar(user) { mark_persistent(user); }
         let kind = (i % 3) as u64;
-        for o in [lctx, insts, ty, user, lctx, insts, ty, user] { inc(o); }
+        for o in [lctx, insts, ty, user] { inc(o); }
         lean = call(rt, f.add_mvar_decl, &[lean as u64, id as u64, user as u64, lctx as u64, insts as u64, ty as u64, kind, bx(i % 2) as u64]).unwrap();
-        native = add_expr_decl(unsafe { Obj::from_raw(native).cast() }, id, user, lctx, insts, ty, kind as u8, i % 2, 0, i).into_raw();
+        let decl = expr_decl(typed_ref(user).to_owned(), typed_ref(lctx).to_owned(), typed_ref(insts).to_owned(), typed_ref(ty).to_owned(), kind as u8, i % 2, 0, i);
+        native = add_expr_decl(unsafe { Obj::from_raw(native).cast() }, typed_ref(id), decl).into_raw();
         let lid = lean_rt::images::mk_name(&format!("native.lmvar{i}"));
         mark_persistent(lid);
         lean = call(rt, f.add_lmvar_decl, &[lean as u64, lid as u64]).unwrap();
-        native = add_level_decl(unsafe { Obj::from_raw(native).cast() }, lid, 0, i).into_raw();
+        native = add_level_decl(unsafe { Obj::from_raw(native).cast() }, typed_ref(lid), 0, i).into_raw();
         native = with_counters(unsafe { Obj::from_raw(native).cast() }, i + 1, i + 1).into_raw();
         if i % 2 == 0 {
-            for o in [ty, ty] { inc(o); }
+            inc(ty);
             lean = call(rt, f.assign, &[lean as u64, id as u64, ty as u64]).unwrap();
-            native = assign_field(unsafe { Obj::from_raw(native).cast() }, mctx::EASSIGNMENT, id, ty).into_raw();
-            for o in [level, level] { inc(o); }
+            native = assign_expr(unsafe { Obj::from_raw(native).cast() }, typed_ref(id), typed_ref(ty).to_owned()).into_raw();
+            inc(level);
             lean = call(rt, f.assign_level, &[lean as u64, lid as u64, level as u64]).unwrap();
-            native = assign_field(unsafe { Obj::from_raw(native).cast() }, mctx::LASSIGNMENT, lid, level).into_raw();
+            native = assign_level(unsafe { Obj::from_raw(native).cast() }, typed_ref(lid), typed_ref(level).to_owned()).into_raw();
         }
         assert!(same_value(lean, native), "contexts differ after update {i}");
     }
@@ -931,15 +938,15 @@ fn a_redeclared_universe_name_keeps_its_engine_metavariable() {
         let base = initial(rt, &[root]).unwrap();
         let name = lean_rt::images::mk_name("lean.lmvar");
         mark_persistent(name);
-        let declared = add_level_decl(base.clone(), name, 0, 0);
+        let declared = add_level_decl(base.clone(), typed_ref(name), 0, 0);
         sync_to(rt, declared.borrow()).unwrap();
         let j = rt.host.hs.lmvar_bindings()[&NameKey(name)];
         sync_to(rt, base.borrow()).unwrap();
         assert_eq!(rt.host.hs.retired_lmvar(name), Some(j), "going back to the base retires the name's binding");
         // The engine goes on making universe metavariables, so a fresh one for the name would not take its index.
         elab.m.new_lmvar();
-        let zero = super::super::handles::level(&mut rt.host, crate::level::Level(0)).into_raw();
-        let again = assign_field(add_level_decl(base.clone(), name, 0, 0), mctx::LASSIGNMENT, name, zero);
+        let zero = super::super::handles::level(&mut rt.host, crate::level::Level(0));
+        let again = assign_level(add_level_decl(base.clone(), typed_ref(name), 0, 0), typed_ref(name), zero);
         sync_to(rt, again.borrow()).unwrap();
         assert_eq!(rt.host.hs.lmvar_bindings()[&NameKey(name)], j, "the name keeps its engine universe metavariable");
         assert_eq!(elab.m.lassignment(j), Some(crate::level::Level(0)), "Lean's assignment reaches it");

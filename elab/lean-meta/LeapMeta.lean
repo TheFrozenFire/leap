@@ -1239,11 +1239,16 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
 
 /-- What exception `e` is, for the native caller: an error (0), a postponement (1), a stuck unification (2), a rejected
 syntax (3), a command abort after logged errors (4), another internal exception (5), named, a tactic abort (6), a term
-abort (7) or a runtime error (8) with its message. -/
+abort (7), a runtime error of `maxRecDepth` (8) or of a heartbeat budget (9) with its message, or an interrupt (10),
+named. -/
 def exceptionInfo (e : Exception) : IO (Nat × String) := do
   match e with
-  | .error .. => if e.isRuntime then return (8, ← e.toMessageData.toString) else return (0, "")
+  | .error .. =>
+    if e.isMaxRecDepth then return (8, ← e.toMessageData.toString)
+    if e.isMaxHeartbeat then return (9, ← e.toMessageData.toString)
+    return (0, "")
   | .internal id _ =>
+    if id == interruptExceptionId then return (10, s!"internal exception {← id.getName}")
     if id == postponeExceptionId then return (1, "")
     if id == isDefEqStuckExceptionId then return (2, "")
     if id == unsupportedSyntaxExceptionId then return (3, "")
@@ -1251,6 +1256,10 @@ def exceptionInfo (e : Exception) : IO (Nat × String) := do
     if id == abortTermExceptionId then return (7, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
+
+/-- Whether message `m` has tag `tag` (`MessageData.hasTag`). -/
+def messageHasTag (m : MessageData) (tag : Name) : Bool :=
+  m.hasTag (· == tag)
 
 def throwTacticOccurs (term goal : Expr) : MetaM Unit :=
   throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"

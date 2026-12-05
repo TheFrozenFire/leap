@@ -103,3 +103,7 @@ Lean.Meta.isEqnThm?._redArg as MetaIsEqnThmOptRedArg
 Lean.Meta.isEqnThm as MetaIsEqnThm
 Lean.Meta.isEqnThm._redArg as MetaIsEqnThmRedArg
 Lean.Meta.Simp.preDefault._boxed as SimpPreDefaultBoxed
+Lean.Data.Trie.find? as TrieFind
+Lean.Data.Trie.find?._redArg as TrieFindRedArg
+Lean.Data.Trie.upsert as TrieUpsert
+Lean.Data.Trie.upsert._redArg as TrieUpsertRedArg
