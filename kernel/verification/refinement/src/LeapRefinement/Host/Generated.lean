@@ -243,11 +243,6 @@ def workerBody_1 : host_impl% signature sourceCall for (parse.worker_entry parse
   intros; unfold parse.worker_entry
   derive_host_body [parse.catch_worker := fun (s : _) (o : _) (f : _) => Implementation.read (σ := signature) (call := sourceCall) .catchWorker_parse_worker_entry_1 ((parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges), s, o, f)]
 
-def installBody
-    : host_impl% signature sourceCall for parse.Input.install := by
-  intros; unfold parse.Input.install
-  derive_host_body [limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .declaring_parse_Input_install ()]
-
 def settleBody
     : host_impl% signature sourceCall for parse.Input.settle_batch := by
   intros; unfold parse.Input.settle_batch
@@ -396,6 +391,13 @@ def submitJobsBody
   derive_host_body [parse.Input.dispatch := dispatch_0,
     parse.Input.dispatch := dispatch_1]
 
+def installBody
+    (submit : host_impl% signature sourceCall for parse.Input.submit)
+    : host_impl% signature sourceCall for parse.Input.install := by
+  intros; unfold parse.Input.install
+  derive_host_body [parse.Input.submit := submit,
+    limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .declaring_parse_Input_install ()]
+
 def finishCore := finishBody settleBody
 
 def submitCore := submitBody finishCore submitJobsBody
@@ -409,5 +411,78 @@ def checkpointCore (i : parse.Input) :=
 theorem checkpointCore_factors (i : parse.Input) :
     Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointCore i).core :=
   checkpoint_factors _ _ i
+
+def installCore := installBody submitCore
+
+def declarationCore
+    : host_impl% signature sourceCall for parse.Input.declaration := by
+  intros; unfold parse.Input.declaration
+  derive_host_body [parse.Input.install := installCore]
+
+def typedTheoremCore
+    : host_impl% signature sourceCall for parse.Input.typed_theorem := by
+  intros; unfold parse.Input.typed_theorem
+  derive_host_body [parse.Input.install := installCore]
+
+def declareInnerCore
+    : host_impl% signature sourceCall for declaration.Input.declare_inner := by
+  intros; unfold declaration.Input.declare_inner
+  derive_host_body [parse.Input.declaration := declarationCore,
+    parse.Input.typed_theorem := typedTheoremCore]
+
+def declareCallbackCore
+    : host_impl% signature sourceCall for declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once := by
+  intros; unfold declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+  derive_host_body [declaration.Input.declare_inner := declareInnerCore]
+
+def declareContinuationCore
+    : host_impl% signature sourceCall for core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 := by
+  intros; unfold core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1
+  derive_host_body [declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once := declareCallbackCore]
+
+def declareCore
+    : host_impl% signature sourceCall for declaration.Input.declare := by
+  intros; unfold declaration.Input.declare
+  derive_host_body [core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 := declareContinuationCore]
+
+def queryCore
+    : host_impl% signature sourceCall for parse.query.Input.query := by
+  intros; unfold parse.query.Input.query
+  derive_host_body [parse.Input.flush := flushCore]
+
+def inferCore
+    : host_impl% signature sourceCall for parse.query.Input.infer_under := by
+  intros; unfold parse.query.Input.infer_under
+  derive_host_body [parse.query.Input.query := queryCore]
+
+def whnfCore
+    : host_impl% signature sourceCall for parse.query.Input.whnf_under := by
+  intros; unfold parse.query.Input.whnf_under
+  derive_host_body [parse.query.Input.query := queryCore]
+
+def defEqCore
+    : host_impl% signature sourceCall for parse.query.Input.is_def_eq_under := by
+  intros; unfold parse.query.Input.is_def_eq_under
+  derive_host_body [parse.query.Input.query := queryCore]
+
+def commitCore
+    : host_impl% signature sourceCall for parse.transaction.Input.commit_checkpoint := by
+  intros; unfold parse.transaction.Input.commit_checkpoint
+  derive_host_body [parse.Input.flush := flushCore]
+
+def rollbackCore
+    : host_impl% signature sourceCall for parse.transaction.Input.rollback := by
+  intros; unfold parse.transaction.Input.rollback
+  derive_host_body [parse.Input.finish := finishCore]
+
+def runClosure_0
+    : host_impl% signature sourceCall for parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once := by
+  intros; unfold parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once
+  derive_host_body [parse.worker_entry := workerBody_1]
+
+def runClosure_1
+    : host_impl% signature sourceCall for parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once := by
+  intros; unfold parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once
+  derive_host_body [parse.worker_entry := workerBody_0]
 
 end Leap.Host.Generated

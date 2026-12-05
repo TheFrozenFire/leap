@@ -374,10 +374,6 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
             print(f"\ndef {name} : host_impl% signature sourceCall for {callee} := by")
             print(f"  intros; unfold {target}")
             print(f"  derive_host_body [{rule}]")
-    install_tag, = [t for t, target, _ in sites if target == "limits.Limits.declaring"]
-    pointwise_body("installBody", "parse.Input.install", [], [
-        f"limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .{install_tag} ()"
-    ])
     pointwise_body("settleBody", "parse.Input.settle_batch", [], [
         "parse.Input.settle_batch_loop := batchReceives",
         "parse.Input.recheck := recheckBody",
@@ -474,6 +470,10 @@ def dispatch_{i} : host_impl% signature sourceCall for ({dispatch} {once} {make}
     pointwise_body("submitJobsBody", "parse.Input.submit_jobs", [], [
         f"{dispatch} := dispatch_{i}" for i in range(len(dictionaries))
     ])
+    install_tag, = [t for t, target, _ in sites if target == "limits.Limits.declaring"]
+    pointwise_body("installBody", "parse.Input.install", [("parse.Input.submit", "submit")], [
+        f"limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .{install_tag} ()"
+    ])
     print("""
 def finishCore := finishBody settleBody
 
@@ -489,6 +489,41 @@ theorem checkpointCore_factors (i : parse.Input) :
     Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointCore i).core :=
   checkpoint_factors _ _ i
 """.rstrip())
+    print("\ndef installCore := installBody submitCore")
+    direct = {
+        "parse.Input.install": "installCore",
+        "parse.Input.finish": "finishCore",
+        "parse.Input.flush": "flushCore",
+        "parse.Input.submit": "submitCore",
+        "parse.transaction.Input.checkpoint": "fun i => ⟨(checkpointCore i).core, checkpointCore_factors i⟩",
+    }
+    parents = [
+        ("parse.Input.declaration", "declarationCore"),
+        ("parse.Input.typed_theorem", "typedTheoremCore"),
+        ("declaration.Input.declare_inner", "declareInnerCore"),
+        ("declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once",
+         "declareCallbackCore"),
+        ("core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1", "declareContinuationCore"),
+        ("declaration.Input.declare", "declareCore"),
+        ("parse.query.Input.query", "queryCore"),
+        ("parse.query.Input.infer_under", "inferCore"),
+        ("parse.query.Input.whnf_under", "whnfCore"),
+        ("parse.query.Input.is_def_eq_under", "defEqCore"),
+        ("parse.transaction.Input.commit_checkpoint", "commitCore"),
+        ("parse.transaction.Input.rollback", "rollbackCore"),
+    ]
+    for callee, label in parents:
+        references = set(re.findall(r"[\w.]+", bodies[callee].partition(":=")[2]))
+        lift = [f"{dependency} := {impl}" for dependency, impl in direct.items() if dependency in references]
+        if not lift:
+            raise ValueError(f"{callee}: no affected callee in the stamped body")
+        pointwise_body(label, callee, [], lift)
+        direct[callee] = label
+    for i, (once, _) in enumerate(dictionaries):
+        entry = once + ".call_once"
+        [ranges] = re.findall(r"parse\.worker_entry\s+([.\w]+)", bodies[entry])
+        j = concrete_arguments(bodies, "parse.worker_entry").index(ranges)
+        pointwise_body(f"runClosure_{i}", entry, [], [f"parse.worker_entry := workerBody_{j}"])
     print("\nend Leap.Host.Generated")
 
 
