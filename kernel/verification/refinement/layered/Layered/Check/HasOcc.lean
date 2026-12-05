@@ -42,15 +42,6 @@ def NodeClean (names : List U32) (natClean strClean : Prop) : expr_ast.Node → 
   | .Str _ => strClean
   | _ => True
 
-/-- The handles a node points to. -/
-def nodeChildren : expr_ast.Node → List U32
-  | .App a b => [a, b]
-  | .Lam a b => [a, b]
-  | .Pi a b => [a, b]
-  | .Let a b c => [a, b, c]
-  | .Proj _ _ a => [a]
-  | _ => []
-
 /-- A set of clean nodes closed under children. -/
 def ClosedClean (N : Nat → Option expr_ast.Node) (clean : expr_ast.Node → Prop) (F : U32 → Prop) : Prop :=
   ∀ x, F x → ∃ n, N x.val = some n ∧ clean n ∧ ∀ c ∈ nodeChildren n, F c
