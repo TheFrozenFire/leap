@@ -45,9 +45,11 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
       p4 : PackageCapture {p3.taken with t := t4, env := e4, checks := end3.en.s}, ∃ ck4 end4
       depCtx depInput known without declared checked,
       Slice.index_usize inds 0#usize = ok i ∧
+      ps = i.d.params ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref ps) = ok (levels, t) ∧
       check.Checker.with_safety p1.taken.t p1.taken.env p1.ctx p1.selected ps i.d.unsafe_ = ok ck1 ∧
       inductive.check_formers_and_domains ck1 inds ctors i.params (alloc.vec.Vec.new U32) =
         ok (.Ok (result, indexLevels), end1, formerParams) ∧
+      inductive.has_recursive_ctor end1.en.t p1.taken.env ctors (alloc.vec.Vec.deref formCtorNames) = ok recursive ∧
       inductive.declare_checked_inductives {p1.taken with t := end1.en.t, checks := end1.en.s}
         inds ctors (alloc.vec.Vec.deref formCtorNames) recursive result (alloc.vec.Vec.deref indexLevels) = ok (.Ok (), before2) ∧
       check.Checker.continuing p2.taken.t p2.taken.env p2.ctx p2.selected ps i.d.unsafe_ local1 binders1 = ok ck2 ∧
@@ -57,6 +59,20 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
         ctors i.params = ok (.Ok (), before3) ∧
       check.Checker.continuing p3.taken.t p3.taken.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 = ok ck3 ∧
       inductive.eliminates_only_into_prop ck3 inds ctors (alloc.vec.Vec.deref formerParams) result = ok (.Ok onlyProp, end3) ∧
+      (if Slice.len inds = 1#usize then do
+          let isZero ← universe.Terms.level_eq end3.en.t result 0#u32
+          if isZero then
+            if Slice.len ctors = 1#usize then do
+              let ctor ← Slice.index_usize ctors 0#usize
+              ok (end3, decide (ctor.fields = 0#usize))
+            else ok (end3, false)
+          else ok (end3, false)
+        else ok (end3, false)) = ok (end3, k) ∧
+      (if onlyProp then ok (end3.en.t, p3.taken.env, ps, 0#u32) else do
+          let (freshName, nextEnv) ← inductive.fresh_universe p3.taken.env (alloc.vec.Vec.deref ps)
+          let recParams ← alloc.vec.Vec.insert ps 0#usize freshName
+          let (elimLevel, nextTerms) ← term.Terms.level end3.en.t (.Param freshName)
+          ok (nextTerms, nextEnv, recParams, elimLevel)) = ok (t4, e4, recPs, elim) ∧
       check.Checker.with_safety p4.taken.t p4.taken.env p4.ctx p4.selected recPs i.d.unsafe_ = ok ck4 ∧
       inductive.recursor_declarations ck4 inds ctors (alloc.vec.Vec.deref shapes) names
         (alloc.vec.Vec.deref recPs) (alloc.vec.Vec.deref levels) k elim = ok (.Ok decls, end4) ∧
@@ -72,7 +88,7 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
     core.iter.traits.iterator.Iterator.map.default, check.Checker.into_parts, nbe.Engine.into_parts] at run
   obtain ⟨table, _, run⟩ := bind_eq_ok run
   obtain ⟨i, at0, run⟩ := bind_eq_ok run
-  obtain ⟨ps, _, run⟩ := bind_eq_ok run
+  obtain ⟨ps, clone0, run⟩ := bind_eq_ok run
   obtain ⟨⟨levels, t⟩, paramsEq, run⟩ := bind_eq_ok run
   obtain ⟨⟨ctx1, cap1⟩, capEq1, run⟩ := bind_eq_ok run
   obtain ⟨⟨store1, take1⟩, sel1, run⟩ := bind_eq_ok run
@@ -170,10 +186,13 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := fields
   rw [vec_clone_ok (fun _ => rfl) rps] at clone4
   cases Result.ok_injective clone4
-  exact ⟨t, i, vp1, levels, params, local1, bs1, local2, bs2, table, shapes, prop, k, rps, elim,
+  rw [vec_clone_ok (fun _ => rfl) ps] at clone1
+  cases Result.ok_injective clone1
+  rw [vec_clone_ok (fun _ => rfl) i.d.params] at clone0
+  exact ⟨t, i, ps, levels, params, local1, bs1, local2, bs2, table, shapes, prop, k, rps, elim,
     ⟨_, _, _, _, capEq1, sel1⟩, ck1, end1, before2, ⟨_, _, _, _, capEq2, sel2⟩, ck2, end2, before3,
     ⟨_, _, _, _, capEq3, sel3⟩, ck3, end3, t4, e4, ⟨_, _, _, _, capEq4, sel4⟩, ck4, end4,
-    depCtx, depInput, known, without, declared, checked, at0, open1, formers, declare2, open2, ctorsEq,
-    declare3, open3, elimProp, open4, recs, depCapture, key, deps, withoutEq, declareD, checkD, install⟩
+    depCtx, depInput, known, without, declared, checked, at0, (Result.ok_injective clone0).symm, paramsEq, open1, formers, recursiveEq, declare2, open2, ctorsEq,
+    declare3, open3, elimProp, flag, branch, open4, recs, depCapture, key, deps, withoutEq, declareD, checkD, install⟩
 
 end Layered.Check
