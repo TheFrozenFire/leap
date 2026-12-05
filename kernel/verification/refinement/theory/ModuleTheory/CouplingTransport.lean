@@ -614,6 +614,72 @@ theorem rowReadsAt_keep {t₀ : ModuleCut Nat} {y : ModuleItem Nat} {Wt₀ Wt₁
   exact ⟨fun _ h => resolveAt_capAt_mono (.skip y (Sub.refl' t₀)) h,
     fun _ h => supportAt_capAt_mono (.skip y (Sub.refl' t₀)) h⟩
 
+/-! ### X1 -/
+
+/-- X1: along a placed step the receiver's extended cut is catalogued, coupled and ledgered. -/
+theorem coupling_transported {D : TDiagramM} (place : ItemPlaced O φ x y)
+    {hs₀ : D.inDom s₀} {hs₁ : D.inDom (s₀.push x)} {ht₀ : D.inDom t₀}
+    (fresh : ¬ D.inDom (t₀.push y))
+    {m : WMor (D.world s₀ hs₀) (D.world t₀ ht₀) φ} {m₁ : WMor (D.world _ hs₁) Wt₁ φ}
+    {exts : (D.world s₀ hs₀).E.as ⟶ (D.world _ hs₁).E.as} {extt : (D.world t₀ ht₀).E.as ⟶ Wt₁.E.as}
+    {addeds : List (Placement × RoleCoord (ζ := (D.world _ hs₁).ζ))}
+    (homeB : BindingsExtendT (D.world s₀ hs₀) (D.world _ hs₁) exts addeds)
+    (step : ExtAt m exts addeds Wt₁ extt m₁)
+    (wfS₁ : EnvWF (D.world _ hs₁).E) (wfT₀ : EnvWF (D.world t₀ ht₀).E)
+    (catS₀ : CatOKM s₀ (D.world s₀ hs₀)) (catS₁ : CatOKM (s₀.push x) (D.world _ hs₁))
+    (catT₀ : CatOKM t₀ (D.world t₀ ht₀))
+    (semS₁ : CutSemM id C (s₀.push x) (D.world _ hs₁)) (semT₀ : CutSemM id C t₀ (D.world t₀ ht₀))
+    (ledgerS₀ : LedgerM C D s₀ hs₀) (ledgerS₁ : LedgerM C D (s₀.push x) hs₁)
+    (ledgerT₀ : LedgerM C D t₀ ht₀)
+    (rowsS : CutRowsWF id C (s₀.push x)) (rowsT : CutRowsWF id C (t₀.push y))
+    (matchS : QuotCapturesMatch C ((s₀.push x).rows id))
+    (capPlaced : ∀ r₀ ∈ x.rows id, ∀ tag, r₀.row.kind = .quotient tag →
+      CapturePlaced C φ r₀.occ (φ r₀.occ))
+    (cellsS : ∀ r ∈ x.rows id, InstalledCellsMatch C r)
+    (cellsT : ∀ r ∈ (t₀.push y).rows id, InstalledCellsMatch C r)
+    (params : ∀ r ∈ y.rows id, r.row.params.Nodup)
+    (refs : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, ∀ ρ, r.occ = φ r₀.occ →
+      RowPlaced r₀.cells r.cells ρ r₀.row r.row → ∀ site, RowReadSite.InRow r₀.row site →
+      RefsPlacedAt φ ρ (capAt id C (s₀.push x) r₀.occ (.installed site))
+        (capAt id C (t₀.push y) r.occ (.installed (RowReadSite.reloc ρ site))) (RowOperand r₀)
+        (RowSpelling r₀))
+    (axiomSites : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, ∀ ρ, r.occ = φ r₀.occ →
+      RowPlaced r₀.cells r.cells ρ r₀.row r.row → r₀.row.kind = .axiomRow →
+      TreePlaced (C.capture r₀.occ (axiomSite x)).cells (C.capture r.occ (axiomSite y)).cells ρ r₀.row.ty ∧
+      RefsPlacedAt φ ρ (capAt id C s₀ r₀.occ (axiomSite x)) (capAt id C t₀ r.occ (axiomSite y))
+        (TreeDeclOperand (C.capture r₀.occ (axiomSite x)).cells r₀.row.ty)
+        (TreeSpelling (C.capture r₀.occ (axiomSite x)).cells r₀.row.ty))
+    (reservedSites : ∀ o site, Demanded id C (t₀.push y) o site →
+      (Demanded id C t₀ o site ∧ ∀ k ∈ reservedNames,
+        (TWorld.chkAt Wt₁ (capAt id C (t₀.push y) o site)).support k =
+          (TWorld.chkAt (D.world t₀ ht₀) (capAt id C t₀ o site)).support k) ∨
+      (∃ o₀ site₀, Demanded id C (s₀.push x) o₀ site₀ ∧ ∀ k ∈ reservedNames,
+        (TWorld.chkAt Wt₁ (capAt id C (t₀.push y) o site)).support k =
+          ((TWorld.chkAt (D.world _ hs₁) (capAt id C (s₀.push x) o₀ site₀)).support k).map φ)) :
+    CatOKM (t₀.push y) Wt₁ ∧ CutSemM id C (t₀.push y) Wt₁ ∧
+      LedgerM C (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) (t₀.push y)
+        (TDiagramM.extend_self _ _ _ _) := by
+  let keep := WMor.ofPrefix step.2.1 step.2.2.2
+  refine ⟨catalogue_transported step catS₁ catT₀
+      (place.added_coverage C rowsS catS₀ catS₁ homeB), ⟨?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ledger_placed place fresh homeB step catS₀ catS₁ rowsS rowsT ledgerS₀ ledgerS₁ ledgerT₀ params
+      axiomSites⟩
+  · intro wf r hr hs
+    rcases List.mem_append.mp hr with old | new
+    · exact rowReadsAt_keep keep (cellsT r hr) (semT₀.rows wfT₀ r old hs)
+    · obtain ⟨r₀, hr₀, hocc, hsafe, ρ, hρ⟩ := place.pair (nodup_item rowsT) new
+      exact rowReadsAt_placed m₁ hρ (params r new) hocc (cellsS r₀ hr₀) (cellsT r hr)
+        (refs r₀ hr₀ r new ρ hocc hρ) (semS₁.rows wfS₁ r₀ (List.mem_append_right _ hr₀) (hsafe ▸ hs))
+  · exact ctorKind_transported place homeB step catS₀ catS₁ catT₀ rowsT semS₁.ctorKind semT₀.ctorKind
+  · exact quotGroups_placed place rowsT keep m₁ semT₀.quotGroups semS₁.quotGroups capPlaced
+  · exact quotKind_placed place rowsS homeB step catS₀ catS₁ matchS semT₀.quotKind semS₁.quotKind
+      capPlaced
+  · intro o site hd
+    rcases reservedSites o site hd with ⟨hd₀, hsup⟩ | ⟨o₀, site₀, hd₀, hsup⟩
+    · exact reserved_map keep (fun k hk => by rw [hsup k hk, Option.map_id]; rfl) (semT₀.reserved o site hd₀)
+    · exact reserved_map m₁ hsup (semS₁.reserved o₀ site₀ hd₀)
+  · exact propProj_placed step semS₁.propProj semT₀.propProj
+
 end Placed
 
 end Leap.ModuleTheory
