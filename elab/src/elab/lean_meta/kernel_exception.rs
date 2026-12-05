@@ -317,12 +317,10 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
 
 /// The kernel's `invalidProj` exception for the Lean projection `proj` in the Lean local context `lctx` (both borrowed):
 /// `Leap.kernelException`, owned.
-pub(super) fn invalid_projection<C: Core>(rt: &mut Rt<H<C>>, lctx: O, proj: O) -> R<O> {
+pub(super) fn invalid_projection<C: Core>(rt: &mut Rt<H<C>>, lctx: Ref<'_, lean_rt::views::LocalContext>, proj: Obj<lean_rt::views::Expr>) -> R<O> {
     // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
     let env_root = env::checked_environment(rt)?;
-    // SAFETY: the caller's local context and projection, borrowed for the call.
-    let (lctx, proj) = unsafe { (Ref::from_raw(lctx).cast().to_owned(), Ref::from_raw(proj).cast().to_owned()) };
-    lean_exception(rt, env_root, lctx, 10, Vec::new(), vec![proj], "")
+    lean_exception(rt, env_root, lctx.to_owned(), 10, Vec::new(), vec![proj], "")
 }
 
 /// The kernel's exception for a declaration `name` whose term `e` has metavariables (`declHasMVars`, `kind` 3) or free

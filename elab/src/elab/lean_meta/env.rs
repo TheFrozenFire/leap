@@ -4597,16 +4597,16 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// Lean's `Kernel.whnf (env) (lctx) (e)` (`lean_kernel_whnf`): the kernel's weak head normal form of `e` in the
     /// local context `lctx`, or its exception.
-    pub(super) fn kernel_whnf[C: Core](rt: H<C>, env: Obj, lctx: Obj, e: Obj) -> Obj {
-        owned(kernel_query(rt, &[env.borrow().raw() as u64, lctx.borrow().raw() as u64, e.borrow().raw() as u64], crate::kernel::Op::Whnf))
+    pub(super) fn kernel_whnf[C: Core](rt: H<C>, env: Obj, lctx: Obj<lean::LocalContext>, e: Obj) -> Obj {
+        owned(kernel_query(rt, env.borrow(), lctx.borrow(), &[e.borrow()], crate::kernel::Op::Whnf))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Kernel.isDefEq (env) (lctx) (a) (b)` (`lean_kernel_is_def_eq`): whether the kernel finds `a` and `b`
     /// definitionally equal in the local context `lctx`, or its exception.
-    pub(super) fn kernel_is_def_eq[C: Core](rt: H<C>, env: Obj, lctx: Obj, a: Obj, b: Obj) -> Obj {
-        owned(kernel_query(rt, &[env.borrow().raw() as u64, lctx.borrow().raw() as u64, a.borrow().raw() as u64, b.borrow().raw() as u64], crate::kernel::Op::IsDefEq))
+    pub(super) fn kernel_is_def_eq[C: Core](rt: H<C>, env: Obj, lctx: Obj<lean::LocalContext>, a: Obj, b: Obj) -> Obj {
+        owned(kernel_query(rt, env.borrow(), lctx.borrow(), &[a.borrow(), b.borrow()], crate::kernel::Op::IsDefEq))
     }
 }
 
@@ -4615,7 +4615,7 @@ enum KernelRefusal {
     WideProjection(crate::expr::Expr),
 }
 
-fn kernel_refusal<C: Core>(rt: &mut Rt<H<C>>, lctx: O, refusal: KernelRefusal) -> R<u64> {
+fn kernel_refusal<C: Core>(rt: &mut Rt<H<C>>, lctx: Ref<'_, lean::LocalContext>, refusal: KernelRefusal) -> R<u64> {
     let ex = match refusal {
         KernelRefusal::Engine(e) => {
             let text = super::messages::ex_text(rt, &e);
@@ -4623,11 +4623,11 @@ fn kernel_refusal<C: Core>(rt: &mut Rt<H<C>>, lctx: O, refusal: KernelRefusal) -
             super::kernel_exception::exception_object(rt, report.as_ref(), &text)?
         }
         KernelRefusal::WideProjection(e) => {
-            let projection = expr(&mut rt.host, e);
-            super::kernel_exception::invalid_projection(rt, lctx, projection.borrow().raw())?
+            let projection = super::handles::term(&mut rt.host, e);
+            super::kernel_exception::invalid_projection(rt, lctx, projection)?
         }
     };
-    Ok(mk(0, &[ex], 0) as u64)
+    Ok(Obj::ctor(0, [State(ex).into_obj()], 0).into_raw() as u64)
 }
 
 /// Expose a projection under head beta/zeta and annotations without evaluating its operand.
@@ -4685,15 +4685,14 @@ fn query_projection<C: Core>(m: &mut C, terms: &mut [crate::expr::Expr], op: cra
     })
 }
 
-fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) -> R<u64> {
-    check_env(super::boundary::lent(a[0] as O))?;
+fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, lctx: Ref<'_, lean::LocalContext>, args: &[Ref<'_>], op: crate::kernel::Op) -> R<u64> {
+    check_env(env)?;
     drop(rt.elab().m.take_kernel_report());
-    let n = op.arity();
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, unsafe { Ref::from_raw(a[1] as O) })?;
+        let ctx = super::state::to_ctx(rt, lctx.erase())?;
         rt.elab().m.set_lctx(ctx);
-        let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(a[2 + i] as O) })).collect::<R<Vec<_>>>()?;
+        let terms = args[..op.arity()].iter().map(|&t| super::handles::to_expr(&mut rt.host, t)).collect::<R<Vec<_>>>()?;
         let mut terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
         if let Some(result) = query_projection(&mut rt.elab().m, &mut terms, op) {
             return Ok(result);
@@ -4702,29 +4701,29 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
     })();
     rt.elab().m.set_lctx(saved);
     Ok(match result? {
-        Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
-        Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
+        Ok(crate::kernel::Answer::Whnf(e)) => Obj::ctor(1, [expr(&mut rt.host, e).erase()], 0).into_raw() as u64,
+        Ok(crate::kernel::Answer::IsDefEq(b)) => Obj::ctor(1, [Obj::scalar(usize::from(b))], 0).into_raw() as u64,
         Ok(crate::kernel::Answer::Checked) => return trap("kernel query: `Kernel.check` is `kernel_check`"),
-        Err(e) => return kernel_refusal(rt, a[1] as O, e),
+        Err(e) => return kernel_refusal(rt, lctx, e),
     })
 }
 
 lean_rt::prim! {
     /// `Kernel.check (env) (lctx) (e)`: the kernel's full check of `e`, with its type or the kernel's exception as a pure
     /// `Except` result.
-    pub(super) fn kernel_check[C: Core](rt: H<C>, env: Obj, lctx: Obj, e: Obj) -> Obj {
-        owned(kernel_check_in(rt, env.borrow(), lctx.borrow().raw(), e.borrow().raw()))
+    pub(super) fn kernel_check[C: Core](rt: H<C>, env: Obj, lctx: Obj<lean::LocalContext>, e: Obj) -> Obj {
+        owned(kernel_check_in(rt, env.borrow(), lctx.borrow(), e.borrow()))
     }
 }
 
-fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, lctx: O, term: O) -> R<u64> {
+fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, lctx: Ref<'_, lean::LocalContext>, term: Ref<'_>) -> R<u64> {
     check_env(env)?;
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, unsafe { Ref::from_raw(lctx) })?;
+        let ctx = super::state::to_ctx(rt, lctx.erase())?;
         rt.elab().m.set_lctx(ctx);
-        let e = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) })?;
+        let e = super::handles::to_expr(&mut rt.host, term)?;
         // The term's free variable names, as the local context's declarations (`boundary::in_context`).
         let e = super::boundary::in_context(rt, e);
         let xs = rt.elab().m.ctx_fvars(ctx);
@@ -4755,7 +4754,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, lctx: O, term: O) -
         eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
     }
     Ok(match result? {
-        Ok(ty) => mk(1, &[expr(&mut rt.host, ty).into_raw()], 0) as u64,
+        Ok(ty) => Obj::ctor(1, [expr(&mut rt.host, ty).erase()], 0).into_raw() as u64,
         Err(e) => return kernel_refusal(rt, lctx, e),
     })
 }
