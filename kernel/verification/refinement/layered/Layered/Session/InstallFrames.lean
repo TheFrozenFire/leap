@@ -253,7 +253,7 @@ elab "core_close" : tactic => withMainContext do
       let s ← saveState
       try
         let hs ← Term.exprToSyntax ld.toExpr
-        evalTactic (← `(tactic| exact ⟨_, InputCore.congr $hs rfl rfl rfl rfl rfl⟩))
+        Term.withoutErrToSorry (evalTactic (← `(tactic| exact ⟨_, InputCore.congr $hs rfl rfl rfl rfl rfl⟩)))
         return
       catch _ => s.restore
   throwError "core_close: no core hypothesis matches the goal"

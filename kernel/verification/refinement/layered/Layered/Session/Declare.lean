@@ -197,4 +197,86 @@ theorem validate_flagged_terms {t t' : term.Terms} {ev : env.Environment} {ctx :
         iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
         exact (Prod.mk.inj (Result.ok_injective h)).2.symm
 
+/-! ### Facts recorded at each step of `install` -/
+
+/-- The terms a validation returns, for a flagged row. -/
+structure FlaggedTerms (d : env.Decl) (t' t : term.Terms) : Prop where
+  eq : (d.unsafe_ = true ∨ d.«partial» = true) → t' = t
+
+theorem validate_flaggedTerms {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : builtins.validate t ev ctx d = Result.ok (r, t')) : FlaggedTerms d t' t :=
+  ⟨fun hfl => validate_flagged_terms hfl h⟩
+
+/-- What an insertion does to the core, on either verdict. -/
+structure CoreInsertFact (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (e a : env.Environment)
+    (d : env.Decl) : Prop where
+  onOk : r = .Ok () → ∀ (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat), InputCore inp rows k →
+    inp.env = a → (d.«partial» = true → plainKind d.kind) →
+    InputCore { inp with env := e } (Function.update rows d.name (some d)) k
+  onErr : ∀ x, r = .Err x → e = a
+
+theorem insert_coreInsertFact {a e : env.Environment} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : env.Environment.insert a d = Result.ok (r, e)) : CoreInsertFact r e a d where
+  onOk hr inp rows k hc hinp hp := by
+    subst hr hinp
+    exact hc.envInsert hp h
+  onErr x hx := by
+    subst hx
+    exact env_insert_err h
+
+theorem insert_arc_coreInsertFact {a e : env.Environment} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : env.Environment.insert_arc a d = Result.ok (r, e)) : CoreInsertFact r e a d :=
+  insert_coreInsertFact (by unfold env.Environment.insert; simp only [lift, alloc.sync.Arc.new, bind_ok]; exact h)
+
+/-- A successful insertion closes the core at an output with the inserted environment. -/
+theorem CoreInsertFact.close {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {e a : env.Environment}
+    {d : env.Decl} {p X : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} (F : CoreInsertFact r e a d)
+    (hc : InputCore p rows k) (hr : r = .Ok ()) (hp : p.env = a) (hs : d.«partial» = true → plainKind d.kind)
+    (he : X.env = e) (ht : X.t = p.t) (hv : X.views = p.views) (hro : X.root = p.root)
+    (hf : X.fingerprints = p.fingerprints) : ∃ rows', InputCore X rows' k :=
+  ⟨_, (F.onOk hr p rows k hc hp hs).congr he ht hv hro hf⟩
+
+/-- A refused insertion closes the core at an output with the unchanged environment. -/
+theorem CoreInsertFact.closeErr {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {e a : env.Environment} {d : env.Decl} {p X : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+    (F : CoreInsertFact r e a d) (hc : InputCore p rows k) {x : error_ast.Error error.Diagnostic} (hr : r = .Err x)
+    (hp : p.env = a) (he : X.env = e) (ht : X.t = p.t) (hv : X.views = p.views) (hro : X.root = p.root)
+    (hf : X.fingerprints = p.fingerprints) : ∃ rows', InputCore X rows' k :=
+  ⟨_, hc.congr (he.trans ((F.onErr x hr).trans hp.symm)) ht hv hro hf⟩
+
+/-- The partial-row side condition of an inserted row: its kind is a plain literal, or the source kind under the declaration's own side condition. -/
+macro "kind_side" : tactic =>
+  `(tactic| first | exact fun _ => trivial | assumption | (intro _; apply_assumption <;> assumption))
+
+open Lean Elab Tactic Meta in
+/-- Close `∃ rows', InputCore X rows' k` from a core hypothesis, the recorded insertion facts and the flagged-row validation facts. -/
+elab "core_finish" : tactic => withMainContext do
+  for ld in (← getLCtx) do
+    if ld.isImplementationDetail then continue
+    let ty ← instantiateMVars ld.type
+    if ty.isAppOfArity ``InputCore 3 then
+      let hs ← Term.exprToSyntax ld.toExpr
+      let attempts : List (TSyntax `tactic) := [
+        ← `(tactic| exact ⟨_, InputCore.congr $hs rfl rfl rfl rfl rfl⟩),
+        ← `(tactic| exact ⟨_, InputCore.congr $hs rfl
+          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl)) rfl rfl rfl⟩),
+        ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).close $hs rfl rfl
+          (by kind_side) rfl
+          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl)) rfl rfl rfl),
+        ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).close $hs rfl rfl
+          (by kind_side) rfl rfl rfl rfl rfl),
+        ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).closeErr $hs rfl rfl rfl
+          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl)) rfl rfl rfl),
+        ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).closeErr $hs rfl rfl rfl rfl rfl rfl rfl)]
+      for a in attempts do
+        let s ← saveState
+        try
+          Term.withoutErrToSorry (evalTactic a)
+          return
+        catch _ => s.restore
+  throwError "core_finish: no core hypothesis closes the goal"
+
 end Layered.Session
