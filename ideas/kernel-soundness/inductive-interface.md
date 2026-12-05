@@ -2,7 +2,7 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-05 — The signatures cover both arms from one block evidence with the certified step, discovery guards on resolved primary and private roles, the nested level copy that rebuilds every level path through a substituted parameter with Lean 4.35's constructors, rule typing at the public redex type in both arms, source-anchored IH trees compared up to pointwise universe levels, and head exposure by β, ζ and δ. Discovery is one typed run over declaration heads, in which a private family is the head of its allocation ordinal and the guard reads literal supports; submission and the source presentation share it. Rust references are at `574a24aeff`. The nested level copy is specified here and its two binds are pinned at Rust `0e0f5ccd8b` (`copy_levels`, `inductive.rs:41-75`, called at `:2752` and `:2841`); the bind at `574a24aeff` is not certified.
+2026-12-05 — The signatures cover both arms from one block evidence with the certified step, discovery guards on resolved primary and private roles, the nested level copy that rebuilds every level path through a substituted parameter with Lean 4.35's constructors, rule typing at the public redex type in both arms, source-anchored IH trees compared up to pointwise universe levels, and head exposure by β, ζ and δ. Discovery is one typed run over declaration heads and a placement type, in which a private family is the head of its allocation ordinal and the guard reads literal supports; submission and the source presentation share it, and the end statement takes the same run at its own occurrences. Rust references are at `574a24aeff`. The nested level copy is specified here and its two binds are pinned at Rust `0e0f5ccd8b` (`copy_levels`, `inductive.rs:41-75`, called at `:2752` and `:2841`); the bind at `574a24aeff` is not certified.
 
 The inputs are a predecessor `Cut H` and a fresh `RecordView H` whose submitted value is an inductive block. The input cells for the original family and constructor signatures are `q.before`. The output cells for installed family, constructor and recursor declarations are `q.after`. Each prior container is read in its own placement and its own cells. The names, cells, tables, reading judgments, diagram and `BlockArm` are those of [the session interface](session-interface.md). This interface concerns a single successful, safe declaration. The frame for a refusal or a flagged declaration is in [the refinement](inductive-refinement.md). Rust references are to `kernel/src` at `574a24aeff`. The two nested-copy binds satisfy the specialization contract below at their pin `0e0f5ccd8b`.
 
@@ -23,7 +23,7 @@ The data for one constructor determine the order of its induction hypotheses: fi
 
 ## Head exposure and field order
 
-The registry is a `List (AuxEntryAt SessionHead)` of the typed discovery run of the session interface. Its key `AuxKeyAt` has `containerOcc : Placement`, `containerSort : Nat`, `rawLevels : List RawUniv` and `abstractedParams : List (DExpr SessionHead)`. Each entry also supplies `specializedCtorBodies : List (DExpr SessionHead)`. A key describes the public occurrence. `ContainerCatalogueAt` at the session's readings is the ordered typed counterpart of the catalogue of E/Realizes.lean:907ff: for every head that is a container it ties the placement the head resolves to, its primary sort, sibling placements, universe names and ordered stored constructor roots to their role coordinates and decoding in their own row cells, the `k`-th constructor key of a former row resolving to the row whose coordinate is that former's `k`-th constructor; a head that is not a container resolves to no inductive coordinate. Internal term trees used to check fields also have free variables and therefore need the open syntax below.
+The registry is a `List (AuxEntryAt SessionHead Placement)` of the typed discovery run of the session interface. Its key `AuxKeyAt` has `containerOcc : Placement`, `containerSort : Nat`, `rawLevels : List RawUniv` and `abstractedParams : List (DExpr SessionHead)`. Each entry also supplies `specializedCtorBodies : List (DExpr SessionHead)`. A key describes the public occurrence. `ContainerCatalogueAt` at the session's readings is the counterpart of the end statement's `PriorContainerCatalogue`, the same catalogue at `Occurrence` and the named rows of the cut: for every head that is a container it ties the placement the head resolves to, its primary sort, sibling placements, universe names and ordered stored constructor roots to their role coordinates and decoding in their own row cells, the `k`-th constructor key of a former row resolving to the row whose coordinate is that former's `k`-th constructor; a head that is not a container resolves to no inductive coordinate. Internal term trees used to check fields also have free variables and therefore need the open syntax below.
 
 ```lean
 inductive BlockRaw (H : Type) where
@@ -40,9 +40,9 @@ inductive BlockRaw (H : Type) where
   | strLit (text : String)
 
 abbrev OpenBinder (H : Type) := H × BlockRaw H
-abbrev Member (p : Nat) (r : List (AuxEntryAt SessionHead)) := Fin p ⊕ Fin r.length
+abbrev Member (p : Nat) (r : List (AuxEntryAt SessionHead Placement)) := Fin p ⊕ Fin r.length
 
-inductive FieldExit (H : Type) (p : Nat) (r : List (AuxEntryAt SessionHead)) where
+inductive FieldExit (H : Type) (p : Nat) (r : List (AuxEntryAt SessionHead Placement)) where
   | ordinary
   | recursive (target : Member p r) (indices : List (BlockRaw H))
 ```
@@ -149,17 +149,17 @@ The FIFO expression step carries the rewritten output tree. Call the graph `Repl
 - On a miss, visit application children left to right, binder domain then body, or let type, value then body; increment the local depth only in the binder body. At a projection visit its subject and copy the owner and field. Other leaves copy through. Each successor traversal receives the registry and queue returned by the preceding child. Rebuild the node from the returned children. There is one relation: discovery is this run, and its outputs are part of it.
 - For each complete constructor return `bindRaw false P out` as its expanded type, paired with the original submitted type or its named `SpecializeMember` source. Preserve the ordinal even for constructors with zero fields. Shared parameter annotations on this reclosure come from the first former. The submitted constructor's own parameter domains have a separate conversion at the shared locals. In the zero-auxiliary branch generation uses the original constructors, so this conversion is required even if replacement found no hits.
 
-The states are `σ, τ : List (AuxEntryAt Hd) × List (List (DExpr Hd))`, the heads of the primary families are `primary`, the head of the private family of allocation ordinal `a` is `privAt a`, and `lsB` are the block universe trees. In the session `Hd` is `SessionHead`, `primary` is the decoded primary names as `.name`, and `privAt` is `.priv`; the actual fresh spelling `priv a` of a private family is injective on allocated ordinals, is no primary name and names no row of the predecessor, and a name slot of the block's arena reads as `.priv a` exactly when its name is `priv a` for an allocated `a` (`sessionPrivHead`), which is how the expanded roots and the restoration maps are decoded. Define `privApp cb a tail := (List.ofFn (fun j : Fin np => DExpr.bound (cb + (np - 1 - j.val))) ++ tail).foldl .app (.const (privAt a) lsB)`. Here cb counts binders below the outer parameter prefix in the **closed** body. Opening the prefix sends those bound occurrences to the free IDs of P as in the hit equation above.
+The states are `σ, τ : List (AuxEntryAt Hd Pl) × List (List (DExpr Hd))`, for a head type `Hd` and a placement type `Pl`, the heads of the primary families are `primary`, the head of the private family of allocation ordinal `a` is `privAt a`, and `lsB` are the block universe trees. In the session `Hd` is `SessionHead`, `primary` is the decoded primary names as `.name`, and `privAt` is `.priv`; the actual fresh spelling `priv a` of a private family is injective on allocated ordinals, is no primary name and names no row of the predecessor, and a name slot of the block's arena reads as `.priv a` exactly when its name is `priv a` for an allocated `a` (`sessionPrivHead`), which is how the expanded roots and the restoration maps are decoded. Define `privApp cb a tail := (List.ofFn (fun j : Fin np => DExpr.bound (cb + (np - 1 - j.val))) ++ tail).foldl .app (.const (privAt a) lsB)`. Here cb counts binders below the outer parameter prefix in the **closed** body. Opening the prefix sends those bound occurrences to the free IDs of P as in the hit equation above.
 
 ```lean
-def ContainerHit (reg : List (AuxEntryAt Hd)) (e : DExpr Hd) (hd : Hd) (ls : List RawUniv)
-    (args : List (DExpr Hd)) (ci : ContainerAt Hd) : Prop :=
+def ContainerHit (reg : List (AuxEntryAt Hd Pl)) (e : DExpr Hd) (hd : Hd) (ls : List RawUniv)
+    (args : List (DExpr Hd)) (ci : ContainerAt Hd Pl) : Prop :=
   e.spine = (.const hd ls, args) ∧ containers hd = some ci ∧ ls.length = ci.nlevels ∧
     ci.nparams ≤ args.length ∧
     ∃ d ∈ args.take ci.nparams,
       d.Mentions (fun x => x ∈ primary ∨ ∃ a, a < reg.length ∧ privAt a = x) litSupport
 
-inductive ReplaceBodyAt : Nat → DExpr Hd → RunState Hd → DExpr Hd → RunState Hd → Prop where
+inductive ReplaceBodyAt : Nat → DExpr Hd → RunState Hd Pl → DExpr Hd → RunState Hd Pl → Prop where
   | existing : ContainerHit σ.1 e hd ls args ci →
       (args.take ci.nparams).mapM (DExpr.abstractParam np cb 0) = some absDs →
       (a : Fin σ.1.length) → σ.1[a].key = ⟨ci.occ, ci.sortIdx, ls, absDs⟩ →
