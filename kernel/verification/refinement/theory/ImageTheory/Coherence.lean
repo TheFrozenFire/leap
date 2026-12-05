@@ -181,7 +181,9 @@ theorem coherence_fresh_rooted {fullInd : Bool} {C : CaptureData Nat} {O : Origi
 whatever their bases, a morphism over each origin embedding. By strong induction on the rank of the
 source cut's base and, at one rank, on the cut: a fresh base is the private seed, a thaw goes to its
 producer (earlier in the rank), a file base goes through the inverse of the representative's
-placement to its presentation (which begins at a fresh input), and a pushed item is C1's step. -/
+placement to its presentation (which begins at a fresh input), and a pushed item is C1's step.
+`Coherent D O` is `Inv.coherent` with the selected history's `sameOrigin` fact: an item whose row
+shares an origin with a row of a home item has that home's origin record. -/
 theorem coherence_image {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel : ImageSelection}
     {D : TDiagramM} (inv : Inv fullInd C O (ImageBase C O sel) D) (hc : Coherent D O) :
     ∀ (n : Nat) (u : ModuleCut Nat), sel.rank u.root ≤ n → ∀ (hu : D.inDom u) (t : ModuleCut Nat)
