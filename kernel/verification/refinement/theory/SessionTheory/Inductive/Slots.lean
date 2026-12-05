@@ -334,6 +334,40 @@ theorem slotInterp_map {n : Nat} (e : Expr ζ₀ ℓ' n) :
   | forallE t b iht ihb => simp [slotInterp, iht, ihb, natAddRen_lift]
   | letE t v b iht ihv ihb => simp [slotInterp, iht, ihv, ihb, natAddRen_lift]
 
+/-- A telescope of the extension, read behind the slot context. -/
+def slotInterpCtx : {a b : Nat} → Ctx (ζ₀.snoc (.inductive ι)) ℓ' a b → Ctx ζ₀ ℓ (N + a) (N + b)
+  | _, _, .nil => .nil
+  | _, _, .snoc Γ t => .snoc (slotInterpCtx Γ) (slotInterp lv sl t)
+
+theorem slotInterp_pi {a b : Nat} (Δ : Ctx (ζ₀.snoc (.inductive ι)) ℓ' a b)
+    (B : Expr (ζ₀.snoc (.inductive ι)) ℓ' b) :
+    slotInterp lv sl (Δ.pi B) = (slotInterpCtx lv sl Δ).pi (slotInterp lv sl B) := by
+  induction Δ with
+  | nil => simp [slotInterpCtx]
+  | snoc Δ t ih => exact (ih _).trans rfl
+
+theorem slotInterp_lam {a b : Nat} (Δ : Ctx (ζ₀.snoc (.inductive ι)) ℓ' a b)
+    (B : Expr (ζ₀.snoc (.inductive ι)) ℓ' b) :
+    slotInterp lv sl (Δ.lam B) = (slotInterpCtx lv sl Δ).lam (slotInterp lv sl B) := by
+  induction Δ with
+  | nil => simp [slotInterpCtx]
+  | snoc Δ t ih => exact (ih _).trans rfl
+
+theorem slotInterpCtx_get {M : Nat} (Ω : Ctx ζ₀ ℓ 0 N) (Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ' 0 M)
+    (v : Var M) :
+    (Ω ++ slotInterpCtx lv sl Γ).get (Fin.natAdd N v) = slotInterp lv sl (Γ.get v) := by
+  induction Γ with
+  | nil => exact v.elim0
+  | snoc Γ t ih =>
+    rename_i m
+    change Ctx.get (Fin.natAdd N v) ((Ω ++ slotInterpCtx lv sl Γ).snoc (slotInterp lv sl t)) = _
+    simp only [Ctx.get]
+    by_cases h : v.val = m
+    · simp [h, slotInterp_wk]
+    · simp only [Fin.val_natAdd, show ¬ N + v.val = N + m by omega, dite_false, h, slotInterp_wk]
+      congr 1
+      exact ih (v.castLT (by omega))
+
 end Commute
 
 end Leap.SessionTheory
