@@ -12218,6 +12218,204 @@ impl Obj<MetaSimpResult> {
     pub fn into_mut(self) -> MetaSimpResultMut { MetaSimpResultMut(self.unshared_obj()) }
 }
 
+/// `Lean.Meta.Simp.Step`
+pub enum MetaSimpStep {}
+
+impl Shape for MetaSimpStep {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 1, size } if size >= 16 => { todo.push::<MetaSimpResult>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 1, objs: 1, size } if size >= 16 => { todo.push::<MetaSimpResult>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 2, objs: 1, size } if size >= 16 => { todo.push::<Opt<MetaSimpResult>>(o, 0); Ok(()) }
+            c => Err(format!("a Lean.Meta.Simp.Step: {c}")),
+        }
+    }
+}
+
+/// A `Lean.Meta.Simp.Step` by its constructor.
+pub enum MetaSimpStepView<'a> {
+    Done(MetaSimpStepDone<'a>),
+    Visit(MetaSimpStepVisit<'a>),
+    Continue(MetaSimpStepContinue<'a>),
+}
+
+impl<'a> Clone for MetaSimpStepView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaSimpStepView<'a> {}
+
+/// A `Lean.Meta.Simp.Step.done`.
+pub struct MetaSimpStepDone<'a>(Ref<'a, MetaSimpStep>);
+
+impl<'a> Clone for MetaSimpStepDone<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaSimpStepDone<'a> {}
+
+impl<'a> MetaSimpStepDone<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MetaSimpStep> { self.0 }
+    /// `r : Lean.Meta.Simp.Result`
+    #[inline(always)]
+    pub fn r(self) -> Ref<'a, MetaSimpResult> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.Meta.Simp.Step.visit`.
+pub struct MetaSimpStepVisit<'a>(Ref<'a, MetaSimpStep>);
+
+impl<'a> Clone for MetaSimpStepVisit<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaSimpStepVisit<'a> {}
+
+impl<'a> MetaSimpStepVisit<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MetaSimpStep> { self.0 }
+    /// `e : Lean.Meta.Simp.Result`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, MetaSimpResult> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.Meta.Simp.Step.continue`.
+pub struct MetaSimpStepContinue<'a>(Ref<'a, MetaSimpStep>);
+
+impl<'a> Clone for MetaSimpStepContinue<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaSimpStepContinue<'a> {}
+
+impl<'a> MetaSimpStepContinue<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MetaSimpStep> { self.0 }
+    /// `e : optParam (Option Lean.Meta.Simp.Result) Option.none`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Opt<MetaSimpResult>> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+impl<'a> Ref<'a, MetaSimpStep> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> MetaSimpStepView<'a> {
+        match self.obj_tag() {
+            0 => MetaSimpStepView::Done(MetaSimpStepDone(self)),
+            1 => MetaSimpStepView::Visit(MetaSimpStepVisit(self)),
+            2 => MetaSimpStepView::Continue(MetaSimpStepContinue(self)),
+            t => unreachable!("a Lean.Meta.Simp.Step of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<MetaSimpStep> {
+    /// `Lean.Meta.Simp.Step.done`
+    pub fn done(r: Obj<MetaSimpResult>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [r.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Simp.Step.visit`
+    pub fn visit(e: Obj<MetaSimpResult>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Simp.Step.continue`
+    pub fn continue_(e: Obj<Opt<MetaSimpResult>>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Simp.Step`, owned and exclusive, by its constructor.
+pub enum MetaSimpStepMut {
+    Done(MetaSimpStepDoneMut),
+    Visit(MetaSimpStepVisitMut),
+    Continue(MetaSimpStepContinueMut),
+}
+
+/// A `Lean.Meta.Simp.Step.done`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpStepDoneMut(Obj<MetaSimpStep>);
+
+impl MetaSimpStepDoneMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpStep> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpStep> { self.0 }
+    /// `r : Lean.Meta.Simp.Result`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_r(&mut self, v: Obj<MetaSimpResult>) -> Obj<MetaSimpResult> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `r : Lean.Meta.Simp.Result`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_r(&mut self, f: impl FnOnce(Obj<MetaSimpResult>) -> Obj<MetaSimpResult>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `r : Lean.Meta.Simp.Result`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_r<E>(mut self, f: impl FnOnce(Obj<MetaSimpResult>) -> Result<Obj<MetaSimpResult>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_r(&mut self, v: Obj<MetaSimpResult>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Simp.Step.visit`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpStepVisitMut(Obj<MetaSimpStep>);
+
+impl MetaSimpStepVisitMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpStep> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpStep> { self.0 }
+    /// `e : Lean.Meta.Simp.Result`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_e(&mut self, v: Obj<MetaSimpResult>) -> Obj<MetaSimpResult> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `e : Lean.Meta.Simp.Result`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_e(&mut self, f: impl FnOnce(Obj<MetaSimpResult>) -> Obj<MetaSimpResult>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `e : Lean.Meta.Simp.Result`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_e<E>(mut self, f: impl FnOnce(Obj<MetaSimpResult>) -> Result<Obj<MetaSimpResult>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<MetaSimpResult>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Simp.Step.continue`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpStepContinueMut(Obj<MetaSimpStep>);
+
+impl MetaSimpStepContinueMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpStep> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpStep> { self.0 }
+    /// `e : optParam (Option Lean.Meta.Simp.Result) Option.none`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_e(&mut self, v: Obj<Opt<MetaSimpResult>>) -> Obj<Opt<MetaSimpResult>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `e : optParam (Option Lean.Meta.Simp.Result) Option.none`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_e(&mut self, f: impl FnOnce(Obj<Opt<MetaSimpResult>>) -> Obj<Opt<MetaSimpResult>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `e : optParam (Option Lean.Meta.Simp.Result) Option.none`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_e<E>(mut self, f: impl FnOnce(Obj<Opt<MetaSimpResult>>) -> Result<Obj<Opt<MetaSimpResult>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Opt<MetaSimpResult>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<MetaSimpStep> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpStepMut {
+        match self.borrow().obj_tag() {
+            0 => MetaSimpStepMut::Done(MetaSimpStepDoneMut(self.unshared_obj())),
+            1 => MetaSimpStepMut::Visit(MetaSimpStepVisitMut(self.unshared_obj())),
+            2 => MetaSimpStepMut::Continue(MetaSimpStepContinueMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.Simp.Step of constructor index {t}"),
+        }
+    }
+}
+
 /// `Lean.Meta.Simp.State`
 pub enum MetaSimpState {}
 
@@ -25939,6 +26137,9 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "_private.Lean.Meta.Tactic.Simp.Types.0.Lean.Meta.Simp.Context.mk", cidx: 0, size: 10, usize: 0, ssize: 9 },
     Layout { name: "Lean.Meta.Simp.Methods.mk", cidx: 0, size: 5, usize: 0, ssize: 1 },
     Layout { name: "Lean.Meta.Simp.Result.mk", cidx: 0, size: 2, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Meta.Simp.Step.done", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Simp.Step.visit", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Simp.Step.continue", cidx: 2, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Simp.State.mk", cidx: 0, size: 6, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Simp.Stats.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.InstanceEntry.mk", cidx: 0, size: 5, usize: 0, ssize: 1 },
