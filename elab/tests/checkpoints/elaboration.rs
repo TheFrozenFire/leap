@@ -584,3 +584,9 @@ fn simp_state_carries_its_cache() {
 fn instantiate_visits_shared_subterms_once() {
     check_project(&[("CompPoly", include_str!("../fixtures/instantiate_shared_subterms.lean"))]);
 }
+
+/// `constructorApp'?`'s `catch` of a failed `whnf` lets a runtime exception through to the caller.
+#[test]
+fn constructor_app_lets_runtime_exceptions_through() {
+    check_project(&[("CompPoly", include_str!("../fixtures/constructor_app_runtime.lean"))]);
+}

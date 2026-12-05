@@ -170,7 +170,13 @@ fn constructor_prime<C: Core, T: CtorResult>(rt: &mut Rt<H<C>>, e: Obj<lean::Exp
     }
     drop(converted);
     let normalized = meta_call!(owned rt, calls::whnf, ctx, e)?;
-    let Some(value) = normalized.borrow().ok() else { return Ok(io_ok(Obj::none())); };
+    let Some(value) = normalized.borrow().ok() else {
+        // Lean's `try whnf e catch _ => return none`, whose `catch` lets a runtime exception (`maxRecDepth`,
+        // heartbeats) through.
+        let ex = normalized.borrow().error().expect("an error result");
+        let runtime = super::super::frame::exception(rt, ex)?.is_runtime();
+        return Ok(if runtime { normalized.rethrow() } else { io_ok(Obj::none()) });
+    };
     let converted = meta_call!(rt, calls::lit_to_ctor, ctx, value.to_owned())?;
     let Some(value) = converted.borrow().ok() else { return Ok(converted.rethrow()); };
     constructor_result(rt, value, ctx.core_state)
