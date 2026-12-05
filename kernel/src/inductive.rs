@@ -33,6 +33,167 @@ struct Rec {
     d: Decl,
     all: Vec<Name>,
 }
+/// Type `e` of a container member copied for a nested occurrence at levels `ls`, its universe parameters `ps` replaced
+/// as stock Lean's `instantiate` replaces them: every sort and constant level argument of `e` is visited, a level
+/// subtree with no replaced parameter stays as it is, and every ancestor of a replaced parameter is rebuilt with stock's
+/// level constructors ([`LevelCopy::level`]), even where the rebuilt level equals the original. An occurrence whose
+/// levels do not match the parameters in number is refused.
+fn copy_levels(t: &mut Terms, e: Expr, ps: &[Name], ls: &[Level]) -> Result<Expr> {
+    fn go(t: &mut Terms, e: Expr, copy: &mut LevelCopy<'_>, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+        if let Some(&r) = cache.get(&e) {
+            return r;
+        }
+        let n = match t.nodes[e as usize].clone() {
+            Node::Sort(l) => Node::Sort(copy.level(t, l).0),
+            Node::Const(c, us) => {
+                let mut out = Vec::with_capacity(us.as_slice().len());
+                for &l in us.as_slice() {
+                    out.push(copy.level(t, l).0);
+                }
+                Node::Const(c, crate::expr_ast::UniverseArgs::new(out))
+            }
+            Node::App(a, b) => Node::App(go(t, a, copy, cache), go(t, b, copy, cache)),
+            Node::Pi(a, b) => Node::Pi(go(t, a, copy, cache), go(t, b, copy, cache)),
+            Node::Lam(a, b) => Node::Lam(go(t, a, copy, cache), go(t, b, copy, cache)),
+            Node::Let(a, b, c) => Node::Let(go(t, a, copy, cache), go(t, b, copy, cache), go(t, c, copy, cache)),
+            Node::Proj(n, i, a) => Node::Proj(n, i, go(t, a, copy, cache)),
+            n => n,
+        };
+        let r = if crate::verified_node_eq::same(&t.nodes[e as usize], &n) { e } else { t.node(n) };
+        cache.insert(e, r);
+        r
+    }
+    if ps.len() != ls.len() {
+        return Err("nested occurrence's universe levels do not match its container's parameters".into());
+    }
+    // Without parameters no level has a replaced parameter, so every level, and `e`, stays as it is.
+    if ps.is_empty() {
+        return Ok(e);
+    }
+    let mut copy = LevelCopy::new(ps, ls);
+    Ok(go(t, e, &mut copy, &mut FxHashMap::default()))
+}
+/// The level instantiation of one nested copy ([`copy_levels`]): universe parameters `ps` replaced by `ls`, with the
+/// result of each level and stock's `is_not_zero` of each level remembered, as a level shares its subtrees.
+struct LevelCopy<'a> {
+    ps: &'a [Name],
+    ls: &'a [Level],
+    copied: FxHashMap<Level, (Level, bool)>,
+    not_zero: FxHashMap<Level, bool>,
+}
+impl<'a> LevelCopy<'a> {
+    fn new(ps: &'a [Name], ls: &'a [Level]) -> Self {
+        LevelCopy { ps, ls, copied: FxHashMap::default(), not_zero: FxHashMap::default() }
+    }
+    /// Level `l` with the parameters replaced, and whether it contains a replaced parameter: a parameter of `ps` is
+    /// replaced even by itself; a subtree without one is `l` itself; every node above one is rebuilt from its
+    /// children's results with `succ`, [`LevelCopy::mk_max`] and [`LevelCopy::mk_imax`].
+    fn level(&mut self, t: &mut Terms, l: Level) -> (Level, bool) {
+        if let Some(&r) = self.copied.get(&l) {
+            return r;
+        }
+        let r = match t.u.levels[l as usize] {
+            Univ::Zero => (l, false),
+            Univ::Param(p) => match self.ps.iter().position(|&q| q == p) {
+                Some(i) => (self.ls[i], true),
+                None => (l, false),
+            },
+            Univ::Succ(a) => {
+                let (a, replaced) = self.level(t, a);
+                if replaced { (t.level(Univ::Succ(a)), true) } else { (l, false) }
+            }
+            Univ::Max(a, b) => {
+                let (a, ra) = self.level(t, a);
+                let (b, rb) = self.level(t, b);
+                if ra || rb { (self.mk_max(t, a, b), true) } else { (l, false) }
+            }
+            Univ::IMax(a, b) => {
+                let (a, ra) = self.level(t, a);
+                let (b, rb) = self.level(t, b);
+                if ra || rb { (self.mk_imax(t, a, b), true) } else { (l, false) }
+            }
+        };
+        self.copied.insert(l, r);
+        r
+    }
+    /// Stock's `is_not_zero`: a successor, a maximum with a non-zero operand, or an `imax` with a non-zero right operand.
+    fn is_not_zero(&mut self, t: &Terms, l: Level) -> bool {
+        if let Some(&r) = self.not_zero.get(&l) {
+            return r;
+        }
+        let r = match t.u.levels[l as usize] {
+            Univ::Succ(_) => true,
+            Univ::Max(a, b) => self.is_not_zero(t, a) || self.is_not_zero(t, b),
+            Univ::IMax(_, b) => self.is_not_zero(t, b),
+            Univ::Zero | Univ::Param(_) => false,
+        };
+        self.not_zero.insert(l, r);
+        r
+    }
+    /// Stock Lean's `mk_max` (`level.cpp`): two numerals give the larger; equal levels the one; a zero operand the
+    /// other; a maximum that has the other operand as an operand itself; two offsets of one base the larger; else
+    /// `max l1 l2`.
+    fn mk_max(&mut self, t: &mut Terms, l1: Level, l2: Level) -> Level {
+        let (b1, k1) = offset(t, l1);
+        let (b2, k2) = offset(t, l2);
+        if is_zero(t, b1) && is_zero(t, b2) {
+            return if k1 >= k2 { l1 } else { l2 };
+        }
+        if l1 == l2 {
+            return l1;
+        }
+        if is_zero(t, l1) {
+            return l2;
+        }
+        if is_zero(t, l2) {
+            return l1;
+        }
+        if let Univ::Max(x, y) = t.u.levels[l2 as usize]
+            && (x == l1 || y == l1)
+        {
+            return l2;
+        }
+        if let Univ::Max(x, y) = t.u.levels[l1 as usize]
+            && (x == l2 || y == l2)
+        {
+            return l1;
+        }
+        if b1 == b2 {
+            return if k1 > k2 { l1 } else { l2 };
+        }
+        t.level(Univ::Max(l1, l2))
+    }
+    /// Stock Lean's `mk_imax` (`level.cpp`): `mk_max` when `l2` is not zero; `l2` when it is zero or `l1` is zero or
+    /// one; `l1` when the two are equal; else `imax l1 l2`.
+    fn mk_imax(&mut self, t: &mut Terms, l1: Level, l2: Level) -> Level {
+        if self.is_not_zero(t, l2) {
+            return self.mk_max(t, l1, l2);
+        }
+        if is_zero(t, l2) {
+            return l2;
+        }
+        let (b1, k1) = offset(t, l1);
+        if is_zero(t, b1) && k1 <= 1 {
+            return l2;
+        }
+        if l1 == l2 {
+            return l1;
+        }
+        t.level(Univ::IMax(l1, l2))
+    }
+}
+/// `l` as stock's `to_offset`: its base below its outer successors, and their number.
+fn offset(t: &Terms, mut l: Level) -> (Level, u32) {
+    let mut k = 0;
+    while let Univ::Succ(a) = t.u.levels[l as usize] {
+        l = a;
+        k += 1;
+    }
+    (l, k)
+}
+fn is_zero(t: &Terms, l: Level) -> bool {
+    matches!(t.u.levels[l as usize], Univ::Zero)
+}
 /// Literal expansions mention global constants even when their syntax is a leaf: whether the name one of `literals`
 /// spells is one of `names`, whatever a context resolves the spelling to.
 fn literal_has_occ(env: &Environment, literals: &[&str], names: &[Name]) -> bool {
@@ -2588,7 +2749,7 @@ impl Nested {
         let jf = input.t.constant(j, us);
         let nested = input.t.apps(jf, params);
         self.mapping.push((aux, nested));
-        let mut ty = input.t.instantiate_levels(jd.ty, &jd.params, us);
+        let mut ty = copy_levels(&mut input.t, jd.ty, &jd.params, us)?;
         ty = self.instantiate_params(input, ty, params)?;
         ty = self.bind(input, ty, false);
         let mut auxctors = Vec::new();
@@ -2677,7 +2838,7 @@ impl Nested {
             .env
             .replace_prefix(cn, j, aux)
             .ok_or("constructor is outside inductive namespace")?;
-        let mut cty = input.t.instantiate_levels(cd.ty, &cd.params, us);
+        let mut cty = copy_levels(&mut input.t, cd.ty, &cd.params, us)?;
         cty = self.instantiate_params(input, cty, params)?;
         cty = self.bind(input, cty, false);
         let arity = pi_arity(&input.t, cty);
@@ -4432,5 +4593,232 @@ mod group_order_tests {
         assert_eq!(heads, ["Rose", "List"]);
         assert_eq!(order.unwrap(), [1]);
         assert_eq!(w.declare("T", &[], &[field]).unwrap(), 2);
+    }
+
+    /// `n.{ups} (α : Type) : Type | mk : field → n α`, `field` built under `α` (bound 0) from the parameter levels.
+    fn copy_container(input: &mut Input, n: &str, ups: &[&str], field: impl Fn(&mut Input, &[Level]) -> Expr) {
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let nn = input.env.name(n);
+        let mk = input.env.str_name(nn, "mk");
+        let ps: Vec<Name> = ups.iter().map(|p| input.env.name(p)).collect();
+        let pls = input.t.param_levels(&ps);
+        let ity = input.t.node(Node::Pi(ty, ty));
+        let f = field(input, &pls);
+        let head = input.t.constant(nn, &pls);
+        let a1 = input.t.node(Node::Bound(1));
+        let res = input.t.app(head, a1);
+        let cty = input.t.node(Node::Pi(f, res));
+        let cty = input.t.node(Node::Pi(ty, cty));
+        input
+            .declare(Declaration::Inductive(InductiveBlock {
+                params: 1,
+                types: vec![Inductive {
+                    signature: Signature { name: nn, params: ps.clone(), ty: ity },
+                    indices: 0,
+                    constructors: vec![Constructor { signature: Signature { name: mk, params: ps, ty: cty }, fields: 1, unsafe_: false }],
+                    unsafe_: false,
+                }],
+            }))
+            .and_then(|()| input.flush())
+            .unwrap();
+    }
+
+    /// `t.{ups} : Type | mk : fields → t`, the fields built from `t.{ups}` and the parameter levels: its number of
+    /// nested auxiliaries, asserting one public recursor (`t.rec`, `t.rec_1`, …) for the type and each auxiliary.
+    fn copy_block(input: &mut Input, t: &str, ups: &[&str], fields: impl Fn(&mut Input, Expr, &[Level]) -> Vec<Expr>) -> usize {
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let tn = input.env.name(t);
+        let mk = input.env.str_name(tn, "mk");
+        let ps: Vec<Name> = ups.iter().map(|p| input.env.name(p)).collect();
+        let pls = input.t.param_levels(&ps);
+        let tt = input.t.constant(tn, &pls);
+        let fs = fields(input, tt, &pls);
+        let mut cty = tt;
+        for &f in fs.iter().rev() {
+            cty = input.t.node(Node::Pi(f, cty));
+        }
+        input
+            .declare(Declaration::Inductive(InductiveBlock {
+                params: 0,
+                types: vec![Inductive {
+                    signature: Signature { name: tn, params: ps.clone(), ty },
+                    indices: 0,
+                    constructors: vec![Constructor { signature: Signature { name: mk, params: ps, ty: cty }, fields: fs.len() as u32, unsafe_: false }],
+                    unsafe_: false,
+                }],
+            }))
+            .and_then(|()| input.flush())
+            .unwrap();
+        let Kind::Inductive { nested, .. } = input.env.get(tn).unwrap().kind else { unreachable!() };
+        let mut recursors = 0;
+        for suffix in ["rec", "rec_1", "rec_2", "rec_3", "rec_4"] {
+            let r = input.env.str_name(tn, suffix);
+            if input.env.contains_decl(r) {
+                recursors += 1;
+            }
+        }
+        assert_eq!(recursors, nested + 1, "{t}");
+        nested
+    }
+
+    /// `PC.{w} (α : Type) : Type | mk : α → PC α`.
+    fn pc(input: &mut Input, name: &str, ups: &[&str]) {
+        copy_container(input, name, ups, |i, _| i.t.node(Node::Bound(0)));
+    }
+
+    /// `n.{us} α` for `α` bound 0.
+    fn applied(input: &mut Input, n: &str, us: &[Level], arg: Expr) -> Expr {
+        let n = input.env.name(n);
+        let c = input.t.constant(n, us);
+        input.t.app(c, arg)
+    }
+
+    /// The nested-copy cases measured against Lean 4.35.0's kernel (`numNested`): a container specialized at the levels
+    /// of a nested occurrence is copied with stock's level instantiation, so the auxiliaries are stock's.
+    #[test]
+    fn nested_copies_instantiate_levels_as_stock_does() {
+        let d_max_uv = |input: &mut Input| {
+            pc(input, "PC", &["w"]);
+            copy_container(input, "D", &["u", "v"], |i, ls| {
+                let m = i.t.level(Univ::Max(ls[0], ls[1]));
+                let a = i.t.node(Node::Bound(0));
+                applied(i, "PC", &[m], a)
+            });
+        };
+        // Case 1: `D.{u,v} α := PC.{max u v} α`; `T | mk : D.{0,0} T → PC.{0} T → T`.
+        let mut input = Input::new(NonZeroUsize::MIN);
+        d_max_uv(&mut input);
+        let nested = copy_block(&mut input, "T", &[], |i, tt, _| vec![applied(i, "D", &[0, 0], tt), applied(i, "PC", &[0], tt)]);
+        assert_eq!(nested, 2, "case 1");
+        // Case 1b: `T | mk : D.{1,2} T → PC.{2} T → T`.
+        let mut input = Input::new(NonZeroUsize::MIN);
+        d_max_uv(&mut input);
+        let nested = copy_block(&mut input, "T", &[], |i, tt, _| {
+            let one = i.t.succ(0);
+            let two = i.t.succ(one);
+            vec![applied(i, "D", &[one, two], tt), applied(i, "PC", &[two], tt)]
+        });
+        assert_eq!(nested, 2, "case 1b");
+        // Case 1c: `D.{u} α := PC.{max 0 0} α → PC.{u} α` with a raw `max 0 0`; `T | mk : D.{0} T → T`.
+        let mut input = Input::new(NonZeroUsize::MIN);
+        pc(&mut input, "PC", &["w"]);
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let (dn, un) = (input.env.name("D"), input.env.name("u"));
+        let dmk = input.env.str_name(dn, "mk");
+        let ul = input.t.level(Univ::Param(un));
+        let raw = input.t.level(Univ::Max(0, 0));
+        let a0 = input.t.node(Node::Bound(0));
+        let f1 = applied(&mut input, "PC", &[raw], a0);
+        let a1 = input.t.node(Node::Bound(1));
+        let f2 = applied(&mut input, "PC", &[ul], a1);
+        let a2 = input.t.node(Node::Bound(2));
+        let res = applied(&mut input, "D", &[ul], a2);
+        let cty = input.t.node(Node::Pi(f2, res));
+        let cty = input.t.node(Node::Pi(f1, cty));
+        let cty = input.t.node(Node::Pi(ty, cty));
+        let ity = input.t.node(Node::Pi(ty, ty));
+        input
+            .declare(Declaration::Inductive(InductiveBlock {
+                params: 1,
+                types: vec![Inductive {
+                    signature: Signature { name: dn, params: vec![un], ty: ity },
+                    indices: 0,
+                    constructors: vec![Constructor { signature: Signature { name: dmk, params: vec![un], ty: cty }, fields: 2, unsafe_: false }],
+                    unsafe_: false,
+                }],
+            }))
+            .and_then(|()| input.flush())
+            .unwrap();
+        let nested = copy_block(&mut input, "T", &[], |i, tt, _| vec![applied(i, "D", &[0], tt)]);
+        assert_eq!(nested, 3, "case 1c");
+        // Case 1d: `D.{u} α := PC2.{max 0 0, u} α`; `T | mk : D.{0} T → PC2.{max 0 0, 0} T → T`, raw `max 0 0`.
+        let mut input = Input::new(NonZeroUsize::MIN);
+        pc(&mut input, "PC2", &["w1", "w2"]);
+        copy_container(&mut input, "D", &["u"], |i, ls| {
+            let raw = i.t.level(Univ::Max(0, 0));
+            let a = i.t.node(Node::Bound(0));
+            applied(i, "PC2", &[raw, ls[0]], a)
+        });
+        let nested = copy_block(&mut input, "T", &[], |i, tt, _| {
+            let raw = i.t.level(Univ::Max(0, 0));
+            vec![applied(i, "D", &[0], tt), applied(i, "PC2", &[raw, 0], tt)]
+        });
+        assert_eq!(nested, 2, "case 1d");
+        // Case 1e: `D.{u} α := PC.{max u u} α`, raw; `T.{u} | mk : D.{u} T → PC.{u} T → T`.
+        let mut input = Input::new(NonZeroUsize::MIN);
+        pc(&mut input, "PC", &["w"]);
+        copy_container(&mut input, "D", &["u"], |i, ls| {
+            let m = i.t.level(Univ::Max(ls[0], ls[0]));
+            let a = i.t.node(Node::Bound(0));
+            applied(i, "PC", &[m], a)
+        });
+        let nested = copy_block(&mut input, "T", &["u"], |i, tt, ls| vec![applied(i, "D", &[ls[0]], tt), applied(i, "PC", &[ls[0]], tt)]);
+        assert_eq!(nested, 2, "case 1e");
+        // Case 2: `W α | mk : α → W α`, a public `_aux_0`, `T | mk : W T → W _aux_0 → T`.
+        let mut input = Input::new(NonZeroUsize::MIN);
+        pc(&mut input, "W", &[]);
+        assert_eq!(copy_block(&mut input, "_aux_0", &[], |_, _, _| vec![]), 0);
+        let nested = copy_block(&mut input, "T", &[], |i, tt, _| {
+            let aux = i.env.name("_aux_0");
+            let aux = i.t.constant(aux, &[]);
+            vec![applied(i, "W", &[], tt), applied(i, "W", &[], aux)]
+        });
+        assert_eq!(nested, 1, "case 2");
+    }
+
+    /// Stock's `mk_max` and `mk_imax` on each of their cases.
+    #[test]
+    fn copy_level_constructors_follow_stock() {
+        let mut t = Terms::new();
+        let mut c = LevelCopy::new(&[], &[]);
+        let (u, v) = (t.level(Univ::Param(1)), t.level(Univ::Param(2)));
+        let one = t.succ(0);
+        let two = t.succ(one);
+        let su = t.succ(u);
+        let ssu = t.succ(su);
+        let max_uv = t.level(Univ::Max(u, v));
+        let max_vu = t.level(Univ::Max(v, u));
+        let imax_uv = t.level(Univ::IMax(u, v));
+        let imax_v_one = t.level(Univ::IMax(v, one));
+        // mk_max
+        assert_eq!(c.mk_max(&mut t, one, two), two, "numerals");
+        assert_eq!(c.mk_max(&mut t, two, one), two, "numerals");
+        assert_eq!(c.mk_max(&mut t, u, u), u, "equal");
+        assert_eq!(c.mk_max(&mut t, 0, u), u, "zero left");
+        assert_eq!(c.mk_max(&mut t, u, 0), u, "zero right");
+        assert_eq!(c.mk_max(&mut t, u, max_uv), max_uv, "in the right maximum");
+        assert_eq!(c.mk_max(&mut t, max_vu, u), max_vu, "in the left maximum");
+        assert_eq!(c.mk_max(&mut t, su, ssu), ssu, "offsets of one base");
+        assert_eq!(c.mk_max(&mut t, ssu, u), ssu, "offsets of one base");
+        let raw = t.level(Univ::Max(u, v));
+        assert_eq!(c.mk_max(&mut t, u, v), raw, "else");
+        // mk_imax
+        assert_eq!(c.mk_imax(&mut t, u, su), c.mk_max(&mut t, u, su), "successor right");
+        assert_eq!(c.mk_imax(&mut t, u, imax_v_one), c.mk_max(&mut t, u, imax_v_one), "imax with a non-zero right");
+        assert_eq!(c.mk_imax(&mut t, u, 0), 0, "zero right");
+        assert_eq!(c.mk_imax(&mut t, 0, v), v, "zero left");
+        assert_eq!(c.mk_imax(&mut t, one, v), v, "one left");
+        assert_eq!(c.mk_imax(&mut t, v, v), v, "equal");
+        assert_eq!(c.mk_imax(&mut t, u, v), imax_uv, "else");
+    }
+
+    /// A level subtree with no replaced parameter stays as it is, a raw `max 0 0` included; a parameter replaced by
+    /// itself marks its ancestors, which are rebuilt (`max u u` becomes `u`); a parameter outside the substitution stays.
+    #[test]
+    fn copy_level_rebuilds_only_above_replaced_parameters() {
+        let mut t = Terms::new();
+        let (u, w) = (t.level(Univ::Param(1)), t.level(Univ::Param(3)));
+        let raw = t.level(Univ::Max(0, 0));
+        let mut to_zero = LevelCopy::new(&[1], &[0]);
+        assert_eq!(to_zero.level(&mut t, raw), (raw, false));
+        assert_eq!(to_zero.level(&mut t, w), (w, false));
+        let max_uu = t.level(Univ::Max(u, u));
+        assert_eq!(LevelCopy::new(&[1], &[u]).level(&mut t, max_uu), (u, true));
+        let max_raw_u = t.level(Univ::Max(raw, u));
+        assert_eq!(to_zero.level(&mut t, max_raw_u), (raw, true));
+        assert!(copy_levels(&mut t, 0, &[1], &[]).is_err(), "a level count other than the parameters'");
     }
 }
