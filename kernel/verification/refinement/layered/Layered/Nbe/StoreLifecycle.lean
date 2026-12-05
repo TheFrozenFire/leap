@@ -112,7 +112,6 @@ structure StoreCachesEmpty (s : nbe.Store) : Prop where
   infer : ∀ k v, ¬ TableHas s.infer k v
   types : s.types.contents.entries = []
   checked : ∀ k v, ¬ TableHas s.checked k v
-  string_types : s.string_types.contents.entries = []
   props : s.props.contents.entries = []
   closed : s.closed.val = []
   equal0 : ∀ k v, ¬ TableHas s.equal.val[0] k v
@@ -306,7 +305,6 @@ theorem store_default_spec {s : nbe.Store}
   obtain ⟨hm8, hhm8, h⟩ := bind_eq_ok h
   obtain ⟨t6, ht6, h⟩ := bind_eq_ok h
   obtain ⟨hm9, hhm9, h⟩ := bind_eq_ok h
-  obtain ⟨hm10, hhm10, h⟩ := bind_eq_ok h
   obtain ⟨hm11, hhm11, h⟩ := bind_eq_ok h
   obtain ⟨v8, hv8, h⟩ := bind_eq_ok h
   obtain ⟨a, ha, h⟩ := bind_eq_ok h
@@ -353,7 +351,7 @@ theorem store_default_spec {s : nbe.Store}
      table_default_empty ht4, table_default_empty ht4, table_default_empty ht5,
      table_default_empty ht3, table_default_empty ht3, hdefHm hhm7, hdefHm hhm7,
      hdefHm hhm8, table_default_empty ht6, hdefHm hhm9, table_default_empty ht4,
-     hdefHm hhm10, hdefHm hhm11, hdefVec hv8, ha0E, ha1E, ha0E, ha1E, ha0E, ha1E,
+     hdefHm hhm11, hdefVec hv8, ha0E, ha1E, ha0E, ha1E, ha0E, ha1E,
      hdefHm hhm12, rfl⟩
     (hdefVec hv) (hdefVec hv1) (hdefVec hv2) (hdefVec hv3) (hdefVec hv2)
     (hdefVec hv4) (hdefVec hv5) (hdefVec hv6) (hdefVec hv7) (hdefHm hhm3) h
@@ -409,7 +407,6 @@ theorem store_clear_spec {s s' : nbe.Store} (hcl : StoreClearable s)
   obtain ⟨infer, hinfer, h⟩ := bind_eq_ok h
   obtain ⟨types, htypes, h⟩ := bind_eq_ok h
   obtain ⟨checked, hchecked, h⟩ := bind_eq_ok h
-  obtain ⟨string_types, hstring_types, h⟩ := bind_eq_ok h
   obtain ⟨props, hprops, h⟩ := bind_eq_ok h
   obtain ⟨closed, hclosed, h⟩ := bind_eq_ok h
   obtain ⟨⟨te0, be0⟩, hme0, h⟩ := bind_eq_ok h
@@ -478,106 +475,111 @@ theorem store_clear_spec {s s' : nbe.Store} (hcl : StoreClearable s)
      table_clear_empty hcl.const_subst_lists hconst_subst_lists,
      hclHm hconst_types, hclHm hunfolded, hclHm hrules,
      table_clear_empty hcl.infer hinfer, hclHm htypes,
-     table_clear_empty hcl.checked hchecked, hclHm hstring_types, hclHm hprops,
+     table_clear_empty hcl.checked hchecked, hclHm hprops,
      hclVec hclosed, he0E, he1E, hu0E, hu1E, hi0E, hi1E, hclHm hscopes, rfl⟩
     (hclVec hvals) (hclVec hspines) (hclVec hspine_args) (hclVec henvs) (hclVec hframe_values)
     (hclVec hlists) (hclVec hnats) (hclVec hsubsts) (hclVec hlocals) (hclHm hlist_ids) h
   exact hres
 
-private theorem verdict_heads_zip (f : Option U32 × Option U32 → Result Bool)
-    (hf : ∀ x y, f (x, y) = ok (decide (x = y))) :
-    ∀ (a b : List (Option U32)), a.length = b.length →
-      List.allM f (a.zip b) = ok (decide (a = b))
-  | [], [], _ => rfl
-  | x :: xs, y :: ys, hl => by
-    simp only [List.zip_cons_cons, List.allM, hf]
-    change (Std.bind (ok (decide (x = y))) _) = _
-    rw [bind_ok]
-    by_cases h : x = y
-    · subst h
-      simp only [decide_true]
-      exact (verdict_heads_zip f hf xs ys (by simpa using hl)).trans (by simp)
-    · simp [h, Pure.pure]
+private theorem option_name_eq (x y : Option U32) :
+    core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32 x y =
+      ok (decide (x = y)) := by
+  cases x <;> cases y <;>
+    simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      liftFun2, core.cmp.impls.PartialEqU32.eq]
 
-/-- Comparison of the cache key by the extracted array and option dictionaries. -/
-theorem verdict_heads_ne {k : Usize} (a b : Array (Option U32) k) :
-    core.array.equality.PartialEqArray.ne (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32)
-      a b = ok (decide (a ≠ b)) := by
-  unfold core.array.equality.PartialEqArray.ne core.array.equality.PartialEqArray.eq
-  rw [ite_eq_left (a.property.trans b.property.symm), verdict_heads_zip _ ?_ _ _ (a.property.trans b.property.symm)]
-  · by_cases he : a = b
-    · subst b; simp
-    · have hne : a.val ≠ b.val := fun h => he (Std.Array.ext _ _ h)
-      simp [he, hne]
-  · intro x y
-    cases x <;> cases y <;>
-      simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-        core.cmp.PartialEq.ne.default, liftFun2, core.cmp.impls.PartialEqU32.eq]
+private theorem and_then_decide (p q : Prop) [Decidable p] [Decidable q] :
+    (if p then ok (decide q) else ok false) = ok (decide (p ∧ q)) := by
+  by_cases hp : p <;> simp [hp]
 
-/-- A changed generation replaces the value store. The comparison of the recorded heads
-determines which verdict map is returned on either generation branch. -/
+/-- The extracted cache-key comparison examines every field of the resolved builtins. -/
+theorem verdict_known_eq (a b : nbe.Known) :
+    nbe.Known.Insts.CoreCmpPartialEqKnown.eq a b =
+      ok (@decide (a = b) (Classical.propDecidable _)) := by
+  classical
+  cases a
+  cases b
+  simp only [nbe.Known.Insts.CoreCmpPartialEqKnown.eq, option_name_eq, bind_ok,
+    decide_eq_true_eq, and_then_decide, nbe.Known.mk.injEq]
+
+theorem keep_verdicts_for_spec (s : nbe.Store) (k : nbe.Known) :
+    nbe.Store.keep_verdicts_for s k =
+      @ite _ (s.verdict_known = k) (Classical.propDecidable _) (ok s)
+        (do let vs ← std.collections.hash.map.HashMap.clear s.native
+            ok { s with native := vs, verdict_known := k }) := by
+  classical
+  unfold nbe.Store.keep_verdicts_for core.cmp.PartialEq.ne.trait_default
+  change (do let b ← (do let same ← nbe.Known.Insts.CoreCmpPartialEqKnown.eq s.verdict_known k
+                         ok (!same))
+             if b then _ else _) = _
+  rw [verdict_known_eq]
+  by_cases hk : s.verdict_known = k <;> simp [hk]
+
+/-- The key selects the native map independently of the generation that selected the value store. -/
 theorem store_for_context_spec {s s' : nbe.Store} {ctx : synthetic.Context}
     (h : nbe.Store.for_context s ctx = ok s') :
-    ∃ heads base vs, synthetic.Context.heads ctx = ok heads ∧
+    ∃ k base vs, synthetic.Context.impl.known ctx = ok k ∧
       ((s.generation = none ∨ s.generation = some ctx.generation) → base = s) ∧
       (∀ g, s.generation = some g → g ≠ ctx.generation →
         ∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
-          base = { fresh with native := s.native, verdict_heads := s.verdict_heads }) ∧
-      (s.verdict_heads = heads → vs = s.native) ∧
-      (s.verdict_heads ≠ heads → std.collections.hash.map.HashMap.clear s.native = ok vs) ∧
-      s' = { base with native := vs, generation := some ctx.generation, verdict_heads := heads } := by
-  unfold nbe.Store.for_context at h
-  obtain ⟨heads, hh, h⟩ := bind_eq_ok h
-  obtain ⟨changed, hc, h⟩ := bind_eq_ok h
-  obtain ⟨base, hb, h⟩ := bind_eq_ok h
-  have generation : ((s.generation = none ∨ s.generation = some ctx.generation) → base = s) ∧
+          base = { fresh with native := s.native, verdict_known := s.verdict_known }) ∧
+      (s.verdict_known = k → vs = s.native) ∧
+      (s.verdict_known ≠ k → std.collections.hash.map.HashMap.clear s.native = ok vs) ∧
+      s' = { base with native := vs, generation := some ctx.generation, verdict_known := k } := by
+  classical
+  suffices hbase : ∃ base, ((s.generation = none ∨ s.generation = some ctx.generation) → base = s) ∧
       (∀ g, s.generation = some g → g ≠ ctx.generation →
         ∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
-          base = { fresh with native := s.native, verdict_heads := s.verdict_heads }) := by
-    unfold core.option.Option.is_some_and at hc
-    cases hg : s.generation with
-    | none =>
-      rw [hg] at hc
-      cases Result.ok_injective hc
-      cases Result.ok_injective hb
-      exact ⟨fun _ => rfl, fun _ hf _ => by cases hf⟩
+          base = { fresh with native := s.native, verdict_known := s.verdict_known }) ∧
+      base.native = s.native ∧ base.verdict_known = s.verdict_known ∧
+      (do let k ← synthetic.Context.impl.known ctx
+          let out ← nbe.Store.keep_verdicts_for base k
+          ok { out with generation := some ctx.generation }) = ok s' by
+    obtain ⟨base, same, reset, hn, hk, tail⟩ := hbase
+    obtain ⟨k, hctx, tail⟩ := bind_eq_ok tail
+    obtain ⟨out, hout, tail⟩ := bind_eq_ok tail
+    cases Result.ok_injective tail
+    rw [keep_verdicts_for_spec, hk] at hout
+    by_cases eq : s.verdict_known = k
+    · simp only [eq, ↓reduceIte] at hout
+      cases Result.ok_injective hout
+      exact ⟨k, base, base.native, hctx, same, reset, fun _ => hn, fun ne => (ne eq).elim,
+        by rw [← eq, ← hk]⟩
+    · simp only [ite_eq_right eq] at hout
+      obtain ⟨vs, hm, hout⟩ := bind_eq_ok hout
+      cases Result.ok_injective hout
+      exact ⟨k, base, vs, hctx, same, reset, fun he => (eq he).elim, fun _ => hn ▸ hm, rfl⟩
+  unfold nbe.Store.for_context at h
+  obtain ⟨changed, hc, h⟩ := bind_eq_ok h
+  unfold core.option.Option.is_some_and at hc
+  by_cases retained : s.generation = none ∨ s.generation = some ctx.generation
+  · have noChange : changed = false := by
+      rcases retained with hg | hg <;> rw [hg] at hc
+      · exact (Result.ok_injective hc).symm
+      · simpa [nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool,
+          nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once] using
+          (Result.ok_injective hc).symm
+    subst changed
+    refine ⟨s, fun _ => rfl, ?_, rfl, rfl, h⟩
+    intro g hg hne
+    rcases retained with he | he <;> rw [hg] at he
+    · cases he
+    · exact (hne (Option.some.inj he)).elim
+  · cases hg : s.generation with
+    | none => exact (retained (.inl hg)).elim
     | some g =>
+      have hne : g ≠ ctx.generation := fun he => retained (.inr (he ▸ hg))
       rw [hg] at hc
       unfold nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool
         nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once at hc
       cases Result.ok_injective hc
-      by_cases he : g = ctx.generation
-      · simp [he] at hb
-        subst base
-        exact ⟨fun _ => rfl, fun _ hf hn => by cases hf; exact (hn he).elim⟩
-      · simp only [bne_iff_ne, ite_eq_left he] at hb
-        obtain ⟨⟨map, _⟩, htake, hb⟩ := bind_eq_ok hb
-        unfold core.mem.take at htake
-        obtain ⟨_, _, htake⟩ := bind_eq_ok htake
-        obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective htake)
-        obtain ⟨fresh, hf, hb⟩ := bind_eq_ok hb
-        cases Result.ok_injective hb
-        exact ⟨fun hd => by rcases hd with h | h <;> cases h; contradiction,
-          fun _ _ _ => ⟨fresh, hf, rfl⟩⟩
-  have kept : base.native = s.native ∧ base.verdict_heads = s.verdict_heads := by
-    cases hg : s.generation with
-    | none => simp [generation.1 (.inl hg)]
-    | some g =>
-      by_cases he : g = ctx.generation
-      · simp [generation.1 (.inr (he ▸ hg))]
-      · obtain ⟨_, _, rfl⟩ := generation.2 g hg he
-        exact ⟨rfl, rfl⟩
-  rw [verdict_heads_ne, bind_ok, kept.2] at h
-  by_cases hk : s.verdict_heads = heads
-  · simp only [hk, ne_self_iff_false, decide_false, Bool.false_eq_true, ↓reduceIte] at h
-    cases Result.ok_injective h
-    exact ⟨heads, base, base.native, hh, generation.1, generation.2, fun _ => kept.1,
-      fun hn => (hn hk).elim, rfl⟩
-  · rw [ite_eq_left (decide_eq_true hk)] at h
-    obtain ⟨vs, hm, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact ⟨heads, base, vs, hh, generation.1, generation.2, fun he => (hk he).elim,
-      fun _ => kept.1 ▸ hm, rfl⟩
+      simp only [bne_iff_ne, ite_eq_left hne] at h
+      obtain ⟨⟨map, _⟩, htake, h⟩ := bind_eq_ok h
+      unfold core.mem.take at htake
+      obtain ⟨_, _, htake⟩ := bind_eq_ok htake
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective htake)
+      obtain ⟨fresh, hf, h⟩ := bind_eq_ok h
+      exact ⟨_, fun hd => (retained (hg ▸ hd)).elim, fun _ _ _ => ⟨fresh, hf, rfl⟩, rfl, rfl, h⟩
 
 /-- `nbe.Store.new_local_context` bumps `context` by 1 and clears `insts`, preserving
 `StoreClearable`, `StoreExtends` on every reading, `signatures`, `native`, and `generation`. -/
