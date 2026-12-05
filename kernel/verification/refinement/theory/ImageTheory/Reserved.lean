@@ -201,11 +201,6 @@ theorem shape_safe {q : RecordView Nat} (shape : ModuleRecordShape id q) :
        simp only [List.mem_singleton] at hp
        subst hp
        simp [hsafe])
-    | (obtain ⟨⟨r, hrows, -, -, -, hsafe, -⟩, -⟩ := shape
-       rw [hrows] at hp
-       simp only [List.mem_singleton] at hp
-       subst hp
-       simp [hsafe])
 
 theorem mem_placed_row {q : RecordView Nat} {r : PlacedRow Nat} (hr : r ∈ q.placed id) :
     ∃ p ∈ q.rows, r.row = p.2 ∧ r.safeRecord = q.submittedSafe := by
@@ -228,7 +223,7 @@ theorem _root_.Leap.ModuleTheory.CutWF.itemSafe {C : CaptureData Nat} {h : Modul
   | placedSubmitted _ _ _ _ _ _ shape =>
     obtain ⟨r₀, hr₀, rfl⟩ := List.mem_map.mp hr
     obtain ⟨p, hp, hrow, hsafe⟩ := mem_placed_row hr₀
-    show r₀.safeRecord = decide r₀.row.Safe
+    change r₀.safeRecord = decide r₀.row.Safe
     rw [hsafe, hrow]; exact shape_safe shape p hp
   | replay =>
     obtain ⟨raw, -, hraw⟩ := List.mem_filterMap.mp hr
