@@ -1,5 +1,9 @@
 # Refining module and artifact returns
 
+**Signed by the Astra reviewer and the Fable reviewer.**
+
+2026-12-05 — These plans cover module views and section artifacts on inputs without a loaded image. They specify the seven module operations and lifted session calls, the codec and its independent decoder, writer and receiver witnesses, transport along the origins forced by a selection, replay of each selected source, external prefix and anchor evidence, and query readback in the full settled world. The public API pin is `574a24aeff` and the scoped package-checking pin is `3ddc6d87ca`. The physical proof of quotient-member uniqueness requires the canonical family checks at declaration and replay and takes its Rust pin when that change lands. Image loading and the host and extraction bindings have their own milestones.
+
 Rust references are to `kernel/src` at `3cedaf4a3f`. The conclusions are the physical evidence and the judgments at the selected source predecessors of the [module interface](module-interface.md). A section consists of four interrelated tables. Replaying a section changes the declaration keys, and equal terms can acquire different pool indices. The unit of logical admission is a submission or imported block. A directory row can denote one public role of that block.
 
 ## Captures, ownership and marks
