@@ -1,6 +1,6 @@
 #[cfg(test)]
 use crate::term::Univ;
-use crate::term::{Level, Name, Terms};
+use crate::term::{Level, Terms};
 impl Terms {
     pub(crate) fn level_le(&self, a: Level, b: Level) -> bool {
         self.u.level_le(a, b)

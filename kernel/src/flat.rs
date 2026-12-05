@@ -1,7 +1,6 @@
 //! Position-independent trusted image. Loading validates its envelope; individual
 //! records are decoded with checked indexing when touched by storage operations.
 use std::{
-    fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     sync::Arc,
 };
@@ -127,7 +126,7 @@ impl Image {
     #[cfg(test)]
     /// Read a base file into aligned heap storage and load it.
     pub(crate) fn read(path: &std::path::Path, source: (u64, u64)) -> io::Result<Arc<Self>> {
-        let mut f = File::open(path)?;
+        let mut f = std::fs::File::open(path)?;
         let len = usize::try_from(f.metadata()?.len()).map_err(|_| bad("kernel base too large"))?;
         let mut words = Vec::new();
         words.try_reserve_exact(len.div_ceil(8)).map_err(io::Error::other)?;

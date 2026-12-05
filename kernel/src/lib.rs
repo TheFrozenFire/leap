@@ -1,7 +1,5 @@
 include!("modules.rs");
 
-pub(crate) use check::Result;
-
 #[cfg(test)]
 #[path = "../tests/internal/api.rs"]
 mod api;
