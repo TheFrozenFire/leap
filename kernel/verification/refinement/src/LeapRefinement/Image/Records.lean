@@ -29,9 +29,11 @@ def wordAt (b : ByteArray) (d : Directory) (id width j : Nat) : Option Nat :=
 def u32At (b : ByteArray) (d : Directory) (id j : Nat) : Option Nat := wordAt b d id 4 j
 def u64At (b : ByteArray) (d : Directory) (id j : Nat) : Option Nat := wordAt b d id 8 j
 
-/-- The `u32` words `[start, start + len)` of section `id` (`&image.u32s(id)[start..start + len]`). -/
+/-- The `u32` words `[start, start + len)` of section `id` (`&image.u32s(id)[start..start + len]`):
+`none` when the range leaves the section's words, including an empty range starting past them. -/
 def u32Slice (b : ByteArray) (d : Directory) (id start len : Nat) : Option (List Nat) :=
-  (List.range len).mapM fun k => u32At b d id (start + k)
+  if start + len ≤ (d.hi id - d.lo id) / 4 then (List.range len).mapM fun k => u32At b d id (start + k)
+  else none
 
 /-- Record `i` of `width` words of section `id` (`snapshot.rs::record`). -/
 def record (b : ByteArray) (d : Directory) (id width i : Nat) : Option (List Nat) :=
@@ -155,6 +157,8 @@ def decodeKind (b : ByteArray) (d : Directory) (tag : Nat) (p : List Nat) :
   | 4 => do pure (.ctor (← idx p 0) (← idx p 1) (← idx p 2))
   | 5 => do
     let n ← idx p 7
+    -- `checked_mul` of the rule count by three.
+    if n * 3 ≥ 2 ^ 32 then none
     let ws ← poolWords b d (← idx p 6) (n * 3)
     let rules ← (List.range n).mapM fun k => do
       pure (⟨← idx ws (3 * k), ← idx ws (3 * k + 1), ← idx ws (3 * k + 2)⟩ : RuleView Nat)

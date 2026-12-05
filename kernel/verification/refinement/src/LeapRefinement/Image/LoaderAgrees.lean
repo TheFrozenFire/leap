@@ -2296,6 +2296,7 @@ theorem record_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
           List.getElem?_eq_none (by simp; omega)]
     rw [hs, List.map_map]
     unfold record u32Slice
+    rw [if_pos hin]
     exact mapM_some_map _ _ _ (fun k hk => by rw [List.mem_range] at hk; exact hwv _ (by omega))
   · simp only [UScalar.le_equiv, hadd, hz]; omega
   · rw [hadd]; have : ws.length = ws.val.length := rfl; omega
