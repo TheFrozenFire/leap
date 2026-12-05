@@ -607,12 +607,12 @@ theorem spelling_eq_of_names_grow {inp inp' : parse.Input} (hv : inp'.views = in
     (hd : inp'.env.decls = inp.env.decls)
     (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
-    (hname : ∀ q, nameGet inp'.env q = nameGet inp.env q ∨
-      (nameGet inp.env q = ok none ∧ ∃ a, nameGet inp'.env q = ok (some a) ∧
+    (text : Str) (hname : nameGet inp'.env text = nameGet inp.env text ∨
+      (nameGet inp.env text = ok none ∧ ∃ a, nameGet inp'.env text = ok (some a) ∧
         storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
           U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-          (core.borrow.Borrow.Blanket U32) (alloc.sync.Arc.deref inp.env.decls) a = ok false))
-    (text : Str) : parse.views.Input.spelling inp' text = parse.views.Input.spelling inp text := by
+          (core.borrow.Borrow.Blanket U32) (alloc.sync.Arc.deref inp.env.decls) a = ok false)) :
+    parse.views.Input.spelling inp' text = parse.views.Input.spelling inp text := by
   have hvc : ∀ (x : parse.Input) (v : U32), x.views = inp.views → parse.views.Input.visible_constant x v = ok v := by
     intro x v hx
     unfold parse.views.Input.visible_constant
@@ -620,7 +620,7 @@ theorem spelling_eq_of_names_grow {inp inp' : parse.Input} (hv : inp'.views = in
     simp
   unfold parse.views.Input.spelling
   simp only [env.Environment.impl.name_map, env.Environment.impl.decls, bind_ok]
-  rcases hname text with heq | ⟨hnone, a, hsome, hck⟩
+  rcases hname with heq | ⟨hnone, a, hsome, hck⟩
   · unfold nameGet at heq
     rw [heq]
     congr 1
@@ -632,6 +632,91 @@ theorem spelling_eq_of_names_grow {inp inp' : parse.Input} (hv : inp'.views = in
     rw [hsome, hnone]
     simp only [bind_ok, hvc inp' a hv, ↓reduceIte, hd, hck]
     rfl
+
+/-- The spelling texts of `synthetic::SPELLINGS`. -/
+def spellingStrings : List String :=
+  ["And", "Bool", "Bool.false", "Bool.true", "Char", "Char.ofNat", "Eq", "Iff", "List", "List.cons", "List.nil",
+    "Nat", "Nat.succ", "Nat.zero", "Nonempty", "Quot", "Quot.mk", "String", "String.ofList", "True", "autoParam",
+    "eagerReduce", "optParam", "outParam", "semiOutParam"]
+
+theorem spellingText_mem {text : Str} (h : SpellingText text) : ∃ K ∈ spellingStrings, text = toStr K := by
+  obtain ⟨i, hi⟩ := h
+  have hv : synthetic.SPELLINGS.val = spellingStrings.map toStr := by
+    unfold synthetic.SPELLINGS spellingStrings
+    simp [Aeneas.Std.Array.make]
+  rw [hv, List.getElem?_map] at hi
+  obtain ⟨K, hK, rfl⟩ := Option.map_eq_some_iff.mp hi
+  exact ⟨K, List.mem_of_getElem? hK, rfl⟩
+
+theorem rec_safe_spellings : ∀ K ∈ spellingStrings, K.length ≤ 1000 ∧ K ≠ "rec" ∧ K ≠ "«rec»" ∧
+    ¬ ('.' :: "rec".toList) <:+ K.toList ∧ ¬ ('.' :: "«rec»".toList) <:+ K.toList := by
+  decide
+
+/-- The recursor-name loop keeps the name-map answer of every spelling text, on consistent name tables. -/
+theorem reserved_recursor_names_loop_spellings :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = ok out → NameTablesOK inp.env →
+      ∀ text, SpellingText text → nameGet out.2.env text = nameGet inp.env text := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h hnt text hsp
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    simp only at h1
+    cases Result.ok_injective h1
+    rfl
+  | some n =>
+    simp only at h1
+    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
+    obtain ⟨hnt', hget, -, -⟩ := str_name_tables hnt hsn
+    rw [ih iter1 { inp with env := e } recnames1 out h3 hnt' text hsp]
+    obtain ⟨K, hK, rfl⟩ := spellingText_mem hsp
+    rcases hget (toStr K) with he | ⟨d, hd, hdK, -⟩
+    · exact he
+    · obtain ⟨a, b, c, e', f⟩ := rec_safe_spellings K hK
+      exact absurd hdK.symm (recDisplay_ne hd a b c e' f)
+
+/-- At a captured (non-live) context a resolution reads only the context's slots, not the environment. -/
+theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context} (hl : ctx.live = false)
+    (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+  unfold synthetic.resolve
+  simp only [hl, Bool.false_eq_true, ↓reduceIte]
+
+/-- Interning the recursor names keeps a clean context cache: the cached context resolves as before, the
+synthetic install counter and the views stay, and no spelling text changes its spelling. -/
+theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U32}
+    {recnames : alloc.vec.Vec U32} (hc : CachedContextOK inp) (hnt : NameTablesOK inp.env)
+    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
+    CachedContextOK inp' ∧ inp' = { inp with env := inp'.env } ∧
+      inp'.env.synthetic_installs = inp.env.synthetic_installs ∧ inp'.env.name_map.flat = inp.env.name_map.flat := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨-, hout, hk, -, -, -⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
+  obtain ⟨hflat, hsyn⟩ := reserved_recursor_names_loop_fixed _ inp _ (recnames, inp') h1 hnt
+  have hsp := reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') h1 hnt
+  simp only at hout hflat hsyn hsp
+  obtain ⟨hres, hlive, hgen, hspell⟩ := hc
+  have hctx : inp'.context = inp.context := by rw [hout]
+  have hviews : inp'.views = inp.views := by rw [hout]
+  refine ⟨⟨?_, by rw [hctx]; exact hlive, by rw [hctx, show inp'.generations = inp.generations by rw [hout]]; exact hgen,
+    fun hr hsrc text hst o hso => ?_⟩, hout, hsyn, hflat⟩
+  · intro i text o ht hk'
+    rw [hctx, resolve_nonlive_env hlive]
+    exact hres i text o ht (by rw [← hctx]; exact hk')
+  · have hr0 : inp.context_reset = false := by rw [← show inp'.context_reset = inp.context_reset by rw [hout]]; exact hr
+    have hsrc0 : inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) := by
+      rw [← hsyn, ← hviews, ← show inp'.context_source = inp.context_source by rw [hout]]; exact hsrc
+    have hseq := spelling_eq_of_names_grow (inp := inp) (inp' := inp') hviews hk.1 hloc text (.inl (hsp text hst))
+    rw [hctx, resolve_nonlive_env hlive]
+    exact hspell hr0 hsrc0 text hst o (by rw [← hseq]; exact hso)
 
 /-- `inductive::reserved_recursor_names` loop (`inductive.rs:796-802`) on consistent name tables keeps
 them consistent, leaves the known texts' lookups as they were, grows the key arena, and interns recursor
