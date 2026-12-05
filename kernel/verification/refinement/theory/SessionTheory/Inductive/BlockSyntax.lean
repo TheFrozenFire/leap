@@ -1,5 +1,6 @@
 module
 
+public import SessionTheory.Inductive.Generate
 public import SessionTheory.Inductive.Presentation
 
 @[expose] public section
@@ -30,7 +31,7 @@ def LevelsRead (C : Cells H) (levels names : List H) : Prop :=
   List.Forall₂ (fun l u => C.level (index l) = some (.param u)) levels names
 
 /-- The number of members of an expanded block. -/
-abbrev memberCount {H : Type} (types : List (SubmittedFormer H)) (registry : List (AuxEntryAt SessionHead)) : Nat :=
+abbrev memberCount {H : Type} (types : List (SubmittedFormer H)) (registry : List (AuxEntryAt SessionHead Placement)) : Nat :=
   types.length + registry.length
 
 /-- The syntax of the universes, nested discovery and member dimensions of a block. -/
@@ -71,8 +72,8 @@ structure BlockSyntaxCore (h : Cut H) (q : RecordView H) (np : Nat) (types : Lis
       t.constructors item) types seeds
   /-- The prior containers, the registry and the expanded constructor bodies of the block's discovery
   run, and the actual fresh spelling of each private family. -/
-  containers : SessionHead → Option (ContainerAt SessionHead)
-  registry : List (AuxEntryAt SessionHead)
+  containers : SessionHead → Option (ContainerAt SessionHead Placement)
+  registry : List (AuxEntryAt SessionHead Placement)
   outss : List (List (DExpr SessionHead))
   queueRun : ReplaceQueueAt containers (primaryNames.map .name) SessionHead.priv sessionLitSupport np lsB List.nil
     seeds outss registry
@@ -87,7 +88,7 @@ variable {index} {h : Cut H} {q : RecordView H} {np : Nat} {types : List (Submit
   (S : BlockSyntaxCore index h q np types)
 
 /-- The block's discovery run. -/
-def run : DiscoveryAt SessionHead := ⟨S.primaryNames.map .name, S.containers, S.seeds, S.registry, S.outss⟩
+def run : DiscoveryAt SessionHead Placement := ⟨S.primaryNames.map .name, S.containers, S.seeds, S.registry, S.outss⟩
 
 /-- The constructor count of an expanded member. -/
 def nctors (j : Fin (memberCount types S.registry)) : Nat :=
@@ -131,7 +132,7 @@ def freeIn [DecidableEq H] (x : H) : BlockRaw H → Bool
 parameter locals and its full index arity. -/
 def ExitAt [DecidableEq H] (decode : H → Option Lean.Name) (memberName : Nat → Lean.Name) (levels : List H)
     (P : List (OpenBinder H)) (arity : Nat → Nat) (Clean : BlockRaw H → Prop) {p : Nat}
-    {r : List (AuxEntryAt SessionHead)} : FieldExit H p r → BlockRaw H → Prop
+    {r : List (AuxEntryAt SessionHead Placement)} : FieldExit H p r → BlockRaw H → Prop
   | .ordinary, z => Clean z
   | .recursive t indices, z =>
     let tn := match t with
@@ -171,7 +172,7 @@ def OpenedCtor [DecidableEq H] (root : BlockRaw H) (P params : List (OpenBinder 
 independence tests, the exit's validity, and fresh argument locals scoped by the surrounding context. -/
 def FieldWalkAt [DecidableEq H] (h : Cut H) (C : Cells H) (unary binary : H → Bool) (active : List Lean.Name)
     (memberName : Nat → Lean.Name) (levels : List H) (P : List (OpenBinder H)) (arity : Nat → Nat)
-    (earlier : List H) (recIds : List H) {p : Nat} {r : List (AuxEntryAt SessionHead)}
+    (earlier : List H) (recIds : List H) {p : Nat} {r : List (AuxEntryAt SessionHead Placement)}
     (dom : BlockRaw H) (args : List (OpenBinder H)) (z : BlockRaw H) (exit : FieldExit H p r) : Prop :=
   let Avoid := fun x => blockMentions (decodeName index C) active natLiteralNames stringLiteralNames x = false
   let Indep := fun x => ∀ y ∈ recIds, freeIn y x = false
@@ -201,7 +202,7 @@ field domains, its return indices, and one induction hypothesis per recursive fi
 whose target, argument domains and indices reopen that field's recursive shape at the generator's
 parameters and preceding fields. -/
 def GenCtorOf [DecidableEq H] (unary binary : H → Bool) (genP : List (OpenBinder H)) (root : BlockRaw H)
-    (memberHead : Nat → Option (BlockRaw H)) {p : Nat} {r : List (AuxEntryAt SessionHead)} {k : Nat}
+    (memberHead : Nat → Option (BlockRaw H)) {p : Nat} {r : List (AuxEntryAt SessionHead Placement)} {k : Nat}
     (exits : List (FieldExit H p r)) (shapes : List (Option (BlockRaw H))) (j : Nat) (gc : GenCtor H k) : Prop :=
   (∃ own written ret, own.map Prod.fst = genP.map Prod.fst ∧ root = bindRaw false own (bindRaw false written ret) ∧
     List.Forall₂ (fun w f => w.1 = f.1 ∧ Unannotates unary binary w.2 f.2) written gc.fields ∧
@@ -267,7 +268,7 @@ constructor, named by the old constructor with the container's prefix replaced b
 template the old constructor at the same levels and parameters, and as label the old constructor.
 Private recursor `privRec a` maps to the public recursor `pubRec a`. Nothing else is mapped. -/
 def RestoreMapsOK [DecidableEq H] (C : Cells H) (h : Cut H) (P : List (OpenBinder H))
-    (registry : List (AuxEntryAt SessionHead)) (priv : Nat → Lean.Name)
+    (registry : List (AuxEntryAt SessionHead Placement)) (priv : Nat → Lean.Name)
     (privFam privRec pubRec : Fin registry.length → H)
     (template : H → Option (BlockRaw H)) (recName ownerName ctorLabel : H → Option H) : Prop :=
   let ps := P.map Prod.fst
@@ -319,7 +320,7 @@ def ctorsOf (outss : List (List (DExpr SessionHead))) (j : Nat) : Nat := ((outss
 
 
 /-- The slots of the fields before `g` whose walks end in a recursive exit. -/
-def recIdsBefore {p : Nat} {r : List (AuxEntryAt SessionHead)} (fields : List (OpenBinder H))
+def recIdsBefore {p : Nat} {r : List (AuxEntryAt SessionHead Placement)} (fields : List (OpenBinder H))
     (exits : Fin fields.length → FieldExit H p r) (g : Nat) : List H :=
   (List.finRange fields.length).filterMap fun f =>
     if f.val < g then match exits f with
@@ -328,7 +329,7 @@ def recIdsBefore {p : Nat} {r : List (AuxEntryAt SessionHead)} (fields : List (O
     else none
 
 /-- The member number of an exit target. -/
-def FieldExit.targetNum {p : Nat} {r : List (AuxEntryAt SessionHead)} : FieldExit H p r → Option Nat
+def FieldExit.targetNum {p : Nat} {r : List (AuxEntryAt SessionHead Placement)} : FieldExit H p r → Option Nat
   | .ordinary => none
   | .recursive (.inl s) _ => some s.val
   | .recursive (.inr a) _ => some (p + a.val)

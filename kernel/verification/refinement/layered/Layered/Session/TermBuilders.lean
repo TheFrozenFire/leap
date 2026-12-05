@@ -46,7 +46,7 @@ theorem InputCore.termsLevel (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {row
         by rw [universes_level_flat hArc hu]; exact hc.unpacked.2.2.2.1, by rw [he]; exact u5, by rw [he]; exact u6,
         by rw [he]; exact u7, by rw [he]; exact u8, by rw [he]; exact u9⟩
       views := hc.views.congr hv hr
-      fingerprints := hc.fingerprints.mono hcl hf }
+      fingerprints := hc.fingerprintsTo hcl hf (hc.views.congr hv hr) hok' hlw' (by rw [he]; exact hc.keys.tables.2.1) }
 
 /-- The level builder keeps the physical core of an input. -/
 theorem InputCore.level (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
@@ -138,7 +138,8 @@ theorem InputCore.termsNode {inp inp' : parse.Input} {rows : U32 → Option env.
         by rw [huEq]; exact hc.unpacked.2.2.2.1, by rw [he]; exact u5, by rw [he]; exact u6,
         by rw [he]; exact u7, by rw [he]; exact u8, by rw [he]; exact u9⟩
       views := hc.views.congr hv hr
-      fingerprints := hc.fingerprints.mono hcl hf }
+      fingerprints := hc.fingerprintsTo hcl hf (hc.views.congr hv hr) hok' (by rw [huEq]; exact hc.levels)
+        (by rw [he]; exact hc.keys.tables.2.1) }
 
 /-- The node builder keeps the physical core of an input when its handles are live. -/
 theorem InputCore.node {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}

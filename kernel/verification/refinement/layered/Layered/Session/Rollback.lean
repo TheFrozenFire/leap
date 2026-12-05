@@ -327,7 +327,7 @@ theorem InputCore.restore (hArc : ArcGetMutLaw) {self1 inpC inp' : parse.Input} 
       unpacked := ⟨hok1.terms.nodesWF.unpacked, hok1.terms.metasWF.unpacked, hlw1.mem.unpacked, hmapF,
         u5, u6, u7, u8, u9⟩
       views := hv.congr rfl hrt
-      fingerprints := fingerprintCacheOK_of_empty (fingerprints_default_empty hf) }
+      fingerprints := FingerprintsValidFor.empty hf }
 
 /-- After the join, an owned rollback restores the core of the saved checkpoint input with one frame fewer. -/
 theorem InputCore.rollbackAfterJoin (hArc : ArcGetMutLaw)

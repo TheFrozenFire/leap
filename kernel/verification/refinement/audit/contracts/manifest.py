@@ -56,8 +56,10 @@ def summarize(source, destination):
             fingerprint = digest([levels, shape, [hashes[i] for i in roots_of_terms]])
             # Keep mathematical predicates, traces and their constructor fields individually
             # reviewable. The exact reached implementation in other modules is grouped by module.
-            local = module.split(".", 1)[0] in ("LeapRefinement", "Layered", "Metalean", "AuditFixture")
-            if local and not name.startswith("_private."):
+            package = module.split(".", 1)[0]
+            local = package in ("LeapRefinement", "Layered", "Metalean", "SessionTheory", "AuditFixture")
+            individual = local and not name.startswith("_private.")
+            if individual:
                 lines.append(f"{category}\t{name}\t{fingerprint}")
                 if name in roots or category == "constructor":
                     i = roots_of_terms[0]
@@ -66,7 +68,7 @@ def summarize(source, destination):
                         binder, mode, dom, i = arguments(nodes[i][1], 4)
                         lines.append(f"binder\t{name}\t{pos:03d}\t{binder}\t{mode.rsplit('.', 1)[-1]}\t{hashes[dom]}")
                         pos += 1
-            else:
+            if package == "SessionTheory" or not individual:
                 modules[module].append((name, fingerprint))
     lines.extend(f"module\t{mod}\t{len(rows)}\t{digest(sorted(rows))}" for mod, rows in modules.items())
     destination.parent.mkdir(parents=True, exist_ok=True)

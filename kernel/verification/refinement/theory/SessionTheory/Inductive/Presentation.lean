@@ -1,6 +1,6 @@
 module
 
-public import SessionTheory.Inductive.IHWitness
+public import SessionTheory.Discover
 
 @[expose] public section
 
@@ -17,23 +17,6 @@ namespace Leap.SessionTheory
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
 
 set_option autoImplicit false
-
-/-- The sort of the block at expanded member `t`: the primary sorts, then the auxiliary sorts. -/
-def memberSortAt (ι : IndSig) (t : Nat) : Option ι.SortIdx :=
-  if hs : t < ι.nsorts then some (.inl ⟨t, hs⟩)
-  else if ha : t - ι.nsorts < ι.nnested then some (.inr ⟨t - ι.nsorts, ha⟩) else none
-
-/-- The index arity of expanded member `t`. -/
-def memberArity (ι : IndSig) (t : Nat) : Nat :=
-  match memberSortAt ι t with
-  | some idx => ι.allNindices idx
-  | none => 0
-
-/-- The field count of constructor `c` of expanded member `t`. -/
-def memberFields (ι : IndSig) (t c : Nat) : Nat :=
-  match memberSortAt ι t with
-  | some idx => if hc : c < ι.allNctors idx then ι.allCtorArity idx ⟨c, hc⟩ else 0
-  | none => 0
 
 variable {H : Type} (index : H → Nat)
 
@@ -52,7 +35,7 @@ def CanonicalGadgetRow (h : Cut H) (nm : Lean.Name) (v : Lean.Name → RawExpr) 
 allocated ordinal the member after the primaries; δ at the safe definitions of the predecessor rows,
 named by the head, with their decoded parameter names and values; the canonical gadgets; and literal
 support by the supporting names. -/
-def SessionHeadTests (h : Cut H) (w : DiscoveryAt SessionHead) (T : HeadTests SessionHead) : Prop :=
+def SessionHeadTests (h : Cut H) (w : DiscoveryAt SessionHead Placement) (T : HeadTests SessionHead) : Prop :=
   (∀ n, T.memberOf (.name n) = w.primary.idxOf? (.name n)) ∧
   (∀ a, T.memberOf (.priv a) = if a < w.registry.length then some (w.primary.length + a) else none) ∧
   (∀ n ps body, T.defs (.name n) = some (ps, body) ↔
@@ -72,7 +55,7 @@ def SessionHeadTests (h : Cut H) (w : DiscoveryAt SessionHead) (T : HeadTests Se
 universe names, and the field presentations of every expanded body of `w` at the session's head tests,
 with index arities `arity` and field counts `nf`. -/
 def SessionPresentation (h : Cut H) (before : Cells H) (np : Nat) (types : List (SubmittedFormer H))
-    (w : DiscoveryAt SessionHead) (arity : Nat → Nat) (nf : Nat → Nat → Nat)
+    (w : DiscoveryAt SessionHead Placement) (arity : Nat → Nat) (nf : Nat → Nat → Nat)
     (pres : SourcePresentation SessionHead) : Prop :=
   ∃ (universeNames : List Lean.Name) (T : HeadTests SessionHead),
     (∀ t ∈ types, List.Forall₂ (NameDenotes index before.key) t.sig.params universeNames) ∧

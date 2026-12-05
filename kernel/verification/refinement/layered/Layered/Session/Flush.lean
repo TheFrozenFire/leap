@@ -43,7 +43,7 @@ theorem InputCore.terms {inp : parse.Input} {rows : U32 → Option env.Decl} {k 
         by change t'.u.map.base.flat = none; rw [hmap]; exact hc.unpacked.2.2.2.1,
         u5, u6, u7, u8, u9⟩
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprints.mono hcl rfl }
+      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hok hlw hc.keys.tables.2.1 }
 
 theorem terms_retire_map_flat {t t' : term.Terms} {lease : term.TermsLease}
     (h : term.Terms.retire t lease = Result.ok t') : t'.u.map.base.flat = t.u.map.base.flat := by
