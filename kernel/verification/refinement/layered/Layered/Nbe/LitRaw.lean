@@ -129,4 +129,48 @@ theorem RawTermDenotes.litTerm {W : World} {g : LitGate} {F : Nat → Prop} {e :
 
 end
 
+section Mono
+variable {W : World} {g : LitGate} {F F' : Nat → Prop}
+
+theorem LitTerm.mono (hF : ∀ i, F i → F' i) {e : Std.U32} (h : LitTerm W g F e) : LitTerm W g F' e :=
+  ⟨h.1, fun i hi => hF i (h.2 i hi)⟩
+
+mutual
+theorem LitHead.mono (hF : ∀ i, F i → F' i) : ∀ {h : CHead}, LitHead W g F h → LitHead W g F' h
+  | .rigid _ ty, h => LitVal.mono hF (v := ty) h
+  | .loc _ _ ty _, ⟨hi, hty, hv⟩ => ⟨hF _ hi, LitVal.mono hF (v := ty) hty, fun e he => (hv e he).mono hF⟩
+  | .const .., _ => trivial
+  | .proj _ _ recv, h => LitVal.mono hF (v := recv) h
+
+theorem LitVal.mono (hF : ∀ i, F i → F' i) : ∀ {v : CVal}, LitVal W g F v → LitVal W g F' v
+  | .neutral hd args, ⟨h1, h2⟩ => ⟨LitHead.mono hF (h := hd) h1, LitSpine.mono hF (xs := args) h2⟩
+  | .lam _ σ _, ⟨h1, h2, h3, h4⟩ => ⟨h1.mono hF, h2.mono hF, LitEnvFor.mono hF (σ := σ) h3, LitEnvForBody.mono hF (σ := σ) h4⟩
+  | .pi _ σ _, ⟨h1, h2, h3, h4⟩ => ⟨h1.mono hF, h2.mono hF, LitEnvFor.mono hF (σ := σ) h3, LitEnvForBody.mono hF (σ := σ) h4⟩
+  | .lamType d σ _, ⟨h1, h2, h3⟩ => ⟨LitVal.mono hF (v := d) h1, h2.mono hF, LitEnvForBody.mono hF (σ := σ) h3⟩
+  | .sort _, h => h
+  | .nat _, h => h
+  | .str _, h => h
+  | .unused, h => h
+
+theorem LitSpine.mono (hF : ∀ i, F i → F' i) : ∀ {xs : List CVal}, LitSpine W g F xs → LitSpine W g F' xs
+  | [], h => h
+  | a :: rest, ⟨h1, h2⟩ => ⟨LitVal.mono hF (v := a) h1, LitSpine.mono hF (xs := rest) h2⟩
+
+theorem LitCellsFor.mono (hF : ∀ i, F i → F' i) {P : Nat → Prop} :
+    ∀ {k : Nat} {cs : List (Option CVal)}, LitCellsFor W g F P k cs → LitCellsFor W g F' P k cs
+  | _, [], h => h
+  | _, none :: cs, h => LitCellsFor.mono hF (cs := cs) h
+  | _, some a :: cs, ⟨h1, h2⟩ => ⟨fun hp => LitVal.mono hF (v := a) (h1 hp), LitCellsFor.mono hF (cs := cs) h2⟩
+
+theorem LitEnvFor.mono (hF : ∀ i, F i → F' i) {e : Std.U32} :
+    ∀ {σ : CEnv}, LitEnvFor W g F e σ → LitEnvFor W g F' e σ
+  | .mk _ cs, h => LitCellsFor.mono hF (cs := cs) h
+
+theorem LitEnvForBody.mono (hF : ∀ i, F i → F' i) {b : Std.U32} :
+    ∀ {σ : CEnv}, LitEnvForBody W g F b σ → LitEnvForBody W g F' b σ
+  | .mk _ cs, h => LitCellsFor.mono hF (cs := cs) h
+end
+
+end Mono
+
 end Layered.Nbe
