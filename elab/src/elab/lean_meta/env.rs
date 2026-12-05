@@ -2851,8 +2851,8 @@ fn retire_binding<C: Core>(rt: &mut Rt<H<C>>, n: Name, binding: &Binding) -> R<(
             Some(i) => retain_installed_constant(rt, i as usize),
             None => [constant_info(&mut rt.host, n), public_constant(&mut rt.host, n)],
         };
-        if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, Ref::scalar(0))?; }
-        if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, private.as_ref().map_or(Ref::scalar(0), |p| unsafe { Ref::from_raw(p.0) }))?; }
+        if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), Ref::scalar(0))?; }
+        if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), private.as_ref().map_or(Ref::scalar(0), State::ref_handle))?; }
         let _ = binding.retired.set([private, public]);
     }
     rt.host.exts.public_axioms.remove(&n.0);
@@ -3345,8 +3345,8 @@ pub(super) fn retire_discarded<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], epoch
     for &n in names {
         let private = constant_info_in::<C, true>(&mut rt.host, n);
         let public = public_constant(&mut rt.host, n);
-        if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, Ref::scalar(0))?; }
-        if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, private.as_ref().map_or(Ref::scalar(0), |p| unsafe { Ref::from_raw(p.0) }))?; }
+        if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), Ref::scalar(0))?; }
+        if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), private.as_ref().map_or(Ref::scalar(0), State::ref_handle))?; }
         if private.is_some() || public.is_some() {
             rt.host.exts.discarded.entry(n.0).or_default().push((epoch, [private, public]));
         }
@@ -8203,15 +8203,15 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
         let i = imported(rt, module)?;
-        (i.header.0, i.srcs.clone())
+        (i.header.clone(), i.srcs.clone())
     };
     let waiting = |rt: &Rt<H<C>>, src: &Src| match src { Src::Image(i) => rt.host.pending_inits.contains_key(&(*i as usize)), Src::Build(_) => true };
     if !srcs.iter().any(|(src, _)| waiting(rt, src)) {
         return Ok(Ok(()));
     }
-    let f = rt.host.fns.run_module_inits;
-    let opts = super::options::header(rt)?;
-    let modules = unsafe { ctor_get(header, 3) };
+    let opts = State(super::options::header(rt)?).into_obj();
+    let opts = opts.borrow().downcast::<lean::Options>().map_err(Trap)?;
+    let modules = header.ref_handle().field(3);
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
@@ -8219,31 +8219,23 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
             if !waiting(rt, src) {
                 continue;
             }
-            let m = unsafe { array_get(modules, k) };
+            let m = modules.array_get(k);
             if let Src::Image(i) = src {
-                if let Err(e) = run_image_initializers(rt, *i as usize, env_root.ref_handle(), super::boundary::lent(opts).downcast::<lean::Options>().map_err(Trap)?, super::boundary::lent(m))? {
+                if let Err(e) = run_image_initializers(rt, *i as usize, env_root.ref_handle(), opts, m)? {
                     return Ok(Err(e));
                 }
                 continue;
             }
-            inc(opts);
-            let out = rt.call(f, &[env_root.argument(rt, f, 0), opts as u64, m as u64, bx(k) as u64, bx(0) as u64])? as O;
+            let idx = Obj::<lean_rt::view::Nat>::small(k);
+            let out = lean_rt::calls::run_module_inits(rt, env_root.clone().into_obj(), opts, m, idx.borrow(), Erased)?;
             // `EST.Out.ok ()` or `EST.Out.error e`.
-            unsafe {
-                let failed = tag(out) != 0;
-                let e = ctor_get(out, 0);
-                inc(e);
-                dec(out);
-                if failed {
-                    return Ok(Err(e));
-                }
-                dec(e);
+            if out.borrow().obj_tag() != 0 {
+                return Ok(Err(out.borrow().erase().field(0).to_owned().into_raw()));
             }
         }
         Ok(Ok(()))
     })();
     rt.initializing -= 1;
-    dec(opts);
     // Extensions the initializers registered (`registerSimpleScopedEnvExtension`, `register_simp_attr`'s simp and
     // simproc sets) are recorded, decoded and layered as those registered at startup.
     if registered_extensions(rt)? != registered {
