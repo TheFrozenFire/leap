@@ -81,15 +81,20 @@ theorem known_new_name_map {ev ev' : env.Environment} (h : ev'.name_map = ev.nam
   unfold nbe.Known.new synthetic.known nbe.Known.resolved
   simp only [hc]
 
-/-- `inductive::check_computation_rules` (`inductive.rs:1742-1747`) changes only the term store and the
-checking store, growing the term store and keeping its invariants. -/
+/-- `inductive::check_computation_rules` (`inductive.rs:1742-1747`) grows the term store, keeping its
+invariants, and hands on a checking store whose receipts hold: each recursor's check captures the context,
+selects its store from the previous one and the base verdicts, and its engine runs keep the verdict map.
+Which fields of the input change is `check_computation_rules_frame`. -/
 def ComputationRulesFrame : Prop :=
   ∀ (inp inp' : parse.Input) (recs : Slice env.Decl),
     inductive.check_computation_rules inp recs = ok (.Ok (), inp') →
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
-    inp' = { inp with t := inp'.t, checks := inp'.checks } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
-      LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
-      ArenaExtends inp.t.u.levels inp'.t.u.levels
+    StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
+      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+      (KnownResolutions inp.env inp.context inp.context.known →
+        HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+        HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
+        HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native)
 
 /-- An admissible row stays admissible over a larger term store and an environment with the same names. -/
 theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : RowOK t ev d)
