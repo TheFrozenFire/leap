@@ -3133,7 +3133,7 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     stock.ir_uses = stock::ir_uses(rt, env.ref_handle(), ir_view).map_err(|t| format!("its IR: {}", t.0))?;
     stock.own_ir = stock::ir_names(rt, ir_view).map_err(|t| format!("its IR: {}", t.0))?;
     stock.compiler_uses = stock::compiler_uses(rt, parts[2]).map_err(|t| format!("its compiler data: {}", t.0))?;
-    let (entries_root, cold_root, cold_entries_exts, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
+    let (entries_root, cold_root, cold_entries_exts, ir_root) = env::stock_export(parts.map(|p| p.erase()), ir_root.map(|r| r.erase()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, cold_root, ir_root) = (env::State(entries_root), cold_root.map(env::State), env::State(ir_root));
     let (ir_exts, ir_decls) = ir_summary(ir_root.0);

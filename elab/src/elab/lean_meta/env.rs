@@ -6930,15 +6930,15 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
 }
 
 /// Partition an `Array (Name × Array Entry)` into `(hot, optional_cold, cold_exts, optional_decl_map)`.
-fn split_entries(entries: O, extract_decl_map: bool) -> (O, Option<O>, Vec<String>, Option<O>) {
+fn split_entries(entries: Ref<'_>, extract_decl_map: bool) -> (Obj, Option<Obj>, Vec<String>, Option<Obj>) {
     let mut hot = Vec::new();
     let mut cold = Vec::new();
     let mut cold_exts = Vec::new();
     let mut decl_map = Vec::new();
-    for k in 0..unsafe { array_size(entries) } {
-        let pair = unsafe { array_get(entries, k) };
-        let name = lean_rt::name::name_string(unsafe { ctor_get(pair, 0) });
-        inc(pair);
+    for k in 0..entries.array_size() {
+        let pair = entries.array_get(k);
+        let name = name_text(pair.field(0));
+        let pair = pair.to_owned();
         if extract_decl_map && name == "Lean.IR.declMapExt" {
             decl_map.push(pair);
         } else if is_cold_entry_ext(&name) {
@@ -6948,10 +6948,9 @@ fn split_entries(entries: O, extract_decl_map: bool) -> (O, Option<O>, Vec<Strin
             hot.push(pair);
         }
     }
-    let hot_arr = lean_rt::prims::array::mk_array(&hot);
-    let cold_arr = (!cold.is_empty()).then(|| lean_rt::prims::array::mk_array(&cold));
-    let ir_arr = extract_decl_map.then(|| lean_rt::prims::array::mk_array(&decl_map));
-    (hot_arr, cold_arr, cold_exts, ir_arr)
+    let cold = (!cold.is_empty()).then(|| Obj::array(cold.into_iter()));
+    let decl_map = extract_decl_map.then(|| Obj::array(decl_map.into_iter()));
+    (Obj::array(hot.into_iter()), cold, cold_exts, decl_map)
 }
 
 /// The entries stock's build of `module`, standing in for ours, exports (its `.olean` parts' entries and its IR's), laid
@@ -6960,39 +6959,33 @@ pub fn stand_in_export<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<(O, O
     let parts = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
     let stock_ir = rt.host.im.find_ir(module).map_err(|e| format!("{e}"))?;
-    Ok(stock_export([parts[0].root, parts[1].root, parts[2].root], stock_ir.map(|ir| ir.root)))
+    Ok(stock_export([parts[0].root(), parts[1].root(), parts[2].root()], stock_ir.map(|ir| ir.root())))
 }
 
 /// The entries of a module of stock's build, from the `ModuleData` of its `.olean` parts `levels` (exported, server,
 /// private) and of its `.ir` (none outside the module system), all borrowed: `(entries_root, cold_root, cold_exts, ir_root)`
-/// as [`module_export`] lays them out. Without an `.ir`, the IR entries are the private part's `Lean.IR.declMapExt`.
-pub fn stock_export(levels: [O; 3], ir: Option<O>) -> (O, Option<O>, Vec<String>, O) {
-    let entries = |r: O| unsafe { ctor_get(r, lean_rt::region::module_data::ENTRIES) };
+/// as [`module_export`] lays them out, owned. Without an `.ir`, the IR entries are the private part's `Lean.IR.declMapExt`.
+pub fn stock_export(levels: [Ref<'_>; 3], ir: Option<Ref<'_>>) -> (O, Option<O>, Vec<String>, O) {
+    fn entries(r: Ref<'_>) -> Ref<'_> { r.field(lean_rt::region::module_data::ENTRIES) }
     match ir {
         Some(ir) => {
-            let split = levels.map(|r| split_entries(entries(r), false));
-            let hot = mk(0, &[split[0].0, split[1].0, split[2].0], 0);
-            let mut cold_exts: Vec<String> = split.iter().flat_map(|(_, _, exts, _)| exts.iter().cloned()).collect();
+            let [a, b, c] = levels.map(|r| split_entries(entries(r), false));
+            let mut cold_exts: Vec<String> = [&a, &b, &c].iter().flat_map(|(_, _, exts, _)| exts.iter().cloned()).collect();
             cold_exts.sort_unstable();
             cold_exts.dedup();
             let cold = (!cold_exts.is_empty()).then(|| {
-                let c = split.map(|(_, c, _, _)| c.unwrap_or_else(|| lean_rt::prims::array::mk_array(&[])));
-                mk(0, &c, 0)
+                let [x, y, z] = [a.1, b.1, c.1].map(|c| c.unwrap_or_else(|| Obj::array(std::iter::empty())));
+                Obj::ctor(0, [x, y, z], 0).into_raw()
             });
-            let ir_entries = entries(ir);
-            inc(ir_entries);
-            (hot, cold, cold_exts, ir_entries)
+            let hot = Obj::ctor(0, [a.0, b.0, c.0], 0);
+            (hot.into_raw(), cold, cold_exts, entries(ir).to_owned().into_raw())
         }
         None => {
             let (hot, cold, mut cold_exts, ir_entries) = split_entries(entries(levels[2]), true);
             cold_exts.sort_unstable();
             cold_exts.dedup();
-            let triple = |x: O| {
-                inc(x);
-                inc(x);
-                mk(0, &[x, x, x], 0)
-            };
-            (triple(hot), cold.map(triple), cold_exts, ir_entries.expect("decl map entries"))
+            let triple = |x: Obj| Obj::ctor(0, [x.clone(), x.clone(), x], 0).into_raw();
+            (triple(hot), cold.map(triple), cold_exts, ir_entries.expect("decl map entries").into_raw())
         }
     }
 }
