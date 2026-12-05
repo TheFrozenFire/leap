@@ -9,7 +9,7 @@ public import ModuleTheory.ReadingTransport
 
 namespace Leap.ModuleTheory
 
-open Leap.EndStatement Leap.SessionTheory
+open CategoryTheory Metalean Metalean.Checker.Value Leap.EndStatement Leap.SessionTheory Layered.Check
 
 /-- The declarations and spellings tested at a site follow the placement of
 its captured bindings. -/
@@ -83,5 +83,70 @@ theorem TreeRefsPlaced.chk {Ws Wt : TWorld} {φ : Placement → Placement} (m : 
     have targetRole := m.coord _ _ role
     exact ⟨φ o, onCoordinates_eq_some.mpr ⟨h.support ⟨i, cell, below, atCell, hs⟩ readPublic,
       by simp [targetRole]⟩, targetRole⟩
+
+/-- At stage F, family slots take priority and inherited slots follow the
+predecessor capture. The two tests agree on the tree's actual operands and
+literal spellings, including the misses that select the inherited binding. -/
+theorem TreeRefsPlaced.family {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    {ρ : Reloc} {source target : Capture Nat} {root : Nat} (h : TreeRefsPlaced φ ρ source target root)
+    {ι : IndSig} {I : Inductive Ws.ζ ι} {J : Inductive Wt.ζ ι}
+    {occS occT : Nat → Placement} (occ : ∀ s : Fin ι.nsorts, occT s.val = φ (occS s.val))
+    {dS : IndBlockDecor (Ws.E.snoc (.inductive I)) .here}
+    {dT : IndBlockDecor (Wt.E.snoc (.inductive J)) .here}
+    (decor : dT = indBlockDecorMapHead (m.ρ.liftSelf (.inductive ι)) dS)
+    {B₁ : BindingTable Nat (Ws.E.snoc (.inductive I)) (Env.Prefix.trans Ws.pre (.step .refl))}
+    {B₂ : BindingTable Nat (Wt.E.snoc (.inductive J)) (Env.Prefix.trans Wt.pre (.step .refl))}
+    {famS famT : Nat → Fin ι.nsorts → Prop} {spellS spellT : Lean.Name → Fin ι.nsorts → Prop}
+    (familyS : FamilyStageTableAt (TWorld.pubAt Ws source) I dS occS famS spellS B₁)
+    (familyT : FamilyStageTableAt (TWorld.pubAt Wt target) J dT occT famT spellT B₂)
+    (fam : ∀ n, TreeDeclOperand source.cells root n → ∀ s, famT (ρ.decl n) s ↔ famS n s)
+    (spell : ∀ k, TreeSpelling source.cells root k → ∀ s, spellT k s ↔ spellS k s) :
+    TreeBindingsPlaced source.cells ρ root B₁ B₂ (m.ρ.liftSelf (.inductive ι)) := by
+  obtain ⟨newS, decS, coordS, resolveS, supportS⟩ := familyS
+  obtain ⟨newT, decT, coordT, resolveT, supportT⟩ := familyT
+  let extended := m.ρ.liftSelf (.inductive ι)
+  have coord {o rc} (selected : B₁.coord o = some rc) :
+      B₂.coord (φ o) = some (roleCoordMapHead extended rc) := by
+    rcases (coordS _ _).mp selected with ⟨s, rfl, rfl⟩ | ⟨rc₀, before, rfl⟩
+    · exact (coordT _ _).2 (.inl ⟨s, (occ s).symm, rfl⟩)
+    · refine (coordT _ _).2 (.inr ⟨roleCoordMapHead m.ρ rc₀, m.coord _ _ before, ?_⟩)
+      cases rc₀ <;> rfl
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · exact congrArg Head.there m.seed
+  · intro ι' η d hdec
+    cases η with
+    | here =>
+      rw [newS] at hdec
+      cases Option.some.inj hdec
+      exact newT.trans (congrArg some decor)
+    | there η =>
+      rw [decS] at hdec
+      obtain ⟨d₀, h₀, rfl⟩ := Option.map_eq_some_iff.mp hdec
+      change B₂.indDecor (.there (m.ρ.apply η)) = _
+      rw [decT, show (TWorld.pubAt Wt target).indDecor (m.ρ.apply η) = _ from m.decor η,
+        show Ws.indDecor η = some d₀ from h₀]
+      cases d₀
+      simp only [Option.map_some, indBlockDecorMapHead, IndBlockDecor.map,
+        Ctx.map_eq_mapHead, Ctx.mapHead_comp]
+      rw [show (m.ρ.liftSelf (.inductive ι)).comp
+          (Env.Prefix.step (E₁ := Ws.E) (entry := .inductive I) .refl).sigs.toHeadRen =
+          (Env.Prefix.step (E₁ := Wt.E) (entry := .inductive J) .refl).sigs.toHeadRen.comp m.ρ
+        from liftSelf_step m.ρ (.inductive ι)]
+      rfl
+  · intro i cell below atCell n within o rc read selected
+    have readHere : TreeDeclOperand source.cells root n := ⟨i, cell, below, atCell, within⟩
+    refine ⟨φ o, (resolveT _ _).2 ?_, coord selected⟩
+    rcases (resolveS _ _).mp read with ⟨s, isFamily, rfl⟩ | ⟨miss, inherited⟩
+    · exact .inl ⟨s, (fam n readHere s).mpr isFamily, (occ s).symm⟩
+    · exact .inr ⟨fun ⟨s, selected⟩ => miss ⟨s, (fam n readHere s).mp selected⟩,
+        h.resolve readHere inherited⟩
+  · intro i cell below atCell name within o rc read selected
+    have readHere : TreeSpelling source.cells root name := ⟨i, cell, below, atCell, within⟩
+    obtain ⟨fixed, binding⟩ := (supportS _ _).mp read
+    refine ⟨φ o, (supportT _ _).2 ⟨fixed, ?_⟩, coord selected⟩
+    rcases binding with ⟨s, isFamily, rfl⟩ | ⟨miss, inherited⟩
+    · exact .inl ⟨s, (spell name readHere s).mpr isFamily, (occ s).symm⟩
+    · exact .inr ⟨fun ⟨s, selected⟩ => miss ⟨s, (spell name readHere s).mp selected⟩,
+        h.support readHere inherited⟩
 
 end Leap.ModuleTheory
