@@ -20,7 +20,12 @@ theorem StoreInvAt.terms_grow (hF : NativeAuthorizedFrame) {rows : U32 → Optio
     (hxL : ArenaExtends t.u.levels t'.u.levels) (h : StoreInvAt t ev kn s) : StoreInvAt t' ev kn s := by
   intro en ht hev hctx hkn
   obtain ⟨G, hG⟩ := h { en with t := t } rfl hev hctx hkn
-  exact ⟨G, hG.mono_world (terms_grow_world hF hok hlw hE hE' hxN hxL ht hev hctx)⟩
+  have hfun : nbe.View.name (engineView en) = nbe.View.name (engineView { en with t := t }) := funext fun n => by
+    simp only [nbe.View.name, engineView, env.Environment.impl.names]
+  exact ⟨G, hG.mono_world (terms_grow_world hF hok hlw hE hE' hxN hxL ht hev hctx) fun n op _ h => by
+    simp only [engineWorld] at h ⊢
+    rw [hfun] at h
+    exact h⟩
 
 /-- The recursor records a block supplies. -/
 def suppliedRecs : inductive.BlockRecords → List inductive.Rec
@@ -85,23 +90,25 @@ runs before the metadata rows. -/
 theorem check_block_front (hRA : RecursorNamesAuthFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
-    {recursors : inductive.BlockRecords}
-    (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
+    {recursors : inductive.BlockRecords} (vf : VerifierFrame)
+    (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels) (hinstI : InstOK input.t)
     (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
-    (vf : VerifierFrame) (hinstI : InstOK input.t)
-    (hresI : KnownResolutions input.env synthetic.Context.LIVE kn) (hclosed : DeclsClosed input.t input.env)
-    (hvi : VerdictsOK input.t input.env synthetic.Context.LIVE input.checks.native) (hbase : PackageBaseVerdicts input)
-    (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
-    (hnp : header.np.val < 2 ^ 32)
+    (cached : CachedContextOK input) (hclosed : DeclsClosed input.t input.env)
+    (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
+    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok 0#usize)
+    (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
+    (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
+    (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header recursors = ok (.Ok (), out)) :
-    ∃ recorded : parse.Input,
-      parse.Input.record_check_verdicts input = ok recorded ∧
-      recorded = { input with t := recorded.t, checks := { input.checks with native := recorded.checks.native } } ∧
+    ∃ (recorded : parse.Input) (ctx : synthetic.Context),
+      parse.Input.record_package_verdicts input = ok recorded ∧ recorded.env = input.env ∧
       arenaCell recorded.t.scope.nodes = arenaCell input.t.scope.nodes ∧
       arenaCell recorded.t.u.levels = arenaCell input.t.u.levels ∧
       StoreOK recorded.t.u.levels recorded.t.scope ∧ LevelArenaWF recorded.t.u.levels ∧ InstOK recorded.t ∧
-      VerdictsOK recorded.t input.env synthetic.Context.LIVE recorded.checks.native ∧
+      EnvOK recorded.t input.env ctx rows ∧ VerdictsOK recorded.t input.env ctx recorded.checks.native ∧
+      HolderOK recorded.t input.env recorded.checks.verdict_known recorded.checks.native ∧ CachedContextOK recorded ∧
       inductive.check_block_closed recorded (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recursors = ok (.Ok ()) ∧
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (out4 : parse.Input)
       (decls : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (res : U32)
@@ -129,8 +136,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
         ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
       input3.t = recorded.t ∧ input3.checks = recorded.checks ∧ ArenaExtends input.env.names input3.env.names ∧
       EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
-      nbe.Known.new input3.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt recorded.t input3.env kn recorded.checks ∧
-      VerdictsOK recorded.t input3.env synthetic.Context.LIVE recorded.checks.native ∧
+      nbe.Known.new input3.env synthetic.Context.LIVE = ok kn ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) recursors = ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
       (∃ input1 : parse.Input, input1.t = recorded.t ∧ input1.env = input.env ∧ input1.checks = recorded.checks ∧
@@ -158,18 +164,22 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
         inductive.check_block_literals recorded s2 s3 recursors = ok (r, input1) ∧
         inductive.reserved_recursor_names input1 (alloc.vec.Vec.deref header.names) = ok (recnames, input3) := by
   have hRN := recursorNamesFrame_of hRA
+  obtain ⟨recorded, ctx, u, store, taken, ops, -, hr, capture, select, -, -, shape, -, clean, -, hokR, hlwR, hiR,
+    heC, hn, hl, hvC, holder, hcl, -⟩ :=
+    check_block_recorded vf hokI hlwI hinstI hEI cached hclosed unpacked idle localLen checks base h
+  obtain ⟨ushape, -⟩ := input_context_progress capture
+  have he : recorded.env = input.env := by rw [shape, ushape]
+  have heR : EnvOK recorded.t input.env synthetic.Context.LIVE rows :=
+    hEI.grow (fun i x hx => by rw [hn]; exact hx) hlwI.mem hlwR.mem (fun i x hx => by rw [hl]; exact hx)
   unfold inductive.check_block at h
-  obtain ⟨recorded, hr, h⟩ := bind_eq_ok h
-  obtain ⟨shape, hokR, hlwR, hiR, heR, hn, hl, hv⟩ :=
-    record_check_verdicts_frame vf hokI hlwI hinstI hEI hKI hresI hclosed hvi hbase hr
-  have he : recorded.env = input.env := by rw [shape]
-  have hsR := hstI.recorded shape hn hl hv
-  obtain ⟨r, hcl, h1⟩ := bind_eq_ok h
+  obtain ⟨recorded', hr', h⟩ := bind_eq_ok h
+  cases Result.ok_injective (hr'.symm.trans hr)
+  obtain ⟨r, -, h1⟩ := bind_eq_ok h
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h1)).1
   | Ok u0 =>
   cases u0
-  refine ⟨recorded, hr, shape, hn, hl, hokR, hlwR, hiR, hv, hcl, ?_⟩
+  refine ⟨recorded, ctx, hr, he, hn, hl, hokR, hlwR, hiR, heC, hvC, holder, clean, hcl, ?_⟩
   try simp only at h1
   obtain ⟨⟨r1, input1⟩, hlit, h2⟩ := bind_eq_ok h1
   try simp only [Aeneas.Std.uncurry_apply_pair] at h2
@@ -293,17 +303,13 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
   have hc3 : input3.checks = recorded.checks := by rw [hinp3]; exact hc1
   have hK3 : nbe.Known.new input3.env synthetic.Context.LIVE = ok kn := by
     rw [hKR, he1, he]; exact hKI
-  obtain ⟨hv3, hst3⟩ := StoreInvAt.recursor_names hRN hnt1 hrrn (by rw [ht1]; exact hokR)
-    (by rw [ht1]; exact hlwR) hE1 (by rw [ht1, he1, he, hc1]; exact hsR)
-    (by rw [ht1, he1, he, hc1]; exact hv)
-  rw [ht1, hc1] at hst3 hv3
   rw [vec_deref_val] at hlenR
   rw [he1, he] at hnx3
   rw [ht1] at hE3
   refine ⟨input3, recnames, input4, generated, recursive, reflexive, nested, result, index_levels, i, used,
-    hi0, hcI, hcC, fun rc hrc => ?_, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hv3, hgn,
+    hi0, hcI, hcC, fun rc hrc => ?_, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn,
     ⟨input1, ht1, he1.trans he, hc1, hrrn⟩, hnt3, hrecR, hused, fun hG => ?_, fun recs hE => ?_,
-    by rw [hinp3]; exact hd1.trans (by rw [shape]; exact DepFields.refl _), input1, _, _, _, hlit, hrrn⟩
+    by rw [hinp3]; exact hd1.trans (by rw [shape, ushape]; exact ⟨rfl, rfl, rfl, rfl⟩), input1, _, _, _, hlit, hrrn⟩
   · cases recursors with
     | Generated => cases hrc
     | Export rs =>
@@ -430,8 +436,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
         ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
       input3.t = recorded.t ∧ input3.checks = recorded.checks ∧ ArenaExtends input.env.names input3.env.names ∧
       EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
-      nbe.Known.new input3.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt recorded.t input3.env kn recorded.checks ∧
-      VerdictsOK recorded.t input3.env synthetic.Context.LIVE recorded.checks.native ∧
+      nbe.Known.new input3.env synthetic.Context.LIVE = ok kn ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) .Generated = ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
       (∃ input1 : parse.Input, input1.t = recorded.t ∧ input1.env = input.env ∧ input1.checks = recorded.checks ∧
@@ -457,11 +462,11 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
               = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) := by
   obtain ⟨recorded, hr, hshape, hn, hl, hokR, hlwR, hiR, hvR, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, -, hnd, htk,
-    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hv3, hgn, hrrn, hnt3, hrecR, hused, hG, -, hd3, -⟩ :=
+    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, hrrn, hnt3, hrecR, hused, hG, -, hd3, -⟩ :=
     check_block_front hRA hokI hlwI hEI hKI vf hinstI hresI hclosed hvi hbase hstI hntI hnp h
   obtain ⟨used1, input5, hu1, hinst, hval⟩ := hG rfl
   refine ⟨recorded, hr, hshape, hn, hl, hokR, hlwR, hiR, hvR, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, hcI, hcC, hnd, htk,
-    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hv3, hgn, hrrn, hnt3, hrecR, hd3,
+    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, hrrn, hnt3, hrecR, hd3,
     ⟨used1, input5, hinst, hval⟩, fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
   obtain ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hsafe⟩ :=
     block_tail_ok hbv hinst hval R hokR hlwR hinstR hER hres' hfsR
@@ -512,8 +517,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
         ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
       input3.t = recorded.t ∧ input3.checks = recorded.checks ∧ ArenaExtends input.env.names input3.env.names ∧
       EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
-      nbe.Known.new input3.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt recorded.t input3.env kn recorded.checks ∧
-      VerdictsOK recorded.t input3.env synthetic.Context.LIVE recorded.checks.native ∧
+      nbe.Known.new input3.env synthetic.Context.LIVE = ok kn ∧
       (nst1.mapping.val = [] → nested = 0#usize ∧
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
@@ -540,7 +544,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
               = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) := by
   obtain ⟨recorded, hr, _, hn, hl, hokR, hlwR, hiR, _, _, input3, recnames, input4, generated, recursive, reflexive, nested, result, index_levels, i,
-    hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hv3, hgn, -, hnt3, hrecR, -, -,
+    hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, -, hnt3, hrecR, -, -,
     htail⟩ := check_block_front_generated hRA hbv hokI hlwI hEI hKI vf hinstI hresI hclosed hvi hbase hstI hntI hnp h
   obtain ⟨nst, nst1, inp1', inp2, hnew, hrc, hflat⟩ := generate_nested_flat hgn
   refine ⟨recorded, hr, input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result, index_levels, i,

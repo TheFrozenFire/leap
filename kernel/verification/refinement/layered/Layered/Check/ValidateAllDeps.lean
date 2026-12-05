@@ -1,6 +1,6 @@
 import Layered.Check.NdjsonDeps
 import Layered.Check.NameScoping
-import Layered.Check.CheckBlock
+import Layered.Check.CheckBlockBasics
 
 /-!
 # Dependencies of the Validated Block (`inductive.rs:820-836`)

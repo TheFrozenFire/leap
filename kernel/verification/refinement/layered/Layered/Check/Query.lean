@@ -1,5 +1,5 @@
 import Layered.Check.Transaction
-import Layered.Check.CheckBlockNested
+import Layered.Check.CheckSoundness
 
 /-!
 # Queries (`parse/query.rs`)
@@ -16,6 +16,11 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refineme
 open Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
+
+/-- The static world is the world of every engine over its terms, environment, context and known constants. -/
+theorem worldOf_static (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (kn : nbe.Known) :
+    WorldOf t ev ctx kn (staticWorld t ev ctx kn) :=
+  fun _ ht hev hctx hkn => engineWorld_eq_staticWorld ht hev hctx hkn
 
 /-- `Terms::subst_many` with no values returns its term and keeps the terms. -/
 theorem subst_many_nil_eq {t t' : term.Terms} {e r : U32} {values : Slice U32} (hvs : values.val = [])
