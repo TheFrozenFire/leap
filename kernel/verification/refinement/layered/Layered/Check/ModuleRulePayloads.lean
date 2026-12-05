@@ -45,6 +45,7 @@ local macro "open_rule_bind " h:ident : tactic => `(tactic|
    try dsimp! only at $h:ident))
 
 set_option maxHeartbeats 600000 in
+-- The extracted rule reader represents early errors with nested sums.
 private theorem read_rule_loop (block : BlockReader) :
     ∀ number input reader group index unsafeFlag partialFlag params tyRef tag ty np ni nm nn k
       induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 returned,
@@ -134,11 +135,11 @@ decoded rules in the same order. -/
 theorem read_rule_payloads {block : BlockReader} {number : U32} {input : parse.Input} {reader tail : Reader}
     {group : parse.artifact.decls.Group} {index : Usize} {unsafeFlag partialFlag : Bool}
     {params : alloc.vec.Vec U32} {tyRef : parse.artifact.wire.Row} {tag : U8} {ty : U32}
-    {np ni nm nn count j : Usize} {k : Bool} {induct : U32} {rules installed : Rules}
+    {np ni nm nn np' ni' nm' nn' count j : Usize} {k k' : Bool} {induct induct' : U32} {rules installed : Rules}
     {s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 : Slice U8}
     (call : block.declaration_loop number input reader group index unsafeFlag partialFlag params tyRef tag
       ty np ni nm nn k induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 =
-      ok (.inr (tail, np, ni, nm, nn, installed, k, induct))) :
+      ok (.inr (tail, np', ni', nm', nn', installed, k', induct'))) :
     ∃ records : List (RuleRec × env.Rule),
       records.length = count.val - j.val ∧
       reads (readMany records.length readRule) (remainingBytes reader) (records.map Prod.fst) (remainingBytes tail) ∧

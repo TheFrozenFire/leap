@@ -475,14 +475,15 @@ theorem ReaderBinds.term_prefix {H : Type} {inst : parse.artifact.SectionHasher 
         pure ({hd with sparse}, names, levels, blocks))
         (bytes.val.map fun b => UInt8.ofNat b.val) (manifest, names, levels, directory)
         (remainingBytes call.replay.dirTail) ∧
+      directory.map (fun b => b.members.length) = call.replay.directory.sizes.val.map UScalar.val ∧
       reads (readVec 1 readTerm) (remainingBytes call.replay.dirTail) (terms.map Prod.fst)
         (remainingBytes call.replay.termsTail) ∧
       call.rows.terms.val = call.replay.dirRows.terms.val ++ terms.map Prod.snd ∧
       TermRowsRead call.replay.imported.deref call.replay.afterDir start call.replay.dirRows
         (alloc.vec.Vec.new Needs) base terms call.replay.afterTerms call.replay.termsTail
         call.rows call.replay.needs call.replay.literals := by
-  obtain ⟨manifest, names, levels, directory, prov, prefixRead⟩ := call.directory_prefix
+  obtain ⟨manifest, names, levels, directory, prov, prefixRead, counts⟩ := call.directory_prefix
   obtain ⟨terms, base, start, read, handles, trace⟩ := read_terms_decoded call.replay.readTerms
-  exact ⟨manifest, names, levels, directory, terms, base, start, prov, prefixRead, read, handles, trace⟩
+  exact ⟨manifest, names, levels, directory, terms, base, start, prov, prefixRead, counts, read, handles, trace⟩
 
 end Layered.Check.ModuleCodec

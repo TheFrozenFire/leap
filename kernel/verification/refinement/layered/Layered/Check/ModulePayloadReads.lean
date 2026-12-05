@@ -1,6 +1,7 @@
 import Layered.Check.ModuleDeclarationReads
 import Layered.Check.ModuleTermReads
 import Layered.Check.ModulePacked
+import Layered.Check.ModulePublicationCursor
 
 /-! # Declaration payload reads in section order -/
 
@@ -376,5 +377,134 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
   have packed := call.publish.packed_member_at (index := index) key addressAt
   exact ⟨localDirectoryMember.fields fields memberAt, key, display, generated, arity, block, addressAt,
     ⟨row, fetched, equality⟩, index, rfl, packed.1, packed.2.1⟩
+
+private theorem readMany_append_of_reads {α : Type} {parse : Leap.EndStatement.ModuleWire.Field α}
+    {m n : Nat} {xs ys : List α} {before middle tail : WireBytes}
+    (first : reads (readMany m parse) before xs middle)
+    (rest : reads (readMany n parse) middle ys tail) :
+    reads (readMany (m + n) parse) before (xs ++ ys) tail := by
+  induction m generalizing before xs with
+  | zero =>
+    simp only [reads, readMany, Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at first
+    obtain ⟨rfl, rfl⟩ := first
+    simpa using rest
+  | succ m ih =>
+    simp only [reads, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at first
+    cases take : parse before with
+    | none => simp [take] at first
+    | some element =>
+      rcases element with ⟨value, next⟩
+      cases decoded : readMany m parse next with
+      | none => simp [take, decoded] at first
+      | some content =>
+        rcases content with ⟨values, after⟩
+        simp only [take, decoded, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at first
+        obtain ⟨rfl, rfl⟩ := first
+        have following := ih (before := next) decoded
+        simp only [reads] at following
+        simp only [reads, Nat.succ_add, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
+          List.cons_append, take, following, Option.bind_some]
+
+theorem DeclarationReads.decoded {block input group start index reader declarations tail}
+    (trace : DeclarationReads block input group start index reader declarations tail) :
+    ∃ (records : List (PayloadRec × env.Decl)),
+      records.map Prod.snd = declarations ∧
+      reads (readMany declarations.length readPayload) (remainingBytes reader)
+        (records.map Prod.fst) (remainingBytes tail) := by
+  induction trace with
+  | nil => exact ⟨[], rfl, rfl⟩
+  | @cons _ _ _ _ row _ read _ ih =>
+    obtain ⟨record, here, _, _⟩ := declaration_payload_decoded read
+    obtain ⟨records, rows, following⟩ := ih
+    refine ⟨(record, row) :: records, by simp only [List.map_cons, rows], ?_⟩
+    simp only [reads] at here following
+    simp only [reads, List.length_cons, List.map_cons, readMany, Bind.bind, StateT.bind, Pure.pure,
+      StateT.pure, here, following, Option.bind_some]
+
+theorem PayloadBlocksRead.decoded {imports needs rows directory index block input reader declarations output tail}
+    (trace : PayloadBlocksRead imports needs rows directory index block input reader declarations output tail) :
+    ∃ (records : List (PayloadRec × env.Decl)),
+      records.map Prod.snd = declarations.flatten ∧
+      reads (readMany declarations.flatten.length readPayload) (remainingBytes reader)
+        (records.map Prod.fst) (remainingBytes tail) := by
+  induction trace with
+  | nil => exact ⟨[], rfl, rfl⟩
+  | cons _ _ _ _ readsAt _ publication _ ih =>
+    obtain ⟨records, rows, headRead⟩ := readsAt.decoded
+    obtain ⟨rest, restRows, restRead⟩ := ih
+    rw [block_publication_cursor publication] at restRead
+    exact ⟨records ++ rest, by simp only [List.map_append, rows, restRows, List.flatten_cons], by
+      simpa only [List.flatten_cons, List.length_append, List.map_append] using
+        readMany_append_of_reads headRead restRead⟩
+
+/-- Replay decodes all declaration payloads and reaches the actual end of the
+section, with the physical declaration paired to each wire record. -/
+theorem ReaderBinds.payload_decoded {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag) :
+    ∃ (records : List (PayloadRec × env.Decl)),
+      records.length = (call.replay.directory.sizes.val.map UScalar.val).sum ∧
+      reads (readMany records.length readPayload) (remainingBytes call.replay.termsTail)
+        (records.map Prod.fst) [] := by
+  obtain ⟨_, _, _, _, columns, _, _, _⟩ := call.directory_members
+  have lengths : call.replay.directory.sizes.val.length = call.replay.directory.groups.val.length := by
+    rw [columns.2.1, columns.1]
+    simp [emptyDirectory, alloc.vec.Vec.new, alloc.vec.Vec.from_val]
+  obtain ⟨_, blocks, trace⟩ := call.payload_calls
+  have counts := trace.sizes (by simpa using blocks) lengths
+  simp only [show (0#usize).val = 0 from rfl, List.drop_zero] at counts
+  obtain ⟨records, paired, decoded⟩ := trace.decoded
+  have len := congrArg List.length paired
+  simp only [List.length_map] at len
+  rw [← len, reader_end_fields call.replay.endReader] at decoded
+  refine ⟨records, ?_, decoded⟩
+  rw [len, List.length_flatten, counts]
+
+/-- The independent decoder accepts the exact bytes of a successful
+acquisition with the manifest, directory, terms and payloads read at their actual cursors. -/
+theorem ReaderBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag) :
+    ∃ records : SectionRecords, decodeSection (bytes.val.map fun b => UInt8.ofNat b.val) = some records := by
+  obtain ⟨manifest, names, levels, blocks, terms, _, _, _, preamble, counts, termsAt, _⟩ := call.term_prefix
+  obtain ⟨pairs, len, payloadAt⟩ := call.payload_decoded
+  have payloadLen : (blocks.map (fun b => b.members.length)).sum = pairs.length :=
+    (congrArg List.sum counts).trans len.symm
+  let input := bytes.val.map (fun b => UInt8.ofNat b.val)
+  refine ⟨⟨manifest, names, levels, blocks, terms.map Prod.fst, pairs.map Prod.fst⟩, ?_⟩
+  change decodeSection input = _
+  change reads _ input _ _ at preamble
+  simp only [reads, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at preamble
+  simp only [reads] at termsAt payloadAt
+  unfold decodeSection
+  cases headerRead : readManifestPrefix input with
+  | none => simp [headerRead] at preamble
+  | some headerPair =>
+    rcases headerPair with ⟨header, afterHeader⟩
+    cases sparseRead : readVec 36 readDependency afterHeader with
+    | none => simp [headerRead, sparseRead] at preamble
+    | some sparsePair =>
+      rcases sparsePair with ⟨sparse, afterRefs⟩
+      cases namesRead : readVec 1 readName afterRefs with
+      | none => simp [headerRead, sparseRead, namesRead] at preamble
+      | some namePair =>
+        rcases namePair with ⟨names', afterNames⟩
+        cases levelsRead : readVec 1 readLevel afterNames with
+        | none => simp [headerRead, sparseRead, namesRead, levelsRead] at preamble
+        | some levelPair =>
+          rcases levelPair with ⟨levels', afterLevels⟩
+          cases directoryRead : readVec 37 (readDirBlock header.tag) afterLevels with
+          | none => simp [headerRead, sparseRead, namesRead, levelsRead, directoryRead] at preamble
+          | some directoryPair =>
+            rcases directoryPair with ⟨blocks', afterBlocks⟩
+            have matched : (({ header with sparse }, names', levels', blocks'), afterBlocks) =
+                ((manifest, names, levels, blocks), remainingBytes call.replay.dirTail) := by
+              simpa [headerRead, sparseRead, namesRead, levelsRead, directoryRead] using preamble
+            obtain ⟨packEq, cursorEq⟩ := Prod.mk.inj matched
+            obtain ⟨manifestEq, namesEq, levelsEq, blocksEq⟩ := by simpa only [Prod.mk.injEq] using packEq
+            simp [sparseRead, namesRead, levelsRead, directoryRead, cursorEq, termsAt,
+              manifestEq, namesEq, levelsEq, blocksEq, payloadLen, payloadAt, guard]
 
 end Layered.Check.ModuleCodec
