@@ -197,6 +197,50 @@ theorem reader_end_fields {r : parse.artifact.wire.Reader}
       simpa [core.slice.Slice.is_empty, Slice.len] using hEmpty
     simp [remainingBytes, List.length_eq_zero_iff.mp hLength]
 
+theorem reader_flag_fields {r r' : parse.artifact.wire.Reader} {flag : Bool}
+    (h : parse.artifact.wire.Reader.flag r = ok (.Ok flag, r')) :
+    reads readFlag (remainingBytes r) flag (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.flag at h
+  obtain ⟨⟨field, tail⟩, hByte, h⟩ := bind_eq_ok h
+  cases field with
+  | Err _ => cases Result.ok_injective h
+  | Ok byte =>
+    have hRead := reader_byte_fields hByte
+    change readByte (remainingBytes r) = some (UInt8.ofNat byte.val, remainingBytes tail) at hRead
+    change (match byte with
+      | 0#uscalar => ok (core.result.Result.Ok false, tail)
+      | 1#uscalar => ok (core.result.Result.Ok true, tail)
+      | _ => _) = _ at h
+    simp only [reads, readFlag, Bind.bind, StateT.bind]
+    split at h
+    · obtain ⟨hFlag, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases core.result.Result.Ok.inj hFlag
+      rw [hRead]
+      rfl
+    · obtain ⟨hFlag, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases core.result.Result.Ok.inj hFlag
+      rw [hRead]
+      rfl
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+
+theorem reader_blob_fields {r r' : parse.artifact.wire.Reader} {field : Slice U8}
+    (h : parse.artifact.wire.Reader.blob r = ok (.Ok field, r')) :
+    reads (do let size ← readCount 1; takeBytes size)
+      (remainingBytes r) (field.val.map fun b => UInt8.ofNat b.val) (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.blob at h
+  obtain ⟨⟨size, tail⟩, hSize, h⟩ := bind_eq_ok h
+  cases size with
+  | Err _ => cases Result.ok_injective h
+  | Ok size =>
+    have hCount := reader_count_fields (by decide : 0 < (1#usize).val) hSize
+    have hBytes := reader_bytes_fields h
+    change readCount 1 (remainingBytes r) = some (size.val, remainingBytes tail) at hCount
+    change takeBytes size.val (remainingBytes tail) =
+      some (field.val.map fun b => UInt8.ofNat b.val, remainingBytes r') at hBytes
+    change (do let (size, tail) ← readCount 1 (remainingBytes r); takeBytes size tail) = _
+    simp [hCount, hBytes]
+
 theorem reader_row_fields {r r' : parse.artifact.wire.Reader} {v : parse.artifact.wire.Row}
     (h : parse.artifact.wire.Reader.row r = ok (.Ok v, r')) :
     reads readRawRow (remainingBytes r) (v.slot.val, v.index.val) (remainingBytes r') := by
