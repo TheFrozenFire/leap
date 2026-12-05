@@ -2046,7 +2046,7 @@ lean_rt::prim! {
             let _meter = super::meters::enter(super::meters::Kind::Environment);
             check_env(env)?;
             let module = rt.elab().module;
-            let name = native_name(&mut rt.host, module_name.raw());
+            let name = super::syntax::native_name_ref(&mut rt.host, module_name);
             Ok(unsafe { Obj::from_raw(match imported(rt, module)?.by_native_module.get(&name) {
                 Some(&k) => some(bx(k)),
                 None => bx(0),
@@ -2149,23 +2149,22 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> State {
 pub const K_THM_VAL: usize = 18;
 
 struct ThmValView {
-    fields: [O; 3],
+    fields: [Option<Ref<'static>>; 3],
     source: (u32, u32),
 }
 
-pub(super) fn thm_val_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R<O> {
-    let k = unsafe { external_data(o) };
-    let field = rt.host.exts.thm_val_views[k].fields.get(i).copied().ok_or_else(|| Trap(format!("TheoremVal field {i}")))?;
-    if !field.is_null() { return Ok(field); }
+pub(super) fn thm_val_field<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, i: usize) -> R<Ref<'static>> {
+    let Some((_, k)) = o.external_word() else { return trap("a lazy TheoremVal that is not an external object") };
+    let field = *rt.host.exts.thm_val_views[k].fields.get(i).ok_or_else(|| Trap(format!("TheoremVal field {i}")))?;
+    if let Some(field) = field { return Ok(field); }
     let (mod_idx, node_idx) = rt.host.exts.thm_val_views[k].source;
     let proof = {
         let m = &rt.elab().m;
         m.env().decode_lazy_expr(m.st_ref(), mod_idx, node_idx)
     };
-    let field = expr(&mut rt.host, proof).into_raw();
-    mark_persistent(field);
-    rt.host.exts.thm_val_views[k].fields[1] = field;
-    unsafe { set_external_field(o, 1, field) };
+    let field = expr(&mut rt.host, proof).persist();
+    rt.host.exts.thm_val_views[k].fields[1] = Some(field);
+    o.record_external_field(1, field);
     Ok(field)
 }
 
@@ -2219,18 +2218,13 @@ fn encode_constant_terms<C: Core>(h: &mut H<C>, c: &Const, ty: Obj, value: Optio
             Some(v) => (2, Obj::ctor(0, [cv, v, all1(h)], 0)),
             None => {
                 let source = thm_val.source().expect("lazy theorem proof source");
-                let (cv, all) = (cv.into_raw(), all1(h).into_raw());
-                mark_persistent(cv);
-                mark_persistent(all);
+                let (cv, all) = (cv.persist(), all1(h).persist());
                 let k = h.exts.thm_val_views.len();
-                h.exts.thm_val_views.push(ThmValView { fields: [cv, std::ptr::null_mut(), all], source });
-                let o = unsafe { alloc_external_fields(K_THM_VAL, k, 0) };
-                mark_persistent(o);
-                unsafe {
-                    set_external_field(o, 0, cv);
-                    set_external_field(o, 2, all);
-                }
-                (2, State(o).into_obj())
+                h.exts.thm_val_views.push(ThmValView { fields: [Some(cv), None, Some(all)], source });
+                let o = Obj::external_fields(K_THM_VAL, k, 0).persist();
+                o.record_external_field(0, cv);
+                o.record_external_field(2, all);
+                (2, o.to_owned())
             }
         },
         Kind::Opaque { .. } => {
@@ -3841,7 +3835,7 @@ lean_rt::prim! {
 fn original_kind_active<C: Core>(rt: &mut Rt<H<C>>, env_arg: Obj, name: Obj) -> R<u64> {
     let env = env_arg.borrow().raw();
     check_env(super::boundary::lent(env))?;
-    let n = native_name(&mut rt.host, name.borrow().raw());
+    let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
     let consts = env_constants(super::boundary::lent(env));
     if let Some(visible) = retired_constant(rt, consts, n, exporting(super::boundary::lent(env))) {
         let original = visible.and_then(|_| retired_constant(rt, consts, n, false).flatten());
@@ -8327,18 +8321,18 @@ fn list_elems(mut l: Ref<'_>) -> Vec<Ref<'_>> {
 }
 
 fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Option<InductDecl>> {
-    let lparams: Vec<Name> = list_elems(d.field(0)).into_iter().map(|n| native_name(&mut rt.host, n.raw())).collect();
+    let lparams: Vec<Name> = list_elems(d.field(0)).into_iter().map(|n| super::syntax::native_name_ref(&mut rt.host, n)).collect();
     let Ok(nparams) = super::nat(d.field(1).raw(), "inductive parameter count out of range") else {
         return Ok(None);
     };
     let unsafe_ = d.scalar_field::<u8>(3, 0) != 0;
     let mut types = Vec::new();
     for t in list_elems(d.field(2)) {
-        let name = native_name(&mut rt.host, t.field(0).raw());
+        let name = super::syntax::native_name_ref(&mut rt.host, t.field(0));
         let ty = super::handles::to_expr(&mut rt.host, t.field(1))?;
         let mut ctors = Vec::new();
         for k in list_elems(t.field(2)) {
-            let cn = native_name(&mut rt.host, k.field(0).raw());
+            let cn = super::syntax::native_name_ref(&mut rt.host, k.field(0));
             ctors.push((cn, super::handles::to_expr(&mut rt.host, k.field(1))?));
         }
         types.push((name, ty, ctors));
@@ -8622,12 +8616,10 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
         // A `mutualDefnDecl` lists `DefinitionVal`s, the others hold their value in field 0.
         let (t, v) = if mutual { (1, x.field(0)) } else { (d.obj_tag(), d.field(0)) };
         // An imported theorem read lazily (`K_THM_VAL`) has its fields through `thm_val_field`.
-        // SAFETY: an external object's kind word.
-        let lazy_thm = t == 2 && v.is_external() && unsafe { external_kind(v.raw()) } == K_THM_VAL;
-        // SAFETY: `thm_val_field`'s fields are persistent.
-        let thm_field = |rt: &mut Rt<H<C>>, i: usize| -> R<Ref<'static>> { Ok(unsafe { Ref::from_raw(thm_val_field(rt, v.raw(), i)?) }) };
+        let lazy_thm = t == 2 && v.external_word().is_some_and(|(kind, _)| kind == K_THM_VAL);
+        let thm_field = |rt: &mut Rt<H<C>>, i: usize| thm_val_field(rt, v, i);
         let cv = if lazy_thm { thm_field(rt, 0)? } else { v.field(0) };
-        let name = native_name(&mut rt.host, cv.field(0).raw());
+        let name = super::syntax::native_name_ref(&mut rt.host, cv.field(0));
         // SAFETY: a `ConstantVal`'s universe parameters, a `List Name`.
         let lparams = super::scopes::names_of(&mut rt.host, unsafe { cv.field(1).cast() });
         let ty = super::handles::to_expr(&mut rt.host, cv.field(2))?;
@@ -9270,7 +9262,7 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: Ref<'_>, opts: O, trus
         }
         let flag = |k: usize| import.scalar_field::<u8>(1, k) != 0;
         let (all, exported, meta) = (flag(0), flag(1), flag(2));
-        list.push((native_name(&mut rt.host, module.raw()), exported, all, meta));
+        list.push((super::syntax::native_name_ref(&mut rt.host, module), exported, all, meta));
     }
     // As Lean's `withImporting` runs the import: with the importing flag set, and the initializers' permission
     // (`enableInitializersExecution`) used up, whatever the import's outcome.

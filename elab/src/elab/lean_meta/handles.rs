@@ -1108,7 +1108,7 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
     }
     // A lazy imported `TheoremVal`, its proof value made on first projection.
     if k == super::env::K_THM_VAL {
-        return super::env::thm_val_field(rt, o.raw(), i);
+        return super::env::thm_val_field(rt, o, i).map(|f| f.raw());
     }
     // A collection of `Environment.asyncConstsMap`, materialized.
     if k == super::env::K_ASYNC_CONSTS {

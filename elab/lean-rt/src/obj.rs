@@ -1304,6 +1304,12 @@ impl Obj {
         // SAFETY: an external object owning nothing, so nothing to finalize.
         unsafe { Obj::from_raw(alloc_external(kind, data)) }
     }
+    /// An `EXTERNAL_FIELDS` external object of the host's kind `kind` and word `data`, standing for a constructor of tag
+    /// `tag` whose fields it records ([`Ref::record_external_field`]).
+    pub fn external_fields(kind: usize, data: usize, tag: usize) -> Obj {
+        // SAFETY: an external object with no fields recorded yet.
+        unsafe { Obj::from_raw(alloc_external_fields(kind, data, tag)) }
+    }
     /// A completed task of `value`, owned by the runtime `owner`.
     pub fn completed_task(value: Obj, owner: usize) -> Obj {
         // SAFETY: the task takes over the value's reference.
@@ -1617,6 +1623,12 @@ impl<'a> Ref<'a> {
             let v = *((self.0 as *const u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *const O);
             (!v.is_null()).then_some(Ref(v, std::marker::PhantomData))
         }
+    }
+    /// Record `v`, a persistent object, as field `i` of the `EXTERNAL_FIELDS` external object `self` (no-op for
+    /// another object).
+    pub fn record_external_field(self, i: usize, v: Ref<'static>) {
+        // SAFETY: `set_external_field` checks the object's kind; `v` is never freed.
+        unsafe { set_external_field(self.0, i, v.0) }
     }
     /// The result of a task, `None` while it is pending: a completed task keeps its result as long as it lives.
     #[inline(always)]
