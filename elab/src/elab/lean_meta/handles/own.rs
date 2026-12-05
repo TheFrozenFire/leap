@@ -287,20 +287,22 @@ impl Objects {
     /// An earlier import fold may be usable as an immutable predecessor. Raw import
     /// caches also hold transient results, so use the predecessor only with a certificate.
     pub(crate) fn copy_import<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<Obj> {
-        self.copy_certified_delta(rt, root, previous)
+        self.copy_certified_delta(rt, root, previous.addr())
     }
 
     /// The value written into a cell that outlives its invocation, after the cell's `previous` value. A value the
     /// cell kept without converting it (written before the cell escaped) can hold local handles, so the previous
     /// value is a predecessor only with a certificate.
-    pub(crate) fn copy_cell<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<Obj> {
+    pub(crate) fn copy_cell<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: usize) -> R<Obj> {
         self.copy_certified_delta(rt, root, previous)
     }
 
-    fn copy_certified_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<Obj> {
-        let previous = previous.raw();
-        let previous = if self.published.contains(&previous) { previous } else { bx(0) };
-        self.copy_delta(rt, root, unsafe { Ref::from_raw(previous) }).map(|(value, _)| value)
+    /// [`Objects::copy_delta`] from the value at address `previous` when the index of published values holds it.
+    fn copy_certified_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: usize) -> R<Obj> {
+        let previous = previous as O;
+        // SAFETY: the index holds a reference to each of its values.
+        let previous = if self.published.contains(&previous) { unsafe { Ref::from_raw(previous) } } else { Ref::scalar(0) };
+        self.copy_delta(rt, root, previous).map(|(value, _)| value)
     }
 
     fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {

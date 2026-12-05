@@ -503,7 +503,7 @@ impl<C: Core> Host for MetaHost<C> {
         rt.elab().print_console(&String::from_utf8_lossy(b));
         Ok(())
     }
-    fn retain_cell_value(rt: &mut Rt<Self>, value: O, previous: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value, previous) }
+    fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, previous: usize) -> lean_rt::interp::R<Obj> { env::retain_cell_value(rt, value, previous) }
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         let o = unsafe { Ref::from_raw(o) };
         if let Some(built) = simp::trie::lazy::value(rt, o)? { return Ok(built.into_raw()); }
