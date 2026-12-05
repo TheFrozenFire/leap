@@ -249,7 +249,162 @@ theorem sliceEq_eq {T : Type} [DecidableEq T] (cmp : core.cmp.PartialEq T T)
     simp only [Bool.false_eq, decide_eq_false_iff_not]
     intro e; exact hlen (by rw [e])
 
-example : ∀ x y : U8, core.cmp.PartialEqU8.eq x y = ok (decide (x = y)) := by
-  intro x y; rfl
+theorem partialEqU8_eq (x y : U8) : core.cmp.PartialEqU8.eq x y = ok (decide (x = y)) := rfl
+
+/-- A slice's comparison with a byte array. -/
+@[step] theorem ne_array_spec (val : Slice U8) {N : Usize} (a : Array U8 N) :
+    core.cmp.impls.PartialEqShared.ne (Kernel.Slice.Insts.CoreCmpPartialEqArray N core.cmp.PartialEqU8)
+      val a ⦃ b => b = decide (val.val ≠ a.val) ⦄ := by
+  simp only [core.cmp.impls.PartialEqShared.ne, Kernel.Slice.Insts.CoreCmpPartialEqArray,
+    Slice.Insts.CoreCmpPartialEqArray.ne, Shared0Slice.Insts.CoreCmpPartialEqArray.ne,
+    sliceEq_eq _ partialEqU8_eq, bind_ok, WP.spec_ok]
+  simp
+
+/-- The byte view of a list of bytes. -/
+def u8s (l : List U8) : List UInt8 := l.map fun x => UInt8.ofNat x.val
+
+theorem u8s_inj {l1 l2 : List U8} : u8s l1 = u8s l2 ↔ l1 = l2 := by
+  constructor
+  · intro h
+    apply List.map_injective_iff.mpr _ h
+    intro x y hxy
+    have hx := x.hBounds; have hy := y.hBounds
+    have : x.val = y.val := by
+      have := congrArg UInt8.toNat hxy
+      simpa [UInt8.toNat_ofNat, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hy] using this
+    exact UScalar.eq_of_val_eq this
+  · rintro rfl; rfl
+
+theorem except_ok_bind {ε α β : Type} (a : α) (f : α → Except ε β) :
+    (Except.ok a >>= f) = f a := rfl
+
+theorem except_error_bind {ε α β : Type} (e : ε) (f : α → Except ε β) :
+    (Except.error e >>= f) = Except.error e := rfl
+
+theorem magic_eq : u8s Kernel.flat.MAGIC.val = magic := by
+  unfold Kernel.flat.MAGIC; rfl
+
+theorem hash_eq : u8s Kernel.flat.HASH.val = hashId := by
+  unfold Kernel.flat.HASH; rfl
+
+theorem bytesAt_ok (all : Slice U8) {pos len : Nat} (h : pos + len ≤ all.val.length) {s : Slice U8}
+    (hs : s.val = all.val.slice pos (pos + len)) :
+    bytesAt (bytesOf all) pos len = some (u8s s.val) := by
+  rw [bytesAt_bytesOf, if_pos h, hs]; rfl
+
+theorem bne_val {ty : UScalarTy} (x y : UScalar ty) : (x != y) = true ↔ x.val ≠ y.val := by
+  rw [bne_iff_ne, Ne, Ne, UScalar.eq_equiv]
+
+theorem version_val : Kernel.flat.VERSION.val = version := by
+  unfold Kernel.flat.VERSION; rfl
+
+/-! ### The agreement -/
+
+/-- The format a load checks against: the build's ABI fingerprint, the expected source identity
+and the target's pointer-sized bounds. -/
+def formatOf (source : U64 × U64) (fp : U64) : ImageFormat :=
+  ⟨fp.val, (source.1.val, source.2.val), Usize.max, Isize.max.toNat, false⟩
+
+/-- The error branch of `loadDirectory` each rejection of `read_directory` is. -/
+def rejectionError : Kernel.flat.Rejection → LoadError
+  | .Eof => .eof
+  | .Format => .format
+  | .HashOrAbi => .hashAbi
+  | .Identity => .identity
+  | .DeclarationCount => .countRange
+  | .Size => .sizeMismatch
+  | .SectionSize => .overflow
+  | .Directory => .directory
+  | .SectionOffset => .overflow
+  | .SectionBounds => .bounds
+  | .SectionCount => .countRange
+  | .Counts => .counts
+  | .HintIndex => .hints
+  | .TableCapacity => .capacity
+
+/-- A layout is a directory's: its declaration count, and each section's byte range. -/
+def LayoutOf (l : Kernel.flat.Layout) (d : Directory) : Prop :=
+  l.count.val = d.count ∧ d.counts.length = sectionCount ∧ d.offsets.length = sectionCount ∧
+    ∀ i < sectionCount, l.starts.val[i]!.val = d.offsets[i]! ∧
+      l.ends.val[i]!.val = d.offsets[i]! + d.counts[i]! * widths[i]!
+
+/-- What `read_directory` returns is what `loadDirectory` gives. -/
+def Agrees : core.result.Result Kernel.flat.Layout Kernel.flat.Rejection →
+    Except LoadError Directory → Prop
+  | .Ok l, .ok d => LayoutOf l d
+  | .Err e, .error e' => rejectionError e = e'
+  | _, _ => False
+
+theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
+    (w64 : System.Platform.numBits = 64) :
+    Kernel.flat.read_directory all source fp ⦃ r =>
+      Agrees r (loadDirectory (formatOf source fp) (bytesOf all)) ⦄ := by
+  unfold Kernel.flat.read_directory
+  step as ⟨file_len, hfl⟩
+  step as ⟨r0, p0, h0⟩
+  split
+  · rename_i val
+    split at h0
+    swap; · cases h0
+    rename_i hle0
+    obtain ⟨s0, hs0, hsv0, hp0⟩ := h0
+    cases hs0
+    have hb0 := bytesAt_ok all hle0 hsv0
+    step as ⟨b, hb⟩
+    split
+    · simp only [WP.spec_ok]
+      rename_i hbt
+      have hne : u8s val.val ≠ magic := by
+        rw [← magic_eq, Ne, u8s_inj]; simpa [hbt] using hb.symm
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hne, ne_eq, not_false_eq_true, ↓reduceIte,
+        except_error_bind]
+      rfl
+    rename_i hbf
+    have hmg : u8s val.val = magic := by
+      rw [← magic_eq, u8s_inj]; simpa [hbf] using hb.symm
+    -- the version word
+    step as ⟨r1, p1, h1⟩
+    rw [hp0] at h1
+    split
+    swap
+    · rename_i e
+      split at h1
+      · obtain ⟨_, hc, -⟩ := h1; cases hc
+      rename_i hl1
+      cases h1
+      simp only [WP.spec_ok]
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte,
+        readWord, Nat.reduceAdd, hl1, except_error_bind]
+      rfl
+    rename_i val1
+    split at h1
+    swap; · cases h1
+    rename_i w1 hl1
+    obtain ⟨v1, hv1, hval1, hp1⟩ := h1
+    cases hv1
+    split
+    · rename_i hne
+      simp only [WP.spec_ok]
+      rw [bne_val, version_val, hval1] at hne
+      unfold loadDirectory
+      simp only [readBytes, hb0, except_ok_bind, hmg, ne_eq, not_true_eq_false, ↓reduceIte,
+        readWord, Nat.reduceAdd, hl1, hne, not_false_eq_true, except_error_bind]
+      rfl
+    rename_i hver
+    rw [bne_val, version_val, hval1, not_not] at hver
+    sorry
+  · rename_i e
+    split at h0
+    · obtain ⟨s, hs, -⟩ := h0; cases hs
+    rename_i h0'
+    cases h0
+    simp only [WP.spec_ok]
+    have hb : bytesAt (bytesOf all) 0 8 = none := by
+      rw [bytesAt_bytesOf, if_neg h0']
+    unfold loadDirectory
+    simp only [readBytes, hb]
+    rfl
 
 end Leap.Image
