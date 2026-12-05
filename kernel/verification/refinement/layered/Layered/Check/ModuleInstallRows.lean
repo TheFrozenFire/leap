@@ -346,7 +346,7 @@ theorem ReaderBinds.replayed_rows {H : Type} {inst : parse.artifact.SectionHashe
       declarations.flatten.map (·.name) = call.rows.declarations.val ∧
       EnvRows call.replayed.env (installedByKey declarations.flatten effective) ∧
       moduleViewFields call.replayed.views = moduleViewFields call.opened.views := by
-  obtain ⟨_, _, decoded, _, _, _, trace, keyOrder, _, _⟩ := call.reserved_payload_keys
+  obtain ⟨_, _, decoded, _, _, _, trace, keyOrder, _, _, _, _⟩ := call.reserved_payload_keys
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
   obtain ⟨installed, saved⟩ :=
     trace.rows_frame (openedRows.kept prepared.1.1) (keyOrder.symm ▸ distinct)
@@ -356,7 +356,7 @@ private theorem replace_saved_row (arc : ArcGetMutLaw)
     {before after : env.Environment} {rows : U32 → Option env.Decl} {row : env.Decl}
     (envRows : EnvRows before rows)
     (replaced : env.Environment.replace_view_declaration before row = ok after) :
-    EnvRows after (Function.update rows row.name (some row)) := by
+    EnvRows after (Function.update rows row.name (some row)) ∧ after.name_keys = before.name_keys := by
   unfold env.Environment.replace_view_declaration at replaced
   obtain ⟨_, _, replaced⟩ := bind_eq_ok replaced
   obtain ⟨_, _, replaced⟩ := bind_eq_ok replaced
@@ -366,8 +366,8 @@ private theorem replace_saved_row (arc : ArcGetMutLaw)
   obtain ⟨newMap, updated, replaced⟩ := bind_eq_ok replaced
   cases Result.ok_injective replaced
   obtain ⟨rfl, written⟩ := arc_exclusive_mut_ok arc opened
-  refine ⟨fun key => ?_, fun key decl found => ?_, fun _ _ absent => ?_, fun _ _ absent => ?_,
-    fun _ _ absent => ?_, fun _ _ absent => ?_, fun _ _ absent => ?_⟩
+  refine ⟨⟨fun key => ?_, fun key decl found => ?_, fun _ _ absent => ?_, fun _ _ absent => ?_,
+    fun _ _ absent => ?_, fun _ _ absent => ?_, fun _ _ absent => ?_⟩, rfl⟩
   · change lookupDeclInMap (back newMap) key = _
     rw [written]
     unfold lookupDeclInMap
@@ -512,7 +512,7 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
                 have selectedAt : effective row.name = some row := by simpa only [atName] using atKey
                 have extended := frame.push (masked := masked) selectedAt partialAt atName.symm rfl
                 exact ih remaining { views with partial_definitions := saved } next _ _ _ call
-                  (replace_saved_row arc rows replaced)
+                  (replace_saved_row arc rows replaced).1
                   (by simpa only [Leap.Refinement.Models.vec_push_val pushed, alloc.sync.Arc.new, masked] using extended)
               · obtain ⟨_, _, call⟩ := bind_eq_ok call
                 cases Result.ok_injective call
@@ -759,32 +759,30 @@ private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     (envRows : EnvRows before rows)
     (restored : parse.views.ModuleViews.restore_partial_definitions_loop ⟨saved⟩ before = ok after) :
     EnvRows after (saved.foldl (fun (map : U32 → Option env.Decl) row =>
-      Function.update map row.name (some row)) rows) := by
+      Function.update map row.name (some row)) rows) ∧ after.name_keys = before.name_keys := by
   induction saved generalizing before rows with
   | nil =>
     rw [parse.views.ModuleViews.restore_partial_definitions_loop.eq_def] at restored
     simp only [alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next,
       StdModel.drainIterator, StdModel.drainNext, bind_ok] at restored
     cases Result.ok_injective restored
-    exact envRows
+    exact ⟨envRows, rfl⟩
   | cons row rest ih =>
     rw [parse.views.ModuleViews.restore_partial_definitions_loop.eq_def] at restored
     simp only [alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next,
       StdModel.drainIterator, StdModel.drainNext, bind_ok] at restored
     obtain ⟨next, replaced, iterated⟩ := bind_eq_ok restored
-    exact ih (replace_saved_row arc envRows replaced) iterated
+    obtain ⟨inserted, keys⟩ := replace_saved_row arc envRows replaced
+    obtain ⟨final, kept⟩ := ih inserted iterated
+    exact ⟨final, kept.trans keys⟩
 
-/-- Restoring the active masks preserves the newly installed rows and restores
-the exact predecessor map at every key outside their domain. -/
-theorem restore_installed_rows (arc : ArcGetMutLaw)
-    {views afterViews : parse.views.ModuleViews}
-    {preEnv afterEnv : env.Environment} {prior effective : U32 → Option env.Decl} {declarations : List env.Decl}
-    (envRows : EnvRows preEnv (installedByKey declarations effective))
-    (fresh : ∀ row ∈ declarations, prior row.name = none)
-    (saved : ∀ copy ∈ views.partial_definitions.val, prior copy.name = some copy)
-    (unmasked : ∀ key, (∀ copy ∈ views.partial_definitions.val, copy.name ≠ key) → effective key = prior key)
-    (restored : parse.views.ModuleViews.restore_partial_definitions views preEnv = ok (afterViews, afterEnv)) :
-    EnvRows afterEnv (installedByKey declarations prior) := by
+/-- The mask restoration replaces exactly the saved keys, in drain order. -/
+theorem restore_partial_rows (arc : ArcGetMutLaw)
+    {views afterViews : parse.views.ModuleViews} {before after : env.Environment}
+    {rows : U32 → Option env.Decl} (table : EnvRows before rows)
+    (restored : parse.views.ModuleViews.restore_partial_definitions views before = ok (afterViews, after)) :
+    EnvRows after (installedByKey views.partial_definitions.val.reverse rows) ∧
+      after.name_keys = before.name_keys := by
   unfold parse.views.ModuleViews.restore_partial_definitions at restored
   obtain ⟨⟨iter, drained⟩, drainedAt, restored⟩ := bind_eq_ok restored
   have iterAt : iter = ⟨views.partial_definitions.val⟩ := by
@@ -797,8 +795,22 @@ theorem restore_installed_rows (arc : ArcGetMutLaw)
     · simp at drainedAt
   obtain ⟨final, loop, restored⟩ := bind_eq_ok restored
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective restored)
-  have readback := restore_rows_loop arc _ envRows (iterAt ▸ loop)
+  obtain ⟨readback, keys⟩ := restore_rows_loop arc _ table (iterAt ▸ loop)
   rw [installedByKey_reverse_fold] at readback
+  exact ⟨readback, keys⟩
+
+/-- Restoring the active masks preserves the newly installed rows and restores
+the exact predecessor map at every key outside their domain. -/
+theorem restore_installed_rows (arc : ArcGetMutLaw)
+    {views afterViews : parse.views.ModuleViews}
+    {preEnv afterEnv : env.Environment} {prior effective : U32 → Option env.Decl} {declarations : List env.Decl}
+    (envRows : EnvRows preEnv (installedByKey declarations effective))
+    (fresh : ∀ row ∈ declarations, prior row.name = none)
+    (saved : ∀ copy ∈ views.partial_definitions.val, prior copy.name = some copy)
+    (unmasked : ∀ key, (∀ copy ∈ views.partial_definitions.val, copy.name ≠ key) → effective key = prior key)
+    (restored : parse.views.ModuleViews.restore_partial_definitions views preEnv = ok (afterViews, afterEnv)) :
+    EnvRows afterEnv (installedByKey declarations prior) := by
+  have readback := (restore_partial_rows arc envRows restored).1
   have mapEq : installedByKey views.partial_definitions.val.reverse (installedByKey declarations effective) =
       installedByKey declarations prior := by
     funext key

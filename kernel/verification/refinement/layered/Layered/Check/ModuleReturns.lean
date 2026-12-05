@@ -3,6 +3,7 @@ import Layered.Check.ModuleCommit
 import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleSectionWrites
 import Layered.Session.Spelling
+import Layered.Session.Flush
 
 /-! # Artifact bind and decoder witnesses at returned calls -/
 
@@ -10,6 +11,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Leap.Refinement.Fixpoint
 open Leap.EndStatement ModuleWire
+open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Session
 
 namespace Layered.Check.ModuleCodec
 
@@ -79,6 +81,102 @@ theorem WriterBinds.decoderInputs_of_registry {H : Type} {inst : parse.artifact.
   rw [call.inner_registry mapErrOk index] at selected
   exact registry index entry selected
 
+private theorem finish_success_frame {before after : parse.Input}
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
+    (inst : InstOK before.t) (names : FlushNameTablesOK before.env)
+    (call : parse.Input.finish before = Result.ok (.Ok (), after)) :
+    SettleFrame before after ∧ FlushNameTablesOK after.env := by
+  obtain ⟨mid, verdict, frame, nameTables, mapped, envAt, viewsAt, rootAt, fingerprintsAt⟩ :=
+    finish_pre arc store levels inst names call
+  obtain rfl := mapErrOk _ _ _ mapped
+  rw [mapErr _] at mapped
+  have termAt := (Prod.mk.inj (Result.ok_injective mapped)).2.symm
+  refine ⟨⟨viewsAt.trans frame.views, rootAt.trans frame.root, fingerprintsAt.trans frame.fingerprints,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  · rw [termAt]; exact frame.store
+  · rw [termAt]; exact frame.levels
+  · rw [termAt]; exact frame.inst
+  · rw [termAt]; exact frame.nodes
+  · rw [termAt]; exact frame.levelCells
+  · rw [termAt]; exact frame.map
+  · rw [envAt]; exact frame.env
+  · rw [envAt]; exact frame.cache
+  · rw [envAt]; exact frame.namesWF
+  · rw [envAt]; exact frame.keysWF
+  · rw [envAt]; exact nameTables
+
+private theorem flush_success_frame {before after : parse.Input}
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
+    (inst : InstOK before.t) (names : FlushNameTablesOK before.env)
+    (call : parse.Input.flush before = Result.ok (.Ok (), after)) :
+    SettleFrame before after := by
+  obtain ⟨_, _, _, _, _, _, _, _, first, second, finish₁, dispatch, finish₂⟩ := flush_ok mapErrOk call
+  obtain ⟨frame₁, names₁⟩ := finish_success_frame arc mapErr mapErrOk store levels inst names finish₁
+  rcases dispatch with ⟨_, rfl⟩ | ⟨_, budget, _, sent⟩
+  · exact frame₁.trans (finish_success_frame arc mapErr mapErrOk frame₁.store frame₁.levels frame₁.inst names₁ finish₂).1
+  · obtain ⟨frameS, namesS⟩ := submit_jobs_frame arc
+      (a := {first with transaction_failed := true}) (b := {second with transaction_failed := true})
+      frame₁.store frame₁.levels frame₁.inst names₁ sent
+    have combined : SettleFrame first second :=
+      ⟨frameS.views, frameS.root, frameS.fingerprints, frameS.store, frameS.levels, frameS.inst, frameS.nodes,
+        frameS.levelCells, frameS.map, frameS.env, frameS.cache, frameS.namesWF, frameS.keysWF⟩
+    exact frame₁.trans (combined.trans
+      (finish_success_frame arc mapErr mapErrOk combined.store combined.levels combined.inst namesS finish₂).1)
+
+/-- The writer's local decoding premises follow from the physical entry
+invariants and the actual inner checkpoint return. -/
+theorem WriterBinds.decoderInputs_of_ready {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
+    (names : NameKeysOK before.env) (ready : ArtifactsReady before)
+    (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
+    (intern : InstOK before.t) : call.DecoderInputs := by
+  obtain ⟨flushed, flush, keys, rowAt⟩ := call.inner_rows arc mapErrOk table
+  let moved := {before with views := {before.views with installed_blocks := call.emptied}}
+  have frame := flush_success_frame (before := moved) arc mapErr mapErrOk store levels intern names.tables.flush flush
+  have cells : arenaCell call.closed.env.name_keys = arenaCell before.env.name_keys := by
+    rw [keys]
+    exact arenaCell_agree names.tables.2.1 frame.keysWF frame.env.2.2.2.2.2.2.2
+  have texts : NameTextsDecode call.closed.env := by
+    intro source parent component read
+    unfold env.Environment.name_key at read
+    simp only [lift, bind_ok] at read
+    rw [keys] at read
+    have found := arena_index_cell frame.keysWF read
+    have cast : (UScalar.cast .Usize source).val = source.val := by scalar_tac
+    rw [cast, ← keys, cells] at found
+    exact names.utf8 _ _ _ found
+  refine ⟨texts, ready.registry, ?_, ?_, ?_⟩
+  · intro key entry selected
+    rw [call.inner_registry mapErrOk key] at selected
+    exact ready.registry key entry selected
+  · intro key row native text found kind decoding
+    rcases rowAt key row found with installed | ⟨saved, _⟩
+    · exact ready.quotients key row native text installed kind decoding
+    · obtain ⟨_, _, defKind⟩ := ready.savedDefinitions row saved
+      rw [defKind] at kind
+      cases kind
+  · intro members present digest e e' d p d' p' written
+    rw [call.blocks_at] at present
+    apply directoryGuards_of_pendingGroup written
+    intro key row group first selected classification
+    have shape := ready.groups members present key
+      (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using first)
+    rcases rowAt key row selected with read | ⟨saved, same⟩
+    · simpa only [alloc.vec.Vec.deref, Slice.from_val] using shape.2 row group read classification
+    · exact (shape.1 row saved same).elim
+
 /-- Independently decode the product and recover the syntax operands at
 their producing encoder calls. -/
 theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -92,7 +190,8 @@ theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
       SyntaxSourcesAt call.closed call.rows records ∧
       ManifestDependenciesWritten arg arg.toolchain tag call.imports records.manifest ∧
       DirectoryAddresses records.directory call.addresses.val ∧
-      List.Forall₂ (PayloadSourceAt call.closed) call.rows.declarations.val records.payload := by
+      List.Forall₂ (PayloadSourceAt call.closed) call.rows.declarations.val records.payload ∧
+      List.Forall₂ (fun members => DirectoryBlockWritten call.closed members.val) call.blocks.val records.directory := by
   obtain ⟨order, _, assembly⟩ := call.section_assembly
   obtain ⟨texts, direct, sparse, canonical, guards⟩ := inputs
   have textAt : ∀ encoder : Encoder, encoder.input = call.closed → EncoderTextsDecode encoder := by
@@ -173,7 +272,7 @@ theorem WriterBinds.decoded_payload_at {H : Type} {inst : parse.artifact.Section
     (decoded : decodeSection (bytesAtReturn product.bytes) = some records)
     {i : Nat} {record : PayloadRec} (selected : records.payload[i]? = some record) :
     ∃ key, call.rows.declarations.val[i]? = some key ∧ PayloadSourceAt call.closed key record := by
-  obtain ⟨observed, read, _, _, _, _, _, fields⟩ := call.decoded_section moduleName inputs
+  obtain ⟨observed, read, _, _, _, _, _, fields, _⟩ := call.decoded_section moduleName inputs
   have same := Option.some.inj (read.symm.trans decoded)
   exact source_at fields (same.symm ▸ selected)
 
@@ -371,8 +470,38 @@ theorem writer_tables_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   exact ⟨before, after, pair, module, sec, atPre, atPost, pairAt, argAt, bytes, digest, call,
     call.tables_at arc mapErr mapErrOk (marks w.value.pair pair pairAt), call.section_assembly.1⟩
 
-/-- The independent decoder, source operands and registry tables refer to
-one successful commit and the same packed declaration order. -/
+/-- The actual public product, its inner close and the independently decoded
+fields of the byte stream. -/
+structure WriterAt {LaterOp : Type → Type} {b : BuildIdentity}
+    (I : ArtifactInterpretation b) {p : EndPrefix LaterOp} (w : Product p) where
+  before : parse.Input
+  after : parse.Input
+  pair : parse.artifact.ModuleCheckpoint
+  module : parse.artifact.Module
+  product : parse.artifact.Section
+  source : w.before = some before
+  returned : w.after = some after
+  owns : p[w.event].pre.pairs w.value.pair = some pair
+  argument : w.value.arg.AtABI module
+  publishes : parse.Input.ensure_publishes before = .ok (.Ok ())
+  bytes : w.value.bytes = bytesAtReturn product.bytes
+  digest : w.value.digest = digestAtReturn product.hash
+  bind : WriterBinds I.dictionary I.hasher before after pair module (abiProvenance w.value.tag) product
+  records : SectionRecords
+  decoded : decodeSection w.value.bytes = some records
+  manifestName : records.manifest.name = w.value.arg.name
+  provenance : records.manifest.tag = w.value.tag
+  dependencies : ManifestDependenciesWritten module module.toolchain (abiProvenance w.value.tag) bind.imports
+    records.manifest
+  syntaxFields : SyntaxSourcesAt bind.closed bind.rows records
+  payload : List.Forall₂ (PayloadSourceAt bind.closed) bind.rows.declarations.val records.payload
+  directory : List.Forall₂ (fun members => DirectoryBlockWritten bind.closed members.val) bind.blocks.val records.directory
+  addresses : DirectoryAddresses records.directory bind.addresses.val
+  registry : InstalledTablesAt after module.index bind.rows bind.addresses
+  localOrder : bind.rows.declarations.val = bind.blocks.val.flatMap (fun block => block.val)
+
+/-- The decoder premises compose with the observed publication and packed
+registry witnesses at the same returned call. -/
 theorem writer_fields_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
@@ -383,29 +512,38 @@ theorem writer_fields_at_return {LaterOp : Type → Type} {b : BuildIdentity}
       p[w.event].pre.pairs w.value.pair = some pair → w.value.arg.AtABI module →
       w.value.bytes = bytesAtReturn sec.bytes → w.value.digest = digestAtReturn sec.hash →
       ∀ call : WriterBinds I.dictionary I.hasher before after pair module (abiProvenance w.value.tag) sec,
-        call.DecoderInputs) :
-    ∃ before after pair module sec,
-      w.before = some before ∧ w.after = some after ∧
-      p[w.event].pre.pairs w.value.pair = some pair ∧ w.value.arg.AtABI module ∧
-      w.value.bytes = bytesAtReturn sec.bytes ∧ w.value.digest = digestAtReturn sec.hash ∧
-      ∃ (call : WriterBinds I.dictionary I.hasher before after pair module (abiProvenance w.value.tag) sec)
-        (records : SectionRecords),
-        decodeSection w.value.bytes = some records ∧
-        records.manifest.name = w.value.arg.name ∧ records.manifest.tag = w.value.tag ∧
-        ManifestDependenciesWritten module module.toolchain (abiProvenance w.value.tag) call.imports
-          records.manifest ∧
-        SyntaxSourcesAt call.closed call.rows records ∧
-        List.Forall₂ (PayloadSourceAt call.closed) call.rows.declarations.val records.payload ∧
-        DirectoryAddresses records.directory call.addresses.val ∧
-        InstalledTablesAt after module.index call.rows call.addresses ∧
-        call.rows.declarations.val = call.blocks.val.flatMap (fun block => block.val) := by
-  obtain ⟨_, _, _, _, _, pre, post, pairAt, argAt, bytes, digest, call, registry, ordered⟩ :=
-    writer_tables_at_return run w arc mapErr mapErrOk
-  obtain ⟨records, decoded, nameAt, tagAt, syntaxFields, dependencies, directory, payload⟩ :=
+        call.DecoderInputs) : Nonempty (WriterAt I w) := by
+  obtain ⟨before, after, pair, module, sec, pre, post, pairAt, argAt, guard, bytes, digest, ⟨call⟩⟩ :=
+    writer_binds_at_return run w
+  have marks := (pair_marks_prefix run).2 p[w.event] (List.getElem_mem (h := w.event.isLt))
+  have registry := call.tables_at arc mapErr mapErrOk (marks w.value.pair pair pairAt)
+  obtain ⟨records, decoded, nameAt, tagAt, syntaxFields, dependencies, directory, payload, directoryFields⟩ :=
     call.decoded_section (module_arg_name_decodes argAt) (inputs pre post pairAt argAt bytes digest call)
   have tagEq : provenanceView (abiProvenance w.value.tag) = w.value.tag := by cases w.value.tag <;> rfl
-  exact ⟨_, _, _, _, _, pre, post, pairAt, argAt, bytes, digest, call, records, bytes.symm ▸ decoded, nameAt,
-    tagAt.trans tagEq, dependencies, syntaxFields, payload, directory, registry, ordered⟩
+  exact ⟨⟨before, after, pair, module, sec, pre, post, pairAt, argAt, guard, bytes, digest, call, records,
+    bytes.symm ▸ decoded, nameAt, tagAt.trans tagEq, dependencies, syntaxFields, payload, directoryFields,
+    directory, registry, call.section_assembly.1⟩⟩
+
+/-- The physical entry facts consumed by the successful writer's local
+decoder proof. These are projections of the reachable receiver. -/
+structure WriterEntryReady (input : parse.Input) : Prop where
+  rows : ∃ rows, EnvRows input.env rows
+  names : NameKeysOK input.env
+  artifacts : ArtifactsReady input
+  store : StoreOK input.t.u.levels input.t.scope
+  levels : LevelArenaWF input.t.u.levels
+  inst : InstOK input.t
+
+theorem writer_at_return_of_ready {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (reachable : ∀ before, w.before = some before → WriterEntryReady before) : Nonempty (WriterAt I w) := by
+  apply writer_fields_at_return run w arc mapErr mapErrOk
+  intro before _ _ _ _ pre _ _ _ _ _ call
+  obtain ⟨⟨rows, table⟩, names, artifacts, store, levels, inst⟩ := reachable before pre
+  exact call.decoderInputs_of_ready arc mapErr mapErrOk table names artifacts store levels inst
 
 /-- A successful acquisition retains the rows installed by its actual payload
 and the registry tables at its returned receiver. -/
@@ -441,7 +579,7 @@ theorem receiver_rows_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     reader_binds_at_return run a
   obtain ⟨declarations, trace, names, installed, packed⟩ :=
     call.committed_rows arc mapErr mapErrOk (table before atPre) (unmasked before atPre)
-  obtain ⟨records, decoded, provenance, _, _, _, _, _, _, _, layout, directory, aligned, columns, distinct, fields⟩ :=
+  obtain ⟨records, decoded, provenance, _, _, _, _, _, _, _, layout, directory, aligned, columns, distinct, fields, _⟩ :=
     call.decoded_section
   refine ⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, call, declarations,
     records, layout, by simpa only [abiBytes_roundtrip] using decoded, provenance.trans tagAt.symm,

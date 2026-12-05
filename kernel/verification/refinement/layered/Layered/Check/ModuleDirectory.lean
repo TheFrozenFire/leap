@@ -985,7 +985,9 @@ theorem ReaderBinds.directory_prefix {H : Type} {inst : parse.artifact.SectionHa
       (layout.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
       (∀ b ∈ layout, ∀ member ∈ b.placed,
         DirectoryMemberFields call.replay.tables call.replay.imported.deref member) ∧
-      StructuralReadsAt call.replay.initialRows call.replay.tables call.replay.imported.deref names levels := by
+      StructuralReadsAt call.replay.initialRows call.replay.tables call.replay.imported.deref names levels ∧
+      reads (readVec 37 (readDirBlock (provenanceView tag))) (remainingBytes call.replay.tablesTail)
+        (layout.map DirectoryBlockRead.record) (remainingBytes call.replay.dirTail) := by
   obtain ⟨manifest, _, manifestRead, _, _, provenance, _⟩ := call.manifest_fields
   obtain ⟨names, levels, _, namesRead, levelsRead, structural⟩ := read_tables_decoded call.replay.readTables
   obtain ⟨layout, directoryRead, _, aligned, columns, distinct, fields, _⟩ := directory_placement call.replay.readDirectory
@@ -995,7 +997,7 @@ theorem ReaderBinds.directory_prefix {H : Type} {inst : parse.artifact.SectionHa
     simp only [emptyDirectory, alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append,
       List.map_map, DirectoryBlockRead.record, Function.comp_def, blocks]
     exact List.map_congr_left (fun b present => (aligned b present).1)
-  refine ⟨manifest, names, levels, layout, provenance, ?_, counts, aligned, columns, distinct, fields, structural⟩
+  refine ⟨manifest, names, levels, layout, provenance, ?_, counts, aligned, columns, distinct, fields, structural, directoryRead⟩
   let input := bytes.val.map fun b => UInt8.ofNat b.val
   have inputAt : bytes.val.map (fun b => UInt8.ofNat b.val) = input := rfl
   simp only [reads, Bind.bind, StateT.bind, Pure.pure, StateT.pure, inputAt] at manifestRead ⊢

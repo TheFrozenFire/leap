@@ -1,5 +1,5 @@
 import Layered.Check.ModuleCodec
-import Layered.Check.ModuleScope
+import Layered.Check.ModuleArtifactReady
 
 /-! # Declaration operands at the section encoder -/
 
@@ -92,11 +92,6 @@ theorem encoder_section_declaration_frame {e e' : parse.artifact.arena.Encoder} 
   | some old =>
     obtain ⟨_, rfl⟩ := encoder_declaration_hit selected call
     rfl
-
-/-- The module names stored in the installed registry are UTF-8. -/
-def RegistryNamesDecode (input : parse.Input) : Prop :=
-  ∀ index entry, moduleMapGet input.views.artifacts index = ok (some entry) →
-    ∃ spelling, Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some spelling
 
 /-- Each sparse entry added by a declaration operand is the installed
 dependency selected by that operand at the encoder's source input. -/

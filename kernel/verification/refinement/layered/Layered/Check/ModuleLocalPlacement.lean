@@ -58,7 +58,7 @@ theorem ReaderBinds.local_placement {H : Type} {inst : parse.artifact.SectionHas
         localDirectoryMember sectionId blocks left = some (leftOrdinal, leftMember) →
         localDirectoryMember sectionId blocks right = some (rightOrdinal, rightMember) →
         leftMember.key = rightMember.key → left = right) := by
-  obtain ⟨sectionId, blocks, _, sectionAt, directory, aligned, _, _, fresh, reserved⟩ :=
+  obtain ⟨sectionId, blocks, _, sectionAt, directory, aligned, _, _, _, _, fresh, reserved⟩ :=
     call.reserved_payload_keys
   obtain ⟨declarations, _, names, installed, packed⟩ := call.committed_rows arc mapErr mapErrOk table unmasked
   have distinct := names.symm ▸ call.replay.payload_prefix_fresh.2

@@ -187,12 +187,6 @@ private theorem name_output {before after : Writer} {input output : Encoder}
   obtain ⟨_, records, bytes, _, _, writerAt, parsed⟩ := write_payload_names call
   exact ⟨records, bytes, writerAt, parsed⟩
 
-def quotientText : QuotKind → String
-  | .type => "type"
-  | .ctor => "ctor"
-  | .lift => "lift"
-  | .ind => "ind"
-
 /-- A successful payload write emits both flags, the ordered parameter
 operands and the materialized type reference before its kind and identity. -/
 theorem write_declaration_header {encoder final : Encoder} {writer output : Writer} {row : env.Decl}
@@ -733,13 +727,6 @@ theorem WriterBinds.payload_member_at {H : Type} {inst : parse.artifact.SectionH
   obtain ⟨packedKey, packedAddress, _⟩ := call.publish.packed_member_at keyAt addressAt
   exact ⟨blockIndex, memberIndex, members, addr, row, input, output, writer, tail, blockAt, memberAt,
     flattened, addressAt, ordinal, packedKey, packedAddress, found, text⟩
-
-/-- The quotient spelling of each declaration available to the writer is the
-one certified by its catalogue. -/
-def CanonicalQuotPayloads (input : parse.Input) : Prop :=
-  ∀ key row native text, env.Environment.get input.env key = ok (.Ok row) →
-    row.kind = .Quot native → alloc.string.String.as_str native = ok text →
-    ∃ q, Leap.EndStatement.strToUTF8? text = some (quotientText q)
 
 /-- An emitted payload is bound to the committed row and its exact write. -/
 def PayloadSourceAt (input : parse.Input) (key : U32) (record : PayloadRec) : Prop :=

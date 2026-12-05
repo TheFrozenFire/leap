@@ -368,6 +368,8 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
         call.replay.directory 0#usize 0#usize call.replay.afterTerms call.replay.termsTail
         declarations call.replayed call.replay.finalTail ∧
       declarations.flatten.map (·.name) = call.rows.declarations.val ∧
+      declarations.map List.length = blocks.map (fun b => b.size.val) ∧
+      call.rows.declarations.val = blocks.flatMap (fun b => b.placed.map (·.key)) ∧
       (blocks.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
       ∀ address ordinal member,
         localDirectoryMember sectionId blocks address = some (ordinal, member) →
@@ -420,7 +422,7 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
     simp only [show (0#usize).val = 0 from rfl, Nat.zero_add,
       List.getElem?_eq_getElem inDirectory] at nameAt
     simpa only [List.getElem_map] using (Option.some.inj nameAt).symm
-  refine ⟨sectionId, blocks, declarations, sectionAt, read, aligned, trace, keyOrder, fresh, ?_⟩
+  refine ⟨sectionId, blocks, declarations, sectionAt, read, aligned, trace, keyOrder, decodedSizes, keyColumn, fresh, ?_⟩
   intro address ordinal member memberAt
   obtain ⟨key, display, generated, arity, block, _⟩ := columns.localMember memberAt
   rw [tableEmpty, List.length_nil, Nat.zero_add] at key
@@ -520,17 +522,19 @@ theorem ReaderBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
           DirectoryMembersAligned layout ∧
           DirectoryColumns emptyDirectory call.replay.directory call.replay.tables call.replay.dirRows layout ∧
           (layout.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
-          ∀ b ∈ layout, ∀ member ∈ b.placed,
-            DirectoryMemberFields call.replay.tables call.replay.imported.deref member := by
+          (∀ b ∈ layout, ∀ member ∈ b.placed,
+            DirectoryMemberFields call.replay.tables call.replay.imported.deref member) ∧
+          reads (readVec 37 (readDirBlock (provenanceView tag))) (remainingBytes call.replay.tablesTail)
+            (layout.map DirectoryBlockRead.record) (remainingBytes call.replay.dirTail) := by
   obtain ⟨manifest, names, levels, layout, terms, base, start, tagAt, preamble, counts, aligned, columns,
-    distinct, fields, termsAt, handles, trace, structural⟩ := call.term_prefix
+    distinct, fields, termsAt, handles, trace, structural, dirAt⟩ := call.term_prefix
   let blocks := layout.map DirectoryBlockRead.record
   obtain ⟨pairs, len, payloadAt⟩ := call.payload_decoded
   have payloadLen : (blocks.map (fun b => b.members.length)).sum = pairs.length :=
     (congrArg List.sum counts).trans len.symm
   let input := bytes.val.map (fun b => UInt8.ofNat b.val)
   refine ⟨⟨manifest, names, levels, blocks, terms.map Prod.fst, pairs.map Prod.fst⟩,
-    ?_, tagAt, terms, base, start, rfl, handles, trace, structural, layout, rfl, aligned, columns, distinct, fields⟩
+    ?_, tagAt, terms, base, start, rfl, handles, trace, structural, layout, rfl, aligned, columns, distinct, fields, dirAt⟩
   change decodeSection input = _
   change reads _ input _ _ at preamble
   simp only [reads, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at preamble

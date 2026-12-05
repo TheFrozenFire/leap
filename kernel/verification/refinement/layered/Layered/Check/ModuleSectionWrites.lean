@@ -112,11 +112,12 @@ private theorem BlockWrites.counted_directory {H : Type} {inst : parse.artifact.
     ∃ fields : List DirBlock,
       (fields.map (fun b => b.members.length)).sum = (blocks.val.flatMap (fun b => b.val)).length ∧
       DirectoryAddresses fields outputAddresses.val ∧
-      FieldOutput header outDir (readVec 37 (readDirBlock tag)) fields := by
-  obtain ⟨bytes, fields, out, order, size, readback, added, addressesAt, placed⟩ :=
+      FieldOutput header outDir (readVec 37 (readDirBlock tag)) fields ∧
+      List.Forall₂ (fun members => DirectoryBlockWritten input members.val) blocks.val fields := by
+  obtain ⟨bytes, fields, out, order, size, readback, ⟨added, addressesAt, placed⟩, matched⟩ :=
     writes.directory_decoded guards
   simp only [alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append] at addressesAt
-  refine ⟨fields, ?_, addressesAt.symm ▸ placed, ?_⟩
+  refine ⟨fields, ?_, addressesAt.symm ▸ placed, ?_, matched⟩
   · rw [order, List.length_flatMap]
   · exact counted_output (field := fun n => readMany n (readDirBlock tag)) (emitted := bytes) (by decide)
       count (by simpa only [Slice.len_val, Slice.length, Nat.mul_comm] using size) out
@@ -162,7 +163,8 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
       SyntaxSourcesAt input rows records ∧
       ManifestDependenciesWritten module toolchain tag imports records.manifest ∧
       DirectoryAddresses records.directory addresses.val ∧
-      List.Forall₂ (PayloadSourceAt input) (blocks.val.flatMap (·.val)) records.payload := by
+      List.Forall₂ (PayloadSourceAt input) (blocks.val.flatMap (·.val)) records.payload ∧
+      List.Forall₂ (fun members => DirectoryBlockWritten input members.val) blocks.val records.directory := by
   obtain ⟨_, initial, encoder, header, directoryStart, directory, payload, _, _, started, empty,
     counted, writes, _, buffers⟩ := assembly
   have headerEmpty := writer_empty empty
@@ -171,7 +173,7 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   obtain ⟨_, _, ⟨nameKeys, nameOrder, nameOutput⟩, ⟨levelPairs, levelOrder, flagOrder, levelOutput⟩,
     ⟨termKeys, terms, termBytes, termOrder, termAt, termWidth, termSources, termOutput⟩, sparseEntries⟩ :=
     writes.table_growth canonical mode (text initial inputAt)
-  obtain ⟨fields, fieldCount, directoryAddresses, directoryOutput⟩ := writes.counted_directory counted guards
+  obtain ⟨fields, fieldCount, directoryAddresses, directoryOutput, directoryFields⟩ := writes.counted_directory counted guards
   obtain ⟨pairs, payloadBytes, _, payloadAt, payloadSources, readPayloads⟩ := writes.payload_decoded canonical
 
   obtain ⟨writtenManifest, nameWord, levelWord, termWord, manifestAt, namesAt, levelsAt, termsAt, bytesAt, _⟩ :=
@@ -239,7 +241,7 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   simp only [reads] at first references nameRecords levelRecords directoryRecords termRecords
   refine ⟨⟨{ manifest with sparse }, names, levels, fields, terms, pairs.map Prod.fst⟩, ?_, nameAt, tagAt,
     ⟨namesMatch, levelsMatch, termsMatch⟩, ⟨toolchainAt, directAt, _, _, _, manifestAt, sparseAt⟩,
-    directoryAddresses, payloadSources⟩
+    directoryAddresses, payloadSources, directoryFields⟩
   change readVec 36 readDependency manifestTail = _ at references
   change readVec 1 readName sparseTail = _ at nameRecords
   change readVec 1 readLevel nameTail = _ at levelRecords
