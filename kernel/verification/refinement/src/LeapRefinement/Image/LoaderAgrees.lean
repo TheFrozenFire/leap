@@ -1814,21 +1814,62 @@ theorem runs_sections (mapped : _root_.flat.Mapped) :
         _root_.flat.Mapped.Insts.CoreCloneClone.clone]) (runs_sections mapped xs ys (by simpa using h))
   | [], _ :: _, h | _ :: _, [], h => by simp at h
 
+/-- A loaded image is a directory's: its declaration count, and each section the backing's byte
+range the directory gives it. -/
+def ImageOf (mapped : _root_.flat.Mapped) :
+    core.result.Result (alloc.sync.Arc Kernel.flat.Image) core.io.error.Error →
+      Except LoadError Directory → Prop
+  | .Ok img, .ok d => img.count.val = d.count ∧ img.sections.val.length = sectionCount ∧
+      ∀ i < sectionCount, ∃ range : core.ops.range.Range Usize,
+        img.sections.val[i]? = some (Kernel.flat.Data.Loaded mapped range) ∧
+          range.start.val = d.offsets[i]! ∧ range.end.val = d.offsets[i]! + d.counts[i]! * widths[i]!
+  | .Err _, .error _ => True
+  | _, _ => False
+
 /-- `Image::from_mapped` over a backing observed 8-byte aligned. -/
 theorem from_mapped_spec (mapped : _root_.flat.Mapped) (source : U64 × U64) (all : Slice U8)
     (hobs : _root_.flat.observe mapped = ok (all, true)) (w64 : System.Platform.numBits = 64) :
     Kernel.flat.Image.from_mapped mapped source ⦃ r =>
-      match r, loadDirectory (formatOf source 0xe2346fa2450b3248#u64) (bytesOf all) with
-      | .Ok img, .ok d => img.count.val = d.count ∧ img.sections.val.length = sectionCount ∧
-          ∀ i < sectionCount, ∃ range : core.ops.range.Range Usize,
-            img.sections.val[i]? = some (Kernel.flat.Data.Loaded mapped range) ∧ range.start.val = d.offsets[i]! ∧
-              range.end.val = d.offsets[i]! + d.counts[i]! * widths[i]!
-      | .Err _, .error _ => True
-      | _, _ => False ⦄ := by
+      ImageOf mapped r (loadDirectory (formatOf source 0xe2346fa2450b3248#u64) (bytesOf all)) ⦄ := by
   unfold Kernel.flat.Image.from_mapped
   rw [hobs]
   simp only [bind_ok, uncurry_apply_pair, ↓reduceIte, fingerprint_eq]
   step with read_directory_spec all source _ w64 as ⟨r, hr⟩
-  done
+  rcases hl : loadDirectory (formatOf source 0xe2346fa2450b3248#u64) (bytesOf all) with e' | d <;>
+    rw [hl] at hr <;> rcases r with l | e <;> simp only [Agrees] at hr
+  · -- a rejection
+    simp only [core.result.Result.map_err_err,
+      Kernel.flat.Rejection.into_io.Insts.CoreOpsFunctionFnOnceTupleRejectionError,
+      Kernel.flat.Rejection.into_io.Insts.CoreOpsFunctionFnOnceTupleRejectionError.call_once]
+    cases e <;> simp [_root_.flat.Rejection.into_io, _root_.flat.bad, WP.spec_ok, ImageOf]
+  · -- an acceptance
+    obtain ⟨hcount, hcl, hol, hrange⟩ := hr
+    have hs : l.starts.val.length = l.ends.val.length := by
+      rw [l.starts.property, l.ends.property]
+    simp only [core.result.Result.map_err_ok, bind_ok,
+      Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter,
+      core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+      core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.map,
+      core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map,
+      core.iter.traits.iterator.Iterator.collect.default,
+      alloc.vec.FromIteratorVec.from_iter,
+      core.iter.traits.collect.IntoIterator.Blanket.into_iter,
+      iterToList_of_runs (runs_sections mapped _ _ hs), List.reverse_nil, List.nil_append, lift]
+    have h17s : l.starts.val.length = 17 := l.starts.property
+    have h17e : l.ends.val.length = 17 := l.ends.property
+    have hlen : (List.zipWith (fun s e => Kernel.flat.Data.Loaded mapped ⟨s, e⟩) l.starts.val
+        l.ends.val).length = 17 := by simp [h17s, h17e]
+    have hmax : (List.zipWith (fun s e => Kernel.flat.Data.Loaded mapped ⟨s, e⟩) l.starts.val
+        l.ends.val).length ≤ Usize.max := by rw [hlen]; scalar_tac
+    rw [dite_eq_left hmax]
+    simp only [bind_ok, WP.spec_ok, ImageOf, alloc.sync.Arc.new]
+    refine ⟨hcount, ?_, fun i hi => ?_⟩
+    · simp only [alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val, hlen]; rfl
+    have hi17 : i < 17 := by simpa [sectionCount] using hi
+    obtain ⟨hst, hen⟩ := hrange i hi
+    refine ⟨⟨l.starts.val[i]!, l.ends.val[i]!⟩, ?_, hst, hen⟩
+    simp [alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val, List.getElem?_zipWith, List.getElem!_eq_getElem?_getD,
+      List.getElem?_eq_getElem (by omega : i < l.starts.val.length),
+      List.getElem?_eq_getElem (by omega : i < l.ends.val.length)]
 
 end Leap.Image
