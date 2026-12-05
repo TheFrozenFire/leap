@@ -93,6 +93,13 @@ structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
 
+theorem ViewsIdle.congr {inp inp' : parse.Input} {k : Nat} (h : ViewsIdle inp k) (hv : inp'.views = inp.views)
+    (hr : inp'.root = inp.root) : ViewsIdle inp' k := by
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12⟩ := h
+  exact ⟨by rw [hr]; exact v1, by rw [hv]; exact v2, by rw [hv]; exact v3, by rw [hv]; exact v4,
+    by rw [hv]; exact v5, by rw [hv]; exact v6, by rw [hv]; exact v7, by rw [hv]; exact v8, by rw [hv]; exact v9,
+    by rw [hv]; exact v10, by rw [hv]; exact v11, by rw [hv]; exact v12⟩
+
 /-- Every cached fingerprint is the specified structural fingerprint at the input. -/
 structure FingerprintCacheOK (inp : parse.Input) : Prop where
   names : ∀ n h, fxGetU32 inp.fingerprints.names n = some h → SpecFpName (arenaCell inp.env.name_keys) n h.val
@@ -186,11 +193,8 @@ theorem InputCore.congr {inp inp' : parse.Input} {rows : U32 → Option env.Decl
     unfold InputUnpacked at h7 ⊢
     rw [he, ht]
     exact h7
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, h8, ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12⟩, -⟩ := h
-  refine ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [ht]; exact h4,
-    by rw [ht]; exact h5, by rw [ht]; exact h6, hu, by rw [he, ht]; exact h8, ⟨by rw [hr]; exact v1,
-    by rw [hv]; exact v2, by rw [hv]; exact v3, by rw [hv]; exact v4, by rw [hv]; exact v5,
-    by rw [hv]; exact v6, by rw [hv]; exact v7, by rw [hv]; exact v8, by rw [hv]; exact v9,
-    by rw [hv]; exact v10, by rw [hv]; exact v11, by rw [hv]; exact v12⟩, hfp⟩
+  obtain ⟨h1, h2, h3, h4, h5, h6, -, h8, hvi, -⟩ := h
+  exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [ht]; exact h4,
+    by rw [ht]; exact h5, by rw [ht]; exact h6, hu, by rw [he, ht]; exact h8, hvi.congr hv hr, hfp⟩
 
 end Layered.Session

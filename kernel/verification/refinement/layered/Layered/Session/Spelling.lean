@@ -10,7 +10,7 @@ A fixed spelling has only nonempty ASCII components without a dot or a number si
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refinement.Fixpoint
-open Leap.Refinement.Terms Layered.Terms Layered.Check
+open Leap.Refinement.Terms Layered.Terms Layered.Check Layered.Nbe
 
 namespace Layered.Session
 
@@ -51,20 +51,29 @@ theorem sbv_ascii {s : String} (ha : ∀ c ∈ s.toList, c.toNat < 128) : sbv s 
   simp only [List.utf8Encode, List.toList_data_toByteArray]
   exact utf8_ascii_map _ ha
 
+theorem sbv_eq_encode (s : String) : sbv s = (s.toList.flatMap String.utf8EncodeChar).map UInt8.toNat := by
+  unfold sbv
+  rw [byteArray_toList, ← String.utf8Encode_toList]
+  simp only [List.utf8Encode, List.toList_data_toByteArray]
+
 theorem sbv_singleton_ascii {c : Char} (h : c.toNat < 128) : sbv (String.singleton c) = [c.toNat] := by
   rw [sbv_ascii (by simpa using h)]
   simp
 
 /-- `strToUTF8?` reads exactly the text whose bytes it decodes. -/
 theorem strToUTF8_bytes {s : Str} {str : String} (h : strToUTF8? s = some str) : bv s = sbv str := by
-  unfold strToUTF8? at h
-  unfold String.fromUTF8? at h
+  unfold strToUTF8? String.fromUTF8? at h
   split at h
   · cases h
-    simp only [sbv, String.fromUTF8_eq_ofByteArray, bv, byteArray_toList, List.map_map]
-    change _ = (Array.map (fun b => b.val.toUInt8) s.val.toArray).toList.map UInt8.toNat
-    simp only [Array.toList_map, List.map_map, List.toList_toArray]
-    exact List.map_congr_left fun b _ => by simp [UScalar.val]
+    unfold sbv bv
+    rw [String.fromUTF8_eq_ofByteArray, byteArray_toList]
+    change _ = (Array.map (fun b : U8 => b.val.toUInt8) s.val.toArray).toList.map UInt8.toNat
+    rw [Array.toList_map, List.toList_toArray, List.map_map]
+    refine List.map_congr_left fun b _ => ?_
+    change b.val = b.val.toUInt8.toNat
+    have := b.hBounds
+    simp only [Nat.toUInt8, UScalarTy.U8_numBits_eq] at *
+    exact (UInt8.toNat_ofNat_of_lt' (by have : UInt8.size = 256 := rfl; omega)).symm
   · cases h
 
 /-- Two texts that decode to the same string are equal. -/
@@ -80,7 +89,7 @@ theorem strToUTF8_of_bytes {s : Str} {str : String} (h : bv s = sbv str) : strTo
   have hb : ByteArray.mk (s.val.toArray.map fun b => b.val.toUInt8) = str.toByteArray := by
     apply ByteArray.ext
     apply Array.ext'
-    simp only [Array.toList_map, List.toList_toArray]
+    simp only [Array.toList_map]
     have h' := congrArg (List.map (fun n : Nat => n.toUInt8)) h
     simp only [bv, sbv, List.map_map, byteArray_toList] at h'
     refine (List.map_congr_left fun b _ => ?_).trans (h'.trans ?_)
@@ -123,7 +132,7 @@ theorem needs_escape_loop_nodot :
           scalar_tac
         have hi4v : i4.val = i.val + 1 := by
           rw [← Result.ok_injective hi4]
-          exact Leap.Refinement.Models.usize_wrapping_succ_val i (by scalar_tac) (by scalar_tac)
+          exact Leap.Refinement.Models.usize_wrapping_succ_val i hlen b.property
         rcases Nat.lt_or_ge i.val j with hlt | hle
         · exact ih _ _ _ _ h hout j hj (by omega)
         · have hji : j = i.val := by omega
@@ -194,10 +203,10 @@ theorem joinDisplay_bytes {ev : env.Environment} {pre : U32} {a d : alloc.sync.A
   split at htext
   · cases Result.ok_injective htext
     unfold alloc.string.String.push_str at h
+    simp only [Aeneas.Std.bind_assoc, bind_ok, alloc.string.String.push, core.convert.IntoFrom.into,
+      alloc.sync.ArcStr.Insts.CoreConvertFromString.from] at h
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
-    simp only [bind_ok, alloc.string.String.push] at h
     obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
-    simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromString.from] at h
     rw [bv_strOfString h, sbv_append, sbv_push, sbv_append, sbv_empty, ← bv_stringOfStr ht1,
       ← bv_stringOfStr ht2, sbv_singleton_ascii (by decide)]
     simp
@@ -219,7 +228,7 @@ theorem escaped_bytes {part : Str} {t1 t2 t3 : String} {a : alloc.sync.Arc Str}
   have hg : g1 = "«" := stringOfStr_toStr (lit_fits _ (by decide)) hg1
   subst hg
   rw [bv_strOfString ha, sbv_append, sbv_append, sbv_append]
-  have : sbv "«" = [194, 171] := by decide
+  have : sbv "«" = [194, 171] := by rw [sbv_eq_encode]; decide
   simp [this]
 
 theorem push_digit_prefix {text out : String} {d : Usize} (h : env.push_digit text d = Result.ok out) :
@@ -315,12 +324,12 @@ theorem cb_lt {c : String} (h : PlainComp c) : ∀ x ∈ cb c, x < 128 := by
 theorem cb_ne_dot {c : String} (h : PlainComp c) : 46 ∉ cb c := by
   intro hx
   obtain ⟨ch, hch, he⟩ := List.mem_map.mp hx
-  exact (h.2 ch hch).2.1 (Char.ext (by simp [Char.toNat] at he; exact UInt32.toNat_inj.mp (by simpa using he)))
+  exact (h.2 ch hch).2.1 (Char.toNat_inj.mp (he.trans (by decide)))
 
 theorem cb_ne_hash {c : String} (h : PlainComp c) : 35 ∉ cb c := by
   intro hx
   obtain ⟨ch, hch, he⟩ := List.mem_map.mp hx
-  exact (h.2 ch hch).2.2 (Char.ext (by simp [Char.toNat] at he; exact UInt32.toNat_inj.mp (by simpa using he)))
+  exact (h.2 ch hch).2.2 (Char.toNat_inj.mp (he.trans (by decide)))
 
 theorem cb_ne_nil {c : String} (h : PlainComp c) : cb c ≠ [] := by
   simpa [cb] using h.1
@@ -359,7 +368,8 @@ theorem joinBytes_hash : ∀ {sp : Lean.Name}, PlainName sp → sp ≠ .anonymou
     by_cases hpa : p = .anonymous
     · subst hpa
       refine ⟨hcb, fun X Y he => ?_⟩
-      exact absurd (he ▸ List.mem_append_right X List.mem_cons_self) (cb_ne_dot hc)
+      have h46 : 46 ∈ joinBytes (.str .anonymous c) := by rw [he]; simp
+      exact absurd h46 (cb_ne_dot hc)
     · rw [joinBytes_str hpa]
       obtain ⟨h1, h2⟩ := joinBytes_hash hp hpa
       refine ⟨?_, fun X Y he => ?_⟩
@@ -466,33 +476,50 @@ theorem denotes_anonymous {ev : env.Environment} (hnt : NameTablesOK ev) {n : U3
   cases h with
   | root hk => exact root_slot hnt hk
 
-/-- Structural decoding is injective on slots. -/
-theorem denotes_inj {ev : env.Environment} (hnt : NameTablesOK ev) {m n : U32} {sp : Lean.Name}
-    (hm : NameKeyDenotes (arenaCell ev.name_keys) m sp) (hn : NameKeyDenotes (arenaCell ev.name_keys) n sp) :
-    m = n := by
-  induction hm generalizing n with
+theorem denotes_inj_aux {ev : env.Environment} (hnt : NameTablesOK ev) {m : U32} {sp : Lean.Name}
+    (hm : NameKeyDenotes (arenaCell ev.name_keys) m sp) :
+    ∀ {n : U32} {sp' : Lean.Name}, NameKeyDenotes (arenaCell ev.name_keys) n sp' → sp = sp' → m = n := by
+  induction hm with
   | root hk =>
+    intro n sp' hn he
     cases hn with
     | root hk' => exact UScalar.eq_of_val_eq (slot_of_key hnt hk hk')
+    | str _ _ _ => cases he
+    | num _ _ => cases he
   | str hk hu hp ih =>
+    intro n sp' hn he
     cases hn with
+    | root _ => cases he
     | str hk' hu' hp' =>
-      have hpp := ih hp'
+      obtain ⟨hmm, hstr⟩ := Lean.Name.str.inj he
+      subst hstr
+      have hpp := ih hp' hmm
       subst hpp
       have hss := strToUTF8_inj hu hu'
       subst hss
       exact UScalar.eq_of_val_eq (slot_of_key hnt hk hk')
-  | num hk hp ih =>
+    | num _ _ => cases he
+  | @num n p k m hk hp ih =>
+    intro n' sp' hn he
     cases hn with
-    | num hk' hp' =>
-      have hpp := ih hp'
+    | root _ => cases he
+    | str _ _ _ => cases he
+    | @num _ p' k' m' hk' hp' =>
+      obtain ⟨hmm, hkv⟩ := Lean.Name.num.inj he
+      have hpp := ih hp' hmm
       subst hpp
-      rename_i k k' _
       have hkk : k = k' := by
         cases k; cases k'
-        simp_all
+        simp only at hkv
+        rw [hkv]
       subst hkk
       exact UScalar.eq_of_val_eq (slot_of_key hnt hk hk')
+
+/-- Structural decoding is injective on slots. -/
+theorem denotes_inj {ev : env.Environment} (hnt : NameTablesOK ev) {m n : U32} {sp : Lean.Name}
+    (hm : NameKeyDenotes (arenaCell ev.name_keys) m sp) (hn : NameKeyDenotes (arenaCell ev.name_keys) n sp) :
+    m = n :=
+  denotes_inj_aux hnt hm hn rfl
 
 /-- The text of a slot denoting a plain name is its components joined by dots. -/
 theorem denotes_display {ev : env.Environment} (hnt : NameTablesOK ev) {n : U32} {sp : Lean.Name}
@@ -558,7 +585,10 @@ theorem display_denotes {ev : env.Environment} (hnt : NameTablesOK ev) :
     rcases Nat.eq_zero_or_pos m.val with hm0 | hm0
     · rw [hm0, hnt.2.2.2.2.1] at hq
       cases Option.some.inj hq
-      exact absurd (hb.symm.trans (by decide)) hjne
+      have h0 : bv (toStr "") = [] := by
+        rw [bv, toStr_ascii (lit_fits _ (by decide)) (by simp)]
+        simp
+      exact absurd (hb.symm.trans h0) hjne
     obtain ⟨d, hkd, hcell⟩ := hnt.2.2.2.2.2.2.2.2 m.val k hm0 hk
     rw [hq] at hcell
     cases Option.some.inj hcell
