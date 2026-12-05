@@ -28,25 +28,25 @@ local macro "reject_publication " h:ident : tactic => `(tactic|
     | simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
     | split at $h:ident))
 
-private theorem register_keeps_mask {views after : parse.views.ModuleViews}
+private theorem register_keeps_view_fields {views after : parse.views.ModuleViews}
     {key display : U32} {environment : env.Environment}
     (call : views.register key display environment = ok after) :
-    after.partial_definitions = views.partial_definitions := by
+    moduleViewFields after = moduleViewFields views := by
   unfold parse.views.ModuleViews.register at call
   unwind call
   all_goals cases Result.ok_injective call; rfl
 
-theorem register_artifact_keeps_mask {before after : parse.Input} {key display : U32}
+theorem register_artifact_keeps_view_fields {before after : parse.Input} {key display : U32}
     (call : parse.views.Input.register_artifact_declaration before key display = ok after) :
-    after.views.partial_definitions = before.views.partial_definitions := by
+    moduleViewFields after.views = moduleViewFields before.views := by
   unfold parse.views.Input.register_artifact_declaration at call
   obtain ⟨_, registered, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
-  exact register_keeps_mask registered
+  exact register_keeps_view_fields registered
 
 private theorem replayed_quotient_publication_frame {input after : parse.Input} {row : env.Decl} {display : U32}
     (call : quotient.check_replayed input row display = ok (.Ok (), after)) :
-    Layered.Check.DeclsKept input.env after.env ∧ after.views.partial_definitions = input.views.partial_definitions := by
+    Layered.Check.DeclsKept input.env after.env ∧ moduleViewFields after.views = moduleViewFields input.views := by
   unfold quotient.check_replayed at call
   cases kind : row.kind <;> simp only [kind] at call
   all_goals try (simp at call)
@@ -144,7 +144,7 @@ private theorem partial_registration_outputs {block : BlockReader} {number : U32
     ∀ iter input result tail,
       block.read_block_loop0_loop0 iter number input reader group size start index partialGroup =
         ok (result, tail) → tail = reader ∧ result.env = input.env ∧
-        result.views.partial_definitions = input.views.partial_definitions := by
+        moduleViewFields result.views = moduleViewFields input.views := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop0
   intro loop ih iter input result tail call
   dsimp only at call
@@ -156,7 +156,7 @@ private theorem partial_registration_outputs {block : BlockReader} {number : U32
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨next, registered, call⟩ := bind_eq_ok call
     obtain ⟨sameReader, envEq, maskEq⟩ := ih _ _ _ _ call
-    have maskKept := register_artifact_keeps_mask registered
+    have maskKept := register_artifact_keeps_view_fields registered
     unfold parse.views.Input.register_artifact_declaration at registered
     obtain ⟨_, _, registered⟩ := bind_eq_ok registered
     exact ⟨sameReader, envEq.trans (congrArg parse.Input.env (Result.ok_injective registered)).symm,
@@ -274,13 +274,13 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
       (operands : List.Forall₂ RecheckedDefinition declarations.val defs.val)
       (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
       (post : output.env = checked.env)
-      (saved : output.views.partial_definitions = checked.views.partial_definitions) :
+      (saved : moduleViewFields output.views = moduleViewFields checked.views) :
       BlockPublication input output group declarations reader tail start
   | inserted {directory : Directory} {checked : parse.Input} {count : Usize}
       {reversed : alloc.vec.Vec env.Decl}
       (order : reversed.val = declarations.val.reverse)
       (kept : Layered.Check.DeclsKept input.env checked.env)
-      (saved : checked.views.partial_definitions = input.views.partial_definitions)
+      (saved : moduleViewFields checked.views = moduleViewFields input.views)
       (publish : parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory reversed
         { checked with count } reader start 0#usize = ok (.inl (output, tail))) :
       BlockPublication input output group declarations reader tail start
@@ -378,7 +378,7 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
         | inl pair =>
           rcases pair with ⟨directory, checked⟩
           have checkedFrame : Layered.Check.DeclsKept input.env checked.env ∧
-              checked.views.partial_definitions = input.views.partial_definitions := by
+              moduleViewFields checked.views = moduleViewFields input.views := by
             split at quotientAt
             · iterate 2 obtain ⟨_, _, quotientAt⟩ := bind_eq_ok quotientAt
               obtain ⟨selected, selectedAt, quotientAt⟩ := bind_eq_ok quotientAt

@@ -1,5 +1,7 @@
 import Layered.Check.ModuleInstallRows
 import Layered.Check.Transaction
+import Layered.Check.FlushFrames
+import Layered.Check.ModuleOpen
 
 /-! # Declaration and registry lookups across artifact checkpoint closes -/
 
@@ -35,11 +37,10 @@ private theorem map_commit_undo {K V : Type} {hash : core.hash.Hash K} {eq : cor
     simp only [Aeneas.Std.uncurry_apply_pair] at call
     split at call <;> cases Result.ok_injective call <;> rfl
 
-private theorem word_map_commit_get {V : Type} {before after : storage.Map U32 V}
-    (call : storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      before = Result.ok after) (key : U32) :
+private theorem word_map_get_undo {V : Type} {before after : storage.Map U32 V}
+    (unchanged : after = { before with undo := after.undo }) (key : U32) :
     wordMapGet after key = wordMapGet before key := by
-  rw [map_commit_undo call]
+  rw [unchanged]
   unfold wordMapGet storage.Map.get
   congr 1
   funext item
@@ -55,6 +56,50 @@ private theorem word_map_commit_get {V : Type} {before after : storage.Map U32 V
       · rfl
       · apply get_base_flat
         rfl
+
+private theorem word_map_commit_get {V : Type} {before after : storage.Map U32 V}
+    (call : storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      before = Result.ok after) (key : U32) :
+    wordMapGet after key = wordMapGet before key :=
+  word_map_get_undo (map_commit_undo call) key
+
+private theorem map_begin_undo {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {stable : storage.StableHash K} {before after : storage.Map K V}
+    (call : storage.Map.begin hash eq stable before = Result.ok after) :
+    after = { before with undo := after.undo } := by
+  unfold storage.Map.begin at call
+  split at call
+  · cases Result.ok_injective call
+    rfl
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    rfl
+
+private theorem begin_env_rows (arc : ArcGetMutLaw)
+    {before after : env.Environment} {nameMark : Usize} {rows : U32 → Option env.Decl}
+    (table : EnvRows before rows)
+    (call : env.Environment.begin_transaction before = Result.ok (.Ok nameMark, after)) :
+    EnvRows after rows := by
+  unfold env.Environment.begin_transaction at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, writeBack⟩, exclusive, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, back⟩ := arc_exclusive_mut_ok arc exclusive
+  obtain ⟨decls, began, call⟩ := bind_eq_ok call
+  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  refine ⟨fun key => ?_, table.names, ?_, ?_, ?_, ?_, ?_⟩
+  · change lookupDeclInMap (writeBack decls) key = _
+    rw [back]
+    exact (word_map_get_undo (map_begin_undo began) key).trans (table.map key)
+  all_goals (intro c entries cached; cases cached)
 
 private theorem commit_env_frame (arc : ArcGetMutLaw)
     {before after : env.Environment}
@@ -126,6 +171,85 @@ private theorem artifact_commit_success {before after : parse.Input}
     obtain ⟨⟨rolled, _⟩, _, call⟩ := bind_eq_ok call
     cases rolled <;> cases Result.ok_injective call
 
+private theorem flush_rows_views
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {before after : parse.Input} (call : parse.Input.flush before = Result.ok (.Ok (), after)) :
+    DeclsKept before.env after.env ∧ after.views = before.views ∧
+    after.jobs.val = [] ∧ after.pending.val = [] ∧ after.pending_batch = none := by
+  obtain ⟨_, _, _, submitted, submit, finish⟩ := flush_success_binds call
+  obtain ⟨_, _, submittedViews, _⟩ := submit_ok mapErrOk submit
+  have finishedViews : after.views = submitted.views := by
+    cases pending : submitted.pending_batch with
+    | none => exact (finish_none_ok mapErrOk pending finish).2.2.2.2.2.1
+    | some batch => exact (finish_ok mapErrOk pending finish).2.2.2.2.2.2.1
+  obtain ⟨_, _, jobs, pending, batch, decls, _, cache, _⟩ := flush_ok mapErrOk call
+  exact ⟨⟨decls, .inl cache⟩, finishedViews.trans submittedViews, jobs, pending, batch⟩
+
+private theorem checkpoint_rows
+    (arc : ArcGetMutLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {before after : parse.Input} {cp : parse.transaction.Checkpoint} {rows : U32 → Option env.Decl}
+    (table : EnvRows before.env rows)
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after)) :
+    EnvRows after.env rows ∧ after.views.partial_definitions = before.views.partial_definitions := by
+  obtain ⟨flushed, flush, _, began, _, viewBegin, _⟩ := input_checkpoint_frame call
+  obtain ⟨decls, viewsAt, _⟩ := flush_rows_views mapErrOk flush
+  refine ⟨begin_env_rows arc (table.kept decls) began, ?_⟩
+  unfold parse.views.ModuleViews.begin at viewBegin
+  iterate 8 obtain ⟨_, _, viewBegin⟩ := bind_eq_ok viewBegin
+  have viewAt := congrArg Prod.snd (Result.ok_injective viewBegin)
+  have partials : after.views.partial_definitions = flushed.views.partial_definitions :=
+    (congrArg parse.views.ModuleViews.partial_definitions viewAt).symm
+  exact partials.trans (congrArg parse.views.ModuleViews.partial_definitions viewsAt)
+
+private theorem reader_opened_rows {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (unmasked : before.views.partial_definitions.val = []) :
+    ∃ effective, EnvRows call.opened.env effective ∧
+      PartialMaskFrame prior effective call.opened.views.partial_definitions.val ∧
+      call.opened.views.current.isSome = true := by
+  obtain ⟨opened⟩ := open_module_binds call.openModule
+  obtain ⟨publicationRows, publicationMask⟩ :=
+    checkpoint_rows arc mapErrOk table opened.publication
+  obtain ⟨moduleRows, moduleMask⟩ :=
+    checkpoint_rows arc mapErrOk publicationRows opened.moduleMark
+  have empty : opened.marked.views.partial_definitions.val = [] := by
+    rw [moduleMask, publicationMask, unmasked]
+  exact enter_module_mask_frame arc moduleRows empty opened.enter
+
+private theorem enter_module_inactive {before after : parse.Input}
+    {module : U32} {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
+    (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after)) :
+    before.views.current = none := by
+  unfold parse.views.Input.enter_module_view at call
+  dsimp only at call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  · split at call
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+    · rename_i inactive
+      cases current : before.views.current with
+      | none => rfl
+      | some owner => simp [current, core.option.Option.is_some] at inactive
+
+theorem _root_.Layered.Check.OpenBinds.module_mark_inactive {before after : parse.Input} {arg : parse.artifact.Module}
+    {imports : parse.artifact.ResolvedImports} {pair : parse.artifact.ModuleCheckpoint}
+    (opened : OpenBinds before after arg imports pair) :
+    pair.module.views.current = none := by
+  obtain ⟨flushed, _, _, _, _, viewsBegin, _⟩ := input_checkpoint_frame opened.moduleMark
+  obtain ⟨mark, marked⟩ := views_begin_current viewsBegin
+  exact mark.trans (marked.symm.trans (enter_module_inactive opened.enter))
+
 private theorem restore_input_frame {before after : parse.Input}
     (call : parse.views.Input.restore_partial_definitions before = Result.ok after) :
     ((after = before ∧ before.views.partial_definitions.val = []) ∨
@@ -159,15 +283,13 @@ theorem ReaderBinds.closed_rows {H : Type} {inst : parse.artifact.SectionHasher 
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior effective : U32 → Option env.Decl}
     (openedRows : EnvRows call.opened.env effective)
     (mask : PartialMaskFrame prior effective call.opened.views.partial_definitions.val)
-    (idleJobs : call.replayed.jobs.val = []) (idlePending : call.replayed.pending.val = [])
-    (idleBatch : call.replayed.pending_batch = none)
-    (mark : call.pair.module.views.current = none) (active : call.replayed.views.current.isSome = true) :
+    (openedActive : call.opened.views.current.isSome = true) :
     ∃ declarations : List (List env.Decl),
       PayloadBlocksRead call.replay.imported.deref call.replay.needs.deref call.rows call.replay.directory
         0#usize 0#usize call.replay.afterTerms call.replay.termsTail declarations call.replayed call.replay.finalTail ∧
@@ -179,11 +301,15 @@ theorem ReaderBinds.closed_rows {H : Type} {inst : parse.artifact.SectionHasher 
   obtain ⟨flushed, restored, closes, flush, isClose, restore, _, commit, viewsCommit,
     _, pendingAt, batchAt, jobsAt, _⟩ :=
     input_commit_frame (artifact_commit_success call.closeModule)
-  obtain ⟨_, envAt, jobsEmpty, pendingEmpty, batchEmpty, viewsAt, _, _⟩ :=
-    flush_idle mapErr mapErrOk idleJobs idlePending idleBatch flush
-  have flushedRows : EnvRows flushed.env (installedByKey declarations.flatten effective) := envAt.symm ▸ installed
+  obtain ⟨decls, viewsAt, jobsEmpty, pendingEmpty, batchEmpty⟩ := flush_rows_views mapErrOk flush
+  have flushedRows := installed.kept decls
+  obtain ⟨opened⟩ := open_module_binds call.openModule
+  have mark := opened.module_mark_inactive
   have savedAt : flushed.views.partial_definitions.val = call.opened.views.partial_definitions.val := by
-    rw [viewsAt, saved]
+    rw [viewsAt, show call.replayed.views.partial_definitions = _ from congrArg Prod.fst saved]
+  have active : call.replayed.views.current.isSome = true := by
+    rw [show call.replayed.views.current = _ from congrArg Prod.snd saved]
+    exact openedActive
   have closing : closes = true := isClose.mpr ⟨by rw [mark]; rfl, active⟩
   obtain ⟨path, _, jobsKept, pendingKept, batchKept⟩ := restore_input_frame (restore closing)
   have restoredRows : EnvRows restored.env (installedByKey declarations.flatten prior) := by
@@ -278,6 +404,31 @@ theorem RegistryBinds.tables_at {before after : parse.Input} {cp : parse.transac
     change PackedRowsAt after rows addresses.deref call.packed
     simpa only [PackedRowsAt, display, names, terms] using packed
 
+/-- The writer packs at the inner checkpoint return and publishes those
+tables at the caller's final receiver. -/
+theorem WriterBinds.tables_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.module.views.current = none) :
+    InstalledTablesAt after arg.index call.rows call.addresses := by
+  obtain ⟨flushed, restored, closes, flush, _, restore, remains, _, viewsCommit, _,
+    pendingAt, batchAt, jobsAt, _⟩ := input_commit_frame (artifact_commit_success call.closeModule)
+  obtain ⟨_, _, jobsEmpty, pendingEmpty, batchEmpty⟩ := flush_rows_views mapErrOk flush
+  have preserved : restored.jobs = flushed.jobs ∧ restored.pending = flushed.pending ∧
+      restored.pending_batch = flushed.pending_batch := by
+    cases closes
+    · have kept := remains rfl
+      subst restored
+      exact ⟨rfl, rfl, rfl⟩
+    · exact (restore_input_frame (restore rfl)).2.2
+  exact call.publish.tables_at arc mapErr mapErrOk
+    (by rw [jobsAt, preserved.1, jobsEmpty]) (by rw [pendingAt, preserved.2.1, pendingEmpty])
+    (by rw [batchAt, preserved.2.2, batchEmpty]) ((commit_views_lookups viewsCommit).2.2 mark)
+
 /-- After both checkpoints close, the declaration delta is still the exact
 payload and the registry points to its packed tables. -/
 theorem ReaderBinds.committed_rows {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -287,19 +438,17 @@ theorem ReaderBinds.committed_rows {H : Type} {inst : parse.artifact.SectionHash
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
-    {prior effective : U32 → Option env.Decl} (openedRows : EnvRows call.opened.env effective)
-    (mask : PartialMaskFrame prior effective call.opened.views.partial_definitions.val)
-    (idleJobs : call.replayed.jobs.val = []) (idlePending : call.replayed.pending.val = [])
-    (idleBatch : call.replayed.pending_batch = none)
-    (mark : call.pair.module.views.current = none) (active : call.replayed.views.current.isSome = true) :
+    {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (unmasked : before.views.partial_definitions.val = []) :
     ∃ declarations : List (List env.Decl),
       PayloadBlocksRead call.replay.imported.deref call.replay.needs.deref call.rows call.replay.directory
         0#usize 0#usize call.replay.afterTerms call.replay.termsTail declarations call.replayed call.replay.finalTail ∧
       declarations.flatten.map (·.name) = call.rows.declarations.val ∧
       EnvRows after.env (installedByKey declarations.flatten prior) ∧
       InstalledTablesAt after arg.index call.rows call.addresses := by
+  obtain ⟨effective, openedRows, mask, active⟩ := reader_opened_rows call arc mapErrOk table unmasked
   obtain ⟨declarations, trace, names, installed, inactive, jobs, pending, batch⟩ :=
-    call.closed_rows arc mapErr mapErrOk openedRows mask idleJobs idlePending idleBatch mark active
+    call.closed_rows arc mapErrOk openedRows mask active
   have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
   exact ⟨declarations, trace, names, final.2.2.2.2 _ installed,
     call.publish.tables_at arc mapErr mapErrOk jobs pending batch inactive⟩

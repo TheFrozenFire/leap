@@ -1,5 +1,5 @@
 import LeapRefinement.EndStatement.ModuleGraph
-import Layered.Check.ModulePayloadReads
+import Layered.Check.ModuleCommit
 import Layered.Check.ModuleSectionWrites
 import Layered.Session.Spelling
 
@@ -7,7 +7,7 @@ import Layered.Session.Spelling
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel
+open Aeneas Aeneas.Std Kernel Leap.Refinement.Fixpoint
 open Leap.EndStatement ModuleWire
 
 namespace Layered.Check.ModuleCodec
@@ -135,5 +135,148 @@ theorem receiver_hash_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   obtain ⟨_, _, _, fits, _, _, _, _, _, ⟨call⟩⟩ := reader_binds_at_return run a
   have hashEq := Result.ok_injective ((binding.2.2 (abiBytes a.value.bytes fits)).symm.trans call.hash)
   exact ⟨fits, (congrArg digestAtReturn hashEq).trans (digest_roundtrip _)⟩
+
+private def PairMarksInactive (state : EndHostState) : Prop :=
+  ∀ id pair, state.pairs id = some pair → pair.module.views.current = none
+
+private theorem pair_marks_update {state : EndHostState} (prior : PairMarksInactive state)
+    {id : TokenId} {value : Option parse.artifact.ModuleCheckpoint}
+    (new : ∀ pair, value = some pair → pair.module.views.current = none) :
+    PairMarksInactive { state with pairs := setHostEntry state.pairs id value } := by
+  intro slot pair found
+  change setHostEntry state.pairs id value slot = some pair at found
+  by_cases same : slot = id
+  · exact new pair (by simpa only [setHostEntry, same, ↓reduceIte] using found)
+  · exact prior slot pair (by simpa only [setHostEntry, same, ↓reduceIte] using found)
+
+private theorem pair_marks_step {LaterOp : Type → Type} {b : BuildIdentity} {I : ArtifactInterpretation b}
+    {st : EndHostState} {ev : EndEvent LaterOp} (step : moduleGraph I st ev) (prior : PairMarksInactive st) :
+    PairMarksInactive ev.pre ∧ PairMarksInactive ev.post := by
+  obtain ⟨index, call, pre, ret, post, obs⟩ := ev
+  obtain ⟨drops, run⟩ := step
+  have preKnown : PairMarksInactive pre := by
+    intro id pair found
+    change pre = obs.applyDrops st at drops
+    rw [drops] at found
+    change (if id ∈ obs.droppedPairs then none else st.pairs id) = some pair at found
+    split at found
+    · cases found
+    · exact prior id pair found
+  refine ⟨preKnown, ?_⟩
+  have kept (same : post.pairs = pre.pairs) : PairMarksInactive post := by
+    intro id pair found
+    exact preKnown id pair (same ▸ found)
+  have updated {id value} (same : post.pairs = setHostEntry pre.pairs id value)
+      (new : ∀ pair : parse.artifact.ModuleCheckpoint, value = some pair → pair.module.views.current = none) :
+      PairMarksInactive post := by
+    intro id pair found
+    exact pair_marks_update preKnown new id pair (same ▸ found)
+  cases call with
+  | session call => exact kept run.2.2.1
+  | later _ => exact False.elim run
+  | moduleOp op =>
+    cases op <;> dsimp only [moduleGraphWith, mutateAt, beginAt, movePair] at run
+    case newRoot =>
+      obtain ⟨_, _, _, atPost⟩ := run
+      apply kept
+      rw [atPost]
+      rfl
+    case nameNative =>
+      obtain ⟨_, _, _, _, _, _, atPost⟩ := run
+      apply kept
+      rw [atPost]
+      rfl
+    case enterRootView =>
+      obtain ⟨_, _, _, _, _, _, _, _, atPost⟩ := run
+      apply kept
+      rw [atPost]
+      rfl
+    case importArtifact =>
+      obtain ⟨_, _, _, _, _, _, _, _, atPost⟩ := run
+      apply kept
+      rw [atPost]
+      rfl
+    case beginArtifact =>
+      obtain ⟨_, _, _, _, raw, _, began, _, result⟩ := run
+      cases raw with
+      | Err _ =>
+        apply kept
+        rw [result.2]
+        rfl
+      | Ok pair =>
+        obtain ⟨_, _, _, ⟨opened⟩⟩ := begin_module_binds began
+        exact updated (congrArg EndHostState.pairs result.2)
+          (fun candidate same => Option.some.inj same ▸ opened.module_mark_inactive)
+    case rollbackArtifact =>
+      obtain ⟨_, _, raw, _, _, _, _, _, result⟩ := run
+      cases raw <;> exact updated (congrArg EndHostState.pairs result.2) (fun _ impossible => nomatch impossible)
+    case commitArtifact =>
+      obtain ⟨_, _, _, _, raw, _, _, _, _, _, result⟩ := run
+      cases raw <;> exact updated (congrArg EndHostState.pairs result.2) (fun _ impossible => nomatch impossible)
+
+private theorem pair_marks_prefix {LaterOp : Type → Type} {b : BuildIdentity} {I : ArtifactInterpretation b}
+    {p : EndPrefix LaterOp} (run : ModuleExec I p) :
+    PairMarksInactive p.endState ∧ ∀ ev ∈ p, PairMarksInactive ev.pre := by
+  induction run with
+  | nil =>
+    constructor
+    · intro id pair impossible
+      cases impossible
+    · simp
+  | @snoc p ev run atIndex step ih =>
+    obtain ⟨pre, post⟩ := pair_marks_step step.2 ih.1
+    refine ⟨by simpa [EndPrefix.endState] using post, ?_⟩
+    intro event found
+    rcases List.mem_append.mp found with past | now
+    · exact ih.2 event past
+    · rw [List.mem_singleton] at now
+      subst event
+      exact pre
+
+/-- At the writer's actual returned receiver, the newly installed table
+belongs to the product's module and uses its recorded block order. -/
+theorem writer_tables_at_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) :
+    ∃ before after pair module sec,
+      w.before = some before ∧ w.after = some after ∧
+      p[w.event].pre.pairs w.value.pair = some pair ∧ w.value.arg.AtABI module ∧
+      w.value.bytes = bytesAtReturn sec.bytes ∧ w.value.digest = digestAtReturn sec.hash ∧
+      ∃ (call : WriterBinds I.dictionary I.hasher before after pair module (abiProvenance w.value.tag) sec),
+        InstalledTablesAt after module.index call.rows call.addresses ∧
+        call.rows.declarations.val = call.blocks.val.flatMap (fun block => block.val) := by
+  obtain ⟨before, after, pair, module, sec, atPre, atPost, pairAt, argAt, _, bytes, digest, ⟨call⟩⟩ :=
+    writer_binds_at_return run w
+  have marks := (pair_marks_prefix run).2 p[w.event] (List.getElem_mem (h := w.event.isLt))
+  exact ⟨before, after, pair, module, sec, atPre, atPost, pairAt, argAt, bytes, digest, call,
+    call.tables_at arc mapErr mapErrOk (marks w.value.pair pair pairAt), call.section_assembly.1⟩
+
+/-- A successful acquisition retains the rows installed by its actual payload
+and the registry tables at its returned receiver. -/
+theorem receiver_rows_at_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {prior : U32 → Option env.Decl} (table : ∀ before, a.before = some before → EnvRows before.env prior)
+    (unmasked : ∀ before, a.before = some before → before.views.partial_definitions.val = []) :
+    ∃ before after module fits tag,
+      a.before = some before ∧ a.after = some after ∧ a.value.arg.AtABI module ∧
+      a.value.tag = provenanceAtReturn tag ∧
+      ∃ (call : ReaderBinds I.dictionary I.hasher before after module (abiBytes a.value.bytes fits)
+          (abiDigest a.value.expected) tag) (declarations : List (List env.Decl)),
+        PayloadBlocksRead call.replay.imported.deref call.replay.needs.deref call.rows call.replay.directory
+          0#usize 0#usize call.replay.afterTerms call.replay.termsTail declarations call.replayed call.replay.finalTail ∧
+        declarations.flatten.map (·.name) = call.rows.declarations.val ∧
+        EnvRows after.env (installedByKey declarations.flatten prior) ∧
+        InstalledTablesAt after module.index call.rows call.addresses := by
+  obtain ⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, ⟨call⟩⟩ :=
+    reader_binds_at_return run a
+  obtain ⟨declarations, trace, names, installed, packed⟩ :=
+    call.committed_rows arc mapErr mapErrOk (table before atPre) (unmasked before atPre)
+  exact ⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, call, declarations,
+    trace, names, installed, packed⟩
 
 end Layered.Check.ModuleCodec

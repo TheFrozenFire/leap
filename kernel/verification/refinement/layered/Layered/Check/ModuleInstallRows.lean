@@ -71,7 +71,7 @@ private def insertRowsResult (input : parse.Input) (prior : U32 → Option env.D
   | .inl (out, _) =>
       EnvRows out.env (installedByKey declarations prior) ∧
       (∀ row ∈ declarations, prior row.name = none) ∧
-      out.views.partial_definitions = input.views.partial_definitions
+      moduleViewFields out.views = moduleViewFields input.views
   | .inr _ => True
 
 private theorem register_decoded_rows {directory : parse.artifact.decls.Directory}
@@ -113,8 +113,8 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
       | inl complete =>
         rcases complete with ⟨out, tail⟩
         obtain ⟨post, fresh, maskKept⟩ := following
-        have registeredMask : next.views.partial_definitions = input.views.partial_definitions :=
-          register_artifact_keeps_mask (before := { input with env }) registered
+        have registeredMask : moduleViewFields next.views = moduleViewFields input.views :=
+          register_artifact_keeps_view_fields (before := { input with env }) registered
         obtain ⟨preceding, listEq⟩ := List.getLast?_eq_some_iff.mp itemEq.symm
         have restList : rest.val = preceding := by simp [restEq, listEq]
         refine ⟨?_, ?_, maskKept.trans registeredMask⟩
@@ -142,7 +142,7 @@ theorem insert_registration_rows {directory : parse.artifact.decls.Directory}
       ok (.inl (output, tail))) :
     EnvRows output.env (installedByKey declarations.val prior) ∧
     (∀ row ∈ declarations.val, prior row.name = none) ∧
-    output.views.partial_definitions = input.views.partial_definitions :=
+    moduleViewFields output.views = moduleViewFields input.views :=
   register_decoded_rows declarations input index _ prior before call
 
 private theorem installedByKey_reverse_fold (rows : List env.Decl) (prior : U32 → Option env.Decl) :
@@ -283,10 +283,10 @@ theorem rechecked_registration_rows {input checked output : parse.Input}
     (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
     (published : output.env = checked.env) :
     EnvRows output.env (installedByKey declarations.val.reverse prior) ∧
-    checked.views.partial_definitions = input.views.partial_definitions := by
+    moduleViewFields checked.views = moduleViewFields input.views := by
   obtain ⟨rows, views⟩ := mutual_definitions_rows before check
   rw [← (rechecked_definitions operands).1, published]
-  exact ⟨rows, congrArg parse.views.ModuleViews.partial_definitions views⟩
+  exact ⟨rows, congrArg moduleViewFields views⟩
 
 /-- Insertion and masked rechecking agree on the decoded rows and preserve
 the saved partial definitions through registration. -/
@@ -297,7 +297,7 @@ theorem BlockPublication.rows_frame {input output : parse.Input}
     (before : EnvRows input.env prior)
     (distinct : (declarations.val.map (·.name)).Nodup) :
     EnvRows output.env (installedByKey declarations.val prior) ∧
-    output.views.partial_definitions = input.views.partial_definitions := by
+    moduleViewFields output.views = moduleViewFields input.views := by
   cases publication with
   | @inserted directory checked count reversed order kept saved call =>
     obtain ⟨rows, _, mask⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
@@ -315,7 +315,7 @@ theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block i
       input reader declarations output tail) {prior : U32 → Option env.Decl}
     (before : EnvRows input.env prior) (distinct : (declarations.flatten.map (·.name)).Nodup) :
     EnvRows output.env (installedByKey declarations.flatten prior) ∧
-      output.views.partial_definitions = input.views.partial_definitions := by
+      moduleViewFields output.views = moduleViewFields input.views := by
   induction trace generalizing prior with
   | nil => exact ⟨before, rfl⟩
   | @cons _ _ _ _ _ _ _ decoded _ complete _ _ rest _ _ _ _ _ _ _ decodedAt publication _ ih =>
@@ -344,7 +344,7 @@ theorem ReaderBinds.replayed_rows {H : Type} {inst : parse.artifact.SectionHashe
         0#usize 0#usize call.replay.afterTerms call.replay.termsTail declarations call.replayed call.replay.finalTail ∧
       declarations.flatten.map (·.name) = call.rows.declarations.val ∧
       EnvRows call.replayed.env (installedByKey declarations.flatten effective) ∧
-      call.replayed.views.partial_definitions = call.opened.views.partial_definitions := by
+      moduleViewFields call.replayed.views = moduleViewFields call.opened.views := by
   obtain ⟨_, _, decoded, _, _, _, trace, keyOrder, _, _⟩ := call.reserved_payload_keys
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
   obtain ⟨installed, saved⟩ :=
@@ -432,13 +432,14 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
       parse.views.ModuleViews.select_partial_axioms_loop0 iter views environment current message =
         ok (.Ok (), outViews, outEnv) →
       EnvRows environment effective → PartialMaskFrame prior effective views.partial_definitions.val →
-      ∃ output, EnvRows outEnv output ∧ PartialMaskFrame prior output outViews.partial_definitions.val := by
+      ∃ output, EnvRows outEnv output ∧ PartialMaskFrame prior output outViews.partial_definitions.val ∧
+        outViews.current = views.current := by
   partial_induct parse.views.ModuleViews.select_partial_axioms_loop0
   intro loop ih iter views environment outViews outEnv effective call rows frame
   dsimp only at call
   obtain ⟨⟨operand, remaining⟩, _, call⟩ := bind_eq_ok call
   cases operand with
-  | none => cases Result.ok_injective call; exact ⟨effective, rows, frame⟩
+  | none => cases Result.ok_injective call; exact ⟨effective, rows, frame, rfl⟩
   | some operand =>
     obtain ⟨module, display⟩ := operand
     obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -506,7 +507,8 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
                   identity := none }
                 have selectedAt : effective row.name = some row := by simpa only [atName] using atKey
                 have extended := frame.push (masked := masked) selectedAt partialAt atName.symm rfl
-                exact ih _ _ _ _ _ _ call (replace_saved_row arc rows replaced)
+                exact ih remaining { views with partial_definitions := saved } next _ _ _ call
+                  (replace_saved_row arc rows replaced)
                   (by simpa only [Leap.Refinement.Models.vec_push_val pushed, alloc.sync.Arc.new, masked] using extended)
               · obtain ⟨_, _, call⟩ := bind_eq_ok call
                 cases Result.ok_injective call
@@ -518,7 +520,8 @@ theorem select_partial_axioms_frame (arc : ArcGetMutLaw)
     {axioms : Slice (U32 × U32)} {prior : U32 → Option env.Decl}
     (rows : EnvRows environment prior) (empty : views.partial_definitions.val = [])
     (call : views.select_partial_axioms environment axioms = ok (.Ok (), outViews, outEnv)) :
-    ∃ effective, EnvRows outEnv effective ∧ PartialMaskFrame prior effective outViews.partial_definitions.val := by
+    ∃ effective, EnvRows outEnv effective ∧ PartialMaskFrame prior effective outViews.partial_definitions.val ∧
+      outViews.current = views.current := by
   unfold parse.views.ModuleViews.select_partial_axioms at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -606,10 +609,10 @@ private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
       exact ih _ _ _ _ call
   · cases Result.ok_injective call; rfl
 
-private theorem select_all_keeps_mask {views after : parse.views.ModuleViews}
+private theorem select_all_keeps_view_fields {views after : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment}
     (call : views.select_all terms environment = ok (.Ok (), after)) :
-    after.partial_definitions = views.partial_definitions := by
+    moduleViewFields after = moduleViewFields views := by
   unfold parse.views.ModuleViews.select_all at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨result, loop, call⟩ := bind_eq_ok call
@@ -618,7 +621,7 @@ private theorem select_all_keeps_mask {views after : parse.views.ModuleViews}
   | inl output =>
     rcases output with ⟨_, _⟩
     cases Result.ok_injective call
-    simpa only [] using congrArg parse.views.ModuleViews.partial_definitions kept
+    simpa only [] using congrArg moduleViewFields kept
   | inr output =>
     rcases output with ⟨_, _⟩
     dsimp only at call
@@ -626,9 +629,9 @@ private theorem select_all_keeps_mask {views after : parse.views.ModuleViews}
     split at call
     · simp only [lift, bind_ok] at call
       cases Result.ok_injective call
-      simpa only [] using congrArg parse.views.ModuleViews.partial_definitions kept
+      simpa only [] using congrArg moduleViewFields kept
     · cases Result.ok_injective call
-      simpa only [] using congrArg parse.views.ModuleViews.partial_definitions kept
+      simpa only [] using congrArg moduleViewFields kept
 
 /-- Opening a module carries the actual selected mask through route selection
 and dependency reset. -/
@@ -637,7 +640,8 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
     {imports : Slice U32} {axioms : Slice (U32 × U32)} {prior : U32 → Option env.Decl}
     (rows : EnvRows before.env prior) (empty : before.views.partial_definitions.val = [])
     (call : parse.views.Input.enter_module_view before module text imports axioms = ok (.Ok (), after)) :
-    ∃ effective, EnvRows after.env effective ∧ PartialMaskFrame prior effective after.views.partial_definitions.val := by
+    ∃ effective, EnvRows after.env effective ∧ PartialMaskFrame prior effective after.views.partial_definitions.val ∧
+      after.views.current.isSome = true := by
   unfold parse.views.Input.enter_module_view at call
   dsimp only at call
   split at call
@@ -710,8 +714,12 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                 cases Result.ok_injective call
               | Ok _ =>
                 simp only [lift, bind_ok] at call
-                have kept := select_all_keeps_mask routedAt
-                obtain ⟨effective, effectiveRows, frame⟩ :=
+                have kept := select_all_keeps_view_fields routedAt
+                have keptMask : selectedViews.partial_definitions = maskedViews.partial_definitions :=
+                  congrArg Prod.fst kept
+                have keptCurrent : selectedViews.current = maskedViews.current :=
+                  congrArg Prod.snd kept
+                obtain ⟨effective, effectiveRows, frame, current⟩ :=
                   select_partial_axioms_frame arc rows (by simpa only [add_module_keeps_mask addedAt] using empty) maskAt
                 iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
                 split at call
@@ -719,12 +727,16 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
                   cases Result.ok_injective call
-                  exact ⟨effective, effectiveRows, by simpa only [kept] using frame⟩
+                  exact ⟨effective, effectiveRows,
+                    by rwa [keptMask],
+                    by rw [keptCurrent, current]; rfl⟩
                 · unfold parse.Input.clear_dependencies at call
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
                   cases Result.ok_injective call
-                  exact ⟨effective, effectiveRows, by simpa only [kept] using frame⟩
+                  exact ⟨effective, effectiveRows,
+                    by rwa [keptMask],
+                    by rw [keptCurrent, current]; rfl⟩
 
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}
