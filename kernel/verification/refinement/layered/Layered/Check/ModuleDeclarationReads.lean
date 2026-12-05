@@ -88,6 +88,7 @@ def readPayloadHeader : Leap.EndStatement.ModuleWire.Field (Bool × Bool × List
   pure (← readFlag, ← readFlag, ← readVec 8 readRow, ← readRow)
 
 set_option maxHeartbeats 600000 in
+-- The decoder inverts the nested acceptance, kind and identity results.
 theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
     {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
     {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl}
@@ -101,7 +102,10 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
       kindStart.byte = ok (.Ok kindTag, kindBody) ∧
       (∀ op ∈ operands, PayloadNameAt block false op.1 op.2) ∧
       params.val = operands.map Prod.snd ∧
-      block.term input typeRef allowOwnBlock = ok (.Ok ty) := by
+      block.term input typeRef allowOwnBlock = ok (.Ok ty) ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.rows.declarations index =
+        ok row.name ∧ row.params = params ∧ row.ty = ty ∧ row.unsafe_ = unsafeFlag ∧
+      row.«partial» = partialFlag := by
   unfold parse.artifact.decls.BlockReader.declaration at call
   obtain ⟨⟨flag, afterUnsafe⟩, unsafeAt, call⟩ := bind_eq_ok call
   cases flag with
@@ -167,9 +171,51 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                       have typeWire := readRow_of_raw (reader_row_fields typeAt)
                       simp only [reads] at unsafeWire partialWire paramsWire typeWire
                       refine ⟨unsafeFlag, partialFlag, params, operands, typeRef, kindStart, kindBody,
-                        kindTag, allowOwnBlock, ty, ?_, kindAt, paramReads, handles, tyAt⟩
-                      simp [reads, readPayloadHeader, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
-                        unsafeWire, partialWire, paramsWire, typeWire]
+                        kindTag, allowOwnBlock, ty, ?_, kindAt, paramReads, handles, tyAt, ?_⟩
+                      · simp [reads, readPayloadHeader, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
+                          unsafeWire, partialWire, paramsWire, typeWire]
+                      · unpack_replay call
+                        obtain ⟨readKind, readKindAt, call⟩ := bind_eq_ok call
+                        cases readKind with
+                        | inr stopped =>
+                          cases Result.ok_injective call
+                          reject_replay readKindAt
+                          all_goals
+                            cases Result.ok_injective readKindAt
+                            exact (declaration_loop_not_ok block row tail _ _ _ _ _ _ _ _ _ _ _
+                            _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption)).elim
+                        | inl tagged =>
+                          rcases tagged with ⟨_, physicalKind⟩
+                          unpack_replay call
+                          obtain ⟨⟨identityTag, _⟩, _, call⟩ := bind_eq_ok call
+                          cases identityTag with
+                          | Err err => cases Result.ok_injective call
+                          | Ok identityTag =>
+                            unpack_replay call
+                            obtain ⟨readId, readIdAt, call⟩ := bind_eq_ok call
+                            cases readId with
+                            | inr stopped =>
+                              cases Result.ok_injective call
+                              reject_replay readIdAt
+                            | inl found =>
+                              rcases found with ⟨_, identity⟩
+                              unpack_replay call
+                              obtain ⟨_, _, call⟩ := bind_eq_ok call
+                              obtain ⟨accepted, _, call⟩ := bind_eq_ok call
+                              cases accepted with
+                              | inl _ => unpack_replay call; reject_replay call
+                              | inr approved =>
+                                rcases approved with ⟨storedKind, allowed⟩
+                                unpack_replay call
+                                split at call
+                                · obtain ⟨_, _, call⟩ := bind_eq_ok call
+                                  split at call
+                                  · obtain ⟨key, keyAt, call⟩ := bind_eq_ok call
+                                    obtain ⟨_, _, call⟩ := bind_eq_ok call
+                                    cases Result.ok_injective call
+                                    exact ⟨keyAt, rfl, rfl, rfl, rfl⟩
+                                  · reject_replay call
+                                · reject_replay call
 
 set_option maxHeartbeats 600000 in
 -- The extracted declaration reader puts its early returns in nested result sums.

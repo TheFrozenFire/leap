@@ -6,7 +6,8 @@ import Layered.Check.ModuleTermReads
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.Refinement.Models (usize_wrapping_succ_val vec_push_val)
+open Leap.Refinement.Models (usize_wrapping_add_val usize_wrapping_succ_val vec_push_val)
+open Leap.EndStatement.ModuleWire
 
 namespace Layered.Check.ModuleCodec
 
@@ -173,5 +174,182 @@ theorem ReaderBinds.payload_calls {H : Type} {inst : parse.artifact.SectionHashe
         call.replay.directory 0#usize 0#usize call.replay.afterTerms call.replay.termsTail
         declarations call.replayed call.replay.finalTail :=
   read_blocks_payloads call.replay.readBlocks
+
+private theorem vector_index_at {α : Type} {entries : alloc.vec.Vec α} {i : Usize} {value : α}
+    (call : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) entries i = ok value) :
+    entries.val[i.val]? = some value := by
+  simp only [alloc.vec.Vec.index, Slice.index_usize, Slice.getElem?_Usize_eq] at call
+  cases found : entries.slice.val[i.val]? with
+  | none => simp [found] at call
+  | some entry => simpa [alloc.vec.Vec.val, found] using call
+
+theorem DeclarationReads.key_at {block input group start index reader decoded tail}
+    (trace : DeclarationReads block input group start index reader decoded tail)
+    {i : Nat} {row : env.Decl} (atRow : decoded[i]? = some row)
+    (bound : start.val + index.val + i < Usize.max) :
+    block.rows.declarations.val[start.val + index.val + i]? = some row.name := by
+  induction trace generalizing i with
+  | nil => simp at atRow
+  | @cons index reader middle tail actual rest atCurrent _ ih =>
+    cases i with
+    | zero =>
+      have same : actual = row := by simpa using atRow
+      subst actual
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, indexed, _⟩ :=
+        declaration_payload_header atCurrent
+      have readKey := vector_index_at indexed
+      have placed := usize_wrapping_add_val start index (show start.val + index.val ≤ Usize.max by omega)
+      simpa only [placed, Nat.add_zero] using readKey
+    | succ i =>
+      have advance : (index.wrapping_add 1#usize).val = index.val + 1 := by
+        apply usize_wrapping_succ_val index (show index.val < Usize.max by omega)
+        omega
+      have restBound : start.val + (index.wrapping_add 1#usize).val + i < Usize.max := by omega
+      have next := ih (i := i) (by simpa using atRow) restBound
+      have flat : start.val + (index.wrapping_add 1#usize).val + i = start.val + index.val + (i + 1) := by omega
+      rwa [flat] at next
+
+/-- A payload row's key comes from the same directory slot as its flattened ordinal. -/
+theorem PayloadBlocksRead.key_at {imports needs rows directory index block input reader decoded output tail}
+    (trace : PayloadBlocksRead imports needs rows directory index block input reader decoded output tail)
+    {i : Nat} {row : env.Decl} (atRow : decoded.flatten[i]? = some row)
+    (bound : index.val + i < Usize.max) :
+    rows.declarations.val[index.val + i]? = some row.name := by
+  induction trace generalizing i with
+  | nil => simp at atRow
+  | @cons index block input reader group size ordinal decoded after complete next middle rest out tail
+      _ _ _ count read _ _ _ ih =>
+    simp only [List.flatten_cons] at atRow
+    by_cases inBlock : i < decoded.length
+    · rw [List.getElem?_append_left inBlock] at atRow
+      exact read.key_at atRow (by simpa using bound)
+    · rw [List.getElem?_append_right (Nat.le_of_not_gt inBlock)] at atRow
+      have sum : index.val + size.val ≤ Usize.max := by omega
+      have advance := usize_wrapping_add_val index size sum
+      have laterBound : (index.wrapping_add size).val + (i - decoded.length) < Usize.max := by omega
+      have nextKey := ih atRow laterBound
+      have flat : (index.wrapping_add size).val + (i - decoded.length) = index.val + i := by omega
+      rwa [flat] at nextKey
+
+private theorem PayloadBlocksRead.sizes {imports needs rows directory index block input reader decoded output tail}
+    (trace : PayloadBlocksRead imports needs rows directory index block input reader decoded output tail)
+    (len : decoded.length = directory.groups.val.length - block.val)
+    (sizes : directory.sizes.val.length = directory.groups.val.length) :
+    decoded.map List.length = (directory.sizes.val.drop block.val).map UScalar.val := by
+  induction trace with
+  | @nil index block input reader =>
+    have past : directory.sizes.val.length ≤ block.val := by simp only [List.length_nil] at len; omega
+    rw [List.drop_eq_nil_of_le past]
+    rfl
+  | @cons index block input reader group size ordinal decoded after complete next middle rest out tail
+      _ sizeAt _ count _ _ _ _ ih =>
+    have hit := vector_index_at sizeAt
+    obtain ⟨within, entry⟩ := List.getElem?_eq_some_iff.mp hit
+    have advance := usize_wrapping_succ_val block within directory.sizes.slice.property
+    have restLen : rest.length = directory.groups.val.length - (block.wrapping_add 1#usize).val := by
+      simp only [List.length_cons] at len
+      omega
+    have following := ih restLen
+    rw [advance] at following
+    rw [List.drop_eq_getElem_cons within, entry, List.map_cons, List.map_cons, count, following]
+
+private theorem DirectoryMembersAligned.key_count {blocks : List DirectoryBlockRead}
+    (aligned : DirectoryMembersAligned blocks) :
+    (blocks.flatMap (fun b => b.placed.map (·.key))).length =
+      (blocks.map (fun b => b.size.val)).sum := by
+  induction blocks with
+  | nil => rfl
+  | cons block rest ih =>
+    obtain ⟨_, indices, _⟩ := aligned block (by simp)
+    have count : block.placed.length = block.size.val := by
+      simpa using congrArg List.length indices
+    have tail := ih (fun b inTail => aligned b (List.mem_cons_of_mem _ inTail))
+    simp [count, tail]
+
+private theorem NameRowReads.declarations_unchanged {imported input reader rows names final tail result}
+    (trace : NameRowReads imported input reader rows names final tail result) :
+    result.declarations = rows.declarations := by
+  induction trace with
+  | nil => rfl
+  | cons _ _ _ _ ih => exact ih
+
+private theorem LevelRowReads.declarations_unchanged {imported input reader rows levels final tail result}
+    (trace : LevelRowReads imported input reader rows levels final tail result) :
+    result.declarations = rows.declarations := by
+  induction trace with
+  | nil => rfl
+  | cons _ _ _ _ _ _ ih => exact ih
+
+private theorem TermRowsRead.declarations_unchanged {imports input reader rows needs literals records
+    output tail outRows outNeeds outLiterals}
+    (trace : TermRowsRead imports input reader rows needs literals records output tail outRows outNeeds outLiterals) :
+    outRows.declarations = rows.declarations := by
+  induction trace with
+  | nil => rfl
+  | cons _ _ _ _ _ _ ih => exact ih
+
+/-- The declarations reserved by the directory are the declaration array at
+the actual payload reads and the array passed to registration. -/
+theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag) :
+    ∃ (blocks : List DirectoryBlockRead) (declarations : List (List env.Decl)),
+      reads (readVec 37 (readDirBlock (provenanceView tag))) (remainingBytes call.replay.tablesTail)
+        (blocks.map DirectoryBlockRead.record) (remainingBytes call.replay.dirTail) ∧
+      DirectoryMembersAligned blocks ∧
+      PayloadBlocksRead call.replay.imported.deref call.replay.needs.deref call.rows
+        call.replay.directory 0#usize 0#usize call.replay.afterTerms call.replay.termsTail
+        declarations call.replayed call.replay.finalTail ∧
+      (blocks.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
+      ∀ sectionId address ordinal member,
+        localDirectoryMember sectionId blocks address = some (ordinal, member) →
+        call.rows.declarations.val[address.index]? = some member.key ∧
+        call.replay.directory.display.val[address.index]? = some member.display ∧
+        call.replay.directory.generated.val[address.index]? = some member.generated ∧
+        call.replay.directory.arities.val[address.index]? = some member.arity ∧
+        call.replay.directory.blocks.val[address.index]? = some ordinal ∧
+        call.addresses.val[address.index]? = some (member.digest, member.member) ∧
+        ∃ row : env.Decl, declarations.flatten[address.index]? = some row ∧ row.name = member.key := by
+  obtain ⟨blocks, read, _, aligned, columns, fresh, addresses⟩ := call.directory_members
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, _, levels⟩ := read_tables_rows call.replay.readTables
+  obtain ⟨_, _, _, _, _, terms⟩ := read_terms_decoded call.replay.readTerms
+  have initialized := call.replay.init
+  have initialEmpty : call.replay.initialRows.declarations.val = [] := by
+    simp only [parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default,
+      alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at initialized
+    rw [← Result.ok_injective initialized]
+    rfl
+  have tableEmpty : call.replay.tables.declarations.val = [] := by
+    rw [levels.declarations_unchanged, names.declarations_unchanged]
+    exact initialEmpty
+  obtain ⟨declarations, length, trace⟩ := call.payload_calls
+  have groups : call.replay.directory.groups.val = blocks.map (·.group) := columns.1
+  have sizes : call.replay.directory.sizes.val = blocks.map (·.size) := columns.2.1
+  have sizesLength : call.replay.directory.sizes.val.length = call.replay.directory.groups.val.length := by
+    rw [sizes, groups, List.length_map, List.length_map]
+  have decodedSizes := trace.sizes (by simpa using length) sizesLength
+  simp only [show (0#usize).val = 0 from rfl, List.drop_zero, sizes, List.map_map, Function.comp_def] at decodedSizes
+  have keyColumn : call.rows.declarations.val = blocks.flatMap (fun b => b.placed.map (·.key)) := by
+    rw [terms.declarations_unchanged, columns.2.2.1, tableEmpty, List.nil_append]
+  have flatCount : declarations.flatten.length = call.rows.declarations.val.length := by
+    rw [List.length_flatten, decodedSizes, keyColumn, aligned.key_count]
+  refine ⟨blocks, declarations, read, aligned, trace, fresh, ?_⟩
+  intro sectionId address ordinal member memberAt
+  obtain ⟨key, display, generated, arity, block, _⟩ := columns.localMember memberAt
+  rw [tableEmpty, List.length_nil, Nat.zero_add] at key
+  have key : call.rows.declarations.val[address.index]? = some member.key := by
+    rw [terms.declarations_unchanged]
+    exact key
+  have within := (List.getElem?_eq_some_iff.mp key).1
+  have indexBound : address.index < Usize.max := within.trans_le call.rows.declarations.slice.property
+  have flatWithin : address.index < declarations.flatten.length := flatCount.symm ▸ within
+  let row := declarations.flatten[address.index]
+  have fetched : declarations.flatten[address.index]? = some row := List.getElem?_eq_getElem flatWithin
+  have readKey := trace.key_at fetched (by simpa using indexBound)
+  simp only [show (0#usize).val = 0 from rfl, Nat.zero_add] at readKey
+  have equality : row.name = member.key := Option.some.inj (readKey.symm.trans key)
+  exact ⟨key, display, generated, arity, block, addresses sectionId address ordinal member memberAt,
+    row, fetched, equality⟩
 
 end Layered.Check.ModuleCodec
