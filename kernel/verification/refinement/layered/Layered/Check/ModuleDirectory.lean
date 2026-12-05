@@ -496,22 +496,28 @@ theorem ReaderBinds.directory_prefix {H : Type} {inst : parse.artifact.SectionHa
   obtain ⟨names, levels, _, namesRead, levelsRead⟩ := read_tables_decoded call.replay.readTables
   obtain ⟨blocks, directoryRead⟩ := directory_reads call.replay.readDirectory
   refine ⟨manifest, names, levels, blocks, provenance, ?_⟩
-  simp only [reads] at manifestRead namesRead levelsRead directoryRead ⊢
-  let metadata : Leap.EndStatement.ModuleWire.Field Manifest := do
-    let hd ← readManifestPrefix
-    let sparse ← readVec 36 readDependency
-    pure { hd with sparse }
-  let suffix : Manifest → Leap.EndStatement.ModuleWire.Field (Manifest × List NameRec × List LevelRec × List DirBlock) :=
-    fun hd => do
-      let names ← readVec 1 readName
-      let levels ← readVec 1 readLevel
-      let blocks ← readVec 37 (readDirBlock hd.tag)
-      pure (hd, names, levels, blocks)
-  have joined :
-      (metadata >>= suffix) (bytes.val.map fun b => UInt8.ofNat b.val) =
-        some ((manifest, names, levels, blocks), remainingBytes call.replay.dirTail) := by
-    simp only [Bind.bind, StateT.bind, show metadata _ = _ from manifestRead, Option.bind_some,
-      suffix, namesRead, levelsRead, provenance, directoryRead, Pure.pure, StateT.pure]
-  exact joined
+  let input := bytes.val.map fun b => UInt8.ofNat b.val
+  have inputAt : bytes.val.map (fun b => UInt8.ofNat b.val) = input := rfl
+  simp only [reads, Bind.bind, StateT.bind, Pure.pure, StateT.pure, inputAt] at manifestRead ⊢
+  cases gotHeader : readManifestPrefix input with
+  | none => simp [gotHeader] at manifestRead
+  | some data =>
+    obtain ⟨header, afterHeader⟩ := data
+    cases sparse : readVec 36 readDependency afterHeader with
+    | none => simp [gotHeader, sparse] at manifestRead
+    | some data =>
+      obtain ⟨refs, afterRefs⟩ := data
+      have parsed : ({ header with sparse := refs }, afterRefs) =
+          (manifest, remainingBytes call.replay.refsTail) := by
+        simpa [gotHeader, sparse] using manifestRead
+      obtain ⟨manifestEq, refsTail⟩ := Prod.mk.inj parsed
+      have tagEq : header.tag = provenanceView tag := by
+        exact (congrArg Manifest.tag manifestEq).trans provenance
+      simp only [reads] at namesRead levelsRead directoryRead
+      simp only [sparse, Option.bind_some, refsTail, namesRead, levelsRead, tagEq, directoryRead]
+      have rebuilt : { header with sparse := refs, tag := provenanceView tag } = manifest := by
+        rw [← tagEq]
+        exact manifestEq
+      rw [rebuilt]
 
 end Layered.Check.ModuleCodec

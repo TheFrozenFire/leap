@@ -8,15 +8,6 @@ open Leap.EndStatement.ModuleWire
 
 namespace Layered.Check.ModuleCodec
 
-private def wireRow (row : parse.artifact.wire.Row) : WireRow :=
-  ⟨UInt32.ofNat row.slot.val, UInt32.ofNat row.index.val⟩
-
-private theorem readRow_of_raw {bytes tail : WireBytes} {row : parse.artifact.wire.Row}
-    (read : reads readRawRow bytes (row.slot.val, row.index.val) tail) :
-    readRow bytes = some (wireRow row, tail) := by
-  simp only [reads] at read
-  simp [readRow, wireRow, Bind.bind, StateT.bind, Pure.pure, StateT.pure, read]
-
 private theorem ReadNameFields.decoded {rows imported input tag start appended id tail}
     {reader : parse.artifact.wire.Reader}
     (tagRead : reader.byte = ok (.Ok tag, start))
