@@ -247,17 +247,81 @@ theorem CoreInsertFact.closeErr {r : core.result.Result Unit (error_ast.Error er
     (hf : X.fingerprints = p.fingerprints) : ∃ rows', InputCore X rows' k :=
   ⟨_, hc.congr (he.trans ((F.onErr x hr).trans hp.symm)) ht hv hro hf⟩
 
-/-- The partial-row side condition of an inserted row: its kind is a plain literal, or the source kind under the declaration's own side condition. -/
+/-- The partial-row side condition of an inserted row: the row is not partial, its kind is a plain literal, or it is the
+source kind under the declaration's own side condition. -/
 macro "kind_side" : tactic =>
-  `(tactic| first | exact fun _ => trivial | assumption | (intro _; apply_assumption <;> assumption))
+  `(tactic| first
+    | exact fun _ => trivial
+    | assumption
+    | (intro h; exact absurd h Bool.false_ne_true)
+    | (intro _; apply_assumption <;> assumption))
+
+open Lean Elab Tactic in
+/-- Run a tactic, keeping its effect only when it neither fails nor logs an error. A `by` block inside an elaborated
+term logs its failure instead of throwing it. -/
+def tryClean (t : TacticM Unit) : TacticM Bool := do
+  let s ← saveState
+  let saved := (← getThe Core.State).messages
+  modifyThe Core.State fun st => { st with messages := {} }
+  try
+    Term.withoutErrToSorry t
+    let new := (← getThe Core.State).messages
+    if new.hasErrors then
+      s.restore
+      return false
+    modifyThe Core.State fun st => { st with messages := saved ++ new }
+    return true
+  catch _ =>
+    s.restore
+    return false
+
+open Lean Elab Tactic Meta in
+/-- Record the core after each successful insertion, from a core hypothesis about the inserting input. -/
+elab "core_insert" : tactic => do
+  for _ in [0:8] do
+    let added ← withMainContext do
+      let mut facts : Array LocalDecl := #[]
+      let mut cores : Array LocalDecl := #[]
+      for ld in (← getLCtx) do
+        if ld.isImplementationDetail then continue
+        let ty := (← instantiateMVars ld.type).consumeMData
+        if ty.isAppOfArity ``CoreInsertFact 4 then facts := facts.push ld
+        else if ty.isAppOfArity ``InputCore 3 then cores := cores.push ld
+      for f in facts do
+        let fty := (← instantiateMVars f.type).consumeMData
+        for c in cores do
+          let x := (← instantiateMVars c.type).consumeMData.getArg! 0
+          unless ← sameInput (mkApp (mkConst ``parse.Input.env) x) (fty.getArg! 2) do continue
+          let fs ← Term.exprToSyntax f.toExpr
+          let cs ← Term.exprToSyntax c.toExpr
+          let s ← saveState
+          if ← tryClean (evalTactic (← `(tactic| have hcore := ($fs).onOk rfl _ _ _ $cs rfl (by kind_side)))) then
+            let fresh ← withMainContext do
+              let lctx ← getLCtx
+              let some last := lctx.lastDecl | return false
+              let lty := (← instantiateMVars last.type).consumeMData
+              for c2 in cores do
+                if ← withReducible (isDefEq (← instantiateMVars c2.type).consumeMData lty) then return false
+              return true
+            if fresh then return true
+            s.restore
+      return false
+    unless added do return
 
 open Lean Elab Tactic Meta in
 /-- Close `∃ rows', InputCore X rows' k` from a core hypothesis, the recorded insertion facts and the flagged-row validation facts. -/
 elab "core_finish" : tactic => withMainContext do
+  let tgt := (← instantiateMVars (← getMainTarget)).consumeMData
+  let X ← match tgt.getAppArgs.back? with
+    | some (.lam _ _ body _) => pure (body.consumeMData.getArg! 0)
+    | _ => throwError "core_finish: the goal is not `∃ rows', InputCore X rows' k`"
+  let b ← inputBase X
   for ld in (← getLCtx) do
     if ld.isImplementationDetail then continue
-    let ty ← instantiateMVars ld.type
+    let ty := (← instantiateMVars ld.type).consumeMData
     if ty.isAppOfArity ``InputCore 3 then
+      let x := ty.getArg! 0
+      unless (← sameInput x X) || (← sameInput x b) || (← sameInput (← inputBase x) b) do continue
       let hs ← Term.exprToSyntax ld.toExpr
       let attempts : List (TSyntax `tactic) := [
         ← `(tactic| exact ⟨_, InputCore.congr $hs rfl rfl rfl rfl rfl⟩),
@@ -272,11 +336,7 @@ elab "core_finish" : tactic => withMainContext do
           ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl)) rfl rfl rfl),
         ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).closeErr $hs rfl rfl rfl rfl rfl rfl rfl)]
       for a in attempts do
-        let s ← saveState
-        try
-          Term.withoutErrToSorry (evalTactic a)
-          return
-        catch _ => s.restore
+        if ← tryClean (evalTactic a) then return
   throwError "core_finish: no core hypothesis closes the goal"
 
 end Layered.Session

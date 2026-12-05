@@ -170,7 +170,9 @@ satisfying the term-store and environment invariants and any store invariant of 
 term reads back as every typed reading of the operand, at the operand's type, in every logical world agreeing
 with the checker's final world on the operand's names and the materialized local frame. The checker keeps the
 pass's environment, context and known constants and extends its terms, which the returned input keeps with their
-invariants. -/
+invariants. The store invariant's native field
+is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
+(`VerdictsOK.nativeOK_static`). -/
 theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : n.val = 0) (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
@@ -365,7 +367,9 @@ satisfying the term-store and environment invariants and any store invariant of 
 is well typed and the returned term reads back as its type, in every logical world agreeing with the checker's
 final world on the operand's names and the materialized local frame: the operand has a reading typed at a reading
 of the returned term, which is a type, and all readings of either agree. The checker keeps the pass's environment,
-context and known constants and extends its terms, which the returned input keeps with their invariants. -/
+context and known constants and extends its terms, which the returned input keeps with their invariants. The store invariant's native field
+is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
+(`VerdictsOK.nativeOK_static`). -/
 theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : n.val = 0) (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
@@ -485,7 +489,9 @@ materialized local frame: for every well-formed telescope read from the operand'
 reading of the peeled body, the returned term has `n` λs whose domains match the source binders as `QueryPost`
 asks, and a body read in the telescope as a term definitionally equal to the body's reading. The checker keeps the
 pass's environment, context and known constants and extends its terms, which the returned input keeps with their
-invariants. -/
+invariants. The store invariant's native field
+is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
+(`VerdictsOK.nativeOK_static`). -/
 theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : 0 < n.val) (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
@@ -681,7 +687,9 @@ logical world agreeing with the final checker's world on the opened body, the op
 materialized local frame: for safely scoped input and every well-formed telescope read from its peeled binders,
 the returned term has `n` Πs whose domains match the source binders as `QueryPost` asks, and a body read in the
 telescope as a type of a reading of the peeled body. The checker keeps the pass's environment, context and known
-constants and extends its terms, which the returned input keeps with their invariants. -/
+constants and extends its terms, which the returned input keeps with their invariants. The store invariant's native field
+is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
+(`VerdictsOK.nativeOK_static`). -/
 theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : 0 < n.val) (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
