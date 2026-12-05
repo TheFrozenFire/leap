@@ -3361,6 +3361,13 @@ pub(super) struct Constant(pub O);
 
 impl Constant {
     fn retain(o: O) -> Self { inc(o); Self(o) }
+    /// Another reference to `o`.
+    fn of(o: Ref<'_>) -> Self { Self(o.to_owned().into_raw()) }
+    /// The constant, borrowed.
+    fn ref_handle(&self) -> Ref<'_> {
+        // SAFETY: the reference the constant holds.
+        unsafe { Ref::from_raw(self.0) }
+    }
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
     /// The constant's `ConstantInfo`, owned.
     pub(super) fn into_info(self) -> Obj<lean_rt::views::ConstantInfo> { unsafe { Obj::from_raw(self.into_object()).cast() } }
@@ -7855,22 +7862,22 @@ enum DeclarationKeys { Names, SortedPairs, OrderedPairs }
 /// declaration no import declares (`getModuleIdxFor?` is none), in the extension's state.
 enum Lookup { Imported(Option<Constant>), Local, Lean }
 
-fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, keys: DeclarationKeys) -> R<Lookup> {
-    if !engine_environment(env) { return Ok(Lookup::Lean); }
-    check_env(env)?;
-    let Some(i) = lean_module_idx(rt, name)? else { return Ok(Lookup::Local); };
-    let exts = if level == 0 { env_exts(env)? } else { unsafe { ctor_get(env, 1) } };
-    let s = state_from_array(rt, unsafe { ctor_get(ext, 0) }, exts)?;
-    let modules = unsafe { ctor_get(s.0, 0) };
-    if i >= unsafe { array_size(modules) } { return Ok(Lookup::Lean); }
-    let entries = unsafe { array_get(modules, i) };
-    let n = unsafe { array_size(entries) };
+fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, level: u64, keys: DeclarationKeys) -> R<Lookup> {
+    if !engine_environment(env.raw()) { return Ok(Lookup::Lean); }
+    check_env(env.raw())?;
+    let Some(i) = lean_module_idx(rt, name.raw())? else { return Ok(Lookup::Local); };
+    let exts = if level == 0 { env_exts(env.raw())? } else { env.field(1).raw() };
+    let s = state_from_array(rt, ext.field(0).raw(), exts)?;
+    let modules = s.ref_handle().field(0);
+    if i >= modules.array_size() { return Ok(Lookup::Lean); }
+    let entries = modules.array_get(i);
+    let n = entries.array_size();
     if n == 0 { return Ok(Lookup::Imported(None)); }
     if matches!(keys, DeclarationKeys::OrderedPairs) {
         for j in 0..n {
-            let entry = unsafe { array_get(entries, j) };
-            if unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(entry, 0)), Ref::from_raw(name)) } {
-                return Ok(Lookup::Imported(Some(Constant::retain(entry))));
+            let entry = entries.array_get(j);
+            if lean_rt::name::name_eq(entry.field(0), name) {
+                return Ok(Lookup::Imported(Some(Constant::of(entry))));
             }
         }
         return Ok(Lookup::Imported(None));
@@ -7879,9 +7886,9 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
     let (mut lo, mut hi) = (0, n - 1);
     loop {
         let mid = lo + (hi - lo) / 2;
-        let entry = unsafe { array_get(entries, mid) };
-        let key = if matches!(keys, DeclarationKeys::Names) { entry } else { unsafe { ctor_get(entry, 0) } };
-        match unsafe { lean_rt::name::name_quick_cmp(Ref::from_raw(key), Ref::from_raw(name)) } {
+        let entry = entries.array_get(mid);
+        let key = if matches!(keys, DeclarationKeys::Names) { entry } else { entry.field(0) };
+        match lean_rt::name::name_quick_cmp(key, name) {
             std::cmp::Ordering::Less => {
                 if mid == hi { return Ok(Lookup::Imported(None)); }
                 lo = mid + 1;
@@ -7890,50 +7897,50 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
                 if mid == lo { return Ok(Lookup::Imported(None)); }
                 hi = mid - 1;
             }
-            std::cmp::Ordering::Equal => return Ok(Lookup::Imported(Some(Constant::retain(entry)))),
+            std::cmp::Ordering::Equal => return Ok(Lookup::Imported(Some(Constant::of(entry)))),
         }
     }
 }
 
 /// The state of the persistent extension `ext` (borrowed) in `env` (borrowed) read in `async_mode` (borrowed), as
 /// `PersistentEnvExtension.getState` reads it, when the engine's states hold it; `None` leaves the read to Lean.
-fn local_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, async_mode: O) -> R<Option<State>> {
-    if !is_scalar(async_mode) || lean_states(env_exts(env)?) { return Ok(None); }
-    let args = [bx(0) as u64, ext as u64, env as u64, async_mode as u64, bx(0) as u64];
+fn local_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, async_mode: Ref<'_>) -> R<Option<State>> {
+    if !async_mode.is_scalar() || lean_states(env_exts(env.raw())?) { return Ok(None); }
+    let args = [bx(0) as u64, ext.raw() as u64, env.raw() as u64, async_mode.raw() as u64, bx(0) as u64];
     Ok(Some(State(persistent_state_in(rt, &args)? as O)))
 }
 
 /// The value of `key` (borrowed) in a `NameMap` or `NameSet` (borrowed): the size-balanced tree `(size, key, value,
 /// left, right)` in `Name.quickCmp` order.
-fn name_tree_find(mut tree: O, key: O) -> Option<O> {
-    while !is_scalar(tree) {
-        match unsafe { lean_rt::name::name_quick_cmp(Ref::from_raw(key), Ref::from_raw(ctor_get(tree, 1))) } {
-            std::cmp::Ordering::Less => tree = unsafe { ctor_get(tree, 3) },
-            std::cmp::Ordering::Greater => tree = unsafe { ctor_get(tree, 4) },
-            std::cmp::Ordering::Equal => return Some(unsafe { ctor_get(tree, 2) }),
+fn name_tree_find<'a>(mut tree: Ref<'a>, key: Ref<'_>) -> Option<Ref<'a>> {
+    while !tree.is_scalar() {
+        match lean_rt::name::name_quick_cmp(key, tree.field(1)) {
+            std::cmp::Ordering::Less => tree = tree.field(3),
+            std::cmp::Ordering::Greater => tree = tree.field(4),
+            std::cmp::Ordering::Equal => return Some(tree.field(2)),
         }
     }
     None
 }
 
 /// The async mode an extension (`PersistentEnvExtension`, borrowed) reads its state in by default.
-fn default_async_mode(ext: O) -> O {
-    unsafe { ctor_get(ctor_get(ext, 0), 2) }
+fn default_async_mode(ext: Ref<'_>) -> Ref<'_> {
+    ext.field(0).field(2)
 }
 
 /// `find?` of `name` in a local `NameMap` read by `map` from the extension's state, as an `Option`.
-fn local_find<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, async_mode: O, map: impl FnOnce(O) -> O) -> R<Option<u64>> {
+fn local_find<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, async_mode: Ref<'_>, map: impl for<'s> FnOnce(Ref<'s>) -> Ref<'s>) -> R<Option<u64>> {
     let Some(state) = local_state(rt, ext, env, async_mode)? else { return Ok(None) };
-    Ok(Some(match name_tree_find(map(state.0), name) {
-        Some(value) => { inc(value); some(value) as u64 }
+    Ok(Some(match name_tree_find(map(state.ref_handle()), name) {
+        Some(value) => Obj::<lean_rt::view::Opt<Any>>::some(value.to_owned()).into_raw() as u64,
         None => bx(0) as u64,
     }))
 }
 
 /// `contains` of `name` in a local `NameMap` or `NameSet` read by `set` from the extension's state.
-fn local_contains<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, async_mode: O, set: impl FnOnce(O) -> O) -> R<Option<u64>> {
+fn local_contains<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, async_mode: Ref<'_>, set: impl for<'s> FnOnce(Ref<'s>) -> Ref<'s>) -> R<Option<u64>> {
     let Some(state) = local_state(rt, ext, env, async_mode)? else { return Ok(None) };
-    Ok(Some(name_tree_find(set(state.0), name).is_some() as u64))
+    Ok(Some(name_tree_find(set(state.ref_handle()), name).is_some() as u64))
 }
 
 /// A read-only query of the environment `env` (borrowed) about `name` (borrowed) in extension `ext`: in a frozen
@@ -7971,22 +7978,23 @@ fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, ext
 
 /// Whether the imported entries of `ext` (borrowed) in `env` (borrowed) hold `name` (borrowed), for an imported
 /// name; `None` for a name the environment declares itself or reads from Lean's state.
-fn imported_contains<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, keys: DeclarationKeys) -> R<Option<u64>> {
+fn imported_contains<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, keys: DeclarationKeys) -> R<Option<u64>> {
     Ok(match declaration_entry(rt, ext, env, name, 0, keys)? {
         Lookup::Imported(found) => Some(found.is_some() as u64),
         Lookup::Local | Lookup::Lean => None,
     })
 }
 
+/// The value of an entry `(name, value)` as `some value`, owned.
+fn entry_value(entry: &Constant) -> u64 {
+    Obj::<lean_rt::view::Opt<Any>>::some(entry.ref_handle().field(1).to_owned()).into_raw() as u64
+}
+
 /// The value the imported entries of `ext` (borrowed) in `env` (borrowed) give `name` (borrowed) (`Option`, owned),
 /// for an imported name; `None` for a name the environment declares itself or reads from Lean's state.
-fn imported_value<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, keys: DeclarationKeys) -> R<Option<u64>> {
+fn imported_value<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, level: u64, keys: DeclarationKeys) -> R<Option<u64>> {
     Ok(match declaration_entry(rt, ext, env, name, level, keys)? {
-        Lookup::Imported(Some(entry)) => {
-            let value = unsafe { ctor_get(entry.0, 1) };
-            inc(value);
-            Some(some(value) as u64)
-        }
+        Lookup::Imported(Some(entry)) => Some(entry_value(&entry)),
         Lookup::Imported(None) => Some(bx(0) as u64),
         Lookup::Local | Lookup::Lean => None,
     })
@@ -7995,23 +8003,18 @@ fn imported_value<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u6
 lean_rt::prim! {
     /// `MapDeclarationExtension.find?._redArg (inst) (ext : @&) (env) (declName) (asyncMode : @&) (level)`.
     fn map_declaration_find[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj, async_mode: Ref, level: u8) -> Obj {
-        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64,
-            async_mode.raw() as u64, level as u64];
-        owned(kept_query(rt, a[2] as O, 0, a[1] as O, a[3] as O, a[5], 0, true,
-            |rt| imported_value(rt, a[1] as O, a[2] as O, a[3] as O, a[5], DeclarationKeys::SortedPairs), |rt| map_declaration_find_active(rt, &a)))
+        let (env, name) = (env.borrow(), name.borrow());
+        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.raw() as u64, name.raw() as u64, async_mode.raw() as u64, level as u64];
+        owned(kept_query(rt, env.raw(), 0, ext.raw(), name.raw(), level as u64, 0, true,
+            |rt| imported_value(rt, ext, env, name, level as u64, DeclarationKeys::SortedPairs), |rt| map_declaration_find_active(rt, &a, ext, env, name, async_mode)))
     }
 }
 
-fn map_declaration_find_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (ext, env, name) = (a[1] as O, a[2] as O, a[3] as O);
+fn map_declaration_find_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, async_mode: Ref<'_>) -> R<u64> {
     match declaration_entry(rt, ext, env, name, a[5], DeclarationKeys::SortedPairs)? {
-        Lookup::Imported(Some(entry)) => {
-            let value = unsafe { ctor_get(entry.0, 1) };
-            inc(value);
-            Ok(some(value) as u64)
-        }
+        Lookup::Imported(Some(entry)) => Ok(entry_value(&entry)),
         Lookup::Imported(None) => Ok(bx(0) as u64),
-        Lookup::Local => match local_find(rt, ext, env, name, a[4] as O, |s| s)? { Some(r) => Ok(r), None => rt.fallback(a) },
+        Lookup::Local => match local_find(rt, ext, env, name, async_mode, |s| s)? { Some(r) => Ok(r), None => rt.fallback(a) },
         Lookup::Lean => rt.fallback(a),
     }
 }
@@ -8019,18 +8022,16 @@ fn map_declaration_find_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
 lean_rt::prim! {
     /// `MapDeclarationExtension.contains._redArg (inst) (ext : @&) (env) (declName)`.
     fn map_declaration_contains[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj) -> u8 {
-        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64];
-        Ok(kept_query(rt, a[2] as O, 1, a[1] as O, a[3] as O, 0, 0, false,
-            |rt| imported_contains(rt, a[1] as O, a[2] as O, a[3] as O, DeclarationKeys::SortedPairs), |rt| map_declaration_contains_active(rt, &a))? as u8)
-    }
-}
-
-fn map_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (ext, env, name) = (a[1] as O, a[2] as O, a[3] as O);
-    match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::SortedPairs)? {
-        Lookup::Imported(found) => Ok(found.is_some() as u64),
-        Lookup::Local => match local_contains(rt, ext, env, name, default_async_mode(ext), |s| s)? { Some(r) => Ok(r), None => rt.fallback(a) },
-        Lookup::Lean => rt.fallback(a),
+        let (env, name) = (env.borrow(), name.borrow());
+        let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.raw() as u64, name.raw() as u64];
+        Ok(kept_query(rt, env.raw(), 1, ext.raw(), name.raw(), 0, 0, false,
+            |rt| imported_contains(rt, ext, env, name, DeclarationKeys::SortedPairs), |rt| {
+            match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::SortedPairs)? {
+                Lookup::Imported(found) => Ok(found.is_some() as u64),
+                Lookup::Local => match local_contains(rt, ext, env, name, default_async_mode(ext), |s| s)? { Some(r) => Ok(r), None => rt.fallback(&a) },
+                Lookup::Lean => rt.fallback(&a),
+            }
+        })? as u8)
     }
 }
 
@@ -8042,12 +8043,8 @@ pub(super) fn imported_partial_fixpoint_entry<C: Core>(rt: &mut Rt<H<C>>, c: Nam
     let module = rt.elab().module;
     let env = environment(rt, module).ok()?;
     let lname = State(super::syntax::lean_name(&mut rt.host, c));
-    match declaration_entry(rt, ext.0, env.0, lname.0, 0, DeclarationKeys::SortedPairs).ok()? {
-        Lookup::Imported(Some(entry)) => {
-            let value = unsafe { ctor_get(entry.0, 1) };
-            inc(value);
-            Some(State(value))
-        }
+    match declaration_entry(rt, ext.ref_handle(), env.ref_handle(), lname.ref_handle(), 0, DeclarationKeys::SortedPairs).ok()? {
+        Lookup::Imported(Some(entry)) => Some(State(entry.ref_handle().field(1).to_owned().into_raw())),
         _ => None,
     }
 }
@@ -8055,19 +8052,17 @@ pub(super) fn imported_partial_fixpoint_entry<C: Core>(rt: &mut Rt<H<C>>, c: Nam
 lean_rt::prim! {
     /// `TagDeclarationExtension.isTagged (ext : @&) (env) (declName) (asyncMode : @&)`.
     fn tag_declaration_contains[C: Core](rt: H<C>, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {
-        let a = [ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64, async_mode.raw() as u64];
-        Ok(kept_query(rt, a[1] as O, 2, a[0] as O, a[2] as O, 0, 0, false,
-            |rt| imported_contains(rt, a[0] as O, a[1] as O, a[2] as O, DeclarationKeys::Names), |rt| tag_declaration_contains_active(rt, &a))? as u8)
-    }
-}
-
-fn tag_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (ext, env, name) = (a[0] as O, a[1] as O, a[2] as O);
-    // A `SimplePersistentEnvExtension`'s state is `(entries, state)`.
-    match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::Names)? {
-        Lookup::Imported(found) => Ok(found.is_some() as u64),
-        Lookup::Local => match local_contains(rt, ext, env, name, a[3] as O, |s| unsafe { ctor_get(s, 1) })? { Some(r) => Ok(r), None => rt.fallback(a) },
-        Lookup::Lean => rt.fallback(a),
+        let (env, name) = (env.borrow(), name.borrow());
+        let a = [ext.raw() as u64, env.raw() as u64, name.raw() as u64, async_mode.raw() as u64];
+        Ok(kept_query(rt, env.raw(), 2, ext.raw(), name.raw(), 0, 0, false,
+            |rt| imported_contains(rt, ext, env, name, DeclarationKeys::Names), |rt| {
+            // A `SimplePersistentEnvExtension`'s state is `(entries, state)`.
+            match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::Names)? {
+                Lookup::Imported(found) => Ok(found.is_some() as u64),
+                Lookup::Local => match local_contains(rt, ext, env, name, async_mode, |s| s.field(1))? { Some(r) => Ok(r), None => rt.fallback(&a) },
+                Lookup::Lean => rt.fallback(&a),
+            }
+        })? as u8)
     }
 }
 
@@ -8076,10 +8071,10 @@ lean_rt::prim! {
     /// state.
     fn attribute_has_tag[C: Core](rt: H<C>, attr: Ref, env: Obj, name: Obj) -> u8 {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
-        let a = [attr.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64];
-        Ok(kept_query(rt, a[1] as O, 3, a[0] as O, a[2] as O, 0, 0, false,
-            |rt| imported_contains(rt, unsafe { ctor_get(a[0] as O, 1) }, a[1] as O, a[2] as O, DeclarationKeys::Names), |rt| {
-            let (ext, env, name) = (unsafe { ctor_get(a[0] as O, 1) }, a[1] as O, a[2] as O);
+        let (env, name, ext) = (env.borrow(), name.borrow(), attr.field(1));
+        let a = [attr.raw() as u64, env.raw() as u64, name.raw() as u64];
+        Ok(kept_query(rt, env.raw(), 3, attr.raw(), name.raw(), 0, 0, false,
+            |rt| imported_contains(rt, ext, env, name, DeclarationKeys::Names), |rt| {
             match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::Names)? {
                 Lookup::Imported(found) => Ok(found.is_some() as u64),
                 Lookup::Local => match local_contains(rt, ext, env, name, default_async_mode(ext), |s| s)? { Some(r) => Ok(r), None => rt.fallback(&a) },
@@ -8092,18 +8087,16 @@ lean_rt::prim! {
 /// `ParametricAttribute.getParamFromExt?`: imported values follow the extension's ordered or sorted export.
 fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let args = &a[a.len() - 4..];
-    let (ext, preserve_order, env, name) = (args[0] as O, args[1] != 0, args[2] as O, args[3] as O);
+    // SAFETY: the primitive's borrowed arguments: the extension, its order flag, the environment and the name.
+    let (ext, preserve_order, env, name): (Ref<'_>, bool, Ref<'_>, Ref<'_>) =
+        unsafe { (Ref::from_raw(args[0] as O), args[1] != 0, Ref::from_raw(args[2] as O), Ref::from_raw(args[3] as O)) };
     let keys = if preserve_order { DeclarationKeys::OrderedPairs } else { DeclarationKeys::SortedPairs };
-    kept_query(rt, env, 4, ext, name, preserve_order as u64, 0, true, |rt| imported_value(rt, ext, env, name, 0, keys), |rt| {
+    kept_query(rt, env.raw(), 4, ext.raw(), name.raw(), preserve_order as u64, 0, true, |rt| imported_value(rt, ext, env, name, 0, keys), |rt| {
         match declaration_entry(rt, ext, env, name, 0, keys)? {
-            Lookup::Imported(Some(entry)) => {
-                let value = unsafe { ctor_get(entry.0, 1) };
-                inc(value);
-                Ok(some(value) as u64)
-            }
+            Lookup::Imported(Some(entry)) => Ok(entry_value(&entry)),
             Lookup::Imported(None) => Ok(bx(0) as u64),
             // The state is `(declarations, values)`.
-            Lookup::Local => match local_find(rt, ext, env, name, default_async_mode(ext), |s| unsafe { ctor_get(s, 1) })? {
+            Lookup::Local => match local_find(rt, ext, env, name, default_async_mode(ext), |s| s.field(1))? {
                 Some(r) => Ok(r), None => rt.fallback(a),
             },
             Lookup::Lean => rt.fallback(a),
