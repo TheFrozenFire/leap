@@ -228,4 +228,167 @@ theorem replayed_quotient_row_shape {block : parse.artifact.decls.BlockReader}
                                 · reject_replay read
                               · reject_replay read
 
+private theorem wrapping_add_zero (n : Usize) : n.wrapping_add 0#usize = n := by
+  apply UScalar.eq_of_val_eq
+  rw [Usize.wrapping_add_val_eq]
+  change (n.val + 0) % _ = n.val
+  simpa only [Nat.add_zero] using Nat.mod_eq_of_lt n.hSize
+
+private theorem wrapping_zero_add_one : (0#usize : Usize).wrapping_add 1#usize = 1#usize := by
+  apply UScalar.eq_of_val_eq
+  exact (Usize.wrapping_add_val_eq 0#usize 1#usize).trans (Nat.mod_eq_of_lt (1#usize : Usize).hSize)
+
+private theorem singleton_insert {dir : parse.artifact.decls.Directory}
+    {rows : alloc.vec.Vec env.Decl} {row : env.Decl} {before : parse.Input}
+    {reader : parse.artifact.wire.Reader} {start : Usize}
+    {out : (parse.Input × parse.artifact.wire.Reader) ⊕
+      (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × parse.artifact.wire.Reader)}
+    (onlyRow : rows.val = [row])
+    (call : parse.artifact.decls.BlockReader.read_block_loop0_loop1 dir rows before reader start
+      0#usize = ok out) :
+    match out with
+    | .inl (after, tail) =>
+      tail = reader ∧ ∃ env' display,
+        env.Environment.insert before.env row = ok (core.result.Result.Ok (), env') ∧
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) dir.display start = ok display ∧
+        parse.views.Input.register_artifact_declaration { before with env := env' }
+          row.name display = ok after
+    | .inr (.Err _, _, _) => True
+    | .inr (.Ok _, _, _) => False := by
+  rw [parse.artifact.decls.BlockReader.read_block_loop0_loop1] at call
+  obtain ⟨⟨found, remaining⟩, popped, call⟩ := bind_eq_ok call
+  have poppedOnly : found = some row ∧ remaining.val = [] := by
+    unfold alloc.vec.Vec.pop at popped
+    simp only [onlyRow] at popped
+    cases Result.ok_injective popped
+    exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, empty⟩ := poppedOnly
+  dsimp! only at call
+  obtain ⟨⟨status, env'⟩, inserted, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err => cases Result.ok_injective call; trivial
+  | Ok _ =>
+    dsimp! only at call
+    obtain ⟨index, added, call⟩ := bind_eq_ok call
+    obtain ⟨display, displayAt, call⟩ := bind_eq_ok call
+    obtain ⟨registered, registeredAt, call⟩ := bind_eq_ok call
+    obtain ⟨next, _, call⟩ := bind_eq_ok call
+    rw [parse.artifact.decls.BlockReader.read_block_loop0_loop1] at call
+    obtain ⟨⟨found, _⟩, popped, call⟩ := bind_eq_ok call
+    have nothing : found = none := by
+      unfold alloc.vec.Vec.pop at popped
+      simp only [empty] at popped
+      exact ((Prod.mk.inj (Result.ok_injective popped)).1).symm
+    subst found
+    cases Result.ok_injective call
+    have indexAt : index = start := by
+      simp only [lift, wrapping_add_zero] at added
+      exact (Result.ok_injective added).symm
+    subst index
+    exact ⟨rfl, env', display, inserted, displayAt, registeredAt⟩
+
+set_option maxHeartbeats 600000 in
+-- The single-member specialization eliminates the other generated group branches.
+/-- Replay reads the member once, validates a quotient with the directory display slot
+and inserts and registers that same row. -/
+theorem single_block_calls {block : parse.artifact.decls.BlockReader} {before after : parse.Input}
+    {reader tail : parse.artifact.wire.Reader} {start : Usize}
+    (call : block.read_block before reader .Single 1#usize start = ok (.Ok (), after, tail)) :
+    ∃ row checked count env' display,
+      block.declaration before reader .Single start = ok (.Ok row, tail) ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.directory.display start = ok display ∧
+      (∀ tag, row.kind = .Quot tag →
+        row.unsafe_ = false ∧ row.«partial» = false ∧ row.identity = none ∧
+        quotient.check_replayed before row display = ok (.Ok (), checked)) ∧
+      env.Environment.insert checked.env row = ok (core.result.Result.Ok (), env') ∧
+      parse.views.Input.register_artifact_declaration { checked with count, env := env' }
+        row.name display = ok after := by
+  unfold parse.artifact.decls.BlockReader.read_block at call
+  rw [parse.artifact.decls.BlockReader.read_block_loop0] at call <;>
+      try (intro impossible; cases impossible)
+  have one : (0#usize : Usize) < 1#usize := by decide
+  simp only [one, ↓reduceIte] at call
+  obtain ⟨index, added, call⟩ := bind_eq_ok call
+  have sameIndex : index = start := by
+    simp only [lift, wrapping_add_zero] at added
+    exact (Result.ok_injective added).symm
+  subst index
+  obtain ⟨⟨status, payloadTail⟩, decoded, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err => cases Result.ok_injective call
+  | Ok row =>
+    dsimp! only at call
+    obtain ⟨rows, pushed, call⟩ := bind_eq_ok call
+    obtain ⟨next, nextAt, call⟩ := bind_eq_ok call
+    have nextOne : next = 1#usize := by
+      have added := (Result.ok_injective nextAt).symm
+      exact added.trans wrapping_zero_add_one
+    subst next
+    rw [parse.artifact.decls.BlockReader.read_block_loop0] at call <;>
+      try (intro impossible; cases impossible)
+    simp only [lt_irrefl, ↓reduceIte] at call
+    simp [parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq,
+      parse.artifact.decls.Group.read_discriminant, lift, bind_ok] at call
+    have singleRow : rows.val = [row] := by
+      simp [alloc.vec.Vec.push, alloc.vec.Vec.new] at pushed
+      split at pushed
+      · cases Result.ok_injective pushed
+        rfl
+      · simp at pushed
+    obtain ⟨first, firstAt, call⟩ := bind_eq_ok call
+    have actual : first = row := by
+      simp [alloc.vec.Vec.index_usize, singleRow] at firstAt
+      exact firstAt.symm
+    subst first
+    obtain ⟨isQuot, tested, call⟩ := bind_eq_ok call
+    obtain ⟨stage, checkedAt, call⟩ := bind_eq_ok call
+    have ready : ∃ checked, stage = .inl (block.directory, checked) ∧
+        ∀ tag, row.kind = .Quot tag → ∃ display,
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.directory.display start = ok display ∧
+          quotient.check_replayed before row display = ok (.Ok (), checked) := by
+      cases round : row.kind <;> rw [round] at tested <;> cases Result.ok_injective tested
+      all_goals try (solve | exact ⟨before, (Result.ok_injective checkedAt).symm, by simp⟩)
+      simp only [↓reduceIte] at checkedAt
+      obtain ⟨display, displayAt, checkedAt⟩ := bind_eq_ok checkedAt
+      obtain ⟨⟨status, checked⟩, primitive, checkedAt⟩ := bind_eq_ok checkedAt
+      cases status with
+      | Ok _ =>
+        exact ⟨checked, (Result.ok_injective checkedAt).symm, fun _ _ => ⟨display, displayAt, primitive⟩⟩
+      | Err _ =>
+        cases Result.ok_injective checkedAt
+        simp only [bind_ok] at call
+        cases Result.ok_injective call
+    obtain ⟨checked, rfl, checkQuot⟩ := ready
+    simp only [bind_ok] at call
+    obtain ⟨status, _, call⟩ := bind_eq_ok call
+    cases status with
+    | Err _ =>
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+    | Ok count =>
+      dsimp! only at call
+      obtain ⟨inserted, installedAt, call⟩ := bind_eq_ok call
+      have onlyRow :
+          ((alloc.vec.Vec.deref_mut rows).2 (core.slice.Slice.reverse (alloc.vec.Vec.deref_mut rows).1)).val =
+          [row] := by
+        simp only [alloc.vec.Vec.deref_mut, alloc.vec.Vec.val, core.slice.Slice.reverse,
+          Slice.from_val]
+        simpa [alloc.vec.Vec.val] using singleRow
+      have installed := singleton_insert onlyRow installedAt
+      cases inserted with
+      | inr stopped =>
+        cases Result.ok_injective call
+        exact installed.elim
+      | inl success =>
+        rcases success with ⟨out, rest⟩
+        cases Result.ok_injective call
+        obtain ⟨rfl, env', display, inserted, displayAt, registered⟩ := installed
+        refine ⟨row, checked, count, env', display, decoded, displayAt, ?_, inserted, registered⟩
+        intro tag tagged
+        obtain ⟨other, otherAt, checked⟩ := checkQuot tag tagged
+        rw [displayAt] at otherAt
+        cases Result.ok_injective otherAt
+        obtain ⟨_, safe, total, noIdentity⟩ := replayed_quotient_row_shape decoded tagged
+        exact ⟨safe, total, noIdentity, checked⟩
+
 end Layered.Check.ModuleCodec
