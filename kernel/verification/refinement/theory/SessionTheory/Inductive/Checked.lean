@@ -155,4 +155,47 @@ def ReturnReadings (syn : BlockSyntax index h q np types) (W : TWorld)
       (localMap (syn.P.map Prod.fst ++ (syn.fields j c).map Prod.fst) (fe.np + (ctor j c).nf))
       (((spine (syn.ret j c)).2.drop np)[i.val]) X ∧ HEq X ((ctor j c).is i)
 
+
+/-- The literal Π domains of the first `n` binders of a closed tree. -/
+def blockPiDoms : Nat → BlockRaw H → Option (List (BlockRaw H))
+  | 0, _ => some List.nil
+  | n + 1, .pi A B => (blockPiDoms n B).map (A :: ·)
+  | _ + 1, _ => none
+
+/-- The readings of each public constructor's unannotated local types in the public family-axiom world,
+over the parameters and the preceding unannotated fields. -/
+def PublicReadings (syn : BlockSyntax index h q np types) (W : TWorld)
+    (fe : FormerEv W.E syn.universes.length (types.length + syn.registry.length))
+    (pubCtor : (s : Fin types.length) → Fin ((types[s]).constructors.length) → PubCtorEv fe s) : Prop :=
+  let A := fun s : Fin types.length => fe.A (Fin.castAdd syn.registry.length s)
+  let V := axWorld W A (primaryPlacements syn) types.length (Nat.le_refl _)
+  let B := axiomTable index W h q.before A (primaryPlacements syn)
+  ∀ s c, ∃ doms, blockPiDoms (np + (pubCtor s c).nf) (syn.pubRoot s c).2.1 = some doms ∧
+    ∀ (g : Fin (pubCtor s c).nf), ∃ (hg : np + g.val < doms.length), ∃ u,
+      ∃ (Γ : Ctx V.1.ζ syn.universes.length 0 (fe.np + g.val)) (X : Expr V.1.ζ syn.universes.length (fe.np + g.val)),
+      Unannotates syn.unary syn.binary (doms[np + g.val]) u ∧
+      HEq Γ (fe.paramsUp types.length ++ teleTake (pubCtor s c).Wu g g.isLt.le) ∧
+      TreeReads (index := index) V.1.E B q.before syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+        (fun _ => none) u X ∧ HEq X (teleAt (pubCtor s c).Wu g)
+
+/-- The readings of each registry entry: its container occurrence carries the entry's older head and
+sort, and the saved application's level and parameter arguments read as `us` and `d` over the
+parameters. -/
+def EntryReadings (syn : BlockSyntax index h q np types) (W : TWorld)
+    (fe : FormerEv W.E syn.universes.length (types.length + syn.registry.length))
+    (entry : (a : Fin syn.registry.length) → EntryEv fe a) : Prop :=
+  let A := fun s : Fin types.length => fe.A (Fin.castAdd syn.registry.length s)
+  let V := axWorld W A (primaryPlacements syn) types.length (Nat.le_refl _)
+  let B := axiomTable index W h q.before A (primaryPlacements syn)
+  ∀ a, ∃ t n us args, syn.template (syn.privFam a) = some t ∧ spine t = (.const n us, args) ∧
+    W.coord (syn.registry[a]).key.containerOcc = some (.ind (entry a).η (entry a).sort) ∧
+    (∃ hus : us.length = (entry a).J.nlevels, ∀ i : Fin (entry a).J.nlevels,
+      UnivDenotes index q.after.level syn.universes syn.universes_nodup (us[i.val]'(by rw [hus]; exact i.isLt))
+        ((entry a).us i)) ∧
+    ∃ hargs : args.length = (entry a).J.nparams, ∀ i : Fin (entry a).J.nparams, ∃ Γ X,
+      HEq Γ (fe.paramsUp types.length) ∧
+      TreeReads (index := index) V.1.E B q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+        (localMap (syn.P.map Prod.fst) fe.np) (args[i.val]'(by rw [hargs]; exact i.isLt)) X ∧
+      HEq X ((entry a).d i)
+
 end Leap.SessionTheory
