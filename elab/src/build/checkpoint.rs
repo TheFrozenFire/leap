@@ -182,7 +182,7 @@ pub(super) fn restore_artifact_from(
             structural_names.push((i as u32, name));
         }
     }
-    let mapped = crate::env::MappedModule::deferred(artifact.path.clone(), const_off, const_len);
+    let mapped = crate::env::MappedModule::deferred(artifact.path.clone(), const_off, const_len, artifact.hash);
     let mapped_mod = meta.env.add_mapped_module(mapped);
     for (wf_idx, name) in wf_names {
         meta.env.push_lazy_wf(name, mapped_mod, wf_idx, index);
@@ -547,8 +547,7 @@ impl<'a> Zygote<'a> {
         self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
         if installed && self.installed_count / 200 > installed_before / 200 {
             crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
-            unsafe extern "C" { fn mi_collect(force: bool); }
-            unsafe { mi_collect(true); }
+            crate::elab::return_freed_memory();
         }
         if installed && std::env::var_os("LEAP_ZYGOTE_MEM_STATS").is_some()
             && self.installed_count / 100 > installed_before / 100

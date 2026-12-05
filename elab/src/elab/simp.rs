@@ -403,7 +403,32 @@ pub struct SimpCtx {
     pub stats: super::simp_stats::SimpStats,
 }
 
+/// What a run's `Simp.State` caches: its `cache` (with the keys of its terms), `dsimpCache` and `congrCache`.
+#[derive(Default)]
+pub(crate) struct SimpCaches {
+    cache: SimpCache,
+    dsimp_cache: FxHashMap<Expr, Expr>,
+    congr_cache: FxHashMap<Expr, Option<std::rc::Rc<SimpCongrTheorem>>>,
+    alpha_keys: crate::meta::termcache::ShapeKeys<true>,
+}
+
 impl SimpCtx {
+    /// The run's caches, which it leaves empty.
+    pub(crate) fn take_caches(&mut self) -> SimpCaches {
+        SimpCaches {
+            cache: std::mem::take(&mut self.cache),
+            dsimp_cache: std::mem::take(&mut self.dsimp_cache),
+            congr_cache: std::mem::take(&mut self.congr_cache),
+            alpha_keys: std::mem::take(&mut self.alpha_keys),
+        }
+    }
+    /// Run with the caches `c` (an earlier run's, of the state it continues).
+    pub(crate) fn set_caches(&mut self, c: SimpCaches) {
+        self.cache = c.cache;
+        self.dsimp_cache = c.dsimp_cache;
+        self.congr_cache = c.congr_cache;
+        self.alpha_keys = c.alpha_keys;
+    }
     /// Lean's `withPreservedCache`: `f` sees the cache, and what it adds leaves when it returns.
     fn with_preserved_cache<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let (map2, stage1) = (self.cache.map2.clone(), self.cache.stage1);

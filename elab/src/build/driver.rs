@@ -596,8 +596,7 @@ fn build_with(
         if zygote.remaining_unpublished() > 1 {
             crate::elab::lean_meta::note_file_mappings();
             zygote.build_image_caches();
-            unsafe extern "C" { fn mi_collect(force: bool); }
-            unsafe { mi_collect(true); }
+            crate::elab::return_freed_memory();
         }
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
@@ -909,8 +908,7 @@ fn build_with(
         cx.e.m.st.ex.release_unused_pages();
         cx.e.m.st.ex.release_file_pages();
         // Module exports own their live allocations; return the completed command's free pages.
-        unsafe extern "C" { fn mi_collect(force: bool); }
-        unsafe { mi_collect(true); }
+        crate::elab::return_freed_memory();
         stages.elaborated(i0, meta0, workers0);
         if recovery.replaying() && !matches!(s, Status::Built { .. }) {
             recovery::remove_outputs(out, m).expect("remove incomplete module outputs");

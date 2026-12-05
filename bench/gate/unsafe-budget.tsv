@@ -35,8 +35,8 @@ elab/lean-rt/src/verified.rs	8	5
 elab/lean-rt/src/view.rs	73	67
 elab/src/artifact.rs	3	0
 elab/src/build/cache.rs	3	0
-elab/src/build/checkpoint.rs	11	0
-elab/src/build/driver.rs	19	0
+elab/src/build/checkpoint.rs	5	0
+elab/src/build/driver.rs	15	0
 elab/src/build/format_fixtures.rs	4	2
 elab/src/build/lsp_env.rs	0	15
 elab/src/build/memory.rs	16	0
@@ -49,7 +49,7 @@ elab/src/elab/lean_meta/boundary.rs	19	68
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	1	0
 elab/src/elab/lean_meta/do_handlers.rs	1	4
-elab/src/elab/lean_meta/env.rs	417	919
+elab/src/elab/lean_meta/env.rs	411	918
 elab/src/elab/lean_meta/env/async_consts.rs	12	15
 elab/src/elab/lean_meta/env/compiler.rs	33	96
 elab/src/elab/lean_meta/env/lifetimes.rs	13	18
@@ -64,7 +64,7 @@ elab/src/elab/lean_meta/grind/maps/tests.rs	15	52
 elab/src/elab/lean_meta/grind/nodes/tests.rs	1	16
 elab/src/elab/lean_meta/grind/tests.rs	8	90
 elab/src/elab/lean_meta/grind/timestamps/tests.rs	4	45
-elab/src/elab/lean_meta/handles.rs	115	185
+elab/src/elab/lean_meta/handles.rs	115	184
 elab/src/elab/lean_meta/handles/own.rs	32	97
 elab/src/elab/lean_meta/image_index.rs	6	1
 elab/src/elab/lean_meta/info.rs	28	82
