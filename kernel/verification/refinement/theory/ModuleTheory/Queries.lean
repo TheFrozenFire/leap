@@ -16,7 +16,12 @@ namespace Leap.ModuleTheory
 
 open CategoryTheory Metalean Metalean.Checker.Value Layered.Check Leap.EndStatement Leap.SessionTheory
 
-/-- The query postcondition at the query's captures at occurrence `o` of cut `h`. -/
+/-- The query postcondition at the query's captures at occurrence `o` of cut `h`: the operands read
+at the operand capture, the answer at the answer capture. The world enters only through `pubAt`,
+the roles of the occurrences each capture resolves to. The refinement owes that the recorded answer
+capture follows the routing of the returned answer: an older copied or exposed reference at its
+introducing bound key, a query operand at its operand binding, and a synthetic reference at the
+checker's resolution, on the full settled catalogue. -/
 noncomputable def QueryPostM (C : CaptureData Nat) (h : ModuleCut Nat) (o : Placement) (W : TWorld)
     (obs : QueryView Nat) : Prop :=
   QueryPostWith id W (TWorld.pubAt W (capAt id C h o (.queryOperand 0)))

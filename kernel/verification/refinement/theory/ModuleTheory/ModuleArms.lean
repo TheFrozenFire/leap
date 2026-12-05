@@ -180,7 +180,7 @@ theorem CutWF.submittedParts {h : ModuleCut Nat} {q : RecordView Nat}
     CutRowsWF id C (h.push (.submitted q)) ∧ CellsLe q.before q.after ∧ ModuleRecordShape id q ∧
       QuotRowsSafe (q.placed id) ∧ QuotCapturesMatch C (q.placed id) := by
   cases wf with
-  | submitted _ rows _ _ cellsLe _ shape qmatch quotSafe => exact ⟨rows, cellsLe, shape, quotSafe, qmatch⟩
+  | submitted _ rows _ _ cellsLe _ shape qmatch quotSafe _ => exact ⟨rows, cellsLe, shape, quotSafe, qmatch⟩
 
 /-- The home arm of a safe axiom (T16 at captures). -/
 theorem home_axiom (inv : Inv fullInd C O Base D)

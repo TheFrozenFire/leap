@@ -246,6 +246,22 @@ def DeclView.value? : DeclView Nat → Option Nat
   | .opaqueRow _ v _ => some v
   | _ => none
 
+/-- The value a retained declaration keeps: a definition's always, a theorem's or an opaque's only
+when its retained form keeps the body. -/
+def DeclView.keptValue? (keep : Bool) : DeclView Nat → Option Nat
+  | .definition d _ => some d.value
+  | .theoremRow _ v | .opaqueRow _ v _ => if keep then some v else none
+  | _ => none
+
+/-- A placed declaration agrees with its source on the retained fields: the relocated declaration,
+up to the value of a theorem or opaque whose body is not retained. -/
+def DeclPlaced (ρ : Reloc) (keep : Bool) (d d' : DeclView Nat) : Prop :=
+  match d with
+  | .theoremRow sig v => ∃ v', d' = .theoremRow (SignatureView.reloc ρ sig) v' ∧ (keep = true → v' = ρ.node v)
+  | .opaqueRow sig v u =>
+    ∃ v', d' = .opaqueRow (SignatureView.reloc ρ sig) v' u ∧ (keep = true → v' = ρ.node v)
+  | d => d' = DeclView.reloc ρ d
+
 
 
 end Leap.ModuleTheory

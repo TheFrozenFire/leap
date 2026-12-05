@@ -22,10 +22,6 @@ namespace Leap.ModuleTheory
 
 open CategoryTheory Metalean Metalean.Checker.Value Layered.Check Leap.EndStatement Leap.SessionTheory
 
-/-- The captures of the installed fields a row reads are in the row's own cells. -/
-def InstalledCellsMatch (C : CaptureData Nat) (r : PlacedRow Nat) : Prop :=
-  ∀ site, RowReadSite.InRow r.row site → (C.capture r.occ (.installed site)).cells = r.cells
-
 /-- The declaration operands a reading of a row reaches: those of its trees and of its kind. -/
 def RowOperand (r : PlacedRow Nat) (n : Nat) : Prop :=
   (∃ root ∈ RowView.termRoots r.row, TreeDeclOperand r.cells root n) ∨ n ∈ RowView.kindDecls r.row

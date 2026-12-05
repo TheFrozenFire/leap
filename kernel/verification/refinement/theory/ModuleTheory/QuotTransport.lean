@@ -79,9 +79,7 @@ theorem quotMember_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat}
     (reflect : ∀ {ι} (η : Head Ws₀.ζ (.inductive ι)) d₁, Ws₁.indDecor (η.map exts.sigs) = some d₁ →
       ∃ d₀, Ws₀.indDecor η = some d₀ ∧ d₁ = d₀.map exts)
     (vacant : Wt₀.coord (φ o) = none)
-    (vacantRole : ∀ (ηQ : Head Ws₀.ζ .quot) (family : Placement),
-      (C.quotient o).family = some family → Ws₀.coord family = some (.quotTy ηQ) →
-      ∀ p, Wt₀.coord p ≠ some (quotRole kind (m.ρ.apply ηQ)))
+    (vacantRole : MemberVacant C o m)
     {ρ : Reloc} (nd' : (sig.params.map ρ.name).Nodup)
     (tree : TreePlaced (capAt id C s₀ o sigS).cells (capAt id C t₀ (φ o) sigT).cells ρ sig.ty)
     (refs : TreeRefsPlaced φ ρ (capAt id C s₀ o sigS) (capAt id C t₀ (φ o) sigT) sig.ty)
@@ -99,7 +97,9 @@ theorem quotMember_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat}
   obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf, hζt, hEt⟩ := ext_exists_bindRole m hζ hE hb'' reflect
     (fun rc' hrc' => by
       rw [eq_of_heq (hrc'.symm.trans (roleCoord_map_self hζ ext.sigs _)), quotRole_mapHead]
-      exact vacantRole ηQ family hfam hcoord) vacant wf
+      have := vacantRole ηQ family (by rw [hkind]; exact hne) hfam hcoord
+      rw [hkind] at this
+      exact this) vacant wf
   have len : sig.params.length = (sig.params.map ρ.name).length := (List.length_map _).symm
   obtain ⟨H₁, hH₁, hty₁⟩ := quotHeadSpec_mapHead m.env hspec
   have conv₁ : Wt₀.E[.nil] ⊢ A.mapHead m.ρ ≡ H₁.type typ := by

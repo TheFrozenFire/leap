@@ -107,11 +107,12 @@ theorem home_arm {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base 
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
-    (unique : QuotUniqueAt id C (h.push (.submitted q)))
+    (wf : CutWF id C (h.push (.submitted q))) (unique : QuotUniqueAt id C (h.push (.submitted q)))
     (ev : HomeRecordEvidence fullInd C O Base h q) (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
   have shape := wf.submittedParts.2.2.1
+  have cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r := fun r hr =>
+    wf.cells r (List.mem_append_left _ hr)
   rcases hq : q.submitted with ⟨sig, _ | _⟩ | ⟨d, _ | _ | _⟩ | ⟨sig, v⟩ | ⟨sig, v, _ | _⟩ |
     ⟨np, ts⟩ | ⟨sig, k⟩ | ⟨ds, _ | _ | _⟩ <;>
   cases hs : q.submittedSafe <;>

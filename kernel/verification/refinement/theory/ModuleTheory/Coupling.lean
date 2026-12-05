@@ -186,6 +186,10 @@ def QuotCapturesMatch (C : CaptureData H) (rs : List (PlacedRow H)) : Prop :=
   ∀ r ∈ rs, ∀ tag, r.row.kind = .quotient tag →
     (C.quotient r.occ).row = r.occ ∧ quotCaptureTag (C.quotient r.occ).kind = tag
 
+/-- The captures of the installed fields a row reads are in the row's own cells. -/
+def InstalledCellsMatch (C : CaptureData H) (r : PlacedRow H) : Prop :=
+  ∀ site, RowReadSite.InRow r.row site → (C.capture r.occ (.installed site)).cells = r.cells
+
 /-- Every quotient-kind row is the row of a safe record: quotient rows are only ever produced
 safe. -/
 def QuotRowsSafe (rs : List (PlacedRow H)) : Prop :=
@@ -202,6 +206,7 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       (∀ r ∈ rs, C.key r.occ = .physical r.name) →
       QuotCapturesMatch C rs →
       QuotRowsSafe rs →
+      (∀ r ∈ rs, InstalledCellsMatch C r) →
       CutWF index C (.fileBase epoch acquisition rs)
   /-- A thaw: exactly the rows of its producer's well-formed cut, at the producer's placements. -/
   | thawBase {epoch thaw freeze incarnation : Nat} {rs : List (PlacedRow H)} {w : ModuleCut H} :
@@ -217,6 +222,7 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       ModuleRecordShape index q →
       QuotCapturesMatch C (q.placed index) →
       QuotRowsSafe (q.placed index) →
+      (∀ r ∈ q.placed index, InstalledCellsMatch C r) →
       CutWF index C (h.push (.submitted q))
   /-- A relocated record of a virtual chain: the conditions of a submitted record, on its rows at
   their given placements. -/
@@ -230,6 +236,7 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       ModuleRecordShape index q →
       QuotCapturesMatch C ((ModuleItem.placedSubmitted q place).rows index) →
       QuotRowsSafe ((ModuleItem.placedSubmitted q place).rows index) →
+      (∀ r ∈ (ModuleItem.placedSubmitted q place).rows index, InstalledCellsMatch C r) →
       CutWF index C (h.push (.placedSubmitted q place))
   | replay {h : ModuleCut H} {b : ReplayBlock H} :
       CutWF index C h →
@@ -238,6 +245,7 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       ((ModuleItem.replay b).rows index).length = b.rows.length →
       QuotCapturesMatch C ((ModuleItem.replay b).rows index) →
       QuotRowsSafe ((ModuleItem.replay b).rows index) →
+      (∀ r ∈ (ModuleItem.replay b).rows index, InstalledCellsMatch C r) →
       CutWF index C (h.push (.replay b))
 
 def TWorld.logicalAt (W : TWorld) (wf : EnvWF W.E) (c : Capture H)
@@ -262,5 +270,27 @@ structure CutSemM (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) (W :
   quotKind : ModuleTheory.quotKind (h.quotCaptures index C) W
   reserved : ∀ o site, Demanded index C h o site → Reserved W (TWorld.chkAt W (capAt index C h o site))
   propProj : PropProjMotiveOKStable W.E W.pre W.indDecor
+
+/-- Every row of a well-formed cut has its installed captures in its own cells. -/
+theorem CutWF.cells {index : H → Nat} {C : CaptureData H} {h : ModuleCut H} (wf : CutWF index C h) :
+    ∀ r ∈ h.rows index, InstalledCellsMatch C r := by
+  induction wf with
+  | fresh => intro r hr; cases hr
+  | fileBase _ _ _ _ _ cells => exact cells
+  | thawBase _ heq ih => intro r hr; rw [← heq] at hr; exact ih r hr
+  | submitted _ _ _ _ _ _ _ _ _ cells ih | placedSubmitted _ _ _ _ _ _ _ _ _ cells ih
+  | replay _ _ _ _ _ _ cells ih =>
+    intro r hr
+    rcases List.mem_append.mp hr with old | new
+    · exact ih r old
+    · exact cells r new
+
+/-- The new role of the quotient member captured at `o` is vacant in the receiver: no placement holds
+the role of its kind at the image of its family's head. -/
+def MemberVacant (C : CaptureData Nat) (o : Placement) {Ws Wt : TWorld} {φ : Placement → Placement}
+    (m : WMor Ws Wt φ) : Prop :=
+  ∀ (ηQ : Head Ws.ζ .quot) (family : Placement), (C.quotient o).kind ≠ .type →
+    (C.quotient o).family = some family → Ws.coord family = some (.quotTy ηQ) →
+    ∀ p, Wt.coord p ≠ some (quotRole (C.quotient o).kind (m.ρ.apply ηQ))
 
 end Leap.ModuleTheory

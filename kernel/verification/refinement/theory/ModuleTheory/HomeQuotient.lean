@@ -194,9 +194,10 @@ theorem home_quot_type {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} 
 theorem CutWF.quotMatch {h : ModuleCut Nat} (wf : CutWF id C h) : QuotCapturesMatch C (h.rows id) := by
   induction wf with
   | fresh => intro r hr; cases hr
-  | fileBase _ _ _ m _ => exact m
+  | fileBase _ _ _ m _ _ => exact m
   | thawBase _ heq ih => change QuotCapturesMatch C _; rw [← heq]; exact ih
-  | submitted _ _ _ _ _ _ _ m _ ih | placedSubmitted _ _ _ _ _ _ _ m _ ih | replay _ _ _ _ m _ ih =>
+  | submitted _ _ _ _ _ _ _ m _ _ ih | placedSubmitted _ _ _ _ _ _ _ m _ _ ih
+  | replay _ _ _ _ m _ _ ih =>
     intro r hr tag hk
     rcases List.mem_append.mp hr with old | new
     · exact ih r old tag hk
@@ -246,7 +247,7 @@ theorem home_quot_member {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat
     (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
   obtain ⟨rows, cellsLe, shape, -, qmatch⟩ := wf.submittedParts
-  have hpred : CutWF id C h := by cases wf with | submitted hp _ _ _ _ _ _ _ _ => exact hp
+  have hpred : CutWF id C h := by cases wf with | submitted hp _ _ _ _ _ _ _ _ _ => exact hp
   have hs : SingleRowShape id q sig (· = .quotient (quotTag k)) := by
     simp only [ModuleRecordShape, hsafe, hsub] at shape; exact shape
   obtain ⟨r, nm, -, hrn, hrp, hrt, -, hrk, -, hplaced⟩ := single_row id cellsLe hs
