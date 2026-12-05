@@ -1,3 +1,4 @@
+import Layered.Check.RowClausesMapHead
 import SessionTheory.HeadsMap
 import Layered.Check.SigsEmbSyntax
 import Layered.Check.FootprintClosure
@@ -279,9 +280,7 @@ theorem rowReadsAsC_mapHead {L₁ L₂ : LogicalWorld} {r : HeadRen L₁.ζ L₂
       obtain ⟨occC, hresC, hcoC⟩ := hctors j hj
       exact ⟨occC, hresSame _ _ hresC, hcoSame _ _ hcoC⟩
     · intro c
-      have hm := perm_teleMatch_mapHead r (htm c)
-      simpa [indBlockDecorMapHead, hblk, inductiveMapHead, ctorMapHead,
-        ctor_fieldTele_mapHead, ctx_castEnd_mapHead] using hm
+      exact rowFieldExchange_mapHead hE (htm c)
     · intro hne0
       have hne0' : (L₁.E.get η).block.level ≠ .zero := by
         simpa [hblk, inductiveMapHead] using hne0
@@ -300,19 +299,20 @@ theorem rowReadsAsC_mapHead {L₁ L₂ : LogicalWorld} {r : HeadRen L₁.ζ L₂
       hresSame _ _ hresInd, hcoSame _ _ hcoInd, hnp, hnf, ?_⟩
     intro hl0 huniq hi dec₂ hdec₂
     obtain ⟨dec₁, hdec₁, rfl⟩ := hdecInj η dec₂ hdec₂
-    obtain ⟨hEq, htyEq, hnotav⟩ :=
+    obtain ⟨hEq, hwct⟩ :=
       hprop (by simpa [hblk, inductiveMapHead] using hl0) huniq hi dec₁ hdec₁
-    refine ⟨hEq, ?_, ?_⟩
-    · have hcast : ∀ {nl : Nat} (hE' : ι.nlevels = nl) (e : Expr L₁.ζ ι.nlevels 0),
-          (hE' ▸ e : Expr L₁.ζ nl 0).mapHead r = hE' ▸ (e.mapHead r) := by
-        intro nl hE' e; subst hE'; rfl
-      rw [htyEq, hcast hEq, ctx_pi_mapHead, Ctx.mapHead_append]
-      simp only [hblk, inductiveMapHead, indBlockDecorMapHead, Expr.mapHead]
-      congr 1; congr 1; congr 1; funext i; exact hi.elim i
-    · intro f hf b hpb hused hav2
-      rw [← hnd] at hpb hav2
-      have hused₁ := (srcFieldUsed_mapHead_iff (E₂ := L₂.E) r dec₁ sSort c f).mp hused
-      exact hnotav f hf b hpb hused₁ hav2
+    refine ⟨hEq, ?_⟩
+    rw [← hnd]
+    have key : ∀ (n : Nat) (h' : ι.nlevels = n) (e : Expr L₁.ζ n 0),
+        Leap.SessionTheory.WrittenCtorTele Layered.Session.index L₁.E η (Layered.Session.tableT L₁.B)
+          (Layered.Session.nodesV L₁.nodes) d.ty sSort c hi dec₁ (h' ▸ e : Expr L₁.ζ ι.nlevels 0) →
+        Leap.SessionTheory.WrittenCtorTele Layered.Session.index L₂.E (r.apply η) (Layered.Session.tableT L₂.B)
+          (Layered.Session.nodesV L₁.nodes) d.ty sSort c hi (indBlockDecorMapHead r dec₁)
+          (h' ▸ e.mapHead r : Expr L₂.ζ ι.nlevels 0) := by
+      intro n h' e hw
+      subst h'
+      exact writtenCtorTele_mapHead Layered.Session.index hE hw
+    exact key _ hEq ty₀ hwct
   · intro np ni nm nmin rules k ind hk
     obtain ⟨ι, η, sSort, dec, occInd, hpsLen, rfl, hdec, hresInd, hcoInd, hnp, hni, hnm, hnmin,
       hkProp, hrules⟩ := hrec np ni nm nmin rules k ind hk
