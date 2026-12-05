@@ -42,18 +42,22 @@ structure QuotePost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en 
   d : en'.d = en.d
   wx : WorldExtends (engineWorld en) (engineWorld en')
   «meta» : en'.«meta» = en.«meta»
+  generation : en'.s.generation = en.s.generation
+  native : en'.s.native = en.s.native
+  verdictKnown : en'.s.verdict_known = en.s.verdict_known
 
 theorem QuotePost.refl {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv (engineWorld en) G Δ en)
     (ho : OuterOK rows en) : QuotePost rows G Δ en en G :=
   ⟨hinv, ho, .refl _, .refl _ _, ArenaExtends.refl _, ArenaExtends.refl _,
-    rfl, rfl, rfl, ⟨[], by simp⟩, rfl, WorldExtends.refl _, rfl⟩
+    rfl, rfl, rfl, ⟨[], by simp⟩, rfl, WorldExtends.refl _, rfl, rfl, rfl, rfl⟩
 
 theorem QuotePost.trans {G G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Engine}
     (h1 : QuotePost rows G Δ en en1 G1) (h2 : QuotePost rows G1 Δ en1 en2 G2) :
     QuotePost rows G Δ en en2 G2 := by
   refine ⟨h2.inv, h2.outer, h1.ext.trans h2.ext, h1.ghost.trans h2.ghost h1.ext, h1.xN.trans h2.xN,
     h1.xL.trans h2.xL, h2.env.trans h1.env, h2.context.trans h1.context,
-    h2.known.trans h1.known, ?_, h2.d.trans h1.d, h1.wx.trans h2.wx, h2.meta.trans h1.meta⟩
+    h2.known.trans h1.known, ?_, h2.d.trans h1.d, h1.wx.trans h2.wx, h2.meta.trans h1.meta,
+    h2.generation.trans h1.generation, h2.native.trans h1.native, h2.verdictKnown.trans h1.verdictKnown⟩
   obtain ⟨a1, h1l⟩ := h1.locals
   obtain ⟨a2, h2l⟩ := h2.locals
   exact ⟨a1 ++ a2, by rw [h2l, h1l, List.append_assoc]⟩
@@ -63,7 +67,8 @@ theorem QuotePost.of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho 
     (hp : EnginePost (engineWorld en) G Δ en en' G') : QuotePost rows G Δ en en' G' := by
   obtain ⟨ho', hW⟩ := ho.of_post hp
   refine ⟨hW ▸ hp.inv, ho', hp.ext, hp.ghost, ?_, ?_, hp.sameEnv, hp.sameSynContext, hp.sameKnown,
-    ⟨[], by rw [hp.sameLocalsVec]; simp⟩, hp.sameD, by rw [hW]; exact WorldExtends.refl _, hp.sameMeta⟩ <;>
+    ⟨[], by rw [hp.sameLocalsVec]; simp⟩, hp.sameD, by rw [hW]; exact WorldExtends.refl _, hp.sameMeta,
+    hp.sameGeneration, hp.sameNative, hp.sameVerdictKnown⟩ <;>
     rw [hp.sameT] <;>
     exact ArenaExtends.refl _
 
@@ -74,7 +79,7 @@ theorem QuotePost.of_terms {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.T
     (hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
     (hX : WorldExtends (engineWorld en) (engineWorld { en with t := t' })) :
     QuotePost rows G Δ en { en with t := t' } G :=
-  ⟨hinv, ho, .refl _, .refl _ _, hxN, hxL, rfl, rfl, rfl, ⟨[], by simp⟩, rfl, hX, rfl⟩
+  ⟨hinv, ho, .refl _, .refl _ _, hxN, hxL, rfl, rfl, rfl, ⟨[], by simp⟩, rfl, hX, rfl, rfl, rfl, rfl⟩
 
 /-- A run on an engine whose binder and recursion depths were set, followed by setting them again. -/
 theorem QuotePost.redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x y z w : U32}
@@ -82,7 +87,7 @@ theorem QuotePost.redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x 
     QuotePost rows G Δ en { en' with d := w, depth := z } G' := by
   subst h0 hw
   exact ⟨h.inv.with_depths en.d z, h.outer.with_depths en.d z, h.ext, h.ghost, h.xN, h.xL, h.env,
-    h.context, h.known, h.locals, rfl, h.wx, h.meta⟩
+    h.context, h.known, h.locals, rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown⟩
 
 /-- A quoted term lies in the written store. -/
 def QuoteOut (r : core.result.Result U32 nbe.Failure) (en' : nbe.Engine) : Prop :=

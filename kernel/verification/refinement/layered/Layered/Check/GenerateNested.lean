@@ -1,4 +1,5 @@
 import Layered.Check.NestedRestore
+import Layered.Check.GenerateInnerCalls
 
 /-!
 # Generating a Nested Inductive Block
@@ -326,7 +327,8 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
   have hlw9 : LevelArenaWF input9.t.u.levels := by rw [ht9, ht8]; exact hlw7
   have hinst9 : InstOK input9.t := by rw [ht9, ht8]; exact hinst7
   obtain ⟨hok10, hlw10, hinst10, hxN10, hxL10⟩ := hg10 hok9 hlw9 hinst9
-  obtain ⟨hinp11, hok11, hlw11, hinst11, hxN11, hxL11⟩ := hccr _ _ _ hcr hok10 hlw10 hinst10
+  obtain ⟨hok11, hlw11, hinst11, hxN11, hxL11, -⟩ := hccr _ _ _ hcr hok10 hlw10 hinst10
+  have hinp11 := (check_computation_rules_frame hcr).fields
   have hev11 : input11.env = input9.env := by rw [hinp11, hinp10]
   have hxN811 : ArenaExtends input8.t.scope.nodes input11.t.scope.nodes := by
     rw [← ht9]; exact hxN10.trans hxN11
@@ -349,7 +351,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
     rw [ht12]
     refine hg47.trans ?_
     rw [← ht8, ← ht9]
-    exact hg10.trans fun hok hlw hinst => (let ⟨_, a, b, c, d, e⟩ := hccr _ _ _ hcr hok hlw hinst; ⟨a, b, c, d, e⟩)
+    exact hg10.trans fun hok hlw hinst => (let ⟨a, b, c, d, e, _⟩ := hccr _ _ _ hcr hok hlw hinst; ⟨a, b, c, d, e⟩)
   refine ⟨ds, hds, hgout, by rw [hn12, hev11, hn9, hn8, hev7, hn5], by rw [hm12, hev11, hm9, hm8, hev7, hm5],
     by rw [hk12, hev11, hk9, hk8, hev7, hk5], by rw [hi12, hev11, hi9, hi8, hev7, hi5],
     fun W => guarded12 W input12.env, fun n d0 hd0 => ?_, by rw [ht12]; exact hE12⟩

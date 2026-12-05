@@ -2821,7 +2821,7 @@ private theorem nestedState_ord_self_defeq {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι
         (st'.substParams (((E₀.get st'.head).block.ctors st'.sort c).ordinary f).type)
         (st'.substParams (((E₀.get st'.head).block.ctors st'.sort c).ordinary f).type)
         (.sort u) := by
-  obtain ⟨ζ_a, E_a, I_a, pre_a, hpre_a, _, hBa⟩ := hE₀.inductiveWF st'.head
+  obtain ⟨ζ_a, E_a, I_a, pre_a, hpre_a, _, hBa, -, -⟩ := hE₀.inductiveWF st'.head
   have hblk : (E₀.get st'.head).block = (I_a.map (.step .refl)).map pre_a.sigs := by
     have h1 := congrArg Entry.block (Env.get_map pre_a (Head.here (sig := .inductive st'.sig)))
     rw [← hpre_a, Entry.block_map] at h1

@@ -110,6 +110,26 @@ theorem checker_named_const_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker
         (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1) hconst
       exact ⟨checkerPrivExt_set_t hCk hExt1, hi1⟩
 
+/-- `named_const` keeps `CheckerPrivExt` on every return; a refusal returns its input checker. -/
+theorem checker_named_const_priv_ext_any {t₀ : term.Terms} {ck ck' : check.Checker}
+    {n : Str} {us : Slice U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hCk : CheckerPrivExt t₀ ck)
+    (h : check.Checker.named_const ck n us = Result.ok (r, ck')) : CheckerPrivExt t₀ ck' := by
+  cases r with
+  | Ok res => exact (checker_named_const_priv_ext hCk h).1
+  | Err e =>
+    unfold check.Checker.named_const at h
+    obtain ⟨r0, _, h⟩ := bind_eq_ok h
+    cases r0 with
+    | Err _ => cases Result.ok_injective h; exact hCk
+    | Ok val =>
+      obtain ⟨r1, _, h⟩ := bind_eq_ok h
+      cases r1 with
+      | Err _ => cases Result.ok_injective h; exact hCk
+      | Ok _ =>
+        obtain ⟨⟨i, t1⟩, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+
 private theorem slice_index_mem {α : Type} {s : Slice α} {i : Usize} {x : α}
     (h : Slice.index_usize s i = Result.ok x) : x ∈ s.val := by
   unfold Slice.index_usize at h
@@ -310,11 +330,12 @@ private theorem checker_lt_trans {t₀ t₁ : term.Terms} {ck₁ ck₂ : check.C
     x.val < arenaLen ck₂.en.t.scope.nodes :=
   lt_of_priv_ext h2 (h12 ▸ hx) h1.1.terms.nodesWF
 
-/-- `builtins.expected_type` preserves `CheckerPrivExt` on every `Ok` return. -/
+/-- `builtins.expected_type` preserves `CheckerPrivExt` on every return. A refusal comes from a failed `named_const`
+lookup, which returns its input checker. -/
 theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
-    {nm : Str} {u res : U32}
+    {nm : Str} {u : U32} {res : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hCk : CheckerPrivExt t₀ ck)
-    (h : builtins.expected_type ck nm u = Result.ok (.Ok res, ck')) :
+    (h : builtins.expected_type ck nm u = Result.ok (res, ck')) :
     CheckerPrivExt t₀ ck' := by
   unfold builtins.expected_type at h
   obtain ⟨⟨one, t⟩, hsucc, h⟩ := bind_eq_ok h
@@ -360,6 +381,13 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
     intro c1 c2 s0 us x hc1 hnc
     obtain ⟨hc2, hx⟩ := checker_named_const_priv_ext (t₀ := c1.en.t) ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hnc
     exact ⟨⟨hc1.1.trans hc2.1, hc2.2⟩, hc2.1, hx⟩
+  have mkConstAny : ∀ {c1 c2 : check.Checker} {s0 : Str} {us : Slice U32}
+      {r0 : core.result.Result U32 (error_ast.Error error.Diagnostic)},
+      CheckerPrivExt t3 c1 → check.Checker.named_const c1 s0 us = Result.ok (r0, c2) → CheckerPrivExt t3 c2 := by
+    intro c1 c2 s0 us r0 hc1 hnc
+    have hc2 := checker_named_const_priv_ext_any (t₀ := c1.en.t)
+      ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hnc
+    exact ⟨hc1.1.trans hc2.1, hc2.2⟩
   have mkBind : ∀ {c1 c2 : check.Checker} {vs : Slice U32} {bd x : U32},
       CheckerPrivExt t3 c1 → bd.val < arenaLen c1.en.t.scope.nodes →
       check.Checker.bind c1 vs bd false = Result.ok (x, c2) →
@@ -413,7 +441,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
   | true =>
     simp only [↓reduceIte] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    exact (checker_named_const_priv_ext hCk3 h).1
+    exact checker_named_const_priv_ext_any hCk3 h
   | false =>
   simp only [Bool.false_eq_true, ↓reduceIte] at h
   obtain ⟨b5, _, h⟩ := bind_eq_ok h
@@ -421,7 +449,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
   | true =>
     simp only [↓reduceIte] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    exact (checker_named_const_priv_ext hCk3 h).1
+    exact checker_named_const_priv_ext_any hCk3 h
   | false =>
   simp only [Bool.false_eq_true, ↓reduceIte] at h
   obtain ⟨b6, _, h⟩ := bind_eq_ok h
@@ -431,7 +459,9 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨r, ck1⟩, hnc, h⟩ := bind_eq_ok h
     cases r with
-    | Err _ => cases Result.ok_injective h
+    | Err _ =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact hFinish (mkConstAny hCk3_self hnc)
     | Ok val =>
       obtain ⟨hCk1, _, hval1⟩ := mkConst hCk3_self hnc
       obtain ⟨⟨x, ck2⟩, hloc, h⟩ := bind_eq_ok h
@@ -446,7 +476,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
   obtain ⟨s, hs, hS⟩ := bind_eq_ok h
   -- First handle the outer `match s` for `Bool.false` / `Bool.true` (`Sum.inl t4`) vs `Sum.inr p`:
   have hsPost : (∀ t4, s = Sum.inl t4 → t4 = t3) ∧
-      (∀ r' ck', s = Sum.inr (.Ok r', ck') → CheckerPrivExt t₀ ck') := by
+      (∀ r' ck', s = Sum.inr (r', ck') → CheckerPrivExt t₀ ck') := by
     cases b7 with
     | true => simp only [↓reduceIte] at hs; cases Result.ok_injective hs; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
     | false =>
@@ -459,7 +489,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
     obtain ⟨b9, _, hs⟩ := bind_eq_ok hs
     obtain ⟨s1, hs1, hsS1⟩ := bind_eq_ok hs
     have hs1Post : (∀ t4, s1 = Sum.inl t4 → t4 = t3) ∧
-        (∀ r' ck', s1 = Sum.inr (.Ok r', ck') → CheckerPrivExt t₀ ck') := by
+        (∀ r' ck', s1 = Sum.inr (r', ck') → CheckerPrivExt t₀ ck') := by
       cases b9 with
       | true => simp only [↓reduceIte] at hs1; cases Result.ok_injective hs1; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
       | false =>
@@ -472,7 +502,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
       obtain ⟨b11, _, hs1⟩ := bind_eq_ok hs1
       obtain ⟨s2, hs2, hs1S2⟩ := bind_eq_ok hs1
       have hs2Post : (∀ t4, s2 = Sum.inl t4 → t4 = t3) ∧
-          (∀ r' ck', s2 = Sum.inr (.Ok r', ck') → CheckerPrivExt t₀ ck') := by
+          (∀ r' ck', s2 = Sum.inr (r', ck') → CheckerPrivExt t₀ ck') := by
         cases b11 with
         | true => simp only [↓reduceIte] at hs2; cases Result.ok_injective hs2; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
         | false =>
@@ -490,7 +520,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
         obtain ⟨b14, _, hs2⟩ := bind_eq_ok hs2
         obtain ⟨s3, hs3, hs2S3⟩ := bind_eq_ok hs2
         have hs3Post : (∀ t4, s3 = Sum.inl t4 → t4 = t3) ∧
-            (∀ r' ck', s3 = Sum.inr (.Ok r', ck') → CheckerPrivExt t₀ ck') := by
+            (∀ r' ck', s3 = Sum.inr (r', ck') → CheckerPrivExt t₀ ck') := by
           cases b14 with
           | true => simp only [↓reduceIte] at hs3; cases Result.ok_injective hs3; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
           | false =>
@@ -574,7 +604,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
               obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
               obtain ⟨⟨r, ck7⟩, h8, hs3⟩ := bind_eq_ok hs3
               cases r with
-              | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3
+              | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3; exact hFinish (mkConstAny hCk6 h8)
               | Ok val =>
                 obtain ⟨hCk7, hE7, hval7⟩ := mkConst hCk6 h8
                 obtain ⟨s7, hs7, hs3⟩ := bind_eq_ok hs3
@@ -589,7 +619,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
                 obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
                 obtain ⟨⟨r1, ck8⟩, h10, hs3⟩ := bind_eq_ok hs3
                 cases r1 with
-                | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3
+                | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3; exact hFinish (mkConstAny hCk7' h10)
                 | Ok val1 =>
                   obtain ⟨hCk8, hE8, hval1_8⟩ := mkConst hCk7' h10
                   obtain ⟨s9, hs9, hs3⟩ := bind_eq_ok hs3
@@ -622,7 +652,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
                   obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
                   obtain ⟨⟨r2, ck9⟩, h13, hs3⟩ := bind_eq_ok hs3
                   cases r2 with
-                  | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3
+                  | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3; exact hFinish (mkConstAny hCk8b h13)
                   | Ok val2 =>
                     obtain ⟨hCk9, hE9, hval2_9⟩ := mkConst hCk8b h13
                     obtain ⟨s12, hs12, hs3⟩ := bind_eq_ok hs3
@@ -649,7 +679,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
             cases Result.ok_injective hs3
             refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
             cases Sum.inr.inj hq
-            exact (checker_named_const_priv_ext hCk3 hnc).1
+            exact checker_named_const_priv_ext_any hCk3 hnc
         cases s3 with
         | inl t4 =>
           have ht4 := hs3Post.1 t4 rfl; subst ht4
@@ -673,7 +703,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
             cases r with
             | Err _ =>
               cases Result.ok_injective hs2
-              exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq⟩
+              exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq; exact hFinish (mkConstAny hCk2 h3)⟩
             | Ok val =>
               obtain ⟨hCk3', hE3, hval3⟩ := mkConst hCk2 h3
               obtain ⟨s5, hs5, hs2⟩ := bind_eq_ok hs2
@@ -720,7 +750,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
                 cases r1 with
                 | Err _ =>
                   cases Result.ok_injective hs2
-                  exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq⟩
+                  exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq; exact hFinish (mkConstAny hCk4 h6)⟩
                 | Ok val1 =>
                   obtain ⟨hCk5, hE5, hval1_5⟩ := mkConst hCk4 h6
                   obtain ⟨s7, hs7, hs2⟩ := bind_eq_ok hs2
@@ -763,7 +793,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
           cases r with
           | Err _ =>
             cases Result.ok_injective hs1
-            exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq⟩
+            exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq; exact hFinish (mkConstAny hCk1 h2)⟩
           | Ok val =>
             obtain ⟨hCk2, hE2, hval2⟩ := mkConst hCk1 h2
             obtain ⟨⟨ne, t5⟩, h3, hs1⟩ := bind_eq_ok hs1
@@ -818,7 +848,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
         cases r with
         | Err _ =>
           cases Result.ok_injective hs
-          exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq⟩
+          exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq; exact hFinish (mkConstAny hCk2 h3)⟩
         | Ok val =>
           obtain ⟨hCk3', hE3, hval3⟩ := mkConst hCk2 h3
           obtain ⟨s3, hs3, hs⟩ := bind_eq_ok hs
@@ -843,19 +873,20 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
   | inl t4 =>
     have ht4 := hsPost.1 t4 rfl; subst ht4
     obtain ⟨_, _, h⟩ := bind_eq_ok hS
-    exact (checker_named_const_priv_ext hCk3 h).1
+    exact checker_named_const_priv_ext_any hCk3 h
   | inr p =>
     have hPost := hsPost.2
     cases Result.ok_injective hS
     exact hPost res ck' rfl
 
-/-- `builtins.validate` preserves `TermsPrivExt t t'` on every `Ok ()` return, for ALL
+/-- `builtins.validate` preserves `TermsPrivExt t t'` on every return, for ALL
 declarations (including prelude reserved axioms `propext`, `Classical.choice`, `Quot.sound`,
 `Lean.trustCompiler`, and reserved inductives/constructors). -/
 theorem builtins_validate_priv_ext {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
-    (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : builtins.validate t ev ctx d = Result.ok (r, t')) :
     TermsPrivExt t t' := by
   have hBase := TermsPrivExt.of_base hok hlw hinst
   unfold builtins.validate at h
@@ -890,7 +921,7 @@ theorem builtins_validate_priv_ext {t t' : term.Terms} {ev : env.Environment}
       simp only [hdu, ↓reduceIte] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hBase
     | false =>
     simp only [hdu, Bool.false_eq_true, ↓reduceIte] at h
     cases hdp : d.partial with
@@ -898,7 +929,7 @@ theorem builtins_validate_priv_ext {t t' : term.Terms} {ev : env.Environment}
       simp only [hdp, ↓reduceIte] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hBase
     | false =>
     simp only [hdp, Bool.false_eq_true, ↓reduceIte] at h
     cases shape1 with
@@ -906,19 +937,19 @@ theorem builtins_validate_priv_ext {t t' : term.Terms} {ev : env.Environment}
       obtain ⟨b, _, h⟩ := bind_eq_ok h
       cases b with
       | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; exact hBase
-      | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h
+      | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hBase
     | some p =>
       rcases p with ⟨arity, shape2⟩
       change (if (d.params.len != arity) = true then _ else _) = _ at h
       split at h
       · obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hBase
       obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
       cases s1 with
       | inr p1 =>
-        -- All `Sum.inr` returns from the `shape2` match carry `Err _`, contradicting `Ok ()`:
-        have hErr : ∀ r1 t1', p1 = (r1, t1') → r1 ≠ core.result.Result.Ok () := by
+        -- Every `Sum.inr` return from the `shape2` match refuses with the original terms:
+        have hErr : ∀ r1 t1', p1 = (r1, t1') → t1' = t := by
           intro r1 t1' hEq
           cases shape2 with
           | Inductive np ni expected =>
@@ -927,26 +958,26 @@ theorem builtins_validate_priv_ext {t t' : term.Terms} {ev : env.Environment}
               simp only [hdk] at hs1
               split at hs1
               · iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
               split at hs1
               · iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
               obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
               obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
               split at hs1
               · iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
               obtain ⟨bAll, _, hs1⟩ := bind_eq_ok hs1
               cases bAll with
               | true => simp only [↓reduceIte] at hs1; rw [hEq] at hs1; cases Result.ok_injective hs1
               | false =>
                 simp only [Bool.false_eq_true, ↓reduceIte] at hs1
                 iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
             | _ =>
               simp only [hdk] at hs1
               iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-              rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+              rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
           | Constructor parent np nf =>
             cases hdk : d.kind with
             | Constructor induct params fields =>
@@ -957,28 +988,30 @@ theorem builtins_validate_priv_ext {t t' : term.Terms} {ev : env.Environment}
               obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
               split at hs1
               · iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
               split at hs1
               · iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
               split at hs1
               · iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+                rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
               · rw [hEq] at hs1; cases Result.ok_injective hs1
             | _ =>
               simp only [hdk] at hs1
               iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-              rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+              rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
           | Axiom =>
             cases hdk : d.kind with
             | Axiom => simp only [hdk] at hs1; rw [hEq] at hs1; cases Result.ok_injective hs1
             | _ =>
               simp only [hdk] at hs1
               iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-              rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); intro h0; cases h0
+              rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
         have hp1 := hErr p1.1 p1.2 rfl
         cases Result.ok_injective h
-        exact (hp1 rfl).elim
+        have hp1' : t' = t := hp1
+        rw [hp1']
+        exact hBase
       | inl _ =>
         obtain ⟨⟨t1, u⟩, ht1, h⟩ := bind_eq_ok h
         have hEt1 : TermsPrivExt t t1 := by
@@ -1011,7 +1044,9 @@ theorem builtins_validate_priv_ext {t t' : term.Terms} {ev : env.Environment}
         unfold builtins.check_signature at hsig
         obtain ⟨⟨rExp, ckExp⟩, hexp, hsig⟩ := bind_eq_ok hsig
         cases rExp with
-        | Err _ => cases Result.ok_injective hsig
+        | Err _ =>
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsig)
+          exact (builtins_expected_type_priv_ext hCk0 hexp).1
         | Ok val =>
           obtain ⟨b, _, hsig⟩ := bind_eq_ok hsig
           cases b with
@@ -1022,7 +1057,8 @@ theorem builtins_validate_priv_ext {t t' : term.Terms} {ev : env.Environment}
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte] at hsig
             iterate 5 obtain ⟨_, _, hsig⟩ := bind_eq_ok hsig
-            cases Result.ok_injective hsig
+            obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsig)
+            exact (builtins_expected_type_priv_ext hCk0 hexp).1
 
 /-! ### 3. `WorldExtends` and `Derives` Arena Restriction (`t₁ → t₀`) -/
 

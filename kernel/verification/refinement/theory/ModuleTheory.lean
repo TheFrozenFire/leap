@@ -49,4 +49,5 @@ public import ModuleTheory.RuleWitnesses
 public import ModuleTheory.Seed
 public import ModuleTheory.StepDispatch
 public import ModuleTheory.StepTransport
+public import ModuleTheory.StagedReading
 public import ModuleTheory.Transport

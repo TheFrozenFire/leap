@@ -371,7 +371,7 @@ theorem checker_local_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r
       rw [hmeta] at hk
       simp at hk)
   exact ⟨x, hx, hlv, hcell, rfl, ⟨hinv', ho', .refl _, .refl _ _, hxt, by rw [hu]; exact ArenaExtends.refl _,
-    rfl, rfl, rfl, ⟨_, hlv⟩, rfl, hX, rfl⟩, hmeta⟩
+    rfl, rfl, rfl, ⟨_, hlv⟩, rfl, hX, rfl, rfl, rfl, rfl⟩, hmeta⟩
 
 include hF in
 /-- `Terms::subst` on the engine's terms as a checker step, while the checker has locals. -/
@@ -392,7 +392,7 @@ theorem subst_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e v r : U32} {t' : 
       rw [hmeta] at hk
       simp at hk)
   exact ⟨⟨hinv', ho', .refl _, .refl _ _, hx, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl,
-    ⟨[], by simp⟩, rfl, hX, rfl⟩, hr⟩
+    ⟨[], by simp⟩, rfl, hX, rfl, rfl, rfl, rfl⟩, hr⟩
 
 theorem WhnfCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {e w : U32} (h : WhnfCert W T Δ e w)
     (hX : WorldExtends W W') (hg : LocalTable.Grows T T') : WhnfCert W' T' Δ e w := by
