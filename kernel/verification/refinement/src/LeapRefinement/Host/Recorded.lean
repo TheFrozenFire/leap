@@ -74,6 +74,15 @@ def reticket (tickets : Nat → Nat) : Nat → Cursor σ → Cursor σ
   | _, [] => []
   | i, r :: rs => { r with ticket := tickets i } :: reticket tickets (i + 1) rs
 
+theorem matches_reticket (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
+    (tickets : Nat → Nat) (i : Nat) (used : Cursor σ) :
+    Matches call (reticket tickets i used) ↔ Matches call used := by
+  induction used generalizing i with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [reticket, Matches, List.forall_mem_cons] at ih ⊢
+    rw [ih]
+
 theorem reticket_append (tickets : Nat → Nat) (i : Nat) (xs ys : Cursor σ) :
     reticket tickets i (xs ++ ys) =
       reticket tickets i xs ++ reticket tickets (i + xs.length) ys := by
@@ -141,6 +150,16 @@ structure Implementation (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply
     (original : Result α) where
   core : Core σ α
   factors : Factors call original core
+
+def Implementation.lift (f : Result α) : Implementation call f :=
+  ⟨liftCore f, .liftCore f⟩
+
+noncomputable def Implementation.read (k : σ.Site) (a : σ.Arg k) : Implementation call (call k a) :=
+  ⟨takeReply k a, .takeReply k a⟩
+
+def Implementation.bind {f : Result α} {g : α → Result β} (fc : Implementation call f)
+    (gc : ∀ x, Implementation call (g x)) : Implementation call (f >>= g) :=
+  ⟨bindCore fc.core (fun x => (gc x).core), fc.factors.bind (fun x => (gc x).factors)⟩
 
 def Implementation.equation {original : Result α} (f : Implementation call original) :
     Equation call α := ⟨original, f.core, f.factors⟩
