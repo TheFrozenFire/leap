@@ -1,5 +1,5 @@
 //! The library's public handles and declarations also extend a loaded base.
-use leap_kernel::{
+use crate::{
     declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
     env::{Hints, Kind, NameKey},
     parse::Input,
@@ -116,7 +116,7 @@ fn typed_declarations_extend_a_trusted_base_with_public_api_only() {
 fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
     let export =
         Export(std::env::temp_dir().join(format!("leap-unsafe-api-{}.ndjson", std::process::id())));
-    std::fs::write(&export.0, include_bytes!("api/unsafe.ndjson")).unwrap();
+    std::fs::write(&export.0, include_bytes!("../api/unsafe.ndjson")).unwrap();
     snapshot::create(&export.0).unwrap();
     let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
     assert_eq!(loaded.count(), 1);

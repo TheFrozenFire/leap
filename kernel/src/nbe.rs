@@ -30,7 +30,7 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
-pub type Result<T> = std::result::Result<T, Failure>;
+pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 mod diagnostic;
 mod env_index;
@@ -39,7 +39,7 @@ use diagnostic::{DiagnosticExpr, DiagnosticKind};
 use env_index::{EnvIndex, NeuIndex};
 
 /// A verdict failure or immutable codes retained for boundary readback.
-pub enum Failure {
+pub(crate) enum Failure {
     Error(Error),
     Diagnostic(Box<diagnostic::PendingDiagnostic>),
 }
@@ -114,9 +114,9 @@ const DEPTH_LIMIT: u32 = 500_000;
 const PROBE_BUDGET: u32 = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-pub struct V(u32);
+pub(crate) struct V(u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct EnvId(u32);
+pub(crate) struct EnvId(u32);
 /// A type along a Π telescope: a value, or a term under an environment
 /// that is evaluated only when needed.
 #[derive(Clone, Copy)]
@@ -136,7 +136,7 @@ enum Pi {
 
 /// An interned universe argument list.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct List(u32);
+pub(crate) struct List(u32);
 
 const ROOT: EnvId = EnvId(0);
 /// The number of arguments an application is taken apart into on the stack.
@@ -364,7 +364,7 @@ struct LocalInfo {
 /// frozen (shared, append-only) term storage, never to terms an engine
 /// creates, and to the store's own universe levels. Read-back, which creates
 /// terms, is only used by the term-level interface with stores of its own.
-pub struct Store {
+pub(crate) struct Store {
     /// The universe levels of values; independent of any term storage, so
     /// that a store can outlive the term snapshots it evaluated.
     u: Universes,
@@ -527,7 +527,7 @@ impl Store {
     /// Start afresh, keeping what is known about constants independently of
     /// any value (relevance signatures and arithmetic authorizations) and the
     /// tables' allocations.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         let Store {
             u,
             level_eqs,
@@ -747,12 +747,12 @@ impl Store {
 
     /// The bytes the store's table entries occupy.
     /// Start a local context whose locals are new values.
-    pub fn new_local_context(&mut self) {
+    pub(crate) fn new_local_context(&mut self) {
         self.context = self.context.checked_add(1).expect("local context overflow");
         self.insts.clear();
     }
 
-    pub fn size(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         fn vec<T>(v: &Vec<T>) -> usize {
             v.len() * std::mem::size_of::<T>()
         }
@@ -917,7 +917,7 @@ enum Step {
     Next(V, V),
 }
 
-pub struct Engine<'a> {
+pub(crate) struct Engine<'a> {
     pub t: Terms,
     /// The frozen terms, indexed directly; later terms are read through `t`.
     nodes: &'a [Node],
@@ -1449,7 +1449,7 @@ impl<'a> Engine<'a> {
     /// under universe parameters `params`, with no locals, resolving spellings
     /// in `context` (in `env` without one). `nodes` and `meta` are the frozen
     /// prefix of `t`, read directly.
-    pub fn new(
+    pub(crate) fn new(
         t: Terms,
         nodes: Option<&'a crate::storage::Base<Node>>,
         meta: Option<&'a crate::storage::Base<Meta>>,
@@ -1566,7 +1566,7 @@ impl<'a> Engine<'a> {
     }
 
     /// The term storage and the store, handed back to their owner.
-    pub fn into_parts(self) -> (Terms, Store) {
+    pub(crate) fn into_parts(self) -> (Terms, Store) {
         (self.t, self.s)
     }
 
@@ -2374,7 +2374,7 @@ impl<'a> Engine<'a> {
     }
 
     /// A level of the store as a level of the term storage.
-    pub fn export_level(&mut self, l: Level) -> Level {
+    pub(crate) fn export_level(&mut self, l: Level) -> Level {
         let node = match self.s.u.levels[l as usize] {
             Univ::Zero => Univ::Zero,
             Univ::Param(p) => Univ::Param(p),
@@ -5724,18 +5724,18 @@ impl<'a> Engine<'a> {
     }
 
     /// Whether a store level is definitionally zero.
-    pub fn is_level_zero(&mut self, l: Level) -> bool {
+    pub(crate) fn is_level_zero(&mut self, l: Level) -> bool {
         self.level_eq(l, 0)
     }
 
     /// The value of a term without loose bound variables.
-    pub fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {
+    pub(crate) fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {
         let r = self.eval(ROOT, e);
         diagnostic::verdict(self, r)
     }
 
     /// The type of a term without loose bound variables.
-    pub fn infer_term(&mut self, check: bool, e: Expr) -> crate::check::Result<V> {
+    pub(crate) fn infer_term(&mut self, check: bool, e: Expr) -> crate::check::Result<V> {
         let r = self.infer(check, ROOT, e);
         diagnostic::verdict(self, r)
     }
@@ -5755,32 +5755,32 @@ impl<'a> Engine<'a> {
     }
 
     /// The sort level of a type value.
-    pub fn level_of_sort(&mut self, v: V) -> crate::check::Result<Level> {
+    pub(crate) fn level_of_sort(&mut self, v: V) -> crate::check::Result<Level> {
         let r = self.sort_level(v);
         diagnostic::verdict(self, r)
     }
 
     /// Whether `v` reduces to `Prop`.
-    pub fn is_sort_zero(&mut self, v: V) -> crate::check::Result<bool> {
+    pub(crate) fn is_sort_zero(&mut self, v: V) -> crate::check::Result<bool> {
         let r = self.whnf(v);
         let w = diagnostic::verdict(self, r)?;
         Ok(matches!(self.view().val(w), Val::Sort(l) if self.level_eq(l, 0)))
     }
 
     /// The weak head normal form of a value.
-    pub fn weak_head(&mut self, v: V) -> crate::check::Result<V> {
+    pub(crate) fn weak_head(&mut self, v: V) -> crate::check::Result<V> {
         let r = self.whnf(v);
         diagnostic::verdict(self, r)
     }
 
     /// Whether two types are definitionally equal.
-    pub fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
+    pub(crate) fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
         let r = self.conv_types(x, y);
         diagnostic::verdict(self, r)
     }
 
     /// The term a value denotes.
-    pub fn read_back(&mut self, v: V) -> crate::check::Result<Expr> {
+    pub(crate) fn read_back(&mut self, v: V) -> crate::check::Result<Expr> {
         let r = self.quote(v);
         diagnostic::verdict(self, r)
     }

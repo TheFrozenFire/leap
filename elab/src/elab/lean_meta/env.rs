@@ -33,6 +33,11 @@ impl ImageEntryTable {
         (!o.is_null()).then_some(o)
     }
 
+    /// Whether the module's part has a nonempty entry array.
+    fn has_entries(&self, module: usize, private: bool) -> bool {
+        self.get(module, private).is_some_and(|a| unsafe { array_size(a) } > 0)
+    }
+
     /// The modules that have entries.
     fn present(&self) -> &[usize] {
         &self.1
@@ -1768,7 +1773,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
     for aux in auxiliary {
         if let Some(info) = &aux.matcher {
             let name = lean_name(&mut rt.host, aux.constant.name);
-            let info = State(super::records::matcher_info(rt, info)?);
+            let info = State(super::records::matcher_info(rt, info)?.into_raw());
             env = State(rt.call_borrowing(f, &[env.0 as u64, name as u64, info.0 as u64])? as O);
         }
     }
@@ -5326,7 +5331,8 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<
         inc(es);
         return Ok(es);
     }
-    let (es, made) = super::records::native(rt, env, &rec.record)?;
+    let (es, made) = super::records::native(rt, super::boundary::lent(env), &rec.record)?;
+    let es = es.into_raw();
     if made {
         inc(es);
         rt.host.exts.record_entries.insert(rec.id, es);
@@ -8486,8 +8492,7 @@ pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, 
 /// How many persistent extensions are registered (`persistentEnvExtensionsRef`).
 fn registered_extensions<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let exts = State::reference_value(r);
-    Ok(exts.ref_handle().array_size())
+    Ok(State::reference_value(r).ref_handle().array_size())
 }
 
 lean_rt::prim! {
@@ -8701,7 +8706,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], nested_frontend: bo
     let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, unsafe { Ref::from_raw(a[0] as O) })? else {
         return super::boundary::meta_error(rt, "invalid inductive datatype, number of parameters is too big");
     };
-    if let Err(e) = super::boundary::commit_command_aux_words(rt, a[2] as O, a[3] as O)? {
+    if let Err(e) = super::boundary::commit_command_aux(rt, super::boundary::lent_core_context(a[2] as O), super::boundary::lent_cell(a[3] as O))? {
         return super::boundary::ex_error(rt, e);
     }
     drop(rt.elab().m.take_kernel_report());
@@ -9077,7 +9082,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
         super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
-        if let Err(e) = super::boundary::commit_command_aux_words(rt, a[2] as O, state)? {
+        if let Err(e) = super::boundary::commit_command_aux(rt, super::boundary::lent_core_context(a[2] as O), super::boundary::lent_cell(state))? {
             return super::boundary::ex_error(rt, e);
         }
         let force = a[1] & 1 != 0;
@@ -9649,7 +9654,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let specialized: &[(&str, Prim<H<C>>)] =
         &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains), ("Lean.SMap.insert", smap_insert), ("Lean.SMap.insert'", smap_insert)];
     for (n, f) in specialized {
-        rt.over_specialized(n, *f);
+        rt.over_specialized(n, *f, Own::Borrow);
     }
     maps::register(rt);
 }
