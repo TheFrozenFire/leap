@@ -112,8 +112,8 @@ fn ir_decls<T>(project: &Project, module: &str, f: impl Fn(lean_rt::obj::O) -> T
     let artifact = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &hash).unwrap();
     let (offset, len, digest) = artifact.place(leap_elab::artifact::Section::Ir).unwrap();
     let region = lean_rt::region::map_section(&artifact.path, &artifact.file, offset, len, &digest).unwrap();
-    lean_rt::images::Images::index_entries(region.root).get("Lean.IR.declMapExt")
-        .map_or_else(Vec::new, |&decls| unsafe { (0..array_size(decls)).map(|k| f(array_get(decls, k))).collect() })
+    lean_rt::images::Images::index_entries(region.root()).get("Lean.IR.declMapExt")
+        .map_or_else(Vec::new, |&decls| (0..decls.array_size()).map(|k| f(decls.array_get(k).raw())).collect())
 }
 
 fn ir_names(project: &Project, module: &str) -> Vec<String> {

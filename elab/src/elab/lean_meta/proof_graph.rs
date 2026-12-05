@@ -57,7 +57,7 @@ impl BranchLeanGraph {
                 continue;
             }
             // Image objects are shared by both runtimes. A persistent heap object can still hold a source-runtime handle.
-            if unsafe { ref_count(o) == 0 } && rt.host.hs.immutable_image_contains(&rt.host.im, o) {
+            if unsafe { ref_count(o) == 0 } && rt.host.hs.immutable_image_contains(&rt.host.im, super::boundary::lent(o)) {
                 image_roots.insert(o as usize);
                 continue;
             }

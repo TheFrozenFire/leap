@@ -1657,9 +1657,8 @@ impl LastingArray {
 impl Drop for LastingArray {
     fn drop(&mut self) {
         let o = self.array.0;
-        // SAFETY: the root's array, read and, as its only reference, emptied before the root releases it.
-        if unsafe { is_exclusive(o) } {
-            unsafe { set_array_size(o, 0) };
+        // SAFETY: the root's array, emptied as its only reference before the root releases it.
+        if unsafe { is_exclusive(o) && { set_array_size(o, 0); true } } {
             for field in &self.counted { dec(field.0); }
         }
     }

@@ -9413,9 +9413,9 @@ mod import_tests {
         let make = |n, value| mk(0, &[lean_rt::images::mk_name(n), bx(value)], 0);
         let entries = lean_rt::prims::array::mk_array(&[make("A", 1), make("B", 2), make("A", 3)]);
         let root = mk(0, &[bx(0), bx(0), bx(0), bx(0), entries], 0);
-        let index = Images::index_entries(entries);
+        let index = Images::index_entries(crate::elab::lean_meta::boundary::lent(entries));
         for name in ["A", "B", "missing"] {
-            assert_eq!(index.get(name).copied(), lean_rt::images::Images::entries(root, name));
+            assert_eq!(index.get(name).map(|es| es.addr()), lean_rt::images::Images::entries(root, name).map(|es| es as usize));
         }
         dec(root);
     }
@@ -9598,7 +9598,7 @@ mod import_tests {
                     for &es in &arrays { inc(es); }
                     let expected_entries = lean_rt::prims::array::mk_array(&arrays);
                     rt.host.exts.dependency_layer = target;
-                    let got = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), target, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap().into_object();
+                    let got = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), target, |_, m, _| Ok(crate::elab::lean_meta::boundary::lent(unsafe { array_get(dependency_entries, m) }))).unwrap().into_object();
                     if target == first { first_state = Some(got); }
                     if target == alternate { assert_eq!(Some(got), first_state); }
                     let add = unsafe { ctor_get(p, 2) };
@@ -9623,7 +9623,7 @@ mod import_tests {
                     if extra { arrays.push(a); }
                     for &es in &arrays { inc(es); }
                     let expected_entries = lean_rt::prims::array::mk_array(&arrays);
-                    let got = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), target, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap().into_object();
+                    let got = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), target, |_, m, _| Ok(crate::elab::lean_meta::boundary::lent(unsafe { array_get(dependency_entries, m) }))).unwrap().into_object();
                     let add = unsafe { ctor_get(p, 2) };
                     for o in [add, ctx] { inc(o); }
                     let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
@@ -9637,9 +9637,9 @@ mod import_tests {
                 let ext_id = rt.host.exts.ext_names.intern(&extension);
                 let module = rt.host.exts.intern_module("ImportTest.project");
                 rt.host.exts.module_entries.insert(module,
-                    [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
+                    [Box::from([(ext_id, crate::elab::lean_meta::boundary::lent(b))]), Box::from([]), Box::from([])]);
                 let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
-                let got = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), project, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap().into_object();
+                let got = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), project, |_, m, _| Ok(crate::elab::lean_meta::boundary::lent(unsafe { array_get(dependency_entries, m) }))).unwrap().into_object();
                 let dependency = rt.host.exts.dependency_states[&(second, i)].0;
                 for o in [a, b, b] { inc(o); }
                 let expected_entries = lean_rt::prims::array::mk_array(&[a, b, b]);
@@ -9651,7 +9651,7 @@ mod import_tests {
                 assert_eq!(rt.host.exts.dependency_states[&(second, i)].0, dependency);
                 assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
                 assert!(same(got, expected));
-                let rebuilt = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), project, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap().into_object();
+                let rebuilt = scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), crate::elab::lean_meta::boundary::lent(ctx), project, |_, m, _| Ok(crate::elab::lean_meta::boundary::lent(unsafe { array_get(dependency_entries, m) }))).unwrap().into_object();
                 assert!(same(rebuilt, expected));
                 for o in [got, rebuilt, expected] { dec(o); }
                 dec(dependency_entries);
@@ -9764,7 +9764,7 @@ mod import_tests {
         exts.dependency_state_insert((dep1, 10), State(bx(100)));
         exts.dependency_state_insert((dep2, 20), State(bx(200)));
         exts.cache_entry_key(10, dep1, 7);
-        exts.entry_sources.push((0, bx(1), 1));
+        exts.entry_sources.push((0, Ref::scalar(1), 1));
         assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(100)));
         assert_eq!(exts.cached_entry_key(10, dep1), Some(7));
 
@@ -9774,14 +9774,15 @@ mod import_tests {
         exts.dependency_state_insert((dep1, 10), State(bx(101)));
         exts.dependency_state_insert((proj, 10), State(bx(103)));
         exts.cache_entry_key(10, dep2, 9);
-        exts.lane_entry_sources.push((1, bx(2), 2));
+        exts.lane_entry_sources.push((1, Ref::scalar(2), 2));
         assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(101)));
         assert_eq!(exts.dependency_state_get((dep2, 20)).map(|s| s.0), Some(bx(200)));
         assert_eq!(exts.dependency_state_get((proj, 10)).map(|s| s.0), Some(bx(103)));
         assert_eq!(exts.cached_entry_key(10, dep1), Some(7));
         assert_eq!(exts.cached_entry_key(10, dep2), Some(9));
-        assert_eq!(exts.entry_source(1), (0, bx(1), 1));
-        assert_eq!(exts.entry_source(2), (1, bx(2), 2));
+        let source = |key| { let (parent, entries, depth) = exts.entry_source(key); (parent, entries.addr(), depth) };
+        assert_eq!(source(1), (0, bx(1) as usize, 1));
+        assert_eq!(source(2), (1, bx(2) as usize, 2));
         assert_eq!(exts.dependency_states.len(), 2);
         assert_eq!(exts.dependency_states[&(dep1, 10)].0, bx(100));
         assert_eq!(exts.entry_sources.len(), 1);

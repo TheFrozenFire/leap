@@ -1722,7 +1722,7 @@ impl<C: Core> Meta<C> {
                     let content = image.hash;
                     // The private part's entries: its private declarations' exports with the others'.
                     let private = im.olean(i).unwrap_or_else(|e| panic!("{module}'s .olean: {e}"))[2].root;
-                    let exports = precompiled::exports(lean_rt::images::Images::entries(private, "Lean.exportAttr"));
+                    let exports = precompiled::exports(lean_rt::images::Images::entries(private, "Lean.exportAttr").map(boundary::lent));
                     precompiled::install(&mut rt, &module, unsafe { Ref::from_raw(m.name).cast() }, unsafe { Ref::from_raw(decls).cast() }, &exports, content);
                 }
             }
@@ -2982,15 +2982,15 @@ pub struct ExportedRegions {
     pub ir_decls: Vec<String>,
 }
 
-fn ir_summary(ir_root: O) -> (Vec<String>, Vec<String>) {
+fn ir_summary(ir_root: Ref<'_>) -> (Vec<String>, Vec<String>) {
     let index = lean_rt::images::Images::index_entries(ir_root);
     let mut exts: Vec<String> = index.keys().cloned().collect();
     exts.sort_unstable();
     let decls = index
         .get("Lean.IR.declMapExt")
-        .map_or_else(Vec::new, |&decls| unsafe {
-            (0..array_size(decls))
-                .map(|k| lean_rt::name::name_string(ctor_get(array_get(decls, k), 0)))
+        .map_or_else(Vec::new, |&decls| {
+            (0..decls.array_size())
+                .map(|k| lean_rt::name::name_string(decls.array_get(k).field(0).raw()))
                 .collect()
         });
     (exts, decls)
@@ -3011,7 +3011,7 @@ pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Na
     let entries_root = env::State(entries_raw);
     let cold_root = cold_raw.map(env::State);
     let ir_root = env::State(ir_raw);
-    let (ir_exts, ir_decls) = ir_summary(ir_root.0);
+    let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
     let entries = compact_entries(rt, &module, entries_root.0)?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.0)).transpose()?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.0)?;
@@ -3028,7 +3028,7 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
     let entries_root = env::State(entries_raw);
     let cold_root = cold_raw.map(env::State);
     let ir_root = env::State(ir_raw);
-    let (ir_exts, ir_decls) = ir_summary(ir_root.0);
+    let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
     let entries = compact_entries(rt, module, entries_root.0)?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.0)).transpose()?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.0)?;
@@ -3138,7 +3138,7 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let (entries_root, cold_root, cold_entries_exts, ir_root) = env::stock_export(parts.map(|p| p.erase()), ir_root.map(|r| r.erase()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, cold_root, ir_root) = (env::State(entries_root), cold_root.map(env::State), env::State(ir_root));
-    let (ir_exts, ir_decls) = ir_summary(ir_root.0);
+    let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
     let entries = compact_entries(rt, name, entries_root.0)?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{name}#cold"), r.0)).transpose()?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.0)?;
