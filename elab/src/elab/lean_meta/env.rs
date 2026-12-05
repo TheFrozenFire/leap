@@ -441,8 +441,8 @@ struct CheckedEnvironment {
 
 struct RegistryArray {
     source: u32,
-    input: O,
-    output: O,
+    input: State,
+    output: State,
 }
 
 struct PersistentRegistry {
@@ -9417,31 +9417,23 @@ fn registry_array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], source_name: &str) -> R
     let source = if let Some(cached) = rt.host.exts.registries.get(&f) {
         cached.source
     } else {
-        let name = lean_rt::images::mk_name(source_name);
-        let source = rt.find(name).expect("attribute registry reference");
-        dec(name);
-        source
+        rt.find_str(source_name).expect("attribute registry reference")
     };
-    let reference = rt.call(source, &[])? as O;
-    let input = State::reference_value(reference);
-    dec(reference);
+    let reference = State(rt.call(source, &[])? as O);
+    let input = State::reference_value(reference.0);
+    drop(reference);
     if let Some(cached) = rt.host.exts.registries.get(&f)
-        && cached.input == input.0
+        && cached.input.0 == input.0
     {
-        let output = cached.output;
-        inc(output);
-        return Ok(lean_rt::prims::sys::io_ok(output) as u64);
+        return Ok(lean_rt::prims::sys::io_ok(cached.output.clone().into_object()) as u64);
     }
-    let result = rt.call_ir(f, a)? as O;
-    if unsafe { tag(result) } == 0 {
-        let output = unsafe { ctor_get(result, 0) };
-        inc(output);
-        if let Some(old) = rt.host.exts.registries.insert(f, RegistryArray { source, input: input.into_object(), output }) {
-            dec(old.input);
-            dec(old.output);
-        }
+    // `EIO`'s result, owned.
+    let result = State(rt.call_ir(f, a)? as O);
+    if result.ref_handle().obj_tag() == 0 {
+        let output = State::of(result.ref_handle().field(0));
+        rt.host.exts.registries.insert(f, RegistryArray { source, input, output });
     }
-    Ok(result as u64)
+    Ok(result.into_object() as u64)
 }
 
 lean_rt::prim! {
@@ -9463,8 +9455,7 @@ lean_rt::prim! {
     /// `Environment.freeRegions` frees none.
     fn import_modules[C: Core](rt: H<C>, imports: Obj, opts: Obj, trust_level: u32, plugins: Obj, _leak_env: u8,
         load_exts: u8, level: u8, arts: Obj, _w: Erased) -> Obj<lean_rt::view::IoResult<Any>> {
-        let (imports, opts, plugins, arts) = (imports.borrow().raw(), opts.borrow().raw(), plugins.borrow().raw(), arts.borrow().raw());
-        import_modules_in(rt, imports, opts, trust_level, plugins, load_exts != 0, level, arts)
+        import_modules_in(rt, imports.borrow(), opts.borrow().raw(), trust_level, plugins.borrow(), load_exts != 0, level, arts.borrow())
     }
 }
 
@@ -9474,7 +9465,7 @@ lean_rt::prim! {
     /// constant map and extension states, which the engine does not take.
     fn mk_empty_environment[C: Core](rt: H<C>, trust_level: u32, _w: Erased) -> Obj<lean_rt::view::IoResult<Any>> {
         if rt.initializing > 0 {
-            return Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe { Obj::from_raw(user_error("environment objects cannot be created during initialization")) }));
+            return Ok(Obj::<lean_rt::view::IoResult<Any>>::error(user_error("environment objects cannot be created during initialization")));
         }
         let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
         let result = import_root_of(rt, (Vec::new(), OLeanLevel::Private, trust_level, false), opts);
@@ -9498,13 +9489,13 @@ lean_rt::prim! {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_level: u32, plugins: O, load_exts: bool, level: u8,
-    arts: O) -> R<Obj<lean_rt::view::IoResult<Any>>> {
-    let fail = |message: String| Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe { Obj::from_raw(user_error(&message)) }));
-    if unsafe { array_size(plugins) } != 0 {
+fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: Ref<'_>, opts: O, trust_level: u32, plugins: Ref<'_>, load_exts: bool, level: u8,
+    arts: Ref<'_>) -> R<Obj<lean_rt::view::IoResult<Any>>> {
+    let fail = |message: String| Ok(Obj::<lean_rt::view::IoResult<Any>>::error(user_error(&message)));
+    if plugins.array_size() != 0 {
         return fail("importModules: leap loads no plugins".into());
     }
-    if !is_scalar(arts) {
+    if !arts.is_scalar() {
         return fail("importModules: leap reads no import artifacts".into());
     }
     let level = match level {
@@ -9514,53 +9505,50 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
         _ => return trap("importModules: an import level that is not an `OLeanLevel`"),
     };
     let mut list = Vec::new();
-    for i in 0..unsafe { array_size(imports) } {
-        let import = unsafe { array_get(imports, i) };
-        let module = unsafe { ctor_get(import, 0) };
-        if is_scalar(module) {
+    for i in 0..imports.array_size() {
+        let import = imports.array_get(i);
+        let module = import.field(0);
+        if module.is_scalar() {
             return fail("import failed, trying to import module with anonymous name".into());
         }
-        let (all, exported, meta) = unsafe { (*ctor_scalar(import, 1, 0) != 0, *ctor_scalar(import, 1, 1) != 0, *ctor_scalar(import, 1, 2) != 0) };
-        list.push((native_name(&mut rt.host, module), exported, all, meta));
+        let flag = |k: usize| import.scalar_field::<u8>(1, k) != 0;
+        let (all, exported, meta) = (flag(0), flag(1), flag(2));
+        list.push((native_name(&mut rt.host, module.raw()), exported, all, meta));
     }
     // As Lean's `withImporting` runs the import: with the importing flag set, and the initializers' permission
     // (`enableInitializersExecution`) used up, whatever the import's outcome.
     let refs = [super::fun(rt, "_private.Lean.ImportingFlag.0.Lean.importingRef"),
         super::fun(rt, "_private.Lean.ImportingFlag.0.Lean.runInitializersRef")]
-        .map(|f| rt.call(f, &[]).map(|r| unsafe { Obj::<Any>::from_raw(r as O) }));
+        .map(|f| rt.call(f, &[]).map(|r| State(r as O)));
     let [importing, run_initializers] = refs;
     let (importing, run_initializers) = (importing?, run_initializers?);
-    let enabled = unsafe {
-        let v = read_ref(run_initializers.borrow().raw(), false);
-        let enabled = unbx(v) != 0;
-        dec(v);
-        enabled
-    };
+    // Both are `IO.Ref Bool`.
+    let enabled = super::boundary::io_ref::<Any>(run_initializers.ref_handle()).get_owned().borrow().unbox() != 0;
     if load_exts && !enabled {
         return fail("`enableInitializersExecution` must be run before calling `importModules (loadExts := true)`".into());
     }
-    // `IO.Ref.set`: a shared reference's value is taken, then the new one put.
-    let set = |rt: &mut Rt<H<C>>, r: &Obj<Any>, v: bool| {
-        unsafe { dec(read_ref(r.borrow().raw(), true)); }
-        lean_rt::prims::sys::ref_set(rt, r.borrow().raw(), bx(v as usize))
+    // `IO.Ref.set`: the value taken, then the new one put.
+    let set = |rt: &mut Rt<H<C>>, r: &State, v: bool| {
+        super::boundary::io_ref::<Any>(r.ref_handle()).swap(rt, Obj::scalar(v as usize)).map(drop)
     };
     set(rt, &importing, true)?;
     let result = import_root_of(rt, (list, level, trust_level, load_exts), opts);
     set(rt, &importing, false)?;
     set(rt, &run_initializers, false)?;
     match result? {
-        Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) })),
-        Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe { Obj::from_raw(e) })),
+        Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(State(env).into_obj())),
+        Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(State(e).into_obj())),
     }
 }
 
-/// `IO.userError message`, owned.
-fn user_error(message: &str) -> O {
-    unsafe {
-        let e = alloc_ctor(18, 1, 0);
-        ctor_set(e, 0, mk_string(message));
-        e
-    }
+/// `IO.userError message`.
+fn user_error(message: &str) -> Obj {
+    Obj::ctor(18, [Obj::string(message)], 0)
+}
+
+/// [`user_error`], its reference handed over.
+fn user_error_raw(message: &str) -> O {
+    user_error(message).into_raw()
 }
 
 /// The environment of import root `key` (`import_modules`): its context's again, or a new root's; an import Lean
@@ -9577,15 +9565,15 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) 
                 Ok(r) => r,
                 Err(crate::core::ImportRootError::Unknown(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);
-                    return Ok(Err(user_error(&format!("unknown module '{m}': not among the build's modules"))));
+                    return Ok(Err(user_error_raw(&format!("unknown module '{m}': not among the build's modules"))));
                 }
                 Err(crate::core::ImportRootError::Current(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);
-                    return Ok(Err(user_error(&format!("importModules: the imports reach {m}, the module the program is"))));
+                    return Ok(Err(user_error_raw(&format!("importModules: the imports reach {m}, the module the program is"))));
                 }
                 Err(crate::core::ImportRootError::NotLoaded(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);
-                    return Ok(Err(user_error(&format!("importModules: {m} is not loaded in this process, which imports only its own modules' dependencies"))));
+                    return Ok(Err(user_error_raw(&format!("importModules: {m} is not loaded in this process, which imports only its own modules' dependencies"))));
                 }
             };
             let names = |rt: &mut Rt<H<C>>, v: &[(Name, bool)]| -> Vec<(String, bool)> {
@@ -9597,7 +9585,7 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) 
             module_indices(rt);
             let root_text = rt.elab().m.st_ref().names.display(root);
             if let Some((m, _)) = view.iter().find(|(m, _)| *m != root_text && !rt.host.exts.module_indices.contains_key(m) && !super::is_build_module(m)) {
-                return Ok(Err(user_error(&format!("importModules: {m} is not loaded in this process, which imports only its own modules' dependencies"))));
+                return Ok(Err(user_error_raw(&format!("importModules: {m} is not loaded in this process, which imports only its own modules' dependencies"))));
             }
             match realize::import_root_environment(rt, root, import_root.environment, &view, &order, key, opts)? {
                 Ok(env) => env,
@@ -10045,7 +10033,7 @@ mod import_tests {
                                 assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))));
                                 assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
                             }
-                            assert_eq!(rt.host.exts.registries[&f].input, *cell_val(reference));
+                            assert_eq!(rt.host.exts.registries[&f].input.0, *cell_val(reference));
                             // A consumer may mutate its returned array without changing the cached one.
                             let actual = lean_rt::containers::exclusive_array(actual, 0);
                             for j in 0..array_size(actual) { dec(array_get(actual, j)); }
