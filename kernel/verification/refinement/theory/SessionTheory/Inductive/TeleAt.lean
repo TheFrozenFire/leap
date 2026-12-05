@@ -105,4 +105,16 @@ theorem lam_apps_betaR (hQ : K.QuotRegular) :
     rw [Expr.apps_last]
     exact h
 
+/-- The closed λ over a well-formed telescope is typed at the closed Π, in any context. -/
+theorem lam_typedR :
+    ∀ {k : Nat} (Δ : Ctx ζ ℓ 0 k) {body ret : Expr ζ ℓ k} {u : Level ℓ},
+    E[Δ] ⊢[K] ok → E[Δ] ⊢[K] ret : .sort u → E[Δ] ⊢[K] body : ret →
+    E[Γ] ⊢[K] (Δ.lam body).wkClosed : (Δ.pi ret).wkClosed
+  | _, .nil, body, ret, u, _, _, hbody => by
+    have h := DefeqR.substitution (SubstWFR.nil_left (Γ := Γ) (σ := fun v => v.elim0)) hbody
+    rwa [closed_subst_eq_wkClosed, closed_subst_eq_wkClosed] at h
+  | _, .snoc Δ₀ t, body, ret, u, hΔ, hret, hbody => by
+    have ⟨v, ht⟩ := hΔ.last
+    exact lam_typedR Δ₀ hΔ.init (.forallEDF ht hret hret) (.lamDF ht hret hret hbody hbody)
+
 end Leap.SessionTheory

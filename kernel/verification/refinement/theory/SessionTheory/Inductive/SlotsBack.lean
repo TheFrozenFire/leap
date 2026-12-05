@@ -1,6 +1,7 @@
 module
 
 public import SessionTheory.Inductive.SlotsSound
+public import SessionTheory.Inductive.TeleAt
 
 @[expose] public section
 
@@ -203,5 +204,219 @@ unfoldings. -/
 theorem unslot_map_subst {m n : Nat} (Y : Expr ζ₀ ℓ m) (σ : Subst (ζ₀.snoc (.inductive ι)) ℓ m n) :
     unslot E₀ I ((Y.map (.step .refl)).subst σ) = (Y.map (.step .refl)).subst fun v => unslot E₀ I (σ v) := by
   rw [unslot_subst, unslot_map]
+
+theorem unslot_wkClosed {n : Nat} (e : Expr (ζ₀.snoc (.inductive ι)) ℓ 0) :
+    unslot E₀ I (e.wkClosed (n := n)) = (unslot E₀ I e).wkClosed := by
+  rw [Expr.wkClosed_eq_rename, Expr.wkClosed_eq_rename, unslot_rename]
+
+theorem unslot_apps {n k : Nat} (f : Expr (ζ₀.snoc (.inductive ι)) ℓ n) (args : Fin k → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    unslot E₀ I (f.apps args) = (unslot E₀ I f).apps fun i => unslot E₀ I (args i) := by
+  induction k with
+  | zero => simp
+  | succ k ih => rw [Expr.apps_last, Expr.apps_last]; simp only [unslot, ih]
+
+theorem unslot_motiveResult {n k : Nat} (m : Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (is : Fin k → Expr (ζ₀.snoc (.inductive ι)) ℓ n) (maj : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    unslot E₀ I (Inductive.motiveResult m is maj) =
+      Inductive.motiveResult (unslot E₀ I m) (fun i => unslot E₀ I (is i)) (unslot E₀ I maj) := by
+  simp only [Inductive.motiveResult, unslot, unslot_apps]
+
+section OlderBlock
+
+variable {ι' : IndSig} (η₀ : Head ζ₀ (.inductive ι')) (ls : Fin ι'.nlevels → Level ℓ) {n : Nat}
+  (ps : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n) (s : Fin ι'.nsorts) (c : Fin (ι'.nctors s))
+  (fds : Fin (ι'.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+
+theorem block_there : ((E₀.snoc (.inductive I)).get (.there η₀)).block = (E₀.get η₀).block.map (.step .refl) :=
+  Entry.block_map _ _
+
+theorem unslot_ordinaryFieldExpr (f : Fin (ι'.ctors s c).nfields) :
+    unslot E₀ I ((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).ordinaryFieldExpr ls ps fds f) =
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).ordinaryFieldExpr ls
+        (fun q => unslot E₀ I (ps q)) (fun q => unslot E₀ I (fds q)) f := by
+  rw [block_there]
+  have h : ∀ (ps' : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+      (fds' : Fin (ι'.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n),
+      (((E₀.get η₀).block.map (.step .refl)).ctors s c).ordinaryFieldExpr ls ps' fds' f =
+        ((((E₀.get η₀).block.ctors s c).ordinaryFieldExpr ls (ctorVars s c) (fieldVars s c) f).map
+          (.step .refl)).subst (Fin.append ps' fds') := by
+    intro ps' fds'
+    rw [Ctor.ordinaryFieldExpr_map, Ctor.ordinaryFieldExpr_subst]
+    simp [ctorVars, fieldVars, Inductive.map]
+  rw [h, unslot_map_subst, h]
+  congr 1
+  funext q
+  refine Fin.addCases (fun p => ?_) (fun j => ?_) q <;> simp
+
+theorem unslot_recursiveFieldExpr (f : Fin (ι'.ctors s c).nrecFields) :
+    unslot E₀ I ((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).recursiveFieldExpr
+        ((E₀.snoc (.inductive I)).get (.there η₀)).block (.there η₀) ls ps fds f) =
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).recursiveFieldExpr
+        ((E₀.snoc (.inductive I)).get (.there η₀)).block (.there η₀) ls
+        (fun q => unslot E₀ I (ps q)) (fun q => unslot E₀ I (fds q)) f := by
+  rw [block_there]
+  have h : ∀ (ps' : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+      (fds' : Fin (ι'.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n),
+      (((E₀.get η₀).block.map (.step .refl)).ctors s c).recursiveFieldExpr ((E₀.get η₀).block.map (.step .refl))
+          (.there η₀) ls ps' fds' f =
+        ((((E₀.get η₀).block.ctors s c).recursiveFieldExpr (E₀.get η₀).block η₀ ls (ctorVars s c)
+          (fieldVars s c) f).map (.step .refl)).subst (Fin.append ps' fds') := by
+    intro ps' fds'
+    rw [Ctor.recursiveFieldExpr_map, Ctor.recursiveFieldExpr_subst]
+    simp [ctorVars, fieldVars, Inductive.map]
+    rfl
+  rw [h, unslot_map_subst, h]
+  congr 1
+  funext q
+  refine Fin.addCases (fun p => ?_) (fun j => ?_) q <;> simp
+
+theorem unslot_targetIndex (i : Fin (ι'.nindices s)) :
+    unslot E₀ I ((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).targetIndex ls ps fds i) =
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).targetIndex ls
+        (fun q => unslot E₀ I (ps q)) (fun q => unslot E₀ I (fds q)) i := by
+  rw [block_there]
+  have h : ∀ (ps' : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+      (fds' : Fin (ι'.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n),
+      (((E₀.get η₀).block.map (.step .refl)).ctors s c).targetIndex ls ps' fds' i =
+        ((((E₀.get η₀).block.ctors s c).targetIndex ls (ctorVars s c) (fieldVars s c) i).map
+          (.step .refl)).subst (Fin.append ps' fds') := by
+    intro ps' fds'
+    rw [Ctor.targetIndex_map, Ctor.targetIndex_subst]
+    simp [ctorVars, fieldVars, Inductive.map]
+  rw [h, unslot_map_subst, h]
+  congr 1
+  funext q
+  refine Fin.addCases (fun p => ?_) (fun j => ?_) q <;> simp
+
+end OlderBlock
+
+section RoundTrip
+
+variable {K : HeadRuleSet (ζ₀.snoc (.inductive ι))}
+
+/-- A role's head specification is well formed at the rule set `K`. -/
+def HeadOK (K : HeadRuleSet (ζ₀.snoc (.inductive ι))) (x : Slot ι ℓ) : Prop :=
+  (E₀.snoc (.inductive I))[(slotSpec E₀ I x).tele] ⊢[K] ok ∧
+  (∃ u, (E₀.snoc (.inductive I))[(slotSpec E₀ I x).tele] ⊢[K] (slotSpec E₀ I x).ret : .sort u) ∧
+  (E₀.snoc (.inductive I))[(slotSpec E₀ I x).tele] ⊢[K] (slotSpec E₀ I x).body : (slotSpec E₀ I x).ret
+
+variable {E₀ I}
+
+/-- The body of a well-formed head substituted by arguments typed at its telescope is convertible to its
+head term applied to any convertible arguments. -/
+theorem head_rt (hQ : K.QuotRegular) {n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n} {x : Slot ι ℓ}
+    (hx : HeadOK E₀ I K x) {a d : Subst (ζ₀.snoc (.inductive ι)) ℓ (slotSpec E₀ I x).arity n}
+    (had : SubstEqR (E₀.snoc (.inductive I)) K (slotSpec E₀ I x).tele Γ a d) :
+    (E₀.snoc (.inductive I))[Γ] ⊢[K] (slotSpec E₀ I x).body.subst a ≡
+      (slotSpec E₀ I x).term.wkClosed.apps d : (slotSpec E₀ I x).ret.subst a := by
+  obtain ⟨htele, ⟨u, hret⟩, hbody⟩ := hx
+  exact (lam_apps_betaR hQ _ htele hret hbody had.left).symm.trans
+    (pi_apps_congrR hQ _ htele hret (lam_typedR _ htele hret hbody) had)
+
+/-- A judgment comes back from the unfolding of either side. -/
+def RT {n : Nat} (Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n) (e₁ e₂ t : Expr (ζ₀.snoc (.inductive ι)) ℓ n) : Prop :=
+  (E₀.snoc (.inductive I))[Γ] ⊢[K] unslot E₀ I e₁ ≡ e₂ : t ∧
+  (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁ ≡ unslot E₀ I e₂ : t
+
+variable {n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n} {e₁ e₂ t : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+
+theorem RT.selfL (h : (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁ ≡ e₂ : t) (r : RT (E₀ := E₀) (I := I) (K := K) Γ e₁ e₂ t) :
+    (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁ ≡ unslot E₀ I e₁ : t :=
+  h.trans r.1.symm
+
+theorem RT.ofSides (h : (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁ ≡ e₂ : t)
+    (h₁ : (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁ ≡ unslot E₀ I e₁ : t)
+    (h₂ : (E₀.snoc (.inductive I))[Γ] ⊢[K] e₂ ≡ unslot E₀ I e₂ : t) : RT (E₀ := E₀) (I := I) (K := K) Γ e₁ e₂ t :=
+  ⟨h₁.symm.trans h, h.trans h₂⟩
+
+theorem RT.ofCong (h : (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁ ≡ e₂ : t)
+    (hu : (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁ ≡ unslot E₀ I e₁ : t)
+    (hv : (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁ ≡ unslot E₀ I e₂ : t) : RT (E₀ := E₀) (I := I) (K := K) Γ e₁ e₂ t :=
+  ⟨hu.symm.trans h, hv⟩
+
+/-- **L2 (`slots_back`).** Along a derivation at a quotient-regular rule set allowing only formation rules
+at the new head, whose permitted heads are well formed there, each side of a judgment comes back from the
+unfolding of the other. -/
+theorem slots_back (hQ : K.QuotRegular)
+    (hHead : ∀ x : Slot ι ℓ, Permitted K I x → HeadOK E₀ I K x)
+    (h : (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁ ≡ e₂ : t) : RT (E₀ := E₀) (I := I) (K := K) Γ e₁ e₂ t := by
+  induction h with
+  | var hv _ => exact ⟨.var hv, .var hv⟩
+  | symm _ ih => exact ⟨ih.2.symm, ih.1.symm⟩
+  | trans h₁ h₂ ih₁ ih₂ => exact ⟨ih₁.1.trans h₂, h₁.trans ih₂.2⟩
+  | sortDF => exact ⟨.sortDF, .sortDF⟩
+  | constDF ht hr _ => exact ⟨.constDF ht hr, .constDF ht hr⟩
+  | defeqDF ht _ _ ihe => exact ⟨.defeqDF ht ihe.1, .defeqDF ht ihe.2⟩
+  | proofIrrel hp h₁ h₂ _ ih₁ ih₂ => exact RT.ofSides (.proofIrrel hp h₁ h₂) ih₁.2 ih₂.2
+  | beta ht ht' he' he htinst heinst iht iht' ihe' ihe _ iheinst =>
+    have hlam : (E₀.snoc (.inductive I))[_] ⊢[K] .lam _ _ ≡ .lam (unslot E₀ I _) (unslot E₀ I _) : .forallE _ _ :=
+      .lamDF iht.2 ht' (.snocConv iht.2 ht') ihe'.2 (.snocConv iht.2 ihe'.2)
+    exact RT.ofSides (.beta ht ht' he' he htinst heinst)
+      (.appDF ht ht' hlam ihe.2 (DefeqR.inst_congr ht' ihe.2 hQ)) iheinst.2
+  | zeta ht hv hr hb iht ihv _ ihb =>
+    have hv' : (E₀.snoc (.inductive I))[_] ⊢[K] unslot E₀ I _ : unslot E₀ I _ :=
+      (TypeEqR.ofDefEq iht.2).conv ihv.2.right
+    have hb' := ihb.2.right
+    rw [unslot_inst] at hb'
+    have hz := DefeqR.zeta iht.2.right hv' hr hb'
+    have hback := ihb.2.symm
+    rw [unslot_inst] at hback
+    exact ⟨hz.trans hback, (DefeqR.zeta ht hv hr hb).trans ihb.2⟩
+  | etaStruct hs hps hmaj hre hr _ ihmaj ihre =>
+    exact RT.ofSides (.etaStruct hs hps hmaj hre hr) ihre.2 ihmaj.2
+  | iota hal hps hms hmins hf hr' ht hl hra hr _ _ _ _ _ _ ihl ihra =>
+    exact RT.ofSides (.iota hal hps hms hmins hf hr' ht hl hra hr) ihl.2 ihra.2
+  | auxIota hal hps hms hmins hf hr' ht hl hra hr _ _ _ _ _ _ ihl ihra =>
+    exact RT.ofSides (.auxIota hal hps hms hmins hf hr' ht hl hra hr) ihl.2 ihra.2
+  | quotIota hα hr hβ hf hh ha hl hrhs hK _ _ _ _ _ _ ihl ihrhs =>
+    exact RT.ofSides (.quotIota hα hr hβ hf hh ha hl hrhs hK) ihl.2 ihrhs.2
+  | delta ht hv hr _ ihv =>
+    exact RT.ofSides (.delta ht hv hr) (DefeqR.delta ht hv hr).left ihv.2
+  | appDF ht ht' hf ha hr _ _ ihf iha _ =>
+    exact RT.ofCong (.appDF ht ht' hf ha hr)
+      (.appDF ht ht' (RT.selfL hf ihf) (RT.selfL ha iha) (DefeqR.inst_congr ht' (RT.selfL ha iha) hQ))
+      (.appDF ht ht' ihf.2 iha.2 (DefeqR.inst_congr ht' iha.2 hQ))
+  | lamDF ht ht' ht₂' he he₂ iht _ _ ihe _ =>
+    have hu := RT.selfL ht iht
+    exact RT.ofCong (.lamDF ht ht' ht₂' he he₂)
+      (.lamDF hu ht' (.snocConv hu ht') (RT.selfL he ihe) (.snocConv hu (RT.selfL he ihe)))
+      (.lamDF iht.2 ht' (.snocConv iht.2 ht') ihe.2 (.snocConv iht.2 ihe.2))
+  | forallEDF ht h₁ h₂ iht ih₁ _ =>
+    have hu := RT.selfL ht iht
+    exact RT.ofCong (.forallEDF ht h₁ h₂)
+      (.forallEDF hu (RT.selfL h₁ ih₁) (.snocConv hu (RT.selfL h₁ ih₁)))
+      (.forallEDF iht.2 ih₁.2 (.snocConv iht.2 ih₁.2))
+  | quotDF hα hr hK ihα ihr =>
+    exact RT.ofCong (.quotDF hα hr hK) (.quotDF (RT.selfL hα ihα) (RT.selfL hr ihr) hK)
+      (.quotDF ihα.2 ihr.2 hK)
+  | quotMkDF hα hr ha hK ihα ihr iha =>
+    exact RT.ofCong (.quotMkDF hα hr ha hK)
+      (.quotMkDF (RT.selfL hα ihα) (RT.selfL hr ihr) (RT.selfL ha iha) hK)
+      (.quotMkDF ihα.2 ihr.2 iha.2 hK)
+  | quotLiftDF hα hr hβ hf hh ha hK ihα ihr ihβ ihf ihh iha =>
+    exact RT.ofCong (.quotLiftDF hα hr hβ hf hh ha hK)
+      (.quotLiftDF (RT.selfL hα ihα) (RT.selfL hr ihr) (RT.selfL hβ ihβ) (RT.selfL hf ihf) (RT.selfL hh ihh)
+        (RT.selfL ha iha) hK)
+      (.quotLiftDF ihα.2 ihr.2 ihβ.2 ihf.2 ihh.2 iha.2 hK)
+  | quotIndDF hα hr hβ hf ha hres hK ihα ihr ihβ ihf iha ihres =>
+    exact RT.ofCong (.quotIndDF hα hr hβ hf ha hres hK)
+      (.quotIndDF (RT.selfL hα ihα) (RT.selfL hr ihr) (RT.selfL hβ ihβ) (RT.selfL hf ihf) (RT.selfL ha iha)
+        (RT.selfL hres ihres) hK)
+      (.quotIndDF ihα.2 ihr.2 ihβ.2 ihf.2 iha.2 ihres.2 hK)
+  | eta ht ht' htw hew he iht _ _ ihew ihe =>
+    have hu := RT.selfL ht iht
+    have hew' := RT.selfL hew ihew
+    rw [unslot_wk] at hew'
+    have ⟨_, hπ⟩ := hew.regular hQ
+    have ⟨_, _, _, hcod, _⟩ := DefeqR.forallE_ty_inv hπ
+    have hvar := DefeqR.var (K := K) (v := Fin.last _) (by rw [Ctx.get_last]; exact htw)
+    rw [Ctx.get_last] at hvar
+    have hbody := DefeqR.appDF htw hcod hew' hvar (DefeqR.inst_congr hcod hvar hQ)
+    rw [Expr.inst_wkFrom_last] at hbody
+    have hlam := DefeqR.lamDF hu ht' (.snocConv hu ht') hbody (.snocConv hu hbody)
+    exact RT.ofSides (.eta ht ht' htw hew he) (by simpa only [unslot, unslot_wk] using hlam) (RT.selfL he ihe)
+  | _ => sorry
+
+end RoundTrip
 
 end Leap.SessionTheory
