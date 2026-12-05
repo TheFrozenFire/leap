@@ -2535,34 +2535,82 @@ pub fn key_to_string<H: Host>(rt: &mut Rt<H>, field0: Obj<DiscrKey>) -> R<Obj<St
     rt.call_stub(420, (field0, ))
 }
 
+/// `Leap.simpStateWith : Lean.Meta.Simp.State → Array Lean.Meta.Origin → Array (Prod Lean.Meta.Origin Nat) → Array (Prod Lean.Meta.Origin Nat) → Array (Prod Lean.Name Nat) → Array (Prod Lean.Meta.Origin (Prod (Array Lean.Meta.DiscrTree.Key) Lean.Expr)) → Nat → Lean.Meta.Simp.State`
+#[inline(always)]
+pub fn simp_state_with<H: Host>(rt: &mut Rt<H>, s: Obj<MetaSimpState>, used: Ref<'_, Array<SimpOrigin>>, used_counts: Ref<'_, Array<Prod<SimpOrigin, Nat>>>, tried_counts: Ref<'_, Array<Prod<SimpOrigin, Nat>>>, congr_counts: Ref<'_, Array<Prod<Name, Nat>>>, bad_keys: Ref<'_, Array<Prod<SimpOrigin, Prod<Array<DiscrKey>, Expr>>>>, steps: Obj<Nat>) -> R<Obj<MetaSimpState>> {
+    rt.call_stub(421, (s, used, used_counts, tried_counts, congr_counts, bad_keys, steps, ))
+}
+
+/// `Leap.simpUsedCount : Lean.Meta.Simp.State → Nat`
+#[inline(always)]
+pub fn simp_used_count<H: Host>(rt: &mut Rt<H>, s: Ref<'_, MetaSimpState>) -> R<Obj<Nat>> {
+    rt.call_stub(422, (s, ))
+}
+
+/// `Leap.simpUsedSince : Lean.Meta.Simp.State → Nat → Array Lean.Meta.Origin`
+#[inline(always)]
+pub fn simp_used_since<H: Host>(rt: &mut Rt<H>, s: Ref<'_, MetaSimpState>, n: Obj<Nat>) -> R<Obj<Array<SimpOrigin>>> {
+    rt.call_stub(423, (s, n, ))
+}
+
+/// `Leap.simpExtensionName? : Lean.Name → IO (Option Lean.Name)`
+#[inline(always)]
+pub fn simp_extension_name<H: Host>(rt: &mut Rt<H>, n: Ref<'_, Name>, field1: Erased) -> R<Obj<EstOut<Any, Any, Opt<Name>>>> {
+    rt.call_stub(424, (n, field1, ))
+}
+
+/// `Leap.simpCongrEntries : Lean.Meta.SimpCongrTheorems → Array (Prod Lean.Name (List Lean.Meta.SimpCongrTheorem))`
+#[inline(always)]
+pub fn simp_congr_entries<H: Host>(rt: &mut Rt<H>, theorems: Ref<'_, SMap<Name, List<MetaSimpCongrTheorem>>>) -> R<Obj<Array<Prod<Name, List<MetaSimpCongrTheorem>>>>> {
+    rt.call_stub(425, (theorems, ))
+}
+
+/// `Leap.simpCongrTheoremsIn : Lean.Environment → Lean.Meta.SimpCongrTheorems`
+#[inline(always)]
+pub fn simp_congr_theorems_in<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<SMap<Name, List<MetaSimpCongrTheorem>>>> {
+    rt.call_stub(426, (env, ))
+}
+
+/// `Lean.Meta.simpExtensionMapRef : IO.Ref Lean.Meta.SimpExtensionMap`
+#[inline(always)]
+pub fn simp_extension_map_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<StRef<HashMapRaw<Name, ScopedEnvExtension<MetaSimpEntry, MetaSimpEntry, MetaSimpTheorems>>>>> {
+    rt.call_stub(427, ())
+}
+
+/// `Lean.Meta.Simp.simprocExtensionMapRef : IO.Ref Lean.Meta.Simp.SimprocExtensionMap`
+#[inline(always)]
+pub fn simproc_extension_map_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<StRef<HashMapRaw<Name, ScopedEnvExtension<MetaSimpSimprocOLeanEntry, MetaSimpSimprocEntry, MetaSimpSimprocs>>>>> {
+    rt.call_stub(428, ())
+}
+
 /// `Leap.importOptions : String → IO Leap.LakeSetup`
 #[inline(always)]
 pub fn import_options<H: Host>(rt: &mut Rt<H>, json: Obj<Str>, field1: Erased) -> R<Obj<EstOut<Any, Any, LeapLakeSetup>>> {
-    rt.call_stub(421, (json, field1, ))
+    rt.call_stub(429, (json, field1, ))
 }
 
 /// `Leap.installModulePackage : Lean.Environment → Leap.LakeSetup → Lean.Environment`
 #[inline(always)]
 pub fn install_module_package<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, setup: Obj<LeapLakeSetup>) -> R<Obj<Any>> {
-    rt.call_stub(422, (env, setup, ))
+    rt.call_stub(430, (env, setup, ))
 }
 
 /// `Leap.moduleOptions : Lean.Environment → Leap.LakeSetup → IO (Array (Prod String String))`
 #[inline(always)]
 pub fn module_options<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, setup: Ref<'_, LeapLakeSetup>, field2: Erased) -> R<Obj<EstOut<Any, Any, Array<Prod<Str, Str>>>>> {
-    rt.call_stub(423, (env, setup, field2, ))
+    rt.call_stub(431, (env, setup, field2, ))
 }
 
 /// `IO.userError : String → IO.Error`
 #[inline(always)]
 pub fn io_user_error<H: Host>(rt: &mut Rt<H>, s: Obj<Str>) -> R<Obj<Any>> {
-    rt.call_stub(424, (s, ))
+    rt.call_stub(432, (s, ))
 }
 
 /// `Leap.FrameSpec.coreContext : Leap.FrameSpec → IO Lean.Core.Context`
 #[inline(always)]
 pub fn frame_spec_core_context<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, field1: Erased) -> R<Obj<EstOut<Any, Any, CoreContext>>> {
-    rt.call_stub(425, (s, field1, ))
+    rt.call_stub(433, (s, field1, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -2988,6 +3036,14 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.addLocalExtEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
     ("Leap.addLocalReducibilityEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
     ("Leap.keyToString", Sig { params: &[<Obj<DiscrKey> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
+    ("Leap.simpStateWith", Sig { params: &[<Obj<MetaSimpState> as Param>::PASS, <Ref<'static, Array<SimpOrigin>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<Name, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Prod<Array<DiscrKey>, Expr>>>> as Param>::PASS, <Obj<Nat> as Param>::PASS], result: <Obj<MetaSimpState> as Param>::PASS }),
+    ("Leap.simpUsedCount", Sig { params: &[<Ref<'static, MetaSimpState> as Param>::PASS], result: <Obj<Nat> as Param>::PASS }),
+    ("Leap.simpUsedSince", Sig { params: &[<Ref<'static, MetaSimpState> as Param>::PASS, <Obj<Nat> as Param>::PASS], result: <Obj<Array<SimpOrigin>> as Param>::PASS }),
+    ("Leap.simpExtensionName?", Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Name>>> as Param>::PASS }),
+    ("Leap.simpCongrEntries", Sig { params: &[<Ref<'static, SMap<Name, List<MetaSimpCongrTheorem>>> as Param>::PASS], result: <Obj<Array<Prod<Name, List<MetaSimpCongrTheorem>>>> as Param>::PASS }),
+    ("Leap.simpCongrTheoremsIn", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<SMap<Name, List<MetaSimpCongrTheorem>>> as Param>::PASS }),
+    ("Lean.Meta.simpExtensionMapRef", Sig { params: &[], result: <Obj<StRef<HashMapRaw<Name, ScopedEnvExtension<MetaSimpEntry, MetaSimpEntry, MetaSimpTheorems>>>> as Param>::PASS }),
+    ("Lean.Meta.Simp.simprocExtensionMapRef", Sig { params: &[], result: <Obj<StRef<HashMapRaw<Name, ScopedEnvExtension<MetaSimpSimprocOLeanEntry, MetaSimpSimprocEntry, MetaSimpSimprocs>>>> as Param>::PASS }),
     ("Leap.importOptions", Sig { params: &[<Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, LeapLakeSetup>> as Param>::PASS }),
     ("Leap.installModulePackage", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<LeapLakeSetup> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.moduleOptions", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, LeapLakeSetup> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Str, Str>>>> as Param>::PASS }),
