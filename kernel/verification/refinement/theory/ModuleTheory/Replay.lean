@@ -337,14 +337,26 @@ theorem StepConstAt.withBody {h : ModuleCut Nat} {o : Placement} {sigSite valueS
   obtain ⟨readV', typV⟩ := const_retyped read' read readV
   exact ⟨nd, A, u, entry, read, typing, thm, ⟨hent, fun v' hv => by cases hv; exact ⟨t, readV', typV⟩⟩, rest⟩
 
+/-- The evidence a submission away from home needs for its body: for a safe theorem, or a safe
+opaque whose retained identity is not its body (`keepsBody` false), the record's own scoped
+constant evidence at its predecessor. Any other item needs none. -/
+def ErasedBodyEvidence (C : CaptureData Nat) (t₀ : ModuleCut Nat) (y : ModuleItem Nat) : Prop :=
+  ∀ q', y = .submitted q' → keepsBody q' = false → q'.submittedSafe = true →
+    ∀ sig v isThm, (q'.submitted = .theoremRow sig v ∧ isThm = true ∨
+        q'.submitted = .opaqueRow sig v false ∧ isThm = false) →
+      ConstEvidenceAt C t₀ ⟨q'.epoch, q'.eventIdx, 0⟩ (.submittedSignature 0) (.submittedValue 0) sig
+        (some v) isThm
+
+/-- An item that is not a submission needs no body evidence. -/
+theorem ErasedBodyEvidence.of_not_submission {t₀ : ModuleCut Nat} {y : ModuleItem Nat}
+    (notSubmission : ∀ q, y ≠ .submitted q) : ErasedBodyEvidence C t₀ y :=
+  fun q' hy => (notSubmission q' hy).elim
+
 /-- A submission's retained step is its step: the body of a theorem or of an opaque whose retained
 identity is not its body comes from the record's own evidence (RC). -/
 theorem stepM_of_stepR {t₀ : ModuleCut Nat} {q' : RecordView Nat} {W₀ W₁ : TWorld}
     (wf₀ : EnvWF W₀.E) (cat₀ : CatOKM t₀ W₀) (sem₀ : CutSemM id C t₀ W₀)
-    (body : ∀ sig v isThm, (q'.submitted = .theoremRow sig v ∧ isThm = true ∨
-        q'.submitted = .opaqueRow sig v false ∧ isThm = false) → q'.submittedSafe = true →
-      ConstEvidenceAt C t₀ ⟨q'.epoch, q'.eventIdx, 0⟩ (.submittedSignature 0) (.submittedValue 0) sig
-        (some v) isThm)
+    (body : ErasedBodyEvidence C t₀ (.submitted q'))
     (step : StepR fullInd C t₀ (.submitted q') W₀ W₁) : StepM fullInd C t₀ q' W₀ W₁ := by
   obtain ⟨q, occ, sites, keep, ⟨hq', hocc, hsites, hkeep⟩, st⟩ := step
   rw [hq', hocc, hsites, hkeep] at st
@@ -358,25 +370,23 @@ theorem stepM_of_stepR {t₀ : ModuleCut Nat} {q' : RecordView Nat} {W₀ W₁ :
     | skip
   · have hk : keepsBody q' = false := by simp [keepsBody, hq]
     simp only [hk, Bool.false_eq_true, ↓reduceIte] at st
-    exact st.withBody (body sig v true (.inl ⟨hq, rfl⟩) hs) wf₀ cat₀ sem₀
+    exact st.withBody (body q' rfl hk hs sig v true (.inl ⟨hq, rfl⟩)) wf₀ cat₀ sem₀
   · cases hk : keepsBody q' <;> simp only [hk, Bool.false_eq_true, ↓reduceIte] at st
-    · exact st.withBody (body sig v false (.inr ⟨hq, rfl⟩) hs) wf₀ cat₀ sem₀
+    · exact st.withBody (body q' rfl hk hs sig v false (.inr ⟨hq, rfl⟩)) wf₀ cat₀ sem₀
     · exact st
 
-/-- B1d, R at a leaf block, and a submission away from home: an item that takes the certified step
-of its origin's home on its retained record, at placed occurrences and placed captures, extends the
-invariant, and its world is the home step transported along a morphism from the home's
-predecessor. A submission's own step reads the body of a theorem or of an opaque whose retained
-identity is not its body from the record's own evidence (RC). -/
-theorem placed_step (inv : Inv fullInd C O Base D)
+/-- An item that takes the certified step of its origin's home on its retained record, at placed
+occurrences and placed captures, extends the invariant, and its world is the home step transported
+along a morphism from the home's predecessor. Two instances: B1d (and R at a leaf block), a placed
+submission or a certified replay, with `ErasedBodyEvidence.of_not_submission` and no body claimed;
+and the second clause of the module theorem, a submission away from home, whose own step reads the
+body of a theorem or erased opaque from the record's evidence (RC). -/
+theorem transported_step (inv : Inv fullInd C O Base D)
     (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
       Base D h hh → Base D' h hh')
     {t₀ : ModuleCut Nat} {y : ModuleItem Nat} (ht₀ : D.inDom t₀)
     (fresh : ¬ D.inDom (t₀.push y))
-    (body : ∀ q', y = .submitted q' → ∀ sig v isThm, (q'.submitted = .theoremRow sig v ∧ isThm = true ∨
-        q'.submitted = .opaqueRow sig v false ∧ isThm = false) → q'.submittedSafe = true →
-      ConstEvidenceAt C t₀ ⟨q'.epoch, q'.eventIdx, 0⟩ (.submittedSignature 0) (.submittedValue 0) sig
-        (some v) isThm)
+    (body : ErasedBodyEvidence C t₀ y)
     (retained : ∀ b, y = .replay b → C.qualifiedReplay b = true)
     (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y)))
     (certified : ∀ b', O.homeItem (O.orgRec y) = .replay b' → C.qualifiedReplay b' = true)
@@ -483,7 +493,7 @@ theorem placed_step (inv : Inv fullInd C O Base D)
   have itemStep : ItemStep fullInd C O (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) t₀ y
       (D.world t₀ ht₀) Wt₁ := by
     cases y with
-    | submitted q₀ => exact stepM_of_stepR wfT₀ catT₀ semT₀ (body q₀ rfl) stepR
+    | submitted q₀ => exact stepM_of_stepR wfT₀ catT₀ semT₀ body stepR
     | placedSubmitted q₀ place₀ => exact stepR
     | replay b =>
       simp only [ItemStep, retained b rfl, ↓reduceIte]
