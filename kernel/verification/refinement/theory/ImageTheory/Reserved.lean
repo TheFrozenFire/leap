@@ -186,4 +186,53 @@ theorem reflects_of_safeOrigin {fullInd : Bool} {C : CaptureData Nat} {O : Origi
     exact ⟨rp, ⟨hrp, hsafe⟩, rfl⟩)
   rw [h₀]; rfl
 
+/-- The rows of a record of well-formed shape carry the record's safety as their own flags. -/
+theorem shape_safe {q : RecordView Nat} (shape : ModuleRecordShape id q) :
+    ∀ p ∈ q.rows, q.submittedSafe = decide p.2.Safe := by
+  intro p hp
+  unfold ModuleRecordShape RecordShape at shape
+  cases hs : q.submittedSafe <;> cases hsub : q.submitted <;> simp only [hs, hsub] at shape
+  all_goals (try split at shape) <;> first
+    | contradiction
+    | exact shape.elim
+    | simp [shape p hp]
+    | (obtain ⟨r, hrows, -, -, -, hsafe, -⟩ := shape
+       rw [hrows] at hp
+       simp only [List.mem_singleton] at hp
+       subst hp
+       simp [hsafe])
+    | (obtain ⟨⟨r, hrows, -, -, -, hsafe, -⟩, -⟩ := shape
+       rw [hrows] at hp
+       simp only [List.mem_singleton] at hp
+       subst hp
+       simp [hsafe])
+
+theorem mem_placed_row {q : RecordView Nat} {r : PlacedRow Nat} (hr : r ∈ q.placed id) :
+    ∃ p ∈ q.rows, r.row = p.2 ∧ r.safeRecord = q.submittedSafe := by
+  unfold RecordView.placed at hr
+  obtain ⟨⟨⟨k, rv⟩, i⟩, hmem, hmap⟩ := List.mem_filterMap.mp hr
+  obtain ⟨nm, -, rfl⟩ := Option.map_eq_some_iff.mp hmap
+  exact ⟨(k, rv), List.fst_mem_of_mem_zipIdx hmem, rfl, rfl⟩
+
+/-- Every row of an item pushed on a well-formed cut has the safety of its own flags: a submission's
+by its record's shape, a replayed block's by construction. A file base is not covered: its rows'
+safety is supplied with the decoded rows. -/
+theorem _root_.Leap.ModuleTheory.CutWF.itemSafe {C : CaptureData Nat} {h : ModuleCut Nat}
+    {x : ModuleItem Nat} (wf : CutWF C (h.push x)) :
+    ∀ r ∈ x.rows id, r.safeRecord = decide r.row.Safe := by
+  intro r hr
+  cases wf with
+  | submitted _ _ _ _ _ _ shape =>
+    obtain ⟨p, hp, hrow, hsafe⟩ := mem_placed_row hr
+    rw [hsafe, hrow]; exact shape_safe shape p hp
+  | placedSubmitted _ _ _ _ _ _ shape =>
+    obtain ⟨r₀, hr₀, rfl⟩ := List.mem_map.mp hr
+    obtain ⟨p, hp, hrow, hsafe⟩ := mem_placed_row hr₀
+    show r₀.safeRecord = decide r₀.row.Safe
+    rw [hsafe, hrow]; exact shape_safe shape p hp
+  | replay =>
+    obtain ⟨raw, -, hraw⟩ := List.mem_filterMap.mp hr
+    obtain ⟨key, -, rfl⟩ := Option.map_eq_some_iff.mp hraw
+    rfl
+
 end Leap.ImageTheory
