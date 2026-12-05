@@ -207,12 +207,12 @@ pub struct MetaHost<C: Core> {
     /// The native simp runs whose Lean callbacks are running, innermost last.
     simp_runs: Vec<simp::ActiveRun>,
     /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
-    simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
+    simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (Obj<lean_rt::views::MetaSimpSimprocs>, std::rc::Rc<simp::SimprocsOf>)>,
     /// The last immutable `SimpCongrTheorems` state seen across the Lean boundary.
     simp_congr_cache: Option<(Obj<simp::CongrTheorems>, simp::CongrView)>,
     /// The native caches of the `Simp.State` the last native `mainCore` returned, for the call that is handed that
     /// state back (grind's simp calls): the engine terms they hold live until the declaration ends.
-    simp_state_caches: Option<(env::State, crate::elab::simp::SimpCaches)>,
+    simp_state_caches: Option<(Obj<lean_rt::views::MetaSimpState>, crate::elab::simp::SimpCaches)>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
