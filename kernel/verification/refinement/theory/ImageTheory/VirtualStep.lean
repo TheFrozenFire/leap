@@ -105,7 +105,7 @@ theorem orgInj_of_cover {O : Origins Nat} {σ v : ModuleCut Nat} {φ : Placement
   have ib : sb.occ ∈ (σ.rows id).map (·.occ) := List.mem_map_of_mem hsb
   have same : sa.occ = sb.occ := inj ia ib (by
     rw [← (oe _ ia).2, ← (oe _ ib).2, ← hsa', ← hsb']; exact hab)
-  show ra.occ = rb.occ
+  change ra.occ = rb.occ
   rw [hsa', hsb', same]
 
 /-- A virtual push keeps the origin identification: its item has its source item's origin record and
