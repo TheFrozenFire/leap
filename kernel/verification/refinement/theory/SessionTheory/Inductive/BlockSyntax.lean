@@ -331,6 +331,13 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   /-- The shared parameter locals and the canonical gadget slots. -/
   P : List (OpenBinder H)
   P_length : P.length = np
+  /-- Each public constructor opened at the shared parameter locals with its own parameter domains. -/
+  pubParams : (s : Fin types.length) → Fin (types[s]).constructors.length → List (OpenBinder H)
+  pubParams_ids : ∀ s c, (pubParams s c).map Prod.fst = P.map Prod.fst
+  pubFields : (s : Fin types.length) → Fin (types[s]).constructors.length → List (OpenBinder H)
+  pubRet : (s : Fin types.length) → Fin (types[s]).constructors.length → BlockRaw H
+  pubOpened : ∀ s c, (pubRoot s c).2.1 = bindRaw false (pubParams s c) (bindRaw false (pubFields s c) (pubRet s c))
+  pubFields_fresh : ∀ s c, (P.map Prod.fst ++ (pubFields s c).map Prod.fst).Nodup
   unary : H → Bool
   binary : H → Bool
   gadgets : GadgetSlots index h q.before unary binary
@@ -400,5 +407,24 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   restoredEq : RestoreViews registry.isEmpty genP template recName ownerName ctorLabel
     (GenerateViews genP genSorts blockLevels recLevels recUniverses elim kFlag) = some restored
   installed : InstalledPackage index q types.length (ctorCount types) restored
+
+
+/-- The fields before `g` whose local occurs in the domain of `g`. -/
+def directSupport [DecidableEq H] (fields : List (OpenBinder H)) (g : Nat) : List Nat :=
+  (List.range g).filter fun j => match fields[j]?, fields[g]? with
+    | some (x, _), some (_, dom) => freeIn x dom
+    | _, _ => false
+
+theorem mem_directSupport [DecidableEq H] {fields : List (OpenBinder H)} {g j : Nat} (h : j ∈ directSupport fields g) :
+    j < g := by
+  unfold directSupport at h
+  exact List.mem_range.mp (List.mem_of_mem_filter h)
+
+/-- The strict transitive support of field `g`, in increasing order. -/
+def supportOf [DecidableEq H] (fields : List (OpenBinder H)) : Nat → List Nat
+  | g => ((directSupport fields g).attach.flatMap fun ⟨j, hj⟩ =>
+      have := mem_directSupport hj
+      j :: supportOf fields j).dedup.mergeSort (· ≤ ·)
+termination_by g => g
 
 end Leap.SessionTheory
