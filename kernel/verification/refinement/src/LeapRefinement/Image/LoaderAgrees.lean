@@ -1141,7 +1141,99 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
     obtain ⟨-, hs, he, -⟩ := hinv j (by simp only [sectionCount] at hj; omega)
     exact ⟨hs, he⟩
     done
-  | succ n ih => sorry
+  | succ n ih =>
+    intro i pos endv counts starts ends cs offs hn hcs hoffs hinv
+    have hi : i < Kernel.flat.SECTIONS := by
+      have : Kernel.flat.SECTIONS.val = sectionCount := by unfold Kernel.flat.SECTIONS; rfl
+      simp only [sectionCount] at hn this; scalar_tac
+    unfold Kernel.flat.read_directory_loop0
+    simp only [hi, ↓reduceIte]
+    simp only [readEntries, readEntry, readWord]
+    simp only [Std.bind_assoc]
+    step as ⟨rp0, h0⟩
+    obtain ⟨r0, p0⟩ := rp0
+    simp only [uncurry_apply_pair]
+    try dsimp only at h0
+    split
+    swap
+    · rename_i e
+      split at h0
+      · obtain ⟨_, hc, -⟩ := h0; cases hc
+      rename_i hl0
+      cases h0
+      simp only [bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, except_error_bind]
+      rfl
+    rename_i val0
+    split at h0
+    swap; · cases h0
+    rename_i w0 hl0
+    obtain ⟨v0, hv0, hval0, hp0⟩ := h0
+    cases hv0
+    step as ⟨rp1, h1⟩
+    obtain ⟨r1, p1⟩ := rp1
+    simp only [uncurry_apply_pair]
+    try dsimp only at h1
+    rw [hp0] at h1
+    split
+    swap
+    · rename_i e
+      split at h1
+      · obtain ⟨_, hc, -⟩ := h1; cases hc
+      rename_i hl1
+      cases h1
+      simp only [bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, except_error_bind]
+      rfl
+    rename_i val1
+    split at h1
+    swap; · cases h1
+    rename_i w1 hl1
+    obtain ⟨v1, hv1, hval1, hp1⟩ := h1
+    cases hv1
+    step as ⟨rp2, h2⟩
+    obtain ⟨r2, p2⟩ := rp2
+    simp only [uncurry_apply_pair]
+    try dsimp only at h2
+    rw [hp1] at h2
+    split
+    swap
+    · rename_i e
+      split at h2
+      · obtain ⟨_, hc, -⟩ := h2; cases hc
+      rename_i hl2
+      cases h2
+      simp only [bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, except_error_bind]
+      rfl
+    rename_i val2
+    split at h2
+    swap; · cases h2
+    rename_i w2 hl2
+    obtain ⟨v2, hv2, hval2, hp2⟩ := h2
+    cases hv2
+    step as ⟨rp3, h3⟩
+    obtain ⟨r3, p3⟩ := rp3
+    simp only [uncurry_apply_pair]
+    try dsimp only at h3
+    rw [hp2] at h3
+    split
+    swap
+    · rename_i e
+      split at h3
+      · obtain ⟨_, hc, -⟩ := h3; cases hc
+      rename_i hl3
+      cases h3
+      simp only [bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, except_error_bind]
+      rfl
+    rename_i val3
+    split at h3
+    swap; · cases h3
+    rename_i w3 hl3
+    obtain ⟨v3, hv3, hval3, hp3⟩ := h3
+    cases hv3
+    done
 
 theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
     (w64 : System.Platform.numBits = 64) :
