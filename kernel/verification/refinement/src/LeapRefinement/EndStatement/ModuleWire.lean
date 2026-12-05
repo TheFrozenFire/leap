@@ -159,7 +159,9 @@ def reads {α : Type} (f : Field α) (input : WireBytes) (v : α) (rest : WireBy
 def leValue (bs : WireBytes) : Nat :=
   bs.foldr (fun b n => b.toNat + 256 * n) 0
 
-def readU32 : Field Nat := leValue <$> takeBytes 4
+def readU32 : Field Nat := fun input => do
+  let (bytes, rest) ← takeBytes 4 input
+  pure (leValue bytes, rest)
 
 def readCount (minWidth : Nat) : Field Nat := fun input => do
   let (n, rest) ← readU32 input

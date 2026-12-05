@@ -595,7 +595,8 @@ theorem ctorHeadSpec_type_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E�
   · simp only [ctorHeadSpec, Ctx.mapHead_append, Ctx.mapHead_instL, hE.get_block η,
       inductiveMapHead, Tele.castEnd]
   · simp only [ctorHeadSpec, Expr.mapHead, hE.get_block η, inductiveMapHead,
-      ctor_targetIndex_mapHead, cast_eq]
+      ctor_targetIndex_mapHead]
+    rfl
 
 private theorem allIhType_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) {n : Nat}
@@ -786,7 +787,12 @@ theorem posRuleRedexPiType_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E
   | inr a =>
     simp only [Expr.mapHead, expr_apps_mapHead, env_allTargetIndex_mapHead hE]
     congr 1
-    exact posRuleAuxCtorApp_mapHead _ _ (hE.get_block η) η ls a c _ _ _
+    exact posRuleAuxCtorApp_mapHead (n := ι.casesEnd + ι.allCtorArity (.inr a) c)
+      _ _ (hE.get_block η) η ls a c
+      (fun q => .var ⟨q.val, by have := q.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩)
+      (fun f => .var ⟨ι.casesEnd + f.val, by have := f.isLt; dsimp [IndSig.allCtorArity]; omega⟩)
+      (fun f => .var ⟨ι.casesEnd + ι.allCtorNfields (.inr a) c + f.val,
+        by have := f.isLt; dsimp [IndSig.allCtorArity]; omega⟩)
 
 theorem publicPrimaryCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) (d : IndBlockDecor E₁ η) :
@@ -828,8 +834,9 @@ theorem recrHeadSpecWithPerm_type_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap
       (recrHeadSpecWithPerm E₂ (r.apply η) s ls l (indBlockDecorMapHead r d)).type := by
   apply headSpec_type_mapHead r _ _ rfl
   · simpa only [recrHeadSpecWithPerm, Tele.castEnd] using publicRecrTele_mapHead hE η s ls l d
-  · simp only [recrHeadSpecWithPerm, cast_eq, IndSig.recrBody, inductive_motiveResult_mapHead,
+  · simp only [recrHeadSpecWithPerm, IndSig.recrBody, inductive_motiveResult_mapHead,
       Expr.mapHead]
+    rfl
 
 theorem denoteCoord_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     {B₁ : BindingTable E₁ pre₁} {B₂ : BindingTable E₂ pre₂} {φ : U32 → U32}
