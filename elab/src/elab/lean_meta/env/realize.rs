@@ -594,7 +594,7 @@ fn register_context<C: Core>(rt: &mut Rt<H<C>>, context: impl FnOnce(ContextSlot
 /// the `IO.Error` an initializer threw, owned; the root is then not kept for another import of the same key, which
 /// runs the initializers not reached.
 pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, native: crate::meta::realize::Environment,
-    view: &[(String, bool)], order: &[(String, bool)], key: ImportKey, opts: O) -> R<Result<O, O>> {
+    view: &[(String, bool)], order: &[(String, bool)], key: ImportKey, opts: Ref<'_>) -> R<Result<Obj, O>> {
     let (trust_level, load_exts) = (key.2, key.3);
     let mut header = header(rt, root)?.ref_handle().copy_ctor();
     header.set(0, Obj::scalar(0));
@@ -638,13 +638,13 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     let module_file = rt.elab().module_file;
     let context = register_context(rt, |_slot| Context { module: root, module_file, native, records, view: root_view,
         realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), query_view: Default::default(), const2modidx: Default::default(), _slot });
-    let env = State(root_environment(rt, &context, opts)?);
+    let env = root_environment(rt, &context, opts)?;
     rt.host.exts.realizations.import_roots.insert(key.clone(), context.clone());
     if load_exts && let Err(e) = with_scope(rt, context._slot.id, |rt| run_initializers(rt, root))? {
         rt.host.exts.realizations.import_roots.remove(&key);
         return Ok(Err(e));
     }
-    Ok(Ok(env.into_object()))
+    Ok(Ok(env))
 }
 
 /// The imports of a program's `importModules` that name its import root: each import (module, public, all, meta),
@@ -654,7 +654,7 @@ pub(super) type ImportKey = (Vec<(Name, bool, bool, bool)>, super::OLeanLevel, u
 /// The environment of the import root of `key` a program's `importModules` made before, if any, with the realization
 /// options `opts` (borrowed): the import of the same modules again, at the same level and trust, with or without the
 /// extensions as before, is the same context.
-pub(super) fn reused_import_root<C: Core>(rt: &mut Rt<H<C>>, key: &ImportKey, opts: O) -> R<Option<O>> {
+pub(super) fn reused_import_root<C: Core>(rt: &mut Rt<H<C>>, key: &ImportKey, opts: Ref<'_>) -> R<Option<Obj>> {
     let Some(context) = rt.host.exts.realizations.import_roots.get(key).cloned() else { return Ok(None) };
     root_environment(rt, &context, opts).map(Some)
 }
@@ -662,7 +662,7 @@ pub(super) fn reused_import_root<C: Core>(rt: &mut Rt<H<C>>, key: &ImportKey, op
 /// A new environment of import root context `context`, as `finalizeImport` makes one: of its own realization context,
 /// of its frozen self, the options `opts` (borrowed) and an empty realization map, with the header extension states of
 /// the root's import level.
-fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: O) -> R<O> {
+fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: Ref<'_>) -> R<Obj> {
     let id = context._slot.id;
     let f = rt.host.fns.realization_helpers[1];
     let map = helper_obj(rt, f, [Obj::scalar(0)])?;
@@ -670,11 +670,11 @@ fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: O) 
     let is_module = super::header(rt, context.module)?.ref_handle().scalar_field::<u8>(7, 4) != 0;
     let saved = super::at_import_level(rt, context.module, is_module, State::from(saved))?.into_obj();
     let cell = State(unsafe { alloc_cell(REF, map.clone().into_raw(), bx(0)) }).into_obj();
-    let realization = Obj::ctor(0, [saved, crate::elab::lean_meta::boundary::lent(opts).to_owned(), cell], 0);
+    let realization = Obj::ctor(0, [saved, opts.to_owned(), cell], 0);
     let mut env = frozen_environment(rt, id, context.template.ref_handle(), context.epoch);
     env.set(5, some_obj(realization));
     env.set(6, map);
-    super::at_import_level(rt, context.module, is_module, State::from(env)).map(State::into_object)
+    super::at_import_level(rt, context.module, is_module, State::from(env)).map(State::into_obj)
 }
 
 /// The environment fields not supplied by the saved native view. The template stays internal until

@@ -4040,16 +4040,16 @@ lean_rt::prim! {
         if id != 0 && rt.host.exts.realizations.active() != id && realize::context_module(rt, id) == rt.elab().module {
             check_env(env)?;
             if let Some(k) = lean_module_idx(rt, decl_name)? {
-                return Ok(unsafe { Obj::from_raw(some(bx(k))) });
+                return Ok(some_obj(Obj::scalar(k)));
             }
         }
         realize::with_environment(rt, env, |rt| {
             let _meter = super::meters::enter(super::meters::Kind::Environment);
             check_env(env)?;
-            Ok(unsafe { Obj::from_raw(match lean_module_idx(rt, decl_name)? {
-                Some(k) => some(bx(k)),
-                None => bx(0),
-            }) })
+            Ok(match lean_module_idx(rt, decl_name)? {
+                Some(k) => some_obj(Obj::scalar(k)),
+                None => Obj::scalar(0),
+            })
         })
     }
 }
@@ -6244,13 +6244,11 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, ext: Ref<'_>, memo: &mut 
     }
     if rt.elab().m.module_of(c).is_some() {
         let f = rt.find_str("Leap.importedAxiomsUnsafe").expect("Leap.importedAxiomsUnsafe");
-        let n = lean_name(&mut rt.host, c);
-        inc(n);
-        let r = helper(rt, f, &[env.to_owned().into_raw(), ext.to_owned().into_raw(), n])?;
-        if !is_scalar(r) {
-            let arr = unsafe { ctor_get(r, 0) };
-            let axs: std::rc::Rc<[Name]> = (0..unsafe { array_size(arr) }).map(|i| native_name(&mut rt.host, unsafe { array_get(arr, i) })).collect();
-            dec(r);
+        let n = super::syntax::lean_name_owned(&mut rt.host, c).erase();
+        let r = helper_obj(rt, f, [env.to_owned(), ext.to_owned(), n])?;
+        if !r.borrow().is_scalar() {
+            let arr = r.borrow().field(0);
+            let axs: std::rc::Rc<[Name]> = (0..arr.array_size()).map(|i| super::syntax::native_name_ref(&mut rt.host, arr.array_get(i))).collect();
             memo.insert(c, axs.clone());
             return Ok(axs);
         }
@@ -9193,7 +9191,7 @@ lean_rt::prim! {
     /// `Environment.freeRegions` frees none.
     fn import_modules[C: Core](rt: H<C>, imports: Obj, opts: Obj, trust_level: u32, plugins: Obj, _leak_env: u8,
         load_exts: u8, level: u8, arts: Obj, _w: Erased) -> Obj<lean_rt::view::IoResult<Any>> {
-        import_modules_in(rt, imports.borrow(), opts.borrow().raw(), trust_level, plugins.borrow(), load_exts != 0, level, arts.borrow())
+        import_modules_in(rt, imports.borrow(), opts.borrow(), trust_level, plugins.borrow(), load_exts != 0, level, arts.borrow())
     }
 }
 
@@ -9205,18 +9203,16 @@ lean_rt::prim! {
         if rt.initializing > 0 {
             return Ok(Obj::<lean_rt::view::IoResult<Any>>::error(user_error("environment objects cannot be created during initialization")));
         }
-        let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
-        let result = import_root_of(rt, (Vec::new(), OLeanLevel::Private, trust_level, false), opts);
-        dec(opts);
-        match result? {
-            Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) })),
-            Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe { Obj::from_raw(e) })),
+        let opts = lean_rt::calls::options_empty(rt)?;
+        match import_root_of(rt, (Vec::new(), OLeanLevel::Private, trust_level, false), opts.borrow().erase())? {
+            Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(env)),
+            Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(State(e).into_obj())),
         }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: Ref<'_>, opts: O, trust_level: u32, plugins: Ref<'_>, load_exts: bool, level: u8,
+fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: Ref<'_>, opts: Ref<'_>, trust_level: u32, plugins: Ref<'_>, load_exts: bool, level: u8,
     arts: Ref<'_>) -> R<Obj<lean_rt::view::IoResult<Any>>> {
     let fail = |message: String| Ok(Obj::<lean_rt::view::IoResult<Any>>::error(user_error(&message)));
     if plugins.array_size() != 0 {
@@ -9260,7 +9256,7 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: Ref<'_>, opts: O, trus
     set(rt, &importing, false)?;
     set(rt, &run_initializers, false)?;
     match result? {
-        Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(State(env).into_obj())),
+        Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(env)),
         Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(State(e).into_obj())),
     }
 }
@@ -9277,14 +9273,13 @@ fn user_error_raw(message: &str) -> O {
 
 /// The environment of import root `key` (`import_modules`): its context's again, or a new root's; an import Lean
 /// reports as an error, as its `IO.Error`, owned.
-fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) -> R<Result<O, O>> {
+fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: Ref<'_>) -> R<Result<Obj, O>> {
     let env = match realize::reused_import_root(rt, &key, opts)? {
         Some(env) => env,
         None => {
             rt.host.exts.import_roots += 1;
-            let root_name = lean_rt::images::mk_name(&format!("_leap_import_root_{}", rt.host.exts.import_roots));
-            let root = native_name(&mut rt.host, root_name);
-            dec(root_name);
+            let root_name = Obj::<lean::Name>::of_str(&format!("_leap_import_root_{}", rt.host.exts.import_roots));
+            let root = super::syntax::native_name_ref(&mut rt.host, root_name.borrow());
             let import_root = match rt.elab().m.import_root(root, &key.0, key.1 != OLeanLevel::Private, key.1 == OLeanLevel::Server) {
                 Ok(r) => r,
                 Err(crate::core::ImportRootError::Unknown(m)) => {
