@@ -1815,7 +1815,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         with_postponed(rt, |rt| restore_held(rt, v));
         return Ok(());
     }
-    let Some((i, added)) = base_of(rt, mc, top) else {
+    // An empty context extends only the frame's empty base: one comparison, not a scan of the path.
+    let based = if empty { extension(rt.host.sync.versions[0].context(), mc).map(|a| (0, a)) } else { base_of(rt, mc, top) };
+    let Some((i, added)) = based else {
         return trap("a metavariable context that extends none synchronized before");
     };
     let Added { decls, ldecls, assigns, delayed, lassigns } = added;
