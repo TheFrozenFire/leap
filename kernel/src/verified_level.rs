@@ -1,6 +1,6 @@
 // Shared executable primitive with an unbounded semantic contract.
 verified_fn! {
-    pub(crate) fn monomial_le(a_key: Option<u32>, a: u32, b_key: Option<u32>, b: u32) -> (result: bool)
+    pub fn monomial_le(a_key: Option<u32>, a: u32, b_key: Option<u32>, b: u32) -> (result: bool)
     [
         ensures
             result == (a <= b && (a_key.is_none() || a_key == b_key)),
@@ -14,7 +14,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub(crate) fn has_dominator(key: Option<u32>, offset: u32, rhs: &Vec<(Option<u32>, u32)>, start: usize) -> (result: bool)
+    pub fn has_dominator(key: Option<u32>, offset: u32, rhs: &Vec<(Option<u32>, u32)>, start: usize) -> (result: bool)
     [
         requires start <= rhs.len(),
         ensures result == (exists |j: int| start <= j < rhs.len()
@@ -39,7 +39,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub(crate) fn polynomial_le(lhs: &Vec<(Option<u32>, u32)>, rhs: &Vec<(Option<u32>, u32)>, start: usize) -> (result: bool)
+    pub fn polynomial_le(lhs: &Vec<(Option<u32>, u32)>, rhs: &Vec<(Option<u32>, u32)>, start: usize) -> (result: bool)
     [
         requires start <= lhs.len(),
         ensures result == (forall |i: int| start <= i < lhs.len()

@@ -3,7 +3,7 @@ use num_bigint::BigUint;
 use std::sync::Arc;
 #[path = "universe_args.rs"]
 pub mod universe_args;
-pub(crate) use universe_args::UniverseArgs;
+pub use universe_args::UniverseArgs;
 #[cfg(verus)]
 use vstd::prelude::*;
 verified_items! {

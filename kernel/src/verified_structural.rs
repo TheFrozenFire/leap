@@ -5,7 +5,7 @@ use crate::{expr_ast::Node, verified_arena::Arena};
 #[cfg(verus)]
 use vstd::prelude::*;
 verified_fn! {
-    pub(crate) fn same(nodes:&Arena<Node>,a:u32,b:u32) -> (result:bool)
+    pub fn same(nodes:&Arena<Node>,a:u32,b:u32) -> (result:bool)
     [requires nodes.wf(),structural_model::valid(nodes@),a<nodes@.len(),b<nodes@.len(),
         ensures result==structural_model::same(nodes@,a as nat,b as nat),decreases a,]
     {
@@ -22,7 +22,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub(crate) fn sort_telescope(nodes:&Arena<Node>,e:u32) -> (result:Option<(usize,u32)>)
+    pub fn sort_telescope(nodes:&Arena<Node>,e:u32) -> (result:Option<(usize,u32)>)
     [requires nodes.wf(),structural_model::valid(nodes@),e<nodes@.len(),
         ensures match result {
             Some((count,level))=>structural_model::telescope(nodes@,e as nat)==Some((count as nat,level)),
@@ -48,7 +48,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub(crate) fn head_arity(nodes:&Arena<Node>,e:u32) -> (result:(u32,usize))
+    pub fn head_arity(nodes:&Arena<Node>,e:u32) -> (result:(u32,usize))
     [requires nodes.wf(),structural_model::valid(nodes@),e<nodes@.len(),
         ensures result.0==structural_model::app_spine(nodes@,e).0,
             result.1==structural_model::app_spine(nodes@,e).1.len(),]
@@ -70,7 +70,7 @@ verified_fn! {
     }
 }
 verified_fn! {
-    pub(crate) fn spine(nodes:&Arena<Node>,e:u32) -> (result:(u32,crate::small_args::Arguments))
+    pub fn spine(nodes:&Arena<Node>,e:u32) -> (result:(u32,crate::small_args::Arguments))
     [requires nodes.wf(),structural_model::valid(nodes@),e<nodes@.len(),
         ensures result.0==structural_model::app_spine(nodes@,e).0,
             result.1@==structural_model::app_spine(nodes@,e).1,]

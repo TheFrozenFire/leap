@@ -10,7 +10,7 @@ use crate::{
 #[cfg(verus)]
 use vstd::prelude::*;
 verified_fn! {
-    pub(crate) fn identity(source:&Arena<Univ>,params:&[u32],args:&[u32]) -> (result:bool)
+    pub fn identity(source:&Arena<Univ>,params:&[u32],args:&[u32]) -> (result:bool)
     [requires source.wf(),
         ensures result==identity_args(source@,params@,args@),
             result ==> forall |values:Valuation,name:u32| #[trigger] substituted(source@,params@,args@,values)(name)==values(name),]
@@ -32,7 +32,7 @@ verified_fn! {
     }
 }
 verified_fn! {
-    pub(crate) fn lookup(params:&[u32],args:&[u32],name:u32) -> (result:Option<u32>)
+    pub fn lookup(params:&[u32],args:&[u32],name:u32) -> (result:Option<u32>)
     [requires params.len()==args.len(),ensures result==selected(params@,args@,name),]
     {
         let mut i=0usize;
@@ -51,7 +51,7 @@ verified_fn! {
     }
 }
 verified_fn! {
-    pub(crate) fn substitute(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,index:u32,params:&[u32],args:&[u32]) -> (result:Option<u32>)
+    pub fn substitute(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,index:u32,params:&[u32],args:&[u32]) -> (result:Option<u32>)
     [requires source.wf(),valid(source@),source@.len()>0,source@[0]==Univ::Zero,index<source@.len(),params.len()==args.len(),
         forall |i:int| 0<=i<args.len() ==> #[trigger] args@[i]<source@.len(),
         ensures final(source).wf(),valid(final(source)@),prefix(old(source)@,final(source)@),final(source)@.len()>0,final(source)@[0]==Univ::Zero,

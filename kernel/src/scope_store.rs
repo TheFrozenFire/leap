@@ -9,16 +9,16 @@ use vstd::prelude::*;
 
 verified_items! {
     #[derive(Clone,Copy)]
-    pub(crate) enum Shape {
+    pub enum Shape {
         Bound(u32), Rigid(u32), App(u32,u32), Bind(bool,u32,u32),
         Let(u32,u32,u32), Proj(u32,u32,u32),
     }
 }
 #[cfg(not(verus))]
-pub(crate) trait StoreView: Sized {}
+pub trait StoreView: Sized {}
 #[cfg(verus)]
 verus! {
-    pub(crate) trait StoreView: Sized {
+    pub trait StoreView: Sized {
         type Payload;
         spec fn payloads(&self) -> IMap<u32,Self::Payload>;
         spec fn nodes(&self) -> Seq<dag::Cell>;

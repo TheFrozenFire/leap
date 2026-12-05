@@ -12,7 +12,7 @@ verified_fn! {
     {hash.wrapping_mul(0xf1357aea2e62a9c5).wrapping_add(word)}
 }
 verified_fn! {
-    pub(crate) fn fingerprint(node:&Node) -> (result:u64)
+    pub fn fingerprint(node:&Node) -> (result:u64)
     []
     {
         match node {
@@ -50,7 +50,7 @@ verified_fn! {
     }
 }
 verified_fn! {
-    pub(crate) fn same_indices(a:&[u32],b:&[u32]) -> (result:bool)
+    pub fn same_indices(a:&[u32],b:&[u32]) -> (result:bool)
     [ensures result==(a@==b@),]
     {
         if a.len()!=b.len() {return false;}
@@ -63,7 +63,7 @@ verified_fn! {
     }
 }
 verified_fn! {
-    pub(crate) fn same(a:&Node,b:&Node) -> (result:bool)
+    pub fn same(a:&Node,b:&Node) -> (result:bool)
     [ensures result == (description(*a)==description(*b)),]
     {
         match (a,b) {
@@ -86,7 +86,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub(crate) fn children_before(node:&Node,length:usize) -> (result:bool)
+    pub fn children_before(node:&Node,length:usize) -> (result:bool)
     [ensures result==crate::node_model::children_before(*node,length as nat),]
     {match node {
         Node::App(a,b)|Node::Lam(a,b)|Node::Pi(a,b)=>(*a as usize)<length && (*b as usize)<length,
@@ -96,7 +96,7 @@ verified_fn! {
 }
 verified_fn! {
     #[allow(dead_code)]
-    pub(crate) fn clone_hint(node:&Node) -> (result:Node)
+    pub fn clone_hint(node:&Node) -> (result:Node)
     [ensures description(result)==description(*node),]
     {
         match node {

@@ -7,7 +7,7 @@ use crate::{dag, dag::syntax, scope_store::*};
 use vstd::prelude::*;
 
 verified_generic_fn! {
-pub(crate) fn shift<S:Store>(store:&mut S,e:u32,cutoff:u32,amount:u32) -> (result:Option<u32>)
+pub fn shift<S:Store>(store:&mut S,e:u32,cutoff:u32,amount:u32) -> (result:Option<u32>)
 [requires valid(store), e < store.nodes().len(),
         ensures valid(final(store)), final(store).payloads()==old(store).payloads(), final(store).arguments()==old(store).arguments(),
             dag::agrees(old(store).nodes(),final(store).nodes(),old(store).nodes().len()),
@@ -101,7 +101,7 @@ pub(crate) fn shift<S:Store>(store:&mut S,e:u32,cutoff:u32,amount:u32) -> (resul
 
 verified_generic_fn! {
 #[cfg_attr(verus,verifier::rlimit(20))]
-    pub(crate) fn subst<S:Store>(store:&mut S,e:u32,value:u32,depth:u32) -> (result:Option<u32>)
+    pub fn subst<S:Store>(store:&mut S,e:u32,value:u32,depth:u32) -> (result:Option<u32>)
 [requires valid(store), e < store.nodes().len(), value < store.nodes().len(),
         ensures valid(final(store)), final(store).payloads()==old(store).payloads(), final(store).arguments()==old(store).arguments(),
             dag::agrees(old(store).nodes(),final(store).nodes(),old(store).nodes().len()),
@@ -206,7 +206,7 @@ verified_generic_fn! {
 
 verified_generic_fn! {
 #[cfg_attr(verus,verifier::rlimit(20))]
-    pub(crate) fn block<S:Store>(store:&mut S,e:u32,depth:u32) -> (result:Option<u32>)
+    pub fn block<S:Store>(store:&mut S,e:u32,depth:u32) -> (result:Option<u32>)
 [requires valid(store), e < store.nodes().len(),
         ensures valid(final(store)), final(store).payloads()==old(store).payloads(), final(store).arguments()==old(store).arguments(),
             dag::agrees(old(store).nodes(),final(store).nodes(),old(store).nodes().len()),
@@ -316,7 +316,7 @@ verified_generic_fn! {
 
 verified_generic_fn! {
 #[cfg_attr(verus,verifier::rlimit(20))]
-    pub(crate) fn close_atom<S:Store>(store:&mut S,e:u32,target:u32,depth:u32) -> (result:Option<u32>)
+    pub fn close_atom<S:Store>(store:&mut S,e:u32,target:u32,depth:u32) -> (result:Option<u32>)
 [requires valid(store), e < store.nodes().len(),
         ensures valid(final(store)), final(store).payloads()==old(store).payloads(), final(store).arguments()==old(store).arguments(),
             dag::agrees(old(store).nodes(),final(store).nodes(),old(store).nodes().len()),

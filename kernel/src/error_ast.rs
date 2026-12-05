@@ -7,7 +7,7 @@ verified_items! {
 }
 verified_impl! {
     [impl<E> Error<E>] {
-        pub(crate) fn exit_code(&self) -> (result:i32)
+        pub fn exit_code(&self) -> (result:i32)
         [ensures result==match self {Self::Invalid(_)=>1i32,Self::Unsupported(_)=>2i32},result!=0,]
         {match self {Self::Invalid(_)=>1i32,Self::Unsupported(_)=>2i32}}
     }

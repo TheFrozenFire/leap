@@ -9,7 +9,7 @@ use crate::{
 #[cfg(verus)]
 use vstd::prelude::*;
 verified_fn! {
-    pub(crate) fn same(a:&Univ,b:&Univ) -> (result:bool)
+    pub fn same(a:&Univ,b:&Univ) -> (result:bool)
     [ensures result==(*a==*b),]
     {match (a,b) {
         (Univ::Zero,Univ::Zero)=>true,(Univ::Param(a),Univ::Param(b))=>a==b,
@@ -18,12 +18,12 @@ verified_fn! {
     }}
 }
 verified_fn! {
-    pub(crate) fn fits(node:Univ,length:usize) -> (result:bool)
+    pub fn fits(node:Univ,length:usize) -> (result:bool)
     [ensures result==earlier(node,length as nat),]
     {match node {Univ::Succ(a)=>(a as usize)<length,Univ::Max(a,b)|Univ::IMax(a,b)=>(a as usize)<length && (b as usize)<length,_=>true}}
 }
 verified_fn! {
-    pub(crate) fn intern(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,node:Univ) -> (result:Option<u32>)
+    pub fn intern(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,node:Univ) -> (result:Option<u32>)
     [requires source.wf(),valid(source@),
         ensures final(source).wf(),valid(final(source)@),prefix(old(source)@,final(source)@),
             match result {
@@ -62,7 +62,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub(crate) fn rewind(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,length:usize) -> (result:bool)
+    pub fn rewind(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,length:usize) -> (result:bool)
     [requires source.wf(),valid(source@),length<=source@.len(),
         ensures final(source).wf(),result ==> valid(final(source)@) && final(source)@==old(source)@.take(length as int)
             && (forall |index:nat,values:Valuation| index<length ==> #[trigger] level_reading::read(final(source)@,index,values)==level_reading::read(old(source)@,index,values)),]
@@ -83,7 +83,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub(crate) fn make_max(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,a:u32,b:u32) -> (result:Option<u32>)
+    pub fn make_max(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,a:u32,b:u32) -> (result:Option<u32>)
     [requires source.wf(),valid(source@),source@.len()>0,source@[0]==Univ::Zero,a<source@.len(),b<source@.len(),
         ensures final(source).wf(),valid(final(source)@),prefix(old(source)@,final(source)@),
             final(source)@.len()>0,final(source)@[0]==Univ::Zero,
@@ -98,7 +98,7 @@ verified_fn! {
     }
 }
 verified_fn! {
-    pub(crate) fn make_imax(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,a:u32,b:u32) -> (result:Option<u32>)
+    pub fn make_imax(source:&mut Arena<Univ>,hints:&mut Interner<Univ>,a:u32,b:u32) -> (result:Option<u32>)
     [requires source.wf(),valid(source@),source@.len()>0,source@[0]==Univ::Zero,a<source@.len(),b<source@.len(),
         ensures final(source).wf(),valid(final(source)@),prefix(old(source)@,final(source)@),
             final(source)@.len()>0,final(source)@[0]==Univ::Zero,
