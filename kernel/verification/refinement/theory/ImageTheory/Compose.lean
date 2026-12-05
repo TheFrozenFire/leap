@@ -28,22 +28,6 @@ theorem _root_.Leap.ModuleTheory.IdentityView.reloc_comp (σ ρ : Reloc) (i : Id
     IdentityView.reloc (σ.comp ρ) i = IdentityView.reloc σ (IdentityView.reloc ρ i) := by
   cases i <;> simp [IdentityView.reloc, Reloc.comp, List.map_map]
 
-/-- The term roots of a placed row are the placed term roots of its source. -/
-theorem _root_.Leap.ModuleTheory.RowPlaced.termRoots {a b : Cells Nat} {ρ : Reloc} {s t : RowView Nat}
-    (p : RowPlaced a b ρ s t) : RowView.termRoots t = (RowView.termRoots s).map ρ.node := by
-  unfold RowView.termRoots
-  rw [p.ty, p.kind, p.identity]
-  rcases s with ⟨_, kind, _, _, identity⟩
-  cases kind <;> rcases identity with _ | ⟨_ | _ | _ | _⟩ <;>
-    simp [KindView.reloc, IdentityView.reloc, RuleView.reloc, List.map_map, Function.comp_def]
-
-/-- The level roots of a placed row are the placed level roots of its source. -/
-theorem _root_.Leap.ModuleTheory.RowPlaced.levelRoots {a b : Cells Nat} {ρ : Reloc} {s t : RowView Nat}
-    (p : RowPlaced a b ρ s t) : RowView.levelRoots t = (RowView.levelRoots s).map ρ.level := by
-  unfold RowView.levelRoots
-  rw [p.kind]
-  cases s.kind <;> simp [KindView.reloc]
-
 theorem _root_.Leap.ModuleTheory.RowPlaced.trans {a b c : Cells Nat} {ρ σ : Reloc} {s t u : RowView Nat}
     (p : RowPlaced a b ρ s t) (q : RowPlaced b c σ t u) : RowPlaced a c (σ.comp ρ) s u where
   name := by rw [q.name, p.name]; rfl

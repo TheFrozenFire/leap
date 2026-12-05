@@ -77,7 +77,7 @@ theorem home_quot_type {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} 
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
     {sig : SignatureView Nat} (hsafe : q.submittedSafe = true) (hsub : q.submitted = .quotient sig .type)
     (ev : QuotEvidenceAt C h q sig .type) (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
@@ -240,7 +240,7 @@ theorem home_quot_member {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
     {sig : SignatureView Nat} {k : Metalean.Export.QuotKind} (hsafe : q.submittedSafe = true)
     (hsub : q.submitted = .quotient sig k) (hk : k ≠ .type)
     (ev : QuotEvidenceAt C h q sig (SessionTheory.quotKind k)) (unique : QuotUniqueAt id C (h.push (.submitted q)))

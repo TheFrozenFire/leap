@@ -170,4 +170,20 @@ theorem LevelsPlaced.trans {a b c : Cells Nat} {ρ σ : Reloc} {root : Nat}
   rw [LevelView.reloc_comp]
   exact q _ _ (LevelsPlaced.below p hv) (p v lv hv hlv)
 
+/-- The term roots of a placed row are the placed term roots of its source. -/
+theorem RowPlaced.termRoots {a b : Cells Nat} {ρ : Reloc} {s t : RowView Nat}
+    (p : RowPlaced a b ρ s t) : RowView.termRoots t = (RowView.termRoots s).map ρ.node := by
+  unfold RowView.termRoots
+  rw [p.ty, p.kind, p.identity]
+  rcases s with ⟨_, kind, _, _, identity⟩
+  cases kind <;> rcases identity with _ | ⟨_ | _ | _ | _⟩ <;>
+    simp [KindView.reloc, IdentityView.reloc, RuleView.reloc, List.map_map, Function.comp_def]
+
+/-- The level roots of a placed row are the placed level roots of its source. -/
+theorem RowPlaced.levelRoots {a b : Cells Nat} {ρ : Reloc} {s t : RowView Nat}
+    (p : RowPlaced a b ρ s t) : RowView.levelRoots t = (RowView.levelRoots s).map ρ.level := by
+  unfold RowView.levelRoots
+  rw [p.kind]
+  cases s.kind <;> simp [KindView.reloc]
+
 end Leap.ModuleTheory

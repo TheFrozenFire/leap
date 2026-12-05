@@ -6,6 +6,7 @@ public import ModuleTheory.Morphism
 public import ModuleTheory.ItemPlacement
 public import ModuleTheory.Coherence
 public import ModuleTheory.Ledger
+public import ModuleTheory.ReadCongr
 
 /-!
 # The coupling along a placed step (X1)
@@ -74,13 +75,60 @@ theorem inRow_reloc (ρ : Reloc) {d : RowView Nat} {site : RowReadSite Nat}
     cases hk : d.kind <;> simp_all [KindView.reloc]
     exact ⟨rule, h, rfl⟩
 
-/-- X1, the rows clause: a placed row reads at its captures as the row it stands for. -/
+/-- A path through cells that agree with `c` along `c`'s paths is a path through `c`. -/
+theorem Below.transfer {α : Type} {c c' : Nat → Option α} {ch : α → List Nat} {root : Nat}
+    (agree : ∀ j, Below c ch root j → c' j = c j) {i : Nat} (h : Below c' ch root i) :
+    Below c ch root i := by
+  induction h with
+  | root => exact .root
+  | @child i j cell _ hc hj ih => exact .child ih (by rw [← agree i ih]; exact hc) hj
+
+/-- A level placement moves to cells agreeing with the source below the root and with the target
+below the placed root. -/
+theorem LevelsPlaced.through {a a' b b' : Cells Nat} {ρ : Reloc} {u : Nat} (p : LevelsPlaced a b ρ u)
+    (src : ∀ v, Below a.level LevelView.children u v → a'.level v = a.level v)
+    (tgt : ∀ v, Below b.level LevelView.children (ρ.level u) v → b'.level v = b.level v) :
+    LevelsPlaced a' b' ρ u := by
+  intro v lv hv hlv
+  have hv' := Below.transfer src hv
+  have := p v lv hv' (by rw [← src v hv']; exact hlv)
+  rw [tgt _ (LevelsPlaced.below p hv')]
+  exact this
+
+/-- A tree placement moves to cells agreeing with the source below the root, on its nodes and their
+levels, and with the target below the placed root. -/
+theorem TreePlaced.through {a a' b b' : Cells Nat} {ρ : Reloc} {root : Nat} (p : TreePlaced a b ρ root)
+    (src : ∀ i, Below a.node NodeView.children root i → a'.node i = a.node i)
+    (srcL : ∀ i cell, Below a.node NodeView.children root i → a.node i = some cell →
+      ∀ u ∈ NodeView.levels cell, ∀ v, Below a.level LevelView.children u v → a'.level v = a.level v)
+    (tgt : ∀ i, Below b.node NodeView.children (ρ.node root) i → b'.node i = b.node i)
+    (tgtL : ∀ i cell, Below b.node NodeView.children (ρ.node root) i → b.node i = some cell →
+      ∀ u ∈ NodeView.levels cell, ∀ v, Below b.level LevelView.children u v → b'.level v = b.level v) :
+    TreePlaced a' b' ρ root where
+  node {i cell} hi hc := by
+    have hi' := Below.transfer src hi
+    have hc' : a.node i = some cell := by rw [← src i hi']; exact hc
+    rw [tgt _ (p.below hi')]
+    exact p.node hi' hc'
+  level {i cell u v lv} hi hc hu hv hlv := by
+    have hi' := Below.transfer src hi
+    have hc' : a.node i = some cell := by rw [← src i hi']; exact hc
+    have hv' := Below.transfer (srcL i cell hi' hc' u hu) hv
+    have hlv' : a.level v = some lv := by rw [← srcL i cell hi' hc' u hu v hv']; exact hlv
+    have hu' : ρ.level u ∈ NodeView.levels (NodeView.reloc ρ cell) := by
+      rw [NodeView.levels_reloc]; exact List.mem_map_of_mem hu
+    have hvB := LevelsPlaced.below (fun v lv hv hlv => p.level hi' hc' hu hv hlv) hv'
+    rw [tgtL _ _ (p.below hi') (p.node hi' hc') _ hu' _ hvB]
+    exact p.level hi' hc' hu hv' hlv'
+
+/-- X1, the rows clause: a placed row reads at its captures as the row it stands for, when each
+row's installed captures agree with its cells on what it reads. -/
 theorem rowReadsAt_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {Ws Wt : TWorld}
     {φ : Placement → Placement} (m : WMor Ws Wt φ) {wfs : EnvWF Ws.E} {wft : EnvWF Wt.E}
     {r r' : PlacedRow Nat} {ρ : Reloc}
     (row : RowPlaced r.cells r'.cells ρ r.row r'.row) (hm : r'.row.params.Nodup)
     (occ : r'.occ = φ r.occ)
-    (srcCells : InstalledCellsMatch C r) (tgtCells : InstalledCellsMatch C r')
+    (srcCells : InstalledCellsAgree C r) (tgtCells : InstalledCellsAgree C r')
     (refs : ∀ site, RowReadSite.InRow r.row site →
       RefsPlacedAt φ ρ (capAt id C s r.occ (.installed site))
         (capAt id C t r'.occ (.installed (RowReadSite.reloc ρ site))) (RowOperand r) (RowSpelling r))
@@ -89,13 +137,18 @@ theorem rowReadsAt_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {Ws Wt : T
   have inRow' : ∀ site, RowReadSite.InRow r.row site →
       RowReadSite.InRow r'.row (RowReadSite.reloc ρ site) := fun site h => by
     rw [rowEq]; exact inRow_reloc ρ h
-  /- The checker tables at two corresponding sites carry the bindings of the row's trees. -/
-  have bindings : ∀ site, RowReadSite.InRow r.row site → ∀ root ∈ RowView.termRoots r.row,
-      TreeBindingsPlaced r.cells ρ root
-        (TWorld.chkAt Ws (capAt id C s r.occ (.installed site)))
-        (TWorld.chkAt Wt (capAt id C t r'.occ (.installed (RowReadSite.reloc ρ site)))) m.ρ := by
-    intro site hs root hroot
-    refine ⟨m.seed, ?_, ?_, ?_⟩
+  have rootT : ∀ root ∈ RowView.termRoots r.row, ρ.node root ∈ RowView.termRoots r'.row :=
+    fun root h => by rw [row.termRoots]; exact List.mem_map_of_mem h
+  have rootL : ∀ root ∈ RowView.levelRoots r.row, ρ.level root ∈ RowView.levelRoots r'.row :=
+    fun root h => by rw [row.levelRoots]; exact List.mem_map_of_mem h
+  unfold RowReadsAt at reads ⊢
+  dsimp only at reads ⊢
+  refine rowReads_placed m.env rowEq hm ⟨fun site hs root hroot => ⟨?_, ?_⟩, fun site hs root hroot => ?_,
+    ?_, ?_⟩ ?_ reads
+  · exact TreePlaced.through (row.trees root hroot) ((srcCells site hs).1 root hroot)
+      ((srcCells site hs).2.1 root hroot) ((tgtCells _ (inRow' site hs)).1 _ (rootT root hroot))
+      ((tgtCells _ (inRow' site hs)).2.1 _ (rootT root hroot))
+  · refine ⟨m.seed, ?_, ?_, ?_⟩
     · intro ι η d hd
       change Wt.indDecor (m.ρ.apply η) = _
       rw [m.decor η]
@@ -104,33 +157,26 @@ theorem rowReadsAt_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {Ws Wt : T
       rfl
     · intro i cell below hc n hn o rc hres hco
       obtain ⟨hres', -⟩ := onCoordinates_some hres
-      have mapped := (refs site hs).resolve (.inl ⟨root, hroot, i, cell, below, hc, hn⟩) hres'
+      have below' := Below.transfer ((srcCells site hs).1 root hroot) below
+      have hc' : r.cells.node i = some cell := by
+        rw [← (srcCells site hs).1 root hroot i below']; exact hc
+      have mapped := (refs site hs).resolve (.inl ⟨root, hroot, i, cell, below', hc', hn⟩) hres'
       have hco' := m.coord o rc hco
       exact ⟨φ o, by
         change onCoordinates Wt.coord (resolveAt _ (ρ.decl n)) = some (φ o)
         rw [mapped]; exact onCoordinates_of hco', hco'⟩
     · intro i cell below hc k hk o rc hsup hco
       obtain ⟨hsup', -⟩ := onCoordinates_some hsup
-      have mapped := (refs site hs).support ⟨root, hroot, i, cell, below, hc, hk⟩ hsup'
+      have below' := Below.transfer ((srcCells site hs).1 root hroot) below
+      have hc' : r.cells.node i = some cell := by
+        rw [← (srcCells site hs).1 root hroot i below']; exact hc
+      have mapped := (refs site hs).support ⟨root, hroot, i, cell, below', hc', hk⟩ hsup'
       have hco' := m.coord o rc hco
       exact ⟨φ o, by
         change onCoordinates Wt.coord (supportAt _ k) = some (φ o)
         rw [mapped]; exact onCoordinates_of hco', hco'⟩
-  unfold RowReadsAt at reads ⊢
-  dsimp only at reads ⊢
-  refine rowReads_placed m.env row hm ⟨?_, ?_, ?_, ?_, ?_⟩ ?_ reads
-  · intro site hs
-    change (C.capture r.occ (.installed site)).cells.node = _ ∧
-      (C.capture r.occ (.installed site)).cells.level = _
-    rw [srcCells site hs]
-    exact ⟨rfl, rfl⟩
-  · intro site hs
-    change (C.capture r'.occ (.installed (RowReadSite.reloc ρ site))).cells.node = _ ∧
-      (C.capture r'.occ (.installed (RowReadSite.reloc ρ site))).cells.level = _
-    rw [tgtCells _ (inRow' site hs)]
-    exact ⟨rfl, rfl⟩
-  · intro site hs root hroot
-    exact ⟨row.trees root hroot, bindings site hs root hroot⟩
+  · exact LevelsPlaced.through (row.levels root hroot) ((srcCells site hs).2.2 root hroot)
+      ((tgtCells _ (inRow' site hs)).2.2 _ (rootL root hroot))
   · intro site hs n hn p rc hres hco
     obtain ⟨hres', -⟩ := onCoordinates_some hres
     have mapped := (refs site hs).resolve (.inr hn) hres'
@@ -603,7 +649,7 @@ theorem supportAt_capAt_mono {s t : ModuleCut Nat} (sub : Sub s t) {o : Placemen
 /-- A row of the predecessor reads in the extended world as before. -/
 theorem rowReadsAt_keep {t₀ : ModuleCut Nat} {y : ModuleItem Nat} {Wt₀ Wt₁ : TWorld}
     (keep : WMor Wt₀ Wt₁ _root_.id) {wf₀ : EnvWF Wt₀.E} {wf₁ : EnvWF Wt₁.E} {r : PlacedRow Nat}
-    (cells : InstalledCellsMatch C r) (reads : RowReadsAt id C t₀ Wt₀ wf₀ r) :
+    (cells : InstalledCellsAgree C r) (reads : RowReadsAt id C t₀ Wt₀ wf₀ r) :
     RowReadsAt id C (t₀.push y) Wt₁ wf₁ r := by
   have hnd : r.row.params.Nodup := by
     unfold RowReadsAt RowReadsWith at reads
@@ -636,8 +682,8 @@ theorem coupling_transported {D : TDiagramM} (place : ItemPlaced O φ x y)
     (matchS : QuotCapturesMatch C ((s₀.push x).rows id))
     (capPlaced : ∀ r₀ ∈ x.rows id, ∀ tag, r₀.row.kind = .quotient tag →
       CapturePlaced C φ r₀.occ (φ r₀.occ))
-    (cellsS : ∀ r ∈ x.rows id, InstalledCellsMatch C r)
-    (cellsT : ∀ r ∈ (t₀.push y).rows id, InstalledCellsMatch C r)
+    (cellsS : ∀ r ∈ x.rows id, InstalledCellsAgree C r)
+    (cellsT : ∀ r ∈ (t₀.push y).rows id, InstalledCellsAgree C r)
     (params : ∀ r ∈ y.rows id, r.row.params.Nodup) (reloc : PlacedRow Nat → Reloc)
     (rel : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, r.occ = φ r₀.occ →
       RowPlaced r₀.cells r.cells (reloc r₀) r₀.row r.row)
