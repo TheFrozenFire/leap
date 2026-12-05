@@ -548,10 +548,15 @@ noncomputable def StepBlock (fullInd : Bool) (h : Cut H) (q : RecordView H)
     ∃ B : BindingTable H (W₀.E.snoc (.inductive I)) (Env.Prefix.trans W₀.pre (Env.Prefix.step .refl)),
       HEq (W₁.pub index (h.snoc q) q.after) B ∧ B.indDecor .here = some decor ∧
       (if fullInd then
+        ∃ pres, SessionPresentation index h (W₀.pub index h q.before) q.before params types
+          (memberArity ι) (memberFields ι) pres ∧
         SubmittedIndCorresp index h W₀.E (W₀.pub index h q.before) I decor q.epoch q.eventIdx params types q.before ∧
         GeneratedRecCorresp index W₀.E I B decor params types q.before q.rows q.after
-       else PositionalIndCorresp index W₀.E I B params types q.before q.rows q.after)
+          (NameDenotes index q.after.key) pres
+       else PositionalIndCorresp index W₀.E I B decor params types q.before q.rows q.after)
 ```
+
+The full arm binds one source presentation of the block, `SessionPresentation`, before the two correspondences, and `GeneratedRecCorresp` takes it with the head reading of its rules, the structural name denotation in the cells after the call. `PositionalIndCorresp` takes the installed decoration, at which it types each installed rule at the public redex. These are the forms of the [inductive interface](inductive-interface.md), "Statement amendments", which defines the presentation, the rule clause bound to it and the positional rule typing.
 
 ```lean
 /-- The signed `AxiomLedger` over theory worlds. `Cut.safeAxioms` lists, for every row of kind `axiomRow` of a safe record, its placement, the predecessor cut it was introduced at, the row and its cells. -/
