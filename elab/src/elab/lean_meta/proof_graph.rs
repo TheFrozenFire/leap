@@ -56,8 +56,13 @@ impl BranchLeanGraph {
                 }
                 continue;
             }
-            // Image objects are shared by both runtimes. A persistent heap object can still hold a source-runtime handle.
-            if unsafe { ref_count(o) == 0 } && rt.host.hs.immutable_image_contains(&rt.host.im, o) {
+            // Image objects are shared by both runtimes, and so are lazy value roots, which hold no runtime's state. A
+            // persistent heap object can still hold a source-runtime handle.
+            let (persistent, root) = unsafe {
+                let persistent = ref_count(o) == 0;
+                (persistent, persistent && tag(o) == EXTERNAL && handles::handle_kind(o) == super::lazy_value::K_LAZY_EXPR)
+            };
+            if root || (persistent && rt.host.hs.immutable_image_contains(&rt.host.im, o)) {
                 image_roots.insert(o as usize);
                 continue;
             }
