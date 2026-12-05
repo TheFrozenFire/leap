@@ -228,6 +228,7 @@ mod tests {
                 use crate::elab::Elab;
                 use crate::meta::Meta as NativeMeta;
                 use super::super::{handles, lazy_value};
+                use super::super::lend::Lend as _;
 
                 let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
                 super::super::set_imports(&["Lean".into()]);
