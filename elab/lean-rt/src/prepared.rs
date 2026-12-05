@@ -149,14 +149,14 @@ fn vals_of(op: &mut Op) -> Vec<&mut u64> {
     }
 }
 
-/// The literal objects of a decoded body.
-pub(crate) fn literals(code: &Code) -> Vec<O> {
-    fn block(b: &Block, out: &mut Vec<O>) {
+/// The addresses of the literal objects of a decoded body.
+pub(crate) fn literals(code: &Code) -> Vec<usize> {
+    fn block(b: &Block, out: &mut Vec<usize>) {
         for i in &b.instrs {
-            if let Instr::VDecl(_, _, Expr::Lit(Lit::Str(o) | Lit::Num(o))) = i
-                && !is_scalar(*o)
+            if let Instr::VDecl(_, _, Expr::Lit(l)) = i
+                && !l.object().is_scalar()
             {
-                out.push(*o);
+                out.push(l.object().addr());
             }
         }
         if let Term::Case(_, _, _, alts) = &*b.term {
@@ -263,9 +263,10 @@ impl<H: Host> Rt<H> {
     }
 
     /// Record `f`'s prepared code `p`, whose own body named `decoded`, inlined the bodies of `inlined` and has the
-    /// literal objects `lits`, to be written by [`Rt::save_prepared`].
-    pub(crate) fn record_prepared(&mut self, f: u32, p: &Prog, decoded: &[u32], inlined: &[u32], lits: &[O]) {
-        if self.trace || self.profile.is_some() {
+    /// literal objects `lits`, to be written by [`Rt::save_prepared`]. A learning process records none: its zygote
+    /// prepares the functions it learned and records them.
+    pub(crate) fn record_prepared(&mut self, f: u32, p: &Prog, decoded: &[u32], inlined: &[u32], lits: &[usize]) {
+        if self.trace || self.profile.is_some() || self.learning.is_some() {
             return;
         }
         let Some(i) = self.prepared_image(f) else { return };
@@ -293,8 +294,8 @@ impl<H: Host> Rt<H> {
         }
         let mut lit_rows = Vec::new();
         for &o in lits {
-            let Some(j) = st.image_of(o as usize) else { return };
-            lit_rows.push((index_of(&mut images, j), (o as usize - st.images[j as usize].begin) as u64));
+            let Some(j) = st.image_of(o) else { return };
+            lit_rows.push((index_of(&mut images, j), (o - st.images[j as usize].begin) as u64));
         }
         let lit_index: FxHashMap<u64, u32> = lits.iter().enumerate().map(|(l, &o)| (o as u64, l as u32)).collect();
         let mut vals = Vec::new();

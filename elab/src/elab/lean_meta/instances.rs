@@ -1,110 +1,89 @@
 //! The instances Lean code's environment adds to the module's, skipping the maps' shared branches.
 use super::{MetaHost, env::State};
 use crate::core::Core;
-use lean_rt::{interp::{R, Rt}, obj::*};
+use lean_rt::{calls, interp::{R, Rt}, obj::*, typed::Erased, view::{Array, Nat, Prod}};
+use lean_rt::views::{self as lean, PhmNode};
 
 type H<C> = MetaHost<C>;
 pub(super) const EXTENSION: &str = "Lean.Meta.instanceExtension";
 
-fn added_names(top: O, below: O) -> O {
+/// The instances `top` adds to `below`, the instance maps of two scopes: each one's name and priority.
+fn added_names(top: Ref<'_, PhmNode<Any, Any>>, below: Ref<'_, PhmNode<Any, Any>>) -> Obj<Array<Prod<Any, Any>>> {
     let mut changes = Vec::new();
     let mut removed = false;
-    unsafe {
-        super::phm::phm_diff::<Any, Any>(Some(Ref::from_raw(below).cast()), Ref::from_raw(top).cast(), &|a, b| lean_rt::name::name_eq(a, b), &mut changes, &mut removed);
-        let mut pairs = Vec::new();
-        for (name, entry, old) in changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))) {
-            if old.is_some() { continue; }
-            let priority = ctor_get(entry, 2);
-            let pair = alloc_ctor(0, 2, 0);
-            inc(name); inc(priority);
-            ctor_set(pair, 0, name); ctor_set(pair, 1, priority);
-            pairs.push(pair);
-        }
-        lean_rt::prims::array::mk_array(&pairs)
-    }
+    super::phm::phm_diff::<Any, Any>(Some(below), top, &|a, b| lean_rt::name::name_eq(a, b), &mut changes, &mut removed);
+    let pairs: Vec<_> = changes.into_iter().filter(|(_, _, old)| old.is_none())
+        .map(|(name, entry, _)| Obj::pair(name.to_owned(), entry.field(2).to_owned())).collect();
+    Obj::array_of(pairs.into_iter())
 }
 
-/// The instance map of the innermost scope of the instance extension's state in `env` (borrowed), when `env` has a
-/// scope.
-fn top_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Option<State>> {
-    let [extension, get_state] = rt.host.fns.local_instance_helpers;
-    let extension = State(rt.call(extension, &[])? as O);
-    unsafe {
-        let persistent = ctor_get(extension.0, 1);
-        let mode = ctor_get(ctor_get(persistent, 0), 2);
-        let state = State(rt.call_borrowing(get_state, &[bx(0) as u64, persistent as u64, env as u64, mode as u64, bx(0) as u64])? as O);
-        let stack = ctor_get(state.0, 0);
-        if is_scalar(stack) { return Ok(None); }
-        Ok(Some(State::retain(ctor_get(ctor_get(ctor_get(stack, 0), 0), 1))))
-    }
+/// The instance map of the innermost scope of the instance extension's state in `env`, when `env` has a scope.
+fn top_instances<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Option<Obj<PhmNode<Any, Any>>>> {
+    let extension = calls::instance_extension(rt)?;
+    let persistent = extension.borrow().ext().erase().downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(lean_rt::interp::Trap)?;
+    let mode = persistent.to_env_extension().async_mode();
+    let state = calls::pext_get_state(rt, Obj::scalar(0), persistent, env.to_owned(), mode, Obj::<lean::Name>::anonymous_impl())?;
+    let stack = state.borrow().field(0);
+    if stack.is_scalar() { return Ok(None); }
+    let map = stack.field(0).field(0).field(1).downcast::<PhmNode<Any, Any>>().map_err(lean_rt::interp::Trap)?;
+    Ok(Some(map.to_owned()))
 }
 
-/// `Leap.addedInstances (env₀) (env)` (both borrowed).
-fn added_instances_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (Some(top), Some(top0)) = (top_instances(rt, a[1] as O)?, top_instances(rt, a[0] as O)?) else {
-        return Ok(lean_rt::prims::array::mk_array(&[]) as u64);
+/// `Leap.addedInstances env₀ env`: the instances `env`'s innermost scope adds to `env₀`'s.
+fn added_instances_of<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Ref<'_>) -> R<Obj<Array<Prod<Any, Any>>>> {
+    let (Some(top), Some(top0)) = (top_instances(rt, env)?, top_instances(rt, env0)?) else {
+        return Ok(Obj::array_of(std::iter::empty()));
     };
-    Ok(added_names(top.0, top0.0) as u64)
+    Ok(added_names(top.borrow(), top0.borrow()))
 }
 
-/// The changed instance leaves and scope sets of Lean's caller environment.
-pub(super) fn view_change<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Option<crate::info::InstanceViewChange>> {
-    let function = super::fun(rt, "Leap.instanceViewChange");
-    let change = State(rt.call_borrowing(function, &[env0 as u64, env as u64])? as O);
-    if is_scalar(change.0) {
-        return Ok(None);
-    }
-    decode_view_change(rt, unsafe { ctor_get(change.0, 0) }).map(Some)
+/// The changed instance leaves and scope sets of Lean's caller environment `env` over `env0` (both borrowed).
+pub(super) fn view_change<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Ref<'_>) -> R<Option<crate::info::InstanceViewChange>> {
+    let change = calls::instance_view_change(rt, env0.to_owned(), env.to_owned())?;
+    change.borrow().get().map(|c| decode_view_change(rt, c)).transpose()
 }
 
 /// Changes to the enclosing scopes a forwarded command returned, outermost first.
-pub(super) fn scope_changes<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(usize, crate::info::InstanceViewChange)>> {
-    let function = super::fun(rt, "Leap.instanceScopeChanges");
-    let changes = State(rt.call_borrowing(function, &[env0 as u64, env as u64])? as O);
-    (0..unsafe { array_size(changes.0) }).map(|i| {
-        let change = unsafe { array_get(changes.0, i) };
-        let depth = super::nat(unsafe { ctor_get(change, 0) }, "instance scope depth out of range")?;
-        Ok((depth, decode_view_change(rt, unsafe { ctor_get(change, 1) })?))
+pub(super) fn scope_changes<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Ref<'_>) -> R<Vec<(usize, crate::info::InstanceViewChange)>> {
+    let changes = calls::instance_scope_changes(rt, env0.to_owned(), env.to_owned())?;
+    changes.borrow().iter().map(|change| {
+        let depth = small(change.fst(), "instance scope depth out of range")?;
+        Ok((depth, decode_view_change(rt, change.snd())?))
     }).collect()
 }
 
-fn decode_view_change<C: Core>(rt: &mut Rt<H<C>>, change: O) -> R<crate::info::InstanceViewChange> {
+fn small<T: TryFrom<u64>>(n: Ref<'_, Nat>, what: &str) -> R<T> {
+    n.to_machine().ok_or_else(|| lean_rt::interp::Trap(what.into()))
+}
+
+fn decode_names<C: Core>(rt: &mut Rt<H<C>>, names: Ref<'_, Array<lean::Name>>) -> Vec<crate::name::Name> {
+    names.iter().map(|n| super::syntax::native_name_ref(&mut rt.host, n)).collect()
+}
+
+fn decode_view_change<C: Core>(rt: &mut Rt<H<C>>, change: Ref<'_, lean::LeapInstanceViewChange>) -> R<crate::info::InstanceViewChange> {
     use crate::info::{InstanceLeafChange, InstanceViewChange};
-    unsafe {
-        let leaves = ctor_get(change, 0);
-        let mut decode_names = |array| (0..array_size(array)).map(|i| {
-            super::syntax::native_name(&mut rt.host, array_get(array, i))
-        }).collect();
-        let opened = decode_names(ctor_get(change, 1));
-        let closed = decode_names(ctor_get(change, 2));
-        let erased = decode_names(ctor_get(change, 3));
-        let restored = decode_names(ctor_get(change, 4));
-        let mut decoded = Vec::with_capacity(array_size(leaves));
-        for i in 0..array_size(leaves) {
-            let leaf = array_get(leaves, i);
-            let keys = ctor_get(leaf, 0);
-            let keys = (0..array_size(keys)).map(|i| str_ref(array_get(keys, i)).to_owned()).collect();
-            let values = ctor_get(leaf, 1);
-            let values = (0..array_size(values)).map(|i| {
-                let value = array_get(values, i);
-                let name = super::syntax::native_name(&mut rt.host, ctor_get(value, 0));
-                let data = ctor_get(value, 1);
-                let priority = super::nat(ctor_get(data, 0), "instance priority out of range")?;
-                let order = ctor_get(data, 1);
-                let order = (0..array_size(order)).map(|i| super::nat(array_get(order, i), "instance argument index out of range"))
-                    .collect::<R<_>>()?;
-                Ok((name, priority, order))
-            }).collect::<R<_>>()?;
-            decoded.push(InstanceLeafChange { keys, values });
-        }
-        Ok(InstanceViewChange { leaves: decoded, opened, closed, erased, restored })
-    }
+    let opened = decode_names(rt, change.opened());
+    let closed = decode_names(rt, change.closed());
+    let erased = decode_names(rt, change.erased());
+    let restored = decode_names(rt, change.restored());
+    let leaves = change.leaves().iter().map(|leaf| {
+        let keys = leaf.fst().iter().map(|k| k.as_str().to_owned()).collect();
+        let values = leaf.snd().iter().map(|value| {
+            let name = super::syntax::native_name_ref(&mut rt.host, value.fst());
+            let data = value.snd();
+            let priority = small(data.fst(), "instance priority out of range")?;
+            let order = data.snd().iter().map(|i| small(i, "instance argument index out of range")).collect::<R<_>>()?;
+            Ok((name, priority, order))
+        }).collect::<R<_>>()?;
+        Ok(InstanceLeafChange { keys, values })
+    }).collect::<R<_>>()?;
+    Ok(InstanceViewChange { leaves, opened, closed, erased, restored })
 }
 
 lean_rt::prim! {
     /// `Leap.addedInstances (env₀ env)`.
     fn added_instances[C: Core](rt: H<C>, env0: Obj, env: Obj) -> Obj {
-        super::owned(added_instances_in(rt, &[env0.borrow().raw() as u64, env.borrow().raw() as u64]))
+        added_instances_of(rt, env0.borrow(), env.borrow()).map(Obj::erase)
     }
 }
 
@@ -162,14 +141,16 @@ mod tests {
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
-            let extension = State(rt.call(rt.host.fns.local_instance_helpers[0], &[]).unwrap() as O);
-            let get_state = rt.host.fns.local_instance_helpers[1];
+            let extension = State(calls::instance_extension(rt).unwrap().into_raw());
             let set_state = super::super::fun(rt, "Lean.PersistentEnvExtension.setState._redArg");
             let pure = super::super::fun(rt, "Leap.addedInstances");
             let persistent = unsafe { ctor_get(extension.0, 1) };
             let mode = unsafe { ctor_get(ctor_get(persistent, 0), 2) };
-            let state = State(rt.call_borrowing(get_state, &[bx(0) as u64, persistent as u64, env.0 as u64, mode as u64, bx(0) as u64]).unwrap() as O);
-            let empty = State(rt.call(rt.host.fns.phm_empty, &[bx(0) as u64; 4]).unwrap() as O);
+            let (persistent_ref, mode_ref) = unsafe { (Ref::from_raw(persistent).downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().unwrap(), Ref::from_raw(mode)) };
+            let state = State(calls::pext_get_state(rt, Obj::scalar(0), persistent_ref, env.clone().into_obj(), mode_ref,
+                Obj::<lean::Name>::anonymous_impl()).unwrap().into_raw());
+            let instance = Obj::scalar(0);
+            let empty = State(calls::phm_empty(rt, Erased, Erased, instance.borrow(), instance.borrow()).unwrap().into_raw());
             let mut below = State::retain(empty.0);
             for i in 0..300 { below = insert(below, i, (i % 3) as u8); }
             let mut top = State::retain(below.0);
@@ -194,7 +175,7 @@ mod tests {
                     for depth0 in 0..=1 {
                         let env0 = with_stack(rt, &vec![top0; depth0]);
                         let expected = State(rt.call_borrowing(pure, &[env0.0 as u64, env.0 as u64]).unwrap() as O);
-                        let actual = State(added_instances_in(rt, &[env0.0 as u64, env.0 as u64]).unwrap() as O);
+                        let actual = State(unsafe { added_instances_of(rt, Ref::from_raw(env0.0), Ref::from_raw(env.0)) }.unwrap().into_raw());
                         unsafe {
                             assert_eq!(array_size(expected.0), array_size(actual.0));
                             for i in 0..array_size(expected.0) {

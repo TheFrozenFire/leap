@@ -14,7 +14,7 @@ fn wide_inductive_parameter_counts_cannot_wrap() {
         for count in [1u128 << 32, 1u128 << 64] {
             let count = Obj::of_big(num_bigint::BigInt::from(count)).erase();
             let declaration = Obj::ctor(6, [Obj::scalar(0), count, Obj::scalar(0)], 1);
-            assert!(decode_inductive(&mut layer.rt, declaration.borrow().raw()).unwrap().is_none());
+            assert!(decode_inductive(&mut layer.rt, declaration.borrow()).unwrap().is_none());
         }
     }).unwrap().join().unwrap();
 }
@@ -31,7 +31,7 @@ fn persistent_registry_retains_its_source_and_tracks_replacements() {
     assert_eq!(unsafe { ref_count(input) }, 2);
     // Copy-on-write replacement at the same length must invalidate even a cached absence.
     let replacement = descriptor(5, "replacement");
-    let next = unsafe { lean_rt::prims::array::exclusive(input, 0) };
+    let next = unsafe { lean_rt::containers::exclusive_array(input, 0) };
     assert_ne!(input, next);
     unsafe {
         dec(*array_data(next));
@@ -206,12 +206,14 @@ fn check_attribute_declarations() {
     let ty = elab.m.st().persist(ty).unwrap();
     let value = elab.m.st().persist(value).unwrap();
     elab.m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, Exported::AsIs);
+    // Its elaborator gives the definition a realization context, which its attribute's realizations need.
+    elab.enable_realizations(parent);
     let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty).into_raw()], 0);
     let val = mk(0, &[cv, expr(&mut rt.host, value).into_raw(), bx(0)], 0);
     let decl = mk(2, &[val], 0);
     // A command's Core context and state, the state in the module's environment.
     let spec = State(super::super::frame::spec(rt, super::super::frame::FrameIn {
-        lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: true,
+        lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: true,
     }).unwrap().into_raw());
     let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
     let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
@@ -238,7 +240,7 @@ fn check_attribute_declarations() {
         dec(result);
         assert!(elab.m.find(theorem).is_none());
         assert!(elab.effects.consts.is_empty());
-        assert_eq!(rt.host.exts.epoch(), 0);
+        assert_eq!(rt.host.exts.newest_epoch(), 0);
     }
     rt.host.realizing = vec![Some(parent)];
     let result = add_decl_in(rt, &args).unwrap() as O;
@@ -421,8 +423,8 @@ fn ordered_entries_share_only_closed_empty_fields_and_preserve_reader_updates() 
     let left = OrderedEntries::in_view(&[literal; 3], Vec::new(), true, &mut cache);
     let right = OrderedEntries::in_view(&[literal; 3], Vec::new(), true, &mut cache);
     assert_eq!(left.array.0, right.array.0);
-    let reader = unsafe { Obj::from_raw(left.array.clone().into_object()) };
-    let changed = lean_rt::prims::array::set_core(reader, 1, Obj::scalar(3));
+    let reader: Obj<lean_rt::view::Array<Any>> = unsafe { Obj::from_raw(left.array.clone().into_object()).cast() };
+    let changed = reader.set(1, Obj::scalar(3));
     assert_eq!(unsafe { array_get(changed.borrow().raw(), 1) }, bx(3));
     assert_eq!(unsafe { array_get(right.array.0, 1) }, literal);
 
@@ -519,7 +521,7 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
     // The constants of the environment at each epoch, by epoch.
     let mut envs = vec![State(constants_object(&exts, 0, &exts.added_at))];
     for _ in 0..4000 {
-        let last = exts.epoch();
+        let last = exts.newest_epoch();
         let recent = |below: &mut dyn FnMut(usize) -> usize| match below(4) {
             0 | 1 => last,
             2 => last - below(last.min(4) + 1),
@@ -674,7 +676,7 @@ fn check_replaced_descriptor() {
         let fields: Vec<O> = (0..ctor_num_objs(old)).map(|f| { let o = ctor_get(old, f); inc(o); o }).collect();
         let copy = mk(tag(old), &fields, 0);
         inc(registry);
-        let next = lean_rt::prims::array::exclusive(registry, 0);
+        let next = lean_rt::containers::exclusive_array(registry, 0);
         assert_ne!(next, registry);
         dec(*array_data(next).add(k));
         *array_data(next).add(k) = copy;
@@ -743,4 +745,30 @@ fn stage_two_order_is_the_trie_fold() {
     assert_eq!(stage_two_order(&[65, 33, 1]), [0, 1, 2]);
     assert_eq!(stage_two_order(&[97, 65, 33, 1]), [3, 2, 1, 0]);
     assert_eq!(stage_two_order(&[97, 65, 33, 1, 3]), [3, 2, 1, 0, 4]);
+}
+
+#[test]
+fn constants_extra_overlay_is_persistent_and_retires_on_drop() {
+    let exts = Exts::default();
+    let base = State(constants_object(&exts, 0, &exts.added_at));
+    let v1 = mk(0, &[], 0);
+    let v2 = mk(1, &[], 0);
+    let mut map1 = ExtraConsts::default();
+    map1.insert(10, std::rc::Rc::new(ExtraConst(v1, exts.retired_objects.clone())));
+    let c1 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map1.clone())));
+    let mut map2 = map1;
+    map2.insert(20, std::rc::Rc::new(ExtraConst(v2, exts.retired_objects.clone())));
+    let c2 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map2)));
+    assert_eq!(extra_constant(base.0, Name(10)), None);
+    assert_eq!(extra_constant(c1.0, Name(10)), Some(v1));
+    assert_eq!(extra_constant(c1.0, Name(20)), None);
+    assert_eq!(extra_constant(c2.0, Name(10)), Some(v1));
+    assert_eq!(extra_constant(c2.0, Name(20)), Some(v2));
+    assert!(exts.retired_objects.borrow().is_empty());
+    drop(c2);
+    assert_eq!(exts.retired_objects.borrow().as_slice(), &[v2]);
+    drop(c1);
+    assert_eq!(exts.retired_objects.borrow().as_slice(), &[v2, v1]);
+    drop(base);
+    drop(exts);
 }

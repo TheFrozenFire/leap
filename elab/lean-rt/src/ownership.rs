@@ -467,13 +467,13 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
             }
         }
         let fun = &self.fns[f as usize];
-        let name = crate::name::name_string(fun.name);
+        let name = fun.name.to_string();
         if !matches!(fun.kind, crate::interp::Kind::Ir) || fun.host || exempt(&name) || !fun.head.as_ref().is_some_and(|h| !h.is_extern()) {
             return;
         }
         let head = self.fns[f as usize].head.take().unwrap();
         let mut res = Res(self, Vec::new());
-        let code = unsafe { decode_code(&head, &mut res) };
+        let code = decode_code(&head, &mut res);
         let decoded = std::mem::take(&mut res.1);
         // Back in its slot before the host resolves callees, which may run Lean code that calls `f`.
         self.fns[f as usize].head = Some(head);
@@ -485,7 +485,7 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
         }
         let own = self.fns[f as usize].head.as_ref().unwrap().params.clone();
         let params = |g: u32| self.fns[g as usize].head.as_ref().map(|h| h.params.clone());
-        let callee = |g: u32| crate::name::name_string(self.fns[g as usize].name);
+        let callee = |g: u32| self.fns[g as usize].name.to_string();
         let r = check(&code, &own, &params, &callee);
         if let Err(e) = r {
             eprintln!("ownership: {name}: {e}");

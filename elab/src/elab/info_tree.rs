@@ -46,8 +46,8 @@ pub enum Info {
     DotTermCompletion { stx: Syntax, lctx: Ctx, expr: Expr, expected: Option<Expr> },
     /// `CompletionInfo.dotId` for an identifier inferred from the expected type.
     DotCompletion { stx: Syntax, name: Name, lctx: Ctx, expected: Option<Expr> },
-    /// `CompletionInfo.id` for an identifier `resolveName` resolves, not after a dot.
-    IdCompletion { stx: Syntax, id: Name, lctx: Ctx, expected: Option<Expr> },
+    /// `CompletionInfo.id` for an identifier `resolveName` resolves, or one a dot trails (`elabCompletion`'s, `dangling`).
+    IdCompletion { stx: Syntax, id: Name, dangling: bool, lctx: Ctx, expected: Option<Expr> },
     /// `CompletionInfo.endSection` for an `end` command: its name, whether a dot trails it, and the names of the
     /// scopes, innermost first.
     EndSectionCompletion { stx: Syntax, id: Option<Name>, dangling: bool, scopes: Vec<String> },
@@ -606,7 +606,8 @@ impl<C: Core> Elab<C> {
             return;
         }
         // Term elaboration runs in `runTermElabM`, whose `withSaveInfoContext` gives its trees the declaration's
-        // context.
+        // context: each tree not already in a command context gets this conversion's, whose metavariable context
+        // interprets its terms (a parent-declaration context, the bodies' among them, sets no metavariable context).
         let mut sizes = Vec::new();
         let mut trees = Vec::new();
         let mut all = std::mem::take(&mut self.info.frames);
@@ -614,7 +615,7 @@ impl<C: Core> Elab<C> {
         for ts in all {
             sizes.push(ts.len());
             trees.extend(ts.into_iter().map(|t| match t {
-                t @ (Tree::Frozen(_) | Tree::Context(..)) => t.substitute(&holes),
+                t @ (Tree::Frozen(_) | Tree::Context(Context::Command | Context::SavedCommand(_), _)) => t.substitute(&holes),
                 t => Tree::Context(Context::Command, Box::new(t.substitute(&holes))),
             }));
         }

@@ -4,7 +4,6 @@
 use crate::images::Images;
 use crate::interp::{Fun, Functions, Host, Kind, Rt};
 use crate::ir::Head;
-use crate::name::{NameKey, name_eq_raw};
 use crate::obj::*;
 use crate::region::{Error, Region};
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -21,7 +20,7 @@ pub(crate) struct FunctionIndex {
 
 impl FunctionIndex {
     pub(crate) fn new_prefix<H: Host>(fns: &Functions<H>, count: usize) -> Self {
-        let hashes: Vec<u64> = fns.iter().take(count).map(|fun| FxBuildHasher.hash_one(NameKey(fun.name))).collect();
+        let hashes: Vec<u64> = fns.iter().take(count).map(|fun| FxBuildHasher.hash_one(crate::name::hash(fun.name))).collect();
         Self::from_hashes(&hashes)
     }
 
@@ -42,13 +41,13 @@ impl FunctionIndex {
     pub(crate) fn is_empty(&self) -> bool { self.slots.is_empty() }
 
     #[inline]
-    pub(crate) fn find<H: Host>(&self, name: O, fns: &Functions<H>) -> Option<u32> {
-        let hash = FxBuildHasher.hash_one(NameKey(name));
-        self.find_hashed(hash, fns, |candidate| unsafe { name_eq_raw(name, candidate) })
+    pub(crate) fn find<H: Host>(&self, name: Ref<'_, crate::views::Name>, fns: &Functions<H>) -> Option<u32> {
+        let hash = FxBuildHasher.hash_one(crate::name::hash(name));
+        self.find_hashed(hash, fns, |candidate| crate::name::eq(name, candidate))
     }
 
     #[inline]
-    pub(crate) fn find_hashed<H: Host>(&self, hash: u64, fns: &Functions<H>, mut matches: impl FnMut(O) -> bool) -> Option<u32> {
+    pub(crate) fn find_hashed<H: Host>(&self, hash: u64, fns: &Functions<H>, mut matches: impl FnMut(Ref<'static, crate::views::Name>) -> bool) -> Option<u32> {
         if self.slots.is_empty() { return None; }
         let mask = self.slots.len() - 1;
         let mut i = hash as usize & mask;
@@ -84,9 +83,9 @@ impl Regions {
         Self { ordered, by_address }
     }
 
-    fn locate(&self, value: O) -> Option<Location> {
-        if is_scalar(value) { return Some(Location { region: u32::MAX, offset: value as u64 }); }
-        let address = value as usize;
+    /// The location of the object at `address`, or of the scalar it is.
+    fn locate(&self, address: usize) -> Option<Location> {
+        if address & 1 == 1 { return Some(Location { region: u32::MAX, offset: address as u64 }); }
         let end = self.by_address.partition_point(|&i| self.ordered[i].begin <= address);
         let region = *self.by_address.get(end.checked_sub(1)?)?;
         let r = self.ordered[region];
@@ -239,6 +238,8 @@ impl Cache {
         for Row { name, declaration, binding, signature, name_hash } in dir.rows {
             let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(None) };
             if is_scalar(source) { return Ok(None); }
+            // SAFETY: a mapped image's name, which outlives the interpreter.
+            let name: Ref<'static, crate::views::Name> = unsafe { Ref::from_raw(name).cast() };
             let (kind, host) = match binding {
                 Binding::Ir => (Kind::Ir, false),
                 Binding::Missing => (Kind::Missing, false),
@@ -272,7 +273,7 @@ impl Cache {
 
     pub(super) fn save<H: Host>(
         &self, rt: &Rt<H>, im: &Images, prefix: Option<&PrefixRestore>, exports: Vec<(String, u32)>,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<FunctionIndex>, Error> {
         let regions = Regions::new(im);
         let mut packed = Vec::new();
         let prefix_fns = prefix.map_or(0, |p| p.fns);
@@ -296,10 +297,10 @@ impl Cache {
                 (p.row_sig_offsets[id], p.name_hashes[id])
             } else {
                 let sig = u32::try_from(packed.len()).expect("packed signatures below 4 GiB");
-                head.pack(&mut packed);
-                (sig, FxBuildHasher.hash_one(NameKey(f.name)))
+                head.pack_uncached(&mut packed);
+                (sig, FxBuildHasher.hash_one(crate::name::hash(f.name)))
             };
-            let (Some(name), Some(declaration)) = (regions.locate(f.name), regions.locate(head.source())) else {
+            let (Some(name), Some(declaration)) = (regions.locate(f.name.addr()), regions.locate(head.source() as usize)) else {
                 return Err(Error::Format("imported IR function outside its compacted images".into()));
             };
             all_hashes.push(name_hash);
@@ -311,7 +312,7 @@ impl Cache {
             let tmp = signatures.with_extension(format!("{}.tmp", std::process::id()));
             match std::fs::write(&tmp, &packed).and_then(|()| std::fs::rename(&tmp, &signatures)) {
                 // A pruning process may have removed the directory meanwhile: the next process then links again.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(e) => { let _ = std::fs::remove_file(tmp); return Err(e.into()); }
                 Ok(()) => {}
             }
@@ -350,7 +351,7 @@ impl Cache {
             }
             Ok(()) => {}
         }
-        Ok(())
+        Ok(Some(dir.names))
     }
 }
 

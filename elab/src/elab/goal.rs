@@ -1,6 +1,7 @@
 //! Goal manipulation (Lean's `Meta/Tactic`): reverting and introducing variables, clearing,
 //! asserting, and substituting equations, on goals given by their metavariable.
 use crate::meta::kabstract::Occurrences;
+use crate::meta::msg_data::MsgData;
 use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -85,7 +86,8 @@ impl<C: Core> Elab<C> {
         self.fvar_dependency(e, x, false)
     }
 
-    /// Lean's `exprDependsOn` includes a free variable an unassigned metavariable could capture.
+    /// Lean's `exprDependsOn` includes a free variable an unassigned metavariable could capture: one whose context
+    /// declares the same Lean free variable, as itself or as an alias (a hypothesis `replaceLocalDeclDefEq` retyped).
     pub(super) fn expr_depends_on(&mut self, e: Expr, x: u32) -> bool {
         self.fvar_dependency(e, x, true)
     }
@@ -105,7 +107,7 @@ impl<C: Core> Elab<C> {
                 E::MVar(m) => {
                     if let Some(value) = self.m.assignment(m) {
                         todo.push(value);
-                    } else if include_mvar_context && self.m.ctx_contains(self.m.mdecl(m).lctx, x) {
+                    } else if include_mvar_context && self.m.local_fvar(self.m.mdecl(m).lctx, x).is_some() {
                         found = true;
                         break;
                     }
@@ -140,7 +142,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `collectForwardDeps`: `xs` and the later variables of the current context that depend
     /// on them, in context order, or `xs` first when `preserve_order`.
     pub(super) fn collect_forward_deps(&mut self, xs: &[u32], preserve_order: bool) -> Vec<u32> {
-        let all = self.m.ctx_fvars(self.m.lctx());
+        let lctx = self.m.lctx();
+        let all = self.m.ctx_fvars(lctx);
+        // A term may name a variable by another of its declarations (an alias): use the context's.
+        let xs: Vec<u32> = xs.iter().map(|&x| self.m.local_fvar(lctx, x).unwrap_or(x)).collect();
+        let xs = &xs[..];
         let mut out: Vec<u32> = if preserve_order { xs.to_vec() } else { Vec::new() };
         let Some(start) = all.iter().position(|x| xs.contains(x)) else { return out };
         for &y in &all[start..] {
@@ -360,13 +366,16 @@ impl<C: Core> Elab<C> {
         let raw = self.m.mdecl(g).ty;
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
+        let x = self.m.local_fvar(lctx, x).unwrap_or(x);
         for y in self.m.ctx_fvars(lctx) {
             if y != x && self.decl_depends_on(y, x) {
-                return err("clear: a variable depends on it");
+                let (ye, xe) = (self.m.st().fvar(y), self.m.st().fvar(x));
+                return self.throw_tactic_ex("clear", g, crate::md!["variable '", ye, "' depends on '", xe, "'"]);
             }
         }
         if self.expr_depends_on(target, x) {
-            return err("clear: the target depends on it");
+            let xe = self.m.st().fvar(x);
+            return self.throw_tactic_ex("clear", g, crate::md!["target depends on '", xe, "'"]);
         }
         let c = self.m.ctx_erase(lctx, &[x]);
         self.m.set_lctx(c);
@@ -443,12 +452,18 @@ impl<C: Core> Elab<C> {
     pub(super) fn subst_core(&mut self, g: u32, h: u32, symm: bool, mut fsub: FVarSubst, try_to_skip: bool) -> R<(FVarSubst, u32)> {
         self.goal_type(g);
         let hty = self.m.fdecl(h).ty;
-        let Some((_, lhs, rhs)) = self.match_eq(hty)? else { return err("subst: argument must be an equality proof") };
+        let Some((_, lhs, rhs)) = self.match_eq(hty)? else {
+            return self.throw_tactic_ex("subst", g, crate::md!["argument must be an equality proof"]);
+        };
         let a = self.m.instantiate_mvars(if symm { rhs } else { lhs });
         let b = self.m.instantiate_mvars(if symm { lhs } else { rhs });
-        let E::FVar(a_id) = self.m.st_ref().get(a) else { return err("subst: invalid equality proof, variable expected") };
+        let E::FVar(a_id) = self.m.st_ref().get(a) else {
+            let form = if symm { "(t = x)" } else { "(x = t)" };
+            return self.throw_tactic_ex("subst", g, crate::md!["invalid equality proof, it is not of the form ", form,
+                MsgData::Indent(hty), "\nafter WHNF, variable expected, but obtained", MsgData::Indent(a)]);
+        };
         if self.depends_on(b, a_id) {
-            return err("subst: the variable occurs in the other side");
+            return self.throw_tactic_ex("subst", g, crate::md!["'", a, "' occurs at", MsgData::Indent(b)]);
         }
         let (vars, g) = self.revert(g, &[a_id, h], true)?;
         // The equation mentions a variable reverted after it (`h : n = ↑i`, `i : Fin (n + 1)`): out of scope once the
@@ -1003,6 +1018,26 @@ mod intro_tests {
         assert_eq!(el.m.fdecl(el.m.fvar_id(x)).ty, sort);
         assert_eq!(el.m.fdecl(el.m.fvar_id(y)).ty, x);
         assert!(!el.m.is_assigned(g));
+    }
+
+    /// An unassigned metavariable may depend on every variable its context declares (`exprDependsOn`), a hypothesis
+    /// `replaceLocalDeclDefEq` has since retyped, an alias in the new goal's context, included (grh-compact's
+    /// `EichlerFlag`, whose `simp_rw … at *` cleared an induction hypothesis the metavariables `choose` left depend on).
+    #[test]
+    fn mvar_context_dependency_sees_an_aliased_hypothesis() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let key = el.m.st.kv(&[]);
+        let wrapped = el.m.st.mdata(key, prop);
+        let (h_name, tag) = (el.m.n("h"), el.m.n("goal"));
+        let h = el.m.push_local(h_name, prop, None, BI::Default, false);
+        let hole = el.m.new_mvar(prop, MKind::Natural);
+        let goal = el.m.new_mvar_named(prop, MKind::SyntheticOpaque, tag);
+        let g = el.mvar_id(goal);
+        let (s, _) = el.replace_local_defeq(g, el.m.fvar_id(h), wrapped).unwrap();
+        let alias = el.m.fvar_id(s[&el.m.fvar_id(h)]);
+        assert_ne!(alias, el.m.fvar_id(h));
+        assert!(el.expr_depends_on(hole, alias));
     }
 
     #[test]

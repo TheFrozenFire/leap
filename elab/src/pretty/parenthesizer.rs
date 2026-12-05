@@ -259,10 +259,11 @@ impl<'a, 'b> Parenthesizer<'a, 'b> {
             P::SymbolNoAntiquot(sym) | P::NonReservedSymbolNoAntiquot(sym, _) => {
                 if self.is_token(&sym) { self.visit_token() } else { Err(Fail::Backtrack) }
             }
-            P::UnicodeSymbolNoAntiquot(sym, ascii) => {
-                if self.is_token(&sym) || self.is_token(&ascii) { self.visit_token() } else { Err(Fail::Backtrack) }
+            P::UnicodeSymbolNoAntiquot(pair) => {
+                let (sym, ascii) = &*pair;
+                if self.is_token(sym) || self.is_token(ascii) { self.visit_token() } else { Err(Fail::Backtrack) }
             }
-            P::Ch(..) | P::Lit { .. } | P::HexnumNoAntiquot | P::FieldIdxFn | P::CommentBody | P::RawIdentNoAntiquot | P::IdentEq(_) => self.visit_token(),
+            P::Ch(..) | P::Lit(..) | P::HexnumNoAntiquot | P::FieldIdxFn | P::CommentBody | P::RawIdentNoAntiquot | P::IdentEq(_) => self.visit_token(),
             P::IdentNoAntiquot => {
                 let k = self.n("ident");
                 self.check_kind(k)?;

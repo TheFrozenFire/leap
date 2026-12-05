@@ -86,6 +86,15 @@ impl MapKey for OriginKey {
     }
 }
 
+/// Whether a simp set's `lemmaNames` holds `origin`, as `PHashSet.contains` finds it.
+pub(in crate::elab::lean_meta) fn origin_in(names: Ref<lean::PersistentHashMap<lean::SimpOrigin, Any>>, origin: Ref<lean::SimpOrigin>) -> bool {
+    phm::phm_find(names, OriginKey::hash_key(origin), |k| Ok::<_, Infallible>(OriginKey::eq_key(k, origin)))
+        .unwrap_or_else(|never| match never {}).is_some()
+}
+
+/// Whether two discrimination keys are equal, as the root map compares them.
+pub(in crate::elab::lean_meta) fn same_key(a: Ref<lean::DiscrKey>, b: Ref<lean::DiscrKey>) -> bool { DiscrKeyKey::eq_key(a, b) }
+
 /// The borrowed trie at a discrimination key in a persistent root map.
 pub(in crate::elab::lean_meta) fn find_typed<'a, T>(root: Ref<'a, lean::DiscrTree<T>>, key: Ref<lean::DiscrKey>) -> Option<Ref<'a, DiscrTrie<T>>> {
     phm::phm_find(root, DiscrKeyKey::hash_key(key), |other| Ok::<_, Infallible>(DiscrKeyKey::eq_key(key, other)))
@@ -112,6 +121,18 @@ fn unary<K, V>(node: Ref<PhmNode<K, V>>) -> Option<(Ref<K>, Ref<V>)> {
     }
 }
 
+/// The subtree under a value's first key with the value inserted, into `child`, the one there before if any: a [`lazy`]
+/// subtree with the value appended where the trie defers, else built as Lean's `insertAux` and `createNodes` do.
+fn grow<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>, value: Ref<V::Lean>, child: Option<Obj<DiscrTrie<V::Lean>>>) -> R<Obj<DiscrTrie<V::Lean>>> {
+    if V::LAZY && V::defers(rt, child.as_ref().map(|c| c.borrow())) {
+        return V::defer(rt, child, keys, value);
+    }
+    match child {
+        Some(child) => insert::<C, V>(rt, keys, value, 1, child),
+        None => Ok(create::<C, V>(rt, keys, value, 1)),
+    }
+}
+
 /// The callback's trie update. A collision hit moves its key to the end, as Lean's `alterAux` does.
 fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>, value: Ref<V::Lean>, node: Obj<lean::DiscrTree<V::Lean>>, hash: u64, depth: u64, key: Ref<lean::DiscrKey>) -> R<Obj<lean::DiscrTree<V::Lean>>> {
     if let PhmNodeView::Collision(c) = node.borrow().view() {
@@ -122,22 +143,23 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>,
             let (ks, old_key) = ks.remove(j);
             let (vs, child) = vs.remove(j);
             drop(old_key);
-            let child = insert::<C, V>(rt, keys, value, 1, child)?;
+            let child = grow::<C, V>(rt, keys, value, Some(child))?;
             c.set_ks(ks.push(key.to_owned()));
             c.set_vs(vs.push(child));
             return Ok(c.into_obj());
         }
-        return Ok(phm::phm_insert(&mut DiscrKeyKey, node, hash, depth, key.to_owned(), create::<C, V>(rt, keys, value, 1))
+        let child = grow::<C, V>(rt, keys, value, None)?;
+        return Ok(phm::phm_insert(&mut DiscrKeyKey, node, hash, depth, key.to_owned(), child)
             .unwrap_or_else(|never| match never {}));
     }
     let PhmNodeMut::Entries(n) = node.into_mut() else { unreachable!("entries") };
     let j = (hash & 31) as usize;
     n.try_update_es(|entries| entries.try_update(j, |entry| Ok(match entry.into_mut() {
-        PhmEntryMut::Null => Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(key.to_owned(), create::<C, V>(rt, keys, value, 1)),
+        PhmEntryMut::Null => Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(key.to_owned(), grow::<C, V>(rt, keys, value, None)?),
         PhmEntryMut::Entry(e) => {
             let PhmEntryView::Entry(old) = e.get().view() else { unreachable!("an entry") };
             if DiscrKeyKey::eq_key(key, old.key()) {
-                let mut e = e.try_update_val(|child| insert::<C, V>(rt, keys, value, 1, child))?;
+                let mut e = e.try_update_val(|child| grow::<C, V>(rt, keys, value, Some(child)))?;
                 e.set_key(key.to_owned());
                 e.into_obj()
             } else {
@@ -145,7 +167,7 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>,
                 drop(e);
                 Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::ref_(Obj::<PhmNode<lean::DiscrKey, DiscrTrie<V::Lean>>>::collision(
                     Obj::array_of([old_key, key.to_owned()].into_iter()),
-                    Obj::array_of([child, create::<C, V>(rt, keys, value, 1)].into_iter())))
+                    Obj::array_of([child, grow::<C, V>(rt, keys, value, None)?].into_iter())))
             }
         }
         PhmEntryMut::Ref(r) => {

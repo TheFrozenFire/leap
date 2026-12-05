@@ -3,7 +3,8 @@
 # for bisect.py: SHA's elaborator (the measure profile's build, fat LTO, for the one target, -Ctarget-cpu=x86-64-v3, as
 # validation builds it: no profile-guided passes) and meta-layer image, then each
 # validate-part.sh PART (a file build restricted to the MODULEs given, the fixture suite to the tests given). OUT gets the parts' results in validate.sh's
-# layout (passes.py reads them) and build.log; exits 3 when SHA does not build, 4 when the pinned generation of the
+# layout (passes.py reads them) and build.log, and OUT/lost-parts.txt the parts whose run lost its connection or timed
+# out (their items are unknown, not failing); exits 3 when SHA does not build, 4 when the pinned generation of the
 # shared data has another export format than SHA's exporter writes (lib.sh's shared_format_check; nothing runs). The term part runs on a snapshot built
 # by SHA's elaborator (build-meta) when the shared one has other data types.
 set -euo pipefail
@@ -50,7 +51,7 @@ native_objects_get "$id" >> "$out/vm.log" 2>&1
 vm_ssh "$id" "touch /home/agent/validate/.native-marker-probe"
 echo "shared data generation $SHARED_PINNED" >> "$out/vm.log"
 # The part script with the files it runs beside it, as validation's (validate.sh): the memory sampler, the stock wall.
-vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/"
+vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/validate-builds.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/"
 vm_ssh "$id" "rm -rf $vout && mkdir -p $vout"
 # run_on SECONDS ARG...: the script on stdin with ARGs on the VM, given at most SECONDS.
 run_on() {
@@ -63,8 +64,14 @@ build() {
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 # The measured build, where validate-part.sh runs the elaborator (target/release), as validation's part VMs have it.
-cd "$1/elab" && cargo build --profile measure -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh target/measure/leap-elab; } &&
-  mkdir -p target/release && cp -a target/measure/leap-elab target/measure/native target/release/
+# Each step says when it fails, with its status: a probe whose build failed is a commit the bisection cannot judge.
+step() { "$@" || { s=$?; echo "probe build: \`$*\` failed with status $s"; exit 1; }; }
+cd "$1/elab" || { echo "probe build: no tree at $1/elab"; exit 1; }
+step cargo build --profile measure -q
+(cd lean-meta && step lake build -q) || exit 1
+[ ! -e native.sh ] || step ./native.sh target/measure/leap-elab
+step mkdir -p target/release
+step cp -a target/measure/leap-elab target/measure/native target/release/
 EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3
@@ -74,7 +81,7 @@ build "$tree" > "$out/build.log" 2>&1 || exit 3
 reference=/home/agent/validate/probe-reference
 base_tree=/home/agent/validate/probe-base
 if [ -n "$performance_base" ]; then
-  key=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$REMOTE_DIR/probe.sh" | sha256sum | cut -d' ' -f1)
+  key=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/validate-builds.sh" "$REMOTE_DIR/probe.sh" | sha256sum | cut -d' ' -f1)
   cpu=$(vm_ssh "$id" "grep -m1 '^model name' /proc/cpuinfo" | sha256sum | cut -d' ' -f1)
   cache=$reference/$performance_base-$SHARED_PINNED-$cpu-$key
 fi
@@ -116,6 +123,7 @@ cp "$cache/$dest/"{status.jsonl,memory.json,memory-samples.jsonl,trace.jsonl} "$
 EOF
   done
 fi
+rm -f "$out/lost-parts.txt"
 for spec in "$@"; do
   part=${spec%%:*}
   case $part in
@@ -127,7 +135,8 @@ for spec in "$@"; do
     modules=$(awk -v p="${part#perf-}" '$1 == p {print $2}' "$repo/bench/file-build/guards.txt" | paste -sd , -)
   fi
   # ssh joins the remote command's words with spaces, so the modules travel comma-separated.
-  run_on 2700 "$tree" "$vout" "$part" "${modules:-,}" "$partsh" "$snaps" "$(part_lanes "$part")" <<'EOF' > "$out/part-$part.log" 2>&1 || true
+  rc=0
+  run_on 2700 "$tree" "$vout" "$part" "${modules:-,}" "$partsh" "$snaps" "$(part_lanes "$part")" <<'EOF' > "$out/part-$part.log" 2>&1 || rc=$?
 set -uo pipefail
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 tree=$1 out=$2 part=$3 modules=$4 partsh=$5 snaps=$6
@@ -151,6 +160,7 @@ if [ "$part" = term ] && grep -q 'rebuild it with build-meta' "$out/term.log"; t
   ENV=$snap "$partsh" "$tree" "$out" term
 fi
 EOF
+  case $rc in 124 | 255) echo "$part" >> "$out/lost-parts.txt" ;; esac
 done
 if [ -n "$performance_base" ] && [ "$performance_base" = "$sha" ]; then
   for part in ${measurements//,/ }; do
@@ -164,4 +174,4 @@ native_objects_put "$id" /home/agent/validate/.native-marker-probe
 vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
   --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/performance/files/*/trace.jsonl' \
   --include='/reference/performance/files/*/status.jsonl' --include='/reference/performance/files/*/memory*.json*' --include='/reference/performance/files/*/trace.jsonl' \
-  --include='/reference/files/*/status.jsonl' --include='/reference/files/*/memory*.json*' --include='/reference/files/*/trace.jsonl' --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/heap-check/*/status.jsonl' --include='/heap-check/*/memory*.json*' --include='/heap-check/*.report' --include='/interp/*.report' --include='/leap-build/log' --include='/leap-build/smoke.report' --exclude='*' "$id:$vout/" "$out/"
+  --include='/reference/files/*/status.jsonl' --include='/reference/files/*/memory*.json*' --include='/reference/files/*/trace.jsonl' --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/heap-check/*/status.jsonl' --include='/heap-check/*/memory*.json*' --include='/heap-check/*.report' --include='/interp/*.report' --include='/leap-build/log' --include='/leap-build/smoke.report' --include='/fixtures/results.jsonl' --include='/fixtures/tests.txt' --include='/fixtures/*.report' --include='/selfhost/report' --include='/selfhost/tests/ours-0.jsonl' --include='/selfhost/core/summary.json' --include='/selfhost/core/build/status.jsonl' --exclude='*' "$id:$vout/" "$out/"

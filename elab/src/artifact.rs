@@ -14,8 +14,9 @@ const MAGIC: &[u8; 8] = b"leapmod\0";
 /// The layout of the container and of every section's encoding.
 const VERSION: u32 = 2;
 /// The Lean version (`elab/lean-meta/lean-toolchain`), NUL-padded.
-const LEAN: &[u8; 8] = &{
-    let (v, mut a, mut i) = (env!("LEAN_VERSION").as_bytes(), [0u8; 8], 0);
+const LEAN: &[u8; 32] = &{
+    let (v, mut a, mut i) = (env!("LEAN_VERSION").as_bytes(), [0u8; 32], 0);
+    assert!(v.len() < 32);
     while i < v.len() {
         a[i] = v[i];
         i += 1;
@@ -34,10 +35,10 @@ pub type Hash = [u8; 32];
 /// are the artifacts' format: a change that keeps the bytes keeps it, one that changes them makes every dependency set
 /// of the old format unreadable (`bench/remote/artifact-format.py`).
 pub const FORMAT: [(&str, &str); 6] = [
-    ("container", "5c7f930415bba2c82c8bb532445c462c5ec871eb7bd2b8f773c09ee6a3b84b78"),
+    ("container", "39fb361f5229a83c46460a241725a789a618c34f17795687e78b0d750f6c1728"),
     ("entries", "00778030c8f12cc250dce4f23ba9e33ad61487d35c75132ee057ee85d5bcb682"),
     ("constants", "e7308e45322134fd0d0abaa24f05c8ce169a811ac3c9c531e708da1ec3d12542"),
-    ("records", "8d8056c5b0352dd7b53f964329715c3f4c177a931988395eee91a5d8d73bc57d"),
+    ("records", "ffb7390c127c18fdf44a7eff25bc9d7059ac4dda8b9b30297d0c25b2ca6c0fbe"),
     ("module", "ef773ea0d975e4f35e3d6f1e4966c662c4589a7a18b37389994b9e0d5d015f7e"),
     ("kernel", "389a12c32fa3478993641e9f211e2392efef3d4accb12577918bf8c8fa28f113"),
 ];
@@ -57,7 +58,7 @@ fn format_digest() -> blake3::Hash {
 
 /// The format's digest ([`format_digest`], which a test checks): what tools without BLAKE3 read of a revision's format
 /// (`bench/remote/artifact-format.py`).
-pub const FORMAT_DIGEST: &str = "c7ea616e7a8814dac4f360776280012033016616275cbd141bca090efd553e78";
+pub const FORMAT_DIGEST: &str = "15da0b45a949e5f571237dadcec806a36c96ea82e41d2ee9adba8e0944b0ac9a";
 
 /// The toolchain identity every kernel section of the build names and every dependency set records: its format's
 /// digest.
@@ -78,7 +79,7 @@ pub fn assert_format(encoding: &str, bytes: &[u8]) {
     assert_eq!(recorded, actual, "the {encoding} encoding writes other bytes for its fixtures: a format change; set its FORMAT entry to {actual}");
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 #[repr(u32)]
 pub enum Section {
     /// The module's constants with their recursion data (`build::write::Writer::checkpoint`).
@@ -95,11 +96,13 @@ pub enum Section {
     Ir = 6,
     /// Reserved optional page-aligned section for shared imported extension states (ignored by readers when absent).
     States = 7,
+    /// The compacted region of cold compiler and LSP/documentation extension entries (`.olean` parts, page-aligned so it maps lazily).
+    ColdEntries = 8,
 }
 
-const SECTIONS: [Section; 7] = [
+const SECTIONS: [Section; 8] = [
     Section::Constants, Section::Records, Section::Entries, Section::Module, Section::Kernel,
-    Section::Ir, Section::States,
+    Section::Ir, Section::States, Section::ColdEntries,
 ];
 
 impl Section {
@@ -107,12 +110,12 @@ impl Section {
         SECTIONS.into_iter().find(|&s| s as u32 == code)
     }
     fn align(self) -> usize {
-        if matches!(self, Section::Entries | Section::Ir | Section::States) { PAGE } else { ALIGN }
+        if matches!(self, Section::Entries | Section::Ir | Section::States | Section::ColdEntries) { PAGE } else { ALIGN }
     }
 }
 
 /// How the module's content came to be.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Origin {
     /// Elaborated from source and checked by the kernel.
@@ -134,7 +137,7 @@ pub struct Import {
 }
 
 /// One source import, in declaration order, with its visibility and phase.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DirectImport {
     pub module: String,
     pub public: bool,
@@ -143,7 +146,7 @@ pub struct DirectImport {
 }
 
 /// What an artifact says about its module, before its manifest and sections.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Header {
     pub module: String,
     pub origin: Origin,
@@ -156,7 +159,7 @@ pub struct Header {
 /// graph, ties broken by module name): the artifact's manifest, after its header.
 pub type Manifest = Vec<Import>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Entry {
     section: Section,
     offset: usize,
@@ -290,7 +293,7 @@ pub struct Artifact {
 
 /// Where an artifact's manifest begins, where its header and directory end, and its directory: read once, so that a
 /// reader that keeps it maps the artifact again without reading its header ([`Artifact::remap`]).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Directory {
     manifest_at: usize,
     header_len: usize,
@@ -446,7 +449,7 @@ impl Artifact {
         if version != VERSION { return Err(format!("artifact format {version}, not {VERSION}")); }
         let header_len = r.u32()? as usize;
         r.b = &b[..header_len.min(b.len())];
-        if r.take(8)? != LEAN { return Err("an artifact of another Lean version".into()); }
+        if r.take(LEAN.len())? != LEAN { return Err("an artifact of another Lean version".into()); }
         let origin = match r.take(8)?[0] {
             0 => Origin::Built,
             1 => Origin::StandIn,
@@ -594,9 +597,10 @@ mod tests {
         let region = vec![3u8; 5000];
         let ir = vec![7u8; 100];
         let states = vec![9u8; 64];
-        let sections: [(Section, &[u8]); 5] = [
+        let cold = vec![11u8; 128];
+        let sections: [(Section, &[u8]); 6] = [
             (Section::Constants, b"consts"), (Section::Entries, &region), (Section::Records, b""),
-            (Section::Ir, &ir), (Section::States, &states),
+            (Section::Ir, &ir), (Section::States, &states), (Section::ColdEntries, &cold),
         ];
         let hash = store(&dir, &header(), &manifest(), &sections).unwrap();
         assert_eq!(store(&dir, &header(), &manifest(), &sections).unwrap(), hash);
@@ -610,11 +614,14 @@ mod tests {
         assert_eq!(a.section(Section::Records).unwrap(), b"");
         assert_eq!(a.section(Section::Ir).unwrap(), &ir[..]);
         assert_eq!(a.section(Section::States).unwrap(), &states[..]);
+        assert_eq!(a.section(Section::ColdEntries).unwrap(), &cold[..]);
         assert_eq!(a.place(Section::Entries).unwrap().0 % PAGE, 0);
         assert_eq!(a.place(Section::Ir).unwrap().0 % PAGE, 0);
         assert_eq!(a.place(Section::States).unwrap().0 % PAGE, 0);
+        assert_eq!(a.place(Section::ColdEntries).unwrap().0 % PAGE, 0);
         assert!(a.has_section(Section::Ir));
         assert!(a.has_section(Section::States));
+        assert!(a.has_section(Section::ColdEntries));
         assert!(!a.has_section(Section::Module));
         assert!(a.section(Section::Module).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

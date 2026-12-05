@@ -90,6 +90,7 @@ impl Meta {
     }
 
     fn infer_go(&mut self, e: Expr) -> R<Expr> {
+        crate::units::unit(crate::units::Path::Infer);
         match self.st.get(e) {
             E::BVar(_) => err("unexpected bound variable"),
             // `inferFVarType`: the declaration of the Lean free variable in the current local context.
@@ -131,8 +132,8 @@ impl Meta {
                         return Ok(t);
                     }
                 } else {
-                    let (k, t, ep, at_all) = self.infer_memo[slot];
-                    if k == e.0 && ep == self.state_id() && at_all == all {
+                    let (k, t, ep, generation, at_all) = self.infer_memo.slots[slot];
+                    if k == e.0 && generation == self.infer_memo.generation && ep == self.state_id() && at_all == all {
                         return Ok(Expr(t));
                     }
                 }
@@ -140,7 +141,7 @@ impl Meta {
                 if cache && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
                     self.caches.infer.insert((e, all), t);
                 } else if !cache {
-                    self.infer_memo[slot] = (e.0, t.0, self.state_id(), all);
+                    self.infer_memo.slots[slot] = (e.0, t.0, self.state_id(), self.infer_memo.generation, all);
                 }
                 Ok(t)
             }
@@ -195,6 +196,7 @@ impl Meta {
             let mut xs: Vec<Expr> = Vec::new();
             let mut body = e;
             while let E::Pi(x, bi, d, b) = self.st.get(body) {
+                crate::units::unit(crate::units::Path::Infer);
                 let d = self.st.instantiate_rev(d, &xs);
                 let l = self.get_level(d)?;
                 lvls.push(l);
@@ -225,6 +227,7 @@ impl Meta {
             loop {
                 match self.st.get(body) {
                     E::Lam(x, bi, d, b) => {
+                        crate::units::unit(crate::units::Path::Infer);
                         let d = self.st.instantiate_rev(d, &xs);
                         let h = self.push_local_raw(x, d, None, bi);
                         ids.push(self.fvar_id(h));

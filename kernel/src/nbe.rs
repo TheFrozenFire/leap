@@ -17,6 +17,7 @@
 //! that may be propositions check that the constructor application really
 //! inhabits the major premise.
 use crate::table::{Lossy, Probe, Table, pack};
+use crate::native::Op;
 use crate::{
     env::*,
     error::{Error, KernelException, LocalContext, LocalDeclaration, Presentation},
@@ -29,7 +30,7 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
-pub type Result<T> = std::result::Result<T, Failure>;
+pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 mod diagnostic;
 mod env_index;
@@ -38,7 +39,7 @@ use diagnostic::{DiagnosticExpr, DiagnosticKind};
 use env_index::{EnvIndex, NeuIndex};
 
 /// A verdict failure or immutable codes retained for boundary readback.
-pub enum Failure {
+pub(crate) enum Failure {
     Error(Error),
     Diagnostic(Box<diagnostic::PendingDiagnostic>),
 }
@@ -100,6 +101,10 @@ fn id(len: usize) -> u32 {
     }
 }
 const STUCK: u32 = u32::MAX - 1;
+/// The sum of two counts of a declaration's arguments (parameters, motives, minors, indices, fields).
+fn add_arity(a: usize, b: usize) -> usize {
+    a.checked_add(b).expect("declaration arity overflow")
+}
 /// Nesting limit of the engine's recursion; deeper inputs are declined. A
 /// level takes about 800 bytes of stack, so the limit stays well within
 /// `parse::STACK_BYTES`; real exports reach about 100,000 levels.
@@ -109,9 +114,9 @@ const DEPTH_LIMIT: u32 = 500_000;
 const PROBE_BUDGET: u32 = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-pub struct V(u32);
+pub(crate) struct V(u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct EnvId(u32);
+pub(crate) struct EnvId(u32);
 /// A type along a Π telescope: a value, or a term under an environment
 /// that is evaluated only when needed.
 #[derive(Clone, Copy)]
@@ -131,7 +136,7 @@ enum Pi {
 
 /// An interned universe argument list.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct List(u32);
+pub(crate) struct List(u32);
 
 const ROOT: EnvId = EnvId(0);
 /// The number of arguments an application is taken apart into on the stack.
@@ -236,6 +241,14 @@ struct Spine {
     len: u32,
 }
 
+impl Spine {
+    /// One past the spine's last argument in `Store::spine_args`.
+    #[inline(always)]
+    fn end(self) -> usize {
+        self.start.checked_add(self.len).expect("spine end overflow") as usize
+    }
+}
+
 #[inline]
 fn head_hash(head: Head) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
@@ -269,7 +282,7 @@ fn neu_hash_of(vals: &[Slot], spines: &[Spine], spine_args: &[V], v: V) -> u32 {
         _ => unreachable!("neu_hash_of on non-neutral"),
     };
     let s = spines[sp as usize];
-    let args = &spine_args[s.start as usize..(s.start + s.len) as usize];
+    let args = &spine_args[s.start as usize..s.end()];
     neu_hash_parts(head, args, &[])
 }
 
@@ -351,7 +364,7 @@ struct LocalInfo {
 /// frozen (shared, append-only) term storage, never to terms an engine
 /// creates, and to the store's own universe levels. Read-back, which creates
 /// terms, is only used by the term-level interface with stores of its own.
-pub struct Store {
+pub(crate) struct Store {
     /// The universe levels of values; independent of any term storage, so
     /// that a store can outlive the term snapshots it evaluated.
     u: Universes,
@@ -426,7 +439,6 @@ pub struct Store {
     infer: Table<(V, u32)>,
     types: FxHashMap<V, V>,
     checked: Table<V>,
-    string_types: FxHashMap<(Expr, u32), V>,
     props: FxHashMap<V, bool>,
     /// Closedness of immutable value graphs, computed only when queried.
     closed: Vec<Option<bool>>,
@@ -441,6 +453,8 @@ pub struct Store {
     signatures: FxHashMap<Name, Signature>,
     /// The context generation of the jobs whose values it holds (`synthetic`).
     generation: Option<u64>,
+    /// The engine-known names its native verdicts were checked with (`synthetic::Context::known`).
+    verdict_known: Known,
 }
 
 impl Default for Store {
@@ -492,7 +506,6 @@ impl Default for Store {
             infer: Default::default(),
             types: Default::default(),
             checked: Default::default(),
-            string_types: Default::default(),
             props: Default::default(),
             closed: Default::default(),
             equal: Default::default(),
@@ -503,6 +516,7 @@ impl Default for Store {
             native: Default::default(),
             signatures: Default::default(),
             generation: None,
+            verdict_known: Known::NONE,
         };
         store.init();
         store
@@ -513,7 +527,7 @@ impl Store {
     /// Start afresh, keeping what is known about constants independently of
     /// any value (relevance signatures and arithmetic authorizations) and the
     /// tables' allocations.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         let Store {
             u,
             level_eqs,
@@ -561,7 +575,6 @@ impl Store {
             infer,
             types,
             checked,
-            string_types,
             props,
             closed,
             equal,
@@ -572,6 +585,7 @@ impl Store {
             native: _,
             signatures: _,
             generation: _,
+            verdict_known: _,
         } = self;
         *u = Universes::default();
         level_eqs.clear();
@@ -619,7 +633,6 @@ impl Store {
         infer.clear();
         types.clear();
         checked.clear();
-        string_types.clear();
         props.clear();
         closed.clear();
         equal[0].clear();
@@ -641,8 +654,41 @@ impl Store {
             native: std::mem::take(&mut self.native),
             signatures: std::mem::take(&mut self.signatures),
             generation: self.generation,
+            verdict_known: self.verdict_known,
             ..Self::default()
         };
+    }
+
+    /// This store afresh, keeping its native verdicts, which depend only on declarations installed before them: for a
+    /// store that serves the checks of the next package.
+    pub(crate) fn reset_keeping_verdicts(&mut self) {
+        *self = Self { native: std::mem::take(&mut self.native), verdict_known: self.verdict_known, ..Self::default() };
+    }
+
+    /// A fresh store holding `verdicts`, checked with the engine-known names `known`.
+    pub(crate) fn with_verdicts(known: Known, verdicts: FxHashMap<Name, bool>) -> Self {
+        Self { native: verdicts, verdict_known: known, ..Self::default() }
+    }
+    /// The engine-known names its native verdicts were checked with.
+    pub(crate) fn verdict_known(&self) -> Known {
+        self.verdict_known
+    }
+    /// Keep its native verdicts for checks that resolve the engine-known names as `known`: only when they were
+    /// checked with the same resolution of every one of them, which a verdict's schema check read (`native`).
+    pub(crate) fn keep_verdicts_for(&mut self, known: Known) {
+        if self.verdict_known != known {
+            self.native.clear();
+            self.verdict_known = known;
+        }
+    }
+    /// The native verdicts it holds.
+    pub(crate) fn recorded_verdicts(&self) -> &FxHashMap<Name, bool> {
+        &self.native
+    }
+
+    /// The native verdicts, by operation (`native::authorized`).
+    pub(crate) fn verdicts(&mut self) -> &mut FxHashMap<Name, bool> {
+        &mut self.native
     }
 
     /// The operations it holds a native authorisation decision for.
@@ -654,13 +700,17 @@ impl Store {
     pub(crate) fn generation(&self) -> Option<u64> {
         self.generation
     }
-    /// This store for a job of context generation `generation`: a fresh store unless its values are of that
-    /// generation's jobs.
-    pub(crate) fn for_context(mut self, generation: u64) -> Self {
-        if self.generation.is_some_and(|g| g != generation) {
-            self = Self::default();
+    /// This store for a job of `context`: a fresh store unless its values are of that context generation's jobs. A
+    /// fresh store keeps the native verdicts when `context` resolves every engine-known name alike
+    /// ([`Store::keep_verdicts_for`]): a verdict depends only on the operations' definitions, which a later generation
+    /// keeps (only a rollback, which drops every store, removes declarations, and a mask swaps only partial
+    /// definitions, which no check unfolds), and on those names.
+    pub(crate) fn for_context(mut self, context: &crate::synthetic::Context) -> Self {
+        if self.generation.is_some_and(|g| g != context.generation) {
+            self = Self { native: std::mem::take(&mut self.native), verdict_known: self.verdict_known, ..Self::default() };
         }
-        self.generation = Some(generation);
+        self.keep_verdicts_for(context.known());
+        self.generation = Some(context.generation);
         self
     }
 
@@ -697,12 +747,12 @@ impl Store {
 
     /// The bytes the store's table entries occupy.
     /// Start a local context whose locals are new values.
-    pub fn new_local_context(&mut self) {
-        self.context += 1;
+    pub(crate) fn new_local_context(&mut self) {
+        self.context = self.context.checked_add(1).expect("local context overflow");
         self.insts.clear();
     }
 
-    pub fn size(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         fn vec<T>(v: &Vec<T>) -> usize {
             v.len() * std::mem::size_of::<T>()
         }
@@ -756,22 +806,22 @@ pub(crate) fn canonical_string_package(t: &Terms, env: &Environment, known: Know
 pub(crate) const EAGER_REDUCE_NAME: &str = "eagerReduce";
 
 /// Names the engine treats specially, resolved once per engine or snapshot.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Known {
-    nat: Option<Name>,
-    nat_zero: Option<Name>,
-    nat_succ: Option<Name>,
-    string: Option<Name>,
-    string_of_list: Option<Name>,
-    char_: Option<Name>,
-    char_of_nat: Option<Name>,
-    list: Option<Name>,
-    list_nil: Option<Name>,
-    list_cons: Option<Name>,
-    bool_true: Option<Name>,
-    bool_false: Option<Name>,
-    eager_reduce: Option<Name>,
-    and: Option<Name>,
+    pub(crate) nat: Option<Name>,
+    pub(crate) nat_zero: Option<Name>,
+    pub(crate) nat_succ: Option<Name>,
+    pub(crate) string: Option<Name>,
+    pub(crate) string_of_list: Option<Name>,
+    pub(crate) char_: Option<Name>,
+    pub(crate) char_of_nat: Option<Name>,
+    pub(crate) list: Option<Name>,
+    pub(crate) list_nil: Option<Name>,
+    pub(crate) list_cons: Option<Name>,
+    pub(crate) bool_true: Option<Name>,
+    pub(crate) bool_false: Option<Name>,
+    pub(crate) eager_reduce: Option<Name>,
+    pub(crate) and: Option<Name>,
 }
 
 impl Known {
@@ -806,11 +856,10 @@ impl Known {
 }
 
 /// Names introduced by native arithmetic and numeral expansion, and the
-/// constant occurrences in the expansion of a string literal.
-pub(crate) fn recursor_dependency_names(env: &Environment) -> (
+/// constant occurrences in the expansion of a string literal, as `known` names them.
+pub(crate) fn recursor_dependency_names(known: Known) -> (
     [Option<Name>; 5], [Option<Name>; 3], [Option<Name>; 2],
 ) {
-    let known = Known::new(env, &crate::synthetic::Context::LIVE);
     (
         [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false],
         [known.string_of_list, known.list_nil, known.char_],
@@ -828,49 +877,22 @@ pub(crate) fn literal_dependency_names(env: &Environment) -> ([Option<Name>; 3],
     )
 }
 
+/// When an engine computes binary Nat operations natively. The verdicts are its store's (`Store::verdicts`), which
+/// only the engine's owner records: an engine never checks equation schemas itself, so the engine that checks them
+/// is not part of the evaluation it authorizes.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum NatOp {
-    Add,
-    Sub,
-    Mul,
-    Pow,
-    Div,
-    Mod,
-    Gcd,
-    Beq,
-    Ble,
-    Land,
-    Lor,
-    Xor,
-    ShiftLeft,
-    ShiftRight,
-}
-
-fn nat_op(name: &str) -> Option<NatOp> {
-    if !name.as_bytes().starts_with(b"Nat.") {
-        return None;
-    }
-    Some(match &name["Nat.".len()..] {
-        "add" => NatOp::Add,
-        "sub" => NatOp::Sub,
-        "mul" => NatOp::Mul,
-        "pow" => NatOp::Pow,
-        "div" => NatOp::Div,
-        "mod" => NatOp::Mod,
-        "gcd" => NatOp::Gcd,
-        "beq" => NatOp::Beq,
-        "ble" => NatOp::Ble,
-        "land" => NatOp::Land,
-        "lor" => NatOp::Lor,
-        "xor" => NatOp::Xor,
-        "shiftLeft" => NatOp::ShiftLeft,
-        "shiftRight" => NatOp::ShiftRight,
-        _ => return None,
-    })
+pub(crate) enum Native {
+    /// Never: the engine checking equation schemas (`native`).
+    Off,
+    /// For the operations the store has a positive verdict for: the checks of inductive types and quotients, whose
+    /// owner records the verdicts first (`Input::record_package_verdicts`) or records none.
+    Recorded,
+    /// As `Recorded`, and an operation without a verdict stops the check, recording it as wanted.
+    OnDemand,
 }
 
 pub(crate) fn named_reduction(name: &str) -> bool {
-    name == EAGER_REDUCE_NAME || nat_op(name).is_some()
+    name == EAGER_REDUCE_NAME || Op::of(name).is_some()
 }
 
 /// Lean's default bound, in bytes, on the numerals its kernel computes by
@@ -895,7 +917,7 @@ enum Step {
     Next(V, V),
 }
 
-pub struct Engine<'a> {
+pub(crate) struct Engine<'a> {
     pub t: Terms,
     /// The frozen terms, indexed directly; later terms are read through `t`.
     nodes: &'a [Node],
@@ -903,11 +925,11 @@ pub struct Engine<'a> {
     #[cfg(debug_assertions)]
     frozen_len: usize,
     pub env: &'a Environment,
-    /// How spellings resolve for this check: its job's context, or [`crate::synthetic::Context::LIVE`] for a check on
-    /// the parser, which resolves them in `env`.
+    /// How spellings resolve for this check: the context of its job or of its package's stage (`Input::context`), or
+    /// [`crate::synthetic::Context::LIVE`], which resolves them in `env`, for a query or a quotient.
     pub(crate) context: &'a crate::synthetic::Context,
     s: Store,
-    params: Vec<Name>,
+    pub(crate) params: Vec<Name>,
     /// The locals of the term-level interface, which `Node::Free` refers to.
     /// Initialized before checking and only extended while checking.
     locals: Vec<(Expr, Option<Expr>)>,
@@ -926,6 +948,10 @@ pub struct Engine<'a> {
     /// Conversion may compute Nat arithmetic on terms with variables
     /// (an `eagerReduce` argument is being checked).
     eager: bool,
+    /// When binary Nat operations compute natively.
+    native: Native,
+    /// The operation whose missing verdict stopped this check ([`Native::OnDemand`]).
+    wanted: Option<Name>,
     /// Binder depth: every variable in scope has a smaller level.
     d: u32,
     depth: u32,
@@ -955,7 +981,6 @@ struct View<'v, 'a: 'v> {
     meta: &'a [Meta],
     env: &'a Environment,
     context: &'a crate::synthetic::Context,
-    locals: &'v [(Expr, Option<Expr>)],
     known: &'v Known,
 }
 
@@ -1072,7 +1097,7 @@ impl<'v, 'a> View<'v, 'a> {
     #[inline(always)]
     fn args(self, sp: u32) -> &'v [V] {
         let s = self.s.spines[sp as usize];
-        &self.s.spine_args[s.start as usize..(s.start + s.len) as usize]
+        &self.s.spine_args[s.start as usize..s.end()]
     }
 
     #[inline(always)]
@@ -1201,11 +1226,10 @@ impl<'v, 'a> View<'v, 'a> {
         SmallVec::from_slice(us)
     }
 
-    /// Whether `e` mentions a local; only an engine with locals evaluates
-    /// such terms.
+    /// Whether `e` mentions a local.
     #[inline]
     fn has_free(self, e: Expr) -> bool {
-        !self.locals.is_empty() && self.free(e) > 0
+        self.free(e) > 0
     }
 
     #[inline]
@@ -1425,7 +1449,7 @@ impl<'a> Engine<'a> {
     /// under universe parameters `params`, with no locals, resolving spellings
     /// in `context` (in `env` without one). `nodes` and `meta` are the frozen
     /// prefix of `t`, read directly.
-    pub fn new(
+    pub(crate) fn new(
         t: Terms,
         nodes: Option<&'a crate::storage::Base<Node>>,
         meta: Option<&'a crate::storage::Base<Meta>>,
@@ -1456,6 +1480,8 @@ impl<'a> Engine<'a> {
             scope
         };
         let known = Known::new(env, context);
+        // A native verdict holds only for the resolution of the engine-known names it was checked with.
+        s.keep_verdicts_for(known);
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
@@ -1477,6 +1503,8 @@ impl<'a> Engine<'a> {
             known,
             string_expansion_supported: None,
             eager: false,
+            native: Native::Recorded,
+            wanted: None,
             d: 0,
             depth: 0,
             depth_limit: DEPTH_LIMIT,
@@ -1487,6 +1515,34 @@ impl<'a> Engine<'a> {
             probe: None,
             aborted: false,
         }
+    }
+
+    /// An engine owning the term storage `t` with a fresh store, checking closed terms without universe parameters
+    /// and with binary Nat operations never computing natively, within `heartbeats` and nesting depth `depth`: the
+    /// engine that checks the schemas authorizing native arithmetic (`native`).
+    pub(crate) fn without_native(
+        t: Terms,
+        env: &'a Environment,
+        context: &'a crate::synthetic::Context,
+        heartbeats: u64,
+        depth: u32,
+    ) -> Self {
+        let mut en = Self::new(t, None, None, env, context, Store::default(), Vec::new(), false, false);
+        en.native = Native::Off;
+        en.budget = crate::limits::Budget::fixed(heartbeats);
+        en.depth_limit = depth;
+        en
+    }
+
+    /// Make a missing native verdict stop the check ([`Native::OnDemand`]).
+    pub(crate) fn native_on_demand(&mut self) {
+        self.native = Native::OnDemand;
+    }
+
+    /// The operation whose missing verdict stopped the check, which its owner authorizes (`native::authorized`)
+    /// before checking again.
+    pub(crate) fn wanted(&self) -> Option<Name> {
+        self.wanted
     }
 
     pub(crate) fn limit_recursion(&mut self, max_rec_depth: u32) {
@@ -1510,7 +1566,7 @@ impl<'a> Engine<'a> {
     }
 
     /// The term storage and the store, handed back to their owner.
-    pub fn into_parts(self) -> (Terms, Store) {
+    pub(crate) fn into_parts(self) -> (Terms, Store) {
         (self.t, self.s)
     }
 
@@ -1525,7 +1581,6 @@ impl<'a> Engine<'a> {
             meta: self.meta,
             env: self.env,
             context: self.context,
-            locals: &self.locals,
             known: &self.known,
         }
     }
@@ -1580,16 +1635,17 @@ impl<'a> Engine<'a> {
             return l;
         }
         if len == 2 {
-            let a = levels[0];
-            let b = levels[1];
-            let key = pack(a, b);
-            if let Some(l) = self.s.list2.get(key) {
+            let key = pack(levels[0], levels[1]);
+            // `u64::MAX` is the table's empty marker: that pair goes through `list_ids`.
+            if key != u64::MAX {
+                if let Some(l) = self.s.list2.get(key) {
+                    return l;
+                }
+                let l = List(id(self.s.lists.len()));
+                self.s.lists.push(levels.into());
+                self.s.list2.insert(key, l);
                 return l;
             }
-            let l = List(id(self.s.lists.len()));
-            self.s.lists.push(levels.into());
-            self.s.list2.insert(key, l);
-            return l;
         }
         if let Some(&l) = self.s.list_ids.get(levels) {
             return l;
@@ -1625,6 +1681,7 @@ impl<'a> Engine<'a> {
     }
 
     fn fresh(&mut self, level: u32, ty: V) -> V {
+        assert!(level < u32::MAX, "binder depth overflow");
         let key = pack(level, ty.0);
         match self.s.vars.probe(key) {
             Probe::Found(v) => v,
@@ -1663,7 +1720,7 @@ impl<'a> Engine<'a> {
         let ps = self.s.spines[prefix_sp as usize];
         let pstart = ps.start as usize;
         let plen = ps.len as usize;
-        let total = plen + extra.len();
+        let total = plen.checked_add(extra.len()).expect("spine length overflow");
         let hash = neu_hash_parts(head, &self.s.spine_args[pstart..pstart + plen], extra);
         let vals = &self.s.vals;
         let spines = &self.s.spines;
@@ -1681,7 +1738,7 @@ impl<'a> Engine<'a> {
                 if s.len as usize != total {
                     return false;
                 }
-                let stored = &spine_args[s.start as usize..(s.start + s.len) as usize];
+                let stored = &spine_args[s.start as usize..s.end()];
                 let prefix = &spine_args[pstart..pstart + plen];
                 stored[..plen] == *prefix && stored[plen..] == *extra
             },
@@ -1694,15 +1751,14 @@ impl<'a> Engine<'a> {
             0
         } else {
             let start = id(self.s.spine_args.len());
+            let len = id(total);
+            assert!(start.checked_add(len).is_some(), "spine argument store exhausted");
             if plen > 0 {
                 self.s.spine_args.extend_from_within(pstart..pstart + plen);
             }
             self.s.spine_args.extend_from_slice(extra);
             let sp = id(self.s.spines.len());
-            self.s.spines.push(Spine {
-                start,
-                len: id(total),
-            });
+            self.s.spines.push(Spine { start, len });
             sp
         };
         let v = self.push(Val::Neutral(head, sp));
@@ -1752,6 +1808,7 @@ impl<'a> Engine<'a> {
             Probe::Vacant(slot) => slot,
         };
         let p = self.s.envs[parent.0 as usize];
+        let len = p.len.checked_add(1).expect("environment length overflow");
         let base_id = if p.frame_start != NONE || p.len == 0 {
             parent
         } else {
@@ -1787,7 +1844,7 @@ impl<'a> Engine<'a> {
             self.s.envs.push(EnvNode {
                 parent,
                 value,
-                len: p.len + 1,
+                len,
                 subst: p.subst,
                 frame_start: start | DENSE_FRAME,
                 base: e,
@@ -1799,7 +1856,7 @@ impl<'a> Engine<'a> {
             self.s.envs.push(EnvNode {
                 parent,
                 value,
-                len: p.len + 1,
+                len,
                 subst: p.subst,
                 frame_start: NONE,
                 base: base_id,
@@ -2317,7 +2374,7 @@ impl<'a> Engine<'a> {
     }
 
     /// A level of the store as a level of the term storage.
-    pub fn export_level(&mut self, l: Level) -> Level {
+    pub(crate) fn export_level(&mut self, l: Level) -> Level {
         let node = match self.s.u.levels[l as usize] {
             Univ::Zero => Univ::Zero,
             Univ::Param(p) => Univ::Param(p),
@@ -2415,16 +2472,23 @@ impl<'a> Engine<'a> {
     /// absent-variable checks remain exact; bypasses quadratic sparse-frame
     /// construction on complete deep `App`/`Let`/`Proj` ladders once loose-variable
     /// bounds are verified.
+    #[cfg(test)]
     #[inline]
     fn fast_key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
+        let meta = self.view().meta(e);
+        self.fast_key_env_with_meta(env, e, meta)
+    }
+
+    #[inline]
+    fn fast_key_env_with_meta(&mut self, env: EnvId, e: Expr, meta: Meta) -> Result<EnvId> {
         use crate::scope_backend::KeySupport;
-        let (support, mask) = self.view().meta(e).key_support();
+        let (support, mask) = meta.key_support();
         match support {
             KeySupport::Closed => Ok(self.view().root_of(env)),
             KeySupport::Masked => self.masked_key(env, mask),
             KeySupport::Sparse => {
                 let node = self.s.envs[env.0 as usize];
-                if self.view().meta(e).loose() > u64::from(node.len) {
+                if meta.loose() > u64::from(node.len) {
                     return Err("loose bound variable".into());
                 }
                 let complete = is_dense_frame(node.frame_start)
@@ -2450,8 +2514,9 @@ impl<'a> Engine<'a> {
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        if self.view().has_free(e) {
-            if self.view().meta(e).short_bound() != 0 {
+        let meta = self.view().meta(e);
+        if meta.free > 0 {
+            if meta.short_bound() != 0 {
                 return self.guarded(|en| en.eval_compound(env, e));
             }
             let root = self.view().root_of(env);
@@ -2463,7 +2528,7 @@ impl<'a> Engine<'a> {
             self.local_eval.insert(key, v);
             return Ok(v);
         }
-        let key = self.fast_key_env(env, e)?;
+        let key = self.fast_key_env_with_meta(env, e, meta)?;
         if key.0 >= self.first_trial_env {
             return self.scoped_eval(key, e);
         }
@@ -2799,7 +2864,7 @@ impl<'a> Engine<'a> {
             && let Kind::Constructor { induct, params, fields } = self.view().decl(c)?.kind
             && induct == n
             && (i as usize) < fields
-            && self.view().spine_len(sp) as usize == params + fields
+            && self.view().spine_len(sp) as usize == add_arity(params, fields)
         {
             // A proposition's proofs all denote the same element, so a
             // constructor application in a structure that can be a proposition
@@ -2918,9 +2983,8 @@ impl<'a> Engine<'a> {
         ))
     }
 
-    /// The list of characters of a string literal, built from the tail; with
-    /// `check`, each prefix is type-checked as it is built.
-    fn string_list(&mut self, s: V, check: bool) -> Result<V> {
+    /// The list of characters of a string literal, built from the tail.
+    fn string_list(&mut self, s: V) -> Result<V> {
         let Val::Str(e) = self.view().val(s) else {
             unreachable!("string_list of a non-string")
         };
@@ -2933,18 +2997,12 @@ impl<'a> Engine<'a> {
         let cons = self.named(cons, &[0]);
         let of_nat = self.named(of_nat, &[]);
         let mut list = self.apply(nil, char_ty)?;
-        if check {
-            self.checked_type(list)?;
-        }
         let cons = self.apply(cons, char_ty)?;
         for c in text.chars().rev() {
             let code = self.nat(BigUint::from(c as u32));
             let ch = self.apply(of_nat, code)?;
             let partial = self.apply(cons, ch)?;
             list = self.apply(partial, list)?;
-            if check {
-                self.checked_type(list)?;
-            }
         }
         Ok(list)
     }
@@ -2955,7 +3013,7 @@ impl<'a> Engine<'a> {
         if !self.string_expansion_supported() {
             return Ok(None);
         }
-        let list = self.string_list(s, false)?;
+        let list = self.string_list(s)?;
         let (.., of_list) = self.string_parts()?;
         let of_list = self.named(of_list, &[]);
         self.apply(of_list, list).map(Some)
@@ -2974,39 +3032,13 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// The type of a string literal: `String`, after checking (in checking
-    /// mode) that its constructor form has type `String`. Under the
-    /// supported schema every constructor form has that type: the schema
-    /// fixes the closed, safe signatures of `String.ofList`, `List.cons`,
-    /// `List.nil` at level 0, `Char.ofNat` and `Char`, and each character
-    /// is `Char.ofNat` of a Nat literal. Other environments check the
-    /// literal's own constructor form.
-    fn string_type(&mut self, s: V, check: bool) -> Result<V> {
-        let string = self.view().known(self.known.string, "String")?;
-        let string = self.named(string, &[]);
-        if !check || self.string_expansion_supported() {
-            return Ok(string);
+    /// The type of a string literal in the canonical package.
+    fn string_type(&mut self) -> Result<V> {
+        if !self.string_expansion_supported() {
+            return Err("string literal requires the canonical String package".into());
         }
-        let Val::Str(e) = self.view().val(s) else {
-            unreachable!("string_type of a non-string")
-        };
-        if self.s.string_types.contains_key(&(e, self.scope)) {
-            return Ok(string);
-        }
-        // Check from the tail outward, so each step finds its tail's type cached.
-        let list = self.string_list(s, true)?;
-        let (.., of_list) = self.string_parts()?;
-        let of_list = self.named(of_list, &[]);
-        let constructor = self.apply(of_list, list)?;
-        let actual = self.checked_type(constructor)?;
-        if !self.conv_types(actual, string)? {
-            return Err(self.diagnostic(DiagnosticKind::ExprTypeMismatch {
-                expr: constructor,
-                expected_type: string,
-            }));
-        }
-        self.s.string_types.insert((e, self.scope), string);
-        Ok(string)
+        let name = self.view().known(self.known.string, "String")?;
+        Ok(self.named(name, &[]))
     }
 
     /// A natural number as a constructor application, for iota reduction.
@@ -3042,7 +3074,7 @@ impl<'a> Engine<'a> {
                 return Ok(Some(BigUint::from(succs)));
             }
             if Some(c) == self.known.nat_succ && self.view().spine_len(sp) == 1 {
-                succs += 1;
+                succs = succs.checked_add(1).expect("nat successor count overflow");
                 let pred = self.view().args(sp)[0];
                 v = self.whnf(pred)?;
                 continue;
@@ -3202,7 +3234,7 @@ impl<'a> Engine<'a> {
             && self.s.vals[v.0 as usize].red == NONE
             && !self.eager
             && self.view().spine_len(sp) == 2
-            && nat_op(self.view().name(n)).is_some()
+            && Op::of(self.view().name(n)).is_some()
         {
             let (a0, a1) = {
                 let args = self.view().args(sp);
@@ -3304,27 +3336,29 @@ impl<'a> Engine<'a> {
     }
 
     /// Binary Nat operations on numerals, computed with big integers when the
-    /// operation's whole defining package is the pinned reference, whenever
-    /// both arguments reduce to numerals (as in Lean's weak head
+    /// store records that the operation's definition satisfies its equation
+    /// schemas (`native::authorized`),
+    /// whenever both arguments reduce to numerals (as in Lean's weak head
     /// normalization; conversion's lazy delta step restricts it, see
     /// `delta_step`).
     fn native_arithmetic(&mut self, n: Name, sp: u32, whnf: bool) -> Result<Option<V>> {
-        if self.view().spine_len(sp) != 2 {
+        if self.native == Native::Off || self.view().spine_len(sp) != 2 {
             return Ok(None);
         }
-        let Some(op) = nat_op(self.view().name(n)) else {
+        let Some(op) = Op::of(self.view().name(n)) else {
             return Ok(None);
         };
-        let authorized = match self.s.native.get(&n) {
-            Some(&yes) => yes,
+        match self.s.native.get(&n) {
+            Some(&true) => {}
+            Some(&false) => return Ok(None),
             None => {
-                let yes = crate::native::authorized(&self.t, self.env, self.context, n);
-                self.s.native.insert(n, yes);
-                yes
+                if self.native == Native::OnDemand {
+                    self.wanted = Some(n);
+                    self.budget.stop();
+                    self.heartbeat()?;
+                }
+                return Ok(None);
             }
-        };
-        if !authorized {
-            return Ok(None);
         }
         let (arg0, arg1) = {
             let args = self.view().args(sp);
@@ -3337,7 +3371,7 @@ impl<'a> Engine<'a> {
         let Some(b) = self.as_nat(arg1)? else {
             return Ok(None);
         };
-        let left = if op == NatOp::Add && b.is_one() && whnf && self.probe.is_none()
+        let left = if op == Op::Add && b.is_one() && whnf && self.probe.is_none()
             && matches!(self.view().val(arg0), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
         {
             self.increment_operand(arg0, n, arg1)?
@@ -3348,8 +3382,8 @@ impl<'a> Engine<'a> {
             return Ok(None);
         };
         let result = match op {
-            NatOp::Beq | NatOp::Ble => {
-                let yes = if op == NatOp::Beq { a == b } else { a <= b };
+            Op::Beq | Op::Ble => {
+                let yes = if op == Op::Beq { a == b } else { a <= b };
                 let k = if yes {
                     self.view().known(self.known.bool_true, "Bool.true")?
                 } else {
@@ -3357,34 +3391,34 @@ impl<'a> Engine<'a> {
                 };
                 return Ok(Some(self.named(k, &[])));
             }
-            NatOp::Add => a + b,
-            NatOp::Sub => {
+            Op::Add => a + b,
+            Op::Sub => {
                 if a >= b {
                     a - b
                 } else {
                     BigUint::zero()
                 }
             }
-            NatOp::Mul => a * b,
-            NatOp::Div => {
+            Op::Mul => a * b,
+            Op::Div => {
                 if b.is_zero() {
                     BigUint::zero()
                 } else {
                     a / b
                 }
             }
-            NatOp::Mod => {
+            Op::Mod => {
                 if b.is_zero() {
                     a
                 } else {
                     a % b
                 }
             }
-            NatOp::Gcd => a.gcd(&b),
-            NatOp::Land => a & b,
-            NatOp::Lor => a | b,
-            NatOp::Xor => a ^ b,
-            NatOp::Pow => {
+            Op::Gcd => a.gcd(&b),
+            Op::Land => a & b,
+            Op::Lor => a | b,
+            Op::Xor => a ^ b,
+            Op::Pow => {
                 let e = native_count(&b, "Nat.pow")?;
                 // `a^e` has at most `bytes(a) * e` bytes; `a <= 1` gives 0 or 1.
                 if a > BigUint::one() && e != 0 && numeral_bytes(&a) > NUMERAL_MAX_BYTES / u64::from(e) {
@@ -3395,7 +3429,7 @@ impl<'a> Engine<'a> {
                 }
                 a.pow(e)
             }
-            NatOp::ShiftLeft => {
+            Op::ShiftLeft => {
                 if a.is_zero() {
                     a
                 } else {
@@ -3409,7 +3443,7 @@ impl<'a> Engine<'a> {
                     a << e
                 }
             }
-            NatOp::ShiftRight => crate::native::shift_right(a, &b),
+            Op::ShiftRight => crate::native::shift_right(a, &b),
         };
         Ok(Some(self.nat(result)))
     }
@@ -3500,7 +3534,7 @@ impl<'a> Engine<'a> {
         if d.params.len() != self.view().levels(levels).len() {
             return Ok(None);
         }
-        let major_index = params + motives + minors + indices;
+        let major_index = add_arity(add_arity(add_arity(params, motives), minors), indices);
         if (self.view().spine_len(sp) as usize) <= major_index {
             return Ok(None);
         }
@@ -3556,7 +3590,7 @@ impl<'a> Engine<'a> {
         };
         if (string_major && ctor_params != 0)
             || fields != rule.nfields
-            || self.view().spine_len(csp) as usize != ctor_params + fields
+            || self.view().spine_len(csp) as usize != add_arity(ctor_params, fields)
         {
             return Ok(None);
         }
@@ -3732,7 +3766,7 @@ impl<'a> Engine<'a> {
             return Ok(major);
         }
         let c = self.constant(ctor, ls);
-        let mut ctor_args = SmallVec::<[V; 16]>::with_capacity(params + fields);
+        let mut ctor_args = SmallVec::<[V; 16]>::with_capacity(add_arity(params, fields));
         ctor_args.extend_from_slice(&self.view().args(sp)[..params]);
         for f in 0..fields {
             let p = self.project(major, induct, f as u32)?;
@@ -3763,11 +3797,15 @@ impl<'a> Engine<'a> {
         self.fields_are_proofs(ty)
     }
 
-    /// Whether every binder of the telescope `ty` has a proposition as its type.
+    /// Whether every binder of the telescope `ty` has a proposition as its type,
+    /// ending in an inductive family application.
     fn fields_are_proofs(&mut self, ty: V) -> Result<bool> {
         let p = self.whnf(ty)?;
         if !self.view().is_pi(p) {
-            return Ok(true);
+            return Ok(matches!(
+                self.view().val(p),
+                Val::Neutral(Head::Const(_, _, Class::Inductive), _)
+            ));
         }
         let dom = self.lam_domain(p)?;
         if !self.is_prop_type(dom)? {
@@ -3974,7 +4012,7 @@ impl<'a> Engine<'a> {
                 let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
-            Val::Str(_) => self.string_type(v, false),
+            Val::Str(_) => self.string_type(),
             Val::Pi(..) | Val::LamType(..) => {
                 let l = self.type_level(v)?;
                 Ok(self.sort(l))
@@ -4097,7 +4135,7 @@ impl<'a> Engine<'a> {
                 en.value_type(v)
             }
             Val::Nat(_) => en.value_type(v),
-            Val::Str(_) => en.string_type(v, true),
+            Val::Str(_) => en.string_type(),
             Val::Lam(dom, env, body) => {
                 let dt = en.infer(true, env, dom)?;
                 en.source_sort_level(dt, env, dom)?;
@@ -4241,13 +4279,30 @@ impl<'a> Engine<'a> {
         if sn != n {
             return Err(self.projection_error(s, n, i, "projection structure name mismatch"));
         }
+        let d = self.view().decl(n)?;
+        if check {
+            if d.unsafe_ && !self.unsafe_ {
+                return Err(format!(
+                    "invalid declaration, it uses unsafe declaration '{}'",
+                    self.view().name(n)
+                )
+                .into());
+            }
+            if d.partial && !self.unsafe_ {
+                return Err(format!(
+                    "invalid declaration, safe declaration must not contain partial declaration '{}'",
+                    self.view().name(n)
+                )
+                .into());
+            }
+        }
         let Kind::Inductive {
             params,
             indices,
             ref ctors,
             result,
             ..
-        } = self.view().decl(n)?.kind
+        } = d.kind
         else {
             return Err(self.projection_error(s, n, i, "projection from non-inductive"));
         };
@@ -4381,14 +4436,12 @@ impl<'a> Engine<'a> {
                 let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
-            Node::Str(_) => {
-                let s = self.literal(e);
-                self.string_type(s, check)
-            }
+            Node::Str(_) => self.string_type(),
             _ => {
                 self.heartbeat()?;
-                let cacheable = !self.view().has_free(e);
-                if !cacheable && check && self.view().meta(e).short_bound() == 0 {
+                let meta = self.view().meta(e);
+                let cacheable = meta.free == 0;
+                if !cacheable && check && meta.short_bound() == 0 {
                     let root = self.view().root_of(env);
                     let key = pack(root.0, e);
                     if let Some(t) = self.local_infer.get(key) {
@@ -4398,7 +4451,6 @@ impl<'a> Engine<'a> {
                     self.local_infer.insert(key, t);
                     return Ok(t);
                 }
-                let meta = self.view().meta(e);
                 let closed = meta.short_bound() == 0;
                 // Safe checks of closed, monomorphic terms can share a scope.
                 // Unsafe checks use their own scope, even for these terms.
@@ -4412,7 +4464,7 @@ impl<'a> Engine<'a> {
                 if !cacheable {
                     return self.guarded(|en| en.infer_compound(check, env, e));
                 }
-                let key = self.fast_key_env(env, e)?;
+                let key = self.fast_key_env_with_meta(env, e, meta)?;
                 if let Some((t, s)) = self.s.infer.get(pack(key.0, e))
                     && (!check || s == scope)
                 {
@@ -5193,7 +5245,7 @@ impl<'a> Engine<'a> {
         }
         let sig = match self.declared_signature(n) {
             Ok(sig) => sig,
-            Err(error) if self.aborted => return Err(error),
+            Err(error) if self.aborted || self.budget.spent() => return Err(error),
             Err(_) => Signature::default(),
         };
         let sig = Signature {
@@ -5414,7 +5466,7 @@ impl<'a> Engine<'a> {
         else {
             return Ok(false);
         };
-        if !self.view().nonrec_structure(induct) || self.view().spine_len(sp) as usize != params + fields {
+        if !self.view().nonrec_structure(induct) || self.view().spine_len(sp) as usize != add_arity(params, fields) {
             return Ok(false);
         }
         let tx = self.value_type(x)?;
@@ -5672,18 +5724,18 @@ impl<'a> Engine<'a> {
     }
 
     /// Whether a store level is definitionally zero.
-    pub fn is_level_zero(&mut self, l: Level) -> bool {
+    pub(crate) fn is_level_zero(&mut self, l: Level) -> bool {
         self.level_eq(l, 0)
     }
 
     /// The value of a term without loose bound variables.
-    pub fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {
+    pub(crate) fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {
         let r = self.eval(ROOT, e);
         diagnostic::verdict(self, r)
     }
 
     /// The type of a term without loose bound variables.
-    pub fn infer_term(&mut self, check: bool, e: Expr) -> crate::check::Result<V> {
+    pub(crate) fn infer_term(&mut self, check: bool, e: Expr) -> crate::check::Result<V> {
         let r = self.infer(check, ROOT, e);
         diagnostic::verdict(self, r)
     }
@@ -5703,32 +5755,32 @@ impl<'a> Engine<'a> {
     }
 
     /// The sort level of a type value.
-    pub fn level_of_sort(&mut self, v: V) -> crate::check::Result<Level> {
+    pub(crate) fn level_of_sort(&mut self, v: V) -> crate::check::Result<Level> {
         let r = self.sort_level(v);
         diagnostic::verdict(self, r)
     }
 
     /// Whether `v` reduces to `Prop`.
-    pub fn is_sort_zero(&mut self, v: V) -> crate::check::Result<bool> {
+    pub(crate) fn is_sort_zero(&mut self, v: V) -> crate::check::Result<bool> {
         let r = self.whnf(v);
         let w = diagnostic::verdict(self, r)?;
         Ok(matches!(self.view().val(w), Val::Sort(l) if self.level_eq(l, 0)))
     }
 
     /// The weak head normal form of a value.
-    pub fn weak_head(&mut self, v: V) -> crate::check::Result<V> {
+    pub(crate) fn weak_head(&mut self, v: V) -> crate::check::Result<V> {
         let r = self.whnf(v);
         diagnostic::verdict(self, r)
     }
 
     /// Whether two types are definitionally equal.
-    pub fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
+    pub(crate) fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
         let r = self.conv_types(x, y);
         diagnostic::verdict(self, r)
     }
 
     /// The term a value denotes.
-    pub fn read_back(&mut self, v: V) -> crate::check::Result<Expr> {
+    pub(crate) fn read_back(&mut self, v: V) -> crate::check::Result<Expr> {
         let r = self.quote(v);
         diagnostic::verdict(self, r)
     }
@@ -5737,6 +5789,58 @@ impl<'a> Engine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An engine over an empty environment.
+    fn engine(environment: &Environment) -> Engine<'_> {
+        Engine::new(
+            Terms::new(),
+            None,
+            None,
+            environment,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        )
+    }
+
+    /// A binder variable's level stays below `u32::MAX`.
+    #[test]
+    #[should_panic(expected = "binder depth overflow")]
+    fn a_binder_variable_past_the_last_level_is_refused() {
+        let environment = Environment::new();
+        let mut en = engine(&environment);
+        let ty = en.sort(0);
+        en.fresh(u32::MAX, ty);
+    }
+
+    #[test]
+    #[should_panic(expected = "declaration arity overflow")]
+    fn arities_do_not_wrap() {
+        add_arity(usize::MAX, 1);
+    }
+
+    /// The level pair packing to the universe table's empty marker interns like any other list.
+    #[test]
+    fn the_maximal_level_pair_interns_once() {
+        let environment = Environment::new();
+        let mut en = engine(&environment);
+        let levels = [u32::MAX, u32::MAX];
+        let list = en.list(&levels);
+        assert_eq!(en.list(&levels), list);
+        assert_eq!(en.view().levels(list), levels);
+        assert_eq!(en.s.list2.len(), 0);
+    }
+
+    /// Local context identities never wrap onto a context whose locals the store still holds.
+    #[test]
+    #[should_panic(expected = "local context overflow")]
+    fn local_contexts_do_not_wrap() {
+        let mut store = Store::default();
+        store.context = u32::MAX;
+        store.new_local_context();
+    }
 
     /// A spent heartbeat budget fails conversion at its first unfolding
     /// (`charge_probe`), and rejects the check even when the check goes on
@@ -5775,13 +5879,14 @@ mod tests {
     #[test]
     fn native_gcd_and_pow_on_two_zeros() {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
-        input.read(include_bytes!("nat_reference/v4.35.0.ndjson").as_slice(), None).unwrap();
+        input.read(include_bytes!("../tests/nat-init-4.35.0.ndjson").as_slice(), None).unwrap();
         let mut engine = Engine::new(
             std::mem::take(&mut input.t), None, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let zero = engine.nat(BigUint::zero());
         for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
             let name = input.env.name_map()[name];
+            assert!(crate::native::authorized(&mut engine.t, &input.env, &crate::synthetic::Context::LIVE, &mut engine.s.native, name));
             let function = engine.named(name, &[]);
             let left = engine.neutral_apply(function, zero);
             let application = engine.neutral_apply(left, zero);
@@ -7149,5 +7254,198 @@ mod tests {
         })
         .unwrap();
         i.flush().unwrap();
+    }
+
+    #[test]
+    fn view_has_free_detects_free_locals_when_engine_locals_are_empty() {
+        let mut t = Terms::new();
+        let env = Environment::new();
+        let f0 = t.node(Node::Free(0));
+        let mut ck = crate::check::Checker::new(
+            t,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+        );
+        assert!(ck.en.view().has_free(f0));
+        assert!(ck.en.eval_term(f0).is_err());
+        assert!(ck.en.infer_term(true, f0).is_err());
+    }
+
+    #[test]
+    fn string_type_refuses_unsafe_partial_or_poly_string_in_every_scope() {
+        for case in 0..3 {
+            for eng_unsafe in [false, true] {
+                let mut t = Terms::new();
+                let mut env = Environment::new();
+                let one = t.succ(0);
+                let type0 = t.node(Node::Sort(one));
+                let u = env.str_name(0, "u");
+                let sname = env.str_name(0, "String");
+                let (params, kind, unsafe_, partial) = match case {
+                    0 => (vec![], Kind::Axiom, true, false),
+                    1 => (
+                        vec![],
+                        Kind::Definition { value: type0, hints: Hints::Opaque },
+                        false,
+                        true,
+                    ),
+                    _ => (vec![u], Kind::Axiom, false, false),
+                };
+                env.insert(Decl {
+                    name: sname,
+                    params,
+                    ty: type0,
+                    kind,
+                    unsafe_,
+                    partial,
+                    identity: None,
+                })
+                .unwrap();
+                let lit = t.node(Node::Str(Arc::new("hi".to_string())));
+                let mut ck = crate::check::Checker::with_safety(
+                    t,
+                    &env,
+                    &crate::synthetic::Context::LIVE,
+                    Store::default(),
+                    vec![],
+                    eng_unsafe,
+                );
+                for check in [false, true] {
+                    let err = ck.en.infer_term(check, lit).unwrap_err();
+                    assert_eq!(err.to_string(), "string literal requires the canonical String package",
+                        "case={case} eng_unsafe={eng_unsafe} check={check}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fields_are_proofs_requires_inductive_head_at_telescope_end() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let prop = t.node(Node::Sort(0));
+        let ax = env.str_name(0, "NonInd");
+        env.insert(Decl {
+            name: ax,
+            params: vec![],
+            ty: prop,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let ind = env.str_name(0, "PropStruct");
+        let ctor = env.str_name(ind, "mk");
+        env.insert(Decl {
+            name: ind,
+            params: vec![],
+            ty: prop,
+            kind: Kind::Inductive {
+                params: 0,
+                indices: 0,
+                ctors: vec![ctor],
+                recursive: false,
+                reflexive: false,
+                nested: 0,
+                all: vec![ind],
+                result: 0,
+                index: 0,
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let ax_e = t.constant(ax, &[]);
+        let ind_e = t.constant(ind, &[]);
+        let bad_tele = t.node(Node::Pi(ax_e, ax_e));
+        let bad_sort = t.node(Node::Pi(ax_e, prop));
+        let good_tele = t.node(Node::Pi(ax_e, ind_e));
+        let mut ck = crate::check::Checker::new(
+            t,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+        );
+        let v_bad_tele = ck.en.eval_term(bad_tele).unwrap();
+        let v_bad_sort = ck.en.eval_term(bad_sort).unwrap();
+        let v_good_tele = ck.en.eval_term(good_tele).unwrap();
+        assert!(matches!(ck.en.fields_are_proofs(v_bad_tele), Ok(false)));
+        assert!(matches!(ck.en.fields_are_proofs(v_bad_sort), Ok(false)));
+        assert!(matches!(ck.en.fields_are_proofs(v_good_tele), Ok(true)));
+    }
+
+    #[test]
+    fn projection_type_rejects_unsafe_or_partial_owner_in_safe_scope() {
+        for (owner_unsafe, owner_partial) in [(true, false), (false, true)] {
+            for eng_unsafe in [false, true] {
+                let mut t = Terms::new();
+                let mut env = Environment::new();
+                let one = t.succ(0);
+                let type0 = t.node(Node::Sort(one));
+                let ind = env.str_name(0, "BadStruct");
+                let ctor = env.str_name(ind, "mk");
+                let x = env.str_name(0, "x");
+                env.insert(Decl {
+                    name: ind,
+                    params: vec![],
+                    ty: type0,
+                    kind: Kind::Inductive {
+                        params: 0,
+                        indices: 0,
+                        ctors: vec![ctor],
+                        recursive: false,
+                        reflexive: false,
+                        nested: 0,
+                        all: vec![ind],
+                        result: one,
+                        index: 0,
+                    },
+                    unsafe_: owner_unsafe,
+                    partial: owner_partial,
+                    identity: None,
+                })
+                .unwrap();
+                let ind_e = t.constant(ind, &[]);
+                let ctor_ty = t.node(Node::Pi(type0, ind_e));
+                env.insert(Decl {
+                    name: ctor,
+                    params: vec![],
+                    ty: ctor_ty,
+                    kind: Kind::Constructor { induct: ind, params: 0, fields: 1 },
+                    unsafe_: owner_unsafe,
+                    partial: owner_partial,
+                    identity: None,
+                })
+                .unwrap();
+                env.insert(Decl {
+                    name: x,
+                    params: vec![],
+                    ty: ind_e,
+                    kind: Kind::Axiom,
+                    unsafe_: false,
+                    partial: false,
+                    identity: None,
+                })
+                .unwrap();
+                let x_e = t.constant(x, &[]);
+                let mut ck = crate::check::Checker::with_safety(
+                    t,
+                    &env,
+                    &crate::synthetic::Context::LIVE,
+                    Store::default(),
+                    vec![],
+                    eng_unsafe,
+                );
+                let sv = ck.en.eval_term(x_e).unwrap();
+                let stv = ck.en.eval_term(ind_e).unwrap();
+                let res = ck.en.projection_type(sv, stv, ind, 0, true);
+                assert_eq!(res.is_ok(), eng_unsafe);
+            }
+        }
     }
 }

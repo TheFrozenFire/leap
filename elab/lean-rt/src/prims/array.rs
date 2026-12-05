@@ -1,70 +1,20 @@
-//! `Array`: `lean.h`'s array functions. Updates are in place when the array is unshared.
+//! `Array`: `lean.h`'s array functions, over the typed array container (`containers.rs`). Updates are in place when
+//! the array is unshared.
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::typed::{Erased, Lent};
-use crate::view::Array;
+use crate::view::{Array, List};
 
-/// `Array.binSearchAux` on inclusive bounds, returning the borrowed entry selected by Lean's midpoint order.
-pub unsafe fn bin_search(a: O, mut lo: usize, mut hi: usize, mut compare: impl FnMut(O) -> std::cmp::Ordering) -> Option<O> {
-    loop {
-        let mid = lo + (hi - lo) / 2;
-        let entry = unsafe { array_get(a, mid) };
-        match compare(entry) {
-            std::cmp::Ordering::Less => {
-                if mid == hi { return None; }
-                lo = mid + 1;
-            }
-            std::cmp::Ordering::Greater => {
-                if mid == lo { return None; }
-                hi = mid - 1;
-            }
-            std::cmp::Ordering::Equal => return Some(entry),
-        }
-    }
-}
-
-/// `a` unshared with room for `extra` more elements (consumes `a`).
-pub unsafe fn exclusive(a: O, extra: usize) -> O {
-    unsafe {
-        let n = array_size(a);
-        if is_exclusive(a) {
-            if array_cap(a) >= n + extra {
-                return a;
-            }
-            // Move the elements into a larger cell.
-            let r = alloc_array(n, (n + extra).max(2 * n + 1));
-            carry_linear_mark(a, r);
-            std::ptr::copy_nonoverlapping(array_data(a), array_data(r), n);
-            set_array_size(a, 0);
-            free_cell(a);
-            return r;
-        }
-        check_linear(a, "array marked by `Array.markLinear`");
-        let r = copy_array(a, if extra == 0 { n } else { (n + extra).max(2 * n + 1) });
-        dec(a);
-        r
-    }
-}
-
-/// `a` unshared (consumed), as [`exclusive`] with no room added.
-pub fn unshared(a: Obj) -> Obj {
-    unsafe { Obj::from_raw(exclusive(a.into_raw(), 0)) }
-}
-
+/// An array of the raw objects `v`, whose references it takes over.
 pub fn mk_array(v: &[O]) -> O {
-    unsafe {
-        let r = alloc_array(v.len(), v.len());
-        for (i, x) in v.iter().enumerate() {
-            *array_data(r).add(i) = *x;
-        }
-        r
-    }
+    // SAFETY: the caller hands over one reference to each object of `v`.
+    Obj::<Array<Any>>::array_of(v.iter().map(|&o| unsafe { Obj::from_raw(o) })).into_raw()
 }
 
 crate::prim! {
     /// `Array.mkEmpty`/`Array.emptyWithCapacity {α} (c : @& Nat)`.
-    pub(crate) fn a_empty(rt, _t: Erased, c: Ref) -> Obj {
-        Ok(unsafe { Obj::from_raw(alloc_array(0, c.index().min(1 << 24))) })
+    pub(crate) fn a_empty(rt, _t: Erased, c: Ref) -> Obj<Array<Any>> {
+        Ok(Obj::<Array<Any>>::empty_with_capacity(c.index().min(1 << 24)))
     }
 }
 crate::prim! {
@@ -121,216 +71,75 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn a_push(rt, _t: Erased, a: Obj, v: Obj) -> Obj {
-        Ok(push(a, v))
-    }
-}
-/// `a` with `v` appended (both consumed).
-pub fn push(a: Obj, v: Obj) -> Obj {
-    unsafe {
-        let r = exclusive(a.into_raw(), 1);
-        let n = array_size(r);
-        *array_data(r).add(n) = v.into_raw();
-        set_array_size(r, n + 1);
-        Obj::from_raw(r)
-    }
-}
-/// `Array.insertIdx`: insert `v` at `i`, moving the suffix right (both consumed).
-pub fn insert_core(arr: Obj, i: usize, v: Obj) -> Obj {
-    assert!(i <= arr.borrow().array_size(), "an insertion index of the array");
-    unsafe {
-        let r = exclusive(arr.into_raw(), 1);
-        let n = array_size(r);
-        let data = array_data(r);
-        if i < n { std::ptr::copy(data.add(i), data.add(i + 1), n - i); }
-        *data.add(i) = v.into_raw();
-        set_array_size(r, n + 1);
-        Obj::from_raw(r)
-    }
-}
-/// `Array.eraseIdx`: remove element `i` and hand its reference to the caller (consumes `arr`).
-pub fn remove_core(arr: Obj, i: usize) -> (Obj, Obj) {
-    assert!(i < arr.borrow().array_size(), "an element of the array");
-    unsafe {
-        let r = exclusive(arr.into_raw(), 0);
-        let n = array_size(r);
-        let data = array_data(r);
-        let value = *data.add(i);
-        if i + 1 < n { std::ptr::copy(data.add(i + 1), data.add(i), n - i - 1); }
-        *data.add(n - 1) = bx(0);
-        set_array_size(r, n - 1);
-        (Obj::from_raw(r), Obj::from_raw(value))
-    }
-}
-/// `arr` with element `i` replaced by `v` (all consumed), or as it is when out of bounds.
-pub fn set_core(arr: Obj, i: usize, v: Obj) -> Obj {
-    if i >= arr.borrow().array_size() {
-        return arr;
-    }
-    unsafe {
-        let r = exclusive(arr.into_raw(), 0);
-        let p = array_data(r).add(i);
-        dec(*p);
-        *p = v.into_raw();
-        Obj::from_raw(r)
+    pub(crate) fn a_push(rt, _t: Erased, a: Obj<Array<Any>>, v: Obj) -> Obj<Array<Any>> {
+        Ok(a.push(v))
     }
 }
 crate::prim! {
     /// `Array.set (xs) (i : @& Nat) (v) (h)`.
-    pub(crate) fn a_fset(rt, _t: Erased, arr: Obj, i: Ref, v: Obj, _h: Erased) -> Obj {
-        Ok(set_core(arr, i.index(), v))
+    pub(crate) fn a_fset(rt, _t: Erased, arr: Obj<Array<Any>>, i: Ref, v: Obj, _h: Erased) -> Obj<Array<Any>> {
+        Ok(arr.set(i.index(), v))
     }
 }
 crate::prim! {
     /// `Array.set! (xs) (i : @& Nat) (v)`.
-    pub(crate) fn a_set(rt, _t: Erased, arr: Obj, i: Ref, v: Obj) -> Obj {
-        if i.index() >= arr.borrow().array_size() {
+    pub(crate) fn a_set(rt, _t: Erased, arr: Obj<Array<Any>>, i: Ref, v: Obj) -> Obj<Array<Any>> {
+        if i.index() >= arr.borrow().len() {
             super::io::eprintln(rt, OUT_OF_BOUNDS)?;
         }
-        Ok(set_core(arr, i.index(), v))
+        Ok(arr.set(i.index(), v))
     }
 }
 crate::prim! {
-    pub(crate) fn a_uset(rt, _t: Erased, arr: Obj, i: usize, v: Obj, _h: Erased) -> Obj {
-        Ok(set_core(arr, i, v))
+    pub(crate) fn a_uset(rt, _t: Erased, arr: Obj<Array<Any>>, i: usize, v: Obj, _h: Erased) -> Obj<Array<Any>> {
+        Ok(arr.set(i, v))
     }
 }
 crate::prim! {
-    pub(crate) fn a_pop(rt, _t: Erased, x: Obj) -> Obj {
-        if x.borrow().array_size() == 0 {
-            return Ok(x);
-        }
-        unsafe {
-            let r = exclusive(x.into_raw(), 0);
-            let n = array_size(r) - 1;
-            dec(array_get(r, n));
-            set_array_size(r, n);
-            Ok(Obj::from_raw(r))
-        }
-    }
-}
-pub fn swap_core(arr: O, i: usize, j: usize) -> O {
-    unsafe {
-        let n = array_size(arr);
-        if i >= n || j >= n {
-            return arr;
-        }
-        let r = exclusive(arr, 0);
-        std::ptr::swap(array_data(r).add(i), array_data(r).add(j));
-        r
+    pub(crate) fn a_pop(rt, _t: Erased, x: Obj<Array<Any>>) -> Obj<Array<Any>> {
+        Ok(x.pop())
     }
 }
 crate::prim! {
     /// `Array.swap (xs) (i j : @& Nat) (hi) (hj)`.
-    pub(crate) fn a_fswap(rt, _t: Erased, arr: Obj, i: Ref, j: Ref, _hi: Erased, _hj: Erased) -> Obj {
-        Ok(unsafe { Obj::from_raw(swap_core(arr.into_raw(), i.index(), j.index())) })
+    pub(crate) fn a_fswap(rt, _t: Erased, arr: Obj<Array<Any>>, i: Ref, j: Ref, _hi: Erased, _hj: Erased) -> Obj<Array<Any>> {
+        Ok(arr.swap(i.index(), j.index()))
     }
 }
 crate::prim! {
     /// `Array.swapIfInBounds (xs) (i j : @& Nat)`.
-    pub(crate) fn a_swap(rt, _t: Erased, arr: Obj, i: Ref, j: Ref) -> Obj {
-        Ok(unsafe { Obj::from_raw(swap_core(arr.into_raw(), i.index(), j.index())) })
+    pub(crate) fn a_swap(rt, _t: Erased, arr: Obj<Array<Any>>, i: Ref, j: Ref) -> Obj<Array<Any>> {
+        Ok(arr.swap(i.index(), j.index()))
     }
 }
 crate::prim! {
     /// `Array.toList` consumes the array.
-    pub(crate) fn a_to_list(rt, _t: Erased, x: Obj) -> Obj {
-        let x = x.borrow();
-        let mut l = Obj::scalar(0);
-        for i in (0..x.array_size()).rev() {
-            unsafe {
-                let c = alloc_ctor(1, 2, 0);
-                ctor_set(c, 0, x.array_get(i).to_owned().into_raw());
-                ctor_set(c, 1, l.into_raw());
-                l = Obj::from_raw(c);
-            }
-        }
-        Ok(l)
+    pub(crate) fn a_to_list(rt, _t: Erased, x: Obj<Array<Any>>) -> Obj<List<Any>> {
+        Ok(Obj::list_of(x.borrow().iter().map(Ref::to_owned)))
     }
 }
 crate::prim! {
     /// `Array.mk` consumes the list.
-    pub(crate) fn a_mk(rt, _t: Erased, l: Obj) -> Obj {
-        let mut v = Vec::new();
-        let mut c = l.borrow();
-        while !c.is_scalar() {
-            v.push(c.field(0).to_owned().into_raw());
-            c = c.field(1);
-        }
-        Ok(unsafe { Obj::from_raw(mk_array(&v)) })
+    pub(crate) fn a_mk(rt, _t: Erased, l: Obj<List<Any>>) -> Obj<Array<Any>> {
+        let v: Vec<Obj> = l.borrow().iter().map(Ref::to_owned).collect();
+        Ok(Obj::array_of(v.into_iter()))
     }
 }
 crate::prim! {
     /// `Array.replicate n v` consumes both.
-    pub(crate) fn a_replicate(rt, _t: Erased, n: Obj, v: Obj) -> Obj {
-        let n = n.borrow().index();
-        unsafe {
-            let r = alloc_array(n, n);
-            for i in 0..n {
-                *array_data(r).add(i) = v.clone().into_raw();
-            }
-            Ok(Obj::from_raw(r))
-        }
+    pub(crate) fn a_replicate(rt, _t: Erased, n: Obj, v: Obj) -> Obj<Array<Any>> {
+        Ok(Obj::replicate(n.borrow().index(), v))
     }
 }
 crate::prim! {
     /// `Array.propagateMark (xs : @& Array α) (ys : Array β)`: `ys`, marked linear when `xs` is.
-    pub(crate) fn a_propagate_mark(rt, _a: Erased, _b: Erased, xs: Ref, ys: Obj) -> Obj {
-        if !unsafe { is_marked_linear(xs.raw()) } {
-            return Ok(ys);
-        }
-        Ok(unsafe { Obj::from_raw(super::string::mark_linear(ys.into_raw(), exclusive)) })
+    pub(crate) fn a_propagate_mark(rt, _a: Erased, _b: Erased, xs: Ref<Array<Any>>, ys: Obj<Array<Any>>) -> Obj<Array<Any>> {
+        Ok(ys.propagate_mark(xs))
     }
 }
 crate::prim! {
     /// `Array.markLinear (xs : Array α)`.
-    pub(crate) fn a_mark_linear(rt, _a: Erased, xs: Obj) -> Obj {
-        Ok(unsafe { Obj::from_raw(super::string::mark_linear(xs.into_raw(), exclusive)) })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::view::Array;
-
-    #[test]
-    fn insert_remove_moves_shared_elements_once() {
-        let first = Obj::ctor(0, [Obj::scalar(1)], 0);
-        let last = Obj::ctor(0, [Obj::scalar(2)], 0);
-        let array = Obj::<Array<Any>>::array_of([first.clone(), last.clone()].into_iter());
-        let shared = array.clone();
-        let array = array.insert(1, first.clone());
-        assert_eq!(array.borrow().len(), 3);
-        assert_eq!(array.borrow().get(1).unwrap().raw(), first.borrow().raw());
-        assert_eq!(array.borrow().get(2).unwrap().raw(), last.borrow().raw());
-        assert_eq!(unsafe { ref_count(first.borrow().raw()) }, 4);
-        let (array, removed) = array.remove(1);
-        assert_eq!(removed.borrow().raw(), first.borrow().raw());
-        assert_eq!(array.borrow().len(), 2);
-        assert_eq!(array.borrow().get(1).unwrap().raw(), last.borrow().raw());
-        drop((array, removed, shared));
-        assert_eq!(unsafe { ref_count(first.borrow().raw()) }, 1);
-        assert_eq!(unsafe { ref_count(last.borrow().raw()) }, 1);
-    }
-
-    #[test]
-    fn insert_respects_linear_mark() {
-        if std::env::var_os("LEAP_ARRAY_LINEAR_CHILD").is_some() {
-            let array = Obj::<Array<Any>>::array_of([Obj::scalar(1)].into_iter());
-            let marked: Obj<Array<Any>> = unsafe { Obj::from_raw(super::super::string::mark_linear(array.into_raw(), exclusive)).cast() };
-            let shared = marked.clone();
-            let _ = marked.insert(0, Obj::scalar(2));
-            std::hint::black_box(shared);
-            panic!("shared linear array was inserted into");
-        }
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("insert_respects_linear_mark")
-            .env("LEAP_ARRAY_LINEAR_CHILD", "1")
-            .env("LEAN_ABORT_ON_NONLINEAR", "1")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&output.stderr).contains("array marked by `Array.markLinear` was used non-linearly"));
+    pub(crate) fn a_mark_linear(rt, _a: Erased, xs: Obj<Array<Any>>) -> Obj<Array<Any>> {
+        Ok(xs.mark_linear())
     }
 }

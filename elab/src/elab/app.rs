@@ -79,7 +79,7 @@ pub(crate) struct CommandElabSnapshot {
     equation_views: super::predef::EquationViews,
     realized_by: rustc_hash::FxHashMap<Name, super::Realization>,
     realized_consts: rustc_hash::FxHashSet<Name>,
-    realizations_enabled: rustc_hash::FxHashSet<Name>,
+    realizations_enabled: rustc_hash::FxHashMap<Name, usize>,
     held_realizations: rustc_hash::FxHashMap<Name, super::HeldRealization>,
     realized_for: rustc_hash::FxHashMap<Name, Vec<(Option<usize>, super::RealizationOwner)>>,
     realization_owners_generation: u64,
@@ -917,7 +917,7 @@ impl<C: Core> Elab<C> {
         let n = id.ident_name().unwrap();
         // `resolveName`'s `CompletionInfo.id`.
         if self.info.enabled {
-            self.push_info_leaf(super::info_tree::Info::IdCompletion { stx: id.clone(), id: n, lctx: self.m.lctx(), expected });
+            self.push_info_leaf(super::info_tree::Info::IdCompletion { stx: id.clone(), id: n, dangling: false, lctx: self.m.lctx(), expected });
         }
         let cands = match self.resolve_name_cands(n, id.pre(), us) {
             Ok(c) if c.is_empty() => {

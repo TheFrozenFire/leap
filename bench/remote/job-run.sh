@@ -31,7 +31,8 @@ else
   (cd "$cwd" && exec "$J/remote/remote-run" "${argv[@]}") > "$J/out" 2> "$J/err" || status=$?
 fi
 date +%s > "$J/ended"
-if [ -e "$J/cancelled" ]; then
+# A command that completed (exit 0) is done even when a cancel came after it: a landing that pushed has landed.
+if [ -e "$J/cancelled" ] && [ "$status" != 0 ]; then
   state=cancelled
 else
   echo "$status" > "$J/exit.tmp" && mv "$J/exit.tmp" "$J/exit"

@@ -282,7 +282,7 @@ impl<C: Core> Elab<C> {
 
     fn monad_app(&mut self, ctx: &DoCtx<C>, a: Expr) -> R<Expr> {
         if ctx.ops.is_some() {
-            return self.lean_do_op(ctx, "Leap.runDoMonadApp", &[a]);
+            return self.lean_do_op(ctx, crate::elab::lean_meta::DoOp::MonadApp(a));
         }
         Ok(self.m.st().app(ctx.mi.m, a))
     }
@@ -330,7 +330,7 @@ impl<C: Core> Elab<C> {
     /// `pure (α := α) e` (`DoOps.default.mkPureApp`).
     fn mk_pure_app(&mut self, ctx: &DoCtx<C>, a: Expr, e: Expr) -> R<Expr> {
         if ctx.ops.is_some() {
-            return self.lean_do_op(ctx, "Leap.runDoPure", &[a, e]);
+            return self.lean_do_op(ctx, crate::elab::lean_meta::DoOp::Pure(a, e));
         }
         let MonadInfo { m, u, v } = ctx.mi;
         if ctx.liveness == CodeLiveness::DeadSyntactically {
@@ -350,7 +350,7 @@ impl<C: Core> Elab<C> {
     /// `bind (α := α) (β := β) e k` (`DoOps.default.mkBindApp`).
     fn mk_bind_app(&mut self, ctx: &DoCtx<C>, a: Expr, b: Expr, e: Expr, k: Expr) -> R<Expr> {
         if ctx.ops.is_some() {
-            return self.lean_do_op(ctx, "Leap.runDoBind", &[a, b, e, k]);
+            return self.lean_do_op(ctx, crate::elab::lean_meta::DoOp::Bind(a, b, e, k));
         }
         let MonadInfo { m, u, v } = ctx.mi;
         let l = self.m.st().lv.succ(u);
@@ -1145,7 +1145,17 @@ mod tests {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             crate::elab::lean_meta::set_imports(&["Lean".into()]);
             let snapshot = std::env::var("LEAP_TEST_SNAPSHOT").expect("an imported declaration snapshot");
-            let mut el = Elab::new(crate::load(&snapshot));
+            let mut m = crate::load(&snapshot);
+            m.modules = Some(crate::modules::Modules::load(std::path::Path::new(&snapshot), &mut m.st.names, &m.env));
+            let mut el = Elab::new(m);
+            // Elaborate as a module of the snapshot whose closure has the `doElem` parsers: without a module, Lean code
+            // sees the entries of every module the meta layer loaded, `Std.Time.Notation`'s too, whose constants a
+            // project's snapshot need not have.
+            let module = el.m.n("Lean.Elab.Do");
+            el.m.enter_module(module);
+            let (view, order) = (el.m.module_view(), el.m.module_import_order());
+            crate::elab::lean_meta::enter_module(&el, &view, &order);
+            el.module = module;
             assert!(el.parser_view.is_none());
             let do_expr = Syntax::node(el.k.do_expr, vec![Syntax::ident(el.m.n("act"))]);
             let term = Syntax::ident(el.m.n("act"));

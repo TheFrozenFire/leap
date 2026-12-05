@@ -12,7 +12,7 @@ use crate::{
         artifact::{Digest, decode_bootstrap_registry, encode_bootstrap_registry},
     },
     scope_backend::{Meta, Storage, TermHints},
-    storage::{Base, Map, StableHash, table},
+    storage::{Base, Decoder, Map, StableHash, table},
     term::{Node, Terms, Univ, Universes, level_record},
 };
 use num_bigint::BigUint;
@@ -88,7 +88,7 @@ pub fn create(export: &Path) -> io::Result<PathBuf> {
 
 /// Write a quiescent reader's state as a trusted base. Export indices and all
 /// evaluation/substitution caches are excluded from the format.
-pub fn write(input: &Input, export: &Path) -> io::Result<()> {
+pub(crate) fn write(input: &Input, export: &Path) -> io::Result<()> {
     input.ensure_quiescent()?;
     let source = flat::identity(export)?;
     let destination = path(export);
@@ -143,18 +143,18 @@ impl Drop for Staged<'_> {
 
 /// The bytes of a base file, for [`load_mapped`]: an 8-byte aligned mapping
 /// of the file at [`path`] that does not change while the input lives.
-pub type Backing = flat::Backing;
+pub(crate) type Backing = flat::Backing;
 
-/// Load an existing base with fresh NDJSON indices (only anonymous name and
-/// zero universe are predefined). This never reads or parses the export body.
-/// The base file is copied into the heap; see [`load_mapped`].
-pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
+/// [`load_mapped`] from a heap copy of the base file, for tests.
+#[cfg(test)]
+pub(crate) fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     from_export_image(Image::read(&path(export), flat::identity(export)?)?, threads)
 }
 
-/// [`load`] from the caller's mapping of the base file at [`path`]: the term,
-/// level, name and declaration records stay in the mapping and are decoded
-/// when touched. The display-name index shares the same backing.
+/// Load an existing base with fresh NDJSON indices from the caller's mapping of
+/// the base file at [`path`]: the term, level, name and declaration records stay
+/// in the mapping and are decoded when touched. The display-name index shares
+/// the same backing. This never reads or parses the export body.
 pub fn load_mapped(export: &Path, backing: Backing, threads: NonZeroUsize) -> io::Result<Input> {
     from_export_image(Image::load(backing, flat::identity(export)?)?, threads)
 }
@@ -163,7 +163,9 @@ fn from_export_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Inp
     if !image.bootstrap().is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "expected an export base"));
     }
-    from_image(image, threads)
+    let input = from_image(image, threads)?;
+    input.check_quotient_members().map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    Ok(input)
 }
 
 const BOOTSTRAP_SOURCE: (u64, u64) = (0, 0);
@@ -194,6 +196,7 @@ pub fn load_bootstrap_mapped(
     let image = Image::load(backing, BOOTSTRAP_SOURCE)?;
     let mut input = from_image(image.clone(), threads)?;
     decode_bootstrap_registry(&mut input, &image, sections, toolchain)
+        .and_then(|()| input.check_quotient_members())
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     Ok(input)
 }
@@ -230,6 +233,9 @@ pub struct Frozen {
     decls: Map<crate::term::Name, Arc<Decl>>,
     views: crate::parse::FrozenViews,
     count: usize,
+    /// The native verdicts of the operations the view resolves, and the engine-known names they were checked with
+    /// (`native`).
+    verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<crate::term::Name, bool>),
 }
 
 /// Freeze `input`, which must be quiescent ([`Input::ensure_quiescent`]) and not an import root's, and which no fork
@@ -244,6 +250,21 @@ fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Er
     if let Err(error) = input.ensure_quiescent() {
         return Err((error, input));
     }
+    if input.in_module() {
+        return Err((io::Error::other("freezing an input inside a module"), input));
+    }
+    // Every refusal before anything is sealed: a refused input keeps its rewind floor.
+    let t = &input.t;
+    if t.scope.nodes.leased() || t.scope.meta.leased() || t.u.levels.leased() || t.u.map.leased() || input.env.held() {
+        return Err((io::Error::other("freezing an input that a fork or a checking family holds"), input));
+    }
+    // The native verdicts of the operations the view resolves, those the input's stores hold and the rest checked
+    // now, for every input thawed from the base to start with.
+    let context = input.context();
+    let known = context.known();
+    let mut verdicts = input.pooled_verdicts(known);
+    let operations = input.visible_operations();
+    crate::native::record(&mut input.t, &input.env, &context, &mut verdicts, &operations);
     let held = || io::Error::other("freezing an input that a fork or a checking family holds");
     let Some(nodes) = input.t.scope.nodes.seal_shared() else { return Err((held(), input)) };
     let Some(meta) = input.t.scope.meta.seal_shared() else { return Err((held(), input)) };
@@ -267,7 +288,10 @@ fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Er
         decls,
         views,
         count: input.count,
+        verdicts: (known, verdicts),
     };
+    // The input's own handles are gone before the caches are weighed: only other inputs' readers count.
+    drop(input);
     // Nothing is evicted from a cache other inputs read: past the budget, the new base reads its image through
     // fresh caches, and the old ones end with the inputs reading them.
     if frozen.shared_page_bytes() > budget {
@@ -326,25 +350,18 @@ pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
     );
     input.count = base.count;
     input.thaw_views(&base.views);
+    input.base_verdicts = base.verdicts.clone();
     input
 }
 
-/// An import root's input over `base` ([`thaw`], as [`load_bootstrap_mapped_root`] loads a root's).
-pub fn thaw_root(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
-    thaw(base, threads).into_root()
-}
 
 fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
-    let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
-    let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));
+    let nodes = Arena::from_base(base::<_, Nodes>(image.clone(), image.records(NODES)));
+    let meta = Arena::from_base(base::<_, Metas>(image.clone(), image.records(META)));
     let hints = crate::hint_index::HintIndex::new(image.clone());
-    let levels = Arena::from_base(base(
-        image.clone(),
-        image.records(LEVELS),
-        decode_level,
-    ));
+    let levels = Arena::from_base(base::<_, Levels>(image.clone(), image.records(LEVELS)));
     let level_map = Map::from_mapped_hash(
-        base(image.clone(), image.records(LEVELS), decode_level_entry),
+        base::<_, LevelEntries>(image.clone(), image.records(LEVELS)),
         crate::storage::packed::HashSlots::new(&image, LEVEL_TABLE),
     );
     let mut terms = Terms::new();
@@ -361,23 +378,19 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         levels,
         map: Interner::from_base(level_map),
     };
-    let names = Arena::from_base(base(
-        image.clone(),
-        image.records(NAMES),
-        decode_display,
-    ));
-    let name_keys = Arena::from_base(base(image.clone(), image.records(NAMES), decode_name));
+    let names = Arena::from_base(base::<_, Displays>(image.clone(), image.records(NAMES)));
+    let name_keys = Arena::from_base(base::<_, NameKeys>(image.clone(), image.records(NAMES)));
     let name_map = Map::from_mapped_hash(
-        base(image.clone(), image.records(NAMES), decode_display_entry),
+        base::<_, DisplayEntries>(image.clone(), image.records(NAMES)),
         crate::storage::packed::HashSlots::new(&image, DISPLAY_TABLE),
     );
     let name_intern = Map::from_mapped_hash(
-        base(image.clone(), image.records(NAMES), decode_name_entry),
+        base::<_, NameEntries>(image.clone(), image.records(NAMES)),
         crate::storage::packed::HashSlots::new(&image, NAME_TABLE),
     );
-    let decls = Map::from_dense(
-        base(image.clone(), image.records(DECLS), decode_decl_entry),
-        image.index(DECL_INDEX),
+    let decls = Map::from_mapped_dense(
+        base::<_, DeclEntries>(image.clone(), image.records(DECLS)),
+        crate::storage::packed::DenseIndex::new(&image, DECL_INDEX),
     );
     let mut input = Input::new(threads);
     input.t = terms;
@@ -386,8 +399,36 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     Ok(input)
 }
 
-fn base<T: pages::Footprint>(image: Arc<Image>, len: usize, decode: fn(&Image, usize) -> T) -> Base<T> {
-    Base::from_packed(len, crate::storage::packed::Pages::new(image, len, decode, pages::decoded_bytes::<T>))
+/// The `len` records of `image` that `D` decodes, as a base.
+fn base<T, D: Decoder<T>>(image: Arc<Image>, len: usize) -> Base<T> {
+    Base::from_packed(len, crate::storage::page_cache::Pages::new::<D>(image, len))
+}
+
+/// One page-cache decoder per base `from_image` makes: `Site` decodes records of type `T` with `decode` and
+/// charges their footprint.
+macro_rules! decoders {
+    ($($site:ident: $t:ty = $decode:ident;)*) => {$(
+        struct $site;
+        impl Decoder<$t> for $site {
+            fn decode(image: &Image, i: usize) -> $t {
+                $decode(image, i)
+            }
+            fn decoded_bytes(page: &[$t]) -> usize {
+                pages::decoded_bytes(page)
+            }
+        }
+    )*};
+}
+decoders! {
+    Nodes: Node = decode_node;
+    Metas: Meta = decode_meta;
+    Levels: Univ = decode_level;
+    LevelEntries: (Univ, u32) = decode_level_entry;
+    Displays: Arc<str> = decode_display;
+    NameKeys: NameKey = decode_name;
+    DisplayEntries: (Arc<str>, u32) = decode_display_entry;
+    NameEntries: (NameKey, u32) = decode_name_entry;
+    DeclEntries: (u32, Arc<Decl>) = decode_decl_entry;
 }
 
 fn record(image: &Image, section: usize, width: usize, i: usize) -> &[u32] {
@@ -404,10 +445,21 @@ fn bytes(image: &Image, lo: u32, hi: u32, len: u32) -> &[u8] {
 fn words(image: &Image, offset: u32, len: u32) -> &[u32] {
     &image.u32s(WORDS)[offset as usize..offset as usize + len as usize]
 }
+const NODE_ESC_BIT: u32 = 1 << 31;
+const META_ESC_BIT: u32 = 1 << 31;
+const META_POLY_BIT: u32 = 1 << 30;
+const META_MASK_BITS: u32 = (1 << 30) - 1;
+
 fn decode_node(image: &Image, i: usize) -> Node {
-    let r = record(image, NODES, 5, i);
-    let (a, b, c) = (r[1], r[2], r[3]);
-    match r[0] {
+    let r = record(image, NODES, 3, i);
+    let (tag, a, b, c) = if r[0] & NODE_ESC_BIT == 0 {
+        (r[0], r[1], r[2], 0)
+    } else {
+        assert_eq!(r[2], 0, "invalid escaped base node padding");
+        let e = record(image, NODES_ESC, 3, r[1] as usize);
+        (r[0] & !NODE_ESC_BIT, e[0], e[1], e[2])
+    };
+    match tag {
         0 => Node::Bound(a),
         1 => Node::Free(a),
         2 => Node::Sort(a),
@@ -425,9 +477,18 @@ fn decode_node(image: &Image, i: usize) -> Node {
     }
 }
 fn decode_meta(image: &Image, i: usize) -> Meta {
-    let m = &image.u64s(META)[i * 3..i * 3 + 3];
-    assert!(m[2] >> 33 == 0, "invalid metadata flags");
-    Meta::new(m[0], m[1], m[2] as u32, m[2] >> 32 != 0)
+    let w = image.u32s(META)[i];
+    if w & META_ESC_BIT == 0 {
+        let mask = (w & META_MASK_BITS) as u64;
+        let loose = (64 - mask.leading_zeros()) as u64;
+        Meta::new(loose, mask, 0, w & META_POLY_BIT != 0)
+    } else {
+        let idx = (w & !META_ESC_BIT) as usize;
+        let start = idx.checked_mul(3).expect("meta escape offset overflow");
+        let m = &image.u64s(META_ESC)[start..start + 3];
+        assert!(m[2] >> 33 == 0, "invalid metadata flags");
+        Meta::new(m[0], m[1], m[2] as u32, m[2] >> 32 != 0)
+    }
 }
 fn decode_level(image: &Image, i: usize) -> Univ {
     let r = record(image, LEVELS, 3, i);
@@ -567,6 +628,8 @@ fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
 }
 
 struct Pools {
+    words_base: u32,
+    bytes_base: u64,
     words: Vec<u32>,
     bytes: Vec<u8>,
 }
@@ -574,77 +637,354 @@ fn narrow(n: usize) -> u32 {
     u32::try_from(n).expect("snapshot exceeds u32 representation")
 }
 impl Pools {
+    fn new(words_base: u32, bytes_base: u64) -> Self {
+        Self { words_base, bytes_base, words: Vec::new(), bytes: Vec::new() }
+    }
+    fn words_pos(&self) -> u32 {
+        self.words_base
+            .checked_add(narrow(self.words.len()))
+            .expect("snapshot exceeds u32 representation")
+    }
     fn words(&mut self, words: &[u32]) -> (u32, u32) {
-        let start = narrow(self.words.len());
+        let start = self.words_pos();
         self.words.extend_from_slice(words);
-        narrow(self.words.len());
+        self.words_pos();
         (start, narrow(words.len()))
     }
     fn bytes(&mut self, bytes: &[u8]) -> [u32; 3] {
-        let offset = self.bytes.len() as u64;
+        let offset = self
+            .bytes_base
+            .checked_add(self.bytes.len() as u64)
+            .expect("snapshot bytes overflow");
         self.bytes.extend_from_slice(bytes);
         [offset as u32, (offset >> 32) as u32, narrow(bytes.len())]
     }
 }
+
+/// If every core table of `input` shares one immutable flat image prefix (a loaded base extended with overlays),
+/// return that image so [`encode`] can copy its unchanged prefix sections as bytes without decoding them.
+fn shared_base_image(input: &Input) -> Option<&Arc<Image>> {
+    let (img, n_nodes) = input.t.nodes.image_prefix()?;
+    let (m_img, n_meta) = input.t.meta.image_prefix()?;
+    let (l_img, n_levels) = input.t.u.levels.image_prefix()?;
+    let (nm_img, n_names) = input.env.names().image_prefix()?;
+    let (nk_img, n_name_keys) = input.env.name_keys().image_prefix()?;
+    let (d_img, n_decls) = input.env.decls().image_prefix()?;
+    if Arc::ptr_eq(img, m_img)
+        && Arc::ptr_eq(img, l_img)
+        && Arc::ptr_eq(img, nm_img)
+        && Arc::ptr_eq(img, nk_img)
+        && Arc::ptr_eq(img, d_img)
+        && n_nodes == img.records(NODES)
+        && n_meta == img.records(META)
+        && n_levels == img.records(LEVELS)
+        && n_names == img.records(NAMES)
+        && n_name_keys == img.records(NAMES)
+        && n_decls == img.records(DECLS)
+        && input.t.hints.packed.as_ref().is_some_and(|h| Arc::ptr_eq(h.image(), img))
+    {
+        Some(img)
+    } else {
+        None
+    }
+}
+
+fn encode_decl_record(name: u32, d: &Decl, pool: &mut Pools) -> [u32; 8] {
+    let (ps, nps) = pool.words(&d.params);
+    let (kind, mut payload) = match &d.kind {
+        Kind::Axiom => (0, vec![]),
+        Kind::Opaque => (2, vec![]),
+        Kind::Definition { value, hints } => {
+            let (tag, height) = match hints {
+                Hints::Opaque => (0, 0),
+                Hints::Abbrev => (1, 0),
+                Hints::Regular(h) => (2, *h),
+            };
+            (1, vec![*value, tag, height])
+        }
+        Kind::Inductive {
+            params,
+            indices,
+            ctors,
+            recursive,
+            reflexive,
+            nested,
+            all,
+            result,
+            index,
+        } => {
+            let (cs, ncs) = pool.words(ctors);
+            let (all, nall) = pool.words(all);
+            (
+                3,
+                vec![
+                    narrow(*params),
+                    narrow(*indices),
+                    *recursive as u32,
+                    cs,
+                    ncs,
+                    all,
+                    nall,
+                    *reflexive as u32,
+                    narrow(*nested),
+                    *result,
+                    *index,
+                ],
+            )
+        }
+        Kind::Constructor {
+            induct,
+            params,
+            fields,
+        } => (4, vec![*induct, narrow(*params), narrow(*fields)]),
+        Kind::Recursor {
+            params,
+            indices,
+            motives,
+            minors,
+            rules,
+            k,
+            induct,
+        } => {
+            let offset = pool.words_pos();
+            for rule in rules {
+                pool.words
+                    .extend_from_slice(&[rule.ctor, narrow(rule.nfields), rule.rhs]);
+            }
+            pool.words_pos();
+            (
+                5,
+                vec![
+                    narrow(*params),
+                    narrow(*indices),
+                    narrow(*motives),
+                    narrow(*minors),
+                    *k as u32,
+                    *induct,
+                    offset,
+                    narrow(rules.len()),
+                ],
+            )
+        }
+        Kind::Quot(s) => (6, pool.bytes(s.as_bytes()).to_vec()),
+    };
+    match d.identity.as_deref() {
+        None => payload.push(0),
+        Some(Identity::Body { value, theorem }) => payload.extend_from_slice(&[if *theorem { 2 } else { 1 }, *value]),
+        Some(Identity::Theorem { fingerprint }) => payload.extend_from_slice(&[
+            5, (fingerprint >> 96) as u32, (fingerprint >> 64) as u32, (fingerprint >> 32) as u32, *fingerprint as u32,
+        ]),
+        Some(Identity::Inductive { params, indices, ctors, all, nested, recursive, reflexive, unsafe_ }) => {
+            let (cs, ncs) = pool.words(ctors);
+            let (all, nall) = pool.words(all);
+            payload.extend_from_slice(&[3, narrow(*params), narrow(*indices), narrow(*nested),
+                *recursive as u32, *reflexive as u32, cs, ncs, all, nall, *unsafe_ as u32]);
+        }
+        Some(Identity::Constructor { induct, params, fields, unsafe_ }) =>
+            payload.extend_from_slice(&[4, *induct, narrow(*params), narrow(*fields), *unsafe_ as u32]),
+    }
+    let (payload, n) = pool.words(&payload);
+    [
+        name,
+        ps,
+        nps,
+        d.ty,
+        kind,
+        d.unsafe_ as u32 | (d.partial as u32) << 1,
+        payload,
+        n,
+    ]
+}
+
+fn hashes_from_base_table(old_table: &[u64], base_len: usize, total_len: usize) -> Vec<u32> {
+    let mut hashes = vec![0u32; total_len];
+    let mut seen_bits = vec![0u64; base_len.div_ceil(64)];
+    let mut seen = 0usize;
+    for &entry in old_table {
+        if entry != 0 {
+            let id = (entry as u32).checked_sub(1).expect("invalid base table slot") as usize;
+            assert!(id < base_len, "base table id out of range");
+            let mask = 1u64 << (id & 63);
+            assert!(seen_bits[id >> 6] & mask == 0, "duplicate base table id");
+            seen_bits[id >> 6] |= mask;
+            hashes[id] = (entry >> 32) as u32;
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, base_len, "incomplete base hash table");
+    hashes
+}
+
+#[inline]
+fn old_hint_key(nk: u32, old_nodes: u32, node_count: u32, old_names: u32, name_count: u32) -> Option<u32> {
+    if nk < old_nodes {
+        Some(nk)
+    } else if nk >= node_count && nk < node_count + old_names {
+        Some(old_nodes + (nk - node_count))
+    } else if nk == node_count + name_count {
+        Some(old_nodes + old_names)
+    } else {
+        None
+    }
+}
+
+/// Stream the `total_keys + 1` prefix-sum offsets of `HINT_TABLE` directly to `out` in 64 KiB chunks,
+/// avoiding a multi-hundred-MiB in-memory `Vec<u32>` during restage.
+fn stream_hint_table<W: Write + Seek>(
+    out: &mut flat::Writer<W>,
+    total_keys: u32,
+    mut bucket_len: impl FnMut(u32) -> u32,
+) -> io::Result<u32> {
+    const CHUNK: usize = 16_384;
+    let mut buf = Vec::with_capacity(CHUNK);
+    let mut offset = 0u32;
+    for nk in 0..total_keys {
+        buf.push(offset);
+        if buf.len() == CHUNK {
+            out.u32s(HINT_TABLE, &buf)?;
+            buf.clear();
+        }
+        offset = offset.checked_add(bucket_len(nk)).expect("hint index exhausted");
+    }
+    buf.push(offset);
+    out.u32s(HINT_TABLE, &buf)?;
+    Ok(offset)
+}
+
 /// Write `input` as a base to `w`, from `source`, with `bootstrap` as its replay registry (empty for an export's
-/// base): the one encoder of every base. Each section goes out as its records are made; until their sections come it
-/// holds only the pools, the tables' hashes, the declaration index and the hint index.
+/// base): the one encoder of every base. When `input` extends a loaded flat image, its unchanged prefix sections are
+/// copied verbatim as bytes without decoding old records; only newly added suffix records are encoded.
 fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), w: W) -> io::Result<W> {
     let mut out = flat::Writer::new(w)?;
-    let mut pool = Pools {
-        words: Vec::new(),
-        bytes: Vec::new(),
+    let base_img = shared_base_image(input);
+    let mut pool = match base_img {
+        Some(img) => Pools::new(narrow(img.records(WORDS)), img.records(BYTES) as u64),
+        None => Pools::new(0, 0),
     };
+
+    // Section 1: NODES, and Section 2: NODES_ESC.
     // The canonical free-variable node of each variable, so that a loaded
     // input interns locals onto the same nodes as the input it was saved from.
     let mut free_names = Vec::new();
-    for i in 0..input.t.nodes.len() {
-        let r = input.t.nodes.with_uncached(i, |node| match node {
-            Node::Bound(a) => [0, *a, 0, 0, 0],
+    let (nodes_start, mut nodes_esc_count) = match base_img {
+        Some(img) => {
+            out.put(NODES, img.section_bytes(NODES))?;
+            for pair in img.u32s(FREE_NAMES).chunks_exact(2) {
+                if input.t.scope.free_names.get(&(pair[0], 0, 0)) == Some(pair[1]) {
+                    free_names.extend_from_slice(pair);
+                }
+            }
+            (img.records(NODES), narrow(img.records(NODES_ESC)))
+        }
+        None => (0, 0),
+    };
+    let mut nodes_esc: Vec<u32> = Vec::new();
+    for i in nodes_start..input.t.nodes.len() {
+        let (tag, a, b, c) = input.t.nodes.with_uncached(i, |node| match node {
+            Node::Bound(a) => (0u32, *a, 0, 0),
             Node::Free(a) => {
                 if input.t.scope.free_names.get(&(*a, 0, 0)) == Some(i as u32) {
                     free_names.extend_from_slice(&[*a, i as u32]);
                 }
-                [1, *a, 0, 0, 0]
+                (1, *a, 0, 0)
             }
-            Node::Sort(a) => [2, *a, 0, 0, 0],
+            Node::Sort(a) => (2, *a, 0, 0),
             Node::Const(a, us) => {
-                let (off, len) = pool.words(us);
-                [3, *a, off, len, 0]
+                if us.is_empty() {
+                    (3, *a, 0, 0)
+                } else {
+                    let (off, len) = pool.words(us);
+                    (3, *a, off, len)
+                }
             }
-            Node::App(a, b) => [4, *a, *b, 0, 0],
-            Node::Lam(a, b) => [5, *a, *b, 0, 0],
-            Node::Pi(a, b) => [6, *a, *b, 0, 0],
-            Node::Let(a, b, c) => [7, *a, *b, *c, 0],
-            Node::Proj(a, b, c) => [8, *a, *b, *c, 0],
+            Node::App(a, b) => (4, *a, *b, 0),
+            Node::Lam(a, b) => (5, *a, *b, 0),
+            Node::Pi(a, b) => (6, *a, *b, 0),
+            Node::Let(a, b, c) => (7, *a, *b, *c),
+            Node::Proj(a, b, c) => (8, *a, *b, *c),
             Node::Nat(n) => {
                 let [a, b, c] = pool.bytes(&n.to_bytes_le());
-                [9, a, b, c, 0]
+                (9, a, b, c)
             }
             Node::Str(s) => {
                 let [a, b, c] = pool.bytes(s.as_bytes());
-                [10, a, b, c, 0]
+                (10, a, b, c)
             }
         });
-        out.u32s(NODES, &r)?;
+        if c == 0 {
+            out.u32s(NODES, &[tag, a, b])?;
+        } else {
+            let esc = nodes_esc_count;
+            nodes_esc_count = nodes_esc_count.checked_add(1).expect("node escape table overflow");
+            nodes_esc.extend_from_slice(&[a, b, c]);
+            out.u32s(NODES, &[tag | NODE_ESC_BIT, esc, 0])?;
+        }
     }
-    for i in 0..input.t.meta.len() {
+    if let Some(img) = base_img {
+        out.put(NODES_ESC, img.section_bytes(NODES_ESC))?;
+    }
+    out.u32s(NODES_ESC, &nodes_esc)?;
+    drop(nodes_esc);
+
+    // Section 3: META, and Section 4: META_ESC.
+    let (meta_start, mut meta_esc_count) = match base_img {
+        Some(img) => {
+            out.put(META, img.section_bytes(META))?;
+            (img.records(META), narrow(img.records(META_ESC)))
+        }
+        None => (0, 0),
+    };
+    let mut meta_esc: Vec<u64> = Vec::new();
+    for i in meta_start..input.t.meta.len() {
         let m = input.t.meta.with_uncached(i, |m| *m);
-        out.u64s(META, &[
-            m.loose(),
-            m.mask(),
-            m.free as u64 | (m.polymorphic as u64) << 32,
-        ])?;
+        let loose = m.loose();
+        let mask = m.mask();
+        if m.free == 0 && mask <= META_MASK_BITS as u64 && loose == (64 - mask.leading_zeros()) as u64 {
+            out.u32s(META, &[(mask as u32) | ((m.polymorphic as u32) << 30)])?;
+        } else {
+            assert!(meta_esc_count < META_ESC_BIT, "meta escape table overflow");
+            out.u32s(META, &[META_ESC_BIT | meta_esc_count])?;
+            meta_esc.extend_from_slice(&[loose, mask, m.free as u64 | (m.polymorphic as u64) << 32]);
+            meta_esc_count += 1;
+        }
     }
-    let mut level_hashes = Vec::new();
-    for i in 0..input.t.u.levels.len() {
+    if let Some(img) = base_img {
+        out.put(META_ESC, img.section_bytes(META_ESC))?;
+    }
+    out.u64s(META_ESC, &meta_esc)?;
+    drop(meta_esc);
+
+    // Section 5: LEVELS.
+    let total_levels = input.t.u.levels.len();
+    let (levels_start, mut level_hashes) = match base_img {
+        Some(img) => {
+            out.put(LEVELS, img.section_bytes(LEVELS))?;
+            let base_len = img.records(LEVELS);
+            (base_len, hashes_from_base_table(img.u64s(LEVEL_TABLE), base_len, total_levels))
+        }
+        None => (0, vec![0u32; total_levels]),
+    };
+    for i in levels_start..total_levels {
         let level = input.t.u.levels.with_uncached(i, |l| *l);
         out.u32s(LEVELS, &level_record(level))?;
-        level_hashes.push(level.stable_hash());
+        level_hashes[i] = level.stable_hash();
     }
-    let mut name_hashes = Vec::new();
-    let mut display_hashes = Vec::new();
-    for i in 0..input.env.names().len() {
+
+    // Section 6: NAMES.
+    let total_names = input.env.names().len();
+    let (names_start, mut name_hashes, mut display_hashes) = match base_img {
+        Some(img) => {
+            out.put(NAMES, img.section_bytes(NAMES))?;
+            let base_len = img.records(NAMES);
+            (
+                base_len,
+                hashes_from_base_table(img.u64s(NAME_TABLE), base_len, total_names),
+                hashes_from_base_table(img.u64s(DISPLAY_TABLE), base_len, total_names),
+            )
+        }
+        None => (0, vec![0u32; total_names], vec![0u32; total_names]),
+    };
+    for i in names_start..total_names {
         let (record, name_hash, display_hash) = input.env.name_keys().with_uncached(i, |key| {
             input.env.names().with_uncached(i, |display_str| {
                 let (tag, pre, component) = match key {
@@ -670,141 +1010,211 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
             })
         });
         out.u32s(NAMES, &record)?;
-        name_hashes.push(name_hash);
-        display_hashes.push(display_hash);
+        name_hashes[i] = name_hash;
+        display_hashes[i] = display_hash;
     }
+
+    // Section 7: DECLS.
     let mut written = 0usize;
-    let mut decl_index = vec![0; input.env.names().len()];
-    input.env.decls().try_for_each_sorted_uncached(|name, d| -> io::Result<()> {
-        let (ps, nps) = pool.words(&d.params);
-        let (kind, mut payload) = match &d.kind {
-            Kind::Axiom => (0, vec![]),
-            Kind::Opaque => (2, vec![]),
-            Kind::Definition { value, hints } => {
-                let (tag, height) = match hints {
-                    Hints::Opaque => (0, 0),
-                    Hints::Abbrev => (1, 0),
-                    Hints::Regular(h) => (2, *h),
-                };
-                (1, vec![*value, tag, height])
+    let mut decl_index = vec![0; total_names];
+    if let Some(img) = base_img {
+        let base_decls = img.u32s(DECLS);
+        let base_count = img.records(DECLS);
+        let decls = input.env.decls();
+        let local = decls.sorted_local_entries();
+        let (mut bi, mut li) = (0usize, 0usize);
+        while bi < base_count || li < local.len() {
+            while bi < base_count && decls.is_overridden_or_removed(&base_decls[bi * 8]) {
+                bi += 1;
             }
-            Kind::Inductive {
-                params,
-                indices,
-                ctors,
-                recursive,
-                reflexive,
-                nested,
-                all,
-                result,
-                index,
-            } => {
-                let (cs, ncs) = pool.words(ctors);
-                let (all, nall) = pool.words(all);
-                (
-                    3,
-                    vec![
-                        narrow(*params),
-                        narrow(*indices),
-                        *recursive as u32,
-                        cs,
-                        ncs,
-                        all,
-                        nall,
-                        *reflexive as u32,
-                        narrow(*nested),
-                        *result,
-                        *index,
-                    ],
-                )
+            if bi < base_count && (li == local.len() || base_decls[bi * 8] < *local[li].0) {
+                let rec = &base_decls[bi * 8..bi * 8 + 8];
+                written += 1;
+                decl_index[rec[0] as usize] = narrow(written);
+                out.u32s(DECLS, rec)?;
+                bi += 1;
+            } else if li < local.len() {
+                let (&name, d) = local[li];
+                let rec = encode_decl_record(name, d, &mut pool);
+                written += 1;
+                decl_index[name as usize] = narrow(written);
+                out.u32s(DECLS, &rec)?;
+                li += 1;
             }
-            Kind::Constructor {
-                induct,
-                params,
-                fields,
-            } => (4, vec![*induct, narrow(*params), narrow(*fields)]),
-            Kind::Recursor {
-                params,
-                indices,
-                motives,
-                minors,
-                rules,
-                k,
-                induct,
-            } => {
-                let offset = narrow(pool.words.len());
-                for rule in rules {
-                    pool.words
-                        .extend_from_slice(&[rule.ctor, narrow(rule.nfields), rule.rhs]);
-                }
-                (
-                    5,
-                    vec![
-                        narrow(*params),
-                        narrow(*indices),
-                        narrow(*motives),
-                        narrow(*minors),
-                        *k as u32,
-                        *induct,
-                        offset,
-                        narrow(rules.len()),
-                    ],
-                )
-            }
-            Kind::Quot(s) => (6, pool.bytes(s.as_bytes()).to_vec()),
-        };
-        match d.identity.as_deref() {
-            None => payload.push(0),
-            Some(Identity::Body { value, theorem }) => payload.extend_from_slice(&[if *theorem { 2 } else { 1 }, *value]),
-            Some(Identity::Theorem { fingerprint }) => payload.extend_from_slice(&[
-                5, (fingerprint >> 96) as u32, (fingerprint >> 64) as u32, (fingerprint >> 32) as u32, *fingerprint as u32,
-            ]),
-            Some(Identity::Inductive { params, indices, ctors, all, nested, recursive, reflexive, unsafe_ }) => {
-                let (cs, ncs) = pool.words(ctors);
-                let (all, nall) = pool.words(all);
-                payload.extend_from_slice(&[3, narrow(*params), narrow(*indices), narrow(*nested),
-                    *recursive as u32, *reflexive as u32, cs, ncs, all, nall, *unsafe_ as u32]);
-            },
-            Some(Identity::Constructor { induct, params, fields, unsafe_ }) =>
-                payload.extend_from_slice(&[4, *induct, narrow(*params), narrow(*fields), *unsafe_ as u32]),
         }
-        let (payload, n) = pool.words(&payload);
-        written += 1;
-        decl_index[*name as usize] = narrow(written);
-        out.u32s(DECLS, &[
-            *name,
-            ps,
-            nps,
-            d.ty,
-            kind,
-            d.unsafe_ as u32 | (d.partial as u32) << 1,
-            payload,
-            n,
-        ])
-    })?;
+    } else {
+        input.env.decls().try_for_each_sorted_uncached(|name, d| -> io::Result<()> {
+            let rec = encode_decl_record(*name, d, &mut pool);
+            written += 1;
+            decl_index[*name as usize] = narrow(written);
+            out.u32s(DECLS, &rec)
+        })?;
+    }
+
+    // Section 8: WORDS, and Section 9: BYTES.
+    if let Some(img) = base_img {
+        out.put(WORDS, img.section_bytes(WORDS))?;
+    }
     out.u32s(WORDS, &pool.words)?;
+    if let Some(img) = base_img {
+        out.put(BYTES, img.section_bytes(BYTES))?;
+    }
     out.put(BYTES, &pool.bytes)?;
     drop(pool);
+
+    // Section 10: HINTS, and Section 11: HINT_TABLE.
     // Every hinted node, the base's and the input's own, under its key in the image written here.
     {
-        let (node_count, name_count) = (narrow(input.t.nodes.len()), narrow(input.env.names().len()));
-        let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
-        for (_, &head) in input.t.hints.heads.entries() {
-            let mut next = Some(head);
-            while let Some(id) = next {
-                ids.push(id);
-                next = input.t.hints.previous.get(&id).copied();
+        let (node_count, name_count) = (narrow(input.t.nodes.len()), narrow(total_names));
+        // A key for every node, every name and the other leaves: `HINT_TABLE` has an offset for each.
+        let total_keys = node_count
+            .checked_add(name_count)
+            .expect("hint index exhausted")
+            .checked_add(1)
+            .expect("hint index exhausted");
+        if let Some(img) = base_img {
+            let old_nodes = narrow(img.records(NODES));
+            let old_names = narrow(img.records(NAMES));
+            let old_dir = img.u32s(HINT_TABLE);
+            let old_hints = img.u32s(HINTS);
+            let mut new_entries: Vec<(u32, u64, u32)> = Vec::new();
+            for (_, &head) in input.t.hints.heads.entries() {
+                let mut next = Some(head);
+                while let Some(id) = next {
+                    let (key, fp) = input.t.nodes.with_uncached(id as usize, |node| {
+                        (
+                            crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image"),
+                            crate::verified_node_eq::fingerprint(node),
+                        )
+                    });
+                    new_entries.push((key, fp, id));
+                    next = input.t.hints.previous.get(&id).copied();
+                }
             }
+            new_entries.sort_unstable_by_key(|&(key, hash, id)| (key, hash as u32, hash, std::cmp::Reverse(id)));
+            let mut written_hints = 0u32;
+            let mut ni = 0usize;
+            for nk in 0..total_keys {
+                let old_bucket = match old_hint_key(nk, old_nodes, node_count, old_names, name_count) {
+                    Some(ok) => {
+                        let lo = old_dir[ok as usize] as usize;
+                        let hi = old_dir[ok as usize + 1] as usize;
+                        &old_hints[lo * 2..hi * 2]
+                    }
+                    None => &[],
+                };
+                let mut ni_end = ni;
+                while ni_end < new_entries.len() && new_entries[ni_end].0 == nk {
+                    ni_end += 1;
+                }
+                if ni == ni_end {
+                    if !old_bucket.is_empty() {
+                        out.u32s(HINTS, old_bucket)?;
+                        written_hints = written_hints
+                            .checked_add((old_bucket.len() / 2) as u32)
+                            .expect("hint index exhausted");
+                    }
+                } else if old_bucket.is_empty() {
+                    for &(_, hash, id) in &new_entries[ni..ni_end] {
+                        out.u32s(HINTS, &[hash as u32, id])?;
+                    }
+                    written_hints = written_hints
+                        .checked_add((ni_end - ni) as u32)
+                        .expect("hint index exhausted");
+                } else {
+                    let old_pairs = old_bucket.len() / 2;
+                    let (mut oi, mut nj) = (0usize, ni);
+                    while oi < old_pairs && nj < ni_end {
+                        let (old_low, old_id) = (old_bucket[oi * 2], old_bucket[oi * 2 + 1]);
+                        let (_, new_hash, new_id) = new_entries[nj];
+                        let new_low = new_hash as u32;
+                        let take_old = match old_low.cmp(&new_low) {
+                            std::cmp::Ordering::Less => true,
+                            std::cmp::Ordering::Greater => false,
+                            std::cmp::Ordering::Equal => {
+                                let old_hash = input.t.nodes.with_uncached(old_id as usize, crate::verified_node_eq::fingerprint);
+                                (old_hash, std::cmp::Reverse(old_id)) <= (new_hash, std::cmp::Reverse(new_id))
+                            }
+                        };
+                        if take_old {
+                            out.u32s(HINTS, &[old_low, old_id])?;
+                            oi += 1;
+                        } else {
+                            out.u32s(HINTS, &[new_low, new_id])?;
+                            nj += 1;
+                        }
+                        written_hints = written_hints.checked_add(1).expect("hint index exhausted");
+                    }
+                    if oi < old_pairs {
+                        out.u32s(HINTS, &old_bucket[oi * 2..])?;
+                        written_hints = written_hints
+                            .checked_add((old_pairs - oi) as u32)
+                            .expect("hint index exhausted");
+                    }
+                    while nj < ni_end {
+                        let (_, new_hash, new_id) = new_entries[nj];
+                        out.u32s(HINTS, &[new_hash as u32, new_id])?;
+                        nj += 1;
+                        written_hints = written_hints.checked_add(1).expect("hint index exhausted");
+                    }
+                }
+                ni = ni_end;
+            }
+            assert_eq!(ni, new_entries.len(), "a hinted node's key beyond the index");
+            let mut dir_ni = 0usize;
+            let dir_total = stream_hint_table(&mut out, total_keys, |nk| {
+                let old_count = match old_hint_key(nk, old_nodes, node_count, old_names, name_count) {
+                    Some(ok) => old_dir[ok as usize + 1] - old_dir[ok as usize],
+                    None => 0,
+                };
+                let start = dir_ni;
+                while dir_ni < new_entries.len() && new_entries[dir_ni].0 == nk {
+                    dir_ni += 1;
+                }
+                old_count.checked_add((dir_ni - start) as u32).expect("hint index exhausted")
+            })?;
+            assert_eq!(dir_ni, new_entries.len(), "a hinted node's key beyond the index");
+            assert_eq!(dir_total, written_hints, "hint directory total mismatch");
+        } else {
+            let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
+            for (_, &head) in input.t.hints.heads.entries() {
+                let mut next = Some(head);
+                while let Some(id) = next {
+                    ids.push(id);
+                    next = input.t.hints.previous.get(&id).copied();
+                }
+            }
+            let mut entries: Vec<(u32, u64, u32)> = ids.into_iter().map(|id| {
+                input.t.nodes.with_uncached(id as usize, |node| {
+                    let key = crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image");
+                    (key, crate::verified_node_eq::fingerprint(node), id)
+                })
+            }).collect();
+            entries.sort_unstable_by_key(|&(key, hash, id)| (key, hash as u32, hash, std::cmp::Reverse(id)));
+            const HINT_CHUNK: usize = 16_384;
+            let mut hint_buf = Vec::with_capacity(HINT_CHUNK);
+            for &(_, hash, id) in &entries {
+                hint_buf.push(hash as u32);
+                hint_buf.push(id);
+                if hint_buf.len() == HINT_CHUNK {
+                    out.u32s(HINTS, &hint_buf)?;
+                    hint_buf.clear();
+                }
+            }
+            if !hint_buf.is_empty() {
+                out.u32s(HINTS, &hint_buf)?;
+            }
+            let mut ei = 0usize;
+            let dir_total = stream_hint_table(&mut out, total_keys, |nk| {
+                let start = ei;
+                while ei < entries.len() && entries[ei].0 == nk {
+                    ei += 1;
+                }
+                (ei - start) as u32
+            })?;
+            assert_eq!(ei, entries.len(), "a hinted node's key beyond the index");
+            assert_eq!(dir_total as usize, entries.len(), "hint directory total mismatch");
         }
-        let entries = ids.into_iter().map(|id| {
-            input.t.nodes.with_uncached(id as usize, |node| {
-                let key = crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image");
-                (key, crate::verified_node_eq::fingerprint(node), id)
-            })
-        }).collect();
-        let (hint_directory, hints) = crate::hint_index::build(entries, crate::hint_index::keys(node_count, name_count));
-        out.u32s(HINTS, &hints)?;
-        out.u32s(HINT_TABLE, &hint_directory)?;
     }
     out.u64s(LEVEL_TABLE, &table(&level_hashes))?;
     drop(level_hashes);
@@ -838,7 +1248,7 @@ mod tests {
     #[test]
     fn freezing_refuses_a_root_and_an_open_transaction_and_hands_the_input_back() {
         let frozen = freeze(image_backed()).unwrap_or_else(|(e, _)| panic!("{e}"));
-        let (_, root) = freeze(thaw_root(&frozen, NonZeroUsize::MIN)).map(|_| ()).unwrap_err();
+        let (_, root) = freeze(thaw(&frozen, NonZeroUsize::MIN).into_root()).map(|_| ()).unwrap_err();
         assert!(root.is_root());
         let mut open = thaw(&frozen, NonZeroUsize::MIN);
         let nodes = open.t.nodes.len();
@@ -849,6 +1259,37 @@ mod tests {
         open.rollback(checkpoint).unwrap();
         assert_eq!(open.t.nodes.len(), nodes);
         assert!(freeze(open).is_ok());
+    }
+
+    /// A freeze refused because a fork holds an arena seals nothing: the refused input rewinds as before.
+    #[test]
+    fn a_refused_freeze_seals_nothing() {
+        let mut input = fixture();
+        assert!(input.t.scope.nodes.freeze());
+        let (fork, lease) = input.t.scope.nodes.fork_leased();
+        let (_, mut input) = freeze(input).map(|_| ()).unwrap_err();
+        assert!(input.t.nodes.base().can_rewind(0) && input.t.meta.base().can_rewind(0));
+        drop(fork);
+        input.t.scope.nodes.retire(lease);
+        assert!(freeze(input).is_ok());
+    }
+
+    /// The caches other inputs read through count toward the freeze budget, a map's included, and a budget trim
+    /// leaves them: it does not evict under a reader.
+    #[test]
+    fn shared_caches_are_counted_and_pinned() {
+        use crate::storage::PageCache;
+        let frozen = freeze(image_backed()).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let mut one = thaw(&frozen, NonZeroUsize::MIN);
+        let _other = thaw(&frozen, NonZeroUsize::MIN);
+        assert!(one.env.name_intern.iter().count() > 0);
+        assert!(frozen.name_intern.shared_page_bytes() > 0);
+        let last = one.t.nodes.len() - 1;
+        let _ = &one.t.nodes[last];
+        let decoded = one.t.nodes.base().pages().unwrap().bytes();
+        assert!(decoded > 0 && frozen.nodes.shared_page_bytes() == decoded);
+        crate::parse::pages::trim(&mut one, 0);
+        assert_eq!(one.t.nodes.base().pages().unwrap().bytes(), decoded);
     }
 
     /// Past the budget, a freeze gives the new base fresh image caches; the inputs of the old base keep reading
@@ -929,7 +1370,7 @@ mod tests {
     fn the_fixture_image_has_its_golden_digest() {
         let mut bytes = encode(&fixture(), b"registry", (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
         bytes[40..48].fill(0);
-        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "ab17aa8775d90f3079bbe0daf1e3ca034591e9e579aa68fc9e4a2f7d2b3ca704");
+        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "ef02df41ea055aa9d006247c23d8b236459e2af29a76be26413d0a5af083c8b4");
     }
 
     /// An input loaded from an image encodes to the image's own bytes.
@@ -973,7 +1414,7 @@ mod tests {
         let out_of_order = std::panic::catch_unwind(|| {
             let mut w = flat::Writer::new(io::Cursor::new(Vec::new())).unwrap();
             w.u32s(LEVELS, &[0; 3]).unwrap();
-            let _ = w.u32s(NODES, &[0; 5]);
+            let _ = w.u32s(NODES, &[0; 3]);
         });
         assert!(out_of_order.is_err());
     }
@@ -1343,5 +1784,219 @@ mod tests {
         assert_eq!(loaded.env.names().base().decoded_pages(), 0);
         assert_eq!(loaded.env.name_keys().base().decoded_pages(), 0);
         assert_eq!(crate::storage::PageCache::pages(loaded.env.decls()).unwrap().decoded_pages(), 0);
+    }
+
+    #[test]
+    fn prefix_byte_copy_matches_full_encode_and_handles_escapes_and_mutations() {
+        use crate::verified_node_eq::fingerprint;
+
+        let extend = |input: &mut Input| {
+            let p = input.env.name("ext_prefix");
+            let s_name = input.env.str_name(p, "sub");
+            let _n_name = input.env.num_name(p, BigUint::from(1u32) << 100);
+            let l_new = input.t.level(Univ::Param(s_name));
+            let l_max = input.t.max(l_new, 1);
+
+            let sort = input.t.node(Node::Sort(l_max));
+            let c_empty = input.t.constant(s_name, &[]);
+            let c_args = input.t.constant(s_name, &[0, l_new, l_max]);
+            let b0 = input.t.node(Node::Bound(0));
+            let b29 = input.t.node(Node::Bound(29));
+            let b70 = input.t.node(Node::Bound(70));
+            let app = input.t.app(c_args, b29);
+            let _app_hi = input.t.app(c_empty, b70);
+            let _lam = input.t.node(Node::Lam(sort, app));
+            let _pi = input.t.node(Node::Pi(sort, b0));
+            let _let0 = input.t.node(Node::Let(sort, c_empty, 0));
+            let _let1 = input.t.node(Node::Let(sort, c_empty, app));
+            let _proj0 = input.t.node(Node::Proj(s_name, 0, 0));
+            let _proj1 = input.t.node(Node::Proj(s_name, 2, app));
+            let _nat0 = input.t.node(Node::Nat(Arc::new(BigUint::from(0u32))));
+            let _nat_big = input.t.node(Node::Nat(Arc::new(BigUint::from(1u32) << 200)));
+            let _str0 = input.t.node(Node::Str(Arc::new(String::new())));
+            let _str1 = input.t.node(Node::Str(Arc::new("dense-utf8-λ".into())));
+            let _free = input.t.free_variable(42).unwrap();
+
+            // Add a node whose low 32-bit fingerprint collides with base Node::Sort(0).
+            let colliding = Node::Bound(
+                (fingerprint(&Node::Sort(0)) as u32).wrapping_sub(fingerprint(&Node::Bound(0)) as u32),
+            );
+            input.t.node(colliding);
+
+            // Add a Recursor declaration with rules (exercises pool.words_pos() with non-zero base).
+            let rec_name = input.env.name("ext_recursor");
+            input
+                .env
+                .insert(Decl {
+                    name: rec_name,
+                    params: vec![p, s_name],
+                    ty: sort,
+                    kind: Kind::Recursor {
+                        params: 1,
+                        indices: 0,
+                        motives: 1,
+                        minors: 1,
+                        rules: vec![Rule { ctor: s_name, nfields: 2, rhs: c_empty }],
+                        k: false,
+                        induct: p,
+                    },
+                    unsafe_: false,
+                    partial: true,
+                    identity: Some(Arc::new(Identity::Body { value: c_args, theorem: true })),
+                })
+                .unwrap();
+            input.count += 1;
+            input.t.freeze();
+        };
+
+        let mut full = fixture();
+        let img1 = encoded(&full);
+        let mut incremental = from_image(img1, NonZeroUsize::MIN).unwrap();
+
+        extend(&mut full);
+        extend(&mut incremental);
+
+        let decoded_before = (
+            incremental.t.nodes.base().decoded_pages(),
+            incremental.t.meta.base().decoded_pages(),
+            incremental.t.u.levels.base().decoded_pages(),
+            incremental.env.names().base().decoded_pages(),
+            incremental.env.name_keys().base().decoded_pages(),
+            crate::storage::PageCache::pages(incremental.env.decls()).unwrap().decoded_pages(),
+        );
+        let full_bytes = encode(&full, b"reg", (7, 8), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let inc_bytes = encode(&incremental, b"reg", (7, 8), io::Cursor::new(Vec::new())).unwrap().into_inner();
+
+        // Prefix byte-copy did not populate any additional decoded page cache on `incremental`.
+        let decoded_after = (
+            incremental.t.nodes.base().decoded_pages(),
+            incremental.t.meta.base().decoded_pages(),
+            incremental.t.u.levels.base().decoded_pages(),
+            incremental.env.names().base().decoded_pages(),
+            incremental.env.name_keys().base().decoded_pages(),
+            crate::storage::PageCache::pages(incremental.env.decls()).unwrap().decoded_pages(),
+        );
+        assert_eq!(decoded_after, decoded_before);
+
+        let full_img = Image::load(flat::owned(&full_bytes), (7, 8)).unwrap();
+        let inc_img = Image::load(flat::owned(&inc_bytes), (7, 8)).unwrap();
+        for sec in [META, META_ESC, LEVELS, HINTS, HINT_TABLE, LEVEL_TABLE, NAME_TABLE, DISPLAY_TABLE, DECL_INDEX, FREE_NAMES] {
+            assert_eq!(inc_img.section_bytes(sec), full_img.section_bytes(sec), "section {sec} mismatch");
+        }
+
+        let mut from_full = from_image(full_img, NonZeroUsize::MIN).unwrap();
+        let mut from_inc = from_image(inc_img, NonZeroUsize::MIN).unwrap();
+        assert_eq!(from_inc.count, from_full.count);
+        assert_eq!(from_inc.t.nodes.len(), from_full.t.nodes.len());
+        assert_eq!(from_full.t.nodes.len(), full.t.nodes.len());
+        for i in 0..from_full.t.nodes.len() {
+            assert_eq!(from_full.t.nodes[i], full.t.nodes[i], "full truth node {i}");
+            assert_eq!(from_full.t.meta[i], full.t.meta[i], "full truth meta {i}");
+            assert_eq!(from_inc.t.nodes[i], from_full.t.nodes[i], "node {i}");
+            assert_eq!(from_inc.t.meta[i], from_full.t.meta[i], "meta {i}");
+        }
+        for i in 0..from_full.t.u.levels.len() {
+            assert_eq!(from_inc.t.u.levels[i], from_full.t.u.levels[i], "level {i}");
+        }
+        for i in 0..from_full.env.names().len() {
+            assert_eq!(from_inc.env.names()[i], from_full.env.names()[i], "display {i}");
+            assert_eq!(from_inc.env.name_keys()[i], from_full.env.name_keys()[i], "name key {i}");
+        }
+        for (name, d) in from_full.env.decls().iter() {
+            assert_eq!(format!("{d:?}"), format!("{:?}", from_inc.env.decls()[name]), "decl {name}");
+        }
+        assert_eq!(from_inc.t.free_variable(42), from_full.t.free_variable(42));
+
+        // Shadow and remove base decls on an image-backed input and verify re-encoding reflects both.
+        let decl0 = from_inc.env.name_map()["decl0"];
+        let decl1 = from_inc.env.name_map()["decl1"];
+        assert!(from_inc.env.decls_mut().remove(&decl0));
+        let mut replacement = (*from_inc.env.decls()[&decl1]).clone();
+        replacement.partial = !replacement.partial;
+        from_inc.env.decls_mut().insert(decl1, Arc::new(replacement.clone()));
+        let mutated = from_image(encoded(&from_inc), NonZeroUsize::MIN).unwrap();
+        assert!(mutated.env.decls().get(&decl0).is_none());
+        assert_eq!(mutated.env.decls()[&decl1].partial, replacement.partial);
+    }
+
+    #[test]
+    fn malformed_dense_node_and_meta_escapes_are_rejected() {
+        let mut image = Arc::try_unwrap(encoded(&fixture())).ok().expect("fresh image");
+        let mut bad_nodes = image.u32s(NODES).to_vec();
+        bad_nodes[0] = 7 | NODE_ESC_BIT;
+        bad_nodes[1] = u32::MAX;
+        bad_nodes[2] = 0;
+        image.sections[NODES - 1] = Data::U32(Arc::new(bad_nodes));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_node(&image, 0))).is_err());
+
+        let mut bad_pad = image.u32s(NODES).to_vec();
+        bad_pad[0] = 7 | NODE_ESC_BIT;
+        bad_pad[1] = 0;
+        bad_pad[2] = 1;
+        image.sections[NODES - 1] = Data::U32(Arc::new(bad_pad));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_node(&image, 0))).is_err());
+
+        let mut bad_meta = image.u32s(META).to_vec();
+        bad_meta[0] = META_ESC_BIT | (u32::MAX & !META_ESC_BIT);
+        image.sections[META - 1] = Data::U32(Arc::new(bad_meta));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_meta(&image, 0))).is_err());
+    }
+
+    #[test]
+    fn image_load_rejects_inconsistent_escape_counts_and_rewind_encodes_cleanly() {
+        // Negative Image::load count check: corrupt NODES_ESC count above NODES count.
+        let mut bytes = encode(&fixture(), b"reg", (1, 2), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        // Header layout: 8B magic + 4B version + 32B hash + 6*8B metadata = 92B, then 17 * 32B section entries.
+        // Section 2 (NODES_ESC) entry starts at 92 + 32 = 124; its `n` field is at offset +16 = 140.
+        let bad_n = (u32::MAX as u64).to_le_bytes();
+        bytes[140..148].copy_from_slice(&bad_n);
+        assert!(Image::load(flat::owned(&bytes), (1, 2)).is_err());
+
+        // Rewind-then-encode on an image-backed input preserves exact prefix and remaining suffix.
+        let mut inc = image_backed();
+        let base_nodes = inc.t.nodes.len();
+        let kept = inc.t.node(Node::Bound(4242));
+        let cp = inc.t.checkpoint();
+        let _discarded = inc.t.node(Node::Bound(4243));
+        inc.t.rewind(cp);
+        inc.t.freeze();
+        assert_eq!(inc.t.nodes.len(), base_nodes + 1);
+        let roundtripped = from_image(encoded(&inc), NonZeroUsize::MIN).unwrap();
+        assert_eq!(roundtripped.t.nodes.len(), base_nodes + 1);
+        assert_eq!(roundtripped.t.nodes[kept as usize], inc.t.nodes[kept as usize]);
+        assert_eq!(roundtripped.t.meta[kept as usize], inc.t.meta[kept as usize]);
+    }
+
+    /// A frozen base carries the native verdicts of the operations it declares into every input thawed from it.
+    #[test]
+    fn a_thaw_starts_with_the_bases_native_verdicts() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
+        let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let thawed = thaw(&frozen, NonZeroUsize::new(2).unwrap());
+        let known = frozen.verdicts.0;
+        assert!([known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false].iter().all(Option::is_some));
+        let verdicts = thawed.pooled_verdicts(known);
+        assert_eq!(verdicts.len(), 14);
+        assert!(verdicts.values().all(|&v| v));
+        let refrozen = freeze(thawed).unwrap_or_else(|(e, _)| panic!("{e}"));
+        assert_eq!(refrozen.verdicts, frozen.verdicts);
+    }
+
+    /// A base frozen while `Nat.mod` is named but not yet declared records no verdict for it, so an input thawed from
+    /// the base checks it once it is declared.
+    #[test]
+    fn a_freeze_records_no_verdict_for_an_undeclared_spelling() {
+        let text = include_str!("../tests/nat-init-4.35.0.ndjson");
+        let cut = text.find("\n{\"def\":{\"all\":[1010],").unwrap() + 1;
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(text[..cut].as_bytes(), None).unwrap();
+        let modulo = input.env.name_map()["Nat.mod"];
+        assert!(!input.env.contains_decl(modulo));
+        let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
+        assert!(!frozen.verdicts.1.contains_key(&modulo));
+        assert!(!frozen.verdicts.1.is_empty() && frozen.verdicts.1.values().all(|&v| v));
+        let thawed = thaw(&frozen, NonZeroUsize::MIN);
+        assert!(!thawed.pooled_verdicts(frozen.verdicts.0).contains_key(&modulo));
     }
 }

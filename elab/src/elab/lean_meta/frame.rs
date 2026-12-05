@@ -2,12 +2,13 @@
 //! (`Leap.FrameSpec`, from which Lean makes its Core, Meta, Term and Command contexts and states), and one account of
 //! what the run leaves (`Leap.Out`).
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{handles, state, syntax, MetaHost};
+use super::{state, syntax, MetaHost};
 use crate::core::Core;
 use crate::elab::hygiene::QuotationScope;
 use crate::expr::Expr;
 use crate::meta::Ctx;
-use lean_rt::{interp::{R, Rt}, obj::*};
+use lean_rt::{calls, interp::{R, Rt}, obj::*, typed::Erased, view::{Array, List, Nat, Str}};
+use lean_rt::views as lean;
 use lean_rt::views::{EstOut, EstOutView, ExceptView, FrameOut, FrameSpec, MetavarContext};
 
 type H<C> = MetaHost<C>;
@@ -19,7 +20,7 @@ pub(super) struct FrameIn<'a> {
     /// The terms whose metavariables (with their assignments) the run's metavariable context declares.
     pub roots: &'a [Expr],
     /// The syntax the run elaborates (`Core.Context.ref`), consumed.
-    pub ref_stx: O,
+    pub ref_stx: Obj<lean::Syntax>,
     /// Whether the run is a command's: its universe names are the scope's (`Command.Scope.levelNames`), not those of
     /// the term being elaborated.
     pub command: bool,
@@ -45,12 +46,10 @@ pub(super) fn callback_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj
 }
 
 fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<Obj<MetavarContext>>, scope: QuotationScope) -> R<Obj<FrameSpec>> {
-    let f = rt.host.fns.mk_frame_spec;
     // A command frame's `cmdPos` is the top-level command's (`FrameSpec.command`).
     if input.command {
         let pos = rt.elab().command_pos;
-        let out = rt.call(rt.host.fns.set_command_pos, &[bx(pos as usize) as u64, bx(0) as u64])?;
-        dec(out as O);
+        drop(calls::set_command_pos(rt, Obj::<Nat>::small(pos as usize), Erased)?);
     }
     // Lean code can inspect a local's type or let value even when the expression it
     // received contains only the free variable. Project assignments reachable there too.
@@ -74,42 +73,30 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let module_n = rt.elab().module;
     // Lean code's `mainModule` is its quotation context.
     let qctx = crate::elab::hygiene::quot_context(&mut rt.elab().m.st().names, module_n);
-    let main_module = syntax::lean_name(&mut rt.host, qctx);
+    let main_module = syntax::lean_name_owned(&mut rt.host, qctx);
     let ns = rt.elab().scope.ns;
-    let ns = syntax::lean_name(&mut rt.host, ns);
-    let opens = super::open_decls(&mut rt.host);
+    let ns = syntax::lean_name_owned(&mut rt.host, ns);
+    let opens = rt.elab().scope.opens.clone();
+    let opens = super::scopes::open_decls(&mut rt.host, &opens);
     let (curr, next) = scope.current_and_next();
     rt.host.runs += 1;
     let lmvars = rt.elab().m.num_lmvars() as u32;
     rt.host.run_lmvar_counts.push(lmvars);
     // Lean code names what it makes `_uniq.N`, as Lean's one `NameGenerator` does: each run from an index of its own,
     // `RUN_NAMES` per run, which also tells the run that made a name (`handles::lmvar_order`).
-    let prefix = lean_rt::name::mk_name_str(bx(0), "_uniq");
+    let uniq = rt.elab().m.st().names.str(crate::name::Name::ANON, "_uniq");
+    let prefix = syntax::lean_name_owned(&mut rt.host, uniq);
     let first_name = rt.host.runs * RUN_NAMES;
     let config_key = rt.elab().m.meta_config_key();
-    let decl_name = {
-        let n = rt.elab().decl_name;
-        if n == crate::name::Name::ANON {
-            bx(0)
-        } else {
-            let ln = syntax::lean_name(&mut rt.host, n);
-            unsafe {
-                let o = alloc_ctor(1, 1, 0);
-                ctor_set(o, 0, ln);
-                o
-            }
-        }
+    let decl_name = match rt.elab().decl_name {
+        crate::name::Name::ANON => Obj::none(),
+        n => Obj::some(syntax::lean_name_owned(&mut rt.host, n)),
     };
     let names = if input.command { rt.elab().scope.univs.clone() } else { rt.elab().level_names.clone() };
     let levels = encode_levels(rt, &names);
     let autos = match rt.elab().auto_bound.clone() {
-        None => bx(0),
-        Some(xs) => unsafe {
-            let xs: Vec<_> = xs.into_iter().map(|x| handles::expr(&mut rt.host, x).into_raw()).collect();
-            let opt = alloc_ctor(1, 1, 0);
-            ctor_set(opt, 0, lean_rt::prims::array::mk_array(&xs));
-            opt
-        },
+        None => Obj::none(),
+        Some(xs) => Obj::some(Obj::array_of(xs.into_iter().map(|x| super::boundary::lean_expr(&mut rt.host, x)).collect::<Vec<_>>().into_iter())),
     };
     // `Term.Context.sectionFVars`: the section variables among the frame's locals (those of the declaration being
     // elaborated; the engine keeps the last declaration's after it ends). A local `instantiateLCtxMVars` redeclared
@@ -122,111 +109,82 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
             .filter(|&(_, x)| matches!(st.get(x), crate::expr::E::FVar(id) if locals.contains(&st.fvar_root(id))))
             .collect()
     };
-    let section: Vec<O> = section.into_iter().map(|(n, e)| unsafe {
-        let p = alloc_ctor(0, 2, 0);
-        ctor_set(p, 0, syntax::lean_name(&mut rt.host, n));
-        ctor_set(p, 1, handles::expr(&mut rt.host, e).into_raw());
-        p
-    }).collect();
-    let section = lean_rt::prims::array::mk_array(&section);
-    let var_arrays = section_variables(rt).map(|a| a as u64);
+    let section = Obj::array_of(section.into_iter()
+        .map(|(n, e)| Obj::pair(syntax::lean_name_owned(&mut rt.host, n), super::boundary::lean_expr(&mut rt.host, e))).collect::<Vec<_>>().into_iter());
+    let (var_decls, var_uids) = section_variables(rt);
     let e = rt.elab();
     let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated,
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
-    let env = super::env::environment(rt, module_n)?;
-    let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx.into_raw() as u64, insts.into_raw() as u64, mctx.into_raw() as u64,
-        config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
-    args.extend(var_arrays);
-    args.push(super::term_reader::macro_stack(rt).into_raw() as u64);
+    let env = super::env::environment(rt, module_n)?.into_obj();
+    // SAFETY: the trace classes and the frame's reference syntax, owned.
+    let traces = super::trace_classes();
+    // SAFETY: the frame's reference syntax, owned.
+    let ref_stx = input.ref_stx;
+    let macro_stack = super::term_reader::macro_stack(rt);
     let fixed = rt.elab().term_reader.fixed.clone();
-    args.push(fixed_array(rt, &fixed)? as u64);
+    let fixed = fixed_array(rt, &fixed)?;
     // `Scope.header`, `includedVars`, `omittedVars`, and for a command the scopes around this one.
-    let header = super::scopes::current_header_string(rt);
+    let header = Obj::<Str>::string_of(&super::scopes::current_header_string(rt));
     let (includes, omits) = { let s = &rt.elab().scope; (s.includes.clone(), s.omits.clone()) };
-    let to_list = |rt: &mut Rt<H<C>>, ns: &[crate::name::Name]| ns.iter().rev().fold(bx(0), |l, &n| unsafe {
-        let c = alloc_ctor(1, 2, 0);
-        ctor_set(c, 0, syntax::lean_name(&mut rt.host, n));
-        ctor_set(c, 1, l);
-        c
-    });
-    let includes = to_list(rt, &includes);
-    let omits = to_list(rt, &omits);
-    let outer = if input.command { super::scopes::outer(rt)?.into_raw() } else { bx(0) };
-    args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
+    let includes = name_list(rt, &includes);
+    let omits = name_list(rt, &omits);
+    let outer = if input.command { super::scopes::outer(rt)? } else { Obj::list_of(std::iter::empty()) };
     let depth = rt.elab().m.recursion_depth();
-    args.push(bx(depth.current as usize) as u64);
-    args.push(depth.limit.map_or(bx(0), |n| syntax::mk(1, &[bx(n as usize)])) as u64);
+    let max_depth = depth.limit.map_or(Obj::none(), |n| Obj::some(Obj::<Nat>::small(n as usize)));
     let postponed = if input.command { Vec::new() } else { rt.elab().m.postponed_levels().to_vec() };
-    args.push(super::postponed::encode(rt, &postponed, None)?.into_raw() as u64);
-    args.extend(flags.iter().map(|&b| b as u64));
-    Ok(unsafe { Obj::from_raw(rt.call(f, &args)? as O).cast() })
+    let postponed = super::postponed::encode(rt, &postponed, None)?;
+    let [p, ep, el, ra, ip, nc, me, pu, ex, xp, cd, tc, ho] = flags;
+    calls::mk_frame_spec(rt, env, opts, traces, main_module, ns, opens, Obj::<Nat>::small(curr), Obj::<Nat>::small(next), prefix,
+        Obj::<Nat>::small(first_name), ref_stx, lctx, insts, mctx, config_key, decl_name, levels, autos, section, var_decls, var_uids,
+        macro_stack, fixed, header, includes, omits, outer, Obj::<Nat>::small(depth.current as usize), max_depth, postponed,
+        p, ep, el, ra, ip, nc, me, pu, ex, xp, cd, tc, ho)
+}
+
+/// The names `ns`, as a Lean list in their order.
+fn name_list<C: Core>(rt: &mut Rt<H<C>>, ns: &[crate::name::Name]) -> Obj<List<lean::Name>> {
+    let names: Vec<_> = ns.iter().map(|&n| syntax::lean_name_owned(&mut rt.host, n)).collect();
+    Obj::list_of(names.into_iter())
 }
 
 /// Export the lexical callback array to the term reader without copying an interpreted prefix
 /// when the native elaborator has not extended it.
-fn fixed_array<C: Core>(rt: &mut Rt<H<C>>, scope: &crate::elab::do_elab::FixedScope) -> R<O> {
-    if scope.native_ids().is_empty() && let Some(prefix) = &scope.interpreted {
-        return Ok(prefix.clone().into_raw());
+fn fixed_array<C: Core>(rt: &mut Rt<H<C>>, scope: &crate::elab::do_elab::FixedScope) -> R<Obj<Array<Any>>> {
+    let prefix = scope.interpreted.as_ref().map(|p| p.borrow().downcast::<Array<Any>>().expect("the interpreted fixed term elaborators"));
+    if scope.native_ids().is_empty() && let Some(prefix) = prefix {
+        return Ok(prefix.to_owned());
     }
-    let mut entries = Vec::new();
-    if let Some(prefix) = &scope.interpreted {
-        entries.extend(super::boundary::objs(prefix.borrow().raw()).iter().map(|&f| {
-            inc(f);
-            f
-        }));
-    }
+    let mut entries: Vec<Obj> = prefix.map_or_else(Vec::new, |p| p.iter().map(|f| f.to_owned()).collect());
     for &id in scope.native_ids() {
-        let f = rt.host.fns.native_fixed_term;
-        entries.push(rt.call(f, &[bx(id) as u64])? as O);
+        entries.push(calls::native_fixed_term(rt, Obj::<Nat>::small(id))?);
     }
-    Ok(lean_rt::prims::array::mk_array(&entries))
+    Ok(Obj::array_of(entries.into_iter()))
 }
 
 /// Universe names, oldest first, as Lean lists them (`Term.State.levelNames`, `Command.Scope.levelNames`): newest first.
-pub(super) fn encode_levels<C: Core>(rt: &mut Rt<H<C>>, names: &[crate::name::Name]) -> O {
-    let mut list = bx(0);
-    for &name in names {
-        let ln = syntax::lean_name(&mut rt.host, name);
-        unsafe {
-            let cell = alloc_ctor(1, 2, 0);
-            ctor_set(cell, 0, ln);
-            ctor_set(cell, 1, list);
-            list = cell;
-        }
-    }
-    list
+pub(super) fn encode_levels<C: Core>(rt: &mut Rt<H<C>>, names: &[crate::name::Name]) -> Obj<List<lean::Name>> {
+    let names: Vec<_> = names.iter().map(|&n| syntax::lean_name_owned(&mut rt.host, n)).collect();
+    Obj::list_of(names.into_iter().rev())
 }
 
-pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, mut list: O) -> Vec<crate::name::Name> {
-    let mut names = Vec::new();
-    while !is_scalar(list) {
-        unsafe {
-            names.push(syntax::native_name(&mut rt.host, ctor_get(list, 0)));
-            list = ctor_get(list, 1);
-        }
-    }
+pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, list: Ref<'_, List<lean::Name>>) -> Vec<crate::name::Name> {
+    let mut names: Vec<_> = list.iter().map(|n| syntax::native_name_ref(&mut rt.host, n)).collect();
     names.reverse();
     names
 }
 
 /// `Scope.varDecls` and `varUIds`, owned: the scope's `variable` binders as written and their unique names, which
 /// Lean's `runTermElabM` elaborates. Frames of one scope share them.
-fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> [O; 2] {
+fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<lean::Syntax>>, Obj<Array<lean::Name>>) {
     let (decls, uids) = { let s = &rt.elab().scope; (s.var_decls.clone(), s.var_uids.clone()) };
-    if let Some(((k, u), arrays)) = &rt.host.section_vars
+    if let Some(((k, u), (ds, us))) = &rt.host.section_vars
         && *u == uids && k.len() == decls.len() && k.iter().zip(&decls).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1)
     {
-        for &a in arrays { inc(a); }
-        return *arrays;
+        return (ds.clone(), us.clone());
     }
-    let ds: Vec<O> = decls.iter().map(|d| syntax::to_lean(&mut rt.host, d)).collect();
-    let us: Vec<O> = uids.iter().map(|&u| syntax::lean_name(&mut rt.host, u)).collect();
-    let arrays = [lean_rt::prims::array::mk_array(&ds), lean_rt::prims::array::mk_array(&us)];
-    for &a in &arrays { inc(a); }
-    if let Some((_, old)) = rt.host.section_vars.replace(((decls, uids), arrays)) {
-        for o in old { dec(o); }
-    }
+    let ds: Vec<Obj<lean::Syntax>> = decls.iter().map(|d| super::syntax::to_lean_owned(&mut rt.host, d)).collect();
+    let us: Vec<_> = uids.iter().map(|&u| syntax::lean_name_owned(&mut rt.host, u)).collect();
+    let arrays = (Obj::array_of(ds.into_iter()), Obj::array_of(us.into_iter()));
+    rt.host.section_vars = Some(((decls, uids), arrays.clone()));
     arrays
 }
 
@@ -262,24 +220,15 @@ pub(super) const RUN_NAMES: usize = 1 << 32;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: O) -> R<()> {
-    super::advance_macro_scope(unsafe { ctor_get(*cell_val(state), 1) })
+    super::advance_macro_scope(super::boundary::lent_cell::<lean::CoreState>(state).get_owned().borrow().next_macro_scope())
 }
 
-pub(super) fn give_macro_scope(state: O) {
-    unsafe {
-        let mut st = *cell_val(state);
-        let next = bx(crate::elab::hygiene::next_scope() as usize);
-        if ctor_get(st, 1) == next {
-            return;
-        }
-        if !is_exclusive(st) {
-            let copy = copy_ctor(st);
-            dec(st);
-            st = copy;
-        }
-        ctor_set(st, 1, next);
-        *cell_val(state) = st;
+pub(super) fn give_macro_scope<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
+    let next = Obj::scalar(crate::elab::hygiene::next_scope() as usize);
+    if super::boundary::lent_cell(state).get_owned().borrow().field(1).same(next.borrow()) {
+        return Ok(());
     }
+    super::boundary::set_state_field(rt, state, 1, next)
 }
 
 /// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned) of a run that started in environment `env0` and at
@@ -296,26 +245,26 @@ pub(super) fn finish<C: Core, T>(
         EstOutView::Error(v) => {
             let error = v.field0().to_owned();
             drop(r);
-            let message = unsafe { Obj::from_raw(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64])? as O) };
-            return lean_rt::interp::trap(format!("building frame runner failed: {}", message.borrow().str()));
+            let message = calls::io_error_to_string(rt, error)?;
+            return lean_rt::interp::trap(format!("building frame runner failed: {}", message.borrow().as_str()));
         }
     };
     drop(r);
     let out_ref = out.borrow();
-    super::advance_macro_scope(out_ref.next_macro_scope().raw())?;
+    super::advance_macro_scope(out_ref.next_macro_scope())?;
     finish_environment(rt, env0, out_ref.env().raw(), epoch0)?;
     state::sync(rt, out_ref.mctx().raw())?;
     let levels = super::postponed::decode(rt, out_ref.postponed())?;
     rt.elab().m.replace_postponed_levels(levels);
-    super::diagnostics::collect(rt, out_ref.diagnostics().raw())?;
+    super::diagnostics::collect(rt, out_ref.diagnostics())?;
     // The info trees the run recorded, the native elaborator's where it ran the code.
-    let trees = super::info::lean_trees(out_ref.info_trees().raw());
+    let trees = super::info::lean_trees(out_ref.info_trees());
     rt.elab().push_lean_info_trees(trees);
     // The traces the run added, the command's until it ends.
-    super::traces::retain_frame_traces(rt, out_ref.traces().raw())?;
+    super::traces::retain_frame_traces(rt, out_ref.traces())?;
     let exception = match out_ref.result().view() {
         ExceptView::Ok(_) => None,
-        ExceptView::Error(v) => Some(exception(rt, v.field0().raw())?),
+        ExceptView::Error(v) => Some(exception(rt, v.field0())?),
     };
     Ok(Ran { out, exception })
 }
@@ -324,9 +273,9 @@ pub(super) fn finish<C: Core, T>(
 pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, env: O, epoch0: usize) -> R<()> {
     super::env::frame_ended(rt, env);
     // Drop constants removed by `withoutModifyingEnv` before a later kernel request can publish them.
-    if rt.host.exts.epoch() != epoch0 {
+    if rt.host.exts.newest_epoch() != epoch0 {
         super::forget_unseen(rt, epoch0, env).map_err(lean_rt::interp::Trap)?;
-        let caller = rt.host.core_state.get().map_or(env, |state| unsafe { ctor_get(*cell_val(state), 0) });
+        let caller = rt.host.core_state.get().map_or(env, |state| super::boundary::lent_cell::<lean_rt::views::CoreState>(state).with_value(rt, |s| s.env().raw()));
         if super::env::engine_environment(caller) {
             let view = super::env::hidden_constants(rt, caller);
             rt.elab().m.engine().refresh_branch_view(view);
@@ -341,38 +290,31 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
 
 /// The Lean exception `ex` (borrowed) as the native elaborator's, as `Leap.exceptionInfo` classifies it: an error
 /// keeps its `MessageData` and its reference as thrown, an internal exception its identity.
-pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex> {
+pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::meta::Ex> {
     use crate::meta::Ex;
-    unsafe {
-        let f = rt.host.fns.exception_info;
-        let r = rt.call_borrowing(f, &[ex as u64, bx(0) as u64])? as O;
-        let info = Owned(super::env::est_value(rt, r, "an exception")?);
-        let k = super::nat::<u8>(ctor_get(info.0, 0), "exception kind out of range")?;
-        let text = || str_ref(ctor_get(info.0, 1)).to_string();
-        Ok(match k {
-            // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
-            0 | 8 => {
-                let reference = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(ex, 0)) })?;
-                let data = super::StructuredMessage::thrown(rt, Ref::from_raw(ctor_get(ex, 1)))?;
-                Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
-            }
-            1 => Ex::Postpone,
-            2 => Ex::Stuck,
-            3 => Ex::UnsupportedSyntax,
-            4 => Ex::Abort,
-            6 => Ex::AbortTactic,
-            7 => Ex::AbortTerm,
-            _ => {
-                let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
-                let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
-                if is_scalar(opt.0) {
-                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, Ref::from_raw(ex))?.into_raw()), name: text() })
-                } else {
-                    Ex::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0)))
-                }
-            }
-        })
-    }
+    let out = calls::exception_info(rt, ex.to_owned(), Erased)?;
+    let info = super::io_value(rt, out, "an exception")?;
+    let Some(k) = info.borrow().fst().small() else { return lean_rt::interp::trap("exception kind out of range") };
+    let text = || info.borrow().snd().as_str().to_string();
+    Ok(match k {
+        // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
+        0 | 8 => {
+            let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
+            let data = ex.field(1).downcast::<lean::MessageData>().map_err(lean_rt::interp::Trap)?;
+            let data = super::StructuredMessage::thrown(rt, data)?;
+            Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
+        }
+        1 => Ex::Postpone,
+        2 => Ex::Stuck,
+        3 => Ex::UnsupportedSyntax,
+        4 => Ex::Abort,
+        6 => Ex::AbortTactic,
+        7 => Ex::AbortTerm,
+        _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
+            None => Ex::Internal(super::InternalException { value: super::env::retain_value(rt, ex)?, name: text() }),
+            Some(n) => Ex::AutoBound(syntax::native_name_ref(&mut rt.host, n)),
+        },
+    })
 }
 
 #[cfg(test)]

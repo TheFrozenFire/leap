@@ -91,6 +91,10 @@ impl Image {
         Ok(Image { parts })
     }
 
+    /// The addresses its parts' objects are at.
+    pub fn spans(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        self.parts.iter().map(|p| p.at()..p.at() + p.len)
+    }
     /// The root object of part `i`, where it now is, borrowed while the image lives.
     pub fn root(&self, i: usize) -> crate::obj::Ref<'_> {
         let root = self.parts[i].root;

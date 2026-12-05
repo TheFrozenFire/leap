@@ -2,6 +2,7 @@
 //! of the IR stock Lean compiles meta code to (see `elab/META.md`).
 pub mod calls;
 pub mod capi;
+pub mod containers;
 pub mod externs;
 pub mod interp;
 pub mod load;
@@ -14,6 +15,7 @@ pub mod images;
 pub mod inline;
 pub mod layout;
 pub mod obj;
+pub mod overrides;
 pub mod ownership;
 pub mod prog;
 pub mod prims;

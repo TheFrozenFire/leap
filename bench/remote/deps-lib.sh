@@ -27,9 +27,12 @@ PY
 # the complete artifact toolchain set the run's revision reads (deps/leap/DIR, leapmeta-key.py). A part over a set made
 # from our own Lean core (`leap`, or a set with a `toolchain` file) runs on that `leap` set, the only toolchain whose
 # LeapMeta the revision's binary accepts; one made at another revision has the same Lean core. A part's end is
-# OUT/P.ended, complete or not.
+# OUT/P.ended, complete or not, however the part ends (it runs in a background subshell, whose EXIT trap writes it):
+# its dependents wait for it.
 part() {
   local p=$1 deps=$2 s try t input= toolchain=
+  # shellcheck disable=SC2064 # the part's file now: the trap runs after part's locals are gone
+  trap "touch '$out/$1.ended'" EXIT
   local leap=$HOME/code/leap-scratch/deps/leap/$(python3 -B "$REMOTE_DIR/leapmeta-key.py" dir "$(git -C "$tree" rev-parse HEAD)")
   shift 2
   if [ -e "$out/$p.done" ]; then touch "$out/$p.ended"; return 0; fi
@@ -73,7 +76,7 @@ part() {
     (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/remote/deps-part.sh "$out" "$p" "$input" "$bootstrap" "$toolchain") >> "$out/$p.remote.log" 2>&1 || s=$?
     if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ -s "$out/$p/set/modules.txt" ] &&
       [ -s "$out/$p/set/format" ] && [ "$s" != 255 ]; then
-      dedupe "$out/$p/set"
+      dedupe "$out/$p/set" || echo "$p: its set is complete, but sharing its artifacts with the other sets failed" >> "$out/timing.txt"
       touch "$out/$p.done"
       # The dashboard's Aeneas end to end reads parts as they complete.
       python3 -B "$HOME/code/leap/bench/dashboard/collect.py" > /dev/null || true

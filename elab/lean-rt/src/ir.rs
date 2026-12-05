@@ -2,8 +2,10 @@
 //!
 //! A body is a block of instructions ending in a terminator (`case`, `ret`, `jmp`, `unreachable`). Join
 //! points become numbered blocks of their function, so `jmp` is a jump to a block with parameters.
-use crate::name::name_string;
 use crate::obj::*;
+use crate::view::{Array, Nat};
+use crate::views::{IrAltView, IrArgView, IrDeclView, IrExprView, IrFnBodyView, IrLitValView, IrTypeView, NameView};
+use crate::views as lean;
 
 /// An IR instruction borrows its literal on every execution.
 unsafe fn lasting_literal(value: O, string: bool) -> O {
@@ -61,10 +63,42 @@ pub struct CtorInfo {
     pub ssize: u32,
 }
 
-#[derive(Clone, Debug)]
+/// A literal, persistent: an instruction borrows it on every execution.
+#[derive(Clone, Copy)]
 pub enum Lit {
-    Num(O),
-    Str(O),
+    Num(Ref<'static, crate::view::Nat>),
+    Str(Ref<'static, crate::view::Str>),
+}
+
+impl std::fmt::Debug for Lit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Lit::Num(n) => write!(f, "Num({})", n.big()),
+            Lit::Str(s) => write!(f, "Str({:?})", s.as_str()),
+        }
+    }
+}
+
+impl Lit {
+    /// The string literal `s`.
+    pub fn string(s: &str) -> Lit {
+        // SAFETY: a persistent string, alive for the process.
+        Lit::Str(unsafe { Ref::from_raw(mk_cached_string(s)).cast() })
+    }
+    /// The natural-number literal `n`.
+    pub fn number(n: u64) -> Lit {
+        let o = crate::prims::num::mk_nat_u64(n);
+        mark_persistent(o);
+        // SAFETY: a persistent natural number, alive for the process.
+        Lit::Num(unsafe { Ref::from_raw(o).cast() })
+    }
+    /// The literal's object.
+    pub fn object(self) -> Ref<'static> {
+        match self {
+            Lit::Num(n) => n.erase(),
+            Lit::Str(s) => s.erase(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -147,36 +181,55 @@ pub struct DeclHead {
     parts: Parts,
 }
 
-/// A signature's name and body: given, or the fields of the image declaration it was read for, read when asked.
-#[derive(Clone, Copy)]
+/// A signature's name and body: a name the host gives a declaration of its own (with no body), or the declaration
+/// it was read from.
+#[derive(Clone)]
 enum Parts {
-    Given { name: O, body: O },
-    Of(O),
+    Given { name: Ref<'static, lean::Name> },
+    /// A declaration the signature holds.
+    Held(Obj<lean::IrDecl>),
+    /// A declaration that outlives the signature: an image's, or its [`Head`]'s source. Reading it writes no
+    /// reference count, so a lane decoding the heads it inherited copies none of their pages.
+    Lasting(Ref<'static, lean::IrDecl>),
 }
 
 impl DeclHead {
-    pub fn new(name: O, params: Vec<Param>, ret: Ty, ext: Option<Vec<String>>, body: O) -> Self {
-        Self { params, ret, ext, parts: Parts::Given { name, body } }
+    /// The signature of a declaration the host implements, named `name`.
+    pub fn new(name: Ref<'static, lean::Name>, params: Vec<Param>, ret: Ty, ext: Option<Vec<String>>) -> Self {
+        Self { params, ret, ext, parts: Parts::Given { name } }
+    }
+
+    /// The declaration the signature was read from.
+    fn decl(&self) -> Option<Ref<'_, lean::IrDecl>> {
+        match &self.parts {
+            Parts::Given { .. } => None,
+            Parts::Held(d) => Some(d.borrow()),
+            Parts::Lasting(d) => Some(*d),
+        }
     }
 
     pub fn name(&self) -> O {
-        match self.parts {
-            Parts::Given { name, .. } => name,
-            Parts::Of(d) => unsafe { ctor_get(d, 0) },
+        let Parts::Given { name } = self.parts else {
+            return match self.decl().expect("a declaration Lean defines").view() {
+                IrDeclView::Fdecl(x) => x.f().raw(),
+                IrDeclView::Extern(x) => x.f().raw(),
+            };
+        };
+        name.raw()
+    }
+
+    /// The body of a declaration Lean defines (none for an `extern` one or one the host implements).
+    pub fn body(&self) -> Option<Ref<'_, lean::IrFnBody>> {
+        match self.decl()?.view() {
+            IrDeclView::Fdecl(x) => Some(x.body()),
+            IrDeclView::Extern(_) => None,
         }
     }
 
-    /// The body (the box of 0 for an `extern` declaration).
-    pub fn body(&self) -> O {
-        match self.parts {
-            Parts::Given { body, .. } => body,
-            Parts::Of(_) if self.ext.is_some() => bx(0),
-            Parts::Of(d) => unsafe { ctor_get(d, 3) },
-        }
-    }
-
-    pub fn set_name(&mut self, name: O) {
-        self.parts = Parts::Given { name, body: self.body() };
+    /// Rename the signature of a declaration the host implements.
+    pub fn set_name(&mut self, name: Ref<'static, lean::Name>) {
+        assert!(matches!(self.parts, Parts::Given { .. }), "renaming a declaration Lean defines");
+        self.parts = Parts::Given { name };
     }
 
     /// The signature as [`DeclHead::unpack`] reads it: the `extern` flag, the result type, the parameters (variable,
@@ -218,7 +271,8 @@ impl DeclHead {
                 String::from_utf8(take(len).to_vec()).expect("a packed extern symbol")
             }).collect()
         });
-        Self { params, ret, ext, parts: Parts::Of(decl) }
+        // SAFETY: the caller's: `decl` is the image declaration the signature was packed from.
+        Self { params, ret, ext, parts: Parts::Lasting(unsafe { Ref::from_raw(decl).cast() }) }
     }
 }
 
@@ -284,12 +338,31 @@ impl Head {
         } else if self.source.get() == 1 {
             let decoded = self.decoded.get().expect("a decoded signature");
             mark_mt(decoded.name());
-            mark_mt(decoded.body());
+            if let Some(body) = decoded.body() { mark_mt(body.raw()); }
         }
     }
 
     pub(crate) fn needs_sharing(&self) -> bool {
         self.source.get() & 1 == 0 || self.source.get() == 1
+    }
+
+    /// Decode the signature without storing it in `self.decoded`.
+    fn decode_uncached(&self) -> DeclHead {
+        if self.packed != 0 {
+            unsafe { DeclHead::unpack(self.packed as *const u8, self.source()) }
+        } else {
+            // SAFETY: the head holds its source declaration for as long as its decoded signature lives.
+            decode_lasting(unsafe { Ref::from_raw(self.source()).cast() })
+        }
+    }
+
+    /// Pack this signature into `out` without retaining a decoded `DeclHead` on `self`.
+    pub(crate) fn pack_uncached(&self, out: &mut Vec<u8>) {
+        if let Some(h) = self.decoded.get() {
+            h.pack(out);
+        } else {
+            self.decode_uncached().pack(out);
+        }
     }
 
     pub fn extern_symbols(&self) -> Option<&[String]> {
@@ -315,11 +388,7 @@ impl std::ops::Deref for Head {
     fn deref(&self) -> &DeclHead {
         self.decoded.get_or_init(|| {
             crate::learned::note_decoded(self.source());
-            std::sync::Arc::new(if self.packed != 0 {
-                unsafe { DeclHead::unpack(self.packed as *const u8, self.source()) }
-            } else {
-                unsafe { decode_head(self.source()) }
-            })
+            std::sync::Arc::new(self.decode_uncached())
         })
     }
 }
@@ -337,68 +406,55 @@ impl Drop for Head {
     }
 }
 
-pub fn nat(o: O) -> u32 {
-    assert!(is_scalar(o), "IR index is not a small number");
-    unbx(o) as u32
+/// An index or a variable of the IR, a small number.
+fn idx(n: Ref<'_, Nat>) -> u32 {
+    n.small().and_then(|k| u32::try_from(k).ok()).expect("IR index is not a small number")
 }
 
-pub unsafe fn decode_ty(o: O) -> Ty {
-    unsafe {
-        if is_scalar(o) {
-            return match unbx(o) {
-                0 => Ty::Float,
-                1 => Ty::U8,
-                2 => Ty::U16,
-                3 => Ty::U32,
-                4 => Ty::U64,
-                5 => Ty::USize,
-                6 => Ty::Erased,
-                7 => Ty::Object,
-                8 => Ty::TObject,
-                9 => Ty::Float32,
-                12 => Ty::Tagged,
-                13 => Ty::Void,
-                k => panic!("IR type {k}"),
-            };
-        }
-        match tag(o) {
-            10 => Ty::Struct,
-            11 => Ty::Union,
-            k => panic!("IR type {k}"),
-        }
+pub fn decode_ty(t: Ref<'_, lean::IrType>) -> Ty {
+    match t.view() {
+        IrTypeView::Float => Ty::Float,
+        IrTypeView::Uint8 => Ty::U8,
+        IrTypeView::Uint16 => Ty::U16,
+        IrTypeView::Uint32 => Ty::U32,
+        IrTypeView::Uint64 => Ty::U64,
+        IrTypeView::Usize => Ty::USize,
+        IrTypeView::Erased => Ty::Erased,
+        IrTypeView::Object => Ty::Object,
+        IrTypeView::Tobject => Ty::TObject,
+        IrTypeView::Float32 => Ty::Float32,
+        IrTypeView::Struct(_) => Ty::Struct,
+        IrTypeView::Union(_) => Ty::Union,
+        IrTypeView::Tagged => Ty::Tagged,
+        IrTypeView::Void => Ty::Void,
     }
 }
 
-unsafe fn decode_params(a: O) -> Vec<Param> {
-    unsafe {
-        (0..array_size(a))
-            .map(|i| {
-                let p = array_get(a, i);
-                Param { x: nat(ctor_get(p, 0)), ty: decode_ty(ctor_get(p, 1)), borrow: *ctor_scalar(p, 2, 0) != 0 }
-            })
-            .collect()
-    }
+fn decode_params(a: Ref<'_, Array<lean::IrParam>>) -> Vec<Param> {
+    a.iter().map(|p| Param { x: idx(p.x()), ty: decode_ty(p.ty()), borrow: p.borrow() }).collect()
 }
 
-pub unsafe fn decode_head(d: O) -> DeclHead {
-    unsafe {
-        let name = ctor_get(d, 0);
-        let params = decode_params(ctor_get(d, 1));
-        let ret = decode_ty(ctor_get(d, 2));
-        if tag(d) == 0 {
-            DeclHead::new(name, params, ret, None, ctor_get(d, 3))
-        } else {
-            // `ExternAttrData` is a structure with the single field `entries : List ExternEntry`.
-            let mut syms = Vec::new();
-            let mut l = ctor_get(d, 3);
-            while !is_scalar(l) {
-                let e = ctor_get(l, 0);
-                if !is_scalar(e) && (tag(e) == 2) {
-                    syms.push(str_ref(ctor_get(e, 1)).to_string());
-                }
-                l = ctor_get(l, 1);
-            }
-            DeclHead::new(name, params, ret, Some(syms), bx(0))
+/// The signature of declaration `d`, which holds it.
+pub fn decode_head(d: Ref<'_, lean::IrDecl>) -> DeclHead {
+    let (params, ret, ext) = signature(d);
+    DeclHead { params, ret, ext, parts: Parts::Held(d.to_owned()) }
+}
+
+/// The signature of declaration `d`, which outlives it.
+fn decode_lasting(d: Ref<'static, lean::IrDecl>) -> DeclHead {
+    let (params, ret, ext) = signature(d);
+    DeclHead { params, ret, ext, parts: Parts::Lasting(d) }
+}
+
+/// The parameters, result type and `extern` symbols of declaration `d`.
+fn signature(d: Ref<'_, lean::IrDecl>) -> (Vec<Param>, Ty, Option<Vec<String>>) {
+    match d.view() {
+        IrDeclView::Fdecl(x) => (decode_params(x.xs()), decode_ty(x.type_()), None),
+        // `ExternAttrData` is a structure with the single field `entries : List ExternEntry`; a `standard` entry
+        // (constructor 2) names the C symbol.
+        IrDeclView::Extern(x) => {
+            let syms = x.ext().iter().filter(|e| !e.is_scalar() && e.obj_tag() == 2).map(|e| e.field(1).str().to_string()).collect();
+            (decode_params(x.xs()), decode_ty(x.type_()), Some(syms))
         }
     }
 }
@@ -416,170 +472,160 @@ struct Dec<'a, R: Resolve> {
     nvars: u32,
 }
 
+/// A literal made persistent: an instruction borrows it on every execution.
+fn lasting<T>(v: Ref<'_, T>, string: bool) -> Ref<'static, T> {
+    // SAFETY: a string or a natural number, as `string` says; `lasting_literal` gives a persistent one.
+    unsafe { Ref::from_raw(lasting_literal(v.raw(), string)).cast() }
+}
+
 impl<R: Resolve> Dec<'_, R> {
-    fn var(&mut self, o: O) -> u32 {
-        let v = nat(o);
+    fn var(&mut self, n: Ref<'_, Nat>) -> u32 {
+        let v = idx(n);
         self.nvars = self.nvars.max(v + 1);
         v
     }
-    unsafe fn arg(&mut self, o: O) -> Arg {
-        unsafe { if is_scalar(o) { Arg::Erased } else { Arg::Var(self.var(ctor_get(o, 0))) } }
-    }
-    unsafe fn args(&mut self, a: O) -> Vec<Arg> {
-        unsafe { (0..array_size(a)).map(|i| self.arg(array_get(a, i))).collect() }
-    }
-    unsafe fn ctor_info(&mut self, o: O) -> CtorInfo {
-        unsafe {
-            let name = ctor_get(o, 0);
-            let info = CtorInfo {
-                name,
-                cidx: nat(ctor_get(o, 1)),
-                size: nat(ctor_get(o, 2)),
-                usize: nat(ctor_get(o, 3)),
-                ssize: nat(ctor_get(o, 4)),
-            };
-            crate::view::check_layout(&info);
-            info
+    fn arg(&mut self, a: Ref<'_, lean::IrArg>) -> Arg {
+        match a.view() {
+            IrArgView::Var(v) => Arg::Var(self.var(v.id())),
+            IrArgView::Erased => Arg::Erased,
         }
     }
-    unsafe fn expr(&mut self, e: O) -> Expr {
-        unsafe {
-            let f = |i| ctor_get(e, i);
-            match tag(e) {
-                0 => Expr::Ctor(self.ctor_info(f(0)), self.args(f(1))),
-                1 => Expr::Reset(nat(f(0)), self.var(f(1))),
-                2 => {
-                    let x = self.var(f(0));
-                    let i = self.ctor_info(f(1));
-                    let ys = self.args(f(2));
-                    Expr::Reuse(x, i, *ctor_scalar(e, 3, 0) != 0, ys)
-                }
-                3 => Expr::Proj(nat(f(0)), self.var(f(1))),
-                4 => Expr::UProj(nat(f(0)), self.var(f(1))),
-                5 => Expr::SProj(nat(f(0)), nat(f(1)), self.var(f(2))),
-                6 => Expr::Fap(self.r.fun(f(0)), self.args(f(1))),
-                7 => Expr::Pap(self.r.fun(f(0)), self.args(f(1))),
-                8 => Expr::Ap(self.var(f(0)), self.args(f(1))),
-                9 => Expr::Box(decode_ty(f(0)), self.var(f(1))),
-                10 => Expr::Unbox(self.var(f(0))),
-                11 => {
-                    let v = f(0);
-                    let string = tag(v) != 0;
-                    let x = lasting_literal(ctor_get(v, 0), string);
-                    Expr::Lit(if string { Lit::Str(x) } else { Lit::Num(x) })
-                }
-                12 => Expr::IsShared(self.var(f(0))),
-                k => panic!("IR expression {k}"),
+    fn args(&mut self, a: Ref<'_, Array<lean::IrArg>>) -> Vec<Arg> {
+        a.iter().map(|x| self.arg(x)).collect()
+    }
+    fn ctor_info(&mut self, o: Ref<'_, lean::IrCtorInfo>) -> CtorInfo {
+        let info = CtorInfo { name: o.name().raw(), cidx: idx(o.cidx()), size: idx(o.size()), usize: idx(o.usize()), ssize: idx(o.ssize()) };
+        crate::view::check_layout(&info);
+        info
+    }
+    fn expr(&mut self, e: Ref<'_, lean::IrExpr>) -> Expr {
+        match e.view() {
+            IrExprView::Ctor(x) => Expr::Ctor(self.ctor_info(x.i()), self.args(x.ys())),
+            IrExprView::Reset(x) => Expr::Reset(idx(x.n()), self.var(x.x())),
+            IrExprView::Reuse(x) => {
+                let v = self.var(x.x());
+                let i = self.ctor_info(x.i());
+                let ys = self.args(x.ys());
+                Expr::Reuse(v, i, x.updt_header(), ys)
             }
+            IrExprView::Proj(x) => Expr::Proj(idx(x.i()), self.var(x.x())),
+            IrExprView::Uproj(x) => Expr::UProj(idx(x.i()), self.var(x.x())),
+            IrExprView::Sproj(x) => Expr::SProj(idx(x.n()), idx(x.offset()), self.var(x.x())),
+            IrExprView::Fap(x) => Expr::Fap(self.r.fun(x.c().raw()), self.args(x.ys())),
+            IrExprView::Pap(x) => Expr::Pap(self.r.fun(x.c().raw()), self.args(x.ys())),
+            IrExprView::Ap(x) => Expr::Ap(self.var(x.x()), self.args(x.ys())),
+            IrExprView::Box(x) => Expr::Box(decode_ty(x.ty()), self.var(x.x())),
+            IrExprView::Unbox(x) => Expr::Unbox(self.var(x.x())),
+            IrExprView::Lit(x) => Expr::Lit(match x.v().view() {
+                IrLitValView::Num(n) => Lit::Num(lasting(n.v(), false)),
+                IrLitValView::Str(t) => Lit::Str(lasting(t.v(), true)),
+            }),
+            IrExprView::IsShared(x) => Expr::IsShared(self.var(x.x())),
         }
     }
-    unsafe fn block(&mut self, mut b: O) -> Block {
-        unsafe {
-            let mut instrs = Vec::new();
-            let depth = self.scope.len();
-            let term = loop {
-                if is_scalar(b) {
-                    assert_eq!(unbx(b), 12, "scalar IR body");
-                    break Term::Unreachable;
+    fn block(&mut self, mut b: Ref<'_, lean::IrFnBody>) -> Block {
+        let mut instrs = Vec::new();
+        let depth = self.scope.len();
+        let term = loop {
+            b = match b.view() {
+                IrFnBodyView::Vdecl(x) => {
+                    let v = self.var(x.x());
+                    instrs.push(Instr::VDecl(v, decode_ty(x.ty()), self.expr(x.e())));
+                    x.b()
                 }
-                let f = |i| ctor_get(b, i);
-                match tag(b) {
-                    0 => {
-                        let x = self.var(f(0));
-                        instrs.push(Instr::VDecl(x, decode_ty(f(1)), self.expr(f(2))));
-                        b = f(3);
+                IrFnBodyView::Jdecl(x) => {
+                    let j = idx(x.j());
+                    let params = decode_params(x.xs());
+                    for p in &params {
+                        self.nvars = self.nvars.max(p.x + 1);
                     }
-                    1 => {
-                        let j = nat(f(0));
-                        let params = decode_params(f(1));
-                        for p in &params {
-                            self.nvars = self.nvars.max(p.x + 1);
-                        }
-                        let ours = self.jps.len() as u32;
-                        self.jps.push(None);
-                        // The join point's body sees the join points declared before it, not itself.
-                        let body = self.block(f(2));
-                        self.jps[ours as usize] = Some(JoinPoint { params, body });
-                        self.scope.push((j, ours));
-                        b = f(3);
-                    }
-                    2 => {
-                        instrs.push(Instr::Set(self.var(f(0)), nat(f(1)), self.arg(f(2))));
-                        b = f(3);
-                    }
-                    3 => {
-                        instrs.push(Instr::SetTag(self.var(f(0)), nat(f(1))));
-                        b = f(2);
-                    }
-                    4 => {
-                        instrs.push(Instr::USet(self.var(f(0)), nat(f(1)), self.var(f(2))));
-                        b = f(3);
-                    }
-                    5 => {
-                        instrs.push(Instr::SSet(self.var(f(0)), nat(f(1)), nat(f(2)), self.var(f(3)), decode_ty(f(4))));
-                        b = f(5);
-                    }
-                    6 | 7 => {
-                        let x = self.var(f(0));
-                        let n = nat(f(1));
-                        let checked = *ctor_scalar(b, 3, 0) != 0;
-                        let persistent = *ctor_scalar(b, 3, 1) != 0;
-                        let _ = persistent;
-                        instrs.push(if tag(b) == 6 { Instr::Inc(x, n, checked) } else { Instr::Dec(x, n, checked) });
-                        b = f(2);
-                    }
-                    8 => {
-                        instrs.push(Instr::Del(self.var(f(0))));
-                        b = f(1);
-                    }
-                    9 => {
-                        let x = self.var(f(1));
-                        let ty = decode_ty(f(2));
-                        let cs = f(3);
-                        let mut alts = Vec::new();
-                        let mut tid = f(0);
-                        for i in 0..array_size(cs) {
-                            let a = array_get(cs, i);
-                            if tag(a) == 0 {
-                                let info = ctor_get(a, 0);
+                    let ours = self.jps.len() as u32;
+                    self.jps.push(None);
+                    // The join point's body sees the join points declared before it, not itself.
+                    let body = self.block(x.v());
+                    self.jps[ours as usize] = Some(JoinPoint { params, body });
+                    self.scope.push((j, ours));
+                    x.b()
+                }
+                IrFnBodyView::Set(x) => {
+                    instrs.push(Instr::Set(self.var(x.x()), idx(x.i()), self.arg(x.y())));
+                    x.b()
+                }
+                IrFnBodyView::SetTag(x) => {
+                    instrs.push(Instr::SetTag(self.var(x.x()), idx(x.cidx())));
+                    x.b()
+                }
+                IrFnBodyView::Uset(x) => {
+                    instrs.push(Instr::USet(self.var(x.x()), idx(x.i()), self.var(x.y())));
+                    x.b()
+                }
+                IrFnBodyView::Sset(x) => {
+                    instrs.push(Instr::SSet(self.var(x.x()), idx(x.i()), idx(x.offset()), self.var(x.y()), decode_ty(x.ty())));
+                    x.b()
+                }
+                IrFnBodyView::Inc(x) => {
+                    instrs.push(Instr::Inc(self.var(x.x()), idx(x.n()), x.c()));
+                    x.b()
+                }
+                IrFnBodyView::Dec(x) => {
+                    instrs.push(Instr::Dec(self.var(x.x()), idx(x.n()), x.c()));
+                    x.b()
+                }
+                IrFnBodyView::Del(x) => {
+                    instrs.push(Instr::Del(self.var(x.x())));
+                    x.b()
+                }
+                IrFnBodyView::Case(x) => {
+                    let v = self.var(x.x());
+                    let ty = decode_ty(x.x_type());
+                    let mut tid = x.tid();
+                    let mut alts = Vec::new();
+                    for a in x.cs().iter() {
+                        match a.view() {
+                            IrAltView::Ctor(c) => {
+                                let info = c.info();
                                 // A constructor's name is its type's, one component longer, and one more for the
                                 // implementation of a type with computed fields (`Lean.Expr.const._impl`).
-                                let ctor = ctor_get(info, 0);
-                                if !is_scalar(ctor) {
-                                    let last = ctor_get(ctor, 1);
-                                    let implemented = tag(ctor) == 1 && str_bytes(last) == b"_impl";
-                                    tid = ctor_get(ctor, 0);
-                                    if implemented && !is_scalar(tid) { tid = ctor_get(tid, 0); }
+                                fn prefix(n: Ref<'_, lean::Name>) -> Option<(Ref<'_, lean::Name>, bool)> {
+                                    match n.view() {
+                                        NameView::Str(s) => Some((s.pre(), s.str().bytes() == b"_impl")),
+                                        NameView::Num(m) => Some((m.pre(), false)),
+                                        NameView::Anonymous => None,
+                                    }
                                 }
-                                let scalar = (2..5).all(|k| nat(ctor_get(info, k)) == 0);
-                                alts.push((Some(nat(ctor_get(info, 1))), scalar, self.block(ctor_get(a, 1))));
-                            } else {
-                                alts.push((None, false, self.block(ctor_get(a, 0))));
+                                if let Some((pre, implemented)) = prefix(info.name()) {
+                                    tid = pre;
+                                    if implemented && let Some((pre, _)) = prefix(tid) { tid = pre; }
+                                }
+                                let scalar = [info.size(), info.usize(), info.ssize()].into_iter().all(|k| idx(k) == 0);
+                                alts.push((Some(idx(info.cidx())), scalar, self.block(c.b())));
                             }
+                            IrAltView::Default(d) => alts.push((None, false, self.block(d.b()))),
                         }
-                        break Term::Case(tid, x, ty, alts);
                     }
-                    10 => break Term::Ret(self.arg(f(0))),
-                    11 => {
-                        let j = nat(f(0));
-                        let ours = self.scope.iter().rev().find(|s| s.0 == j).unwrap_or_else(|| panic!("jump to undeclared block_{j}")).1;
-                        break Term::Jmp(ours, self.args(f(1)));
-                    }
-                    k => panic!("IR body {k}"),
+                    break Term::Case(tid.raw(), v, ty, alts);
                 }
+                IrFnBodyView::Ret(x) => break Term::Ret(self.arg(x.x())),
+                IrFnBodyView::Jmp(x) => {
+                    let j = idx(x.j());
+                    let ours = self.scope.iter().rev().find(|s| s.0 == j).unwrap_or_else(|| panic!("jump to undeclared block_{j}")).1;
+                    break Term::Jmp(ours, self.args(x.ys()));
+                }
+                IrFnBodyView::Unreachable => break Term::Unreachable,
             };
-            self.scope.truncate(depth);
-            Block { instrs, term: Box::new(term) }
-        }
+        };
+        self.scope.truncate(depth);
+        Block { instrs, term: Box::new(term) }
     }
 }
 
-pub unsafe fn decode_code<R: Resolve>(head: &DeclHead, r: &mut R) -> Code {
+/// The body of `head`, a declaration Lean defines, with its function names resolved by `r`.
+pub fn decode_code<R: Resolve>(head: &DeclHead, r: &mut R) -> Code {
     let mut d = Dec { r, jps: Vec::new(), scope: Vec::new(), nvars: 0 };
     for p in &head.params {
         d.nvars = d.nvars.max(p.x + 1);
     }
-    let body = unsafe { d.block(head.body()) };
+    let body = d.block(head.body().expect("a declaration Lean defines"));
     let nvars = d.nvars;
     Code { body, jps: d.jps.into_iter().map(|j| j.unwrap()).collect(), nvars, params: head.params.iter().map(|p| p.x).collect() }
 }
@@ -604,7 +650,7 @@ pub fn ty_string(t: &Ty) -> &'static str {
 }
 
 pub fn head_string(h: &DeclHead) -> String {
-    let mut s = format!("def {}", name_string(h.name()));
+    let mut s = format!("def {}", crate::name::name_string(h.name()));
     for p in &h.params {
         s += &format!(" (x_{} : {}{})", p.x, if p.borrow { "@& " } else { "" }, ty_string(&p.ty));
     }
@@ -619,7 +665,7 @@ mod tests {
         let params = vec![Param { x: 0, borrow: true, ty: Ty::Object }, Param { x: 7, borrow: false, ty: Ty::U64 },
             Param { x: 70_000, borrow: false, ty: Ty::Struct }];
         for (ret, ext) in [(Ty::Tagged, None), (Ty::Void, Some(vec!["lean_io_prim".to_string(), String::new()]))] {
-            let head = DeclHead::new(bx(0), params.clone(), ret, ext.clone(), bx(0));
+            let head = DeclHead::new(Obj::<lean::Name>::anonymous_impl().persist(), params.clone(), ret, ext.clone());
             let mut packed = Vec::new();
             head.pack(&mut packed);
             packed.push(0xff);
@@ -650,8 +696,14 @@ mod tests {
             assert!(!head.is_extern());
             assert!(head.extern_symbols().is_none());
             assert!(head.decoded.get().is_none());
+            let mut packed_uncached = Vec::new();
+            head.pack_uncached(&mut packed_uncached);
+            assert!(head.decoded.get().is_none(), "pack_uncached must not populate decoded cache");
             assert!(head.params.is_empty());
-            assert_eq!(name_string(head.name()), "Deferred.signature");
+            let mut packed_cached = Vec::new();
+            head.pack(&mut packed_cached);
+            assert_eq!(packed_uncached, packed_cached);
+            assert_eq!(crate::name::name_string(head.name()), "Deferred.signature");
             assert!(head.ret.is_obj());
             let decoded = &**head.decoded.get().unwrap() as *const DeclHead;
             head.ret = Ty::Erased;

@@ -1,12 +1,14 @@
 //! `Std.Internal.UV.Signal`: Lean's `runtime/uv/signal.cpp`. A signal handler resolves the promise `next` gives with
 //! the signal's number, once or on every delivery when repeating.
-use super::ffi::*;
-use super::{alloc_handle, close, handle_object, in_callback, uv_fail, uv_loop};
+#![deny(unsafe_code)]
+use super::ffi::uv_handle_t;
+use super::{Handle, UvHandle, UvState, handle_ref, in_callback, new_handle, ok_value, uv_fail};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
-use crate::prims::io::{ok, unit};
-use crate::tasks::{new_promise, promise_resolved, resolve};
+use crate::prims::io::unit;
+use crate::tasks::{Promise, new_promise, resolve};
 use crate::typed::Erased;
+use std::cell::Cell;
 
 pub const K_SIGNAL: usize = 202;
 
@@ -17,46 +19,52 @@ enum State {
     Finished,
 }
 
-struct Signal {
-    uv: *mut uv_handle_t,
+pub(crate) struct Signal {
+    uv: UvHandle,
     signum: i32,
     repeating: bool,
-    state: State,
-    /// The promise of the next delivery (owned), if any.
-    promise: O,
+    state: Cell<State>,
+    /// The promise of the next delivery, if any.
+    promise: Cell<Option<Obj<Promise>>>,
+    /// The handler's own object while it runs: the loop keeps it alive.
+    running: Cell<Option<Obj<Handle<Signal>>>>,
 }
 
-unsafe fn finalize(data: usize) {
-    let s = unsafe { Box::from_raw(data as *mut Signal) };
-    if !s.promise.is_null() {
-        dec(s.promise);
+impl UvState for Signal {
+    const KIND: usize = K_SIGNAL;
+    fn handle(&self) -> UvHandle { self.uv }
+}
+
+impl Signal {
+    /// The pending promise, another reference to it.
+    fn promise(&self) -> Option<Obj<Promise>> {
+        let p = self.promise.take();
+        let r = p.clone();
+        self.promise.set(p);
+        r
     }
-    close(s.uv);
-}
-
-fn signal<'a>(o: O) -> &'a mut Signal {
-    unsafe { &mut *(external_data(o) as *mut Signal) }
-}
-
-fn finished(s: &Signal) -> bool {
-    s.promise.is_null() || promise_resolved(s.promise)
+    /// Whether the pending promise is resolved, or there is none.
+    fn finished(&self) -> bool {
+        self.promise().is_none_or(|p| p.borrow().is_resolved())
+    }
 }
 
 extern "C" fn on_signal<H: Host>(h: *mut uv_handle_t, signum: i32) {
-    let obj = handle_object(h);
+    let obj = handle_ref::<Signal>(h);
     in_callback::<H>(|rt| {
-        let s = signal(obj);
+        let s = obj.state();
         if s.repeating {
-            if !finished(s) {
-                resolve(rt, s.promise, bx(signum as usize))?;
+            if !s.finished() && let Some(p) = s.promise() {
+                resolve(rt, p.borrow(), Obj::scalar(signum as usize))?;
             }
         } else {
-            if !s.promise.is_null() {
-                resolve(rt, s.promise, bx(signum as usize))?;
+            if let Some(p) = s.promise() {
+                resolve(rt, p.borrow(), Obj::scalar(signum as usize))?;
             }
-            unsafe { uv_signal_stop(s.uv) };
-            s.state = State::Finished;
-            dec(obj);
+            s.uv.signal_stop();
+            s.state.set(State::Finished);
+            // The loop no longer keeps the handler alive.
+            drop(s.running.take());
         }
         Ok(())
     });
@@ -94,94 +102,77 @@ fn platform_signal(n: i32) -> i32 {
 crate::prim! {
     /// `Signal.mk (signum : Int32) (repeating : Bool)`.
     pub(crate) fn signal_mk(rt, signum: u32, repeating: u8, _w: Erased) -> Obj {
-        let uv = alloc_handle(UV_SIGNAL);
-        let r = unsafe { uv_signal_init(uv_loop(), uv) };
-        if r != 0 {
-            unsafe { libc::free(uv) };
-            return uv_fail(r);
-        }
-        let s = Box::new(Signal { uv, signum: platform_signal(signum as i32), repeating: repeating != 0, state: State::Initial, promise: std::ptr::null_mut() });
-        let obj = unsafe { alloc_external_owned(K_SIGNAL, Box::into_raw(s) as usize, finalize) };
-        unsafe { uv_handle_set_data(uv, obj as *mut _) };
-        ok(obj)
+        let uv = match UvHandle::signal() {
+            Ok(uv) => uv,
+            Err(r) => return uv_fail(r),
+        };
+        let s = Signal { uv, signum: platform_signal(signum as i32), repeating: repeating != 0, state: Cell::new(State::Initial),
+            promise: Cell::new(None), running: Cell::new(None) };
+        ok_value(new_handle(s))
     }
 }
 
 /// Start handler `obj`, with a new promise for its first delivery.
-fn start<H: Host>(rt: &mut Rt<H>, obj: O) -> R<Obj> {
-    let s = signal(obj);
+fn start<H: Host>(rt: &mut Rt<H>, obj: Ref<'_, Handle<Signal>>) -> R<Obj> {
+    let s = obj.state();
     let promise = new_promise(rt);
-    s.promise = promise;
-    s.state = State::Running;
-    inc(obj);
-    inc(promise);
-    let r = unsafe { if s.repeating { uv_signal_start(s.uv, on_signal::<H>, s.signum) } else { uv_signal_start_oneshot(s.uv, on_signal::<H>, s.signum) } };
+    s.promise.set(Some(promise.clone()));
+    s.state.set(State::Running);
+    s.running.set(Some(obj.to_owned()));
+    let r = s.uv.signal_start(on_signal::<H>, s.signum, !s.repeating);
     if r != 0 {
-        s.state = State::Initial;
-        s.promise = std::ptr::null_mut();
-        dec(promise);
-        dec(promise);
-        dec(obj);
+        s.state.set(State::Initial);
+        drop(s.promise.take());
+        drop(s.running.take());
         return uv_fail(r);
     }
-    ok(promise)
+    ok_value(promise)
 }
 
 crate::prim! {
     /// `Signal.next (signal : @&)`: the promise of the next delivery, starting the handler the first time.
-    pub(crate) fn signal_next(rt, obj: Ref, _w: Erased) -> Obj {
-        let o = obj.raw();
-        let s = signal(o);
-        match (s.repeating, s.state) {
-            (_, State::Initial) => start(rt, o),
+    pub(crate) fn signal_next(rt, obj: Ref<Handle<Signal>>, _w: Erased) -> Obj {
+        let s = obj.state();
+        let promise = match (s.repeating, s.state.get()) {
+            (_, State::Initial) => return start(rt, obj),
             (true, State::Running) => {
-                if finished(s) {
-                    if !s.promise.is_null() {
-                        dec(s.promise);
-                    }
-                    s.promise = new_promise(rt);
+                if s.finished() {
+                    s.promise.set(Some(new_promise(rt)));
                 }
-                inc(s.promise);
-                ok(s.promise)
+                s.promise().expect("a running handler's promise")
             }
-            _ if !s.promise.is_null() => {
-                inc(s.promise);
-                ok(s.promise)
-            }
-            _ => ok(new_promise(rt)),
-        }
+            _ => match s.promise() {
+                Some(p) => p,
+                None => new_promise(rt),
+            },
+        };
+        ok_value(promise)
     }
 }
 crate::prim! {
     /// `Signal.stop (signal : @&)`.
-    pub(crate) fn signal_stop(rt, obj: Ref, _w: Erased) -> Obj {
-        let o = obj.raw();
-        let s = signal(o);
-        if s.state != State::Running {
+    pub(crate) fn signal_stop(rt, obj: Ref<Handle<Signal>>, _w: Erased) -> Obj {
+        let s = obj.state();
+        if s.state.get() != State::Running {
             return unit();
         }
-        let r = unsafe { uv_signal_stop(s.uv) };
-        if !s.promise.is_null() {
-            dec(s.promise);
-            s.promise = std::ptr::null_mut();
-        }
-        s.state = State::Finished;
-        dec(o);
+        let r = s.uv.signal_stop();
+        drop(s.promise.take());
+        s.state.set(State::Finished);
+        drop(s.running.take());
         if r != 0 { uv_fail(r) } else { unit() }
     }
 }
 crate::prim! {
     /// `Signal.cancel (signal : @&)`: the pending promise is dropped; a one-shot handler stops and can start again.
-    pub(crate) fn signal_cancel(rt, obj: Ref, _w: Erased) -> Obj {
-        let o = obj.raw();
-        let s = signal(o);
-        if s.state == State::Running && !s.promise.is_null() {
-            dec(s.promise);
-            s.promise = std::ptr::null_mut();
+    pub(crate) fn signal_cancel(rt, obj: Ref<Handle<Signal>>, _w: Erased) -> Obj {
+        let s = obj.state();
+        if s.state.get() == State::Running && s.promise().is_some() {
+            drop(s.promise.take());
             if !s.repeating {
-                unsafe { uv_signal_stop(s.uv) };
-                s.state = State::Initial;
-                dec(o);
+                s.uv.signal_stop();
+                s.state.set(State::Initial);
+                drop(s.running.take());
             }
         }
         unit()

@@ -52,14 +52,25 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     // branch has work pending.
     let imported_entry = |rt: &mut Rt<H<C>>| -> R<u64> {
         if let Some(module) = lean_module_idx(rt, name)? {
-            let ir = { let module = rt.elab().module; ir_state(rt, module, env_ext)? };
-            if let Some(entry) = module_entry(rt, ir, module, name, sig) {
-                inc(entry); return Ok(some(entry) as u64);
-            }
-            let exported = exts_version(env_exts(env)?)?;
-            let imported = state(rt, env_ext, exported)?;
-            if let Some(entry) = module_entry(rt, imported.0, module, name, sig) {
-                inc(entry); return Ok(some(entry) as u64);
+            let current = rt.elab().module;
+            let found = if let Some((ir_arr, exp_arr)) = single_module_imported_entries(rt, current, env_ext, module)? {
+                ir_arr
+                    .and_then(|arr| rt.host.exts.compiler_entries.find(arr, name, sig))
+                    .or_else(|| exp_arr.and_then(|arr| rt.host.exts.compiler_entries.find(arr, name, sig)))
+            } else {
+                let ir = ir_state(rt, current, env_ext)?;
+                match module_entry(rt, ir, module, name, sig) {
+                    Some(entry) => Some(entry),
+                    None => {
+                        let exported = exts_version(env_exts(env)?)?;
+                        let imported = state(rt, env_ext, exported)?;
+                        module_entry(rt, imported.0, module, name, sig)
+                    }
+                }
+            };
+            if let Some(entry) = found {
+                inc(entry);
+                return Ok(some(entry) as u64);
             }
         }
         Ok(bx(0) as u64)
@@ -73,6 +84,9 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let checked = if sync { exts_version(State(checked_exts(rt, env)?).0)? } else { 0 };
     kept_query(rt, env, kind, ext, name, 1, checked, true, |_| Ok(None), |rt| {
         let version = if sync { checked } else { exts_version(env_exts(env)?)? };
+        if !may_have_local_ext_state(rt, env_ext, version)? {
+            return Ok(bx(0) as u64);
+        }
         let state = state(rt, env_ext, version)?;
         let local = unsafe { ctor_get(state.0, 1) };
         let name = unsafe { Ref::from_raw(name) };
@@ -250,17 +264,16 @@ mod tests {
                 };
                 for &(name, _) in &names { check(rt, env, name); }
                 // A successful imported lookup does not need the checked task to be resolved.
-                let pending = State(lean_rt::tasks::new_promise(rt));
+                let pending = lean_rt::tasks::new_promise(rt);
                 let with_pending = unsafe {
-                    let task = *cell_val(pending.0);
-                    inc(task);
+                    let task = pending.borrow().task().to_owned().into_raw();
                     let branch = copy_ctor(env);
                     dec(ctor_get(branch, 2)); ctor_set(branch, 2, task);
                     State(branch)
                 };
                 let ready = lookup(rt, &[with_pending.0 as u64, ext as u64, names[0].0 as u64], sig).unwrap() as O;
                 assert!(!is_scalar(ready));
-                assert!(!lean_rt::tasks::promise_resolved(pending.0));
+                assert!(!pending.borrow().is_resolved());
                 dec(ready);
                 drop(with_pending);
                 // Add a local entry into a new environment branch; the original stays absent.

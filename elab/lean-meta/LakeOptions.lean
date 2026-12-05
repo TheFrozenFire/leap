@@ -6,8 +6,9 @@ import Lake
 
 open Lean Lake
 
-/-- The workspace in the current directory as Lake loads it, with the toolchain installed at `installPath`. -/
-unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
+/-- The configuration Lake loads the workspace in the current directory with, with the toolchain installed at
+`installPath`. -/
+unsafe def loadConfigHere (installPath : String) : IO LoadConfig := do
   let sysroot := System.FilePath.mk installPath
   initSearchPath (System.FilePath.mk ((← IO.getEnv "LEAN_SYSROOT").getD installPath))
   enableInitializersExecution
@@ -19,18 +20,29 @@ unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
     pure (some install)
   let some lean := lean? | throw <| IO.userError "Lean installation not found"
   let lakeEnv ← (Lake.Env.compute (.ofLean install) lean elan?).toIO IO.userError
-  let wsDir ← IO.currentDir
-  -- Lake can create the manifest during load. Lock the workspace directory so
-  -- concurrent resolvers cannot read that manifest while another writes it.
-  let (ws?, log) ← do
-    let dir ← IO.FS.Handle.mk wsDir .read
-    dir.lock
-    try
-      (Lake.loadWorkspace { lakeEnv, wsDir }).run?
-    finally
-      dir.unlock
-  let some ws := ws? | throw <| IO.userError s!"could not load Lake workspace {wsDir}: {log}"
+  return { lakeEnv, wsDir := ← IO.currentDir }
+
+/-- `x` with the workspace directory `wsDir` locked: Lake writes the manifest while it loads or updates the workspace,
+which concurrent resolvers must not read half written. -/
+def withWorkspaceLock (wsDir : System.FilePath) (x : IO α) : IO α := do
+  let dir ← IO.FS.Handle.mk wsDir .read
+  dir.lock
+  try x finally dir.unlock
+
+/-- The workspace in the current directory as Lake loads it, with the toolchain installed at `installPath`. -/
+unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
+  let config ← loadConfigHere installPath
+  let (ws?, log) ← withWorkspaceLock config.wsDir (Lake.loadWorkspace config).run?
+  let some ws := ws? | throw <| IO.userError s!"could not load Lake workspace {config.wsDir}: {log}"
   return ws
+
+/-- `lake update PACKAGE…` in the current directory, with the toolchain installed at `installPath`: Lake's
+`updateManifest`, which resolves the root's dependencies (all, or `packages` and what they require), materializes them,
+writes the manifest and runs the packages' post-update hooks, its log printed as Lake prints it. Exits 1 when it fails. -/
+unsafe def update (installPath : String) (packages : List String) : IO Unit := do
+  let config ← loadConfigHere installPath
+  let toUpdate := packages.foldl (·.insert <| stringToLegalOrSimpleName ·) {}
+  let some _ ← withWorkspaceLock config.wsDir (updateManifest config toUpdate).toBaseIO | IO.Process.exit 1
 
 /-- A module's effective options in the workspace Lake builds it in, each with whether the frontend declares it. -/
 def settingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
@@ -335,6 +347,38 @@ unsafe def stock (ws : Workspace) (modules out : System.FilePath) (githash : Str
     return Job.collectArray jobs "stock"
   IO.FS.writeFile out (Json.mkObj (rows.toList.filterMap id |>.map fun (m, f) => (m, toJson f))).compress
 
+/-- The root package's test or lint driver (`kind`, `test` or `lint`) as `lake test` and `lake lint` resolve it
+(`Package.resolveDriver`), in the file `out`: `kind` `script`, `exe` or `lib` with the driver's `package`, `name`, its
+target spec `target` and its configured `args`; `error` for a driver Lake cannot resolve or `none` when none is
+configured, with Lake's `message`; and `builtinLint`, whether `lake lint` runs builtin lints (the package's
+`builtinLint`). -/
+unsafe def driver (ws : Workspace) (kind : String) (out : System.FilePath) : IO Unit := do
+  let root := ws.root
+  let (configured, args) := if kind == "test" then (root.testDriver, root.testDriverArgs) else (root.lintDriver, root.lintDriverArgs)
+  let builtinLint := ("builtinLint", toJson (kind == "lint" && root.config.builtinLint? == some true))
+  let failed (k message : String) := Json.mkObj [("kind", k), ("message", message), builtinLint]
+  let row ← try
+      let (pkg, name) ← (root.resolveDriver kind configured).run (mkLakeContext ws)
+      let target := if pkg.baseName == root.baseName then name else s!"{pkg.prettyName}/{name}"
+      let found (k : String) := Json.mkObj [("kind", k), ("package", pkg.prettyName), ("name", name),
+        ("target", target), ("args", toJson args), builtinLint]
+      if (pkg.scripts.find? name.toName).isSome then pure (found "script")
+      else if (pkg.findLeanExe? name.toName).isSome then pure (found "exe")
+      else if kind == "test" && (pkg.findLeanLib? name.toName).isSome then pure (found "lib")
+      else
+        let what := if kind == "test" then "script, executable, or library" else "script or executable"
+        pure (failed "error" s!"{root.prettyName}: invalid {kind} driver: unknown {what} '{name}'")
+    catch e => pure (failed (if configured.isEmpty then "none" else "error") (toString e))
+  IO.FS.writeFile out row.compress
+
+/-- Run the script `name` of package `pkg` with the arguments `args`, as `lake test` and `lake lint` run a script
+driver (`Script.run`): the process exits with its exit code. -/
+unsafe def script (ws : Workspace) (pkg name : String) (args : List String) : IO Unit := do
+  let some p := ws.findPackageByName? pkg.toName | throw <| IO.userError s!"unknown package '{pkg}'"
+  let some s := p.scripts.find? name.toName | throw <| IO.userError s!"{p.prettyName}: unknown script '{name}'"
+  let code ← (s.run args).run (mkLakeContext ws)
+  IO.Process.exit code.toUInt8
+
 /-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
 `leap-lake-options plan OUT PREFIX KEEP TARGET…`: the build plan of the Lake targets in the file OUT, with the other
 packages' modules the file KEEP lists (`plan`);
@@ -342,12 +386,21 @@ packages' modules the file KEEP lists (`plan`);
 in the file OUT (`natives`);
 `leap-lake-options custom-targets TARGETS PREFIX`: run custom Lake targets listed in TARGETS (`customTargets`);
 `leap-lake-options stock MODULES OUT PREFIX GITHASH`: the modules the file MODULES lists whose `.olean` files are up to
-date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`). PREFIX is the toolchain's installation. -/
+date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`);
+`leap-lake-options driver KIND OUT PREFIX`: the root package's test or lint driver, in the file OUT (`driver`);
+`leap-lake-options script PACKAGE NAME PREFIX ARG…`: package PACKAGE's script NAME run with the ARGs (`script`);
+`leap-lake-options update PREFIX PACKAGE…`: `lake update` of the PACKAGEs, or of all (`update`). PREFIX is the
+toolchain's installation. -/
 unsafe def main : List String → IO Unit
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "plan" :: out :: installPath :: keep :: specs => do plan (← loadWorkspaceHere installPath) out keep specs
   | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
   | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
-  | _ => throw <| IO.userError
-      "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX`, `custom-targets TARGETS PREFIX` or `stock MODULES OUT PREFIX GITHASH`"
+  | ["driver", kind, out, installPath] => do driver (← loadWorkspaceHere installPath) kind out
+  | "script" :: pkg :: name :: installPath :: args => do script (← loadWorkspaceHere installPath) pkg name args
+  | "update" :: installPath :: packages => do update installPath packages
+  | _ => throw <| IO.userError <|
+      "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX`, " ++
+      "`custom-targets TARGETS PREFIX`, `stock MODULES OUT PREFIX GITHASH`, `driver KIND OUT PREFIX`, " ++
+      "`script PACKAGE NAME PREFIX ARG…` or `update PREFIX PACKAGE…`"

@@ -15,11 +15,11 @@ pub(crate) fn is_binary(bytes: &[u8]) -> bool {
     bytes.len() >= 4 && &bytes[..4] == MAGIC
 }
 
-const ALL_TAGS: [Tag; 16] = [
+const ALL_TAGS: [Tag; 17] = [
     Tag::Protected, Tag::Defeq, Tag::BackwardDefeq, Tag::Namespace,
     Tag::AuxRecursor, Tag::Meta, Tag::Noncomputable, Tag::CtorElim,
     Tag::ElabAsElim, Tag::Recursive, Tag::WfRec, Tag::MatchPattern,
-    Tag::MatcherLike, Tag::PartialFixpoint, Tag::CoeDecl, Tag::ElabWithoutExpectedType,
+    Tag::MatcherLike, Tag::PartialFixpoint, Tag::CoeDecl, Tag::ElabWithoutExpectedType, Tag::CompletionBlackList,
 ];
 
 fn tag_code(t: Tag) -> u8 {

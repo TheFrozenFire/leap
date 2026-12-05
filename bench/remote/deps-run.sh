@@ -35,7 +35,9 @@ if "$resume"; then
 else
   sha=$(git -C "$repo" rev-parse --verify "origin/main^{commit}")
   for run in "$d"/*-"${sha:0:9}"; do
-    if { [ -e "$run/ended" ] || [ -e "$run/finished" ]; } && [ "$(cat "$run/parts.txt" 2> /dev/null)" = "$(printf '%s\n' "$@")" ]; then
+    # A run that ended with a part lost to its VM's connection (exit 255) does not count: the revision runs again.
+    if { [ -e "$run/ended" ] || [ -e "$run/finished" ]; } && [ "$(cat "$run/parts.txt" 2> /dev/null)" = "$(printf '%s\n' "$@")" ] &&
+        ! grep -q ': exit 255, ' "$run/timing.txt" 2> /dev/null; then
       exit 0
     fi
   done

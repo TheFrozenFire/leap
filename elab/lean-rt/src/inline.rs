@@ -3,47 +3,54 @@
 //! caller's, and its returns jumps to a new join point `(x) := rest` (a call in tail position keeps them returns).
 use crate::ir::*;
 use crate::obj::*;
+use crate::views::{IrAltView, IrFnBodyView};
+use crate::views as lean;
 use std::rc::Rc;
 
 /// The largest body (instructions and terminators) that calls run inline.
 pub const MAX_OPS: usize = 64;
 
 /// Whether a Lean IR body fits the inlining budget, without decoding types or resolving its callees.
-/// `body` must be a `Lean.IR.FnBody` object.
-pub unsafe fn within_budget(mut body: O, mut budget: usize) -> bool {
+pub fn within_budget(mut body: Ref<'_, lean::IrFnBody>, mut budget: usize) -> bool {
     let mut pending = Vec::new();
-    unsafe {
-        loop {
-            if !is_scalar(body) && tag(body) == 1 {
-                pending.push(ctor_get(body, 3));
-                body = ctor_get(body, 2);
-                continue;
+    loop {
+        if let IrFnBodyView::Jdecl(j) = body.view() {
+            pending.push(j.b());
+            body = j.v();
+            continue;
+        }
+        if budget == 0 {
+            return false;
+        }
+        budget -= 1;
+        let next = match body.view() {
+            IrFnBodyView::Jdecl(_) => unreachable!(),
+            IrFnBodyView::Vdecl(x) => Some(x.b()),
+            IrFnBodyView::Set(x) => Some(x.b()),
+            IrFnBodyView::SetTag(x) => Some(x.b()),
+            IrFnBodyView::Uset(x) => Some(x.b()),
+            IrFnBodyView::Sset(x) => Some(x.b()),
+            IrFnBodyView::Inc(x) => Some(x.b()),
+            IrFnBodyView::Dec(x) => Some(x.b()),
+            IrFnBodyView::Del(x) => Some(x.b()),
+            IrFnBodyView::Case(x) => {
+                for a in x.cs().iter() {
+                    pending.push(match a.view() {
+                        IrAltView::Ctor(c) => c.b(),
+                        IrAltView::Default(d) => d.b(),
+                    });
+                }
+                None
             }
-            if budget == 0 { return false; }
-            budget -= 1;
-            if !is_scalar(body) {
-                let next = match tag(body) {
-                    0 | 2 | 4 => Some(ctor_get(body, 3)),
-                    3 | 6 | 7 => Some(ctor_get(body, 2)),
-                    5 => Some(ctor_get(body, 5)),
-                    8 => Some(ctor_get(body, 1)),
-                    9 => {
-                        let alts = ctor_get(body, 3);
-                        for i in 0..array_size(alts) {
-                            let alt = array_get(alts, i);
-                            pending.push(ctor_get(alt, usize::from(tag(alt) == 0)));
-                        }
-                        None
-                    }
-                    10 | 11 => None,
-                    k => panic!("IR body {k}"),
-                };
-                if let Some(next) = next { body = next; continue; }
-            }
-            match pending.pop() {
-                Some(next) => body = next,
-                None => return true,
-            }
+            IrFnBodyView::Ret(_) | IrFnBodyView::Jmp(_) | IrFnBodyView::Unreachable => None,
+        };
+        if let Some(next) = next {
+            body = next;
+            continue;
+        }
+        match pending.pop() {
+            Some(next) => body = next,
+            None => return true,
         }
     }
 }

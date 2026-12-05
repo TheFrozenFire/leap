@@ -40,7 +40,7 @@ pub(super) fn mvar_of<C: Core>(rt: &mut Rt<MetaHost<C>>, n: Ref<'_, lean::Name>,
 }
 
 /// A Lean `MessageData` as the engine's message data.
-pub(super) fn lean_message<C: Core>(rt: &mut Rt<MetaHost<C>>, data: Ref<'_>) -> R<MsgData> {
+pub(super) fn lean_message<C: Core>(rt: &mut Rt<MetaHost<C>>, data: Ref<'_, lean_rt::views::MessageData>) -> R<MsgData> {
     let data = super::StructuredMessage::retained(rt, data)?;
     Ok(MsgData::Captured(crate::meta::ErrMsg::from(String::new()).with_structure(data)))
 }
@@ -60,14 +60,14 @@ fn take<C: Core>(rt: &mut Rt<MetaHost<C>>, registration: &LeanRegistration) -> R
         LeanRegistration::MVarError(info) => {
             let info = info.borrow();
             let Some(id) = rt.host.hs.known_mvar(info.mvar_id(), false) else { return Ok(None) };
-            let reference = syntax::of_lean(&mut rt.host, info.ref_())?;
+            let reference = syntax::of_lean(&mut rt.host, info.ref_().erase())?;
             let kind = match info.kind().view() {
                 TermMVarErrorKindView::ImplicitArg(value) => {
-                    let ctx = state::to_ctx(rt, value.lctx())?;
+                    let ctx = state::to_ctx(rt, value.lctx().erase())?;
                     Kind::ImplicitArg(ctx, super::boundary::to_expr_here(rt, value.ctx())?)
                 }
                 TermMVarErrorKindView::Hole => Kind::Hole,
-                TermMVarErrorKindView::Custom(value) => Kind::Custom(std::rc::Rc::new(lean_message(rt, value.msg_data().erase())?)),
+                TermMVarErrorKindView::Custom(value) => Kind::Custom(std::rc::Rc::new(lean_message(rt, value.msg_data())?)),
             };
             Taken::MVarError(id, reference, kind)
         }
@@ -77,10 +77,10 @@ fn take<C: Core>(rt: &mut Rt<MetaHost<C>>, registration: &LeanRegistration) -> R
         }
         LeanRegistration::Level(info) => {
             let info = info.borrow();
-            let ctx = state::to_ctx(rt, info.lctx())?;
+            let ctx = state::to_ctx(rt, info.lctx().erase())?;
             let e = super::boundary::to_expr_here(rt, info.expr())?;
-            let reference = syntax::of_lean(&mut rt.host, info.ref_())?;
-            let data = info.msg_data().get().map(|value| lean_message(rt, value.erase()).map(std::rc::Rc::new)).transpose()?;
+            let reference = syntax::of_lean(&mut rt.host, info.ref_().erase())?;
+            let data = info.msg_data().get().map(|value| lean_message(rt, value).map(std::rc::Rc::new)).transpose()?;
             Taken::Level(ctx, e, reference, data)
         }
     }))

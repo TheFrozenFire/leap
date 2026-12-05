@@ -9,11 +9,15 @@ use std::path::PathBuf;
 pub(super) struct Artifacts {
     /// The store the build's artifacts are named by hash in.
     pub(super) dir: PathBuf,
-    /// The identity of the dependencies' environment.
+    /// The identity of the toolchain's set the build lies over (`DependencySet::toolchain_key`).
     base: Hash,
     names: Vec<String>,
     /// The number of dependencies, which come first in the build's order.
     deps: usize,
+    /// The number of the toolchain's modules among them, which come first.
+    toolchain: usize,
+    /// The artifact of each dependency, and whether it is a stand-in.
+    dep_artifacts: Vec<(Hash, bool)>,
     /// Each module's direct imports in source order, repeats included.
     direct: Vec<Vec<(usize, DirectImport)>>,
     /// Each module's place in the canonical order of all modules.
@@ -27,7 +31,7 @@ pub(super) struct Artifacts {
 }
 
 impl Artifacts {
-    pub(super) fn new(dir: PathBuf, base: Hash, layout: &Layout, partial_axioms: Vec<(u32, WireName)>) -> Self {
+    pub(super) fn new(dir: PathBuf, set: &super::deps::DependencySet, layout: &Layout, partial_axioms: Vec<(u32, WireName)>) -> Self {
         let direct: Vec<Vec<(usize, DirectImport)>> = layout.imports.iter().map(|is| is.iter().map(|(j, flags)| (*j, DirectImport {
             module: layout.names[*j].clone(),
             public: flags.contains('p'), all: flags.contains('a'), meta: flags.contains('m'),
@@ -37,7 +41,9 @@ impl Artifacts {
         let mut rank = vec![0; layout.names.len()];
         for (i, k) in order.into_iter().enumerate() { rank[k] = i; }
         let n = layout.names.len();
-        Artifacts { dir, base, names: layout.names.clone(), deps: layout.deps, direct, rank, present: vec![None; n], kernel: vec![None; n], partial_axioms }
+        let dep_artifacts = set.modules[..layout.deps].iter().map(|m| (m.hash, m.header.origin == Origin::StandIn)).collect();
+        Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, toolchain: set.toolchain_len(),
+            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], partial_axioms }
     }
 
     /// Module `k` is in the environment, from the artifact `hash` of origin `origin`.
@@ -122,8 +128,9 @@ impl Artifacts {
         Header { module: self.names[k].clone(), origin, base: self.base, direct: self.direct[k].iter().map(|(_, d)| d.clone()).collect() }
     }
 
-    /// The manifest of module `k`'s artifact: its import closure among the build's modules, in canonical order. Every
-    /// module of the closure is in the environment.
+    /// The manifest of module `k`'s artifact: its import closure outside the toolchain's set, the dependencies' and the
+    /// build's, in canonical order, so that a module's artifact is the same however a build splits the modules over the
+    /// toolchain between its dependencies and itself. Every module of the closure is in the environment.
     pub(super) fn manifest(&self, k: usize) -> Manifest {
         self.manifest_of(k, |j| self.present[j]).unwrap_or_else(|j| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j]))
     }
@@ -131,8 +138,8 @@ impl Artifacts {
     /// The manifest of module `k`'s artifact when each module `j` of its closure has the artifact `artifact(j)` (its
     /// hash, and whether it is a stand-in's): the first module of the closure without one when there is one.
     pub(super) fn manifest_of(&self, k: usize, artifact: impl Fn(usize) -> Option<(Hash, bool)>) -> Result<Manifest, usize> {
-        self.closure(k).into_iter().filter(|&j| j >= self.deps).map(|j| {
-            let (hash, stand_in) = artifact(j).ok_or(j)?;
+        self.closure(k).into_iter().filter(|&j| j >= self.toolchain).map(|j| {
+            let (hash, stand_in) = if j < self.deps { self.dep_artifacts[j] } else { artifact(j).ok_or(j)? };
             Ok(Import { module: self.names[j].clone(), hash, stand_in })
         }).collect()
     }

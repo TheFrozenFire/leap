@@ -1,39 +1,40 @@
 //! Position-independent trusted image. Loading validates its envelope; individual
 //! records are decoded with checked indexing when touched by storage operations.
 use std::{
-    fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     sync::Arc,
 };
 
-pub const NODES: usize = 1;
-pub const META: usize = 2;
-pub const LEVELS: usize = 3;
-pub const NAMES: usize = 4;
-pub const DECLS: usize = 5;
-pub const WORDS: usize = 6;
-pub const BYTES: usize = 7;
-pub const HINTS: usize = 8;
-pub const HINT_TABLE: usize = 9;
-pub const LEVEL_TABLE: usize = 10;
-pub const NAME_TABLE: usize = 11;
-pub const DISPLAY_TABLE: usize = 12;
-pub const DECL_INDEX: usize = 13;
-pub const FREE_NAMES: usize = 14;
-pub const BOOTSTRAP: usize = 15;
-const SECTIONS: usize = 15;
-const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 1];
+pub(crate) const NODES: usize = 1;
+pub(crate) const NODES_ESC: usize = 2;
+pub(crate) const META: usize = 3;
+pub(crate) const META_ESC: usize = 4;
+pub(crate) const LEVELS: usize = 5;
+pub(crate) const NAMES: usize = 6;
+pub(crate) const DECLS: usize = 7;
+pub(crate) const WORDS: usize = 8;
+pub(crate) const BYTES: usize = 9;
+pub(crate) const HINTS: usize = 10;
+pub(crate) const HINT_TABLE: usize = 11;
+pub(crate) const LEVEL_TABLE: usize = 12;
+pub(crate) const NAME_TABLE: usize = 13;
+pub(crate) const DISPLAY_TABLE: usize = 14;
+pub(crate) const DECL_INDEX: usize = 15;
+pub(crate) const FREE_NAMES: usize = 16;
+pub(crate) const BOOTSTRAP: usize = 17;
+const SECTIONS: usize = 17;
+const WIDTHS: [u64; SECTIONS] = [12, 12, 4, 24, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 1];
 const MAGIC: &[u8; 8] = b"leapbase";
-const VERSION: u64 = 8;
+const VERSION: u64 = 9;
 const HASH: &[u8; 24] = b"leap-splitmix32-v1\0\0\0\0\0\0";
 const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 
 /// The bytes of a loaded base: a file mapping supplied by the caller, or a
 /// heap copy of the file. Its start is 8-byte aligned.
-pub type Backing = Arc<dyn AsRef<[u8]> + Send + Sync>;
+pub(crate) type Backing = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
 #[derive(Clone)]
-pub enum Data {
+pub(crate) enum Data {
     U32(Arc<Vec<u32>>),
     U64(Arc<Vec<u64>>),
     Bytes(Arc<Vec<u8>>),
@@ -46,18 +47,29 @@ impl Data {
             Self::U32(v) => bytemuck::cast_slice(v.as_slice()),
             Self::U64(v) => bytemuck::cast_slice(v.as_slice()),
             Self::Bytes(v) => v,
-            Self::Loaded(backing, range) => &(**backing).as_ref()[range.clone()],
+            Self::Loaded(backing, range) => &backing_bytes(backing)[range.clone()],
         }
     }
 }
+/// The bytes of `backing` and whether they start 8-byte aligned, from one reading of it.
+fn observe(backing: &Backing) -> (&[u8], bool) {
+    let all: &[u8] = (**backing).as_ref();
+    (all, all.as_ptr() as usize % 8 == 0)
+}
+/// The bytes of `backing`.
+fn backing_bytes(backing: &Backing) -> &[u8] {
+    (**backing).as_ref()
+}
 /// A file's bytes in 8-byte aligned heap storage.
+#[cfg(test)]
 struct Words(Vec<u64>, usize);
+#[cfg(test)]
 impl AsRef<[u8]> for Words {
     fn as_ref(&self) -> &[u8] {
         &bytemuck::cast_slice(self.0.as_slice())[..self.1]
     }
 }
-pub struct Image {
+pub(crate) struct Image {
     pub count: usize,
     pub sections: Vec<Data>,
 }
@@ -69,7 +81,7 @@ fn read_u64(r: &mut impl Read) -> io::Result<u64> {
     r.read_exact(&mut bytes)?;
     Ok(u64::from_le_bytes(bytes))
 }
-pub fn identity(path: &std::path::Path) -> io::Result<(u64, u64)> {
+pub(crate) fn identity(path: &std::path::Path) -> io::Result<(u64, u64)> {
     let metadata = path.metadata()?;
     let modified = metadata
         .modified()?
@@ -85,41 +97,45 @@ fn fingerprint() -> u64 {
 }
 
 impl Image {
-    pub fn u32s(&self, id: usize) -> &[u32] {
+    pub(crate) fn u32s(&self, id: usize) -> &[u32] {
         bytemuck::cast_slice(self.sections[id - 1].bytes())
     }
-    pub fn u64s(&self, id: usize) -> &[u64] {
+    pub(crate) fn u64s(&self, id: usize) -> &[u64] {
         bytemuck::cast_slice(self.sections[id - 1].bytes())
     }
     pub(crate) fn section(&self, id: usize) -> Data {
         self.sections[id - 1].clone()
     }
+    pub(crate) fn section_bytes(&self, id: usize) -> &[u8] {
+        self.sections[id - 1].bytes()
+    }
     /// A hash table section as the owned vector the storage maps index.
-    pub fn table(&self, id: usize) -> Arc<Vec<u64>> {
+    pub(crate) fn table(&self, id: usize) -> Arc<Vec<u64>> {
         match &self.sections[id - 1] {
             Data::U64(v) => v.clone(),
             _ => Arc::new(self.u64s(id).to_vec()),
         }
     }
     /// An index section as the owned vector the storage maps index.
-    pub fn index(&self, id: usize) -> Arc<Vec<u32>> {
+    pub(crate) fn index(&self, id: usize) -> Arc<Vec<u32>> {
         match &self.sections[id - 1] {
             Data::U32(v) => v.clone(),
             _ => Arc::new(self.u32s(id).to_vec()),
         }
     }
-    pub fn bytes(&self) -> &[u8] {
+    pub(crate) fn bytes(&self) -> &[u8] {
         self.sections[BYTES - 1].bytes()
     }
-    pub fn bootstrap(&self) -> &[u8] {
+    pub(crate) fn bootstrap(&self) -> &[u8] {
         self.sections[BOOTSTRAP - 1].bytes()
     }
-    pub fn records(&self, id: usize) -> usize {
+    pub(crate) fn records(&self, id: usize) -> usize {
         self.sections[id - 1].bytes().len() / WIDTHS[id - 1] as usize
     }
     /// Read a base file into aligned heap storage and load it.
-    pub fn read(path: &std::path::Path, source: (u64, u64)) -> io::Result<Arc<Self>> {
-        let mut f = File::open(path)?;
+    #[cfg(test)]
+    pub(crate) fn read(path: &std::path::Path, source: (u64, u64)) -> io::Result<Arc<Self>> {
+        let mut f = std::fs::File::open(path)?;
         let len = usize::try_from(f.metadata()?.len()).map_err(|_| bad("kernel base too large"))?;
         let mut words = Vec::new();
         words.try_reserve_exact(len.div_ceil(8)).map_err(io::Error::other)?;
@@ -129,12 +145,12 @@ impl Image {
     }
     /// Validate a base's envelope and section directory. Its sections are
     /// ranges of `backing`, which must start 8-byte aligned and must not change.
-    pub fn load(backing: Backing, source: (u64, u64)) -> io::Result<Arc<Self>> {
+    pub(crate) fn load(backing: Backing, source: (u64, u64)) -> io::Result<Arc<Self>> {
         if !cfg!(target_endian = "little") {
             return Err(bad("flat bases require a little-endian host"));
         }
-        let all: &[u8] = (*backing).as_ref();
-        if all.as_ptr() as usize % 8 != 0 {
+        let (all, aligned) = observe(&backing);
+        if !aligned {
             return Err(bad("kernel base backing is not 8-byte aligned"));
         }
         let file_len = all.len() as u64;
@@ -184,6 +200,9 @@ impl Image {
         }
         if end != file_len
             || counts[NODES - 1] != counts[META - 1]
+            || counts[NODES_ESC - 1] > counts[NODES - 1]
+            || counts[META_ESC - 1] > counts[META - 1]
+            || counts[META_ESC - 1] >= (1 << 31)
             || counts[DECL_INDEX - 1] != counts[NAMES - 1]
             || counts[LEVELS - 1] == 0
             || counts[NAMES - 1] == 0
@@ -221,7 +240,7 @@ impl Image {
 
 /// A base written section by section, in order, as its records are produced: the image's encoder holds no section
 /// it has written. The header, which gives each section's length, is written last, over the space left for it.
-pub struct Writer<W: Write + Seek> {
+pub(crate) struct Writer<W: Write + Seek> {
     w: W,
     /// The section being written (1-based), and the byte length of each so far.
     current: usize,
@@ -231,7 +250,7 @@ pub struct Writer<W: Write + Seek> {
 impl<W: Write + Seek> Writer<W> {
     /// A writer of a base into `w`, which must be empty and at its start: the header is written at offset 0 and the
     /// sections after it.
-    pub fn new(mut w: W) -> io::Result<Self> {
+    pub(crate) fn new(mut w: W) -> io::Result<Self> {
         if !cfg!(target_endian = "little") {
             return Err(bad("flat bases require a little-endian host"));
         }
@@ -244,7 +263,7 @@ impl<W: Write + Seek> Writer<W> {
 
     /// Append `bytes` to section `id`, which is the section being written or a later one: the sections between,
     /// and the one being written, end there.
-    pub fn put(&mut self, id: usize, bytes: &[u8]) -> io::Result<()> {
+    pub(crate) fn put(&mut self, id: usize, bytes: &[u8]) -> io::Result<()> {
         assert!(id >= self.current && id <= SECTIONS, "base section {id} written out of order");
         while self.current < id {
             self.end_section()?;
@@ -254,11 +273,11 @@ impl<W: Write + Seek> Writer<W> {
         Ok(())
     }
 
-    pub fn u32s(&mut self, id: usize, words: &[u32]) -> io::Result<()> {
+    pub(crate) fn u32s(&mut self, id: usize, words: &[u32]) -> io::Result<()> {
         self.put(id, bytemuck::cast_slice(words))
     }
 
-    pub fn u64s(&mut self, id: usize, words: &[u64]) -> io::Result<()> {
+    pub(crate) fn u64s(&mut self, id: usize, words: &[u64]) -> io::Result<()> {
         self.put(id, bytemuck::cast_slice(words))
     }
 
@@ -271,7 +290,7 @@ impl<W: Write + Seek> Writer<W> {
     }
 
     /// End the last section and write the header, for a base of `count` declarations from `source`.
-    pub fn finish(mut self, count: usize, source: (u64, u64)) -> io::Result<W> {
+    pub(crate) fn finish(mut self, count: usize, source: (u64, u64)) -> io::Result<W> {
         while self.current <= SECTIONS {
             self.end_section()?;
         }
@@ -303,7 +322,8 @@ impl<W: Write + Seek> Writer<W> {
 }
 
 /// `bytes` as a backing for [`Image::load`]: a copy in 8-byte aligned heap storage.
-pub fn owned(bytes: &[u8]) -> Backing {
+#[cfg(test)]
+pub(crate) fn owned(bytes: &[u8]) -> Backing {
     let mut words = vec![0u64; bytes.len().div_ceil(8)];
     bytemuck::cast_slice_mut::<u64, u8>(words.as_mut_slice())[..bytes.len()].copy_from_slice(bytes);
     Arc::new(Words(words, bytes.len()))

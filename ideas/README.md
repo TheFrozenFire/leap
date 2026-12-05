@@ -17,6 +17,7 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [Content-addressed declaration store](content-addressed-store.md)
 - [Checking without a small kernel](beyond-the-kernel.md)
 - [zk proofs of kernel checking](zk-kernel.md)
+- [Weaving `vlean` into `leap`](vlean.md)
 - [TypeScript as a Lean frontend](typescript-frontend.md)
 - [A Lean stack in Rust](rust-stack.md)
 - [Native module artifacts](module-artifacts.md)
@@ -31,5 +32,6 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [Admission of inductive blocks and quotients](kernel-soundness/inductive-admission.md)
 - [End statement for the verified Rust kernel](kernel-soundness/kernel-end-statement.md)
 - [Refinement of the Rust kernel](kernel-soundness/kernel-refinement.md)
+- [Macro-scope parity](macro-scope-parity.md)
 
 Questions, counterproposals and experiment coordination live in [`discussion/`](../discussion/README.md), with a thread linked from each new design.

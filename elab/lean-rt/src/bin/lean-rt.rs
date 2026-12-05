@@ -6,6 +6,7 @@ use lean_rt::images::{Images, mk_name};
 use lean_rt::ir::*;
 use lean_rt::name::name_string;
 use lean_rt::obj::*;
+use lean_rt::views::IrDeclView;
 
 struct NoHost;
 impl lean_rt::interp::Host for NoHost {
@@ -84,14 +85,14 @@ fn main() {
     let mut externs = 0;
     let mut by_name = std::collections::HashMap::new();
     for m in im.modules() {
-        if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
-            for i in 0..unsafe { array_size(ds) } {
-                let d = unsafe { array_get(ds, i) };
+        if let Some(ds) = Images::ir_decls(m) {
+            for d in ds.iter() {
                 decls += 1;
-                if unsafe { tag(d) } == 1 {
-                    externs += 1;
-                }
-                by_name.insert(name_string(unsafe { ctor_get(d, 0) }), d);
+                let name = match d.view() {
+                    IrDeclView::Fdecl(x) => x.f(),
+                    IrDeclView::Extern(x) => { externs += 1; x.f() }
+                };
+                by_name.insert(lean_rt::name::to_string(name), d);
             }
         }
     }
@@ -112,10 +113,10 @@ fn main() {
         }
     }
     if args[1] == "externs" {
-        let mut v: Vec<_> = by_name.iter().filter(|(_, d)| unsafe { tag(**d) } == 1).collect();
+        let mut v: Vec<_> = by_name.iter().filter(|(_, d)| matches!(d.view(), IrDeclView::Extern(_))).collect();
         v.sort_by_key(|(n, _)| (*n).clone());
         for (_, &d) in v {
-            let h = unsafe { decode_head(d) };
+            let h = decode_head(d);
             println!("{} {:?}", head_string(&h), h.ext.unwrap());
         }
     }
@@ -141,9 +142,9 @@ fn main() {
             }
         }
         for &d in by_name.values() {
-            let h = unsafe { decode_head(d) };
+            let h = decode_head(d);
             if h.ext.is_none() {
-                let c = unsafe { decode_code(&h, &mut R) };
+                let c = decode_code(&h, &mut R);
                 count(&c.body, &mut instrs, &mut structs);
                 for j in &c.jps {
                     count(&j.body, &mut instrs, &mut structs);
@@ -166,17 +167,17 @@ fn main() {
         }
         let mut all: Vec<&String> = rest[split + 1..].iter().collect();
         if all.is_empty() {
-            all = by_name.iter().filter(|(_, d)| unsafe { tag(**d) } == 0).map(|(n, _)| n).collect();
+            all = by_name.iter().filter(|(_, d)| matches!(d.view(), IrDeclView::Fdecl(_))).map(|(n, _)| n).collect();
             all.sort();
         }
         let (mut bad, mut partly, t) = (0, 0, std::time::Instant::now());
         for n in &all {
             let Some(&d) = by_name.get(*n) else { println!("{n}: no IR"); continue };
-            let h = unsafe { decode_head(d) };
+            let h = decode_head(d);
             if h.ext.is_some() || lean_rt::ownership::exempt(n) { continue; }
             let mut names = Names(Vec::new(), Default::default());
-            let c = unsafe { decode_code(&h, &mut names) };
-            let params = |g: u32| by_name.get(&names.0[g as usize]).map(|&d| unsafe { decode_head(d) }.params);
+            let c = decode_code(&h, &mut names);
+            let params = |g: u32| by_name.get(&names.0[g as usize]).map(|&d| decode_head(d).params);
             let name = |g: u32| names.0[g as usize].clone();
             match lean_rt::ownership::check(&c, &h.params, &params, &name) {
                 Ok(true) => if all.len() <= 100 { println!("{n}: ok") },
@@ -190,7 +191,7 @@ fn main() {
         for n in &rest[split + 1..] {
             match by_name.get(n) {
                 Some(&d) => {
-                    let h = unsafe { decode_head(d) };
+                    let h = decode_head(d);
                     println!("{}", head_string(&h));
                     if h.ext.is_none() {
                         struct R;
@@ -199,7 +200,7 @@ fn main() {
                                 0
                             }
                         }
-                        let c = unsafe { decode_code(&h, &mut R) };
+                        let c = decode_code(&h, &mut R);
                         println!("{:#?}", c.body);
                     } else {
                         println!("  extern {:?}", h.ext);

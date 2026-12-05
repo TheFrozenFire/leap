@@ -69,6 +69,20 @@ with!(A0, A1);
 with!(A0, A1, A2);
 with!(A0, A1, A2, A3);
 
+/// The call stub `f` (`lean_rt::calls`) of a `MetaM` function on its own arguments, then the Meta and Core contexts and
+/// states of `m` and the world token: lent, or with `owned`, given (as `whnf` and `inferType` take them).
+macro_rules! meta_call {
+    ($rt:expr, $f:path, $m:expr $(, $a:expr)*) => {{
+        let m: $crate::elab::lean_meta::metam::MetaArgs<'_> = $m;
+        $f($rt, $($a,)* m.ctx, m.state, m.core_ctx, m.core_state, lean_rt::typed::Erased)
+    }};
+    (owned $rt:expr, $f:path, $m:expr $(, $a:expr)*) => {{
+        let m: $crate::elab::lean_meta::metam::MetaArgs<'_> = $m;
+        $f($rt, $($a,)* m.ctx.to_owned(), m.state.to_owned(), m.core_ctx.to_owned(), m.core_state.to_owned(), lean_rt::typed::Erased)
+    }};
+}
+pub(super) use meta_call;
+
 /// A `MetaM` function of arguments `A`, lending its contexts, of value `T`.
 pub(super) type MetaFn<A, T> = Fun<<A as With<'static>>::Meta, Obj<IoResult<T>>>;
 /// A `MetaM` function of arguments `A`, taking its contexts owned, of value `T`.
@@ -82,27 +96,22 @@ pub(super) mod testing {
     use super::*;
     use lean_rt::interp::{Host, Rt};
     use lean_rt::obj::Any;
-    use lean_rt::view::{Array, Opt, Str};
+    use lean_rt::view::{Array, Str};
 
     /// A Core context whose recursion limit is `limit`, with Lean's empty options, its other fields empty.
     pub(in crate::elab::lean_meta) fn core_context<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>, limit: usize) -> Obj<lean::CoreContext> {
-        let empty = super::super::fun(rt, "Lean.Options.empty");
-        let empty: lean_rt::typed::Fun<(), Obj<lean::Options>> = rt.typed_fn(empty);
-        let options = rt.call_fn(empty, ()).expect("Lean's empty options");
-        let z = || Obj::scalar(0);
+        let options = lean_rt::calls::options_empty(rt).expect("Lean's empty options");
         let anonymous = Obj::<lean::Name>::anonymous_impl;
         let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
-        let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), z(), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
-            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::<Opt<Any>>::none(), traces);
-        Obj::<lean::CoreContext>::new(cold, Obj::small(0), z(), false, false)
+        let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::<lean::FileMap>::new(Obj::<Str>::string_of(""), Obj::array_of(std::iter::once(Obj::small(0)))), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
+            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::none(), traces);
+        Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), false, false)
     }
 
     /// A state cell with Lean's default fields and the engine's initial metavariable context.
     pub(in crate::elab::lean_meta) fn meta_state<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>, roots: &[crate::expr::Expr]) -> Obj<StRef<lean::MetaState>> {
         let context = super::super::state::initial(rt, roots).expect("the initial metavariable context");
-        let f = super::super::fun(rt, "Lean.Meta.instInhabitedState");
-        let f: Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
-        let mut state = rt.call_fn(f, ()).expect("Lean's default Meta state").into_mut();
+        let mut state = lean_rt::calls::meta_state_default(rt).expect("Lean's default Meta state").into_mut();
         state.set_mctx(context);
         rt.new_ref(state.into_obj())
     }
@@ -116,7 +125,8 @@ pub(super) mod testing {
     pub(in crate::elab::lean_meta) fn core_state<H: Host>(rt: &mut Rt<H>, env: Obj) -> Obj<StRef<lean::CoreState>> {
         let z = || Obj::scalar(0);
         let caches = Obj::<lean::CoreCache>::new(empty_map(), empty_map());
-        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty()));
+        let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
+        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, lean_rt::calls::info_state_default(rt).expect("Lean's default info state"), Obj::<Array<Any>>::array_of(std::iter::empty()));
         rt.new_ref(state)
     }
 }

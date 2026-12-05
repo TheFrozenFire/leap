@@ -377,3 +377,80 @@ fn imported_partial_fixpoint_eq_def_non_prefix_and_mutual() {
 fn linter_realized_congr_simp_is_a_theorem() {
     check_project(&[("CompPoly", include_str!("../fixtures/flexible_linter_congr_simp.lean"))]);
 }
+
+/// A match splitter this module realizes for an imported function, with a sparse `casesOn` of its own: the sparse
+/// `casesOn` is recorded reducible in this module, as stock records it.
+#[test]
+fn a_realized_splitter_records_its_sparse_cases_on_reducible() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/sparse_splitter_source.lean")),
+        ("CompPoly", include_str!("../fixtures/sparse_splitter_user.lean")),
+    ]);
+}
+
+/// The same in module files: a private theorem unfolds a function imported with `import all`, and the sparse `casesOn`
+/// of its realized splitter, private to this module, is recorded reducible here.
+#[test]
+fn a_private_proof_s_realized_splitter_records_its_sparse_cases_on_reducible() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/sparse_splitter_module_source.lean")),
+        ("CompPoly", include_str!("../fixtures/sparse_splitter_module_user.lean")),
+    ]);
+}
+
+/// Lean code's auxiliary lemmas are local to the theorem body that makes them (`auxLemmasExt` is
+/// `asyncMode := .local`): a second theorem doing the same makes its own.
+#[test]
+fn lean_code_s_aux_lemmas_are_local_to_each_theorem_body() {
+    check_project(&[("CompPoly", include_str!("../fixtures/aux_lemma_branch_local.lean"))]);
+}
+
+/// A realization the native elaborator replays after Lean code's `evalExpr` added its `_tmp` to the environment after
+/// import (`importEnv?`) and went back extends the declaration's constants epoch, not that dropped branch: the constants
+/// Lean code added before stay in view of the declaration and the kernel.
+#[test]
+fn replay_after_eval_in_import_env() {
+    check_project(&[("CompPoly", include_str!("../fixtures/eval_import_env_replay.lean"))]);
+}
+
+/// A realization sees the realization contexts of the constants enabled before its own: the unfolding equation of the
+/// first function of a mutual block cannot realize the second's `congr_simp`, which stock then realizes nowhere here.
+#[test]
+fn a_realization_sees_only_the_contexts_enabled_before_its_constant() {
+    check_project(&[("CompPoly", include_str!("../fixtures/realization_context_order.lean"))]);
+}
+
+/// The splitter of an overlapping match (a constructor of the second argument, then a catch-all destructuring the
+/// first), realized for an imported function in a private theorem after `cases`: its sparse `casesOn` is recorded
+/// reducible in this module, as stock records it.
+#[test]
+fn an_overlapping_match_s_realized_splitter_records_its_sparse_cases_on_reducible() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/sparse_splitter_overlap_source.lean")),
+        ("CompPoly", include_str!("../fixtures/sparse_splitter_overlap_user.lean")),
+    ]);
+}
+
+/// The splitter of a well-founded function's match with an equation hypothesis and an overlapping catch-all, realized
+/// for the imported function by a public theorem's `simp only`: its sparse `casesOn` is recorded reducible here.
+#[test]
+fn a_well_founded_match_s_realized_splitter_records_its_sparse_cases_on_reducible() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/sparse_splitter_wf_source.lean")),
+        ("CompPoly", include_str!("../fixtures/sparse_splitter_wf_user.lean")),
+    ]);
+}
+
+/// `unfold` of a non-recursive definition whose `eq_def` an earlier theorem's proof realized delta-expands it, as Lean's
+/// `getUnfoldEqnFor?` finds no `eq_def` on this branch.
+#[test]
+fn unfold_does_not_take_an_eq_def_another_proof_realized() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unfold_eq_def_other_branch.lean"))]);
+}
+
+/// A mutual clique's `induct` principles and a structural function's `eq_def` are realized for the clique's first
+/// function, whose realization context sees the others' (`projectMutualInduct`, structural `mkUnfoldEq`).
+#[test]
+fn a_clique_s_functional_induction_is_realized_for_its_first_function() {
+    check_project(&[("CompPoly", include_str!("../fixtures/funind_clique_realization_owner.lean"))]);
+}

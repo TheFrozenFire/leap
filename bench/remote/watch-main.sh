@@ -7,12 +7,13 @@
 # ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every five minutes it fast-forwards the shared checkout ~/code/leap,
 # whose bench/remote scripts the workers run, to origin/main. Every ten minutes it keeps the host's disk above 350 GB
 # free (host-disk.sh), warns when the plan's compute runs low (budget_warn), updates the progress dashboard
-# (dashboard/collect.py, which also follows the kernel-proof branch) and measures stock's baselines again when stale
+# (dashboard/collect.py) and measures stock's baselines again when stale
 # (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs'
 # lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled (stop_idle;
 # a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
-# (busy_sample, for the spend table's idle hours); and it keeps main's artifact toolchain set published (leap_set). Runs
-# as the user service validate-watch.
+# (busy_sample, for the spend table's idle hours); it keeps main's artifact toolchain set published (leap_set); and it
+# queues each new tip of origin/kernel-metatheory for the kernel proof's release audit (kernel-audit.sh). Runs as the
+# user service validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
 # the measuring scripts changed) measured again, each kind in a user unit of its own: stock's peak memory on each
 # project's guard closure (stock-guard-memory.py, on a whole xlarge VM as validation's file builds run, into ~/code/leap-scratch/baseline-run/guard-memory),
@@ -72,17 +73,24 @@ leap_set() {
     _ "$out" "$prev" "$dir" || true
 }
 
+# wake_sweep: remote-job's wake in the background, one at a time: its webhook tries take minutes when hooks fail, which
+# would hold up the idle stops and validations of this loop.
+wake_sweep() {
+  ( flock -n 9 || exit 0; "$REMOTE_DIR/remote-job" wake ) 9>> "$R/jobs/wake.lock" > /dev/null 2>&1 &
+}
+
 main() {
   local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate VALIDATE_EVERY=10800 last due head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; }
+    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; wake_sweep; }
     pool_keepalive
     stop_idle
     [ $((n % 5)) != 3 ] || busy_sample &
     leap_set
     git -C "$repo" fetch -q origin || true
+    "$REMOTE_DIR/kernel-audit.sh" tick || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
     # is on main without changes to tracked files; when it cannot be, the journal says why (once per head and reason).
     # A detached HEAD without changes to tracked files (someone checked out origin/main) goes back on main first, when

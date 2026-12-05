@@ -636,6 +636,8 @@ pub struct Pool<T> {
     persisted: ChunkedArena<T>,
     /// Pool indices, built on first use; values stay in their owning segments.
     index: std::cell::RefCell<Option<hashbrown::HashTable<u32>>>,
+    /// Whether a new value is added to the persistent segment ([`Exprs::persist_closed`]).
+    persists_new: bool,
 }
 
 impl<T> Pool<T> {
@@ -646,7 +648,7 @@ impl<T> Pool<T> {
 
 impl<T: Eq + std::hash::Hash> Pool<T> {
     pub fn new(local: Vec<T>) -> Pool<T> {
-        Pool { local, persisted: ChunkedArena::new(), index: std::cell::RefCell::new(None) }
+        Pool { local, persisted: ChunkedArena::new(), index: std::cell::RefCell::new(None), persists_new: false }
     }
     /// The number of entries outside the persistent segment.
     pub fn len(&self) -> usize {
@@ -670,8 +672,12 @@ impl<T: Eq + std::hash::Hash> Pool<T> {
         if let Some(&i) = index.find(hash, |&i| Self::value(&self.local, &self.persisted, i) == &x) {
             return i;
         }
-        let i = self.local.len() as u32;
-        self.local.push(x);
+        let i = if self.persists_new {
+            PERSIST_BASE + self.persisted.push_shared(x) as u32
+        } else {
+            self.local.push(x);
+            self.local.len() as u32 - 1
+        };
         let (local, persisted) = (&self.local, &self.persisted);
         index.insert_unique(hash, i,
             |&j| rustc_hash::FxBuildHasher.hash_one(Self::value(local, persisted, j)));
@@ -803,9 +809,17 @@ pub struct Exprs {
     /// base can mention: a node mentioning a later one is not in the base.
     pub base_limits: [u32; 5],
     checkpoint: (usize, usize, usize, usize),
+    /// Whether a closed node (no free variable or metavariable, all its parts lasting) is made in the persistent
+    /// segment ([`Exprs::persist_closed`]).
+    closed_persisted: bool,
+    /// The closed nodes made in the persistent segment since the checkpoint ([`Exprs::made_len`]).
+    closed_made: usize,
 }
 
 impl Exprs {
+    /// The structure census's bytes of a stored node: the node and its properties.
+    pub fn census_node_bytes() -> usize { std::mem::size_of::<StoredNode>() + 4 }
+
     pub fn new(base: Base<'static>, bignats: Vec<BigUint>, strs: Vec<Box<str>>, kvs: Vec<Box<[(Name, KVal)]>>) -> Exprs {
         assert_eq!(base.nodes.len(), base.info.len(), "a base with a node count unlike its info count");
         assert_eq!(base.nodes.len(), base.properties.len());
@@ -838,6 +852,8 @@ impl Exprs {
             base_len,
             base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0, 0),
+            closed_persisted: false,
+            closed_made: 0,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
@@ -998,6 +1014,11 @@ impl Exprs {
     pub fn local_len(&self) -> usize {
         self.nodes.len()
     }
+    /// The nodes made since the store began that `rewind` has not forgotten: the local ones and the closed ones made in
+    /// the persistent segment since the checkpoint. The engine's heartbeats count them.
+    pub fn made_len(&self) -> usize {
+        self.nodes.len() + self.closed_made
+    }
     pub fn is_base(&self, e: Expr) -> bool {
         e.0 < self.base_len
     }
@@ -1116,6 +1137,7 @@ impl Exprs {
 
     #[inline]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
+        crate::units::unit(crate::units::Path::Store);
         let h = hash_node(&n);
         let f = self.front[(h >> self.front_shift) as usize].get();
         if f != 0 && self.same_term(Expr(f - 1), &n) {
@@ -1152,6 +1174,11 @@ impl Exprs {
             Ok(idx) => return Expr(self.base_len + idx),
             Err(slot) => slot,
         };
+        crate::units::unit(crate::units::Path::Store);
+        if self.closed_persisted && self.is_closed(lv, &n) {
+            self.closed_made += 1;
+            return self.intern_persisted(lv, n).expect("persistent expr segment full");
+        }
         let properties = self.compute_properties(lv, &n);
         let idx = self.nodes.len() as u32;
         self.nodes.push(StoredNode::pack(self.cache_spine(n)));
@@ -1175,6 +1202,36 @@ impl Exprs {
         }
     }
 
+    /// Whether `n` is closed: no free variable or metavariable, and its children, levels, literals and metadata all
+    /// outlive the declaration.
+    fn is_closed(&self, lv: &LevelStore, n: &Node) -> bool {
+        let expr = |x: u32| x < self.base_len + self.checkpoint.0 as u32 || x >= self.persist_start();
+        let pooled = |i: u32, at: usize| i >= PERSIST_BASE || (i as usize) < at;
+        match n.tag & 0xff {
+            T_FVAR | T_MVAR => false,
+            T_SORT => lv.is_lasting(crate::level::Level(n.a)),
+            T_CONST => lv.list_is_lasting(crate::level::Levels(n.b)),
+            T_APP => expr(n.a) && expr(n.b),
+            T_LAM | T_PI => expr(n.b) && expr(n.c),
+            T_LET => expr(n.b) && expr(n.c) && expr(n.d),
+            T_BIGNAT => pooled(n.a, self.checkpoint.1),
+            T_STR => pooled(n.a, self.checkpoint.2),
+            T_PROJ => expr(n.c) && (n.d == 0 || pooled(n.b, self.checkpoint.1)),
+            T_MDATA => pooled(n.a, self.checkpoint.3) && expr(n.b),
+            _ => true,
+        }
+    }
+    /// From now on, a closed node, big number, string and metadata map is made in the persistent segment, so that the
+    /// declaration's terms hold no copy of one: decoding a constant into the persistent segment mid-declaration
+    /// (`Env::at`) or persisting an auxiliary declaration's terms (`Store::persist`) finds the declaration's node, and
+    /// equal terms keep one id.
+    pub fn persist_closed(&mut self) {
+        self.closed_persisted = true;
+        self.bignats.persists_new = true;
+        self.strs.persists_new = true;
+        self.kvs.persists_new = true;
+    }
+
     /// The persisted node equal to `n`, whose children are all lasting, added if missing; `None` when the
     /// segment is full.
     pub(crate) fn intern_persisted(&mut self, lv: &LevelStore, n: Node) -> Option<Expr> {
@@ -1182,6 +1239,9 @@ impl Exprs {
         if self.may_be_base(&n)
             && let Some(e) = self.base_find(&n, h)
         {
+            return Some(e);
+        }
+        if let Some(e) = self.lasting_local(&n, h) {
             return Some(e);
         }
         if let Some(z) = &self.zygote_index
@@ -1207,12 +1267,22 @@ impl Exprs {
         self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
         Some(e)
     }
+    /// The local node equal to `n` (hash `h`) made before the checkpoint, which outlives the declarations. With closed
+    /// nodes persisted, no node made since is equal to a node being persisted.
+    fn lasting_local(&self, n: &Node, h: u32) -> Option<Expr> {
+        let idx = self.local.find(h, n, self.nodes.local()).ok()?;
+        debug_assert!(!self.closed_persisted || (idx as usize) < self.checkpoint.0, "a persisted node equal to a node of the declaration");
+        ((idx as usize) < self.checkpoint.0).then_some(Expr(self.base_len + idx))
+    }
     /// Intern a lasting node into the persistent segment through `&self`, for lazy constant decoding.
     pub(crate) fn intern_persisted_shared(&self, lv: &LevelStore, n: Node) -> Option<Expr> {
         let h = hash_node(&n);
         if self.may_be_base(&n)
             && let Some(e) = self.base_find(&n, h)
         {
+            return Some(e);
+        }
+        if let Some(e) = self.lasting_local(&n, h) {
             return Some(e);
         }
         if let Some(z) = &self.zygote_index
@@ -1330,10 +1400,12 @@ impl Exprs {
         (self.base_len + self.checkpoint.0 as u32, self.checkpoint.1 as u32, self.checkpoint.2 as u32)
     }
     pub fn set_checkpoint(&mut self) {
+        self.closed_made = 0;
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
     }
     /// Forget the terms made since the checkpoint.
     pub fn rewind(&mut self) {
+        self.closed_made = 0;
         let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
         self.properties.truncate(n);
@@ -1342,6 +1414,8 @@ impl Exprs {
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
         self.local.rebuild(cap, self.nodes.local().iter().map(StoredNode::hash));
         for c in &mut *self.front { *c.get_mut() = 0; }
+        // It grows when one declaration's instantiations outnumber its slots.
+        self.inst1_puts = 0;
         self.inst1_gen = self.inst1_gen.wrapping_add(1);
         if self.inst1_gen == 0 {
             self.inst1.fill([0; 4]);
@@ -1383,6 +1457,8 @@ const CACHE_MIN_BITS: u32 = 10;
 /// The terms an open run of a [`PersistedIndex`] takes before it closes, and its filter, in bits of the hash.
 const OPEN_RUN: usize = 1 << 18;
 const OPEN_BITS: u32 = 22;
+/// The open run's filter starts at these bits and grows fourfold, up to [`OPEN_BITS`], to keep sixteen bits a term.
+const OPEN_MIN_BITS: u32 = 12;
 /// The filter in front of all of an index's runs, in bits of the hash.
 const INDEX_BITS: u32 = 26;
 
@@ -1401,7 +1477,7 @@ struct PersistedIndex {
 
 impl PersistedIndex {
     fn new(from: usize) -> PersistedIndex {
-        PersistedIndex { bits: Box::default(), closed: Vec::new(), open: Run::new(from, OPEN_BITS) }
+        PersistedIndex { bits: Box::default(), closed: Vec::new(), open: Run::new(from, OPEN_MIN_BITS) }
     }
     /// The position in the persistent segment of a term of this index equal to `n` (hash `h`).
     #[inline]
@@ -1436,13 +1512,20 @@ impl PersistedIndex {
         let hashes = persisted[from..].iter().map(|node| hash_node(&node.unpack().canonical()));
         self.open.table.insert(slot, h, idx - from as u32, hashes);
         self.open.note(h);
+        let filter_bits = 32 - self.open.shift;
+        if self.open.table.len * 16 > 1 << filter_bits && filter_bits < OPEN_BITS {
+            let mut grown = Run::new(from, (filter_bits + 2).min(OPEN_BITS));
+            for node in &persisted[from..] { grown.note(hash_node(&node.unpack().canonical())); }
+            self.open.bits = grown.bits;
+            self.open.shift = grown.shift;
+        }
         if self.open.table.len < OPEN_RUN { return; }
         if self.bits.is_empty() { self.bits = vec![0; (1 << INDEX_BITS) / 64].into_boxed_slice(); }
         for node in &persisted[from..] {
             let b = (hash_node(&node.unpack().canonical()) >> (32 - INDEX_BITS)) as usize;
             self.bits[b >> 6] |= 1 << (b & 63);
         }
-        let next = Run::new(persisted.len(), OPEN_BITS);
+        let next = Run::new(persisted.len(), OPEN_MIN_BITS);
         self.closed.push(std::mem::replace(&mut self.open, next));
         // As a binary counter: two runs of one size become one of twice it, so a run holds a power of two of
         // `OPEN_RUN` terms and there are at most as many runs as the bits of the count.

@@ -4,7 +4,7 @@ OUT/verdict.txt, exit status 0 when the gate passes. The gate passes only when n
 of Lean core (OUT/core: Init and Std, then Lean and Lake) built, compatible with stock and IR-compatible; every module
 of each Mathlib shard and project (OUT/NAME/build, OUT/NAME/comparison: the cold `leap build`'s status and the
 comparison's with stock) built, compatible and with stock's messages; every test of the Lean test suite stock passes (OUT/tests) passing;
-every case of stock .olean reuse (OUT/stock-olean, with the core-tests shard) passing. A shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
+every case of stock .olean reuse (OUT/stock-olean, with the core-tests shard) passing; a language-server session surviving an edit (OUT/lsp, the same shard's). A shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
 deviations: bench/lean-tests/deviations.tsv for the Lean tests, bench/file-build/ir-deviations.tsv for Lean core's IR, and
 bench/leap-build/message-deviations.tsv for the projects' messages (applied by compare-messages.py, whose rows this reads)."""
 import json, sys
@@ -94,7 +94,7 @@ def verus(out, failures):
             failures.append(('verus', r.get('case', ''), f"failed (exit {r.get('exit_code')}, {r.get('log')})"))
 
 
-STOCK_OLEAN_CASES = ['convert', 'no-olean', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
+STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'mix-taken', 'mix-run', 'mix-redarg', 'mix-io', 'mix-closure', 'mix-module', 'mix-specialised', 'mix-chain', 'mix-hygienic', 'mix-hygienic-extern', 'mix-aux-other', 'mix-undefined', 'mix-again', 'dep-set', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
                      'fault-install', 'mathlib', 'lsp-never', 'lsp-always']
 
 
@@ -122,6 +122,17 @@ def checkpoints(out, failures):
         failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
 
 
+def lsp(out, failures):
+    """The language-server session (bench/lsp/session.py's OUT/lsp/lsp.json): present and passing."""
+    path = out / 'lsp/lsp.json'
+    if not path.is_file():
+        failures.append(('lsp', 'session', 'no result (see lsp.log)'))
+        return
+    r = json.loads(path.read_text())
+    if not r.get('pass'):
+        failures.append(('lsp', 'session', first_line(r.get('detail'))))
+
+
 def tests(out, failures):
     """The CI's Lean tests (tests.txt): each one's row (run.py's OUT/tests/ours-K.jsonl), all of them present."""
     import run
@@ -143,6 +154,10 @@ def tests(out, failures):
                 failures.append(('tests', test, f"{r.get('status')}: {first_line(r.get('reason'))}"))
 
 
+# Shards that measure rather than check (nightly.sh's): the memory milestone's leap builds and G3's one-lane build.
+MEASUREMENTS = {'memory-milestone', 'memory-milestone-user', 'heartbeat-lanes'}
+
+
 def main():
     out = Path(sys.argv[1])
     failures = []
@@ -151,8 +166,20 @@ def main():
     shards = [line.split() for line in (out / 'shards.txt').read_text().splitlines()] if (out / 'shards.txt').is_file() else []
     if not shards:
         failures.append(('gate', '', 'no shard ended (shards.txt)'))
+    # Each shard the run planned (OUT/planned.txt) has exactly one row: a wrapper that died wrote none.
+    planned = (out / 'planned.txt').read_text().split() if (out / 'planned.txt').is_file() else None
+    if planned is None:
+        failures.append(('gate', '', 'no shard plan (planned.txt)'))
+    else:
+        for name in planned:
+            n = sum(row[0] == name for row in shards)
+            if n != 1:
+                failures.append((name, '', f'{n} result rows in shards.txt for a planned shard'))
+    # The measurement shards (the memory milestone's builds, the heartbeat report's one-lane build) are reported, not
+    # judged: one that did not finish is named in the verdict without failing it.
+    measured = [(name, status) for name, status, *_ in shards if name in MEASUREMENTS and status != '0']
     for name, status, *_ in shards:
-        if status != '0':
+        if status != '0' and name not in MEASUREMENTS:
             failures.append((name, '', f'the shard exited {status} (see {name}.log)'))
         if name.startswith('mathlib'):
             cold(out, name, failures)
@@ -163,11 +190,13 @@ def main():
     if any(name == 'core-tests' for name, *_ in shards):
         stock_olean(out, failures)
         checkpoints(out, failures)
+        lsp(out, failures)
     verdict = {'pass': not failures, 'revision': (out / 'revision').read_text().strip(),
                'failures': [{'part': p, 'item': i, 'first': f} for p, i, f in failures]}
     (out / 'verdict.json').write_text(json.dumps(verdict, indent=1) + '\n')
     lines = [f"gate {'PASSES' if not failures else 'FAILS'} at {verdict['revision'][:12]}: {len(failures)} failures"]
     lines += [f'  {p} {i}: {f}' for p, i, f in failures]
+    lines += [f'measurement {name} exited {status} (see {name}.log); not part of the verdict' for name, status in measured]
     (out / 'verdict.txt').write_text('\n'.join(lines) + '\n')
     print('\n'.join(lines[:60]))
     sys.exit(0 if not failures else 1)

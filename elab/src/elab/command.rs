@@ -984,6 +984,8 @@ impl<C: Core> Elab<C> {
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
     pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], examples: &[bool], el: R<super::decl::Elaborated>) -> R<()> {
+        // The command's reference: the declaration with its modifiers, or the `mutual` block (`elabMutualDef`'s).
+        let command_ref = self.get_ref().clone();
         // The declaration enters the environment with its hints: its height is the environment's from here on, as
         // `getMaxHeight` reads it, under the exporting rules of whatever computes a height next.
         self.target_height = None;
@@ -1070,7 +1072,7 @@ impl<C: Core> Elab<C> {
             for (i, group) in el.groups.into_iter().enumerate() {
                 self.apply_predef_group_attrs(&group, |me, name, attrs| {
                     if let Some((cmd, example)) = source(name) {
-                        me.decl_modifiers(cmd, name, example)?;
+                        me.decl_modifiers(cmd, name, example, &command_ref)?;
                     }
                     me.apply_decl_attrs_at(name, attrs, false)?;
                     if source(name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == me.k.abbrev) {
@@ -1173,7 +1175,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// `example`: the declaration is an `example`'s, which Lean elaborates as a definition of `DefKind.example`.
-    fn decl_modifiers(&mut self, c: &Syntax, name: Name, example: bool) -> R<()> {
+    /// `command_ref`: the reference the command's checks after elaboration report at.
+    fn decl_modifiers(&mut self, c: &Syntax, name: Name, example: bool, command_ref: &Syntax) -> R<()> {
         let mods = c.arg(0);
         // Lean.isAuxRecursor includes these equality eliminators independently of the tag extension.
         let names = &self.m.st_ref().names;
@@ -1188,7 +1191,7 @@ impl<C: Core> Elab<C> {
         }
         // `elabMutualDef`'s check of `header.kind == .def`: an `example`, elaborated as a definition, is not one.
         if c.arg(1).kind() == self.k.definition && !example && self.m.opts().warn_class_def_reducibility {
-            self.class_def_checks.push((name, c.arg(1)));
+            self.class_def_checks.push((name, command_ref.clone()));
         }
         self.publish_pending_entries();
         Ok(())
@@ -1837,6 +1840,7 @@ impl<C: Core> Elab<C> {
                 "elabAsElim" => crate::record::Record::Tag(crate::record::Tag::ElabAsElim, n),
                 "matcherLike" => crate::record::Record::Tag(crate::record::Tag::MatcherLike, n),
                 "ctorElim" => crate::record::Record::Tag(crate::record::Tag::CtorElim, n),
+                "completionBlackList" => crate::record::Record::Tag(crate::record::Tag::CompletionBlackList, n),
                 _ => unreachable!("a construction's record"),
             };
             self.m.add_entry(&rec);
@@ -1878,7 +1882,7 @@ impl<C: Core> Elab<C> {
         }
         if let Some(c) = self.mk_ctor_idx(ind)? {
             let n = c.name;
-            self.add_derived(c, index_export, &["protected"])?;
+            self.add_derived(c, index_export, &["completionBlackList", "protected"])?;
             if self.marked_meta.contains(&ind) {
                 self.mark_meta(n);
             }
@@ -1909,9 +1913,9 @@ impl<C: Core> Elab<C> {
             let n = c.name;
             let last = self.m.st_ref().names.last_str(n).unwrap_or_default().to_string();
             let tags: &[&str] = match last.as_str() {
-                "ctorElimType" => &["reducible", "protected"],
-                "ctorElim" => &["reducible", "protected", "auxRecursor"],
-                _ => &["reducible", "elabAsElim", "protected", "auxRecursor", "ctorElim"],
+                "ctorElimType" => &["reducible", "completionBlackList", "protected"],
+                "ctorElim" => &["reducible", "auxRecursor", "completionBlackList", "protected"],
+                _ => &["reducible", "elabAsElim", "auxRecursor", "ctorElim", "completionBlackList", "protected"],
             };
             self.add_derived(c, exported, &[])?;
             self.compile_later(&[n]);
@@ -1965,7 +1969,7 @@ impl<C: Core> Elab<C> {
             self.pend_entry(rec);
         } else if large && !prop {
             let t = self.mk_no_confusion_type(ind)?;
-            self.add_derived(t, exported, &["reducible", "protected"])?;
+            self.add_derived(t, exported, &["reducible", "completionBlackList", "protected"])?;
             let c = self.mk_no_confusion_const(ind)?;
             let n = c.name;
             self.add_derived(c, exported, &["reducible", "protected"])?;

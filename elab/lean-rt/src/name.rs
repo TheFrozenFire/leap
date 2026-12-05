@@ -3,153 +3,202 @@
 use crate::obj::*;
 use std::hash::{Hash, Hasher};
 
-/// A `Name.str` or `Name.num` node, consuming its parent and component, with Lean's computed hash.
-pub fn name_node(parent: O, component: O, kind: u8) -> O {
-    unsafe {
-        let h = if kind == 1 { string_hash(str_bytes(component)) }
-            else if is_scalar(component) { unbx(component) as u64 }
-            else {
-                let n = mpz_value(component);
-                if n.bits() <= 64 { n.iter_u64_digits().next().unwrap_or(0) } else { 17 }
-            };
-        let result = alloc_ctor(kind, 2, 8);
-        ctor_set(result, 0, parent);
-        ctor_set(result, 1, component);
-        *(ctor_scalar(result, 2, 0) as *mut u64) = mix_hash(name_hash_raw(parent), h);
-        result
+use crate::view::{Nat, Str};
+use crate::views::{Name, NameView};
+
+/// The name `n` (a raw object the caller lends) at its type.
+///
+/// # Safety
+/// `n` is a `Name` that lives while the result is used.
+#[inline(always)]
+unsafe fn named<'a>(n: O) -> Ref<'a, Name> {
+    // SAFETY: the caller's.
+    unsafe { Ref::from_raw(n).cast() }
+}
+
+/// The hash a numeric component adds to a name: its value when it fits 64 bits, else 17.
+fn nat_hash(i: Ref<'_, Nat>) -> u64 {
+    match i.small() {
+        Some(k) => k as u64,
+        None => {
+            let n = i.big();
+            if n.bits() <= 64 { n.iter_u64_digits().next().unwrap_or(0) } else { 17 }
+        }
     }
 }
 
-/// `Name.appendCore`, borrowing both names. The suffix's components retain their exact Nat values.
-pub fn name_append(prefix: O, mut suffix: O) -> O {
-    let mut components = Vec::new();
+/// `Name.str p s` or `Name.num p n` (by `kind`), consuming its parent and component, with Lean's computed hash.
+pub fn name_node(parent: O, component: O, kind: u8) -> O {
+    // SAFETY: the caller hands over a name and, for `kind` 1, a string, else a natural number.
     unsafe {
-        while !is_scalar(suffix) {
-            components.push((tag(suffix), ctor_get(suffix, 1)));
-            suffix = ctor_get(suffix, 0);
+        let (p, c) = (Obj::from_raw(parent).cast::<Name>(), Obj::from_raw(component));
+        if kind == 1 { str_node(p, c.cast()) } else { num_node(p, c.cast()) }.into_raw()
+    }
+}
+
+/// `Name.str p s`, with Lean's computed hash.
+pub fn str_node(p: Obj<Name>, s: Obj<Str>) -> Obj<Name> {
+    let h = mix_hash(hash(p.borrow()), string_hash(s.borrow().bytes()));
+    Obj::<Name>::str_impl(h, p, s)
+}
+
+/// `Name.num p i`, with Lean's computed hash.
+pub fn num_node(p: Obj<Name>, i: Obj<Nat>) -> Obj<Name> {
+    let h = mix_hash(hash(p.borrow()), nat_hash(i.borrow()));
+    Obj::<Name>::num_impl(h, p, i)
+}
+
+/// `Name.appendCore`, borrowing both names. The suffix's components retain their exact Nat values.
+pub fn name_append(prefix: O, suffix: O) -> O {
+    // SAFETY: the caller lends two names.
+    let (prefix, suffix) = unsafe { (named(prefix), named(suffix)) };
+    append(prefix, suffix).into_raw()
+}
+
+/// `Name.appendCore`.
+pub fn append(prefix: Ref<'_, Name>, suffix: Ref<'_, Name>) -> Obj<Name> {
+    let mut components = Vec::new();
+    let mut n = suffix;
+    loop {
+        match n.view() {
+            NameView::Anonymous => break,
+            v @ (NameView::Str(_) | NameView::Num(_)) => {
+                components.push(v);
+                n = match v { NameView::Str(x) => x.pre(), NameView::Num(x) => x.pre(), NameView::Anonymous => unreachable!() };
+            }
         }
     }
-    inc(prefix);
-    let mut result = prefix;
-    for (kind, component) in components.into_iter().rev() {
-        inc(component);
-        result = name_node(result, component, kind);
+    let mut result = prefix.to_owned();
+    for c in components.into_iter().rev() {
+        result = match c {
+            NameView::Str(x) => str_node(result, x.str().to_owned()),
+            NameView::Num(x) => num_node(result, x.i().to_owned()),
+            NameView::Anonymous => unreachable!(),
+        };
     }
     result
 }
 
 /// Lean's `Name.hash` of `n`.
+#[inline(always)]
+pub fn hash(n: Ref<'_, Name>) -> u64 {
+    match n.view() {
+        NameView::Anonymous => 1723,
+        NameView::Str(x) => x.hash(),
+        NameView::Num(x) => x.hash(),
+    }
+}
+
+/// [`hash`] of a raw name.
+///
+/// # Safety
+/// `n` is a name.
+pub unsafe fn name_hash_raw(n: O) -> u64 {
+    hash(unsafe { named(n) })
+}
+
+/// Lean's `Name.hash` of `n`.
 pub fn name_hash(n: Ref<'_>) -> u64 {
-    unsafe { name_hash_raw(n.raw()) }
+    // SAFETY: the caller lends a name.
+    hash(unsafe { n.cast() })
 }
 
 /// Lean's `Name.beq`.
 #[inline(always)]
 pub fn name_eq(a: Ref<'_>, b: Ref<'_>) -> bool {
-    unsafe { name_eq_raw(a.raw(), b.raw()) }
+    // SAFETY: the caller lends two names.
+    unsafe { eq(a.cast(), b.cast()) }
 }
 
 /// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
 pub fn name_quick_cmp(a: Ref<'_>, b: Ref<'_>) -> std::cmp::Ordering {
-    unsafe { name_quick_cmp_raw(a.raw(), b.raw()) }
+    // SAFETY: the caller lends two names.
+    unsafe { quick_cmp(a.cast(), b.cast()) }
 }
 
-pub(crate) unsafe fn name_hash_raw(n: O) -> u64 {
-    if is_scalar(n) {
-        1723
-    } else {
-        unsafe { *(ctor_scalar(n, 2, 0) as *const u64) }
-    }
-}
-
+/// Lean's `Name.beq`.
 #[inline(always)]
-pub(crate) unsafe fn name_eq_raw(a: O, b: O) -> bool {
-    if a == b { return true; }
-    if is_scalar(a) || is_scalar(b) { return false; }
-    unsafe {
-        if name_hash_raw(a) != name_hash_raw(b) { return false; }
-        name_eq_same_hash(a, b)
-    }
+pub fn eq(a: Ref<'_, Name>, b: Ref<'_, Name>) -> bool {
+    if a.same(b) { return true; }
+    if a.is_scalar() || b.is_scalar() { return false; }
+    if hash(a) != hash(b) { return false; }
+    eq_same_hash(a, b)
 }
 
 #[inline(never)]
-unsafe fn name_eq_same_hash(mut a: O, mut b: O) -> bool {
-    unsafe {
-        loop {
-            if tag(a) != tag(b) { return false; }
-            let (x, y) = (ctor_get(a, 1), ctor_get(b, 1));
-            if tag(a) == 1 {
-                if str_bytes(x) != str_bytes(y) {
-                    return false;
-                }
-            } else if !nat_eq(x, y) {
-                return false;
+fn eq_same_hash(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> bool {
+    loop {
+        let (pa, pb) = match (a.view(), b.view()) {
+            (NameView::Str(x), NameView::Str(y)) => {
+                if x.str().bytes() != y.str().bytes() { return false; }
+                (x.pre(), y.pre())
             }
-            a = ctor_get(a, 0);
-            b = ctor_get(b, 0);
-            if a == b { return true; }
-            if is_scalar(a) || is_scalar(b) || name_hash_raw(a) != name_hash_raw(b) { return false; }
-        }
+            (NameView::Num(x), NameView::Num(y)) => {
+                if !x.i().eq(y.i()) { return false; }
+                (x.pre(), y.pre())
+            }
+            _ => return false,
+        };
+        (a, b) = (pa, pb);
+        if a.same(b) { return true; }
+        if a.is_scalar() || b.is_scalar() || hash(a) != hash(b) { return false; }
     }
 }
 
-unsafe fn nat_eq(x: O, y: O) -> bool {
-    if is_scalar(x) || is_scalar(y) { x == y } else { unsafe { mpz_value(x) == mpz_value(y) } }
+/// The order of two numeric components.
+fn nat_cmp(x: Ref<'_, Nat>, y: Ref<'_, Nat>) -> std::cmp::Ordering {
+    match (x.small(), y.small()) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        _ => x.big().cmp(&y.big()),
+    }
 }
 
-pub(crate) unsafe fn name_quick_cmp_raw(mut a: O, mut b: O) -> std::cmp::Ordering {
+/// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
+pub fn quick_cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
     use std::cmp::Ordering::*;
-    unsafe {
-        if a == b { return Equal; }
-        let cmp = name_hash_raw(a).cmp(&name_hash_raw(b));
+    if a.same(b) { return Equal; }
+    let cmp = hash(a).cmp(&hash(b));
+    if cmp != Equal { return cmp; }
+    loop {
+        if a.same(b) { return Equal; }
+        let (cmp, pa, pb) = match (a.view(), b.view()) {
+            (NameView::Anonymous, _) => return Less,
+            (_, NameView::Anonymous) => return Greater,
+            (NameView::Num(x), NameView::Num(y)) => (nat_cmp(x.i(), y.i()), x.pre(), y.pre()),
+            (NameView::Num(_), NameView::Str(_)) => return Less,
+            (NameView::Str(_), NameView::Num(_)) => return Greater,
+            (NameView::Str(x), NameView::Str(y)) => (x.str().bytes().cmp(y.str().bytes()), x.pre(), y.pre()),
+        };
         if cmp != Equal { return cmp; }
-        loop {
-            if a == b { return Equal; }
-            if is_scalar(a) { return Less; }
-            if is_scalar(b) { return Greater; }
-            let cmp = match (tag(a), tag(b)) {
-                (2, 2) => {
-                    let (a, b) = (ctor_get(a, 1), ctor_get(b, 1));
-                    if is_scalar(a) && is_scalar(b) { a.cmp(&b) }
-                    else { crate::prims::num::big(a).cmp(&crate::prims::num::big(b)) }
-                }
-                (2, 1) => Less,
-                (1, 2) => Greater,
-                (1, 1) => str_bytes(ctor_get(a, 1)).cmp(str_bytes(ctor_get(b, 1))),
-                _ => unreachable!("a name component"),
-            };
-            if cmp != Equal { return cmp; }
-            a = ctor_get(a, 0);
-            b = ctor_get(b, 0);
-        }
+        (a, b) = (pa, pb);
     }
+}
+
+/// Lean's `Name.cmp` of raw names.
+///
+/// # Safety
+/// `a` and `b` are names.
+pub unsafe fn name_cmp(a: O, b: O) -> std::cmp::Ordering {
+    unsafe { cmp(named(a), named(b)) }
 }
 
 /// Lean's `Name.cmp`: equal constructor kinds compare their prefixes before their components.
 /// A deeper unequal prefix replaces the component's ordering, so no traversal stack is needed.
-pub unsafe fn name_cmp(mut a: O, mut b: O) -> std::cmp::Ordering {
+pub fn cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
     use std::cmp::Ordering::*;
     let mut order = Equal;
-    unsafe {
-        loop {
-            if a == b { return order; }
-            if is_scalar(a) { return Less; }
-            if is_scalar(b) { return Greater; }
-            let next = match (tag(a), tag(b)) {
-                (1, 1) => str_bytes(ctor_get(a, 1)).cmp(str_bytes(ctor_get(b, 1))),
-                (2, 2) => {
-                    let (x, y) = (ctor_get(a, 1), ctor_get(b, 1));
-                    if is_scalar(x) && is_scalar(y) { x.cmp(&y) }
-                    else { crate::prims::num::big(x).cmp(&crate::prims::num::big(y)) }
-                }
-                (2, 1) => return Less,
-                (1, 2) => return Greater,
-                _ => unreachable!("a name component"),
-            };
-            if next != Equal { order = next; }
-            a = ctor_get(a, 0);
-            b = ctor_get(b, 0);
-        }
+    loop {
+        if a.same(b) { return order; }
+        let (next, pa, pb) = match (a.view(), b.view()) {
+            (NameView::Anonymous, _) => return Less,
+            (_, NameView::Anonymous) => return Greater,
+            (NameView::Str(x), NameView::Str(y)) => (x.str().bytes().cmp(y.str().bytes()), x.pre(), y.pre()),
+            (NameView::Num(x), NameView::Num(y)) => (nat_cmp(x.i(), y.i()), x.pre(), y.pre()),
+            (NameView::Num(_), NameView::Str(_)) => return Less,
+            (NameView::Str(_), NameView::Num(_)) => return Greater,
+        };
+        if next != Equal { order = next; }
+        (a, b) = (pa, pb);
     }
 }
 
@@ -158,13 +207,28 @@ pub enum Comp<'a> {
     Str(&'a str),
     Num(u64),
 }
-pub unsafe fn components<'a>(mut n: O) -> Vec<Comp<'a>> {
+
+/// The components of a raw name, outermost last.
+///
+/// # Safety
+/// `n` is a name that lives for `'a`.
+pub unsafe fn components<'a>(n: O) -> Vec<Comp<'a>> {
+    name_components(unsafe { named(n) })
+}
+
+/// A numeric component as `name_components` and `to_string` give it: its value, or `u64::MAX` when it is big.
+fn num_component(i: Ref<'_, Nat>) -> u64 {
+    i.small().map_or(u64::MAX, |k| k as u64)
+}
+
+/// The components of a name, outermost last.
+pub fn name_components<'a>(mut n: Ref<'a, Name>) -> Vec<Comp<'a>> {
     let mut v = Vec::new();
-    unsafe {
-        while !is_scalar(n) {
-            let c = ctor_get(n, 1);
-            v.push(if tag(n) == 1 { Comp::Str(str_ref(c)) } else { Comp::Num(if is_scalar(c) { unbx(c) as u64 } else { u64::MAX }) });
-            n = ctor_get(n, 0);
+    loop {
+        match n.view() {
+            NameView::Anonymous => break,
+            NameView::Str(x) => { v.push(Comp::Str(x.str().as_str())); n = x.pre(); }
+            NameView::Num(x) => { v.push(Comp::Num(num_component(x.i()))); n = x.pre(); }
         }
     }
     v.reverse();
@@ -173,14 +237,19 @@ pub unsafe fn components<'a>(mut n: O) -> Vec<Comp<'a>> {
 
 /// The name as Lean prints it without escaping: components joined by dots.
 pub fn name_string(n: O) -> String {
+    // SAFETY: the caller lends a name.
+    to_string(unsafe { named(n) })
+}
+
+/// The name as Lean prints it without escaping: components joined by dots.
+pub fn to_string(n: Ref<'_, Name>) -> String {
     let mut size = 0;
     let mut node = n;
-    unsafe {
-        while !is_scalar(node) {
-            let c = ctor_get(node, 1);
-            size += 1 + if tag(node) == 1 { str_bytes(c).len() }
-                else { (if is_scalar(c) { unbx(c) as u64 } else { u64::MAX }).max(1).ilog10() as usize + 1 };
-            node = ctor_get(node, 0);
+    loop {
+        match node.view() {
+            NameView::Anonymous => break,
+            NameView::Str(x) => { size += 1 + x.str().bytes().len(); node = x.pre(); }
+            NameView::Num(x) => { size += 1 + num_component(x.i()).max(1).ilog10() as usize + 1; node = x.pre(); }
         }
     }
     if size <= 1 { return "[anonymous]".into(); }
@@ -188,28 +257,29 @@ pub fn name_string(n: O) -> String {
     let mut bytes = vec![0; size - 1];
     let mut end = bytes.len();
     node = n;
-    unsafe {
-        while !is_scalar(node) {
-            let c = ctor_get(node, 1);
-            if tag(node) == 1 {
-                let part = str_bytes(c);
+    loop {
+        node = match node.view() {
+            NameView::Anonymous => break,
+            NameView::Str(x) => {
+                let part = x.str().bytes();
                 end -= part.len();
                 bytes[end..end + part.len()].copy_from_slice(part);
-            } else {
-                let mut k = if is_scalar(c) { unbx(c) as u64 } else { u64::MAX };
+                x.pre()
+            }
+            NameView::Num(x) => {
+                let mut k = num_component(x.i());
                 loop {
                     end -= 1;
                     bytes[end] = b'0' + (k % 10) as u8;
                     k /= 10;
                     if k == 0 { break; }
                 }
+                x.pre()
             }
-            node = ctor_get(node, 0);
-            if !is_scalar(node) { end -= 1; bytes[end] = b'.'; }
-        }
+        };
+        if !node.is_scalar() { end -= 1; bytes[end] = b'.'; }
     }
-    // Components are UTF-8 strings or decimal numerals, separated by ASCII dots.
-    unsafe { String::from_utf8_unchecked(bytes) }
+    String::from_utf8(bytes).expect("components are UTF-8 strings or decimal numerals, separated by ASCII dots")
 }
 
 /// A name as a hash-map key, compared structurally.
@@ -217,15 +287,24 @@ pub fn name_string(n: O) -> String {
 pub struct NameKey(pub O);
 impl Hash for NameKey {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        h.write_u64(unsafe { name_hash_raw(self.0) })
+        // SAFETY: a key holds a name its owner keeps alive.
+        h.write_u64(hash(unsafe { named(self.0) }))
     }
 }
 impl PartialEq for NameKey {
     fn eq(&self, o: &Self) -> bool {
-        unsafe { name_eq_raw(self.0, o.0) }
+        // SAFETY: a key holds a name its owner keeps alive.
+        unsafe { eq(named(self.0), named(o.0)) }
     }
 }
 impl Eq for NameKey {}
+impl NameKey {
+    /// The key of the name `n`, its lifetime erased: whoever keeps the key (a map's owner) keeps `n` alive.
+    pub fn of(n: Ref<'_, Name>) -> NameKey {
+        NameKey(n.raw())
+    }
+}
+
 
 /// Lean's `String.hash` (`lean_string_hash`, MurmurHash64A with seed 11).
 pub fn string_hash(s: &[u8]) -> u64 {
@@ -276,35 +355,34 @@ pub fn mix_hash(mut h: u64, mut k: u64) -> u64 {
     h
 }
 
-/// `Name.str p s` (consumes `p`), with Lean's hash: `mixHash p.hash s.hash`.
-pub fn mk_name_str(p: O, s: &str) -> O {
-    unsafe {
-        let o = alloc_ctor(1, 2, 8);
-        let h = mix_hash(name_hash_raw(p), string_hash(s.as_bytes()));
-        ctor_set(o, 0, p);
-        ctor_set(o, 1, mk_string(s));
-        *(ctor_scalar(o, 2, 0) as *mut u64) = h;
-        o
-    }
+/// `Name.str p s`, with Lean's hash: `mixHash p.hash s.hash`.
+pub fn mk_str(p: Obj<Name>, s: &str) -> Obj<Name> {
+    Obj::<Name>::str_impl(mix_hash(hash(p.borrow()), string_hash(s.as_bytes())), p, Obj::<Str>::string_of(s))
 }
 
-/// `Name.num p k` (consumes `p`).
+/// `Name.num p k`, with Lean's hash.
+pub fn mk_num(p: Obj<Name>, k: u64) -> Obj<Name> {
+    Obj::<Name>::num_impl(mix_hash(hash(p.borrow()), k), p, Obj::<Nat>::of_u64(k))
+}
+
+/// [`mk_str`] of a raw name, which it consumes.
+pub fn mk_name_str(p: O, s: &str) -> O {
+    // SAFETY: the caller hands over a name.
+    mk_str(unsafe { Obj::from_raw(p).cast() }, s).into_raw()
+}
+
+/// [`mk_num`] of a raw name, which it consumes.
 pub fn mk_name_num(p: O, k: usize) -> O {
-    unsafe {
-        let o = alloc_ctor(2, 2, 8);
-        let h = mix_hash(name_hash_raw(p), k as u64);
-        ctor_set(o, 0, p);
-        ctor_set(o, 1, bx(k));
-        *(ctor_scalar(o, 2, 0) as *mut u64) = h;
-        o
-    }
+    // SAFETY: the caller hands over a name.
+    mk_num(unsafe { Obj::from_raw(p).cast() }, k as u64).into_raw()
 }
 
 /// `Name.str` in immutable-cache storage, consuming its prefix.
 pub fn mk_cached_name_str(p: O, s: &str) -> O {
+    // SAFETY: the caller hands over a name; a cached constructor of a name's layout (two fields and the hash).
     unsafe {
+        let h = mix_hash(hash(named(p)), string_hash(s.as_bytes()));
         let o = alloc_cached_ctor(1, 2, 8);
-        let h = mix_hash(name_hash_raw(p), string_hash(s.as_bytes()));
         ctor_set(o, 0, p);
         ctor_set(o, 1, mk_cached_string(s));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
@@ -314,11 +392,12 @@ pub fn mk_cached_name_str(p: O, s: &str) -> O {
 
 /// `Name.num` in immutable-cache storage, consuming its prefix.
 pub fn mk_cached_name_num(p: O, k: usize) -> O {
+    // SAFETY: the caller hands over a name; a cached constructor of a name's layout (two fields and the hash).
     unsafe {
+        let h = mix_hash(hash(named(p)), k as u64);
         let o = alloc_cached_ctor(2, 2, 8);
-        let h = mix_hash(name_hash_raw(p), k as u64);
         ctor_set(o, 0, p);
-        ctor_set(o, 1, bx(k));
+        ctor_set(o, 1, crate::prims::num::mk_nat_u64(k as u64));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
         o
     }
@@ -330,20 +409,16 @@ mod tests {
 
     #[test]
     fn prefix_comparison_matches_recursive_lean_order() {
-        unsafe fn reference(a: O, b: O) -> std::cmp::Ordering {
+        fn reference(a: Ref<'_, Name>, b: Ref<'_, Name>) -> std::cmp::Ordering {
             use std::cmp::Ordering::*;
-            unsafe {
-                if is_scalar(a) { return if is_scalar(b) { Equal } else { Less }; }
-                if is_scalar(b) { return Greater; }
-                match (tag(a), tag(b)) {
-                    (1, 2) => Greater,
-                    (2, 1) => Less,
-                    (kind, _) => reference(ctor_get(a, 0), ctor_get(b, 0)).then_with(|| {
-                        let (x, y) = (ctor_get(a, 1), ctor_get(b, 1));
-                        if kind == 1 { str_bytes(x).cmp(str_bytes(y)) }
-                        else { crate::prims::num::big(x).cmp(&crate::prims::num::big(y)) }
-                    }),
-                }
+            match (a.view(), b.view()) {
+                (NameView::Anonymous, NameView::Anonymous) => Equal,
+                (NameView::Anonymous, _) => Less,
+                (_, NameView::Anonymous) => Greater,
+                (NameView::Str(_), NameView::Num(_)) => Greater,
+                (NameView::Num(_), NameView::Str(_)) => Less,
+                (NameView::Str(x), NameView::Str(y)) => reference(x.pre(), y.pre()).then_with(|| x.str().as_str().as_bytes().cmp(y.str().as_str().as_bytes())),
+                (NameView::Num(x), NameView::Num(y)) => reference(x.pre(), y.pre()).then_with(|| x.i().big().cmp(&y.i().big())),
             }
         }
         let mut names = vec![bx(0)];
@@ -358,7 +433,7 @@ mod tests {
             });
         }
         for &a in &names {
-            for &b in &names { assert_eq!(unsafe { name_cmp(a, b) }, unsafe { reference(a, b) }); }
+            for &b in &names { assert_eq!(unsafe { name_cmp(a, b) }, reference(unsafe { named(a) }, unsafe { named(b) })); }
         }
         for name in names { dec(name); }
     }
@@ -404,7 +479,7 @@ mod tests {
             for (i, &left) in names.iter().enumerate() {
                 for (j, &right) in names.iter().enumerate() {
                     let expected = i == j || (i == 1 && j == 2) || (i == 2 && j == 1);
-                    assert_eq!(name_eq_raw(left, right), expected, "{i}, {j}");
+                    assert_eq!(eq(named(left), named(right)), expected, "{i}, {j}");
                 }
             }
             for n in names { dec(n); }

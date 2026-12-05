@@ -901,10 +901,12 @@ impl<'a, 'b> Eval<'a, 'b> {
                         let ct = self.force(&ia[0])?;
                         let toks = self.apply(ct, nil)?;
                         let toks = self.list(&Self::val(toks))?;
-                        let tokens = toks.iter().map(|t| self.str(t)).collect::<R<Vec<_>>>()?;
+                        let tokens = toks.iter().map(|t| Ok(crate::parse::tokens::TokenStr::new(&self.str(t)?))).collect::<R<Vec<_>>>()?;
                         let first = match self.force(&ia[2])? {
                             V::App(Head::Ctor(fc), fa) => {
-                                let tks = |e: &mut Self, i: usize| -> R<Vec<Rc<str>>> { e.list(&fa[i])?.iter().map(|t| e.str(t)).collect() };
+                                let tks = |e: &mut Self, i: usize| -> R<Vec<crate::parse::tokens::TokenStr>> {
+                                    e.list(&fa[i])?.iter().map(|t| Ok(crate::parse::tokens::TokenStr::new(&e.str(t)?))).collect()
+                                };
                                 match self.src.names().last_str(fc) {
                                     Some("epsilon") => First::Epsilon,
                                     Some("unknown") => First::Unknown,
@@ -1032,15 +1034,15 @@ impl<'a, 'b> Eval<'a, 'b> {
             }
             UnicodeSymbolNoAntiquot => {
                 let (s, t, keep) = (self.str(&a[0])?, self.str(&a[1])?, self.bool(&a[2])?);
-                let id = self.g.add(P::UnicodeSymbolNoAntiquot(s.trim_ascii().into(), t.trim_ascii().into()));
+                let id = self.g.add(P::UnicodeSymbolNoAntiquot(Box::new((s.trim_ascii().into(), t.trim_ascii().into()))));
                 self.g.symbol_insert(id, super::engine::Written { sym: s, ascii: Some(t), preserve: keep });
                 V::P(id)
             }
-            NumLit => return self.add(P::Lit { kind: k.num, key: "num".into(), desc: "numeral".into() }),
-            ScientificLit => return self.add(P::Lit { kind: k.scientific, key: "scientific".into(), desc: "scientific number".into() }),
-            StrLit => return self.add(P::Lit { kind: k.str, key: "str".into(), desc: "string literal".into() }),
-            CharLit => return self.add(P::Lit { kind: k.char, key: "char".into(), desc: "character literal".into() }),
-            NameLit => return self.add(P::Lit { kind: k.name, key: "name".into(), desc: "Name literal".into() }),
+            NumLit => return self.add(P::Lit(Box::new(super::engine::LitInfo { kind: k.num, key: "num".into(), desc: "numeral".into() }))),
+            ScientificLit => return self.add(P::Lit(Box::new(super::engine::LitInfo { kind: k.scientific, key: "scientific".into(), desc: "scientific number".into() }))),
+            StrLit => return self.add(P::Lit(Box::new(super::engine::LitInfo { kind: k.str, key: "str".into(), desc: "string literal".into() }))),
+            CharLit => return self.add(P::Lit(Box::new(super::engine::LitInfo { kind: k.char, key: "char".into(), desc: "character literal".into() }))),
+            NameLit => return self.add(P::Lit(Box::new(super::engine::LitInfo { kind: k.name, key: "name".into(), desc: "Name literal".into() }))),
             HexnumNoAntiquot => return self.add(P::HexnumNoAntiquot),
             IdentNoAntiquot => return self.add(P::IdentNoAntiquot),
             RawIdentNoAntiquot => return self.add(P::RawIdentNoAntiquot),

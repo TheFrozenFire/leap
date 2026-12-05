@@ -17,9 +17,10 @@
 //! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
+use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_raw_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 use lean_rt::layout;
 use lean_rt::obj::*;
+use lean_rt::views::IrDecl;
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write;
@@ -1589,28 +1590,25 @@ impl Fun<'_> {
                 }
             }
             Expr::Lit(Lit::Str(s)) => {
-                let j = match self.image_offset(*s) {
+                let j = match self.image_offset(s.addr()) {
                     Some(off) => self.lits.get(2, off.to_string()),
-                    None => self.lits.get(0, unsafe { str_ref(*s) }.to_string()),
+                    None => self.lits.get(0, s.as_str().to_string()),
                 };
                 self.lit(j)
             }
             Expr::Lit(Lit::Num(n)) => {
                 if ty.is_obj() {
-                    if is_scalar(*n) {
-                        (*n as u64).to_string()
+                    if n.is_scalar() {
+                        (n.addr() as u64).to_string()
                     } else {
-                        let j = match self.image_offset(*n) {
+                        let j = match self.image_offset(n.addr()) {
                             Some(off) => self.lits.get(2, off.to_string()),
-                            None => self.lits.get(1, unsafe { mpz_value(*n) }.to_string()),
+                            None => self.lits.get(1, n.big().to_string()),
                         };
                         self.lit(j)
                     }
-                } else if is_scalar(*n) {
-                    (unbx(*n) as u64).to_string()
                 } else {
-                    let (_, digits) = unsafe { mpz_value(*n) }.to_u64_digits();
-                    digits.first().copied().unwrap_or(0).to_string()
+                    n.to_u64_wrapping().to_string()
                 }
             }
             Expr::IsShared(y) => {
@@ -1628,8 +1626,7 @@ impl Fun<'_> {
 
     /// The offset of a literal object in the module's IR image: the interpreter uses the image's object, and so does
     /// native code, so that what Lean code builds from it is the same, down to what writing it out shares.
-    fn image_offset(&self, o: O) -> Option<usize> {
-        let a = o as usize;
+    fn image_offset(&self, a: usize) -> Option<usize> {
         (self.image.0 <= a && a < self.image.0 + self.image.1).then(|| a - self.image.0)
     }
 
@@ -1833,12 +1830,12 @@ pub struct Layout {
 /// from their IR (not in `indirect`), of a name declared once in the library. A function gets native code only from
 /// its module's image, and the library is loaded only with all its modules' images, so a caller's code is installed
 /// only with its callee's.
-pub fn exported(modules: &[(Vec<O>, (usize, usize))], indirect: &FxHashSet<String>) -> FxHashMap<String, usize> {
+pub fn exported(modules: &[(Vec<Ref<'_, IrDecl>>, (usize, usize))], indirect: &FxHashSet<String>) -> FxHashMap<String, usize> {
     let mut declared: FxHashMap<String, (usize, usize)> = FxHashMap::default();
     for (decls, image) in modules {
         for &d in decls {
-            if (d as usize).checked_sub(image.0).is_none_or(|o| o >= image.1) { continue; }
-            let head = unsafe { decode_head(d) };
+            if d.addr().checked_sub(image.0).is_none_or(|o| o >= image.1) { continue; }
+            let head = decode_head(d);
             if head.ext.is_some() { continue; }
             declared.entry(name_string(head.name())).or_insert((0, head.params.len())).0 += 1;
         }
@@ -1846,18 +1843,18 @@ pub fn exported(modules: &[(Vec<O>, (usize, usize))], indirect: &FxHashSet<Strin
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
 }
 
-pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], symbol: &str, layout: &Layout) -> String {
+pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> String {
     // A module compiled from its declarations has no image: every declaration given is the module's, and literals are
     // made from their bytes.
     let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
     let mut slots = Slots::default();
     let mut codes = Vec::new();
     for (i, &d) in decls.iter().enumerate() {
-        let head = unsafe { decode_head(d) };
+        let head = decode_head(d);
         if head.ext.is_some() {
             continue;
         }
-        let code = unsafe { decode_code(&head, &mut slots) };
+        let code = decode_code(&head, &mut slots);
         let me = slots.fun(head.name());
         codes.push((head, code, me, i));
     }
@@ -1888,7 +1885,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     // Calls of the module's own functions that the runtime runs from their IR are direct, so that LLVM can inline
     // them: a function gets native code only from its module's image, so a caller's code is installed only with its
     // callee's. A name the module declares twice stays a call through the table.
-    let in_image = |d: O| matches!(source, Source::Declarations) || (d as usize).checked_sub(image.0).is_some_and(|o| o < image.1);
+    let in_image = |d: Ref<'_, IrDecl>| matches!(source, Source::Declarations) || d.addr().checked_sub(image.0).is_some_and(|o| o < image.1);
     let mut declared: FxHashMap<String, usize> = FxHashMap::default();
     for (head, _, _, decl) in &codes {
         if in_image(decls[*decl]) {
@@ -1941,7 +1938,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         // Native code is installed for functions of the module's image only, or by name for a module compiled from its
         // declarations.
         let off = match source {
-            Source::Image(..) => match (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) { Some(o) => o, None => continue },
+            Source::Image(..) => match decls[*decl].addr().checked_sub(image.0).filter(|&o| o < image.1) { Some(o) => o, None => continue },
             Source::Declarations => 0,
         };
         let fi = funs.len();
@@ -2041,7 +2038,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     let cstr = |out: &mut String, id: &str, bytes: &[u8], section: &str| {
         let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\", align 1", bytes.len(), bytes_lit(bytes));
     };
-    cstr(&mut out, "mod.name", &encode_name(name), "lean_load");
+    cstr(&mut out, "mod.name", &encode_raw_name(name), "lean_load");
     cstr(&mut out, "mod.hash", image_hash, "lean_load");
     for (k, s) in slots.slots.iter().enumerate() {
         // A name in the module's image is read there.
@@ -2053,8 +2050,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         if *kind != 2 { cstr(&mut out, &format!("lit.{j}"), s.as_bytes(), "lean_lazy"); }
     }
     for (i, (p, rule)) in prims.iter().enumerate() {
-        let n = lean_rt::images::mk_name(p);
-        cstr(&mut out, &format!("prim.{i}"), &encode_name(n), "lean_load");
+        cstr(&mut out, &format!("prim.{i}"), &encode_name(Obj::<lean_rt::views::Name>::of_str(p).borrow()), "lean_load");
         cstr(&mut out, &format!("prim.rule.{i}"), format!("{rule}\0").as_bytes(), "lean_load");
     }
     // Arrays of self-relative offsets (`lean_rt::native::rel`): the offset of a field is its target's address minus its own.
@@ -2062,7 +2058,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     let nf = funs.len();
     if matches!(source, Source::Declarations) {
         for (i, f) in funs.iter().enumerate() {
-            cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4), "lean_load");
+            cstr(&mut out, &format!("fun.name.{i}"), &encode_raw_name(f.4), "lean_load");
         }
     }
     let rel32 = |target: &str, at: String| format!("i32 trunc (i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64)) to i32)");
@@ -2118,9 +2114,9 @@ pub fn emit_index(symbols: &[String]) -> String {
 /// `decls`: a function of the symbol's name and the C type of each of its parameters (scalars as their fixed-width
 /// integers or floating-point types, all else `lean_object *`), as stock's `EmitC` defines it, that calls the declaration
 /// with them on the runtime whose call into C runs (`lean_rt::capi::leap_call_export`).
-pub fn emit_exports(decls: &[O], exports: &[(O, String)]) -> Result<String, String> {
+pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(O, String)]) -> Result<String, String> {
     let heads: FxHashMap<NameKey, DeclHead> = decls.iter().map(|&d| {
-        let h = unsafe { decode_head(d) };
+        let h = decode_head(d);
         (NameKey(h.name()), h)
     }).collect();
     let c_ty = |t: Ty| match t {
@@ -2134,7 +2130,7 @@ pub fn emit_exports(decls: &[O], exports: &[(O, String)]) -> Result<String, Stri
         let head = heads.get(&NameKey(*decl)).ok_or_else(|| format!("{} has no IR declaration", what()))?;
         let ret = c_ty(head.ret).map_err(|t| format!("{} returns a {t}", what()))?;
         let params = head.params.iter().map(|p| c_ty(p.ty)).collect::<Result<Vec<_>, _>>().map_err(|t| format!("{} takes a {t}", what()))?;
-        let name = lean_rt::native::encode_name(*decl);
+        let name = encode_raw_name(*decl);
         let _ = writeln!(out, "@export.{i} = private unnamed_addr constant [{} x i8] c\"{}\"", name.len(), bytes_lit(&name));
         let ps: Vec<String> = params.iter().enumerate().map(|(j, t)| format!("{t} %a{j}")).collect();
         let _ = writeln!(out, "define {ret} @\"{}\"({}) {{", bytes_lit(sym.as_bytes()), ps.join(", "));

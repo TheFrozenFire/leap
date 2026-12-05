@@ -10,7 +10,8 @@ pub struct Layout {
     pub imports: Vec<Vec<(usize, String)>>,
     /// Each project module's index in the stock export (the dependencies and a plan's modules have none: `usize::MAX`).
     pub stock: Vec<usize>,
-    /// Each project module's source file (the dependencies have none: empty).
+    /// Each module's source file: a project module's, and in a plan's layout a dependency's the plan lists (the others
+    /// have none: empty).
     pub files: Vec<PathBuf>,
     /// Whether each project module is a module of the module system (`module` in its header; the dependencies: false).
     pub module: Vec<bool>,
@@ -109,6 +110,9 @@ impl Layout {
         let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
         let mut unbuildable = rustc_hash::FxHashMap::default();
         let in_set: rustc_hash::FxHashSet<&str> = deps.names().collect();
+        for m in plan.modules.iter().filter(|m| in_set.contains(m.name.as_str())) {
+            files[index[&m.name]] = m.file.clone();
+        }
         for m in plan.modules.iter().filter(|m| !in_set.contains(m.name.as_str())) {
             let own: Result<Vec<_>, String> = m.imports.iter().map(|i| match (index.get(&i.module), unbuildable.get(&i.module)) {
                 (Some(&j), _) => Ok((j, i.flags())),

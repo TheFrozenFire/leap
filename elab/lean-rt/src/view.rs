@@ -191,7 +191,7 @@ impl<T> Obj<Array<T>> {
         // SAFETY: `exclusive` gives the array, or its copy, exclusive and with its elements, `i` among them; the old
         // element is an `Array T`'s.
         unsafe {
-            let a = crate::prims::array::exclusive(a, 0);
+            let a = crate::containers::exclusive_array(a, 0);
             let old = std::mem::replace(&mut *array_data(a).add(i), v.into_raw());
             *self.untyped() = Obj::from_raw(a);
             Obj::from_raw(old).cast()
@@ -200,6 +200,15 @@ impl<T> Obj<Array<T>> {
     /// Replace element `i` of the array, made exclusive, releasing the old value.
     pub fn put(&mut self, i: usize, v: Obj<T>) {
         drop(self.replace(i, v));
+    }
+}
+
+impl<'a, T: 'a> Ref<'a, Array<T>> {
+    /// The elements, borrowed as long as the array is.
+    #[inline(always)]
+    pub fn as_slice(self) -> &'a [Ref<'a, T>] {
+        // SAFETY: the array's elements, each a `T` it holds while borrowed; `Ref` is a transparent object pointer.
+        unsafe { std::slice::from_raw_parts(array_data(self.raw()) as *const Ref<'a, T>, self.len()) }
     }
 }
 
@@ -217,10 +226,16 @@ impl<'a, T> Ref<'a, Array<T>> {
     /// Element `i`, when the array has it.
     #[inline(always)]
     pub fn get(self, i: usize) -> Option<Ref<'a, T>> {
-        (i < self.len()).then(|| unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() })
+        (i < self.len()).then(|| self.at(i))
     }
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Ref<'a, T>> + ExactSizeIterator {
-        (0..self.len()).map(move |i| unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() })
+        (0..self.len()).map(move |i| self.at(i))
+    }
+    /// Element `i`, which the array has.
+    #[inline(always)]
+    fn at(self, i: usize) -> Ref<'a, T> {
+        // SAFETY: an element of the array, a `T` it holds while borrowed.
+        unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() }
     }
     /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
     /// equal, halving the range by `compare`'s order.
@@ -258,6 +273,40 @@ impl<'a, T> Ref<'a, List<T>> {
             l = t;
             Some(h)
         })
+    }
+}
+
+/// A closure: the function it applies and the arguments it holds.
+#[derive(Clone, Copy)]
+pub struct ClosureView<'a>(Ref<'a>);
+
+impl<'a> Ref<'a> {
+    /// The closure this value is, when it is one.
+    pub fn closure(self) -> Option<ClosureView<'a>> {
+        (self.object_kind() == ObjKind::Closure).then_some(ClosureView(self))
+    }
+}
+
+impl<'a> ClosureView<'a> {
+    /// The function's index in the runtime's function table.
+    pub fn fun_id(self) -> u32 {
+        // SAFETY: a closure's header.
+        unsafe { closure_fun(self.0.raw()) as u32 }
+    }
+    /// How many arguments the function takes.
+    pub fn arity(self) -> usize {
+        // SAFETY: a closure's header.
+        unsafe { closure_arity(self.0.raw()) }
+    }
+    /// How many of them the closure holds.
+    pub fn fixed(self) -> usize {
+        // SAFETY: a closure's header.
+        unsafe { closure_fixed(self.0.raw()) }
+    }
+    /// Its `i`th held argument, borrowed with the closure.
+    pub fn arg(self, i: usize) -> Option<Ref<'a>> {
+        // SAFETY: one of the closure's held arguments, which the closure keeps.
+        (i < self.fixed()).then(|| unsafe { Ref::from_raw(*closure_args(self.0.raw()).add(i)) })
     }
 }
 
@@ -416,10 +465,29 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// Move the value out of this cell, update it without running Lean code, and put it back through
     /// `ST.Ref.set`. The cell is empty while `f` runs; it can read no runtime state.
     pub fn modify<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(Obj<T>) -> (Obj<T>, U)) -> R<U> {
+        self.take_with(rt, |_, value| Ok(f(value)))
+    }
+
+    /// Move the value out of this cell, owned, give it to `f`, which may run Lean code that does not read this cell
+    /// (it is empty meanwhile), and put back what `f` gives through `ST.Ref.set`: Lean's `ST.Ref.take` then `set`. An
+    /// error of `f` leaves it empty.
+    pub fn take_with<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
         let cell = self.raw();
         assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
-        let value = unsafe { Obj::from_raw(read_ref(cell, true)).cast() };
-        let (value, result) = f(value);
+        // SAFETY: a cell's value, moved out. As `ST.Ref.take` does, a converted cell remembers it, which the write
+        // that puts the new value back shares its conversion with.
+        let value = unsafe {
+            let value = read_ref(cell, true);
+            if shared_ref(cell) || cell_context(cell) == ESCAPED_CONTEXT { rt.taken.insert(cell as usize, value); }
+            Obj::from_raw(value).cast()
+        };
+        let (value, result) = match f(rt, value) {
+            Ok(r) => r,
+            Err(e) => {
+                rt.taken.remove(&(cell as usize));
+                return Err(e);
+            }
+        };
         crate::prims::sys::ref_set(rt, cell, value.into_raw())?;
         Ok(result)
     }
@@ -512,52 +580,6 @@ impl<A, B> ProdMut<A, B> {
     pub fn set_snd(&mut self, v: Obj<B>) { unsafe { self.0.set_field(1, v.erase()) } }
 }
 
-impl<T> Obj<Array<T>> {
-    pub fn empty_with_capacity(capacity: usize) -> Self {
-        unsafe { Obj::from_raw(alloc_array(0, capacity)).cast() }
-    }
-
-    /// Append borrowed elements, reserving room for the whole source before copying.
-    pub fn extend_from(self, values: Ref<'_, Array<T>>) -> Self {
-        let n = values.len();
-        if n == 0 { return self; }
-        let source = unsafe { array_data(values.raw()) };
-        let array = unsafe { crate::prims::array::exclusive(self.into_raw(), n) };
-        unsafe {
-            let offset = array_size(array);
-            let target = array_data(array).add(offset);
-            for i in 0..n {
-                let value = *source.add(i);
-                inc(value);
-                *target.add(i) = value;
-            }
-            set_array_size(array, offset + n);
-            Obj::from_raw(array).cast()
-        }
-    }
-
-    pub fn array_of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
-        unsafe { Obj::array(items.map(Obj::erase)).cast() }
-    }
-    /// `Array.push`: in place when exclusive.
-    pub fn push(self, v: Obj<T>) -> Self {
-        unsafe { crate::prims::array::push(self.erase(), v.erase()).cast() }
-    }
-    /// `Array.insertIdx`: insert `v` at `i`, moving the suffix right.
-    pub fn insert(self, i: usize, v: Obj<T>) -> Self {
-        unsafe { crate::prims::array::insert_core(self.erase(), i, v.erase()).cast() }
-    }
-    /// `Array.eraseIdx`: remove element `i` and return its owned reference.
-    pub fn remove(self, i: usize) -> (Self, Obj<T>) {
-        let (array, value) = crate::prims::array::remove_core(self.erase(), i);
-        unsafe { (array.cast(), value.cast()) }
-    }
-    /// `Array.set!` without its panic: element `i` replaced by `v` (in place when exclusive) when the array has one.
-    pub fn set(self, i: usize, v: Obj<T>) -> Self {
-        unsafe { crate::prims::array::set_core(self.erase(), i, v.erase()).cast() }
-    }
-}
-
 impl<T> Obj<List<T>> {
     pub fn list_of(items: impl DoubleEndedIterator<Item = Obj<T>>) -> Self {
         unsafe { Obj::list(items.map(Obj::erase)).cast() }
@@ -589,11 +611,11 @@ impl Obj<crate::views::Name> {
     }
     /// `Name.str p s`, with its computed hash.
     pub fn str(p: Obj<crate::views::Name>, s: Obj<Str>) -> Self {
-        unsafe { Obj::from_raw(crate::name::name_node(p.into_raw(), s.into_raw(), 1)).cast() }
+        crate::name::str_node(p, s)
     }
     /// `Name.num p n`, with its computed hash.
     pub fn num(p: Obj<crate::views::Name>, n: Obj<Nat>) -> Self {
-        unsafe { Obj::from_raw(crate::name::name_node(p.into_raw(), n.into_raw(), 2)).cast() }
+        crate::name::num_node(p, n)
     }
 }
 
@@ -601,25 +623,25 @@ impl<'a> Ref<'a, crate::views::Name> {
     /// `Name.hash`.
     #[inline(always)]
     pub fn hash(self) -> u64 {
-        crate::name::name_hash(self.erase())
+        crate::name::hash(self)
     }
     /// `Name.beq`.
     #[inline(always)]
     pub fn eq(self, other: Ref<'_, crate::views::Name>) -> bool {
-        crate::name::name_eq(self.erase(), other.erase())
+        crate::name::eq(self, other)
     }
     /// `Name.quickCmp`.
     #[inline(always)]
     pub fn quick_cmp(self, other: Ref<'_, crate::views::Name>) -> std::cmp::Ordering {
-        crate::name::name_quick_cmp(self.erase(), other.erase())
+        crate::name::quick_cmp(self, other)
     }
     /// `Name.appendCore self suffix`.
     pub fn append(self, suffix: Ref<'_, crate::views::Name>) -> Obj<crate::views::Name> {
-        unsafe { Obj::from_raw(crate::name::name_append(self.raw(), suffix.raw())).cast() }
+        crate::name::append(self, suffix)
     }
     /// The name as Lean prints it.
     pub fn to_string(self) -> String {
-        crate::name::name_string(self.raw())
+        crate::name::to_string(self)
     }
 }
 

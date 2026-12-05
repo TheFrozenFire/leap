@@ -218,8 +218,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
         (ExprView::Mdata(a), ExprView::Mdata(b)) => {
             if !a.expr(rt)?.same(b.expr(rt)?) { return Ok(false); }
             let (p, q) = (a.data(rt)?, b.data(rt)?);
-            let f = fns(rt).kvmap_eqv;
-            return rt.call_fn(f, (p, q));
+            return lean_rt::calls::kvmap_eqv(rt, p, q);
         }
         _ => false,
     })
@@ -314,7 +313,6 @@ lean_rt::prim! {
 /// `Sym.isUnfoldReducibleTarget`: a constant's status is independent of its universe arguments.
 fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::CoreState>>) -> R<bool> {
     let env = state.get(rt).env().to_owned();
-    let (status, projection) = (fns(rt).reducibility_status, fns(rt).projection_info);
     let mut constants = FxHashMap::default();
     let mut seen = FxHashSet::default();
     let mut todo = vec![root];
@@ -327,10 +325,10 @@ fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::Cor
             let candidate = match constants.get(&key) {
                 Some(&value) => value,
                 None => {
-                    let mut candidate = rt.call_fn(status, (env.clone(), name.to_owned()))? == 0;
+                    let mut candidate = lean_rt::calls::get_reducibility_status_core(rt, env.clone(), name.to_owned())? == 0;
                     if candidate && is_grind_internal(name) { candidate = false; }
                     if candidate {
-                        candidate = rt.call_fn(projection, (env.clone(), name.to_owned()))?.borrow().get().is_none();
+                        candidate = lean_rt::calls::get_projection_fn_info(rt, env.clone(), name.to_owned())?.borrow().get().is_none();
                     }
                     constants.insert(key, candidate);
                     candidate
@@ -557,7 +555,9 @@ mod tests {
     fn core_state(rt: &mut Rt<H<Native>>, env: Obj, cache: Obj<lean::PhmNode<lean::Name, Prod<List<lean::Level>, lean::Expr>>>) -> Obj<StRef<lean::CoreState>> {
         let caches = Obj::<lean::CoreCache>::new(cache, empty_map());
         let z = || Obj::scalar(0);
-        rt.new_ref(Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, z(), z(), Obj::array_of(std::iter::empty())))
+        let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
+        let info = lean_rt::calls::info_state_default(rt).expect("Lean's default info state");
+        rt.new_ref(Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, info, Obj::array_of(std::iter::empty())))
     }
 
     #[test]
@@ -702,7 +702,7 @@ mod tests {
                 }
             }
             let assoc = rt.fns.iter().position(|f| {
-                let n = lean_rt::name::name_string(f.name);
+                let n = f.name.to_string();
                 n.starts_with("Std.DHashMap.Internal.AssocList.get?.") && n.contains("normalizeLevels") && n.ends_with("._redArg")
             }).unwrap() as u32;
             let assoc: Fun<(Ref<lean::Expr>, Ref<lean::AssocList<lean::Expr, Any>>), Obj<Opt<Any>>> = rt.typed_fn(assoc);

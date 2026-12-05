@@ -30,8 +30,7 @@ impl Normalize<'_> {
         // Core.transform increments the depth on each cache miss, including leaves. Its error path
         // runs from Lean's IR, with the original context and reference syntax.
         if budget == 0 { return Ok(Step::Depth); }
-        let check = fns(rt).check_system;
-        let checked = rt.call_fn(check, (self.component.clone(),).core(self.core))?;
+        let checked = lean_rt::calls::check_system(rt, self.component.clone(), self.core.ctx, self.core.state, Erased)?;
         if checked.borrow().ok().is_none() { return Ok(Step::Error(checked.rethrow())); }
         drop(checked);
         macro_rules! visit {
@@ -46,25 +45,22 @@ impl Normalize<'_> {
             matches!(head.view(rt)?, ExprView::Lam(_))
         };
         let out = if beta_head {
-            let f = fns(rt).head_beta;
-            let reduced = rt.call_fn(f, (e.to_owned(),))?;
+            let reduced = lean_rt::calls::head_beta(rt, e.to_owned())?;
             let out = self.visit(rt, reduced.borrow(), budget - 1);
             drop(reduced);
             match out? { Step::Expr(e) => e, out => return Ok(out) }
         } else { match view {
             ExprView::Sort(s) if !self.beta => {
                 let old = s.u(rt)?;
-                let f = fns(rt).normalize_level;
-                let new = rt.call_fn(f, (old,))?;
+                let new = lean_rt::calls::normalize_level(rt, old)?;
                 if new.borrow().same(old) { drop(new); e.to_owned() }
                 else { constructors::mk_sort(rt, new)? }
             }
             ExprView::Const(c) if !self.beta => {
-                let f = fns(rt).normalize_level;
                 let mut changed = false;
                 let mut levels = Vec::new();
                 for old in c.us(rt)?.iter() {
-                    let new = rt.call_fn(f, (old,))?;
+                    let new = lean_rt::calls::normalize_level(rt, old)?;
                     changed |= !old.same(new.borrow());
                     levels.push(new);
                 }
@@ -173,13 +169,12 @@ mod tests {
 
     /// A Core context whose recursion limit is `limit`, its other fields empty.
     fn core_context(limit: usize) -> Obj<lean::CoreContext> {
-        let z = || Obj::scalar(0);
         let anonymous = Obj::<lean::Name>::anonymous_impl;
         let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
         let options = Obj::<lean::Options>::new(Obj::<lean::TreeImpl<lean::Name, lean::DataValue>>::leaf(), false);
-        let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), z(), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
-            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::<Opt<Any>>::none(), traces);
-        Obj::<lean::CoreContext>::new(cold, Obj::small(0), z(), false, false)
+        let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::<lean::FileMap>::new(Obj::<Str>::string_of(""), Obj::array_of(std::iter::once(Obj::small(0)))), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
+            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::none(), traces);
+        Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), false, false)
     }
 
     #[test]
@@ -199,7 +194,9 @@ mod tests {
                 Obj::<lean::PhmNode<lean::Name, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::Name, V, lean::PhmNode<lean::Name, V>>>::null())))
             }
             let caches = Obj::<lean::CoreCache>::new(empty(), empty());
-            let state = rt.new_ref(Obj::<lean::CoreState>::new(z(), Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty())));
+            let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
+            let info = lean_rt::calls::info_state_default(rt).expect("Lean's default info state");
+            let state = rt.new_ref(Obj::<lean::CoreState>::new(z(), Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, info, Obj::<Array<Any>>::array_of(std::iter::empty())));
             let name = Obj::<lean::Name>::of_str("u");
             let param = constructors::mk_level_param(name.clone());
             let succ = constructors::mk_level_succ(rt, param.clone()).unwrap();

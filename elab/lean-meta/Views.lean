@@ -13,6 +13,10 @@ type parameters `T0`, `T1`, …, which fields of a parameter's type have.
 which `CALLS` names, one per line as `NAME [as STUB]` (by default the last component, in snake case). A stub takes the
 parameters of the function's IR declaration, each borrowed, owned or a scalar as the IR passes it, at the marker of its
 LCNF type (the views `VIEWS` names, the containers, else `Any`), and gives its result likewise.
+
+`leap-views overrides VIEWS OVERRIDES`: lean-rt's signatures of the Lean functions the host replaces
+(`elab/lean-rt/src/overrides.rs`), which `OVERRIDES` names as `NAME [as SIGNATURE]`: each one's parameters and result,
+typed as a call stub's, which a primitive replacing it takes and gives.
 -/
 
 open Lean Meta Compiler.LCNF
@@ -34,9 +38,9 @@ def handleMethods : List String :=
    "is_shared", "addr", "obj_field", "usize_field", "scalar_at", "hosted_tag", "hosted_field", "hosted_scalar", "view",
    "this", "clone", "new"]
 
-/-- Constructors of untyped `Obj` that a generated builder must not shadow. -/
+/-- Builders of untyped `Obj` and of the containers that a generated builder must not shadow. -/
 def objConstructors : List String :=
-  ["ctor", "ctor_of", "scalar", "array", "list", "from_raw"]
+  ["ctor", "ctor_of", "scalar", "array", "list", "from_raw", "none", "some", "num", "str"]
 
 def isIdent (s : String) : Bool :=
   !s.isEmpty && !(s.front.isDigit) && s.all fun c => c.isAlphanum || c == '_'
@@ -148,6 +152,9 @@ structure VCtor where
   /-- The constructor the runtime builds: `name` or its implementation. -/
   runtime : Name
   variant : String
+  /-- The name of the constructor's view and mutator structs after the type's: the variant's, unless that is the view
+  enum's or the mutator enum's (`View`, `Mut`). -/
+  strukt : String
   layout : CtorLayout
   fields : Array VField
 
@@ -180,7 +187,8 @@ def ctorOf (known : Known) (tps : Array Nat) (ctor : Name) : MetaM VCtor := do
     let variant := match ctor with
       | .str _ s => camel (snake s)
       | _ => "Ctor"
-    return { name := ctor, runtime, variant, layout, fields }
+    let strukt := if variant == "View" || variant == "Mut" then variant ++ "Ctor" else variant
+    return { name := ctor, runtime, variant, strukt, layout, fields }
 
 def docField : VField → String
   | .obj n l _ _ | .usize n l _ | .scalar n l _ _ => s!"    /// `{n} : {l}`\n"
@@ -316,18 +324,18 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     out := out ++ s!"/// A `{e.name}` by its constructor.\npub enum {vt} \{\n"
   for c in ctors do
     if c.fields.isEmpty then out := out ++ s!"    {c.variant},\n"
-    else out := out ++ s!"    {c.variant}({m}{c.variant}<'a{tps}>),\n"
+    else out := out ++ s!"    {c.variant}({m}{c.strukt}<'a{tps}>),\n"
   out := out ++ "}\n\n"
   unless enumeration do out := out ++ copyImpls vt s!"'a{tps}"
   for c in ctors do
     unless c.fields.isEmpty do
-      let st := s!"{m}{c.variant}<'a{tps}>"
+      let st := s!"{m}{c.strukt}<'a{tps}>"
       out := out ++ s!"/// A `{c.name}`.\npub struct {st}(Ref<'a, {mt}>);\n\n" ++ copyImpls st s!"'a{tps}"
       out := out ++ s!"impl<'a{tps}> {st} \{\n    #[inline(always)]\n    pub fn this(self) -> Ref<'a, {mt}> \{ self.0 }\n"
       out := out ++ accessors c e.hosted "self.0" ++ "}\n\n"
   let arms := ctors.toList.map fun c =>
     if c.fields.isEmpty then s!"            {c.layout.ctorInfo.cidx} => {viewTy}::{c.variant},\n"
-    else s!"            {c.layout.ctorInfo.cidx} => {viewTy}::{c.variant}({m}{c.variant}(self)),\n"
+    else s!"            {c.layout.ctorInfo.cidx} => {viewTy}::{c.variant}({m}{c.strukt}(self)),\n"
   let arms := String.join arms
   out := out ++ s!"impl<'a{tps}> Ref<'a, {mt}> \{\n    /// The value by its constructor.\n    #[inline(always)]\n"
   if e.hosted then
@@ -344,13 +352,13 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     out := out ++ s!"/// A `{e.name}`, owned and exclusive, by its constructor.\npub enum {m}Mut{tparams} \{\n"
     for c in ctors do
       if c.fields.isEmpty then out := out ++ s!"    {c.variant},\n"
-      else out := out ++ s!"    {c.variant}({m}{c.variant}Mut{tparams}),\n"
+      else out := out ++ s!"    {c.variant}({m}{c.strukt}Mut{tparams}),\n"
     out := out ++ "}\n\n"
     for c in ctors do
-      unless c.fields.isEmpty do out := out ++ mutator c s!"{m}{c.variant}Mut{tparams}" mt tl
+      unless c.fields.isEmpty do out := out ++ mutator c s!"{m}{c.strukt}Mut{tparams}" mt tl
     let arms := String.join <| ctors.toList.map fun c =>
       if c.fields.isEmpty then s!"            {c.layout.ctorInfo.cidx} => \{ drop(self); {m}Mut::{c.variant} }\n"
-      else s!"            {c.layout.ctorInfo.cidx} => {m}Mut::{c.variant}({m}{c.variant}Mut(self.unshared_obj())),\n"
+      else s!"            {c.layout.ctorInfo.cidx} => {m}Mut::{c.variant}({m}{c.strukt}Mut(self.unshared_obj())),\n"
     out := out ++ s!"impl{tparams} Obj<{mt}> \{\n    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.\n    pub fn into_mut(self) -> {m}Mut{tparams} \{\n        match self.borrow().obj_tag() \{\n{arms}            t => unreachable!(\"a {e.name} of constructor index \{t}\"),\n        }\n    }\n}\n\n"
   return (out, ctors)
 
@@ -427,15 +435,27 @@ def dropArrows : Nat → Expr → Expr
   | n + 1, .forallE _ _ b _ => dropArrows n b
   | _, ty => ty
 
-/-- The stub of `e` (index `i` in the runtime's table): a function taking the declaration's parameters as the IR passes
-them, at their LCNF types' markers, and giving its result likewise; and the row of its signature. -/
-def emitCall (known : Known) (i : Nat) (e : CEntry) : MetaM (String × String) := do
+/-- The parameters (name and Rust type) and result type of `name`'s IR declaration, each at its LCNF type's marker,
+and the doc line naming its Lean type. -/
+def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) × String × String) := do
   let env ← getEnv
-  let some ir := IR.findEnvDecl env e.name | throwError "{e.name} has no IR declaration"
-  let some mono := getDeclCore? env monoExt e.name | throwError "{e.name} has no LCNF declaration"
+  let some ir := IR.findEnvDecl env name | throwError "{name} has no IR declaration"
+  -- A boxed variant (`f._boxed`) has no LCNF declaration: it takes its function's parameters, boxed.
+  let boxed := name.isStr && name.getString! == "_boxed" && env.contains name.getPrefix
+  let some mono := getDeclCore? env monoExt (if boxed then name.getPrefix else name) | throwError "{name} has no LCNF declaration"
   let (ps, ret) := (ir.params, ir.resultType)
   unless mono.params.size == ps.size do
-    throwError "{e.name}: {mono.params.size} LCNF parameters, {ps.size} in its IR"
+    throwError "{name}: {mono.params.size} LCNF parameters, {ps.size} in its IR"
+  -- A compiler variant (`f._redArg`) has no constant: the doc shows the type of the function it reduces.
+  let source := if env.contains name then name else name.getPrefix
+  -- The parameters' Lean types, the monads unfolded, when they are the IR's: where the LCNF type erases a parameter's
+  -- (an `ST.Ref` is an opaque pointer there), its Lean type gives the marker.
+  let typed := source == name || boxed
+  let leanTys : Array String ← if typed then
+      forallTelescopeReducing (← getConstInfo source).type fun xs _ => do
+        if xs.size != ps.size then return #[]
+        (List.range xs.size).toArray.mapM fun j => do callType known ps[j]!.ty ps[j]!.borrow (← xs[j]!.fvarId!.getType)
+    else pure #[]
   let mut args := #[]
   let mut names : Std.HashSet String := {}
   for h : j in [0:ps.size] do
@@ -443,18 +463,50 @@ def emitCall (known : Known) (i : Nat) (e : CEntry) : MetaM (String × String) :
     let n := fieldName p.binderName j
     let n := if names.contains n || n == "rt" then s!"{n}{j}" else n
     names := names.insert n
-    args := args.push (n, ← callType known ps[j].ty ps[j].borrow p.type)
+    let t ← callType known ps[j].ty ps[j].borrow p.type
+    let lean := leanTys[j]?.filter fun l => l.startsWith "Obj<" || l.startsWith "Ref<"
+    let t := if t == "Obj<Any>" || t == "Ref<'_, Any>" then lean.getD t else t
+    args := args.push (n, t)
   let result ← callType known ret false (dropArrows ps.size mono.type)
-  -- A compiler variant (`f._redArg`) has no constant: the doc shows the type of the function it reduces.
-  let source := if env.contains e.name then e.name else e.name.getPrefix
+  -- A result the LCNF type erases (an `ST.Ref`, an opaque pointer there, as an `IO.Ref` constant is): its Lean type
+  -- gives the marker.
+  let result ← if result == "Obj<Any>" && source == name then
+      forallBoundedTelescope (← getConstInfo name).type ps.size fun xs r => do
+        if xs.size != ps.size then return result
+        let t ← callType known ret false r
+        return if t.startsWith "Obj<StRef<" then t else result
+    else pure result
   let lean := oneLine (toString (← ppExpr (← getConstInfo source).type))
+  let doc := if source == name then s!"`{name} : {lean}`" else s!"`{name}`, of `{source} : {lean}`"
+  return (args, result, doc)
+
+/-- The stub of `e` (index `i` in the runtime's table): a function taking the declaration's parameters as the IR passes
+them, at their LCNF types' markers, and giving its result likewise; and the row of its signature. -/
+def emitCall (known : Known) (i : Nat) (e : CEntry) : MetaM (String × String) := do
+  let (args, result, doc) ← declTypes known e.name
   let params := String.join (args.toList.map fun (n, t) => s!", {n}: {t}")
   let tuple := String.join (args.toList.map fun (n, _) => s!"{n}, ")
-  let doc := if source == e.name then s!"`{e.name} : {lean}`" else s!"`{e.name}`, of `{source} : {lean}`"
   let stub := s!"/// {doc}\n#[inline(always)]\npub fn {e.rust}<H: Host>(rt: &mut Rt<H>{params}) -> R<{result}> \{\n    rt.call_stub({i}, ({tuple}))\n}\n\n"
   let passes := ", ".intercalate (args.toList.map fun (_, t) => s!"<{t.replace "'_" "'static"} as Param>::PASS")
   let row := s!"    (\"{e.name}\", Sig \{ params: &[{passes}], result: <{result.replace "'_" "'static"} as Param>::PASS }),\n"
   return (stub, row)
+
+/-- The signature of `e`, a function the host replaces: its parameters' and result's types, and how it reads them
+from a call's arguments. -/
+def emitSig (known : Known) (e : CEntry) : MetaM String := do
+  let (args, result, doc) ← declTypes known e.name
+  let ty := camel e.rust
+  let params := String.join (args.toList.map fun (_, t) => s!"{t.replace "'_" "'a"}, ")
+  let gets := String.join ((List.range args.size).map fun i => s!"args.get({i}), ")
+  let passes := ", ".intercalate (args.toList.map fun (_, t) => s!"<{t.replace "'_" "'static"} as Param>::PASS")
+  -- Each object parameter's marker, for reading a closure's held argument at its declared type.
+  let marker (t : String) : Option String :=
+    let inner (n : Nat) := String.ofList ((t.toList.drop n).dropLast)
+    if t.startsWith "Obj<" then some (inner 4)
+    else if t.startsWith "Ref<'_, " then some (inner 8) else none
+  let params_at := String.join ((List.range args.size).filterMap fun j =>
+    (marker args[j]!.2).map fun m => s!"impl ParamAt<{j}> for {ty} \{ type T = {m}; }\n")
+  return s!"/// {doc}\npub enum {ty} \{}\n\n{params_at}impl Signature for {ty} \{\n    const NAME: &'static str = \"{e.name}\";\n    const SIG: &'static Sig = &Sig \{ params: &[{passes}], result: <{result} as Give>::PASS };\n    type Params<'a> = ({params});\n    type Result = {result};\n    #[inline(always)]\n    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> \{ ({gets}) }\n}\n\n"
 
 def runCalls (views : Array VEntry) (calls : Array CEntry) : MetaM String := do
   let mut known : Known := {}
@@ -473,6 +525,20 @@ def runCalls (views : Array VEntry) (calls : Array CEntry) : MetaM String := do
     rows := rows ++ row
   let header := "//! Generated by `lake exe leap-views calls ../lean-rt/src/views.list ../lean-rt/src/calls.list` in `elab/lean-meta`\n//! (`Views.lean`); the test `views_are_current` checks that it is current. The Lean functions the host calls, which\n//! `calls.list` names: each a function taking the declaration's parameters as its IR passes them, at the typed views\n//! of their Lean types, which [`Rt::resolve_calls`] checks against the loaded declaration.\n#![allow(clippy::all, unused_imports)]\nuse crate::interp::{Host, R, Rt};\nuse crate::obj::{Any, Obj, Ref};\nuse crate::typed::{Erased, Param, Sig};\nuse crate::view::{Array, List, Nat, Opt, Prod, StRef, Str};\nuse crate::views::*;\n\n"
   return header ++ stubs ++ s!"/// Each function's name and signature, by its index.\npub const CALLS: &[(&str, Sig)] = &[\n{rows}];\n"
+
+def runOverrides (views : Array VEntry) (overrides : Array CEntry) : MetaM String := do
+  let mut known : Known := {}
+  for e in views do
+    let .inductInfo iv ← getConstInfo e.name | throwError "{e.name} is not an inductive type"
+    known := known.insert e.name (e.marker, ← typeParams iv)
+  let mut seen : Std.HashMap String Name := {}
+  let mut out := ""
+  for e in overrides do
+    if let some other := seen[camel e.rust]? then throwError "{e.name} and {other} have the same signature name {camel e.rust}"
+    seen := seen.insert (camel e.rust) e.name
+    out := out ++ (← emitSig known e)
+  let header := "//! Generated by `lake exe leap-views overrides ../lean-rt/src/views.list ../lean-rt/src/overrides.list` in\n//! `elab/lean-meta` (`Views.lean`); the test `views_are_current` checks that it is current. The signatures of the Lean\n//! functions the host replaces, which `overrides.list` names, from their declarations: what a primitive replacing one\n//! takes and gives (`prim! { fn name(rt) for overrides::F => (…) -> … }`, registered by `Rt::over_sig`).\n#![allow(clippy::all, unused_imports)]\nuse crate::obj::{Any, Obj, Ref};\nuse crate::typed::{Erased, Give, Param, ParamAt, PrimArgs, Sig, Signature};\nuse crate::view::{Array, List, Nat, Opt, Prod, StRef, Str};\nuse crate::views::*;\n\n"
+  return header ++ out
 
 def readList {α} (list : String) (parse : String → Option α) (form : String) : IO (Array α) := do
   let mut out := #[]
@@ -497,4 +563,10 @@ unsafe def main (args : List String) : IO Unit := do
     let env ← importModules #[{ module := `Lean }, { module := `LeapMeta }] {}
     let (out, _) ← (runCalls entries calls).run' {} |>.toIO ctx { env }
     IO.print out
-  | _ => throw <| IO.userError "usage: leap-views LIST | leap-views calls VIEWS CALLS"
+  | ["overrides", views, overrides] =>
+    let entries ← readList views parseEntry "NAME [as MARKER] [hosted]"
+    let overrides ← readList overrides parseCall "NAME [as SIGNATURE]"
+    let env ← importModules #[{ module := `Lean }, { module := `LeapMeta }] {}
+    let (out, _) ← (runOverrides entries overrides).run' {} |>.toIO ctx { env }
+    IO.print out
+  | _ => throw <| IO.userError "usage: leap-views LIST | leap-views calls VIEWS CALLS | leap-views overrides VIEWS OVERRIDES"

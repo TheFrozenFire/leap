@@ -501,3 +501,98 @@ fn section_auto_param_anon_instance_keeps_meta_record() {
 fn nat_options_beyond_u64() {
     check_project(&[("CompPoly", include_str!("../fixtures/nat_options_beyond_u64.lean"))]);
 }
+
+/// `sparseCasesOnCacheExt` keys on `isModule && !isExporting` rather than `isPrivateName`, so private
+/// declarations in non-`module` files share their `_sparseCasesOn` and matcher, while `module` files isolate
+/// non-exporting and exporting sparse `casesOn` combinators.
+#[test]
+fn private_sparse_cases_on_cache_privacy() {
+    check_project(&[("CompPoly", include_str!("../fixtures/private_sparse_cases_on_reuse.lean"))]);
+    check_project(&[("CompPoly", include_str!("../fixtures/private_sparse_cases_on_module.lean"))]);
+}
+
+/// `ident.` and `(term).` (`Term.completion`, `Term.pipeCompletion`): the missing field's error, as stock reports it.
+#[test]
+fn dangling_dot_completion() {
+    check_project(&[("CompPoly", include_str!("../fixtures/dangling_dot_completion.lean"))]);
+}
+
+/// `warn.classDefReducibility` is reported at the declaration's whole command, doc comment and modifiers included, or
+/// at the `mutual` block, as `elabMutualDef` logs it.
+#[test]
+fn class_def_warning_at_command() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/class_def_warning_ref.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    let starts: Vec<&str> = messages.lines().filter(|l| l.contains("of class type is semireducible"))
+        .filter_map(|l| l.split('-').next()).collect();
+    assert_eq!(starts, ["4:0", "8:0", "11:0", "11:0"], "{messages}");
+}
+
+/// The parameters a mutual `partial def`'s `let rec` uses only in its `do` block are used: no unused-variable warning,
+/// as stock gives none (StrataDDM.Format's `formatArguments`).
+#[test]
+fn let_rec_do_block_uses_parameters() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/let_rec_do_uses.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
+    assert!(!messages.contains("is not explicitly referenced"), "{messages}");
+}
+
+/// A mutual block declared under the kernel's copies of names another module also declares (`Tree`) refers to its
+/// members by their display names: its `_unsafe_rec` clique builds and kernel-checks.
+#[test]
+fn a_mutual_block_under_copied_names_refers_to_its_members_by_their_copies() {
+    check_project(&[("CompPoly", include_str!("../fixtures/nested_structural_unsafe_rec.lean"))]);
+}
+
+#[test]
+fn hygienic_structure_helpers_are_named_before_the_macro_scopes() {
+    check_project(&[("Aeneas", include_str!("../fixtures/hygienic_structure_names.lean"))]);
+}
+
+/// A term elaborator that declines after elaborating a subterm takes the subterm's pending instance problem and logged
+/// error with it.
+#[test]
+fn declining_term_elaborator_restores_pending_work() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/term_elab_decline_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/term_elab_decline_consumer.lean")),
+    ]);
+}
+
+/// The syntax the `have`, `let` and `suffices` tactics elaborate has the positions of the quotations that make it: an
+/// error about a placeholder left in a `have`'s value is reported at the tactic.
+#[test]
+fn refine_lift_syntax_has_its_reference_positions() {
+    check_project(&[("CompPoly", include_str!("../fixtures/tactic_refine_lift_positions.lean"))]);
+}
+
+/// A `·` function's expansion rebuilds the nodes it passes through as synthetic: a deprecated syntax inside one is
+/// reported at the macro.
+#[test]
+fn cdot_expansion_nodes_are_synthetic() {
+    check_project(&[("CompPoly", include_str!("../fixtures/cdot_deprecated_syntax.lean"))]);
+}
+
+/// A `Simp.mainCore` run on the state an earlier one returned finds what that one simplified in its cache.
+#[test]
+fn simp_state_carries_its_cache() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_state_cache.lean"))]);
+}
+
+/// `instantiateMVars` visits a shared subterm once at whatever binder depths it occurs.
+#[test]
+fn instantiate_visits_shared_subterms_once() {
+    check_project(&[("CompPoly", include_str!("../fixtures/instantiate_shared_subterms.lean"))]);
+}
+
+/// The engine's `maxRecDepth` error reaches Lean code as Lean's runtime exception: a plain `catch` lets it through.
+#[test]
+fn engine_rec_depth_is_a_runtime_exception() {
+    check_project(&[("CompPoly", include_str!("../fixtures/runtime_limit_exceptions.lean"))]);
+}
+
+/// `constructorApp'?`'s `catch` of a failed `whnf` lets a runtime exception through to the caller.
+#[test]
+fn constructor_app_lets_runtime_exceptions_through() {
+    check_project(&[("CompPoly", include_str!("../fixtures/constructor_app_runtime.lean"))]);
+}

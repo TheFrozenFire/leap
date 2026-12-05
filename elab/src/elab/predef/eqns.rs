@@ -34,15 +34,28 @@ impl EquationViews {
 
 impl<C: Core> Elab<C> {
     /// Equation proofs and attributes use the reducibility saved by `enableRealizationsForConst`.
-    /// Nested realizations publish into the current environment. The caches track the reducibility version.
+    /// Nested realizations publish into the current environment: the reducibility of the auxiliary declarations they
+    /// made (a splitter's sparse `casesOn`), still registered when `f` ends, carries over to the outer view. The caches
+    /// track the reducibility version.
     fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let view = self.equation_views.definitions.get(&owner).copied().or_else(|| {
             self.m.module_of(owner).filter(|&m| m != self.module).map(|_| 0)
         }).and_then(|i| self.equation_views.views.get(i));
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
+            let mark = self.aux_restore.len();
             let outer = std::mem::replace(&mut self.m.info_mut().red, red.clone());
             let result = f(self);
+            let made: Vec<(Name, crate::info::Red)> = self.aux_restore.get(mark..).unwrap_or_default().iter()
+                .filter(|r| r.suspended.is_none())
+                .filter_map(|r| match r.restore {
+                    crate::elab::decl::AuxRestore::Red(n, _) => self.m.info().red.get(&n).map(|&v| (n, v)),
+                    _ => None,
+                })
+                .collect();
             self.m.info_mut().red = outer;
+            for (n, v) in made {
+                self.m.info_mut().red.insert(n, v);
+            }
             result
         } else {
             f(self)
@@ -206,7 +219,12 @@ impl<C: Core> Elab<C> {
     fn unfold_eqn_for_core(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         if self.m.find(name).is_some() {
-            return Ok(Some(name));
+            // `env.contains` sees this branch's constants: the `eq_def` of a non-recursive definition that an earlier
+            // declaration's asynchronous proof realized is made again here only when asked to (`nonRec`).
+            if self.contains_on_branch(name) || non_rec || self.is_recursive_definition(c) {
+                return Ok(Some(name));
+            }
+            return Ok(None);
         }
         if !self.should_generate_eqn_thms(c)? {
             return Ok(None);
@@ -263,6 +281,8 @@ impl<C: Core> Elab<C> {
     fn structural_unfold_eqn(&mut self, c: Name, name: Name) -> R<Option<Name>> {
         // Structural `mkUnfoldEq` uses the registered pre-definition, including unused lets.
         let Some(info) = self.m.structural_info(c).cloned() else { return Ok(None) };
+        // `mkUnfoldEq` realizes it for the block's first declaration.
+        let owner = info.decl_names.first().copied().unwrap_or(c);
         let lparams = info.lparams;
         let v = self.m.st().strip_mdata(info.value);
         let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
@@ -271,7 +291,7 @@ impl<C: Core> Elab<C> {
             let prefix = crate::md!["failed to generate equational theorem for `", MsgData::ConstName(c), "`"];
             self.prepend_error(prefix, |me| {
                 let proof = me.with_aux_name_base(name, |me| {
-                    me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))
+                    me.eqn_realization_value(|me| me.as_realization_of(owner, |me| me.structural_unfold_proof(c, ty)))
                 })?;
                 match proof {
                     Some(proof) => Ok(Some(proof)),
@@ -283,9 +303,9 @@ impl<C: Core> Elab<C> {
         };
         let ty = self.m.let_to_have(ty)?;
         if let Some(value) = proof {
-            self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
+            self.add_realized_const(owner, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         } else {
-            self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
+            self.realize_unfold_eqn(owner, name, lparams, ty, rfl)?;
         }
         Ok(Some(name))
     }
@@ -589,7 +609,7 @@ impl<C: Core> Elab<C> {
                     me.with_aux_name_base(n, |me| {
                         me.in_equation_view(c, |me| {
                             let view = me.m.enter_view(exporting);
-                            let value = me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty));
+                            let value = me.as_realization_of(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)));
                             me.m.leave_view(view);
                             value
                         })

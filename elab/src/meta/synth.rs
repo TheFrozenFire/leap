@@ -925,10 +925,17 @@ impl Meta {
         let synth_init = self.hb.synth_init.replace(now);
         let timeout = self.hb.timeout.take();
         let r = self.tc_main(ty);
+        // A runtime error is reported as Lean's `throwError`, an ordinary error: an enclosing search rethrows it as it
+        // is, and the spent budget it reported is no longer pending.
+        let runtime = |me: &Self, m: &super::ErrMsg| {
+            !m.native_text().starts_with("failed to synthesize")
+                && (me.hb.timeout.is_some() || m.native_text().contains("maximum recursion depth"))
+        };
         let r = match r {
             // `throwError "failed to synthesize{indentExpr type}\n{ex.toMessageData}{useDiagnosticMsg}"`.
-            Err(Ex::Error(m)) if self.hb.timeout.is_some() || m.native_text().contains("maximum recursion depth") => {
+            Err(Ex::Error(m)) if runtime(self, &m) => {
                 let tail = format!("\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.", m.native_text());
+                self.hb.timeout = None;
                 Err(Ex::Error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)])))
             }
             r => r,
@@ -947,6 +954,7 @@ impl Meta {
         let snap = Snap::default();
         self.new_subgoal(&mut s, snap, key, mvar, Waiter::Root)?;
         loop {
+            crate::units::unit(crate::units::Path::Synth);
             // `checkSystem`: the typeclass budget, checked between steps.
             if self.over_synth_budget() {
                 return Err(self.limit_error("typeclass"));
@@ -1409,7 +1417,7 @@ mod tests {
         let ty = m.st.app(class, value);
         let before = m.synth_alpha_key(ty);
         let persisted = m.st.persist(ty).unwrap();
-        assert_ne!(ty, persisted);
+        assert_eq!(ty, persisted, "a closed term is made persisted");
         assert_eq!(before, m.synth_alpha_key(persisted));
         let rebuilt = m.st.app(class, value);
         assert_eq!(before, m.synth_alpha_key(rebuilt));

@@ -34,6 +34,8 @@ pub mod layers;
 pub(crate) use visible::alpha_eq;
 #[cfg(test)]
 mod assignment_tests;
+#[cfg(test)]
+mod unit_tests;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -92,6 +94,26 @@ struct ErrBody {
     kept_on_partial_syntax: bool,
     /// Whether the message has the macro stack it was thrown under (`addMacroStack`, under `pp.macroStack`).
     macro_stack: bool,
+    /// The limit of a runtime exception the engine raises, as Lean's `throwMaxRecDepthAt` and `throwMaxHeartbeat` do.
+    runtime: Option<RuntimeLimit>,
+}
+
+/// A limit whose exception Lean's runtime raises (`Exception.isRuntime`): its message is tagged with the limit's name,
+/// so that only `tryCatchRuntimeEx` catches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeLimit {
+    RecDepth,
+    Heartbeats,
+}
+
+impl RuntimeLimit {
+    /// The tag of the exception's message.
+    pub fn tag(self) -> &'static str {
+        match self {
+            RuntimeLimit::RecDepth => "runtime.maxRecDepth",
+            RuntimeLimit::Heartbeats => "runtime.maxHeartbeats",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -435,7 +457,7 @@ impl ErrMsg {
     /// The exception Lean code threw at `reference` with message `data`, whose text is `text` when the boundary
     /// formatted it (a runtime error's, which native code tells by its text), else formatted when first read.
     pub(crate) fn thrown(reference: crate::syntax::Syntax, data: crate::elab::lean_meta::StructuredMessage, text: Option<String>) -> Self {
-        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false };
+        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false, runtime: None };
         ErrMsg(Box::new(body))
     }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
@@ -452,7 +474,16 @@ impl ErrMsg {
     }
     /// The message `text` whose structure is the context-free throw `msg`, made when observed.
     pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false, runtime: None }))
+    }
+    /// The runtime exception of `limit` with message `text`.
+    pub(crate) fn runtime(limit: RuntimeLimit, text: String) -> Self {
+        let mut msg = ErrMsg::from(text);
+        msg.0.runtime = Some(limit);
+        msg
+    }
+    pub(crate) fn runtime_limit(&self) -> Option<RuntimeLimit> {
+        self.0.runtime
     }
     pub(crate) fn deferred(&self) -> Option<&Msg> {
         self.0.deferred.as_ref()
@@ -487,7 +518,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false, runtime: None }))
     }
 }
 
@@ -637,8 +668,8 @@ pub struct ZetaTrackSaved {
     outer: Option<ZetaTracking>,
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
-    memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    memo: WhnfMemo,
+    infer_memo: InferMemo,
     synth: synth::Answers,
 }
 
@@ -650,8 +681,8 @@ pub type CanUnfold = Rc<dyn Fn(&mut Meta, Name) -> bool>;
 pub struct CanUnfoldSaved {
     p: Option<CanUnfold>,
     caches: Box<inst::Caches>,
-    memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    memo: WhnfMemo,
+    infer_memo: InferMemo,
 }
 
 /// The configuration and caches `exit_zeta_delta` restores.
@@ -660,7 +691,7 @@ pub struct ZetaSaved {
     set: FxHashSet<u32>,
     keep: bool,
     /// The enclosing frame's caches, owned by this restore point until it exits.
-    held: (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>),
+    held: (Box<inst::Caches>, WhnfMemo),
     /// The transient defeq cache, set aside while a nonempty `zetaDeltaSet` runs on fresh caches.
     transient: Option<FxHashMap<defeq::DefEqKey, bool>>,
 }
@@ -668,7 +699,7 @@ pub struct ZetaSaved {
 /// The caches of the other `eta_struct` setting, which `exit_eta_struct` brings back.
 pub struct EtaSaved {
     caches: Box<inst::Caches>,
-    memo: Box<[(u32, u32, u64, Transparency)]>,
+    memo: WhnfMemo,
 }
 
 /// The home of a free variable, and the context of a metavariable, whose declaration the engine has not seen (Lean
@@ -1077,6 +1108,14 @@ pub struct Heartbeats {
     /// Every heartbeat the engine's steps charged, never reset: what a computation cost is its growth, with the new
     /// term nodes.
     work: u64,
+    /// Every new term node `heartbeats` counted, never reset.
+    nodes: u64,
+}
+
+/// Where the count stood when import work began ([`Meta::import_work_begin`]).
+pub struct ImportMark {
+    beats: u64,
+    units: [u64; crate::units::PATHS.len()],
 }
 
 /// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
@@ -1163,23 +1202,61 @@ static TRACE_FLAGS: std::sync::LazyLock<(bool, bool, bool)> = std::sync::LazyLoc
     (on("LEAP_TRACE_TC"), on("LEAP_TRACE_DEFEQ"), on("LEAP_TC_STATS"))
 });
 
-fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
-    // Epoch zero is invalid. Zero bytes also represent the valid Reducible discriminant; the other
+/// Direct-mapped `whnf` memo with a per-buffer generation counter stored in each 24-byte slot's padding so
+/// clearing or recycling a buffer is O(1) without touching its 384 KiB backing slice.
+pub(super) struct WhnfMemo {
+    pub(super) slots: Box<[(u32, u32, u64, u32, Transparency)]>,
+    pub(super) generation: u32,
+}
+
+/// Direct-mapped `infer` memo with a per-buffer generation counter stored in each 24-byte slot's padding.
+pub(super) struct InferMemo {
+    pub(super) slots: Box<[(u32, u32, u64, u32, bool)]>,
+    pub(super) generation: u32,
+}
+
+const _: () = assert!(
+    std::mem::size_of::<(u32, u32, u64, u32, Transparency)>() == 24
+        && std::mem::size_of::<(u32, u32, u64, u32, bool)>() == 24
+);
+
+impl WhnfMemo {
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.slots.fill((0, 0, 0, 0, Transparency::Reducible));
+            self.generation = 1;
+        }
+    }
+}
+
+impl InferMemo {
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.slots.fill((0, 0, 0, 0, false));
+            self.generation = 1;
+        }
+    }
+}
+
+fn empty_whnf_memo() -> WhnfMemo {
+    // Generation zero is invalid. Zero bytes also represent the valid Reducible discriminant; the other
     // fields are integers, so the entire empty table can use the allocator's zeroed allocation.
-    unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
+    WhnfMemo {
+        slots: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
+        generation: 1,
+    }
 }
 
-pub(super) fn clear_whnf_memo(memo: &mut [(u32, u32, u64, Transparency)]) {
-    memo.fill((0, 0, 0, Transparency::Reducible));
-}
-
-fn empty_infer_memo() -> Box<[(u32, u32, u64, bool)]> {
-    // Every field is an integer or a flag, and epoch zero is invalid.
-    unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
-}
-
-fn clear_infer_memo(memo: &mut [(u32, u32, u64, bool)]) {
-    memo.fill((0, 0, 0, false));
+fn empty_infer_memo() -> InferMemo {
+    // Every field is an integer or a flag, and generation zero is invalid.
+    InferMemo {
+        slots: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
+        generation: 1,
+    }
 }
 
 type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
@@ -1255,14 +1332,69 @@ impl Point {
     }
 }
 
-/// Ranges of metavariable IDs, disjoint and in order: those a restore undid.
+/// Ranges of metavariable IDs, disjoint and in order: those a restore undid. With the lowest ID whose status changed
+/// at each change (`low_since`), for numberings of the IDs in order that depend on which were undone.
 #[derive(Clone, Default, Debug)]
-pub struct Undone(Vec<(u32, u32)>);
+pub struct Undone(Vec<(u32, u32)>, UndoneChanges);
+
+/// The changes' lowest IDs by epoch, each lower than those of the later changes kept: a change dominates the earlier
+/// ones whose lowest ID is not below its own. `id` names this history: a copy starts one of its own, so an epoch read
+/// from one history is never compared with another's.
+#[derive(Debug)]
+struct UndoneChanges {
+    id: u64,
+    epoch: u64,
+    lows: Vec<(u64, u32)>,
+}
+
+fn undone_history() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for UndoneChanges {
+    fn default() -> Self {
+        UndoneChanges { id: undone_history(), epoch: 0, lows: Vec::new() }
+    }
+}
+
+impl Clone for UndoneChanges {
+    fn clone(&self) -> Self {
+        UndoneChanges { id: undone_history(), epoch: self.epoch, lows: self.lows.clone() }
+    }
+}
 
 impl Undone {
+    /// The epoch of the last change.
+    pub fn epoch(&self) -> u64 {
+        self.1.epoch
+    }
+    /// The history the epochs count: its own for each copy.
+    pub fn history(&self) -> u64 {
+        self.1.id
+    }
+    /// The lowest ID whose undone status changed after epoch `epoch` (made anew, undone, brought back): none when none
+    /// changed.
+    pub fn low_since(&self, epoch: u64) -> Option<u32> {
+        let lows = &self.1.lows;
+        lows.get(lows.partition_point(|&(e, _)| e <= epoch)).map(|&(_, low)| low)
+    }
+    /// The IDs from `low` on may have changed their status.
+    fn changed_from(&mut self, low: u32) {
+        let changes = &mut self.1;
+        changes.epoch += 1;
+        while changes.lows.last().is_some_and(|&(_, l)| l >= low) { changes.lows.pop(); }
+        changes.lows.push((changes.epoch, low));
+    }
+    /// No ID keeps its status: the metavariables are all dropped.
+    fn reset(&mut self) {
+        self.0.clear();
+        self.changed_from(0);
+    }
     /// The IDs from `from` to `to`, the newest ones, were undone.
     fn undo(&mut self, from: u32, to: u32) {
         if from >= to { return; }
+        self.changed_from(from);
         let mut start = from;
         while let Some(&(s, e)) = self.0.last() {
             if e < start { break; }
@@ -1273,6 +1405,7 @@ impl Undone {
     }
     /// The IDs from `from` on are made anew (the metavariables are dropped): none of them was undone.
     pub fn forget_from(&mut self, from: u32) {
+        self.changed_from(from);
         while let Some(last) = self.0.last_mut() {
             if last.1 <= from { break; }
             if last.0 < from { last.1 = from; break; }
@@ -1289,6 +1422,7 @@ impl Undone {
     fn set_span(&mut self, span: &UndoneSpan) {
         let (lo, hi) = (span.lo, span.hi);
         if lo >= hi { return; }
+        self.changed_from(lo);
         // The ranges that meet or touch `lo..hi`: their parts outside it stay, the span replaces the rest.
         let i = self.0.partition_point(|&(_, e)| e < lo);
         let j = i + self.0[i..].iter().take_while(|&&(s, _)| s <= hi).count();
@@ -1339,7 +1473,7 @@ pub struct TaskRegisters {
     smart_unfolding: bool,
     zeta_delta: bool,
     zeta_delta_set: FxHashSet<u32>,
-    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 2],
     zeta_tracked: Option<ZetaTracking>,
     whnf_let_mvar: bool,
     reduction_diagnostics: diagnostics::Reduction,
@@ -1363,8 +1497,8 @@ pub struct TaskRegisters {
 pub struct TaskCaches {
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
-    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    whnf_memo: WhnfMemo,
+    infer_memo: InferMemo,
 }
 
 impl TaskRegisters {
@@ -1384,7 +1518,7 @@ pub struct Postponed {
 
 pub(crate) enum PostponedOrigin {
     Native { reference: crate::syntax::Syntax, context: Option<DefEqContext> },
-    Lean { reference: lean_rt::obj::Obj, context: lean_rt::obj::Obj<lean_rt::view::Opt<lean_rt::views::DefEqContext>> },
+    Lean { reference: lean_rt::obj::Obj<lean_rt::views::Syntax>, context: lean_rt::obj::Obj<lean_rt::view::Opt<lean_rt::views::DefEqContext>> },
 }
 
 #[derive(Clone, Copy)]
@@ -1425,17 +1559,17 @@ impl std::fmt::Debug for Postponed {
 pub struct SmartUnfoldingSaved {
     enabled: bool,
     caches: Box<inst::Caches>,
-    memo: Box<[(u32, u32, u64, Transparency)]>,
+    memo: WhnfMemo,
 }
 
 /// The reduction state of one view of the constants (the declaration's, or the module's exported one,
 /// `with_exported_lookup`): the caches, the definitional equality and instance synthesis state.
 pub struct ViewState {
     caches: Box<inst::Caches>,
-    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    whnf_memo: WhnfMemo,
+    infer_memo: InferMemo,
     dq: defeq::DefEqState,
-    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 2],
     synth: Box<synth::State>,
     xcache: xcache::XCache,
     xcands: xcands::XCands,
@@ -1550,7 +1684,7 @@ pub struct Meta {
     pub zeta_delta: bool,
     pub zeta_delta_set: FxHashSet<u32>,
     /// The caches of each `zeta_delta` setting (with an empty `zeta_delta_set`) while the other one runs.
-    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 2],
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
     zeta_tracked: Option<ZetaTracking>,
     next_zeta_tracking_id: u64,
@@ -1640,13 +1774,13 @@ pub struct Meta {
     /// Terms that `instantiate_mvars` returned or built, which are instantiated as of their epoch.
     imv_done: Box<[(u32, u64)]>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
-    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
+    whnf_memo: WhnfMemo,
     /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    infer_memo: InferMemo,
     /// Recycled memo buffers for scoped cache switches (`enter_zeta_delta`, `enter_can_unfold`, etc.)
     /// so nested/repeated switches reuse memory in place instead of allocating fresh 384 KiB slices.
-    free_whnf_memos: Vec<Box<[(u32, u32, u64, Transparency)]>>,
-    free_infer_memos: Vec<Box<[(u32, u32, u64, bool)]>>,
+    free_whnf_memos: Vec<WhnfMemo>,
+    free_infer_memos: Vec<InferMemo>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
@@ -1722,6 +1856,14 @@ pub struct Meta {
 }
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
+
+/// What a lookup of a name finds ([`Meta::resolve`]), decided without decoding a constant: an auxiliary declaration of
+/// the current declaration, or the `i`-th constant of the index, whole or in its axiom form.
+#[derive(Clone, Copy, Debug)]
+pub enum Resolved<'a> {
+    Aux(&'a crate::env::Const),
+    Indexed { i: usize, axiom: bool },
+}
 
 /// The revisions of the engine state a lookup in a Lean environment reads: of the constant index's branch, of the
 /// visibility settings and the module views (`environment_generation`, but for changes of the branch view, which such
@@ -1906,8 +2048,7 @@ impl Meta {
             realization_parent: None,
             data_names: 0,
         };
-        m.st.lv.checkpoint();
-        m.st.ex.set_checkpoint();
+        m.st.set_checkpoint();
         m
     }
 
@@ -1939,7 +2080,8 @@ impl Meta {
         self.state_ids.push(self.next_state_id);
         self.diagnostic_versions = Default::default();
         self.points.clear();
-        self.undone = Default::default();
+        self.undone.0.reset();
+        self.undone.1.reset();
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;
@@ -2013,8 +2155,8 @@ impl Meta {
     fn clear_aux_dependent_caches(&mut self) {
         self.view_epoch += 1;
         self.caches.clear();
-        clear_whnf_memo(&mut self.whnf_memo);
-        clear_infer_memo(&mut self.infer_memo);
+        self.whnf_memo.clear();
+        self.infer_memo.clear();
         self.zeta_stash = [None, None];
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
@@ -2027,11 +2169,16 @@ impl Meta {
         self.find_in::<false>(n)
     }
 
+    /// Whether `find(n)` would return `Some(_)`, noting the lookup as `find` does, without decoding the constant.
+    pub fn contains(&self, n: Name) -> bool {
+        self.resolve(n).is_some()
+    }
+
     pub(crate) fn find_kernel(&self, n: Name) -> Option<&crate::env::Const> {
         self.find_in::<true>(n)
     }
 
-    /// Whether `find_kernel(n)` would return `Some(_)`, without decoding lazy constants.
+    /// Whether `find_kernel(n)` would return `Some(_)`, without decoding the constant or noting the lookup.
     pub(crate) fn contains_kernel(&self, n: Name) -> bool {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
             if let Some(entry) = self.branch_aux(n) {
@@ -2042,37 +2189,50 @@ impl Meta {
         if !self.aux.is_empty() && let Some(entry) = self.aux.entry(n) {
             return entry.get(self.exported_lookup).is_some();
         }
-        if self.is_hidden(n) {
-            return false;
-        }
-        let Some(i) = self.env.index_of(n) else { return false };
-        if self.is_kernel_only(i) {
-            return true;
-        }
-        if self.exported_lookup {
-            return self.modules.as_ref().expect("a module's exported view")
-                .contains_public(i, self.visible_constants.as_ref());
-        }
-        match &self.visible_constants {
-            None => true,
-            Some(v) => self.modules.as_ref().expect("modules").seen_form(v, i).is_some(),
+        !self.is_hidden(n) && self.seen_form::<true>(n).is_some()
+    }
+
+    /// What [`Meta::find`] of `n` finds, decided without decoding it, noting the lookup as `find` does.
+    pub fn resolve(&self, n: Name) -> Option<Resolved<'_>> {
+        self.resolve_in::<false>(n)
+    }
+
+    /// What [`Meta::find_kernel`] of `n` finds, as [`Meta::resolve`].
+    pub fn resolve_kernel(&self, n: Name) -> Option<Resolved<'_>> {
+        self.resolve_in::<true>(n)
+    }
+
+    /// The constant a resolution found.
+    #[inline]
+    pub fn materialize<'a>(&'a self, r: Resolved<'a>) -> &'a crate::env::Const {
+        match r {
+            Resolved::Aux(c) => c,
+            Resolved::Indexed { i, axiom } => self.materialized(i, axiom),
         }
     }
 
     fn find_in<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
+        let r = self.resolve_in::<KERNEL>(n)?;
+        Some(self.materialize(r))
+    }
+
+    /// The one lookup of a name behind `find`, `contains` and `resolve`: the branch view, the current declaration's
+    /// auxiliary declarations, the hidden target, then the constant index as the declaration sees it.
+    fn resolve_in<const KERNEL: bool>(&self, n: Name) -> Option<Resolved<'_>> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
             if let Some(entry) = self.branch_aux(n) {
-                return self.find_aux(entry);
+                return self.find_aux(entry).map(Resolved::Aux);
             }
             if self.searching > 0 {
                 self.searched_hidden.set(true);
             }
-            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i)).map(|i| self.env.at(&self.st, i));
+            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i))
+                .map(|i| Resolved::Indexed { i, axiom: false });
         }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)
         {
-            return self.find_aux(entry);
+            return self.find_aux(entry).map(Resolved::Aux);
         }
         if self.is_hidden(n) {
             if self.searching > 0 {
@@ -2080,7 +2240,7 @@ impl Meta {
             }
             return None;
         }
-        let c = self.seen::<KERNEL>(n)?;
+        let (i, axiom) = self.seen_form::<KERNEL>(n)?;
         let slot = &self.recent_finds[(n.0 & 255) as usize];
         if slot.get() != n {
             slot.set(n);
@@ -2090,7 +2250,7 @@ impl Meta {
                 x = self.st.names.prefix(x);
             }
         }
-        Some(c)
+        Some(Resolved::Indexed { i, axiom })
     }
     /// Whether [`Meta::find`] of `n` reads only the constant index and the module views: `n` is a constant of an
     /// imported module, neither hidden nor shadowed by an auxiliary declaration.
@@ -2614,14 +2774,17 @@ impl Meta {
     }
     /// A context with the given fvars removed.
     pub fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
-        let Some(first) = xs.iter().map(|&x| self.fvars[x as usize].home.0).min() else { return c; };
+        // The context's declarations of `xs`: a variable an alias names is its root's, which is older than the alias.
+        let aliased = !self.st.fvar_alias.is_empty();
+        let roots: Vec<u32> = if aliased { xs.iter().map(|&x| self.st.fvar_root(x)).collect() } else { Vec::new() };
+        let Some(first) = (if aliased { &roots[..] } else { xs }).iter().map(|&x| self.fvars[x as usize].home.0).min() else { return c; };
         let mut n = c;
         let mut suffix = Vec::new();
         let mut changed = false;
         // A prefix older than every erased variable cannot contain any of them.
         while n.0 != 0 && n.0 >= first {
             let node = self.ctx_nodes[n.0 as usize];
-            if xs.contains(&node.fvar) { changed = true; }
+            if if aliased { roots.contains(&self.st.fvar_root(node.fvar)) } else { xs.contains(&node.fvar) } { changed = true; }
             else { suffix.push((node.fvar, node.name)); }
             n = node.prev;
         }
@@ -3143,7 +3306,7 @@ impl Meta {
             self.caches.matcher.clear();
             self.caches.clear_defeq_per_call();
             self.caches.binding.clear();
-            clear_whnf_memo(&mut self.whnf_memo);
+            self.whnf_memo.clear();
         }
         self.user_names = s.user_names;
         if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
@@ -3209,7 +3372,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0, work: 0 },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.made_len(), charged: 0, work: 0, nodes: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,
@@ -3356,8 +3519,8 @@ impl Meta {
             self.caches.defeq_closed.clear();
             self.caches.binding.clear();
             self.caches.infer.clear();
-            clear_whnf_memo(&mut self.whnf_memo);
-            clear_infer_memo(&mut self.infer_memo);
+            self.whnf_memo.clear();
+            self.infer_memo.clear();
             self.dq.transient.clear();
             self.xcache.clear_answers();
             self.xcands.clear();
@@ -3437,31 +3600,31 @@ impl Meta {
         self.transparency = old;
         r
     }
-    fn take_whnf_memo(&mut self) -> Box<[(u32, u32, u64, Transparency)]> {
+    fn take_whnf_memo(&mut self) -> WhnfMemo {
         if let Some(mut memo) = self.free_whnf_memos.pop() {
-            clear_whnf_memo(&mut memo);
+            memo.clear();
             memo
         } else {
             empty_whnf_memo()
         }
     }
 
-    fn return_whnf_memo(&mut self, memo: Box<[(u32, u32, u64, Transparency)]>) {
+    fn return_whnf_memo(&mut self, memo: WhnfMemo) {
         if self.free_whnf_memos.len() < 4 {
             self.free_whnf_memos.push(memo);
         }
     }
 
-    fn take_infer_memo(&mut self) -> Box<[(u32, u32, u64, bool)]> {
+    fn take_infer_memo(&mut self) -> InferMemo {
         if let Some(mut memo) = self.free_infer_memos.pop() {
-            clear_infer_memo(&mut memo);
+            memo.clear();
             memo
         } else {
             empty_infer_memo()
         }
     }
 
-    fn return_infer_memo(&mut self, memo: Box<[(u32, u32, u64, bool)]>) {
+    fn return_infer_memo(&mut self, memo: InferMemo) {
         if self.free_infer_memos.len() < 4 {
             self.free_infer_memos.push(memo);
         }
@@ -3626,7 +3789,7 @@ impl Meta {
         (r, self.exit_zeta_tracking(saved))
     }
     /// Fresh reduction caches (whnf, inference, defeq), returning the ones in force.
-    fn reset_reduction_caches(&mut self) -> (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64, bool)]>) {
+    fn reset_reduction_caches(&mut self) -> (Box<inst::Caches>, WhnfMemo, InferMemo) {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
@@ -3745,8 +3908,8 @@ impl Meta {
     /// Clear a stale `ViewState` in place, reusing its `whnf_memo` and `infer_memo` allocations.
     fn reset_view_state(&self, state: &mut ViewState, shared: bool) {
         state.caches = Default::default();
-        clear_whnf_memo(&mut state.whnf_memo);
-        clear_infer_memo(&mut state.infer_memo);
+        state.whnf_memo.clear();
+        state.infer_memo.clear();
         state.dq = Default::default();
         state.zeta_stash = [None, None];
         state.synth = Default::default();

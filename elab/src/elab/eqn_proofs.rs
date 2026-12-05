@@ -14,18 +14,32 @@ use crate::name::Name;
 impl<C: Core> Elab<C> {
     /// Whether `owner` has a realization context (`Environment.realizeValue`'s lookup): an imported constant always
     /// (`importRealizationCtx?`), a constant of the module once its elaborator or Lean code enabled realizations for it
-    /// (`enableRealizationsForConst`), outside an inductive command's attribute frames that run before it does.
+    /// (`enableRealizationsForConst`), outside an inductive command's attribute frames that run before it does. Inside
+    /// a realization, the environment is the one its owner's context holds, with the owner's own context added: an
+    /// imported owner's, the environment after import, has no context of the module's constants; a module constant's,
+    /// the one where it got its context, has the contexts of the constants that got theirs before it.
     pub(super) fn can_realize_for(&self, owner: Name) -> bool {
         if self.is_imported_const(owner) { return true; }
-        self.realizations_enabled.contains(&owner)
-            && self.realization_barriers.iter().all(|block| !block.contains(&owner))
+        let Some(&at) = self.realizations_enabled.get(&owner) else { return false };
+        if self.realization_barriers.iter().any(|block| block.contains(&owner)) { return false; }
+        match self.realizing.last() {
+            None => true,
+            Some(&running) => running == owner
+                || !self.is_imported_const(running) && self.realizations_enabled.get(&running).is_some_and(|&r| at <= r),
+        }
     }
 
     /// Give the module's constant `c` a realization context, where Lean's elaborators call `enableRealizationsForConst`:
     /// its realizations see the reducibility it has now.
     pub(in crate::elab) fn enable_realizations(&mut self, c: Name) {
         self.equation_views.enable(c, &self.m.info().red);
-        self.realizations_enabled.insert(c);
+        self.enable_realization_context(c);
+    }
+
+    /// Record that `c` has a realization context from now on, after those given before.
+    pub(in crate::elab) fn enable_realization_context(&mut self, c: Name) {
+        let next = self.realizations_enabled.len();
+        self.realizations_enabled.entry(c).or_insert(next);
     }
 
     /// Whether `n` is a constant of an imported module: of another module of the build, or of the dependencies'
@@ -112,14 +126,20 @@ impl<C: Core> Elab<C> {
     }
 
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
-        let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
-            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n));
+        let realizes = !self.contains_on_branch(n);
         if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.restore_held_realization(c);
             }
         }
         realizes
+    }
+
+    /// Lean's `Environment.contains n` (`skipRealize := true`): `n` is a constant of this branch, not one an earlier
+    /// declaration's asynchronous proof realized only there (the command's frontend linters see those).
+    pub(in crate::elab) fn contains_on_branch(&self, n: Name) -> bool {
+        self.m.find(n).is_some() && !self.dropped_realized.contains(&n)
+            && !(self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n))
     }
 
     /// The constants of the memoized realization keyed on `n` that a request replays, as Lean's realization context

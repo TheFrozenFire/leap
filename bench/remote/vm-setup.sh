@@ -54,9 +54,10 @@ echo -900 | sudo tee "/proc/$(systemctl show -p MainPID --value ascii-agent)/oom
 [ "$(stat -c %U $H)" = user ] || sudo chown user:user $H
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
 # libc++, which the Lake projects' C++ FFI builds with (veil's lean-cvc5: clang -stdlib=libc++), stock's builds alike;
-# the VM image has none.
+# the VM image has none (and may have no package lists: fetched first then).
 [ "$(dpkg-query -W -f='${Status}\n' libc++-18-dev libc++abi-18-dev 2> /dev/null | grep -c '^install ok installed$')" = 2 ] ||
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libc++-18-dev libc++abi-18-dev > /dev/null
+  { { [ -n "$(ls /var/lib/apt/lists 2> /dev/null)" ] || sudo apt-get update -qq > /dev/null; } &&
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libc++-18-dev libc++abi-18-dev > /dev/null; }
 if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
@@ -174,9 +175,9 @@ PY
   find $H/.cache/leap/projects -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
 ) || true
 # Disk: a job needs room (FLOOR, lib.sh's lease_min_gb: a validation lane's builds and parts take about 25 GB, a
-# shared VM's slot less). Below 45 GB free, what is made again when missing goes, least recently used first, until
-# 45 GB are free (a large VM's shared data, toolchains and system leave about 50); what was used in the last six hours
-# goes only while below FLOOR. On a kernel VM first Lake's cache artifacts outside the host's
+# shared VM's slot less). Below TARGET free (45 GB, or FLOOR where a lease needs more), what is made again when missing
+# goes, least recently used first, until TARGET is free (a large VM's shared data, toolchains and system leave about 50);
+# what was used in the last six hours goes only while below FLOOR. On a kernel VM first Lake's cache artifacts outside the host's
 # working set (rk-lake/.keep, from rk-keep.py, and the kernel worktrees' builds). The candidates: kernel base files (the
 # gate rebuilds a missing one), leap-elab's cache files (~/.cache/leap; its native objects last, since everything else in
 # it is made from them in seconds, and their compilation takes minutes), the build directories of the clone's
@@ -184,6 +185,7 @@ PY
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
 # caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
+TARGET=$(( ${FLOOR:-35} > 45 ? ${FLOOR:-35} : 45 ))
 # Dependency term indexes of the LEXIDX02 format, which older binaries write and nothing removes, outlive the
 # snapshots they index (about 366 MB for each of a fixture build's); one is safe to remove while jobs run (a reader
 # keeps its mapping, a miss makes it again). Later formats' publishers remove their own stale indexes.
@@ -192,7 +194,7 @@ printf LEXIDX02 > $magic
 find $H/.cache/leap/term-index -maxdepth 1 -type f -mmin +20 -exec cmp -s -n 8 {} $magic \; -delete 2> /dev/null || true
 rm -f $magic
 # Not while another slot's job runs: its build reads cache artifacts nothing pins yet.
-if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
+if [ "$(free_gb)" -lt $TARGET ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
   (
     set +e
     keep=$(mktemp)
@@ -202,11 +204,11 @@ if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1
     rm -f $keep
   ) || true
 fi
-[ "$(free_gb)" -ge 45 ] || SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
+[ "$(free_gb)" -ge $TARGET ] || TARGET=$TARGET SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
 import glob, os, shutil, subprocess, time
 H = '/home/agent'
 S = f'{H}/code/leap-scratch'
-TARGET = 45
+TARGET = int(os.environ['TARGET'])
 
 
 def free():
@@ -289,6 +291,9 @@ protect = set(os.environ['SHARED_ROOTS'].split()) | {'heavy-run', 'kernel-data'}
 CACHES = ('env-cache',)  # the verification board's environment snapshots, one entry per key
 if os.path.isdir(PROJECTS):
     cands.extend((newest(f'{PROJECTS}/{e}'), f'{PROJECTS}/{e}') for e in os.listdir(PROJECTS))
+ARENA = f'{H}/.cache/kernel-arena'  # the daily Kernel Arena run's cache (bench/kernel-arena), one entry per top-level name
+if os.path.isdir(ARENA):
+    cands.extend((newest(f'{ARENA}/{e}'), f'{ARENA}/{e}') for e in os.listdir(ARENA))
 for n in os.listdir(S):
     p = f'{S}/{n}'
     if n in CACHES and os.path.isdir(p):
@@ -298,7 +303,7 @@ for n in os.listdir(S):
 if os.path.isdir(f'{H}/validate'):
     for n in os.listdir(f'{H}/validate'):
         p = f'{H}/validate/{n}'
-        if p not in worktrees and n != 'validate-part.sh':
+        if p not in worktrees and n not in ('validate-part.sh', 'validate-builds.sh'):
             cands.append((newest(p), p))
 # This user's files in /tmp unused for six hours (a job's work directories there may be in use until then).
 for n in os.listdir('/tmp'):
@@ -319,8 +324,8 @@ if os.path.isdir(f'{H}/scratch'):
         except OSError:
             pass
 # The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/scratch, ~/validate and stale
-# build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots and native
-# objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
+# build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots, native objects
+# and the Kernel Arena run's cache (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
 # stay below what a lease needs (FLOOR), entries unused for six hours first; those used since go last, least recently
 # used first, and only while no other job runs on the VM (a lease refused for want of disk costs more than the next job
 # making one again). Entries of tiers 0 and 1 used in the last six hours go likewise only below the floor; while
@@ -366,7 +371,8 @@ def in_use(p):
 
 
 def tier(p):
-    if '.kernelbase' in p or p.startswith(OBJECTS) or p.startswith(PROJECTS + '/') or any(p.startswith(f'{S}/{c}/') for c in CACHES):
+    if '.kernelbase' in p or p.startswith(OBJECTS) or p.startswith(PROJECTS + '/') or p.startswith(ARENA + '/') or \
+            any(p.startswith(f'{S}/{c}/') for c in CACHES):
         return 2
     if p.startswith(f'{H}/.cache/leap/') and not p.startswith(WORK):
         return 1

@@ -21,8 +21,10 @@
 # the candidate over its toolchain set before the guard (deps-sets.sh, hours), which the guard's builds read, and
 # publishes them with the rest. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Each merge is
 # checked for silent reverts (reverts.py): a file the push would set back to an earlier version of main, undoing main's
-# changes to it since, stops the landing unless a `Reverts: COMMIT` trailer names each commit it undoes; and for the unsafe
-# ratchet (bench/gate/unsafe-budget.py): a Rust file above its budget stops it. Exits nonzero,
+# changes to it since, stops the landing unless a `Reverts: COMMIT` trailer names each commit it undoes; for the unsafe
+# ratchet (bench/gate/unsafe-budget.py): a Rust file above its budget stops it; and for the heartbeat ratchet
+# (bench/gate/heartbeat-check.py): heartbeat sites that differ from bench/gate/heartbeats.tsv, or a table change without a
+# reason naming ideas/heartbeats.md, stop it. Exits nonzero,
 # saying why, on a merge conflict, a revert, a failed check or a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
 # (a pull, a merge) then cannot change what a running copy executes next.
@@ -48,10 +50,20 @@ git show origin/main:bench/remote/land | cmp -s - "$(readlink -f "$0")" ||
 # What frees a worker's VM for a landing (WORKER-RULES.md, 'Your VM').
 free_disk="on $REMOTE_VM only (your own VM), delete leftovers: ~/.cache/leap/{projects,startup,guard-target,term-index}, /tmp/leap-* and /tmp/land-base.*, and the builds of your own checkouts you no longer use; never the rest of ~/code/leap-scratch (the shared data, which jobs read) and nothing on a pool VM; if that is not enough, ask infra"
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
+# Documentation: what no build, test or script reads.
+docs='\.md$|^(ideas|discussion|refs)/'
+# own_head: the checkout's HEAD is the one land's own steps made (own): a commit made in the checkout while land runs
+# stops it, since land would push it unchecked.
+own=
+own_head() {
+  [ -z "$own" ] || [ "$(git rev-parse HEAD)" = "$own" ] ||
+    { echo "land: HEAD moved to $(git rev-parse --short HEAD) while land ran (a commit made in this checkout meanwhile); not pushing: run land again" >&2; exit 1; }
+}
 # merge: merge origin/main into HEAD. A merge that fails leaves the checkout as it was: one that stopped on conflicts
 # is aborted, and tracked files changed since land began (land's checkout is clean then) stop it before merging.
 merge() {
   local dirty
+  own_head
   git fetch -q origin
   checked=$(git rev-parse origin/main)
   dirty=$(git status --porcelain --untracked-files=no)
@@ -62,6 +74,14 @@ merge() {
     exit 1
   }
   python3 -B "$remote/reverts.py" "$checked" HEAD || exit 1
+  # Generated call stubs (calls.rs) that a text merge of two sides' calls left pointing at other rows compile, and
+  # fail at run time.
+  python3 -B "$remote/../gate/calls-check.py" "$PWD" >&2 ||
+    { echo "land: after the merge, calls.rs does not match calls.list (above): regenerate it on your VM, commit and run land again" >&2; exit 1; }
+  # The heartbeat ratchet: every place leap charges, counts, sets or reads heartbeats is in bench/gate/heartbeats.tsv,
+  # whose changes carry a reason naming ideas/heartbeats.md and go through the orchestrator.
+  python3 -B "$remote/../gate/heartbeat-check.py" check "$checked" >&2 ||
+    { echo "land: the heartbeat sites changed (above): heartbeat differences are fixed by the proper metric, never by tuning a charge for a case; ask the orchestrator" >&2; exit 1; }
   # The unsafe ratchet: no Rust file of the elaborator's crates has more `unsafe` sites or raw-object idioms than main's
   # budget table gives it (a new file 0). A landing that lowers a count lowers its budget at the push (lower_budget).
   local over
@@ -78,13 +98,30 @@ for c, line, fields in stock_cost_trailers(*sys.argv[1:]):
     if fields is None:
         print(f"  {c[:12]}: {line}")' "$PWD" "$checked" HEAD)
   [ -z "$bad" ] || { echo "land: these Stock-Cost trailers are malformed (Stock-Cost: PROJECT MODULE METRIC MAX_EXTRA REASON, METRIC one of performance.py's MODULE_METRICS); reword the commits while unpushed:"; echo "$bad"; exit 1; } >&2
+  own=$(git rev-parse HEAD)
 }
 # lower_budget: the budgets of the files whose counts this landing lowered below main's, lowered in a commit of its own,
 # made just before each push under land.lock: made at an earlier merge, two landings lowering one file would conflict on
 # the table at their next merge.
 lower_budget() {
+  own_head
   python3 -B "$remote/../gate/unsafe-budget.py" lower "$checked"
   git diff --quiet -- bench/gate/unsafe-budget.tsv || git commit -q -m "unsafe budget: lowered to this landing's counts" -- bench/gate/unsafe-budget.tsv
+  own=$(git rev-parse HEAD)
+}
+# apart: the candidates the CI passed this one apart from (the merge queue's OUT/apart.txt: a batch with them failed,
+# and the halves passed); once one of them is on main, the combination main would get is the one that failed, and land
+# stops so that its next run gates them together.
+cidir=
+apart() {
+  local c
+  [ -n "$cidir" ] && [ -s "$cidir/apart.txt" ] || return 0
+  for c in $(cat "$cidir/apart.txt"); do
+    if git merge-base --is-ancestor "$c" origin/main 2> /dev/null; then
+      echo "land: the CI passed this candidate only apart from ${c:0:12}, with which its batch failed ($cidir); that one is on main now: run land again to gate them together" >&2
+      exit 1
+    fi
+  done
 }
 # check: the merged tree compiles, every target (cargo check --all-targets, the tests included) and lean-meta's lake
 # build (remote-run's REMOTE_BUILD=check, on a host slot); a failure stops the landing.
@@ -92,20 +129,28 @@ check() {
   echo "land: checking that $(git rev-parse --short HEAD) compiles, its tests included" >&2
   REMOTE_BUILD=check "$remote/remote-run" true || { echo "land: the merged tree does not compile (above); fix it and run land again" >&2; exit 1; }
 }
-# guard: the CI on the merged candidate (bench/gate/gate.sh, on the gate VMs): it lands only when nothing in the CI's
-# scope fails. A main that moves after it passed merges again without it, when the merge is clean (below).
+# guard: the CI on the merged candidate (bench/gate/gate.sh, on the gate VMs), none for one that changes only documentation
+# (docs): it lands only when nothing in the CI's scope fails. A main that moves after it passed merges again without it,
+# when the merge is clean (below).
 # A landing that changes the module exports' or the artifacts' format runs the compatibility guard (guards.sh) instead:
 # the CI reads the published stock exports and dependency sets, which it would not read, and the guard builds on the
 # candidate's own (the staged sets, $deps, and its exports).
 guard() {
   local dir=$s/gates/$(basename "$PWD")-$(date +%m%d-%H%M%S) head
   head=$(git rev-parse HEAD)
+  # A landing that changes only documentation (docs) runs no CI: nothing the CI builds or runs reads it.
+  if ! git diff --name-only "$checked" HEAD | grep -qvE "$docs"; then
+    echo "land: $(git rev-parse --short HEAD) changes only documentation; no CI" >&2
+    return
+  fi
   if [ "$deps" != "$HOME/code/leap-scratch/deps" ] ||
       [ "$(python3 -B "$remote/export-format.py" rev "$head")" != "$(python3 -B "$remote/export-format.py" rev "$checked")" ]; then
     "$PWD/bench/file-build/guards.sh" "$checked" "$deps" ||
       { echo "land: the compatibility guard failed (above)" >&2; exit 1; }
     return
   fi
+  cidir=$dir
+  echo "land: the CI on $(git rev-parse --short HEAD) through the merge queue, into $dir (its progress below)" >&2
   "$PWD/bench/gate/gate.sh" "$head" "$dir" ||
     { echo "land: the CI failed (above; its verdict in $dir/verdict.txt)" >&2; exit 1; }
 }
@@ -163,10 +208,11 @@ candidate=$(git rev-parse HEAD) branch=$(git rev-parse --abbrev-ref HEAD) starte
 # enter STEP: the run enters STEP; each step's seconds (summed over repeats) go to lands.jsonl's steps.
 step_since=$started timings=()
 enter() { local now; now=$(date +%s); timings+=("$step=$((now - step_since))"); step=$1 step_since=$now; }
-# A landing that regenerated the shared data and did not publish it (it failed after) puts the working copy back to the
-# published generation, which main reads, and lets go of the write lock.
-regenerated= published= late=
-trap 'status=$?; rm -f "$err"; timings+=("$step=$(( $(date +%s) - step_since ))"); if [ -n "$regenerated" ] && [ -z "$published" ]; then echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore); fi
+# A landing that regenerated the shared data and did not publish it puts the working copy back to the published
+# generation, which main reads, and lets go of the write lock, unless it pushed: then main reads the working copy's
+# data, which stays for the publication (its generation is prepared before the push; any regeneration publishes it too).
+regenerated= published= late= pushed=
+trap 'status=$?; rm -f "$err"; timings+=("$step=$(( $(date +%s) - step_since ))"); if [ -n "$regenerated" ] && [ -z "$published" ]; then if [ -n "$pushed" ]; then echo "land: main has the push, but its shared data generation is not published (above): publish it with (source bench/remote/lib.sh && shared_commit \"land $(git rev-parse --short HEAD)\")" >&2; else echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore && shared_discard); fi; fi
   jq -nc --argjson start "$started" --argjson end "$(date +%s)" --argjson status "$status" --arg candidate "$candidate" \
     --arg branch "$branch" --arg vm "$REMOTE_VM" --arg landed "$landed" --arg step "$step" --arg ci "$ci" --arg timings "${timings[*]}" \
     "{start: \$start, end: \$end, status: \$status, candidate: \$candidate, branch: \$branch, vm: \$vm, landed: \$landed, step: \$step, ci: \$ci, steps: (\$timings | split(\" \") | map(select(length > 0) | split(\"=\")) | reduce .[] as \$t ({}; .[\$t[0]] += (\$t[1] | tonumber)))}" \
@@ -177,8 +223,6 @@ trap 'status=$?; rm -f "$err"; timings+=("$step=$(( $(date +%s) - step_since ))"
 free=$(source "$remote/lib.sh" && { [ ! -e "$R/stopped/$REMOTE_VM" ] || vm_resume "$REMOTE_VM" >&2; } && vm_ssh_config "$REMOTE_VM" > /dev/null &&
   vm_ssh "$REMOTE_VM" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9")
 [ "$free" -ge 30 ] || { echo "land: $REMOTE_VM has $free GB of disk free, below the 30 GB a landing needs: $free_disk" >&2; exit 1; }
-# The CI's four gate VMs resume while land merges and checks (lib.sh's gate_wake), detached: a resume takes minutes.
-(source "$remote/lib.sh" && gate_wake 4) > /dev/null 2>&1 < /dev/null &
 enter merge
 merge
 enter check
@@ -291,7 +335,12 @@ while :; do
   fi
   again=
   enter push
+  # The generation the push needs is made before it, so that after the push only its rename and pointer remain.
+  if [ -n "$late" ]; then
+    (source "$remote/lib.sh" && shared_prepare) || { echo "land: preparing the shared data's next generation failed (above); not pushing" >&2; exit 1; }
+  fi
   lower_budget
+  apart
   while ! git push -q origin HEAD:main 2> "$err"; do
     git fetch -q origin
     git merge-base --is-ancestor origin/main HEAD && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2
@@ -305,6 +354,7 @@ while :; do
     else
       echo "land: main moved without source changes; pushing again" >&2
     fi
+    apart
     now=$(fingerprint "$(git rev-parse HEAD)")
     if { [ "$now" != "$want" ] && [ "$now" != "$(fingerprint "$checked")" ]; } || leap_missing; then
       again=1
@@ -312,7 +362,7 @@ while :; do
     fi
     lower_budget
   done
-  [ -n "$again" ] || break
+  [ -n "$again" ] || { pushed=1; break; }
   echo "land: the merge changed what the shared data must be; staging it again" >&2
   if [ -n "$regenerated" ]; then
     (source "$remote/lib.sh" && shared_restore) || { echo "land: putting the shared data back failed (above); not pushing" >&2; exit 1; }
@@ -324,7 +374,7 @@ done
 landed=$(git rev-parse HEAD)
 enter done
 if [ -n "$late" ]; then
-  (source "$remote/lib.sh" && shared_publish "land ${landed:0:12}" && say "published shared data generation $(shared_generation)")
+  (source "$remote/lib.sh" && shared_commit "land ${landed:0:12}" && say "published shared data generation $(shared_generation)") || exit 1
 fi
 published=1
 [ -z "$regenerated" ] || exec 6>&-

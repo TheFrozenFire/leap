@@ -29,7 +29,7 @@ impl Info {
             for r in crate::record_bin::decode(names, bytes).unwrap_or_else(|e| panic!("{label}: {e}")) {
                 // An imported module's `extraModUses` entries are dropped on import (`addImportedFn _ := {}`).
                 if !matches!(r, Record::ExtraModUse { .. }) {
-                    self.apply_record(names, &r, module, None);
+                    self.apply_record(names, &r, module, None, false);
                 }
             }
         } else {
@@ -64,6 +64,7 @@ impl Info {
     /// instance only when its constant is at the exported level, which an instance is when its name is not private.
     pub fn view(&mut self, names: &Names, sees: impl Fn(u32, bool) -> bool) {
         self.red.clear();
+        self.simp_data = Default::default();
         self.default_instances.clear();
         self.custom_eliminators.clear();
         self.ext_theorems.clear();
@@ -87,6 +88,12 @@ impl Info {
             }
         }
         self.set_instance_view(names, &sees);
+        self.inst_trie = self.inst_base.base_only();
+        for (&i, keys) in &self.loaded_inst_keys {
+            if self.inst_view.contains(i) && self.instances[i as usize].scope.is_none() {
+                self.inst_trie.insert(keys, i);
+            }
+        }
         self.scoped_instances.clear();
         for index in 0..self.instances.len() {
             if self.instance_visible(index as u32) {
@@ -97,24 +104,46 @@ impl Info {
     /// Take up an entry module `m` added into the maps a declaration seeing it consults.
     pub(super) fn apply(&mut self, m: u32, a: Added) {
         match a {
+            Added::SimpThm(b) => {
+                let (set, thm) = *b;
+                self.add_simp_thm(set, None, thm);
+            }
+            Added::SimpUnfold(b) => {
+                let (set, entry) = *b;
+                self.update_simp_set(set, None, entry, |s, u| s.unfold.push_back(u));
+            }
+            Added::SimpUnfoldThms(b) => {
+                let (set, unfold, thms) = *b;
+                self.add_simp_unfold_thms(set, None, unfold, thms, m);
+            }
             Added::Red(n, r) => {
                 self.red.insert(n, r);
             }
             Added::ScopedRed { name, status, scope } => self.red.add_extra(Some(scope), name, status),
             Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio, m)),
-            Added::CustomEliminator { induction, types, elim } => {
+            Added::CustomEliminator(b) => {
+                let (induction, types, elim) = *b;
                 self.custom_eliminators.entry((induction, types)).or_default().push((m, elim));
             }
-            Added::Ext(e) => self.ext_theorems.push_back((e, m)),
-            Added::Congr { fun, thm } => self.congr_thms.entry(fun).or_default().push((thm, m)),
-            Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys, m)),
-            Added::Monotone(n, keys) => self.monotone_lemmas.push_back((n, keys, m)),
-            Added::UnificationHint(entry) => self.unification_hints.push(entry),
+            Added::Ext(e) => self.ext_theorems.push_back((*e, m)),
+            Added::Congr(b) => {
+                let (fun, thm) = *b;
+                self.congr_thms.entry(fun).or_default().push((thm, m));
+            }
+            Added::Refl(b) => {
+                let (n, keys) = *b;
+                self.refl_lemmas.push_back((n, keys, m));
+            }
+            Added::Monotone(b) => {
+                let (n, keys) = *b;
+                self.monotone_lemmas.push_back((n, keys, m));
+            }
+            Added::UnificationHint(entry) => self.unification_hints.push(*entry),
             Added::MatchPattern(n) => {
                 self.match_patterns.insert(n);
             }
-            Added::Coe(n, c) => {
-                self.coes.insert(n, c);
+            Added::Coe { name: n, kind, num_args, coercee } => {
+                self.coes.insert(n, CoeInfo { kind, num_args, coercee });
             }
             Added::Alias(a, t) => {
                 // As Lean's `addAliasEntry`: a new target goes first.
@@ -126,7 +155,8 @@ impl Info {
             Added::Namespace(n) => {
                 self.namespaces.insert(n);
             }
-            Added::Eqns(n, thms) => {
+            Added::Eqns(b) => {
+                let (n, thms) = *b;
                 self.eqns.insert(n, thms);
             }
         }
@@ -147,6 +177,16 @@ impl Info {
     /// Lean's scoped extension applies a permanent entry to every state on the stack. A local
     /// entry reaches the states down to its delimiting scope. Save a set only when a local entry
     /// first changes it at that depth; imported flat sets remain mapped throughout.
+    fn add_simp_thm(&mut self, set: Name, depth: Option<usize>, thm: SimpThm) {
+        let simp_sets = self.simp_sets.clone();
+        let flat = simp_sets.get(&set);
+        self.update_simp_set(set, depth, thm, |s, thm| s.add_thm(flat, thm));
+    }
+
+    fn add_simp_unfold_thms(&mut self, set: Name, depth: Option<usize>, unfold: Name, thms: Vec<Name>, module: u32) {
+        self.update_simp_set(set, depth, (thms, module), |s, entry| s.unfold_thms.entry(unfold).or_default().push(entry));
+    }
+
     fn update_simp_set<T: Clone>(&mut self, name: Name, depth: Option<usize>, entry: T, mut apply: impl FnMut(&mut SimpSet, T)) {
         self.forget_entered_simp();
         if let Some(d) = depth {
@@ -235,19 +275,22 @@ impl Info {
         (flat.is_some() || added.is_some()).then_some(SimpSetView { flat, added: added.map(|s| &**s), sees })
     }
     pub(crate) fn instance_record_count(&self) -> usize {
-        self.inst_keys.len()
+        self.instance_records
     }
 
-    /// The discrimination tree keys of the `i`-th instance.
+    /// The discrimination tree keys of the `i`-th instance (stored for scoped and live-module registrations).
     pub fn inst_keys(&self, i: usize) -> &[crate::meta::discr::Key] {
-        &self.inst_keys[i]
+        self.inst_keys
+            .get(&(i as u32))
+            .map(Box::as_ref)
+            .expect("instance keys stored for scoped or live-module instance")
     }
     /// Take up one record of `TermElab.lean meta` that module `module` adds while it is elaborated: as loading
     /// does, and into the maps at once (instances are left to the caller's instance index; simp theorems go after
     /// the mapped sets', see [`Info::simp_set`]). Whether it added instances is returned.
     pub fn add_record(&mut self, names: &mut Names, r: &Record, module: u32) -> bool {
         let (added, instances) = (self.added.len(), self.instances.len());
-        self.apply_record(names, r, module, None);
+        self.apply_record(names, r, module, None, true);
         for i in added..self.added.len() {
             let a = self.added[i].1.clone();
             self.apply(module, a);
@@ -260,11 +303,18 @@ impl Info {
             return;
         }
         let r = Record::from_json(names, v).unwrap_or_else(|e| panic!("elaboration data: {e}"));
-        self.apply_record(names, &r, module, None);
+        self.apply_record(names, &r, module, None, false);
     }
 
     /// Take up record `r` of module `module`: into the maps, or into `added` for what applies in order.
-    pub(crate) fn apply_record(&mut self, names: &mut Names, r: &Record, module: u32, local_depth: Option<usize>) {
+    pub(crate) fn apply_record(
+        &mut self,
+        names: &mut Names,
+        r: &Record,
+        module: u32,
+        local_depth: Option<usize>,
+        store_unscoped_keys: bool,
+    ) {
         if self.source_order.last() != Some(&module) && !self.source_order.contains(&module) {
             self.source_order.push(module);
         }
@@ -286,20 +336,27 @@ impl Info {
                     origin, inv: *inv, proof, prio: *priority, post: *post, perm: *perm, rfl: *rfl, scope: *scope,
                     keys: keys(names, &mut self.big_lits, ks), module,
                 };
-                let simp_sets = self.simp_sets.clone();
-                let flat = simp_sets.get(set);
-                self.update_simp_set(*set, local_depth, thm, |s, thm| s.add_thm(flat, thm));
+                // A local attribute changes the scope's sets at once; a module's entry is the views' that see the
+                // module ([`Info::apply`]).
+                match local_depth {
+                    Some(_) => self.add_simp_thm(*set, local_depth, thm),
+                    None => self.added.push((module, Added::SimpThm(Box::new((*set, thm))))),
+                }
             }
             Record::SimpUnfold { set, unfold, scope } => {
                 // Lean's `addDeclToUnfoldCore`, resolved by `SimpSetView::unfold`.
                 let entry = UnfoldEntry { name: *unfold, scope: *scope, module, erase: false };
-                self.update_simp_set(*set, local_depth, entry, |s, u| s.unfold.push_back(u));
+                match local_depth {
+                    Some(_) => self.update_simp_set(*set, local_depth, entry, |s, u| s.unfold.push_back(u)),
+                    None => self.added.push((module, Added::SimpUnfold(Box::new((*set, entry))))),
+                }
             }
             Record::SimpUnfoldThms { set, unfold, thms, .. } => {
                 // Lean's `registerDeclToUnfoldThms`, resolved by `SimpSetView::unfold_thms`.
-                self.update_simp_set(*set, local_depth, (thms.clone(), module), |s, entry| {
-                    s.unfold_thms.entry(*unfold).or_default().push(entry);
-                });
+                match local_depth {
+                    Some(_) => self.add_simp_unfold_thms(*set, local_depth, *unfold, thms.clone(), module),
+                    None => self.added.push((module, Added::SimpUnfoldThms(Box::new((*set, *unfold, thms.clone()))))),
+                }
             }
             Record::Simproc { name, set, post, keys: ks, scope, .. } => {
                 let keys = keys(names, &mut self.big_lits, ks);
@@ -310,10 +367,20 @@ impl Info {
                     name: *name, class: class.unwrap_or(Name::ANON), prio: *priority,
                     synth_order: std::rc::Rc::new(synth_order.clone()), scope: *scope, module,
                 };
+                let idx = self.instances.len() as u32;
                 let keys = keys(names, &mut self.big_lits, ks);
-                if e.scope.is_none() { self.inst_trie.insert(&keys, self.instances.len() as u32); }
+                let store_keys = e.scope.is_some() || store_unscoped_keys;
+                if e.scope.is_none() {
+                    // The views that see the module insert it (`apply_view_source`); a live module's, the current view
+                    // at once.
+                    if store_unscoped_keys { self.inst_trie.insert(&keys, idx); }
+                    self.loaded_inst_keys.insert(idx, keys.clone().into_boxed_slice());
+                }
                 self.instances.push(e);
-                self.inst_keys.push(keys);
+                self.instance_records += 1;
+                if store_keys {
+                    self.inst_keys.insert(idx, keys.into_boxed_slice());
+                }
             }
             Record::DefaultInstance { name, class, priority } => {
                 self.added.push((module, Added::DefaultInstance { class: *class, inst: *name, prio: *priority }));
@@ -359,36 +426,36 @@ impl Info {
             }
             Record::CustomEliminator { name, induction, type_names, scope } => {
                 if scope.is_none() {
-                    self.added.push((module, Added::CustomEliminator { induction: *induction, types: type_names.clone(), elim: *name }));
+                    self.added.push((module, Added::CustomEliminator(Box::new((*induction, type_names.clone(), *name)))));
                 }
             }
             Record::Ext { name, priority, keys: ks, scope } => {
                 let keys = keys(names, &mut self.big_lits, ks);
-                self.added.push((module, Added::Ext(ExtEntry { name: *name, prio: *priority, keys, scope: *scope })));
+                self.added.push((module, Added::Ext(Box::new(ExtEntry { name: *name, prio: *priority, keys, scope: *scope }))));
             }
             Record::Congr { name, fun, hyps, priority, scope } => {
                 if scope.is_none() {
-                    self.added.push((module, Added::Congr { fun: *fun, thm: CongrThm { name: *name, hyps: hyps.clone(), prio: *priority } }));
+                    self.added.push((module, Added::Congr(Box::new((*fun, CongrThm { name: *name, hyps: hyps.clone(), prio: *priority })))));
                 }
             }
             Record::Refl { name, keys: ks, scope } => {
                 if scope.is_none() {
                     let keys = keys(names, &mut self.big_lits, ks);
-                    self.added.push((module, Added::Refl(*name, keys)));
+                    self.added.push((module, Added::Refl(Box::new((*name, keys)))));
                 }
             }
             Record::PartialFixpointMonotone { name, keys: ks, scope } => {
                 if scope.is_none() {
                     let keys = keys(names, &mut self.big_lits, ks);
-                    self.added.push((module, Added::Monotone(*name, keys)));
+                    self.added.push((module, Added::Monotone(Box::new((*name, keys)))));
                 }
             }
             Record::UnificationHint { name, keys: ks, scope } => {
                 let keys = keys(names, &mut self.big_lits, ks);
                 let entry = UnificationHintEntry { name: *name, scope: *scope, keys, module };
-                self.added.push((module, Added::UnificationHint(entry)));
+                self.added.push((module, Added::UnificationHint(Box::new(entry))));
             }
-            Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(*name, thms.clone()))),
+            Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(Box::new((*name, thms.clone()))))),
             Record::NoIndex { name, inv, keys: kss } => {
                 let keys = kss.iter().map(|ks| keys(names, &mut self.big_lits, ks)).collect();
                 self.no_index_keys.insert((*name, *inv), keys);
@@ -400,11 +467,11 @@ impl Info {
                     "coeSort" => CoeKind::CoeSort,
                     _ => CoeKind::Coe,
                 };
-                self.added.push((module, Added::Coe(*name, CoeInfo { kind, num_args: *num_args, coercee: *coercee })));
+                self.added.push((module, Added::Coe { name: *name, kind, num_args: *num_args, coercee: *coercee }));
             }
             Record::Alias { name, target } => self.added.push((module, Added::Alias(*name, *target))),
-            Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta)); }
-            Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone())); }
+            Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta), ()); }
+            Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone()), ()); }
             Record::StructuralRec { name, rec_arg_pos } => { self.structural_rec.insert(*name, *rec_arg_pos); }
             Record::Tag(tag, name) => {
                 let name = *name;
@@ -421,7 +488,7 @@ impl Info {
                     Tag::CoeDecl => { self.coe_decls.insert(name); }
                     Tag::Protected => { self.protected.insert(name); }
                     Tag::Namespace => self.added.push((module, Added::Namespace(name))),
-                    Tag::Meta | Tag::Noncomputable | Tag::CtorElim | Tag::MatcherLike => {}
+                    Tag::Meta | Tag::Noncomputable | Tag::CtorElim | Tag::MatcherLike | Tag::CompletionBlackList => {}
                 }
             }
             Record::CongrKinds { name, kinds } => {
@@ -528,6 +595,10 @@ impl SimpSet {
 mod tests {
     use super::*;
 
+    fn never(_: Name) -> bool { false }
+    /// No namespace active, no module elaborated.
+    const NO_SCOPE: crate::info::SimpScope<'static> = crate::info::SimpScope { active: &never, current: None };
+
     /// The modules a declaration sees, in registration order.
     struct Sees(Vec<u32>);
 
@@ -632,17 +703,46 @@ mod tests {
         let o = Name(1);
         let both = Sees(vec![1, 2]);
         let view = info.simp_set(set, &both).unwrap();
-        assert!(view.erased(o, false) && !view.has_lemma(o, false) && view.has_lemma(o, true));
+        assert!(view.erased(o, false, &NO_SCOPE) && !view.has_lemma(o, false, &NO_SCOPE) && view.has_lemma(o, true, &NO_SCOPE));
         let fwd_only = Sees(vec![1]);
         let view = info.simp_set(set, &fwd_only).unwrap();
-        assert!(!view.erased(o, false) && view.has_lemma(o, false) && !view.has_lemma(o, true));
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && !view.has_lemma(o, true, &NO_SCOPE));
         // The forward theorem added again after the backward one erases the backward one, and stays erased itself.
         let mut fwd = thm(vec![Key::Star], true, 10);
         fwd.module = 3;
         info.update_simp_set(set, None, fwd, add);
         let all = Sees(vec![1, 2, 3]);
         let view = info.simp_set(set, &all).unwrap();
-        assert!(view.erased(o, false) && view.erased(o, true) && view.has_lemma(o, false) && !view.has_lemma(o, true));
+        assert!(view.erased(o, false, &NO_SCOPE) && view.erased(o, true, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && !view.has_lemma(o, true, &NO_SCOPE));
+    }
+
+    #[test]
+    fn a_scoped_backward_add_erases_the_forward_lemma_only_where_its_namespace_is_active() {
+        let mut info = Info::default();
+        let set = Name(5);
+        let add = |s: &mut SimpSet, t| s.add_thm(None, t);
+        let mut fwd = thm(vec![Key::Star], true, 10);
+        fwd.module = 1;
+        info.update_simp_set(set, None, fwd, add);
+        let (o, ns) = (Name(1), Name(7));
+        let mut bwd = thm(vec![Key::Other], true, 10);
+        (bwd.inv, bwd.proof, bwd.module, bwd.scope) = (true, Name(6), 2, Some(ns));
+        info.update_simp_set(set, None, bwd, add);
+        let sees = Sees(vec![1, 2, 3]);
+        let view = info.simp_set(set, &sees).unwrap();
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && !view.has_lemma(o, true, &NO_SCOPE));
+        let open = |n: Name| n == ns;
+        let opened = crate::info::SimpScope { active: &open, current: Some(3) };
+        assert!(view.erased(o, false, &opened) && !view.has_lemma(o, false, &opened) && view.has_lemma(o, true, &opened));
+        // A later import's global forward add: Lean takes the imported scoped add when the namespace opens, after it.
+        let mut again = thm(vec![Key::Star], true, 10);
+        again.module = 3;
+        info.update_simp_set(set, None, again, add);
+        let sees = Sees(vec![1, 2, 3, 4]);
+        let view = info.simp_set(set, &sees).unwrap();
+        let opened = crate::info::SimpScope { active: &open, current: Some(4) };
+        assert!(view.erased(o, false, &opened) && view.has_lemma(o, true, &opened));
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE));
     }
 
     #[test]
@@ -655,24 +755,24 @@ mod tests {
         info.update_simp_set(set, None, t, add);
         let o = Name(1);
         let sees = Sees(vec![1, 2]);
-        let origins = info.simp_set(set, &sees).unwrap().erase_origins(o).expect("a lemma to erase");
+        let origins = info.simp_set(set, &sees).unwrap().erase_origins(o, &NO_SCOPE).expect("a lemma to erase");
         assert_eq!(origins, vec![(o, false)]);
         info.erase_simp(set, 1, 2, origins.clone());
         let view = info.simp_set(set, &sees).unwrap();
-        assert!(view.erased(o, false) && !view.has_lemma(o, false));
+        assert!(view.erased(o, false, &NO_SCOPE) && !view.has_lemma(o, false, &NO_SCOPE));
         assert_eq!(view.erasures().collect::<Vec<_>>(), vec![(o, false)]);
         info.leave_local_simp_scope(1);
         let view = info.simp_set(set, &sees).unwrap();
-        assert!(!view.erased(o, false) && view.has_lemma(o, false));
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE));
         // At the module's top level, until the module ends; its global registrations stay.
         info.erase_simp(set, 0, 2, origins);
         let mut later = thm(vec![Key::Other], true, 20);
         (later.proof, later.module) = (Name(6), 2);
         info.update_simp_set(set, None, later, add);
-        assert!(info.simp_set(set, &sees).unwrap().erased(o, false));
+        assert!(info.simp_set(set, &sees).unwrap().erased(o, false, &NO_SCOPE));
         info.leave_local_simp_scope(0);
         let view = info.simp_set(set, &sees).unwrap();
-        assert!(!view.erased(o, false) && view.has_lemma(o, false) && view.erasures().next().is_none());
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && view.erasures().next().is_none());
         assert_eq!(leaf(&info, set, &[Key::Other], &sees), vec![20]);
     }
 
@@ -760,18 +860,29 @@ mod tests {
         assert_eq!(info.simp_set(set, &one).unwrap().unfold_thms(d), Some(&[Name(9)][..]));
         assert_eq!(info.simp_set(set, &two).unwrap().unfold_thms(d), Some(&[Name(10)][..]));
         assert_eq!(info.simp_set(set, &Sees(vec![])).unwrap().unfold().count(), 0);
-        let origins = info.simp_set(set, &two).unwrap().erase_origins(d).expect("a declaration to unfold");
+        let origins = info.simp_set(set, &two).unwrap().erase_origins(d, &NO_SCOPE).expect("a declaration to unfold");
         assert_eq!(origins, vec![(d, false), (Name(10), false)]);
         info.erase_simp(set, 1, 2, origins);
         let view = info.simp_set(set, &two).unwrap();
         assert_eq!(view.unfold().count(), 0);
-        assert!(view.erased(Name(10), false));
+        assert!(view.erased(Name(10), false, &NO_SCOPE));
         info.leave_local_simp_scope(1);
         assert_eq!(info.simp_set(set, &two).unwrap().unfold().collect::<Vec<_>>(), vec![(d, None)]);
     }
 
     #[test]
-    fn restage_simp_preserves_chains_events_unfold_and_tries() {
+    fn merged_simp_sets_preserve_chains_events_unfold_and_tries() {
+        // The sets saved merged with their mapped base and mapped again, as a snapshot over another one is.
+        fn restaged(info: &mut Info, path: &std::path::Path) -> usize {
+            let flushed = info.simp_data.values().map(|s| s.thms.len()).sum();
+            let stamp = info.simp_sets.stamp;
+            let base = info.simp_sets.backing.is_some().then_some(&*info.simp_sets);
+            SimpSets::save_merged(base, &info.simp_data, path, stamp).expect("a merged save");
+            info.simp_sets = SimpSets::default().into();
+            info.simp_data = Default::default();
+            info.simp_sets = SimpSets::map(path, stamp).into();
+            flushed
+        }
         let mut info = Info::default();
         let set = Name(7);
         let keys_a = vec![Key::Const(Name(10), 1), Key::Star];
@@ -796,9 +907,9 @@ mod tests {
         let p1 = dir.join("simp-1.bin");
         let p2 = dir.join("simp-2.bin");
 
-        let flushed1 = info.restage_simp(&p1).expect("first restage");
+        let flushed1 = restaged(&mut info, &p1);
         assert_eq!(flushed1, 3);
-        assert_eq!(info.added_simp_thms(), 0);
+        assert_eq!(info.simp_data.values().map(|s| s.thms.len()).sum::<usize>(), 0);
 
         // Round 2: extend the mapped chain (same proof 200 at keys_a), add backward direction for 102, and add unfold_thms.
         add(&mut info, mk(103, 200, false, 800, true, keys_a.clone(), 3));
@@ -809,22 +920,233 @@ mod tests {
         let sees1 = Sees(vec![1]);
         let before_chain_123 = leaf(&info, set, &keys_a, &sees123);
         let before_chain_1 = leaf(&info, set, &keys_a, &sees1);
-        let before_fwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false);
-        let before_bwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true);
+        let before_fwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false, &NO_SCOPE);
+        let before_bwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true, &NO_SCOPE);
         let before_ut_1 = info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
         let before_ut_123 = info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
 
-        let flushed2 = info.restage_simp(&p2).expect("second restage");
+        let flushed2 = restaged(&mut info, &p2);
         assert_eq!(flushed2, 2);
-        assert_eq!(info.added_simp_thms(), 0);
+        assert_eq!(info.simp_data.values().map(|s| s.thms.len()).sum::<usize>(), 0);
 
         assert_eq!(leaf(&info, set, &keys_a, &sees123), before_chain_123);
         assert_eq!(leaf(&info, set, &keys_a, &sees1), before_chain_1);
-        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false), before_fwd);
-        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true), before_bwd);
+        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false, &NO_SCOPE), before_fwd);
+        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true, &NO_SCOPE), before_bwd);
         assert_eq!(info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_1.as_slice());
         assert_eq!(info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_123.as_slice());
         assert_eq!(info.simp_set(set, &sees123).unwrap().unfold().collect::<Vec<_>>(), vec![(Name(300), None)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_merged_stream_matches_in_memory_byte_for_byte() {
+        fn ref_save_merged_bytes(base: Option<&SimpSets>, sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, stamp: u64) -> Vec<u8> {
+            let (mut recs, mut thms, mut keys, mut tries) = (Vec::new(), Vec::new(), Vec::new(), crate::meta::discr::FlatArrays::default());
+            let (mut unfold, mut unfold_thms, mut unfold_names) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut chains, mut chain_members, mut origins, mut events, mut dir_events) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let mut all_names: Vec<Name> = sets.keys().copied().collect();
+            if let Some(b) = base {
+                for &name in b.sets.keys() {
+                    if !sets.contains_key(&name) { all_names.push(name); }
+                }
+            }
+            all_names.sort_unstable();
+            for name in all_names {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                let flat_len = flat.map_or(0, |f| f.len());
+                let chains_start = chains.len() as u32;
+                let mut flat_chain_map: Vec<u32> = Vec::new();
+                if let Some(f) = flat {
+                    flat_chain_map.resize(f.chains.len(), NO_LINK);
+                    for (ci, r) in f.chains.iter().enumerate() {
+                        let members = &f.chain_members[r.start as usize..(r.start + r.len) as usize];
+                        let extended = added.is_some_and(|s| members.first().is_some_and(|m| s.flat_chains.contains_key(m)));
+                        if !extended {
+                            let new_c = chains.len() as u32 - chains_start;
+                            flat_chain_map[ci] = new_c;
+                            chains.push(ChainRec { start: chain_members.len() as u32, len: members.len() as u32 });
+                            chain_members.extend_from_slice(members);
+                        }
+                    }
+                }
+                let added_chain_base = chains.len() as u32 - chains_start;
+                if let Some(s) = added {
+                    for c in &s.chains {
+                        chains.push(ChainRec { start: chain_members.len() as u32, len: c.len() as u32 });
+                        chain_members.extend_from_slice(c);
+                    }
+                }
+                let thms_start = thms.len() as u32;
+                if let Some(f) = flat {
+                    for (i, t) in f.thms.iter().enumerate() {
+                        let keys_start = keys.len() as u32;
+                        keys.extend_from_slice(&f.keys[t.keys_start as usize..(t.keys_start + t.keys_len) as usize]);
+                        let chain = if let Some(&c) = added.and_then(|s| s.flat_chains.get(&(i as u32))) {
+                            added_chain_base + c
+                        } else if t.chain != NO_LINK {
+                            flat_chain_map[t.chain as usize]
+                        } else {
+                            NO_LINK
+                        };
+                        thms.push(ThmRec { keys_start, chain, ..*t });
+                    }
+                }
+                if let Some(s) = added {
+                    for slot in &s.thms {
+                        let t = &slot.thm;
+                        let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL);
+                        let scope = t.scope.map_or(u32::MAX, |n| n.0);
+                        let (keys_start, keys_len) = (keys.len() as u32, t.keys.len() as u32);
+                        keys.extend(t.keys.iter().map(|k| k.rec()));
+                        let chain = if slot.chain != NO_LINK { added_chain_base + slot.chain } else { NO_LINK };
+                        thms.push(ThmRec { origin: t.origin.0, proof: t.proof.0, prio: t.prio, scope, keys_start, keys_len, flags, module: t.module, chain });
+                    }
+                }
+                let total_thms = thms.len() as u32 - thms_start;
+                let (p0, p1) = crate::meta::discr::flatten_merged(flat.map(|f| f.pre), added.map(|s| &s.pre), flat_len, &mut tries);
+                let (q0, q1) = crate::meta::discr::flatten_merged(flat.map(|f| f.post), added.map(|s| &s.post), flat_len, &mut tries);
+                let unfold_start = unfold.len() as u32;
+                if let Some(f) = flat { unfold.extend_from_slice(f.unfold); }
+                if let Some(s) = added {
+                    unfold.extend(s.unfold.iter().map(|u| UnfoldRec { name: u.name, scope: u.scope.map_or(u32::MAX, |s| s.0), module: u.module }));
+                }
+                let ut_start = unfold_thms.len() as u32;
+                let mut ut_entries: Vec<(Name, Vec<(&[Name], u32)>)> = Vec::new();
+                if let Some(f) = flat {
+                    for x in f.unfold_thms {
+                        let slice = &f.unfold_names[x.start as usize..(x.start + x.len) as usize];
+                        if let Some(last) = ut_entries.last_mut().filter(|(n, _)| *n == x.name) {
+                            last.1.push((slice, x.module));
+                        } else {
+                            ut_entries.push((x.name, vec![(slice, x.module)]));
+                        }
+                    }
+                }
+                if let Some(s) = added && !s.unfold_thms.is_empty() {
+                    let mut ut_map: FxHashMap<Name, Vec<(&[Name], u32)>> = ut_entries.into_iter().collect();
+                    for (&n, regs) in &s.unfold_thms {
+                        let list = ut_map.entry(n).or_default();
+                        for (ns, module) in regs { list.push((ns.as_slice(), *module)); }
+                    }
+                    ut_entries = ut_map.into_iter().collect();
+                    ut_entries.sort_unstable_by_key(|(n, _)| *n);
+                }
+                for (n, regs) in ut_entries {
+                    for (ns, module) in regs {
+                        unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32, module });
+                        unfold_names.extend_from_slice(ns);
+                    }
+                }
+                let origins_start = origins.len() as u32;
+                if let Some(f) = flat { origins.extend_from_slice(f.origins); }
+                if let Some(s) = added {
+                    origins.extend(s.thms.iter().enumerate().map(|(j, slot)| OriginRec { origin: slot.thm.origin, thm: flat_len + j as u32 }));
+                }
+                origins[origins_start as usize..].sort_unstable_by_key(|r| (r.origin, r.thm));
+                let events_start = events.len() as u32;
+                let mut ev_list: Vec<(Name, &[DirEvent])> = Vec::new();
+                if let Some(f) = flat {
+                    for e in f.events {
+                        if added.is_some_and(|s| s.events.contains_key(&e.origin)) { continue; }
+                        ev_list.push((e.origin, &f.dir_events[e.start as usize..(e.start + e.len) as usize]));
+                    }
+                }
+                if let Some(s) = added {
+                    for (&origin, es) in &s.events { ev_list.push((origin, es.as_slice())); }
+                }
+                ev_list.sort_unstable_by_key(|(n, _)| *n);
+                for (origin, es) in ev_list {
+                    events.push(EventsRec { origin, start: dir_events.len() as u32, len: es.len() as u32 });
+                    dir_events.extend_from_slice(es);
+                }
+                recs.push(SetRec {
+                    name: name.0,
+                    thms: [thms_start, total_thms],
+                    pre: [p0, p1],
+                    post: [q0, q1],
+                    unfold: [unfold_start, unfold.len() as u32 - unfold_start],
+                    unfold_thms: [ut_start, unfold_thms.len() as u32 - ut_start],
+                    chains: [chains_start, chains.len() as u32 - chains_start],
+                    origins: [origins_start, total_thms],
+                    events: [events_start, events.len() as u32 - events_start],
+                });
+            }
+            let arrays: [&[u8]; 15] = [
+                bytemuck::cast_slice(&recs), bytemuck::cast_slice(&thms), bytemuck::cast_slice(&keys),
+                bytemuck::cast_slice(&tries.nodes), bytemuck::cast_slice(&tries.vals), bytemuck::cast_slice(&tries.kids), bytemuck::cast_slice(&tries.table),
+                bytemuck::cast_slice(&unfold), bytemuck::cast_slice(&unfold_thms), bytemuck::cast_slice(&unfold_names),
+                bytemuck::cast_slice(&chains), bytemuck::cast_slice(&chain_members), bytemuck::cast_slice(&origins),
+                bytemuck::cast_slice(&events), bytemuck::cast_slice(&dir_events),
+            ];
+            let mut out = Vec::new();
+            out.extend_from_slice(&stamp.to_le_bytes());
+            out.extend_from_slice(&SCHEMA.to_le_bytes());
+            let mut at = 16 + 8 * arrays.len() as u32;
+            for a in arrays {
+                out.extend_from_slice(&at.to_le_bytes());
+                out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+                at += a.len() as u32;
+            }
+            for a in arrays { out.extend_from_slice(a); }
+            out
+        }
+
+        let dir = std::env::temp_dir().join(format!("leap-stream-simp-bytes-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p1 = dir.join("simp-1.bin");
+        let p2 = dir.join("simp-2.bin");
+
+        let (set_flat_only, set_merged, set_added_only) = (Name(3), Name(7), Name(11));
+        let mk = |origin, proof, inv, prio, post, keys: Vec<Key>, module| SimpThm {
+            origin: Name(origin), inv, proof: Name(proof), prio, post, perm: false, rfl: false, scope: None, keys, module,
+        };
+        let mut info = Info::default();
+        let add = |info: &mut Info, set: Name, t: SimpThm| {
+            let simp_sets = info.simp_sets.clone();
+            let flat = simp_sets.get(&set);
+            info.update_simp_set(set, None, t, |s, t| s.add_thm(flat, t));
+        };
+
+        // Round 1: populate set_flat_only and set_merged (with >= INDEX_MIN children to trigger hash tables).
+        add(&mut info, set_flat_only, mk(50, 500, false, 1000, true, vec![Key::Const(Name(50), 0)], 1));
+        for i in 0..24 {
+            add(&mut info, set_merged, mk(100 + i, 200 + i, false, 1000, i % 2 == 0, vec![Key::Const(Name(1000 + i), 1), Key::Star], 1));
+        }
+        // Two chains in flat: one will stay unextended (proof 200), one will be extended (proof 201).
+        add(&mut info, set_merged, mk(300, 200, false, 900, true, vec![Key::Const(Name(1000), 1), Key::Star], 2));
+        add(&mut info, set_merged, mk(301, 201, false, 900, false, vec![Key::Const(Name(1001), 1), Key::Star], 2));
+        // Forward+backward events on origin 105 (flat-only event) and 106 (will be overridden in round 2).
+        add(&mut info, set_merged, mk(105, 405, true, 1000, true, vec![Key::Star, Key::Lit(5)], 2));
+        add(&mut info, set_merged, mk(106, 406, true, 1000, true, vec![Key::Star, Key::Lit(6)], 2));
+        info.update_simp_set(set_merged, None, UnfoldEntry { name: Name(700), scope: None, module: 1, erase: false }, |s, u| s.unfold.push_back(u));
+        info.update_simp_set(set_merged, None, (vec![Name(701)], 1), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(702), Name(703)], 2), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(711)], 2), |s, e| s.unfold_thms.entry(Name(710)).or_default().push(e));
+
+        let expected1 = ref_save_merged_bytes(None, &info.simp_data, 77);
+        SimpSets::save_merged(None, &info.simp_data, &p1, 77).unwrap();
+        assert_eq!(std::fs::read(&p1).unwrap(), expected1);
+        info.simp_sets = SimpSets::map(&p1, 77).into();
+        info.simp_data = Default::default();
+
+        // Round 2: extend chain 201, add new chain, interleave origins/unfold_thms/events, and create set_added_only.
+        add(&mut info, set_merged, mk(302, 201, false, 800, false, vec![Key::Const(Name(1001), 1), Key::Star], 3));
+        add(&mut info, set_merged, mk(40, 900, false, 1000, true, vec![Key::Const(Name(1040), 1), Key::Star], 3));
+        add(&mut info, set_merged, mk(41, 900, false, 850, true, vec![Key::Const(Name(1040), 1), Key::Star], 4));
+        add(&mut info, set_merged, mk(106, 416, false, 1000, true, vec![Key::Star, Key::Lit(6)], 4));
+        add(&mut info, set_merged, mk(104, 414, true, 1000, true, vec![Key::Star, Key::Lit(4)], 4));
+        info.update_simp_set(set_merged, None, UnfoldEntry { name: Name(705), scope: Some(Name(9)), module: 3, erase: false }, |s, u| s.unfold.push_back(u));
+        info.update_simp_set(set_merged, None, (vec![Name(691)], 3), |s, e| s.unfold_thms.entry(Name(690)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(704)], 3), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(721)], 4), |s, e| s.unfold_thms.entry(Name(720)).or_default().push(e));
+        add(&mut info, set_added_only, mk(800, 801, false, 1000, false, vec![Key::Const(Name(800), 0)], 4));
+
+        let expected2 = ref_save_merged_bytes(Some(&info.simp_sets), &info.simp_data, 77);
+        SimpSets::save_merged(Some(&info.simp_sets), &info.simp_data, &p2, 77).unwrap();
+        assert_eq!(std::fs::read(&p2).unwrap(), expected2);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -841,6 +1163,7 @@ impl Clone for Info {
             simprocs: self.simprocs.clone(),
             red: self.red.clone(),
             instances: self.instances.clone(),
+            instance_records: self.instance_records,
             inst_keys: self.inst_keys.clone(),
             added: self.added.clone(),
             namespace_heads: self.namespace_heads.clone(),
@@ -848,6 +1171,8 @@ impl Clone for Info {
             namespace_indexed: self.namespace_indexed,
             source_order: self.source_order.clone(),
             inst_trie: self.inst_trie.clone(),
+            inst_base: self.inst_base.clone(),
+            loaded_inst_keys: self.loaded_inst_keys.clone(),
             inst_view: self.inst_view.clone(),
             inst_private: self.inst_private.clone(),
             scoped_instances: self.scoped_instances.clone(),

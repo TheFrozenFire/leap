@@ -128,6 +128,22 @@ for i in items:
 stopped = None
 
 
+def item_part(item):
+    """The probe.sh part whose results hold item."""
+    kind, rest = item.split(' ', 1)
+    if kind == 'verification':
+        return f'verification-{rest.split(" ", 1)[0]}'
+    if kind in ('term', 'rc-check', 'rc-check-interp', 'heap-check', 'interp', 'leap-build', 'selfhost'):
+        return kind
+    if kind == 'fixture':
+        return 'fixtures'
+    if kind in PROJECT_METRIC:
+        return f'full-pss-{rest}'
+    if kind in PERFORMANCE_ITEMS:
+        return f'perf-{rest}'
+    return f'files-{rest.split(" ", 1)[0]}'
+
+
 def spec(group):
     """probe.sh's part arguments for the items."""
     parts, modules, measurements, full, tests = set(), {}, set(), set(), set()
@@ -187,7 +203,11 @@ def probe(commit, group, slot):
     if r.returncode != 0:
         raise RuntimeError(f'probe.sh {commit[:12]} failed: {r.stderr[-2000:]}')
     ok = passes(d)[0]
-    bad = {i for i in group if i not in performance and i not in ok}
+    # A part whose run lost its connection or timed out (probe.sh's lost-parts.txt) observed nothing: its items are
+    # unknown, not failing.
+    lost = set((d / 'lost-parts.txt').read_text().split()) if (d / 'lost-parts.txt').is_file() else set()
+    unobserved = {i for i in group if item_part(i) in lost}
+    bad = {i for i in group if i not in performance and i not in ok and i not in unobserved}
     changes = {}
     if performance:
         costs = stock_costs(repo, prev, commit)
@@ -197,7 +217,7 @@ def probe(commit, group, slot):
         changes.update((c.item, c) for c in full_changes(d / 'reference', d, full, costs))
         measured.update(((commit, i), c) for i, c in changes.items())
         bad.update(i for i in performance & changes.keys() if slowed(commit, i))
-    return bad, True, performance - changes.keys()
+    return bad, True, (performance - changes.keys()) | unobserved
 
 
 known = {}  # commit: ({item: True for failure, False for pass, None without a measurement}, whether it built)
@@ -235,6 +255,9 @@ def bisect(candidates, group):
     the branches they bring in are bisected at once. A failure at a commit narrows an item's candidates to that commit's
     ancestry, a pass removes it; a commit that does not build, or where the item's result is unknown, says nothing."""
     global stopped
+    # A range of one commit: the endpoints' probes (the items fail at the head, pass at prev) already name it.
+    if len(candidates) == 1:
+        return {candidates[0]: sorted(group)}
     ancestry = {c: set(git('rev-list', c, f'^{prev}').split()) for c in candidates}
     states = [(frozenset(candidates), sorted(group))]
     found = {}
@@ -314,6 +337,9 @@ elif commits and reps:
     ends = run_round([(commits[-1], reps), (prev, reps)])
     failing = ends[commits[-1]][0]
     missing = ends[commits[-1]][2] | ends[prev][2]
+    # A head that did not build (or whose exporter the probed data refuses) observed nothing.
+    if not ends[commits[-1]][1]:
+        missing |= set(reps)
     if missing:
         unresolved.append((commits, sorted(missing)))
     unreproduced = sorted(set(reps) - failing - missing)

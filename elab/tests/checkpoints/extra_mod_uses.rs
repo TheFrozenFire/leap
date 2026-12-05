@@ -247,3 +247,53 @@ fn extra_mod_uses_of_dotted_meta_tactic() {
         ("CompPoly", include_str!("../fixtures/extra_mod_uses_dotted_meta_tactic_use.lean")),
     ]);
 }
+
+/// The extra module uses stock records for the kernel proof's tactic shapes (`Proof.Reader.FastPaths`): imported
+/// macros whose `first` alternatives run an imported tactic elaborator and fall back to `dsimp!`, whose macro is a
+/// hygienically named `meta` declaration of `Init.Meta`, recorded when Lean's handler search expands it.
+#[test]
+fn extra_mod_uses_of_tactic_shapes() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/extra_mod_uses_tactic_macro.lean")),
+        ("CompPoly", include_str!("../fixtures/extra_mod_uses_tactic_shapes.lean")),
+    ]);
+}
+
+/// SplitIf's simprocs that an equation proof applies inside its realization record no extra module use: the
+/// realization keeps them (`Kernel.Model.BigUint`'s `rw [digits]`).
+#[test]
+fn extra_mod_uses_of_an_equation_proof_s_split_if_stay_in_its_realization() {
+    check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_equation_simp_if.lean"))]);
+}
+
+/// Lean code that elaborates a lemma through `evalTactic` inside a well-founded definition's `decreasing_by` records
+/// the lemma's module as an extra module use (Strata's `term_by_mem` in `EliminateExceptions`).
+#[test]
+fn extra_mod_uses_of_a_lemma_lean_code_elaborates_in_decreasing_by() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/extra_mod_uses_eval_tactic_def.lean")),
+        ("CompPoly", include_str!("../fixtures/extra_mod_uses_eval_tactic_use.lean")),
+    ]);
+}
+
+/// Mutual well-founded definitions whose `decreasing_by` uses simp lemmas behind `try`, and a `match _h :` one, record
+/// the extra module uses of those lemmas' modules (Strata's `EliminateExceptions`).
+#[test]
+fn extra_mod_uses_of_simp_lemmas_in_mutual_decreasing_by() {
+    check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_mutual_wf.lean"))]);
+}
+
+/// The condition of an `if` around a recursive call is in the termination goal's context: `simp_all` there rewrites it,
+/// and its lemmas' modules are recorded as extra uses (Strata's `EliminateExceptions.lowerStmts`).
+#[test]
+fn extra_mod_uses_of_simp_lemmas_on_an_if_condition_in_decreasing_by() {
+    check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_wf_if_condition.lean"))]);
+}
+
+/// A `let` bound by a nested action before a `match` whose or-pattern arm holds an `if` around a recursive call and
+/// whose default arm makes the same call (Strata's `EliminateExceptions.lowerStmts`): each arm's termination goal keeps
+/// its own context, so the `if` arm's condition stays for `simp_all`, and its lemmas' modules are recorded as stock does.
+#[test]
+fn extra_mod_uses_of_simp_lemmas_in_match_arms_of_decreasing_by() {
+    check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_wf_match_arms.lean"))]);
+}

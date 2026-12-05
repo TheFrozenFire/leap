@@ -1769,6 +1769,14 @@ def elabSimpConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (kind : 
     let config ← run.run { elaborator := ``Tactic.evalSimp, recover } |>.run' { goals }
     return (config.config, config.userConfig)
 
+/-- `norm_cast`'s configuration `cfg` (its `optConfig`) as Lean's `elabNormCastConfig` elaborates it: the simp
+configuration its `derive` runs its passes with (`NormCastConfig.toConfig`). -/
+def elabNormCastConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) : IO (Out Simp.Config) :=
+  runFrame s do
+    let run := Tactic.NormCast.elabNormCastConfig cfg
+    let config ← run.run { elaborator := ``Tactic.NormCast.evalNormCast0, recover } |>.run' { goals }
+    return config.toConfig
+
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/
 def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) : IO (Out Expr) :=
@@ -2557,7 +2565,7 @@ def runEraseAttribute (s : FrameSpec) (attrName decl : Name) (stx : Syntax) :
 `moduleData` in turn, into a map made with room for all of them, a constant imported again replaced or kept as
 `subsumesInfo` decides. -/
 def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name ConstantInfo := Id.run do
-  let numConsts := moduleData.foldl (init := 0) fun n data => n + data.constants.size
+  let numConsts := moduleData.foldl (init := 0) fun n data => n + data.constNames.size
   let mut map : Std.HashMap Name ConstantInfo := Std.HashMap.emptyWithCapacity (capacity := numConsts)
   for data in moduleData do
     for cname in data.constNames, cinfo in data.constants do
@@ -2583,7 +2591,7 @@ def moduleDataOrder (names : Array Name) («private» : Bool) : Array Name :=
 its IR has (`extraConstNames`, `extra` at the module's position), the first module of a name keeping it, into a map
 made with room for all of them. -/
 def importedConst2ModIdx (moduleData : Array ModuleData) (extra : Array (Array Name)) : Std.HashMap Name ModuleIdx := Id.run do
-  let numPrivateConsts := moduleData.foldl (init := 0) fun n data => n + data.constants.size
+  let numPrivateConsts := moduleData.foldl (init := 0) fun n data => n + data.constNames.size
   let numExtraConsts := extra.foldl (init := 0) fun n names => n + names.size
   let mut map : Std.HashMap Name ModuleIdx := Std.HashMap.emptyWithCapacity (capacity := numPrivateConsts + numExtraConsts)
   for h : modIdx in [:moduleData.size] do
@@ -2892,7 +2900,8 @@ def decodedExtensions : IO (Array Name) := do
     #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, reducibilityCoreExt.name,
       reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name, auxParentProjInfoExt.name,
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
-      sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
+      sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, Meta.completionBlackListExt.name,
+      classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
@@ -3193,6 +3202,7 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 10 => matchPatternAttr.ext.name
     | 11 => Elab.Term.elabWithoutExpectedTypeAttr.ext.name
     | 13 => Meta.coeDeclAttr.ext.name
+    | 14 => Meta.completionBlackListExt.name
     | _ => Meta.recExt.name
   return #[recordEntry ext n]
 
@@ -3334,7 +3344,7 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, WF.eqnInfoExt.name, PartialFixpoint.eqnInfoExt.name, declRangeExt.name,
+      Meta.completionBlackListExt.name, Structural.eqnInfoExt.name, WF.eqnInfoExt.name, PartialFixpoint.eqnInfoExt.name, declRangeExt.name,
       indirectModUseExt.name, extraModUses.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
@@ -3640,7 +3650,8 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
         unless old.contains n do
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext.name n])
   for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive"),
-      (auxRecExt.name, "auxRecursor"), (Meta.matcherLikeExt.name, "matcherLike")] do
+      (auxRecExt.name, "auxRecursor"), (Meta.matcherLikeExt.name, "matcherLike"),
+      (Meta.completionBlackListExt.name, "completionBlackList")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do
@@ -3733,11 +3744,13 @@ sets'), with the entries `recent` of the records logged since the command began 
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
 unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry)
-    (isFileBuild : Bool) : IO (Array String) := do
+    (isFileBuild : Bool) (compare : Array Nat) : IO (Array String) := do
   let sets ← simpSets
   let changed := changed.filter fun n => !sets.any (·.2.ext.name == n) && !(isFileBuild && n == extraModUses.name)
   let mut out := (← newRecords env₀ env changed recent held).map (·.1)
+  -- Only the sets the engine found the two environments may read differently: reading a set's state builds it.
   for (attr, ext) in sets do
+    unless compare.contains ext.ext.toEnvExtension.idx do continue
     let s₀ := ext.getState env₀
     let s := ext.getState env
     if ptrAddrUnsafe s == ptrAddrUnsafe s₀ then continue
@@ -3767,9 +3780,10 @@ def reducibilityScopeChanges (base caller : Environment) : Array (Name × Reduci
 /-- The records of the entries Lean code added to the simp sets of `env` beyond `env₀` as local ones
 (`ScopedEnvExtension.addLocalEntry`, an attribute applied `local`): what the innermost scope's state has beyond `env₀`'s
 that the module entries `env` added (`newEntries`) do not hold. -/
-unsafe def localSimpRecords (env₀ env : Environment) : IO (Array String) := do
+unsafe def localSimpRecords (env₀ env : Environment) (compare : Array Nat) : IO (Array String) := do
   let mut out := #[]
   for (attr, ext) in ← simpSets do
+    unless compare.contains ext.ext.toEnvExtension.idx do continue
     let s₀ := ext.getState env₀
     let s := ext.getState env
     if ptrAddrUnsafe s == ptrAddrUnsafe s₀ then continue
@@ -4327,6 +4341,31 @@ unsafe def runMainModuleInits (env : Environment) (opts : Options) : IO Unit := 
 def irUses (env : Environment) (d : IR.Decl) : Array Name :=
   IR.collectUsedDecls env [d]
 
+/-- The interface of the IR declaration `d` a call of it is made against: its parameters' IR types, `@& ` before a
+borrowed one's, and its result's, as `IRType.toString` writes them. -/
+def irSig (d : IR.Decl) : String :=
+  let ps := d.params.toList.map fun p => (if p.borrow then "@& " else "") ++ toString p.ty
+  s!"({", ".intercalate ps}) → {d.resultType}"
+
+/-- When the body of the IR declaration `d` applies its reduced-arity form (`d.name ++ `_redArg`, of which
+`reduceArity` leaves `d` the wrapper: of a hygienic name, `_redArg` before its macro scopes), the positions of the
+parameters it passes it (`◾` for an irrelevant argument, `?` for another variable). -/
+partial def irVia (d : IR.Decl) : Option String :=
+  match d with
+  | .fdecl (xs := xs) (body := b) .. =>
+    (reduced (d.name ++ `_redArg) b).map fun ys =>
+      let at_ : IR.Arg → String
+        | .var x => (xs.findIdx? (·.x == x)).map toString |>.getD "?"
+        | .erased => "◾"
+      s!"({", ".intercalate (ys.toList.map at_)})"
+  | .extern .. => none
+where
+  reduced (r : Name) : IR.FnBody → Option (Array IR.Arg)
+    | .vdecl _ _ (.fap c ys) b => if c == r then some ys else reduced r b
+    | .jdecl _ _ v b => reduced r v <|> reduced r b
+    | .case _ _ _ alts => alts.findSome? (reduced r ·.body)
+    | b => if b.isTerminal then none else reduced r b.body
+
 /-- The IR function body `b` with the functions it calls and partially applies renamed by `r`. -/
 partial def renameIRBody (r : Name → Name) : IR.FnBody → IR.FnBody
   | .vdecl x ty (.fap c ys) b => .vdecl x ty (.fap (r c) ys) (renameIRBody r b)
@@ -4440,8 +4479,8 @@ def dotTermCompletion (stx : Syntax) (lctx : LocalContext) (expr : Expr) (expect
 def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
   .ofCompletionInfo (.dotId stx name lctx expectedType?)
 
-def idCompletion (stx : Syntax) (id : Name) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
-  .ofCompletionInfo (.id stx id (danglingDot := false) lctx expectedType?)
+def idCompletion (stx : Syntax) (id : Name) (danglingDot : Bool) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
+  .ofCompletionInfo (.id stx id danglingDot lctx expectedType?)
 
 def endSectionCompletion (stx : Syntax) (id? : Option Name) (danglingDot : Bool) (scopeNames : Array String) : Elab.Info :=
   .ofCompletionInfo (.endSection stx id? danglingDot scopeNames.toList)
@@ -5161,6 +5200,46 @@ unsafe def stockEntries (α : Type) (d : ModuleData) (ext : Name) : Array α :=
   | some (_, es) => es.map fun e => unsafeCast e
   | none => #[]
 
+/-- The constants and functions LCNF code `code` names, into `s` (as `LCNF.Visibility`'s `collectUsedDecls`). -/
+partial def lcnfUses (code : Compiler.LCNF.Code pu) (s : NameSet) : NameSet :=
+  match code with
+  | .let decl k => lcnfUses k <| match decl.value with
+    | .const n .. | .fap n .. | .pap n .. => s.insert n
+    | _ => s
+  | .jp decl k | .fun decl k _ => lcnfUses decl.value <| lcnfUses k s
+  | .cases c => c.alts.foldl (init := s) fun s alt =>
+    match alt with
+    | .default k | .alt _ _ k _ | .ctorAlt _ k _ => lcnfUses k s
+  | _ => s
+
+/-- The constants and functions a stock module's compiler data names, which leap's compiler takes when it compiles an
+importer: first those of the LCNF bodies it exports (`baseExt`'s and `monoExt`'s entries), which an importer inlines,
+and its specialisations (`specCacheExt`'s entries' names); then the constants of its specialisation cache's keys, which
+an importer's specialisation matches its own against (`ToExpr`'s encoding, whose markers, `cases` and the like, are no
+declarations). `d` is its private part's data. -/
+unsafe def stockCompilerUses (d : ModuleData) : Array Name × Array Name := Id.run do
+  let mut uses : NameSet := {}
+  let mut keys : NameSet := {}
+  for ext in [`Lean.Compiler.LCNF.baseExt, `Lean.Compiler.LCNF.monoExt] do
+    for decl in stockEntries (Compiler.LCNF.Decl .pure) d ext do
+      if let .code c := decl.value then uses := lcnfUses c uses
+  for e in stockEntries Compiler.LCNF.Specialize.CacheEntry d `Lean.Compiler.LCNF.Specialize.specCacheExt do
+    uses := uses.insert e.declName
+    keys := e.key.getUsedConstants.foldl (·.insert ·) keys
+  return (uses.toArray, keys.toArray)
+
+/-- The names of the IR declarations of a stock module's IR data `d` (`declMapExt`'s entries). -/
+unsafe def irNames (d : ModuleData) : Array Name :=
+  (stockEntries IR.Decl d `Lean.IR.declMapExt).map (·.name)
+
+/-- Of each function of `names`, the interface ([`irSig`]) and reduced-arity positions ([`irVia`]) of its declaration
+in a stock module's IR data `d`, whose `declMapExt` entries are sorted by name; none when it has none. -/
+unsafe def irHeadsAt (d : ModuleData) (names : Array Name) : Array (Option (String × Option String)) :=
+  let decls := stockEntries IR.Decl d `Lean.IR.declMapExt
+  names.map fun n =>
+    (decls.binSearch (IR.Decl.extern n #[] default default) (fun a b => Name.quickLt a.name b.name)).map fun d =>
+      (irSig d, irVia d)
+
 /-- A module known from its stock `.olean`: the lane's environment, and the module's data at the private level, which
 an environment that imports it outside the module system holds, and its constants' names. -/
 structure StockModule where
@@ -5292,6 +5371,7 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
   if m.tagged auxRecExt.name n || n == ``Eq.ndrec || n == ``Eq.ndrec_symm || n == ``Eq.ndrecOn then
     emit [("auxRecursor", j)]
   if m.tagged Meta.matcherLikeExt.name n then emit [("matcherLike", j)]
+  if m.tagged Meta.completionBlackListExt.name n then emit [("completionBlackList", j)]
   if m.tagged `Lean.metaExt n then emit [("meta", j)]
   if m.tagged noncomputableExt.name n then emit [("noncomputable", j)]
   if m.tagged matchPatternAttr.ext.name n then emit [("matchPattern", j)]

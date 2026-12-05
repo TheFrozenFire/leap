@@ -59,6 +59,9 @@ for p in "${projects[@]}"; do
   cmp "$stage/$p/modules/modules.txt" "$stage/$p/snap/modules.txt"
   cmp "$stage/$p/modules/imports.txt" "$stage/$p/snap/imports.txt"
   live_modules=$(modules "$p")
+  # Stock's messages beside Mathlib's module exports (messages.jsonl, which the cold builds' stock reference reads) are
+  # not the exporter's: they go along into the exchanged directory.
+  [ ! -e "$live_modules/messages.jsonl" ] || [ -e "$stage/$p/modules/messages.jsonl" ] || cp -a "$live_modules/messages.jsonl" "$stage/$p/modules/"
   cmp "$stage/$p/meta/modules.txt" "$stage/$p/modules/modules.txt"
   pairs+=("$stage/$p/modules" "$live_modules" "$stage/$p/meta" "${live_modules%/*}/meta" "$stage/$p/snap" "$s/snap/$p")
 done

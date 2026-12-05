@@ -1199,7 +1199,11 @@ impl<C: Core> Elab<C> {
                 return me.throw_msg(crate::md!["constant `", MsgData::Name(name), "` is not structurally or well-founded recursive"]);
             };
             let induct = me.fun_ind_name(name, "induct", unfolding);
-            me.realize_const(name, induct, |me| me.derive_induction_realize(unfolding, &info))?;
+            // Each of Lean's realizations here (`unpackMutualInduction`, `deriveInductionStructural`,
+            // `projectMutualInduct`) is for the clique's first function, whose realization context, enabled last
+            // (`addPreDefAttributes`), sees the other functions' and the unary function's.
+            let (RecEqnInfo::Structural { decl_names, .. } | RecEqnInfo::Wf { decl_names, .. }) = &*info;
+            me.realize_const(decl_names[0], induct, |me| me.derive_induction_realize(unfolding, &info))?;
             Ok(induct)
         })
     }
@@ -1246,7 +1250,8 @@ impl<C: Core> Elab<C> {
             })?;
             let t = self.m.infer(value)?;
             let t = self.m.let_to_have(t)?;
-            self.add_realized_const(name, Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
+            // `realizeConst names[0]! inductName`: every projection is the first function's realization.
+            self.add_realized_const(names[0], Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         }
         Ok(())
     }

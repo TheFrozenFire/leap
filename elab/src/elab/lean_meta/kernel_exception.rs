@@ -177,7 +177,11 @@ fn read<C: Core>(rt: &mut Rt<H<C>>, rep: &Report) -> Read {
         Exception::TypeExpected { expr } => (6, None, vec![term(*expr)], ""),
         Exception::LetTypeMismatch { name, given_type, expected_type } => (7, Some(*name), vec![term(*given_type), term(*expected_type)], ""),
         Exception::ExprTypeMismatch { expr, expected_type } => (8, None, vec![term(*expr), term(*expected_type)], ""),
-        Exception::AppTypeMismatch { app, fn_type, arg_type } => (9, None, vec![term(*app), term(*fn_type), term(*arg_type)], ""),
+        Exception::AppTypeMismatch { app, fn_type, arg_type } => {
+            let (app, fn_type, arg_type) = (term(*app), term(*fn_type), term(*arg_type));
+            let (fn_type, arg_type) = app_mismatch_types(&mut e.m, app, fn_type, arg_type);
+            (9, None, vec![app, fn_type, arg_type], "")
+        }
         Exception::InvalidProj { proj } => (10, None, vec![term(*proj)], ""),
         Exception::ThmTypeIsNotProp { name, ty } => (11, Some(*name), vec![term(*ty)], ""),
         Exception::Other(m) => (12, None, vec![], m.as_str()),
@@ -201,6 +205,43 @@ fn read<C: Core>(rt: &mut Rt<H<C>>, rep: &Report) -> Read {
     Read { kind, name, exprs, msg: msg.to_string(), saved, aux, provisional }
 }
 
+/// The types of an application type mismatch with their binders named: the kernel's terms keep no binder names or
+/// kinds where it instantiated a declaration's type, which `inferType` and `ensurePi` (`whnf`) of the function and
+/// the argument give back. Each is the inferred one where that is the kernel's up to binder names and kinds.
+fn app_mismatch_types(m: &mut impl Core, app: Expr, fn_type: Expr, arg_type: Expr) -> (Expr, Expr) {
+    let E::App(f, a) = m.st_ref().get(app) else { return (fn_type, arg_type) };
+    (named_type(m, f, fn_type, true), named_type(m, a, arg_type, false))
+}
+
+/// `x`'s inferred type (`ensurePi`'d for a function) where it is `kernel` up to binder names and kinds, else `kernel`.
+fn named_type(m: &mut impl Core, x: Expr, kernel: Expr, ensure_pi: bool) -> Expr {
+    let Ok(t) = m.infer(x) else { return kernel };
+    let t = m.instantiate_mvars(t);
+    let t = if ensure_pi && !matches!(m.st_ref().get(t), E::Pi(..)) { m.whnf(t).unwrap_or(t) } else { t };
+    if same_up_to_binders(m, t, kernel) { t } else { kernel }
+}
+
+/// `a` and `b` equal apart from their binders' names and kinds.
+fn same_up_to_binders(m: &impl Core, a: Expr, b: Expr) -> bool {
+    let st = m.st_ref();
+    let mut todo = vec![(a, b)];
+    while let Some((a, b)) = todo.pop() {
+        if a == b {
+            continue;
+        }
+        match (st.get(a), st.get(b)) {
+            (E::App(f, x), E::App(g, y)) => todo.extend([(f, g), (x, y)]),
+            (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => todo.extend([(t, u), (x, y)]),
+            (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => todo.extend([(t, u), (v, w), (x, y)]),
+            (E::MData(_, x), _) => todo.push((x, b)),
+            (_, E::MData(_, y)) => todo.push((a, y)),
+            (E::Proj(s, i, x), E::Proj(t, j, y)) if s == t && i == j => todo.push((x, y)),
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// Drop what `read` added and restore the local context.
 fn release<C: Core>(rt: &mut Rt<H<C>>, r: Read) {
     rt.elab().m.set_lctx(r.saved);
@@ -212,24 +253,47 @@ fn release<C: Core>(rt: &mut Rt<H<C>>, r: Read) {
     }
 }
 
-/// Log the kernel exception `rep` at the command `a[0]` (with the command context and state reference `a[1]`,
-/// `a[2]`, borrowed): Lean's message of it, its terms in the local context of its locals.
-pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64> {
+/// Log the kernel exception `rep` at the command `stx` with the command context `cctx` and state reference `csref`:
+/// Lean's message of it, its terms in the local context of its locals.
+pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean_rt::views::Syntax>, cctx: Ref<'_, lean_rt::views::CommandContext>,
+    csref: Ref<'_, lean_rt::view::StRef<lean_rt::views::CommandState>>, rep: &Report,
+) -> R<Obj<lean_rt::view::IoResult<Any>>> {
     let r = read(rt, rep);
     let lctx_native = rt.elab().m.lctx();
-    let lctx = env::State(state::lean_lctx(rt, lctx_native)?.into_raw());
-    let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
-    let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
-    // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
-    let env_root = env::checked_environment(rt)?;
-    let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
-    let msg = env::State(mk_string(&r.msg));
-    let kind = r.kind;
-    rt.elab().m.set_lctx(r.saved);
-    let f = rt.host.fns.log_kernel_exception;
-    let out = rt.call_borrowing(f, &[a[0], env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, a[1], a[2], bx(0) as u64]);
+    let out = (|| {
+        let lctx = state::lean_lctx(rt, lctx_native)?;
+        let exprs: Vec<_> = r.exprs.iter().map(|&x| handles::term(&mut rt.host, x)).collect();
+        let names: Vec<_> = r.name.iter().map(|&n| syntax::lean_name_owned(&mut rt.host, n)).collect();
+        // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
+        let env_root = env::checked_environment(rt)?;
+        let (exprs, names) = (Obj::array_of(exprs.into_iter()), Obj::array_of(names.into_iter()));
+        let kind = Obj::<lean_rt::view::Nat>::small(r.kind);
+        rt.elab().m.set_lctx(r.saved);
+        lean_rt::calls::log_kernel_exception(rt, stx, env_root.into_obj(), lctx, kind.borrow(), names.borrow(), exprs.borrow(),
+            Obj::string_of(&r.msg), cctx, csref, lean_rt::typed::Erased)
+    })();
     release(rt, r);
     out
+}
+
+/// `Leap.kernelException`: the kernel's exception of `kind` with its names, terms and message, in the Lean local
+/// context `lctx` and the kernel's view of the environment `env_root` (as stock's exception carries
+/// `Environment.checked`), owned.
+fn lean_exception<C: Core>(
+    rt: &mut Rt<H<C>>, env_root: env::State, lctx: Obj<lean_rt::views::LocalContext>, kind: usize,
+    names: Vec<Obj<lean_rt::views::Name>>, exprs: Vec<Obj<lean_rt::views::Expr>>, msg: &str,
+) -> R<O> {
+    let (names, exprs) = (Obj::array_of(names.into_iter()), Obj::array_of(exprs.into_iter()));
+    let kind = Obj::<lean_rt::view::Nat>::small(kind);
+    let ex = lean_rt::calls::kernel_exception(rt, env_root.into_obj(), lctx, kind.borrow(), names.borrow(), exprs.borrow(), Obj::string_of(msg))?;
+    Ok(ex.into_raw())
+}
+
+/// `Leap.kernelError` of the kernel exception `ex` (owned) under the options `opts` (borrowed).
+fn lean_error<C: Core>(rt: &mut Rt<H<C>>, ex: O, opts: O) -> R<Obj> {
+    // SAFETY: an exception `lean_exception` gave, owned, and the caller's `Options`, borrowed for the call.
+    let (ex, opts) = unsafe { (Obj::from_raw(ex), Ref::from_raw(opts).cast::<lean_rt::views::Options>().to_owned()) };
+    lean_rt::calls::kernel_error(rt, ex, opts)
 }
 
 /// The Lean `Kernel.Exception` of `rep` (`Leap.kernelException`), or of the kernel's message `text` when it has no
@@ -237,22 +301,17 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
 pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str) -> R<O> {
     // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
     let env_root = env::checked_environment(rt)?;
-    let f = super::fun(rt, "Leap.kernelException");
     let Some(rep) = rep else {
-        let lctx = env::State(state::lean_lctx(rt, crate::meta::Ctx::default())?.into_raw());
-        let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&[])), env::State(lean_rt::prims::array::mk_array(&[])));
-        let msg = env::State(mk_string(text));
-        return rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(12) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O);
+        let lctx = state::lean_lctx(rt, crate::meta::Ctx::default())?;
+        return lean_exception(rt, env_root, lctx, 12, Vec::new(), Vec::new(), text);
     };
     let r = read(rt, rep);
     let out = (|| {
         let lctx_native = rt.elab().m.lctx();
-        let lctx = env::State(state::lean_lctx(rt, lctx_native)?.into_raw());
-        let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
-        let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
-        let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
-        let msg = env::State(mk_string(&r.msg));
-        rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(r.kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O)
+        let lctx = state::lean_lctx(rt, lctx_native)?;
+        let exprs = r.exprs.iter().map(|&x| handles::term(&mut rt.host, x)).collect();
+        let names = r.name.into_iter().map(|n| syntax::lean_name_owned(&mut rt.host, n)).collect();
+        lean_exception(rt, env_root, lctx, r.kind, names, exprs, &r.msg)
     })();
     release(rt, r);
     out
@@ -263,12 +322,9 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
 pub(super) fn invalid_projection<C: Core>(rt: &mut Rt<H<C>>, lctx: O, proj: O) -> R<O> {
     // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
     let env_root = env::checked_environment(rt)?;
-    let f = super::fun(rt, "Leap.kernelException");
-    inc(proj);
-    let exprs = env::State(lean_rt::prims::array::mk_array(&[proj]));
-    let names = env::State(lean_rt::prims::array::mk_array(&[]));
-    let msg = env::State(mk_string(""));
-    rt.call_borrowing(f, &[env_root.0 as u64, lctx as u64, bx(10) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O)
+    // SAFETY: the caller's local context and projection, borrowed for the call.
+    let (lctx, proj) = unsafe { (Ref::from_raw(lctx).cast().to_owned(), Ref::from_raw(proj).cast().to_owned()) };
+    lean_exception(rt, env_root, lctx, 10, Vec::new(), vec![proj], "")
 }
 
 /// The kernel's exception for a declaration `name` whose term `e` has metavariables (`declHasMVars`, `kind` 3) or free
@@ -276,28 +332,22 @@ pub(super) fn invalid_projection<C: Core>(rt: &mut Rt<H<C>>, lctx: O, proj: O) -
 pub(super) fn decl_term_exception<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr) -> R<O> {
     // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
     let env_root = env::checked_environment(rt)?;
-    let f = super::fun(rt, "Leap.kernelException");
     let lctx_native = rt.elab().m.lctx();
-    let lctx = env::State(state::lean_lctx(rt, lctx_native)?.into_raw());
-    let exprs = env::State(lean_rt::prims::array::mk_array(&[handles::expr(&mut rt.host, e).into_raw()]));
-    let names = env::State(lean_rt::prims::array::mk_array(&[syntax::lean_name(&mut rt.host, name)]));
-    let msg = env::State(mk_string(""));
-    rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O)
+    let lctx = state::lean_lctx(rt, lctx_native)?;
+    let (term, name) = (handles::term(&mut rt.host, e), syntax::lean_name_owned(&mut rt.host, name));
+    lean_exception(rt, env_root, lctx, kind, vec![name], vec![term], "")
 }
 
 /// The text of the kernel's refusal of `name` for its term `e` (`decl_term_exception`), as `addDecl`'s error prints it
 /// under the options `opts` (borrowed), without its `(kernel) ` lead, which the refusal's report adds.
 pub(super) fn decl_term_text<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr, opts: O) -> R<String> {
     let ex = decl_term_exception(rt, kind, name, e)?;
-    let g = super::fun(rt, "Leap.kernelError");
-    inc(opts);
-    let err = rt.call(g, &[ex as u64, opts as u64])? as O;
-    let s = env::State(rt.call(rt.host.fns.exception_to_string, &[err as u64, bx(0) as u64])? as O);
-    if unsafe { tag(s.0) } != 0 {
+    let err = lean_error(rt, ex, opts)?;
+    let Ok(text) = lean_rt::calls::exception_to_string(rt, err, lean_rt::typed::Erased)?.into_result() else {
         return lean_rt::interp::trap("formatting a kernel exception failed");
-    }
-    let text = unsafe { str_ref(ctor_get(s.0, 0)) }.to_owned();
-    Ok(text.strip_prefix("(kernel) ").unwrap_or(&text).to_owned())
+    };
+    let text = text.borrow().as_str();
+    Ok(text.strip_prefix("(kernel) ").unwrap_or(text).to_owned())
 }
 
 /// The error result of Lean's `addDecl` for a declaration `name` whose term `e` the kernel refuses for its
@@ -305,28 +355,21 @@ pub(super) fn decl_term_text<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name
 /// (borrowed): `throwKernelException`'s error, `Leap.kernelError`.
 pub(super) fn decl_term_error<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr, opts: O) -> R<u64> {
     let ex = decl_term_exception(rt, kind, name, e)?;
-    let g = super::fun(rt, "Leap.kernelError");
-    inc(opts);
-    let err = rt.call(g, &[ex as u64, opts as u64])? as O;
-    unsafe {
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, err);
-        Ok(r as u64)
-    }
+    let err = lean_error(rt, ex, opts)?;
+    Ok(Obj::<lean_rt::view::IoResult<Any>>::error(err).into_raw() as u64)
 }
 
 /// The error result of Lean's `addDecl` for the kernel's refusal `rep` (or its message `text`) under the options
 /// `opts` (borrowed): `throwKernelException`'s error, `Leap.kernelError`.
 pub(super) fn kernel_error<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: O) -> R<u64> {
+    kernel_result::<C, Any>(rt, rep, text, opts).map(|r| r.into_raw() as u64)
+}
+
+/// [`kernel_error`] at the result type `T`.
+pub(super) fn kernel_result<C: Core, T>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: O) -> R<Obj<lean_rt::view::IoResult<T>>> {
     let ex = exception_object(rt, rep, text)?;
-    let f = super::fun(rt, "Leap.kernelError");
-    inc(opts);
-    let e = rt.call(f, &[ex as u64, opts as u64])? as O;
-    unsafe {
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, e);
-        Ok(r as u64)
-    }
+    let err = lean_error(rt, ex, opts)?;
+    Ok(Obj::<lean_rt::view::IoResult<T>>::error(err))
 }
 
 /// Log the kernel's refusal `rep` of a declaration checked after its command, at `reference` (Lean's message of the
@@ -339,15 +382,13 @@ pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, refere
         let lctx_native = rt.elab().m.lctx();
         let out = (|| -> crate::meta::R<()> {
             let env_root = env::checked_environment(rt).map_err(crate::meta::Ex::trap)?;
-            let lctx = env::State(state::lean_lctx(rt, lctx_native).map_err(crate::meta::Ex::trap)?.into_raw());
-            let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
-            let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
-            let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
-            let msg = env::State(mk_string(&r.msg));
-            let kind = r.kind;
+            let lctx = state::lean_lctx(rt, lctx_native).map_err(crate::meta::Ex::trap)?;
+            let exprs: Vec<_> = r.exprs.iter().map(|&x| handles::term(&mut rt.host, x)).collect();
+            let names: Vec<_> = r.name.into_iter().map(|n| syntax::lean_name_owned(&mut rt.host, n)).collect();
+            let (exprs, names) = (Obj::array_of(exprs.into_iter()), Obj::array_of(names.into_iter()));
+            let (msg, kind) = (Obj::string_of(&r.msg), Obj::<lean_rt::view::Nat>::small(r.kind));
             super::messages::run_frame(rt, reference, lctx_native, &r.exprs, |rt, spec| {
-                let f = super::fun(rt, "Leap.nativeKernelMessage");
-                rt.call_borrowing(f, &[spec.raw() as u64, env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+                lean_rt::calls::native_kernel_message(rt, spec, env_root.into_obj(), lctx, kind, names, exprs, msg, lean_rt::typed::Erased)
             }).map(drop)
         })();
         release(rt, r);
@@ -373,7 +414,7 @@ mod tests {
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let spec = env::State(super::super::frame::spec(rt, super::super::frame::FrameIn {
-                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
+                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false,
             }).unwrap().into_raw());
             let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
             let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
@@ -383,7 +424,7 @@ mod tests {
             let core_ref = env::State(unsafe { alloc_cell(REF, state, bx(0)) });
             let references = unsafe { ref_count(core_ctx.0) };
             for _ in 0..3 {
-                super::super::options::with_core(rt, core_ctx.0, core_ref.0, |_| Ok(())).unwrap().unwrap();
+                super::super::options::with_core(rt, super::super::boundary::lent_core_context(core_ctx.0), super::super::boundary::lent_cell(core_ref.0), |_| Ok(())).unwrap().unwrap();
                 assert_eq!(unsafe { ref_count(core_ctx.0) }, references, "an option query must borrow its context");
             }
             let f = super::super::fun(rt, "Leap.FrameSpec.command");
@@ -395,7 +436,7 @@ mod tests {
             let references = unsafe { ref_count(ctx) };
             for _ in 0..3 {
                 let f = super::super::fun(rt, "Leap.parserEntriesCommand._boxed");
-                let closure = super::super::closure(rt, f).unwrap();
+                let closure = super::super::closure(rt, f).unwrap().into_raw();
                 inc(ctx); inc(reference.0);
                 let empty = lean_rt::prims::array::mk_array(&[]);
                 let out = env::State(rt.apply(closure, &[empty, bx(0), ctx, reference.0, bx(0)]).unwrap());
@@ -421,8 +462,10 @@ mod tests {
             let report = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(),
                 locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Other("a kernel error".into()) };
             for _ in 0..3 {
-                let out = env::State(log(rt, &args, &report).unwrap() as O);
-                assert_eq!(unsafe { tag(out.0) }, 0);
+                // SAFETY: the command's context and state reference the test holds.
+                let (cctx, csref) = unsafe { (pair.ref_handle().field(0).cast(), reference.ref_handle().cast()) };
+                let out = log(rt, Obj::<lean_rt::views::Syntax>::missing().borrow(), cctx, csref, &report).unwrap();
+                assert_eq!(out.borrow().tag(), 0);
                 assert_eq!(unsafe { ref_count(reference.0) }, 1, "logging must borrow the command reference");
             }
             drop(reference);

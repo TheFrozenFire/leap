@@ -403,7 +403,39 @@ pub struct SimpCtx {
     pub stats: super::simp_stats::SimpStats,
 }
 
+/// What a run's `Simp.State` caches: its `cache` (with the keys of its terms), `dsimpCache` and `congrCache`.
+#[derive(Default)]
+pub(crate) struct SimpCaches {
+    cache: SimpCache,
+    dsimp_cache: FxHashMap<Expr, Expr>,
+    congr_cache: FxHashMap<Expr, Option<std::rc::Rc<SimpCongrTheorem>>>,
+    alpha_keys: crate::meta::termcache::ShapeKeys<true>,
+}
+
+/// An empty context, which stands in for a run's while the run hands it over (a Lean callback's run).
+impl Default for SimpCtx {
+    fn default() -> SimpCtx {
+        SimpCtx::new(Vec::new(), SimpCfg::default())
+    }
+}
+
 impl SimpCtx {
+    /// The run's caches, which it leaves empty.
+    pub(crate) fn take_caches(&mut self) -> SimpCaches {
+        SimpCaches {
+            cache: std::mem::take(&mut self.cache),
+            dsimp_cache: std::mem::take(&mut self.dsimp_cache),
+            congr_cache: std::mem::take(&mut self.congr_cache),
+            alpha_keys: std::mem::take(&mut self.alpha_keys),
+        }
+    }
+    /// Run with the caches `c` (an earlier run's, of the state it continues).
+    pub(crate) fn set_caches(&mut self, c: SimpCaches) {
+        self.cache = c.cache;
+        self.dsimp_cache = c.dsimp_cache;
+        self.congr_cache = c.congr_cache;
+        self.alpha_keys = c.alpha_keys;
+    }
     /// Lean's `withPreservedCache`: `f` sees the cache, and what it adds leaves when it returns.
     fn with_preserved_cache<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let (map2, stage1) = (self.cache.map2.clone(), self.cache.stage1);
@@ -756,7 +788,7 @@ impl<C: Core> Elab<C> {
         if ctx.caller_zeta.is_none() {
             ctx.caller_zeta = Some(self.m.zeta_delta_config());
         }
-        let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
+        let set = self.simp_zeta_set(ctx);
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
         let old_eta_not_classes = self.m.cfg_mut().eta_not_classes;
         self.m.cfg_mut().eta_not_classes = ctx.cfg.eta_struct == 1;
@@ -1545,9 +1577,12 @@ impl<C: Core> Elab<C> {
         {
             return Ok(SRes::same(v));
         }
-        let st = self.m.infer(s)?;
+        // The motive is built and checked outside `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`).
+        let (on, set) = self.caller_zeta(ctx);
+        let zeta = self.m.enter_zeta_delta(on, set);
+        let st = self.m.infer(s);
         let saved = self.m.lctx();
-        let motive = (|| {
+        let motive = st.and_then(|st| {
             let xn = self.m.n("s");
             let x = self.m.push_local(xn, st, None, BI::Default, false);
             let p = self.m.st().mk(E::Proj(sn, i, x));
@@ -1558,10 +1593,11 @@ impl<C: Core> Elab<C> {
             }
             let eq = self.mk_eq(e, p)?;
             let motive = self.m.mk_lambda(&[x], eq)?;
-            Ok(self.m.is_type_correct(motive).then_some(motive))
-        })();
+            Ok(self.m.is_type_correct(motive).then_some((st, motive)))
+        });
         self.m.set_lctx(saved);
-        let Some(motive) = motive? else { return Ok(SRes::same(self.dsimp(ctx, e)?)) };
+        self.m.exit_zeta_delta(zeta);
+        let Some((st, motive)) = motive? else { return Ok(SRes::same(self.dsimp(ctx, e)?)) };
         let r = self.simp(ctx, s)?;
         let e_new = self.m.st().mk(E::Proj(sn, i, r.expr));
         let Some(h) = r.proof else { return Ok(SRes::same(e_new)) };
@@ -2695,7 +2731,7 @@ impl<C: Core> Elab<C> {
                     let (origin, inv, proof, perm, rfl, erased) = {
                         let s = self.m.simp_set(set).expect("the set");
                         let t = s.thm(i);
-                        (t.origin, t.inv, t.proof, t.perm, t.rfl, s.erased(t.origin, t.inv))
+                        (t.origin, t.inv, t.proof, t.perm, t.rfl, self.with_simp_scope(|scope| s.erased(t.origin, t.inv, scope)))
                     };
                     let backward_only = rfl_only && !rfl;
                     let rfl = self.rfl_or_backward(rfl, false, LocalProof::Const(proof));
@@ -3291,6 +3327,19 @@ impl<C: Core> Elab<C> {
         (on, set)
     }
 
+    /// The `zetaDeltaSet` `simp` and `dsimp` run their steps in (`withSimpContext`'s `withTrackingZetaDeltaSet`): the
+    /// run's let variables, or the caller's set when the run names none. A nested `simp` keeps the let variables its
+    /// caller's arguments name, as one elaborated within another `simp`'s arguments does.
+    fn simp_zeta_set(&self, ctx: &SimpCtx) -> FxHashSet<u32> {
+        if ctx.cfg.zeta_delta {
+            Default::default()
+        } else if ctx.unfold_fvars.is_empty() {
+            ctx.caller_zeta.as_ref().map(|(_, set)| set.clone()).unwrap_or_default()
+        } else {
+            ctx.unfold_fvars.clone()
+        }
+    }
+
     /// `synthesizeInstance` in the caller's `zetaDelta` (`caller_zeta`).
     fn synth_arg(&mut self, ctx: &SimpCtx, x: Expr, ty: Expr) -> R<bool> {
         let (on, set) = self.caller_zeta(ctx);
@@ -3686,6 +3735,7 @@ impl<C: Core> Elab<C> {
         }
         let (a, b) = if reduce { (self.ac_reduce(a)?, self.ac_reduce(b)?) } else { (a, b) };
         // `lpo`'s `checkSystem "Lean.Meta.acLt"`, each step charged the heartbeats Lean's `lpo` step allocates.
+        crate::units::unit(crate::units::Path::Order);
         lean_rt::obj::add_heartbeats(AC_LT_STEP_HEARTBEATS);
         if !self.m.tick() {
             return Err(self.m.limit_error("«Lean.Meta.acLt»"));
@@ -3807,7 +3857,7 @@ impl<C: Core> Elab<C> {
         if ctx.caller_zeta.is_none() {
             ctx.caller_zeta = Some(self.m.zeta_delta_config());
         }
-        let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
+        let set = self.simp_zeta_set(ctx);
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
@@ -4294,17 +4344,18 @@ impl<C: Core> Elab<C> {
     /// starts from `eq_self` and `iff_self`) and the arguments: lemmas (`←` reversed), definitions to
     /// unfold, simp sets, hypotheses (`*`), erasures (`-x`).
     pub(super) fn simp_ctx(&mut self, only: bool, config: &Syntax, args: &Syntax, kind: super::simp_args::SimpKind, goals: &[u32]) -> R<SimpCtx> {
-        Ok(self.mk_simp_context(config, only, args, kind, goals)?.ctx)
+        let simp = self.m.n("simp");
+        Ok(self.mk_simp_context(config, only, args, kind, simp, goals)?.ctx)
     }
 
-    /// Lean's `mkSimpContext`: the base simp set (`@[simp]` unless `only`, which starts from `eq_self` and `iff_self`)
+    /// Lean's `mkSimpContext`: the base simp set (`set` unless `only`, which starts from `eq_self` and `iff_self`)
     /// with the scope's erasures, the arguments (`elabSimpArgs`; `simp_all` erases hypotheses and ignores `*`), and the
     /// Lean simprocs of the call.
-    fn mk_simp_context(&mut self, config: &Syntax, only: bool, args: &Syntax, kind: super::simp_args::SimpKind, goals: &[u32])
-        -> R<super::simp_args::MkSimpContextResult> {
+    pub(super) fn mk_simp_context(&mut self, config: &Syntax, only: bool, args: &Syntax, kind: super::simp_args::SimpKind,
+        set: Name, goals: &[u32]) -> R<super::simp_args::MkSimpContextResult> {
         use super::simp_args::SimpKind;
         let (cfg, user_config) = self.elab_simp_config(config, goals, kind)?;
-        let base = (!only).then(|| self.m.n("simp"));
+        let base = (!only).then_some(set);
         let mut ctx = SimpCtx::new(base.into_iter().collect(), cfg);
         ctx.base = base;
         ctx.only_base = only;
@@ -4617,10 +4668,11 @@ impl<C: Core> Elab<C> {
         Ok((e, self.m.st().lv.list(&ps)))
     }
 
-    /// The unassigned metavariables of `e` as the binders of `fun xs => e`, each after those its type
-    /// mentions; `e` itself when there are none.
+    /// Lean's `abstractMVars`: the unassigned metavariables of `e` as the binders of `fun xs => e`, each after
+    /// those its type mentions; `e` itself when there are none.
     pub(super) fn abstract_expr_mvars(&mut self, e: Expr) -> R<Expr> {
-        let ms = self.mvars_no_delayed_pub(e);
+        let e = self.m.instantiate_mvars(e);
+        let ms = self.occurring_mvars(e);
         if ms.is_empty() {
             return Ok(e);
         }
@@ -4636,7 +4688,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             if !ready {
                 todo.push((m, true));
-                for d in self.mvars_no_delayed_pub(ty).into_iter().rev() {
+                for d in self.occurring_mvars(ty).into_iter().rev() {
                     if !map.contains_key(&d) {
                         todo.push((d, false));
                     }
@@ -4655,6 +4707,32 @@ impl<C: Core> Elab<C> {
         let r = self.m.mk_lambda(&xs, body);
         self.m.set_lctx(saved);
         r
+    }
+
+    /// The metavariables occurring in the instantiated `e`, left to right. A delayed-assigned one whose pending
+    /// value is not complete occurs as itself: `AbstractMVars` abstracts it rather than what it waits for.
+    fn occurring_mvars(&mut self, e: Expr) -> Vec<u32> {
+        let e = self.m.instantiate_mvars(e);
+        let st = self.m.st_ref();
+        let (mut out, mut seen, mut todo) = (Vec::new(), FxHashSet::default(), vec![e]);
+        while let Some(x) = todo.pop() {
+            if !st.has_mvar(x) || !seen.insert(x) {
+                continue;
+            }
+            match st.get(x) {
+                E::MVar(m) => {
+                    if !out.contains(&m) {
+                        out.push(m);
+                    }
+                }
+                E::App(f, a) => todo.extend([a, f]),
+                E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => todo.extend([b, t]),
+                E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+                E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
+                _ => {}
+            }
+        }
+        out
     }
 
     /// `withParent`: `f` with `e` as the term whose parts simp visits.
@@ -4926,7 +5004,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_simp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::Simp, goals)?;
+        let simp = self.m.n("simp");
+        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::Simp, simp, goals)?;
         if ctx.cfg.suggestions {
             return err("+suggestions requires using simp? instead of simp");
         }
@@ -5197,7 +5276,8 @@ impl<C: Core> Elab<C> {
         if Self::discharger(&stx.arg(2)).is_some() {
             return err("Tactic `simp_all` does not support the `discharger` option");
         }
-        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::SimpAll, goals)?;
+        let simp = self.m.n("simp");
+        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::SimpAll, simp, goals)?;
         if ctx.cfg.suggestions {
             return err("+suggestions requires using simp_all? instead of simp_all");
         }
@@ -5528,13 +5608,11 @@ impl<C: Core> Elab<C> {
         if self.m.st_ref().expr_eqv(t2, t) {
             return Ok(false);
         }
-        // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.
-        let ng = self.new_goal_of(g, t2);
-        let u = self.m.get_level(t)?;
-        let v = self.mk_const_app("id", &[u], &[t, ng]);
-        self.m.assign(g, v);
-        goals[0] = self.mvar_id(ng);
-        Ok(true)
+        // `replaceTargetDefEq` keeps the goal when the targets agree once instantiated: assigned metavariables that
+        // `dsimp` instantiated are no progress.
+        let ng = self.replace_target_def_eq(g, t2)?;
+        goals[0] = ng;
+        Ok(ng != g)
     }
 
     pub(super) fn tac_dsimp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
@@ -5713,5 +5791,43 @@ mod rewrite_tests {
         let unreduced = el.m.st.app(lam, alias);
         let r = el.try_theorem(&mut ctx, unreduced, LocalProof::Term(h, Levels(0)), false, false, 0, &label).unwrap();
         assert!(r.is_some_and(|r| el.m.st_ref().expr_eqv(r.expr, term)));
+    }
+}
+
+#[cfg(test)]
+mod order_unit_tests {
+    use super::*;
+    use crate::{env::{Const, Env, Kind, Store}, meta::Meta, units::{Path, by_path}};
+
+    /// G4 of ideas/heartbeats.md for the term order: comparing two terms that differ only at the bottom of a spine
+    /// of `n` applications takes at least a step at each level (Lean's `lpo` takes many more on such spines).
+    #[test]
+    fn term_order_units_grow_with_the_levels_compared() {
+        for n in [3u32, 6] {
+            let mut st = Store::empty();
+            let (nat, f) = (st.names.of("Nat"), st.names.of("f"));
+            let one = st.lv.one();
+            let ty = st.sort(one);
+            let nat_e = st.cnst(nat, &[]);
+            let nat_nat = st.pi(Name::ANON, BI::Default, nat_e, nat_e);
+            let f_ty = st.pi(Name::ANON, BI::Default, nat_e, nat_nat);
+            let decls = vec![
+                Const { name: nat, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false },
+                Const { name: f, lparams: vec![], ty: f_ty, kind: Kind::Axiom, unsafe_: false },
+            ];
+            let mut el = Elab::new(Meta::new(st, Env::new(decls), Default::default()));
+            el.m.opts.max_heartbeats = 0;
+            let f = el.m.st.cnst(f, &[]);
+            let c = el.m.st.nat_lit(7);
+            let spine = |el: &mut Elab<Meta>, leaf: u64| {
+                let x = el.m.st.nat_lit(leaf);
+                (0..n).fold(x, |e, _| el.m.st.apps(f, &[c, e]))
+            };
+            let (a, b) = (spine(&mut el, 1), spine(&mut el, 2));
+            let before = by_path()[Path::Order as usize];
+            el.ac_lt(a, b).unwrap();
+            let spent = by_path()[Path::Order as usize] - before;
+            assert!(spent >= n as u64, "{n}: {spent}");
+        }
     }
 }

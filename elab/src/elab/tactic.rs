@@ -80,7 +80,7 @@ impl<C: Core> Elab<C> {
         }
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), context: std::rc::Rc::new(self.save_term_context()), kind, delay_on_mvars });
+        self.register(id, SynthKind::Tactic { stx: stx.clone(), context: std::rc::Rc::new(self.save_term_context()), kind, delay_on_mvars });
         Ok(mv)
     }
 
@@ -570,17 +570,21 @@ impl<C: Core> Elab<C> {
                 }
                 n => n,
             };
-            let id = Syntax::node(self.k.null, vec![name.map(Syntax::ident).unwrap_or_else(|| Syntax::node(self.k.null, vec![]))]);
-            let ty = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::atom(":"), d.arg(1)])]);
-            let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
-            let decl = Syntax::node(self.k.null, vec![Syntax::node(self.k.let_id_decl, vec![id, Syntax::node(self.k.null, vec![]), ty, Syntax::atom(":="), hole])]);
+            // Quoted under the tactic's syntax.
+            let info = stx.synth_info();
+            let node = |k, args| Syntax::node(k, args).quoted_at(info);
+            let atom = |a| Syntax::atom(a).quoted_at(info);
+            let id = node(self.k.null, vec![name.map(|n| Syntax::ident(n).quoted_at(info)).unwrap_or_else(|| node(self.k.null, vec![]))]);
+            let ty = node(self.k.null, vec![node(self.k.null, vec![atom(":"), d.arg(1)])]);
+            let hole = node(self.k.synthetic_hole, vec![atom("?"), self.hole_stx_at(info)]);
+            let decl = node(self.k.null, vec![node(self.k.let_id_decl, vec![id, node(self.k.null, vec![]), ty, atom(":="), hole])]);
             let rhs = d.arg(2);
             let body = if rhs.atom_val().is_none() && rhs.arg(0).atom_val() == Some("by") {
                 Syntax::node(self.k.by_tactic, rhs.args().to_vec())
             } else {
                 rhs.arg(1)
             };
-            let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), self.empty_let_config(), decl, Syntax::node(self.k.null, vec![]), body]);
+            let t = node(self.k.have_, vec![atom("have"), self.empty_let_config().quoted_at(info), decl, node(self.k.null, vec![]), body]);
             return self.refine_lift(t, goals);
         }
         if k == kk.tactic_injection {
@@ -895,9 +899,11 @@ impl<C: Core> Elab<C> {
             return self.tactic_done(goals);
         }
         if k == kk.tactic_let {
-            // `let d` is `refine_lift let d; ?_`.
-            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
-            let t = Syntax::node(self.k.let_, vec![Syntax::atom("let"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
+            // `let d` is `refine_lift let d; ?_`, quoted under the tactic's syntax.
+            let info = stx.synth_info();
+            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?").quoted_at(info), self.hole_stx_at(info)]).quoted_at(info);
+            let t = Syntax::node(self.k.let_, vec![Syntax::atom("let").quoted_at(info), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]).quoted_at(info), body])
+                .quoted_at(info);
             return self.refine_lift(t, goals);
         }
         if k == kk.tactic_have {
@@ -915,16 +921,20 @@ impl<C: Core> Elab<C> {
                 let body_id = self.m.n("body");
                 let k = self.m.num_mvars() as u64;
                 let body_id = self.m.st().names.num(body_id, k);
-                let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(body_id)]);
+                // Quoted under `withRef haveTk`.
+                let info = stx.arg(0).synth_info();
+                let node = |k, args| Syntax::node(k, args).quoted_at(info);
+                let atom = |a| Syntax::atom(a).quoted_at(info);
+                let body = node(self.k.synthetic_hole, vec![atom("?"), Syntax::ident(body_id).quoted_at(info)]);
                 let mut dargs = decl.args().to_vec();
                 dargs[4] = body;
-                let decl2 = Syntax::node(self.k.let_id_decl, dargs);
+                let decl2 = node(self.k.let_id_decl, dargs);
                 let mut largs = stx.arg(2).args().to_vec();
                 largs[0] = decl2;
-                let let_decl = Syntax::node(stx.arg(2).kind(), largs);
-                let rest = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
-                let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), stx.arg(1), let_decl, Syntax::node(self.k.null, vec![]), rest]);
-                let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
+                let let_decl = node(stx.arg(2).kind(), largs);
+                let rest = node(self.k.synthetic_hole, vec![atom("?"), self.hole_stx_at(info)]);
+                let t = node(self.k.have_, vec![atom("have"), stx.arg(1), let_decl, node(self.k.null, vec![]), rest]);
+                let t = node(self.k.no_implicit_lambda, vec![atom("no_implicit_lambda%"), t]);
                 let mut main = vec![self.main_goal(goals)?];
                 self.tac_refine(&t, &mut main)?;
                 // `case body =>%byTk with_annotate_state byTk (tacs)`, the `case` syntax at `by` (`withRef byTk`): the
@@ -946,9 +956,11 @@ impl<C: Core> Elab<C> {
                 goals.splice(0..1, main);
                 return Ok(());
             }
-            // `have d` is `refine_lift have d; ?_`.
-            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
-            let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
+            // `have d` is `refine_lift have d; ?_`, quoted under the tactic's syntax.
+            let info = stx.synth_info();
+            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?").quoted_at(info), self.hole_stx_at(info)]).quoted_at(info);
+            let t = Syntax::node(self.k.have_, vec![Syntax::atom("have").quoted_at(info), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]).quoted_at(info), body])
+                .quoted_at(info);
             return self.refine_lift(t, goals);
         }
         if (k == self.k.tactic_grind && !self.m.opts().terminal_tactics_as_sorry) || k == self.k.tactic_grind_trace {
@@ -1045,6 +1057,10 @@ impl<C: Core> Elab<C> {
 
     fn hole_stx(&self) -> Syntax {
         Syntax::node(self.k.hole, vec![Syntax::atom("_")])
+    }
+    /// `_` quoted with the information `info`.
+    fn hole_stx_at(&self, info: crate::parse::stx::Info) -> Syntax {
+        Syntax::node(self.k.hole, vec![Syntax::atom("_").quoted_at(info)]).quoted_at(info)
     }
 
     /// Lean's `evalSepTactics`: each tactic under `withNarrowedTacticReuse` on the items after it, and incrementally
@@ -1166,9 +1182,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// `refine_lift e`: `focus (refine no_implicit_lambda% e; rotate_right)`, the last new goal (the body's `?_`)
-    /// first.
+    /// first. The macro's quotation has the position of `e`, the quoted syntax of the tactic that expands to it.
     fn refine_lift(&mut self, e: Syntax, goals: &mut Goals) -> R<()> {
-        let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), e]);
+        let info = e.1;
+        let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%").quoted_at(info), e]).quoted_at(info);
         let mut main = vec![self.main_goal(goals)?];
         self.tac_refine(&t, &mut main)?;
         if !main.is_empty() { main.rotate_right(1); }

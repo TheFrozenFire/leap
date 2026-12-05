@@ -26,7 +26,7 @@ impl RecursionDepth {
     pub(crate) fn enter(&mut self, option_limit: u32) -> R<()> {
         let limit = self.limit.unwrap_or(option_limit);
         if (limit != 0 && self.current == limit) || self.current == u32::MAX || !crate::stack::ok() {
-            return Err(crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+            return Err(crate::meta::Ex::Error(crate::meta::ErrMsg::runtime(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE.into())));
         }
         self.current += 1;
         Ok(())
@@ -76,9 +76,17 @@ pub trait Core: 'static {
     fn fresh_name(&mut self, base: &str) -> Name;
     /// A constant visible to the elaborator (not the declaration being elaborated).
     fn find(&self, n: Name) -> Option<&Const>;
+    /// Whether `find(n)` would return `Some(_)`, without decoding lazy constants.
+    fn contains(&self, n: Name) -> bool { self.find(n).is_some() }
     /// The same lookup in the kernel's environment, including kernel-only installations.
     fn find_kernel(&self, n: Name) -> Option<&Const>;
     fn contains_kernel(&self, n: Name) -> bool { self.find_kernel(n).is_some() }
+    /// See `Meta::resolve`.
+    fn resolve(&self, n: Name) -> Option<crate::meta::Resolved<'_>>;
+    /// See `Meta::resolve_kernel`.
+    fn resolve_kernel(&self, n: Name) -> Option<crate::meta::Resolved<'_>>;
+    /// See `Meta::materialize`.
+    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> &'a Const;
     /// Whether installation `i` is kernel-only in the current module.
     fn is_kernel_only(&self, i: usize) -> bool;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
@@ -239,10 +247,12 @@ pub trait Core: 'static {
     fn leave_local_simp_scope(&mut self, depth: usize);
     /// Simp set `n` as the current declaration sees it.
     fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>>;
-    /// The simp attribute's `erase` of declaration `decl` from simp set `set` (`attribute [-simp]`, Lean's
-    /// `SimpTheorems.erase` then `modifyState`), in force until the scope at `depth` ends. Whether there was anything to
-    /// erase.
-    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool;
+    /// The module being elaborated, if any.
+    fn current_module(&self) -> Option<u32>;
+    /// The simp attribute's `erase` from simp set `set` (`attribute [-simp]`, Lean's `SimpTheorems.erase` then
+    /// `modifyState`) of the declarations and directions `origins` ([`crate::info::SimpSetView::erase_origins`]), in
+    /// force until the scope at `depth` ends.
+    fn erase_simp(&mut self, set: Name, origins: Vec<(Name, bool)>, depth: usize);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_instance_scope(&mut self, scope: &crate::info::InstanceScope);
@@ -287,6 +297,9 @@ pub trait Core: 'static {
     /// Suspend the caller's budgets while an eagerly evaluated task runs in its own heartbeat context.
     fn enter_task_heartbeats(&mut self) -> crate::meta::Heartbeats;
     fn leave_task_heartbeats(&mut self, saved: crate::meta::Heartbeats);
+    /// Import work, which no command's count includes, begins and ends.
+    fn import_work_begin(&mut self) -> crate::meta::ImportMark;
+    fn import_work_end(&mut self, mark: crate::meta::ImportMark);
 
     // Local contexts.
     fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader;
@@ -452,6 +465,8 @@ pub trait Core: 'static {
     /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
     fn undone_mvar(&self, id: u32) -> bool;
     fn undone_lmvar(&self, id: u32) -> bool;
+    /// The undone metavariable and universe metavariable IDs, with the epochs of their changes.
+    fn undone_ids(&self) -> (&crate::meta::Undone, &crate::meta::Undone);
     /// `Meta::undone_below`, `Meta::grew_since`.
     fn undone_below(&self, s: &Self::Saved) -> crate::meta::UndoneBelow;
     fn grew_since(&self, s: &Self::Saved, undone: &crate::meta::UndoneBelow) -> bool;
@@ -666,11 +681,12 @@ pub trait Core: 'static {
     /// The constants of module `module` in its private part, or in its exported one, in the environment's order.
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
     /// The names of module `module`'s constants as its `.olean` part of level `private` holds them, without decoding
-    /// any constant ([`crate::modules::Modules::has_part_constant`]).
+    /// any constant ([`crate::modules::Modules::part_form`]).
     fn module_part_constant_names(&self, module: Name, private: bool) -> Vec<Name>;
-    /// Module `module`'s constants as its `.olean` part of level `private` holds them, whatever the current module sees
-    /// ([`crate::modules::Modules::part_constant`]).
-    fn module_part_constants(&self, module: Name, private: bool) -> Vec<Const>;
+    /// Module `module`'s constants as its `.olean` part of level `private` holds them, whatever the current module sees,
+    /// without decoding any: each one's index and whether the part holds its axiom form
+    /// ([`crate::modules::Modules::part_form`]).
+    fn module_part_forms(&self, module: Name, private: bool) -> Vec<(usize, bool)>;
     /// Whether `module` uses the module system (`isModule`), without cloning its imports list.
     fn module_is_module(&self, module: Name) -> Option<bool>;
 }
@@ -786,11 +802,23 @@ impl Core for Meta {
     fn find(&self, n: Name) -> Option<&Const> {
         Meta::find(self, n)
     }
+    fn contains(&self, n: Name) -> bool {
+        Meta::contains(self, n)
+    }
     fn find_kernel(&self, n: Name) -> Option<&Const> {
         Meta::find_kernel(self, n)
     }
     fn contains_kernel(&self, n: Name) -> bool {
         Meta::contains_kernel(self, n)
+    }
+    fn resolve(&self, n: Name) -> Option<crate::meta::Resolved<'_>> {
+        Meta::resolve(self, n)
+    }
+    fn resolve_kernel(&self, n: Name) -> Option<crate::meta::Resolved<'_>> {
+        Meta::resolve_kernel(self, n)
+    }
+    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> &'a Const {
+        Meta::materialize(self, r)
     }
     fn is_kernel_only(&self, i: usize) -> bool {
         Meta::is_kernel_only(self, i)
@@ -1063,15 +1091,15 @@ impl Core for Meta {
     }
     fn has_extra_mod_use(&self, module: crate::name::Name, exported: bool, meta: bool) -> bool {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("an extra module use outside a module");
-        self.info.extra_mod_uses.contains(&(current, module, exported, meta))
+        self.info.extra_mod_uses.contains_key(&(current, module, exported, meta))
     }
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)> {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("extra module uses outside a module");
-        self.info.extra_mod_uses.iter().filter(|e| e.0 == current).map(|&(_, m, x, meta)| (m, x, meta)).collect()
+        self.info.extra_mod_uses.keys().filter(|e| e.0 == current).map(|&(_, m, x, meta)| (m, x, meta)).collect()
     }
     fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("an indirect module use outside a module");
-        self.info.indirect_mod_uses.contains(&(current, decl, kind.to_owned()))
+        self.info.indirect_mod_uses.contains_key(&(current, decl, kind.to_owned()))
     }
     fn meta_env_modified(&mut self) {
         self.environment_generation += 1;
@@ -1107,8 +1135,11 @@ impl Core for Meta {
     fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>> {
         self.info.simp_set(n, self)
     }
-    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool {
-        self.take(self.record_layer, crate::meta::layers::Take::EraseSimp { set, decl, depth })
+    fn current_module(&self) -> Option<u32> {
+        self.modules.as_ref().and_then(|m| m.current)
+    }
+    fn erase_simp(&mut self, set: Name, origins: Vec<(Name, bool)>, depth: usize) {
+        self.take(self.record_layer, crate::meta::layers::Take::EraseSimp { set, origins: origins.into(), depth });
     }
     fn add_held_entry(&mut self, r: &crate::record::Record) {
         Meta::add_held_entry(self, r)
@@ -1224,6 +1255,12 @@ impl Core for Meta {
     }
     fn leave_task_heartbeats(&mut self, saved: crate::meta::Heartbeats) {
         Meta::leave_task_heartbeats(self, saved)
+    }
+    fn import_work_begin(&mut self) -> crate::meta::ImportMark {
+        Meta::import_work_begin(self)
+    }
+    fn import_work_end(&mut self, mark: crate::meta::ImportMark) {
+        Meta::import_work_end(self, mark)
     }
 
     fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader {
@@ -1515,6 +1552,9 @@ impl Core for Meta {
     }
     fn undone_lmvar(&self, id: u32) -> bool {
         self.undone.1.contains(id)
+    }
+    fn undone_ids(&self) -> (&crate::meta::Undone, &crate::meta::Undone) {
+        (&self.undone.0, &self.undone.1)
     }
     fn undone_below(&self, s: &Saved) -> crate::meta::UndoneBelow {
         Meta::undone_below(self, s)
@@ -1928,17 +1968,17 @@ impl Core for Meta {
         let Some(m) = modules.index(module) else { return Vec::new() };
         let limit = self.env.len().min(self.environment_limit);
         modules.held_constants(m)
-            .filter(|&i| i < limit && modules.has_part_constant(m, i, private))
+            .filter(|&i| i < limit && modules.part_form(m, i, private).is_some())
             .map(|i| self.env.name_at(i))
             .collect()
     }
-    fn module_part_constants(&self, module: Name, private: bool) -> Vec<Const> {
+    fn module_part_forms(&self, module: Name, private: bool) -> Vec<(usize, bool)> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(m) = modules.index(module) else { return Vec::new() };
         let limit = self.env.len().min(self.environment_limit);
         modules.held_constants(m)
             .filter(|&i| i < limit)
-            .filter_map(|i| modules.part_constant(m, i, self.env.at(&self.st, i), private).cloned())
+            .filter_map(|i| Some((i, modules.part_form(m, i, private)?)))
             .collect()
     }
     fn module_is_module(&self, module: Name) -> Option<bool> {

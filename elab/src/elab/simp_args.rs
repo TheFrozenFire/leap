@@ -500,7 +500,7 @@ impl<C: Core> Elab<C> {
             return true;
         }
         match (o, ctx.base_set()) {
-            (&Origin::Decl { name, inv, .. }, Some(set)) => self.m.simp_set(set).is_some_and(|s| s.has_lemma(name, inv)),
+            (&Origin::Decl { name, inv, .. }, Some(set)) => self.with_simp_scope(|scope| self.m.simp_set(set).is_some_and(|s| s.has_lemma(name, inv, scope))),
             _ => false,
         }
     }

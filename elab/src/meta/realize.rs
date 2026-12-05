@@ -162,6 +162,42 @@ pub(super) struct Tables {
 pub(super) type TablesKey = (usize, u64, bool, u64, usize);
 
 impl Meta {
+    /// A kernel process of its own holding what the build's kernel holds: the dependencies' image and every section
+    /// installed since, with their partial axioms ([`crate::kernel::worker::BuildKernel::from_sources`]).
+    pub(crate) fn kernel_from_sources(&self) -> Result<crate::kernel::worker::BuildKernel, String> {
+        let modules = self.modules.as_ref().expect("the build's modules");
+        let sources = &self.root_kernels.sources;
+        let imported = sources.imported.iter().map(|(module, at)| {
+            let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
+            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone())
+        }).collect();
+        crate::kernel::worker::BuildKernel::from_sources(sources, imported)
+    }
+
+    /// `f` on the build's kernel (none without one). A kernel process that ended, found before `f` or by it
+    /// ([`crate::kernel::worker::LOST_IDLE`], [`crate::kernel::worker::LOST_IN_REQUEST`]), is replaced by one from its
+    /// sources ([`Self::kernel_from_sources`]) and `f` runs again on it.
+    pub(crate) fn with_live_kernel<T>(&mut self, mut f: impl FnMut(&mut crate::kernel::worker::BuildKernel) -> Result<T, String>) -> Option<Result<T, String>> {
+        use crate::kernel::worker::{LOST_IDLE, LOST_IN_REQUEST};
+        let lost = |e: &String| e.starts_with(LOST_IDLE) || e.starts_with(LOST_IN_REQUEST);
+        // A lane's kernel is its session, whose loss ends the lane's process: its zygote builds its module again.
+        if crate::build::recovery::in_lane() { return Some(f(self.kernel.as_mut()?)); }
+        if !self.kernel.as_mut()?.alive() { self.revive_kernel("found ended"); }
+        Some(match f(self.kernel.as_mut()?) {
+            Err(e) if lost(&e) => {
+                self.revive_kernel(&e);
+                f(self.kernel.as_mut()?)
+            }
+            result => result,
+        })
+    }
+
+    fn revive_kernel(&mut self, why: &str) {
+        eprintln!("kernel process {why}: starting one from its sources");
+        let new = self.kernel_from_sources().unwrap_or_else(|e| panic!("restarting the build's kernel: {e}"));
+        self.kernel.as_mut().expect("the build's kernel").replace_lost(new);
+    }
+
     pub fn environment_checkpoint(&self) -> Checkpoint {
         let key = (self.env.revision(), self.environment_generation, self.exporting, self.entries_version, self.info.big_lits.len());
         let mut memo = self.checkpoint_tables.borrow_mut();
@@ -397,7 +433,7 @@ impl Meta {
         let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
         inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
-        inner.hb.counted = inner.st.ex.local_len();
+        inner.hb.counted = inner.st.ex.made_len();
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
         inner.xcache = env.xcache.environment();
@@ -425,7 +461,7 @@ impl Meta {
         // The fork's aliases go with it: a later fork reuses the store, and variable IDs are reused.
         crate::shared::clear_map(&mut inner.st.fvar_alias);
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
-        self.hb.counted = self.st.ex.local_len();
+        self.hb.counted = self.st.ex.made_len();
         self.realization_stores.push(inner.st);
     }
 

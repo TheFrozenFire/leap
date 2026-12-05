@@ -27,8 +27,13 @@ pub struct StockModule {
     pub visibility: serde_json::Value,
     pub wf: Vec<(Name, WfEqnInfo)>,
     pub structural: Vec<(Name, StructuralEqnInfo)>,
-    /// Whether it has compiled code (IR declarations).
-    pub compiled: bool,
+    /// The functions its compiled code (its IR declarations) calls, its own among them.
+    pub ir_uses: Vec<Name>,
+    /// Its own compiled code's functions (its IR declarations' names, [`ir_names`]).
+    pub own_ir: Vec<Name>,
+    /// The constants and functions its compiler data names ([`compiler_uses`]), its own among them: those of its exported
+    /// LCNF bodies and specialisations, and those of its specialisation cache's keys.
+    pub compiler_uses: (Vec<Name>, Vec<Name>),
 }
 
 /// A count the kernel bounds: a small natural number below 2^32.
@@ -44,8 +49,74 @@ fn name_array<C: Core>(h: &mut H<C>, a: Ref<Array<lean::Name>>) -> Vec<Name> {
     a.iter().map(|n| native_name_ref(h, n)).collect()
 }
 
+/// The functions the IR declarations of a stock module call, from its IR data `ir` (its `.ir`'s `ModuleData`, or its
+/// private part's outside the module system), its own among them: LeapMeta's `irUses` of each (`IR.collectUsedDecls`)
+/// in the lane's environment `env`, which serves the lookup of initializers only.
+pub(crate) fn ir_uses<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, ir: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<Vec<Name>> {
+    let decl_map = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, "Lean.IR.declMapExt");
+    let mut seen = FxHashSet::default();
+    let mut uses = Vec::new();
+    for pair in ir.entries().iter() {
+        if native_name_ref(&mut rt.host, pair.fst()) != decl_map { continue; }
+        for d in pair.snd().iter() {
+            let d = d.downcast::<lean_rt::views::IrDecl>().map_err(lean_rt::interp::Trap)?;
+            let called = lean_rt::calls::ir_uses(rt, env, d.to_owned())?;
+            uses.extend(name_array(&mut rt.host, called.borrow()).into_iter().filter(|&n| seen.insert(n)));
+        }
+    }
+    Ok(uses)
+}
+/// The names of a stock module's IR declarations, from its IR data `ir` ([`ir_uses`]): LeapMeta's `irNames`.
+pub(crate) fn ir_names<C: Core>(rt: &mut Rt<H<C>>, ir: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<Vec<Name>> {
+    let made = lean_rt::calls::ir_names(rt, ir)?;
+    Ok(name_array(&mut rt.host, made.borrow()))
+}
+
+/// Of each function of `names`, the interface of its IR declaration in a stock module's IR data `ir`: LeapMeta's
+/// `irHeadsAt`, its `irSig` and `irVia`; none for one it has none of. Only strings made from `ir` are kept, none of its
+/// objects or names.
+pub(crate) fn ir_heads_at<C: Core>(rt: &mut Rt<H<C>>, ir: Ref<'_, lean::ModuleData>, names: &[Name])
+    -> lean_rt::interp::R<Vec<Option<(String, Option<String>)>>>
+{
+    let names: Vec<_> = names.iter().map(|&n| super::syntax::lean_name_owned(&mut rt.host, n)).collect();
+    let heads = lean_rt::calls::ir_heads_at(rt, ir, lean_rt::obj::Obj::array_of(names.into_iter()))?;
+    Ok(heads.borrow().iter().map(|h| h.get().map(|h| (h.fst().as_str().to_owned(), h.snd().get().map(|v| v.as_str().to_owned())))).collect())
+}
+
+/// The constants and functions a stock module's compiler data names, from its private part's data `d`: LeapMeta's
+/// `stockCompilerUses`, those of its exported LCNF bodies (which an importer's compilation inlines) and its
+/// specialisations, and those of its specialisation cache's keys (which an importer's specialisation matches).
+pub(crate) fn compiler_uses<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<(Vec<Name>, Vec<Name>)> {
+    let uses = lean_rt::calls::stock_compiler_uses(rt, d)?;
+    let uses = uses.borrow();
+    Ok((name_array(&mut rt.host, uses.fst()), name_array(&mut rt.host, uses.snd())))
+}
+
 fn expr<C: Core>(h: &mut H<C>, e: Ref<lean::Expr>) -> Result<crate::expr::Expr, String> {
     super::handles::to_expr(h, e.erase()).map_err(|t| t.0)
+}
+
+/// The constants named `names` of the module whose `.olean` part `d` is: each its constant, none when `d` has none of
+/// that name. Only those are converted.
+pub(super) fn constants_named<C: Core>(h: &mut H<C>, d: Ref<'_, lean::ModuleData>, names: &[Name]) -> Result<Vec<Option<Const>>, String> {
+    use lean::ConstantInfoView as V;
+    let wanted: FxHashSet<Name> = names.iter().copied().collect();
+    let mut found: FxHashMap<Name, Const> = FxHashMap::default();
+    for info in d.constants().iter() {
+        let cv = match info.view() {
+            V::AxiomInfo(c) => c.val().to_constant_val(),
+            V::DefnInfo(c) => c.val().to_constant_val(),
+            V::ThmInfo(c) => c.val().to_constant_val(),
+            V::OpaqueInfo(c) => c.val().to_constant_val(),
+            V::QuotInfo(c) => c.val().to_constant_val(),
+            V::InductInfo(c) => c.val().to_constant_val(),
+            V::CtorInfo(c) => c.val().to_constant_val(),
+            V::RecInfo(c) => c.val().to_constant_val(),
+        };
+        let n = native_name_ref(h, cv.name());
+        if wanted.contains(&n) { found.insert(n, constant(h, info)?); }
+    }
+    Ok(names.iter().map(|n| found.remove(n)).collect())
 }
 
 /// The native constant of `info`, checked to be a `ConstantInfo`.
@@ -223,7 +294,7 @@ pub(super) fn read<C: Core>(rt: &mut Rt<H<C>>, image: &Image, olean: usize, modu
     } else {
         serde_json::json!({"module": false})
     };
-    Ok(StockModule { consts, parser, visibility, wf, structural, compiled: false })
+    Ok(StockModule { consts, parser, visibility, wf, structural, ir_uses: Vec::new(), own_ir: Vec::new(), compiler_uses: (Vec::new(), Vec::new()) })
 }
 
 /// `consts` in an order the kernel admits them in: each unit after the module's own constants its members mention,

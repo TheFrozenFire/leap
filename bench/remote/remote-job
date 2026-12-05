@@ -16,6 +16,9 @@
 #   cancel  stops it (remote-run's own stop: the job on the VM ends, its lease is released).
 #   list    the jobs, newest first.
 #   gc      removes ended jobs and inbox events more than a week old (validate-watch runs it).
+#   wake    wakes again each thread with an event unread for 15 minutes, at most every 30 minutes (lib.sh's job_wake,
+#           logged in $R/jobs/wake.log), and records each event unread for two hours in $R/jobs/wake-failures.log
+#           (validate-watch runs it).
 # When a job ends, an event (job, state, exit status, command, where its outputs are) is written to the submitting
 # agent's thread's inbox, $R/jobs/inbox/THREAD/ (THREAD: T3CODE_THREAD_ID at submit, which T3 sets for its agents), one
 # file per event, and the thread's webhook (~/.config/leap-jobs/hooks/THREAD) gets a wake-up.
@@ -48,7 +51,7 @@ case ${1:-} in
     printf '%s\n' "$T3CODE_THREAD_ID" > "$J/thread"
     echo "$kind" > "$J/kind"
     git -C "$top" rev-parse HEAD > "$J/sha"
-    realpath "$(git -C "$top" rev-parse --git-common-dir)" > "$J/repo"
+    git -C "$top" rev-parse --path-format=absolute --git-common-dir > "$J/repo"
     # The checkout's state beyond its commit, as remote-run syncs it: changed and untracked files (copied), and deleted
     # ones (listed).
     : > "$J/changed"; : > "$J/deleted"
@@ -61,7 +64,11 @@ case ${1:-} in
     echo queued > "$J/state"
     date +%s > "$J/submitted"
     systemd-run --user --unit="leap-job-$id" --collect -q -p WorkingDirectory=/ -E HOME="$HOME" -E PATH="$PATH" \
-      bash "$J/remote/job-run.sh" "$J"
+      bash "$J/remote/job-run.sh" "$J" || {
+      echo lost > "$J/state"; date +%s > "$J/ended"; echo 255 > "$J/exit"
+      echo "remote-run submit: starting the job's unit leap-job-$id failed" >&2
+      exit 1
+    }
     echo "$id"
     ;;
   status)
@@ -96,14 +103,17 @@ case ${1:-} in
       sleep 2
     done
     sleep 1
-    [ ! -e "$J/cancelled" ] || exit 130
+    # A job that completed before its cancel took effect has its exit status.
+    [ -e "$J/exit" ] || exit 130
     exit "$(cat "$J/exit")"
     ;;
   cancel)
     J=$(job_dir "${2:-}")
     ended "$J" && { echo "remote-job: job $2 has ended" >&2; exit 1; }
     touch "$J/cancelled"
-    systemctl --user stop "leap-job-$2"
+    systemctl --user stop "leap-job-$2" || { echo "remote-job: stopping job $2's unit failed; it may still run" >&2; exit 1; }
+    # A job that completed meanwhile keeps its own state (job-run.sh's: a command that exited 0 is done).
+    [ -e "$J/exit" ] && exit 0
     echo cancelled > "$J/state"
     date +%s > "$J/ended"
     ;;
@@ -115,11 +125,43 @@ case ${1:-} in
     done
     ;;
   gc)
-    # Ended jobs and inbox events more than a week old (watch-main's).
+    # Ended jobs and inbox events more than a week old, and an ended job's snapshot of its checkout an hour after its end
+    # (it remakes the checkout only while the job runs) (watch-main's).
+    # A job whose unit is gone without its end (its runner killed: a reboot, an OOM kill) ends as lost, with its event,
+    # ten minutes after its submission at the earliest.
     find "$jobs" -mindepth 1 -maxdepth 1 -name '[0-9]*-*' -type d | while read -r J; do
-      if ended "$J" && [ -n "$(find "$J/ended" -mtime +7 2> /dev/null)" ]; then rm -rf "$J"; fi
+      id=${J##*/}
+      if ! ended "$J" && [ -n "$(find "$J/submitted" -mmin +10 2> /dev/null)" ] && ! systemctl --user is-active -q "leap-job-$id"; then
+        before=$(cat "$J/state")
+        echo lost > "$J/state"; date +%s > "$J/ended"; echo 255 > "$J/exit"
+        job_event "$J" "$id" "$(jq -n --arg job "$id" --arg before "$before" --arg command "$(tr '\0' ' ' < "$J/argv")" \
+          --arg cwd "$(cat "$J/cwd")" --arg dir "$J" --arg kind "$(cat "$J/kind")" --arg tail "$(tail -n 15 "$J/err" 2> /dev/null)" \
+          '{job: $job, kind: $kind, state: "lost", exit: 255, reachedState: $before, command: $command, directory: $cwd,
+            jobDirectory: $dir, landed: "", stderrTail: ("its unit ended without a status\n" + $tail)}')"
+        continue
+      fi
+      ended "$J" || continue
+      if [ -n "$(find "$J/ended" -mtime +7 2> /dev/null)" ]; then rm -rf "$J"
+      elif [ -d "$J/snapshot" ] && [ -n "$(find "$J/ended" -mmin +60 2> /dev/null)" ]; then rm -rf "$J/snapshot"; fi
     done
     find "$jobs/inbox" -type f -name '*.json' -mtime +7 -delete 2> /dev/null || true
+    # A checkout's home VM (lease's affinity/KEY, a preference only) not set for a week: the CI's and probes' checkouts
+    # are new paths each run, and homes() reads every file on each lease.
+    find "$R/affinity" -type f -mtime +7 -delete 2> /dev/null || true
+    ;;
+  wake)
+    for inbox in "$jobs"/inbox/*/; do
+      [ -d "$inbox" ] || continue
+      thread=$(basename "$inbox")
+      [ -n "$(find "$inbox" -maxdepth 1 -name '[!.]*.json' -mmin +15 -print -quit)" ] || continue
+      # At most every 30 minutes per thread, whether the last try woke it or failed (a failing hook costs minutes).
+      if [ -z "$(find "$inbox/.woken" "$inbox/.wake-failed" -mmin -30 2> /dev/null)" ]; then
+        job_wake "$thread" || touch "$inbox/.wake-failed"
+      fi
+      find "$inbox" -maxdepth 1 -name '[!.]*.json' -mmin +120 | while read -r f; do
+        grep -qF "$f" "$jobs/wake-failures.log" 2> /dev/null || echo "$(date -u +%FT%TZ) unread for 2 h: $f" >> "$jobs/wake-failures.log"
+      done
+    done
     ;;
   *) echo "usage: remote-run submit CMD... | status ID | logs ID [-f] | wait ID | cancel ID | list" >&2; exit 2 ;;
 esac

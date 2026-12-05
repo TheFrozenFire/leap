@@ -1,0 +1,9 @@
+name = "top"
+defaultTargets = ["Top"]
+
+[[require]]
+name = "base"
+path = "../base"
+
+[[lean_lib]]
+name = "Top"

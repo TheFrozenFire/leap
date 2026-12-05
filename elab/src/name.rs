@@ -280,11 +280,15 @@ fn map(path: &Path) -> &'static [u8] {
     }
     // SAFETY: snapshot files are only ever replaced (`env::replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
+    m.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
     &m[..]
 }
 
 impl Names {
+    /// The structure census's bytes of an entry: its node and its depth.
+    pub fn census_entry_bytes() -> usize { std::mem::size_of::<BNode>() + 4 }
+
     pub fn new() -> Self {
         let mut n = Names::default();
         n.nodes.push(BNode { pre: 0, num: 1, val: 0 });

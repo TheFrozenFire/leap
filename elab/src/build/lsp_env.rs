@@ -170,16 +170,16 @@ impl Drop for LspSession {
     }
 }
 
-fn find_base_split<'a>(
-    modules: impl IntoIterator<Item = (&'a str, Hash, Hash)>,
-    target_module: &str,
-) -> Option<usize> {
-    super::deps::find_base_split(modules, Some(target_module))
+/// The layer of a set of layers `layers` a module at `target` (its place in the set, none for one it lacks) builds
+/// over: the base layer (the dependency set the workspace's own modules were built over), or the toolchain's below it,
+/// so that every module of a layer shares that layer's snapshot.
+fn layer_split(layers: super::deps::Layers, target: Option<usize>) -> usize {
+    if target.is_some_and(|i| i < layers.base) { layers.toolchain } else { layers.base }
 }
 
-/// Partition `set` into `(base, extra_restorable)` where `base` is the largest non-root prefix
-/// whose key matches the `header.base` of modules built over it (excluding `target_module`),
-/// and `extra_restorable` is the strict transitive import closure of `direct_imports` in the suffix.
+/// Partition `set` into `(base, extra_restorable)` where `base` is the layer `target_module` builds over
+/// ([`layer_split`]), and `extra_restorable` is the strict transitive import closure of `direct_imports` in the
+/// suffix.
 fn partition_dependency_set(
     mut set: DependencySet,
     target_module: &str,
@@ -202,14 +202,9 @@ fn partition_dependency_set(
         return Err(missing);
     }
 
-    // Find the split point `prefix_len` where non-toolchain modules from `prefix_len` onward were
-    // built over `set.modules[..prefix_len]` (i.e. their `header.base` equals the running BLAKE3
-    // hash of `0..prefix_len`), keeping all of Lean core (`Init`/`Std`/`Lean`/`Lake`) in `base` so
-    // builtin parser initializers are always present and the full toolchain snapshot is reused.
-    let split = find_base_split(
-        set.modules.iter().map(|m| (m.header.module.as_str(), m.hash, m.header.base)),
-        target_module,
-    );
+    // The layer `target_module` builds over, which keeps all of the toolchain in `base` so builtin parser
+    // initializers are always present and its snapshot is reused.
+    let split = set.layers.map(|layers| layer_split(layers, all_index.get(target_module).copied()));
 
     let prefix_len = match split {
         Some(i) => i,
@@ -223,7 +218,9 @@ fn partition_dependency_set(
     };
 
     let suffix = set.modules.split_off(prefix_len);
-    let base_key = set.key();
+    // The prefix is a layer over the toolchain's, whose layers below it stay.
+    set.layers = set.layers.map(|l| super::deps::Layers { toolchain: l.toolchain, base: prefix_len });
+    let prefix_hashes: FxHashMap<&str, Hash> = set.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
     let base_names: FxHashSet<String> = set.modules.iter().map(|m| m.header.module.clone()).collect();
 
     // Collect the strict transitive import closure of `direct_imports` that lives in `suffix`.
@@ -256,13 +253,13 @@ fn partition_dependency_set(
     }
 
     // Keep needed modules in their topological order from `suffix`.
-    // If every needed module in `suffix` was built over `base_key`, restore them lazily via
+    // If every needed module in `suffix` was built over `base` (`deps::Module::built_over`), restore them lazily via
     // `checkpoint::restore_artifact` so `base` shares cached snapshots across files in the workspace.
     // Otherwise (e.g. multi-batch `.lake/leap/set`), fall back to including all non-target modules in `base`.
     let compatible = suffix
         .iter()
         .enumerate()
-        .all(|(i, m)| !needed[i] || m.header.base == base_key);
+        .all(|(i, m)| !needed[i] || m.built_over(&prefix_hashes));
     if compatible {
         let extra = suffix
             .into_iter()
@@ -549,7 +546,7 @@ impl LspSession {
         // root-package artifacts directly without copying them.
         let artifacts = Artifacts::new(
             config.set_dir.join("artifacts"),
-            base_key,
+            &base,
             &layout,
             partial_axioms,
         );
@@ -619,6 +616,7 @@ impl LspSession {
                 .map(|(k, pairs)| (k as u32, pairs))
                 .collect();
         let set_renamed = visible_renames(&set_renames, |_| true);
+        let set_renamed_stock = super::driver::renamed_stock(&set_renames);
         let modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
         m.modules = Some(modules);
         m.info.cache_views(&snap);
@@ -682,7 +680,11 @@ impl LspSession {
             unloaded: None,
             reference: None,
             set_renamed,
+            set_renamed_stock,
             renamed: FxHashMap::default(),
+            stock_ir_heads: FxHashMap::default(),
+            stock_oleans: FxHashMap::default(),
+            stock_auxiliaries: FxHashMap::default(),
             out: work_dir.clone(),
             artifacts,
         };
@@ -1585,8 +1587,8 @@ fn fresh_rpc_session_id() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{find_base_split, fresh_rpc_session_id};
-    use crate::artifact::Hash;
+    use super::{fresh_rpc_session_id, layer_split};
+    use crate::build::deps::Layers;
 
     #[test]
     fn fresh_rpc_session_ids_are_nonzero_and_distinct() {
@@ -1601,42 +1603,15 @@ mod tests {
         assert_ne!(a, c);
     }
 
-    fn hash_of(label: &str) -> Hash {
-        *blake3::hash(label.as_bytes()).as_bytes()
-    }
-
-    fn prefix_hash(hashes: &[Hash]) -> Hash {
-        let mut h = blake3::Hasher::new();
-        for x in hashes {
-            h.update(x);
-        }
-        *h.finalize().as_bytes()
-    }
-
+    /// A workspace set: the toolchain's 2 modules, Mathlib.Foo of the dependency set, then the root's Clean.First and
+    /// Clean.Second.
     #[test]
-    fn find_base_split_reuses_dep_base_for_first_root_module() {
-        let h_init = hash_of("Init");
-        let h_lean = hash_of("Lean");
-        let h_math = hash_of("Mathlib.Foo");
-        let h_root1 = hash_of("Clean.First");
-        let h_root2 = hash_of("Clean.Second");
-
-        let tc_base = prefix_hash(&[h_init, h_lean]);
-        let dep_base = prefix_hash(&[h_init, h_lean, h_math]);
-        let mods = vec![
-            ("Init", h_init, [0u8; 32]),
-            ("Lean", h_lean, [0u8; 32]),
-            ("Mathlib.Foo", h_math, tc_base),
-            ("Clean.First", h_root1, dep_base),
-            ("Clean.Second", h_root2, dep_base),
-        ];
-
-        // Opening the first root module (`Clean.First` at index 3) must still split at index 3
-        // (`0..D`) so it shares the dependency snapshot with `Clean.Second` instead of falling
-        // back to `0..T` (index 2).
-        assert_eq!(find_base_split(mods.iter().copied(), "Clean.First"), Some(3));
-        assert_eq!(find_base_split(mods.iter().copied(), "Clean.Second"), Some(3));
-        assert_eq!(find_base_split(mods.iter().copied(), "Mathlib.Foo"), Some(2));
-        assert_eq!(find_base_split(mods.iter().copied(), "Clean.NewFile"), Some(3));
+    fn a_root_module_builds_over_the_dependency_layer_and_a_dependency_over_the_toolchain() {
+        let layers = Layers { toolchain: 2, base: 3 };
+        // The first root module still splits at the dependency layer, sharing its snapshot with the second.
+        assert_eq!(layer_split(layers, Some(3)), 3);
+        assert_eq!(layer_split(layers, Some(4)), 3);
+        assert_eq!(layer_split(layers, Some(2)), 2);
+        assert_eq!(layer_split(layers, None), 3);
     }
 }

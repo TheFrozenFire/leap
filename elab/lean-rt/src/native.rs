@@ -73,25 +73,18 @@ pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
 
 /// Whether [`encode_name`]'s bytes at `p` are `name`. Components arrive in root-first order, while Lean names link
 /// toward the root: they are compared in Lean's order.
-pub(crate) unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
-    unsafe {
-        for component in encoded_components(p).0.iter().rev() {
-            if is_scalar(name) {
-                return false;
-            }
-            let value = ctor_get(name, 1);
-            let matches = match (component, tag(name)) {
-                (Comp::Str(text), 1) => str_bytes(value) == text.as_bytes(),
-                (Comp::Num(number), 2) => value == bx(*number as usize),
-                _ => false,
-            };
-            if !matches {
-                return false;
-            }
-            name = ctor_get(name, 0);
-        }
-        name == bx(0)
+pub(crate) unsafe fn encoded_is(p: *const u8, mut name: Ref<'_, crate::views::Name>) -> bool {
+    use crate::views::NameView;
+    // SAFETY: the caller's: `p` holds encoded bytes.
+    let components = unsafe { encoded_components(p).0 };
+    for component in components.iter().rev() {
+        name = match (component, name.view()) {
+            (Comp::Str(text), NameView::Str(x)) if x.str().bytes() == text.as_bytes() => x.pre(),
+            (Comp::Num(number), NameView::Num(x)) if x.i().to_machine::<u64>() == Some(*number) => x.pre(),
+            _ => return false,
+        };
     }
+    name.is_scalar()
 }
 
 /// The hash of a module's IR image: its `.ir` and `.ir.sig`, or its `.olean` for a module outside the module system
@@ -502,7 +495,9 @@ unsafe extern "C" fn n_name_node(p: Obj, c: Obj, kind: u64) -> Obj {
 }
 
 unsafe extern "C" fn n_name_cmp(a: Ref<'_>, b: Ref<'_>) -> u64 {
-    match unsafe { crate::name::name_quick_cmp_raw(a.raw(), b.raw()) } {
+    // SAFETY: the native code passes two names.
+    let (a, b) = unsafe { (a.cast(), b.cast()) };
+    match crate::name::quick_cmp(a, b) {
         std::cmp::Ordering::Less => 0,
         std::cmp::Ordering::Equal => 1,
         std::cmp::Ordering::Greater => 2,
@@ -702,7 +697,7 @@ impl<H: Host> Rt<H> {
     /// expansions of replaced functions), by name, sorted: native code calls them through its module's table.
     pub fn not_from_ir(&self) -> Vec<String> {
         let mut v: Vec<String> = self.fns.iter().filter(|f| f.head.is_some() && (f.host || !matches!(f.kind, Kind::Ir)))
-            .map(|f| crate::name::name_string(f.name)).collect();
+            .map(|f| f.name.to_string()).collect();
         v.sort_unstable();
         v
     }
@@ -716,7 +711,7 @@ impl<H: Host> Rt<H> {
             }
             // Not registered yet: as it would be once its declaration is added.
             None => {
-                let (kind, host) = self.registered_kind(name);
+                let (kind, host) = self.registered_kind(crate::interp::name_of(name));
                 !host && !matches!(kind, Kind::Prim(..))
             }
         }
@@ -726,7 +721,7 @@ impl<H: Host> Rt<H> {
     /// of their declaration and whether they have native code now (installed after they ran).
     pub fn ran_from_ir(&self) -> Vec<(String, usize, bool)> {
         self.fns.iter().filter(|f| f.code.is_some() && matches!(f.kind, Kind::Ir) && !f.host)
-            .map(|f| (crate::name::name_string(f.name), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
+            .map(|f| (f.name.to_string(), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
     }
 
 
@@ -756,7 +751,7 @@ impl<H: Host> Rt<H> {
         match self.find(name) {
             Some(f) => f,
             None => {
-                let encoded = encode_name(name);
+                let encoded = encode_raw_name(name);
                 self.fun_id(unsafe { decode_name(encoded.as_ptr()) })
             }
         }
@@ -881,6 +876,44 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    /// The slots resolved so far in this process, of [`Rt::learned_slots`]'s count.
+    pub(crate) fn resolved_count(&self) -> usize {
+        self.native.as_ref().map_or(0, |st| st.newly_resolved.len())
+    }
+
+    /// The slots this process resolved to imported functions since [`Rt::begin_learning`], for the process it was
+    /// forked from ([`Rt::absorb_slots`]): an imported function has the same id in both.
+    pub fn learned_slots(&self) -> Vec<(usize, u32)> {
+        let (Some(st), Some(l)) = (self.native.as_ref(), self.learning.as_ref()) else { return Vec::new() };
+        let imported = self.fns.imported_len() as u64;
+        st.newly_resolved[l.slots_at_fork..].iter().copied().filter(|&(_, w)| w != 0 && (w as u64) <= imported).collect()
+    }
+
+    /// Resolve in this process's tables the slots that processes forked from it resolved ([`Rt::learned_slots`]), so
+    /// that the processes forked next inherit them, and keep them for [`Rt::save_resolved_slots`]. A slot outside the
+    /// tables this process loaded, or resolved here already, is left. Returns the slots resolved.
+    pub fn absorb_slots(&mut self, slots: &[(usize, u32)]) -> usize {
+        let Some(st) = self.native.as_mut() else { return 0 };
+        let imported = self.fns.imported_len() as u64;
+        let mut resolved = 0;
+        for &(slot_addr, w) in slots {
+            if w == 0 || (w as u64) > imported { continue; }
+            let Some((&at, &m_idx)) = st.by_table.range(..=slot_addr).next_back() else { continue };
+            let m = &mut st.modules[m_idx];
+            let offset = slot_addr - at;
+            let k = offset / (8 * SLOT_WORDS);
+            if offset % (8 * SLOT_WORDS) != 0 || k >= st.libraries[m.library].nslots[m.position] { continue; }
+            if m.table[SLOT_WORDS * k + 1] != 0 { continue; }
+            m.table[SLOT_WORDS * k + 1] = w as u64;
+            if let Some(n) = self.fns[w as usize - 1].native {
+                m.table[SLOT_WORDS * k] = n.direct as u64;
+            }
+            st.newly_resolved.push((slot_addr, w));
+            resolved += 1;
+        }
+        resolved
+    }
+
     /// Point every resolved slot at its callee's native code, or at the slot's stub.
     pub(crate) fn link_native(&mut self) {
         let Some(st) = self.native.as_mut() else { return };
@@ -900,29 +933,29 @@ impl<H: Host> Rt<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::name::{mk_name_num, mk_name_str, name_eq_raw, name_hash_raw};
+    use crate::name::{eq, hash, mk_num, mk_str};
+    use crate::views::Name;
 
     #[test]
     fn encoded_lookup_matches_decoded_name() {
-        let mut name = bx(0);
+        let anonymous = Obj::<Name>::anonymous_impl();
+        let mut name = Obj::<Name>::anonymous_impl();
         for i in 0..10 {
-            name = mk_name_num(mk_name_str(name, "α.name"), i);
+            name = mk_num(mk_str(name, "α.name"), i);
         }
-        let other = mk_name_num(mk_name_str(bx(0), "α.name"), 9);
+        let other = mk_num(mk_str(Obj::<Name>::anonymous_impl(), "α.name"), 9);
         // One component, the number u64::MAX: its LEB128 bytes.
         let mut encoded_number = vec![1, 0];
         encoded_number.extend([0xff; 9]);
         encoded_number.push(1);
-        for bytes in [encode_name(bx(0)), encode_name(name), encode_name(other), encoded_number] {
-            let decoded = unsafe { decode_name_temp(bytes.as_ptr()) };
-            let slot = encode_slot_name(decoded);
-            assert_eq!(u64::from_le_bytes(slot[1..9].try_into().unwrap()), unsafe { name_hash_raw(decoded) });
-            for candidate in [bx(0), name, other, decoded] {
-                assert_eq!(unsafe { encoded_is(bytes.as_ptr(), candidate) }, unsafe { name_eq_raw(decoded, candidate) });
+        for bytes in [encode_name(anonymous.borrow()), encode_name(name.borrow()), encode_name(other.borrow()), encoded_number] {
+            // SAFETY: encoded bytes, decoded to a name the test owns.
+            let decoded: Obj<Name> = unsafe { Obj::from_raw(decode_name_temp(bytes.as_ptr())).cast() };
+            let slot = encode_slot_name(decoded.borrow().raw());
+            assert_eq!(u64::from_le_bytes(slot[1..9].try_into().unwrap()), hash(decoded.borrow()));
+            for candidate in [anonymous.borrow(), name.borrow(), other.borrow(), decoded.borrow()] {
+                assert_eq!(unsafe { encoded_is(bytes.as_ptr(), candidate) }, eq(decoded.borrow(), candidate));
             }
-            dec(decoded);
         }
-        dec(other);
-        dec(name);
     }
 }

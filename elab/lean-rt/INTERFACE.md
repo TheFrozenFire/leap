@@ -25,6 +25,7 @@ Reference counting is Lean's: `inc`, `dec` (freeing at 0 and releasing the field
 - Single-field structures are their field (`MVarId` is a `Name`, `Tactic.State` is its goal list, `DiscrTree` and `PersistentHashMap` are their roots).
 - A primitive or replacement (`Rt::prim`, `Rt::over`) receives the arguments as words and either consumes them as the declaration says (`Own::Decl`) or borrows them all, the interpreter releasing the owned ones after the call (`Own::Borrow`).
 - `[init]` and `[builtin_init]` declarations get their values from their initializers, all run at load in stock Lean's order with `IO.initializing` true.
+- The host's typed boundary is generated from the declarations (`elab/lean-meta/Views.lean`): views of the Lean types it reads and builds (`views.rs`, from `views.list`), a stub for each Lean function it calls (`calls.rs`, from `calls.list`; `Rt::resolve_calls` checks each stub's signature against the loaded declaration at start), and a signature for each Lean function it replaces (`overrides.rs`, from `overrides.list`; a `prim!` written against one is registered by `Rt::over_sig`, which checks it against the declaration). Signatures pass a borrowed parameter as `Ref` and an owned one as `Obj`, and type an `ST.Ref` parameter by its Lean type.
 
 ## Native code
 

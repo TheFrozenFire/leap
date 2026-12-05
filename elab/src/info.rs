@@ -1,7 +1,7 @@
 //! Elaboration data beyond kernel terms, from `TermElab.lean meta`.
 mod load;
 use crate::expr::BI;
-use crate::meta::discr::{FlatArrays, FlatNode, FlatTrie, Key, KeyRec, TrieRead};
+use crate::meta::discr::{FlatNode, FlatStream, FlatTrie, FlattenScratch, Key, KeyRec, TrieRead, flatten_merged_stream};
 use crate::name::{Name, Names};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde_json::Value;
@@ -29,7 +29,51 @@ impl Red {
     }
 }
 
-type RedIndex = SharedMap<Name, Vec<(u32, Red)>>;
+/// Compact append-only imported reducibility index: entries live in one shared `AppendVec` of
+/// `(source, red, prev)` links (12 bytes per entry, no per-key `Vec` heap allocations), and `heads`
+/// maps each name to its latest link. Clones share both in O(1) and isolate later updates.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct RedIndex {
+    heads: SharedMap<Name, u32>,
+    links: crate::shared::AppendVec<(u32, Red, u32)>,
+}
+
+impl RedIndex {
+    fn ptr_eq(&self, other: &Self) -> bool {
+        self.heads.ptr_eq(&other.heads) && self.links.len() == other.links.len()
+    }
+
+    fn contains_key(&self, n: &Name) -> bool {
+        self.heads.contains_key(n)
+    }
+
+    fn clear(&mut self) {
+        self.heads.clear();
+        self.links = Default::default();
+    }
+
+    fn insert_source(&mut self, name: Name, source: u32, value: Red) {
+        let prev = self.heads.get(&name).copied().unwrap_or(u32::MAX);
+        let link = u32::try_from(self.links.len()).expect("reducibility links below 2^32");
+        self.links.push((source, value, prev));
+        self.heads.insert(name, link);
+    }
+
+    fn lookup_visible(&self, n: &Name, sources: &[u64]) -> Option<&Red> {
+        let mut cur = *self.heads.get(n)?;
+        let mut best: Option<(u32, &Red)> = None;
+        while cur != u32::MAX {
+            let (source, red, prev) = &self.links[cur as usize];
+            if sources.get(*source as usize / 64).is_some_and(|word| word & (1 << (*source % 64)) != 0)
+                && best.is_none_or(|(best_source, _)| *source > best_source)
+            {
+                best = Some((*source, red));
+            }
+            cur = *prev;
+        }
+        best.map(|(_, value)| value)
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum RedScopeChange {
@@ -184,9 +228,7 @@ impl Reducibility {
     }
     pub fn get(&self, n: &Name) -> Option<&Red> {
         if let Some(value) = self.entries.get(n) { return value.as_ref(); }
-        self.imported.get(n)?.iter().rev().find(|(source, _)| {
-            self.sources.get(*source as usize / 64).is_some_and(|word| word & (1 << (*source % 64)) != 0)
-        }).map(|(_, value)| value)
+        self.imported.lookup_visible(n, &self.sources)
     }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
         self.memo[Self::slot(n)].set(None);
@@ -411,6 +453,7 @@ pub struct CoeInfo {
 }
 
 /// A simp theorem as the data is read.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SimpThm {
     /// The declaration the theorem comes from (what `-x` erases).
     pub origin: Name,
@@ -465,7 +508,7 @@ struct DirEvent {
 }
 
 /// An add of a declaration to unfold (`addDeclToUnfoldCore`), scoped to a namespace, or its erasure (`eraseCore`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct UnfoldEntry {
     name: Name,
     scope: Option<Name>,
@@ -473,14 +516,29 @@ struct UnfoldEntry {
     erase: bool,
 }
 
-/// Lean's `lemmaNames` and `erased` for declaration `origin` after the `events` that `sees` sees, folded in order as
+/// Where a simp set's scoped entries are in force: the namespaces whose scoped entries are active (Lean's
+/// `ScopedEnvExtension.activateScoped`, by `open` and `namespace`) and the module being elaborated.
+pub struct SimpScope<'a> {
+    pub active: &'a dyn Fn(Name) -> bool,
+    pub current: Option<u32>,
+}
+
+/// Lean's `lemmaNames` and `erased` for declaration `origin` after the `events` that `sees` sees, folded as
 /// `addSimpTheorem` (whose `eraseFwdIfBwd` erases the converse when it is a lemma) and `eraseCore` do: bit `inv` is
 /// whether that direction is a lemma, bit `2 + inv` whether it is erased. (`eraseCore`'s `toUnfold` and
-/// `toUnfoldThms` side of `eraseFwdIfBwd` is empty: a theorem's declaration is no definition to unfold.)
-fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry) -> u8 {
+/// `toUnfoldThms` side of `eraseFwdIfBwd` is empty: a theorem's declaration is no definition to unfold.) An add
+/// scoped to a namespace (`scope_of`) is in force only where the namespace is active. Lean's state takes an imported
+/// module's scoped entries when the namespace is opened, after every imported global entry, so the fold takes the
+/// imported global events in order, then the imported scoped ones in force, then the current module's.
+fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry, scope_of: &dyn Fn(&DirEvent) -> Option<Name>, scope: &SimpScope) -> u8 {
     let mut s = 0u8;
-    for e in events {
-        if !sees.sees_entry(e.module, origin) {
+    let current = |e: &DirEvent| Some(e.module) == scope.current;
+    let in_force = |e: &DirEvent| sees.sees_entry(e.module, origin) && scope_of(e).is_none_or(|ns| (scope.active)(ns));
+    let imported_global = events.iter().filter(|e| !current(e) && (e.flags & ERASE != 0 || scope_of(e).is_none()));
+    let imported_scoped = events.iter().filter(|e| !current(e) && e.flags & ERASE == 0 && scope_of(e).is_some());
+    let own = events.iter().filter(|e| current(e));
+    for e in imported_global.chain(imported_scoped).chain(own) {
+        if !in_force(e) {
             continue;
         }
         let d = (e.flags & INV != 0) as u8;
@@ -863,16 +921,30 @@ impl<'a> SimpSetView<'a> {
         });
         flat.chain(added)
     }
-    /// Lean's `isLemma`: whether `lemmaNames` holds declaration `origin` in direction `inv`.
-    pub fn has_lemma(&self, origin: Name, inv: bool) -> bool {
+    /// Lean's `isLemma` where `scope` holds: whether `lemmaNames` holds declaration `origin` in direction `inv`.
+    pub fn has_lemma(&self, origin: Name, inv: bool, scope: &SimpScope) -> bool {
         match self.events_of(origin) {
-            Some(ev) => fold_events(ev, origin, self.sees) & (1 << inv as u8) != 0,
-            None => self.records_of(origin).any(|i| self.thm(i).inv == inv && self.visible(i)),
+            Some(ev) => self.fold(ev, origin, scope) & (1 << inv as u8) != 0,
+            None => self.records_of(origin).any(|i| {
+                let t = self.thm(i);
+                t.inv == inv && self.visible(i) && t.scope.is_none_or(|ns| (scope.active)(ns))
+            }),
         }
     }
-    /// Whether `erased` holds declaration `origin` in direction `inv`.
-    pub fn erased(&self, origin: Name, inv: bool) -> bool {
-        self.events_of(origin).is_some_and(|ev| fold_events(ev, origin, self.sees) & (4 << inv as u8) != 0)
+    /// Whether `erased` holds declaration `origin` in direction `inv` where `scope` holds.
+    pub fn erased(&self, origin: Name, inv: bool, scope: &SimpScope) -> bool {
+        self.events_of(origin).is_some_and(|ev| self.fold(ev, origin, scope) & (4 << inv as u8) != 0)
+    }
+    /// [`fold_events`] of declaration `origin`'s events, an add taking the scope of its theorem records (same module
+    /// and direction; global when any of them is).
+    fn fold(&self, events: &[DirEvent], origin: Name, scope: &SimpScope) -> u8 {
+        let scope_of = |e: &DirEvent| {
+            let inv = e.flags & INV != 0;
+            let mut scopes = self.records_of(origin).map(|i| self.thm(i)).filter(|t| t.module == e.module && t.inv == inv).map(|t| t.scope);
+            let first = scopes.next().flatten()?;
+            scopes.all(|s| s.is_some()).then_some(first)
+        };
+        fold_events(events, origin, self.sees, &scope_of, scope)
     }
     /// The declarations and directions erasures of the run erased (`attribute [-simp]`, which only the module that
     /// makes it sees).
@@ -932,10 +1004,10 @@ impl<'a> SimpSetView<'a> {
     /// Lean's `SimpTheorems.erase` of declaration `decl` (`attribute [-simp] decl`): the declarations and directions
     /// `eraseCore` erases, its own or failing those its converse's, with the equation lemmas of a definition; none if
     /// there is nothing to erase.
-    pub fn erase_origins(&self, decl: Name) -> Option<Vec<(Name, bool)>> {
-        let o = if self.has_lemma(decl, false) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
+    pub fn erase_origins(&self, decl: Name, scope: &SimpScope) -> Option<Vec<(Name, bool)>> {
+        let o = if self.has_lemma(decl, false, scope) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
             (decl, false)
-        } else if self.has_lemma(decl, true) {
+        } else if self.has_lemma(decl, true, scope) {
             (decl, true)
         } else {
             return None;
@@ -971,11 +1043,119 @@ impl SimpSets {
         self.sets.get(n)
     }
     /// Write `base` merged with `sets` to `path`, after `stamp` and [`SCHEMA`]: a header, a directory of the arrays
-    /// below as byte ranges, then the arrays. The sets carry no local erasures (not exported).
+    /// below as byte ranges, then the arrays. Streams each array directly into the output file so restaging leaves
+    /// no full-file heap transient. The sets carry no local erasures (not exported).
     fn save_merged(base: Option<&SimpSets>, sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
-        let (mut recs, mut thms, mut keys, mut tries) = (Vec::new(), Vec::new(), Vec::new(), FlatArrays::default());
-        let (mut unfold, mut unfold_thms, mut unfold_names) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut chains, mut chain_members, mut origins, mut events, mut dir_events) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        use std::io::{Seek, SeekFrom, Write};
+
+        fn for_each_merged_chain<'a>(
+            flat: Option<&'a FlatSet<'a>>,
+            added: Option<&'a SimpSet>,
+            mut f: impl FnMut(&[u32]) -> std::io::Result<()>,
+        ) -> std::io::Result<()> {
+            if let Some(fl) = flat {
+                for r in fl.chains {
+                    let members = &fl.chain_members[r.start as usize..(r.start + r.len) as usize];
+                    let extended = added.is_some_and(|s| members.first().is_some_and(|m| s.flat_chains.contains_key(m)));
+                    if !extended {
+                        f(members)?;
+                    }
+                }
+            }
+            if let Some(s) = added {
+                for c in &s.chains {
+                    f(c)?;
+                }
+            }
+            Ok(())
+        }
+
+        fn for_each_merged_unfold_thms<'a>(
+            flat: Option<&'a FlatSet<'a>>,
+            added: Option<&'a SimpSet>,
+            added_ut: &mut Vec<(Name, &'a [(Vec<Name>, u32)])>,
+            mut f: impl FnMut(Name, &[Name], u32) -> std::io::Result<()>,
+        ) -> std::io::Result<()> {
+            added_ut.clear();
+            if let Some(s) = added {
+                added_ut.extend(s.unfold_thms.iter().map(|(&n, regs)| (n, regs.as_slice())));
+                added_ut.sort_unstable_by_key(|(n, _)| *n);
+            }
+            let f_ut = flat.map_or(&[][..], |fl| fl.unfold_thms);
+            let f_names = flat.map_or(&[][..], |fl| fl.unfold_names);
+            let (mut fi, mut ai) = (0usize, 0usize);
+            while fi < f_ut.len() || ai < added_ut.len() {
+                if fi < f_ut.len() && (ai == added_ut.len() || f_ut[fi].name <= added_ut[ai].0) {
+                    let n = f_ut[fi].name;
+                    while fi < f_ut.len() && f_ut[fi].name == n {
+                        let x = &f_ut[fi];
+                        f(n, &f_names[x.start as usize..(x.start + x.len) as usize], x.module)?;
+                        fi += 1;
+                    }
+                    if ai < added_ut.len() && added_ut[ai].0 == n {
+                        for (ns, module) in added_ut[ai].1 {
+                            f(n, ns, *module)?;
+                        }
+                        ai += 1;
+                    }
+                } else {
+                    let (n, regs) = added_ut[ai];
+                    for (ns, module) in regs {
+                        f(n, ns, *module)?;
+                    }
+                    ai += 1;
+                }
+            }
+            Ok(())
+        }
+
+        fn for_each_merged_events<'a>(
+            flat: Option<&'a FlatSet<'a>>,
+            added: Option<&'a SimpSet>,
+            added_ev: &mut Vec<(Name, &'a [DirEvent])>,
+            mut f: impl FnMut(Name, &[DirEvent]) -> std::io::Result<()>,
+        ) -> std::io::Result<()> {
+            added_ev.clear();
+            if let Some(s) = added {
+                added_ev.extend(s.events.iter().map(|(&origin, es)| (origin, es.as_slice())));
+                added_ev.sort_unstable_by_key(|(n, _)| *n);
+            }
+            let f_ev = flat.map_or(&[][..], |fl| fl.events);
+            let f_dir = flat.map_or(&[][..], |fl| fl.dir_events);
+            let (mut fi, mut ai) = (0usize, 0usize);
+            while fi < f_ev.len() || ai < added_ev.len() {
+                if fi < f_ev.len() && ai < added_ev.len() {
+                    match f_ev[fi].origin.cmp(&added_ev[ai].0) {
+                        std::cmp::Ordering::Less => {
+                            let e = &f_ev[fi];
+                            f(e.origin, &f_dir[e.start as usize..(e.start + e.len) as usize])?;
+                            fi += 1;
+                        }
+                        std::cmp::Ordering::Equal => {
+                            let (origin, es) = added_ev[ai];
+                            f(origin, es)?;
+                            fi += 1;
+                            ai += 1;
+                        }
+                        std::cmp::Ordering::Greater => {
+                            let (origin, es) = added_ev[ai];
+                            f(origin, es)?;
+                            ai += 1;
+                        }
+                    }
+                } else if fi < f_ev.len() {
+                    let e = &f_ev[fi];
+                    f(e.origin, &f_dir[e.start as usize..(e.start + e.len) as usize])?;
+                    fi += 1;
+                } else {
+                    let (origin, es) = added_ev[ai];
+                    f(origin, es)?;
+                    ai += 1;
+                }
+            }
+            Ok(())
+        }
+
         let mut all_names: Vec<Name> = sets.keys().copied().collect();
         if let Some(b) = base {
             for &name in b.sets.keys() {
@@ -983,7 +1163,7 @@ impl SimpSets {
             }
         }
         all_names.sort_unstable();
-        for name in all_names {
+        for &name in &all_names {
             let flat = base.and_then(|b| b.get(&name));
             let added = sets.get(&name).map(|s| &**s);
             if let Some(s) = added {
@@ -992,164 +1172,327 @@ impl SimpSets {
                     assert!(s.flat_chains.is_empty(), "flat_chains without a mapped base");
                 }
             }
-            let flat_len = flat.map_or(0, |f| f.len());
-            let chains_start = chains.len() as u32;
-            // Keep unextended flat chains first, then append all `added.chains` (which already include extended flat chains).
-            let mut flat_chain_map: Vec<u32> = Vec::new();
-            if let Some(f) = flat {
-                flat_chain_map.resize(f.chains.len(), NO_LINK);
-                for (ci, r) in f.chains.iter().enumerate() {
-                    let members = &f.chain_members[r.start as usize..(r.start + r.len) as usize];
-                    let extended = added.is_some_and(|s| members.first().is_some_and(|m| s.flat_chains.contains_key(m)));
-                    if !extended {
-                        let new_c = chains.len() as u32 - chains_start;
-                        flat_chain_map[ci] = new_c;
-                        chains.push(ChainRec { start: chain_members.len() as u32, len: members.len() as u32 });
-                        chain_members.extend_from_slice(members);
-                    }
-                }
-            }
-            let added_chain_base = chains.len() as u32 - chains_start;
-            if let Some(s) = added {
-                for c in &s.chains {
-                    chains.push(ChainRec { start: chain_members.len() as u32, len: c.len() as u32 });
-                    chain_members.extend_from_slice(c);
-                }
-            }
-            let thms_start = thms.len() as u32;
-            if let Some(f) = flat {
-                for (i, t) in f.thms.iter().enumerate() {
-                    let keys_start = keys.len() as u32;
-                    keys.extend_from_slice(&f.keys[t.keys_start as usize..(t.keys_start + t.keys_len) as usize]);
-                    let chain = if let Some(&c) = added.and_then(|s| s.flat_chains.get(&(i as u32))) {
-                        added_chain_base + c
-                    } else if t.chain != NO_LINK {
-                        flat_chain_map[t.chain as usize]
-                    } else {
-                        NO_LINK
-                    };
-                    thms.push(ThmRec { keys_start, chain, ..*t });
-                }
-            }
-            if let Some(s) = added {
-                for slot in &s.thms {
-                    let t = &slot.thm;
-                    let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL);
-                    let scope = t.scope.map_or(u32::MAX, |n| n.0);
-                    let (keys_start, keys_len) = (keys.len() as u32, t.keys.len() as u32);
-                    keys.extend(t.keys.iter().map(|k| k.rec()));
-                    let chain = if slot.chain != NO_LINK { added_chain_base + slot.chain } else { NO_LINK };
-                    thms.push(ThmRec { origin: t.origin.0, proof: t.proof.0, prio: t.prio, scope, keys_start, keys_len, flags, module: t.module, chain });
-                }
-            }
-            let total_thms = thms.len() as u32 - thms_start;
-            let (p0, p1) = crate::meta::discr::flatten_merged(flat.map(|f| f.pre), added.map(|s| &s.pre), flat_len, &mut tries);
-            let (q0, q1) = crate::meta::discr::flatten_merged(flat.map(|f| f.post), added.map(|s| &s.post), flat_len, &mut tries);
-            let unfold_start = unfold.len() as u32;
-            if let Some(f) = flat {
-                unfold.extend_from_slice(f.unfold);
-            }
-            if let Some(s) = added {
-                unfold.extend(s.unfold.iter().map(|u| UnfoldRec { name: u.name, scope: u.scope.map_or(u32::MAX, |s| s.0), module: u.module }));
-            }
-            let ut_start = unfold_thms.len() as u32;
-            // Merge `flat.unfold_thms` (already sorted by name, load order within name) and `added.unfold_thms`.
-            let mut ut_entries: Vec<(Name, Vec<(&[Name], u32)>)> = Vec::new();
-            if let Some(f) = flat {
-                for x in f.unfold_thms {
-                    let slice = &f.unfold_names[x.start as usize..(x.start + x.len) as usize];
-                    if let Some(last) = ut_entries.last_mut().filter(|(n, _)| *n == x.name) {
-                        last.1.push((slice, x.module));
-                    } else {
-                        ut_entries.push((x.name, vec![(slice, x.module)]));
-                    }
-                }
-            }
-            if let Some(s) = added && !s.unfold_thms.is_empty() {
-                let mut ut_map: FxHashMap<Name, Vec<(&[Name], u32)>> = ut_entries.into_iter().collect();
-                for (&n, regs) in &s.unfold_thms {
-                    let list = ut_map.entry(n).or_default();
-                    for (ns, module) in regs {
-                        list.push((ns.as_slice(), *module));
-                    }
-                }
-                ut_entries = ut_map.into_iter().collect();
-                ut_entries.sort_unstable_by_key(|(n, _)| *n);
-            }
-            for (n, regs) in ut_entries {
-                for (ns, module) in regs {
-                    unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32, module });
-                    unfold_names.extend_from_slice(ns);
-                }
-            }
-            let origins_start = origins.len() as u32;
-            if let Some(f) = flat {
-                origins.extend_from_slice(f.origins);
-            }
-            if let Some(s) = added {
-                origins.extend(s.thms.iter().enumerate().map(|(j, slot)| OriginRec { origin: slot.thm.origin, thm: flat_len + j as u32 }));
-            }
-            origins[origins_start as usize..].sort_unstable_by_key(|r| (r.origin, r.thm));
-            let events_start = events.len() as u32;
-            let mut ev_list: Vec<(Name, &[DirEvent])> = Vec::new();
-            if let Some(f) = flat {
-                for e in f.events {
-                    if added.is_some_and(|s| s.events.contains_key(&e.origin)) { continue; }
-                    ev_list.push((e.origin, &f.dir_events[e.start as usize..(e.start + e.len) as usize]));
-                }
-            }
-            if let Some(s) = added {
-                for (&origin, es) in &s.events {
-                    ev_list.push((origin, es.as_slice()));
-                }
-            }
-            ev_list.sort_unstable_by_key(|(n, _)| *n);
-            for (origin, es) in ev_list {
-                events.push(EventsRec { origin, start: dir_events.len() as u32, len: es.len() as u32 });
-                dir_events.extend_from_slice(es);
-            }
-            recs.push(SetRec {
+        }
+
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+        crate::env::replace_with(path, |file| {
+            let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
+            let mut header = [0u8; 16 + 8 * 15];
+            header[..8].copy_from_slice(&stamp.to_le_bytes());
+            header[8..16].copy_from_slice(&SCHEMA.to_le_bytes());
+            w.write_all(&header)?;
+
+            let mut recs: Vec<SetRec> = all_names.iter().map(|&name| SetRec {
                 name: name.0,
-                thms: [thms_start, total_thms],
-                pre: [p0, p1],
-                post: [q0, q1],
-                unfold: [unfold_start, unfold.len() as u32 - unfold_start],
-                unfold_thms: [ut_start, unfold_thms.len() as u32 - ut_start],
-                chains: [chains_start, chains.len() as u32 - chains_start],
-                origins: [origins_start, total_thms],
-                events: [events_start, events.len() as u32 - events_start],
-            });
-        }
-        let arrays: [&[u8]; 15] = [
-            bytemuck::cast_slice(&recs),
-            bytemuck::cast_slice(&thms),
-            bytemuck::cast_slice(&keys),
-            bytemuck::cast_slice(&tries.nodes),
-            bytemuck::cast_slice(&tries.vals),
-            bytemuck::cast_slice(&tries.kids),
-            bytemuck::cast_slice(&tries.table),
-            bytemuck::cast_slice(&unfold),
-            bytemuck::cast_slice(&unfold_thms),
-            bytemuck::cast_slice(&unfold_names),
-            bytemuck::cast_slice(&chains),
-            bytemuck::cast_slice(&chain_members),
-            bytemuck::cast_slice(&origins),
-            bytemuck::cast_slice(&events),
-            bytemuck::cast_slice(&dir_events),
-        ];
-        let mut out = Vec::new();
-        out.extend_from_slice(&stamp.to_le_bytes());
-        out.extend_from_slice(&SCHEMA.to_le_bytes());
-        let mut at = 16 + 8 * arrays.len() as u32;
-        for a in arrays {
-            out.extend_from_slice(&at.to_le_bytes());
-            out.extend_from_slice(&(a.len() as u32).to_le_bytes());
-            at += a.len() as u32;
-        }
-        for a in arrays {
-            out.extend_from_slice(a);
-        }
-        crate::env::replace(path, &out)
+                thms: [0, 0],
+                pre: [0, 0],
+                post: [0, 0],
+                unfold: [0, 0],
+                unfold_thms: [0, 0],
+                chains: [0, 0],
+                origins: [0, 0],
+                events: [0, 0],
+            }).collect();
+
+            let mut ranges = [(0u32, 0u32); 15];
+            let mut at = u32::try_from(header.len()).expect("simp header fits in u32");
+
+            // Array 0: recs (placeholder written now, patched alongside the header at the end).
+            let recs_bytes = u32::try_from(recs.len() * std::mem::size_of::<SetRec>()).expect("simp recs fit in u32");
+            w.write_all(bytemuck::cast_slice(&recs))?;
+            ranges[0] = (at, recs_bytes);
+            at = at.checked_add(recs_bytes).expect("simp file offset fits in u32");
+
+            // Array 1: thms.
+            let mut thms_count = 0u32;
+            let mut keys_cursor = 0u32;
+            let mut flat_chain_map: Vec<u32> = Vec::new();
+            for (si, &name) in all_names.iter().enumerate() {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                flat_chain_map.clear();
+                let mut added_chain_base = 0u32;
+                if let Some(f) = flat {
+                    flat_chain_map.resize(f.chains.len(), NO_LINK);
+                    for (ci, r) in f.chains.iter().enumerate() {
+                        let members = &f.chain_members[r.start as usize..(r.start + r.len) as usize];
+                        let extended = added.is_some_and(|s| members.first().is_some_and(|m| s.flat_chains.contains_key(m)));
+                        if !extended {
+                            flat_chain_map[ci] = added_chain_base;
+                            added_chain_base += 1;
+                        }
+                    }
+                }
+                let thms_start = thms_count;
+                if let Some(f) = flat {
+                    for (i, t) in f.thms.iter().enumerate() {
+                        let keys_start = keys_cursor;
+                        keys_cursor = keys_cursor.checked_add(t.keys_len).expect("simp keys fit in u32");
+                        let chain = if let Some(&c) = added.and_then(|s| s.flat_chains.get(&(i as u32))) {
+                            added_chain_base + c
+                        } else if t.chain != NO_LINK {
+                            flat_chain_map[t.chain as usize]
+                        } else {
+                            NO_LINK
+                        };
+                        let rec = ThmRec { keys_start, chain, ..*t };
+                        w.write_all(bytemuck::bytes_of(&rec))?;
+                        thms_count = thms_count.checked_add(1).expect("simp thms fit in u32");
+                    }
+                }
+                if let Some(s) = added {
+                    for slot in &s.thms {
+                        let t = &slot.thm;
+                        let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL);
+                        let scope = t.scope.map_or(u32::MAX, |n| n.0);
+                        let (keys_start, keys_len) = (keys_cursor, t.keys.len() as u32);
+                        keys_cursor = keys_cursor.checked_add(keys_len).expect("simp keys fit in u32");
+                        let chain = if slot.chain != NO_LINK { added_chain_base + slot.chain } else { NO_LINK };
+                        let rec = ThmRec { origin: t.origin.0, proof: t.proof.0, prio: t.prio, scope, keys_start, keys_len, flags, module: t.module, chain };
+                        w.write_all(bytemuck::bytes_of(&rec))?;
+                        thms_count = thms_count.checked_add(1).expect("simp thms fit in u32");
+                    }
+                }
+                recs[si].thms = [thms_start, thms_count - thms_start];
+            }
+            drop(flat_chain_map);
+            let thms_bytes = u32::try_from(thms_count as usize * std::mem::size_of::<ThmRec>()).expect("simp thms bytes fit in u32");
+            ranges[1] = (at, thms_bytes);
+            at = at.checked_add(thms_bytes).expect("simp file offset fits in u32");
+
+            // Array 2: keys.
+            let mut keys_count = 0u32;
+            for &name in &all_names {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                if let Some(f) = flat {
+                    for t in f.thms {
+                        let ks = &f.keys[t.keys_start as usize..(t.keys_start + t.keys_len) as usize];
+                        w.write_all(bytemuck::cast_slice(ks))?;
+                        keys_count = keys_count.checked_add(ks.len() as u32).expect("simp keys fit in u32");
+                    }
+                }
+                if let Some(s) = added {
+                    for slot in &s.thms {
+                        for k in &slot.thm.keys {
+                            let kr = k.rec();
+                            w.write_all(bytemuck::bytes_of(&kr))?;
+                        }
+                        keys_count = keys_count.checked_add(slot.thm.keys.len() as u32).expect("simp keys fit in u32");
+                    }
+                }
+            }
+            debug_assert_eq!(keys_count, keys_cursor);
+            let keys_bytes = u32::try_from(keys_count as usize * std::mem::size_of::<KeyRec>()).expect("simp keys bytes fit in u32");
+            ranges[2] = (at, keys_bytes);
+            at = at.checked_add(keys_bytes).expect("simp file offset fits in u32");
+
+            // Arrays 3..7: trie nodes, vals, kids, table.
+            let mut trie_stream = FlatStream::new(parent, at)?;
+            let mut trie_scratch = FlattenScratch::default();
+            for (si, &name) in all_names.iter().enumerate() {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                let flat_len = flat.map_or(0, |f| f.len());
+                let (p0, p1) = flatten_merged_stream(flat.map(|f| f.pre), added.map(|s| &s.pre), flat_len, &mut w, &mut trie_stream, &mut trie_scratch)?;
+                let (q0, q1) = flatten_merged_stream(flat.map(|f| f.post), added.map(|s| &s.post), flat_len, &mut w, &mut trie_stream, &mut trie_scratch)?;
+                recs[si].pre = [p0, p1];
+                recs[si].post = [q0, q1];
+            }
+            drop(trie_scratch);
+            let trie_ranges = trie_stream.finish_into(&mut w)?;
+            ranges[3] = trie_ranges[0];
+            ranges[4] = trie_ranges[1];
+            ranges[5] = trie_ranges[2];
+            ranges[6] = trie_ranges[3];
+            at = trie_ranges[3].0.checked_add(trie_ranges[3].1).expect("simp file offset fits in u32");
+
+            // Array 7: unfold.
+            let mut unfold_count = 0u32;
+            for (si, &name) in all_names.iter().enumerate() {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                let unfold_start = unfold_count;
+                if let Some(f) = flat {
+                    w.write_all(bytemuck::cast_slice(f.unfold))?;
+                    unfold_count = unfold_count.checked_add(f.unfold.len() as u32).expect("simp unfold fits in u32");
+                }
+                if let Some(s) = added {
+                    for u in &s.unfold {
+                        let rec = UnfoldRec { name: u.name, scope: u.scope.map_or(u32::MAX, |s| s.0), module: u.module };
+                        w.write_all(bytemuck::bytes_of(&rec))?;
+                        unfold_count = unfold_count.checked_add(1).expect("simp unfold fits in u32");
+                    }
+                }
+                recs[si].unfold = [unfold_start, unfold_count - unfold_start];
+            }
+            let unfold_bytes = u32::try_from(unfold_count as usize * std::mem::size_of::<UnfoldRec>()).expect("simp unfold bytes fit in u32");
+            ranges[7] = (at, unfold_bytes);
+            at = at.checked_add(unfold_bytes).expect("simp file offset fits in u32");
+
+            // Array 8: unfold_thms, and Array 9: unfold_names.
+            let mut ut_scratch = Vec::new();
+            let mut ut_count = 0u32;
+            let mut ut_names_cursor = 0u32;
+            for (si, &name) in all_names.iter().enumerate() {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                let ut_start = ut_count;
+                for_each_merged_unfold_thms(flat, added, &mut ut_scratch, |n, ns, module| {
+                    let rec = UnfoldThms { name: n, start: ut_names_cursor, len: ns.len() as u32, module };
+                    w.write_all(bytemuck::bytes_of(&rec))?;
+                    ut_names_cursor = ut_names_cursor.checked_add(ns.len() as u32).expect("simp unfold_names fit in u32");
+                    ut_count = ut_count.checked_add(1).expect("simp unfold_thms fit in u32");
+                    Ok(())
+                })?;
+                recs[si].unfold_thms = [ut_start, ut_count - ut_start];
+            }
+            let ut_bytes = u32::try_from(ut_count as usize * std::mem::size_of::<UnfoldThms>()).expect("simp unfold_thms bytes fit in u32");
+            ranges[8] = (at, ut_bytes);
+            at = at.checked_add(ut_bytes).expect("simp file offset fits in u32");
+
+            let mut ut_names_count = 0u32;
+            for &name in &all_names {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                for_each_merged_unfold_thms(flat, added, &mut ut_scratch, |_n, ns, _module| {
+                    w.write_all(bytemuck::cast_slice(ns))?;
+                    ut_names_count = ut_names_count.checked_add(ns.len() as u32).expect("simp unfold_names fit in u32");
+                    Ok(())
+                })?;
+            }
+            drop(ut_scratch);
+            debug_assert_eq!(ut_names_count, ut_names_cursor);
+            let ut_names_bytes = u32::try_from(ut_names_count as usize * std::mem::size_of::<Name>()).expect("simp unfold_names bytes fit in u32");
+            ranges[9] = (at, ut_names_bytes);
+            at = at.checked_add(ut_names_bytes).expect("simp file offset fits in u32");
+
+            // Array 10: chains, and Array 11: chain_members.
+            let mut chains_count = 0u32;
+            let mut chain_members_cursor = 0u32;
+            for (si, &name) in all_names.iter().enumerate() {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                let chains_start = chains_count;
+                for_each_merged_chain(flat, added, |members| {
+                    let rec = ChainRec { start: chain_members_cursor, len: members.len() as u32 };
+                    w.write_all(bytemuck::bytes_of(&rec))?;
+                    chain_members_cursor = chain_members_cursor.checked_add(members.len() as u32).expect("simp chain_members fit in u32");
+                    chains_count = chains_count.checked_add(1).expect("simp chains fit in u32");
+                    Ok(())
+                })?;
+                recs[si].chains = [chains_start, chains_count - chains_start];
+            }
+            let chains_bytes = u32::try_from(chains_count as usize * std::mem::size_of::<ChainRec>()).expect("simp chains bytes fit in u32");
+            ranges[10] = (at, chains_bytes);
+            at = at.checked_add(chains_bytes).expect("simp file offset fits in u32");
+
+            let mut chain_members_count = 0u32;
+            for &name in &all_names {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                for_each_merged_chain(flat, added, |members| {
+                    w.write_all(bytemuck::cast_slice(members))?;
+                    chain_members_count = chain_members_count.checked_add(members.len() as u32).expect("simp chain_members fit in u32");
+                    Ok(())
+                })?;
+            }
+            debug_assert_eq!(chain_members_count, chain_members_cursor);
+            let chain_members_bytes = u32::try_from(chain_members_count as usize * std::mem::size_of::<u32>()).expect("simp chain_members bytes fit in u32");
+            ranges[11] = (at, chain_members_bytes);
+            at = at.checked_add(chain_members_bytes).expect("simp file offset fits in u32");
+
+            // Array 12: origins (merge pre-sorted `flat.origins` with sorted `added` origins).
+            let mut origins_count = 0u32;
+            let mut added_origins: Vec<OriginRec> = Vec::new();
+            for (si, &name) in all_names.iter().enumerate() {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                let flat_len = flat.map_or(0, |f| f.len());
+                let origins_start = origins_count;
+                added_origins.clear();
+                if let Some(s) = added {
+                    added_origins.extend(s.thms.iter().enumerate().map(|(j, slot)| OriginRec { origin: slot.thm.origin, thm: flat_len + j as u32 }));
+                    added_origins.sort_unstable_by_key(|r| (r.origin, r.thm));
+                }
+                let f_origins = flat.map_or(&[][..], |f| f.origins);
+                let (mut fi, mut ai) = (0usize, 0usize);
+                while fi < f_origins.len() && ai < added_origins.len() {
+                    let fr = f_origins[fi];
+                    let ar = added_origins[ai];
+                    if (fr.origin, fr.thm) <= (ar.origin, ar.thm) {
+                        w.write_all(bytemuck::bytes_of(&fr))?;
+                        fi += 1;
+                    } else {
+                        w.write_all(bytemuck::bytes_of(&ar))?;
+                        ai += 1;
+                    }
+                    origins_count = origins_count.checked_add(1).expect("simp origins fit in u32");
+                }
+                if fi < f_origins.len() {
+                    let rem = &f_origins[fi..];
+                    w.write_all(bytemuck::cast_slice(rem))?;
+                    origins_count = origins_count.checked_add(rem.len() as u32).expect("simp origins fit in u32");
+                }
+                if ai < added_origins.len() {
+                    let rem = &added_origins[ai..];
+                    w.write_all(bytemuck::cast_slice(rem))?;
+                    origins_count = origins_count.checked_add(rem.len() as u32).expect("simp origins fit in u32");
+                }
+                debug_assert_eq!(origins_count - origins_start, recs[si].thms[1]);
+                recs[si].origins = [origins_start, origins_count - origins_start];
+            }
+            drop(added_origins);
+            let origins_bytes = u32::try_from(origins_count as usize * std::mem::size_of::<OriginRec>()).expect("simp origins bytes fit in u32");
+            ranges[12] = (at, origins_bytes);
+            at = at.checked_add(origins_bytes).expect("simp file offset fits in u32");
+
+            // Array 13: events, and Array 14: dir_events.
+            let mut ev_scratch = Vec::new();
+            let mut events_count = 0u32;
+            let mut dir_events_cursor = 0u32;
+            for (si, &name) in all_names.iter().enumerate() {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                let events_start = events_count;
+                for_each_merged_events(flat, added, &mut ev_scratch, |origin, es| {
+                    let rec = EventsRec { origin, start: dir_events_cursor, len: es.len() as u32 };
+                    w.write_all(bytemuck::bytes_of(&rec))?;
+                    dir_events_cursor = dir_events_cursor.checked_add(es.len() as u32).expect("simp dir_events fit in u32");
+                    events_count = events_count.checked_add(1).expect("simp events fit in u32");
+                    Ok(())
+                })?;
+                recs[si].events = [events_start, events_count - events_start];
+            }
+            let events_bytes = u32::try_from(events_count as usize * std::mem::size_of::<EventsRec>()).expect("simp events bytes fit in u32");
+            ranges[13] = (at, events_bytes);
+            at = at.checked_add(events_bytes).expect("simp file offset fits in u32");
+
+            let mut dir_events_count = 0u32;
+            for &name in &all_names {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                for_each_merged_events(flat, added, &mut ev_scratch, |_origin, es| {
+                    w.write_all(bytemuck::cast_slice(es))?;
+                    dir_events_count = dir_events_count.checked_add(es.len() as u32).expect("simp dir_events fit in u32");
+                    Ok(())
+                })?;
+            }
+            drop(ev_scratch);
+            debug_assert_eq!(dir_events_count, dir_events_cursor);
+            let dir_events_bytes = u32::try_from(dir_events_count as usize * std::mem::size_of::<DirEvent>()).expect("simp dir_events bytes fit in u32");
+            ranges[14] = (at, dir_events_bytes);
+
+            for (i, (off, len)) in ranges.into_iter().enumerate() {
+                header[16 + 8 * i..20 + 8 * i].copy_from_slice(&off.to_le_bytes());
+                header[20 + 8 * i..24 + 8 * i].copy_from_slice(&len.to_le_bytes());
+            }
+            w.flush()?;
+            w.get_mut().seek(SeekFrom::Start(0))?;
+            w.write_all(&header)?;
+            w.write_all(bytemuck::cast_slice(&recs))?;
+            w.flush()
+        })
     }
     fn save(sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         Self::save_merged(None, sets, path, stamp)
@@ -1158,7 +1501,9 @@ impl SimpSets {
     fn map(path: &std::path::Path, stamp: u64) -> SimpSets {
         let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // SAFETY: `simp.bin` and zygote restaged simp files are written via atomic rename and never mutated in place.
-        let mmap = std::sync::Arc::new(unsafe { memmap2::Mmap::map(&file) }.unwrap_or_else(|e| panic!("{}: {e}", path.display())));
+        let mmap = unsafe { memmap2::Mmap::map(&file) }.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        mmap.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mmap = std::sync::Arc::new(mmap);
         // SAFETY: `mmap` lives inside the returned `SimpSets::backing` and is never mutated; `SimpSets::get` only
         // hands out references tied to `&self`, never `'static`.
         let data: &'static [u8] = unsafe { std::slice::from_raw_parts(mmap.as_ptr(), mmap.len()) };
@@ -1224,19 +1569,43 @@ pub enum Added {
     Red(Name, Red),
     ScopedRed { name: Name, status: Red, scope: Name },
     DefaultInstance { class: Name, inst: Name, prio: u32 },
-    CustomEliminator { induction: bool, types: Vec<Name>, elim: Name },
-    Ext(ExtEntry),
-    Congr { fun: Name, thm: CongrThm },
-    Refl(Name, Vec<crate::meta::discr::Key>),
-    Monotone(Name, Vec<crate::meta::discr::Key>),
+    CustomEliminator(Box<(bool, Vec<Name>, Name)>),
+    Ext(Box<ExtEntry>),
+    Congr(Box<(Name, CongrThm)>),
+    Refl(Box<(Name, Vec<crate::meta::discr::Key>)>),
+    Monotone(Box<(Name, Vec<crate::meta::discr::Key>)>),
     MatchPattern(Name),
-    Coe(Name, CoeInfo),
+    Coe { name: Name, kind: CoeKind, num_args: u32, coercee: u32 },
     Alias(Name, Name),
     Namespace(Name),
     /// Mathlib's `@[eqns]` override of a declaration's equation theorems.
-    Eqns(Name, Vec<Name>),
-    UnificationHint(UnificationHintEntry),
+    Eqns(Box<(Name, Vec<Name>)>),
+    UnificationHint(Box<UnificationHintEntry>),
+    /// A simp set's theorem, declaration to unfold, or equation lemmas of a definition to unfold (set, definition,
+    /// lemmas), as a module adds them: the simp sets of the views that see the module take them ([`Info::apply`]).
+    SimpThm(Box<(Name, SimpThm)>),
+    SimpUnfold(Box<(Name, UnfoldEntry)>),
+    SimpUnfoldThms(Box<(Name, Name, Vec<Name>)>),
 }
+
+impl Added {
+    /// Whether it is a simp set's entry, which a snapshot keeps in its mapped simp sets instead.
+    fn is_simp(&self) -> bool {
+        matches!(self, Added::SimpThm(_) | Added::SimpUnfold(_) | Added::SimpUnfoldThms(_))
+    }
+}
+
+/// `Info::added` as a snapshot writes it: without the simp sets' entries, which its `simp.bin` holds.
+fn serialize_added_without_simp<S: serde::Serializer>(added: &crate::shared::AppendVec<(u32, Added)>, serializer: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    let mut seq = serializer.serialize_seq(Some(added.iter().filter(|(_, a)| !a.is_simp()).count()))?;
+    for entry in added.iter().filter(|(_, a)| !a.is_simp()) {
+        seq.serialize_element(entry)?;
+    }
+    seq.end()
+}
+
+const _: () = assert!(std::mem::size_of::<Added>() <= 16);
 
 /// A unification hint's constant and discrimination-tree path.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -1339,14 +1708,18 @@ pub struct Info {
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
     pub instances: crate::shared::AppendVec<InstEntry>,
-    /// Discrimination tree keys of `instances`, as exported.
-    inst_keys: crate::shared::AppendVec<Vec<crate::meta::discr::Key>>,
+    /// Total instance records loaded or added (matches `instances.len()` outside local-only appends).
+    instance_records: usize,
+    /// Discrimination tree keys for scoped instances and live-module registrations (unscoped imported
+    /// instances are already in `inst_trie` and never re-activated via `inst_keys`).
+    inst_keys: crate::shared::LayeredMap<u32, Box<[crate::meta::discr::Key]>>,
     /// The entries modules added, with the module of each, in load order.
+    #[serde(serialize_with = "serialize_added_without_simp")]
     added: crate::shared::AppendVec<(u32, Added)>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
     /// `namespace_indexed` on use: each namespace's latest link in `namespace_links`.
     #[serde(skip)]
-    namespace_heads: SharedMap<Name, u32>,
+    namespace_heads: crate::shared::LayeredMap<Name, u32>,
     /// Links of a module that declared a namespace and the namespace's earlier link ([`NO_LINK`] for none).
     #[serde(skip)]
     namespace_links: crate::shared::AppendVec<(u32, u32)>,
@@ -1354,9 +1727,18 @@ pub struct Info {
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
-    /// The discrimination tree of every unscoped instance loaded, each inserted once; a view sees those
-    /// `inst_view` holds.
+    /// The discrimination tree of the current view's unscoped instances: the snapshot's mapped `inst_base` with the
+    /// loaded modules' instances the view sees inserted ([`Info::apply_view_source`]), so that a lookup walks no
+    /// branch of a module the view does not import. `inst_view` filters at the leaves what the base holds.
+    #[serde(skip)]
     pub inst_trie: crate::meta::discr::InstTrie,
+    /// The snapshot's unscoped instances, mapped from `inst.bin`: every view's trie starts from it.
+    #[serde(skip)]
+    inst_base: crate::meta::discr::InstTrie,
+    /// The keys of the unscoped instances loaded or made after the snapshot, which the views that see their modules
+    /// insert, by index.
+    #[serde(skip)]
+    loaded_inst_keys: std::collections::BTreeMap<u32, Box<[crate::meta::discr::Key]>>,
     /// The instances the current view sees.
     #[serde(skip)]
     pub(crate) inst_view: InstanceView,
@@ -1372,32 +1754,33 @@ pub struct Info {
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
     pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
     pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
-    pub matchers: SharedMap<Name, MatcherInfo>,
+    pub matchers: crate::shared::LayeredMap<Name, MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
     /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
     pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
-    pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
+    pub aux_recursors: crate::shared::LayeredSet<Name>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
-    pub no_confusion: crate::shared::Shared<FxHashSet<Name>>,
-    pub elab_as_elim: crate::shared::Shared<FxHashSet<Name>>,
-    pub elab_without_expected_type: crate::shared::Shared<FxHashSet<Name>>,
+    pub no_confusion: crate::shared::LayeredSet<Name>,
+    pub elab_as_elim: crate::shared::LayeredSet<Name>,
+    pub elab_without_expected_type: crate::shared::LayeredSet<Name>,
     pub coes: SharedMap<Name, CoeInfo>,
-    pub coe_decls: crate::shared::Shared<FxHashSet<Name>>,
+    pub coe_decls: crate::shared::LayeredSet<Name>,
     /// Lean's `aliasExtension`: each alias's targets with their modules, the latest loaded first; `Meta::alias_targets`
     /// orders them as the current module's import adds them.
     pub aliases: SharedMap<Name, Vec<(Name, u32)>>,
-    pub protected: crate::shared::Shared<FxHashSet<Name>>,
+    pub protected: crate::shared::LayeredSet<Name>,
     pub namespaces: crate::name::NameSet,
     /// Declarations tagged by Lean’s `Meta.recExt`, including packed functions and recursive theorems.
     pub recursive: crate::name::NameSet,
     pub structural_rec: crate::shared::LayeredMap<Name, u32>,
     /// The additional import dependencies each module recorded (Lean's `extraModUses`, whose state a module starts
-    /// empty): the module that recorded it, the dependency's module, whether exported and whether `meta`.
-    pub extra_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, bool, bool)>>,
+    /// empty): the module that recorded it, the dependency's module, whether exported and whether `meta`. A lane adds
+    /// to a layer of its own over the zygote's set.
+    pub extra_mod_uses: crate::shared::LayeredMap<(u32, Name, bool, bool), ()>,
     /// The attributes each module gave declarations of other modules (Lean's `indirectModUseExt` entries): the
     /// module, the declaration and the attribute.
-    pub indirect_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, String)>>,
+    pub indirect_mod_uses: crate::shared::LayeredMap<(u32, Name, String), ()>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): by whether it is for
     /// `induction` and the head constants of the targets' types, the eliminators the modules seen registered, each
     /// with its module, in load order. Lean's entry is the one latest in the current module's import order
@@ -1424,17 +1807,17 @@ pub struct Info {
     /// environment export drops; one per theorem in `preprocess` order.
     pub no_index_keys: crate::shared::LayeredMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
     /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
-    pub defeq: crate::shared::Shared<FxHashSet<Name>>,
+    pub defeq: crate::shared::LayeredSet<Name>,
     /// Theorems with Lean's `@[backward_defeq]` tag (definitional equations at default transparency, a superset of
     /// `defeq`), which `dsimp` uses under `backward.defeqAttrib.useBackward`.
-    pub backward_defeq: crate::shared::Shared<FxHashSet<Name>>,
+    pub backward_defeq: crate::shared::LayeredSet<Name>,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
     pub eqns: SharedMap<Name, Vec<Name>>,
     /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
-    pub wf_rec: crate::shared::Shared<FxHashSet<Name>>,
-    pub partial_fixpoint: crate::shared::Shared<FxHashSet<Name>>,
+    pub wf_rec: crate::shared::LayeredSet<Name>,
+    pub partial_fixpoint: crate::shared::LayeredSet<Name>,
     #[serde(skip)]
     views: crate::shared::Shared<Views>,
     /// True in a single-module forked lane: inherited view caches stay read-only and are never retired.
@@ -1499,15 +1882,30 @@ impl Info {
         let es = self.custom_eliminators.get(&(induction, key))?;
         es.iter().max_by_key(|&&(m, _)| self.entry_rank.of(m)).map(|&(_, c)| c)
     }
-    /// Write the data to `elab.bin` and `simp.bin` in `dir`, after the stamp of the snapshot whose name table
-    /// holds its names and the fingerprint of the types it is written as.
+    /// Write the data to `elab.bin`, `simp.bin`, and `inst.bin` in `dir`, after the stamp of the snapshot whose name
+    /// table holds its names and the fingerprint of the types it is written as.
     pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
-        SimpSets::save(&self.simp_data, &dir.join("simp.bin"), stamp)?;
-        let mut out = Vec::new();
-        out.extend_from_slice(&stamp.to_le_bytes());
-        out.extend_from_slice(&SCHEMA.to_le_bytes());
-        bincode::serialize_into(&mut out, self).map_err(std::io::Error::other)?;
-        crate::env::replace(&dir.join("elab.bin"), &out)
+        // Every loaded module's simp sets' entries, in load order: the snapshot's mapped sets.
+        let mut all = self.clone();
+        all.simp_data = Default::default();
+        for (m, a) in self.added.iter().filter(|(_, a)| a.is_simp()) {
+            all.apply(*m, a.clone());
+        }
+        let base = self.simp_sets.backing.is_some().then_some(&*self.simp_sets);
+        SimpSets::save_merged(base, &all.simp_data, &dir.join("simp.bin"), stamp)?;
+        let mut instances = self.inst_base.base_only();
+        for (&i, keys) in &self.loaded_inst_keys {
+            instances.insert(keys, i);
+        }
+        instances.save(&dir.join("inst.bin"), stamp, SCHEMA)?;
+        crate::env::replace_with(&dir.join("elab.bin"), |file| {
+            use std::io::Write;
+            let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
+            w.write_all(&stamp.to_le_bytes())?;
+            w.write_all(&SCHEMA.to_le_bytes())?;
+            bincode::serialize_into(&mut w, self).map_err(std::io::Error::other)?;
+            w.flush()
+        })
     }
     /// The data `save` wrote to `dir`, for the snapshot with `stamp`.
     pub fn read(dir: &std::path::Path, stamp: u64) -> Info {
@@ -1519,6 +1917,8 @@ impl Info {
         assert_eq!(schema, SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
         let mut info: Info = bincode::deserialize(&data[16..]).expect("elaboration data");
         info.simp_sets = SimpSets::map(&dir.join("simp.bin"), stamp).into();
+        info.inst_base = crate::meta::discr::InstTrie::map(&dir.join("inst.bin"), stamp, SCHEMA);
+        info.inst_trie = info.inst_base.clone();
         info
     }
     pub fn red(&self, n: Name) -> Red {
@@ -1545,6 +1945,12 @@ struct View {
     namespaces: crate::name::NameSet,
     eqns: SharedMap<Name, Vec<Name>>,
     scoped_instances: SharedMap<Name, im::Vector<u32>>,
+    /// The overlay of the view's instance trie: the loaded instances it sees (`Info::inst_trie`, without the base).
+    inst_trie: crate::meta::discr::InstTrie,
+    /// The simp sets' entries of the loaded modules it sees (`Info::simp_data`). A view read from disk takes them from
+    /// its sources again ([`Info::apply_view_simp`]).
+    #[serde(skip)]
+    simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
 }
 
 /// Increasing indices, as runs of consecutive ones: a module's entries are loaded together.
@@ -1667,19 +2073,15 @@ impl Views {
             self.sources.entry(*module).or_default().0.push(i);
             if self.disk.is_some() && let Added::Red(name, value) = entry {
                 let source = self.source_positions[module];
-                let entries = self.red.entry(*name).or_default();
-                match entries.binary_search_by_key(&source, |&(source, _)| source) {
-                    Ok(i) => entries[i].1 = *value,
-                    Err(i) => entries.insert(i, (source, *value)),
-                }
+                self.red.insert_source(*name, source, *value);
             }
         }
         // The scope appends local candidates after the registrations that carry import keys.
-        for i in self.instances..info.inst_keys.len() {
+        for i in self.instances..info.instance_records {
             self.sources.entry(info.instances[i].module).or_default().1.push(i);
         }
         self.added = info.added.len();
-        self.instances = info.inst_keys.len();
+        self.instances = info.instance_records;
     }
 }
 
@@ -1755,48 +2157,33 @@ impl Info {
     /// view caches read-only so the lane neither mutates nor retires zygote pages.
     pub fn layer_for_lane(&mut self) {
         self.in_lane = true;
+        self.namespace_heads.freeze_for_lane();
         self.classes.freeze_for_lane();
         self.structures.freeze_for_lane();
         self.aux_parent_projections.freeze_for_lane();
         self.projections.freeze_for_lane();
+        self.matchers.freeze_for_lane();
+        self.inst_keys.freeze_for_lane();
         self.sparse_cases_on.freeze_for_lane();
         self.congr_kinds.freeze_for_lane();
         self.structural_rec.freeze_for_lane();
         self.no_index_keys.freeze_for_lane();
+        self.extra_mod_uses.freeze_for_lane();
+        self.indirect_mod_uses.freeze_for_lane();
+        self.aux_recursors.freeze_for_lane();
+        self.no_confusion.freeze_for_lane();
+        self.elab_as_elim.freeze_for_lane();
+        self.elab_without_expected_type.freeze_for_lane();
+        self.coe_decls.freeze_for_lane();
+        self.protected.freeze_for_lane();
+        self.defeq.freeze_for_lane();
+        self.backward_defeq.freeze_for_lane();
+        self.wf_rec.freeze_for_lane();
+        self.partial_fixpoint.freeze_for_lane();
     }
 
-    /// Number of in-memory simp theorem records accumulated in `simp_data` (not yet flushed to a mapped `simp.bin`).
-    pub fn added_simp_thms(&self) -> usize {
-        self.simp_data.values().map(|s| s.thms.len()).sum()
-    }
-
-    /// Flush accumulated `simp_data` merged with `simp_sets` into a new flat file at `path`, map it as the new
-    /// `simp_sets`, and clear `simp_data`. Returns the number of flushed theorems.
-    pub fn restage_simp(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
-        let flushed = self.added_simp_thms();
-        if flushed == 0 {
-            return Ok(0);
-        }
-        assert!(self.saved_simp.is_empty(), "restage_simp inside an open local simp scope");
-        self.forget_entered_simp();
-        let stamp = self.simp_sets.stamp;
-        let base = self.simp_sets.backing.is_some().then_some(&*self.simp_sets);
-        SimpSets::save_merged(base, &self.simp_data, path, stamp)?;
-        self.simp_sets = SimpSets::map(path, stamp).into();
-        self.simp_data = Default::default();
-        Ok(flushed)
-    }
-
-    /// Number of in-memory overlay nodes accumulated in `inst_trie` (not yet flushed to a mapped `inst.bin`).
-    pub fn added_inst_trie_nodes(&self) -> usize {
-        self.inst_trie.added_node_count()
-    }
-
-    /// Flush accumulated `inst_trie` overlay merged with its mapped base into a new flat file at `path`,
-    /// map it as the new base, and clear the overlay. Returns the number of flushed overlay nodes.
-    pub fn restage_inst(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
-        self.inst_trie.restage(path)
-    }
+    /// The structure census's entries modules added, and the bytes of one.
+    pub fn census_added(&self) -> (usize, usize) { (self.added.len(), std::mem::size_of::<(u32, Added)>()) }
 
     /// Diagnostic summary of in-memory `Info` structure sizes (for `LEAP_ZYGOTE_MEM_STATS`).
     pub fn mem_stats(&self) -> String {
@@ -1826,6 +2213,8 @@ impl Info {
             namespaces: self.namespaces.clone(),
             eqns: self.eqns.clone(),
             scoped_instances: self.scoped_instances.clone(),
+            inst_trie: self.inst_trie.clone(),
+            simp_data: self.simp_data.clone(),
         }
     }
     fn restore_view(&mut self, view: &View) {
@@ -1843,13 +2232,16 @@ impl Info {
         self.namespaces = view.namespaces.clone();
         self.eqns = view.eqns.clone();
         self.scoped_instances = view.scoped_instances.clone();
+        self.inst_trie = view.inst_trie.clone();
+        self.inst_trie.rebase(&self.inst_base);
+        self.simp_data = view.simp_data.clone();
     }
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
     /// distinguish a module still being elaborated from its completed import state.
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
         self.view = Some(visible.identity());
         self.entry_rank = EntryRank { current: modules.current, rank: modules.current.map_or_else(Vec::new, |m| modules.import_rank(m)).into() };
-        if self.in_lane && self.views.added == self.added.len() && self.views.instances == self.inst_keys.len() {
+        if self.in_lane && self.views.added == self.added.len() && self.views.instances == self.instance_records {
             self.module_view_in_lane(names, modules, visible);
             return;
         }
@@ -1885,6 +2277,9 @@ impl Info {
             let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
             // Dependency entries are immutable; every resident view can share their source index.
             view.red.set_imported(views.red.clone());
+            self.restore_view(&view);
+            self.apply_view_simp(&views, dependencies[..count].iter().map(|&(m, _)| m));
+            view.simp_data = self.simp_data.clone();
             layer = views.alloc_layer(Box::new(view));
             views.bases.insert(key, layer);
             prefix = count;
@@ -1971,6 +2366,7 @@ impl Info {
                 let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
                 view.red.set_imported(views.red.clone());
                 self.restore_view(&view);
+                self.apply_view_simp(&views, dependencies[..count].iter().copied());
                 prefix = count;
             } else if let Some(Some(base)) = views.layers.get(layer) {
                 self.restore_view(base);
@@ -2092,6 +2488,19 @@ impl Info {
             views.evict_project_views(MAX_PROJECT_VIEWS / 2);
         }
     }
+    /// The simp sets' entries of sources `sources`, which a view read from disk lacks.
+    fn apply_view_simp(&mut self, views: &Views, sources: impl Iterator<Item = u32>) {
+        for m in sources {
+            for i in views.sources[&m].0.iter() {
+                let a = &self.added[i].1;
+                if a.is_simp() {
+                    let a = a.clone();
+                    self.apply(m, a);
+                }
+            }
+        }
+    }
+
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, m: u32,
         added: &IndexRuns, instances: &IndexRuns, shared_red: bool) {
@@ -2109,6 +2518,9 @@ impl Info {
         for i in instances.iter() {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
+            if e.scope.is_none() && let Some(keys) = self.loaded_inst_keys.get(&(i as u32)) {
+                self.inst_trie.insert(keys, i as u32);
+            }
             self.register_instance_in_view(i as u32);
         }
     }
@@ -2198,6 +2610,17 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_info_leaves_out_the_simp_entries_its_simp_file_holds() {
+        let mut info = Info::default();
+        info.added.push((10, Added::Namespace(Name(1))));
+        info.added.push((11, Added::SimpUnfoldThms(Box::new((Name(3), Name(4), vec![Name(5)])))));
+        info.added.push((12, Added::Namespace(Name(2))));
+        let read: Info = bincode::deserialize(&bincode::serialize(&info).unwrap()).unwrap();
+        let modules: Vec<u32> = read.added.iter().map(|(m, a)| { assert!(!a.is_simp()); *m }).collect();
+        assert_eq!(modules, [10, 12]);
+    }
+
+    #[test]
     fn namespace_index_retains_order_and_isolates_environment_branches() {
         let n = Name(1);
         let other = Name(2);
@@ -2242,7 +2665,8 @@ mod tests {
     fn imported_reducibility_views_share_entries_and_isolate_overrides() {
         let n = Name(1);
         let mut index = RedIndex::default();
-        index.insert(n, vec![(0, Red::Reducible), (65, Red::Irreducible)]);
+        index.insert_source(n, 0, Red::Reducible);
+        index.insert_source(n, 65, Red::Irreducible);
         let mut base = Reducibility::default();
         base.import_source(&index, 0);
         assert_eq!(base.lookup(n), Red::Reducible);
@@ -2258,13 +2682,47 @@ mod tests {
         assert_eq!(branch.lookup(n), Red::ImplicitReducible);
         let restored: Reducibility = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
         assert_eq!(restored.lookup(n), Red::ImplicitReducible);
-        index.insert(n, vec![(0, Red::InstanceReducible)]);
+        index.insert_source(n, 0, Red::InstanceReducible);
         let mut updated = base.clone();
         updated.import_source(&index, 0);
         assert_eq!(updated.lookup(n), Red::InstanceReducible);
         assert_eq!(base.lookup(n), Red::Reducible);
+        // Out-of-order source insertion still prefers the highest visible source.
+        index.insert_source(n, 10, Red::Reducible);
+        let mut multi = Reducibility::default();
+        multi.import_source(&index, 10);
+        multi.import_source(&index, 65);
+        assert_eq!(multi.lookup(n), Red::Irreducible);
         branch.clear();
         assert_eq!(branch.get(&n), None);
         assert_eq!(base.lookup(n), Red::Reducible);
+    }
+
+    #[test]
+    fn imported_unscoped_instances_omit_inst_keys_while_scoped_and_live_keep_them() {
+        let mut names = Names::new();
+        let cls = names.of("Class");
+        let unscoped = names.of("instUnscoped");
+        let scoped = names.of("instScoped");
+        let live = names.of("instLive");
+        let ns = names.of("MyScope");
+        let mut info = Info::default();
+        let rec = |name, scope| crate::record::Record::Instance {
+            name,
+            class: Some(cls),
+            priority: 1000,
+            synth_order: vec![],
+            scope,
+            keys: vec!["const:Class:0".into()],
+        };
+        info.apply_record(&mut names, &rec(unscoped, None), 1, None, false);
+        info.apply_record(&mut names, &rec(scoped, Some(ns)), 1, None, false);
+        assert_eq!(info.instance_record_count(), 2);
+        assert!(info.inst_keys.get(&0).is_none());
+        assert_eq!(info.inst_keys(1).len(), 1);
+        info.layer_for_lane();
+        assert!(info.add_record(&mut names, &rec(live, None), 2));
+        assert_eq!(info.instance_record_count(), 3);
+        assert_eq!(info.inst_keys(2).len(), 1);
     }
 }

@@ -645,6 +645,7 @@ impl Meta {
     fn defeq_binding_go(&mut self, a: Expr, b: Expr, base: super::Ctx, fvars: &mut Vec<Expr>, ds2: &mut Vec<Expr>) -> R<bool> {
         match (self.st.get(a), self.st.get(b)) {
             (E::Pi(n, _, d1, b1), E::Pi(_, _, d2, b2)) | (E::Lam(n, _, d1, b1), E::Lam(_, _, d2, b2)) => {
+                crate::units::unit(crate::units::Path::Defeq);
                 let d1 = self.st.instantiate_rev(d1, fvars);
                 let d2 = self.st.instantiate_rev(d2, fvars);
                 // Lean's `mkLocalDecl`: the default binder info, whatever the binder's.
@@ -1762,6 +1763,7 @@ impl Meta {
     }
 
     fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
+        crate::units::unit(crate::units::Path::Defeq);
         self.charge(super::DEFEQ_STEP_HEARTBEATS);
         if !self.tick() {
             return Err(self.limit_error("isDefEq"));
@@ -2689,7 +2691,7 @@ mod tests {
         let text = m.st.mk(E::Str(text));
         for literal in [numeral, big, text] {
             let persisted = m.st.persist(literal).unwrap();
-            assert_ne!(literal, persisted);
+            assert_eq!(literal, persisted, "a closed term is made persisted");
             assert!(m.is_def_eq(literal, persisted).unwrap());
         }
         let other = m.st.nat_lit(500);
@@ -2709,7 +2711,7 @@ mod tests {
         let f = m.new_mvar(ty, MKind::SyntheticOpaque);
         let numeral = m.st.nat_lit(499);
         let persisted = m.st.persist(numeral).unwrap();
-        assert_ne!(numeral, persisted);
+        assert_eq!(numeral, persisted, "a closed term is made persisted");
         let bvar = m.st.bvar(0);
         let body = m.st.apps(f, &[numeral, bvar]);
         let eta = m.st.lam(Name::ANON, BI::Default, nat, body);
@@ -2731,7 +2733,7 @@ mod tests {
         let original = m.st.app(f, numeral);
         let persisted = m.st.persist(numeral).unwrap();
         let rhs = m.st.app(f, persisted);
-        assert_ne!(original, rhs);
+        assert_eq!(original, rhs, "a closed argument is made persisted");
         let redex = m.st.lam(Name::ANON, BI::Default, nat, rhs);
         let redex = m.st.app(redex, numeral);
         assert!(m.process_assignment2(original, redex).unwrap());

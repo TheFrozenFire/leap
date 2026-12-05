@@ -77,8 +77,10 @@ impl Published {
             }
             // A retained, certified predecessor already owns every immutable edge below it.
             if DELTA && o == prior { continue; }
+            // Check immutable image ranges and already-certified persistent addresses BEFORE reading
+            // `(*o).rc`, so unfaulted `Section::Entries` / `Section::Ir` pages are never faulted in.
+            if images.contains(o as usize) || persistent.contains(o as usize) { continue; }
             let rc = unsafe { ref_count(o) };
-            if rc == 0 && (images.contains(o as usize) || persistent.contains(o as usize)) { continue; }
             // The index owns a reference to each node, so an indexed node is never exclusive: its count is above 1, or
             // negative for one shared between threads (as a value published through a shared reference is).
             if rc != 1 && self.contains(&o) { continue; }
@@ -261,8 +263,10 @@ impl Objects {
         self.copy_graph::<_, true>(rt, root.raw(), bx(0)).map(|(value, stable)| (unsafe { Obj::from_raw(value) }, stable))
     }
 
-    pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
-        self.copy_immutable(rt, root).map(|(value, _)| value)
+    /// [`Objects::copy_immutable`]'s value, of `root`'s type.
+    pub(crate) fn copy<C: Core, T>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref<'_, T>) -> R<Obj<T>> {
+        // SAFETY: the copy of `root`, of `root`'s type.
+        self.copy_immutable(rt, root.erase()).map(|(value, _)| unsafe { value.cast() })
     }
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
@@ -296,9 +300,8 @@ impl Objects {
     }
 
     fn copy_certified_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<Obj> {
-        let previous = previous.raw();
-        let previous = if self.published.contains(&previous) { previous } else { bx(0) };
-        self.copy_delta(rt, root, unsafe { Ref::from_raw(previous) }).map(|(value, _)| value)
+        let previous = if self.published.contains(&previous.raw()) { previous } else { Ref::scalar(0) };
+        self.copy_delta(rt, root, previous).map(|(value, _)| value)
     }
 
     fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {
@@ -762,8 +765,8 @@ mod tests {
                 inc(immutable);
                 ctor_set(graph, 0, immutable);
                 ctor_set(graph, 1, cell);
+                // A graph with a mutable cell is not certified: a later copy revisits the cell.
                 let first = copy(&mut objects, rt, graph).unwrap();
-                mark_persistent(first);
                 objects.end_declaration();
                 assert!(!objects.persistent.contains(first as usize));
                 let ty = rt.elab().m.st().prop();
