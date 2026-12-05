@@ -1,4 +1,5 @@
 import Layered.Check.InputNewWorld
+import Layered.Check.WorkerCalls
 import Layered.Builtins.Validate
 import Layered.Check.CheckSoundness
 import Layered.Check.DeclStreamSoundness
@@ -55,40 +56,31 @@ namespace Layered.Check
 
 /-! ### 2. Extracted `parse.rs` Worker, Coverage, and Batch-Settlement Soundness -/
 
-/-- `parse::check_validated` (`parse.rs:2700-2705`) returns `.Ok ()` only after both
-`builtins::validate` and `check::check_declaration` succeed with `.Ok ()`. -/
+/-- The checker receives the terms returned by the worker's signature validation. -/
 theorem check_validated_ok {t t' : term.Terms} {env1 : env.Environment}
     {store store' : nbe.Store} {job : parse.Job}
     (h : parse.check_validated t env1 store job = Result.ok (t', store', .Ok ())) :
-    ∃ t1,
-      builtins.validate t env1 job.context job.decl = Result.ok (.Ok (), t1) ∧
-      check.check_declaration t1 env1 job.context store job.decl job.value job.theorem job.limits =
+    ∃ checked, parse.validate_worker_signature t env1 job.context job.decl = Result.ok (.Ok (), checked) ∧
+      check.check_declaration checked env1 job.context store job.decl job.value job.theorem job.limits =
         Result.ok (t', store', .Ok ()) := by
   unfold parse.check_validated at h
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
-  obtain ⟨⟨r, t1⟩, hval, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r, checked⟩, hv, h⟩ := bind_eq_ok h
   cases r with
-  | Err e =>
-    cases Result.ok_injective h
-  | Ok u =>
-    cases u
-    exact ⟨t1, hval, h⟩
+  | Err _ => cases Result.ok_injective h
+  | Ok u => cases u; exact ⟨checked, hv, h⟩
 
-/-- `parse::check_job` (`parse.rs:2682-2697`) resets the store to `job.context.generation` and
-delegates to `parse::check_validated`. -/
+/-- A successful job selects its store at the captured context before validating the signature. -/
 theorem check_job_ok {t t' : term.Terms} {env1 : env.Environment}
     {store store' : nbe.Store} {job : parse.Job}
     (h : parse.check_job t env1 store job = Result.ok (t', store', .Ok ())) :
-    ∃ store1 t1,
-      nbe.Store.for_context store job.context.generation = Result.ok store1 ∧
-      builtins.validate t env1 job.context job.decl = Result.ok (.Ok (), t1) ∧
-      check.check_declaration t1 env1 job.context store1 job.decl job.value job.theorem job.limits =
+    ∃ selected checked, nbe.Store.for_context store job.context = Result.ok selected ∧
+      parse.validate_worker_signature t env1 job.context job.decl = Result.ok (.Ok (), checked) ∧
+      check.check_declaration checked env1 job.context selected job.decl job.value job.theorem job.limits =
         Result.ok (t', store', .Ok ()) := by
-  unfold parse.check_job at h
-  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
-  obtain ⟨store1, hfc, hcv⟩ := bind_eq_ok h
-  obtain ⟨t1, hval, hchk⟩ := check_validated_ok hcv
-  exact ⟨store1, t1, hfc, hval, hchk⟩
+  obtain ⟨selected, _, _, hs, hv, _⟩ := worker_job_calls h
+  obtain ⟨checked, hc, run⟩ := check_validated_ok hv
+  exact ⟨selected, checked, hs, hc, run⟩
 
 /-- `parse::check_one` (`parse.rs:2609-2636`) returns `.Ok ()` only when `parse::check_job`
 returns `.Ok ()` (the post-check memory-budget rewind/release cannot turn an `Err` into `Ok`). -/
