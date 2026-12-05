@@ -357,7 +357,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
             have hp15 := hp13.trans hpUnd
             cases r3' with
             | Err e3 =>
-              obtain ⟨e3', rfl⟩ := hr3Spec
+              obtain ⟨e3', rfl, -⟩ := hr3Spec
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
               exact ⟨G5, hp15, trivial⟩
             | Ok valBt =>
@@ -463,7 +463,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
             have hp15 := hp13.trans hpUnd
             cases r3' with
             | Err e3 =>
-              obtain ⟨e3', rfl⟩ := hr3Spec
+              obtain ⟨e3', rfl, -⟩ := hr3Spec
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
               exact ⟨G5, hp15, trivial⟩
             | Ok l2 =>
@@ -548,7 +548,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
           have hp14 := hp12.trans hpUnd
           cases r2' with
           | Err e2 =>
-            obtain ⟨e2', rfl⟩ := hr2Spec
+            obtain ⟨e2', rfl, -⟩ := hr2Spec
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
             exact ⟨G4, hp14, trivial⟩
           | Ok l2 =>

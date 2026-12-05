@@ -1115,7 +1115,7 @@ theorem fields_are_proofs_step {W : World} {fs : Proof.Core.Functions}
             have hp15 := hp13.trans hp35
             cases r0c with
             | Err _ =>
-              obtain ⟨e, rfl⟩ := hres
+              obtain ⟨e, rfl, -⟩ := hres
               exact ⟨G5, hp15, trivial⟩
             | Ok b =>
               subst hres

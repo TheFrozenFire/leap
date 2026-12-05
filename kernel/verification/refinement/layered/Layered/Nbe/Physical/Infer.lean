@@ -1194,7 +1194,7 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                     have hp14 := hp13.trans hp34
                     cases ru0 with
                     | Err e4 =>
-                      obtain ⟨e4', hr4Eq'⟩ := hr4Eq
+                      obtain ⟨e4', hr4Eq', -⟩ := hr4Eq
                       rw [hr4Eq'] at hmap
                       obtain ⟨f5, hr5Eq⟩ := map_err_spec hmap
                       rw [hr5Eq] at hs
@@ -1688,7 +1688,7 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
           have hp13 := hp12.trans hp23
           cases ru0 with
           | Err _ =>
-            obtain ⟨_, hr3Eq'⟩ := hr3Eq
+            obtain ⟨_, hr3Eq', -⟩ := hr3Eq
             rw [hr3Eq'] at hmap
             obtain ⟨_, hr4Eq⟩ := map_err_spec hmap
             rw [hr4Eq] at hcall
@@ -1789,7 +1789,7 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
           have hp14 := hp13.trans hp34
           cases ru0 with
           | Err _ =>
-            obtain ⟨_, hr3Eq'⟩ := hr3Eq
+            obtain ⟨_, hr3Eq', -⟩ := hr3Eq
             rw [hr3Eq'] at hmap
             obtain ⟨_, hr4Eq⟩ := map_err_spec hmap
             rw [hr4Eq] at hcall

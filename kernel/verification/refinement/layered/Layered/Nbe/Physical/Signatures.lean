@@ -429,7 +429,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
               have hp18 := hp17.trans hp78
               cases r0' with
               | Err _ =>
-                obtain ⟨e4, rfl⟩ := hr0Match
+                obtain ⟨e4, rfl, -⟩ := hr0Match
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 exact ⟨G8, hp18, trivial⟩
               | Ok val4 =>

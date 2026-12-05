@@ -214,7 +214,7 @@ private theorem type_level_pi_branch {W G G1 Δ} {en en1 en' : nbe.Engine}
       have hp15 := hp13.trans hp35
       cases r0 with
       | Err e0 =>
-        obtain ⟨e', rfl⟩ := hr0Match
+        obtain ⟨e', rfl, -⟩ := hr0Match
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨G5, hp15, trivial⟩
       | Ok val3 =>
@@ -408,7 +408,7 @@ private theorem is_prop_pi_branch {W G Δ} {en en' : nbe.Engine}
     have hp03 := hp1.trans hp13
     cases r1 with
     | Err e1 =>
-      obtain ⟨e', rfl⟩ := hr1Match
+      obtain ⟨e', rfl, -⟩ := hr1Match
       exact ⟨G3, hp03, trivial⟩
     | Ok b =>
       subst hr1Match

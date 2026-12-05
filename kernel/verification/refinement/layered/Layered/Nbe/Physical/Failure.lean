@@ -162,4 +162,12 @@ theorem source_binder_failureOK {G : Ghost} {Δ : Ctx} {R : Rd} {Nd : U32 → Pr
     · cases Result.ok_injective h
       exact hf
 
+/-- Leaving a binder on a refusal (`under`): the refusal of the body, read in the engine `under` returns, gains the
+binder's state at the restored depth and its domain. -/
+theorem FailureIn.under_exit {W : World} {G : Ghost} {Δ : Ctx} {en' en2 : nbe.Engine} {f0 f : nbe.Failure}
+    {dom : nbe.V} (hRd : EngineRd en' = EngineRd en2) (hf0 : FailureIn W G Δ en2 f0)
+    (hdom : ValAt G Δ (EngineRd en') en'.d dom)
+    (h : nbe.diagnostic.Engine.binder_failure en' f0 dom = Result.ok f) : FailureIn W G Δ en' f :=
+  binder_failure_failureOK (by rw [hRd]; exact hf0) hdom h
+
 end Layered.Nbe.Physical

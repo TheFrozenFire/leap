@@ -696,7 +696,8 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
           (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) }
 
 /-- `nbe.Engine.under` allocates a fresh rigid variable at depth `en.d`, increments `d` by 1,
-calls `f`, and decrements `d` back to `en.d` on both `Ok` and `Err` exits. -/
+calls `f`, and decrements `d` back to `en.d` on both `Ok` and `Err` exits; a refusal of `f` leaves with the
+binder recorded at the restored depth. -/
 theorem under_spec {T T2 : Type}
     {inst : core.ops.function.FnOnce T2 (nbe.Engine × nbe.V) ((core.result.Result T nbe.Failure) × nbe.Engine)}
     {W G Δ} {en en' : nbe.Engine} {dom : nbe.V} {D : CVal} {f : T2}
@@ -715,7 +716,7 @@ theorem under_spec {T T2 : Type}
         EngineRd en' = EngineRd en2 ∧
         match r0 with
         | .Ok v => r = .Ok v
-        | .Err _ => ∃ e, r = .Err e) := by
+        | .Err f0 => ∃ f, r = .Err f ∧ nbe.diagnostic.Engine.binder_failure en' f0 dom = ok f) := by
   unfold nbe.Engine.under at h
   obtain ⟨⟨x, self1⟩, hfr, h⟩ := bind_eq_ok h
   obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
@@ -799,9 +800,9 @@ theorem under_spec {T T2 : Type}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨hp2Full, rfl, rfl⟩
   | Err e0 =>
-    obtain ⟨f1, _, h⟩ := bind_eq_ok h
+    obtain ⟨f1, hbf, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨hp2Full, rfl, ⟨f1, rfl⟩⟩
+    exact ⟨hp2Full, rfl, ⟨f1, rfl, hbf⟩⟩
 
 /-! ### 4. Universe Level Construction (`term.Universes.succ` & `term.Universes.imax`) -/
 

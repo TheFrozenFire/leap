@@ -1363,7 +1363,7 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
                 refine ⟨G7, hp15.trans hpUnder, ?_⟩
                 cases r0 with
                 | Err _ =>
-                  obtain ⟨e, rfl⟩ := hrEq
+                  obtain ⟨e, rfl, -⟩ := hrEq
                   trivial
                 | Ok bRes =>
                   subst hrEq
