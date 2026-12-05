@@ -534,6 +534,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
         U32.Insts.Leap_kernelStorageStableHash input3.views.local = ok 0#usize ∧
       HolderOK input3.t input3.env input3.checks.verdict_known input3.checks.native ∧
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
+      NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       (nst1.mapping.val = [] → nested = 0#usize ∧
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
@@ -610,7 +611,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
   obtain ⟨nst, nst1, inp1', inp2, hnew, hrc, hflat⟩ := generate_nested_flat hgn
   refine ⟨recorded, hr, input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result,
     index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hcache3, hrst3,
-    hsrc3, hflat3', hcur3, hloc3, hhold3, hbase3, fun hmap => ?_, htail⟩
+    hsrc3, hflat3', hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, fun hmap => ?_, htail⟩
   obtain ⟨hnn, hgi⟩ := hflat hmap
   refine ⟨hnn, hgi, ?_⟩
   exact hNP rows input3 inp1' inp2 _ _ nst nst1 G0 (by rw [ht3]; exact hokR) (by rw [ht3]; exact hlwR)
