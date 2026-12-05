@@ -6,8 +6,9 @@ leap's server as vscode-lean4 runs `lake serve` (elab/target/release/leap-elab u
 it is given: LEAP_TOOLCHAIN or the installed toolchain set), opens Fixture.lean and waits until it is processed, then
 edits its first definition, which rolls the session back to before it and elaborates the rest again, and waits until
 the new version is processed, then opens Fixture/Dep.lean, a module of the open file's closure, and waits until it is
-processed, then closes the files and shuts the server down. It opens files as an editor that builds dependencies does
-(`dependencyBuildMode` once), so that the server builds Fixture.Dep, which Fixture.lean imports, before elaborating it. It writes OUT/lsp.json, `{"pass": bool, "detail": "..."}`, and exits 1
+processed, then closes the files and shuts the server down. Fixture.lean is opened without a `dependencyBuildMode`, which
+the server takes as stock's does (always: it builds Fixture.Dep, which Fixture.lean imports, before elaborating it), and
+Fixture/Dep.lean with `once`, as vscode-lean4 asks when it builds dependencies. It writes OUT/lsp.json, `{"pass": bool, "detail": "..."}`, and exits 1
 when the session fails: the server exits or panics, a version is not processed within the limit, the first version has
 an error, the edited one lacks the error its changed definition causes (the example after it no longer holds), or the
 module of its closure has an error."""
@@ -87,8 +88,7 @@ def session(work: Path, stderr: Path) -> str | None:
         wait(lambda m: m.get('id') == 0, 'initialize response')
         send({'jsonrpc': '2.0', 'method': 'initialized', 'params': {}})
         send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen',
-              'params': {'textDocument': {'uri': uri, 'languageId': 'lean4', 'version': 1, 'text': text},
-                         'dependencyBuildMode': 'once'}})
+              'params': {'textDocument': {'uri': uri, 'languageId': 'lean4', 'version': 1, 'text': text}}})
         wait(processed(1), 'processing of the opened file')
         if errors(1):
             return f'the opened file has errors: {errors(1)}'
