@@ -300,7 +300,7 @@ theorem ext_bindRole {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor W
   · intro ι η d h
     exact ⟨d, h, (indBlockDecor_map_refl d).symm⟩
 
-private theorem liftSelf_step {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) (sig : Sig) :
+theorem liftSelf_step {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) (sig : Sig) :
     (r.liftSelf sig).comp (Sigs.Prefix.step (sig := sig) .refl).toHeadRen =
       (Sigs.Prefix.step (sig := sig) .refl).toHeadRen.comp r := by
   ext _ _
@@ -313,14 +313,14 @@ private theorem headPosition_new {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) 
   | here => rfl
   | there η => exact (Nat.ne_of_lt (headPositionLt η) new).elim
 
-private theorem roleIndex_new {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) {sig : Sig}
+theorem roleIndex_new {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) {sig : Sig}
     (role : RoleCoord (ζ := ζ₁.snoc sig)) (new : role.entryIndex = ζ₁.length) :
     (roleCoordMapHead (r.liftSelf sig) role).entryIndex = ζ₂.length := by
   cases role with
   | const _ _ η | ind η _ | ctor η _ _ | recr η _ | quotTy η | quotMk η | quotLift η | quotInd η =>
     exact headPosition_new r η new
 
-private theorem roleMap_step {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) (sig : Sig)
+theorem roleMap_step {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) (sig : Sig)
     (role : RoleCoord (ζ := ζ₁)) :
     roleCoordMapHead (r.liftSelf sig) (role.map (Sigs.Prefix.step .refl)) =
       (roleCoordMapHead r role).map (Sigs.Prefix.step .refl) := by
