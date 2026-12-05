@@ -1913,4 +1913,35 @@ theorem data_bytes_loaded (mapped : _root_.flat.Mapped) (all : Slice U8)
   · simpa [UScalar.le_equiv] using h1
   · exact h2
 
+/-- `Image::section_bytes` of an image `from_mapped` returned: the file's bytes in the section's
+range. -/
+theorem section_bytes_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
+    (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
+    (h17 : id.val ≤ sectionCount) :
+    Kernel.flat.Image.section_bytes img id ⦃ s =>
+      s.val = all.val.slice (d.rangeOf id.val).1 (d.rangeOf id.val).2 ⦄ := by
+  obtain ⟨-, -, hsec⟩ := himg
+  obtain ⟨range, hget, hst, hen⟩ := hsec (id.val - 1) (by omega)
+  have hle := rangeOf_le hd h1 h17
+  rw [bytesOf_size] at hle
+  have hsub : (id.wrapping_sub 1#usize).val = id.val - 1 := by
+    have h1' : (1#usize : Usize).val = 1 := by scalar_tac
+    have := usize_size_ge
+    rw [Usize.wrapping_sub_val_eq, h1']
+    rw [show id.val + (UScalar.size .Usize - 1) = UScalar.size .Usize + (id.val - 1) by omega,
+      Nat.add_mod_left, Nat.mod_eq_of_lt (by have := id.hBounds; rw [UScalar.size_def]; omega)]
+  have hr : (d.rangeOf id.val).1 = range.start.val ∧ (d.rangeOf id.val).2 = range.end.val := by
+    simp only [Directory.rangeOf, Directory.countOf, List.getD_eq_getElem?_getD]
+    simp only [hst, hen, List.getElem!_eq_getElem?_getD]
+    exact ⟨rfl, rfl⟩
+  rw [hr.2] at hle
+  rw [hr.1, hr.2]
+  unfold Kernel.flat.Image.section_bytes
+  simp only [lift, Std.bind_ok, alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, hsub]
+  have hget' : img.sections[id.val - 1]? = some (Kernel.flat.Data.Loaded mapped range) := hget
+  simp only [hget', Std.bind_ok]
+  exact data_bytes_loaded mapped all hobs range (by rw [hen, hst]; omega) hle
+
 end Leap.Image
