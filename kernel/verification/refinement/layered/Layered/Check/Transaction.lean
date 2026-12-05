@@ -386,13 +386,12 @@ theorem finish_idle (hMapErr : MapErrOkLaw) {inp inp' : parse.Input}
 
 /-- `Input::flush` (`parse.rs`) on a drained input keeps its terms, environment, views and transaction. -/
 theorem flush_idle (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (_hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} (hj : inp.jobs.val = []) (hp : inp.pending.val = []) (hpb : inp.pending_batch = none)
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.jobs.val = [] ∧ inp'.pending.val = [] ∧ inp'.pending_batch = none ∧
       inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧ inp'.transaction_failed = false := by
-  clear hMapErrOk
   obtain ⟨htf, sb, _, mid, hsub, hfin2⟩ := flush_success_binds h
   unfold parse.Input.submit at hsub
   obtain ⟨⟨r, first⟩, hfin1, hsub⟩ := bind_eq_ok hsub
