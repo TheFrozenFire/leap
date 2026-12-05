@@ -1,6 +1,7 @@
 module
 
 public import ImageTheory.Representative
+public import ImageTheory.FileLedger
 
 /-!
 # The representative's file placement from its chain (B1)
@@ -152,7 +153,7 @@ identification holding the presentation `σ` and the terminal virtual cut `v`, w
 relocating their member rows by the file's `R`, the presentation's source locality, the
 well-formedness of the source cut, the presentation, the terminal cut and the file base, the row
 agreements of the source cut with the presentation and of the terminal cut with the file base, and
-the ledger correspondence at every morphism, the source cut is placed onto the file base over the
+the read pairing of the two ledgers, the source cut is placed onto the file base over the
 chain's placement with the chain's last morphism, and the chain is the representative's. -/
 theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat}
     {sel : ImageSelection} {D : TDiagramM} (inv : Inv fullInd C O (ImageBase C O sel) D)
@@ -166,8 +167,7 @@ theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origi
     (relocR : ∀ σ₀ x v₀ y hp p q, ∀ r ∈ x.rows id, (companion σ₀ x v₀ y hp p q).reads.reloc r = R)
     (loc : SourceLocal C σ) (wfS : CutWF id C hS) (wfσ : CutWF id C σ) (wfH : CutWF id C h)
     (rowsSP : RowsAgree id hS σ) (rowsVH : RowsAgree id v h)
-    (ledger : ∀ m : WMor (D.world σ hσ) (D.world v hvD) place,
-      LedgerImageEq C place R m.toReseed.ρ hS h) :
+    (reads : LedgerReads C place R hS σ h) :
     ∃ p : FilePlacement C O D hS σ h (D.world σ hσ) (D.world v hvD).reseed,
       VirtualOf id C enc p.place σ v ∧ RepresentativeChain C D enc p.place σ v p.map.ρ := by
   obtain ⟨m, chain⟩ := representativeChain_of_diagram inv so hv hσ hvD companion
@@ -239,7 +239,7 @@ theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origi
         have := roles_of_chain m catσ catV injσ back rp hrp
         rw [hoccp] at this
         exact this
-      ledger := ledger m
+      ledger := ledgerImageEq_of_reads (inv.«ok» σ hσ).1.2.2.2 m.toReseed reads
       chain := ⟨hv.root_fresh, hσ, rfl⟩ }
   exact ⟨p, hv, chain⟩
 

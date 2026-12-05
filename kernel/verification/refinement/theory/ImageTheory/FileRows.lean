@@ -1,6 +1,7 @@
 module
 
 public import ImageTheory.Representative
+public import ImageTheory.FileLedger
 
 /-!
 # A file placement from its physical fields (B2)
@@ -11,8 +12,8 @@ file row and each file row the placement of a source row, origins kept, referenc
 captures placed (`FileRows`). With the source's presentation and the file's terminal virtual cut in
 an invariant diagram whose origins are identified, coherence (B4) gives the world morphism from the
 presentation into the terminal world over that placement; it is onto the terminal's heads and keeps
-the roles of the placed rows. With the ledger correspondence at that morphism this is a file
-placement into the reseeded terminal world (`filePlacement_of_rows`), for every selected source of
+the roles of the placed rows. With the read pairing of the two ledgers (whose heads and types follow
+from the presentation's ledger) this is a file placement into the reseeded terminal world (`filePlacement_of_rows`), for every selected source of
 the acquisition, the representative included.
 -/
 
@@ -56,15 +57,14 @@ theorem FileRows.back {C : CaptureData Nat} {O : Origins Nat} {hS h : ModuleCut 
 /-- B2: a selected source of a file acquisition, whose presentation in the diagram has the source
 cut's rows, with the physical fields of its placement onto the file base, is placed onto the file
 base into the reseeded world of the terminal virtual cut, whose rows agree with the file base's,
-given the ledger correspondence at the morphism coherence gives. -/
+given the read pairing of the two ledgers. -/
 theorem filePlacement_of_rows {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat}
     {sel : ImageSelection} {D : TDiagramM} (inv : Inv fullInd C O (ImageBase C O sel) D)
     (so : SameOrigin D O) {hS σ v : ModuleCut Nat} {e a : Nat} {rs : List (PlacedRow Nat)}
     (hσ : D.inDom σ) (rooted : ∃ e, σ.root = .fresh e) (hvD : D.inDom v)
     (rowsSP : RowsAgree id hS σ) (rowsVH : RowsAgree id v (.fileBase e a rs))
     (wfH : CutWF id C (.fileBase e a rs)) (rows : FileRows C O hS (.fileBase e a rs))
-    (ledger : ∀ m : WMor (D.world σ hσ) (D.world v hvD) rows.place,
-      LedgerImageEq C rows.place rows.reloc m.toReseed.ρ hS (.fileBase e a rs)) :
+    (reads : LedgerReads C rows.place rows.reloc hS σ (.fileBase e a rs)) :
     Nonempty (FilePlacement C O D hS σ (.fileBase e a rs) (D.world σ hσ) (D.world v hvD).reseed) := by
   have hc : Coherent D O := inv.coherent so
   have catσ : CatOKM σ (D.world σ hσ) := (inv.«ok» σ hσ).1.2.2.1
@@ -109,7 +109,7 @@ theorem filePlacement_of_rows {fullInd : Bool} {C : CaptureData Nat} {O : Origin
              have := roles_of_chain m catσ catV injσ backV rp hrp
              rw [hocc] at this
              exact this
-           ledger := ledger m
+           ledger := ledgerImageEq_of_reads (inv.«ok» σ hσ).1.2.2.2 m.toReseed reads
            chain := ⟨rooted, hσ, rfl⟩ }⟩
 
 end Leap.ImageTheory
