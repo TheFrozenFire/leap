@@ -107,6 +107,29 @@ elab "vlift " g:ident : tactic => withMainContext do
         goal ← g3.tryClear d.fvarId
   replaceMainGoal [goal]
 
+/-- Split every conjunction among the hypotheses. -/
+elab "vsplitAnds" : tactic => do
+  replaceMainGoal [← (← getMainGoal).casesAnd]
+
+/-- Take apart the product-typed variables a match of `h` scrutinises. -/
+def vcasesDiscrs : TacticM Bool := withMainContext do
+  let some hd := (← getLCtx).findFromUserName? `h | return false
+  let ty ← instantiateMVars hd.type
+  let some (_, lhs, _) := ty.eq? | return false
+  let some fn := lhs.getAppFn.constName? | return false
+  let some info ← getMatcherInfo? fn | return false
+  let args := lhs.getAppArgs
+  let discrs := args.extract info.getFirstDiscrPos (info.getFirstDiscrPos + info.numDiscrs)
+  let mut fvs : Array FVarId := #[]
+  for d in discrs do
+    for fv in (collectFVars {} (← instantiateMVars d)).fvarIds do
+      if (← whnfR (← inferType (.fvar fv))).isAppOf ``Prod then fvs := fvs.push fv
+  let some fv := fvs[0]? | return false
+  let gs ← (← getMainGoal).cases fv
+  replaceMainGoal (gs.map (·.mvarId)).toList
+  evalTactic (← `(tactic| try dsimp only at h))
+  return true
+
 /-- The frame lemma of a verifier method. -/
 def vframeLemma (fn : Name) : Option Name :=
   if [`native.Verifier.bool_type, `native.Verifier.fix, `native.Verifier.fuel,
@@ -145,7 +168,8 @@ def vcall : TacticM Unit := withMainContext do
       try dsimp only at P
       try simp only [uncurry_apply_pair] at h
       try dsimp only at h
-      clear call g)))
+      clear call g
+      vsplitAnds)))
   else if fn == ``Aeneas.Std.lift then
     evalTactic (← `(tactic| (simp only [lift] at call; cases Result.ok_injective call; try dsimp only at h)))
   else
@@ -174,16 +198,14 @@ def vtail (fn : Name) : TacticM Unit := do
     exact ⟨g0.trans g, P⟩)))
 
 /-- The output facts of a frame. -/
-macro "vout" : tactic => `(tactic| first
-  | trivial
-  | vlive
-  | (intro i hc; cases hc; vlive)
-  | (intro i hc; cases hc)
-  | vlive_arr
-  | (constructor <;> vlive_arr)
-  | (constructor <;> (first | vlive | vlive_arr | (constructor <;> first | vlive | vlive_arr)))
-  | (intro x hc; cases hc; constructor <;> (first | vlive | vlive_arr | (constructor <;> first | vlive | vlive_arr)))
-  | (intro x hc; cases hc))
+syntax "vout" : tactic
+macro_rules
+  | `(tactic| vout) => `(tactic| first
+    | trivial
+    | vlive
+    | vlive_arr
+    | (intro x hc; cases hc <;> (try dsimp only) <;> vout)
+    | (refine ⟨?_, ?_⟩ <;> (try dsimp only) <;> vout))
 
 /-- Close a returning `ok`. -/
 macro "vfinish" : tactic => `(tactic| (
@@ -192,14 +214,17 @@ macro "vfinish" : tactic => `(tactic| (
   obtain ⟨rfl, rfl⟩ := hres
   refine ⟨g0, ?_⟩
   first
-    | exact fun hc => by cases hc
     | exact fun _ => hv
+    | (intro hc; cases hc; done)
+    | (intro x hc; cases hc <;> exact hv)
     | (refine ⟨hv, ?_⟩; vout)))
 
 /-- After a split on the result of a check or an optional builder, take what its frame gives. -/
 macro "vsome" : tactic => `(tactic| (
   try (have hv := P rfl)
-  try (have := P _ rfl)))
+  try (have hv : VS _ _ _ := P _ rfl)
+  try (have := P _ rfl)
+  vsplitAnds))
 
 partial def vrunCore : TacticM Unit := do
   if (← getGoals).isEmpty then return
@@ -219,6 +244,7 @@ partial def vrunCore : TacticM Unit := do
       if (vframeLemma fn).isSome && !(← isMatcher fn) then
         vtail fn
         return true
+    if ← vcasesDiscrs then return false
     evalTactic (← `(tactic| split at h))
     return false
   unless done do

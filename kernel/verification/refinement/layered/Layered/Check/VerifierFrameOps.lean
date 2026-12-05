@@ -60,13 +60,6 @@ theorem congruence {rows Δ} {self out : native.Verifier} {f : Std.U32} {ty : St
   vstart native.Verifier.congruence
   vrun
 
-theorem bits_function_schemas {rows Δ} {self out : native.Verifier} {b : native.Bits} {function : Std.U32} {values : Array Bool 4#usize} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.bits_function_schemas self b function values = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption) (h_function : Live self function := by vlive) :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.bits_function_schemas
-  vrun
-
 theorem family {rows Δ} {self out : native.Verifier}  {res : U32}
     (hv : VS rows Δ self) (call : native.Verifier.family self  = ok (res, out))
     (hF : HoldsRefusalFrame rows := by assumption)  :
@@ -221,13 +214,6 @@ theorem bits_lam {rows Δ} {self out : native.Verifier} {b : native.Bits} {g_ : 
   vstart native.Verifier.bits_lam
   vrun
 
-theorem bits_schemas {rows Δ} {self out : native.Verifier} {b : native.Bits} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.bits_schemas self b = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.bits_schemas
-  vrun
-
 theorem eager {rows Δ} {self out : native.Verifier} {x : native.Fix} {e : Std.U32} {res : U32}
     (hv : VS rows Δ self) (call : native.Verifier.eager self x e = ok (res, out))
     (hF : HoldsRefusalFrame rows := by assumption) (h_e : Live self e := by vlive) :
@@ -326,27 +312,6 @@ theorem descent {rows Δ} {self out : native.Verifier} {x : native.Fix} {args : 
   vstart native.Verifier.descent
   vrun
 
-theorem recursion {rows Δ} {self out : native.Verifier} {x : native.Fix} {f : native.Fuel} {g_ : Std.U32} {k : Std.U32} {s : Std.U32} {hs : Std.U32} {res : U32}
-    (hv : VS rows Δ self) (call : native.Verifier.recursion self x f g_ k s hs = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption) (h_g_ : Live self g_ := by vlive) (h_k : Live self k := by vlive) (h_s : Live self s := by vlive) :
-    Step self out ∧ VS rows Δ out ∧ Live out res := by
-  vstart native.Verifier.recursion
-  vrun
-
-theorem fix_recursion_schemas {rows Δ} {self out : native.Verifier} {f : native.Fuel} {x : native.Fix} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.fix_recursion_schemas self f x = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.fix_recursion_schemas
-  vrun
-
-theorem fix_schemas {rows Δ} {self out : native.Verifier} {l : native.Logic} {f : native.Fuel} {x : native.Fix} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.fix_schemas self l f x = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.fix_schemas
-  vrun
-
 theorem fuel_lemma {rows Δ} {self out : native.Verifier} {f : native.Fuel} {args : Array Std.U32 6#usize} {res : U32}
     (hv : VS rows Δ self) (call : native.Verifier.fuel_lemma self f args = ok (res, out))
     (hF : HoldsRefusalFrame rows := by assumption) (h_args : LiveArr self args := by vlive_arr) :
@@ -389,13 +354,6 @@ theorem intro {rows Δ} {self out : native.Verifier} {l : native.Logic} {p : Std
   vstart native.Verifier.intro
   vrun
 
-theorem decides_bool {rows Δ} {self out : native.Verifier} {l : native.Logic} {eq : Std.U32} {dec_eq_bool : Std.U32} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.decides_bool self l eq dec_eq_bool = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.decides_bool
-  vrun
-
 theorem relation {rows Δ} {self out : native.Verifier} {rel : native.Relation} {a : Std.U32} {b : Std.U32} {res : U32}
     (hv : VS rows Δ self) (call : native.Verifier.relation self rel a b = ok (res, out))
     (hF : HoldsRefusalFrame rows := by assumption) (h_a : Live self a := by vlive) (h_b : Live self b := by vlive) :
@@ -410,20 +368,6 @@ theorem decides {rows Δ} {self out : native.Verifier} {l : native.Logic} {rel :
   vstart native.Verifier.decides
   vrun
 
-theorem dite_schemas {rows Δ} {self out : native.Verifier} {l : native.Logic} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.dite_schemas self l = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.dite_schemas
-  vrun
-
-theorem fix_common {rows Δ} {self out : native.Verifier} {c : native.Closure} {res : Option (native.Logic × native.Fuel × native.Fix)}
-    (hv : VS rows Δ self) (call : native.Verifier.fix_common self c = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ VS rows Δ out ∧ True := by
-  vstart native.Verifier.fix_common
-  vrun
-
 theorem op_lam {rows Δ} {self out : native.Verifier} {x : native.Fix} {f : native.Fuel} {op : Std.U32} {res : U32}
     (hv : VS rows Δ self) (call : native.Verifier.op_lam self x f op = ok (res, out))
     (hF : HoldsRefusalFrame rows := by assumption)  :
@@ -436,13 +380,6 @@ theorem unfolds_to_fix {rows Δ} {self out : native.Verifier} {x : native.Fix} {
     (hF : HoldsRefusalFrame rows := by assumption) (h_g_ : Live self g_ := by vlive) (h_body : Live self body := by vlive) :
     Step self out ∧ (res = some () → VS rows Δ out) := by
   vstart native.Verifier.unfolds_to_fix
-  vrun
-
-theorem bitwise {rows Δ} {self out : native.Verifier} {op : Std.U32} {env1 : env.Environment} {c : native.Closure} {values : Array Bool 4#usize} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.bitwise self op env1 c values = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.bitwise
   vrun
 
 theorem euclid_call {rows Δ} {self out : native.Verifier} {e : native.Euclid} {m : Std.U32} {n : Std.U32} {r : Std.U32} {h_ : Std.U32} {res : U32}
@@ -471,20 +408,6 @@ theorem euclid_lam {rows Δ} {self out : native.Verifier} {e : native.Euclid} {r
     (hF : HoldsRefusalFrame rows := by assumption)  :
     Step self out ∧ VS rows Δ out ∧ Live out res := by
   vstart native.Verifier.euclid_lam
-  vrun
-
-theorem euclid_schemas {rows Δ} {self out : native.Verifier} {e : native.Euclid} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.euclid_schemas self e = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.euclid_schemas
-  vrun
-
-theorem gcd {rows Δ} {self out : native.Verifier} {op : Std.U32} {env1 : env.Environment} {c : native.Closure} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.gcd self op env1 c = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.gcd
   vrun
 
 theorem mod_short {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {x : Std.U32} {y : Std.U32} {res : U32}
@@ -578,13 +501,6 @@ theorem fuel_step_branch_schemas {rows Δ} {self out : native.Verifier} {f : nat
   vstart native.Verifier.fuel_step_branch_schemas
   vrun
 
-theorem fuel_step_schemas {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {r : native.Recursion} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.fuel_step_schemas self f l r = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.fuel_step_schemas
-  vrun
-
 theorem on_zero {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {r : native.Recursion} {x : Std.U32} {y : Std.U32} {res : U32}
     (hv : VS rows Δ self) (call : native.Verifier.on_zero self f l r x y = ok (res, out))
     (hF : HoldsRefusalFrame rows := by assumption) (h_x : Live self x := by vlive) (h_y : Live self y := by vlive) :
@@ -611,27 +527,6 @@ theorem fuel_entry_schemas {rows Δ} {self out : native.Verifier} {f : native.Fu
     (hF : HoldsRefusalFrame rows := by assumption)  :
     Step self out ∧ (res = some () → VS rows Δ out) := by
   vstart native.Verifier.fuel_entry_schemas
-  vrun
-
-theorem decides_le {rows Δ} {self out : native.Verifier} {l : native.Logic} {f : native.Fuel} {c : native.Closure} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.decides_le self l f c = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.decides_le
-  vrun
-
-theorem fuel_recursion {rows Δ} {self out : native.Verifier} {c : native.Closure} {r : native.Recursion} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.fuel_recursion self c r = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.fuel_recursion
-  vrun
-
-theorem modulo {rows Δ} {self out : native.Verifier} {op : Std.U32} {c : native.Closure} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.modulo self op c = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.modulo
   vrun
 
 theorem succ_succ {rows Δ} {self out : native.Verifier} {op : Std.U32} {ty : Std.U32} {res : Option Unit}
@@ -695,13 +590,6 @@ theorem add {rows Δ} {self out : native.Verifier} {add : Std.U32} {res : Option
     (hF : HoldsRefusalFrame rows := by assumption)  :
     Step self out ∧ (res = some () → VS rows Δ out) := by
   vstart native.Verifier.add
-  vrun
-
-theorem op {rows Δ} {self out : native.Verifier} {op : native.Op} {n : Std.U32} {env1 : env.Environment} {c : native.Closure} {res : Option Unit}
-    (hv : VS rows Δ self) (call : native.Verifier.op self op n env1 c = ok (res, out))
-    (hF : HoldsRefusalFrame rows := by assumption)  :
-    Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstart native.Verifier.op
   vrun
 
 end Layered.Check.VF
