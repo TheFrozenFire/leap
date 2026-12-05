@@ -159,7 +159,8 @@ theorem ext_exists_snoc {Ws₀ Ws₁ Wt₀ : TWorld} {φ : Placement → Placeme
     (places : ∀ {p q : Placement × RoleCoord (ζ := Ws₁.ζ)},
       p ∈ addeds → q ∈ addeds → φ p.1 = φ q.1 → p.1 = q.1)
     (wf : EnvWF Wt₀.E) (entryWF : EntryWF Ws₀.E e) :
-    ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E := by
+    ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
+      ∃ hζ : Wt₁.ζ = Wt₀.ζ.snoc sig, HEq Wt₁.E (Wt₀.E.snoc (entryMapHead m.ρ e)) := by
   obtain ⟨added, functional, injective, new', extra, hW, hadd, hext⟩ :=
     snoc_normal hζ hE hb new reflect
   subst hW

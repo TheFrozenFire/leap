@@ -1,0 +1,427 @@
+module
+
+public import ModuleTheory.Monotone
+public import ModuleTheory.StepTransport
+
+/-!
+# Adding a placed item to the diagram (R)
+
+`inv_extend`: when the step of an item's home has been transported to the receiver's predecessor
+(X0 and X2) and the coupling moved along it (X1), the diagram extended by the receiver's new world
+keeps the invariant. The new cut is realized by the transported step, its item's home is the step
+it was transported from, and every older cut keeps its clauses (`Monotone.lean`).
+-/
+
+@[expose] public section
+
+namespace Leap.ModuleTheory
+
+open CategoryTheory Metalean Metalean.Checker.Value Layered.Check Leap.EndStatement Leap.SessionTheory
+
+variable {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred} {D : TDiagramM}
+
+theorem extend_world_old {t : ModuleCut Nat} {W : TWorld} {close : D.Closes t} {h : ModuleCut Nat}
+    (hh : D.inDom h) (hh' : (D.extend t W close).inDom h) : (D.extend t W close).world h hh' = D.world h hh :=
+  (D.extend_le t W close).world hh hh'
+
+theorem extend_world_new {t : ModuleCut Nat} {W : TWorld} {close : D.Closes t} (fresh : ¬ D.inDom t)
+    (hh' : (D.extend t W close).inDom t) : (D.extend t W close).world t hh' = W := by
+  simp [TDiagramM.extend, fresh]
+
+theorem push_inj {h h' : ModuleCut Nat} {x x' : ModuleItem Nat} (e : h.push x = h'.push x') :
+    h = h' ∧ x = x' := by
+  cases e; exact ⟨rfl, rfl⟩
+
+/-- R, given the transported step and the coupling it carries: the extended diagram keeps the
+invariant. -/
+theorem inv_extend (inv : Inv fullInd C O Base D)
+    (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
+      Base D h hh → Base D' h hh')
+    {t₀ : ModuleCut Nat} {y : ModuleItem Nat} (ht₀ : D.inDom t₀) (fresh : ¬ D.inDom (t₀.push y))
+    (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y)))
+    {φ : Placement → Placement} (m : WMor (D.world _ h₀) (D.world t₀ ht₀) φ)
+    (embed : OriginEmbedding id O (O.home₁ (O.orgRec y)) (t₀.push y) φ)
+    {exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as}
+    {addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))}
+    (homeB : BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds)
+    {Wt₁ : TWorld} {extt : (D.world t₀ ht₀).E.as ⟶ Wt₁.E.as} {m₁ : WMor (D.world _ h₁) Wt₁ φ}
+    (step : ExtAt m exts addeds Wt₁ extt m₁) (wf₁ : EnvWF Wt₁.E)
+    (itemStep : ItemStep fullInd C O (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) t₀ y
+      (D.world t₀ ht₀) Wt₁)
+    (orgInj₁ : OrgInj id O (t₀.push y))
+    (coupled : CatOKM (t₀.push y) Wt₁ ∧ CutSemM id C (t₀.push y) Wt₁ ∧
+      LedgerM C (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) (t₀.push y)
+        (TDiagramM.extend_self _ _ _ _)) :
+    Inv fullInd C O Base (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) := by
+  let D' := D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)
+  have hle : D.Le D' := D.extend_le _ _ _
+  have newW : ∀ hh : D'.inDom (t₀.push y), D'.world _ hh = Wt₁ := extend_world_new fresh
+  have t₀W : ∀ hh : D'.inDom t₀, D'.world t₀ hh = D.world t₀ ht₀ := extend_world_old ht₀
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro h hh
+    by_cases hd : D.inDom h
+    · obtain ⟨⟨r, wf, cat, ledger⟩, sem⟩ := inv.«ok» h hd
+      have hw := extend_world_old hd hh
+      refine ⟨⟨RealizesM.mono hle (baseMono D' hle) h hd hh r, ?_, ?_, LedgerM.mono hle hd hh ledger⟩, ?_⟩
+      · rw [hw]; exact wf
+      · rw [hw]; exact cat
+      · rw [hw]; exact sem
+    · have ht : h = t₀.push y := hh.resolve_left hd
+      subst ht
+      have hw := newW hh
+      obtain ⟨cat, sem, ledger⟩ := coupled
+      refine ⟨⟨⟨RealizesM.mono hle (baseMono D' hle) t₀ ht₀ (D'.closed hh) (inv.«ok» t₀ ht₀).1.1, ?_⟩,
+        ?_, ?_, ledger⟩, ?_⟩
+      · rw [t₀W, hw]; exact itemStep
+      · rw [hw]; exact wf₁
+      · rw [hw]; exact cat
+      · rw [hw]; exact sem
+  · intro h hh
+    by_cases hd : D.inDom h
+    · exact inv.orgInj h hd
+    · rw [hh.resolve_left hd]; exact orgInj₁
+  · intro h hh ι η
+    by_cases hd : D.inDom h
+    · revert η
+      rw [extend_world_old hd hh]
+      exact inv.former h hd
+    · have ht : h = t₀.push y := hh.resolve_left hd
+      subst ht
+      revert η
+      rw [newW hh]
+      intro η
+      rcases step.2.2.1 η with ⟨η₀, -⟩ | ⟨ηs, -, -⟩
+      · exact inv.former t₀ ht₀ η₀
+      · exact inv.former _ h₁ ηs
+  · intro h x hh ext ι η d₁ hd₁
+    by_cases hd : D.inDom (h.push x)
+    · revert ext η d₁
+      rw [extend_world_old hd hh, extend_world_old (D.closed hd) (D'.closed hh)]
+      intro ext η d₁ hd₁
+      exact inv.reflect h x hd ext η d₁ hd₁
+    · obtain ⟨rfl, rfl⟩ := push_inj (hh.resolve_left hd)
+      revert ext η d₁
+      rw [newW hh, t₀W]
+      intro ext η d₁ hd₁
+      obtain rfl : ext = extt := envPrefix_eq ext extt
+      exact step.2.2.2 η d₁ hd₁
+  · intro u x hu
+    by_cases hd : D.inDom (u.push x)
+    · exact HomeAt.mono hle (inv.home u x hd)
+    · obtain ⟨rfl, rfl⟩ := push_inj (hu.resolve_left hd)
+      refine ⟨hle.inDom h₀, hle.inDom h₁, φ, ?_⟩
+      rw [extend_world_old h₀, extend_world_old h₁, t₀W, newW]
+      exact ⟨m, exts, addeds, embed, homeB, extt, m₁, step⟩
+
+/-! ### The certified step of a home -/
+
+section HomeStep
+
+variable {h t : ModuleCut Nat} {q : RecordView Nat} {occ : Nat → Placement} {sites : RecordSites}
+  {W₀ W₁ : TWorld}
+
+/-- A certified step with its body read is certified without it. -/
+theorem StepRecordAt.erase (keep : Bool) (step : StepRecordAt fullInd C h t q occ sites true W₀ W₁) :
+    StepRecordAt fullInd C h t q occ sites keep W₀ W₁ := by
+  cases keep
+  · unfold StepRecordAt at step ⊢
+    revert step
+    cases q.submittedSafe <;> cases q.submitted with
+    | theoremRow sig v => intro step; first | exact step | exact StepConstAt.erase_opaque step
+    | opaqueRow sig v u => cases u <;> intro step <;> first | exact step | exact StepConstAt.erase_opaque step
+    | axiomRow sig u => cases u <;> exact id
+    | definition d sft => cases sft <;> exact id
+    | block params types => exact id
+    | quotient sig k => cases k <;> exact id
+    | mutualDefs defs sft => cases sft <;> exact id
+  · exact step
+
+/-- A submission's certified step is its retained step. -/
+theorem StepM.toStepR {q : RecordView Nat} (step : StepM fullInd C h q W₀ W₁) :
+    StepR fullInd C h (.submitted q) W₀ W₁ :=
+  ⟨q, _, .submitted, keepsBody q, ⟨rfl, rfl, rfl, rfl⟩, StepRecordAt.erase _ step⟩
+
+/-- Every certified step extends its predecessor's bindings. -/
+theorem StepRecordAt.bindings {keep : Bool} (step : StepRecordAt fullInd C h t q occ sites keep W₀ W₁) :
+    ∃ (ext : W₀.E.as ⟶ W₁.E.as) (l : List (Placement × RoleCoord (ζ := W₁.ζ))),
+      BindingsExtendT W₀ W₁ ext l := by
+  unfold StepRecordAt at step
+  revert step
+  cases q.submittedSafe <;> cases q.submitted with
+  | axiomRow sig u =>
+    cases u <;> intro step <;> first
+      | exact step.elim
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | definition d sft =>
+    cases sft <;> intro step <;> first
+      | exact step.elim
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | theoremRow sig v =>
+    intro step; first
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | opaqueRow sig v u =>
+    cases u <;> intro step <;> first
+      | exact step.elim
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | block params types =>
+    intro step; first
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, ext, _, _, hb, _⟩ := step; exact ⟨ext, _, hb⟩)
+  | quotient sig k =>
+    cases k <;> intro step <;> first
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step
+         exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | mutualDefs defs sft =>
+    cases sft <;> intro step <;> first
+      | exact step.elim
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+
+end HomeStep
+
+/-- The step of a home item is certified. -/
+theorem homeStepR {h : ModuleCut Nat} {x : ModuleItem Nat} {W₀ W₁ : TWorld}
+    (step : ItemStep fullInd C O D h x W₀ W₁)
+    (certified : ∀ b, x = .replay b → C.qualifiedReplay b = true) : StepR fullInd C h x W₀ W₁ := by
+  cases x with
+  | submitted q => exact StepM.toStepR step
+  | placedSubmitted q place => exact step
+  | replay b =>
+    have hq := certified b rfl
+    simp only [ItemStep, hq, ↓reduceIte] at step
+    exact step
+
+/-- R: a replay block of an input whose origin's home is in the diagram extends the invariant, its
+world the home step transported along a morphism from the home's predecessor. -/
+theorem replay_block (inv : Inv fullInd C O Base D)
+    (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
+      Base D h hh → Base D' h hh')
+    {t₀ : ModuleCut Nat} {b : ReplayBlock Nat} (ht₀ : D.inDom t₀)
+    (fresh : ¬ D.inDom (t₀.push (.replay b))) (input : C.qualifiedReplay b = false)
+    (h₀ : D.inDom (O.home₀ (O.orgRec (.replay b)))) (h₁ : D.inDom (O.home₁ (O.orgRec (.replay b))))
+    (certified : ∀ b', O.homeItem (O.orgRec (.replay b)) = .replay b' → C.qualifiedReplay b' = true)
+    {φ : Placement → Placement} (m : WMor (D.world _ h₀) (D.world t₀ ht₀) φ)
+    (embed : OriginEmbedding id O (O.home₁ (O.orgRec (.replay b))) (t₀.push (.replay b)) φ)
+    (orgInj₁ : OrgInj id O (t₀.push (.replay b)))
+    (place : ItemPlaced O φ (O.homeItem (O.orgRec (.replay b))) (.replay b))
+    (rowsS : CutRowsWF id C (O.home₁ (O.orgRec (.replay b))))
+    (rowsT : CutRowsWF id C (t₀.push (.replay b)))
+    (matchS : QuotCapturesMatch C ((O.home₁ (O.orgRec (.replay b))).rows id))
+    (vacantRole : ∀ (k : KQuotKind) (ηQ : Head (D.world _ h₀).ζ .quot) (family : Placement),
+      (∃ o, (C.quotient o).family = some family) → (D.world _ h₀).coord family = some (.quotTy ηQ) →
+      ∀ p, (D.world t₀ ht₀).coord p ≠ some (quotRole k (m.ρ.apply ηQ)))
+    (capPlaced : ∀ r₀ ∈ (O.homeItem (O.orgRec (.replay b))).rows id, ∀ tag,
+      r₀.row.kind = .quotient tag → CapturePlaced C φ r₀.occ (φ r₀.occ))
+    (cellsS : ∀ r ∈ (O.homeItem (O.orgRec (.replay b))).rows id, InstalledCellsMatch C r)
+    (cellsT : ∀ r ∈ (t₀.push (.replay b)).rows id, InstalledCellsMatch C r)
+    (params : ∀ r ∈ (ModuleItem.replay b).rows id, r.row.params.Nodup) (reloc : PlacedRow Nat → Reloc)
+    (rel : ∀ r₀ ∈ (O.homeItem (O.orgRec (.replay b))).rows id, ∀ r ∈ (ModuleItem.replay b).rows id,
+      r.occ = φ r₀.occ → RowPlaced r₀.cells r.cells (reloc r₀) r₀.row r.row)
+    (refs : ∀ r₀ ∈ (O.homeItem (O.orgRec (.replay b))).rows id, ∀ r ∈ (ModuleItem.replay b).rows id,
+      r.occ = φ r₀.occ → ∀ site, RowReadSite.InRow r₀.row site →
+      RefsPlacedAt φ (reloc r₀) (capAt id C (O.home₁ (O.orgRec (.replay b))) r₀.occ (.installed site))
+        (capAt id C (t₀.push (.replay b)) r.occ (.installed (RowReadSite.reloc (reloc r₀) site)))
+        (RowOperand r₀) (RowSpelling r₀))
+    (axiomSites : ∀ r₀ ∈ (O.homeItem (O.orgRec (.replay b))).rows id, r₀.safeRecord = true →
+      r₀.row.kind = .axiomRow → ∀ r ∈ (ModuleItem.replay b).rows id, r.occ = φ r₀.occ →
+      TreePlaced (C.capture r₀.occ (axiomSite (O.homeItem (O.orgRec (.replay b))))).cells
+        (C.capture r.occ (axiomSite (.replay b))).cells (reloc r₀) r₀.row.ty ∧
+      RefsPlacedAt φ (reloc r₀)
+        (capAt id C (O.home₀ (O.orgRec (.replay b))) r₀.occ (axiomSite (O.homeItem (O.orgRec (.replay b)))))
+        (capAt id C t₀ r.occ (axiomSite (.replay b)))
+        (TreeDeclOperand (C.capture r₀.occ (axiomSite (O.homeItem (O.orgRec (.replay b))))).cells r₀.row.ty)
+        (TreeSpelling (C.capture r₀.occ (axiomSite (O.homeItem (O.orgRec (.replay b))))).cells r₀.row.ty))
+    (reservedSites : ∀ (exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as)
+      (addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))) (Wt₁ : TWorld)
+      (extt : (D.world t₀ ht₀).E.as ⟶ Wt₁.E.as) (m₁ : WMor (D.world _ h₁) Wt₁ φ),
+      BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds → ExtAt m exts addeds Wt₁ extt m₁ →
+      ∀ o site, Demanded id C (t₀.push (.replay b)) o site →
+      (Demanded id C t₀ o site ∧ ∀ k ∈ reservedNames,
+        (TWorld.chkAt Wt₁ (capAt id C (t₀.push (.replay b)) o site)).support k =
+          (TWorld.chkAt (D.world t₀ ht₀) (capAt id C t₀ o site)).support k) ∨
+      (∃ o₀ site₀, Demanded id C (O.home₁ (O.orgRec (.replay b))) o₀ site₀ ∧ ∀ k ∈ reservedNames,
+        (TWorld.chkAt Wt₁ (capAt id C (t₀.push (.replay b)) o site)).support k =
+          ((TWorld.chkAt (D.world _ h₁) (capAt id C (O.home₁ (O.orgRec (.replay b))) o₀ site₀)).support k).map φ) ∨
+      Reserved Wt₁ (TWorld.chkAt Wt₁ (capAt id C (t₀.push (.replay b)) o site))) :
+    ∃ Wt₁, Inv fullInd C O Base (D.extend (t₀.push (.replay b)) Wt₁ (TDiagramM.closes_push ht₀)) := by
+  obtain ⟨⟨_, wfH₀, catH₀, ledgerH₀⟩, _⟩ := inv.«ok» _ h₀
+  have h₁' : D.inDom ((O.home₀ (O.orgRec (.replay b))).push (O.homeItem (O.orgRec (.replay b)))) := h₁
+  obtain ⟨⟨realH₁, wfH₁, catH₁, ledgerH₁⟩, semH₁⟩ := inv.«ok» _ h₁'
+  obtain ⟨⟨_, wfT₀, catT₀, ledgerT₀⟩, semT₀⟩ := inv.«ok» _ ht₀
+  unfold RealizesM at realH₁
+  obtain ⟨_, homeStep⟩ := realH₁
+  obtain ⟨q, occ, sites, keep, _, step⟩ := homeStepR homeStep certified
+  obtain ⟨exts, addeds, homeB⟩ := step.bindings
+  have reflect : ∀ {ι} (η : Head (D.world _ h₀).ζ (.inductive ι)) d₁,
+      (D.world _ h₁').indDecor (η.map exts.sigs) = some d₁ →
+        ∃ d₀, (D.world _ h₀).indDecor η = some d₀ ∧ d₁ = d₀.map exts :=
+    fun η d₁ h => inv.reflect (O.home₀ (O.orgRec (.replay b))) (O.homeItem (O.orgRec (.replay b))) h₁' exts
+      η d₁ h
+  have vacantT : ∀ p ∈ addeds, (D.world t₀ ht₀).coord (φ p.1) = none := by
+    intro p hp
+    obtain ⟨r₀, hr₀, hocc, -⟩ := added_row homeB catH₀ catH₁ hp
+    obtain ⟨r'', hr'', hocc'', -⟩ := place.forward r₀ hr₀
+    cases hc : (D.world t₀ ht₀).coord (φ p.1) with
+    | none => rfl
+    | some rc =>
+      refine (disjoint_item rowsT (catT₀.occ hc) ?_).elim
+      rw [← hocc, ← hocc'']
+      exact List.mem_map_of_mem hr''
+  have places : ∀ {p p' : Placement × RoleCoord (ζ := (D.world _ h₁).ζ)},
+      p ∈ addeds → p' ∈ addeds → φ p.1 = φ p'.1 → p.1 = p'.1 := by
+    intro p p' hp hp' heq
+    obtain ⟨r₀, hr₀, hocc, -⟩ := added_row homeB catH₀ catH₁ hp
+    obtain ⟨r₁, hr₁, hocc₁, -⟩ := added_row homeB catH₀ catH₁ hp'
+    rw [← hocc, ← hocc₁] at heq ⊢
+    exact place.injective (List.mem_map_of_mem hr₀) (List.mem_map_of_mem hr₁) heq
+  obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf⟩ := ext_of_stepRecord m step wfH₁ homeB reflect vacantT places
+    (fun k ηQ family hf hc => vacantRole k ηQ family ⟨_, hf⟩ hc) wfT₀
+  have coupled := coupling_transported place fresh homeB stepExt wfH₁ wfT₀ catH₀ catH₁ catT₀ semH₁ semT₀
+    ledgerH₀ ledgerH₁ ledgerT₀ rowsS rowsT matchS capPlaced cellsS cellsT params reloc rel refs axiomSites
+    (reservedSites exts addeds Wt₁ extt m₁ homeB stepExt)
+  refine ⟨Wt₁, inv_extend inv baseMono ht₀ fresh h₀ h₁ m embed homeB stepExt hwf ?_ orgInj₁ coupled⟩
+  simp only [ItemStep, input, Bool.false_eq_true, ↓reduceIte]
+  have hle := D.extend_le (t₀.push (.replay b)) Wt₁ (TDiagramM.closes_push ht₀)
+  refine ⟨hle.inDom ht₀, .inr rfl, hle.inDom h₀, hle.inDom h₁, φ, ?_⟩
+  rw [hle.world h₀, hle.world h₁, hle.world ht₀]
+  refine ⟨m, exts, addeds, homeB, ?_⟩
+  have hw : (D.extend (t₀.push (.replay b)) Wt₁ (TDiagramM.closes_push ht₀)).world (t₀.push (.replay b))
+      (.inr rfl) = Wt₁ := extend_world_new fresh _
+  rw [hw]
+  exact ⟨extt, m₁, stepExt⟩
+
+/-- B1d (and R at a leaf block): an item that takes the certified step of its origin's home on its
+retained record, at placed occurrences and placed captures, extends the invariant, and its world is
+the home step transported along a morphism from the home's predecessor. -/
+theorem placed_step (inv : Inv fullInd C O Base D)
+    (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
+      Base D h hh → Base D' h hh')
+    {t₀ : ModuleCut Nat} {y : ModuleItem Nat} (ht₀ : D.inDom t₀)
+    (fresh : ¬ D.inDom (t₀.push y)) (notSubmission : ∀ q, y ≠ .submitted q)
+    (retained : ∀ b, y = .replay b → C.qualifiedReplay b = true)
+    (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y)))
+    (certified : ∀ b', O.homeItem (O.orgRec y) = .replay b' → C.qualifiedReplay b' = true)
+    {φ : Placement → Placement} (m : WMor (D.world _ h₀) (D.world t₀ ht₀) φ)
+    (embed : OriginEmbedding id O (O.home₁ (O.orgRec y)) (t₀.push y) φ)
+    (orgInj₁ : OrgInj id O (t₀.push y))
+    (place : ItemPlaced O φ (O.homeItem (O.orgRec y)) y)
+    (rowsS : CutRowsWF id C (O.home₁ (O.orgRec y)))
+    (rowsT : CutRowsWF id C (t₀.push y))
+    (matchS : QuotCapturesMatch C ((O.home₁ (O.orgRec y)).rows id))
+    (vacantRole : ∀ (k : KQuotKind) (ηQ : Head (D.world _ h₀).ζ .quot) (family : Placement),
+      (∃ o, (C.quotient o).family = some family) → (D.world _ h₀).coord family = some (.quotTy ηQ) →
+      ∀ p, (D.world t₀ ht₀).coord p ≠ some (quotRole k (m.ρ.apply ηQ)))
+    (capPlaced : ∀ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, ∀ tag,
+      r₀.row.kind = .quotient tag → CapturePlaced C φ r₀.occ (φ r₀.occ))
+    (cellsS : ∀ r ∈ (O.homeItem (O.orgRec y)).rows id, InstalledCellsMatch C r)
+    (cellsT : ∀ r ∈ (t₀.push y).rows id, InstalledCellsMatch C r)
+    (params : ∀ r ∈ y.rows id, r.row.params.Nodup) (reloc : PlacedRow Nat → Reloc)
+    (rel : ∀ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, ∀ r ∈ y.rows id,
+      r.occ = φ r₀.occ → RowPlaced r₀.cells r.cells (reloc r₀) r₀.row r.row)
+    (refs : ∀ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, ∀ r ∈ y.rows id,
+      r.occ = φ r₀.occ → ∀ site, RowReadSite.InRow r₀.row site →
+      RefsPlacedAt φ (reloc r₀) (capAt id C (O.home₁ (O.orgRec y)) r₀.occ (.installed site))
+        (capAt id C (t₀.push y) r.occ (.installed (RowReadSite.reloc (reloc r₀) site)))
+        (RowOperand r₀) (RowSpelling r₀))
+    (axiomSites : ∀ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, r₀.safeRecord = true →
+      r₀.row.kind = .axiomRow → ∀ r ∈ y.rows id, r.occ = φ r₀.occ →
+      TreePlaced (C.capture r₀.occ (axiomSite (O.homeItem (O.orgRec y)))).cells
+        (C.capture r.occ (axiomSite y)).cells (reloc r₀) r₀.row.ty ∧
+      RefsPlacedAt φ (reloc r₀)
+        (capAt id C (O.home₀ (O.orgRec y)) r₀.occ (axiomSite (O.homeItem (O.orgRec y))))
+        (capAt id C t₀ r.occ (axiomSite y))
+        (TreeDeclOperand (C.capture r₀.occ (axiomSite (O.homeItem (O.orgRec y)))).cells r₀.row.ty)
+        (TreeSpelling (C.capture r₀.occ (axiomSite (O.homeItem (O.orgRec y)))).cells r₀.row.ty))
+    (target : ∀ q occ sites keep, RetainedAt (O.homeItem (O.orgRec y)) q occ sites keep →
+      ∃ q' occ' sites' ρ, RetainedAt y q' occ' sites' keep ∧ q'.submittedSafe = q.submittedSafe ∧
+        q'.submitted = DeclView.reloc ρ q.submitted ∧ occ' 0 = φ (occ 0) ∧
+        (D.world t₀ ht₀).coord (φ (occ 0)) = none ∧
+        (∀ sig, DeclView.sig? q.submitted = some sig → (sig.params.map ρ.name).Nodup ∧
+          TreePlaced (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig).cells
+            (capAt id C t₀ (occ' 0) sites'.sig).cells ρ sig.ty ∧
+          TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig)
+            (capAt id C t₀ (occ' 0) sites'.sig) sig.ty) ∧
+        (∀ v, DeclView.value? q.submitted = some v →
+          TreePlaced (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value).cells
+            (capAt id C t₀ (occ' 0) sites'.value).cells ρ v ∧
+          TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value)
+            (capAt id C t₀ (occ' 0) sites'.value) v) ∧
+        ∀ (exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as)
+          (addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))),
+          BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds →
+          (∀ sig, q.submittedSafe = true → q.submitted = .quotient sig .type →
+            StepQuotTypeAt C (O.home₀ (O.orgRec y)) (occ 0) sites.sig sig (D.world _ h₀) (D.world _ h₁) →
+            ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
+              StepQuotTypeAt C t₀ (occ' 0) sites'.sig (SignatureView.reloc ρ sig) (D.world t₀ ht₀) Wt₁) ∧
+          (∀ sig k, q.submittedSafe = true → q.submitted = .quotient sig k → k ≠ .type →
+            StepQuotMemberAt C (O.home₀ (O.orgRec y)) (occ 0) sites.sig sig (Leap.SessionTheory.quotKind k)
+              (D.world _ h₀) (D.world _ h₁) →
+            ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
+              StepQuotMemberAt C t₀ (occ' 0) sites'.sig (SignatureView.reloc ρ sig)
+                (Leap.SessionTheory.quotKind k) (D.world t₀ ht₀) Wt₁) ∧
+          (∀ params types, q.submittedSafe = true → q.submitted = .block params types →
+            StepBlockC id fullInd (moduleBlockReads C (O.home₀ (O.orgRec y)) (O.home₁ (O.orgRec y)) occ
+              q.before params types (D.world _ h₀) (D.world _ h₁)) q.before q.after q.rows params types →
+            ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
+              StepBlockC id fullInd (moduleBlockReads C t₀ (t₀.push y) occ' q'.before params
+                (types.map (SubmittedFormer.reloc ρ)) (D.world t₀ ht₀) Wt₁)
+                q'.before q'.after q'.rows params (types.map (SubmittedFormer.reloc ρ))))
+    (reservedSites : ∀ (exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as)
+      (addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))) (Wt₁ : TWorld)
+      (extt : (D.world t₀ ht₀).E.as ⟶ Wt₁.E.as) (m₁ : WMor (D.world _ h₁) Wt₁ φ),
+      BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds → ExtAt m exts addeds Wt₁ extt m₁ →
+      ∀ o site, Demanded id C (t₀.push y) o site →
+      (Demanded id C t₀ o site ∧ ∀ k ∈ reservedNames,
+        (TWorld.chkAt Wt₁ (capAt id C (t₀.push y) o site)).support k =
+          (TWorld.chkAt (D.world t₀ ht₀) (capAt id C t₀ o site)).support k) ∨
+      (∃ o₀ site₀, Demanded id C (O.home₁ (O.orgRec y)) o₀ site₀ ∧ ∀ k ∈ reservedNames,
+        (TWorld.chkAt Wt₁ (capAt id C (t₀.push y) o site)).support k =
+          ((TWorld.chkAt (D.world _ h₁) (capAt id C (O.home₁ (O.orgRec y)) o₀ site₀)).support k).map φ) ∨
+      Reserved Wt₁ (TWorld.chkAt Wt₁ (capAt id C (t₀.push y) o site))) :
+    ∃ Wt₁, Inv fullInd C O Base (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) ∧
+      ReplayStepT (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) O t₀ y := by
+  obtain ⟨⟨_, wfH₀, catH₀, ledgerH₀⟩, _⟩ := inv.«ok» _ h₀
+  have h₁' : D.inDom ((O.home₀ (O.orgRec y)).push (O.homeItem (O.orgRec y))) := h₁
+  obtain ⟨⟨realH₁, wfH₁, catH₁, ledgerH₁⟩, semH₁⟩ := inv.«ok» _ h₁'
+  obtain ⟨⟨_, wfT₀, catT₀, ledgerT₀⟩, semT₀⟩ := inv.«ok» _ ht₀
+  unfold RealizesM at realH₁
+  obtain ⟨_, homeStep⟩ := realH₁
+  obtain ⟨q, occ, sites, keep, hret, step⟩ := homeStepR homeStep certified
+  obtain ⟨exts, addeds, homeB⟩ := step.bindings
+  have reflect : ∀ {ι} (η : Head (D.world _ h₀).ζ (.inductive ι)) d₁,
+      (D.world _ h₁').indDecor (η.map exts.sigs) = some d₁ →
+        ∃ d₀, (D.world _ h₀).indDecor η = some d₀ ∧ d₁ = d₀.map exts :=
+    fun η d₁ h => inv.reflect (O.home₀ (O.orgRec y)) (O.homeItem (O.orgRec y)) h₁' exts η d₁ h
+  obtain ⟨q', occ', sites', ρ, hret', safe, decl, hocc, vacant, sigPlaced, valPlaced, suppliers⟩ :=
+    target q occ sites keep hret
+  obtain ⟨quotType, quotMember, block⟩ := suppliers exts addeds homeB
+  obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf, stepT⟩ := stepRecord_transported m wfT₀ wfH₁ catT₀ safe decl hocc
+    step homeB reflect vacant sigPlaced valPlaced quotType quotMember block
+  have coupled := coupling_transported place fresh homeB stepExt wfH₁ wfT₀ catH₀ catH₁ catT₀ semH₁ semT₀
+    ledgerH₀ ledgerH₁ ledgerT₀ rowsS rowsT matchS capPlaced cellsS cellsT params reloc rel refs axiomSites
+    (reservedSites exts addeds Wt₁ extt m₁ homeB stepExt)
+  have hle := D.extend_le (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)
+  have hw : (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)).world (t₀.push y) (.inr rfl) = Wt₁ :=
+    extend_world_new fresh _
+  have stepR : StepR fullInd C t₀ y (D.world t₀ ht₀) Wt₁ := ⟨q', occ', sites', keep, hret', stepT⟩
+  have itemStep : ItemStep fullInd C O (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) t₀ y
+      (D.world t₀ ht₀) Wt₁ := by
+    cases y with
+    | submitted q₀ => exact (notSubmission q₀ rfl).elim
+    | placedSubmitted q₀ place₀ => exact stepR
+    | replay b =>
+      simp only [ItemStep, retained b rfl, ↓reduceIte]
+      exact stepR
+  refine ⟨Wt₁, inv_extend inv baseMono ht₀ fresh h₀ h₁ m embed homeB stepExt hwf itemStep orgInj₁ coupled, ?_⟩
+  refine ⟨hle.inDom ht₀, .inr rfl, hle.inDom h₀, hle.inDom h₁, φ, ?_⟩
+  rw [hle.world h₀, hle.world h₁, hle.world ht₀]
+  refine ⟨m, exts, addeds, homeB, ?_⟩
+  rw [hw]
+  exact ⟨extt, m₁, stepExt⟩
+
+end Leap.ModuleTheory

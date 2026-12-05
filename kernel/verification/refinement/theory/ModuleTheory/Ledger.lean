@@ -28,16 +28,33 @@ noncomputable def axiomsOf (intro : ModuleCut Nat) (site : ReadSite Nat) (rows :
       | _ => none
     else none
 
+/-- The site an item's axioms are read at: a submission's signature or the installed one. -/
+def axiomSite : ModuleItem Nat → ReadSite Nat
+  | .submitted _ | .placedSubmitted _ _ => .submittedSignature 0
+  | .replay _ => .installed .signature
+
 /-- A base's axioms are introduced by the base itself, read at their installed signatures. -/
 noncomputable def ModuleCut.safeAxioms : ModuleCut Nat → List ModuleAxiom
   | .fresh _ => []
   | h@(.fileBase _ _ rs) => axiomsOf h (.installed .signature) rs
   | h@(.thawBase _ _ _ _ rs) => axiomsOf h (.installed .signature) rs
-  | .push h x =>
-    let site := match x with
-      | .submitted _ | .placedSubmitted _ _ => ReadSite.submittedSignature 0
-      | .replay _ => ReadSite.installed .signature
-    h.safeAxioms ++ axiomsOf h site (x.rows id)
+  | .push h x => h.safeAxioms ++ axiomsOf h (axiomSite x) (x.rows id)
+
+theorem mem_axiomsOf {intro : ModuleCut Nat} {site : ReadSite Nat} {rows : List (PlacedRow Nat)}
+    {a : ModuleAxiom} :
+    a ∈ axiomsOf intro site rows ↔ ∃ r ∈ rows, r.safeRecord = true ∧ r.row.kind = .axiomRow ∧
+      a = ⟨r.occ, intro, r.row, site⟩ := by
+  unfold axiomsOf
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨r, hr, ha⟩
+    refine ⟨r, hr, ?_⟩
+    cases hs : r.safeRecord
+    · simp [hs] at ha
+    · cases hk : r.row.kind <;> simp [hs, hk] at ha
+      exact ⟨rfl, rfl, ha.symm⟩
+  · rintro ⟨r, hr, hs, hk, rfl⟩
+    exact ⟨r, hr, by simp [hs, hk]⟩
 
 /-- Each retained safe axiom accounts for its head and its written type at the
 introducing capture, and every axiom head has such an occurrence. -/

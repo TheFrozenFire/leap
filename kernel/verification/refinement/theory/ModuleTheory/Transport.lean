@@ -101,8 +101,9 @@ theorem ext_of_stepRecord (m : WMor Ws₀ Wt₀ φ)
       (∀ p ∈ l, p.2.entryIndex = Ws₀.ζ.length) → ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E := by
     intro sig e hζ hE ext l hb' new
     have same := bindings_members hb hb'
-    exact ext_exists_snoc m hζ hE hb (fun p hp => new p ((same p).mp hp)) reflect vacantT places wf
-      (entryWF_of_snoc (envWF_of_heq hζ hE wf₁))
+    obtain ⟨Wt₁, hext, hwf, -⟩ := ext_exists_snoc m hζ hE hb (fun p hp => new p ((same p).mp hp)) reflect
+      vacantT places wf (entryWF_of_snoc (envWF_of_heq hζ hE wf₁))
+    exact ⟨Wt₁, hext, hwf⟩
   /- Constants: one new entry with one role at its head. -/
   have constCase : ∀ {o sigSite valueSite} {sig : SignatureView Nat} {value isThm} {kind : ConstKind},
       StepConstAt C h o sigSite valueSite sig value isThm kind Ws₀ Ws₁ →
