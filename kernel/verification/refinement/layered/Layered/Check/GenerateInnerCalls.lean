@@ -195,4 +195,71 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
     depCtx, depInput, known, without, declared, checked, at0, (Result.ok_injective clone0).symm, paramsEq, open1, formers, recursiveEq, declare2, open2, ctorsEq,
     declare3, open3, elimProp, flag, branch, open4, recs, depCapture, key, deps, withoutEq, declareD, checkD, install⟩
 
+/-- The state returned by checking computation rules, including captures between recursors. -/
+structure RuleCheckFrame (entry out : parse.Input) : Prop where
+  fields : out = { entry with
+    t := out.t
+    checks := out.checks
+    context := out.context
+    context_source := out.context_source
+    context_reset := out.context_reset
+    generations := out.generations }
+  generations : entry.generations.val ≤ out.generations.val
+  cached : CachedContextOK out
+  reuseOrFresh : out.context = entry.context ∨ entry.generations.val < out.context.generation.val
+
+private theorem RuleCheckFrame.trans {a b c} (ab : RuleCheckFrame a b) (bc : RuleCheckFrame b c) :
+    RuleCheckFrame a c := by
+  refine ⟨?_, ab.generations.trans bc.generations, bc.cached, ?_⟩
+  · rw [bc.fields, ab.fields]
+  · rcases bc.reuseOrFresh with same | fresh
+    · rw [same]; exact ab.reuseOrFresh
+    · exact .inr (Nat.lt_of_le_of_lt ab.generations fresh)
+
+theorem check_recursor_rules_frame {entry out : parse.Input} {d r}
+    (cache : CachedContextOK entry) (h : inductive.check_recursor_rules entry d = ok (r, out)) :
+    RuleCheckFrame entry out := by
+  unfold inductive.check_recursor_rules at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, check.Checker.into_parts, nbe.Engine.into_parts] at h
+  obtain ⟨⟨ctx, captured⟩, cap, h⟩ := bind_eq_ok h
+  obtain ⟨⟨selected, taken⟩, store, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, ck⟩, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨shape, same, _, count, choice⟩ := input_context_fields cache.1 cap
+  obtain ⟨_, _, clean⟩ := input_context_cached cache cap
+  obtain ⟨_, _, _, take, _⟩ := package_store_fields store
+  rw [take]
+  refine ⟨?_, count, clean, ?_⟩
+  · rw [shape]
+  · exact same ▸ choice
+
+private theorem check_computation_rules_loop_frame :
+    ∀ it inp res, inductive.check_computation_rules_loop it inp = ok res →
+      CachedContextOK inp → RuleCheckFrame inp res.2 := by
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih it inp res run cache
+  obtain ⟨⟨o, it'⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨rfl, Nat.le_refl _, cache, .inl rfl⟩
+  | some d =>
+    obtain ⟨⟨r, checked⟩, hr, run⟩ := bind_eq_ok run
+    have step := check_recursor_rules_frame cache hr
+    cases r with
+    | Err _ => cases Result.ok_injective run; exact step
+    | Ok _ => exact step.trans (ih _ _ _ run step.cached)
+
+theorem check_computation_rules_frame {inp out : parse.Input} {recs r}
+    (cache : CachedContextOK inp) (run : inductive.check_computation_rules inp recs = ok (r, out)) :
+    RuleCheckFrame inp out := by
+  unfold inductive.check_computation_rules at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  exact check_computation_rules_loop_frame _ _ _ run cache
+
+#print axioms check_computation_rules_frame
+
 end Layered.Check

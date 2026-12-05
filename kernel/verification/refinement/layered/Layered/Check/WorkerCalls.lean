@@ -129,14 +129,17 @@ theorem worker_attempts_of_loop (ev ctx d value thm lim) :
 /-- The outer call attaches a diagnostic after the last pass on a refusal. -/
 theorem worker_declaration_calls {t ev ctx s d value thm lim nextTerms saved r}
     (run : check.check_declaration t ev ctx s d value thm lim = ok (nextTerms, saved, r)) :
+    synthetic.Context.impl.live ctx = ok false ∧
     ∃ last, WorkerAttempts ev ctx d value thm lim t s (nextTerms, saved, last) ∧
       (match last with
         | .Ok () => r = .Ok ()
         | .Err e => ∃ diag attached, check.declaration_error e nextTerms d value = ok diag ∧
             error.ErrorDiagnostic.attach diag nextTerms ev = ok attached ∧ r = .Err attached) := by
   unfold check.check_declaration at run
-  obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨live, test, run⟩ := bind_eq_ok run
+  obtain ⟨_, guard, run⟩ := bind_eq_ok run
+  have dead : live = false := by cases live <;> simp_all [massert]
+  refine ⟨dead ▸ test, ?_⟩
   obtain ⟨⟨nextTerms', saved', last⟩, hl, run⟩ := bind_eq_ok run
   obtain ⟨verdict, hv, run⟩ := bind_eq_ok run
   cases Result.ok_injective run
