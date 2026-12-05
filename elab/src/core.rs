@@ -26,7 +26,7 @@ impl RecursionDepth {
     pub(crate) fn enter(&mut self, option_limit: u32) -> R<()> {
         let limit = self.limit.unwrap_or(option_limit);
         if (limit != 0 && self.current == limit) || self.current == u32::MAX || !crate::stack::ok() {
-            return Err(crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+            return Err(crate::meta::Ex::Error(crate::meta::ErrMsg::runtime(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE.into())));
         }
         self.current += 1;
         Ok(())
