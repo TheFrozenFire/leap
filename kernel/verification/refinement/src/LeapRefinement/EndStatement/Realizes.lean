@@ -502,7 +502,7 @@ inductive RawExprTreeDenotes (arenas : CapturedArenas) : U32 → RawExpr → Pro
 
 
 /-- A structural raw tree as a tree with the session's heads. -/
-def sessionTree : RawExpr → DExpr SessionTheory.SessionHead
+def sessionTree : RawExpr → SessionTheory.DExpr SessionTheory.SessionHead
   | .bound i => .bound i
   | .sort u => .sort u
   | .const n us => .const (.name n) us
@@ -515,12 +515,12 @@ def sessionTree : RawExpr → DExpr SessionTheory.SessionHead
   | .strLit t => .strLit t
 
 /-- The cell tree at `e` decodes to `d` at the session's heads. -/
-def SessionTreeAt (arenas : CapturedArenas) (e : U32) (d : DExpr SessionTheory.SessionHead) : Prop :=
+def SessionTreeAt (arenas : CapturedArenas) (e : U32) (d : SessionTheory.DExpr SessionTheory.SessionHead) : Prop :=
   ∃ r, RawExprTreeDenotes arenas e r ∧ d = sessionTree r
 
 /-- The decoded trees of a list of handles at the session's heads, when every handle decodes. -/
 noncomputable def decodeSession (arenas : CapturedArenas) (hs : List U32) :
-    Option (List (DExpr SessionTheory.SessionHead)) :=
+    Option (List (SessionTheory.DExpr SessionTheory.SessionHead)) :=
   open Classical in
   if h : ∃ rs, List.Forall₂ (RawExprTreeDenotes arenas) hs rs then some (h.choose.map sessionTree) else none
 
@@ -540,7 +540,7 @@ placement by `HdAt`. -/
 inductive SessionReadsIn {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
     {pre : punitEnv.as ⟶ E.as} (B : BindingTable E pre)
     (HdAt : SessionTheory.SessionHead → Occurrence → Prop) (psNames : List Lean.Name) :
-    {n m : Nat} → LocalTele ζ psNames.length n m → DExpr SessionTheory.SessionHead → Expr ζ psNames.length n →
+    {n m : Nat} → LocalTele ζ psNames.length n m → SessionTheory.DExpr SessionTheory.SessionHead → Expr ζ psNames.length n →
       Prop where
   | bound {n m} {Ξ : LocalTele ζ psNames.length n m} {idx : Nat} (h : idx < n) :
       SessionReadsIn E K B HdAt psNames Ξ (.bound idx) (.var ⟨n - 1 - idx, by omega⟩)
