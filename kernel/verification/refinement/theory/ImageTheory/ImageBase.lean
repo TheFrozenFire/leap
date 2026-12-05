@@ -23,7 +23,8 @@ namespace Leap.ImageTheory
 open Leap.SessionTheory Leap.ModuleTheory Metalean Metalean.Checker.Value Layered.Check
 
 /-- A selected source node of a file acquisition: its source cut and its certified presentation
-from the private seed. -/
+from the private seed. A presentation begins at a fresh input, never at a base, so the coherence
+induction descends in rank only at thaw bases. -/
 structure SourceNode where
   cut : ModuleCut Nat
   presentation : ModuleCut Nat
