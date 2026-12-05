@@ -1727,19 +1727,10 @@ impl Added<'_> {
 /// context that extends a later version, and kept for a context made from nothing, which extends only the base.
 fn base_of<'m, C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'m, lean::MetavarContext>, top: usize) -> Option<(usize, Added<'m>)> {
     let mut sibling = false;
-    // Right after a branch made from nothing, the contexts synchronized are mostly that run's own, whose counters start
-    // from zero: counters only grow along a lineage, so a version with a higher counter is not theirs to extend, decided
-    // without reading its maps.
-    let after_nothing = rt.host.sync.versions[top].obj.as_ref().is_some_and(|o| is_empty(o.borrow()));
-    let counters = |c: Ref<'_, lean::MetavarContext>| (c.mvar_counter().to_machine::<u64>(), c.lmvar_counter().to_machine::<u64>());
-    let own = counters(m);
     for i in (1..=top).rev() {
         let Some(base) = rt.host.sync.versions[i].obj.as_ref() else { continue };
         // Every context extends an empty one: only the frame's base stands for a context made from nothing.
         if is_empty(base.borrow()) { continue; }
-        if after_nothing && let ((Some(e), Some(l)), (Some(me), Some(ml))) = (counters(base.borrow()), own) && (e > me || l > ml) {
-            continue;
-        }
         let Some(a) = extension(base.borrow(), m) else { continue };
         if !a.reassigns() {
             return Some((i, a));
@@ -1814,6 +1805,13 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         }
         // A context Lean restored.
         with_postponed(rt, |rt| restore_version(rt, i));
+        return Ok(());
+    }
+    // An earlier branch made from nothing still on the path stands for this one: what was synchronized after it leaves
+    // the path, as a restore releases it (the contexts Lean still holds stay restorable), and the engine keeps its state.
+    if empty && let Some(k) = rt.host.sync.versions.iter().skip(1).rposition(|v| v.obj.as_ref().is_some_and(|o| is_empty(o.borrow()))) {
+        rt.host.sync.release_above(k + 2);
+        set_depth(rt, meta_depth(mc.depth())? as usize);
         return Ok(());
     }
     if !empty && let Some(v) = rt.host.sync.held.remove(&(m as usize)) {
