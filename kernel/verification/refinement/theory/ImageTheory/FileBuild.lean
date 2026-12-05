@@ -28,7 +28,7 @@ def SourceLocal (C : CaptureData Nat) (σ : ModuleCut Nat) : Prop :=
     (∀ k, RowSpelling r k → ∀ p, supportAt (C.capture r.occ (.installed site)) k = some p →
       inScopeAt id C (σ₀.push x) r.occ (.installed site) p)
 
-theorem resolveAt_capAt_down {C : CaptureData Nat} {s t : ModuleCut Nat} (sub : Sub s t)
+theorem resolveAt_capAt_down {C : CaptureData Nat} {s t : ModuleCut Nat}
     {o : Placement} {site : ReadSite Nat} {n : Nat} {p : Placement}
     (loc : ∀ q, resolveAt (C.capture o site) n = some q → inScopeAt id C s o site q)
     (h : resolveAt (capAt id C t o site) n = some p) : resolveAt (capAt id C s o site) n = some p := by
@@ -43,7 +43,7 @@ theorem resolveAt_capAt_down {C : CaptureData Nat} {s t : ModuleCut Nat} (sub : 
     simp only [Option.filter_some] at h
     split at h <;> simp_all
 
-theorem supportAt_capAt_down {C : CaptureData Nat} {s t : ModuleCut Nat} (sub : Sub s t)
+theorem supportAt_capAt_down {C : CaptureData Nat} {s t : ModuleCut Nat}
     {o : Placement} {site : ReadSite Nat} {k : Lean.Name} {p : Placement}
     (loc : ∀ q, supportAt (C.capture o site) k = some q → inScopeAt id C s o site q)
     (h : supportAt (capAt id C t o site) k = some p) : supportAt (capAt id C s o site) k = some p := by
@@ -58,17 +58,17 @@ theorem supportAt_capAt_down {C : CaptureData Nat} {s t : ModuleCut Nat} (sub : 
     simp only [Option.filter_some] at h
     split at h <;> simp_all
 
-/-- Placed references at an introducing push and its image hold at any larger cuts, given the
-source's locality on the used operands and spellings. -/
+/-- Placed references at an introducing push and its image hold at any larger source cut, given the
+source's locality on the used operands and spellings, and at any larger target cut. -/
 theorem RefsPlacedAt.lift {C : CaptureData Nat} {φ : Placement → Placement} {ρ : Reloc}
-    {s s' t t' : ModuleCut Nat} (subS : Sub s s') (subT : Sub t t') {o o' : Placement}
+    {s s' t t' : ModuleCut Nat} (subT : Sub t t') {o o' : Placement}
     {site site' : ReadSite Nat} {ops : Nat → Prop} {spells : Lean.Name → Prop}
     (locR : ∀ n, ops n → ∀ q, resolveAt (C.capture o site) n = some q → inScopeAt id C s o site q)
     (locS : ∀ k, spells k → ∀ q, supportAt (C.capture o site) k = some q → inScopeAt id C s o site q)
     (h : RefsPlacedAt φ ρ (capAt id C s o site) (capAt id C t o' site') ops spells) :
     RefsPlacedAt φ ρ (capAt id C s' o site) (capAt id C t' o' site') ops spells where
-  resolve hn hr := resolveAt_capAt_mono subT (h.resolve hn (resolveAt_capAt_down subS (locR _ hn) hr))
-  support hs hr := supportAt_capAt_mono subT (h.support hs (supportAt_capAt_down subS (locS _ hs) hr))
+  resolve hn hr := resolveAt_capAt_mono subT (h.resolve hn (resolveAt_capAt_down (t := s') (locR _ hn) hr))
+  support hs hr := supportAt_capAt_mono subT (h.support hs (supportAt_capAt_down (t := s') (locS _ hs) hr))
 
 /-- Along a virtual chain whose companions relocate their member rows by the file's `R`, each source
 row has its placed row in the virtual cut: same safety, placed under `R`, its installed references
@@ -116,7 +116,7 @@ theorem virtual_forward {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat
       · have h := rd.refs r new r' hr' hocc site hsite
         rw [hR] at h
         obtain ⟨locR, locS⟩ := loc σ₀ x pσ r new site hsite
-        exact RefsPlacedAt.lift pσ.sub pv.sub locR locS h
+        exact RefsPlacedAt.lift (s' := σ) pv.sub locR locS h
   have aux : ∀ {σ' v'}, VirtualOf id C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
       ∀ r ∈ σ'.rows id, ∃ r' ∈ v'.rows id, r'.occ = place r.occ ∧ r'.safeRecord = r.safeRecord ∧
         RowPlaced r.cells r'.cells R r.row r'.row ∧
