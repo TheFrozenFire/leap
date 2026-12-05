@@ -128,6 +128,17 @@ def RetainedDecl (q : RecordView Nat) (keep : Bool) : Prop :=
   | true, .block params types, rows => BlockRowsRetained params types rows
   | _, _, _ => False
 
+/-- The rows of a replay block, in the directory's member order, are the retained record's rows in
+role-ordinal order under the permutation `member`: role ordinal `i` is directory member
+`member i`, at that member's receiver placement. -/
+def MembersRetained (b : ReplayBlock Nat) (q : RecordView Nat) (occ : Nat → Placement)
+    (member : Nat → Nat) : Prop :=
+  q.rows.length = b.rows.length ∧
+  (∀ i < q.rows.length, ∃ r, b.rows[member i]? = some r ∧ q.rows[i]? = some (r.key, r.installed) ∧
+    occ i = r.atReceiver) ∧
+  (∀ i < q.rows.length, ∀ j < q.rows.length, member i = member j → i = j) ∧
+  (∀ k < b.rows.length, ∃ i < q.rows.length, member i = k)
+
 /-- The retained record of an item: a submission or placed submission is its own, read at its
 submitted sites; a replay block's is the record its installed rows denote, at their receiver
 placements and installed sites, in the block's one arena. -/
@@ -137,8 +148,7 @@ def RetainedAt : ModuleItem Nat → RecordView Nat → (Nat → Placement) → R
   | .placedSubmitted q₀ place, q, occ, sites, keep =>
     q = q₀ ∧ occ = place ∧ sites = .submitted ∧ keep = keepsBody q₀
   | .replay b, q, occ, sites, keep =>
-    sites = .installed ∧ q.rows = b.rows.map (fun r => (r.key, r.installed)) ∧
-    (∀ i (r : ReplayRow Nat), b.rows[i]? = some r → occ i = r.atReceiver) ∧
+    sites = .installed ∧ (∃ member, MembersRetained b q occ member) ∧
     (∀ r ∈ b.rows, r.cells = q.after) ∧ CellsLe q.before q.after ∧
     (q.submittedSafe = true ↔ ∀ r ∈ b.rows, r.installed.Safe) ∧ RetainedDecl q keep
 
