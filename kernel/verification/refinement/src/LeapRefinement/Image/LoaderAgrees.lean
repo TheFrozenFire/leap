@@ -14,6 +14,12 @@ extracted, returns on every byte slice, and on a 64-bit target what it returns i
 `loadDirectory` gives on the same bytes (`read_directory_spec`): the same layout on acceptance, the
 corresponding error on rejection. The directory loop is `loop_spec`, by induction on the sections
 left; the checks after it are its base case.
+
+`Image::from_mapped` over a backing observed 8-byte aligned returns the image of that directory: its
+count and each section the backing's range (`from_mapped_spec`, `ImageOf`). The accessors of such an
+image read the file as the reading does: a section's bytes are the file's range of it
+(`section_bytes_spec`), its `u32` and `u64` words are `u32At` and `u64At` (`u32s_spec`, `u64s_spec`),
+and its record count is the directory's (`records_spec`).
 -/
 
 @[expose] public section
@@ -2066,6 +2072,86 @@ theorem u32s_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
   change s.val = all.val.slice (d.lo id.val) (d.hi id.val) at hs
   simp only [hs, List.slice, List.getElem_take, List.getElem_drop]
   simp only [Nat.mul_comm j 4, ← Nat.add_assoc, Nat.add_zero]
+
+/-- `u64::from_le_bytes`: the little-endian number of the eight bytes. -/
+theorem from_le_bytes_u64_val (a : Std.Array U8 8#usize) :
+    (core.num.U64.from_le_bytes a).val = leValue (a.val.map U8.bv) := by
+  simp only [core.num.U64.from_le_bytes, UScalar.val, BitVec.toNat_cast, fromLEBytes_toNat]
+
+/-- The `u64` words of a byte list whose length is a multiple of eight. -/
+theorem decode_u64 (bs : List U8) (h : bs.length % 8 = 0) (hmax : bs.length / 8 ≤ Usize.max) :
+    ∃ ws : Slice U64, KernelModel.FlatCast.decode core.num.U64.from_le_bytes bs = some ws ∧
+      ws.val.length = bs.length / 8 ∧
+      ∀ j < bs.length / 8, (ws.val[j]!).val = leValue (((bs.drop (j * 8)).take 8).map U8.bv) := by
+  have h4 : (8#usize : Usize).val = 8 := by scalar_tac
+  unfold KernelModel.FlatCast.decode
+  simp only [h4, h, ne_eq, not_true_eq_false, or_false, OfNat.ofNat_ne_zero, ↓reduceIte]
+  let g : Nat → U64 := fun i =>
+    if hl : (List.take 8 (List.drop (i * 8) bs)).length = 8 then
+      core.num.U64.from_le_bytes (Std.Array.from (List.take 8 (List.drop (i * 8) bs)) (by rw [hl]; rfl))
+    else 0#u64
+  have hlen : ∀ i ∈ List.range (bs.length / 8), (List.take 8 (List.drop (i * 8) bs)).length = 8 := by
+    intro i hi
+    simp only [List.mem_range] at hi
+    simp only [List.length_take, List.length_drop]
+    omega
+  rw [mapM_some_map _ g _ (fun i hi => by simp only [g, hlen i hi, _root_.dite_true])]
+  have hb : (List.map g (List.range (bs.length / 8))).length ≤ Usize.max := by simpa using hmax
+  refine ⟨Slice.from _ hb, ?_, by simp, fun j hj => ?_⟩
+  · simp [KernelModel.FlatCast.bounded]; exact hmax
+  · have hl := hlen j (List.mem_range.mpr hj)
+    simp only [Slice.from_val, List.getElem!_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hj,
+      Option.map_some, Option.getD_some, g, hl, _root_.dite_true, from_le_bytes_u64_val, Std.Array.from_val]
+
+theorem leValue_eight (l : List U8) (h : l.length = 8) :
+    leValue (l.map U8.bv) = (l[0]'(by omega)).val + 256 * ((l[1]'(by omega)).val + 256 *
+      ((l[2]'(by omega)).val + 256 * ((l[3]'(by omega)).val + 256 * ((l[4]'(by omega)).val + 256 *
+      ((l[5]'(by omega)).val + 256 * ((l[6]'(by omega)).val + 256 * (l[7]'(by omega)).val)))))) := by
+  match l, h with
+  | [a, b, c, e, g, k, m, o], _ =>
+    simp only [List.map, leValue, Nat.mul_zero, Nat.add_zero]
+    rfl
+
+theorem u64s_eq (img : alloc.sync.Arc Kernel.flat.Image) (id : Usize) :
+    Kernel.flat.Image.u64s img id = Std.bind (Kernel.flat.Image.section_bytes img id) (fun s =>
+      bytemuck.cast_slice (Kernel.bytemuck.no_uninit.NoUninit.Blanket Kernel.U8.Insts.BytemuckPodPod)
+        (Kernel.bytemuck.anybitpattern.AnyBitPattern.Blanket Kernel.U64.Insts.BytemuckPodPod) s) := by
+  unfold Kernel.flat.Image.u64s Kernel.flat.Image.section_bytes
+  rw [Std.bind_assoc]; congr 1; funext i; rw [Std.bind_assoc]
+
+/-- `Image::u64s` of an image `from_mapped` returned: the section's little-endian words, each the
+reading's `u64At`. -/
+theorem u64s_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
+    (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
+    (h17 : id.val ≤ sectionCount) (hw : (d.hi id.val - d.lo id.val) % 8 = 0) :
+    Kernel.flat.Image.u64s img id ⦃ ws => ws.val.length = (d.hi id.val - d.lo id.val) / 8 ∧
+      ∀ j < ws.val.length, u64At (bytesOf all) d id.val j = some (ws.val[j]!).val ⦄ := by
+  rw [u64s_eq]
+  apply WP.spec_bind (section_bytes_spec mapped all hobs hd himg id h1 h17)
+  intro s hs
+  have hle := rangeOf_le hd h1 h17
+  rw [bytesOf_size] at hle
+  change d.hi id.val ≤ _ at hle
+  have hlohi : d.lo id.val ≤ d.hi id.val := by simp [Directory.lo, Directory.hi, Directory.rangeOf]
+  have hslen : s.val.length = d.hi id.val - d.lo id.val := by
+    change s.val = all.val.slice (d.lo id.val) (d.hi id.val) at hs
+    rw [hs]; simp [List.slice]; omega
+  have hmax : s.val.length / 8 ≤ Usize.max := by
+    have := Slice.length_ineq s; omega
+  obtain ⟨ws, hdec, hwl, hwv⟩ := decode_u64 s.val (by rw [hslen]; exact hw) hmax
+  simp only [bytemuck.cast_slice, KernelModel.FlatCast.bytesToU64, hdec, WP.spec_ok]
+  refine ⟨by rw [hwl, hslen], fun j hj => ?_⟩
+  rw [hwl, hslen] at hj
+  have hin : d.lo id.val + 8 * (j + 1) ≤ d.hi id.val := by omega
+  have hall : d.lo id.val + 8 * j + 8 ≤ all.val.length := by omega
+  simp only [u64At, wordAt, ite_eq_left hin, leNat_bytesOf, dite_eq_left hall]
+  have h4 : (List.take 8 (List.drop (j * 8) s.val)).length = 8 := by simp; omega
+  rw [hwv j (by rw [hslen]; exact hj), leValue_eight _ h4]
+  change s.val = all.val.slice (d.lo id.val) (d.hi id.val) at hs
+  simp only [hs, List.slice, List.getElem_take, List.getElem_drop]
+  simp only [Nat.mul_comm j 8, ← Nat.add_assoc, Nat.add_zero]
 
 theorem records_eq (img : alloc.sync.Arc Kernel.flat.Image) (id : Usize) :
     Kernel.flat.Image.records img id = Std.bind (Kernel.flat.Image.section_bytes img id) (fun s => do
