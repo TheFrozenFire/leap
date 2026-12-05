@@ -11,15 +11,10 @@ tree=$(git rev-parse --show-toplevel)
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 dest=$s/memory-census/ab-$p-$(git -C "$tree" rev-parse --short=9 HEAD); mkdir -p "$dest"
-source "$tree/bench/lean-version.sh"
-# use TREE: the Lean toolchain's leap set (~/.cache/leap/toolchains/LEAN_ELAN) linked to TREE's published artifact
-# toolchain set (deps/leap/NAME, NAME leapmeta-key.py's dir of TREE's HEAD), which its builds read.
+# use TREE: TREE's published artifact toolchain set (bench/leap-toolchain.sh) as LEAP_TOOLCHAIN for its builds.
 use() {
-  local name; name=$(cd "$1" && python3 -B bench/remote/leapmeta-key.py dir HEAD)
-  [[ $name =~ ^[0-9a-f]{64}$ ]] && [ -s "$s/deps/leap/$name/format" ] ||
-    { echo "ab.sh: no published artifact toolchain set for $1 ($s/deps/leap/$name)" >&2; exit 1; }
-  mkdir -p "$HOME/.cache/leap/toolchains"
-  ln -sfn "$s/deps/leap/$name" "$HOME/.cache/leap/toolchains/$LEAN_ELAN"
+  LEAP_TOOLCHAIN=$("$tree/bench/leap-toolchain.sh" "$1") || exit 1
+  export LEAP_TOOLCHAIN
 }
 # build TREE: TREE's measured binary building P into $work/b, in place of the calling (sub)shell.
 build() {
