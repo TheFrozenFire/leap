@@ -1274,12 +1274,11 @@ def BindingTableAtView {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.pu
     ((∃ occ, B_phys.supportPhys sp = some occ ∧ B_phys.resolvePhys n = some occ) ↔
       (rows n).isSome ∧ ViewVisible inp n ∧ parse.views.Input.visible_constant inp n = Result.ok n))
 
-/-- A fixed spelling resolves to its exact installed key when that key is visible
-and its route is the identity. -/
-theorem input_spelling_physical_iff {inp : parse.Input}
-    {rows : U32 → Option env.Decl}
-    (hTable : ∀ m, lookupDeclInMap inp.env.decls m = Result.ok (rows m))
-    (text : Str) (n : U32) :
+/-- Exact characterization of `parse.views.Input.spelling` (`parse/views.rs:797-800`):
+returns `some n` iff `nameGet inp.env text = ok (some n)`, `n` is installed in `rows`,
+`ViewVisible inp n`, and `visible_constant inp n = ok n` (never routed to a copy). -/
+theorem input_spelling_iff {inp : parse.Input} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} (hE : EnvOK inp.t inp.env ctx rows) (text : Str) (n : U32) :
     parse.views.Input.spelling inp text = Result.ok (some n) ↔
       nameGet inp.env text = Result.ok (some n) ∧
       (rows n).isSome ∧
@@ -1290,7 +1289,7 @@ theorem input_spelling_physical_iff {inp : parse.Input}
       U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
       inp.env.decls m = Result.ok (rows m).isSome := fun m => by
     unfold storage.Map.contains_key
-    have hm := hTable m
+    have hm := hE.table.map m
     unfold lookupDeclInMap at hm
     rw [hm, bind_ok]
     cases rows m <;> rfl
@@ -1338,15 +1337,6 @@ theorem input_spelling_physical_iff {inp : parse.Input}
     unfold ViewVisible at hvis
     rw [hvis, bind_ok]
     rfl
-
-theorem input_spelling_iff {inp : parse.Input} {ctx : synthetic.Context}
-    {rows : U32 → Option env.Decl} (hE : EnvOK inp.t inp.env ctx rows) (text : Str) (n : U32) :
-    parse.views.Input.spelling inp text = Result.ok (some n) ↔
-      nameGet inp.env text = Result.ok (some n) ∧
-      (rows n).isSome ∧
-      ViewVisible inp n ∧
-      parse.views.Input.visible_constant inp n = Result.ok n :=
-  input_spelling_physical_iff hE.table.map text n
 
 /-- Protected-spelling non-shadowing in an active view: no visible safe fixed spelling is routed
 to a different copy name. -/

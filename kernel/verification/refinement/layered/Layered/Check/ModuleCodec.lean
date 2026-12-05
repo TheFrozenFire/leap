@@ -147,4 +147,79 @@ theorem reader_row_fields {r r' : parse.artifact.wire.Reader} {v : parse.artifac
         pure ((s, i), rest)) = _
       simp [hSlot, hIndex]
 
+theorem append_bytes {before after : alloc.vec.Vec U8} {payload : Slice U8}
+    (extended : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 before payload = ok after) :
+    after.val = before.val ++ payload.val := by
+  unfold alloc.vec.Vec.extend_from_slice at extended
+  split at extended
+  · obtain ⟨_, copied, extended⟩ := bind_eq_ok extended
+    have clone := List.clone_spec (clone := core.clone.CloneU8.clone)
+      (l := payload.val) (by intros; rfl)
+    rw [copied, WP.spec_ok] at clone
+    cases Result.ok_injective extended
+    simp only [alloc.vec.Vec.from_val, clone.1]
+  · simp at extended
+
+theorem write_u32_bytes {before after : parse.artifact.wire.Writer} {word : U32}
+    (call : parse.artifact.wire.Writer.u32 before word = ok after) :
+    after.bytes.val = before.bytes.val ++ (core.num.U32.to_le_bytes word).val := by
+  simp only [parse.artifact.wire.Writer.u32, lift, Aeneas.Std.bind_ok] at call
+  obtain ⟨_, extended, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  simpa only [Array.to_slice, Slice.from_val] using append_bytes extended
+
+/-- A row appends two consecutive little-endian words. -/
+theorem write_row_bytes {before after : parse.artifact.wire.Writer} {row : parse.artifact.wire.Row}
+    (call : before.row row = ok after) :
+    after.bytes.val = before.bytes.val ++ ((core.num.U32.to_le_bytes row.slot).val ++
+      (core.num.U32.to_le_bytes row.index).val) := by
+  unfold parse.artifact.wire.Writer.row at call
+  obtain ⟨middle, slot, index⟩ := bind_eq_ok call
+  rw [write_u32_bytes index, write_u32_bytes slot, List.append_assoc]
+
+private theorem canonical_word_value (word : U32) :
+    leValue ((core.num.U32.to_le_bytes word).val.map fun b => UInt8.ofNat b.val) = word.val := by
+  let encoded := core.num.U32.to_le_bytes word
+  have readback : core.num.U32.from_le_bytes encoded = word := by
+    apply U32.bv_eq_imp_eq
+    have octets : List.map U8.bv encoded.val = word.bv.toLEBytes := by
+      simp only [encoded, core.num.U32.to_le_bytes, Aeneas.Std.Array.from_val, List.map_map]
+      change List.map id _ = _
+      exact List.map_id _
+    apply BitVec.eq_of_toNat_eq
+    change (BitVec.fromLEBytes (List.map U8.bv encoded.val)).toNat = word.bv.toNat
+    rw [octets, BitVec.fromLEBytes_toLEBytes (by decide : 32 % 8 = 0), BitVec.toNat_cast]
+  exact (word_value encoded).symm.trans (congrArg UScalar.val readback)
+
+private theorem canonical_word_reads (word : U32) (suffix : WireBytes) :
+    reads readU32 (((core.num.U32.to_le_bytes word).val.map fun b => UInt8.ofNat b.val) ++ suffix)
+      word.val suffix := by
+  let bytes := (core.num.U32.to_le_bytes word).val.map fun b => UInt8.ofNat b.val
+  have length : bytes.length = 4 := by simp [bytes]
+  have bound : 4 ≤ (bytes ++ suffix).length := by simp [length]
+  change readU32 (bytes ++ suffix) = _
+  unfold readU32 takeBytes
+  simp only [bound, ↓reduceIte]
+  rw [← length, List.take_left, List.drop_left]
+  simp [bytes, canonical_word_value]
+
+def writerBytes (w : parse.artifact.wire.Writer) : WireBytes :=
+  w.bytes.val.map fun b => UInt8.ofNat b.val
+
+theorem writer_row_fields {w w' : parse.artifact.wire.Writer} {row : parse.artifact.wire.Row}
+    (h : parse.artifact.wire.Writer.row w row = ok w') (suffix : WireBytes) :
+    reads readRawRow ((writerBytes w').drop (writerBytes w).length ++ suffix)
+      (row.slot.val, row.index.val) suffix := by
+  simp only [writerBytes, write_row_bytes h, List.map_append, List.drop_left, List.append_assoc]
+  let indexBytes := (core.num.U32.to_le_bytes row.index).val.map fun b => UInt8.ofNat b.val
+  have hSlot := canonical_word_reads row.slot (indexBytes ++ suffix)
+  have hIndex := canonical_word_reads row.index suffix
+  simp only [reads] at hSlot hIndex
+  change (do
+    let (slot, mid) ← readU32
+      (((core.num.U32.to_le_bytes row.slot).val.map fun (b : U8) => UInt8.ofNat b.val) ++ (indexBytes ++ suffix))
+    let (index, rest) ← readU32 mid
+    pure ((slot, index), rest)) = _
+  simp [hSlot, hIndex, indexBytes]
+
 end Layered.Check.ModuleCodec
