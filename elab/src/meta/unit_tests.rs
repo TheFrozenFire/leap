@@ -202,23 +202,47 @@ fn inference_units_grow_with_the_binders_visited() {
 }
 
 #[test]
-fn discrimination_tree_units_grow_with_the_key_and_count_a_miss() {
+fn discrimination_tree_keys_count_the_nodes_an_insertion_reads() {
     for n in [20, 40] {
         let mut m = meta();
         let x = m.st.nat_lit(1);
         let e = spine(&mut m, n, x);
-        let path = m.dt_path(e).unwrap();
-        let mut trie = super::discr::Trie::new();
-        trie.insert(&path, 0);
-        trie.prepare_reads();
         let before = by_path();
-        assert_eq!(m.dt_get_match(&trie, e).unwrap(), vec![0]);
+        m.dt_path(e).unwrap();
         assert!(since(before, Path::Discr) >= n as u64, "{n}: {}", since(before, Path::Discr));
-        let other = m.st.nat_lit(2);
-        let before = by_path();
-        assert!(m.dt_get_match(&trie, other).unwrap().is_empty());
-        assert!(since(before, Path::Discr) >= 1, "a miss probes the root");
     }
+}
+
+/// A match counts one unit whatever else the trie holds: a lane process's tries hold other modules' entries
+/// (ideas/heartbeats.md, rule 6).
+#[test]
+fn a_discrimination_tree_match_counts_the_same_whatever_else_the_trie_holds() {
+    let mut m = meta();
+    let x = m.st.nat_lit(1);
+    let e = spine(&mut m, 30, x);
+    let mut alone = super::discr::Trie::new();
+    let path = m.dt_path(e).unwrap();
+    alone.insert(&path, 0);
+    alone.prepare_reads();
+    let mut crowded = super::discr::Trie::new();
+    crowded.insert(&path, 0);
+    // Entries sharing the query's spine down to different leaves, which a match probes on its way.
+    for (i, k) in [2, 3, 4, 5].into_iter().enumerate() {
+        let y = m.st.nat_lit(k);
+        let other = spine(&mut m, 30, y);
+        let other_path = m.dt_path(other).unwrap();
+        crowded.insert(&other_path, 1 + i as u32);
+    }
+    crowded.prepare_reads();
+    let count = |m: &mut Meta, trie: &super::discr::Trie| {
+        let before = by_path();
+        assert_eq!(m.dt_get_match(trie, e).unwrap(), vec![0]);
+        crate::units::PATHS.iter().map(|&p| since(before, p)).collect::<Vec<_>>()
+    };
+    let a = count(&mut m, &alone);
+    let b = count(&mut m, &crowded);
+    assert_eq!(a, b);
+    assert_eq!(a.iter().sum::<u64>(), 1, "{a:?}");
 }
 
 /// Classes `C0 … Cn : Prop` and local instances `h0 : C0` and `h(k) : [C(k-1)] → C(k)`: the query `Cn` resolves
