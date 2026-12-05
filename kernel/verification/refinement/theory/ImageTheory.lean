@@ -3,6 +3,7 @@ module
 public import ImageTheory.Assembly
 public import ImageTheory.BaseReady
 public import ImageTheory.Chain
+public import ImageTheory.ChainLedger
 public import ImageTheory.Coherence
 public import ImageTheory.Companion
 public import ImageTheory.Compose
