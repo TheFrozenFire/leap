@@ -310,20 +310,6 @@ theorem export_new_rows {T₀ T : term.Terms} {outEnv : env.Environment} {rows :
 
 #print axioms export_new_rows
 
-/-- The rows a block with generated recursors writes over `rows`: its types, constructors, recursors and
-metadata rows. -/
-def blockRows (rows : U32 → Option env.Decl) (ds : List env.Decl) (np : Usize) (ctors : List inductive.Ctor)
-    (decls dsMeta : List env.Decl) : U32 → Option env.Decl :=
-  dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
-    (decls.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
-      (ctors.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
-          Function.update r c.d.name (some (ctorRow np c)))
-        (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)))
-
-/-- The world `W` with the declaration rows `R`. -/
-noncomputable def withRows (W : Layered.Nbe.World) (R : U32 → Option env.Decl) : Layered.Nbe.World :=
-  { W with decl := fun n => (R n).map declInfo }
-
 /-- **End-to-end soundness of an NDJSON inductive record with supplied recursors** (`inductive::add` with
 `BlockRecords::Export`): on a safe non-nested block, besides every certificate and physical invariant of
 `inductive_add_export_generate_inner`, given the Metalean block data of the block with generated recursors

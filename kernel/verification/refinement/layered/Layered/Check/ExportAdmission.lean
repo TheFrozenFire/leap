@@ -78,10 +78,6 @@ theorem storeInv_of_opaque_rows {t t' : term.Terms} {ev ev' : env.Environment} {
 
 #print axioms storeInv_of_opaque_rows
 
-/-- The generated recursors no supplied recursor names (`inductive.rs:1881-1885`). -/
-def omittedNames (generated : List env.Decl) (recs : List inductive.Rec) : List U32 :=
-  (generated.map (·.name)).filter (fun n => recs.all (·.d.name != n))
-
 /-- The end of a block with supplied recursors (`inductive.rs:593-602`): once the omitted recursors are
 removed and the metadata rows written, `validate_all` checks the dependencies of every name of the block
 against an environment that lacks the omitted names, so no type and no rule right-hand side of a block row
@@ -179,7 +175,8 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
     (hresLt : res.val < arenaLen out4.t.u.levels)
     (hxN4 : ArenaExtends input.t.scope.nodes out4.t.scope.nodes)
     (hxNm4 : ArenaExtends input.env.names out4.env.names) (hnt4 : NameTablesOK out4.env)
-    (hst4 : ∀ W', StoreInv W' Ghost.init out4.checks out4.env)
+    (hst4 : ∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env)
+    (hhold4 : HolderOK out4.t out4.env out4.checks.verdict_known out4.checks.native)
     (hds : List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds)
     (hDeclRec : ∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind)
     (hRow4 : ∀ d ∈ decls.val, RowOK out4.t out4.env d)
