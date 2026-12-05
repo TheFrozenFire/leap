@@ -32,25 +32,33 @@ theorem ScopeGrow.termsGrow {t t' : term.Terms} (h : ScopeGrow t t') : TermsGrow
   have hu : t'.u = t.u := by rw [hs]
   refine ⟨hok', hu ▸ hlw, hinst.scope_grow hs hx, hx, by rw [hu]; exact ArenaExtends.refl _⟩
 
-/-- `inp'` replaces only the terms and the checking store of `inp`, and the terms grow in scope only. -/
+/-- `inp'` replaces only the terms, the checking store and the captured context of `inp`, and the terms
+grow in scope only. -/
 def RestoreStep (inp inp' : parse.Input) : Prop :=
-  ∃ t c, inp' = { inp with t := t, checks := c } ∧ ScopeGrow inp.t t
+  inp' = { inp with
+    t := inp'.t
+    checks := inp'.checks
+    context := inp'.context
+    context_source := inp'.context_source
+    context_reset := inp'.context_reset
+    generations := inp'.generations } ∧ ScopeGrow inp.t inp'.t
 
 theorem RestoreStep.refl {inp : parse.Input} (hok : StoreOK inp.t.u.levels inp.t.scope) : RestoreStep inp inp :=
-  ⟨inp.t, inp.checks, rfl, ScopeGrow.refl hok⟩
+  ⟨rfl, ScopeGrow.refl hok⟩
 
 theorem RestoreStep.trans {a b c : parse.Input} (h1 : RestoreStep a b) (h2 : RestoreStep b c) : RestoreStep a c := by
-  obtain ⟨t1, c1, rfl, g1⟩ := h1
-  obtain ⟨t2, c2, rfl, g2⟩ := h2
-  exact ⟨t2, c2, rfl, g1.trans g2⟩
+  obtain ⟨e1, g1⟩ := h1
+  obtain ⟨e2, g2⟩ := h2
+  refine ⟨?_, g1.trans g2⟩
+  calc c = _ := e2
+    _ = _ := by rw [e1]
 
 theorem RestoreStep.terms {inp : parse.Input} {t : term.Terms} (h : ScopeGrow inp.t t) :
     RestoreStep inp { inp with t := t } :=
-  ⟨t, inp.checks, rfl, h⟩
+  ⟨rfl, h⟩
 
-theorem RestoreStep.grow {inp inp' : parse.Input} (h : RestoreStep inp inp') : ScopeGrow inp.t inp'.t := by
-  obtain ⟨t, c, rfl, g⟩ := h
-  exact g
+theorem RestoreStep.grow {inp inp' : parse.Input} (h : RestoreStep inp inp') : ScopeGrow inp.t inp'.t :=
+  h.2
 
 /-! ### The nested pass's parameters -/
 
@@ -142,8 +150,8 @@ theorem slice_index_to_mem {s sl : Slice U32} {a : Usize}
     exact List.mem_of_mem_take hx'
   · simp at h
 
-theorem checker_new_terms {t : term.Terms} {ev : env.Environment} {s : nbe.Store} {ps : alloc.vec.Vec U32}
-    {ck : check.Checker} (h : check.Checker.new t ev synthetic.Context.LIVE s ps = ok ck) : ck.en.t = t := by
+theorem checker_new_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
+    {ps : alloc.vec.Vec U32} {ck : check.Checker} (h : check.Checker.new t ev ctx s ps = ok ck) : ck.en.t = t := by
   unfold check.Checker.new check.Checker.with_safety at h
   obtain ⟨s1, _, h⟩ := bind_eq_ok h
   obtain ⟨en, hen, h⟩ := bind_eq_ok h
