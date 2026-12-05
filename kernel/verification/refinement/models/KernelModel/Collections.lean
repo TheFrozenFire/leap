@@ -1226,3 +1226,12 @@ def std.collections.hash.set.HashSet.Insts.CoreCloneClone.clone
   let map ← std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
     cloneT { clone := fun x => ok x, clone_from := fun _ source => ok source } cloneS cloneA set.map
   ok ⟨map⟩
+
+@[rust_fun "std::collections::hash::set::{std::collections::hash::set::HashSet<@T, @S, @A>}::len"]
+def std.collections.hash.set.HashSet.len {T S A : Type _} (set : std.collections.hash.set.HashSet T S A) :
+    Result Usize := std.collections.hash.map.HashMap.len set.map
+
+@[rust_fun "std::collections::hash::map::{core::iter::traits::collect::IntoIterator<&'a std::collections::hash::map::HashMap<@K, @V, @S, @A>, (&'a @K, &'a @V), std::collections::hash::map::Iter<'a, @K, @V>>}::into_iter"]
+def SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter
+    {K V S A : Type _} (map : std.collections.hash.map.HashMap K V S A) :
+    Result (std.collections.hash.map.Iter K V) := std.collections.hash.map.HashMap.iter map

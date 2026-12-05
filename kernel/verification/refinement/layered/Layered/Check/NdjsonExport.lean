@@ -138,7 +138,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                     Result.ok ck0 ∧
                   inductive.check_formers_and_domains ck0 inds.slice ctors.slice i0.params (alloc.vec.Vec.new U32) =
                     Result.ok (.Ok (res, ils), ck1, params) ∧
-                  inductive.has_recursive_ctor ck1.en.t inp2.env synthetic.Context.LIVE ctors.slice
+                  inductive.has_recursive_ctor ck1.en.t inp2.env ctors.slice
                     (alloc.vec.Vec.deref names) = Result.ok recursive ∧
                   inductive.declare_checked_inductives { inp2 with t := ck1.en.t, checks := ck1.en.s } inds.slice
                     ctors.slice (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) =
@@ -325,9 +325,9 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                       (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) ∧
                       ((∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m) → ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
-                        inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
+                        inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
                             (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
-                          inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
+                          inductive.literal_has_occ ck3.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
                             (alloc.vec.Vec.deref nm) ≠ Result.ok true) ∧
                       CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice ∧
                       ∃ (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here),

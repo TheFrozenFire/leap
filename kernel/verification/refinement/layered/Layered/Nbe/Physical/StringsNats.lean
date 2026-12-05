@@ -2,13 +2,12 @@ import Layered.Nbe.Physical.Contracts
 import Layered.Nbe.Physical.CoreBodiesC1
 
 /-!
-# Batch C1 (`StringsNats`): String Expansion, `string_type`, and `as_nat` / `nat_from_whnf`
+# Batch C1 (`StringsNats`): String Expansion and `as_nat` / `nat_from_whnf`
 
-Proves the `Proof.Core` step theorems for all 7 string & numeral components:
+Proves the `Proof.Core` step theorems for the string and numeral components:
 - `string_list_loop_step`
 - `string_list_step`
 - `string_constructor_step`
-- `string_type_step` (discharging `String` zero-arity and safety directly from Rust's `string_type(true)` checks)
 - `as_nat_step`
 - `nat_from_whnf_loop_step`
 - `nat_from_whnf_step`
@@ -106,7 +105,7 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     StringListLoopSpec W (Proof.Core.string_list_loop (Proof.Core.body fs)) := by
   rw [Proof.Core.string_list_loop.eq_body]
-  intro G Δ iter en s check1 e text char_ nil cons of_nat char_ty nil1 cons1 of_nat1 list cons2
+  intro G Δ iter en s e text char_ nil cons of_nat char_ty nil1 cons1 of_nat1 list cons2
     s1 s2 a a1 a2 a3 e1 c s3 s4 e2 c1 s5 s6 e3 c2 s7 s8 e4 c3 s9 s10 e5 c4 s11 s12 e6 c5 s13 s14
     e7 c6 rem suf chC coC cnC c1Val lVal out hinv hrem hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
     hOfR hOfO hCo2R hCo2Cl hCo2O hCo2Ev hListR hListCl hListO hListEv hcall
@@ -183,90 +182,38 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
           rw [hPO, hListO3, LocalOrigin.join_independent_left] at hR'U hR'Ev
           have hR'O : G4.handles.val val2 = .independent := usableBy_indep_eq hR'U
           have hR'Cl : Closed rVal' := scopedBy_closed2 hPCl hListCl hR'Sc
-          cases check1 with
-          | true =>
-            simp only [↓reduceIte] at hs16
-            obtain ⟨⟨r4, self5⟩, hchk, hs16⟩ := bind_eq_ok hs16
-            obtain ⟨G5, hp5, hchkPost⟩ := hc.checked_type hp4.inv hR'R (hR'Cl _)
-              (by rw [hR'O]; trivial) hchk
-            have hp05 := hp04.trans hp5
-            cases r4 with
-            | Err err =>
-              cases Result.ok_injective hs16
-              cases Result.ok_injective hs15
-              cases Result.ok_injective hcall
-              exact ⟨G5, err, rfl, hp05⟩
-            | Ok tyV =>
-              obtain ⟨T, _, _, _, hTEv⟩ := hchkPost
-              rw [hR'O] at hTEv
-              cases Result.ok_injective hs16
-              cases Result.ok_injective hs15
-              have hStrEv5 : ScopedEvidence W G5 .independent Δ.scope (.strList true (c7 :: suf) rVal') := by
-                simp only [↓reduceIte] at hListEv
-                obtain ⟨info, hinfo, hListDer⟩ :=
-                  hListEv.mono hp05.ghost.locals hp05.ghost.scopes
-                obtain ⟨info2, hinfo2, hTDer⟩ := hTEv
-                have hinfoEq : info2 = info := Option.some.inj (hinfo2.symm.trans hinfo)
-                subst hinfoEq
-                refine ⟨info2, hinfo2, fun Δ' hcur hp hsc hu hpa hal => ?_⟩
-                have hL5 := hListDer Δ' hcur hp hsc hu hpa hal
-                have hCo25 := Evidence.mono_locals hp05.ghost.locals hCo2Ev Δ' hcur trivial
-                have hCh5 := Evidence.mono_locals (hp3.trans (hp4.trans hp5)).ghost.locals hChEv Δ' hcur trivial
-                have hP5 := Evidence.mono_locals (hp4.trans hp5).ghost.locals hPEv Δ' hcur trivial
-                have hR5 := Evidence.mono_locals hp5.ghost.locals hR'Ev Δ' hcur trivial
-                have hT5 := hTDer Δ' hcur hp hsc hu hpa hal
-                exact .strCons hL5 hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn hCo25 hCh5 hP5 hR5 (fun _ => hT5)
-              have hrec := hc.string_list_loop hp5.inv hrem1 hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
-                (hOfR.mono hp05.ext) ((hp05.ghost.valOrigin hOfR).trans hOfO)
-                (hCo2R.mono hp05.ext) hCo2Cl ((hp05.ghost.valOrigin hCo2R).trans hCo2O)
-                (Evidence.mono_locals hp05.ghost.locals hCo2Ev)
-                (hR'R.mono hp5.ext) hR'Cl ((hp5.ghost.valOrigin hR'R).trans hR'O)
-                (by simpa using hStrEv5) hcall
-              cases out with
-              | inl p =>
-                rcases p with ⟨vOut, en'⟩
-                obtain ⟨G', rVal, hpRest, hOutR, hOutCl, hOutO, hOutEv⟩ := hrec
-                refine ⟨G', rVal, hp05.trans hpRest, hOutR, hOutCl, hOutO, ?_⟩
-                simpa [List.append_assoc] using hOutEv
-              | inr p =>
-                rcases p with ⟨rFin, en'⟩
-                obtain ⟨G', err, rfl, hpRest⟩ := hrec
-                exact ⟨G', err, rfl, hp05.trans hpRest⟩
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hs16
-            cases Result.ok_injective hs16
-            cases Result.ok_injective hs15
-            have hStrEv4 : Evidence W G4.locals .independent (.strList false (c7 :: suf) rVal') := by
-              simp only [Bool.false_eq_true, ↓reduceIte] at hListEv
-              intro Δ' hcur _
-              have hL4 := Evidence.mono_locals hp04.ghost.locals hListEv Δ' hcur trivial
-              have hCo24 := Evidence.mono_locals hp04.ghost.locals hCo2Ev Δ' hcur trivial
-              have hCh4 := Evidence.mono_locals (hp3.trans hp4).ghost.locals hChEv Δ' hcur trivial
-              have hP4 := Evidence.mono_locals hp4.ghost.locals hPEv Δ' hcur trivial
-              have hR4 := hR'Ev Δ' hcur trivial
-              exact .strCons (T := .sort Lvl.zero) hL4 hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
-                hCo24 hCh4 hP4 hR4 (fun h => by cases h)
-            have hrec := hc.string_list_loop hp4.inv hrem1 hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
-              (hOfR.mono hp04.ext) ((hp04.ghost.valOrigin hOfR).trans hOfO)
-              (hCo2R.mono hp04.ext) hCo2Cl ((hp04.ghost.valOrigin hCo2R).trans hCo2O)
-              (Evidence.mono_locals hp04.ghost.locals hCo2Ev)
-              hR'R hR'Cl hR'O (by simpa using hStrEv4) hcall
-            cases out with
-            | inl p =>
-              rcases p with ⟨vOut, en'⟩
-              obtain ⟨G', rVal, hpRest, hOutR, hOutCl, hOutO, hOutEv⟩ := hrec
-              refine ⟨G', rVal, hp04.trans hpRest, hOutR, hOutCl, hOutO, ?_⟩
-              simpa [List.append_assoc] using hOutEv
-            | inr p =>
-              rcases p with ⟨rFin, en'⟩
-              obtain ⟨G', err, rfl, hpRest⟩ := hrec
-              exact ⟨G', err, rfl, hp04.trans hpRest⟩
+          cases Result.ok_injective hs16
+          cases Result.ok_injective hs15
+          have hStrEv4 : Evidence W G4.locals .independent (.strList false (c7 :: suf) rVal') := by
+            intro Δ' hcur _
+            have hL4 := Evidence.mono_locals hp04.ghost.locals hListEv Δ' hcur trivial
+            have hCo24 := Evidence.mono_locals hp04.ghost.locals hCo2Ev Δ' hcur trivial
+            have hCh4 := Evidence.mono_locals (hp3.trans hp4).ghost.locals hChEv Δ' hcur trivial
+            have hP4 := Evidence.mono_locals hp4.ghost.locals hPEv Δ' hcur trivial
+            have hR4 := hR'Ev Δ' hcur trivial
+            exact .strCons (T := .sort Lvl.zero) hL4 hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
+              hCo24 hCh4 hP4 hR4 (fun h => by cases h)
+          have hrec := hc.string_list_loop hp4.inv hrem1 hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
+            (hOfR.mono hp04.ext) ((hp04.ghost.valOrigin hOfR).trans hOfO)
+            (hCo2R.mono hp04.ext) hCo2Cl ((hp04.ghost.valOrigin hCo2R).trans hCo2O)
+            (Evidence.mono_locals hp04.ghost.locals hCo2Ev)
+            hR'R hR'Cl hR'O hStrEv4 hcall
+          cases out with
+          | inl p =>
+            rcases p with ⟨vOut, en'⟩
+            obtain ⟨G', rVal, hpRest, hOutR, hOutCl, hOutO, hOutEv⟩ := hrec
+            refine ⟨G', rVal, hp04.trans hpRest, hOutR, hOutCl, hOutO, ?_⟩
+            simpa [List.append_assoc] using hOutEv
+          | inr p =>
+            rcases p with ⟨rFin, en'⟩
+            obtain ⟨G', err, rfl, hpRest⟩ := hrec
+            exact ⟨G', err, rfl, hp04.trans hpRest⟩
 
 theorem string_list_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     StringListSpec W (Proof.Core.string_list (Proof.Core.body fs)) := by
   rw [Proof.Core.string_list.eq_body]
-  intro G Δ en en' s check1 e r hinv hReadS hcall
+  intro G Δ en en' s e r hinv hReadS hcall
   core_opaque dsimp only [Proof.Core.string_list.body] at hcall
   obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
   obtain ⟨v1, hv1, hcall⟩ := bind_eq_ok hcall
@@ -330,98 +277,53 @@ theorem string_list_step {W : World} {fs : Proof.Core.Functions}
         rw [hNiO5, hChO5, LocalOrigin.join_independent_left] at hl0U hl0Ev
         have hl0O : G6.handles.val val1 = .independent := usableBy_indep_eq hl0U
         have hl0Cl : Closed l0 := scopedBy_closed2 hNiCl hChCl hl0Sc
-        obtain ⟨s5, hs5, hcall⟩ := bind_eq_ok hcall
-        -- Unify the `check1` branch before `cons1` application
-        have hAfterCheck :
-            (∃ G7 self7, s5 = .inl self7 ∧ EnginePost W G6 Δ self6 self7 G7 ∧
-              (if check1 then ScopedEvidence W G7 .independent Δ.scope (.strList true [] l0)
-               else Evidence W G7.locals .independent (.strList false [] l0))) ∨
-            (∃ G7 rErr enErr, s5 = .inr (rErr, enErr) ∧ (∃ e', rErr = .Err e') ∧
-              EnginePost W G6 Δ self6 enErr G7) := by
-          cases check1 with
-          | true =>
-            simp only [↓reduceIte] at hs5
-            obtain ⟨⟨r2, self7⟩, hchk, hs5⟩ := bind_eq_ok hs5
-            obtain ⟨G7, hp7, hchkPost⟩ := hc.checked_type hp6.inv hl0R (hl0Cl _)
-              (by rw [hl0O]; trivial) hchk
-            cases r2 with
-            | Err err =>
-              cases Result.ok_injective hs5
-              exact .inr ⟨G7, .Err err, self7, rfl, ⟨err, rfl⟩, hp7⟩
-            | Ok tyV =>
-              obtain ⟨T, _, _, _, hTEv⟩ := hchkPost
-              rw [hl0O] at hTEv
-              cases Result.ok_injective hs5
-              refine .inl ⟨G7, self7, rfl, hp7, ?_⟩
-              simp only [↓reduceIte]
-              obtain ⟨info, hinfo, hTDer⟩ := hTEv
-              refine ⟨info, hinfo, fun Δ' hcur hp hsc hu hpa hal => ?_⟩
-              exact .strNil hKnCh hKnNi hKnCo.1 hKnCn.1 hKnOl hNmCh hNmNi
-                (Evidence.mono_locals hp7.ghost.locals hl0Ev Δ' hcur trivial)
-                (fun _ => hTDer Δ' hcur hp hsc hu hpa hal)
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hs5
-            cases Result.ok_injective hs5
-            refine .inl ⟨G6, self6, rfl, EnginePost.refl hp6.inv, ?_⟩
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            intro Δ' hcur _
-            exact .strNil (T := .sort Lvl.zero) hKnCh hKnNi hKnCo.1 hKnCn.1 hKnOl hNmCh hNmNi
-              (hl0Ev Δ' hcur trivial) (fun h => by cases h)
-        rcases hAfterCheck with ⟨G7, self7, rfl, hp67, hStr0⟩ | ⟨G7, rErr, enErr, rfl, ⟨err, rfl⟩, hp67⟩
-        · have hp07 := hp06.trans hp67
-          have hp47 := hp5.trans (hp6.trans hp67)
-          have hCoR7 := hCoR.mono hp47.ext
-          have hCoO7 := (hp47.ghost.valOrigin hCoR).trans hCoO
-          have hChR7 := hChR.mono (hp3.trans (hp4.trans hp47)).ext
-          have hChO7 := ((hp3.trans (hp4.trans hp47)).ghost.valOrigin hChR).trans hChO
-          obtain ⟨⟨r2, self8⟩, happ2, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨G8, hp8, happ2Post⟩ := hc.apply hp67.inv hCoR7 hChR7 (hCoCl _) (hChCl _)
-            (by rw [hCoO7]; trivial) (by rw [hChO7]; trivial) happ2
-          have hp08 := hp07.trans hp8
-          cases r2 with
-          | Err err =>
+        have hStr0 : Evidence W G6.locals .independent (.strList false [] l0) := by
+          intro Δ' hcur _
+          exact .strNil (T := .sort Lvl.zero) hKnCh hKnNi hKnCo.1 hKnCn.1 hKnOl hNmCh hNmNi
+            (hl0Ev Δ' hcur trivial) (fun h => by cases h)
+        have hp46 := hp5.trans hp6
+        have hCoR7 := hCoR.mono hp46.ext
+        have hCoO7 := (hp46.ghost.valOrigin hCoR).trans hCoO
+        have hChR7 := hChR.mono (hp3.trans (hp4.trans hp46)).ext
+        have hChO7 := ((hp3.trans (hp4.trans hp46)).ghost.valOrigin hChR).trans hChO
+        obtain ⟨⟨r2, self8⟩, happ2, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨G8, hp8, happ2Post⟩ := hc.apply hp6.inv hCoR7 hChR7 (hCoCl _) (hChCl _)
+          (by rw [hCoO7]; trivial) (by rw [hChO7]; trivial) happ2
+        have hp08 := hp06.trans hp8
+        cases r2 with
+        | Err err =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨G8, hp08, trivial⟩
+        | Ok val2 =>
+          obtain ⟨c1Val, hc1R, hc1Sc, hc1U, hc1Ev⟩ := happ2Post
+          rw [hCoO7, hChO7, LocalOrigin.join_independent_left] at hc1U hc1Ev
+          have hc1O : G8.handles.val val2 = .independent := usableBy_indep_eq hc1U
+          have hc1Cl : Closed c1Val := scopedBy_closed2 hCoCl hChCl hc1Sc
+          obtain ⟨s7, hs7, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨chIt, hchIt, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
+          have hrem : RevCharsRem iter text.toList := rev_chars_init hs7 hchIt hiter
+          obtain ⟨s8, hs8, hcall⟩ := bind_eq_ok hcall
+          have hp58 := hp6.trans hp8
+          have hStr08 := Evidence.mono_locals hp8.ghost.locals hStr0
+          have hloop := hc.string_list_loop hp8.inv hrem hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
+            (hCnR.mono hp58.ext) ((hp58.ghost.valOrigin hCnR).trans hCnO)
+            hc1R hc1Cl hc1O hc1Ev
+            (hl0R.mono hp8.ext) hl0Cl
+            ((hp8.ghost.valOrigin hl0R).trans hl0O)
+            hStr08 hs8
+          cases s8 with
+          | inl p =>
+            rcases p with ⟨v2, e1⟩
+            obtain ⟨G9, rVal, hp9, hOutR, hOutCl, hOutO, hOutEv⟩ := hloop
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨G8, hp08, trivial⟩
-          | Ok val2 =>
-            obtain ⟨c1Val, hc1R, hc1Sc, hc1U, hc1Ev⟩ := happ2Post
-            rw [hCoO7, hChO7, LocalOrigin.join_independent_left] at hc1U hc1Ev
-            have hc1O : G8.handles.val val2 = .independent := usableBy_indep_eq hc1U
-            have hc1Cl : Closed c1Val := scopedBy_closed2 hCoCl hChCl hc1Sc
-            obtain ⟨s7, hs7, hcall⟩ := bind_eq_ok hcall
-            obtain ⟨chIt, hchIt, hcall⟩ := bind_eq_ok hcall
-            obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
-            have hrem : RevCharsRem iter text.toList := rev_chars_init hs7 hchIt hiter
-            obtain ⟨s8, hs8, hcall⟩ := bind_eq_ok hcall
-            have hp58 := hp6.trans (hp67.trans hp8)
-            have hStr08 : (if check1 then ScopedEvidence W G8 .independent Δ.scope (.strList true [] l0)
-                else Evidence W G8.locals .independent (.strList false [] l0)) := by
-              cases check1 with
-              | true =>
-                simp only [↓reduceIte] at hStr0 ⊢
-                exact hStr0.mono hp8.ghost.locals hp8.ghost.scopes
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hStr0 ⊢
-                exact Evidence.mono_locals hp8.ghost.locals hStr0
-            have hloop := hc.string_list_loop hp8.inv hrem hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
-              (hCnR.mono hp58.ext) ((hp58.ghost.valOrigin hCnR).trans hCnO)
-              hc1R hc1Cl hc1O hc1Ev
-              (hl0R.mono (hp67.trans hp8).ext) hl0Cl
-              (((hp67.trans hp8).ghost.valOrigin hl0R).trans hl0O)
-              hStr08 hs8
-            cases s8 with
-            | inl p =>
-              rcases p with ⟨v2, e1⟩
-              obtain ⟨G9, rVal, hp9, hOutR, hOutCl, hOutO, hOutEv⟩ := hloop
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              refine ⟨G9, hp08.trans hp9, text, rVal, hWNode, hOutR, hOutCl, hOutO, ?_⟩
-              simpa using hOutEv
-            | inr p =>
-              rcases p with ⟨rErr, e1⟩
-              obtain ⟨G9, err, rfl, hp9⟩ := hloop
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              exact ⟨G9, hp08.trans hp9, trivial⟩
-        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G7, hp06.trans hp67, trivial⟩
+            refine ⟨G9, hp08.trans hp9, text, rVal, hWNode, hOutR, hOutCl, hOutO, ?_⟩
+            simpa using hOutEv
+          | inr p =>
+            rcases p with ⟨rErr, e1⟩
+            obtain ⟨G9, err, rfl, hp9⟩ := hloop
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            exact ⟨G9, hp08.trans hp9, trivial⟩
   | _ => simp at hcall
 
 /-! ### 3. `string_constructor` and `string_type` -/
@@ -450,7 +352,6 @@ theorem string_constructor_step {W : World} {fs : Proof.Core.Functions}
       exact ⟨G2, hp02, trivial⟩
     | Ok val =>
       obtain ⟨text, vOut, hWNode, hOutR, hOutCl, hOutO, hOutEv⟩ := hlistPost
-      simp only [Bool.false_eq_true, ↓reduceIte] at hOutEv
       obtain ⟨⟨r2, self3⟩, hparts, hcall⟩ := bind_eq_ok hcall
       obtain ⟨rfl, hpartsPost⟩ := Inv.of_string_parts hp2.inv hparts
       cases r2 with
@@ -491,235 +392,6 @@ theorem string_constructor_step {W : World} {fs : Proof.Core.Functions}
           have hL5 := Evidence.mono_locals (hp4.trans hp5).ghost.locals hOutEv Δ' hcur trivial
           have hApp5 := hvcEv Δ' hcur trivial
           exact .strCtor hWNode hL5 hWrapOl hNmOl hApp5
-
-theorem string_type_step {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) :
-    StringTypeSpec W (Proof.Core.string_type (Proof.Core.body fs)) := by
-  rw [Proof.Core.string_type.eq_body]
-  intro G Δ en en' s check1 e r hinv hReadS hcall
-  core_opaque dsimp only [Proof.Core.string_type.body] at hcall
-  obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨r0, hr0, hcall⟩ := bind_eq_ok hcall
-  cases r0 with
-  | Err err =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G, EnginePost.refl hinv, trivial⟩
-  | Ok strName =>
-    have hKnStr : W.Known W.known.string strName :=
-      hinv.world.known ▸ hinv.world.knownDecl vw en.known.string _ strName hvw (by simp) hr0
-    simp only [lift, bind_ok] at hcall
-    obtain ⟨⟨strV, self1⟩, hnm, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨G1, cStr, hp1, hFitsStr, hStrR, hStrO⟩ :=
-      Inv.of_named_empty hinv array_empty_to_slice_val hnm
-    have hcStrW : cStr = W.cls strName :=
-      named_empty_cls_eq hinv array_empty_to_slice_val hnm hStrR
-    have hNmStr : W.Named strName [] (.neutral (.const strName [] cStr) []) := ⟨cStr, hFitsStr, rfl⟩
-    have hStrCl : Closed (.neutral (.const strName [] cStr) []) := closed_of_named hNmStr
-    cases check1 with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      refine ⟨G1, hp1, .neutral (.const strName [] cStr) [], hStrR, hStrCl, hStrO, ?_⟩
-      intro Δ' _ _
-      exact .stringIO hKnStr hNmStr
-    | true =>
-      simp only [↓reduceIte] at hcall
-      obtain ⟨⟨b, self2⟩, hsup, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨hp2, hsupPost⟩ := Inv.of_string_expansion_supported hp1.inv hsup
-      have hp02 := hp1.trans hp2
-      cases b with
-      | true =>
-        change ok (core.result.Result.Ok strV, self2) = ok (r, en') at hcall
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        have hSchema : W.StringTypeSchema e := by
-          cases hReadS with
-          | str hsv =>
-            obtain ⟨txt, htxt⟩ := hinv.extra.valsStr s e hsv
-            exact (hsupPost rfl).1 e txt htxt
-        refine ⟨G1, hp02, .neutral (.const strName [] cStr) [], hStrR.mono hp2.ext, hStrCl,
-          (hp2.ghost.valOrigin hStrR).trans hStrO, ?_⟩
-        simp only [↓reduceIte]
-        exact ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp02.inv.frame.scopeEntry,
-          fun _ _ _ _ _ _ _ => .stringFullSchema hKnStr hNmStr hSchema⟩
-      | false =>
-        obtain ⟨vw1, hvw1, hcall⟩ := bind_eq_ok hcall
-        obtain ⟨rDecl, hrDecl, hcall⟩ := bind_eq_ok hcall
-        cases rDecl with
-        | Err err =>
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G1, hp02, trivial⟩
-        | Ok dVal =>
-          dsimp only at hcall
-          cases hUn : dVal.unsafe_ with
-          | true =>
-            rw [hUn] at hcall; simp only [↓reduceIte] at hcall
-            obtain ⟨f, _, hcall⟩ := bind_eq_ok hcall
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨G1, hp02, trivial⟩
-          | false =>
-            rw [hUn] at hcall; simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-            cases hPa : dVal.partial with
-            | true =>
-              rw [hPa] at hcall; simp only [↓reduceIte] at hcall
-              obtain ⟨f, _, hcall⟩ := bind_eq_ok hcall
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              exact ⟨G1, hp02, trivial⟩
-            | false =>
-              rw [hPa] at hcall; simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-              obtain ⟨bEmpty, hbEmpty, hcall⟩ := bind_eq_ok hcall
-              cases bEmpty with
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-                obtain ⟨f, _, hcall⟩ := bind_eq_ok hcall
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                exact ⟨G1, hp02, trivial⟩
-              | true =>
-                simp only [↓reduceIte] at hcall
-                obtain ⟨dStr, hdStr, hdParamsEq, _, _, hdUnEq, hdPaEq⟩ :=
-                  hp2.inv.world.decl vw1 strName dVal hvw1 hrDecl
-                have hdParams : dStr.params = [] := by
-                  rw [hdParamsEq]
-                  unfold alloc.vec.Vec.is_empty at hbEmpty
-                  have hlen0 : dVal.params.val.length = 0 := by
-                    simpa [alloc.vec.Vec.len] using Result.ok_injective hbEmpty
-                  exact List.eq_nil_of_length_eq_zero hlen0
-                have hdSafe : dStr.unsafe_ = false ∧ dStr.partial_ = false :=
-                  ⟨hdUnEq.trans hUn, hdPaEq.trans hPa⟩
-                obtain ⟨v2, hv2, hcall⟩ := bind_eq_ok hcall
-                obtain ⟨_, _, _, hsv2⟩ := view_val_spec hvw1 hv2
-                have hv2Eq : v2 = .Str e := by
-                  cases hReadS.mono hp02.ext with
-                  | str hsv0 => rw [hsv2] at hsv0; exact Option.some.inj hsv0
-                subst hv2Eq
-                obtain ⟨b1, hb1, hcall⟩ := bind_eq_ok hcall
-                cases b1 with
-                | true =>
-                  simp only [↓reduceIte] at hcall
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                  obtain ⟨tCached, hmem⟩ := hashmap_contains_key_mem_u32_u32 hb1
-                  obtain ⟨n0, τ0, hKn0, hτ0, _, _, _, hScEv0⟩ := hp2.inv.cache.stringTypes e self2.scope tCached hmem
-                  have hnEq : n0 = strName := Option.some.inj (hKn0.1.symm.trans hKnStr.1)
-                  subst hnEq
-                  have hτEq : τ0 = .neutral (.const n0 [] cStr) [] := by rw [hτ0, hcStrW]
-                  rw [hτEq, hp2.inv.frame.scope] at hScEv0
-                  refine ⟨G1, hp02, .neutral (.const n0 [] cStr) [], hStrR.mono hp2.ext, hStrCl,
-                    (hp2.ghost.valOrigin hStrR).trans hStrO, ?_⟩
-                  simpa using hScEv0
-                | false =>
-                  simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-                  obtain ⟨⟨r1, self3⟩, hlist, hcall⟩ := bind_eq_ok hcall
-                  obtain ⟨G3, hp3, hlistPost⟩ := hc.string_list hp2.inv (hReadS.mono hp02.ext) hlist
-                  have hp03 := hp02.trans hp3
-                  cases r1 with
-                  | Err err =>
-                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                    exact ⟨G3, hp03, trivial⟩
-                  | Ok val1 =>
-                    obtain ⟨text, vList, hWNode, hListR, hListCl, hListO, hListEv⟩ := hlistPost
-                    simp only [↓reduceIte] at hListEv
-                    obtain ⟨⟨r2, self4⟩, hparts, hcall⟩ := bind_eq_ok hcall
-                    obtain ⟨hself4Eq, hpartsPost⟩ := Inv.of_string_parts hp3.inv hparts
-                    subst hself4Eq
-                    cases r2 with
-                    | Err err =>
-                      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                      exact ⟨G3, hp03, trivial⟩
-                    | Ok parts =>
-                      rcases parts with ⟨_, _, _, _, of_list⟩
-                      have hKnOl := hpartsPost.2.2.2.2
-                      obtain ⟨⟨of_list1, self5⟩, hnm5, hcall⟩ := bind_eq_ok hcall
-                      obtain ⟨G5, cOl, hp5, hFitsOl, hOlR, hOlO⟩ :=
-                        Inv.of_named_empty hp3.inv array_empty_to_slice_val hnm5
-                      have hp05 := hp03.trans hp5
-                      have hNmOl : W.Named of_list [] (.neutral (.const of_list [] cOl) []) := ⟨cOl, hFitsOl, rfl⟩
-                      have hOlCl : Closed (.neutral (.const of_list [] cOl) []) := closed_of_named hNmOl
-                      obtain ⟨⟨r3, self6⟩, happ, hcall⟩ := bind_eq_ok hcall
-                      obtain ⟨G6, hp6, happPost⟩ := hc.apply hp5.inv hOlR (hListR.mono hp5.ext) (hOlCl _) (hListCl _)
-                        (by rw [hOlO]; trivial) (by rw [(hp5.ghost.valOrigin hListR).trans hListO]; trivial) happ
-                      have hp06 := hp05.trans hp6
-                      cases r3 with
-                      | Err err =>
-                        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                        exact ⟨G6, hp06, trivial⟩
-                      | Ok val3 =>
-                        obtain ⟨ctor, hCtorR, hCtorSc, hCtorU, hCtorEv⟩ := happPost
-                        rw [hOlO, (hp5.ghost.valOrigin hListR).trans hListO,
-                          LocalOrigin.join_independent_left] at hCtorU hCtorEv
-                        have hCtorO : G6.handles.val val3 = .independent := usableBy_indep_eq hCtorU
-                        have hCtorCl : Closed ctor := scopedBy_closed2 hOlCl hListCl hCtorSc
-                        obtain ⟨⟨r4, self7⟩, hchk, hcall⟩ := bind_eq_ok hcall
-                        obtain ⟨G7, hp7, hchkPost⟩ := hc.checked_type hp6.inv hCtorR (hCtorCl _)
-                          (by rw [hCtorO]; trivial) hchk
-                        have hp07 := hp06.trans hp7
-                        cases r4 with
-                        | Err err =>
-                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                          exact ⟨G7, hp07, trivial⟩
-                        | Ok val4 =>
-                          obtain ⟨actual, hActR, hActSc, hActU, hActEv⟩ := hchkPost
-                          rw [hCtorO] at hActU hActEv
-                          have hActO : G7.handles.val val4 = .independent := usableBy_indep_eq hActU
-                          have hActCl : Closed actual := scopedBy_closed hCtorCl hActSc
-                          have hp17 := hp2.trans (hp3.trans (hp5.trans (hp6.trans hp7)))
-                          have hStrR7 := hStrR.mono hp17.ext
-                          have hStrO7 := (hp17.ghost.valOrigin hStrR).trans hStrO
-                          obtain ⟨⟨r5, self8⟩, hconv, hcall⟩ := bind_eq_ok hcall
-                          obtain ⟨G8, hp8, hconvPost⟩ := hc.conv_types hp7.inv hActR hStrR7 (hActCl _) (hStrCl _)
-                            (by rw [hActO]; trivial) (by rw [hStrO7]; trivial) hconv
-                          have hp08 := hp07.trans hp8
-                          cases r5 with
-                          | Err err =>
-                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                            exact ⟨G8, hp08, trivial⟩
-                          | Ok eqOk =>
-                            cases eqOk with
-                            | false =>
-                              obtain ⟨f, _, hcall⟩ := bind_eq_ok hcall
-                              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                              exact ⟨G8, hp08, trivial⟩
-                            | true =>
-                              obtain ⟨⟨old, hm⟩, hhm, hcall⟩ := bind_eq_ok hcall
-                              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                              have hConvEv := hconvPost rfl
-                              rw [hActO, hStrO7, LocalOrigin.join_independent_left] at hConvEv
-                              have hFullEv : ScopedEvidence W G8 .independent Δ.scope
-                                  (.stringType .full (.str e) (.neutral (.const strName [] cStr) [])) := by
-                                obtain ⟨info, hinfo, hListDer⟩ :=
-                                  hListEv.mono (hp5.trans (hp6.trans (hp7.trans hp8))).ghost.locals
-                                    (hp5.trans (hp6.trans (hp7.trans hp8))).ghost.scopes
-                                obtain ⟨info2, hinfo2, hActDer⟩ :=
-                                  hActEv.mono hp8.ghost.locals hp8.ghost.scopes
-                                have hinfoEq : info2 = info := Option.some.inj (hinfo2.symm.trans hinfo)
-                                subst hinfoEq
-                                refine ⟨info2, hinfo2, fun Δ' hcur hp hsc hu hpa hal => ?_⟩
-                                rcases hConvEv Δ' hcur trivial with hdt | hdf
-                                · exact .stringFull (dir := true) hWNode hKnStr hNmStr hdStr hdParams (fun _ => hdSafe)
-                                    (hListDer Δ' hcur hp hsc hu hpa hal) hKnOl hNmOl
-                                    (Evidence.mono_locals (hp7.trans hp8).ghost.locals hCtorEv Δ' hcur trivial)
-                                    (hActDer Δ' hcur hp hsc hu hpa hal) (fun _ => hdt) (fun h => by cases h)
-                                · exact .stringFull (dir := false) hWNode hKnStr hNmStr hdStr hdParams (fun _ => hdSafe)
-                                    (hListDer Δ' hcur hp hsc hu hpa hal) hKnOl hNmOl
-                                    (Evidence.mono_locals (hp7.trans hp8).ghost.locals hCtorEv Δ' hcur trivial)
-                                    (hActDer Δ' hcur hp hsc hu hpa hal) (fun h => by cases h) (fun _ => hdf)
-                              have hStrEvIns : ScopedEvidence W G8 .independent self8.scope.val
-                                  (.stringType .full (.str e) (.neutral (.const strName [] (W.cls strName)) [])) := by
-                                rw [hp8.inv.frame.scope, ← hcStrW]
-                                exact hFullEv
-                              have hEqPair : KernelModel.EqSpec
-                                  (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32) := fun k q => by
-                                rcases k with ⟨k1, k2⟩; rcases q with ⟨q1, q2⟩
-                                by_cases h1 : k1 = q1 <;> by_cases h2 : k2 = q2 <;>
-                                  simp [Pair.Insts.CoreCmpPartialEqPair.eq, liftFun2,
-                                    core.cmp.impls.PartialEqU32.eq, h1, h2]
-                              have hp9 := Inv.setStringTypes hp8.inv (hashmap_insert_entries_mem hEqPair hhm)
-                                hKnStr rfl (hcStrW ▸ hStrR7.mono hp8.ext) (hcStrW ▸ hStrCl)
-                                ((hp8.ghost.valOrigin hStrR7).trans hStrO7) hStrEvIns
-                              refine ⟨G8, hp08.trans hp9, .neutral (.const strName [] cStr) [],
-                                (hStrR7.mono hp8.ext).mono hp9.ext, hStrCl,
-                                (hp8.ghost.valOrigin hStrR7).trans hStrO7, ?_⟩
-                              simpa using hFullEv
-
-/-! ### 4. `as_nat`, `nat_from_whnf_loop`, and `nat_from_whnf` -/
 
 theorem as_nat_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :

@@ -1,3 +1,4 @@
+import Layered.Check.InstantiationInvariant
 import Layered.Check.WorldMeta
 import Layered.Terms.AbstractRange
 import Layered.Nbe.LevelPrimitiveBE
@@ -17,11 +18,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 open Leap.Refinement.Models
 
 namespace Layered.Check
-
-/-- Level handle `l'` denotes the level of `l` with parameters `ps` substituted by `vals`. -/
-def LevelSubst (levels : Nat → Option level_ast.Univ) (ps : List U32) (vals : List Lvl)
-    (l l' : U32) : Prop :=
-  ∃ lv, LvlEval levels l lv ∧ LvlEval levels l' (fun φ => lv (substOf ps vals φ))
 
 theorem LevelSubst.mono {a b : Nat → Option level_ast.Univ}
     (hx : ∀ i x, a i = some x → b i = some x) {ps : List U32} {vals : List Lvl} {l l' : U32}
@@ -142,18 +138,6 @@ theorem rawUnivDenotes_closed {levels : Nat → Option level_ast.Univ} {ps qs : 
     change Level.imax ⟦a'⟧ ⟦b'⟧ = (Level.imax ⟦_⟧ ⟦_⟧){σ}
     rw [Level.inst_imax, hea, heb]
 
-/-- Level handle `l'` denotes the level `l` denotes over the parameters `ps`, instantiated at what the
-levels `us` denote, over every parameter list `qs` over which the `us` denote. The readings of `l` and
-the `us` are taken in a well-formed arena that holds them and that `levels` extends. -/
-def LevelInst (levels : Nat → Option level_ast.Univ) (ps us : List U32) (l l' : U32) : Prop :=
-  ∃ L0 : verified_arena.Arena level_ast.Univ, LevelArenaWF L0 ∧
-    (∀ i x, arenaCell L0 i = some x → levels i = some x) ∧ l.val < arenaLen L0 ∧
-    (∀ u ∈ us, u.val < arenaLen L0) ∧
-    ∀ (qs : List U32) (hqs : qs.Nodup) (hps : ps.Nodup) (σ : Param ps.length → Level qs.length),
-      (∀ (i : Fin ps.length) (hi : i.val < us.length),
-        UnivDenotes (arenaCell L0) qs hqs (us[i.val]'hi) (σ i)) →
-      ∀ lv, UnivDenotes (arenaCell L0) ps hps l lv → UnivDenotes levels qs hqs l' (lv{σ})
-
 theorem LevelInst.mono {a b : Nat → Option level_ast.Univ}
     (hx : ∀ i x, a i = some x → b i = some x) {ps us : List U32} {l l' : U32}
     (h : LevelInst a ps us l l') : LevelInst b ps us l l' := by
@@ -175,32 +159,10 @@ theorem LevelInst.apply {levels : Nat → Option level_ast.Univ} {ps us : List U
   · obtain ⟨r, hr, he⟩ := hl
     exact ⟨r, rawUnivDenotes_down hw hx hr hlt, he⟩
 
-/-- Level handle `l'` is `l` with the parameters `ps` substituted by the levels `us`, which evaluate as
-`vals`: semantically (`LevelSubst`) and as readings over parameter lists (`LevelInst`). -/
-def LevelMapped (levels : Nat → Option level_ast.Univ) (ps us : List U32) (vals : List Lvl)
-    (l l' : U32) : Prop :=
-  LevelSubst levels ps vals l l' ∧ LevelInst levels ps us l l'
-
 theorem LevelMapped.mono {a b : Nat → Option level_ast.Univ}
     (hx : ∀ i x, a i = some x → b i = some x) {ps us : List U32} {vals : List Lvl} {l l' : U32}
     (h : LevelMapped a ps us vals l l') : LevelMapped b ps us vals l l' :=
   ⟨h.1.mono hx, h.2.mono hx⟩
-
-/-- Two raw terms equal up to the level-handle relation `R`. -/
-inductive RawLvlMap (R : U32 → U32 → Prop) : RawTerm → RawTerm → Prop where
-  | bound {i : Nat} : RawLvlMap R (.bound i) (.bound i)
-  | free {v : U32} : RawLvlMap R (.free v) (.free v)
-  | sort {l l' : U32} : R l l' → RawLvlMap R (.sort l) (.sort l')
-  | const {n : U32} {ls ls' : List U32} : List.Forall₂ R ls ls' → RawLvlMap R (.const n ls) (.const n ls')
-  | app {f a f' a' : RawTerm} : RawLvlMap R f f' → RawLvlMap R a a' → RawLvlMap R (.app f a) (.app f' a')
-  | lam {t b t' b' : RawTerm} : RawLvlMap R t t' → RawLvlMap R b b' →
-      RawLvlMap R (.lam t b) (.lam t' b')
-  | pi {t b t' b' : RawTerm} : RawLvlMap R t t' → RawLvlMap R b b' → RawLvlMap R (.pi t b) (.pi t' b')
-  | letE {t v b t' v' b' : RawTerm} : RawLvlMap R t t' → RawLvlMap R v v' → RawLvlMap R b b' →
-      RawLvlMap R (.letE t v b) (.letE t' v' b')
-  | proj {n i : U32} {s s' : RawTerm} : RawLvlMap R s s' → RawLvlMap R (.proj n i s) (.proj n i s')
-  | natLit {n : Nat} : RawLvlMap R (.natLit n) (.natLit n)
-  | strLit {s : String} : RawLvlMap R (.strLit s) (.strLit s)
 
 theorem RawLvlMap.mono {R R' : U32 → U32 → Prop} (hR : ∀ l l', R l l' → R' l l')
     {a b : RawTerm} (h : RawLvlMap R a b) : RawLvlMap R' a b := by
@@ -539,15 +501,6 @@ theorem raw_levels_in {nodes : Nat → Option expr_ast.Node} {P : U32 → Prop}
   | strLit _ => trivial
 
 /-! ### The recursion `go` -/
-
-/-- The memo map of `instantiate_levels`. -/
-abbrev InstMap := std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global
-
-/-- Each memo entry substitutes the levels of its key's term. -/
-def CacheInst (t : term.Terms) (ps us : List U32) (vals : List Lvl) (cache : InstMap) : Prop :=
-  ∀ e r, cache.contents.lookup e = some r → ∃ raw raw',
-    RawTermDenotes (arenaCell t.scope.nodes) e raw ∧ RawTermDenotes (arenaCell t.scope.nodes) r raw' ∧
-    RawLvlMap (LevelMapped (arenaCell t.u.levels) ps us vals) raw raw'
 
 /-- `t'` extends the node and level arenas of `t` and keeps its instantiation memo. -/
 def InstGrow (t t' : term.Terms) : Prop :=
@@ -1101,11 +1054,6 @@ theorem forall2_lvl_functional {levels : Nat → Option level_ast.Univ} :
       List.Forall₂ (LvlEval levels) us ys → xs = ys
   | _, _, _, .nil, .nil => rfl
   | _, _, _, .cons h1 t1, .cons h2 t2 => by rw [LvlEval.functional h1 h2, forall2_lvl_functional t1 t2]
-
-/-- The terms' instantiation memo substitutes the levels of its keys for the recorded instance. -/
-def InstOK (t : term.Terms) : Prop :=
-  ∃ vals, List.Forall₂ (LvlEval (arenaCell t.u.levels)) t.instance_levels.val vals ∧
-    CacheInst t t.instance_params.val t.instance_levels.val vals t.instantiated
 
 private theorem extend_val {v v' : alloc.vec.Vec U32} {sl : Slice U32}
     (h : alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v sl = ok v') : v'.val = v.val ++ sl.val := by

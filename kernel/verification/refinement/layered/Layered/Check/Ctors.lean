@@ -153,10 +153,10 @@ theorem check_ctor_loop_ok (inds : Slice inductive.Ind) :
 /-! ### The telescope step -/
 
 /-- Field domains avoid the block's names, literal occurrences included. -/
-def PosAvoid (ev : env.Environment) (cx : synthetic.Context) (nm : alloc.vec.Vec U32) (a : RawTerm) : Prop :=
+def PosAvoid (ev : env.Environment) (nm : alloc.vec.Vec U32) (a : RawTerm) : Prop :=
   ¬ Occ (alloc.vec.Vec.deref nm).val
-    (inductive.literal_has_occ ev cx (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref nm) = ok true)
-    (inductive.literal_has_occ ev cx (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref nm) = ok true) a
+    (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref nm) = ok true)
+    (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref nm) = ok true) a
 
 /-- A term independent of the locals of the earlier fields. -/
 def PosIndep (nodes : verified_arena.Arena expr_ast.Node) (earlier : Slice U32) (a : RawTerm) : Prop :=
@@ -339,7 +339,7 @@ theorem ctor_step_ok
             ArenaExtends cB.en.t.scope.nodes ck'.en.t.scope.nodes ∧
             ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
             (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
-            PosOutcome cA cB rows (PosAvoid cA.en.env cA.en.context nm)
+            PosOutcome cA cB rows (PosAvoid cA.en.env nm)
               (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po ∧
             ((po = none ∧ shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∨
               ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
@@ -476,7 +476,7 @@ theorem ctor_step_ok
               (GadgetsInv ckA.en.t rows ckA.gadgets → GadgetsInv ckB.en.t rows ckB.gadgets) ∧
               ckB.en.«meta».val = [] ∧ (f = .Restored → shape = none) ∧
             (f = .Positive → ∃ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) ∧
-              PosOutcome ckA ckB rows (PosAvoid ckA.en.env ckA.en.context nm)
+              PosOutcome ckA ckB rows (PosAvoid ckA.en.env nm)
                 (PosIndep ckA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32)
                 shape ∧
               PosState ckA ckB rows) := by
@@ -700,7 +700,7 @@ abbrev CtorArg (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ
       ArenaExtends cB.en.t.scope.nodes ck'.en.t.scope.nodes ∧
       ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
       (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
-      PosOutcome cA cB rows (PosAvoid cA.en.env cA.en.context nm)
+      PosOutcome cA cB rows (PosAvoid cA.en.env nm)
         (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po ∧
       ((po = none ∧ shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∨
         ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
@@ -1044,8 +1044,8 @@ abbrev CtorCert (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (�
       (∃ ns : Slice U32, ns.val = inds.val.map (·.d.name) ∧
         ∀ r ∈ (RawTerm.spine rr).2.drop params.val.length,
           ¬ Occ ns.val
-            (inductive.literal_has_occ ck0.en.env ck0.en.context (Array.to_slice term.NAT_LITERAL_NAMES) ns = ok true)
-            (inductive.literal_has_occ ck0.en.env ck0.en.context (Array.to_slice term.STRING_LITERAL_NAMES) ns
+            (inductive.literal_has_occ ck0.en.env (Array.to_slice term.NAT_LITERAL_NAMES) ns = ok true)
+            (inductive.literal_has_occ ck0.en.env (Array.to_slice term.STRING_LITERAL_NAMES) ns
               = ok true) r) ∧
       (∀ x ∈ indices.val, ∀ raw, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) x raw →
         ∀ y ∈ rfF.val, ∀ j, arenaCell ck'.en.t.scope.nodes y.val = some (.Free j) → ¬ FreeIn j raw) ∧
@@ -1221,7 +1221,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
             ⟨τ, u, hR1.mono hqR.wx hqR.ghost.locals, hR2.mono hqR.wx hqR.ghost.locals⟩, by rw [← hxs]; exact hrunF,
             fun y hy => (CtorTele.rf_sub htele y hy).resolve_left (by simp), htele, hbF, idx, indices, ind, _, rfl, hind, hname, hhead, hlen, hpar, hidxs, ⟨ns, hns, ?_⟩, hindep, hge,
             hcnt, hctor⟩
-          rw [hqR.env, hqR.context, hq1.env, hq1.context] at havoid
+          rw [hqR.env, hq1.env] at havoid
           exact havoid
 
 /-! ### The constructors of a block -/

@@ -71,16 +71,6 @@ private theorem map_err_spec {T E F O : Type}
     obtain ⟨f, _, h⟩ := bind_eq_ok h
     exact ⟨f, (Result.ok_injective h).symm⟩
 
-private theorem heartbeat_post {W G Δ} {en en' : nbe.Engine}
-    {r : core.result.Result Unit nbe.Failure}
-    (hinv : Inv W G Δ en) (h : nbe.Engine.heartbeat en = ok (r, en')) :
-    EnginePost W G Δ en en' G := by
-  unfold nbe.Engine.heartbeat at h
-  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
-
 private theorem piRep_lift_origin_inf {W G} {Δ : Ctx} {R pi P o₁ o₂}
     (hpi : PiRep W G R pi P o₁) (href : o₁.Refines o₂) :
     PiRep W G R pi P o₂ := by
@@ -2666,34 +2656,20 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
           fun _ _ _ _ _ _ _ => .inferNat hndW hres ⟨c, hfit, rfl⟩⟩
   | Str _ =>
     have hnf : ¬ HasFree W e := not_hasFree_of_leaf hndW trivial
-    obtain ⟨⟨sv, self1⟩, hlit, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨G1, svVal, hp1, hsvR, hsvEq, hGsv⟩ := hinv.of_literal (.inr ⟨_, hndW⟩) hlit
-    have hsvStr : svVal = .str e := by
-      rcases hsvEq with ⟨_, h1, _⟩ | ⟨_, _, h2⟩
-      · rw [hndW] at h1; cases h1
-      · exact h2
-    subst hsvStr
-    obtain ⟨G2, hp2, hstOut⟩ := hc.string_type hp1.inv hsvR hcall
-    have hp12 := hp1.trans hp2
-    refine ⟨G2, hp12, ?_⟩
+    obtain ⟨G', frame, result⟩ := string_type_step hinv hcall
+    refine ⟨G', frame, ?_⟩
     cases r with
     | Err _ => trivial
     | Ok t =>
-      obtain ⟨τ, htR, hclτ, hGt, hevST⟩ := hstOut
-      refine ⟨τ, htR, fun k _ => hclτ k,
-        by rw [hGt]; exact LocalOrigin.Refines.independent _, ?_⟩
+      obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := result
+      refine ⟨τ, read, fun k _ => closed k, by rw [origin]; exact LocalOrigin.Refines.independent _, ?_⟩
       cases check1 with
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at hevST ⊢
-        exact fun Δ' hcur _ => .inferStr hndW (hevST Δ' hcur trivial)
-      | true =>
-        simp only [↓reduceIte] at hevST ⊢
-        obtain ⟨info, hscInfo, hder⟩ := hevST
-        exact ⟨info, hscInfo, fun Δ' hcur hp hsc hu hpa _ =>
-          .inferStr hndW (hder Δ' hcur hp hsc hu hpa trivial)⟩
+      | false => exact fun _ _ _ => .inferStr hndW (.stringIO known named (schema _ _ hndW))
+      | true => exact ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, frame.inv.frame.scopeEntry,
+          fun _ _ _ _ _ _ _ => .inferStr hndW (.stringFullSchema known named (schema _ _ hndW))⟩
   | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ =>
     obtain ⟨⟨r0, self1⟩, hhb, hcall⟩ := bind_eq_ok hcall
-    have hp1 : EnginePost W G Δ en self1 G := heartbeat_post hinv hhb
+    have hp1 : EnginePost W G Δ en self1 G := Inv.of_heartbeat hinv hhb
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)

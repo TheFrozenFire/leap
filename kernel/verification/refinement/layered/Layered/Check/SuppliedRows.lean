@@ -1,4 +1,4 @@
-import Layered.Check.VerifyRecs
+import Layered.Check.SuppliedRecs
 
 /-!
 # Supplied Recursor Rows

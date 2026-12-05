@@ -669,9 +669,9 @@ theorem union_vars_spec {vars merged : alloc.vec.Vec U32} {body : Slice U32} {bo
 /-! ### 3. `exact_vars_spec` -/
 
 private theorem exact_vars_loop0_loop0_spec
-    {t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4 v4 o1 b4 e1 ret e2 ready e3 ready1 i5} :
+    {t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 e1 ret e2 ready e3 ready1 i5} :
     ∀ (bits : U64) (vars out : alloc.vec.Vec U32),
-      nbe.Engine.exact_vars_loop0_loop0 t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3
+      nbe.Engine.exact_vars_loop0_loop0 t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3
         b2 a b3 i4 v4 o1 b4 e1 ret e2 ready e3 ready1 bits vars i5 = ok out →
       out.val.map UScalar.val = vars.val.map UScalar.val ++ maskIndices 64 bits.val := by
   partial_induct nbe.Engine.exact_vars_loop0_loop0
@@ -769,7 +769,7 @@ private theorem exact_vars_loop0_spec {W G Δ} {self : nbe.Engine} {e1 : U32}
       nbe.Engine.exact_vars_loop0 self ret self.t self.env self.context s
         self.params self.locals self.local_binders self.local_infer self.local_eval
         self.local_values self.scope self.unsafe_ self.known self.string_expansion_supported
-        self.eager self.d self.depth self.depth_limit self.budget self.admission
+        self.eager self.native self.wanted self.d self.depth self.depth_limit self.budget self.admission
         self.in_whnf self.first_trial_env self.trial_evals self.probe self.aborted e1 = ok s' →
       EnginePost W G Δ { self with s } { self with s := s' } G ∧
       s'.envs = s.envs ∧ s'.vals = s.vals ∧ s'.frame_values = s.frame_values ∧
@@ -1027,7 +1027,7 @@ private theorem exact_vars_loop0_spec {W G Δ} {self : nbe.Engine} {e1 : U32}
         have hcl1 : StoreClearable sNew := by
           have h0 := hinv.clearable; cases h0; constructor <;> assumption
         have hc1 : CacheOK W G (EngineRd en1) :=
-          hinv.cache.of_cache_only hx1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+          hinv.cache.of_cache_only hx1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
             rfl rfl rfl rfl rfl (hinv.cache.constSubstLists.mono hx1 (fun _ _ h => h)) rfl rfl rfl rfl rfl rfl
             hkey1
             (fun hne => let ⟨hr, ho⟩ := hinv.cache.propVal hne; ⟨hr.mono hx1, ho⟩)
@@ -1059,7 +1059,7 @@ private theorem exact_vars_loop0_spec {W G Δ} {self : nbe.Engine} {e1 : U32}
             spinesPos := hinv.spinesPos
             extra := hinv.extra.mono hx1 (.refl _ _) }
         have hp1 : EnginePost W G Δ { self with s } en1 G :=
-          ⟨hinv1, hx1, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+          ⟨hinv1, hx1, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
         obtain ⟨hp2, h2e, h2v, h2fv, h2fi, h2se, h2sk, h2ce⟩ := ih todo sNew s' hinv1 h
         exact ⟨hp1.trans hp2, h2e, h2v, h2fv, h2fi, h2se, h2sk, h2ce⟩
 
@@ -1086,10 +1086,10 @@ theorem exact_vars_spec {W G Δ} {en en' : nbe.Engine} {e : U32}
 /-! ### 4. `complete_env_spec` -/
 
 private theorem complete_env_loop0_spec
-    {t e c v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4 v4 o1 b4} :
+    {t e c v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4} :
     ∀ (s : nbe.Store) (env1 : nbe.EnvId) (todo : alloc.vec.Vec nbe.EnvId)
       (res : Sum (nbe.Store × U32 × alloc.vec.Vec nbe.EnvId) (nbe.Failure × nbe.Store)),
-      nbe.Engine.complete_env_loop0 t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3
+      nbe.Engine.complete_env_loop0 t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3
         i4 v4 o1 b4 env1 todo = ok res →
       match res with
       | .inl (s1, _, _) => s1 = s
@@ -1210,7 +1210,7 @@ private theorem complete_env_loop1_spec {W G Δ} {self : nbe.Engine} :
     have hcl1 : StoreClearable s1 := by
       have h0 := hinv.clearable; cases h0; constructor <;> assumption
     have hc1 : CacheOK W G (EngineRd en1) :=
-      hinv.cache.of_cache_only hx1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      hinv.cache.of_cache_only hx1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
         rfl rfl rfl rfl rfl (hinv.cache.constSubstLists.mono hx1 (fun _ _ h => h)) rfl rfl rfl rfl rfl rfl
         (hinv.cache.keyEnv.mono_same hx1 (.refl _ _) rfl rfl rfl rfl rfl)
         (fun hne => let ⟨hr, ho⟩ := hinv.cache.propVal hne; ⟨hr.mono hx1, ho⟩)
@@ -1242,7 +1242,7 @@ private theorem complete_env_loop1_spec {W G Δ} {self : nbe.Engine} :
         spinesPos := hinv.spinesPos
         extra := hinv.extra.mono hx1 (.refl _ _) }
     have hp1 : EnginePost W G Δ { self with s } en1 G :=
-      ⟨hinv1, hx1, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      ⟨hinv1, hx1, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact hp1.trans (ih todo1 s1 s' hinv1 h)
 
 theorem complete_env_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId}
@@ -1300,7 +1300,7 @@ private theorem inv_push_frame_value {W G Δ} {en : nbe.Engine} {v : nbe.V}
       (same_vals_dom hinv.cache hx (.refl _ _) rfl)
       (same_vals_red hinv.cache hx (.refl _ _) rfl)
       rfl (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h)
-      rfl rfl rfl rfl (fun _ _ h => h)
+      rfl rfl rfl (fun _ _ h => h)
       ⟨hinv.cache.sorts.mono hx (fun _ _ h => h), hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
       ⟨hinv.cache.vars.mono hx (fun _ _ h => h), hinv.cache.varsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
       ⟨hinv.cache.heads.mono hx rfl (fun _ _ h => h), hinv.cache.headsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
@@ -1336,7 +1336,7 @@ private theorem inv_push_frame_value {W G Δ} {en : nbe.Engine} {v : nbe.V}
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) }
-  exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- `nbe.Engine.sparse_frame` appends a non-dense sparse frame node representing `σNew`,
 assigning it origin `oNew` when every cell of the new node has origin usable by `oNew`. -/
@@ -1491,7 +1491,7 @@ private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
       (same_vals_dom hinv.cache hx hg rfl)
       (same_vals_red hinv.cache hx hg rfl)
       rfl (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h)
-      rfl rfl rfl rfl (fun _ _ h => h)
+      rfl rfl rfl (fun _ _ h => h)
       ⟨hinv.cache.sorts.mono hx (fun _ _ h => h), hinv.cache.sortsOrigin_mono hg (fun _ _ h => h)⟩
       ⟨hinv.cache.vars.mono hx (fun _ _ h => h), hinv.cache.varsOrigin_mono hx hg (fun _ _ h => h)⟩
       ⟨hinv.cache.heads.mono hx rfl (fun _ _ h => h), hinv.cache.headsOrigin_mono hx hg (fun _ _ h => h)⟩
@@ -1565,7 +1565,7 @@ private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
       trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx hg }
-  exact ⟨⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hGi1, hnewGet⟩
+  exact ⟨⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hGi1, hnewGet⟩
 
 private theorem prune_sparse_loop0_loop0_spec {values : Slice (U32 × nbe.V)}
     {i len subst parent «end» base i1 v s e1 c}
@@ -2682,7 +2682,7 @@ private theorem inv_insert_sparse_key {W G Δ} {en : nbe.Engine}
       sparseKeys := hsk1
       sparseFrameParent := hinv.cache.keyEnv.sparseFrameParent }
   have hc1 : CacheOK W G (EngineRd en1) :=
-    hinv.cache.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    hinv.cache.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
       rfl rfl rfl rfl rfl (hinv.cache.constSubstLists.mono hx (fun _ _ h => h)) rfl rfl rfl rfl rfl rfl
       hkey1
       (fun hne => let ⟨hr, ho⟩ := hinv.cache.propVal hne; ⟨hr.mono hx, ho⟩)
@@ -2713,7 +2713,7 @@ private theorem inv_insert_sparse_key {W G Δ} {en : nbe.Engine}
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) }
-  exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem inv_insert_sparse_env {W G Δ} {en : nbe.Engine}
     {subst : U32} {values : alloc.vec.Vec (U32 × nbe.V)} {canonical : nbe.EnvId}
@@ -2766,7 +2766,7 @@ private theorem inv_insert_sparse_env {W G Δ} {en : nbe.Engine}
         exact ⟨e1, ex, σ1, σ2, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
       sparseFrameParent := hinv.cache.keyEnv.sparseFrameParent }
   have hc1 : CacheOK W G (EngineRd en1) :=
-    hinv.cache.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    hinv.cache.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
       rfl rfl rfl rfl rfl (hinv.cache.constSubstLists.mono hx (fun _ _ h => h)) rfl rfl rfl rfl rfl rfl
       hkey1
       (fun hne => let ⟨hr, ho⟩ := hinv.cache.propVal hne; ⟨hr.mono hx, ho⟩)
@@ -2797,7 +2797,7 @@ private theorem inv_insert_sparse_env {W G Δ} {en : nbe.Engine}
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) }
-  exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem inv_set_sparse_bytes {W G Δ} {en : nbe.Engine} {sb : Usize}
     (hinv : Inv W G Δ en) :
@@ -2808,7 +2808,7 @@ private theorem inv_set_sparse_bytes {W G Δ} {en : nbe.Engine} {sb : Usize}
   have hcl1 : StoreClearable en1.s := by
     have h0 := hinv.clearable; cases h0; constructor <;> assumption
   have hc1 : CacheOK W G (EngineRd en1) :=
-    hinv.cache.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    hinv.cache.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
       rfl rfl rfl rfl rfl (hinv.cache.constSubstLists.mono hx (fun _ _ h => h)) rfl rfl rfl rfl rfl rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       (fun hne => let ⟨hr, ho⟩ := hinv.cache.propVal hne; ⟨hr.mono hx, ho⟩)
@@ -2839,7 +2839,7 @@ private theorem inv_set_sparse_bytes {W G Δ} {en : nbe.Engine} {sb : Usize}
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) }
-  exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Non-inline postcondition for `sparse_key_loop1`. -/
 private def SparseLoop1Ok (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (env1 : nbe.EnvId)

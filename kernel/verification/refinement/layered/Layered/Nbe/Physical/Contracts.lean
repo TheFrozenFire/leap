@@ -1197,20 +1197,6 @@ def ValueTypeClosureSpec (W : World)
           UsableBy o (G'.handles.val t) ∧
           Evidence W G'.locals o (.vtype .io (.neutral ch args) τ)
 
-def StringTypeSpec (W : World)
-    (fn : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
-  ∀ {G Δ} {en en' : nbe.Engine} {s : nbe.V} {check : Bool} {e : U32}
-    {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → ReadsVal (EngineRd en) s (.str e) →
-    fn en s check = ok (r, en') →
-    ∃ G', EnginePost W G Δ en en' G' ∧
-      match r with
-      | .Err _ => True
-      | .Ok t =>
-        ∃ τ, ReadsVal (EngineRd en') t τ ∧ Closed τ ∧ G'.handles.val t = .independent ∧
-          (if check then ScopedEvidence W G' .independent Δ.scope (.stringType .full (.str e) τ)
-           else Evidence W G'.locals .independent (.stringType .io (.str e) τ))
-
 def InferSpec (W : World)
     (fn : nbe.Engine → Bool → nbe.EnvId → U32 → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {check : Bool} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
@@ -1362,7 +1348,7 @@ def ConvTypesSpec (W : World)
 
 def StringListLoopSpec (W : World)
     (fn : core.iter.adapters.rev.Rev core.str.iter.Chars → nbe.Engine →
-      nbe.V → Bool → U32 → alloc.sync.Arc String → U32 → U32 → U32 → U32 →
+      nbe.V → U32 → alloc.sync.Arc String → U32 → U32 → U32 → U32 →
       nbe.V → nbe.V → nbe.V → nbe.V → nbe.V → nbe.V → Str → String →
       Array U32 0#usize → Array U32 1#usize → Array U32 1#usize → Array U32 0#usize →
       env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
@@ -1374,7 +1360,7 @@ def StringListLoopSpec (W : World)
       env.Environment → synthetic.Context →
       Result (_root_.Sum (nbe.V × nbe.Engine) ((core.result.Result nbe.V nbe.Failure) × nbe.Engine))) : Prop :=
   ∀ {G Δ} {iter : core.iter.adapters.rev.Rev core.str.iter.Chars} {en : nbe.Engine}
-    {s : nbe.V} {check1 : Bool} {e : U32} {text : alloc.sync.Arc String}
+    {s : nbe.V} {e : U32} {text : alloc.sync.Arc String}
     {char_ nil cons of_nat : U32} {char_ty nil1 cons1 of_nat1 list cons2 : nbe.V}
     {s1 : Str} {s2 : String}
     {a : Array U32 0#usize} {a1 : Array U32 1#usize} {a2 : Array U32 1#usize} {a3 : Array U32 0#usize}
@@ -1394,26 +1380,24 @@ def StringListLoopSpec (W : World)
     ReadsVal (EngineRd en) cons2 c1Val → Closed c1Val → G.handles.val cons2 = .independent →
     Evidence W G.locals .independent (.apply coC chC c1Val) →
     ReadsVal (EngineRd en) list lVal → Closed lVal → G.handles.val list = .independent →
-    (if check1 then ScopedEvidence W G .independent Δ.scope (.strList true suf lVal)
-     else Evidence W G.locals .independent (.strList false suf lVal)) →
-    fn iter en s check1 e text char_ nil cons of_nat char_ty nil1 cons1 of_nat1 list cons2 s1 s2
+    Evidence W G.locals .independent (.strList false suf lVal) →
+    fn iter en s e text char_ nil cons of_nat char_ty nil1 cons1 of_nat1 list cons2 s1 s2
       a a1 a2 a3 e1 c s3 s4 e2 c1 s5 s6 e3 c2 s7 s8 e4 c3 s9 s10 e5 c4 s11 s12 e6 c5 s13 s14 e7 c6 = ok out →
     match out with
     | .inl (vOut, en') =>
       ∃ G' rVal, EnginePost W G Δ en en' G' ∧
         ReadsVal (EngineRd en') vOut rVal ∧ Closed rVal ∧
         G'.handles.val vOut = .independent ∧
-        (if check1 then ScopedEvidence W G' .independent Δ.scope (.strList true (rem ++ suf) rVal)
-         else Evidence W G'.locals .independent (.strList false (rem ++ suf) rVal))
+        Evidence W G'.locals .independent (.strList false (rem ++ suf) rVal)
     | .inr (r, en') =>
       ∃ G' err, r = .Err err ∧ EnginePost W G Δ en en' G'
 
 def StringListSpec (W : World)
-    (fn : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
-  ∀ {G Δ} {en en' : nbe.Engine} {s : nbe.V} {check1 : Bool} {e : U32}
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {s : nbe.V} {e : U32}
     {r : core.result.Result nbe.V nbe.Failure},
     Inv W G Δ en → ReadsVal (EngineRd en) s (.str e) →
-    fn en s check1 = ok (r, en') →
+    fn en s = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
       | .Err _ => True
@@ -1421,8 +1405,7 @@ def StringListSpec (W : World)
         ∃ text vOut, W.node e = some (.Str text) ∧
           ReadsVal (EngineRd en') out vOut ∧ Closed vOut ∧
           G'.handles.val out = .independent ∧
-          (if check1 then ScopedEvidence W G' .independent Δ.scope (.strList true text.toList vOut)
-           else Evidence W G'.locals .independent (.strList false text.toList vOut))
+          Evidence W G'.locals .independent (.strList false text.toList vOut)
 
 def AsNatSpec (W : World)
     (fn : nbe.Engine → nbe.V →
@@ -2621,15 +2604,15 @@ abbrev ProbeSpinesErrRet :=
   (alloc.vec.Vec U32) × (alloc.vec.Vec (U32 × (Option U32))) ×
   (alloc.vec.Vec (U32 × U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
   (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool ×
-  U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
+  nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
   (alloc.vec.Vec nbe.reduction.Evaluation) × Bool
 
 def probeSpinesErrEngine (t : ProbeSpinesErrRet) : nbe.Engine :=
-  let (_, t1, s4, s5, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, i3, i4, i5, b3, a, b4, i6, v7, b5) := t
+  let (_, t1, s4, s5, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5) := t
   { t := t1, nodes := s4, «meta» := s5, env := e, context := c, s := s6,
     params := v3, locals := v4, local_binders := v5, local_infer := t2, local_eval := t3,
     local_values := v6, scope := i2, unsafe_ := b1, known := k,
-    string_expansion_supported := o, eager := b2, d := i3, depth := i4, depth_limit := i5,
+    string_expansion_supported := o, eager := b2, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
     budget := b3, admission := a, in_whnf := b4, first_trial_env := i6, trial_evals := v7,
     probe := none, aborted := b5 }
 
@@ -3064,7 +3047,6 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   value_type : ValueTypeSpec W (Proof.Core.value_type fs)
   value_type_c : ValueTypeClosureSpec W (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs)
   spine_type : SpineTypeSpec W (Proof.Core.spine_type fs)
-  string_type : StringTypeSpec W (Proof.Core.string_type fs)
   infer : InferSpec W (Proof.Core.infer fs)
   value_sort_level : ValueSortLevelSpec W (Proof.Core.value_sort_level fs)
   source_sort_level : SourceSortLevelSpec W (Proof.Core.source_sort_level fs)
@@ -3254,8 +3236,6 @@ private theorem ValueTypeClosureSpec_adm (W : World) : Lean.Order.admissible (Va
   unfold ValueTypeClosureSpec; admissible_call_eq_ok
 private theorem SpineTypeSpec_adm (W : World) : Lean.Order.admissible (SpineTypeSpec W) := by
   unfold SpineTypeSpec; admissible_call_eq_ok
-private theorem StringTypeSpec_adm (W : World) : Lean.Order.admissible (StringTypeSpec W) := by
-  unfold StringTypeSpec; admissible_call_eq_ok
 private theorem InferSpec_adm (W : World) : Lean.Order.admissible (InferSpec W) := by
   unfold InferSpec; admissible_call_eq_ok
 private theorem ValueSortLevelSpec_adm (W : World) : Lean.Order.admissible (ValueSortLevelSpec W) := by
@@ -3544,7 +3524,6 @@ private structure CoreContractPart5 (W : World) (fs : Proof.Core.Functions) : Pr
   value_type : ValueTypeSpec W (Proof.Core.value_type fs)
   value_type_c : ValueTypeClosureSpec W (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs)
   spine_type : SpineTypeSpec W (Proof.Core.spine_type fs)
-  string_type : StringTypeSpec W (Proof.Core.string_type fs)
   infer : InferSpec W (Proof.Core.infer fs)
   value_sort_level : ValueSortLevelSpec W (Proof.Core.value_sort_level fs)
   source_sort_level : SourceSortLevelSpec W (Proof.Core.source_sort_level fs)
@@ -3752,7 +3731,6 @@ private theorem CoreContractPart5_adm (W : World) {c : Proof.Core.Functions → 
     value_type := Proof.Core.value_type.admissible _ (ValueTypeSpec_adm W) c hch (fun _ h => (hmem _ h).value_type)
     value_type_c := Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.admissible _ (ValueTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).value_type_c)
     spine_type := Proof.Core.spine_type.admissible _ (SpineTypeSpec_adm W) c hch (fun _ h => (hmem _ h).spine_type)
-    string_type := Proof.Core.string_type.admissible _ (StringTypeSpec_adm W) c hch (fun _ h => (hmem _ h).string_type)
     infer := Proof.Core.infer.admissible _ (InferSpec_adm W) c hch (fun _ h => (hmem _ h).infer)
     value_sort_level := Proof.Core.value_sort_level.admissible _ (ValueSortLevelSpec_adm W) c hch (fun _ h => (hmem _ h).value_sort_level)
     source_sort_level := Proof.Core.source_sort_level.admissible _ (SourceSortLevelSpec_adm W) c hch (fun _ h => (hmem _ h).source_sort_level)
@@ -3917,7 +3895,7 @@ theorem CoreContract_admissible (W : World) :
       pi_domain := p5.pi_domain, pi_apply := p5.pi_apply, instantiate := p5.instantiate,
       const_type := p5.const_type, head_type := p5.head_type, value_type := p5.value_type,
       value_type_c := p5.value_type_c, spine_type := p5.spine_type,
-      string_type := p5.string_type, infer := p5.infer,
+      infer := p5.infer,
       value_sort_level := p5.value_sort_level, source_sort_level := p5.source_sort_level,
       sort_level := p5.sort_level, type_level := p5.type_level,
       type_level_c := p5.type_level_c, type_level_cc := p5.type_level_cc,

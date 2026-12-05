@@ -1,3 +1,5 @@
+import Layered.Check.PackageContext
+import Layered.Check.KnownResolutions
 import Layered.Check.EntryPointsSoundness
 import Layered.Check.M2EnvJournaled
 import Layered.Check.NdjsonCouple
@@ -50,9 +52,7 @@ Implements Step 2 of `ideas/m4-entry-points-and-footprint.md` Part I:
      `WorldAgreesC`, and `EnvJournaled`.
    - `forget_fingerprints_coupled`: resets `fingerprints` to default and preserves all invariants.
 6. **View metadata & display/routing framing:**
-   - `name_native_module_coupled`, `base_modules_coupled` (preserving `M4InputCoupled` on BOTH
-     `.Ok ()` AND `.Err e` via exact `views.identities` push/pop undo!), `base_owner_coupled`,
-   - `display_name_coupled`, `view_declaration_name_coupled`, and `declaration_name_coupled`
+   - `name_native_module_coupled`, `display_name_coupled`, `view_declaration_name_coupled`, and `declaration_name_coupled`
      (preserving `NameTablesOK`, `EnvOK`, `EnvJournaled`, `FingerprintsValidFor`, active-view
      `ViewRoutingCoherent`, `M4InputCoupled`, and `WorldAgreesC`).
 -/
@@ -1884,8 +1884,8 @@ theorem worldAgreesC_view_scoped {inp : parse.Input} {W : World} {g : GenContext
       srcLevelsAgree := hWA.srcLevelsAgree
       levelsAgree := hWA.levelsAgree
       reservedBuiltins := by
-        obtain ⟨hNat, hZ, hS, hBool, hStr⟩ := hWA.reservedBuiltins
-        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        obtain ⟨hNat, hZ, hS, hBool⟩ := hWA.reservedBuiltins
+        refine ⟨?_, ?_, ?_, ?_⟩
         · intro n d hg hd hsafe
           dsimp only [viewScopedWorld] at hd
           split at hd
@@ -1914,22 +1914,6 @@ theorem worldAgreesC_view_scoped {inp : parse.Input} {W : World} {g : GenContext
               litC_viewScoped (hLitKeep `Bool.true (by simp)) h2,
               litC_viewScoped (hLitKeep `Bool.false (by simp)) h3, h4, h5⟩
           · cases hd
-        · intro ofL hofL
-          have hofL0 : litC L.E L.B `String.ofList List.nil = some ofL := by
-            unfold litC at hofL ⊢
-            dsimp only [viewScopedBinding] at hofL
-            cases hg : g.resolve `String.ofList with
-            | none => simp [hg] at hofL
-            | some n =>
-              cases hs : L.B.support `String.ofList with
-              | none => simp [hg, hs] at hofL
-              | some occ =>
-                simp only [hg, hs] at hofL
-                split at hofL
-                · exact hofL
-                · cases hofL
-          obtain ⟨strT, A, h1, h2⟩ := hStr ofL hofL0
-          exact ⟨strT, A, litC_viewScoped (hLitKeep `String (by simp)) h1, h2⟩
       nativeSound := fun cname op x y r occ rc hcls hnop hauth hnr hres hco => by
         dsimp only [viewScopedWorld] at hauth
         obtain ⟨hvis, hauth0⟩ := hauth
@@ -1985,22 +1969,15 @@ theorem worldAgreesC_view_scoped {inp : parse.Input} {W : World} {g : GenContext
 
 /-! #### `SpellingNames`, `EffectiveCtx`, `BindingTableAtView` Construction, and `M4InputCoupled` -/
 
-/-- `names` records the exact `parse.views.Input.spelling inp` resolution for every entry of
-`synthetic.SPELLINGS` (`parse/views.rs:806-809`). -/
-def SpellingNames (inp : parse.Input) (names : Array (Option U32) 120#usize) : Prop :=
-  ∀ (i : Nat) (text : Str),
-    synthetic.SPELLINGS.val[i]? = some text →
-    ∃ o, names.val[i]? = some o ∧ parse.views.Input.spelling inp text = Result.ok o
-
-theorem spellingNames_unique {inp : parse.Input} {n₁ n₂ : Array (Option U32) 120#usize}
+theorem spellingNames_unique {inp : parse.Input} {n₁ n₂ : Array (Option U32) spellingSlotCount}
     (h₁ : SpellingNames inp n₁) (h₂ : SpellingNames inp n₂) : n₁ = n₂ := by
   apply Std.Array.ext
   apply List.ext_getElem
   · rw [n₁.property, n₂.property]
   · intro i hlt1 hlt2
-    have hSpLen : synthetic.SPELLINGS.val.length = 120 := synthetic.SPELLINGS.property
+    have hSpLen : synthetic.SPELLINGS.val.length = spellingSlotCount.val := synthetic.SPELLINGS.property
     have hltSp : i < synthetic.SPELLINGS.val.length := by
-      have h1 : n₁.val.length = 120 := n₁.property
+      have h1 : n₁.val.length = spellingSlotCount.val := n₁.property
       omega
     obtain ⟨o₁, ho₁, hsp₁⟩ := h₁ i (synthetic.SPELLINGS.val[i]'hltSp) (List.getElem?_eq_getElem hltSp)
     obtain ⟨o₂, ho₂, hsp₂⟩ := h₂ i (synthetic.SPELLINGS.val[i]'hltSp) (List.getElem?_eq_getElem hltSp)
@@ -2009,7 +1986,7 @@ theorem spellingNames_unique {inp : parse.Input} {n₁ n₂ : Array (Option U32)
     have hg2 : n₂.val[i] = o₂ := Option.some.inj ((List.getElem?_eq_getElem hlt2).symm.trans ho₂)
     rw [hg1, hg2, hoeq]
 
-theorem spellingNames_congr {inp₁ inp₂ : parse.Input} {names : Array (Option U32) 120#usize}
+theorem spellingNames_congr {inp₁ inp₂ : parse.Input} {names : Array (Option U32) spellingSlotCount}
     (hEq : ∀ text, parse.views.Input.spelling inp₂ text = parse.views.Input.spelling inp₁ text)
     (h : SpellingNames inp₁ names) : SpellingNames inp₂ names := by
   intro i text ht
@@ -2018,7 +1995,7 @@ theorem spellingNames_congr {inp₁ inp₂ : parse.Input} {names : Array (Option
 
 /-- `synthetic.Context.new` produces `live = false`, `names = names`, and `known` determined purely
 by `names` (independent of `generation`). -/
-theorem context_new_fields_det {g₁ g₂ : U64} {names : Array (Option U32) 120#usize}
+theorem context_new_fields_det {g₁ g₂ : U64} {names : Array (Option U32) spellingSlotCount}
     {c₁ c₂ : synthetic.Context}
     (h₁ : synthetic.Context.new g₁ names = Result.ok c₁)
     (h₂ : synthetic.Context.new g₂ names = Result.ok c₂) :
@@ -2155,27 +2132,6 @@ private theorem binarySearchAux_ok_eq_framing {T : Type _} {cmp : T → T → Re
         | lt => exact binarySearchAux_ok_eq_framing hEq xs target fuel _ hi idx h
         | gt => exact binarySearchAux_ok_eq_framing hEq xs target fuel lo _ idx h
 
-private theorem binarySearchAux_total_framing {T : Type _} {cmp : T → T → Result Ordering}
-    (hTot : ∀ a b, ∃ ord, cmp a b = Result.ok ord) (xs : List T) (target : T) :
-    ∀ fuel lo hi, lo ≤ xs.length → hi ≤ xs.length →
-      ∃ r, StdModel.binarySearchAux cmp xs target fuel lo hi = Result.ok r ∧
-        (∀ k, r = .Ok k → k < xs.length) ∧ (∀ k, r = .Err k → k ≤ xs.length)
-  | 0, lo, _, hlo, _ => ⟨.Err lo, rfl, (fun _ h => by cases h), fun _ h => by cases h; exact hlo⟩
-  | fuel + 1, lo, hi, hlo, hhi => by
-    unfold StdModel.binarySearchAux
-    by_cases hge : lo ≥ hi
-    · exact ⟨.Err lo, by simp [hge], (fun _ h => by cases h), fun _ h => by cases h; exact hlo⟩
-    · simp only [hge, ↓reduceIte]
-      have hmid : lo + (hi - lo) / 2 < xs.length := by omega
-      rw [List.getElem?_eq_getElem hmid]
-      dsimp only
-      obtain ⟨ord, hord⟩ := hTot (xs[lo + (hi - lo) / 2]'hmid) target
-      rw [hord, bind_ok]
-      cases ord with
-      | eq => exact ⟨.Ok (lo + (hi - lo) / 2), rfl, (fun _ h => by cases h; exact hmid), fun _ h => by cases h⟩
-      | lt => exact binarySearchAux_total_framing hTot xs target fuel _ hi (by omega) hhi
-      | gt => exact binarySearchAux_total_framing hTot xs target fuel lo _ hlo (by omega)
-
 theorem synthetic_position_some_framing {text : Str} {idx : Usize}
     (h : synthetic.position text = Result.ok (some idx)) :
     synthetic.SPELLINGS.val[idx.val]? = some text := by
@@ -2208,49 +2164,8 @@ theorem synthetic_position_some_framing {text : Str} {idx : Usize}
         simpa [Array.to_slice, UScalar.ofNatCore] using h0
       · simp at hr
 
-theorem synthetic_position_total_framing (text : Str) :
-    ∃ o, synthetic.position text = Result.ok o ∧ ∀ idx, o = some idx → idx.val < 120 := by
-  unfold synthetic.position
-  simp only [lift, bind_ok]
-  unfold core.slice.Slice.binary_search
-  have hStrTot : ∀ a b : Str, ∃ ord, (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp a b = Result.ok ord :=
-    fun a b => ⟨StdModel.cmpByteList a.val b.val, rfl⟩
-  have hLen : (Array.to_slice synthetic.SPELLINGS).val.length = 120 := by
-    simp [Array.to_slice]
-  obtain ⟨r0, hr0, hOk, hErr⟩ := binarySearchAux_total_framing hStrTot
-    (Array.to_slice synthetic.SPELLINGS).val text _ 0 _ (Nat.zero_le _) (le_refl _)
-  rw [hr0, bind_ok]
-  have hMax : 120 < 2 ^ UScalarTy.Usize.numBits := by
-    have h32 : 32 ≤ UScalarTy.Usize.numBits := by cases System.Platform.numBits_eq <;> simp_all [UScalarTy.numBits]
-    have hpow : 2 ^ 32 ≤ 2 ^ UScalarTy.Usize.numBits := Nat.pow_le_pow_right (by omega) h32
-    omega
-  cases r0 with
-  | Ok k =>
-    have hlt : k < 120 := hLen ▸ hOk k rfl
-    have hltB : k < 2 ^ UScalarTy.Usize.numBits := Nat.lt_trans hlt hMax
-    refine ⟨some (UScalar.ofNatCore k hltB), ?_, fun _ h => by cases Option.some.inj h; exact hlt⟩
-    dsimp only
-    rw [dite_eq_left hltB, bind_ok]
-    rfl
-  | Err k =>
-    have hle : k ≤ 120 := hLen ▸ hErr k rfl
-    have hltB : k < 2 ^ UScalarTy.Usize.numBits := Nat.lt_of_le_of_lt hle hMax
-    refine ⟨none, ?_, fun _ h => by cases h⟩
-    dsimp only
-    rw [dite_eq_left hltB, bind_ok]
-    rfl
-
-theorem synthetic_resolve_eq_context_new_call_framing {ev : env.Environment}
-    {gen : U64} {names : Array (Option U32) 120#usize} {k0 : nbe.Known} {text : Str} :
-    synthetic.resolve ev { generation := gen, names := names, known := k0, live := false } text =
-    synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call names text := by
-  unfold synthetic.resolve
-    synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
-  simp only [Bool.false_eq_true, ↓reduceIte]
-  congr 1
-
 theorem knownOK_of_context_new_framing {ev : env.Environment} {gen : U64}
-    {names : Array (Option U32) 120#usize} {c : synthetic.Context}
+    {names : Array (Option U32) spellingSlotCount} {c : synthetic.Context}
     (hc : synthetic.Context.new gen names = Result.ok c) :
     c.live = false ∧ c.generation = gen ∧ c.names = names ∧ KnownOK ev c c.known := by
   unfold synthetic.Context.new at hc
@@ -2291,7 +2206,7 @@ theorem knownOK_of_context_new_framing {ev : env.Environment} {gen : U64}
   · exact ho10
   · exact ho11
 
-theorem synthetic_context_new_total (gen : U64) (names : Array (Option U32) 120#usize) :
+theorem synthetic_context_new_total (gen : U64) (names : Array (Option U32) spellingSlotCount) :
     ∃ c, synthetic.Context.new gen names = Result.ok c := by
   have hCall : ∀ text, ∃ o,
       synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call names text =
@@ -2340,20 +2255,19 @@ theorem exists_effectiveCtx_of_spelling_total {inp : parse.Input} {ctx₀ : synt
       ∃ o, parse.views.Input.spelling inp text = Result.ok o) :
     ∃ ctx, EffectiveCtx inp ctx ∧ EnvOK inp.t inp.env ctx rows ∧ KnownOK inp.env ctx ctx.known := by
   classical
-  have hLen : synthetic.SPELLINGS.val.length = 120 := synthetic.SPELLINGS.property
-  let fn : Fin 120 → Option U32 := fun i =>
+  have hLen : synthetic.SPELLINGS.val.length = spellingSlotCount.val := synthetic.SPELLINGS.property
+  let fn : Fin spellingSlotCount.val → Option U32 := fun i =>
     let hlt : i.val < synthetic.SPELLINGS.val.length := hLen.symm ▸ i.isLt
     (hTot i.val (synthetic.SPELLINGS.val[i.val]'hlt) (List.getElem?_eq_getElem hlt)).choose
-  let names : Array (Option U32) 120#usize := Array.make 120#usize (List.ofFn fn) (by rw [List.length_ofFn]; rfl)
+  let names : Array (Option U32) spellingSlotCount := Array.make spellingSlotCount (List.ofFn fn) List.length_ofFn
   have hSp : SpellingNames inp names := by
     intro i text ht
     have hlt : i < synthetic.SPELLINGS.val.length := (List.getElem?_eq_some_iff.mp ht).1
-    have hlt120 : i < 120 := hLen ▸ hlt
+    have hltSlots : i < spellingSlotCount.val := hLen ▸ hlt
     have hteq : synthetic.SPELLINGS.val[i]'hlt = text := Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans ht)
-    refine ⟨fn ⟨i, hlt120⟩, ?_, ?_⟩
+    refine ⟨fn ⟨i, hltSlots⟩, ?_, ?_⟩
     · dsimp only [names]
-      rw [Array.make_val, List.getElem?_ofFn]
-      simp [hlt120]
+      rw [Array.make_val, List.getElem?_ofFn, dif_pos hltSlots]
     · have hspec := (hTot i (synthetic.SPELLINGS.val[i]'hlt) (List.getElem?_eq_getElem hlt)).choose_spec
       simpa [fn, hteq] using hspec
   obtain ⟨c, hc⟩ := synthetic_context_new_total 0#u64 names
@@ -3081,7 +2995,7 @@ theorem input_new_m4_coupled
       exact ⟨rfl, map_default_get_none hmDef, map_default_flat_none hmDef,
         fun n => ⟨none, map_default_get_none hmDef n⟩, BaseLenWF.default hbClo,
         map_default_len_zero hmDef, map_default_get_none hmDef⟩
-    have hcFields : c.generation = 0#u64 ∧ c.names = Array.repeat 120#usize none := by
+    have hcFields : c.generation = 0#u64 ∧ c.names = Array.repeat spellingSlotCount none := by
       unfold synthetic.Context.new at hc
       obtain ⟨_, _, hc⟩ := bind_eq_ok hc
       cases Result.ok_injective hc
@@ -3118,12 +3032,12 @@ theorem input_new_m4_coupled
       | some v => exact ⟨some v, rfl⟩
     have hSync : ContextSynced inp := by
       refine ⟨fun i text ht => ?_, by rw [hctxEq, hcFields.1, hcFields.2]; exact hc⟩
-      have hlt : i < 120 := by
-        have hlen : synthetic.SPELLINGS.val.length = 120 := synthetic.SPELLINGS.property
+      have hlt : i < spellingSlotCount.val := by
+        have hlen : synthetic.SPELLINGS.val.length = spellingSlotCount.val := synthetic.SPELLINGS.property
         cases hsp : synthetic.SPELLINGS.val[i]? with
         | none => rw [hsp] at ht; cases ht
         | some _ => have := (List.getElem?_eq_some_iff.mp hsp).1; omega
-      refine ⟨none, by rw [hctxEq, hcFields.2, Array.repeat_val, List.getElem?_replicate]; simp [hlt], ?_⟩
+      refine ⟨none, by rw [hctxEq, hcFields.2, Array.repeat_val, List.getElem?_replicate_of_lt hlt], ?_⟩
       unfold parse.views.Input.spelling env.Environment.impl.name_map
       simp only [alloc.sync.Arc.deref, bind_ok]
       obtain ⟨oNm, hoNm⟩ := hNameMapTot text
@@ -3628,9 +3542,8 @@ theorem MapPagesAgree.get_eq {K V Q : Type}
         rw [hlk]
         apply std_bind_congr
         · cases fl.lookup with
-          | Hash _ => rfl
           | MappedHash _ => rfl
-          | Dense index => simp only [bind_ok, hBase.index_eq]
+          | MappedDense index => simp only [bind_ok, hBase.index_eq]
         · intro s
           cases s with
           | inr _ => rfl
@@ -5078,37 +4991,6 @@ theorem name_native_module_coupled {inp inp' : parse.Input} {module : U32} {nm :
     fun hWA => worldAgreesC_reframe_same hWA ht hev hctx,
     fun _ hj => by rw [hev]; exact hj⟩
 
-/-! #### `parse.views.Input.base_modules` -/
-
-/-- Exact `k`-push extension relation on `storage.Base α`, used to prove that `base_modules`'s
-error-path undo loop (`remove_last_module` × `k`) restores `identities` and `closures` verbatim. -/
-inductive BasePushed {α : Type} : storage.Base α → Nat → storage.Base α → Prop where
-  | zero {b} : BasePushed b 0 b
-  | succ {b b₁ b₂ k x} : BasePushed b k b₁ → storage.Base.push b₁ x = Result.ok b₂ →
-      BasePushed b (k + 1) b₂
-
-theorem BasePushed.pop_one {α : Type} {b b₂ b₁ : storage.Base α} {k : Nat} {x : Option α}
-    (hp : BasePushed b (k + 1) b₂) (hpop : storage.Base.pop b₂ = Result.ok (x, b₁)) :
-    BasePushed b k b₁ := by
-  cases hp with
-  | succ hp' hpush =>
-    rw [base_push_pop_eq hpush hpop]
-    exact hp'
-
-theorem BasePushed.index_mono {α : Type} {b b' : storage.Base α} {k : Nat}
-    (hp : BasePushed b k b') {i : Usize} {v : α}
-    (h : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b i = Result.ok v) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b' i = Result.ok v := by
-  induction hp with
-  | zero => exact h
-  | succ _ hpush ih => exact base_push_index_mono hpush ih
-
-theorem BasePushed.lenWF {α : Type} {b b' : storage.Base α} {k : Nat}
-    (hp : BasePushed b k b') (hwf : BaseLenWF b) : BaseLenWF b' := by
-  induction hp with
-  | zero => exact hwf
-  | succ _ hpush ih => exact (base_push_extends_and_index ih hpush).1.2.1
-
 private theorem add_module_loop_frame {imports : Slice U32} {mv : parse.views.ModuleViews}
     {module : U32} :
     ∀ (closure : alloc.vec.Vec U64) (parents : alloc.vec.Vec U32) (i : Usize) res,
@@ -5258,677 +5140,6 @@ theorem remove_last_module_views_frame {mv mv' : parse.views.ModuleViews} {m : U
       (lawfulKey_U32) hmMod q
     simpa [hne] using hgr
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hrm, ⟨cl, hb3⟩, ⟨id, hb1⟩⟩
-
-private theorem base_modules_undo_frame
-    {c₀ : storage.Base (alloc.vec.Vec U64)} {id₀ : storage.Base (Option Str)}
-    {m₀ : storage.Map U32 U32} :
-    ∀ (inp : parse.Input) (k : Usize) (inp' : parse.Input),
-      BasePushed c₀ k.val inp.views.closures →
-      BasePushed id₀ k.val inp.views.identities →
-      (∀ q v, mapGetU32 m₀ q = Result.ok (some v) → k.val ≤ q.val ∧ mapGetU32 inp.views.modules q = Result.ok (some v)) →
-      parse.views.Input.base_modules_loop0_loop0 inp k = Result.ok inp' →
-      inp' = { inp with views := inp'.views } ∧
-      inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local» ∧
-      inp'.views.minted = inp.views.minted ∧ inp'.views.copies = inp.views.copies ∧
-      inp'.views.copy_of = inp.views.copy_of ∧
-      inp'.views.partial_definitions = inp.views.partial_definitions ∧
-      inp'.views.owner = inp.views.owner ∧ inp'.views.base = inp.views.base ∧
-      inp'.views.declaration_rows = inp.views.declaration_rows ∧
-      (∀ q v, mapGetU32 m₀ q = Result.ok (some v) → mapGetU32 inp'.views.modules q = Result.ok (some v)) ∧
-      inp'.views.closures = c₀ ∧ inp'.views.identities = id₀ := by
-  partial_induct parse.views.Input.base_modules_loop0_loop0
-  intro loop ih inp k inp' hpc hpi hmod h
-  dsimp only at h
-  split at h
-  · rename_i hgt
-    obtain ⟨k1, hk1, h⟩ := bind_eq_ok h
-    simp only [lift, bind_ok] at h
-    obtain ⟨mv1, hrm, h⟩ := bind_eq_ok h
-    obtain ⟨h1, h2, h3, h4, h4c, h5, h6, h7, h8, hrmM, ⟨_, hpopC⟩, ⟨_, hpopI⟩⟩ := remove_last_module_views_frame hrm
-    have hkEq : k.val = k1.val + 1 := by
-      cases Result.ok_injective hk1
-      rw [usize_wrapping_pred_val k (by scalar_tac)]
-      have hpos : 0 < k.val := by scalar_tac
-      omega
-    have hpc1 : BasePushed c₀ k1.val mv1.closures := (hkEq ▸ hpc).pop_one hpopC
-    have hpi1 : BasePushed id₀ k1.val mv1.identities := (hkEq ▸ hpi).pop_one hpopI
-    have hmod1 : ∀ q v, mapGetU32 m₀ q = Result.ok (some v) →
-        k1.val ≤ q.val ∧ mapGetU32 mv1.modules q = Result.ok (some v) := by
-      intro q v hq
-      obtain ⟨hge, hm⟩ := hmod q v hq
-      have hne : q ≠ UScalar.cast .U32 k1 := by
-        intro heq; have hv := congrArg UScalar.val heq
-        have hcv : (UScalar.cast .U32 k1).val = k1.val % 2 ^ 32 := by
-          change (BitVec.setWidth 32 k1.bv).toNat = k1.bv.toNat % 2 ^ 32
-          rw [BitVec.toNat_setWidth]
-        have : k1.val % 2 ^ 32 ≤ k1.val := Nat.mod_le _ _
-        omega
-      exact ⟨by omega, (hrmM q hne).trans hm⟩
-    obtain ⟨heq, g1, g2, g3, g4, g4c, g5, g6, g7, g8, gMod, gc, gi⟩ :=
-      ih { inp with views := mv1 } k1 inp' hpc1 hpi1 hmod1 h
-    exact ⟨by rw [heq], g1.trans h1, g2.trans h2, g3.trans h3, g4.trans h4, g4c.trans h4c,
-      g5.trans h5, g6.trans h6, g7.trans h7, g8.trans h8, gMod, gc, gi⟩
-  · rename_i hle
-    cases Result.ok_injective h
-    have hk0 : k.val = 0 := by scalar_tac
-    rw [hk0] at hpc hpi
-    cases hpc; cases hpi
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun q v hq => (hmod q v hq).2, rfl, rfl⟩
-
-private theorem base_modules_loop_frame (modules : Slice (String × alloc.vec.Vec U32))
-    {c₀ : storage.Base (alloc.vec.Vec U64)} {id₀ : storage.Base (Option Str)}
-    {m₀ : storage.Map U32 U32} :
-    ∀ (inp : parse.Input) (k : Usize) res,
-      BasePushed c₀ k.val inp.views.closures →
-      BasePushed id₀ k.val inp.views.identities →
-      (∀ q v, mapGetU32 m₀ q = Result.ok (some v) → k.val ≤ q.val ∧ mapGetU32 inp.views.modules q = Result.ok (some v)) →
-      parse.views.Input.base_modules_loop0 modules inp k = Result.ok res →
-      let inp' := match res with | .inl (_, x) => x | .inr x => x
-      inp' = { inp with views := inp'.views } ∧
-      inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local» ∧
-      inp'.views.minted = inp.views.minted ∧ inp'.views.copies = inp.views.copies ∧
-      inp'.views.copy_of = inp.views.copy_of ∧
-      inp'.views.partial_definitions = inp.views.partial_definitions ∧
-      inp'.views.owner = inp.views.owner ∧ inp'.views.base = inp.views.base ∧
-      inp'.views.declaration_rows = inp.views.declaration_rows ∧
-      (∀ q v, mapGetU32 m₀ q = Result.ok (some v) → mapGetU32 inp'.views.modules q = Result.ok (some v)) ∧
-      (match res with
-       | .inl (_, x) => x.views.closures = c₀ ∧ x.views.identities = id₀
-       | .inr x => ∃ n, BasePushed c₀ n x.views.closures ∧ BasePushed id₀ n x.views.identities) := by
-  partial_induct parse.views.Input.base_modules_loop0
-  intro loop ih inp k res hpc hpi hmod h
-  dsimp only at h
-  split at h
-  · rename_i hlt
-    obtain ⟨⟨nm, imps⟩, _, h⟩ := bind_eq_ok h
-    simp only [lift, bind_ok] at h
-    obtain ⟨s, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r, mv1⟩, hadd, h⟩ := bind_eq_ok h
-    obtain ⟨h1, h2, h3, h4, h4c, h5, h6, h7, h8, hErrEq, hOkPush⟩ := add_module_views_frame hadd
-    cases r with
-    | Ok ord =>
-      obtain ⟨_, hModNone, hModGet, ⟨cl, hpushC⟩, ⟨id, hpushI⟩⟩ := hOkPush ord rfl
-      let k1 := k.wrapping_add 1#usize
-      have hk1v : k1.val = k.val + 1 :=
-        usize_wrapping_succ_val k (show k.val < (Slice.len modules).val from hlt)
-          (by scalar_tac)
-      have hpc1 : BasePushed c₀ k1.val mv1.closures := hk1v ▸ BasePushed.succ hpc hpushC
-      have hpi1 : BasePushed id₀ k1.val mv1.identities := hk1v ▸ BasePushed.succ hpi hpushI
-      have hmod1 : ∀ q v, mapGetU32 m₀ q = Result.ok (some v) →
-          k1.val ≤ q.val ∧ mapGetU32 mv1.modules q = Result.ok (some v) := by
-        intro q v hq
-        obtain ⟨hge, hm⟩ := hmod q v hq
-        have hne : q ≠ UScalar.cast .U32 k := by
-          intro heq; subst heq
-          have := Result.ok_injective (hm.symm.trans hModNone); cases this
-        have hqgt : k.val < q.val := by
-          by_contra hle
-          have hEqVal : q.val = k.val := by omega
-          apply hne
-          apply UScalar.eq_of_val_eq
-          have hcv : (UScalar.cast .U32 k).val = k.val % 2 ^ 32 := by
-            change (BitVec.setWidth 32 k.bv).toNat = k.bv.toNat % 2 ^ 32
-            rw [BitVec.toNat_setWidth]
-          rw [hcv]
-          have hqLt : q.val < 2 ^ 32 := q.hBounds
-          rw [Nat.mod_eq_of_lt (by omega)]
-          exact hEqVal
-        exact ⟨by omega, by rw [hModGet q]; simp only [hne, ↓reduceIte]; exact hm⟩
-      have hrec := ih { inp with views := mv1 } k1 res hpc1 hpi1 hmod1 h
-      dsimp only at hrec ⊢
-      obtain ⟨heq, g1, g2, g3, g4, g4c, g5, g6, g7, g8, gMod, gRest⟩ := hrec
-      exact ⟨by rw [heq], g1.trans h1, g2.trans h2, g3.trans h3, g4.trans h4, g4c.trans h4c,
-        g5.trans h5, g6.trans h6, g7.trans h7, g8.trans h8, gMod, gRest⟩
-    | Err e =>
-      have hmv1Eq : mv1 = inp.views := hErrEq e rfl
-      subst hmv1Eq
-      obtain ⟨inp1, hundo, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      dsimp only
-      obtain ⟨heq, g1, g2, g3, g4, g4c, g5, g6, g7, g8, gMod, gc, gi⟩ :=
-        base_modules_undo_frame inp k inp1 hpc hpi hmod hundo
-      exact ⟨heq, g1, g2, g3, g4, g4c, g5, g6, g7, g8, gMod, ⟨gc, gi⟩⟩
-  · cases Result.ok_injective h
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun q v hq => (hmod q v hq).2, ⟨k.val, hpc, hpi⟩⟩
-
-private theorem input_fields_of_views {a b : parse.Input} (h : a = { b with views := a.views }) :
-    a.t = b.t ∧ a.env = b.env ∧ a.context = b.context ∧ a.context_reset = b.context_reset ∧
-    a.generations = b.generations ∧ a.root = b.root ∧ a.transaction = b.transaction ∧
-    a.transaction_failed = b.transaction_failed ∧ a.pending = b.pending ∧
-    a.pending_batch = b.pending_batch ∧ a.stores = b.stores ∧ a.checks = b.checks ∧
-    a.jobs = b.jobs ∧ a.fingerprints = b.fingerprints := by
-  rw [h]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-private theorem input_fields_of_fp {a b : parse.Input} (h : a = { b with fingerprints := a.fingerprints }) :
-    a.t = b.t ∧ a.env = b.env ∧ a.context = b.context ∧ a.context_reset = b.context_reset ∧
-    a.generations = b.generations ∧ a.root = b.root ∧ a.views = b.views ∧
-    a.transaction = b.transaction ∧ a.transaction_failed = b.transaction_failed ∧
-    a.pending = b.pending ∧ a.pending_batch = b.pending_batch ∧ a.stores = b.stores ∧
-    a.checks = b.checks ∧ a.jobs = b.jobs := by
-  rw [h]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-private theorem base_modules_core {inp inp' : parse.Input}
-    {modules : Slice (String × alloc.vec.Vec U32)} {T : M4Target}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.views.Input.base_modules inp modules = Result.ok (r, inp')) :
-    inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.context = inp.context ∧
-    inp'.context_reset = inp.context_reset ∧
-    inp'.generations = inp.generations ∧ inp'.root = inp.root ∧
-    inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local» ∧
-    inp'.views.minted = inp.views.minted ∧ inp'.views.copies = inp.views.copies ∧
-    inp'.views.copy_of = inp.views.copy_of ∧
-    inp'.views.partial_definitions = inp.views.partial_definitions ∧
-    inp'.views.owner = inp.views.owner ∧
-    inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
-    inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧
-    (∀ q v, mapGetU32 inp.views.modules q = Result.ok (some v) →
-      mapGetU32 inp'.views.modules q = Result.ok (some v)) ∧
-    (∀ cur ow, parse.views.ModuleViews.includes inp.views cur ow = Result.ok true →
-      parse.views.ModuleViews.includes inp'.views cur ow = Result.ok true) ∧
-    (∀ cur ow, parse.views.ModuleViews.includes inp.views cur ow = Result.ok false →
-      parse.views.ModuleViews.includes inp'.views cur ow = Result.ok false) ∧
-    (ViewsMapsTotal inp → ViewsMapsTotal inp') ∧
-    (FingerprintsValidFor inp inp.fingerprints → FingerprintsValidFor inp' inp'.fingerprints) := by
-  have hRefl : inp' = inp →
-      inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.context = inp.context ∧
-      inp'.context_reset = inp.context_reset ∧
-      inp'.generations = inp.generations ∧ inp'.root = inp.root ∧
-      inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local» ∧
-      inp'.views.minted = inp.views.minted ∧ inp'.views.copies = inp.views.copies ∧
-      inp'.views.copy_of = inp.views.copy_of ∧
-      inp'.views.partial_definitions = inp.views.partial_definitions ∧
-      inp'.views.owner = inp.views.owner ∧
-      inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-      inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
-      inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧
-      (∀ q v, mapGetU32 inp.views.modules q = Result.ok (some v) →
-        mapGetU32 inp'.views.modules q = Result.ok (some v)) ∧
-      (∀ cur ow, parse.views.ModuleViews.includes inp.views cur ow = Result.ok true →
-        parse.views.ModuleViews.includes inp'.views cur ow = Result.ok true) ∧
-      (∀ cur ow, parse.views.ModuleViews.includes inp.views cur ow = Result.ok false →
-        parse.views.ModuleViews.includes inp'.views cur ow = Result.ok false) ∧
-      (ViewsMapsTotal inp → ViewsMapsTotal inp') ∧
-      (FingerprintsValidFor inp inp.fingerprints → FingerprintsValidFor inp' inp'.fingerprints) := by
-    rintro rfl
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      rfl, rfl, rfl, fun _ _ hm => hm, fun _ _ hi => hi, fun _ _ hi => hi, id, id⟩
-  unfold parse.views.Input.base_modules at h
-  obtain ⟨rdy, _, h⟩ := bind_eq_ok h
-  cases rdy with
-  | Err _ =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact hRefl rfl
-  | Ok _ =>
-    obtain ⟨len, _, h⟩ := bind_eq_ok h
-    split at h
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact hRefl rfl
-    · obtain ⟨s, hs, h⟩ := bind_eq_ok h
-      have hloop := base_modules_loop_frame modules inp 0#usize s BasePushed.zero BasePushed.zero
-        (fun _ _ hq => ⟨Nat.zero_le _, hq⟩) hs
-      cases s with
-      | inl p =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        dsimp only at hloop
-        obtain ⟨heq, h1, h2, h3, h4, h4c, h5, h6, h7, h8, hMod, hclo, hid⟩ := hloop
-        obtain ⟨ht, hev, hctx, hcr, hgen, hroot, htx, htf, hpend, hpb, hst, hchk, hjb, hfp'⟩ :=
-          input_fields_of_views heq
-        have hFpa : FingerprintsAgree inp p.2 := by
-          refine ⟨fun _ _ hx => by rw [ht]; exact hx, fun _ _ hx => by rw [ht]; exact hx,
-            fun _ _ hx => by rw [hev]; exact hx, fun n d hd => ?_⟩
-          rw [declaration_identity_congr n (congrArg env.Environment.decls hev) h8 h6 h7 hid]
-          exact hd
-        refine ⟨ht, hev, hctx, hcr, hgen, hroot, h1, h2, h3, h4, h4c, h5, h6,
-          htx, htf, hpend, hpb, hst, hchk, hjb, hMod,
-          (fun cur ow hi => by unfold parse.views.ModuleViews.includes at hi ⊢; rw [hclo]; exact hi),
-          (fun cur ow hi => by unfold parse.views.ModuleViews.includes at hi ⊢; rw [hclo]; exact hi),
-          (fun ⟨t1, t2, t3, t4, t5⟩ => ⟨by rw [h2]; exact t1, by rw [hev]; exact t2,
-            by rw [h6]; exact t3, fun cur hc => by rw [hclo]; exact t4 cur (h1.symm.trans hc),
-            by rw [hclo]; exact t5⟩),
-          fun hf => by rw [hfp']; exact hf.mono hFpa⟩
-      | inr i1 =>
-        dsimp only at hloop
-        obtain ⟨heq, h1, h2, h3, h4, h4c, h5, h6, _, _, hMod, ⟨_, hpc, _⟩⟩ := hloop
-        obtain ⟨self1, hff, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨hfeq, hfv, _, _, _, _⟩ := forget_fingerprints_coupled (T := T) hff
-        obtain ⟨ht0, hev0, hctx0, hcr0, hgen0, hroot0, htx0, htf0, hpend0, hpb0, hst0, hchk0, hjb0, _⟩ :=
-          input_fields_of_views heq
-        obtain ⟨ht1, hev1, hctx1, hcr1, hgen1, hroot1, hvwEq, htx1, htf1, hpend1, hpb1, hst1, hchk1, hjb1⟩ :=
-          input_fields_of_fp hfeq
-        have hev : self1.env = inp.env := hev1.trans hev0
-        have hIncMono : ∀ cur ow b, parse.views.ModuleViews.includes inp.views cur ow = Result.ok b →
-            parse.views.ModuleViews.includes self1.views cur ow = Result.ok b := by
-          intro cur ow b hi
-          unfold parse.views.ModuleViews.includes at hi ⊢
-          simp only [lift, bind_ok] at hi ⊢
-          obtain ⟨cl, hcl, hi⟩ := bind_eq_ok hi
-          have hcl' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index self1.views.closures
-              (UScalar.cast .Usize cur) = Result.ok cl := by
-            rw [hvwEq]; exact hpc.index_mono hcl
-          rw [hcl', bind_ok]
-          exact hi
-        refine ⟨ht1.trans ht0, hev, hctx1.trans hctx0, hcr1.trans hcr0, hgen1.trans hgen0,
-          hroot1.trans hroot0, by rw [hvwEq]; exact h1, by rw [hvwEq]; exact h2,
-          by rw [hvwEq]; exact h3, by rw [hvwEq]; exact h4, by rw [hvwEq]; exact h4c,
-          by rw [hvwEq]; exact h5, by rw [hvwEq]; exact h6, htx1.trans htx0, htf1.trans htf0,
-          hpend1.trans hpend0, hpb1.trans hpb0, hst1.trans hst0, hchk1.trans hchk0,
-          hjb1.trans hjb0,
-          (fun q v hq => by rw [hvwEq]; exact hMod q v hq),
-          (fun cur ow hi => hIncMono cur ow true hi),
-          (fun cur ow hi => hIncMono cur ow false hi),
-          (fun ⟨t1, t2, t3, t4, t5⟩ => ⟨by rw [hvwEq, h2]; exact t1,
-            by rw [hev]; exact t2,
-            by rw [hvwEq, h6]; exact t3,
-            fun cur hc => let ⟨cl, hcl⟩ := t4 cur (h1.symm.trans (by rw [hvwEq] at hc; exact hc))
-              ⟨cl, by rw [hvwEq]; exact hpc.index_mono hcl⟩,
-            by rw [hvwEq]; exact hpc.lenWF t5⟩),
-          fun _ => hfv⟩
-
-private theorem spelling_step_of_visible {inp inp' : parse.Input}
-    (hev : inp'.env = inp.env) (hloc : inp'.views.«local» = inp.views.«local»)
-    (hVisB : ∀ n b, parse.views.ModuleViews.visible inp.views n = Result.ok b →
-      parse.views.ModuleViews.visible inp'.views n = Result.ok b)
-    (text : Str) (o : Option U32)
-    (hsp : parse.views.Input.spelling inp text = Result.ok o) :
-    parse.views.Input.spelling inp' text = Result.ok o := by
-  unfold parse.views.Input.spelling at hsp ⊢
-  obtain ⟨m, hm, hsp⟩ := bind_eq_ok hsp
-  have hm' : env.Environment.impl.name_map inp'.env = Result.ok m := by rw [hev]; exact hm
-  refine (bind_of_ok hm').trans ?_
-  obtain ⟨o0, ho0, hsp⟩ := bind_eq_ok hsp
-  refine (bind_of_ok ho0).trans ?_
-  cases o0 with
-  | none => exact hsp
-  | some n =>
-    dsimp only at hsp ⊢
-    obtain ⟨vis, hvis, hsp⟩ := bind_eq_ok hsp
-    have hvis' : parse.views.Input.visible_constant inp' n = Result.ok vis := by
-      unfold parse.views.Input.visible_constant at hvis ⊢; rw [hloc]; exact hvis
-    refine (bind_of_ok hvis').trans ?_
-    by_cases hveq : vis = n
-    · subst hveq; simp only [↓reduceIte] at hsp ⊢
-      obtain ⟨m1, hm1, hsp⟩ := bind_eq_ok hsp
-      have hm1' : env.Environment.impl.decls inp'.env = Result.ok m1 := by rw [hev]; exact hm1
-      refine (bind_of_ok hm1').trans ?_
-      obtain ⟨b0, hb0, hsp⟩ := bind_eq_ok hsp
-      refine (bind_of_ok hb0).trans ?_
-      cases b0 with
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at hsp ⊢
-        exact hsp
-      | true =>
-        simp only [↓reduceIte] at hsp ⊢
-        obtain ⟨b1, hb1, hsp⟩ := bind_eq_ok hsp
-        refine (bind_of_ok (hVisB vis b1 hb1)).trans ?_
-        exact hsp
-    · simp only [hveq, ↓reduceIte] at hsp ⊢; exact hsp
-
-/-- **Headline Theorem (`parse.views.Input.base_modules` Framing — Unconditional on `.Ok` and `.Err`):**
-On `.Ok ()`, registers base modules in `views` and forgets `fingerprints`; on `.Err`, undoes every
-inserted base module (restoring `views.closures` and `views.identities` verbatim via `BasePushed`).
-Preserves `M4InputCoupled`, `M1InputCoupled`, `WorldAgreesC`, and `EnvJournaled` unconditionally on
-both `.Ok ()` and `.Err e`. -/
-theorem base_modules_coupled {inp inp' : parse.Input}
-    {modules : Slice (String × alloc.vec.Vec U32)} {T : M4Target}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.views.Input.base_modules inp modules = Result.ok (r, inp')) :
-    inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.context = inp.context ∧
-    inp'.context_reset = inp.context_reset ∧
-    inp'.generations = inp.generations ∧ inp'.root = inp.root ∧
-    inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local» ∧
-    inp'.views.minted = inp.views.minted ∧ inp'.views.copies = inp.views.copies ∧
-    inp'.views.partial_definitions = inp.views.partial_definitions ∧
-    inp'.views.owner = inp.views.owner ∧
-    inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧
-    inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧
-    (M4InputCoupled inp T → M4InputCoupled inp' T) ∧
-    (M1InputCoupled inp T.base → M1InputCoupled inp' T.base) ∧
-    (∀ {hE : EnvWF T.base.E},
-      WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
-        (T.toLogicalWorld inp hE) →
-      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
-        (T.toLogicalWorld inp' hE)) ∧
-    (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp'.env snaps) := by
-  obtain ⟨ht, hev, hctx, hcr, hgen, hroot, hcur, hloc, hmint, hcop, hcopOf, hpdef, how,
-    htx, htf, hpend, hpb, hst, hchk, hjb, hModMono, hIncMono, hIncMonoF, hTotStep, hFpPres⟩ :=
-    base_modules_core (T := T) h
-  have hVisB : ∀ n b, parse.views.ModuleViews.visible inp.views n = Result.ok b →
-      parse.views.ModuleViews.visible inp'.views n = Result.ok b := fun n b hv => by
-    unfold parse.views.ModuleViews.visible at hv ⊢
-    rw [hcur]
-    cases hc : inp.views.current with
-    | none => simp [hc] at hv ⊢; exact hv
-    | some cur =>
-      simp only [hc] at hv ⊢
-      rw [how]
-      obtain ⟨o, ho, hv⟩ := bind_eq_ok hv
-      rw [ho, bind_ok]
-      cases o with
-      | none => exact hv
-      | some ow =>
-        cases b with
-        | true => exact hIncMono cur ow hv
-        | false => exact hIncMonoF cur ow hv
-  have hVis : ∀ n, ViewVisible inp n → ViewVisible inp' n := fun n hv => hVisB n true hv
-  refine ⟨ht, hev, hctx, hcr, hgen, hroot, hcur, hloc, hmint, hcop, hpdef, how,
-    htx, htf, hpb, hst, hchk, hjb,
-    fun hC => m4_coupled_reframe hC hroot ht hev hctx hgen
-      (fun c hc => ⟨hc.1, by rw [hgen]; exact hc.2.1,
-        fun h0 => (hc.2.2.1 (by rw [← hcr]; exact h0)).trans hctx.symm,
-        fun h0 => let ⟨hsp, hnew⟩ := hc.2.2.2 (by rw [← hcr]; exact h0)
-          ⟨fun i t ht => let ⟨o, ho, hso⟩ := hsp i t ht; ⟨o, ho, spelling_step_of_visible hev hloc hVisB t o hso⟩, hnew⟩⟩)
-      htf hcur hloc hmint hcop hcopOf hpdef hVis (fun _ _ ho => by rw [how]; exact ho) hTotStep
-      (fun _ _ cur ow modIdx _ ho hi hm => ⟨by rw [how]; exact ho, hIncMono cur ow hi, hModMono modIdx ow hm⟩)
-      hFpPres hpend hpb hst hchk hjb,
-    fun hC1 => by
-      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwC, hvwL,
-        htf0, hpb0, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩ := hC1
-      exact ⟨rows, by rw [ht]; exact hok, by rw [ht]; exact hlw, by rw [ht]; exact hinst,
-        by rw [hev]; exact hnt, by rw [ht, hev, hctx]; exact hE,
-        by rw [hctx]; exact hlive, by rw [hctx, hgen]; exact hgenLe,
-        by rw [hev, hctx]; exact hknOK, by rw [hcur]; exact hvwC, by rw [hloc]; exact hvwL,
-        by rw [htf]; exact htf0, by rw [hpb]; exact hpb0,
-        fun s hs => by
-          rw [hst] at hs
-          rcases hStores s hs with hN | ⟨ctx, G, a1, a2, a3, a4, a5, a6, a7, a8, a9⟩
-          · exact Or.inl hN
-          · exact Or.inr ⟨ctx, G, a1, a2, by rw [hgen]; exact a3, by rw [hctx]; exact a4,
-              by rw [hjb]; exact a5, by rw [hev]; exact a6, by rw [ht, hev]; exact a7,
-              by rw [ht, hev]; exact a8, a9⟩,
-        by rw [hchk]; exact hChkInv,
-        fun job hj => by
-          rw [hjb] at hj
-          obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := hJobsInv job hj
-          exact ⟨a1, a2, a3, a4, by rw [hgen]; exact a5, by rw [hctx]; exact a6,
-            by rw [hev]; exact a7, by rw [ht, hev]; exact a8⟩,
-        by rw [hjb]; exact hJobsUniq,
-        fun n d hr hu hp => by rw [hjb]; exact hCov n d hr hu hp⟩,
-    fun hWA => worldAgreesC_reframe_same hWA ht hev hctx,
-    fun _ hj => by rw [hev]; exact hj⟩
-
-/-! #### `parse.views.Input.base_owner` -/
-
-/-- Assigning a base owner ordinal `< views.base` to an unowned name `n` preserves
-`declaration_identity` for EVERY name `m` (both `owner = none` and `owner = some o < views.base`
-fall through to `Local 0`). -/
-private theorem declaration_identity_base_owner_inv {inp : parse.Input} {n o1 : U32}
-    {m1 : storage.Map U32 U32}
-    (hlt : (UScalar.cast .Usize o1).val < inp.views.base.val)
-    (hnone : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
-      inp.views.owner n = Result.ok none)
-    (hins : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 inp.views.owner n o1 = Result.ok m1)
-    {inp' : parse.Input}
-    (hd : inp'.env.decls = inp.env.decls)
-    (hdr : inp'.views.declaration_rows = inp.views.declaration_rows)
-    (how : inp'.views.owner = m1)
-    (hba : inp'.views.base = inp.views.base)
-    (hid : inp'.views.identities = inp.views.identities)
-    (q : U32) :
-    parse.views.Input.declaration_identity inp' q = parse.views.Input.declaration_identity inp q := by
-  have hget := map_get_insert U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash (B := core.borrow.Borrow.Blanket U32) (f := id)
-    core.clone.CloneU32 lawfulEq_U32 (fun _ => rfl) lawfulEq_U32 hins q
-  unfold parse.views.Input.declaration_identity env.Environment.impl.decls
-  rw [hd, hdr, how, hba, hid, hget]
-  by_cases hq : q = n
-  · subst hq
-    simp only [id, ↓reduceIte, hnone]
-    congr 1; funext o
-    cases o with
-    | some _ => rfl
-    | none =>
-      have hgeFalse : ¬ ((UScalar.cast .Usize o1) >= inp.views.base) := by
-        simp only [ge_iff_le, not_le]
-        exact hlt
-      simp only [lift, bind_ok, hgeFalse, ↓reduceIte]
-  · simp [hq]
-
-private theorem base_owner_core {inp inp' : parse.Input} {n module : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.views.Input.base_owner inp n module = Result.ok (r, inp')) :
-    inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.context = inp.context ∧
-    (inp'.context_reset = false → inp.context_reset = false) ∧
-    inp'.generations = inp.generations ∧ inp'.root = inp.root ∧
-    inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local» ∧
-    inp'.views.minted = inp.views.minted ∧ inp'.views.copies = inp.views.copies ∧
-    inp'.views.copy_of = inp.views.copy_of ∧ inp'.views.modules = inp.views.modules ∧
-    inp'.views.closures = inp.views.closures ∧
-    inp'.views.partial_definitions = inp.views.partial_definitions ∧
-    inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
-    inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧
-    inp'.fingerprints = inp.fingerprints ∧
-    (∀ q, parse.views.Input.declaration_identity inp' q = parse.views.Input.declaration_identity inp q) ∧
-    (∀ q o, mapGetU32 inp.views.owner q = Result.ok (some o) →
-      mapGetU32 inp'.views.owner q = Result.ok (some o)) ∧
-    ((∀ q, ∃ o, mapGetU32 inp.views.owner q = Result.ok o) →
-      ∀ q, ∃ o, mapGetU32 inp'.views.owner q = Result.ok o) ∧
-    ((inp.views.current = none ∨ ∀ cur o, inp.views.current = some cur →
-        mapGetU32 inp.views.modules module = Result.ok (some o) →
-        parse.views.ModuleViews.includes inp.views cur o = Result.ok true) →
-      ∀ q, parse.views.ModuleViews.visible inp'.views q = parse.views.ModuleViews.visible inp.views q) := by
-  have hRefl : inp' = inp →
-      inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.context = inp.context ∧
-      (inp'.context_reset = false → inp.context_reset = false) ∧
-      inp'.generations = inp.generations ∧ inp'.root = inp.root ∧
-      inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local» ∧
-      inp'.views.minted = inp.views.minted ∧ inp'.views.copies = inp.views.copies ∧
-      inp'.views.copy_of = inp.views.copy_of ∧ inp'.views.modules = inp.views.modules ∧
-      inp'.views.closures = inp.views.closures ∧
-      inp'.views.partial_definitions = inp.views.partial_definitions ∧
-      inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-      inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
-      inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧
-      inp'.fingerprints = inp.fingerprints ∧
-      (∀ q, parse.views.Input.declaration_identity inp' q = parse.views.Input.declaration_identity inp q) ∧
-      (∀ q o, mapGetU32 inp.views.owner q = Result.ok (some o) →
-        mapGetU32 inp'.views.owner q = Result.ok (some o)) ∧
-      ((∀ q, ∃ o, mapGetU32 inp.views.owner q = Result.ok o) →
-        ∀ q, ∃ o, mapGetU32 inp'.views.owner q = Result.ok o) ∧
-      ((inp.views.current = none ∨ ∀ cur o, inp.views.current = some cur →
-          mapGetU32 inp.views.modules module = Result.ok (some o) →
-          parse.views.ModuleViews.includes inp.views cur o = Result.ok true) →
-        ∀ q, parse.views.ModuleViews.visible inp'.views q = parse.views.ModuleViews.visible inp.views q) := by
-    rintro rfl
-    exact ⟨rfl, rfl, rfl, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      rfl, rfl, rfl, rfl, fun _ => rfl, fun _ _ ho => ho, id, fun _ _ => rfl⟩
-  unfold parse.views.Input.base_owner at h
-  obtain ⟨rdy, _, h⟩ := bind_eq_ok h
-  cases rdy with
-  | Err _ =>
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact hRefl rfl
-  | Ok _ =>
-    obtain ⟨o, hoMod, h⟩ := bind_eq_ok h
-    cases o with
-    | none =>
-      iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact hRefl rfl
-    | some o1 =>
-      simp only [lift, bind_ok] at h
-      split at h
-      · rename_i hlt
-        obtain ⟨o2, ho2, h2⟩ := bind_eq_ok h
-        cases o2 with
-        | none =>
-          obtain ⟨_, _, h2⟩ := bind_eq_ok h2
-          obtain ⟨b, _, h2⟩ := bind_eq_ok h2
-          cases b with
-          | true =>
-            obtain ⟨m1, hins, h2⟩ := bind_eq_ok h2
-            obtain ⟨s1, hcd, h2⟩ := bind_eq_ok h2
-            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-            unfold parse.Input.clear_dependencies at hcd
-            obtain ⟨dep, _, hcd⟩ := bind_eq_ok hcd
-            obtain ⟨dgOw, _, hcd⟩ := bind_eq_ok hcd
-            cases Result.ok_injective hcd
-            let inp1 : parse.Input :=
-              { { { inp with views := { inp.views with owner := m1 } } with
-                  dep_graph := { inp.dep_graph with owner := dgOw }, dependencies := dep,
-                  string_package := false } with
-                context_reset := true }
-            have hdi_q : ∀ q, parse.views.Input.declaration_identity inp1 q =
-                parse.views.Input.declaration_identity inp q := fun q =>
-              declaration_identity_base_owner_inv (inp' := inp1) hlt ho2 hins rfl rfl rfl rfl rfl q
-            have hgetM1 : ∀ q, mapGetU32 m1 q = if q = n then Result.ok (some o1) else mapGetU32 inp.views.owner q :=
-              fun q => by
-                unfold mapGetU32
-                have hg := map_get_insert U32.Insts.CoreHashHash core.cmp.EqU32
-                  U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-                  U32.Insts.Leap_kernelStorageStableHash (B := core.borrow.Borrow.Blanket U32) (f := id)
-                  core.clone.CloneU32 lawfulEq_U32 (fun _ => rfl) lawfulEq_U32 hins q
-                simpa using hg
-            have hOwKeep : ∀ q o, mapGetU32 inp.views.owner q = Result.ok (some o) →
-                mapGetU32 m1 q = Result.ok (some o) := by
-              intro q o hqo
-              have hqNe : q ≠ n := by
-                intro hqn; subst hqn
-                have := Result.ok_injective (hqo.symm.trans ho2); cases this
-              rw [hgetM1 q]; simp only [hqNe, ↓reduceIte]; exact hqo
-            have hVisEq :
-                (inp.views.current = none ∨ ∀ cur o, inp.views.current = some cur →
-                  mapGetU32 inp.views.modules module = Result.ok (some o) →
-                  parse.views.ModuleViews.includes inp.views cur o = Result.ok true) →
-                ∀ q, parse.views.ModuleViews.visible { inp.views with owner := m1 } q =
-                  parse.views.ModuleViews.visible inp.views q := by
-              intro hCv q
-              unfold parse.views.ModuleViews.visible
-              dsimp only
-              cases hcur : inp.views.current with
-              | none => rfl
-              | some cur =>
-                change Std.bind (mapGetU32 m1 q) _ = Std.bind (mapGetU32 inp.views.owner q) _
-                rw [hgetM1 q]
-                by_cases hqn : q = n
-                · subst hqn
-                  simp only [↓reduceIte, ho2, bind_ok]
-                  rcases hCv with hNone | hInc
-                  · rw [hcur] at hNone; cases hNone
-                  · exact hInc cur o1 hcur hoMod
-                · simp only [hqn, ↓reduceIte]
-                  congr 1
-            have hOwTot : (∀ q, ∃ o, mapGetU32 inp.views.owner q = Result.ok o) →
-                ∀ q, ∃ o, mapGetU32 m1 q = Result.ok o := by
-              intro hT q
-              rw [hgetM1 q]
-              by_cases hqn : q = n
-              · exact ⟨some o1, by simp [hqn]⟩
-              · simp only [hqn, ↓reduceIte]; exact hT q
-            exact ⟨rfl, rfl, rfl, (fun h0 => by cases h0), rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-              rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hdi_q, hOwKeep, hOwTot, hVisEq⟩
-          | false =>
-            iterate 7 obtain ⟨_, _, h2⟩ := bind_eq_ok h2
-            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-            exact hRefl rfl
-        | some owner =>
-          dsimp only at h2
-          split at h2
-          · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-            exact hRefl rfl
-          · iterate 7 obtain ⟨_, _, h2⟩ := bind_eq_ok h2
-            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-            exact hRefl rfl
-      · iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact hRefl rfl
-
-/-- **Headline Theorem (`parse.views.Input.base_owner` Framing):**
-Assigns a base module owner `< views.base`, clears `dependencies`, and sets `context_reset := true`,
-leaving `declaration_identity` invariant for EVERY name and preserving `M4InputCoupled` (whenever
-outside a view or the assigned base module is visible in the active view), `M1InputCoupled`,
-`WorldAgreesC`, and `EnvJournaled`. -/
-theorem base_owner_coupled {inp inp' : parse.Input} {n module : U32} {T : M4Target}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.views.Input.base_owner inp n module = Result.ok (r, inp')) :
-    inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.context = inp.context ∧
-    inp'.generations = inp.generations ∧ inp'.root = inp.root ∧
-    inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local» ∧
-    inp'.views.minted = inp.views.minted ∧ inp'.views.copies = inp.views.copies ∧
-    inp'.views.closures = inp.views.closures ∧
-    inp'.views.partial_definitions = inp.views.partial_definitions ∧
-    inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧
-    inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧ inp'.fingerprints = inp.fingerprints ∧
-    (∀ q, parse.views.Input.declaration_identity inp' q = parse.views.Input.declaration_identity inp q) ∧
-    ((inp.views.current = none ∨ ∀ cur o, inp.views.current = some cur →
-        mapGetU32 inp.views.modules module = Result.ok (some o) →
-        parse.views.ModuleViews.includes inp.views cur o = Result.ok true) →
-      (inp.context_reset = false → ContextSynced inp) →
-      M4InputCoupled inp T → M4InputCoupled inp' T) ∧
-    (M1InputCoupled inp T.base → M1InputCoupled inp' T.base) ∧
-    (∀ {hE : EnvWF T.base.E},
-      WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
-        (T.toLogicalWorld inp hE) →
-      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
-        (T.toLogicalWorld inp' hE)) ∧
-    (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp'.env snaps) := by
-  obtain ⟨ht, hev, hctx, hcr, hgen, hroot, hcur, hloc, hmint, hcop, hcopOf, hmod, hclo, hpdef,
-    htx, htf, hpend, hpb, hst, hchk, hjb, hfp, hdi, hOwKeep, hOwTot, hVisEq⟩ := base_owner_core h
-  have hFpa : FingerprintsAgree inp inp' :=
-    ⟨fun _ _ hx => by rw [ht]; exact hx, fun _ _ hx => by rw [ht]; exact hx,
-     fun _ _ hx => by rw [hev]; exact hx, fun q d hd => by rw [hdi q]; exact hd⟩
-  refine ⟨ht, hev, hctx, hgen, hroot, hcur, hloc, hmint, hcop, hclo, hpdef,
-    htx, htf, hpb, hst, hchk, hjb, hfp, hdi,
-    fun hCv hSync hC => m4_coupled_reframe hC hroot ht hev hctx hgen
-      (fun c hc => ⟨hc.1, by rw [hgen]; exact hc.2.1,
-        fun h0 => (hc.2.2.1 (hcr h0)).trans hctx.symm,
-        fun _ => by
-          have hVisB : ∀ q b, parse.views.ModuleViews.visible inp.views q = Result.ok b →
-              parse.views.ModuleViews.visible inp'.views q = Result.ok b :=
-            fun q _ hq => (hVisEq hCv q).trans hq
-          cases hcr0 : inp.context_reset with
-          | true =>
-            obtain ⟨hsp, hnew⟩ := hc.2.2.2 hcr0
-            exact ⟨fun i t ht => let ⟨o, ho, hso⟩ := hsp i t ht
-              ⟨o, ho, spelling_step_of_visible hev hloc hVisB t o hso⟩, hnew⟩
-          | false =>
-            have hcEq : c = inp.context := hc.2.2.1 hcr0
-            subst hcEq
-            obtain ⟨hsp, hnew⟩ := hSync hcr0
-            exact ⟨fun i t ht => let ⟨o, ho, hso⟩ := hsp i t ht
-              ⟨o, ho, spelling_step_of_visible hev hloc hVisB t o hso⟩, hnew⟩⟩)
-      htf hcur hloc hmint hcop hcopOf hpdef
-      (fun q hv => by unfold ViewVisible at hv ⊢; rw [hVisEq hCv q]; exact hv) hOwKeep
-      (fun ⟨t1, t2, t3, t4, t5⟩ => ⟨by rw [hloc]; exact t1, by rw [hev]; exact t2,
-        hOwTot t3, fun cur hc => by rw [hclo]; exact t4 cur (hcur.symm.trans hc),
-        by rw [hclo]; exact t5⟩)
-      (fun orig _ cur ow modIdx _ ho hi hm => ⟨hOwKeep orig.name ow ho, by
-        unfold parse.views.ModuleViews.includes at hi ⊢; rw [hclo]; exact hi, by rw [hmod]; exact hm⟩)
-      (fun hf => by rw [hfp]; exact hf.mono hFpa) hpend hpb hst hchk hjb,
-    fun hC1 => by
-      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwC, hvwL,
-        htf0, hpb0, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩ := hC1
-      exact ⟨rows, by rw [ht]; exact hok, by rw [ht]; exact hlw, by rw [ht]; exact hinst,
-        by rw [hev]; exact hnt, by rw [ht, hev, hctx]; exact hE,
-        by rw [hctx]; exact hlive, by rw [hctx, hgen]; exact hgenLe,
-        by rw [hev, hctx]; exact hknOK, by rw [hcur]; exact hvwC, by rw [hloc]; exact hvwL,
-        by rw [htf]; exact htf0, by rw [hpb]; exact hpb0,
-        fun s hs => by
-          rw [hst] at hs
-          rcases hStores s hs with hN | ⟨ctx, G, a1, a2, a3, a4, a5, a6, a7, a8, a9⟩
-          · exact Or.inl hN
-          · exact Or.inr ⟨ctx, G, a1, a2, by rw [hgen]; exact a3, by rw [hctx]; exact a4,
-              by rw [hjb]; exact a5, by rw [hev]; exact a6, by rw [ht, hev]; exact a7,
-              by rw [ht, hev]; exact a8, a9⟩,
-        by rw [hchk]; exact hChkInv,
-        fun job hj => by
-          rw [hjb] at hj
-          obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := hJobsInv job hj
-          exact ⟨a1, a2, a3, a4, by rw [hgen]; exact a5, by rw [hctx]; exact a6,
-            by rw [hev]; exact a7, by rw [ht, hev]; exact a8⟩,
-        by rw [hjb]; exact hJobsUniq,
-        fun n d hr hu hp => by rw [hjb]; exact hCov n d hr hu hp⟩,
-    fun hWA => worldAgreesC_reframe_same hWA ht hev hctx,
-    fun _ hj => by rw [hev]; exact hj⟩
 
 /-! #### Name-interning helper and `display_name` / `declaration_name` framing -/
 
@@ -6892,8 +6103,6 @@ theorem declaration_name_coupled {inp inp' : parse.Input} {n m : U32}
 #print axioms release_checking_memory_coupled_mapped
 #print axioms fingerprint_of_coupled
 #print axioms name_native_module_coupled
-#print axioms base_modules_coupled
-#print axioms base_owner_coupled
 #print axioms display_name_coupled
 #print axioms view_declaration_name_coupled
 #print axioms declaration_name_coupled

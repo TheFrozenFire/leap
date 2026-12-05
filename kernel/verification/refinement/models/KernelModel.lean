@@ -8,3 +8,4 @@ public import KernelModel.Std
 public import KernelModel.Collections
 public import KernelModel.HashExternal
 public import KernelModel.StdExtra
+public import KernelModel.Packed

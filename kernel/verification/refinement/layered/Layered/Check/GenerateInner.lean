@@ -1,5 +1,6 @@
 import Layered.Check.RecursorDeclarations
 import Layered.Check.EnvOps
+import Layered.Check.PackageVerdicts
 
 /-!
 # Generating a Block (`inductive.rs`: `generate_inner`)
@@ -320,12 +321,11 @@ def piDoms : RawTerm → List RawTerm
 
 /-- `inductive::has_recursive_binder` loop (`inductive.rs:1187-1195`): a walk that finds no
 occurrence of `names` certifies that no leading Π domain has one. -/
-theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment)
-    (ctx : synthetic.Context) :
-    ∀ ty, inductive.has_recursive_binder_loop names t ev ctx ty = ok false → InMemoryArenaWF t.scope.nodes →
+theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment) :
+    ∀ ty, inductive.has_recursive_binder_loop names t ev ty = ok false → InMemoryArenaWF t.scope.nodes →
       ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) ty raw → ∀ a ∈ piDoms raw,
-        ¬ Occ names.val (inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
+        ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
   partial_induct inductive.has_recursive_binder_loop
   intro loop ih ty h hw raw hr a ha
   obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
@@ -355,12 +355,11 @@ theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev
         | (simp [piDoms] at ha)
 
 /-- `inductive::has_recursive_ctor` loop (`inductive.rs:1179-1186`). -/
-theorem has_recursive_ctor_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment)
-    (ctx : synthetic.Context) :
-    ∀ iter, inductive.has_recursive_ctor_loop names iter t ev ctx = ok false → InMemoryArenaWF t.scope.nodes →
+theorem has_recursive_ctor_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment) :
+    ∀ iter, inductive.has_recursive_ctor_loop names iter t ev = ok false → InMemoryArenaWF t.scope.nodes →
       ∀ c ∈ sliceRest iter, ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) c.d.ty raw → ∀ a ∈ piDoms raw,
-        ¬ Occ names.val (inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
+        ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
   partial_induct inductive.has_recursive_ctor_loop
   intro loop ih iter h hw c hc raw hr a ha
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -385,23 +384,23 @@ theorem has_recursive_ctor_loop_false (names : Slice U32) (t : term.Terms) (ev :
         simp at ho1
         subst ho1
         rcases List.mem_cons.mp hc with rfl | hc
-        · exact has_recursive_binder_loop_false names t ev ctx _ hb hw raw hr a ha
+        · exact has_recursive_binder_loop_false names t ev _ hb hw raw hr a ha
         · exact ih iter1 h hw c (by rw [hrest]; exact hc) raw hr a ha
 
 /-- `inductive::has_recursive_ctor` (`inductive.rs:1179-1186`): when it reports no recursive
 constructor, no leading Π domain of any constructor type has an occurrence of `names`. -/
-theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
     {ctors : Slice inductive.Ctor} {names : Slice U32} (hw : InMemoryArenaWF t.scope.nodes)
-    (h : inductive.has_recursive_ctor t ev ctx ctors names = ok false) :
+    (h : inductive.has_recursive_ctor t ev ctors names = ok false) :
     ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) c.d.ty raw → ∀ a ∈ piDoms raw,
-      ¬ Occ names.val (inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
+      ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
   unfold inductive.has_recursive_ctor at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
   intro c hc
-  exact has_recursive_ctor_loop_false names t ev ctx _ h hw c (by simpa [sliceRest] using hc)
+  exact has_recursive_ctor_loop_false names t ev _ h hw c (by simpa [sliceRest] using hc)
 
 #print axioms has_recursive_ctor_false
 
@@ -1405,7 +1404,9 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
     (hrows : ∀ d ∈ recs.val, RowOK t inp.env d) :
     inp'.t = inp.t ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
-      nbe.Store.Insts.CoreDefaultDefault.default = ok inp'.checks ∧
+      (∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
+        inp'.checks = { fresh with native := inp.checks.native, verdict_known := inp.checks.verdict_known }) ∧
+      (∀ W ev, NativeOK W ⟨inp'.checks, ev⟩ → StoreInv W Ghost.init inp'.checks ev) ∧
       EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
       inp' = { inp with env := inp'.env, checks := inp'.checks } := by
   unfold inductive.install_rules at h
@@ -1416,7 +1417,10 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hres, hn, hm, hk, hi, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
-  exact ⟨by rw [hres], hn, hm, hk, hi, hst, by simpa [sliceRest] using hE2, by rw [hres]⟩
+  have hchecks : inp1.checks = inp.checks := by rw [hres]
+  rw [hchecks] at hst
+  obtain ⟨fields, guarded⟩ := reset_keeping_verdicts_spec hst
+  exact ⟨by rw [hres], hn, hm, hk, hi, fields, guarded, by simpa [sliceRest] using hE2, by rw [hres]⟩
 
 theorem declare_loop_frame :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)

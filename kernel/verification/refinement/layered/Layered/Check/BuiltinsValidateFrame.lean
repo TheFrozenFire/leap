@@ -2427,21 +2427,12 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     obtain ⟨hn4, hb4⟩ := hNamedP _ _ _ h4
     obtain ⟨d2, o2⟩ := ih2 hLoc ⟨hb4, o1⟩
     exact ⟨.strCtor (hNodeDown he h1) d1 (hStrWrapDown _ h3) hn4 d2, o2⟩
-  | stringIO h1 h2 =>
-    intro _ _; obtain ⟨hn2, hb2⟩ := hNamedP _ _ _ h2; exact ⟨.stringIO (hKnownP _ _ h1) hn2, hb2⟩
+  | stringIO h1 h2 h3 =>
+    intro _ he; obtain ⟨hn2, hb2⟩ := hNamedP _ _ _ h2
+    exact ⟨.stringIO (hKnownP _ _ h1) hn2 (hStrSchemaDown _ he h3), hb2⟩
   | stringFullSchema h1 h2 h3 =>
     intro _ he; obtain ⟨hn2, hb2⟩ := hNamedP _ _ _ h2
     exact ⟨.stringFullSchema (hKnownP _ _ h1) hn2 (hStrSchemaDown _ he h3), hb2⟩
-  | stringFull h1 h2 h3 h4 h5 h6 _ h8 h9 _ _ h12 h13 ih1 ih2 ih3 ih4 ih5 =>
-    intro hLoc he
-    obtain ⟨hn3, hb3⟩ := hNamedP _ _ _ h3
-    obtain ⟨hn9, hb9⟩ := hNamedP _ _ _ h9
-    obtain ⟨d1, o1⟩ := ih1 hLoc trivial
-    obtain ⟨d2, o2⟩ := ih2 hLoc ⟨hb9, o1⟩
-    obtain ⟨d3, o3⟩ := ih3 hLoc o2
-    exact ⟨.stringFull (hNodeDown he h1) (hKnownP _ _ h2) hn3 h4 h5 h6
-      d1 (hKnownP _ _ h8) hn9 d2 d3
-      (fun ht => (ih4 ht hLoc ⟨o3, hb3⟩).1) (fun hf => (ih5 hf hLoc ⟨hb3, o3⟩).1), hb3⟩
   | asNatLit _ ih => intro hLoc hv; exact ⟨.asNatLit (ih hLoc hv).1, trivial⟩
   | asNatZero _ h2 ih => intro hLoc hv; exact ⟨.asNatZero (ih hLoc hv).1 (hResSafeP _ _ h2), trivial⟩
   | asNatSucc _ h2 _ ih1 ih2 =>

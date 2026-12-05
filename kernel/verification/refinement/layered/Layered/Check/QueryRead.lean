@@ -106,7 +106,7 @@ theorem with_safety_d {t : term.Terms} {ev : env.Environment} {s : nbe.Store} {p
   obtain ⟨store1, -, h0⟩ := bind_eq_ok h
   obtain ⟨en, hnew, h0⟩ := bind_eq_ok h0
   cases Result.ok_injective h0
-  exact (engine_new_fields hnew).2.2.2.2.2.2.2
+  exact (engine_new_fields hnew).2.2.2.2.2.2.2.1
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- `Input::whnf_under` with no binders to open (`parse/query.rs:14-24`): after its flush, over a flushed

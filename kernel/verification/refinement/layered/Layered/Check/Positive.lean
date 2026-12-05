@@ -222,9 +222,9 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
         PosState c ck' rows ∧
         PosOutcome c ck' rows
           (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
-            (inductive.literal_has_occ ev cx (Array.to_slice term.NAT_LITERAL_NAMES)
+            (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref names) = ok true)
-            (inductive.literal_has_occ ev cx (Array.to_slice term.STRING_LITERAL_NAMES)
+            (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES)
               (alloc.vec.Vec.deref names) = ok true) a)
           (fun a => ∀ x ∈ earlier.val, ∀ i, arenaCell nodes0 x.val = some (.Free i) → ¬ FreeIn i a)
           inds params levels e raw xs o := by
@@ -257,7 +257,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
         | Err _ => simp [core.result.Result.is_ok] at hbb
         | Ok u =>
           have havoid := has_occ_false hok.terms.nodesWF hr hocc
-          rw [hev, hcx] at havoid
+          rw [hev] at havoid
           have hind := independent_sound hok.terms hr hri
           refine ⟨⟨G, QuotePost.refl hinv ho, hmeta⟩, ⟨hok, hlw, hinst, by rw [hev, hcx]; exact hE, ArenaExtends.refl _,
             ArenaExtends.refl _, rfl, rfl,
@@ -376,7 +376,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
               have hl13 : ArenaExtends ck1.en.t.u.levels t3.u.levels := by rw [hu3]; exact ArenaExtends.refl _
               have hE3 : EnvOK t3 ev cx rows := hE1.grow hx13 hlw1.mem hlw3.mem hl13
               have havoidA := has_occ_false hok1.terms.nodesWF hra hb1
-              rw [henv1, hctx1, hev, hcx] at havoidA
+              rw [henv1, hev] at havoidA
               have hindA := independent_sound hok1.terms hra hri
               have hinv3 : Inv (engineWorld ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en) G2 Δ
                     ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
@@ -468,7 +468,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
             have hind' := independent_sound hok1.terms hr1 hri
             have hnsEq : ns = alloc.vec.Vec.deref names :=
               Slice.ext _ _ (by rw [hns]; simp [alloc.vec.Vec.deref, hnames])
-            rw [hnsEq, henv1, hctx1, hev, hcx] at havoid
+            rw [hnsEq, henv1, hev] at havoid
             refine ⟨⟨G, hq1.1, hq1.2⟩, ⟨hok1, hlw1, hinst1, by rw [henv1, hctx1, hev, hcx]; exact hE1,
               hx1, hl1, henv1, hctx1, hkn1, fun hg => hg.of_eq hgad1 hx1 hl1,
               [], by rw [hloc1]; simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp), fun hn => by simp at hn,
@@ -493,9 +493,9 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
     PosState ck ck' rows ∧ ∃ names : alloc.vec.Vec U32, names.val = inds.val.map (·.d.name) ∧
       PosOutcome ck ck' rows
         (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
-          (inductive.literal_has_occ ck.en.env ck.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
+          (inductive.literal_has_occ ck.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true)
-          (inductive.literal_has_occ ck.en.env ck.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
+          (inductive.literal_has_occ ck.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true) a)
         (fun a => ∀ x ∈ earlier.val, ∀ i, arenaCell ck.en.t.scope.nodes x.val = some (.Free i) → ¬ FreeIn i a)
         inds params levels e raw xs o := by

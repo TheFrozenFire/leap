@@ -42,15 +42,6 @@ def NodeClean (names : List U32) (natClean strClean : Prop) : expr_ast.Node → 
   | .Str _ => strClean
   | _ => True
 
-/-- The handles a node points to. -/
-def nodeChildren : expr_ast.Node → List U32
-  | .App a b => [a, b]
-  | .Lam a b => [a, b]
-  | .Pi a b => [a, b]
-  | .Let a b c => [a, b, c]
-  | .Proj _ _ a => [a]
-  | _ => []
-
 /-- A set of clean nodes closed under children. -/
 def ClosedClean (N : Nat → Option expr_ast.Node) (clean : expr_ast.Node → Prop) (F : U32 → Prop) : Prop :=
   ∀ x, F x → ∃ n, N x.val = some n ∧ clean n ∧ ∀ c ∈ nodeChildren n, F c
@@ -120,9 +111,9 @@ theorem contains_val {names : Slice U32} {x : U32} {b : Bool}
   rw [Leap.Refinement.Levels.slice_contains_u32_spec] at h
   exact (Result.ok_injective h).symm
 
-private theorem literal_seen {ev : env.Environment} {ctx : synthetic.Context} {lits : Slice Str}
-    {names : Slice U32} {b : Bool} (h : inductive.literal_has_occ ev ctx lits names = ok b) :
-    (inductive.literal_has_occ ev ctx lits names = ok true ↔ b = true) := by
+private theorem literal_seen {ev : env.Environment} {lits : Slice Str}
+    {names : Slice U32} {b : Bool} (h : inductive.literal_has_occ ev lits names = ok b) :
+    (inductive.literal_has_occ ev lits names = ok true ↔ b = true) := by
   rw [h]
   exact ⟨fun e => (Result.ok_injective e), fun e => by rw [e]⟩
 
@@ -145,18 +136,18 @@ theorem vec_pop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
     simp
 
 private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} (hw : InMemoryArenaWF t.scope.nodes) :
+    (hw : InMemoryArenaWF t.scope.nodes) :
     ∀ (todo : alloc.vec.Vec U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) (r : Bool),
-      inductive.has_occ_loop names todo t ev ctx seen = ok r → r = false →
+      inductive.has_occ_loop names todo t ev seen = ok r → r = false →
       WalkOK (arenaCell t.scope.nodes) (NodeClean names.val
-        (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-        (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
+        (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+        (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
         seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
         ClosedClean (arenaCell t.scope.nodes) (NodeClean names.val
-          (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F := by
+          (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F := by
   partial_induct inductive.has_occ_loop
   intro loop ih todo seen r h hr hinv
   beta_reduce at h
@@ -173,13 +164,13 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
   have he1 : SetMem seen1 e := (hmem e).mpr (.inl rfl)
   have finish : ∀ (todo2 : alloc.vec.Vec U32), loop todo2 seen1 = ok r →
       WalkOK (arenaCell t.scope.nodes) (NodeClean names.val
-        (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-        (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
+        (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+        (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
         seen1 todo2.val → (∀ x ∈ todo1.val, x ∈ todo2.val) →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
         ClosedClean (arenaCell t.scope.nodes) (NodeClean names.val
-          (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F := by
+          (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F := by
     intro todo2 hl hw2 hsub
     obtain ⟨F, hF1, hF2, hF3⟩ := ih _ _ _ hl hr hw2
     refine ⟨F, fun x hx => hF1 x ((hmem x).mpr (.inr hx)), fun x hx => ?_, hF3⟩
@@ -191,8 +182,8 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
       exact hF1 _ he1
   have hold : ∀ (extra : List U32) x, SetMem seen x →
       ∃ n, arenaCell t.scope.nodes x.val = some n ∧ NodeClean names.val
-        (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-        (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) n ∧
+        (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+        (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) n ∧
         ∀ c ∈ nodeChildren n, SetMem seen1 c ∨ c ∈ todo1.val ++ extra := by
     intro extra x hx
     obtain ⟨n, hn, hc, hch⟩ := hinv x hx
@@ -212,12 +203,12 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
     have hcell := arena_index_cell hw hn
     rw [cast_usize_val] at hcell
     have hwalk : ∀ (extra : List U32), NodeClean names.val
-        (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-        (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) n →
+        (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+        (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) n →
         (∀ c ∈ nodeChildren n, c ∈ extra) →
         WalkOK (arenaCell t.scope.nodes) (NodeClean names.val
-          (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
+          (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
           seen1 (todo1.val ++ extra) := by
       intro extra hcl hch x hx
       rcases (hmem x).mp hx with rfl | hx
@@ -225,13 +216,13 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
       · exact hold extra x hx
     have key : ∀ (todo2 : alloc.vec.Vec U32) (extra : List U32), loop todo2 seen1 = ok r →
         todo2.val = todo1.val ++ extra → NodeClean names.val
-          (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) n →
+          (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) n →
         (∀ c ∈ nodeChildren n, c ∈ extra) →
         ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
           ClosedClean (arenaCell t.scope.nodes) (NodeClean names.val
-            (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-            (¬ inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F :=
+            (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+            (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F :=
       fun todo2 extra hl hv hcl hch =>
         finish todo2 hl (by rw [hv]; exact hwalk extra hcl hch)
           (fun x hx => by rw [hv]; exact List.mem_append_left _ hx)
@@ -273,12 +264,12 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
 
 /-- `inductive::has_occ` (`inductive.rs:58-83`): a walk that finds no occurrence of `names`
 certifies that the decoded term has none. -/
-theorem has_occ_false {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {e : U32}
+theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
     {names : Slice U32} {raw : RawTerm} (hw : InMemoryArenaWF t.scope.nodes)
     (hr : RawTermDenotes (arenaCell t.scope.nodes) e raw)
-    (h : inductive.has_occ t ev ctx e names = ok false) :
-    ¬ Occ names.val (inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-      (inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) raw := by
+    (h : inductive.has_occ t ev e names = ok false) :
+    ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+      (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) raw := by
   unfold inductive.has_occ at h
   simp only [lift, bind_ok] at h
   obtain ⟨seen, hs, h⟩ := bind_eq_ok h

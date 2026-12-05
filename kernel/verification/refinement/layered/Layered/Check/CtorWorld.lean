@@ -31,7 +31,7 @@ theorem maskWorld_decl_masked_eq (W : World) {S : U32 → Bool} {n : U32} (h : S
 /-- A native result reads only the declarations and known names of its world. -/
 theorem nativeResult_congr {W₀ W₁ : World}
     (hDeclEq : ∀ k, W₁.decl k = W₀.decl k) (hKnEq : W₁.known = W₀.known)
-    {op : nbe.NatOp} {x y : Nat} {r : CVal} (h : NativeResult W₁ op x y r) :
+    {op : native.Op} {x y : Nat} {r : CVal} (h : NativeResult W₁ op x y r) :
     NativeResult W₀ op x y r := by
   have hCls : ∀ k, W₁.cls k = W₀.cls k := fun k => by unfold World.cls; rw [hDeclEq k]
   cases op <;> simp only [NativeResult, World.ReservedSafe, World.Named, World.ClassFits,

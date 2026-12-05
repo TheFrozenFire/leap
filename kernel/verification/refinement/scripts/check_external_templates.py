@@ -223,26 +223,27 @@ def emit_lean_signature_check(
     out_path.write_text("\n".join(lines) + "\n")
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument(
-        "--emit-lean-check",
-        type=pathlib.Path,
-        default=None,
-        help="Emit a Lean file typechecking every template signature against its linked decl.",
+def check_owner_selectors(funs: str) -> None:
+    """Reject other packed methods opened by an OwnerMap method-name selector."""
+    packed = "leap_kernel::storage::packed"
+    methods = re.findall(
+        rf"^/-- \[{packed}::\{{([^\n]+)\}}::(\w+)\]", funs, re.MULTILINE
     )
-    args = ap.parse_args()
+    owner = f"{packed}::OwnerMap"
+    selected = {method for receiver, method in methods if receiver == owner}
+    collisions = sorted({f"{receiver}::{method}" for receiver, method in methods
+                         if receiver != owner and method in selected})
+    if collisions:
+        raise SystemExit("OwnerMap extraction selector also opened: " + ", ".join(collisions))
 
-    type_decls, _ = parse_template_decls(GEN / "TypesExternal_Template.lean")
-    fun_decls, fun_monos = parse_template_decls(GEN / "FunsExternal_Template.lean")
-    type_tmpl = [n for n, _ in type_decls]
-    fun_tmpl = [n for n, _ in fun_decls]
 
+def linked_declarations():
     type_impl = parse_defined_names(
         [
             MODELS / "BigUintTypes.lean",
             MODELS / "StdTypes.lean",
             MODELS / "CollectionsTypes.lean",
+            MODELS / "PackedTypes.lean",
             GEN / "TypesExternal.lean",
         ]
     )
@@ -254,9 +255,30 @@ def main() -> int:
             MODELS / "Collections.lean",
             MODELS / "HashExternal.lean",
             MODELS / "StdExtra.lean",
+            MODELS / "Packed.lean",
             GEN / "FunsExternal.lean",
         ]
     )
+    return type_impl, fun_impl
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--emit-lean-check",
+        type=pathlib.Path,
+        default=None,
+        help="Emit a Lean file typechecking every template signature against its linked decl.",
+    )
+    args = ap.parse_args()
+    check_owner_selectors((GEN / "Funs.lean").read_text())
+
+    type_decls, _ = parse_template_decls(GEN / "TypesExternal_Template.lean")
+    fun_decls, fun_monos = parse_template_decls(GEN / "FunsExternal_Template.lean")
+    type_tmpl = [n for n, _ in type_decls]
+    fun_tmpl = [n for n, _ in fun_decls]
+
+    type_impl, fun_impl = linked_declarations()
 
     missing_types = [t for t in type_tmpl if t not in type_impl]
     missing_funs = [f for f in fun_tmpl if f not in fun_impl]

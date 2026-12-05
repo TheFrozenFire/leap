@@ -735,9 +735,9 @@ structure KernelImage where
 
 /-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
 def extractedImage : KernelImage where
-  commit := "55f09f35085db719ad946eccc99fc6cd6b963ce7"
-  sourceDigest := "b6eb7e142ca68afb21088b66d32c3020da58037b2365acadb1bb414966af0811"
-  generatedDigest := "1c4ed2c391e7081cec2eef2c3f65f816489f7565b90490e8316e7aae2653ed34"
+  commit := "574a24aeff78c7908fb03d1e93082fcafb8b110b"
+  sourceDigest := "d1891534b82cf93e345b496644dbe3d741c70d22d73c30b0cc2eaaaf02a5c988"
+  generatedDigest := "ba5ff916b9a9b86e47552888f3396a2084c445d1e05195ac29e0afcf369a4e36"
   charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
   aeneas := "03c159c3"
   lean := "leanprover/lean4:v4.36.0-rc2"
@@ -767,13 +767,13 @@ inductive AbiEntry where
   | inputNew | strName | numName | level | node | declare | flush
   | checkpoint | commitCheckpoint | rollback
   | whnfUnder | inferUnder | isDefEqUnder
-  | inputNewRoot | nameNativeModule | declarationIdentity | baseModules | baseOwner
-  | enterModule | enterRootView | visibleConstant | declarationName | declared | displayName
+  | inputNewRoot | nameNativeModule
+  | enterRootView | visibleConstant | declarationName | declared | displayName
   | repeated | viewGeneration
   | beginModuleArtifact | commitModuleArtifact | rollbackModuleArtifact | importModuleArtifact
-  | snapshotPath | snapshotCreate | snapshotWrite | snapshotLoad | snapshotLoadMapped
+  | snapshotPath | snapshotCreate | snapshotLoadMapped
   | snapshotWriteBootstrap | snapshotLoadBootstrapMapped | snapshotLoadBootstrapMappedRoot
-  | snapshotFreeze | snapshotThaw | snapshotThawRoot
+  | snapshotFreeze | snapshotThaw
   | getDecl | nameKey | nameText | nameCount | getLevel | getNode | termCounts | count
   | releaseCheckingMemory | takeLargeCheckingRelease
   deriving DecidableEq

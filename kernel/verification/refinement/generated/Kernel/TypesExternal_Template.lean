@@ -68,6 +68,10 @@ axiom core.cell.Cell (T : Type _) : Type
 @[rust_type "core::io::error::Error"]
 axiom core.io.error.Error : Type
 
+/-- [leap_kernel::storage::packed::DenseIndex]
+    Source: 'src/storage/packed.rs', lines 228:0-228:35 -/
+axiom storage.packed.DenseIndex : Type
+
 /-- [leap_kernel::storage::packed::HashSlots]
     Source: 'src/storage/packed.rs', lines 206:0-206:34 -/
 axiom storage.packed.HashSlots : Type
@@ -101,8 +105,7 @@ axiom std.collections.hash.map.VacantEntry (K : Type _) (V : Type _) (A :
   Type _) : Type
 
 /-- [leap_kernel::flat::Image]
-    Source: 'src/flat.rs', lines 62:0-65:1
-    Visibility: public -/
+    Source: 'src/flat.rs', lines 63:0-66:1 -/
 axiom flat.Image : Type
 
 /-- [num_bigint::biguint::BigUint]
@@ -117,12 +120,15 @@ axiom num_bigint.biguint.BigUint : Type
 axiom limits.CancelToken : Type
 
 /-- [leap_kernel::parse::checkers::Handle]
-    Source: 'src/parse/checkers.rs', lines 10:0-10:41
-    Visibility: public -/
+    Source: 'src/parse/checkers.rs', lines 10:0-10:48 -/
 axiom parse.checkers.Handle (T : Type _) : Type
 
+/-- [leap_kernel::storage::packed::MappedOwnerBase]
+    Source: 'src/storage/packed.rs', lines 244:0-249:1 -/
+axiom storage.packed.MappedOwnerBase : Type
+
 /-- [leap_kernel::storage::packed::MappedArtifactRows]
-    Source: 'src/storage/packed.rs', lines 219:0-228:1 -/
+    Source: 'src/storage/packed.rs', lines 413:0-422:1 -/
 axiom storage.packed.MappedArtifactRows : Type
 
 /-- [core::num::nonzero::NonZero]
@@ -168,13 +174,6 @@ axiom rustc_hash.FxHasher : Type
 @[rust_type "std::collections::hash::map::Iter"]
 axiom std.collections.hash.map.Iter (K : Type _) (V : Type _) : Type
 
-/-- [core::str::error::Utf8Error]
-    Source: '/rustc/library/core/src/str/error.rs', lines 47:0-47:20
-    Name pattern: [core::str::error::Utf8Error]
-    Visibility: public -/
-@[rust_type "core::str::error::Utf8Error"]
-axiom core.str.error.Utf8Error : Type
-
 /-- [std::collections::hash::map::OccupiedEntry]
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1977:0-1982:1
     Name pattern: [std::collections::hash::map::OccupiedEntry]
@@ -190,26 +189,12 @@ axiom std.collections.hash.map.OccupiedEntry (K : Type _) (V : Type _) (A :
 @[rust_type "smallvec::SmallVec"]
 axiom smallvec.SmallVec (A : Type _) (Clause0_Item : Type _) : Type
 
-/-- [std::sync::once_lock::OnceLock]
-    Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
-    Name pattern: [std::sync::once_lock::OnceLock]
+/-- [smallvec::IntoIter]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2460:0-2460:29
+    Name pattern: [smallvec::IntoIter]
     Visibility: public -/
-@[rust_type "std::sync::once_lock::OnceLock"]
-axiom std.sync.once_lock.OnceLock (T : Type _) : Type
-
-/-- [num_bigint::ParseBigIntError]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/lib.rs', lines 129:0-129:27
-    Name pattern: [num_bigint::ParseBigIntError]
-    Visibility: public -/
-@[rust_type "num_bigint::ParseBigIntError"]
-axiom num_bigint.ParseBigIntError : Type
-
-/-- [core::str::iter::Bytes]
-    Source: '/rustc/library/core/src/str/iter.rs', lines 284:0-284:20
-    Name pattern: [core::str::iter::Bytes]
-    Visibility: public -/
-@[rust_type "core::str::iter::Bytes"]
-axiom core.str.iter.Bytes : Type
+@[rust_type "smallvec::IntoIter"]
+axiom smallvec.IntoIter (A : Type _) (Clause0_Item : Type _) : Type
 
 /-- [alloc::vec::drain::Drain]
     Source: '/rustc/library/alloc/src/vec/drain.rs', lines 21:0-25:1
@@ -217,13 +202,6 @@ axiom core.str.iter.Bytes : Type
     Visibility: public -/
 @[rust_type "alloc::vec::drain::Drain"]
 axiom alloc.vec.drain.Drain (T : Type _) (A : Type _) : Type
-
-/-- [smallvec::IntoIter]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2460:0-2460:29
-    Name pattern: [smallvec::IntoIter]
-    Visibility: public -/
-@[rust_type "smallvec::IntoIter"]
-axiom smallvec.IntoIter (A : Type _) (Clause0_Item : Type _) : Type
 
 /-- [std::sync::poison::mutex::Mutex]
     Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 227:0-227:27
@@ -238,6 +216,20 @@ axiom std.sync.poison.mutex.Mutex (T : Type _) : Type
     Visibility: public -/
 @[rust_type "std::collections::hash::set::IntoIter"]
 axiom std.collections.hash.set.IntoIter (K : Type _) (A : Type _) : Type
+
+/-- [core::str::error::Utf8Error]
+    Source: '/rustc/library/core/src/str/error.rs', lines 47:0-47:20
+    Name pattern: [core::str::error::Utf8Error]
+    Visibility: public -/
+@[rust_type "core::str::error::Utf8Error"]
+axiom core.str.error.Utf8Error : Type
+
+/-- [core::str::iter::Bytes]
+    Source: '/rustc/library/core/src/str/iter.rs', lines 284:0-284:20
+    Name pattern: [core::str::iter::Bytes]
+    Visibility: public -/
+@[rust_type "core::str::iter::Bytes"]
+axiom core.str.iter.Bytes : Type
 
 /-- [core::sync::atomic::private::Align1]
     Source: '/rustc/library/core/src/sync/atomic.rs', lines 261:4-261:24
@@ -294,4 +286,11 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
     Visibility: public -/
 @[rust_type "std::thread::local::LocalKey"]
 axiom std.thread.local.LocalKey (T : Type _) : Type
+
+/-- [num_bigint::ParseBigIntError]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/lib.rs', lines 129:0-129:27
+    Name pattern: [num_bigint::ParseBigIntError]
+    Visibility: public -/
+@[rust_type "num_bigint::ParseBigIntError"]
+axiom num_bigint.ParseBigIntError : Type
 

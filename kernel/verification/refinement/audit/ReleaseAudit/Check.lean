@@ -1,4 +1,5 @@
 import ReleaseAudit.Dependencies
+import ReleaseAudit.Semantics
 import ReleaseAudit.Boundary
 import Lean.Elab.Command
 
@@ -6,12 +7,22 @@ open Lean Meta Elab Command
 
 namespace ReleaseAudit
 
+def checkAxiomKind (ax : Name) : MetaM Unit := do
+  let ci ← getConstInfo ax
+  unless ci.isAxiom do throwError "expected an axiom in the refinement boundary: {ax}"
+  unless [`propext, `Quot.sound, `Cardinal.exists_inaccessibles].contains ax do
+    if ← isProp ci.type then throwError "propositional axiom in the foreign boundary: {ax}"
+
+def checkTheoremAxioms (name : Name) : CoreM Unit := do
+  for ax in ← collectAxioms name do
+    unless libraryAxioms.contains ax do
+      throwError "{name} uses an unlisted axiom: {ax}"
+
 /-- Check each theorem in the four refinement libraries, including private helpers. -/
 elab "#audit_library_axioms" : command => do
   let env ← getEnv
   for ax in libraryAxioms do
-    unless (env.find? ax).any (·.isAxiom) do
-      throwError "expected an axiom in the refinement boundary: {ax}"
+    liftTermElabM do checkAxiomKind ax
   let mut count : Nat := 0
   for (name, ci) in env.constants.toList do
     let mod := modNameOf env name
@@ -19,9 +30,7 @@ elab "#audit_library_axioms" : command => do
     if ci.isAxiom && [`LeapRefinement, `Layered].contains mod.getRoot then
       throwError "axiom introduced in proof module {mod}: {name}"
     if ci.isTheorem then
-      for ax in ← collectAxioms name do
-        unless libraryAxioms.contains ax do
-          throwError "{name} uses an unlisted axiom: {ax}"
+      liftCoreM (checkTheoremAxioms name)
       count := count + 1
   if count == 0 then throwError "no theorems imported from the refinement libraries"
   logInfo m!"Checked {count} refinement theorems against the library axiom boundary."
@@ -35,7 +44,7 @@ private partial def reportInputs (label : Name) (ty : Expr) (path : String) : Me
       let d ← x.fvarId!.getDecl
       let kind := if ← isProp d.type then "premise" else "input"
       logInfo m!"{path} {kind} {label}.{d.userName} : {d.type}"
-      if let some head := d.type.getForallBody.getAppFn.constName? then
+      for head in d.type.getUsedConstants do
         if [`Layered, `LeapRefinement].contains (modNameOf (← getEnv) head).getRoot then
           packages := packages.insert head
     if result.isAppOfArity ``And 2 then
@@ -69,6 +78,8 @@ private def reportPackages (env : Environment) (inputs : NameSet) : MetaM Unit :
 Callback implementations are followed at the closure type passed to a higher-order primitive. -/
 private def reportHostUses (env : Environment) (root : Name) : MetaM Unit := do
   let (reachable, edges) := walkEnv env (buildClosureMethodIndex env) [root] true
+  if let .error message := checkNativeReferenceExclusion root.toString reachable then
+    throwError "{message}"
   let mut opaqueNames : NameSet := {}
   let mut sites : NameMap NameSet := {}
   for (name, _) in reachable.toList do
@@ -124,5 +135,12 @@ elab "#audit_export " n:ident " : " t:term : command => liftTermElabM do
   reportPackages (← getEnv) (← reportInputs name actual "export")
   logInfo m!"axioms {name}: {← collectAxioms name}"
   reportHostUses (← getEnv) name
+  modifyEnv (claimRoots.modifyState · (·.push name))
+
+/-- Pin an integration theorem whose producer obligations remain inputs to the theorem. -/
+elab "#audit_conditional " n:ident " : " t:term : command => do
+  elabCommand (← `(#audit_export $n : $t))
+  let name ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo n)
+  modifyEnv (conditionalRoots.modifyState · (·.insert name))
 
 end ReleaseAudit

@@ -738,17 +738,19 @@ theorem engine_new_check_telescope_sound {W : World} {g : GenContextC}
 
 /-- **Reused-store headline theorem (`Store::for_context` → `Store::new_local_context` → `Engine::new`
 → `Engine::infer`):** matches the real `Checker::with_safety` declaration-checking pipeline,
-retaining verified caches on generation match and resetting cleanly on generation mismatch. -/
+using the generation for value storage and the recorded head key for native verdicts. -/
 theorem engine_new_for_context_infer_full_sound {W : World} {g : GenContextC} {G0 : Ghost}
     {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
     {meta_ : Option (storage.Base scope_backend.Meta)}
     {env : env.Environment} {context : synthetic.Context}
-    {s0 s1 s2 : nbe.Store} {generation : Std.U64}
+    {s0 s1 s2 : nbe.Store}
     {params : alloc.vec.Vec U32} {partial_ : Bool}
     {en en' : nbe.Engine} {e : U32} {r : core.result.Result nbe.V nbe.Failure}
     (hkm : GenKnownMatch W g)
-    (hinv0 : (s0.generation = none ∨ s0.generation = some generation) → StoreInv W G0 s0 env)
-    (hfc : nbe.Store.for_context s0 generation = Result.ok s1)
+    (hinv0 : (s0.generation = none ∨ s0.generation = some context.generation) →
+      ∃ vs, StoreInv W G0 { s0 with native := vs } env)
+    (hnat : synthetic.Context.impl.known context = Result.ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
+    (hfc : nbe.Store.for_context s0 context = Result.ok s1)
     (hnlc : nbe.Store.new_local_context s1 = Result.ok s2)
     (hnew : nbe.Engine.new t nodes meta_ env context s2 params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
@@ -768,7 +770,7 @@ theorem engine_new_for_context_infer_full_sound {W : World} {g : GenContextC} {G
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) e e₂ →
               L.E[.nil] ⊢ e' ≡ e₂ : T') := by
   obtain ⟨G, Δ, hinv, _, _, _, _, hΔps, _, hΔuns, _, _, _⟩ :=
-    engine_new_for_context_inv hinv0 hfc hnlc hnew hw
+    engine_new_for_context_inv hinv0 hnat hfc hnlc hnew hw
   have hroot : EnvRep (EngineRd en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
   have hrootInd : G.handles.env nbe.ROOT = .independent := hinv.cache.substRootsOrigin.1
   obtain ⟨G', _, hout⟩ :=
@@ -795,12 +797,14 @@ theorem engine_new_for_context_check_telescope_sound {W : World} {g : GenContext
     {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
     {meta_ : Option (storage.Base scope_backend.Meta)}
     {env : env.Environment} {context : synthetic.Context}
-    {s0 s1 s2 : nbe.Store} {generation : Std.U64}
+    {s0 s1 s2 : nbe.Store}
     {params : alloc.vec.Vec U32} {partial_ : Bool}
     {en en' : nbe.Engine} {ty : U32} {r : core.result.Result U32 nbe.Failure}
     (hkm : GenKnownMatch W g)
-    (hinv0 : (s0.generation = none ∨ s0.generation = some generation) → StoreInv W G0 s0 env)
-    (hfc : nbe.Store.for_context s0 generation = Result.ok s1)
+    (hinv0 : (s0.generation = none ∨ s0.generation = some context.generation) →
+      ∃ vs, StoreInv W G0 { s0 with native := vs } env)
+    (hnat : synthetic.Context.impl.known context = Result.ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
+    (hfc : nbe.Store.for_context s0 context = Result.ok s1)
     (hnlc : nbe.Store.new_local_context s1 = Result.ok s2)
     (hnew : nbe.Engine.new t nodes meta_ env context s2 params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
@@ -820,7 +824,7 @@ theorem engine_new_for_context_check_telescope_sound {W : World} {g : GenContext
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty e₂ →
               L.E[.nil] ⊢ e' ≡ e₂ : .sort lv) := by
   obtain ⟨G, Δ, hinv, _, _, _, _, hΔps, _, hΔuns, _, _, _⟩ :=
-    engine_new_for_context_inv hinv0 hfc hnlc hnew hw
+    engine_new_for_context_inv hinv0 hnat hfc hnlc hnew hw
   obtain ⟨G', _, hout⟩ := nbe_check_telescope_sound hkm hinv hΔuns hnf hct
   intro l hl
   obtain ⟨u, huR, hM⟩ := hout l hl
