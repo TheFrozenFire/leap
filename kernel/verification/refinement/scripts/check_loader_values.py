@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the loader ABI, cast sites and cast results against the stamped Rust kernel."""
+"""Check the loader ABI, rejection errors, cast sites and cast results against the stamped Rust kernel."""
 import json
 import os
 from pathlib import Path
@@ -53,7 +53,11 @@ def main():
         subprocess.run(["tar", "-xf", str(archive)], cwd=temp, check=True)
         kernel = temp / "kernel"
         (kernel / "examples").mkdir(exist_ok=True)
-        shutil.copyfile(LOADER / "values.rs", kernel / "examples/loader_values.rs")
+        example = kernel / "examples/loader_values"
+        shutil.copytree(kernel / "src", example)
+        shutil.copyfile(LOADER / "values.rs", example / "main.rs")
+        with (example / "flat.rs").open("a") as source:
+            source.write("\n" + (LOADER / "rejections.rs").read_text())
         # Cargo executes the stamped build.rs over the original src tree; the probe lives in examples.
         proc = subprocess.run(["rustup", "run", "nightly-2026-09-17", "cargo", "run", "--locked",
                                "--quiet", "--example", "loader_values"], cwd=kernel, text=True,
@@ -73,11 +77,27 @@ def main():
         equations = ["import Kernel.Loader", "open Aeneas Aeneas.Std Result Kernel KernelModel.FlatCast",
                      f"example : flat.fingerprint = ok 0x{match[1]}#u64 := by rfl"]
         seen = []
+        rejections = set()
         for row in rows:
+            if row.startswith("rejection\t"):
+                _, variant, kind, message = row.split("\t")
+                if not re.fullmatch(r"[A-Z][a-zA-Z0-9]*", variant) or variant in rejections:
+                    raise ValueError(f"invalid or repeated rejection: {variant}")
+                if (variant, kind) == ("Eof", "UnexpectedEof"):
+                    error = "flat.unexpectedEofError"
+                elif variant != "Eof" and kind == "InvalidData":
+                    error = f"(flat.invalidDataError (toStr {json.dumps(message, ensure_ascii=False)}))"
+                else:
+                    raise ValueError(f"unexpected rejection kind: {row}")
+                equations.append(f"example : flat.Rejection.into_io .{variant} = ok {error} := by rfl")
+                rejections.add(variant)
+                continue
             src, dst, raw, observed = row.split("\t")
             words, result = json.loads(raw), json.loads(observed)
             seen.append((src, dst, result is None))
             equations.append(compare_cast(src, dst, words, result))
+        if "Eof" not in rejections:
+            raise ValueError("missing EOF rejection")
         expected = [(a, b, False) for a, b in CASTS] + [("U8", "U32", True), ("U8", "U64", True)]
         if sorted(seen) != sorted(expected):
             raise ValueError(f"unexpected cast outcomes: {seen}")
@@ -85,8 +105,8 @@ def main():
         file.write_text("\n\n".join(equations) + "\n")
         subprocess.run(["lake", "env", "lean", str(file)], cwd=ROOT, check=True)
         for row in rows:
-            print(f"checked cast\t{row}")
-        print(f"Checked loader fingerprint {match[1]} and {len(seen)} Rust cast outcomes at {stamp['commit']}.")
+            print(f"checked\t{row}")
+        print(f"Checked loader fingerprint {match[1]} and {len(rejections)} rejection and {len(seen)} cast outcomes at {stamp['commit']}.")
 
 
 if __name__ == "__main__":
