@@ -686,44 +686,6 @@ theorem reserved_recursor_names_loop_spellings :
     · obtain ⟨a, b, c, e', f⟩ := rec_safe_spellings K hK
       exact absurd hdK.symm (recDisplay_ne hd a b c e' f)
 
-/-- At a captured (non-live) context a resolution reads only the context's slots, not the environment. -/
-theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context} (hl : ctx.live = false)
-    (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
-  unfold synthetic.resolve
-  simp only [hl, Bool.false_eq_true, ↓reduceIte]
-
-/-- Interning the recursor names keeps a clean context cache: the cached context resolves as before, the
-synthetic install counter and the views stay, and no spelling text changes its spelling. -/
-theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U32}
-    {recnames : alloc.vec.Vec U32} (hc : CachedContextOK inp) (hnt : NameTablesOK inp.env)
-    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
-    (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
-    CachedContextOK inp' ∧ inp' = { inp with env := inp'.env } ∧
-      inp'.env.synthetic_installs = inp.env.synthetic_installs ∧ inp'.env.name_map.flat = inp.env.name_map.flat := by
-  unfold inductive.reserved_recursor_names at h
-  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
-  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
-  cases Result.ok_injective hiter
-  obtain ⟨-, hout, hk, -, -, -⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
-  obtain ⟨hflat, hsyn⟩ := reserved_recursor_names_loop_fixed _ inp _ (recnames, inp') h1 hnt
-  have hsp := reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') h1 hnt
-  simp only at hout hflat hsyn hsp
-  obtain ⟨hres, hlive, hgen, hspell⟩ := hc
-  have hctx : inp'.context = inp.context := by rw [hout]
-  have hviews : inp'.views = inp.views := by rw [hout]
-  refine ⟨⟨?_, by rw [hctx]; exact hlive, by rw [hctx, show inp'.generations = inp.generations by rw [hout]]; exact hgen,
-    fun hr hsrc text hst o hso => ?_⟩, hout, hsyn, hflat⟩
-  · intro i text o ht hk'
-    rw [hctx, resolve_nonlive_env hlive]
-    exact hres i text o ht (by rw [← hctx]; exact hk')
-  · have hr0 : inp.context_reset = false := by rw [← show inp'.context_reset = inp.context_reset by rw [hout]]; exact hr
-    have hsrc0 : inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) := by
-      rw [← hsyn, ← hviews, ← show inp'.context_source = inp.context_source by rw [hout]]; exact hsrc
-    have hseq := spelling_eq_of_names_grow (inp := inp) (inp' := inp') hviews hk.1 hloc text (.inl (hsp text hst))
-    rw [hctx, resolve_nonlive_env hlive]
-    exact hspell hr0 hsrc0 text hst o (by rw [← hseq]; exact hso)
-
 /-- `inductive::reserved_recursor_names` loop (`inductive.rs:796-802`) on consistent name tables keeps
 them consistent, leaves the known texts' lookups as they were, grows the key arena, and interns recursor
 names. -/
@@ -760,6 +722,46 @@ theorem reserved_recursor_names_loop_tables :
       rcases hrn with hrn | rfl
       · exact (hgood rn hrn).mono hnt.1 hnt'.1 (hkeep hnt.1).2
       · exact rec_name_unreserved hnt' hcell
+
+/-- At a captured (non-live) context a resolution reads only the context's slots, not the environment. -/
+theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context} (hl : ctx.live = false)
+    (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+  unfold synthetic.resolve
+  simp only [hl, Bool.false_eq_true, ↓reduceIte]
+
+/-- Interning the recursor names keeps a clean context cache: the cached context resolves as before, the
+synthetic install counter and the views stay, and no spelling text changes its spelling. -/
+theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U32}
+    {recnames : alloc.vec.Vec U32} (hc : CachedContextOK inp) (hnt : NameTablesOK inp.env)
+    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
+    CachedContextOK inp' ∧ inp' = { inp with env := inp'.env } ∧
+      inp'.env.synthetic_installs = inp.env.synthetic_installs ∧ inp'.env.name_map.flat = inp.env.name_map.flat ∧
+      inp'.env.decls = inp.env.decls ∧ ArenaExtends inp.env.name_keys inp'.env.name_keys := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨-, hout, hk, -, -, -⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
+  obtain ⟨hflat, hsyn⟩ := reserved_recursor_names_loop_fixed _ inp _ (recnames, inp') h1 hnt
+  have hsp := reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') h1 hnt
+  obtain ⟨-, -, hxk, -⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt
+  simp only at hout hflat hsyn hsp hxk
+  obtain ⟨hres, hlive, hgen, hspell⟩ := hc
+  have hctx : inp'.context = inp.context := by rw [hout]
+  have hviews : inp'.views = inp.views := by rw [hout]
+  refine ⟨⟨?_, by rw [hctx]; exact hlive, by rw [hctx, show inp'.generations = inp.generations by rw [hout]]; exact hgen,
+    fun hr hsrc text hst o hso => ?_⟩, hout, hsyn, hflat, hk.1, hxk⟩
+  · intro i text o ht hk'
+    rw [hctx, resolve_nonlive_env hlive]
+    exact hres i text o ht (by rw [← hctx]; exact hk')
+  · have hr0 : inp.context_reset = false := by rw [← show inp'.context_reset = inp.context_reset by rw [hout]]; exact hr
+    have hsrc0 : inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) := by
+      rw [← hsyn, ← hviews, ← show inp'.context_source = inp.context_source by rw [hout]]; exact hsrc
+    have hseq := spelling_eq_of_names_grow (inp := inp) (inp' := inp') hviews hk.1 hloc text (.inl (hsp text hst))
+    rw [hctx, resolve_nonlive_env hlive]
+    exact hspell hr0 hsrc0 text hst o (by rw [← hseq]; exact hso)
 
 /-- `inductive::reserved_recursor_names` keeps native authorization: interning the recursor names over
 consistent name tables leaves an authorized name authorized over grown terms and rows. -/
