@@ -460,7 +460,8 @@ def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) ×
     let n := if names.contains n || n == "rt" then s!"{n}{j}" else n
     names := names.insert n
     let t ← callType known ps[j].ty ps[j].borrow p.type
-    let t := if leanTys.size == ps.size && (t == "Obj<Any>" || t == "Ref<'_, Any>") then leanTys[j]! else t
+    let lean := leanTys[j]?.filter fun l => l.startsWith "Obj<" || l.startsWith "Ref<"
+    let t := if t == "Obj<Any>" || t == "Ref<'_, Any>" then lean.getD t else t
     args := args.push (n, t)
   let result ← callType known ret false (dropArrows ps.size mono.type)
   -- A result the LCNF type erases (an `ST.Ref`, an opaque pointer there, as an `IO.Ref` constant is): its Lean type

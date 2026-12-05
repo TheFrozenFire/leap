@@ -525,7 +525,7 @@ impl<H: Host> crate::interp::Rt<H> {
         let Some(pad) = head.params.len().checked_sub(values.len()) else {
             return crate::interp::trap(format!("{} takes {} parameters, not {}", self.name_of(f), head.params.len(), values.len()));
         };
-        if !head.ret.is_obj() || head.params[pad..].iter().any(|p| !p.ty.is_obj()) {
+        if !head.ret.is_obj() || head.params.iter().any(|p| !p.ty.is_obj()) {
             return crate::interp::trap(format!("{} passes a scalar where call_objs gives objects", self.name_of(f)));
         }
         let nullary = head.params.is_empty();
