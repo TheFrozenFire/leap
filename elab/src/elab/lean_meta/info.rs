@@ -159,12 +159,7 @@ pub(super) fn tree_array(ts: &[LeanTree]) -> Obj<lean_rt::view::Array<lean_rt::v
 
 /// Call a helper with owned arguments, releasing those its declaration borrows.
 
-/// [`call`] with its result owned.
-pub(super) fn call_obj<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<Obj> {
-    call(rt, f, args).map(made)
-}
-
-pub(super) fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
+fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
     debug_assert!(args.len() <= 64);
     let mut borrowed = rt.fns[f as usize].head.as_ref().expect("info helper signature").params.iter().enumerate()
         .filter(|(_, p)| p.borrow && p.ty.is_obj()).fold(0u64, |mask, (i, _)| mask | (1 << i));
@@ -1002,10 +997,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (k, l) = handles::handle_id(Ref::from_raw(o))?;
-                if k != handles::K_LEVEL {
-                    return Err(lean_rt::interp::Trap(format!("an external object of kind {k} as a level")));
-                }
+                let (_, l) = handles::handle_id(Ref::from_raw(o))?;
                 let l = rt.elab().m.instantiate_level(Level(l));
                 self.command_level(rt, l)?
             } else {
@@ -1059,19 +1051,8 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                // A lazy value root: the store term of its value.
-                let r = Ref::from_raw(o);
-                let e = match super::lazy_value::term(&mut rt.host, r) {
-                    Some(e) => e,
-                    None => {
-                        let (k, e) = handles::handle_id(r)?;
-                        if k != handles::K_EXPR {
-                            return Err(lean_rt::interp::Trap(format!("an external object of kind {k} as a term")));
-                        }
-                        Expr(e)
-                    }
-                };
-                self.term(rt, e)?
+                let (_, e) = handles::handle_id(Ref::from_raw(o))?;
+                self.term(rt, Expr(e))?
             } else {
                 let ctor = rt.host.hs.expr_ctor;
                 let f = |i| ctor_get(o, i);
@@ -1156,16 +1137,6 @@ pub(super) fn preliminary_terms<C: Core>(rt: &mut Rt<H<C>>, ty: Expr, value: Opt
     let ty = env::State(conv.expr(rt, ty)?);
     let value = value.map(|e| conv.expr(rt, e).map(env::State)).transpose()?;
     Ok((ty, value))
-}
-
-/// Lean code's term `o` as a frozen info tree holds it, through a conversion that is not live ([`Conv::lean_expr`]).
-#[cfg(test)]
-pub(super) fn frozen_term<C: Core>(rt: &mut Rt<H<C>>, o: Obj) -> R<Obj> {
-    let mut conv = Conv::new([bx(0); 4], [0; 3], bx(0), bx(0), false, true);
-    let o = o.into_raw();
-    let frozen = conv.lean_expr(rt, o).map(made);
-    drop(made::<lean_rt::obj::Any>(o));
-    frozen
 }
 
 /// The native holes of Lean's info tree `t`, whose metavariable names are those under the name at address `prefix`
