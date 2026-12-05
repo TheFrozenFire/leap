@@ -35,8 +35,8 @@ elab/lean-rt/src/verified.rs	8	5
 elab/lean-rt/src/view.rs	73	67
 elab/src/artifact.rs	3	0
 elab/src/build/cache.rs	3	0
-elab/src/build/checkpoint.rs	11	0
-elab/src/build/driver.rs	19	0
+elab/src/build/checkpoint.rs	5	0
+elab/src/build/driver.rs	15	0
 elab/src/build/format_fixtures.rs	4	2
 elab/src/build/lsp_env.rs	0	15
 elab/src/build/memory.rs	16	0
