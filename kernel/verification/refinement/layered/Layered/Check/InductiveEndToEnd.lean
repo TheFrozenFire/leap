@@ -2164,11 +2164,12 @@ theorem ordinaryFields_of_phase2
       S c = false ∨ c ∈ inds.val.map (·.d.name))
     (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
       rc.maxBound = 0 ∧ rc.freeBound = 0)
-    (hLitFresh : ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
-      inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
-          (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
-        inductive.literal_has_occ ck3.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
-          (alloc.vec.Vec.deref nm) ≠ Result.ok true)
+    (hLitRaw : ∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc →
+      ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+      (inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
+          (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
+        (inductive.literal_has_occ ck3.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
+          (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc))
     (h0 : ι.nnested = 0)
     (hCtorMatch : CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnl i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice)
     (hlvls : List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val))
@@ -2325,7 +2326,7 @@ theorem ordinaryFields_of_phase2
           (fun i => (hav1 i).mono_world hX3) (exprDenotes_mono_arenas hxN13 hxL13 hden1)
           (exprProjTeleOK_mono_arenas hxN13 hpt1) hty1 heq1.symm
       exact ⟨hBelow3 lid l hl hvn.symm, hvn.symm, hCleanTy, T_slot, hRep, hEqT⟩)
-    (hM.2 rc hrc) (fun m hm => hFresh m hm) (fun nm hnm => hLitFresh nm hnm) hM.1
+    (hM.2 rc hrc) (fun m hm => hFresh m hm) (hLitRaw _ hjmem rc hrc) hM.1
     (by rw [← hOR.1.length_eq]; exact hnpX)
   refine ⟨hfinal.1, fun fr => ?_⟩
   obtain ⟨f', Γ', ρ', φ', hk', hΓ', -, hPart', hFree', hClean', -, hspecF, hEqF, hseenF⟩ := hfinal.2

@@ -1,6 +1,7 @@
 import Layered.Check.InductiveBridge
 import Layered.Check.VerifyRecsOk
 import Layered.Check.RigidTele
+import Layered.Check.LitOcc
 
 /-!
 # Constructor Fields Read Before Admission
@@ -909,11 +910,11 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
         ∀ τ u, Replays W T Δ (.infer .full CEnv.empty d τ) → Replays W T Δ (.whnf τ (.sort u)) →
           LvlDenotes L.ps u (levelRecast hnl ((I.ctors s c).ordinary k).level))
     (hFresh : ∀ m ∈ inds.val.map (·.d.name), S m = true)
-    (hLitFresh : ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
-      inductive.literal_has_occ ckF.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
-          (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
-        inductive.literal_has_occ ckF.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
-          (alloc.vec.Vec.deref nm) ≠ Result.ok true)
+    (hLitRaw : ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+      (inductive.literal_has_occ ckF.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
+          (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
+        (inductive.literal_has_occ ckF.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
+          (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc))
     (hNF : sF.2.2.val.countP (·.isNone) = (ι.ctors s c).nfields) (hnpF : np.val ≤ sF.1.length) :
     (∀ k : Fin (ι.ctors s c).nfields,
       FieldWF L.E (I.params ++ (I.ctors s c).ordinaryTeleAux k.val (by omega)) ((I.ctors s c).ordinary k) ∧
@@ -1168,11 +1169,12 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     obtain ⟨hDenI, -⟩ := hMatch st.1.length ra rb k hPeel hnp' hshAt htake st.1 (q :: t) hsF1 rfl hnd' f hk Γ φ hEq hspec d hd
     have hnd0 : ∀ e : U32, W.node e = arenaCell ckF.en.t.scope.nodes e.val := hnd
     have hndL : ∀ u : U32, W.node u = L.nodes u.val := fun u => by rw [hnd, hLnd]
-    have hdepth := hLitFresh nm hnm
+    have hdepth := hLitRaw nm hnm
     refine hAI ⟨fun hocc => ?_, fun y hy i hyi hfi => ?_⟩
-    · rcases occ_cases hocc with h | h | ⟨c', hc', hci⟩
-      · exact hdepth.1 h
-      · exact hdepth.2 h
+    · rcases occ_cases (Occ.const_of_piPeel hPeel (fun _ => RawHasLit.not_free_map (·.1) st.1) hdepth.1 hdepth.2
+          hocc) with h | h | ⟨c', hc', hci⟩
+      · exact h
+      · exact h
       · have hcn : c' ∈ inds.val.map (·.d.name) := by simpa [alloc.vec.Vec.deref, hnm] using hc'
         obtain ⟨occ, hres⟩ := resolve_of_exprDenotes_names hndL hDenI (cTermNames_of_constIn hnd0 hd hci)
         have h1 := hRes c' occ hres
