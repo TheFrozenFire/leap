@@ -110,8 +110,8 @@ theorem staticWorld_env_congr (hAC : AuthorizedEnvCongr) {t : term.Terms} {ev ev
   unfold staticWorld
   rw [hg, ha, hnm]
 
-theorem worldOf_static (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) :
-    WorldOf t ev kn (staticWorld t ev synthetic.Context.LIVE kn) :=
+theorem worldOf_static (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (kn : nbe.Known) :
+    WorldOf t ev ctx kn (staticWorld t ev ctx kn) :=
   fun _ ht hev hctx hkn => engineWorld_eq_staticWorld ht hev hctx hkn
 
 theorem generate_inner_engine {inp out : parse.Input} {inds : Slice inductive.Ind}
@@ -182,7 +182,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
   have hK0 : nbe.Known.new inp0.env synthetic.Context.LIVE = Result.ok kn := by
     rw [known_new_name_map hm0]; exact hKR
   have hnt0 : NameTablesOK inp0.env := hntR.congr hn0 hm0 hk0 hi0'
-  have hW0 := worldOf_static inp0.t inp0.env kn
+  have hW0 := worldOf_static inp0.t inp0.env synthetic.Context.LIVE kn
   have hWeq : staticWorld inp0.t inp0.env synthetic.Context.LIVE kn =
       staticWorld inputR.t inputR.env synthetic.Context.LIVE kn := by
     rw [ht0]; exact staticWorld_env_congr hAC hd0 hc0 hn0 hm0 hk0 hi0'
