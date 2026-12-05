@@ -135,4 +135,112 @@ theorem virtual_forward {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat
       intro pσ pv; exact push (.replay hpred a b) pσ pv (ih pσ.of_push pv.of_push)
   exact aux hv (.refl σ) (.refl v)
 
+/-- A virtual chain's presentation begins at a fresh input. -/
+theorem VirtualOf.root_fresh {C : CaptureData Nat} {enc : Cells Nat → Cells Nat}
+    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) :
+    ∃ e, σ.root = .fresh e := by
+  obtain ⟨k, src, tgt, -, -, h0, ⟨vid, t0⟩, -, -, virt, -⟩ := hv.prefixes
+  have h := virt 0
+  rw [t0] at h
+  rw [← h0]
+  generalize src 0 = a at h ⊢
+  cases h with
+  | root e _ => exact ⟨e, rfl⟩
+
+/-- B1, the representative's file placement from its chain: in an invariant diagram with its origin
+identification holding the presentation `σ` and the terminal virtual cut `v`, with the companions
+relocating their member rows by the file's `R`, the presentation's source locality, the
+well-formedness of the source cut, the presentation, the terminal cut and the file base, the row
+agreements of the source cut with the presentation and of the terminal cut with the file base, and
+the ledger correspondence at every morphism, the source cut is placed onto the file base over the
+chain's placement with the chain's last morphism, and the chain is the representative's. -/
+theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat}
+    {sel : ImageSelection} {D : TDiagramM} (inv : Inv fullInd C O (ImageBase C O sel) D)
+    (so : SameOrigin D O) {enc : Cells Nat → Cells Nat}
+    (encMono : ∀ a b, CellsLe a b → CellsLe (enc a) (enc b)) {place : Placement → Placement}
+    {R : Reloc} {σ v hS h : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) (hσ : D.inDom σ)
+    (hvD : D.inDom v)
+    (companion : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat),
+      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      (v₀.push y).IsPrefix v → Companion C O place σ₀ x v₀ y)
+    (relocR : ∀ σ₀ x v₀ y hp p q, ∀ r ∈ x.rows id, (companion σ₀ x v₀ y hp p q).reads.reloc r = R)
+    (loc : SourceLocal C σ) (wfS : CutWF id C hS) (wfσ : CutWF id C σ) (wfH : CutWF id C h)
+    (rowsSP : RowsAgree id hS σ) (rowsVH : RowsAgree id v h)
+    (ledger : ∀ m : WMor (D.world σ hσ) (D.world v hvD) place,
+      LedgerImageEq C place R m.toReseed.ρ hS h) :
+    ∃ p : FilePlacement C O D hS σ h (D.world σ hσ) (D.world v hvD).reseed,
+      VirtualOf id C enc p.place σ v ∧ RepresentativeChain C D enc p.place σ v p.map.ρ := by
+  obtain ⟨m, chain⟩ := representativeChain_of_diagram inv so hv hσ hvD companion
+  have wfV : CutWF id C v := cutWF_virtual id C enc encMono hv wfσ
+  have catσ : CatOKM σ (D.world σ hσ) := (inv.«ok» σ hσ).1.2.2.1
+  have catV : CatOKM v (D.world v hvD) := (inv.«ok» v hvD).1.2.2.1
+  have placed := fun σ₀ x v₀ y hp p q => (companion σ₀ x v₀ y hp p q).reads.place
+  have oeV : OriginEmbedding id O σ v place := virtual_embedding hv placed
+  have injσ := placement_injective oeV (inv.orgInj σ hσ)
+  have back := virtual_backward hv placed
+  have fwd := virtual_forward hv (fun σ₀ x v₀ y hp p q => (companion σ₀ x v₀ y hp p q).reads) relocR loc
+  -- a row of the source cut and its presentation row
+  have pres : ∀ r ∈ hS.rows id, ∃ rp ∈ σ.rows id, rp.occ = r.occ ∧ rp.row = r.row ∧
+      rp.safeRecord = r.safeRecord ∧ rp.cells = r.cells := by
+    intro r hr
+    obtain ⟨rp, hrp, hocc, hrow, hsafe⟩ := RowsAgree.face (index := id) (RowsAgree.symm (index := id) rowsSP) hr
+    exact ⟨rp, hrp, hocc, hrow, hsafe, (CutWF.cells_eq id C wfσ wfS hrp hr hocc)⟩
+  -- a row of the terminal cut and its file-base row
+  have base : ∀ r' ∈ v.rows id, ∃ rh ∈ h.rows id, rh.occ = r'.occ ∧ rh.row = r'.row ∧
+      rh.safeRecord = r'.safeRecord ∧ rh.cells = r'.cells := by
+    intro r' hr'
+    obtain ⟨rh, hrh, hocc, hrow, hsafe⟩ :=
+      RowsAgree.face (index := id) (RowsAgree.symm (index := id) rowsVH) hr'
+    exact ⟨rh, hrh, hocc, hrow, hsafe, (CutWF.cells_eq id C wfH wfV hrh hr' hocc)⟩
+  have occS : ∀ o, o ∈ (hS.rows id).map (·.occ) ↔ o ∈ (σ.rows id).map (·.occ) :=
+    RowsAgree.occ (index := id) rowsSP
+  have operand : ∀ {r rp : PlacedRow Nat}, rp.row = r.row → rp.cells = r.cells →
+      RowOperand rp = RowOperand r := by
+    intro r rp hrow hcells; unfold RowOperand; rw [hrow, hcells]
+  have spelling : ∀ {r rp : PlacedRow Nat}, rp.row = r.row → rp.cells = r.cells →
+      RowSpelling rp = RowSpelling r := by
+    intro r rp hrow hcells; unfold RowSpelling; rw [hrow, hcells]
+  let p : FilePlacement C O D hS σ h (D.world σ hσ) (D.world v hvD).reseed :=
+    { place := place
+      reloc := R
+      injective := fun a ha b hb hab => injσ ((occS a).mp ha) ((occS b).mp hb) hab
+      records := fun r hr => by
+        obtain ⟨rp, hrp, hocc, hrow, hsafe, hcells⟩ := pres r hr
+        obtain ⟨r', hr', hocc', hsafe', rel, -, -⟩ := fwd rp hrp
+        obtain ⟨rh, hrh, hocch, hrowh, hsafeh, hcellsh⟩ := base r' hr'
+        refine ⟨rh, hrh, by rw [hocch, hocc', hocc], by rw [hsafeh, hsafe', hsafe], ?_⟩
+        rw [hrowh, hcellsh, ← hrow, ← hcells]
+        exact rel
+      onto := fun r' hr' => by
+        obtain ⟨rv, hrv, hocc, -, -⟩ := RowsAgree.face (index := id) rowsVH hr'
+        obtain ⟨rp, hrp, hocc', -⟩ := back rv hrv
+        obtain ⟨r, hr, hocc'', -, -⟩ := RowsAgree.face (index := id) rowsSP hrp
+        exact ⟨r, hr, by rw [← hocc, hocc', ← hocc'']⟩
+      origin := fun r hr => (oeV r.occ ((occS r.occ).mp (List.mem_map_of_mem hr))).2
+      uses := fun r hr r' hr' hocc site hsite => by
+        obtain ⟨rp, hrp, hoccp, hrow, -, hcells⟩ := pres r hr
+        obtain ⟨rv, hrv, hoccv, -, -, uses, -⟩ := fwd rp hrp
+        have hsite' : RowReadSite.InRow rp.row site := by rw [hrow]; exact hsite
+        have u := uses site hsite'
+        rw [capAt_ext id C rowsSP.symm, capAt_ext id C rowsVH, hoccp,
+          show rv.occ = r'.occ by rw [hoccv, hoccp, hocc], operand hrow hcells,
+          spelling hrow hcells] at u
+        exact u
+      quotient := fun r hr tag hk => by
+        obtain ⟨rp, hrp, hoccp, hrow, -, -⟩ := pres r hr
+        obtain ⟨-, -, -, -, -, -, quot⟩ := fwd rp hrp
+        have := quot tag (by rw [hrow]; exact hk)
+        rw [hoccp] at this
+        exact this
+      map := m.toReseed
+      ontoHeads := ontoHeads_of_chain m catσ catV (fun η => inv.former v hvD η) back
+      roles := fun r hr => by
+        obtain ⟨rp, hrp, hoccp, -, -, -⟩ := pres r hr
+        have := roles_of_chain m catσ catV injσ back rp hrp
+        rw [hoccp] at this
+        exact this
+      ledger := ledger m
+      chain := ⟨hv.root_fresh, hσ, rfl⟩ }
+  exact ⟨p, hv, chain⟩
+
 end Leap.ImageTheory
