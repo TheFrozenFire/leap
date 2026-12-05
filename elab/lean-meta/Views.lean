@@ -152,6 +152,9 @@ structure VCtor where
   /-- The constructor the runtime builds: `name` or its implementation. -/
   runtime : Name
   variant : String
+  /-- The name of the constructor's view and mutator structs after the type's: the variant's, unless that is the view
+  enum's or the mutator enum's (`View`, `Mut`). -/
+  strukt : String
   layout : CtorLayout
   fields : Array VField
 
@@ -184,7 +187,8 @@ def ctorOf (known : Known) (tps : Array Nat) (ctor : Name) : MetaM VCtor := do
     let variant := match ctor with
       | .str _ s => camel (snake s)
       | _ => "Ctor"
-    return { name := ctor, runtime, variant, layout, fields }
+    let strukt := if variant == "View" || variant == "Mut" then variant ++ "Ctor" else variant
+    return { name := ctor, runtime, variant, strukt, layout, fields }
 
 def docField : VField → String
   | .obj n l _ _ | .usize n l _ | .scalar n l _ _ => s!"    /// `{n} : {l}`\n"
@@ -320,18 +324,18 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     out := out ++ s!"/// A `{e.name}` by its constructor.\npub enum {vt} \{\n"
   for c in ctors do
     if c.fields.isEmpty then out := out ++ s!"    {c.variant},\n"
-    else out := out ++ s!"    {c.variant}({m}{c.variant}<'a{tps}>),\n"
+    else out := out ++ s!"    {c.variant}({m}{c.strukt}<'a{tps}>),\n"
   out := out ++ "}\n\n"
   unless enumeration do out := out ++ copyImpls vt s!"'a{tps}"
   for c in ctors do
     unless c.fields.isEmpty do
-      let st := s!"{m}{c.variant}<'a{tps}>"
+      let st := s!"{m}{c.strukt}<'a{tps}>"
       out := out ++ s!"/// A `{c.name}`.\npub struct {st}(Ref<'a, {mt}>);\n\n" ++ copyImpls st s!"'a{tps}"
       out := out ++ s!"impl<'a{tps}> {st} \{\n    #[inline(always)]\n    pub fn this(self) -> Ref<'a, {mt}> \{ self.0 }\n"
       out := out ++ accessors c e.hosted "self.0" ++ "}\n\n"
   let arms := ctors.toList.map fun c =>
     if c.fields.isEmpty then s!"            {c.layout.ctorInfo.cidx} => {viewTy}::{c.variant},\n"
-    else s!"            {c.layout.ctorInfo.cidx} => {viewTy}::{c.variant}({m}{c.variant}(self)),\n"
+    else s!"            {c.layout.ctorInfo.cidx} => {viewTy}::{c.variant}({m}{c.strukt}(self)),\n"
   let arms := String.join arms
   out := out ++ s!"impl<'a{tps}> Ref<'a, {mt}> \{\n    /// The value by its constructor.\n    #[inline(always)]\n"
   if e.hosted then
@@ -348,13 +352,13 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     out := out ++ s!"/// A `{e.name}`, owned and exclusive, by its constructor.\npub enum {m}Mut{tparams} \{\n"
     for c in ctors do
       if c.fields.isEmpty then out := out ++ s!"    {c.variant},\n"
-      else out := out ++ s!"    {c.variant}({m}{c.variant}Mut{tparams}),\n"
+      else out := out ++ s!"    {c.variant}({m}{c.strukt}Mut{tparams}),\n"
     out := out ++ "}\n\n"
     for c in ctors do
-      unless c.fields.isEmpty do out := out ++ mutator c s!"{m}{c.variant}Mut{tparams}" mt tl
+      unless c.fields.isEmpty do out := out ++ mutator c s!"{m}{c.strukt}Mut{tparams}" mt tl
     let arms := String.join <| ctors.toList.map fun c =>
       if c.fields.isEmpty then s!"            {c.layout.ctorInfo.cidx} => \{ drop(self); {m}Mut::{c.variant} }\n"
-      else s!"            {c.layout.ctorInfo.cidx} => {m}Mut::{c.variant}({m}{c.variant}Mut(self.unshared_obj())),\n"
+      else s!"            {c.layout.ctorInfo.cidx} => {m}Mut::{c.variant}({m}{c.strukt}Mut(self.unshared_obj())),\n"
     out := out ++ s!"impl{tparams} Obj<{mt}> \{\n    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.\n    pub fn into_mut(self) -> {m}Mut{tparams} \{\n        match self.borrow().obj_tag() \{\n{arms}            t => unreachable!(\"a {e.name} of constructor index \{t}\"),\n        }\n    }\n}\n\n"
   return (out, ctors)
 

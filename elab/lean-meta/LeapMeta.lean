@@ -3956,7 +3956,7 @@ inductive StructureTracePart where
   | expr (e : Expr)
   | nest (e : Expr)
   | inlineTrailing (e : Expr)
-  | structView (stx : Syntax) (sources : Array Expr)
+  | view (stx : Syntax) (sources : Array Expr)
   | expanded (fs : Array (Name × TraceField))
   | values (fs : Array (Name × Expr))
   | defaultVal (e : Expr) (deps : Array Name)
@@ -3977,7 +3977,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
   | .expr e => return m!"{e}"
   | .nest e => return .nestD e
   | .inlineTrailing e => return inlineExprTrailing e
-  | .structView ref sources => return indentD <| toMessageData (← traceStructView ref sources)
+  | .view ref sources => return indentD <| toMessageData (← traceStructView ref sources)
   | .expanded fs => do
     let fs : NameMap TraceField := fs.foldl (init := {}) fun m (k, f) => m.insert k f
     let msgs ← fs.toList.mapM fun (n, f) => do
