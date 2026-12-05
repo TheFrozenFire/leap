@@ -3628,7 +3628,7 @@ lean_rt::prim! {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>);
+    rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>, lean_rt::interp::Own::Borrow);
     rt.over_sig::<lean_rt::overrides::LeapTermStateRoot>(term_state_root::<C>);
     rt.over_sig::<lean_rt::overrides::MatchGetMatcherInfo>(matcher_info::<C>);
     if super::file_build() { rt.over_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>(projection_info::<C>); }
