@@ -1,4 +1,4 @@
-import Layered.Check.EnvInvariant
+import Layered.Check.VerdictProvenance
 import Layered.Check.Instantiate
 
 /-!
@@ -25,48 +25,6 @@ theorem view_eq {en : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view en = ok v
     vw = engineView en := by
   unfold nbe.Engine.view at h
   exact (Result.ok_injective h).symm
-
-abbrev NativeVerdicts :=
-  std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global
-
-/-- A successful verifier run and the transports from its origin to the current state. -/
-inductive NativeMatch : term.Terms → env.Environment → synthetic.Context → U32 → Prop
-  | run {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-      {rows : U32 → Option env.Decl} {k : nbe.Known} {vs vs' : NativeVerdicts} {n : U32} :
-      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t → EnvOK t ev ctx rows →
-      nbe.Known.new ev ctx = ok k → KnownResolutions ev ctx k → DeclsClosed t ev →
-      (∀ m, (m, true) ∈ vs.contents.entries → NativeMatch t ev ctx m) →
-      native.verify t ev ctx vs n = ok (true, t', vs') → NativeMatch t ev ctx n
-  | grow {ts tt : term.Terms} {evs evt : env.Environment} {ctxs ctxt : synthetic.Context} {n : U32} :
-      ArenaExtends ts.scope.nodes tt.scope.nodes → ArenaExtends ts.u.levels tt.u.levels →
-      IndexExtends evs.name_keys evt.name_keys → IndexExtends evs.names evt.names →
-      HeadsKept evs ctxs evt ctxt → RowsKept evs evt →
-      NativeMatch ts evs ctxs n → NativeMatch tt evt ctxt n
-  | shrink {ts tt : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-      {rows : U32 → Option env.Decl} {n : U32} :
-      StoreOK tt.u.levels tt.scope → LevelArenaWF tt.u.levels → EnvOK tt ev ctx rows →
-      ArenaExtends tt.scope.nodes ts.scope.nodes → ArenaExtends tt.u.levels ts.u.levels →
-      NativeMatch ts ev ctx n → NativeMatch tt ev ctx n
-
-def VerdictsOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (vs : NativeVerdicts) : Prop :=
-  ∀ m, (m, true) ∈ vs.contents.entries → NativeMatch t ev ctx m
-
-/-- The positive resolutions recorded by a verifier cache key. -/
-def HeadsAt (ev : env.Environment) (ctx : synthetic.Context) (hs : nbe.Known) : Prop :=
-  ∀ (i : Nat) text m, (knownTexts.map toStr)[i]? = some text →
-    (knownOptions hs)[i]? = some (some m) → synthetic.resolve ev ctx text = ok (some m)
-
-/-- Each positive map entry has a receipt in every context matching the holder's key. -/
-def HolderOK (t : term.Terms) (ev : env.Environment) (hs : nbe.Known) (vs : NativeVerdicts) : Prop :=
-  ∀ ctx, HeadsAt ev ctx hs → VerdictsOK t ev ctx vs
-
-theorem VerdictsOK.grow {ts tt : term.Terms} {evs evt : env.Environment}
-    {ctxs ctxt : synthetic.Context} {vs : NativeVerdicts}
-    (h : VerdictsOK ts evs ctxs vs)
-    (hn : ArenaExtends ts.scope.nodes tt.scope.nodes) (hl : ArenaExtends ts.u.levels tt.u.levels)
-    (hk : IndexExtends evs.name_keys evt.name_keys) (hm : IndexExtends evs.names evt.names)
-    (hHeads : HeadsKept evs ctxs evt ctxt) (hRows : RowsKept evs evt) : VerdictsOK tt evt ctxt vs :=
-  fun n hmem => .grow hn hl hk hm hHeads hRows (h n hmem)
 
 def SameFork {α : Type} (a a' : verified_arena.Arena α) : Prop :=
   a.«private» = true → a'.«private» = true ∧ a'.base = a.base
