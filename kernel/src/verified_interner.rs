@@ -154,6 +154,13 @@ verified_impl! {
             if self.base.get(key).is_some() {false}
             else {self.tail.remove(key).is_some()}
         }
+        // A private fork of a private fork: a member of that fork's family.
+        pub fn fork(&self) -> (result:Self)
+        [requires self.frozen(),self.is_private(),ensures result.frozen(),result.is_private(),result.lease_count()==0,]
+        {
+            assert!(self.tail.is_empty() && self.private);
+            Self {base:self.base.clone(),tail:FxHashMap::default(),private:true,leases:0}
+        }
         // A private fork of this owner's frozen interner, counted until `retire` takes its lease back.
         pub(crate) fn fork_leased(&mut self) -> (result:(Self,InternerLease))
         [requires self.frozen(),!self.is_private(),self.lease_count()<usize::MAX,
@@ -199,14 +206,5 @@ verified_impl! {
             self.tail=FxHashMap::default();
             true
         }
-    }
-}
-
-#[cfg(test)]
-impl<K: Hash + Eq + StableHash + Clone, V> Interner<K, V> {
-    /// A private fork of a private fork: a member of that fork's family.
-    pub(crate) fn fork(&self) -> Self {
-        assert!(self.tail.is_empty() && self.private);
-        Self { base: self.base.clone(), tail: FxHashMap::default(), private: true, leases: 0 }
     }
 }

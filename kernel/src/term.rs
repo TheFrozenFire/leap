@@ -417,7 +417,6 @@ impl Default for Universes {
     }
 }
 impl Universes {
-    #[cfg(test)]
     pub(crate) fn fork(&self) -> Self {
         Self {
             levels: self.levels.fork(),

@@ -182,7 +182,6 @@ impl TermHints {
         }
     }
 
-    #[cfg(test)]
     fn fork(&self) -> Self {
         Self {
             packed: self.packed.clone(),

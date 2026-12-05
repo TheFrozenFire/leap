@@ -192,6 +192,15 @@ verified_impl! {
             }
         }
 
+        // A private fork of a private fork: a member of that fork's family.
+        pub fn fork(&self) -> (result: Self)
+        [ requires self.wf(), self.frozen(), self.is_private(),
+          ensures result.wf(), result@ == self@, result.is_private(), result.lease_count() == 0, result.frozen(), ]
+        {
+            assert!(self.tail.is_empty() && self.private);
+            Self { base: self.base.clone(), tail: Vec::new(), private: true, leases: 0 }
+        }
+
         // A private fork of this owner's frozen arena, which the owner counts until `retire` takes its lease back.
         pub(crate) fn fork_leased(&mut self) -> (result: (Self, ArenaLease))
         [ requires self.wf(), self.frozen(), !self.is_private(), self.lease_count() < usize::MAX,
@@ -274,14 +283,5 @@ verified_impl! {
         fn index(&self, i: usize) -> (result: &Self::Output)
         [ ensures *result == self@[i as int], ]
         { self.get(i) }
-    }
-}
-
-#[cfg(test)]
-impl<T> Arena<T> {
-    /// A private fork of a private fork: a member of that fork's family.
-    pub(crate) fn fork(&self) -> Self {
-        assert!(self.tail.is_empty() && self.private);
-        Self { base: self.base.clone(), tail: Vec::new(), private: true, leases: 0 }
     }
 }
