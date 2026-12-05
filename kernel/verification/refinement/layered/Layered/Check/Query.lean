@@ -239,7 +239,9 @@ open Metalean Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement
 /-- `Input::is_def_eq_under` answering `true` with no binders to open (`parse/query.rs:46-51`): at the
 last pass of its query, over terms satisfying the term-store and environment invariants and any store
 invariant of the pass's store, any two typed readings of the operands are definitionally equal in every
-logical world agreeing with the pass's static world on the operands' names. -/
+logical world agreeing with the pass's static world on the operands' names. The store invariant's native field
+is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
+(`VerdictsOK.nativeOK_static`). -/
 theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.Decl} {kn : nbe.Known}
     {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize} (hn : n.val = 0)
     (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
@@ -1282,7 +1284,9 @@ every well-formed telescope read from the first operand's peeled binders, any tw
 bodies typed at a common type are definitionally equal in the telescope's context, in every logical world
 agreeing with the opened checker's world on the opened bodies, the opened locals' types and the materialized
 local frame. The opened checker keeps the pass's environment, context and known constants and extends its
-terms, which the returned input keeps with their invariants. -/
+terms, which the returned input keeps with their invariants. The store invariant's native field
+is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
+(`VerdictsOK.nativeOK_static`). -/
 theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
     (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
