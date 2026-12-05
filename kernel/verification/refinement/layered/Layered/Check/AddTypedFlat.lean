@@ -5,7 +5,7 @@ import Layered.Check.AddTyped
 /-!
 # A block of generated recursors without nesting
 
-`inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors whose nested pass finds no nested occurrence runs `generate_inner` on the pass's input, installs the formers' metadata and validates the block. From an input satisfying the invariants, with the entry's checking store satisfying the store invariant in every world authorizing its verdict map, the output satisfies the invariants over rows that keep every earlier row and add rows named by the block's types, its constructors and its recursors (`BlockRows`).
+`inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors whose nested pass finds no nested occurrence runs `generate_inner` on the pass's input, installs the formers' metadata and validates the block. From an input satisfying the invariants, with the entry's checking store satisfying the store invariant in every world authorizing its verdict map, the output satisfies the invariants, its verdict map holds receipts for its key (`HolderOK.of_provenance`: its positive verdicts come from the entry's stores, and its rows keep the entry's), over rows that keep every earlier row and add rows named by the block's types, its constructors and its recursors (`BlockRows`).
 -/
 
 set_option autoImplicit false
@@ -27,9 +27,23 @@ theorem TermClosed.lt {t t' : term.Terms} {e : U32} (h : TermClosed t e)
   obtain ⟨x, hx0, -⟩ := rawDenotes_children hr
   exact arenaCell_some_lt hw (hx _ _ hx0)
 
+/-- A verdict map whose positive entries come from a store or from the base verdicts, each under its own key
+(`VerdictsFrom`), has receipts wherever both sources have them, over grown terms and an environment that keeps
+every row. -/
+theorem HolderOK.of_provenance {t t' : term.Terms} {ev ev' : env.Environment} {s s' : nbe.Store}
+    {base : nbe.Known × NativeVerdicts}
+    (hs : HolderOK t ev s.verdict_known s.native) (hb : HolderOK t ev base.1 base.2) (hprov : VerdictsFrom s' s base)
+    (hxN : ArenaExtends t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends t.u.levels t'.u.levels)
+    (hkeys : IndexExtends ev.name_keys ev'.name_keys) (hnames : IndexExtends ev.names ev'.names)
+    (hrows : RowsKept ev ev') : HolderOK t' ev' s'.verdict_known s'.native := by
+  intro ctx heads m hm
+  rcases hprov m hm with ⟨hm0, hk⟩ | ⟨hm0, hk⟩
+  · exact HolderOK.grow hs hxN hxL hkeys hnames hrows ctx (hk ▸ heads) m hm0
+  · exact HolderOK.grow hb hxN hxL hkeys hnames hrows ctx (hk ▸ heads) m hm0
+
 /-- `inductive::check_block` (`inductive.rs:559-602`) on a safe block of generated recursors whose nested pass
 finds no nesting: the output satisfies the invariants, its checking store satisfies the store invariant in every
-world authorizing its verdict map, and its rows keep the input's and add rows named by the block's types,
+world authorizing its verdict map, its verdict map holds receipts for its key, and its rows keep the input's and add rows named by the block's types,
 constructors and recursor names. -/
 theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
@@ -61,6 +75,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
       nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
+      HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
       ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
         BlockRows rows R (blockNames inds.val ctors.val [] ++ recnames.val) := by
   obtain ⟨recorded, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0,
@@ -99,7 +114,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     CacheTrack.start (by rw [hinp2]; exact hcache3) (by rw [hinp2]; exact hrst3) (by rw [hinp2]; exact hsrc3)
       (by rw [hinp2]; exact hcur3) (by rw [hinp2]; exact hloc3) (by rw [he2]; exact hflat3)
       (by rw [he2]; exact hE3.table) (by rw [he2]; exact hnt3)
-  obtain ⟨-, -, -, -, ds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hokO, hlwO, hinstO, hresO, hxNO, hxLO, -, -, -, -, -, hnmO, hntO, hknO, hstO, -, hkeepO, hEO, hDeclRec, hDeclNames, -⟩ :=
+  obtain ⟨-, -, -, -, ds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hds, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hokO, hlwO, hinstO, hresO, hxNO, hxLO, -, -, -, -, -, hnmO, hntO, hknO, hstO, -, hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, -⟩ :=
     generate_inner_ok nativeAuthorizedFrame hauth hccr (inp := inp2) (inds := alloc.vec.Vec.deref inds)
       (ctors := alloc.vec.Vec.deref ctors) (recnames := alloc.vec.Vec.deref recnames) (G := G2) hok2 hlw2 hinst2
       (by rw [he2]; exact hE3t.grow hxN2 hlw3.mem hlw2.mem hxL2) (by rw [he2]; exact hnt3)
@@ -121,15 +136,24 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
   have hw4 : InMemoryArenaWF out4.env.names := hntO.1
   have hindF : ∀ x ∈ inds.val, DeclFacts out4.t out4.env x.d := fun x hx =>
     (hfs' x hx).grow (hxN02.trans hxNO) hntI.1 hw4 (hnm02.trans hnmO)
-  obtain ⟨dsMeta, hMeta, hckO, hnO, hmO, -, -, hntF, hokF, hlwF, hinstF, hxNF, hxLF, hEF, -⟩ :=
+  obtain ⟨dsMeta, hMeta, hckO, hnO, hmO, hkF, -, hntF, hokF, hlwF, hinstF, hxNF, hxLF, hEF, -⟩ :=
     htail _ hokO hlwO hinstO hEO hresO hindF
   rw [vec_deref_val] at hds
   rw [vec_deref_val] at hEO hkeepO hEF hDeclNames
   have hstF := storeInv_of_meta_replace (inds := inds) (ctors := ctors) hckO hstO hds hMeta hDeclRec hEO hEF
   refine ⟨hokF, hlwF, hinstF, (hxN02.trans hxNO).trans hxNF, (hxL02.trans hxLO).trans hxLF,
     by rw [hnO]; exact hnm02.trans hnmO, hntF hntO,
-    by rw [known_new_name_map hmO, hknO, he2, hK3, hKI], hstF, _, hEF, ?_, ?_⟩
-  · intro n d hd
+    by rw [known_new_name_map hmO, hknO, he2, hK3, hKI], hstF,
+    -- the positive verdicts come from the entry's stores, whose receipts reach the output: its rows keep the entry's
+    HolderOK.of_provenance (ev := inp2.env) (s := inp2.checks) (base := inp2.base_verdicts) (by rw [he2]; exact hhold2)
+      (by
+        rw [he2, hb2]
+        exact HolderOK.grow hbase3 hxN2 hxL2 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
+      (by rw [hckO]; exact hfromO) (hxNO.trans hxNF) (hxLO.trans hxLF) (by rw [hkF]; exact hkeysO)
+      (IndexExtends.of_extends (by rw [hnO]; exact hnmO)) (rowsKept_of_rows (by rw [he2]; exact hE3.table) hEF.table ?keep),
+    _, hEF, ?keep, ?fresh⟩
+  case keep =>
+    intro n d hd
     have hfresh : ∀ x ∈ dsMeta, x.name ≠ n := by
       intro x hx hxn
       obtain ⟨ik, hik, hmr⟩ := forall₂_mem_right' hMeta hx
@@ -142,7 +166,8 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       cases this
     rw [foldl_update_eq_of_forall_ne (·.name) (fun x => x) dsMeta _ n hfresh]
     exact hkeepO n d hd
-  · intro n d hd hn
+  case fresh =>
+    intro n d hd hn
     have hind : ∀ ik ∈ inds.val.zip ils.val,
         ik.1.d.name ∈ blockNames inds.val ctors.val [] ++ recnames.val := fun ik hik => by
       have hm := (List.of_mem_zip hik).1
@@ -170,7 +195,8 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
 
 /-- `inductive::add_typed` (`inductive.rs:518-557`) on a safe typed block whose nested pass finds no nesting:
 the block's types and constructors are read from the block, and the output satisfies the invariants, its
-checking store satisfies the store invariant in every world authorizing its verdict map, and its rows keep the
+checking store satisfies the store invariant in every world authorizing its verdict map, its verdict map holds
+receipts for its key, and its rows keep the
 input's and add rows named by the block's types, constructors and recursor names. -/
 theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
@@ -201,6 +227,7 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
         ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
         nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
         (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
+        HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
         ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
           BlockRows rows R (blockNames inds.val ctors.val [] ++ recnames.val)) := by
   obtain ⟨inds, -, ctors, header, input1, hindsB, hctorsB, hbh, -, hcb⟩ := add_typed_ok h
@@ -238,8 +265,8 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
       exact hu.trans (hsafeB.2 tyb htyb cb hcb'))
     hcb
   refine ⟨inds, ctors, nst1, recnames, hindsB, hctorsB, fun hmap => ?_⟩
-  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnmO, hntO, hknO, hstO, R, hEO, hrowsO⟩ := hflat hmap
+  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnmO, hntO, hknO, hstO, hholdO, R, hEO, hrowsO⟩ := hflat hmap
   rw [he1] at hnmO hknO
-  exact ⟨hokO, hlwO, hinstO, hxN.trans hxNO, hxL.trans hxLO, hnmO, hntO, hknO, hstO, R, hEO, hrowsO⟩
+  exact ⟨hokO, hlwO, hinstO, hxN.trans hxNO, hxL.trans hxLO, hnmO, hntO, hknO, hstO, hholdO, R, hEO, hrowsO⟩
 
 end Layered.Check

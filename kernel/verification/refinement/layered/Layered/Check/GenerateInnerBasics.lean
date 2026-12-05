@@ -81,9 +81,21 @@ theorem known_new_name_map {ev ev' : env.Environment} (h : ev'.name_map = ev.nam
   unfold nbe.Known.new synthetic.known nbe.Known.resolved
   simp only [hc]
 
-/-- `inductive::check_computation_rules` (`inductive.rs:1742-1747`) grows the term store, keeping its
-invariants, and hands on a checking store whose receipts hold: each recursor's check captures the context,
-selects its store from the previous one and the base verdicts, and its engine runs keep the verdict map.
+/-- `inductive::check_computation_rules` (`inductive.rs:1750-1755`) grows the term store, keeping its
+invariants, and hands on a checking store whose positive verdicts come from the input's checking store or from
+its base verdicts, each under a key equal to the output's.
+
+Each recursor's check (`check_recursor_rules`, `inductive.rs:1756-1770`) selects its store with
+`package_store` (`parse.rs:1936-1944`): `keep_verdicts_for` (`nbe.rs:678-683`) keeps the map only under an equal
+key and clears it otherwise, and base entries are seeded only when the context's key is the base key
+(`package_store_from`). `with_safety` keeps the selected store's map and key (`checker_with_safety_store`) and
+`into_parts` (`check.rs:221-223`) hands on the engine's store. The verdict map's inserters are
+`native::authorized` and `native::record` (`native.rs:134-157`), whose callers are the declaration check's loop,
+the native verifier, package recording and queries; the engine does not call them. The one thing assumed is that
+the run of `recursor_rules_preserve_types` (`inductive.rs:1771-1814`) keeps `s.native` and `s.verdict_known`:
+it has no engine post in the repo, and one would make this clause a theorem.
+
+Negative entries are unconstrained: receipts are owed only for positive entries (`HolderOK`, `VerdictsOK`).
 Which fields of the input change is `check_computation_rules_frame`. -/
 def ComputationRulesFrame : Prop :=
   ∀ (inp inp' : parse.Input) (recs : Slice env.Decl),
@@ -91,10 +103,9 @@ def ComputationRulesFrame : Prop :=
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-      (KnownResolutions inp.env inp.context inp.context.known →
-        HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
-        HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
-        HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native)
+      (∀ m, (m, true) ∈ inp'.checks.native.contents.entries →
+        ((m, true) ∈ inp.checks.native.contents.entries ∧ inp'.checks.verdict_known = inp.checks.verdict_known) ∨
+        ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ inp'.checks.verdict_known = inp.base_verdicts.1))
 
 /-- An admissible row stays admissible over a larger term store and an environment with the same names. -/
 theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : RowOK t ev d)
