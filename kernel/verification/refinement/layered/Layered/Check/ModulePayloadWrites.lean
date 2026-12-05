@@ -350,6 +350,16 @@ local macro "write_payload_operand_state " h:ident " as " operand:ident ", " pro
    all_goals try (solve | cases Result.ok_injective $h:ident)
    rename_i $operand:ident))
 
+/-- The header operands of a payload use the concrete writers and encoders
+from the declaration's signature pass. -/
+def PayloadHeaderWritten (encoder : Encoder) (row : env.Decl) (record : PayloadRec) : Prop :=
+  record.unsafeFlag = row.unsafe_ ∧ record.partialFlag = row.«partial» ∧
+  ∃ (counted namesEnd : Writer) (namesEncoder typeEncoder : Encoder)
+      (params : List WireOperand) (typeRef : WireOperand),
+    PayloadNameWrites false counted encoder row.params.val params namesEnd namesEncoder ∧
+    namesEncoder.term row.ty = ok (.Ok typeRef, typeEncoder) ∧
+    record.params = params.map wireRow ∧ record.ty = wireRow typeRef
+
 set_option maxHeartbeats 1800000 in
 -- The accepted result is nested through the writer's kind and identity dispatch.
 theorem write_declaration_payload_decoded {encoder final : Encoder} {writer output : Writer} {row : env.Decl}
@@ -359,7 +369,7 @@ theorem write_declaration_payload_decoded {encoder final : Encoder} {writer outp
     (call : parse.artifact.decls.write_decl encoder writer row = ok (.Ok (), final, output)) :
     ∃ (rec : PayloadRec) (emitted : WireBytes),
       writerBytes output = writerBytes writer ++ emitted ∧
-      SectionGrowth encoder final ∧
+      SectionGrowth encoder final ∧ PayloadHeaderWritten encoder row rec ∧
       ∀ suffix, reads readPayload (emitted ++ suffix) rec suffix := by
   unfold parse.artifact.decls.write_decl at call
   write_payload_step call as unsafeAt
@@ -369,7 +379,9 @@ theorem write_declaration_payload_decoded {encoder final : Encoder} {writer outp
   have headerGrowth : SectionGrowth encoder typed :=
     (write_names_growth paramsAt).trans (SectionGrowth.term typeRefAt)
   obtain ⟨typeEnd, typeAt, call⟩ := bind_eq_ok call
-  obtain ⟨params, parameterOutput⟩ := name_output paramsAt
+  obtain ⟨counted, params, namesBytes, _, paramWrites, paramAppend, paramRead⟩ := write_payload_names paramsAt
+  have parameterOutput : FieldOutput _ _ (readVec 8 readRow) (params.map wireRow) :=
+    ⟨namesBytes, paramAppend, paramRead⟩
   have header : FieldOutput writer typeEnd readPayloadHeader
       (row.unsafe_, row.«partial», params.map wireRow, wireRow typeRef) := by
     unfold readPayloadHeader
@@ -631,7 +643,9 @@ theorem write_declaration_payload_decoded {encoder final : Encoder} {writer outp
     obtain ⟨identity, ⟨idBytes, idAt, idRead⟩, identityGrowth⟩ := outputAt
     obtain ⟨headBytes, headerAt, headerRead⟩ := header
     refine ⟨⟨row.unsafe_, row.«partial», params.map wireRow, wireRow typeRef, kind, identity⟩,
-      headBytes ++ kindBytes ++ idBytes, ?_, headerGrowth.trans (kindGrowth.trans identityGrowth), ?_⟩
+      headBytes ++ kindBytes ++ idBytes, ?_, headerGrowth.trans (kindGrowth.trans identityGrowth),
+      ⟨rfl, rfl, counted, _, _, typed, params, typeRef,
+        by simpa only [alloc.vec.Vec.deref, Slice.from_val] using paramWrites, typeRefAt, rfl, rfl⟩, ?_⟩
     · rw [idAt, kindAt, headerAt]
       simp only [List.append_assoc]
     · intro suffix
@@ -712,28 +726,47 @@ def CanonicalQuotPayloads (input : parse.Input) : Prop :=
     row.kind = .Quot native → alloc.string.String.as_str native = ok text →
     ∃ q, Leap.EndStatement.strToUTF8? text = some (quotientText q)
 
+/-- An emitted payload is bound to the committed row and its exact write. -/
+def PayloadSourceAt (input : parse.Input) (key : U32) (record : PayloadRec) : Prop :=
+  ∃ (row : env.Decl) (encoder final : Encoder) (writer output : Writer) (bytes : WireBytes),
+    env.Environment.get input.env key = ok (.Ok row) ∧
+    parse.artifact.decls.write_decl encoder writer row = ok (.Ok (), final, output) ∧
+    PayloadHeaderWritten encoder row record ∧ writerBytes output = writerBytes writer ++ bytes ∧
+    ∀ suffix, reads readPayload (bytes ++ suffix) record suffix
+
 theorem MemberWrites.payload_decoded {input earlier index encoder directory payload members final outDir outPayload}
     (writes : MemberWrites input earlier index encoder directory payload members final outDir outPayload)
     (canonical : CanonicalQuotPayloads input) :
     ∃ (records : List (PayloadRec × U32)) (emitted : WireBytes),
       records.map Prod.snd = members ∧ writerBytes outPayload = writerBytes payload ++ emitted ∧
+      List.Forall₂ (PayloadSourceAt input) members (records.map Prod.fst) ∧
       ∀ suffix, reads (readMany members.length readPayload) (emitted ++ suffix) (records.map Prod.fst) suffix := by
   induction writes with
-  | nil => exact ⟨[], [], rfl, by simp, fun _ => rfl⟩
+  | nil => exact ⟨[], [], rfl, by simp, .nil, fun _ => rfl⟩
   | @cons earlier index encoder directory payload nextEncoder nextDirectory nextPayload final outDir outPayload
       member members row display named reference displayEnd parent parentEnd prior nextEarlier
       fetched _ _ _ _ _ _ _ payloadAt _ _ ih =>
-    obtain ⟨record, emitted, appended, _, parsed⟩ :=
+    obtain ⟨record, emitted, appended, _, header, parsed⟩ :=
       write_declaration_payload_decoded (fun k s => canonical member row k s fetched) payloadAt
-    obtain ⟨records, restBytes, members, restAt, restRead⟩ := ih
+    obtain ⟨records, restBytes, members, restAt, fields, restRead⟩ := ih
     refine ⟨(record, member) :: records, emitted ++ restBytes,
-      by simp only [List.map_cons, members], by rw [restAt, appended, List.append_assoc], ?_⟩
+      by simp only [List.map_cons, members], by rw [restAt, appended, List.append_assoc],
+      .cons ⟨row, _, _, _, _, emitted, fetched, payloadAt, header, appended, parsed⟩ fields, ?_⟩
     intro suffix
     have first := parsed (restBytes ++ suffix)
     have rest := restRead suffix
     simp only [reads] at first rest
     simp only [reads, List.length_cons, readMany, List.map_cons, List.append_assoc,
       Bind.bind, StateT.bind, Pure.pure, StateT.pure, first, rest, Option.bind_some]
+
+private theorem append_payload_sources {input : parse.Input}
+    {left right : List U32} {xs ys : List PayloadRec}
+    (first : List.Forall₂ (PayloadSourceAt input) left xs)
+    (rest : List.Forall₂ (PayloadSourceAt input) right ys) :
+    List.Forall₂ (PayloadSourceAt input) (left ++ right) (xs ++ ys) := by
+  induction first with
+  | nil => exact rest
+  | cons field _ ih => exact .cons field ih
 
 theorem BlockWrites.payload_decoded {H : Type} {inst : parse.artifact.SectionHasher H}
     {input : parse.Input} {arg : parse.artifact.Module} {hasher : H}
@@ -746,17 +779,20 @@ theorem BlockWrites.payload_decoded {H : Type} {inst : parse.artifact.SectionHas
     ∃ (records : List (PayloadRec × U32)) (emitted : WireBytes),
       records.map Prod.snd = blocks.flatMap (fun b => b.val) ∧
       writerBytes outputPayload = writerBytes payload ++ emitted ∧
+      List.Forall₂ (PayloadSourceAt input) (blocks.flatMap (fun b => b.val)) (records.map Prod.fst) ∧
       ∀ suffix, reads (readMany (blocks.flatMap (fun b => b.val)).length readPayload)
         (emitted ++ suffix) (records.map Prod.fst) suffix := by
   induction writes with
-  | nil => exact ⟨[], [], rfl, by simp, fun _ => rfl⟩
+  | nil => exact ⟨[], [], rfl, by simp, .nil, fun _ => rfl⟩
   | cons _ wrote _ _ ih =>
     obtain ⟨_, _, _, members⟩ := write_block_members wrote
-    obtain ⟨first, emitted, keyOrder, out, read⟩ := members.payload_decoded canonical
-    obtain ⟨rest, tailBytes, restRows, restOut, restRead⟩ := ih
-    simp only [alloc.vec.Vec.deref, Slice.from_val] at keyOrder read
-    refine ⟨first ++ rest, emitted ++ tailBytes, ?_, by rw [restOut, out, List.append_assoc], ?_⟩
+    obtain ⟨first, emitted, keyOrder, out, fields, read⟩ := members.payload_decoded canonical
+    obtain ⟨rest, tailBytes, restRows, restOut, restFields, restRead⟩ := ih
+    simp only [alloc.vec.Vec.deref, Slice.from_val] at keyOrder fields read
+    refine ⟨first ++ rest, emitted ++ tailBytes, ?_, by rw [restOut, out, List.append_assoc], ?_, ?_⟩
     · simp only [List.map_append, keyOrder, restRows, List.flatMap_cons]
+    · simp only [List.flatMap_cons, List.map_append]
+      exact append_payload_sources fields restFields
     · intro suffix
       simpa only [List.flatMap_cons, List.length_append, List.map_append, List.append_assoc] using
         readMany_append_of_reads (read (tailBytes ++ suffix)) (restRead suffix)
@@ -771,10 +807,11 @@ theorem WriterBinds.payload_decoded {H : Type} {inst : parse.artifact.SectionHas
     ∃ (headerBytes payloadBytes : WireBytes) (records : List (PayloadRec × U32)),
       product.bytes.val.map (fun b => UInt8.ofNat b.val) = headerBytes ++ payloadBytes ∧
       records.map Prod.snd = call.rows.declarations.val ∧
+      List.Forall₂ (PayloadSourceAt call.closed) call.rows.declarations.val (records.map Prod.fst) ∧
       reads (readMany records.length readPayload) payloadBytes (records.map Prod.fst) [] := by
   obtain ⟨rowOrder, _, assembly⟩ := call.section_assembly
   obtain ⟨_, _, encoder, initial, directoryStart, directory, payload, _, _, _, empty, _, writes, _, bytes⟩ := assembly
-  obtain ⟨records, emitted, members, appended, read⟩ := writes.payload_decoded canonical
+  obtain ⟨records, emitted, members, appended, fields, read⟩ := writes.payload_decoded canonical
   obtain ⟨manifest, names, levels, terms, _, _, _, _, sectionBytes, _⟩ := bytes.buffers
   have emptyBuffer : writerBytes initial = [] := by
     unfold parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default at empty
@@ -788,7 +825,8 @@ theorem WriterBinds.payload_decoded {H : Type} {inst : parse.artifact.SectionHas
   let pre := manifest.bytes.val ++ (core.num.U32.to_le_bytes names).val ++ encoder.names.bytes.val ++
     (core.num.U32.to_le_bytes levels).val ++ encoder.levels.bytes.val ++ directory.bytes.val ++
     (core.num.U32.to_le_bytes terms).val ++ encoder.terms.bytes.val
-  refine ⟨pre.map (fun b => UInt8.ofNat b.val), emitted, records, ?_, members.trans rowOrder.symm, ?_⟩
+  refine ⟨pre.map (fun b => UInt8.ofNat b.val), emitted, records, ?_, members.trans rowOrder.symm,
+    ?_, ?_⟩
   · rw [sectionBytes]
     change (pre ++ payload.bytes.val).map _ = _
     rw [List.map_append]
@@ -797,6 +835,7 @@ theorem WriterBinds.payload_decoded {H : Type} {inst : parse.artifact.SectionHas
       by
         change writerBytes payload = emitted
         simpa only [emptyBuffer, List.nil_append] using appended]
+  · simpa only [rowOrder, alloc.vec.Vec.deref, Slice.from_val] using fields
   · rwa [recordCount]
 
 end Layered.Check.ModuleCodec

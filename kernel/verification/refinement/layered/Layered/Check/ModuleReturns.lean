@@ -73,15 +73,18 @@ theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
     (inputs : call.DecoderInputs) :
     ∃ records : SectionRecords, decodeSection (bytesAtReturn product.bytes) = some records ∧
       records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag ∧
-      SyntaxSourcesAt call.closed call.rows records := by
-  obtain ⟨_, _, assembly⟩ := call.section_assembly
+      SyntaxSourcesAt call.closed call.rows records ∧
+      ManifestDependenciesWritten arg arg.toolchain tag call.imports records.manifest ∧
+      List.Forall₂ (PayloadSourceAt call.closed) call.rows.declarations.val records.payload := by
+  obtain ⟨order, _, assembly⟩ := call.section_assembly
   obtain ⟨texts, imported, canonical, guards⟩ := inputs
   have textAt : ∀ encoder : Encoder, encoder.input = call.closed → EncoderTextsDecode encoder := by
     intro encoder inputAt
     exact ⟨by rwa [inputAt], fun _ value _ _ read =>
       ⟨alloc.sync.Arc.deref value, Layered.Session.strToUTF8_of_bytes (Layered.Session.bv_strOfString read)⟩⟩
-  exact assembly.decoded textAt moduleName imported canonical
-    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
+  simpa only [bytesAtReturn, order, alloc.vec.Vec.deref, Slice.from_val] using
+    assembly.decoded textAt moduleName imported canonical
+      (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
 
 private theorem source_at {α β : Type} {related : α → β → Prop}
     {keys : List α} {records : List β} (fields : List.Forall₂ related keys records)
@@ -105,7 +108,7 @@ theorem WriterBinds.syntax_sources {H : Type} {inst : parse.artifact.SectionHash
     (inputs : call.DecoderInputs) {records : SectionRecords}
     (decoded : decodeSection (bytesAtReturn product.bytes) = some records) :
     SyntaxSourcesAt call.closed call.rows records := by
-  obtain ⟨observed, read, _, _, fields⟩ := call.decoded_section moduleName inputs
+  obtain ⟨observed, read, _, _, fields, _, _⟩ := call.decoded_section moduleName inputs
   exact Option.some.inj (read.symm.trans decoded) ▸ fields
 
 theorem WriterBinds.name_at {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -142,6 +145,20 @@ theorem WriterBinds.term_at {H : Type} {inst : parse.artifact.SectionHasher H}
     {i : Nat} {record : TermRec} (selected : records.terms[i]? = some record) :
     ∃ key, call.rows.terms.val[i]? = some key ∧ TermSourceAt call.closed key record :=
   source_at (call.syntax_sources moduleName inputs decoded).2.2 selected
+
+/-- The selected payload is written from the declaration at its committed key. -/
+theorem WriterBinds.decoded_payload_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    {moduleText : String} (moduleName : strToUTF8? arg.name = some moduleText)
+    (inputs : call.DecoderInputs) {records : SectionRecords}
+    (decoded : decodeSection (bytesAtReturn product.bytes) = some records)
+    {i : Nat} {record : PayloadRec} (selected : records.payload[i]? = some record) :
+    ∃ key, call.rows.declarations.val[i]? = some key ∧ PayloadSourceAt call.closed key record := by
+  obtain ⟨observed, read, _, _, _, _, fields⟩ := call.decoded_section moduleName inputs
+  have same := Option.some.inj (read.symm.trans decoded)
+  exact source_at fields (same.symm ▸ selected)
 
 /-- Decode the exact successful product under the writer's local text and
 block conditions. The ABI module name supplies its own UTF-8 evidence. -/

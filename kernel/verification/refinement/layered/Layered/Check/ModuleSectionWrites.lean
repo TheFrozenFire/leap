@@ -18,7 +18,7 @@ private theorem MemberWrites.table_growth {input earlier index encoder directory
   | @cons earlier index encoder directory payload nextEncoder nextDirectory nextPayload final outDir outPayload
       member members row display named reference displayEnd parent parentEnd prior nextEarlier
       fetched _ _ namedAt _ _ _ _ payloadAt _ _ ih =>
-    obtain ⟨_, _, _, growth, _⟩ :=
+    obtain ⟨_, _, _, growth, _, _⟩ :=
       write_declaration_payload_decoded (fun k s => canonical member row k s fetched) payloadAt
     exact (SectionGrowth.name namedAt).trans (growth.trans ih)
 
@@ -126,6 +126,17 @@ def SyntaxSourcesAt (input : parse.Input) (rows : parse.artifact.arena.Rows)
   List.Forall₂ (LevelSourceAt input) (rows.levels.val.zip rows.level_parameters.val) records.levels ∧
   List.Forall₂ (TermSourceAt input) rows.terms.val records.terms
 
+/-- The dependency rows preserve the actual direct and first-use sparse
+registry entries supplied to the manifest writer. -/
+def ManifestDependenciesWritten (module : parse.artifact.Module) (toolchain : Array U8 32#usize)
+    (tag : parse.artifact.manifest.Provenance) (imports : parse.artifact.ResolvedImports)
+    (manifest : Manifest) : Prop :=
+  manifest.toolchain.toArray = (toolchain.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
+  List.Forall₂ DirectRefAt imports.modules.deref.val manifest.direct ∧
+  ∃ (start finish : Writer) (sparse : Slice (alloc.sync.Arc parse.artifact.Installed)),
+    parse.artifact.manifest.write start module.name toolchain tag imports.modules.deref sparse =
+      ok (.Ok (), finish) ∧ List.Forall₂ DirectRefAt sparse.val manifest.sparse
+
 /-- Read the complete byte product from the actual writer assembly. The text
 and group premises describe the source input and members at the observed writes. -/
 theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -147,7 +158,9 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
         ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d') :
     ∃ records : SectionRecords, decodeSection (built.bytes.val.map (fun b => UInt8.ofNat b.val)) = some records ∧
       records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag ∧
-      SyntaxSourcesAt input rows records := by
+      SyntaxSourcesAt input rows records ∧
+      ManifestDependenciesWritten module toolchain tag imports records.manifest ∧
+      List.Forall₂ (PayloadSourceAt input) (blocks.val.flatMap (·.val)) records.payload := by
   obtain ⟨_, initial, encoder, header, directoryStart, directory, payload, _, _, started, empty,
     counted, writes, _, buffers⟩ := assembly
   have headerEmpty := writer_empty empty
@@ -157,7 +170,8 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
     ⟨termKeys, terms, termBytes, termOrder, termAt, termWidth, termSources, termOutput⟩⟩ :=
     writes.table_growth canonical mode (text initial inputAt)
   obtain ⟨fields, fieldCount, directoryOutput⟩ := writes.counted_directory counted guards
-  obtain ⟨pairs, payloadBytes, _, payloadAt, readPayloads⟩ := writes.payload_decoded canonical
+  obtain ⟨pairs, payloadBytes, _, payloadAt, payloadSources, readPayloads⟩ := writes.payload_decoded canonical
+
   obtain ⟨writtenManifest, nameWord, levelWord, termWord, manifestAt, namesAt, levelsAt, termsAt, bytesAt, _⟩ :=
     buffers.buffers
   obtain ⟨_, _, _, _, rowEq, _⟩ := buffers
@@ -179,7 +193,7 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
       List.nil_append, zip_projections] using levelSources
   have termsMatch : List.Forall₂ (TermSourceAt input) rows.terms.val terms := by
     simpa only [inputAt, termRows, termOrder, emptyTerms, List.nil_append] using termSources
-  obtain ⟨_, manifest, sparse, nameAt, tagAt, _, _, _, ⟨manifestBytes, manifestOffset, manifestRead⟩,
+  obtain ⟨_, manifest, sparse, nameAt, tagAt, toolchainAt, directAt, sparseAt, ⟨manifestBytes, manifestOffset, manifestRead⟩,
     ⟨sparseBytes, sparseOffset, sparseRead⟩⟩ :=
     write_manifest_decoded moduleName (importText _ _ _ manifestAt) manifestAt
   obtain ⟨directoryBytes, directoryAt, directoryRead⟩ := directoryOutput
@@ -211,7 +225,8 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   have payloadRecords := readPayloads []
   simp only [reads, List.append_nil, ← fieldCount] at payloadRecords
   simp only [reads] at first references nameRecords levelRecords directoryRecords termRecords
-  refine ⟨⟨{ manifest with sparse }, names, levels, fields, terms, pairs.map Prod.fst⟩, ?_, nameAt, tagAt, namesMatch, levelsMatch, termsMatch⟩
+  refine ⟨⟨{ manifest with sparse }, names, levels, fields, terms, pairs.map Prod.fst⟩, ?_, nameAt, tagAt,
+    ⟨namesMatch, levelsMatch, termsMatch⟩, ⟨toolchainAt, directAt, _, _, _, manifestAt, sparseAt⟩, payloadSources⟩
   change readVec 36 readDependency manifestTail = _ at references
   change readVec 1 readName sparseTail = _ at nameRecords
   change readVec 1 readLevel nameTail = _ at levelRecords
