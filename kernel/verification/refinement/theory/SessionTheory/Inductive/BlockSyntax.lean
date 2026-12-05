@@ -244,4 +244,37 @@ inductive OpenDecodes [DecidableEq H] (C : Cells H) (xs : List H) : Nat → Bloc
   | natLit {d n} : OpenDecodes C xs d (.natLit n) (.natLit n)
   | strLit {d t} : OpenDecodes C xs d (.strLit t) (.strLit t)
 
+
+/-- The public name at a placement among the named rows. -/
+def nameAt (named : List NamedPlacement) (o : Placement) : Option Lean.Name :=
+  (named.find? fun r => decide (r.occurrence = o)).map (·.name)
+
+/-- The restoration maps of the registry. Private family `a` (slot `privFam a`, named `priv a`) has as
+template the saved public container application: the container at the key's occurrence, at the key's
+levels and abstracted parameters over the parameter locals, and as owner that container. A private
+constructor, named by the old constructor with the container's prefix replaced by `priv a`, has as
+template the old constructor at the same levels and parameters, and as label the old constructor.
+Private recursor `privRec a` maps to the public recursor `pubRec a`. Nothing else is mapped. -/
+def RestoreMapsOK [DecidableEq H] (C : Cells H) (named : List NamedPlacement) (P : List (OpenBinder H))
+    (registry : List DiscoverAuxEntry) (priv : Nat → Lean.Name)
+    (privFam privRec pubRec : Fin registry.length → H)
+    (template : H → Option (BlockRaw H)) (recName ownerName ctorLabel : H → Option H) : Prop :=
+  let ps := P.map Prod.fst
+  (∀ a, decodeName index C (privFam a) = some (priv a.val) ∧
+    ∃ t cname ch, template (privFam a) = some t ∧
+      nameAt named (registry[a]).key.containerOcc = some cname ∧
+      OpenDecodes index C ps 0 t
+        ((registry[a]).key.abstractedParams.foldl .app (.const cname (registry[a]).key.rawLevels)) ∧
+      ownerName (privFam a) = some ch ∧ decodeName index C ch = some cname) ∧
+  (∀ a, recName (privRec a) = some (pubRec a)) ∧
+  (∀ n t, template n = some t → (∃ a, n = privFam a) ∨
+    ∃ a : Fin registry.length, ∃ cname cn ch, nameAt named (registry[a]).key.containerOcc = some cname ∧
+      decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧
+      ctorLabel n = some ch ∧ decodeName index C ch = some cn ∧
+      OpenDecodes index C ps 0 t
+        ((registry[a]).key.abstractedParams.foldl .app (.const cn (registry[a]).key.rawLevels))) ∧
+  (∀ n n', recName n = some n' → ∃ a, n = privRec a ∧ n' = pubRec a) ∧
+  (∀ n n', ownerName n = some n' → ∃ a, n = privFam a) ∧
+  (∀ n n', ctorLabel n = some n' → (template n).isSome ∧ ∀ a, n ≠ privFam a)
+
 end Leap.SessionTheory
