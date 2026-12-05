@@ -251,7 +251,7 @@ pub fn phm_empty<H: Host>(rt: &mut Rt<H>, field0: Erased, field1: Erased, field2
 
 /// `Lean.persistentEnvExtensionsRef : IO.Ref (Array (Lean.PersistentEnvExtension Lean.EnvExtensionEntry Lean.EnvExtensionEntry Lean.EnvExtensionState))`
 #[inline(always)]
-pub fn pexts_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+pub fn pexts_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<StRef<Array<PersistentEnvExtension<Any, Any, Any>>>>> {
     rt.call_stub(40, ())
 }
 
@@ -311,7 +311,7 @@ pub fn scope_ops<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, ext: Obj<ScopedEnvExten
 
 /// `Lean.scopedEnvExtensionsRef : IO.Ref (Array (Lean.ScopedEnvExtension Lean.EnvExtensionEntry Lean.EnvExtensionEntry Lean.EnvExtensionState))`
 #[inline(always)]
-pub fn scoped_exts_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+pub fn scoped_exts_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<StRef<Array<ScopedEnvExtension<Any, Any, Any>>>>> {
     rt.call_stub(50, ())
 }
 
@@ -929,7 +929,7 @@ pub fn native_parser<H: Host>(rt: &mut Rt<H>, id: Obj<Nat>, parts: Obj<Opt<Prod<
 
 /// `Lean.Parser.parserAliasesRef : IO.Ref (Lean.NameMap Lean.Parser.ParserAliasValue)`
 #[inline(always)]
-pub fn parser_aliases_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+pub fn parser_aliases_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<StRef<TreeImpl<Name, Any>>>> {
     rt.call_stub(153, ())
 }
 
@@ -1481,7 +1481,7 @@ pub fn simproc_decl_ext<H: Host>(rt: &mut Rt<H>) -> R<Obj<PersistentEnvExtension
 
 /// `Lean.Meta.Simp.builtinSimprocDeclsRef : IO.Ref Lean.Meta.Simp.BuiltinSimprocs`
 #[inline(always)]
-pub fn builtin_simproc_decls_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+pub fn builtin_simproc_decls_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<StRef<Any>>> {
     rt.call_stub(245, ())
 }
 
@@ -2571,7 +2571,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.coreOptions", Sig { params: &[<Ref<'static, CoreContext> as Param>::PASS], result: <Obj<Options> as Param>::PASS }),
     ("Leap.commandOptions", Sig { params: &[<Ref<'static, CommandState> as Param>::PASS], result: <Obj<Options> as Param>::PASS }),
     ("Lean.PersistentHashMap.empty", Sig { params: &[<Erased as Param>::PASS, <Erased as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS], result: <Obj<PhmNode<Any, Any>> as Param>::PASS }),
-    ("Lean.persistentEnvExtensionsRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.persistentEnvExtensionsRef", Sig { params: &[], result: <Obj<StRef<Array<PersistentEnvExtension<Any, Any, Any>>>> as Param>::PASS }),
     ("Leap.runModuleInits", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Options> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.setFile", Sig { params: &[<Obj<Str> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Str, FileMap>>> as Param>::PASS }),
     ("Leap.setCommandPos", Sig { params: &[<Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2581,7 +2581,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.zetaDeltaFVarIds", Sig { params: &[<Obj<MetaContext> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
     ("Leap.exceptionInfo", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Nat, Str>>> as Param>::PASS }),
     ("Leap.scopeOps", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<ScopedEnvExtension<Any, Any, Any>> as Param>::PASS, <Obj<Array<Prod<Nat, Prod<Name, Nat>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Lean.scopedEnvExtensionsRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.scopedEnvExtensionsRef", Sig { params: &[], result: <Obj<StRef<Array<ScopedEnvExtension<Any, Any, Any>>>> as Param>::PASS }),
     ("Leap.parserEntriesCommand", Sig { params: &[<Ref<'static, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.forwardedParserEntriesCommand", Sig { params: &[<Ref<'static, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.attributeApplicationTime", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
@@ -2684,7 +2684,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.cacheableContextParts", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Prod<Nat, Prod<Nat, Prod<Any, Prod<Opt<Nat>, Array<Str>>>>>> as Param>::PASS }),
     ("Leap.parserInfoParts", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Prod<FirstTokens, Prod<List<Str>, Array<Name>>>> as Param>::PASS }),
     ("Leap.nativeParser", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Opt<Prod<FirstTokens, Prod<List<Str>, Array<Name>>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Lean.Parser.parserAliasesRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.Parser.parserAliasesRef", Sig { params: &[], result: <Obj<StRef<TreeImpl<Name, Any>>> as Param>::PASS }),
     ("Leap.parserAliasEntries", Sig { params: &[<Ref<'static, TreeImpl<Name, Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Prod<Nat, Prod<Name, Prod<Opt<Name>, Prod<Opt<Nat>, Any>>>>>>>> as Param>::PASS }),
     ("Leap.applyParserAlias", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.irSig", Sig { params: &[<Ref<'static, IrDecl> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
@@ -2776,7 +2776,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Meta.Grind.GenPatternInfo.assign?", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Obj<GrindEMatchChoice> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, StRef<GrindGoal>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>> as Param>::PASS }),
     ("Lean.Meta.Simp.getSEvalSimprocs", Sig { params: &[<Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, MetaSimpSimprocs>> as Param>::PASS }),
     ("Lean.Meta.Simp.simprocDeclExt", Sig { params: &[], result: <Obj<PersistentEnvExtension<Any, Any, Any>> as Param>::PASS }),
-    ("Lean.Meta.Simp.builtinSimprocDeclsRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.Meta.Simp.builtinSimprocDeclsRef", Sig { params: &[], result: <Obj<StRef<Any>> as Param>::PASS }),
     ("Leap.postponedToArray", Sig { params: &[<Ref<'static, PersistentArray<PostponedEntry>> as Param>::PASS], result: <Obj<Array<PostponedEntry>> as Param>::PASS }),
     ("Leap.coreReference", Sig { params: &[<Ref<'static, CoreContext> as Param>::PASS], result: <Obj<Syntax> as Param>::PASS }),
     ("Leap.postponedFromArray", Sig { params: &[<Ref<'static, Array<PostponedEntry>> as Param>::PASS], result: <Obj<PersistentArray<PostponedEntry>> as Param>::PASS }),

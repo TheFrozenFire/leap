@@ -493,6 +493,39 @@ impl<H: Host> crate::interp::Rt<H> {
         self.call_ir(f.0, words.as_ref()).map(result)
     }
 
+    /// Function `f` on `values` as its last parameters, the leading ones (erased type parameters) a boxed zero:
+    /// giving each value to a parameter the declaration takes owned and lending it to a borrowed one; its result,
+    /// owned (a nullary function's value, which the runtime holds, with a reference of its own).
+    pub fn call_objs(&mut self, f: u32, values: Vec<Obj>) -> crate::interp::R<Obj> {
+        let Some(head) = self.fns[f as usize].head.as_ref() else {
+            return crate::interp::trap(format!("{} has no declaration", self.name_of(f)));
+        };
+        let Some(pad) = head.params.len().checked_sub(values.len()) else {
+            return crate::interp::trap(format!("{} takes {} parameters, not {}", self.name_of(f), head.params.len(), values.len()));
+        };
+        if !head.ret.is_obj() || head.params[pad..].iter().any(|p| !p.ty.is_obj()) {
+            return crate::interp::trap(format!("{} passes a scalar where call_objs gives objects", self.name_of(f)));
+        }
+        let nullary = head.params.is_empty();
+        let borrowed: Vec<bool> = head.params[pad..].iter().map(|p| p.borrow).collect();
+        let mut words = vec![bx(0) as u64; pad];
+        let mut lent = Vec::new();
+        for (v, borrow) in values.into_iter().zip(borrowed) {
+            if borrow {
+                words.push(v.borrow().word());
+                lent.push(v);
+            } else {
+                words.push(v.word());
+            }
+        }
+        let r = self.call(f, &words)?;
+        drop(lent);
+        let r = r as O;
+        if nullary { inc(r); }
+        // SAFETY: `f`'s result, an object (its declaration says), owned.
+        Ok(unsafe { Obj::from_raw(r) })
+    }
+
     /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to
     /// Lean's code.
     #[inline(always)]

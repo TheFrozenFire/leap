@@ -460,6 +460,14 @@ def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) ×
     let t := if leanTys.size == ps.size && (t == "Obj<Any>" || t == "Ref<'_, Any>") then leanTys[j]! else t
     args := args.push (n, t)
   let result ← callType known ret false (dropArrows ps.size mono.type)
+  -- A result the LCNF type erases (an `ST.Ref`, an opaque pointer there, as an `IO.Ref` constant is): its Lean type
+  -- gives the marker.
+  let result ← if result == "Obj<Any>" && source == name then
+      forallBoundedTelescope (← getConstInfo name).type ps.size fun xs r => do
+        if xs.size != ps.size then return result
+        let t ← callType known ret false r
+        return if t.startsWith "Obj<StRef<" then t else result
+    else pure result
   let lean := oneLine (toString (← ppExpr (← getConstInfo source).type))
   let doc := if source == name then s!"`{name} : {lean}`" else s!"`{name}`, of `{source} : {lean}`"
   return (args, result, doc)
