@@ -55,6 +55,8 @@ if [[ "$mode" == "whole" ]]; then
   packed=leap_kernel::storage::packed
   include=(
     leap_kernel::snapshot::decode
+    leap_kernel::snapshot::thaw
+    "$packed::HashSlots" "$packed::DenseIndex" "$packed::_::new"
     "$packed::OwnerMap" "$packed::OwnerUndo" "$packed::NO_DECLARATION_ROW"
     "$packed::_::lookup_entry" "$packed::_::owner" "$packed::_::declaration_row"
     "$packed::_::contains_key" "$packed::_::len" "$packed::_::insert"
@@ -82,6 +84,7 @@ if [[ "$mode" == "whole" ]]; then
     "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
     leap_kernel::parse::artifact::io::section_hash
     leap_kernel::snapshot::_
+    leap_kernel::snapshot::thaw::refused
     leap_kernel::snapshot::create
     leap_kernel::snapshot::write
     leap_kernel::snapshot::load
