@@ -11,7 +11,7 @@ A check for a cut `h` in a theory world `W` reads in the concrete counterpart `L
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory
-open Metalean Metalean.Checker.Value
+open Metalean Metalean.Checker.Value Layered.Nbe
 
 namespace Layered.Session
 
@@ -55,6 +55,7 @@ theorem denoteCoord_tableC {ℓ : Nat} (rc : RoleCoord (ζ := ζ)) (us : List (L
 theorem litC_tableC {ℓ : Nat} (k : Lean.Name) (us : List (Level ℓ)) :
     Leap.EndStatement.litC E (tableC B) k us = Leap.SessionTheory.litC E B k us := by
   simp only [Leap.EndStatement.litC, Leap.SessionTheory.litC, denoteCoord_tableC]
+  change ((B.support k).map occOf >>= fun o => B.coord (placeOf o)) >>= _ = _
   cases B.support k <;> rfl
 
 theorem litN_tableC {ℓ : Nat} : ∀ k : Nat,
@@ -147,7 +148,7 @@ theorem chk_support_iff (hwf : CutWF index h) (hC : CatOK index h W) {sp : Lean.
       exact ⟨hsp, r', hr, hs', hn, ho⟩
     · cases hsup
   · rintro ⟨hsp, r, hr, hs, hn, ho⟩
-    refine ⟨by rw [if_pos hsp]; exact (atName_named index (cutWF_names hwf)).mpr ⟨r, hr, hn, ho⟩, ?_⟩
+    refine ⟨by simp only [hsp, ↓reduceIte]; exact (atName_named index (cutWF_names hwf)).mpr ⟨r, hr, hn, ho⟩, ?_⟩
     obtain ⟨rc, hrc⟩ := (hC.dom occ).mpr ((mem_safeOccs index).mpr ⟨r, hr, hs, ho⟩)
     rw [hrc]; rfl
 
@@ -328,27 +329,27 @@ theorem agree_reservedBuiltins (hwf : CutWF index h) (hC : CatOK index h W) (hS 
     dsimp only at this
     rw [hd] at this
     dsimp only at this
-    rw [if_pos hs] at this
+    simp only [hs.1, hs.2, and_self, ↓reduceIte] at this
     obtain ⟨occ, -, hocc⟩ := this
     exact ⟨_, Lc_support.mp hocc⟩
   have hres := hS.reserved (av a)
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro n d hg hd hs
-    obtain ⟨occ, hocc⟩ := hsup _ (by decide) n d hg hd hs
+    obtain ⟨occ, hocc⟩ := hsup `Nat (by decide) n d hg hd hs
     obtain ⟨natT, h1, h2⟩ := hres.nat occ hocc
     exact ⟨natT, (litC_tableC _ _ _).trans h1, fun k => by
       obtain ⟨t, ht, hty⟩ := h2 k
       exact ⟨t, (litN_tableC _ k).trans ht, hty⟩⟩
   · intro n d hg hd hs
-    obtain ⟨occ, hocc⟩ := hsup _ (by decide) n d hg hd hs
+    obtain ⟨occ, hocc⟩ := hsup `Nat.zero (by decide) n d hg hd hs
     obtain ⟨t, ht⟩ := hres.zero occ hocc
     exact ⟨t, (litC_tableC _ _ _).trans ht⟩
   · intro n d hg hd hs
-    obtain ⟨occ, hocc⟩ := hsup _ (by decide) n d hg hd hs
+    obtain ⟨occ, hocc⟩ := hsup `Nat.succ (by decide) n d hg hd hs
     obtain ⟨t, ht⟩ := hres.succ occ hocc
     exact ⟨t, (litC_tableC _ _ _).trans ht⟩
   · intro n d hg hd hs
-    obtain ⟨occ, hocc⟩ := hsup _ (by decide) n d hg hd hs
+    obtain ⟨occ, hocc⟩ := hsup `Bool (by decide) n d hg hd hs
     obtain ⟨boolT, bt, bf, h1, h2, h3, h4, h5⟩ := hres.bool occ hocc
     exact ⟨boolT, bt, bf, (litC_tableC _ _ _).trans h1, (litC_tableC _ _ _).trans h2,
       (litC_tableC _ _ _).trans h3, h4, h5⟩
