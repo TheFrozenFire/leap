@@ -88,11 +88,16 @@ fn decode<C: Core>(h: &mut H<C>, l: &LazyValue) -> Expr {
     if h.elab_ref().m.st_ref().ex.has_declaration_terms() {
         let key = l as *const LazyValue as usize;
         let rewinds = h.elab_ref().m.st_ref().ex.rewinds();
-        if let Some(&(at, e)) = h.exts.lazy_local.get(&key) && at == rewinds {
+        let (at, decoded) = &mut h.exts.lazy_local;
+        if *at != rewinds {
+            *at = rewinds;
+            decoded.clear();
+        }
+        if let Some(&e) = decoded.get(&key) {
             return e;
         }
         let e = h.elab_held().m.decode_lazy_expr_local(m, node);
-        h.exts.lazy_local.insert(key, (rewinds, e));
+        h.exts.lazy_local.1.insert(key, e);
         h.exts.lazy_values.decoded_in_declaration[l.kind] += 1;
         return e;
     }
@@ -101,6 +106,7 @@ fn decode<C: Core>(h: &mut H<C>, l: &LazyValue) -> Expr {
         let st = meta.st_ref();
         let before = st.ex.persisted_len();
         let e = meta.env().decode_lazy_expr(st, m, node);
+        debug_assert!(st.ex.is_lasting(e), "a lazy value decoded outside a declaration is lasting");
         (e, meta.st_ref().ex.persisted_len() - before)
     };
     let stats = &mut h.exts.lazy_values;
