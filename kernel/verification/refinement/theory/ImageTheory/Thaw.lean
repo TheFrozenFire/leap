@@ -48,13 +48,4 @@ theorem thaw_catOKM {w : ModuleCut Nat} {e t f i : Nat} {rs : List (PlacedRow Na
     (hrows : w.rows id = rs) (W : TWorld) : CatOKM (.thawBase e t f i rs) W ↔ CatOKM w W :=
   catOKM_ext (RowsAgree.of_mem id (by intro r; rw [rows_thawBase, hrows])) W
 
-/-- The identity morphism of a world over the identity placement map. -/
-def WMor.id (W : TWorld) : WMor W W _root_.id where
-  ρ := HeadRen.id
-  env := fun η => (entryMapHead_id (W.E.get η)).symm
-  inj := fun h => h
-  seed := rfl
-  coord o rc h := by rw [roleCoordMapHead_id]; exact h
-  decor η := decor_of_eq_id rfl η
-
 end Leap.ImageTheory
