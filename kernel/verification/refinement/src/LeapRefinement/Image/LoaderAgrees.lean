@@ -999,7 +999,147 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
         Nat.reduceSub, not_not]
       omega
     rw [if_neg hnot]
-    done
+    -- the table capacities
+    simp only [Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter, Array.make_val, bind_ok]
+    rw [Kernel.flat.read_directory_loop0_loop0]
+    simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+      StdModel.arrayNext, bind_ok, uncurry_apply_pair, idx_LEVEL_TABLE, idx_LEVELS, arr_11, arr_4, lift]
+    have h2 : (2#usize : Usize).val = 2 := by scalar_tac
+    have h16 : (16#usize : Usize).val = 16 := by scalar_tac
+    -- table 1
+    obtain ⟨q1, hq1, hqv1⟩ := UScalar.div_spec (counts.val[11]!) (y := 2#usize) (by scalar_tac)
+    rw [h2] at hqv1
+    simp only [hq1, core.num.Usize.is_power_of_two, UScalar.is_power_of_two, bind_ok]
+    by_cases a1 : counts.val[11]! < 16#usize
+    · simp only [a1, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [UScalar.lt_equiv, h16, v11] at a1
+        simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+        left
+        rintro ⟨h, -, -⟩; omega
+    simp only [a1, ↓reduceIte]
+    rw [UScalar.lt_equiv, h16, v11, Nat.not_lt] at a1
+    by_cases b1 : (counts.val[11]!).val.isPowerOfTwo
+    swap
+    · simp only [b1, decide_false, Bool.false_eq_true, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [v11] at b1
+        simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+        left
+        rintro ⟨-, h, -⟩; exact b1 h
+    simp only [b1, decide_true, ↓reduceIte]
+    rw [v11] at b1
+    by_cases c1 : counts.val[4]! > q1
+    · simp only [c1, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [gt_iff_lt, UScalar.lt_equiv, hqv1, v11, v4] at c1
+        simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+        left
+        rintro ⟨-, -, h⟩; omega
+    simp only [c1, ↓reduceIte]
+    rw [gt_iff_lt, UScalar.lt_equiv, hqv1, v11, v4, Nat.not_lt] at c1
+    rw [Kernel.flat.read_directory_loop0_loop0]
+    simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+      StdModel.arrayNext, bind_ok, uncurry_apply_pair, idx_NAME_TABLE, idx_NAMES, idx_DISPLAY_TABLE, arr_12,
+      arr_13, arr_5, lift]
+    -- table 2
+    obtain ⟨q2, hq2, hqv2⟩ := UScalar.div_spec (counts.val[12]!) (y := 2#usize) (by scalar_tac)
+    rw [h2] at hqv2
+    simp only [hq2, core.num.Usize.is_power_of_two, UScalar.is_power_of_two, bind_ok]
+    by_cases a2 : counts.val[12]! < 16#usize
+    · simp only [a2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [UScalar.lt_equiv, h16, v12] at a2
+        simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+        right; left
+        rintro ⟨h, -, -⟩; omega
+    simp only [a2, ↓reduceIte]
+    rw [UScalar.lt_equiv, h16, v12, Nat.not_lt] at a2
+    by_cases b2 : (counts.val[12]!).val.isPowerOfTwo
+    swap
+    · simp only [b2, decide_false, Bool.false_eq_true, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [v12] at b2
+        simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+        right; left
+        rintro ⟨-, h, -⟩; exact b2 h
+    simp only [b2, decide_true, ↓reduceIte]
+    rw [v12] at b2
+    by_cases c2 : counts.val[5]! > q2
+    · simp only [c2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [gt_iff_lt, UScalar.lt_equiv, hqv2, v12, v5] at c2
+        simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+        right; left
+        rintro ⟨-, -, h⟩; omega
+    simp only [c2, ↓reduceIte]
+    rw [gt_iff_lt, UScalar.lt_equiv, hqv2, v12, v5, Nat.not_lt] at c2
+    rw [Kernel.flat.read_directory_loop0_loop0]
+    simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+      StdModel.arrayNext, bind_ok, uncurry_apply_pair, idx_NAME_TABLE, idx_NAMES, idx_DISPLAY_TABLE, arr_12,
+      arr_13, arr_5, lift]
+    -- table 3
+    obtain ⟨q3, hq3, hqv3⟩ := UScalar.div_spec (counts.val[13]!) (y := 2#usize) (by scalar_tac)
+    rw [h2] at hqv3
+    simp only [hq3, core.num.Usize.is_power_of_two, UScalar.is_power_of_two, bind_ok]
+    by_cases a3 : counts.val[13]! < 16#usize
+    · simp only [a3, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [UScalar.lt_equiv, h16, v13] at a3
+        simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+        right; right
+        rintro ⟨h, -, -⟩; omega
+    simp only [a3, ↓reduceIte]
+    rw [UScalar.lt_equiv, h16, v13, Nat.not_lt] at a3
+    by_cases b3 : (counts.val[13]!).val.isPowerOfTwo
+    swap
+    · simp only [b3, decide_false, Bool.false_eq_true, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [v13] at b3
+        simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+        right; right
+        rintro ⟨-, h, -⟩; exact b3 h
+    simp only [b3, decide_true, ↓reduceIte]
+    rw [v13] at b3
+    by_cases c3 : counts.val[5]! > q3
+    · simp only [c3, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [gt_iff_lt, UScalar.lt_equiv, hqv3, v13, v5] at c3
+        simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+          List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, ne_eq]
+        right; right
+        rintro ⟨-, -, h⟩; omega
+    simp only [c3, ↓reduceIte]
+    rw [gt_iff_lt, UScalar.lt_equiv, hqv3, v13, v5, Nat.not_lt] at c3
+    rw [Kernel.flat.read_directory_loop0_loop0]
+    simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+      StdModel.arrayNext, bind_ok, uncurry_apply_pair, idx_NAME_TABLE, idx_NAMES, idx_DISPLAY_TABLE, arr_12,
+      arr_13, arr_5, lift]
+    simp only [WP.spec_ok, SumAgrees, Agrees]
+    rw [if_neg (by
+      simp only [capacityOK, Directory.countOf, LEVEL_TABLE, LEVELS, NAME_TABLE, NAMES, DISPLAY_TABLE,
+        List.getD_eq_getElem?_getD, Nat.reduceSub, decide_eq_true_eq, not_or, not_not]
+      exact ⟨⟨a1, b1, c1⟩, ⟨a2, b2, c2⟩, a3, b3, c3⟩)]
+    refine ⟨rfl, by rw [hcs, hi17]; rfl, by rw [hoffs, hi17]; rfl, fun j hj => ?_⟩
+    obtain ⟨-, hs, he, -⟩ := hinv j (by simp only [sectionCount] at hj; omega)
+    exact ⟨hs, he⟩
     done
   | succ n ih => sorry
 
