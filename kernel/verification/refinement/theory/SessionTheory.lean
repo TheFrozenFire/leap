@@ -30,3 +30,4 @@ public import SessionTheory.Arms
 public import SessionTheory.Inversion
 public import SessionTheory.Inductive.Evidence
 public import SessionTheory.Inductive.Syntax
+public import SessionTheory.Inductive.Generate
