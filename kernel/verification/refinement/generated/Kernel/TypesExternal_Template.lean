@@ -68,6 +68,10 @@ axiom core.cell.Cell (T : Type _) : Type
 @[rust_type "core::io::error::Error"]
 axiom core.io.error.Error : Type
 
+/-- [leap_kernel::storage::packed::DenseIndex]
+    Source: 'src/storage/packed.rs', lines 220:0-220:35 -/
+axiom storage.packed.DenseIndex : Type
+
 /-- [leap_kernel::storage::packed::HashSlots]
     Source: 'src/storage/packed.rs', lines 206:0-206:34 -/
 axiom storage.packed.HashSlots : Type
@@ -121,8 +125,12 @@ axiom limits.CancelToken : Type
     Visibility: public -/
 axiom parse.checkers.Handle (T : Type _) : Type
 
+/-- [leap_kernel::storage::packed::MappedOwnerBase]
+    Source: 'src/storage/packed.rs', lines 236:0-241:1 -/
+axiom storage.packed.MappedOwnerBase : Type
+
 /-- [leap_kernel::storage::packed::MappedArtifactRows]
-    Source: 'src/storage/packed.rs', lines 219:0-228:1 -/
+    Source: 'src/storage/packed.rs', lines 405:0-414:1 -/
 axiom storage.packed.MappedArtifactRows : Type
 
 /-- [core::num::nonzero::NonZero]
