@@ -521,14 +521,15 @@ structure SubmittedIndCorresp {ζ₀ : Sigs} (h : Cut H) (E₀ : Env ζ₀)
   fieldExchanges : ∀ (s : ι.SortIdx) (c : Fin (ι.allNctors s)),
     TypedFieldExchange E₀ I decor s c
 
-/-- Pre-conversion oriented recursor rule right-hand side, checked on the raw cells. -/
-def OrientedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+/-- Inspect an oriented rule and check the actual IH domains, index slices and
+recursor operands selected by that inspection. -/
+def OrientedRuleRhsWith {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
     (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
     (c₁ : Cells H)
-    (recNameFor : ι.SortIdx → H)
     (psRec : List H)
     (idx : ι.SortIdx) (c : Fin (ι.allNctors idx))
-    (ihSpecs : Fin (ι.allCtorNIhs idx c) → List H × List H)
+    (domains indices : Fin (ι.allCtorNIhs idx c) → List H → Prop)
+    (recHead : ι.SortIdx → H → Prop)
     (rhs : H) : Prop :=
   let nMotives := ι.nsorts + ι.nnested
   let nMinors := Fin.sum ι.nctors + Fin.sum ι.auxNctors
@@ -555,11 +556,11 @@ def OrientedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inducti
       ∃ ihNode ihDoms ihBody,
         args[arity + q.val]? = some ihNode ∧
         peelRawLamsWithDoms index c₁.node ihArity ihNode = some (ihDoms, ihBody) ∧
-        List.Forall₂ (ExprTreeEq index c₁ c₁) ihDoms (ihSpecs q).1 ∧
+        domains q ihDoms ∧
         let (rHd, rArgs) := rawAppSpine index c₁.node c₁.nodeCount ihBody
         (∃ rName us,
           c₁.node (index rHd) = some (.const rName us) ∧
-          NameHandleEq index c₁.key c₁.key rName (recNameFor target) ∧
+          recHead target rName ∧
           us.length = psRec.length ∧
           (∀ j : Fin psRec.length,
             ∃ lHandle pName,
@@ -572,9 +573,7 @@ def OrientedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inducti
             rArgs[b.val]? = some argNode ∧
             c₁.node (index argNode) = some (.bound idxVal) ∧
             idxVal = ihArity + arity + (ι.nparams + nMotives + nMinors - 1 - b.val)) ∧
-        List.Forall₂ (ExprTreeEq index c₁ c₁)
-          ((rArgs.drop (ι.nparams + nMotives + nMinors)).take (ι.allNindices target))
-          (ihSpecs q).2 ∧
+        indices q ((rArgs.drop (ι.nparams + nMotives + nMinors)).take (ι.allNindices target)) ∧
         (∃ majNode,
           rArgs[ι.nparams + nMotives + nMinors + ι.allNindices target]? = some majNode ∧
           let (mHd, mArgs) := rawAppSpine index c₁.node c₁.nodeCount majNode
@@ -586,6 +585,17 @@ def OrientedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inducti
               mArgs[x.val]? = some xNode ∧
               c₁.node (index xNode) = some (.bound idxVal) ∧
               idxVal = ihArity - 1 - x.val))
+
+/-- Pre-conversion oriented recursor rule right-hand side with the structural
+comparisons to its recorded IH witnesses. -/
+def OrientedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here) (c₁ : Cells H)
+    (recNameFor : ι.SortIdx → H) (psRec : List H) (idx : ι.SortIdx) (c : Fin (ι.allNctors idx))
+    (ihSpecs : Fin (ι.allCtorNIhs idx c) → List H × List H) (rhs : H) : Prop :=
+  OrientedRuleRhsWith index decor c₁ psRec idx c
+    (fun q ds => List.Forall₂ (ExprTreeEq index c₁ c₁) ds (ihSpecs q).1)
+    (fun q args => List.Forall₂ (ExprTreeEq index c₁ c₁) args (ihSpecs q).2)
+    (fun target name => NameHandleEq index c₁.key c₁.key name (recNameFor target)) rhs
 
 /-- Generated package correspondence: role counts, recursor rows, their signatures and rules. -/
 structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
