@@ -109,7 +109,7 @@ theorem filePlacement_of_rows {fullInd : Bool} {C : CaptureData Nat} {O : Origin
              have := roles_of_chain m catσ catV injσ backV rp hrp
              rw [hocc] at this
              exact this
-           ledger := ledgerImageEq_of_reads (inv.«ok» σ hσ).1.2.2.2 m.toReseed reads
+           ledger := ledgerImageEq_of_reads (inv.«ok» σ hσ).1.2.2.2 m.toReseed rowsSP reads
            chain := ⟨rooted, hσ, rfl⟩ }⟩
 
 end Leap.ImageTheory

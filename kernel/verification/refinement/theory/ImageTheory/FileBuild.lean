@@ -290,7 +290,7 @@ theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origi
         have := roles_of_chain m catσ catV injσ back rp hrp
         rw [hoccp] at this
         exact this
-      ledger := ledgerImageEq_of_reads (inv.«ok» σ hσ).1.2.2.2 m.toReseed reads
+      ledger := ledgerImageEq_of_reads (inv.«ok» σ hσ).1.2.2.2 m.toReseed rowsSP reads
       chain := ⟨hv.root_fresh, hσ, rfl⟩ }
   exact ⟨p, hv, chain⟩
 
