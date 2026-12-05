@@ -19,27 +19,50 @@
 # project's guard closure (stock-guard-memory.py, on a whole xlarge VM as validation's file builds run, into ~/code/leap-scratch/baseline-run/guard-memory),
 # the baseline of validation's guard-closure memory; and stock's kernel check of each project (stock-kernel.sh, on an
 # xlarge, into baseline-run/kernel).
+# A measurement that fails leaves DIR.failed (DIR the kind's output directory: its log is DIR.log) naming the stale keys
+# it measured, and is not started again for those keys: it runs again once they change (a fix to the measuring script
+# changes its key). Its failure is told once, as an event in the infra thread (DIR.failed.told).
+# baseline UNIT DIR STALE CMD...: CMD... (its output in DIR.log) as the user unit UNIT for the stale measurements STALE
+# (`project:key ...`), unless DIR.failed holds STALE.
+baseline() {
+  local unit=$1 dir=$2 stale=$3 inbox
+  shift 3
+  if [ "$(cat "$dir.failed" 2> /dev/null)" = "$stale" ]; then
+    if [ ! -e "$dir.failed.told" ]; then
+      inbox=$R/jobs/inbox/$(cat "$R/kernel-audit/infra")
+      mkdir -p "$inbox"
+      jq -nc --arg unit "$unit" --arg log "$dir.log" --arg stale "$stale" --arg tail "$(tail -n 15 "$dir.log")" \
+        '{event: "stock baseline failed", unit: $unit, log: $log, stale: $stale, logTail: $tail}' > "$inbox/$unit-failed.json"
+      job_wake "$(cat "$R/kernel-audit/infra")" || true
+      touch "$dir.failed.told"
+    fi
+    return 0
+  fi
+  systemd-run --user --unit="$unit" --collect -q -E PATH="$PATH" -E HOME="$HOME" -E REMOTE_TYPE=xlarge -p WorkingDirectory="$HOME/code/leap" \
+    bash -c 'dir=$1 stale=$2; shift 2
+      if "$@" > "$dir.log" 2>&1; then rm -f "$dir.failed" "$dir.failed.told"; else echo "$stale" > "$dir.failed"; rm -f "$dir.failed.told"; fi' \
+    _ "$dir" "$stale" "$@" || true
+}
+
 stock_baselines() {
-  local repo=$HOME/code/leap s=$HOME/code/leap-scratch p stale
+  local repo=$HOME/code/leap s=$HOME/code/leap-scratch p k stale
   if ! systemctl --user is-active -q stock-guard-memory; then
     stale=()
     for p in aeneas comppoly compstark; do
-      [ "$(python3 -B "$repo/bench/file-build/stock-guard-memory.py" key "$p")" = "$(jq -r .key "$s/baseline-run/guard-memory/$p.json" 2> /dev/null)" ] ||
-        stale+=("$p")
+      k=$(python3 -B "$repo/bench/file-build/stock-guard-memory.py" key "$p")
+      [ "$k" = "$(jq -r .key "$s/baseline-run/guard-memory/$p.json" 2> /dev/null)" ] || stale+=("$p:$k")
     done
-    [ "${#stale[@]}" = 0 ] || systemd-run --user --unit=stock-guard-memory -q -E PATH="$PATH" -E HOME="$HOME" -E REMOTE_TYPE=xlarge \
-      -p WorkingDirectory="$repo" \
-      bash -c '"$0" python3 -B bench/file-build/stock-guard-memory.py measure "$1" "${@:2}" > "$1.log" 2>&1' \
-      "$repo/bench/remote/remote-run" "$s/baseline-run/guard-memory" "${stale[@]}" || true
+    [ "${#stale[@]}" = 0 ] || baseline stock-guard-memory "$s/baseline-run/guard-memory" "${stale[*]}" \
+      "$repo/bench/remote/remote-run" python3 -B bench/file-build/stock-guard-memory.py measure "$s/baseline-run/guard-memory" "${stale[@]%%:*}"
   fi
   if ! systemctl --user is-active -q stock-kernel; then
     stale=()
     for p in aeneas comppoly compstark; do
-      [ "$("$repo/bench/file-build/stock-kernel.sh" key "$p")" = "$(cat "$s/baseline-run/kernel/$p.key" 2> /dev/null)" ] || stale+=("$p")
+      k=$("$repo/bench/file-build/stock-kernel.sh" key "$p")
+      [ "$k" = "$(cat "$s/baseline-run/kernel/$p.key" 2> /dev/null)" ] || stale+=("$p:$k")
     done
-    [ "${#stale[@]}" = 0 ] || systemd-run --user --unit=stock-kernel -q -E PATH="$PATH" -E HOME="$HOME" -E REMOTE_TYPE=xlarge \
-      -p WorkingDirectory="$repo" bash -c '"$0" bench/file-build/stock-kernel.sh "$1" "${@:2}" > "$1.log" 2>&1' \
-      "$repo/bench/remote/remote-run" "$s/baseline-run/kernel" "${stale[@]}" || true
+    [ "${#stale[@]}" = 0 ] || baseline stock-kernel "$s/baseline-run/kernel" "${stale[*]}" \
+      "$repo/bench/remote/remote-run" bench/file-build/stock-kernel.sh "$s/baseline-run/kernel" "${stale[@]%%:*}"
   fi
 }
 
