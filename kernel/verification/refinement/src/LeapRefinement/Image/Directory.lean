@@ -51,11 +51,15 @@ def sectionCount : Nat := 17
 /-- The record width of each section. -/
 def widths : List Nat := [12, 12, 4, 24, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 1]
 
-def magic : List UInt8 := "leapbase".toUTF8.toList
+/-- `b"leapbase"`. -/
+def magic : List UInt8 := [0x6c, 0x65, 0x61, 0x70, 0x62, 0x61, 0x73, 0x65]
 
 def version : Nat := 9
 
-def hashId : List UInt8 := "leap-splitmix32-v1".toUTF8.toList ++ List.replicate 6 0
+/-- `b"leap-splitmix32-v1\0\0\0\0\0\0"`. -/
+def hashId : List UInt8 :=
+  [0x6c, 0x65, 0x61, 0x70, 0x2d, 0x73, 0x70, 0x6c, 0x69, 0x74, 0x6d, 0x69, 0x78, 0x33, 0x32, 0x2d,
+    0x76, 0x31, 0, 0, 0, 0, 0, 0]
 
 /-- Header bytes: magic, seven words, the hash identifier and one 32-byte directory entry per
 section. -/
@@ -110,8 +114,11 @@ def readBytes (b : ByteArray) (pos len : Nat) : Except LoadError (List UInt8 × 
 /-- `u64` arithmetic: `none` on overflow. -/
 def checkedU64 (n : Nat) : Option Nat := if n < 2 ^ 64 then some n else none
 
-/-- `(v + 7) & !7` on a word that did not overflow. -/
-def alignUp8 (v : Nat) : Nat := (v + 7) / 8 * 8
+/-- `v & !7` on a word. -/
+def alignDown8 (v : Nat) : Nat := v / 8 * 8
+
+/-- The next multiple of eight. -/
+def alignUp8 (v : Nat) : Nat := alignDown8 (v + 7)
 
 /-- One directory entry: section `i` (zero-based) starting at the aligned end `endPos`. Returns
 the record count, the offset and the next aligned end. -/
@@ -124,8 +131,9 @@ def readEntry (f : ImageFormat) (b : ByteArray) (i endPos pos : Nat) :
   let some bytes := checkedU64 (n * width) | .error .overflow
   if id ≠ i + 1 ∨ width ≠ widths.getD i 0 ∨ offset ≠ endPos ∨ offset % 8 ≠ 0 then
     .error .directory
-  let some next := (checkedU64 (offset + bytes)).bind fun v => (checkedU64 (v + 7)).map alignUp8
-    | .error .overflow
+  let some sum := checkedU64 (offset + bytes) | .error .overflow
+  let some padded := checkedU64 (sum + 7) | .error .overflow
+  let next := alignDown8 padded
   if next > b.size ∨ bytes > f.isizeMax then .error .bounds
   if n > f.usizeMax then .error .countRange
   .ok ((n, offset, next), pos)
