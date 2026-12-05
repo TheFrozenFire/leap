@@ -398,8 +398,9 @@ theorem slots_sound {E₀ : Env ζ₀} (hE₀ : EnvWF E₀) {I : Inductive ζ₀
           · simp only [Fin.append_right]
             exact hBr r Ω sl hΓ fun x hx => hsl x (by simp [hx])
       rw [slotInterp_ctor_here, slotInterp_ctor_here]
-      rw [slotSpec_ctor_ret_subst] at h
-      exact h
+      convert h using 2
+      rw [slotSpec_ctor_ret_subst]
+      rfl
     | there η₀ => sorry
   | _ => sorry
 
