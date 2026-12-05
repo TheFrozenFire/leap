@@ -325,6 +325,20 @@ theorem spelling_in_imports {inp : parse.Input} {text : Str} {current key : U32}
   obtain ⟨owner, index, hOwner⟩ := hOwned key d hRow
   exact ⟨d, owner, index, hRow, hOwner, (visible_owned hCurrent hOwner).symm.trans hVisible⟩
 
+/-- A fixed spelling captured by the checker belongs to the active module's owned closure. -/
+theorem context_resolution_in_imports {inp : parse.Input} {ctx : synthetic.Context} {current : U32}
+    {rows : U32 → Option env.Decl} (hRows : EnvRows inp.env rows)
+    (hCurrent : inp.views.current = some current)
+    (hOwned : ∀ n d, rows n = some d → ∃ owner index,
+      storage.packed.OwnerMap.lookup_entry inp.views.owners n = ok (some (owner, index)))
+    (scope : ScopedContextAt inp rows ctx) {text : Str} (fixed : SpellingText text)
+    {key : U32} (found : synthetic.resolve inp.env ctx text = ok (some key)) :
+    ∃ d owner index, rows key = some d ∧
+      storage.packed.OwnerMap.lookup_entry inp.views.owners key = ok (some (owner, index)) ∧
+      parse.views.ModuleViews.includes inp.views current owner = ok true := by
+  have spelling := (input_spelling_physical_iff hRows.map text key).mpr ((scope text fixed key).mp found)
+  exact spelling_in_imports hRows hCurrent hOwned spelling
+
 theorem literal_dependencies_in_imports {inp : parse.Input} {names : Slice Str} {current : U32}
     {rows : U32 → Option env.Decl} (hRows : EnvRows inp.env rows)
     (hCurrent : inp.views.current = some current)
