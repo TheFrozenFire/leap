@@ -27,14 +27,16 @@ variable {ζ₀ : Sigs} {E₀ : Env ζ₀} {d : RowView H} {hnd : d.params.Nodup
 theorem rowReads_new_axiom {ty₀ : Expr ζ₀ d.params.length 0}
     {hE₁ : EnvWF (E₀.snoc (.axiom ty₀))} {pre₁ : punitEnv.as ⟶ (E₀.snoc (.axiom ty₀)).as}
     {B₁ : BindingTable H (E₀.snoc (.axiom ty₀)) pre₁}
+    {field : RowReadSite H → RowFieldWorld (LogicalWorld.mk (ζ₀.snoc (.const .axiom d.params.length))
+      (E₀.snoc (.axiom ty₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁)}
     (hKind : d.kind = .axiomRow)
     (hco : B₁.coord occ = some (.const .axiom d.params.length .here))
-    (htyD : ExprDenotes index (E₀.snoc (.axiom ty₀)) .all B₁ nodes₁ srcLevels₁ d.params hnd .nil
-      (fun _ => none) d.ty (ty₀.map (.step .refl)))
-    (htyP : ProjTeleOK index (E₀.snoc (.axiom ty₀)) B₁ nodes₁ d.ty (ty₀.map (.step .refl)))
+    (htyD : ExprDenotes index (E₀.snoc (.axiom ty₀)) .all (field .signature).table (field .signature).nodes
+      (field .signature).levels d.params hnd .nil (fun _ => none) d.ty (ty₀.map (.step .refl)))
+    (htyP : ProjTeleOK index (E₀.snoc (.axiom ty₀)) (field .signature).table (field .signature).nodes d.ty (ty₀.map (.step .refl)))
     (htyTy : (E₀.snoc (.axiom ty₀))[.nil] ⊢ ty₀.map (.step .refl) : .sort u) :
-    RowReads index (LogicalWorld.mk (ζ₀.snoc (.const .axiom d.params.length))
-      (E₀.snoc (.axiom ty₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) d occ := by
+    RowReadsWith index (LogicalWorld.mk (ζ₀.snoc (.const .axiom d.params.length))
+      (E₀.snoc (.axiom ty₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) field d occ := by
   refine ⟨.const .axiom d.params.length .here, hnd, ty₀.map (.step .refl), u,
     hco, htyD, htyP, htyTy, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro ℓ ls hlen
@@ -56,14 +58,16 @@ theorem rowReads_new_axiom {ty₀ : Expr ζ₀ d.params.length 0}
 theorem rowReads_new_opaque {ty₀ : Expr ζ₀ d.params.length 0}
     {hE₁ : EnvWF (E₀.snoc (.opaque ty₀))} {pre₁ : punitEnv.as ⟶ (E₀.snoc (.opaque ty₀)).as}
     {B₁ : BindingTable H (E₀.snoc (.opaque ty₀)) pre₁}
+    {field : RowReadSite H → RowFieldWorld (LogicalWorld.mk (ζ₀.snoc (.const .opaque d.params.length))
+      (E₀.snoc (.opaque ty₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁)}
     (hKind : d.kind = .opaqueRow)
     (hco : B₁.coord occ = some (.const .opaque d.params.length .here))
-    (htyD : ExprDenotes index (E₀.snoc (.opaque ty₀)) .all B₁ nodes₁ srcLevels₁ d.params hnd .nil
-      (fun _ => none) d.ty (ty₀.map (.step .refl)))
-    (htyP : ProjTeleOK index (E₀.snoc (.opaque ty₀)) B₁ nodes₁ d.ty (ty₀.map (.step .refl)))
+    (htyD : ExprDenotes index (E₀.snoc (.opaque ty₀)) .all (field .signature).table (field .signature).nodes
+      (field .signature).levels d.params hnd .nil (fun _ => none) d.ty (ty₀.map (.step .refl)))
+    (htyP : ProjTeleOK index (E₀.snoc (.opaque ty₀)) (field .signature).table (field .signature).nodes d.ty (ty₀.map (.step .refl)))
     (htyTy : (E₀.snoc (.opaque ty₀))[.nil] ⊢ ty₀.map (.step .refl) : .sort u) :
-    RowReads index (LogicalWorld.mk (ζ₀.snoc (.const .opaque d.params.length))
-      (E₀.snoc (.opaque ty₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) d occ := by
+    RowReadsWith index (LogicalWorld.mk (ζ₀.snoc (.const .opaque d.params.length))
+      (E₀.snoc (.opaque ty₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) field d occ := by
   refine ⟨.const .opaque d.params.length .here, hnd, ty₀.map (.step .refl), u,
     hco, htyD, htyP, htyTy, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro ℓ ls hlen
@@ -86,18 +90,20 @@ theorem rowReads_new_def {val : H} {hints : Metalean.Export.Hints}
     {ty₀ v₀ : Expr ζ₀ d.params.length 0}
     {hE₁ : EnvWF (E₀.snoc (.def ty₀ v₀))} {pre₁ : punitEnv.as ⟶ (E₀.snoc (.def ty₀ v₀)).as}
     {B₁ : BindingTable H (E₀.snoc (.def ty₀ v₀)) pre₁}
+    {field : RowReadSite H → RowFieldWorld (LogicalWorld.mk (ζ₀.snoc (.const .def d.params.length))
+      (E₀.snoc (.def ty₀ v₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁)}
     (hKind : d.kind = .definition val hints)
     (hco : B₁.coord occ = some (.const .def d.params.length .here))
-    (htyD : ExprDenotes index (E₀.snoc (.def ty₀ v₀)) .all B₁ nodes₁ srcLevels₁ d.params hnd .nil
-      (fun _ => none) d.ty (ty₀.map (.step .refl)))
-    (htyP : ProjTeleOK index (E₀.snoc (.def ty₀ v₀)) B₁ nodes₁ d.ty (ty₀.map (.step .refl)))
+    (htyD : ExprDenotes index (E₀.snoc (.def ty₀ v₀)) .all (field .signature).table (field .signature).nodes
+      (field .signature).levels d.params hnd .nil (fun _ => none) d.ty (ty₀.map (.step .refl)))
+    (htyP : ProjTeleOK index (E₀.snoc (.def ty₀ v₀)) (field .signature).table (field .signature).nodes d.ty (ty₀.map (.step .refl)))
     (htyTy : (E₀.snoc (.def ty₀ v₀))[.nil] ⊢ ty₀.map (.step .refl) : .sort u)
-    (hvD : ExprDenotes index (E₀.snoc (.def ty₀ v₀)) .all B₁ nodes₁ srcLevels₁ d.params hnd .nil
-      (fun _ => none) val (v₀.map (.step .refl)))
-    (hvP : ProjTeleOK index (E₀.snoc (.def ty₀ v₀)) B₁ nodes₁ val (v₀.map (.step .refl)))
+    (hvD : ExprDenotes index (E₀.snoc (.def ty₀ v₀)) .all (field .value).table (field .value).nodes
+      (field .value).levels d.params hnd .nil (fun _ => none) val (v₀.map (.step .refl)))
+    (hvP : ProjTeleOK index (E₀.snoc (.def ty₀ v₀)) (field .value).table (field .value).nodes val (v₀.map (.step .refl)))
     (hvTy : (E₀.snoc (.def ty₀ v₀))[.nil] ⊢ v₀.map (.step .refl) : ty₀.map (.step .refl)) :
-    RowReads index (LogicalWorld.mk (ζ₀.snoc (.const .def d.params.length))
-      (E₀.snoc (.def ty₀ v₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) d occ := by
+    RowReadsWith index (LogicalWorld.mk (ζ₀.snoc (.const .def d.params.length))
+      (E₀.snoc (.def ty₀ v₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) field d occ := by
   refine ⟨.const .def d.params.length .here, hnd, ty₀.map (.step .refl), u,
     hco, htyD, htyP, htyTy, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro ℓ ls hlen

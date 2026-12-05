@@ -44,6 +44,38 @@ theorem old_row {h : ModuleCut Nat} {x : ModuleItem Nat} {W : TWorld} (cat : Cat
     List.inj_on_of_nodup_map rows.1 (List.mem_append_left _ hr') hr ho
   exact same ▸ hr'
 
+/-- The submitted site and root of each installed field a safe constant or quotient row of a
+home submission reads. The row's tree at that field is the submitted one: `RecordShape` makes the
+row's type the signature's type and a definition row's value the submitted value. A block's rows
+take their installed readings from the block's own evidence. -/
+def submittedField (q : RecordView Nat) : RowReadSite Nat → Option (ReadSite Nat × Nat)
+  | .signature =>
+    match q.submitted with
+    | .axiomRow sig _ | .theoremRow sig _ | .opaqueRow sig _ _ | .quotient sig _ =>
+      some (.submittedSignature 0, sig.ty)
+    | .definition d _ => some (.submittedSignature 0, d.sig.ty)
+    | _ => none
+  | .value =>
+    match q.submitted with
+    | .definition d _ => some (.submittedValue 0, d.value)
+    | _ => none
+  | _ => none
+
+/-- An installed field of a row at home reads as its submission: the installed capture's cells
+carry the submitted tree, and every operand and spelling of that tree the submitted capture at the
+predecessor resolves, the installed capture at the extended cut resolves to the same occurrence. -/
+def InstalledAsSubmitted (C : CaptureData Nat) (h : ModuleCut Nat) (x : ModuleItem Nat) (o : Placement)
+    (submitted : ReadSite Nat) (installed : RowReadSite Nat) (root : Nat) : Prop :=
+  TreePlaced (C.capture o submitted).cells (C.capture o (.installed installed)).cells Reloc.id root ∧
+  TreeRefsPlaced _root_.id Reloc.id (capAt id C h o submitted)
+    (capAt id C (h.push x) o (.installed installed)) root
+
+/-- Premise H: every installed field of a safe constant or quotient submission at home reads as
+its submission. -/
+def HomeInstalled (C : CaptureData Nat) (h : ModuleCut Nat) (q : RecordView Nat) : Prop :=
+  ∀ site submitted root, submittedField q site = some (submitted, root) →
+    InstalledAsSubmitted C h (.submitted q) ⟨q.epoch, q.eventIdx, 0⟩ submitted site root
+
 /-- The coupling of the cut extended by an item at home. -/
 theorem coupling_home {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat} (hh : D.inDom h)
     (fresh : ¬ D.inDom (h.push x)) {W₁ : TWorld} {ext : (D.world h hh).E.as ⟶ W₁.E.as}
@@ -66,9 +98,9 @@ theorem coupling_home {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat} (
     (newKinds : ∀ p ∈ added, ∀ k (ηQ : Head W₁.ζ .quot), p.2 = quotRole k ηQ →
       ∃ c ∈ x.quotCaptures C, c.row = p.1 ∧ c.kind = k)
     (reservedSites : ∀ o site, Demanded id C (h.push x) o site →
-      (Demanded id C h o site ∧ ∀ k ∈ reservedNames,
+      (∃ o₀ site₀, Demanded id C h o₀ site₀ ∧ ∀ k ∈ reservedNames,
         (TWorld.chkAt W₁ (capAt id C (h.push x) o site)).support k =
-          (TWorld.chkAt (D.world h hh) (capAt id C h o site)).support k) ∨
+          (TWorld.chkAt (D.world h hh) (capAt id C h o₀ site₀)).support k) ∨
       Reserved W₁ (TWorld.chkAt W₁ (capAt id C (h.push x) o site)))
     (newProp : ∀ {ι} (η : Head W₁.ζ (.inductive ι)) d, W₁.indDecor η = some d →
       (∀ η₀ : Head (D.world h hh).ζ (.inductive ι), η ≠ η₀.map ext.sigs) →
@@ -141,9 +173,9 @@ theorem coupling_home {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat} (
       exact ⟨q, List.mem_append_right _ hq, row, kind⟩
   · -- reserved primitives
     intro o site hd
-    rcases reservedSites o site hd with ⟨hd₀, hsup⟩ | direct
+    rcases reservedSites o site hd with ⟨o₀, site₀, hd₀, hsup⟩ | direct
     · exact reserved_map keep (fun k hk => by rw [hsup k hk, Option.map_id]; rfl)
-        (sem₀.reserved o site hd₀)
+        (sem₀.reserved o₀ site₀ hd₀)
     · exact direct
   · -- projection motives
     intro ι η d hd
