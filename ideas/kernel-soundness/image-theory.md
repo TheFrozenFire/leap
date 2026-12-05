@@ -2,7 +2,7 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-05 — These signatures cover startup images, trusted export streams, frozen inputs and thaws. The physical result compares lazy lookups with an independent structural reader. Publication of the staged content uses the named staging ownership premise. Each selected file source has a covering placement into one receiver world, and a thaw retains its producer’s seed, ledger and placements. The snapshot API pin is `574a24aeff` and the quotient-member checks are at `91a4b979de`.
+2026-12-05 — These signatures cover startup images, trusted export streams, frozen inputs and thaws. The physical result compares lazy lookups with an independent structural reader. Publication of the staged content uses the named staging ownership premise. Each selected file source has a covering placement into one receiver world, and a thaw retains its producer’s seed, ledger and placements. The snapshot API pin is `574a24aeff` and the quotient-member checks are at `f10ee9d692`.
 
 This is the pure half of the image milestone. It is Lean over Metalean's rules and over the pure objects of the [session interface](session-interface.md), the [module interface](module-interface.md) and the [image interface](image-interface.md); it mentions no Rust state, no bytes and no extracted code. The [module theory](module-theory.md) extends a coupled diagram of worlds at a record whose step was justified at another cut. This plan gives the diagram its two new kinds of initial cut, a base loaded from a file and a thaw of a frozen input, and shows that everything the module theory proves above a fresh cut holds above them.
 
