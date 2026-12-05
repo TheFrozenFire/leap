@@ -558,3 +558,10 @@ fn declining_term_elaborator_restores_pending_work() {
         ("CompPoly", include_str!("../fixtures/term_elab_decline_consumer.lean")),
     ]);
 }
+
+/// A `·` function's expansion rebuilds the nodes it passes through as synthetic: a deprecated syntax inside one is
+/// reported at the macro.
+#[test]
+fn cdot_expansion_nodes_are_synthetic() {
+    check_project(&[("CompPoly", include_str!("../fixtures/cdot_deprecated_syntax.lean"))]);
+}
