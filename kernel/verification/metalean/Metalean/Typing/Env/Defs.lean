@@ -68,6 +68,17 @@ def InductiveWF (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) (K : H
     η = Head.here.map pre₀.sigs ∧ EnvWF E₀ ∧ InductiveBlockWF E₀ I₀ ∧ HeadRuleSet.MapsTo pre₀.sigs .noRec K ∧
       K.QuotRegular
 
+/-- At the full rule set, the installed witness is the formation of the block in a well-formed predecessor. -/
+theorem InductiveWF.all_iff {ι : IndSig} {η : Head ζ (.inductive ι)} :
+    InductiveWF E η ↔
+      ∃ (ζ₀ : Sigs) (E₀ : Env ζ₀) (I₀ : Inductive ζ₀ ι) (pre₀ : (E₀.snoc (.inductive I₀)).as ⟶ E.as),
+        η = Head.here.map pre₀.sigs ∧ EnvWF E₀ ∧ InductiveBlockWF E₀ I₀ := by
+  constructor
+  · rintro ⟨ζ₀, E₀, I₀, pre₀, hη, hE₀, hI₀, -, -⟩
+    exact ⟨ζ₀, E₀, I₀, pre₀, hη, hE₀, hI₀⟩
+  · rintro ⟨ζ₀, E₀, I₀, pre₀, hη, hE₀, hI₀⟩
+    exact ⟨ζ₀, E₀, I₀, pre₀, hη, hE₀, hI₀, HeadRuleSet.MapsTo.all_right _ _, HeadRuleSet.all_quotRegular⟩
+
 theorem InductiveWF.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {ι : IndSig}
     {η : Head ζ₁ (.inductive ι)} {K₁ : HeadRuleSet ζ₁} {K₂ : HeadRuleSet ζ₂} (pre : E₁.as ⟶ E₂.as)
     (h : InductiveWF E₁ η K₁) (hK : K₁.MapsTo pre.sigs K₂ := by exact HeadRuleSet.MapsTo.all_right _ _)
