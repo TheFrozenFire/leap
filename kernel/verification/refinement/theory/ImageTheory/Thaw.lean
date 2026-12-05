@@ -29,13 +29,15 @@ theorem rows_fileBase (e a : Nat) (rs : List (PlacedRow H)) :
 /-- A thaw base of the producer cut `w` has the coupling, quotient uniqueness and origin
 injectivity of `w`. -/
 theorem thaw_transfer {w : ModuleCut H} {e t f i : Nat} {rs : List (PlacedRow H)}
-    (hrows : w.rows index = rs) (W : TWorld) (O : Origins H) :
+    (hrows : w.rows index = rs)
+    (hd : ∀ o site, C.entryDemand (.thawBase e t f i rs) o site ↔ C.entryDemand w o site)
+    (W : TWorld) (O : Origins H) :
     (CutSemM index C (.thawBase e t f i rs) W ↔ CutSemM index C w W) ∧
       (QuotUniqueAt index C (.thawBase e t f i rs) ↔ QuotUniqueAt index C w) ∧
       (OrgInj index O (.thawBase e t f i rs) ↔ OrgInj index O w) := by
   have hr : ∀ r, r ∈ (ModuleCut.thawBase e t f i rs).rows index ↔ r ∈ w.rows index := by
     intro r; rw [rows_thawBase, hrows]
-  exact ⟨cutSemM_ext index C hr W, quotUniqueAt_ext index C hr, orgInj_ext index O hr⟩
+  exact ⟨cutSemM_ext index C hr hd W, quotUniqueAt_ext index C hr, orgInj_ext index O hr⟩
 
 theorem thaw_catOKM {w : ModuleCut Nat} {e t f i : Nat} {rs : List (PlacedRow Nat)}
     (hrows : w.rows id = rs) (W : TWorld) : CatOKM (.thawBase e t f i rs) W ↔ CatOKM w W :=

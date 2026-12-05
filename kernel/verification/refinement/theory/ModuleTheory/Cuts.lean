@@ -33,6 +33,9 @@ structure ReplayBlock (H : Type) where
 inductive ModuleItem (H : Type) where
   | submitted (q : RecordView H)
   | replay (b : ReplayBlock H)
+  /-- A record of a source presentation relocated into a virtual chain: its rows, each at the
+  placement `place i` of its source row ordinal `i`. Only virtual chains have these items. -/
+  | placedSubmitted (q : RecordView H) (place : Nat → Placement)
 
 /-- A module cut: a fresh input, a base loaded from a file or thawed from a frozen input (each
 carrying its rows: the acquired directory's in record order, or the producer's), and items pushed
@@ -93,6 +96,7 @@ noncomputable def ReplayRow.placed (index : H → Nat) (r : ReplayRow H) : Optio
 noncomputable def ModuleItem.rows (index : H → Nat) : ModuleItem H → List (PlacedRow H)
   | .submitted q => q.placed index
   | .replay b => b.rows.filterMap (ReplayRow.placed index)
+  | .placedSubmitted q place => (q.placed index).map fun r => { r with occ := place r.occ.rowInBlock }
 
 noncomputable def ModuleCut.rows (index : H → Nat) : ModuleCut H → List (PlacedRow H)
   | .fresh _ => []

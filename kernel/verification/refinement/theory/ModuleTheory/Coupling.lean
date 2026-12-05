@@ -150,6 +150,8 @@ def ItemLookupKeys (index : H → Nat) (C : CaptureData H) : ModuleItem H → Pr
   | .submitted q => ∀ r ∈ q.placed index, C.key r.occ = .physical r.name
   | .replay b => ∀ raw ∈ b.rows, ∀ r, raw.placed index = some r →
       C.key r.occ = if C.qualifiedReplay b then .qualified raw.address else .physical r.name
+  | .placedSubmitted q place => ∀ r ∈ (ModuleItem.placedSubmitted q place).rows index,
+      C.key r.occ = .physical r.name
 
 def CutRowsWF (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) : Prop :=
   ((h.rows index).map (·.occ)).Nodup ∧
@@ -184,6 +186,18 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       ModuleRecordShape index q →
       QuotCapturesMatch C (q.placed index) →
       CutWF index C (h.push (.submitted q))
+  /-- A relocated record of a virtual chain: the conditions of a submitted record, on its rows at
+  their given placements. -/
+  | placedSubmitted {h : ModuleCut H} {q : RecordView H} {place : Nat → Placement} :
+      CutWF index C h →
+      CutRowsWF index C (h.push (.placedSubmitted q place)) →
+      ItemLookupKeys index C (.placedSubmitted q place) →
+      (q.placed index).length = q.rows.length →
+      CellsLe q.before q.after →
+      (∀ r ∈ h.rows index, CellsLe r.cells q.before) →
+      ModuleRecordShape index q →
+      QuotCapturesMatch C ((ModuleItem.placedSubmitted q place).rows index) →
+      CutWF index C (h.push (.placedSubmitted q place))
   | replay {h : ModuleCut H} {b : ReplayBlock H} :
       CutWF index C h →
       CutRowsWF index C (h.push (.replay b)) →

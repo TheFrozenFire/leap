@@ -54,8 +54,15 @@ theorem rowReadsAt_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ 
   unfold RowReadsAt
   rw [hcap]
 
-/-- B1a for the coupling. -/
+theorem demanded_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ r ∈ h'.rows index)
+    (hd : ∀ o site, C.entryDemand h o site ↔ C.entryDemand h' o site) (o : Placement)
+    (site : ReadSite H) : Demanded index C h o site ↔ Demanded index C h' o site := by
+  cases site <;> simp only [Demanded, hr, hd]
+
+/-- B1a for the coupling: the installed demands follow from the rows; the cuts' other read
+sites must be demanded alike. -/
 theorem cutSemM_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ r ∈ h'.rows index)
+    (hd : ∀ o site, C.entryDemand h o site ↔ C.entryDemand h' o site)
     (W : TWorld) : CutSemM index C h W ↔ CutSemM index C h' W := by
   have hq := quotCaptures_mem index C hr
   constructor
@@ -63,14 +70,16 @@ theorem cutSemM_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ r �
     refine ⟨fun wf r hm hs => (rowReadsAt_ext index C hr W wf r).mp (S.rows wf r ((hr r).mpr hm) hs),
       fun r ι η s c hm hc => S.ctorKind r η s c ((hr r).mpr hm) hc,
       (quotGroups_ext hq W).mp S.quotGroups, (quotKind_ext hq W).mp S.quotKind,
-      fun o site => capAt_ext index C hr o site ▸ S.reserved o site, S.propProj⟩
+      fun o site hdem => capAt_ext index C hr o site ▸
+        S.reserved o site ((demanded_ext index C hr hd o site).mpr hdem), S.propProj⟩
   · intro S
     have hr' : ∀ r, r ∈ h'.rows index ↔ r ∈ h.rows index := fun r => (hr r).symm
     have hq' := quotCaptures_mem index C hr'
     refine ⟨fun wf r hm hs => (rowReadsAt_ext index C hr' W wf r).mp (S.rows wf r ((hr r).mp hm) hs),
       fun r ι η s c hm hc => S.ctorKind r η s c ((hr r).mp hm) hc,
       (quotGroups_ext hq' W).mp S.quotGroups, (quotKind_ext hq' W).mp S.quotKind,
-      fun o site => capAt_ext index C hr' o site ▸ S.reserved o site, S.propProj⟩
+      fun o site hdem => capAt_ext index C hr' o site ▸
+        S.reserved o site ((demanded_ext index C hr hd o site).mp hdem), S.propProj⟩
 
 /-- B1a for quotient uniqueness. -/
 theorem quotUniqueAt_ext {h h' : ModuleCut H} (hr : ∀ r, r ∈ h.rows index ↔ r ∈ h'.rows index) :
