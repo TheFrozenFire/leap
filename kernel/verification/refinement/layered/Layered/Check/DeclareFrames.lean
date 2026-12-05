@@ -1321,7 +1321,7 @@ private theorem check_string_literals_loop_outer_eq (i : parse.Input) :
   intro loop ih ret seen s h
   unwind h
   all_goals first
-    | (cases Result.ok_injective h; first | exact InputOuterEq.refl _ | exact (string_literal_support_install_core ‹_›).2.2.2.2)
+    | (cases Result.ok_injective h; first | exact InputOuterEq.refl _ | exact (string_literal_support_install_core ‹_›).2.2.2.2.2.2)
     | exact ih _ _ _ h
 
 private theorem check_string_literals_outer_eq {inp inp' : parse.Input} {e : U32}
