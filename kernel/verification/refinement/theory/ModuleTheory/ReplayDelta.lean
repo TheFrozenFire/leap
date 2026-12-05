@@ -1,8 +1,12 @@
-import SessionTheory.SigsEmb
+module
+
+public import SessionTheory.SigsEmb
 
 /-! # Transport of environment extensions along head renamings -/
 
 set_option autoImplicit false
+
+@[expose] public section
 
 open CategoryTheory Metalean
 

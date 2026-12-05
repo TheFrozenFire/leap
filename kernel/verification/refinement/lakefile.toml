@@ -40,6 +40,10 @@ name = "SessionTheory"
 srcDir = "theory"
 
 [[lean_lib]]
+name = "ModuleTheory"
+srcDir = "theory"
+
+[[lean_lib]]
 name = "LeapRefinement"
 srcDir = "src"
 

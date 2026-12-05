@@ -1,0 +1,129 @@
+module
+
+public import SessionTheory.Interface
+public import ModuleTheory.HeadTransport
+public import ModuleTheory.ReplayDelta
+
+/-! # Morphisms of module worlds -/
+
+@[expose] public section
+
+namespace Leap.ModuleTheory
+
+open CategoryTheory Metalean Metalean.Checker.Value Leap.EndStatement Leap.SessionTheory Layered.Check
+
+structure WMor (Ws Wt : TWorld) (φ : Placement → Placement) where
+  ρ : HeadRen Ws.ζ Wt.ζ
+  env : EnvMap Ws.E Wt.E ρ
+  inj : ρ.Injective
+  seed : ρ.apply ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws.pre.sigs) =
+    (Head.here : Head punitSigs (.inductive PUnit.sig)).map Wt.pre.sigs
+  coord : ∀ o rc, Ws.coord o = some rc → Wt.coord (φ o) = some (roleCoordMapHead ρ rc)
+  decor : ∀ {ι} (η : Head Ws.ζ (.inductive ι)),
+    Wt.indDecor (ρ.apply η) = (Ws.indDecor η).map (indBlockDecorMapHead ρ)
+
+theorem roleCoordMapHead_prefix {ζ₁ ζ₂ : Sigs} (p : ζ₁ ⟶ ζ₂) (rc : RoleCoord (ζ := ζ₁)) :
+    roleCoordMapHead p.toHeadRen rc = rc.map p := by
+  cases rc <;> rfl
+
+theorem indBlockDecorMapHead_prefix {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    (p : E₁.as ⟶ E₂.as) {ι : IndSig} {η : Head ζ₁ (.inductive ι)} (dec : IndBlockDecor E₁ η) :
+    indBlockDecorMapHead p.sigs.toHeadRen dec = dec.map p := by
+  cases dec
+  simp [indBlockDecorMapHead, IndBlockDecor.map, Ctx.map_eq_mapHead]
+
+theorem indBlockDecorMapHead_comp {ζ₁ ζ₂ ζ₃ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {E₃ : Env ζ₃}
+    (g : HeadRen ζ₂ ζ₃) (f : HeadRen ζ₁ ζ₂)
+    {ι : IndSig} {η : Head ζ₁ (.inductive ι)} (dec : IndBlockDecor E₁ η) :
+    indBlockDecorMapHead (E₂ := E₃) g (indBlockDecorMapHead (E₂ := E₂) f dec) =
+      indBlockDecorMapHead (E₂ := E₃) (g.comp f) dec := by
+  cases dec
+  simp [indBlockDecorMapHead, Ctx.mapHead_comp]
+
+def WMor.comp {W₁ W₂ W₃ : TWorld} {φ ψ : Placement → Placement}
+    (g : WMor W₂ W₃ ψ) (f : WMor W₁ W₂ φ) : WMor W₁ W₃ (ψ ∘ φ) where
+  ρ := g.ρ.comp f.ρ
+  env := g.env.comp f.env
+  inj := fun h => f.inj (g.inj h)
+  seed := by rw [HeadRen.comp_apply, f.seed, g.seed]
+  coord o rc h := by
+    simpa only [Function.comp_apply, roleCoordMapHead_comp] using g.coord (φ o) _ (f.coord o rc h)
+  decor η := by
+    rw [HeadRen.comp_apply, g.decor, f.decor, Option.map_map]
+    cases W₁.indDecor η <;> simp [Function.comp_apply, indBlockDecorMapHead_comp]
+
+private theorem headPositionLt {ζ : Sigs} {sig : Sig} (η : Head ζ sig) : η.position < ζ.length := by
+  induction η with
+  | here => simp [Head.position, Sigs.length]
+  | there η ih => simp [Head.position, Sigs.length]; omega
+
+private theorem headPositionInj {ζ : Sigs} {s₁ s₂ : Sig} {η₁ : Head ζ s₁} {η₂ : Head ζ s₂}
+    (h : η₁.position = η₂.position) : s₁ = s₂ ∧ HEq η₁ η₂ := by
+  induction η₁ with
+  | here =>
+    cases η₂ with
+    | here => exact ⟨rfl, HEq.rfl⟩
+    | there η₂ =>
+      have := headPositionLt η₂
+      simp only [Head.position] at h
+      omega
+  | there η₁ ih =>
+    cases η₂ with
+    | here =>
+      have := headPositionLt η₁
+      simp only [Head.position] at h
+      omega
+    | there η₂ =>
+      obtain ⟨rfl, hEq⟩ := ih h
+      cases hEq
+      exact ⟨rfl, HEq.rfl⟩
+
+/-- On a coupled source world, a placement embedding fixes the image of every logical head. -/
+theorem wmor_unique {Ws Wt : TWorld} {φ : Placement → Placement} (m m' : WMor Ws Wt φ)
+    (roles : ∀ sig (η : Head Ws.ζ sig), RolesBound Ws sig η)
+    (formers : ∀ {ι} (η : Head Ws.ζ (.inductive ι)),
+      η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws.pre.sigs).position →
+      0 < ι.nsorts) :
+    m.ρ = m'.ρ := by
+  ext sig η
+  have mapped {o rc} (h : Ws.coord o = some rc) :
+      roleCoordMapHead m.ρ rc = roleCoordMapHead m'.ρ rc :=
+    Option.some.inj ((m.coord o rc h).symm.trans (m'.coord o rc h))
+  cases sig with
+  | const k nl =>
+    obtain ⟨_, h⟩ := roles (.const k nl) η
+    exact eq_of_heq (RoleCoord.const.inj (mapped h)).2.2
+  | quot =>
+    obtain ⟨_, h⟩ := roles .quot η
+    exact RoleCoord.quotTy.inj (mapped h)
+  | inductive ι =>
+    let seed := (Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws.pre.sigs
+    by_cases h : η.position = seed.position
+    · obtain ⟨hSig, hHead⟩ := headPositionInj h
+      cases Sig.inductive.inj hSig
+      have hη : η = seed := eq_of_heq hHead
+      rw [hη]
+      exact m.seed.trans m'.seed.symm
+    · have hRoles := roles (.inductive ι) η
+      change η.position ≠ _ at h
+      rw [RolesBound, if_neg h] at hRoles
+      obtain ⟨_, h⟩ := hRoles.2.1 ⟨0, formers η h⟩
+      exact eq_of_heq (RoleCoord.ind.inj (mapped h)).2.1
+
+def ExtAt {Ws₀ Ws₁ Wt₀ : TWorld} {φ : Placement → Placement} (m : WMor Ws₀ Wt₀ φ)
+    (exts : Ws₀.E.as ⟶ Ws₁.E.as) (added : List (Placement × RoleCoord (ζ := Ws₁.ζ)))
+    (Wt₁ : TWorld) (extt : Wt₀.E.as ⟶ Wt₁.E.as) (m₁ : WMor Ws₁ Wt₁ φ) : Prop :=
+  (∀ {sig} (η : Head Ws₀.ζ sig), m₁.ρ.apply (η.map exts.sigs) = (m.ρ.apply η).map extt.sigs) ∧
+  BindingsExtendT Wt₀ Wt₁ extt (added.map fun (o, rc) => (φ o, roleCoordMapHead m₁.ρ rc)) ∧
+  (∀ {sig} (η : Head Wt₁.ζ sig),
+    (∃ η₀ : Head Wt₀.ζ sig, η = η₀.map extt.sigs) ∨
+    (∃ ηs : Head Ws₁.ζ sig, η = m₁.ρ.apply ηs ∧ ∀ ηs₀, ηs ≠ ηs₀.map exts.sigs)) ∧
+  (∀ {ι} (η : Head Wt₀.ζ (.inductive ι)) d₁, Wt₁.indDecor (η.map extt.sigs) = some d₁ →
+    ∃ d₀, Wt₀.indDecor η = some d₀ ∧ d₁ = d₀.map extt)
+
+def Ext {Ws₀ Ws₁ Wt₀ : TWorld} {φ : Placement → Placement} (m : WMor Ws₀ Wt₀ φ)
+    (exts : Ws₀.E.as ⟶ Ws₁.E.as) (added : List (Placement × RoleCoord (ζ := Ws₁.ζ)))
+    (Wt₁ : TWorld) : Prop :=
+  ∃ extt m₁, ExtAt m exts added Wt₁ extt m₁
+
+end Leap.ModuleTheory

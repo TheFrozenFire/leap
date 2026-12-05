@@ -1,6 +1,6 @@
 import Layered.Check.M4Views
 import Layered.Check.FootprintRustBridge
-import Layered.Check.ReplayDelta
+import ModuleTheory.ReplayDelta
 
 /-!
 # M4 Part I (Step 5): Native Module Artifacts — Checkpoints, Writer Fidelity, and Non-Order-Preserving Replay

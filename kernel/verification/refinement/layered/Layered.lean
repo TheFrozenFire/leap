@@ -91,7 +91,7 @@ import Layered.Check.ShapeRead
 import Layered.Check.RecursorRowBind
 import Layered.Check.RecursorSpec
 import Layered.Check.Recursors
-import Layered.Check.ReplayDelta
+import ModuleTheory.ReplayDelta
 import Layered.Check.Replays
 import Layered.Check.ReserveNames
 import Layered.Check.RewindWorld
