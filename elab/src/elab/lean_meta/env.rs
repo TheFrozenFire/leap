@@ -9158,10 +9158,11 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
-                let (_, heartbeats) = super::boundary::core_heartbeat_budget(a[2] as O);
+                let core_ctx = super::boundary::lent_core_context(a[2] as O);
+                let (_, heartbeats) = super::boundary::core_heartbeat_budget(core_ctx);
                 let cancel = unsafe { ctor_get(ctor_get(a[2] as O, 0), 10) };
                 let cancelled = || cancel_token_set(cancel);
-                let max_rec_depth = super::boundary::core_recursion_depth(a[2] as O).limit.unwrap_or(0);
+                let max_rec_depth = super::boundary::core_recursion_depth(core_ctx).limit.unwrap_or(0);
                 let limits = crate::kernel::worker::Limits { heartbeats, max_rec_depth, cancelled: &cancelled };
                 if let Err(e) = elab.m.check_declaration_batch(&batch, mutual, &limits) {
                     let report = elab.m.take_kernel_report();
@@ -9189,8 +9190,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
             return super::boundary::meta_error(rt, &msg);
         }
         if async_check {
-            let (_, heartbeats) = super::boundary::core_heartbeat_budget(a[2] as O);
-            let max_rec_depth = super::boundary::core_recursion_depth(a[2] as O).limit.unwrap_or(0);
+            let core_ctx = super::boundary::lent_core_context(a[2] as O);
+            let (_, heartbeats) = super::boundary::core_heartbeat_budget(core_ctx);
+            let max_rec_depth = super::boundary::core_recursion_depth(core_ctx).limit.unwrap_or(0);
             rt.elab().m.limit_pending_declarations(&names, heartbeats, max_rec_depth);
         }
         added_constants(rt, &names, state);

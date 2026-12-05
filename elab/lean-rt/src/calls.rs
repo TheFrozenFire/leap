@@ -2241,6 +2241,54 @@ pub fn level_mvar<H: Host>(rt: &mut Rt<H>, field0: Obj<Name>) -> R<Obj<Level>> {
     rt.call_stub(371, (field0, ))
 }
 
+/// `Leap.stockModuleRecords : Lean.Environment → Array Lean.ModuleData → Lean.Name → IO (Array String)`
+#[inline(always)]
+pub fn stock_module_records<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, levels: Ref<'_, Array<ModuleData>>, mod_: Obj<Name>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Str>>>> {
+    rt.call_stub(372, (env, levels, mod_, field3, ))
+}
+
+/// `Leap.isBuiltinSimproc : Lean.Name → IO Bool`
+#[inline(always)]
+pub fn is_builtin_simproc<H: Host>(rt: &mut Rt<H>, n: Ref<'_, Name>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(373, (n, field1, ))
+}
+
+/// `Lean.Meta.instInhabitedContext : Inhabited Lean.Meta.Context`
+#[inline(always)]
+pub fn meta_context_default<H: Host>(rt: &mut Rt<H>) -> R<Obj<MetaContext>> {
+    rt.call_stub(374, ())
+}
+
+/// `Lean.Meta.instInhabitedState : Inhabited Lean.Meta.State`
+#[inline(always)]
+pub fn meta_state_default<H: Host>(rt: &mut Rt<H>) -> R<Obj<MetaState>> {
+    rt.call_stub(375, ())
+}
+
+/// `IO.CancelToken.new : BaseIO IO.CancelToken`
+#[inline(always)]
+pub fn cancel_token_new<H: Host>(rt: &mut Rt<H>, field0: Erased) -> R<Obj<IOCancelToken>> {
+    rt.call_stub(376, (field0, ))
+}
+
+/// `IO.CancelToken.set : IO.CancelToken → BaseIO Unit`
+#[inline(always)]
+pub fn cancel_token_set<H: Host>(rt: &mut Rt<H>, tk: Ref<'_, IOCancelToken>, field1: Erased) -> R<Obj<Any>> {
+    rt.call_stub(377, (tk, field1, ))
+}
+
+/// `Lean.addProjectionFnInfo : Lean.Environment → Lean.Name → Lean.Name → Nat → Nat → Bool → Lean.Environment`
+#[inline(always)]
+pub fn add_projection_fn_info<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, proj_name: Obj<Name>, ctor_name: Obj<Name>, num_params: Obj<Nat>, i: Obj<Nat>, from_class: bool) -> R<Obj<Any>> {
+    rt.call_stub(378, (env, proj_name, ctor_name, num_params, i, from_class, ))
+}
+
+/// `_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore : Lean.Environment → Lean.Name → Lean.ReducibilityStatus → Lean.AttributeKind → Lean.Name → Lean.Environment`
+#[inline(always)]
+pub fn set_reducibility_status_core<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>, status: u8, attr_kind: u8, curr_namespace: Obj<Name>) -> R<Obj<Any>> {
+    rt.call_stub(379, (env, decl_name, status, attr_kind, curr_namespace, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2615,4 +2663,12 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Level.imax._override", Sig { params: &[<Obj<Level> as Param>::PASS, <Obj<Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
     ("Lean.Level.param._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
     ("Lean.Level.mvar._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Leap.stockModuleRecords", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<ModuleData>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Str>>> as Param>::PASS }),
+    ("Leap.isBuiltinSimproc", Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Lean.Meta.instInhabitedContext", Sig { params: &[], result: <Obj<MetaContext> as Param>::PASS }),
+    ("Lean.Meta.instInhabitedState", Sig { params: &[], result: <Obj<MetaState> as Param>::PASS }),
+    ("IO.CancelToken.new", Sig { params: &[<Erased as Param>::PASS], result: <Obj<IOCancelToken> as Param>::PASS }),
+    ("IO.CancelToken.set", Sig { params: &[<Ref<'static, IOCancelToken> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.addProjectionFnInfo", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <u8 as Param>::PASS, <u8 as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
 ];

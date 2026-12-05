@@ -298,6 +298,12 @@ impl PartialEq for NameKey {
     }
 }
 impl Eq for NameKey {}
+impl NameKey {
+    /// The key of the name `n`, its lifetime erased: whoever keeps the key (a map's owner) keeps `n` alive.
+    pub fn of(n: Ref<'_, Name>) -> NameKey {
+        NameKey(n.raw())
+    }
+}
 
 
 /// Lean's `String.hash` (`lean_string_hash`, MurmurHash64A with seed 11).
@@ -403,20 +409,16 @@ mod tests {
 
     #[test]
     fn prefix_comparison_matches_recursive_lean_order() {
-        unsafe fn reference(a: O, b: O) -> std::cmp::Ordering {
+        fn reference(a: Ref<'_, Name>, b: Ref<'_, Name>) -> std::cmp::Ordering {
             use std::cmp::Ordering::*;
-            unsafe {
-                if is_scalar(a) { return if is_scalar(b) { Equal } else { Less }; }
-                if is_scalar(b) { return Greater; }
-                match (tag(a), tag(b)) {
-                    (1, 2) => Greater,
-                    (2, 1) => Less,
-                    (kind, _) => reference(ctor_get(a, 0), ctor_get(b, 0)).then_with(|| {
-                        let (x, y) = (ctor_get(a, 1), ctor_get(b, 1));
-                        if kind == 1 { str_bytes(x).cmp(str_bytes(y)) }
-                        else { crate::prims::num::big(x).cmp(&crate::prims::num::big(y)) }
-                    }),
-                }
+            match (a.view(), b.view()) {
+                (NameView::Anonymous, NameView::Anonymous) => Equal,
+                (NameView::Anonymous, _) => Less,
+                (_, NameView::Anonymous) => Greater,
+                (NameView::Str(_), NameView::Num(_)) => Greater,
+                (NameView::Num(_), NameView::Str(_)) => Less,
+                (NameView::Str(x), NameView::Str(y)) => reference(x.pre(), y.pre()).then_with(|| x.str().as_str().as_bytes().cmp(y.str().as_str().as_bytes())),
+                (NameView::Num(x), NameView::Num(y)) => reference(x.pre(), y.pre()).then_with(|| x.i().big().cmp(&y.i().big())),
             }
         }
         let mut names = vec![bx(0)];
@@ -431,7 +433,7 @@ mod tests {
             });
         }
         for &a in &names {
-            for &b in &names { assert_eq!(unsafe { name_cmp(a, b) }, unsafe { reference(a, b) }); }
+            for &b in &names { assert_eq!(unsafe { name_cmp(a, b) }, reference(unsafe { named(a) }, unsafe { named(b) })); }
         }
         for name in names { dec(name); }
     }

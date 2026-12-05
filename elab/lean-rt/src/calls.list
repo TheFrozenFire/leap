@@ -370,3 +370,11 @@ Lean.Level.max._override as level_max
 Lean.Level.imax._override as level_imax
 Lean.Level.param._override as level_param
 Lean.Level.mvar._override as level_mvar
+Leap.stockModuleRecords as stock_module_records
+Leap.isBuiltinSimproc as is_builtin_simproc
+Lean.Meta.instInhabitedContext as meta_context_default
+Lean.Meta.instInhabitedState as meta_state_default
+IO.CancelToken.new as cancel_token_new
+IO.CancelToken.set as cancel_token_set
+Lean.addProjectionFnInfo as add_projection_fn_info
+_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore as set_reducibility_status_core

@@ -2,9 +2,11 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration. The stored verdict key is the full `nbe.Known` at each holder.
+2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration. The stored verdict key is the full `nbe.Known` at each holder. The owner map frame states the stored length, the public length `OwnerMap.impl.len` and the lookup `OwnerMap.lookup_entry`.
 
-Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508` unless another pin is given. The Rust pin for the full verdict key is `3cedaf4a3f`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
+2026-12-05 — String typing has the engine's support flag as its only cache; the Rust pin for it is `18c3f555aa6d`.
+
+Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508` unless another pin is given. The Rust pin for the full verdict key is `3cedaf4a3f`, and for the owner lookup `b7646a65be`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
 
 ## Returned prefixes
 
@@ -133,14 +135,15 @@ structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
   copyOf : MapIdle inp.views.copy_of k
   ownerBase : inp.views.owners.base = none
   ownerEntries : inp.views.owners.local.contents.entries = []
-  ownerLen : storage.packed.OwnerMap.len inp.views.owners = ok 0#usize
-  ownerGet : ∀ n, storage.packed.OwnerMap.get inp.views.owners n = ok none
+  ownerStoredLen : inp.views.owners.len = 0#usize
+  ownerLen : storage.packed.OwnerMap.impl.len inp.views.owners = ok 0#usize
+  ownerGet : ∀ n, storage.packed.OwnerMap.lookup_entry inp.views.owners n = ok none
   ownerUndo : match inp.views.owners.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
 ```
 
-`mapLenU32`, `lookupU32Key`, `Journaled`, `mapSnap` are `layered/Layered/Check/M4Framing.lean:3346`, `src/LeapRefinement/EndStatement/Statement.lean:268`, `layered/Layered/Check/MapJournal.lean:448, 440`. At B5’s mapped owner table (edfe2089ac, storage/packed.rs:271–320,340–378), the stored `len` is zero throughout: default initializes it, and `begin` pushes the pair of current undo length and stored length. Popping the last checkpoint drops the undo journal. Public `len` reads the empty local map in this state.
+`mapLenU32`, `lookupU32Key`, `Journaled`, `mapSnap` are `layered/Layered/Check/M4Framing.lean:3346`, `src/LeapRefinement/EndStatement/Statement.lean:268`, `layered/Layered/Check/MapJournal.lean:448, 440`. At B5’s mapped owner table (edfe2089ac, storage/packed.rs:271–320,340–378), the stored `len` is zero throughout (`ownerStoredLen`): default initializes it, and `begin` pushes the pair of current undo length and stored length. Popping the last checkpoint drops the undo journal. The public `len` (`OwnerMap.impl.len`) reads the empty local map in this state.
 
 ```lean
 structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat) : Prop where
@@ -595,7 +598,7 @@ Destructure the certificate as `Δ, τ, u, noLocals, safe, params, infer, whnf, 
 
 ### Strings
 
-Use the target `Engine::string_type` equation that refuses an unsupported schema in either mode. The declaration and query guards remain admission checks. At the physical step use the invariant at the actual test call, then `Inv.of_string_expansion_supported` to compose its engine postcondition. At the value callers (`value_type`, `checked_type`), invert the input’s `Read` at `.str e` and apply `ValsStrOK` to get its literal cell (StringsNats:533–542). At the syntax caller the `Node::Str` branch already supplies the literal cell at `e`. Instantiate the successful schema implication at that cell in either case. The result of the argument-free Rust helper supports the caller’s grade. An unsupported return contributes the engine frame and the error branch. A successful return supplies the same known name, named value and `W.StringTypeSchema e` to the IO or full constructor. Recheck cache hits using the same schema-invariant transport as the adjacent full-schema rule. Constructor expansion used for reduction continues to build the character list.
+Use the target `Engine::string_type` equation that refuses an unsupported schema in either mode. The declaration and query guards remain admission checks. At the physical step use the invariant at the actual test call, then `Inv.of_string_expansion_supported` to compose its engine postcondition. At the value callers (`value_type`, `checked_type`), invert the input’s `Read` at `.str e` and apply `ValsStrOK` to get its literal cell (StringsNats:533–542). At the syntax caller the `Node::Str` branch already supplies the literal cell at `e`. Instantiate the successful schema implication at that cell in either case. The result of the argument-free Rust helper supports the caller’s grade. An unsupported return contributes the engine frame and the error branch. A successful return supplies the same known name, named value and `W.StringTypeSchema e` to the IO or full constructor. Constructor expansion used for reduction continues to build the character list.
 
 Give `Derives.stringIO` the schema premise of `stringFullSchema`. Remove the `Derives.stringFull` constructor for the constructor-checking fallback and its branch in the soundness induction (DerivesSound:55–59). Keep the inference and value motives: `sound_inferStr` needs the typing conclusion before its grade split, including in an unsafe scope (InferAndVTypeRules:626–639). For IO take `hf := sound_stringFullSchema hkm hknown hnamed hschema` and return `⟨hf.1, hf.2.1, fun h => nomatch h⟩`. The two footprints are definitionally equal by `Form.inputNames`; the last hypothesis equates different grades. For full use `hf` directly. Its proof decodes the signatures from the ten safe rows using `declSound`; its reserved typing fact is the Nat component (BuiltinAndConvRules:572–640). Delete the fifth conjunct of `reservedBuiltins`. Adjust the producers in ParseSoundness:2295,2394,2509,2619,2726 and EPS:1096, and the footprint restriction/consistency transports (FootprintConsistent:2559–2562). Carry the IO schema by the existing full-schema proof in each judgment induction, including world extension, rescoping, arena restriction, strengthening and the stage bridge. Eliminate the fallback cases and its typing cache from the physical store contracts in step with the extraction. This supplies engine soundness for both query and declaration consumers without a string premise on `agrees_of_ready`.
 

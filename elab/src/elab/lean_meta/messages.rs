@@ -381,7 +381,7 @@ impl StructuredMessage {
             file: deferred.file.clone(),
             environment,
             options: env::State(options.into_raw()),
-            traces: env::State(trace_classes()),
+            traces: env::State(trace_classes().into_raw()),
             namespace,
             opens,
             reference,
@@ -564,7 +564,7 @@ pub(super) fn run_frame<C: Core, T>(
 ) -> crate::meta::R<Obj<T>> {
     let caller = rt.host.sync.suspend();
     let result = (|| {
-        let ref_stx = syntax::to_lean(&mut rt.host, reference);
+        let ref_stx = syntax::to_lean_owned(&mut rt.host, reference);
         let epoch0 = rt.host.exts.newest_epoch();
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
         let out = run(rt, spec.clone())?;
@@ -1217,7 +1217,7 @@ mod tests {
             let mut meta = Meta::enter(&mut el).unwrap();
             let rt = &mut meta.rt;
             let spec = env::State(frame::spec(rt, frame::FrameIn {
-                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
+                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false,
             }).unwrap().into_raw());
             let init = fun(rt, "Leap.FrameSpec.coreState");
             let state = rt.call_borrowing(init, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
