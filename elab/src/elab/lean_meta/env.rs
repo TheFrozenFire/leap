@@ -1768,7 +1768,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
     for aux in auxiliary {
         if let Some(info) = &aux.matcher {
             let name = lean_name(&mut rt.host, aux.constant.name);
-            let info = State(super::records::matcher_info(rt, info)?);
+            let info = State(super::records::matcher_info(rt, info)?.into_raw());
             env = State(rt.call_borrowing(f, &[env.0 as u64, name as u64, info.0 as u64])? as O);
         }
     }
@@ -5332,7 +5332,8 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<
         inc(es);
         return Ok(es);
     }
-    let (es, made) = super::records::native(rt, env, &rec.record)?;
+    let (es, made) = super::records::native(rt, super::boundary::lent(env), &rec.record)?;
+    let es = es.into_raw();
     if made {
         inc(es);
         rt.host.exts.record_entries.insert(rec.id, es);

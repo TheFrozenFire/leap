@@ -1391,6 +1391,11 @@ pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef
 pub(super) fn state_env(csref: Ref<'_, StRef<lean::CoreState>>) -> O {
     csref.get_owned().borrow().env().raw()
 }
+/// The object `o` Lean code lends for a call, borrowed while it does.
+pub(super) fn lent<'a>(o: O) -> Ref<'a> {
+    // SAFETY: an object Lean code passed, alive for the call.
+    unsafe { Ref::from_raw(o) }
+}
 /// The state reference `cell` Lean code lends for a call, borrowed while it does.
 pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
     // SAFETY: an `ST.Ref` Lean code passed, alive for the call.
@@ -2695,8 +2700,7 @@ fn get_match_equations_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>,
         Ok(x) => x,
         Err(e) => return ex_result(rt, e),
     };
-    // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
-    let info = unsafe { Obj::from_raw(super::records::matcher_info(rt, &eqns.splitter_info)?).cast() };
+    let info = super::records::matcher_info(rt, &eqns.splitter_info)?;
     let names = Obj::array_of(eqns.eqn_names.iter().map(|&x| super::syntax::lean_name_owned(&mut rt.host, x)).collect::<Vec<_>>().into_iter());
     let splitter = super::syntax::lean_name_owned(&mut rt.host, eqns.splitter);
     Ok(Obj::<IoResult<lean::MetaMatchMatchEqns>>::ok(lean_rt::calls::match_eqns_of(rt, names, splitter, info)?))
@@ -2847,8 +2851,7 @@ fn matcher_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Na
     }
     let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
     let Some(mi) = rt.elab().m.info().matchers.get(&n).cloned() else { return Ok(r) };
-    // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
-    Ok(Obj::some(unsafe { Obj::from_raw(super::records::matcher_info(rt, &mi)?).cast() }))
+    Ok(Obj::some(super::records::matcher_info(rt, &mi)?))
 }
 
 lean_rt::prim! {
