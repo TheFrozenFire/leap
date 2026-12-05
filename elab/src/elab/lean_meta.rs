@@ -280,7 +280,7 @@ pub struct MetaHost<C: Core> {
     /// their scopes, owned), which Lean code's command state takes up when the command returns.
     forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
-    file_setup: Option<(String, env::State)>,
+    file_setup: Option<(String, Obj<lean_rt::views::LeapLakeSetup>)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), Obj<lean_rt::views::Options>>,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
@@ -4971,14 +4971,13 @@ impl<C: Core> Elab<C> {
         };
         let rt = &mut meta.rt;
         let result = options::caller(rt).map(|opts| {
-            let opts = env::State(opts.into_raw());
-            let mut enabled = 1;
+            let mut enabled = true;
             for key in ["linter.all", option] {
                 let name = rt.elab().m.n(key);
-                let key = env::State(syntax::lean_name(&mut rt.host, name));
-                enabled = options::bool_value(opts.0, key.0, enabled);
+                let key = syntax::lean_name_owned(&mut rt.host, name);
+                enabled = options::bool_in(opts.borrow(), key.borrow(), enabled);
             }
-            enabled != 0
+            enabled
         });
         drop(meta);
         result.map_err(|Trap(text)| crate::meta::Ex::error(text))

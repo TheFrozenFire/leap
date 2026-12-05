@@ -25074,6 +25074,154 @@ impl Obj<InfoState> {
     pub fn into_mut(self) -> InfoStateMut { InfoStateMut(self.unshared_obj()) }
 }
 
+/// `Lean.Option`
+pub struct LeanOption<T0>(PhantomData<fn() -> (T0, )>);
+
+impl<T0: Shape> Shape for LeanOption<T0> {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<Name>(o, 0); todo.push::<T0>(o, 1); Ok(()) }
+            c => Err(format!("a Lean.Option: {c}")),
+        }
+    }
+}
+
+impl<'a, T0> Ref<'a, LeanOption<T0>> {
+    /// `name : Lean.Name`
+    #[inline(always)]
+    pub fn name(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `def_value : α`
+    #[inline(always)]
+    pub fn def_value(self) -> Ref<'a, T0> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl<T0> Obj<LeanOption<T0>> {
+    /// `Lean.Option.mk`
+    pub fn new(name: Obj<Name>, def_value: Obj<T0>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [name.erase(), def_value.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Option.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeanOptionMut<T0>(Obj<LeanOption<T0>>);
+
+impl<T0> LeanOptionMut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeanOption<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeanOption<T0>> { self.0 }
+    /// `name : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_name(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `name : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_name(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `name : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_name<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `def_value : α`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_def_value(&mut self, v: Obj<T0>) -> Obj<T0> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `def_value : α`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_def_value(&mut self, f: impl FnOnce(Obj<T0>) -> Obj<T0>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `def_value : α`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_def_value<E>(mut self, f: impl FnOnce(Obj<T0>) -> Result<Obj<T0>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_def_value(&mut self, v: Obj<T0>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl<T0> Obj<LeanOption<T0>> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> LeanOptionMut<T0> { LeanOptionMut(self.unshared_obj()) }
+}
+
+/// `Leap.LakeSetup`
+pub enum LeapLakeSetup {}
+
+impl Shape for LeapLakeSetup {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Array<Any>>(o, 0); todo.push::<Options>(o, 1); todo.push::<Opt<Str>>(o, 2); Ok(()) }
+            c => Err(format!("a Leap.LakeSetup: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, LeapLakeSetup> {
+    /// `settings : Array Leap.LakeSetting`
+    #[inline(always)]
+    pub fn settings(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `options : Lean.Options`
+    #[inline(always)]
+    pub fn options(self) -> Ref<'a, Options> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `package : Option Lean.PkgId`
+    #[inline(always)]
+    pub fn package(self) -> Ref<'a, Opt<Str>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<LeapLakeSetup> {
+    /// `Leap.LakeSetup.mk`
+    pub fn new(settings: Obj<Array<Any>>, options: Obj<Options>, package: Obj<Opt<Str>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [settings.erase(), options.erase(), package.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Leap.LakeSetup.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapLakeSetupMut(Obj<LeapLakeSetup>);
+
+impl LeapLakeSetupMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeapLakeSetup> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeapLakeSetup> { self.0 }
+    /// `settings : Array Leap.LakeSetting`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_settings(&mut self, v: Obj<Array<Any>>) -> Obj<Array<Any>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `settings : Array Leap.LakeSetting`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_settings(&mut self, f: impl FnOnce(Obj<Array<Any>>) -> Obj<Array<Any>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `settings : Array Leap.LakeSetting`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_settings<E>(mut self, f: impl FnOnce(Obj<Array<Any>>) -> Result<Obj<Array<Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_settings(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `options : Lean.Options`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_options(&mut self, v: Obj<Options>) -> Obj<Options> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `options : Lean.Options`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_options(&mut self, f: impl FnOnce(Obj<Options>) -> Obj<Options>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `options : Lean.Options`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_options<E>(mut self, f: impl FnOnce(Obj<Options>) -> Result<Obj<Options>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_options(&mut self, v: Obj<Options>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `package : Option Lean.PkgId`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_package(&mut self, v: Obj<Opt<Str>>) -> Obj<Opt<Str>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `package : Option Lean.PkgId`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_package(&mut self, f: impl FnOnce(Obj<Opt<Str>>) -> Obj<Opt<Str>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `package : Option Lean.PkgId`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_package<E>(mut self, f: impl FnOnce(Obj<Opt<Str>>) -> Result<Obj<Opt<Str>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_package(&mut self, v: Obj<Opt<Str>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<LeapLakeSetup> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> LeapLakeSetupMut { LeapLakeSetupMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -25425,4 +25573,6 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Elab.InfoTree.node", cidx: 1, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.InfoTree.hole", cidx: 2, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.InfoState.mk", cidx: 0, size: 3, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Option.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Leap.LakeSetup.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
 ];
