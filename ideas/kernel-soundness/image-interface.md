@@ -93,6 +93,47 @@ Extend the forced-overlap relation to all source placements that a selected acqu
 
 ## Receiver and writer conclusions
 
+### Cut and diagram at an acquired base
+
+Extend the module theory's cut datatype at its initial constructor, keeping the existing `push` constructor:
+
+~~~lean
+inductive ModuleCut (H : Type) where
+  | fresh (epoch : Nat)
+  | fileBase (epoch acquisition : Nat)
+  | thawBase (epoch thaw freeze incarnation : Nat)
+  | push (pred : ModuleCut H) (item : ModuleItem H)
+~~~
+
+The natural arguments are positions and allocation incarnations from the actual prefix. A file base is the acquisition itself even if no record has been touched. It starts with no submitted suffix. A thaw names the unique earlier freeze of its borrowed live allocation. File-base rows have placement `⟨epoch, acquisition, j⟩` at declaration-record ordinal `j` in the mapped image. A thaw uses its producer's placements for all inherited rows; its new local submissions use the thaw epoch. Give a file cut its directory-backed catalogue descriptor and a thaw the frozen producer’s descriptor. Neither constructor stores an arbitrarily chosen order of admissions. When a selection provides certified source data, enumerate the represented rows under `EncodesAt` and use the incoming placement for their source roles and entry bindings. Above each of these three initial constructors the defining equations for local and module steps are the same.
+
+For each selected file node let `S` be its assigned source, `hS` its full source cut, `Ws` its certified endpoint, `h` the file cut and `W` its one receiver world. Let `RowOcc h` be the subtype of occurrences in the complete public row catalogue including flagged rows. The target for `exactPlacement` is the following data, packed as `Nonempty (FilePlacement O S hS h Ws W)` when used as a proposition.
+
+~~~lean
+structure FilePlacement (O : Origins Nat) (S : ImageSource)
+    (hS h : ModuleCut Nat) (Ws W : TWorld) where
+  rows : RowOcc hS ≃ RowOcc h
+  place : Placement → Placement
+  onRows : ∀ o : RowOcc hS, place o.val = (rows o).val
+  origin : ∀ o : RowOcc hS, O.org o.val = O.org (rows o).val
+  reloc : Reloc
+  addresses : ∀ o : RowOcc hS, rowAddressAt h (rows o) = encodedAddress S o
+  records : ∀ o : RowOcc hS, RowPlaced reloc (rowAt hS o) (rowAt h (rows o))
+  uses : ∀ o : RowOcc hS, RefsPlacedAt reloc place hS o h (rows o)
+  quotient : ∀ o : RowOcc hS, QuotCapturePlacedAt place hS o h (rows o)
+  map : WMor Ws W place
+  ontoHeads : ∀ sig (η : Head W.ζ sig), ∃ ηs : Head Ws.ζ sig, map.ρ.apply ηs = η
+  roles : ∀ o : RowOcc hS, W.coord (rows o).val = (Ws.coord o.val).map (roleCoordMapHead map.ρ)
+  ledger : LedgerImageEq place map.ρ hS h
+  chain : CertifiedPrefixesAt S hS Ws place W map.ρ
+~~~
+
+`encodedAddress` is the source row's actual record ordinal in this encoding plus its qualified module/section row address when represented. Use the same projection at the target. For a flagged row `roles` also reflects absence of a logical coordinate. `RefsPlacedAt` is the module `RefsPlaced` for the two rows' used tree operands and support slots; `QuotCapturePlacedAt` is its `CapturePlaced` implication when the row has a quotient capture. `LedgerImageEq` requires each axiom occurrence in either ledger to have exactly its counterpart, with the type and dependencies mapped through the specified head/placement maps. `WMor.decor` compares the entire decoration at every mapped inductive head. `CertifiedPrefixesAt` takes the source's ordered certified steps from the private seed through its full cut. At each prefix compose its environment embedding into the source endpoint with `map.ρ`; each stored entry, binding, ledger record and certified step maps to its corresponding entries in `W`, with consecutive prefix embeddings commuting. At the endpoint the composite is precisely `map.ρ`. Use the module theory's transport on `StepR` and its certified inductive arm. These equations cover the receiver's whole environment by `ontoHeads` and both directions of `rows`. They allow different certified orders for independent source declarations that have the same encoded projection.
+
+Select the representative of each file acquisition once for `(J,plans,roots)`: take its first matching node in the lexicographic order of (observation index, child-index path in that observation's plan). Use its certified source order to construct the receiver above the private seed and the overlap equations to produce the maps from all the other selected sources into this fixed world. The file presentation reseeds it by taking `ζseed := ζ`, `seedEnv := E`, setting `seedFromPUnit` to the composite private-seed extension and `aboveSeed` to reflexivity. The composite `TWorld.pre` is preserved under this change. A thaw copies the four seed fields, the producer's environment, bindings, decorations and ledger at identity placement.
+
+Define the new base case of `RealizesM` on a file as those reseed equations, nonemptiness of the matching nodes and a `FilePlacement` for every such node. On a thaw use the matching `FrozenAt` and identity equations with its producer. Let `BaseReady fullInd D O h (hh : D.inDom h)` be the conjunction of this base case, `EnvWF (D.world h hh).E`, `CatOKM`, the full ledger judgment, `CutSemM h (D.world h hh)`, `QuotUnique h`, `OrgInj O h` and `∀ {ι} (η : Head (D.world h hh).ζ (.inductive ι)), 0 < ι.nsorts`. Catalogue and ledger are evaluated on all rows, with all captured operands interpreted at their introducing predecessor or package stage. The incoming maps and certified prefixes provide the `Inv.home` witnesses for origins of inherited rows; they remain available to C1 on later steps. `Inv.reflect` on subsequent pushes still follows the actual extension. Prove `BaseReady` and this home association from the selected root judgments, the physical witness and the existing diagram by `base_world` or `thaw_world`. In the induction these conclusions supply the base arm of `CutOKM`; every successor consumes the predecessor's invariant and its own ordinary home or replay evidence. No initial predicate on an arbitrary loaded world becomes a premise of `ImageReturns`.
+
 For every selected node of a file acquisition exhibit `exactPlacement` from its source to the loaded receiver. The placement is injective on the coalesced source addresses, accounts for all public rows, preserves the indicated bindings and ledger, and maps the bootstrap registry to the actual section/module handles of this receiver. The new world's seed is its loaded environment and its arrow above that seed is reflexive. Retain the derivation from the private seed that accounts for all source rows, including axioms and modeled steps. For a thaw retain its producer's seed, environment, whole extension above the seed, bindings, ledger, decorations, and module identities at the same numeric slots. Fresh per-input histories can then diverge. For a later section import use the predecessor's seed and compose the placement-induced delta as in the module theorem. Apply each equation for every selected node of the physical acquisition, in one coherent diagram.
 
 For a file product characterize the bytes flushed on its staging handle by the encoder at the writer’s `H ++ Q` or private trusted-export cut and its emitted registry. Identify the bytes published at the destination through the staging ownership premise below. For a frozen product give the producer's logical world at that same cut and its native receipt evidence. A caller-held borrowed writer input can retain a pending journal suffix even when the product must realize all its checks. An error after a destination rename still emits the product. Define `StagedWritesBound J plans` for every required pathname product, including writer nodes in the selected ancestry. From successful exclusive creation until rename the staging name continues to designate the opened file and its byte contents reflect only writes by that staging operation. This is a filesystem-ownership premise on the surrounding actors. It implies equality of the recorded published bytes with the bytes of the encoder after the completed flush. Managed consumers can discharge it by a namespace ownership argument, with concurrent attempts at the same live staging name subject to exclusive creation. Write `selectedRenames J plans` for the successful destination renames required by the selection, including those on paths through producers, even when the enclosing ABI call subsequently returned an error. For each such event `w`, let `w.handle`, `w.stage`, `w.created` and `w.renamed` be the handle, path and two call positions from its own write trace. Then the premise quantifies over every prefix state between exclusive creation and the rename’s namespace lookup. In each, `w.stage` designates the incarnation allocated for `w.handle`, and its contents equal the result of the staged operation’s completed writes and truncations up to that state, starting with the empty file. Its return lemma follows by specializing to the rename lookup after the successful sync and comparing with the independent encoding of that stream. When the selected history has no such writer the premise is empty. The underlying `PhysicalAt` file effect always identifies the object and bytes actually renamed.
