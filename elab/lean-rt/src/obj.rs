@@ -1638,10 +1638,9 @@ impl<'a> Ref<'a> {
     #[track_caller]
     pub fn array_size(self) -> usize {
         // A scalar array keeps its size where an array does.
-        match self.object_kind() {
-            ObjKind::Array | ObjKind::ScalarArray => unsafe { array_size(self.0) },
-            _ => misuse("reading an array's size", self.0),
-        }
+        // SAFETY: the header of a heap object, and an array's size word.
+        if is_scalar(self.0) || !matches!(unsafe { tag(self.0) }, ARRAY | SCALAR_ARRAY) { misuse("reading an array's size", self.0); }
+        unsafe { array_size(self.0) }
     }
     #[inline(always)]
     #[track_caller]
@@ -1681,14 +1680,14 @@ impl<'a> Ref<'a> {
     /// The object fields and byte size of a constructor; none for another value.
     #[inline(always)]
     pub(crate) fn ctor_layout(self) -> Option<(usize, usize)> {
-        // SAFETY: the header of a constructor.
-        matches!(self.object_kind(), ObjKind::Ctor(_)).then(|| unsafe { (ctor_num_objs(self.0), (*self.0).cs_sz as usize) })
+        // SAFETY: the header of a heap object, of a constructor when its tag is one's.
+        (!is_scalar(self.0) && unsafe { tag(self.0) } <= MAX_CTOR_TAG).then(|| unsafe { (ctor_num_objs(self.0), (*self.0).cs_sz as usize) })
     }
     /// The size of an array; none for another value.
     #[inline(always)]
     pub(crate) fn array_len(self) -> Option<usize> {
-        // SAFETY: the size word of an array.
-        (self.object_kind() == ObjKind::Array).then(|| unsafe { array_size(self.0) })
+        // SAFETY: the header of a heap object, and an array's size word.
+        (!is_scalar(self.0) && unsafe { tag(self.0) } == ARRAY).then(|| unsafe { array_size(self.0) })
     }
     /// Borrow the value of a cell that the runtime can keep unchanged.
     #[inline(always)]
