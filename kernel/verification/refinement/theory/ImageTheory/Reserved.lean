@@ -70,7 +70,7 @@ the home item's new rows, which are rows of the new item. -/
 theorem reservedBridge_of_captures {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat}
     {Base : BasePred} {D : TDiagramM} (inv : Inv fullInd C O Base D) {v₀ : ModuleCut Nat}
     {y : ModuleItem Nat} {ht₀ : D.inDom v₀} (s : VirtualSelection fullInd C O D v₀ y ht₀)
-    (wfT : CutWF id C (v₀.push y)) (caps : ReservedCaptures s) :
+    (wfT : CutWF C (v₀.push y)) (caps : ReservedCaptures s) :
     ReservedBridge s := by
   intro exts addeds Wt₁ extt m₁ hb hext o site hd
   have catH₀ : CatOKM _ (D.world _ s.h₀) := (inv.«ok» _ s.h₀).1.2.2.1

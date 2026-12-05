@@ -79,7 +79,7 @@ theorem home_block {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Bas
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
+    (wf : CutWF C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
     (block : HomeBlockStep fullInd C h q) (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
   obtain ⟨rows, -, -, -, -⟩ := wf.submittedParts
@@ -107,7 +107,7 @@ theorem home_arm {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base 
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (wf : CutWF id C (h.push (.submitted q))) (unique : QuotUniqueAt id C (h.push (.submitted q)))
+    (wf : CutWF C (h.push (.submitted q))) (unique : QuotUniqueAt id C (h.push (.submitted q)))
     (ev : HomeRecordEvidence fullInd C O Base h q) (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
   have shape := wf.submittedParts.2.2.1

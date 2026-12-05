@@ -9,7 +9,8 @@ Theory-level instances of `CellsAgreeBelow`, the agreement of an installed captu
 on what the row reads. A virtual row's cells encoded from a prefix that lacks a later node agree with
 the acquisition's whole tables below a root that does not reach that node, though the two tables
 differ (the separating instance of two histories of one acquisition, stated here at the level of the
-theory, not as an exhibited startup execution). A capture differing at a node the row reads does not
+theory, not as an exhibited startup execution). These are table-level witnesses; the decoder's and
+the encoding's evidence for actual cuts is owed. A capture differing at a node the row reads does not
 agree, and a node under a retained body identity is read, so a capture-only slot there must agree.
 -/
 
@@ -87,5 +88,13 @@ theorem body_slot_required :
   fun h => by
     have := h.1 1 (by rw [bodyRow_roots]; simp) 1 .root
     simp [fileCells, prefixCells] at this
+
+/-- Agreement follows the numeric slots themselves: the two tables agree below the root `0`, yet a
+reading through an index that swaps `0` and `1` would see different cells at the root. This is why
+well-formed cuts are stated for identity indexing. -/
+theorem swapped_index_differs :
+    CellsAgreeBelow prefixCells fileCells ([0] : List Nat) ([] : List Nat) ∧
+      prefixCells.node (if (0 : Nat) = 0 then 1 else 0) ≠ fileCells.node (if (0 : Nat) = 0 then 1 else 0) :=
+  ⟨prefix_agrees_file, by simp [prefixCells, fileCells]⟩
 
 end Leap.ImageTheory

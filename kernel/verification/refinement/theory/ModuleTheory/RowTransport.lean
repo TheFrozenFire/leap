@@ -568,7 +568,8 @@ def RowView.kindDecls (d : RowView Nat) : List Nat :=
   | .recursor _ _ _ _ rules _ parent => parent :: rules.map (·.ctor)
   | _ => []
 
-/-- The cells a field world reads: its node and level tables. -/
+/-- The cells a field world reads: its node and level tables. The counts and the key table are
+placeholders that nothing may read; tree and level placements read only nodes and levels. -/
 def _root_.Leap.SessionTheory.RowFieldWorld.cells {L : LogicalWorld Nat} (w : RowFieldWorld L) : Cells Nat :=
   ⟨0, 0, 0, fun _ => none, w.levels, w.nodes⟩
 

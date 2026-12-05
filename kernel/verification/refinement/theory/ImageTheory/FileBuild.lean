@@ -74,9 +74,9 @@ theorem RefsPlacedAt.lift {C : CaptureData Nat} {φ : Placement → Placement} {
 row has its placed row in the virtual cut: same safety, placed under `R`, its installed references
 placed between the full cuts, and its quotient capture placed. -/
 theorem virtual_forward {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat → Cells Nat}
-    {place : Placement → Placement} {R : Reloc} {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v)
+    {place : Placement → Placement} {R : Reloc} {σ v : ModuleCut Nat} (hv : VirtualOf C enc place σ v)
     (reads : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat),
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      VirtualOf C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v → ItemReads C O place σ₀ x v₀ y)
     (relocR : ∀ σ₀ x v₀ y h p q, ∀ r ∈ x.rows id, (reads σ₀ x v₀ y h p q).reloc r = R)
     (loc : SourceLocal C σ) :
@@ -87,7 +87,7 @@ theorem virtual_forward {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat
           (capAt id C v r'.occ (.installed (RowReadSite.reloc R site))) (RowOperand r) (RowSpelling r)) ∧
       (∀ tag, r.row.kind = .quotient tag → CapturePlaced C place r.occ (place r.occ)) := by
   have push : ∀ {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat}
-      (hstep : VirtualOf id C enc place (σ₀.push x) (v₀.push y)) (pσ : (σ₀.push x).IsPrefix σ)
+      (hstep : VirtualOf C enc place (σ₀.push x) (v₀.push y)) (pσ : (σ₀.push x).IsPrefix σ)
       (pv : (v₀.push y).IsPrefix v),
       (∀ r ∈ σ₀.rows id, ∃ r' ∈ v₀.rows id, r'.occ = place r.occ ∧ r'.safeRecord = r.safeRecord ∧
         RowPlaced r.cells r'.cells R r.row r'.row ∧
@@ -117,7 +117,7 @@ theorem virtual_forward {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat
         rw [hR] at h
         obtain ⟨locR, locS⟩ := loc σ₀ x pσ r new site hsite
         exact RefsPlacedAt.lift (s' := σ) pv.sub locR locS h
-  have aux : ∀ {σ' v'}, VirtualOf id C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
+  have aux : ∀ {σ' v'}, VirtualOf C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
       ∀ r ∈ σ'.rows id, ∃ r' ∈ v'.rows id, r'.occ = place r.occ ∧ r'.safeRecord = r.safeRecord ∧
         RowPlaced r.cells r'.cells R r.row r'.row ∧
         (∀ site, RowReadSite.InRow r.row site →
@@ -137,7 +137,7 @@ theorem virtual_forward {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat
 
 /-- A virtual chain's presentation begins at a fresh input. -/
 theorem VirtualOf.root_fresh {C : CaptureData Nat} {enc : Cells Nat → Cells Nat}
-    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) :
+    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf C enc place σ v) :
     ∃ e, σ.root = .fresh e := by
   obtain ⟨k, src, tgt, -, -, h0, ⟨vid, t0⟩, -, -, virt, -⟩ := hv.prefixes
   have h := virt 0
@@ -213,20 +213,20 @@ theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origi
     {sel : ImageSelection} {D : TDiagramM} (inv : Inv fullInd C O (ImageBase C O sel) D)
     (so : SameOrigin D O) {enc : Cells Nat → Cells Nat}
     (encMono : ∀ a b, CellsLe a b → CellsLe (enc a) (enc b)) {place : Placement → Placement}
-    {R : Reloc} {σ v hS h : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) (hσ : D.inDom σ)
+    {R : Reloc} {σ v hS h : ModuleCut Nat} (hv : VirtualOf C enc place σ v) (hσ : D.inDom σ)
     (hvD : D.inDom v)
     (companion : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat),
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      VirtualOf C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v → Companion C O place σ₀ x v₀ y)
     (relocR : ∀ σ₀ x v₀ y hp p q, ∀ r ∈ x.rows id, (companion σ₀ x v₀ y hp p q).reads.reloc r = R)
-    (loc : SourceLocal C σ) (wfS : CutWF id C hS) (wfσ : CutWF id C σ) (wfH : CutWF id C h)
+    (loc : SourceLocal C σ) (wfS : CutWF C hS) (wfσ : CutWF C σ) (wfH : CutWF C h)
     (rowsSP : RowsAgree id hS σ) (rowsVH : RowsAgree id v h)
     (ledger : ∀ m : WMor (D.world σ hσ) (D.world v hvD) place,
       LedgerImageEq C place R m.toReseed.ρ hS h) :
     ∃ p : FilePlacement C O D hS σ h (D.world σ hσ) (D.world v hvD).reseed,
-      VirtualOf id C enc p.place σ v ∧ RepresentativeChain C D enc p.place σ v p.map.ρ := by
+      VirtualOf C enc p.place σ v ∧ RepresentativeChain C D enc p.place σ v p.map.ρ := by
   obtain ⟨m, chain⟩ := representativeChain_of_diagram inv so hv hσ hvD companion
-  have wfV : CutWF id C v := cutWF_virtual id C enc encMono hv wfσ
+  have wfV : CutWF C v := cutWF_virtual C enc encMono hv wfσ
   have catσ : CatOKM σ (D.world σ hσ) := (inv.«ok» σ hσ).1.2.2.1
   have catV : CatOKM v (D.world v hvD) := (inv.«ok» v hvD).1.2.2.1
   have placed := fun σ₀ x v₀ y hp p q => (companion σ₀ x v₀ y hp p q).reads.place

@@ -37,7 +37,7 @@ structure FileRows (C : CaptureData Nat) (O : Origins Nat) (hS h : ModuleCut Nat
   quotient : ∀ r ∈ hS.rows id, ∀ tag, r.row.kind = .quotient tag → CapturePlaced C place r.occ (place r.occ)
 
 theorem _root_.Leap.ModuleTheory.CutWF.rowsWF_fileBase {C : CaptureData Nat} {e a : Nat}
-    {rs : List (PlacedRow Nat)} (wf : CutWF id C (.fileBase e a rs)) :
+    {rs : List (PlacedRow Nat)} (wf : CutWF C (.fileBase e a rs)) :
     CutRowsWF id C (.fileBase e a rs) := by
   cases wf; assumption
 
@@ -62,7 +62,7 @@ theorem filePlacement_of_rows {fullInd : Bool} {C : CaptureData Nat} {O : Origin
     (so : SameOrigin D O) {hS σ v : ModuleCut Nat} {e a : Nat} {rs : List (PlacedRow Nat)}
     (hσ : D.inDom σ) (rooted : ∃ e, σ.root = .fresh e) (hvD : D.inDom v)
     (rowsSP : RowsAgree id hS σ) (rowsVH : RowsAgree id v (.fileBase e a rs))
-    (wfH : CutWF id C (.fileBase e a rs)) (rows : FileRows C O hS (.fileBase e a rs))
+    (wfH : CutWF C (.fileBase e a rs)) (rows : FileRows C O hS (.fileBase e a rs))
     (ledger : ∀ m : WMor (D.world σ hσ) (D.world v hvD) rows.place,
       LedgerImageEq C rows.place rows.reloc m.toReseed.ρ hS (.fileBase e a rs)) :
     Nonempty (FilePlacement C O D hS σ (.fileBase e a rs) (D.world σ hσ) (D.world v hvD).reseed) := by

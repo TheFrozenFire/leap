@@ -162,7 +162,7 @@ def RepresentativeChain (C : CaptureData Nat) (D : TDiagramM) (enc : Cells Nat �
     (∀ j : Fin k, tgt j.succ = (tgt j.castSucc).push (tgtItem j)) ∧
     (∀ j, ∃ hs : D.inDom (src j), D.world _ hs = Wsj j) ∧
     (∀ j, ∃ ht : D.inDom (tgt j), D.world _ ht = Wtj j) ∧
-    (∀ j, VirtualOf id C enc place (src j) (tgt j)) ∧
+    (∀ j, VirtualOf C enc place (src j) (tgt j)) ∧
     src (Fin.last k) = presentation ∧ tgt (Fin.last k) = terminal ∧
     HEq (mor (Fin.last k)).ρ ρ
 
@@ -192,7 +192,7 @@ noncomputable def ImageBase (C : CaptureData Nat) (O : Origins Nat) (sel : Image
         RowsAgree id n.presentation n.cut ∧ Nonempty (FilePlacement C O D n.cut n.presentation h (D.world n.presentation hhP) (D.world h hh))) ∧
       (∃ rep rest, sel.nodes h = rep :: rest ∧ ∃ hhP : D.inDom rep.presentation,
         ∃ p : FilePlacement C O D rep.cut rep.presentation h (D.world rep.presentation hhP) (D.world h hh),
-          VirtualOf id C (sel.encode h) p.place rep.presentation (sel.terminal h) ∧
+          VirtualOf C (sel.encode h) p.place rep.presentation (sel.terminal h) ∧
           RepresentativeChain C D (sel.encode h) p.place rep.presentation (sel.terminal h) p.map.ρ) ∧
       ∃ hv : D.inDom (sel.terminal h), D.world h hh = (D.world _ hv).reseed ∧
         RowsAgree id (sel.terminal h) h ∧ ∀ a, a ∈ h.safeAxioms C ↔ a ∈ (sel.terminal h).safeAxioms C
@@ -338,7 +338,7 @@ theorem file_world {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel
       ∃ hhP : D.inDom rep.presentation,
       ∃ p : FilePlacement C O D rep.cut rep.presentation (.fileBase e a rs) (D.world rep.presentation hhP)
         (D.world _ hv).reseed,
-        VirtualOf id C (sel.encode (.fileBase e a rs)) p.place rep.presentation
+        VirtualOf C (sel.encode (.fileBase e a rs)) p.place rep.presentation
           (sel.terminal (.fileBase e a rs)) ∧
         RepresentativeChain C D (sel.encode (.fileBase e a rs)) p.place rep.presentation
           (sel.terminal (.fileBase e a rs)) p.map.ρ)

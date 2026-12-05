@@ -109,17 +109,17 @@ predecessor, the extension by the next virtual item keeping both, the diagram ex
 invariant and the origin identification along the whole virtual chain. -/
 theorem virtual_extends {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
     (mono : ∀ D, BaseMono Base D) {enc : Cells Nat → Cells Nat} {place : Placement → Placement}
-    {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) {D₀ : TDiagramM}
+    {σ v : ModuleCut Nat} (hv : VirtualOf C enc place σ v) {D₀ : TDiagramM}
     (inv₀ : Inv fullInd C O Base D₀) (so₀ : SameOrigin D₀ O) (hσ : D₀.inDom σ)
     (step : ∀ (D : TDiagramM) (σ₀ v₀ : ModuleCut Nat) (x y : ModuleItem Nat),
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      VirtualOf C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v → D₀.Le D → Inv fullInd C O Base D → SameOrigin D O →
       D.inDom (σ₀.push x) → ∀ hv : D.inDom v₀, ¬ D.inDom (v₀.push y) →
       ∃ W, Inv fullInd C O Base (D.extend (v₀.push y) W (TDiagramM.closes_push hv)) ∧
         SameOrigin (D.extend (v₀.push y) W (TDiagramM.closes_push hv)) O) :
     ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ SameOrigin D' O ∧ D'.inDom v := by
   have next : ∀ {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat},
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      VirtualOf C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v →
       (∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ SameOrigin D' O ∧ D'.inDom v₀) →
       ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ SameOrigin D' O ∧ D'.inDom (v₀.push y) := by
@@ -129,7 +129,7 @@ theorem virtual_extends {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat}
     · obtain ⟨W, inv₂, so₂⟩ := step D₁ σ₀ v₀ x y hstep pσ pv le₁ inv₁ so₁
         (TDiagramM.Le.inDom le₁ (pσ.inDom hσ)) hv₁ hd
       exact ⟨_, le₁.trans (D₁.extend_le _ _ _), inv₂, so₂, .inr rfl⟩
-  have aux : ∀ {σ' v' : ModuleCut Nat}, VirtualOf id C enc place σ' v' → σ'.IsPrefix σ →
+  have aux : ∀ {σ' v' : ModuleCut Nat}, VirtualOf C enc place σ' v' → σ'.IsPrefix σ →
       v'.IsPrefix v → ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ SameOrigin D' O ∧ D'.inDom v' := by
     intro σ' v' hv'
     induction hv' with

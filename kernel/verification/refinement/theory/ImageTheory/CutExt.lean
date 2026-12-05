@@ -55,9 +55,9 @@ theorem RowsAgree.occ {h h' : ModuleCut H} (hr : RowsAgree index h h') (p : Plac
 
 /-- Rows at one placement and with one row view, of two well-formed cuts over one capture data,
 agree on what the row reads: each agrees there with the placement's signature capture. -/
-theorem _root_.Leap.ModuleTheory.CutWF.cells_agree {index : Nat → Nat} {C : CaptureData Nat}
-    {h h' : ModuleCut Nat} (wf : CutWF index C h) (wf' : CutWF index C h') {r r' : PlacedRow Nat}
-    (hr : r ∈ h.rows index) (hr' : r' ∈ h'.rows index) (hocc : r.occ = r'.occ) (hrow : r.row = r'.row) :
+theorem _root_.Leap.ModuleTheory.CutWF.cells_agree {C : CaptureData Nat}
+    {h h' : ModuleCut Nat} (wf : CutWF C h) (wf' : CutWF C h') {r r' : PlacedRow Nat}
+    (hr : r ∈ h.rows id) (hr' : r' ∈ h'.rows id) (hocc : r.occ = r'.occ) (hrow : r.row = r'.row) :
     CellsAgreeBelow r.cells r'.cells (RowView.termRoots r.row) (RowView.levelRoots r.row) := by
   obtain ⟨aN, aL, aR⟩ := wf.cellsAgree r hr .signature trivial
   obtain ⟨bN, bL, bR⟩ := wf'.cellsAgree r' hr' .signature trivial
