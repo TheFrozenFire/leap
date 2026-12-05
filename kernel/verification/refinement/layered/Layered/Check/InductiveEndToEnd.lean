@@ -2037,9 +2037,6 @@ theorem inductive_add_typed_generate_inner
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
     {kn : nbe.Known}
-    (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels) (hinstI : InstOK input.t)
-    (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
-    (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
     (vf : VerifierFrame)
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels) (hinstI : InstOK input.t)
     (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
@@ -2099,6 +2096,13 @@ theorem inductive_add_typed_generate_inner
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
       ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
+      (∃ input1' : parse.Input, InputFrame recorded input1' ∧
+        inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
+      inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+        (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
+      (∃ (nst : inductive.Nested) (inp1' : parse.Input),
+        inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) = Result.ok (.Ok nst, inp1') ∧
+        inductive.Nested.replace_ctors nst inp1' = Result.ok (.Ok (), nst1, inp2)) ∧
       (nst1.mapping.val = [] → nested = 0#usize ∧
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
@@ -4163,9 +4167,6 @@ theorem inductive_add_typed_metalean_sound
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
     {kn knOut : nbe.Known}
-    (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels) (hinstI : InstOK input.t)
-    (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
-    (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
     (vf : VerifierFrame)
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels) (hinstI : InstOK input.t)
     (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
@@ -4230,7 +4231,14 @@ theorem inductive_add_typed_metalean_sound
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
-      ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels) ∧
+      ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
+      (∃ input1' : parse.Input, InputFrame recorded input1' ∧
+        inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
+      inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+        (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
+      (∃ (nst : inductive.Nested) (inp1' : parse.Input),
+        inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) = Result.ok (.Ok nst, inp1') ∧
+        inductive.Nested.replace_ctors nst inp1' = Result.ok (.Ok (), nst1, inp2))) ∧
       (nst1.mapping.val = [] → nested = 0#usize ∧
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
