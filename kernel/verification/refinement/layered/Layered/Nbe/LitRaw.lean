@@ -266,4 +266,56 @@ end
 
 end Mono
 
+section Off
+variable {W : World}
+
+/-- Under the gate that excludes no literal kind and with every free variable allowed, every term, value and
+environment is literal-free. -/
+theorem TermHasLit.off {node : Std.U32 → Option expr_ast.Node} {e : Std.U32} :
+    ¬ TermHasLit node ⟨false, false⟩ e := by
+  intro h
+  induction h with
+  | nat hg _ => cases hg
+  | str hg _ => cases hg
+  | _ => assumption
+
+theorem LitTerm.off (e : Std.U32) : LitTerm W ⟨false, false⟩ (fun _ => True) e :=
+  ⟨TermHasLit.off, fun _ _ => trivial⟩
+
+mutual
+theorem LitHead.off : ∀ (h : CHead), LitHead W ⟨false, false⟩ (fun _ => True) h
+  | .rigid _ ty => LitVal.off ty
+  | .loc _ _ ty _ => ⟨trivial, LitVal.off ty, fun e _ => LitTerm.off e⟩
+  | .const .. => trivial
+  | .proj _ _ recv => LitVal.off recv
+
+theorem LitVal.off : ∀ (v : CVal), LitVal W ⟨false, false⟩ (fun _ => True) v
+  | .neutral hd args => ⟨LitHead.off hd, LitSpine.off args⟩
+  | .lam d σ b => ⟨LitTerm.off d, LitTerm.off b, LitEnvFor.off d σ, LitEnvForBody.off b σ⟩
+  | .pi d σ b => ⟨LitTerm.off d, LitTerm.off b, LitEnvFor.off d σ, LitEnvForBody.off b σ⟩
+  | .lamType d σ b => ⟨LitVal.off d, LitTerm.off b, LitEnvForBody.off b σ⟩
+  | .sort _ => trivial
+  | .nat _ => rfl
+  | .str _ => rfl
+  | .unused => trivial
+
+theorem LitSpine.off : ∀ (xs : List CVal), LitSpine W ⟨false, false⟩ (fun _ => True) xs
+  | [] => trivial
+  | a :: rest => ⟨LitVal.off a, LitSpine.off rest⟩
+
+theorem LitCellsFor.off (P : Nat → Prop) :
+    ∀ (k : Nat) (cs : List (Option CVal)), LitCellsFor W ⟨false, false⟩ (fun _ => True) P k cs
+  | _, [] => trivial
+  | k, none :: cs => LitCellsFor.off P (k + 1) cs
+  | k, some a :: cs => ⟨fun _ => LitVal.off a, LitCellsFor.off P (k + 1) cs⟩
+
+theorem LitEnvFor.off (e : Std.U32) : ∀ (σ : CEnv), LitEnvFor W ⟨false, false⟩ (fun _ => True) e σ
+  | .mk _ cs => LitCellsFor.off _ 0 cs
+
+theorem LitEnvForBody.off (b : Std.U32) : ∀ (σ : CEnv), LitEnvForBody W ⟨false, false⟩ (fun _ => True) b σ
+  | .mk _ cs => LitCellsFor.off _ 0 cs
+end
+
+end Off
+
 end Layered.Nbe
