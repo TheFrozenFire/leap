@@ -202,4 +202,60 @@ theorem input_context_coreStep {inp out : parse.Input} {ctx : synthetic.Context}
   have hr := input_context_rootFp h
   exact ⟨fun _ _ hc => hc.congr he ht hv hr.1 hr.2⟩
 
+theorem CoreStep.of_fields {a b : parse.Input} (he : b.env = a.env) (ht : b.t = a.t) (hv : b.views = a.views)
+    (hr : b.root = a.root) (hf : b.fingerprints = a.fingerprints) : CoreStep b a :=
+  ⟨fun _ _ hc => hc.congr he ht hv hr hf⟩
+
+open Lean Elab Tactic Meta in
+/-- Forward-chain the recorded `CoreStep b a` facts from the core hypotheses `InputCore a rows k`. -/
+elab "core_chain" : tactic => do
+  for _ in [0:16] do
+    let found ← withMainContext do
+      let lctx ← getLCtx
+      let mut steps : Array LocalDecl := #[]
+      let mut cores : Array LocalDecl := #[]
+      for ld in lctx do
+        if ld.isImplementationDetail then continue
+        let ty ← instantiateMVars ld.type
+        if ty.isAppOfArity ``CoreStep 2 then steps := steps.push ld
+        else if ty.isAppOfArity ``InputCore 3 then cores := cores.push ld
+      let mut result : Option Expr := none
+      for st in steps do
+        if result.isSome then break
+        let sty ← instantiateMVars st.type
+        for c in cores do
+          if result.isSome then break
+          let cty ← instantiateMVars c.type
+          if ← isDefEq (cty.getArg! 0) (sty.getArg! 1) then
+            let newTy := mkApp3 cty.getAppFn (sty.getArg! 0) (cty.getArg! 1) (cty.getArg! 2)
+            let mut present := false
+            for c2 in cores do
+              if !present then
+                if ← isDefEq (← instantiateMVars c2.type) newTy then present := true
+            unless present do
+              result := some (← mkAppM ``CoreStep.step #[st.toExpr, cty.getArg! 1, cty.getArg! 2, c.toExpr])
+      return result
+    match found with
+    | none => return
+    | some pf =>
+      let g ← getMainGoal
+      let g ← g.assert `hcore (← inferType pf) pf
+      let (_, g) ← g.intro1P
+      replaceMainGoal [g]
+
+open Lean Elab Tactic Meta in
+/-- Close `∃ rows', InputCore X rows' k` from a core hypothesis whose input has the same core fields as `X`. -/
+elab "core_close" : tactic => withMainContext do
+  for ld in (← getLCtx) do
+    if ld.isImplementationDetail then continue
+    let ty ← instantiateMVars ld.type
+    if ty.isAppOfArity ``InputCore 3 then
+      let s ← saveState
+      try
+        let hs ← Term.exprToSyntax ld.toExpr
+        Term.withoutErrToSorry (evalTactic (← `(tactic| exact ⟨_, InputCore.congr $hs rfl rfl rfl rfl rfl⟩)))
+        return
+      catch _ => s.restore
+  throwError "core_close: no core hypothesis matches the goal"
+
 end Layered.Session
