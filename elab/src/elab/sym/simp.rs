@@ -8,7 +8,7 @@ use crate::core::Core;
 use crate::elab::Elab;
 use crate::elab::simp::Kind;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{Ex, R, err};
+use crate::meta::{R, err};
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 

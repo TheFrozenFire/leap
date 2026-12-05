@@ -5,7 +5,7 @@
 //! in the command's error log, [`Runtime::catch_runtime`] in a native `tryCatchRuntimeEx`); one dropped otherwise is
 //! a swallow, which the next limit check or the command's end raises again and [`take_swallowed`] counts.
 use super::ErrMsg;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A catchable exception: what Lean's `try … catch` catches.
@@ -82,8 +82,30 @@ pub struct Runtime {
 }
 
 thread_local! {
-    /// The runtime exception dropped without being consumed, which the next limit check raises again.
+    /// The runtime exception the running fiber dropped without consuming it, which its next limit check raises again.
+    /// A fiber switch exchanges it with the next fiber's ([`swap_pending`]).
     static PENDING: RefCell<Option<RuntimeParts>> = const { RefCell::new(None) };
+    /// Whether `PENDING` holds one: what the limit checks read.
+    static HAS_PENDING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A suspended fiber's swallowed runtime exception, to raise when it runs again.
+#[derive(Default)]
+pub struct Pending(Option<RuntimeParts>);
+
+/// Exchange the running fiber's swallowed runtime exception with `other`'s: at a switch between fibers, so that a
+/// swallow is raised in the fiber that made it.
+pub fn swap_pending(other: &mut Pending) {
+    PENDING.with(|p| std::mem::swap(&mut *p.borrow_mut(), &mut other.0));
+    HAS_PENDING.with(|h| h.set(PENDING.with(|p| p.borrow().is_some())));
+}
+
+fn take_parts() -> Option<RuntimeParts> {
+    if !has_pending() {
+        return None;
+    }
+    HAS_PENDING.with(|h| h.set(false));
+    PENDING.with(|p| p.borrow_mut().take())
 }
 
 /// The runtime exceptions dropped without being consumed since [`take_swallowed`], on any thread: a module's row reads
@@ -116,11 +138,6 @@ impl Runtime {
         match self.parts() {
             RuntimeParts::Limit(_, msg) => Some(msg),
             RuntimeParts::Interrupt(_) => None,
-        }
-    }
-    pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
-        if let Some(RuntimeParts::Limit(_, msg)) = &mut self.parts {
-            msg.set_ref(reference);
         }
     }
     fn disarm(mut self) -> RuntimeParts {
@@ -177,6 +194,7 @@ impl Drop for Runtime {
                 *p = Some(parts);
             }
         });
+        HAS_PENDING.with(|h| h.set(true));
         // `LEAP_ALLOW_RUNTIME_SWALLOW` lets a run go on to collect the swallowing sites, until none is left and the
         // assertion becomes an error in tests.
         debug_assert!(std::thread::panicking() || std::env::var_os("LEAP_ALLOW_RUNTIME_SWALLOW").is_some(),
@@ -195,18 +213,18 @@ impl std::fmt::Debug for Runtime {
 
 /// The runtime exception a swallow left pending, armed again: the limit checks raise it.
 pub fn take_pending() -> Option<Runtime> {
-    PENDING.with(|p| p.borrow_mut().take()).map(|parts| Runtime { parts: Some(parts) })
+    take_parts().map(|parts| Runtime { parts: Some(parts) })
 }
 
 /// Whether a swallowed runtime exception waits to be raised again.
 pub fn has_pending() -> bool {
-    PENDING.with(|p| p.borrow().is_some())
+    HAS_PENDING.with(Cell::get)
 }
 
 /// `r`, ended as a runtime exception swallowed while computing it would have ended it: the region's end (a command's)
 /// raises a pending swallow again. A runtime exception `r` ends with already stands for it.
 pub fn raise_pending<T>(r: R<T>) -> R<T> {
-    let Some(parts) = PENDING.with(|p| p.borrow_mut().take()) else { return r };
+    let Some(parts) = take_parts() else { return r };
     match r {
         Err(ex) if ex.is_runtime() => Err(ex),
         _ => Err(Runtime { parts: Some(parts) }.raise()),
@@ -339,15 +357,6 @@ impl Ex {
     }
     pub fn is_interrupt(&self) -> bool { self.runtime_kind() == Some(RuntimeLimit::Interrupt) }
     pub fn is_internal(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Internal(_))) }
-
-    /// Set the reference of an error or a limit that has none.
-    pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
-        match &mut self.0 {
-            Repr::Caught(Caught::Error(msg)) => msg.set_ref(reference),
-            Repr::Runtime(r) => r.set_ref(reference),
-            Repr::Caught(_) => {}
-        }
-    }
 }
 
 impl std::fmt::Debug for Ex {

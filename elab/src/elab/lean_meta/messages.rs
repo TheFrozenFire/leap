@@ -1099,7 +1099,7 @@ mod tests {
     #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
     fn projection_error_keeps_the_inference_telescope_and_unsolved_type() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            use crate::meta::{Ctx, Ex, Meta as Native};
+            use crate::meta::{Ctx, Meta as Native};
             use crate::meta::msg_data::MsgData;
             use crate::expr::{BI, E};
             set_imports(&["Lean".into()]);

@@ -1,5 +1,5 @@
 //! Unification hints in the last resort of definitional equality.
-use super::{Ex, Meta, MKind, R, Transparency, defeq::Cfg, discr::{Key, Trie, parse_key}};
+use super::{Meta, MKind, R, Transparency, defeq::Cfg, discr::{Key, Trie, parse_key}};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::info::{UnificationHintAction, UnificationHintEntry, UnificationHintScopes, UnificationHintView};

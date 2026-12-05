@@ -3,7 +3,7 @@ use crate::core::Core;
 use super::{Elab, OpenDecl};
 use crate::expr::Expr;
 use crate::level::Level;
-use crate::meta::{Ex, R, err, msg_data::MsgData};
+use crate::meta::{R, err, msg_data::MsgData};
 use crate::name::{Name, Part};
 use crate::syntax::{Pre, Syntax};
 

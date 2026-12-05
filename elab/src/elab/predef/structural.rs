@@ -8,7 +8,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{Ex, MKind, R, err, msg_data::MsgData};
+use crate::meta::{MKind, R, err, msg_data::MsgData};
 use crate::name::Name;
 
 /// A mutually inductive group with its universe levels and parameters (Lean's `IndGroupInst`).

@@ -3,7 +3,7 @@
 //! synthesis) on the store's terms.
 pub mod aux;
 mod ex;
-pub use ex::{catch, none_on_error, raise_pending, take_pending, take_swallowed, has_pending, Caught, Disarmed, Ex, Runtime, RuntimeLimit, RuntimeParts, R};
+pub use ex::{catch, none_on_error, raise_pending, swap_pending, take_pending, take_swallowed, has_pending, Pending, Caught, Disarmed, Ex, Runtime, RuntimeLimit, RuntimeParts, R};
 pub mod binding;
 pub(crate) mod branch;
 pub mod realize;

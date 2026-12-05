@@ -5,7 +5,7 @@ use crate::elab::Elab;
 use crate::elab::log::Severity;
 use crate::elab::stx_tmpl::Bind::One;
 use crate::expr::{E, Expr};
-use crate::meta::{Ex, R, err};
+use crate::meta::{R, err};
 use crate::syntax::Syntax;
 
 pub(super) struct ForInApp<'a> {

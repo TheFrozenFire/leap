@@ -174,7 +174,7 @@ impl<C: Core> Elab<C> {
         self.set_exporting(!private && self.syntax_exposed(attrs));
         let ty = self.m.st().cnst(ty, &[]);
         let value = self.expand_term_macros(value)?;
-        let r = (|| {
+        let r: crate::meta::R<_> = (|| {
             let x = self.elab(&value, Some(ty))?;
             // `elabMutualDef`'s `synthesizeSyntheticMVarsNoPostponing`.
             self.synthesize(crate::elab::Postpone::No)?;

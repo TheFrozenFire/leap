@@ -344,6 +344,8 @@ struct TaskElaboration<C: Core> {
     registers: crate::meta::TaskRegisters,
     bindings: handles::TaskBindings,
     sync: state::Sync<C>,
+    /// The task's swallowed runtime exception, raised in it.
+    pending: crate::meta::Pending,
 }
 
 impl<C: Core> TaskElaboration<C> {
@@ -352,7 +354,7 @@ impl<C: Core> TaskElaboration<C> {
         let h = &rt.host;
         let el = h.elab_ref();
         TaskElaboration { term: el.new_task_term(), registers: el.m.new_task_registers(), bindings: h.hs.fork_task_bindings(),
-            sync: h.sync.fork() }
+            sync: h.sync.fork(), pending: Default::default() }
     }
 }
 
@@ -485,6 +487,7 @@ impl<C: Core> TaskContext<C> {
         let e = &mut self.elaboration;
         h.hs.exchange_task_bindings(&mut e.bindings);
         swap(&mut h.sync, &mut e.sync);
+        crate::meta::swap_pending(&mut e.pending);
         let el = h.elab_held();
         el.swap_task_term(&mut e.term);
         el.m.swap_task_registers(&mut e.registers);
@@ -505,6 +508,14 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(())
     }
     fn retain_cell_value(rt: &mut Rt<Self>, value: O, previous: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value, previous) }
+    /// A runtime exception the override's native code swallowed ends it, as Lean's would have.
+    #[inline(always)]
+    fn est_return(rt: &mut Rt<Self>, r: O) -> lean_rt::interp::R<O> {
+        if !crate::meta::has_pending() {
+            return Ok(r);
+        }
+        boundary::raise_pending(rt, r)
+    }
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         let o = unsafe { Ref::from_raw(o) };
         if let Some(built) = simp::trie::lazy::value(rt, o)? { return Ok(built.into_raw()); }

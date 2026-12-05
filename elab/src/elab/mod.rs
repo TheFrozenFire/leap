@@ -1401,7 +1401,7 @@ impl<C: Core> Elab<C> {
                 let lctx = self.m.mdecl(id).lctx;
                 let saved = self.m.lctx();
                 self.m.set_lctx(lctx);
-                let r = (|| {
+                let r: R<bool> = (|| {
                     let et = self.m.infer(e)?;
                     if self.m.with_transparency(T::Default, |m| m.is_def_eq(et, expected))? {
                         return Ok(self.assign_checked(id, e));
