@@ -303,18 +303,20 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
     Ok(match k {
         0 => {
             let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
-            let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
+            let data = ex.field(1).downcast::<lean::MessageData>().map_err(lean_rt::interp::Trap)?;
+            let data = super::StructuredMessage::thrown(rt, data)?;
             Ex::error(crate::meta::ErrMsg::thrown(reference, data, None))
         }
         // A runtime error (`Exception.isMaxRecDepth`, `isMaxHeartbeat`).
         8 | 9 => {
             let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
-            let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
+            let data = ex.field(1).downcast::<lean::MessageData>().map_err(lean_rt::interp::Trap)?;
+            let data = super::StructuredMessage::thrown(rt, data)?;
             let limit = if k == 8 { RuntimeLimit::RecDepth } else { RuntimeLimit::Heartbeats };
             Runtime::limit(limit, crate::meta::ErrMsg::thrown(reference, data, Some(text()))).raise()
         }
         // An interrupt (`Exception.isInterrupt`).
-        10 => Runtime::interrupt(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() }).raise(),
+        10 => Runtime::interrupt(super::InternalException { value: super::env::retain_value(rt, ex)?, name: text() }).raise(),
         1 => Ex::postpone(),
         2 => Ex::stuck(),
         3 => Ex::unsupported_syntax(),
@@ -322,7 +324,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
         6 => Ex::abort_tactic(),
         7 => Ex::abort_term(),
         _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
-            None => Ex::internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() }),
+            None => Ex::internal(super::InternalException { value: super::env::retain_value(rt, ex)?, name: text() }),
             Some(n) => Ex::auto_bound(syntax::native_name_ref(&mut rt.host, n)),
         },
     })

@@ -1,8 +1,10 @@
 //! Native trace sites keep Lean's contextual messages until the enclosing command logs them.
+#![forbid(unsafe_code)]
 use super::*;
 use crate::expr::{BI, Expr};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use lean_rt::views as lean;
 
 pub(super) fn begin_profile<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<()> {
     // SAFETY: the header's `Options`, owned.
@@ -30,13 +32,13 @@ pub(crate) fn finish_profile<C: Core>(elab: &mut Elab<C>, name: &str) -> Result<
 pub(in crate::elab) struct Traces(Option<Box<Captured>>);
 
 /// The `TraceElem`s of the array `traces` a Lean run added, the current command's.
-pub(super) fn retain_frame_traces<C: Core>(rt: &mut Rt<MetaHost<C>>, traces: Ref<'_, lean_rt::view::Array<Any>>) -> lean_rt::interp::R<()> {
+pub(super) fn retain_frame_traces<C: Core>(rt: &mut Rt<MetaHost<C>>, traces: Ref<'_, lean_rt::view::Array<lean::TraceElem>>) -> lean_rt::interp::R<()> {
     if traces.len() == 0 { return Ok(()); }
     let mut captured = rt.elab().traces.0.take().unwrap_or_default();
     let mut result = Ok(());
     for t in traces.iter() {
         match captured.objects.copy(rt, t) {
-            Ok(copy) => captured.entries.push(env::State(copy.into_raw())),
+            Ok(copy) => captured.entries.push(copy),
             Err(e) => { result = Err(e); break; }
         }
     }
@@ -54,7 +56,7 @@ pub(super) fn with_command_traces<C: Core, T>(
     rt.elab().trace_floor = outer_floor;
     if let Some(traces) = std::mem::replace(&mut rt.elab().traces, outer).0 {
         if !traces.entries.is_empty() {
-            let entries = Obj::array_of(traces.entries.into_iter().map(env::State::into_obj));
+            let entries = Obj::array_of(traces.entries.into_iter());
             state.take_with(rt, |rt, st| Ok((lean_rt::calls::append_native_command_traces(rt, st, entries.borrow())?, ())))?;
         }
     }
@@ -63,7 +65,7 @@ pub(super) fn with_command_traces<C: Core, T>(
 
 #[derive(Default)]
 struct Captured {
-    entries: Vec<env::State>,
+    entries: Vec<Obj<lean::TraceElem>>,
     objects: handles::Objects,
 }
 
@@ -89,7 +91,7 @@ impl TraceValue for () { fn expr(&self) -> Option<Expr> { None } }
 
 pub(in crate::elab) struct TraceNode {
     class: &'static str,
-    children: Vec<env::State>,
+    children: Vec<Obj<lean::TraceElem>>,
     value: Option<Expr>,
     failed: bool,
     start: u64,
@@ -127,87 +129,84 @@ pub(in crate::elab) enum Part<'a> {
 }
 
 impl Part<'_> {
-    fn object<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<O> {
-        let host = &mut rt.host;
-        let arr = lean_rt::prims::array::mk_array;
-        let (tag, field) = match *self {
-            Self::Text(s) => (0, mk_string(s)),
-            Self::Name(n) => (1, syntax::lean_name(host, n)),
-            Self::ConstName(n) => (2, syntax::lean_name(host, n)),
-            Self::Names(ns) => (3, arr(&ns.iter().map(|&n| syntax::lean_name(host, n)).collect::<Vec<_>>())),
-            Self::Indent(e) => (4, handles::expr(host, e).into_raw()),
-            Self::Syntax(s) => (5, syntax::to_lean(host, s)),
-            Self::Binder(bi) => {
-                let o = unsafe { alloc_ctor(6, 0, 1) };
-                unsafe { *ctor_scalar(o, 0, 0) = bi as u8; }
-                return Ok(o);
-            }
+    fn object<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Obj<lean::LeapStructureTracePart>> {
+        type P = lean::LeapStructureTracePart;
+        let h = &mut rt.host;
+        Ok(match *self {
+            Self::Text(s) => Obj::<P>::text(Obj::string_of(s)),
+            Self::Name(n) => Obj::<P>::name(syntax::lean_name_owned(h, n)),
+            Self::ConstName(n) => Obj::<P>::const_name(syntax::lean_name_owned(h, n)),
+            Self::Names(ns) => Obj::<P>::names(names(h, ns)),
+            Self::Indent(e) => Obj::<P>::indent(boundary::lean_expr(h, e)),
+            Self::Syntax(s) => Obj::<P>::stx(syntax::to_lean_owned(h, s)),
+            Self::Binder(bi) => Obj::<P>::binder(handles::bi_byte(bi) as u8),
             Self::Defaults(ref ds) => {
-                let ds = ds.iter().map(|&(n, tactic, e)| {
-                    let value = syntax::mk(u8::from(tactic), &[handles::expr(host, e).into_raw()]);
-                    syntax::mk(0, &[syntax::lean_name(host, n), value])
-                }).collect::<Vec<_>>();
-                (7, arr(&ds))
+                let ds: Vec<_> = ds.iter().map(|&(n, tactic, e)| {
+                    let value = boundary::lean_expr(h, e);
+                    let value = if tactic { Obj::<lean::StructFieldDefault>::auto_param(value) } else { Obj::<lean::StructFieldDefault>::opt_param(value) };
+                    Obj::pair(syntax::lean_name_owned(h, n), value)
+                }).collect();
+                Obj::<P>::defaults(Obj::array_of(ds.into_iter()))
             }
-            Self::Expr(e) => (8, handles::expr(host, e).into_raw()),
-            Self::Nest(e) => (9, handles::expr(host, e).into_raw()),
-            Self::InlineTrailing(e) => (10, handles::expr(host, e).into_raw()),
-            Self::View(stx, ref sources) => {
-                let sources = arr(&sources.iter().map(|e| handles::expr(host, *e).into_raw()).collect::<Vec<_>>());
-                return Ok(syntax::mk(11, &[syntax::to_lean(host, stx), sources]));
-            }
+            Self::Expr(e) => Obj::<P>::expr(boundary::lean_expr(h, e)),
+            Self::Nest(e) => Obj::<P>::nest(boundary::lean_expr(h, e)),
+            Self::InlineTrailing(e) => Obj::<P>::inline_trailing(boundary::lean_expr(h, e)),
+            Self::View(stx, ref sources) => Obj::<P>::view_(syntax::to_lean_owned(h, stx), exprs(h, sources)),
             Self::Expanded(ref fields) => {
-                let fs = fields.iter().map(|(name, field)| {
+                type F = lean::LeapTraceField;
+                let fs: Vec<_> = fields.iter().map(|(name, field)| {
                     let v = match field {
-                        Field::Term(stx) => syntax::mk(0, &[syntax::to_lean(host, stx)]),
-                        Field::Proj(stx, parent, field) => syntax::mk(1, &[syntax::to_lean(host, stx), syntax::lean_name(host, *parent), syntax::lean_name(host, *field)]),
-                        Field::Source(e) => syntax::mk(2, &[handles::expr(host, *e).into_raw()]),
-                        Field::Nested(stx, es) => {
-                            let es = arr(&es.iter().map(|e| handles::expr(host, *e).into_raw()).collect::<Vec<_>>());
-                            syntax::mk(3, &[syntax::to_lean(host, stx), es])
-                        }
+                        Field::Term(stx) => Obj::<F>::term(syntax::to_lean_owned(h, stx)),
+                        Field::Proj(stx, parent, field) => Obj::<F>::proj(syntax::to_lean_owned(h, stx), syntax::lean_name_owned(h, *parent), syntax::lean_name_owned(h, *field)),
+                        Field::Source(e) => Obj::<F>::source(boundary::lean_expr(h, *e)),
+                        Field::Nested(stx, es) => Obj::<F>::nested(syntax::to_lean_owned(h, stx), exprs(h, es)),
                     };
-                    syntax::mk(0, &[syntax::lean_name(host, *name), v])
-                }).collect::<Vec<_>>();
-                (12, arr(&fs))
+                    Obj::pair(syntax::lean_name_owned(h, *name), v)
+                }).collect();
+                Obj::<P>::expanded(Obj::array_of(fs.into_iter()))
             }
-            Self::Values(values) => (13, arr(&values.iter().map(|(&n, &e)| syntax::mk(0, &[syntax::lean_name(host, n), handles::expr(host, e).into_raw()])).collect::<Vec<_>>())),
-            Self::Default(e, deps) => {
-                let ns = arr(&deps.iter().map(|n| syntax::lean_name(host, *n)).collect::<Vec<_>>());
-                return Ok(syntax::mk(14, &[handles::expr(host, e).into_raw(), ns]));
+            Self::Values(values) => {
+                let vs: Vec<_> = values.iter().map(|(&n, &e)| Obj::pair(syntax::lean_name_owned(h, n), boundary::lean_expr(h, e))).collect();
+                Obj::<P>::values(Obj::array_of(vs.into_iter()))
             }
-            Self::Exception(e) => {
-                let except = env::State(boundary::ex_error(rt, e.shown().raise())? as O);
-                let ex = unsafe { ctor_get(except.0, 0) };
-                inc(ex);
-                (15, ex)
+            Self::Default(e, deps) => Obj::<P>::default_val(boundary::lean_expr(h, e), names(h, deps)),
+            Self::Exception(e) => Obj::<P>::exception(boundary::exception(rt, e.shown().raise())?),
+            Self::Syntaxes(ss) => {
+                let ss: Vec<_> = ss.iter().map(|s| syntax::to_lean_owned(h, s)).collect();
+                Obj::<P>::stxs(Obj::array_of(ss.into_iter()))
             }
-            Self::Syntaxes(ss) => (16, arr(&ss.iter().map(|s| syntax::to_lean(host, s)).collect::<Vec<_>>())),
             Self::Goal(g) => {
                 let mvar = rt.elab().m.st().mvar(g);
-                (17, handles::expr(&mut rt.host, mvar).into_raw())
+                Obj::<P>::goal(boundary::lean_expr(&mut rt.host, mvar))
             }
-        };
-        Ok(syntax::mk(tag, &[field]))
+        })
     }
+}
+
+fn names<C: Core>(h: &mut MetaHost<C>, ns: &[Name]) -> Obj<lean_rt::view::Array<lean::Name>> {
+    let ns: Vec<_> = ns.iter().map(|&n| syntax::lean_name_owned(h, n)).collect();
+    Obj::array_of(ns.into_iter())
+}
+
+fn exprs<C: Core>(h: &mut MetaHost<C>, es: &[Expr]) -> Obj<lean_rt::view::Array<lean::Expr>> {
+    let es: Vec<_> = es.iter().map(|&e| boundary::lean_expr(h, e)).collect();
+    Obj::array_of(es.into_iter())
 }
 
 fn meta_entry<C: Core>(
     rt: &mut Rt<MetaHost<C>>, reference: &Syntax, event: crate::meta::trace::Event,
-) -> lean_rt::interp::R<env::State> {
+) -> lean_rt::interp::R<Obj<lean::TraceElem>> {
     event.message.bind(rt, reference)?;
     let data = event.message.data(rt)?;
     let children = event.children.into_iter().map(|child| meta_entry(rt, reference, child))
         .collect::<lean_rt::interp::R<Vec<_>>>()?;
-    let children = Obj::array_of(children.into_iter().map(env::State::into_obj));
+    let children = Obj::array_of(children.into_iter());
     let class = Obj::<lean_rt::views::Name>::of_str(event.class.name());
     let reference = syntax::to_lean_owned(&mut rt.host, reference);
-    // SAFETY: a structured message's `MessageData`, owned.
-    let data = unsafe { data.into_obj().cast() };
     let (start, stop) = (Obj::<lean_rt::view::Nat>::of_u64(event.start), Obj::<lean_rt::view::Nat>::of_u64(event.stop));
     let outcome = Obj::<lean_rt::view::Nat>::small(event.outcome as usize);
     let entry = lean_rt::calls::native_meta_trace(rt, reference, class, data, outcome.borrow(), start, stop, event.heartbeats, children)?;
-    env::retain_value(rt, entry.borrow()).map(|value| env::State(value.into_raw()))
+    env::retain_value(rt, entry.borrow())
 }
 
 pub(super) fn emit_meta<C: Core>(
@@ -217,7 +216,7 @@ pub(super) fn emit_meta<C: Core>(
     let entries = events.into_iter().map(|event| meta_entry(rt, reference, event))
         .collect::<lean_rt::interp::R<Vec<_>>>()?;
     if let Some(messages::Caller::Core(cell)) = rt.host.message_scope {
-        let entries = Obj::array_of(entries.into_iter().map(env::State::into_obj).collect::<Vec<_>>().into_iter());
+        let entries = Obj::array_of(entries.into_iter());
         super::boundary::lent_cell::<lean_rt::views::CoreState>(cell)
             .take_with(rt, |rt, state| Ok((lean_rt::calls::append_native_meta_traces(rt, state, entries.borrow())?, ())))?;
     } else {
@@ -345,25 +344,19 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("tracing requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, ctx, &roots, |rt, spec| {
-            let parts = parts.iter().map(|p| p.object(rt).map(env::State)).collect::<lean_rt::interp::R<Vec<_>>>()?;
-            let parts = Obj::array_of(parts.into_iter().map(env::State::into_obj));
+            let parts = parts.iter().map(|p| p.object(rt)).collect::<lean_rt::interp::R<Vec<_>>>()?;
+            let parts = Obj::array_of(parts.into_iter());
             let name = syntax::lean_name_owned(&mut rt.host, name);
-            let node = node.map_or_else(Obj::none, |n| unsafe {
-                let obj = alloc_ctor(0, 4, 1);
-                ctor_set(obj, 0, n.value.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e).into_raw())));
-                ctor_set(obj, 1, lean_rt::prims::num::mk_nat(n.start.into()));
-                ctor_set(obj, 2, lean_rt::prims::num::mk_nat(n.stop.into()));
-                let children = n.children.into_iter().map(env::State::into_object).collect::<Vec<_>>();
-                ctor_set(obj, 3, lean_rt::prims::array::mk_array(&children));
-                *ctor_scalar(obj, 4, 0) = u8::from(n.failed);
-                // SAFETY: a `NativeTraceNode`, owned.
-                Obj::some(Obj::from_raw(obj))
+            let node = node.map_or_else(Obj::none, |n| {
+                let value = n.value.map_or_else(Obj::none, |e| Obj::some(boundary::lean_expr(&mut rt.host, e)));
+                let (start, stop) = (Obj::<lean_rt::view::Nat>::of_u64(n.start), Obj::<lean_rt::view::Nat>::of_u64(n.stop));
+                Obj::some(Obj::<lean::LeapNativeTraceNode>::new(n.failed, value, start, stop, Obj::array_of(n.children.into_iter())))
             });
             lean_rt::calls::structure_trace(rt, spec, name, parts, node, lean_rt::typed::Erased)
         }).and_then(|value| {
             let mut captured = rt.elab().traces.0.take().unwrap_or_default();
             let copied = captured.objects.copy(rt, value.borrow())
-                .map(|copy| captured.entries.push(env::State(copy.into_raw())));
+                .map(|copy| captured.entries.push(copy));
             rt.elab().traces.0 = Some(captured);
             copied.map_err(crate::meta::Ex::trap)
         });
@@ -390,7 +383,7 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).expect("the layer that captured the traces");
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
-            let entries = Obj::array_of(traces.entries.into_iter().map(env::State::into_obj));
+            let entries = Obj::array_of(traces.entries.into_iter());
             lean_rt::calls::flush_native_traces(rt, spec, entries, lean_rt::typed::Erased)
         });
         drop(meta);
