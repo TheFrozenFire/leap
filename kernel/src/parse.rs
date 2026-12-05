@@ -1188,7 +1188,8 @@ impl Input {
             }));
         }
         if uninterpreted {
-            crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, &d)?;
+            let context = self.context();
+            crate::builtins::validate(&mut self.t, &self.env, &context, &d)?;
             self.env.insert(d)?;
             self.count += 1;
             return Ok(());
@@ -1233,7 +1234,8 @@ impl Input {
             self.check_closed(d.name, *value)?;
             self.check_uninterpreted_expr(d.ty, &d.params, &[], !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             self.check_uninterpreted_expr(*value, &d.params, &scope, !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
-            crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, d)?;
+            let context = self.context();
+            crate::builtins::validate(&mut self.t, &self.env, &context, d)?;
         }
         for (d, _) in decls {
             self.env.insert(d)?;
@@ -1915,18 +1917,41 @@ impl Input {
     pub(crate) fn live_known(&self) -> crate::nbe::Known {
         crate::nbe::Known::new(&self.env, &crate::synthetic::Context::LIVE)
     }
-    /// Record in the store of inductive and quotient checks the native verdict of every operation declared under its
-    /// spelling (`native::record`), keeping its own and the base's only when the environment resolves every
-    /// engine-known name as they were checked with.
-    pub(crate) fn record_check_verdicts(&mut self) {
-        let known = self.live_known();
-        self.checks.keep_verdicts_for(known);
-        if known == self.base_verdicts.0 {
+    /// The binary Nat operations the current view resolves a spelling to (`spelling`).
+    pub(crate) fn visible_operations(&self) -> Vec<Name> {
+        let mut operations = Vec::new();
+        let mut i = 0;
+        while i < crate::native::Op::ALL.len() {
+            if let Some(n) = self.spelling(crate::native::Op::ALL[i].spelling()) {
+                operations.push(n);
+            }
+            i += 1;
+        }
+        operations
+    }
+    /// The store of inductive checks for a stage checked in `context`, the current view's (`context`): its values of
+    /// that context's generation only, and its own verdicts and the base's kept only when they were checked with the
+    /// same engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict
+    /// is not native in it.
+    pub(crate) fn package_store(&mut self, context: &crate::synthetic::Context) -> Store {
+        let mut store = std::mem::take(&mut self.checks).for_context(context);
+        if context.known() == self.base_verdicts.0 {
             for (&n, &verdict) in &self.base_verdicts.1 {
-                self.checks.verdicts().entry(n).or_insert(verdict);
+                store.verdicts().entry(n).or_insert(verdict);
             }
         }
-        crate::native::record(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, self.checks.verdicts());
+        store
+    }
+    /// Record in the store of inductive checks, at the start of a package and so on the declarations installed before
+    /// it, the native verdict of each operation the current view resolves that has none (`package_store`), checked in
+    /// the current context (`native::record`), with the operations its schemas build on, found through its
+    /// definition closure.
+    pub(crate) fn record_package_verdicts(&mut self) {
+        let context = self.context();
+        let mut store = self.package_store(&context);
+        let operations = self.visible_operations();
+        crate::native::record(&mut self.t, &self.env, &context, store.verdicts(), &operations);
+        self.checks = store;
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
@@ -2966,6 +2991,35 @@ mod tests {
         assert_eq!(store.generation(), Some(late.context.generation));
     }
 
+    /// A spelling installed while the declarations are saved and dropped when they are restored resolves no more after
+    /// the restoration: the next context resolves the spellings anew, in a new generation, and the next store of
+    /// inductive checks has that generation's values and that context's engine-known names.
+    #[test]
+    fn a_restored_map_is_resolved_anew() {
+        use crate::declaration::Signature;
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let prop = input.t.node(Node::Sort(0));
+        let eager = input.env.name(crate::nbe::EAGER_REDUCE_NAME);
+        let before = input.context();
+        let saved = input
+            .with_saved_decls(|input| {
+                let d = Signature { name: eager, params: vec![], ty: prop }.into_decl(input, Kind::Axiom, false, false)?;
+                input.env.insert(d)?;
+                Ok(input.context())
+            })
+            .unwrap();
+        assert_eq!(before.known().eager_reduce, None);
+        assert_eq!(saved.known().eager_reduce, Some(eager));
+        assert!(!input.env.contains_decl(eager));
+        let after = input.context();
+        assert_eq!(after.known().eager_reduce, None);
+        assert!(after.generation > saved.generation);
+        input.checks = Store::default().for_context(&saved);
+        let store = input.package_store(&after);
+        assert_eq!(store.generation(), Some(after.generation));
+        assert_eq!(store.verdict_known(), after.known());
+    }
+
     /// Native verdicts are kept only for a context that resolves every engine-known name as the one they were checked
     /// with. Two contexts that agree on the result heads (`Nat`, `Nat.zero`, `Nat.succ`, `Bool.true`, `Bool.false`)
     /// but not on `String` share none: not through a store's next generation, an engine, the pooled stores or the base.
@@ -3008,10 +3062,10 @@ mod tests {
         input.stores.clear();
         assert!(input.pooled_store().for_context(&with_string).recorded_verdicts().is_empty());
         assert_eq!(input.pooled_store().for_context(&without_string).recorded_verdicts().get(&add), Some(&true));
-        // The store of inductive and quotient checks, under the live context (here resolving none of the names).
+        // The store of inductive checks, under the view's context (here resolving none of the names).
         input.checks = recorded(&without_string);
-        input.record_check_verdicts();
-        assert!(input.checks.recorded_verdicts().is_empty());
+        let context = input.context();
+        assert!(input.package_store(&context).recorded_verdicts().is_empty());
     }
 
     /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store, which
