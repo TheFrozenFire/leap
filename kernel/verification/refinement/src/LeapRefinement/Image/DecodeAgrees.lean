@@ -207,4 +207,101 @@ theorem record_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d 
       omega)]
     exact Matches.fail
 
+theorem BYTES_val : Kernel.flat.BYTES.val = BYTES := by
+  unfold Kernel.flat.BYTES; rfl
+
+/-- A word widened to 64 bits and shifted left by 32 keeps its bits. -/
+theorem shl32_val (x : U32) :
+    (Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U64 x) 32#i32).val = x.val * 2 ^ 32 := by
+  have hx : x.val < 2 ^ 32 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
+  have hc : (UScalar.cast .U64 x).val = x.val := by
+    rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
+  have hs : (32#i32 : I32).bv.toNat % UScalarTy.U64.numBits = 32 := by decide
+  simp only [UScalar.val, UScalar.wrapping_shl_IScalar_bv_eq, hs] at hc ⊢
+  change ((UScalar.cast .U64 x).bv <<< 32).toNat = _
+  rw [BitVec.toNat_shiftLeft, hc, Nat.shiftLeft_eq]
+  apply Nat.mod_eq_of_lt
+  simp only [UScalarTy.numBits]
+  calc x.bv.toNat * 2 ^ 32 < 2 ^ 32 * 2 ^ 32 := Nat.mul_lt_mul_of_pos_right hx (Nat.two_pow_pos 32)
+    _ = 2 ^ 64 := by norm_num
+
+theorem slice_slice {α : Type} (l : List α) (a b o n : Nat) (h : a + o + n ≤ b) :
+    (l.slice a b).slice o (o + n) = l.slice (a + o) (a + o + n) := by
+  apply List.ext_getElem?
+  intro k
+  by_cases hk : k < n
+  · rw [slice_getElem? _ _ _ _ (by omega), slice_getElem? _ _ _ _ (by omega),
+      slice_getElem? _ _ _ _ (by omega)]
+    congr 1; omega
+  · rw [List.getElem?_eq_none (by simp [List.slice]; omega),
+      List.getElem?_eq_none (by simp [List.slice]; omega)]
+
+/-- `decode::bytes`: the reading's `poolBytes`. -/
+theorem bytes_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : Directory}
+    {img : alloc.sync.Arc Kernel.flat.Image} (hL : Loaded all d img) (lo hi len : U32) :
+    Matches (Kernel.snapshot.decode.bytes img lo hi len)
+      (poolBytes (bytesOf all) d lo.val hi.val len.val)
+      (fun s l => s.val.map (fun x => UInt8.ofNat x.val) = l) := by
+  obtain ⟨mapped, f, hobs, hd, himg⟩ := hL
+  have h1 : 1 ≤ Kernel.flat.BYTES.val := by rw [BYTES_val]; decide
+  have h17 : Kernel.flat.BYTES.val ≤ sectionCount := by rw [BYTES_val]; decide
+  obtain ⟨sb, hsb, hsbv⟩ := spec_eq_ok (section_bytes_spec mapped all hobs hd himg _ h1 h17)
+  have hle := rangeOf_le hd h1 h17
+  rw [bytesOf_size] at hle
+  rw [BYTES_val] at hle hsbv
+  change sb.val = List.slice (d.lo BYTES) (d.hi BYTES) all.val at hsbv
+  have hlohi : d.lo BYTES ≤ d.hi BYTES := by simp [Directory.lo, Directory.hi, Directory.rangeOf]
+  change d.hi BYTES ≤ _ at hle
+  have hlen := Slice.length_ineq all
+  have hs := usize_size_64 w64
+  have hmaxv : Usize.max = 2 ^ 64 - 1 := by
+    have : UScalar.size .Usize = Usize.max + 1 := by
+      simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+      have hpos : 0 < 2 ^ Usize.numBits := by positivity
+      omega
+    omega
+  have hlo : lo.val < 2 ^ 32 := by have := lo.hBounds; simpa [UScalarTy.numBits] using this
+  have hhi : hi.val < 2 ^ 32 := by have := hi.hBounds; simpa [UScalarTy.numBits] using this
+  have hlov : (UScalar.cast .U64 lo).val = lo.val := by
+    rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
+  have hoffv : (UScalar.cast .U64 lo ||| Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U64 hi) 32#i32).val =
+      lo.val + hi.val * 2 ^ 32 := by
+    rw [UScalar.val_or, hlov, shl32_val, ← Nat.shiftLeft_eq, or_shl_add _ _ _ hlo, Nat.shiftLeft_eq]
+  obtain ⟨r, hr, hrv⟩ := spec_eq_ok (try_from_usize_spec
+    (UScalar.cast .U64 lo ||| Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U64 hi) 32#i32))
+  rw [if_pos (by rw [hoffv, hmaxv]; omega)] at hrv
+  obtain ⟨off, rfl, hoff⟩ := hrv
+  rw [hoffv] at hoff
+  have hlenv := u32_usize_cast_val w64 len
+  have hbytes : Kernel.flat.Image.bytes img = Kernel.flat.Image.section_bytes img Kernel.flat.BYTES := rfl
+  unfold Kernel.snapshot.decode.bytes
+  simp only [lift, Std.bind_ok, hr, core.result.Result.expect, hbytes, hsb]
+  unfold poolBytes
+  simp only [bytesAt_bytesOf, bytesOf_size]
+  have hadd := Usize.checked_add_bv_spec off (UScalar.cast .Usize len)
+  rcases ha : off.checked_add (UScalar.cast .Usize len) with _ | z
+  · rw [ha] at hadd
+    simp only [core.option.Option.expect, ofOption, Std.bind_fail]
+    rw [if_neg (by rw [hoff, hlenv] at hadd; omega)]
+    exact Matches.fail
+  rw [ha] at hadd
+  obtain ⟨-, hz, -⟩ := hadd
+  rw [hoff, hlenv] at hz
+  simp only [core.option.Option.expect, ofOption, Std.bind_ok, core.slice.index.Slice.index,
+    core.slice.index.SliceIndexRangeUsizeSlice.index]
+  have hsbl : sb.length = sb.val.length := rfl
+  have hsbl' : sb.val.length = d.hi BYTES - d.lo BYTES := by
+    rw [hsbv]; simp only [List.slice, List.length_take, List.length_drop]; omega
+  split
+  · rename_i hc
+    simp only [UScalar.le_equiv, hoff, hz, hsbl, hsbl'] at hc
+    rw [if_pos (by omega), if_pos (by omega)]
+    apply Matches.pure
+    simp only [Slice.from_val, hoff, hz, hsbv]
+    rw [slice_slice _ _ _ _ _ (by omega)]
+  · rename_i hc
+    simp only [UScalar.le_equiv, hoff, hz, hsbl, hsbl'] at hc
+    rw [if_neg (by omega)]
+    exact Matches.fail
+
 end Leap.Image
