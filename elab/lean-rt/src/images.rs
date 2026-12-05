@@ -195,9 +195,10 @@ impl Images {
 
     /// The entries of extension `ext` in module `module`'s IR image (`m.ir.root`), if any, without
     /// faulting IR pages for extensions not present in that module's IR section.
-    pub fn ir_extension_entry(&self, ext: &str, module: usize) -> Result<Option<O>, region::Error> {
+    pub fn ir_extension_entry(&self, ext: &str, module: usize) -> Result<Option<Ref<'static>>, region::Error> {
         let Some(rows) = self.ir_entry_directory()?.get(ext) else { return Ok(None); };
-        Ok(rows.binary_search_by_key(&module, |&(m, _)| m).ok().map(|idx| rows[idx].1[0]).filter(|p| !p.is_null()))
+        // SAFETY: an entries array of a mapped image, which is never unmapped.
+        Ok(rows.binary_search_by_key(&module, |&(m, _)| m).ok().map(|idx| rows[idx].1[0]).filter(|p| !p.is_null()).map(|p| unsafe { Ref::from_raw(p) }))
     }
 
     pub fn extension_entries(&self, ext: &str) -> Result<&[(usize, [O; 2])], region::Error> {

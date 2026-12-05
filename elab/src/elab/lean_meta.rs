@@ -3718,8 +3718,8 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     let cached_entries = cached_region_header(&entries_hash);
     let mut parts_rel = cached_entries.map_or([0; 4], |c| c.parts_rel);
     let arr = lean_rt::prims::array::mk_array;
-    let imports: Vec<O> = d.header.direct.iter().map(|i| env::import_obj(lean_rt::images::mk_name(&i.module), i.all, i.public, i.meta)).collect();
-    let imports = arr(&imports);
+    let imports = Obj::array(d.header.direct.iter().map(|i| env::import_obj(Obj::<lean_rt::views::Name>::of_str(&i.module).erase(), i.all, i.public, i.meta)).collect::<Vec<_>>().into_iter());
+    let imports = imports.into_raw();
     mark_persistent(imports);
     let wrap_entries = |reg: lean_rt::region::Region, entries: O| {
         let empty = lean_rt::obj::empty_array_literal();

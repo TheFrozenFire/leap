@@ -1104,7 +1104,7 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
         return super::simp::trie::lazy::field(rt, o, i).map(Ref::raw);
     }
     if k == super::env::K_MODULE_DATA {
-        return super::env::module_data_field(rt, o.raw(), i);
+        return super::env::module_data_field(rt, o, i).map(|f| f.raw());
     }
     // A lazy imported `TheoremVal`, its proof value made on first projection.
     if k == super::env::K_THM_VAL {
@@ -1223,7 +1223,7 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -
         (K_LEVEL, 0) => level_data(rt, o),
         // `SMap.stage₁`: false, as for every environment after its imports.
         (super::env::K_CONSTS, 0) => Ok(0),
-        (super::env::K_MODULE_DATA, 0) => Ok(super::env::module_data_is_module(rt, o.raw())),
+        (super::env::K_MODULE_DATA, 0) => Ok(super::env::module_data_is_module(rt, o)),
         _ => trap(format!("scalar projection at {off} of an external object of kind {k}")),
     }
 }

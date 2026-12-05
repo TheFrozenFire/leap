@@ -688,6 +688,13 @@ pub unsafe fn ctor_scalar(o: O, n: usize, off: usize) -> *mut u8 {
     unsafe { (o as *mut u8).add(8 + 8 * n + off) }
 }
 
+/// [`empty_array_literal`], borrowed for good.
+#[inline]
+pub fn empty_array() -> Ref<'static> {
+    // SAFETY: a static persistent array.
+    unsafe { Ref::from_raw(empty_array_literal()) }
+}
+
 /// The closed Lean literal `#[]`. Like an array in a compacted image, it is shared and updates copy it.
 #[inline]
 pub fn empty_array_literal() -> O {
