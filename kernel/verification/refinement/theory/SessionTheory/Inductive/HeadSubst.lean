@@ -121,7 +121,7 @@ theorem canonCtorHeadSpec_ret_subst (E : Env ζ) (η : Head ζ (.inductive ι)) 
     · funext q
       exact Fin.append_left ps _ q
     · funext f
-      simp only [Expr.subst, Perm.id]
+      simp only [Perm.id]
       exact (Fin.append_right ps _ (Fin.castAdd _ f)).trans (Fin.append_left fds recFds f)
 
 end Leap.SessionTheory
