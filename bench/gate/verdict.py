@@ -63,6 +63,9 @@ def cold(out, name, failures):
         failures.append((name, '', f"{summary['cached']} modules came from a cache"))
     for root in summary.get('roots', []):
         failures.append((name, root['module'], f"failed ({root.get('stage')}), blocking {root.get('blocks')}: {first_line(root.get('reason'))}"))
+    for r in rows(d / 'build/status.jsonl') or []:
+        if r.get('runtimeSwallowed', 0) > 0:
+            failures.append((name, r['module'], f"{r['runtimeSwallowed']} runtime exception(s) swallowed (runtimeSwallowed)"))
     for r in rows(d / 'build/exe-checks.jsonl') or []:
         if not r['same']:
             failures.append((name, f"{r['exe']} {r['input']}", f"leap exe printed {r['actual']!r}, stock {r['expected']!r}"))

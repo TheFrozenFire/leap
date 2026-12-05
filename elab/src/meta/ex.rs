@@ -476,9 +476,10 @@ mod tests {
         assert!(std::panic::catch_unwind(|| drop(limit().raise())).is_err());
         assert_eq!(take_swallowed(), 1);
         assert!(has_pending());
-        let raised = raise_pending(Ok(()));
+        let raised = raise_pending(Ok(())).unwrap_err();
         assert!(!has_pending());
-        assert_eq!(raised.unwrap_err().runtime_kind(), Some(RuntimeLimit::Heartbeats));
+        assert_eq!(raised.runtime_kind(), Some(RuntimeLimit::Heartbeats));
+        raised.catch_runtime().unwrap();
         // A runtime exception the region ends with already stands for the one swallowed.
         assert!(std::panic::catch_unwind(|| drop(Runtime::limit(RuntimeLimit::RecDepth, "deep"))).is_err());
         let ended = raise_pending::<()>(Err(limit().raise())).unwrap_err();
