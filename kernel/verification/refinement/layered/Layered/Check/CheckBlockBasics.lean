@@ -600,6 +600,39 @@ theorem reserved_recursor_names_loop_fixed :
     obtain ⟨hf, hs⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt'
     exact ⟨hf.trans hflat, hs.trans hsyn⟩
 
+/-- The spelling of a text (`parse/views.rs`) reads the name map, the declaration map and the views. With no
+local renamings, when the name map keeps its answers and every new answer names no declaration, and the
+declaration map and the views stay, every spelling stays. -/
+theorem spelling_eq_of_names_grow {inp inp' : parse.Input} (hv : inp'.views = inp.views)
+    (hd : inp'.env.decls = inp.env.decls)
+    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (hname : ∀ q, nameGet inp'.env q = nameGet inp.env q ∨
+      (nameGet inp.env q = ok none ∧ ∃ a, nameGet inp'.env q = ok (some a) ∧
+        storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          (core.borrow.Borrow.Blanket U32) (alloc.sync.Arc.deref inp.env.decls) a = ok false))
+    (text : Str) : parse.views.Input.spelling inp' text = parse.views.Input.spelling inp text := by
+  have hvc : ∀ (x : parse.Input) (v : U32), x.views = inp.views → parse.views.Input.visible_constant x v = ok v := by
+    intro x v hx
+    unfold parse.views.Input.visible_constant
+    rw [hx, hloc]
+    simp
+  unfold parse.views.Input.spelling
+  simp only [env.Environment.impl.name_map, env.Environment.impl.decls, bind_ok]
+  rcases hname text with heq | ⟨hnone, a, hsome, hck⟩
+  · unfold nameGet at heq
+    rw [heq]
+    congr 1
+    funext o
+    cases o with
+    | none => rfl
+    | some v => simp only [hvc inp' v hv, hvc inp v rfl, bind_ok, ↓reduceIte, hd, hv]
+  · unfold nameGet at hnone hsome
+    rw [hsome, hnone]
+    simp only [bind_ok, hvc inp' a hv, ↓reduceIte, hd, hck]
+    rfl
+
 /-- `inductive::reserved_recursor_names` loop (`inductive.rs:796-802`) on consistent name tables keeps
 them consistent, leaves the known texts' lookups as they were, grows the key arena, and interns recursor
 names. -/
