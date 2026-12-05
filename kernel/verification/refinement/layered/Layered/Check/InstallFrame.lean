@@ -1,4 +1,4 @@
-import Layered.Check.CheckBlock
+import Layered.Check.CheckBlockBasics
 import Layered.Check.UniverseScopeFrame
 
 /-!
