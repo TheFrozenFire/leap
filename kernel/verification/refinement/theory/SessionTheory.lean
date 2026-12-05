@@ -15,3 +15,9 @@ public import SessionTheory.Interface
 public import SessionTheory.Transport
 public import SessionTheory.Tables
 public import SessionTheory.Grow
+public import SessionTheory.Extend
+public import SessionTheory.Catalogue
+public import SessionTheory.Lift
+public import SessionTheory.Ledger
+public import SessionTheory.Diagram
+public import SessionTheory.Coupling

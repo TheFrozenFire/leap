@@ -222,16 +222,33 @@ theorem ren_toSubst_map {ℓ m n : Nat} (ρ : Ren m n) (e : Expr ζ₀ ℓ m) :
 end Map
 
 
-theorem ctx_split_map {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) {ℓ a b : Nat} (hab : a ≤ b) :
-    ∀ (k : Nat) (Δ : Ctx ζ₁ ℓ a (b + k)),
+theorem ctx_split_map {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) {ℓ a b : Nat} (hab : a ≤ b) (k : Nat) :
+    ∀ (Δ : Ctx ζ₁ ℓ a (b + k)),
       Tele.split hab k (Δ.map pre) =
-        (Ctx.map pre (Tele.split hab k Δ).1, Ctx.map pre (Tele.split hab k Δ).2)
-  | 0, Δ => rfl
-  | k + 1, .snoc Δ t => by
-    show Tele.split hab (k + 1) ((Ctx.map pre Δ).snoc (t.map pre)) = _
-    simp only [Tele.split]
-    rw [ctx_split_map pre hab k Δ]
-    rfl
+        (Ctx.map pre (Tele.split hab k Δ).1, Ctx.map pre (Tele.split hab k Δ).2) := by
+  induction k with
+  | zero => intro Δ; rfl
+  | succ k ih =>
+    intro Δ
+    cases Δ with
+    | nil => omega
+    | snoc Δ t =>
+      show Tele.split hab (k + 1) ((Ctx.map pre Δ).snoc (t.map pre)) = _
+      simp only [Tele.split]
+      rw [ih Δ]
+      rfl
+
+@[simp] theorem decor_map_srcFields {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    (pre : E₁.as ⟶ E₂.as) {ι : IndSig} {η : Head ζ₁ (.inductive ι)} (d : IndBlockDecor E₁ η)
+    (s : ι.SortIdx) (c : Fin (ι.allNctors s)) :
+    (d.map pre).srcFields s c = (d.srcFields s c).map pre.sigs := rfl
+
+@[simp] theorem decor_map_ctorPerm {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    (pre : E₁.as ⟶ E₂.as) {ι : IndSig} {η : Head ζ₁ (.inductive ι)} (d : IndBlockDecor E₁ η) :
+    (d.map pre).ctorPerm = d.ctorPerm := rfl
+
+@[simp] theorem subst_map_apply {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) {ℓ m n : Nat}
+    (σ : Subst ζ₁ ℓ m n) : Subst.map pre σ = fun v => (σ v).map pre := rfl
 
 section MapRow
 
@@ -249,31 +266,36 @@ theorem rowFieldExchange_map {ι : IndSig} {η : Head ζ₀ (.inductive ι)} {de
     HeadRuleSet.MapsTo.all_right _ _
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
   unfold RowFieldExchange
-  simp only [params_map ext, posFields_map ext, IndBlockDecor.map, ← Ctx.map_append]
-  refine ⟨CtxWFR.map ext hK h1, CtxWFR.map ext hK h2, ?_, ?_, h5, h6, ?_, ?_, ?_, h10⟩
+  simp only [params_map ext, posFields_map ext, decor_map_srcFields, decor_map_ctorPerm,
+    publicIhCoreIdx_map, ← Ctx.map_append]
+  refine ⟨CtxWFR.map ext hK h1, CtxWFR.map ext hK h2, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h10⟩
   · intro v
-    have := h3 v
-    simpa [Expr.map_subst, Subst.map, apply_dite (Expr.map _), Expr.map, Function.comp_def] using DefeqR.map ext hK this
+    simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
+      apply_dite (Expr.map _), Expr.map] using DefeqR.map ext hK (h3 v)
   · intro v
-    have := h4 v
-    simpa [Expr.map_subst, Subst.map, apply_dite (Expr.map _), Expr.map, Function.comp_def] using DefeqR.map ext hK this
+    simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
+      apply_dite (Expr.map _), Expr.map] using DefeqR.map ext hK (h4 v)
+  · intro v
+    simpa only [Expr.map_subst, subst_map_apply, apply_dite (Expr.map _), Expr.map]
+      using congrArg (Expr.map ext.sigs) (h5 v)
+  · intro v
+    simpa only [Expr.map_subst, subst_map_apply, apply_dite (Expr.map _), Expr.map]
+      using congrArg (Expr.map ext.sigs) (h6 v)
   · intro f
     obtain ⟨a, b⟩ := h7 f
-    refine ⟨?_, ?_⟩
-    · have := TypeEqR.map ext hK a
-      simpa [Ctx.get_map, Expr.map_subst, Subst.map, apply_dite (Expr.map _), Expr.map, Function.comp_def] using this
-    · have := TypeEqR.map ext hK b
-      simpa [Ctx.get_map, Expr.map_subst, Subst.map, apply_dite (Expr.map _), Expr.map, Function.comp_def] using this
+    exact ⟨by simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
+        apply_dite (Expr.map _), Expr.map] using TypeEqR.map ext hK a,
+      by simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
+        apply_dite (Expr.map _), Expr.map] using TypeEqR.map ext hK b⟩
   · intro k
     obtain ⟨⟨t₁, a⟩, ⟨t₂, b⟩⟩ := h8 k
-    refine ⟨⟨t₁.map ext.sigs, ?_⟩, ⟨t₂.map ext.sigs, ?_⟩⟩
-    · have := DefeqR.map ext hK a
-      simpa [Env.allTargetIndex_map, Expr.map_subst, Subst.map, apply_dite (Expr.map _), Expr.map, Function.comp_def] using this
-    · have := DefeqR.map ext hK b
-      simpa [Env.allTargetIndex_map, Expr.map_subst, Subst.map, apply_dite (Expr.map _), Expr.map, Function.comp_def] using this
+    exact ⟨⟨t₁.map ext.sigs, by simpa only [← Ctx.map_append, Env.allTargetIndex_map, Expr.map_subst,
+        subst_map_apply, apply_dite (Expr.map _), Expr.map] using DefeqR.map ext hK a⟩,
+      ⟨t₂.map ext.sigs, by simpa only [← Ctx.map_append, Env.allTargetIndex_map, Expr.map_subst,
+        subst_map_apply, apply_dite (Expr.map _), Expr.map] using DefeqR.map ext hK b⟩⟩
   · intro q
-    have := TypeEqR.map ext hK (h9 q)
-    simpa [Ctx.get_map, Expr.map_subst, publicIhCoreIdx_map, Subst.map, apply_dite (Expr.map _), Expr.map, Function.comp_def] using this
+    simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
+      apply_dite (Expr.map _), Expr.map] using TypeEqR.map ext hK (h9 q)
 
 end MapRow
 
@@ -306,7 +328,7 @@ theorem supportConv_lift {nodes₀ nodes₁ : Nat → Option (NodeView H)}
   · intro v hv
     simp [Subst.map, hτp v hv]
   · intro q' hq' hqf hmen
-    rw [Ctx.entry_map, Expr.mentions_map] at hmen
+    rw [← Ctx.entry_map, Expr.mentions_map] at hmen
     obtain ⟨hlt, hsup, huse, v, hv, hτ⟩ := hτm q' hq' hqf hmen
     exact ⟨hlt, (rawSupport_iff hnd hpt _ _ _).mpr hsup, (rawUses_iff hnd hpt _ _).mpr huse,
       v, hv, by simp [Subst.map, hτ]⟩
@@ -331,12 +353,12 @@ theorem writtenCtorTele_lift (hext : TableExt B₀ B₁ ext) {nodes₀ nodes₁ 
   refine ⟨Pw.map ext.sigs, w.map ext.sigs, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hty, Ctx.map_pi, Ctx.map_append]; rfl
   · rw [hP]; exact ctxEquiv_map ext hPw
-  · rw [hP]; simpa using CtxWF.map ext hok₁
-  · simpa using CtxWF.map ext hok₂
+  · rw [hP, decor_map_srcFields, ← Ctx.map_append]; exact CtxWF.map ext hok₁
+  · rw [decor_map_srcFields, ← Ctx.map_append]; exact CtxWF.map ext hok₂
   · have := TypeEqR.map ext hK hw
-    simp only [Ctx.map_append, Expr.map] at this
+    rw [decor_map_srcFields, ← Ctx.map_append]
+    simp only [Expr.map] at this
     convert this using 3
-    funext i; exact hi.elim i
   · refine ⟨hd.map ext.sigs, ?_, ?_⟩
     · simpa [RoleCoord.map] using denoteCoord_map hext (rc := .ind η sSort) hhd
     · rw [hwhd, Expr.map_apps, Expr.map_wkClosed]; rfl
@@ -420,7 +442,7 @@ theorem rowReads_lift {L₀ L₁ : LogicalWorld H} (ext : L₀.E.as ⟶ L₁.E.a
         (hE ▸ e.map ext.sigs : Expr L₁.ζ ι.nlevels 0) = (hE ▸ e : Expr L₀.ζ ι.nlevels 0).map ext.sigs := by
       intro nl hE e; subst hE; rfl
     have := writtenCtorTele_lift index hext hnd htyP hw
-    rw [← hcast] at this
+    rw [← hcast hEq ty₀] at this
     exact this
   · intro np ni nm nmin rules k ind hk
     obtain ⟨ι, η, sSort, dec, occInd, hpsLen, rfl, hdec, hresInd, hcoInd, hnp, hni, hnm, hnmin,

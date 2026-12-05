@@ -60,6 +60,9 @@ theorem CutWF.length (hwf : CutWF index (h.snoc q)) : (q.placed index).length = 
 
 end WF
 
+theorem CellsLe.refl (c : Cells H) : CellsLe c c :=
+  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+
 theorem rows_snoc (h : Cut H) (q : RecordView H) :
     (h.snoc q).rows index = h.rows index ++ q.placed index := rfl
 
@@ -69,7 +72,10 @@ theorem named_names (h : Cut H) :
 
 theorem mem_safeOccs {h : Cut H} {o : Placement} :
     o ∈ h.safeOccs index ↔ ∃ r ∈ h.rows index, r.safeRecord = true ∧ r.occ = o := by
-  simp [Cut.safeOccs, List.mem_map, List.mem_filter]
+  simp only [Cut.safeOccs, List.mem_map, List.mem_filter]
+  constructor
+  · rintro ⟨r, ⟨hr, hs⟩, ho⟩; exact ⟨r, hr, hs, ho⟩
+  · rintro ⟨r, hr, hs, ho⟩; exact ⟨r, ⟨hr, hs⟩, ho⟩
 
 /-- The catalogue lookup of a well-formed cut is the graph of its rows' names. -/
 theorem atName_named {h : Cut H} (hnd : ((h.rows index).map (·.name)).Nodup)
@@ -140,8 +146,11 @@ theorem chk_support_step {W₀ W₁ : TWorld} {h : Cut H} {q : RecordView H}
     · subst hro
       obtain ⟨rc₁, hrc₁⟩ := Option.isSome_iff_exists.mp hc
       obtain ⟨rc₀, h₀, rfl⟩ := coord_old index hB h0 hwf hold hrc₁
-      refine ⟨⟨by rw [if_pos hsp]; exact (atName_named index (names_pred index hwf.names)).mpr
-        ⟨r, hold, hrn, rfl⟩, by rw [h₀]; rfl⟩, rc₀, h₀, hrc₁⟩
+      have hat : atName (h.named index) sp = some r.occ :=
+        (atName_named index (names_pred index hwf.names)).mpr ⟨r, hold, hrn, rfl⟩
+      refine ⟨⟨?_, by rw [h₀]; rfl⟩, rc₀, h₀, hrc₁⟩
+      rw [if_pos hsp]
+      exact hat
     · exact absurd hrn (hname r hnew)
   · cases hs
 

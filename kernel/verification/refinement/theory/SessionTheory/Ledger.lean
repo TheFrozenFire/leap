@@ -78,7 +78,7 @@ theorem catOK_step {W₀ W₁ : TWorld} {h : Cut H} {q : RecordView H} {ext : W�
       | quot =>
         obtain ⟨o, ho⟩ := h₀
         exact ⟨o, hB.2.2.2.1 o _ ho⟩
-      | inductive ι =>
+      | «inductive» ι =>
         simp only [RolesBound] at h₀ ⊢
         rw [hseed, head_position_map]
         split
@@ -165,17 +165,19 @@ theorem ledger_step {D : TDiagram H} {h : Cut H} {q : RecordView H} (hh : D.inDo
   · rw [safeAxioms_snoc, List.mem_append] at ha'
     rcases ha' with hold | hnew'
     · obtain ⟨hhI, preI, η, hnd, A₀, hco, hrd, hty⟩ := hfwd a hold
-      refine ⟨.inl hhI, ?_⟩
-      rw [TDiagram.extend_world_old D hhI]
+      obtain ⟨hhI', hwI⟩ := D.extend_le (h.snoc q) W₁ hh a.intro hhI
+      refine ⟨hhI', ?_⟩
+      rw [hwI]
       refine ⟨preI ≫ ext, η.map ext.sigs, hnd, A₀, ?_, hrd, ?_⟩
       · exact hB.2.2.2.1 _ _ hco
       · rw [Env.get_map ext, constType_map, hty, expr_map_trans]
-        rfl
+        exact congrArg (fun p => Expr.map p A₀) (sigsPrefix_eq _ _)
     · obtain ⟨hint, -, -⟩ := mem_newAxioms index hnew'
       obtain ⟨η₁, hnd, A₀, hco, hrd, hty⟩ := ha a hnew'
       have hhI : D.inDom a.intro := hint ▸ hh
-      refine ⟨.inl hhI, ?_⟩
-      rw [TDiagram.extend_world_old D hhI]
+      obtain ⟨hhI', hwI⟩ := D.extend_le (h.snoc q) W₁ hh a.intro hhI
+      refine ⟨hhI', ?_⟩
+      rw [hwI]
       subst hint
       exact ⟨ext, η₁, hnd, A₀, hco, hrd, hty⟩
   · rcases hb nl η with ⟨η₀, rfl⟩ | ⟨a, ha', hl, hco⟩

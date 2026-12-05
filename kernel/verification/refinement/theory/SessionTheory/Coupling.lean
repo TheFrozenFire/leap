@@ -56,7 +56,7 @@ theorem cutSem_step {W₀ W₁ : TWorld} {h : Cut H} {q : RecordView H} {ext : W
     · have h₀ := hS.rows hE₀ r hold hsafe
       refine rowReads_lift index (L₀ := W₀.logical index hE₀ h r.cells List.nil .nil)
         (L₁ := W₁.logical index hE (h.snoc q) r.cells List.nil .nil) ext
-        (tableExt_step index hB (fun _ _ h => h, fun _ _ h => h, fun _ _ h => h))
+        (tableExt_step index hB (CellsLe.refl _))
         (fun _ _ h => h) (fun _ _ h => h) (fun η d₁ hd => h2 η d₁ hd) h₀
     · exact h1 r hnew hsafe
   case ctorKind =>
@@ -173,7 +173,7 @@ theorem reserved_step {W₀ W₁ : TWorld} {h : Cut H} {q : RecordView H} {ext :
       r.name ∉ [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.true, `Bool.false, `Eq]) :
     ∀ c, Reserved W₁ (W₁.chk index (h.snoc q) c) := by
   intro c
-  refine reserved_lift (tableExt_step index hB (fun _ _ h => h, fun _ _ h => h, fun _ _ h => h))
+  refine reserved_lift (tableExt_step index hB (CellsLe.refl _))
     ?_ (hS.reserved c)
   intro sp hsp occ hs
   have hn : ∀ r ∈ q.placed index, r.name ≠ sp := by

@@ -18,7 +18,7 @@ def checkTheoremAxioms (name : Name) : CoreM Unit := do
     unless libraryAxioms.contains ax do
       throwError "{name} uses an unlisted axiom: {ax}"
 
-/-- Check each theorem in the four refinement libraries, including private helpers. -/
+/-- Check each theorem in the five refinement libraries, including private helpers. -/
 elab "#audit_library_axioms" : command => do
   let env ← getEnv
   for ax in libraryAxioms do
@@ -26,8 +26,8 @@ elab "#audit_library_axioms" : command => do
   let mut count : Nat := 0
   for (name, ci) in env.constants.toList do
     let mod := modNameOf env name
-    unless [`Kernel, `KernelModel, `LeapRefinement, `Layered].contains mod.getRoot do continue
-    if ci.isAxiom && [`LeapRefinement, `Layered].contains mod.getRoot then
+    unless [`Kernel, `KernelModel, `SessionTheory, `LeapRefinement, `Layered].contains mod.getRoot do continue
+    if ci.isAxiom && [`SessionTheory, `LeapRefinement, `Layered].contains mod.getRoot then
       throwError "axiom introduced in proof module {mod}: {name}"
     if ci.isTheorem then
       liftCoreM (checkTheoremAxioms name)
