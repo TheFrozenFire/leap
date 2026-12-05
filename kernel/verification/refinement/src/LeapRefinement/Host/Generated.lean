@@ -39,6 +39,7 @@ inductive Site where
   | catchWorker_parse_Input_recheck_0
   | catchWorker_parse_worker_entry_0
   | catchWorker_parse_worker_entry_1
+  | pass_check_check_declaration_loop
 
 def Arg : Site → Type
   | .declaring_parse_Input_install => Unit
@@ -52,6 +53,7 @@ def Arg : Site → Type
   | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Arg
   | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Arg
   | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Arg
+  | .pass_check_check_declaration_loop => limits.CancelToken
 
 def Reply : Site → Type
   | .declaring_parse_Input_install => limits.Limits
@@ -65,6 +67,7 @@ def Reply : Site → Type
   | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Reply
   | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Reply
   | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Reply
+  | .pass_check_check_declaration_loop => limits.CancelToken
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
@@ -80,6 +83,7 @@ def sourceCall : (k : Site) → Arg k → Result (Reply k)
   | .catchWorker_parse_Input_recheck_0, a => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).call a
   | .catchWorker_parse_worker_entry_0, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).call a
   | .catchWorker_parse_worker_entry_1, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).call a
+  | .pass_check_check_declaration_loop, token => ok token
 
 def nextRange
   (self : parse.Shared) :
@@ -488,6 +492,27 @@ def checkOneBody
   intros; unfold parse.check_one
   derive_host_body [parse.check_job := job]
 
+/-- Budget creation at the actual attempt; all other budget fields come from the captured limits. -/
+def passBudget (lim : limits.Limits) :
+    Implementation (σ := signature) sourceCall (limits.Budget.from lim) := by
+  let pass := (Implementation.read (σ := signature) (call := sourceCall) .pass_check_check_declaration_loop lim.cancel).bind
+    (fun token => .lift (limits.Budget.from { lim with cancel := token }))
+  have source : (sourceCall .pass_check_check_declaration_loop lim.cancel >>= fun token =>
+      limits.Budget.from { lim with cancel := token }) = limits.Budget.from lim := by
+    exact bind_ok lim.cancel (fun (t : limits.CancelToken) => limits.Budget.from { lim with cancel := t })
+  exact source ▸ pass
+
+def checkOneCore :=
+  checkOneBody (checkJobBody (validatedBody
+    (fun t env ctx d => .lift (parse.validate_worker_signature t env ctx d))
+    (checkDeclarationBody (declarationAttempts passBudget
+      (fun en d value thm => .lift (check.check_typed en d value thm))
+      (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))))))
+
+def queryLoopCore := queryAttempts
+  (fun ck query n => .lift (parse.query.answer ck query n))
+  (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))
+
 def positionsBody
     (positions : host_impl% signature sourceCall for parse.check_positions_loop)
     : host_impl% signature sourceCall for parse.check_positions := by
@@ -628,6 +653,12 @@ def cursorCatchClosure (checkOne : host_impl% signature sourceCall for parse.che
     host_impl% signature sourceCall for (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once parse.Cursor.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once
   derive_host_body [parse.worker_run := cursorWorkerRun checkOne]
+
+def sharedWorkerCallback := sharedCatchClosure checkOneCore
+
+def cursorWorkerCallback := cursorCatchClosure checkOneCore
+
+def recheckCallback := recheckCatchClosure (recheckRun (recheckLoop checkOneCore))
 
 def recheckBody : host_impl% signature sourceCall for parse.Input.recheck := by
   intros; unfold parse.Input.recheck
@@ -846,7 +877,8 @@ def declareCore
 def queryCore
     : host_impl% signature sourceCall for parse.query.Input.query := by
   intros; unfold parse.query.Input.query
-  derive_host_body [parse.Input.flush := flushCore]
+  derive_host_body [parse.query.Input.query_loop := queryLoopCore,
+    parse.Input.flush := flushCore]
 
 def inferCore
     : host_impl% signature sourceCall for parse.query.Input.infer_under := by
