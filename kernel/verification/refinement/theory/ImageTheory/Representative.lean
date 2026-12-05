@@ -173,7 +173,7 @@ theorem placement_injective {O : Origins Nat} {σ v : ModuleCut Nat} {φ : Place
 
 /-- The roles at the placed rows are the transported roles: a row unbound in the source has no
 bound placement in the virtual cut, since a bound placement there stands for a safe source row. -/
-theorem roles_of_chain {O : Origins Nat} {σ v : ModuleCut Nat} {φ : Placement → Placement}
+theorem roles_of_chain {σ v : ModuleCut Nat} {φ : Placement → Placement}
     {Ws W : TWorld} (m : WMor Ws W φ) (catS : CatOKM σ Ws) (catV : CatOKM v W)
     (injφ : Set.InjOn φ {o | o ∈ (σ.rows id).map (·.occ)})
     (back : ∀ r' ∈ v.rows id, ∃ r ∈ σ.rows id, r'.occ = φ r.occ ∧ r'.safeRecord = r.safeRecord) :
