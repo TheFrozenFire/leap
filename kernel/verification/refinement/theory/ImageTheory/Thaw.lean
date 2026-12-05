@@ -39,15 +39,14 @@ theorem thaw_transfer {w : ModuleCut H} {e t f i : Nat} {rs : List (PlacedRow H)
     CutSemM index C (.thawBase e t f i rs) W ∧
       (QuotUniqueAt index C (.thawBase e t f i rs) ↔ QuotUniqueAt index C w) ∧
       (OrgInj index O (.thawBase e t f i rs) ↔ OrgInj index O w) := by
-  have hr : ∀ r, r ∈ w.rows index ↔ r ∈ (ModuleCut.thawBase e t f i rs).rows index := by
-    intro r; rw [rows_thawBase, hrows]
-  have hr' : ∀ r, r ∈ (ModuleCut.thawBase e t f i rs).rows index ↔ r ∈ w.rows index :=
-    fun r => (hr r).symm
+  have hr : RowsAgree index w (.thawBase e t f i rs) :=
+    RowsAgree.of_mem index (by intro r; rw [rows_thawBase, hrows])
+  have hr' := hr.symm
   exact ⟨cutSemM_transfer index C hr hcov S, quotUniqueAt_ext index C hr', orgInj_ext index O hr'⟩
 
 theorem thaw_catOKM {w : ModuleCut Nat} {e t f i : Nat} {rs : List (PlacedRow Nat)}
     (hrows : w.rows id = rs) (W : TWorld) : CatOKM (.thawBase e t f i rs) W ↔ CatOKM w W :=
-  catOKM_ext (by intro r; rw [rows_thawBase, hrows]) W
+  catOKM_ext (RowsAgree.of_mem id (by intro r; rw [rows_thawBase, hrows])) W
 
 /-- The identity morphism of a world over the identity placement map. -/
 def WMor.id (W : TWorld) : WMor W W _root_.id where
