@@ -508,6 +508,98 @@ theorem RecGood.mono {ev ev' : env.Environment} {rn : U32} (h : RecGood ev rn) (
   obtain rfl := Option.some.inj (hc.symm.trans (hx _ _ hx0))
   exact hs text hx0
 
+/-- Writing the name map back keeps the synthetic install counter. -/
+theorem name_map_mut_synthetic_installs {ev : env.Environment} {m : storage.Map (alloc.sync.Arc Str) U32}
+    {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}
+    (h : env.Environment.name_map_mut ev = ok (m, back)) :
+    ∀ m', (back m').synthetic_installs = ev.synthetic_installs := by
+  unfold env.Environment.name_map_mut at h
+  obtain ⟨⟨i, i1⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨m0, mb⟩, hmm, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  intro m'
+  rfl
+
+/-- Interning a name touches only the name tables: the synthetic install counter stays. -/
+theorem intern_name_synthetic_installs {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    (h : env.Environment.intern_name ev key = ok (n, ev')) : ev'.synthetic_installs = ev.synthetic_installs := by
+  unfold env.Environment.intern_name at h
+  obtain ⟨i, -, h⟩ := bind_eq_ok h
+  obtain ⟨r, -, h⟩ := bind_eq_ok h
+  obtain ⟨n0, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨e, back⟩, hent, h⟩ := bind_eq_ok h
+  cases e with
+  | Occupied found =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rfl
+  | Vacant entry =>
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, hV⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok hV
+    cases s with
+    | inr p =>
+      cases key1 with
+      | Root =>
+        cases Result.ok_injective hs
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        rfl
+      | Str pre part =>
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨key2, pre, part⟩ := t
+      simp only [lift, bind_ok, alloc.sync.Arc.clone] at h
+      obtain ⟨display, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨entry2, hins, h⟩ := bind_eq_ok h
+      obtain ⟨a, ha, h⟩ := bind_eq_ok h
+      obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      split at h
+      · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        rfl
+      · obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
+        obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact name_map_mut_synthetic_installs hnm m2
+
+/-- The recursor-name loop keeps the name map's flat table, on consistent name tables, and the synthetic
+install counter. -/
+theorem reserved_recursor_names_loop_fixed :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = ok out → NameTablesOK inp.env →
+      out.2.env.name_map.flat = inp.env.name_map.flat ∧
+        out.2.env.synthetic_installs = inp.env.synthetic_installs := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h hnt
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    simp only at h1
+    cases Result.ok_injective h1
+    exact ⟨rfl, rfl⟩
+  | some n =>
+    simp only at h1
+    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
+    obtain ⟨hnt', -, -, -⟩ := str_name_tables hnt hsn
+    have hsn' := hsn
+    unfold env.Environment.str_name at hsn'
+    obtain ⟨a, -, hin⟩ := bind_eq_ok hsn'
+    obtain ⟨-, -, hflat⟩ := intern_name_shape hnt hin
+    have hsyn := intern_name_synthetic_installs hin
+    obtain ⟨hf, hs⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt'
+    exact ⟨hf.trans hflat, hs.trans hsyn⟩
+
 /-- `inductive::reserved_recursor_names` loop (`inductive.rs:796-802`) on consistent name tables keeps
 them consistent, leaves the known texts' lookups as they were, grows the key arena, and interns recursor
 names. -/
