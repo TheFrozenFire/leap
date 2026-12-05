@@ -34,6 +34,18 @@ private theorem module_arg_name_decodes {arg : ModuleArg} {module : parse.artifa
     List.map_map, String.toUTF8_eq_toByteArray, Layered.Check.byteArray_toList]
   exact List.map_congr_left (fun _ _ => rfl)
 
+/-- The captured name-arena invariant supplies UTF-8 at each structural
+name operand read by the writer. -/
+theorem name_texts_decode {environment : env.Environment}
+    (names : Layered.Session.NameKeysOK environment) : NameTextsDecode environment := by
+  intro source parent component read
+  unfold env.Environment.name_key at read
+  simp only [lift, bind_ok] at read
+  have found := Layered.Terms.arena_index_cell names.tables.2.1 read
+  have index : (UScalar.cast .Usize source).val = source.val := by scalar_tac
+  rw [index] at found
+  exact names.utf8 _ _ _ found
+
 /-- Local inputs to independent decoding of the emitted bytes. The sparse
 names are read from the exact list passed to the manifest writer. -/
 def WriterBinds.DecoderInputs {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -51,6 +63,55 @@ def WriterBinds.DecoderInputs {H : Type} {inst : parse.artifact.SectionHasher H}
     parse.artifact.decls.write_block call.closed members.deref digest e d p =
       .ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d')
 
+/-- The independent decoder reads the writer's exact product, and each
+decoded term retains the handle and key at its producing encoder call. -/
+theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    {moduleText : String} (moduleName : strToUTF8? arg.name = some moduleText)
+    (inputs : call.DecoderInputs) :
+    ∃ records : SectionRecords, decodeSection (bytesAtReturn product.bytes) = some records ∧
+      records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag ∧
+      List.Forall₂ (TermSourceAt call.closed) call.rows.terms.val records.terms := by
+  obtain ⟨_, _, assembly⟩ := call.section_assembly
+  obtain ⟨texts, imported, canonical, guards⟩ := inputs
+  have textAt : ∀ encoder : Encoder, encoder.input = call.closed → EncoderTextsDecode encoder := by
+    intro encoder inputAt
+    exact ⟨by rwa [inputAt], fun _ value _ _ read =>
+      ⟨alloc.sync.Arc.deref value, Layered.Session.strToUTF8_of_bytes (Layered.Session.bv_strOfString read)⟩⟩
+  exact assembly.decoded textAt moduleName imported canonical
+    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
+
+private theorem term_source_at {input : parse.Input} {keys : List U32} {records : List TermRec}
+    (fields : List.Forall₂ (TermSourceAt input) keys records)
+    {i : Nat} {record : TermRec} (selected : records[i]? = some record) :
+    ∃ key, keys[i]? = some key ∧ TermSourceAt input key record := by
+  induction fields generalizing i with
+  | nil => simp at selected
+  | cons field _ ih =>
+    cases i with
+    | zero =>
+      cases Option.some.inj selected
+      exact ⟨_, rfl, field⟩
+    | succ i =>
+      exact ih (by simpa using selected)
+
+/-- At a term index selected by the independent section decoder, identify
+the matching writer operand and its actual encoder capture. -/
+theorem WriterBinds.term_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    {moduleText : String} (moduleName : strToUTF8? arg.name = some moduleText)
+    (inputs : call.DecoderInputs) {records : SectionRecords}
+    (decoded : decodeSection (bytesAtReturn product.bytes) = some records)
+    {i : Nat} {record : TermRec} (selected : records.terms[i]? = some record) :
+    ∃ key, call.rows.terms.val[i]? = some key ∧ TermSourceAt call.closed key record := by
+  obtain ⟨observed, read, _, _, fields⟩ := call.decoded_section moduleName inputs
+  have same := Option.some.inj (decoded.symm.trans read)
+  exact term_source_at fields (same ▸ selected)
+
 /-- Decode the exact successful product under the writer's local text and
 block conditions. The ABI module name supplies its own UTF-8 evidence. -/
 theorem writer_decodes_at_return {LaterOp : Type → Type} {b : BuildIdentity}
@@ -65,14 +126,8 @@ theorem writer_decodes_at_return {LaterOp : Type → Type} {b : BuildIdentity}
       records.manifest.name = w.value.arg.name ∧ records.manifest.tag = w.value.tag := by
   obtain ⟨_, _, _, _, _, pre, post, pairAt, argAt, _, bytes, digest, ⟨call⟩⟩ :=
     writer_binds_at_return run w
-  obtain ⟨_, _, assembly⟩ := call.section_assembly
-  obtain ⟨texts, imported, canonical, guards⟩ := inputs pre post pairAt argAt bytes digest call
-  have textAt : ∀ encoder : Encoder, encoder.input = call.closed → EncoderTextsDecode encoder := by
-    intro encoder inputAt
-    exact ⟨by rwa [inputAt], fun _ value _ _ read =>
-      ⟨alloc.sync.Arc.deref value, Layered.Session.strToUTF8_of_bytes (Layered.Session.bv_strOfString read)⟩⟩
-  obtain ⟨records, decoded, nameAt, tagAt⟩ := assembly.decoded textAt (module_arg_name_decodes argAt)
-    imported canonical (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
+  obtain ⟨records, decoded, nameAt, tagAt, _⟩ :=
+    call.decoded_section (module_arg_name_decodes argAt) (inputs pre post pairAt argAt bytes digest call)
   have tagEq : provenanceView (abiProvenance w.value.tag) = w.value.tag := by cases w.value.tag <;> rfl
   exact ⟨records, bytes.symm ▸ decoded, nameAt, tagAt.trans tagEq⟩
 

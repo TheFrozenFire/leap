@@ -65,6 +65,19 @@ private theorem encoder_initial_tables {input : parse.Input} {refs : ReferenceMa
 private def countedBytes (word : U32) (buffer : Writer) : WireBytes :=
   (core.num.U32.to_le_bytes word).val.map (fun b => UInt8.ofNat b.val) ++ writerBytes buffer
 
+private theorem counted_rows {α : Type} {field : Leap.EndStatement.ModuleWire.Field α}
+    {word : U32} {after : Writer} {size : Nat} {bytes : WireBytes} {records : List α}
+    (out : writerBytes after = bytes) (count : word.val = size) (width : size ≤ bytes.length)
+    (parsed : ∀ tail, reads (readMany size field) (bytes ++ tail) records tail) :
+    ∀ tail, reads (readVec 1 field) (countedBytes word after ++ tail) records tail := by
+  intro tail
+  have countAt := canonical_word_reads word (bytes ++ tail)
+  have readAt := parsed tail
+  have fits : size ≤ bytes.length + tail.length := by omega
+  simp only [reads] at countAt readAt
+  simp [reads, countedBytes, out, readVec, readCount, Bind.bind, StateT.bind, countAt,
+    readAt, fits, count, guard, List.append_assoc]
+
 private theorem TableOutput.counted {α : Type} {field : Leap.EndStatement.ModuleWire.Field α}
     {word : U32} {before after : Writer} {size : Nat}
     (empty : writerBytes before = []) (count : word.val = size)
@@ -73,13 +86,7 @@ private theorem TableOutput.counted {α : Type} {field : Leap.EndStatement.Modul
       ∀ tail, reads (readVec 1 field) (countedBytes word after ++ tail) records tail := by
   obtain ⟨bytes, records, out, width, parsed⟩ := outputs
   rw [empty, List.nil_append] at out
-  refine ⟨records, fun tail => ?_⟩
-  have countAt := canonical_word_reads word (bytes ++ tail)
-  have readAt := parsed tail
-  have fits : size ≤ bytes.length + tail.length := by omega
-  simp only [reads] at countAt readAt
-  simp [reads, countedBytes, out, readVec, readCount, Bind.bind, StateT.bind, countAt,
-    readAt, fits, count, guard, List.append_assoc]
+  exact ⟨records, counted_rows out count width parsed⟩
 
 private theorem BlockWrites.counted_directory {H : Type} {inst : parse.artifact.SectionHasher H}
     {input : parse.Input} {arg : parse.artifact.Module} {hasher : H}
@@ -122,14 +129,16 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
       parse.artifact.decls.write_block input (alloc.vec.Vec.deref members) digest e d p =
         ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d') :
     ∃ records : SectionRecords, decodeSection (built.bytes.val.map (fun b => UInt8.ofNat b.val)) = some records ∧
-      records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag := by
+      records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag ∧
+      List.Forall₂ (TermSourceAt input) rows.terms.val records.terms := by
   obtain ⟨_, initial, encoder, header, directoryStart, directory, payload, _, _, started, empty,
     counted, writes, _, buffers⟩ := assembly
   have headerEmpty := writer_empty empty
   obtain ⟨inputAt, mode, emptyNames, nameBuffer, emptyLevels, levelBuffer, emptyTerms, termBuffer⟩ :=
     encoder_initial_tables started
   obtain ⟨_, _, ⟨nameKeys, nameOrder, nameOutput⟩, ⟨levelKeys, levelOrder, levelOutput⟩,
-    ⟨termKeys, termOrder, termOutput⟩⟩ := writes.table_growth canonical mode (text initial inputAt)
+    ⟨termKeys, terms, termBytes, termOrder, termAt, termWidth, termSources, termOutput⟩⟩ :=
+    writes.table_growth canonical mode (text initial inputAt)
   obtain ⟨fields, fieldCount, directoryOutput⟩ := writes.counted_directory counted guards
   obtain ⟨pairs, payloadBytes, _, payloadAt, readPayloads⟩ := writes.payload_decoded canonical
   obtain ⟨writtenManifest, nameWord, levelWord, termWord, manifestAt, namesAt, levelsAt, termsAt, bytesAt, _⟩ :=
@@ -142,7 +151,10 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
     emptyTerms, List.nil_append] at namesAt levelsAt termsAt
   obtain ⟨names, readNames⟩ := nameOutput.counted nameBuffer namesAt
   obtain ⟨levels, readLevels⟩ := levelOutput.counted levelBuffer levelsAt
-  obtain ⟨terms, readTerms⟩ := termOutput.counted termBuffer termsAt
+  rw [termBuffer, List.nil_append] at termAt
+  have readTerms := counted_rows termAt termsAt termWidth termOutput
+  have sources : List.Forall₂ (TermSourceAt input) rows.terms.val terms := by
+    simpa only [inputAt, termRows, termOrder, emptyTerms, List.nil_append] using termSources
   obtain ⟨_, manifest, sparse, nameAt, tagAt, _, _, _, ⟨manifestBytes, manifestOffset, manifestRead⟩,
     ⟨sparseBytes, sparseOffset, sparseRead⟩⟩ :=
     write_manifest_decoded moduleName (importText _ _ _ manifestAt) manifestAt
@@ -175,7 +187,7 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   have payloadRecords := readPayloads []
   simp only [reads, List.append_nil, ← fieldCount] at payloadRecords
   simp only [reads] at first references nameRecords levelRecords directoryRecords termRecords
-  refine ⟨⟨{ manifest with sparse }, names, levels, fields, terms, pairs.map Prod.fst⟩, ?_, nameAt, tagAt⟩
+  refine ⟨⟨{ manifest with sparse }, names, levels, fields, terms, pairs.map Prod.fst⟩, ?_, nameAt, tagAt, sources⟩
   change readVec 36 readDependency manifestTail = _ at references
   change readVec 1 readName sparseTail = _ at nameRecords
   change readVec 1 readLevel nameTail = _ at levelRecords

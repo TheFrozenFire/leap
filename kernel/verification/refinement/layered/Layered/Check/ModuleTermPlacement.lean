@@ -1,4 +1,6 @@
 import Layered.Check.ModulePayloadReads
+import Layered.Check.ModuleTableWrites
+import Layered.Check.Instantiate
 import Layered.Check.ModuleRuleFuel
 import Layered.Session.Spelling
 
@@ -80,6 +82,17 @@ private theorem mapped_level_args {level : Nat → Nat}
         (ih later tail (fun _ found => old _ (List.mem_cons_of_mem _ found))
           (fun _ found => new _ (List.mem_cons_of_mem _ found)))
 
+private theorem word_values_injective {left right : List U32}
+    (same : left.map UScalar.val = right.map UScalar.val) : left = right := by
+  induction left generalizing right with
+  | nil => cases right <;> simp_all
+  | cons word rest ih =>
+    cases right with
+    | nil => simp at same
+    | cons selected tail =>
+      obtain ⟨head, following⟩ := List.cons.inj (by simpa only [List.map_cons] using same)
+      rw [UScalar.eq_of_val_eq head, ih following]
+
 /-- The two readings of one term record have relocated node fields when their
 qualified operands resolve to the corresponding handles at the reading sites. -/
 theorem term_node_placed {ρ : Leap.ModuleTheory.Reloc}
@@ -124,17 +137,7 @@ theorem term_node_placed {ρ : Leap.ModuleTheory.Reloc}
   case natLit.Nat.Nat =>
     obtain ⟨left, words, leftAt⟩ := sAt
     obtain ⟨right, words', rightAt⟩ := tAt
-    have same : left.val = right.val := by
-      have alike := words.symm.trans words'
-      generalize left.val = xs, right.val = ys at alike ⊢
-      induction xs generalizing ys with
-      | nil => cases ys <;> simp_all
-      | cons x xs ih =>
-        cases ys with
-        | nil => simp at alike
-        | cons y ys =>
-          obtain ⟨head, tail⟩ := List.cons.inj (by simpa only [List.map_cons] using alike)
-          rw [UScalar.eq_of_val_eq head, ih ys tail]
+    have same : left.val = right.val := word_values_injective (words.symm.trans words')
     have vec : left = right := by
       apply alloc.vec.Vec.ext
       exact same
@@ -146,6 +149,110 @@ theorem term_node_placed {ρ : Leap.ModuleTheory.Reloc}
     have same := Layered.Session.strToUTF8_inj fromText toText
     have value := Result.ok_injective (leftAt.symm.trans (same.symm ▸ rightAt))
     exact congrArg Leap.SessionTheory.NodeView.strLit value.symm
+
+private theorem ArgumentWrites.placed {level : Nat → Nat}
+    {before after : Encoder} {args : List U32} {refs : List Row}
+    {target : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+    (writes : ArgumentWrites before args refs after)
+    (placed : ∀ (encoder after : Encoder) (source : U32) row ref key flag, encoder.level source = Result.ok (.Ok row, after) →
+      wireRow row = wireRow ref → LevelRowAt target imports ref key flag → key.val = level source.val)
+    {ops : List LevelOperand} (matched : refs.map wireRow = ops.map (wireRow ∘ Prod.fst))
+    (read : ∀ op ∈ ops, LevelRowAt target imports op.1 op.2.1 op.2.2) :
+    ops.map (fun op => op.2.1.val) = args.map (fun arg => level arg.val) := by
+  induction writes generalizing ops with
+  | nil => cases ops <;> simp_all
+  | cons encoded _ _ ih =>
+    cases ops with
+    | nil => simp at matched
+    | cons op rest =>
+      obtain ⟨head, tail⟩ := List.cons.inj (by simpa only [List.map_cons] using matched)
+      have found := placed _ _ _ _ _ _ _ encoded head (read op (by simp))
+      simp only [List.map_cons, found]
+      exact congrArg (List.cons _) (ih tail (fun _ member => read _ (List.mem_cons_of_mem _ member)))
+
+/-- A writer's term key carries the actual memo indices of its children. The
+receiver's reading of that key relocates the original node when the selected
+writer and reader operands agree through the placement. -/
+theorem written_term_node_placed {ρ : Leap.ModuleTheory.Reloc}
+    {before after : Encoder} {target : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows}
+    (terms : ∀ source index key, lookupTermId before source = Result.ok index →
+      TermRowOperand target imports .Terms (wireRow (ownRow index)) key → key.val = ρ.node source.val)
+    (decls : ∀ source row encoded key, before.declaration source = Result.ok (.Ok row, encoded) →
+      TermRowOperand target imports .Declarations (wireRow row) key → key.val = ρ.decl source.val)
+    (levels : ∀ (encoder after : Encoder) (source : U32) row ref key flag, encoder.level source = Result.ok (.Ok row, after) →
+      wireRow row = wireRow ref → LevelRowAt target imports ref key flag → key.val = ρ.level source.val)
+    {record : TermRec} {s key t : expr_ast.Node}
+    (keyed : TermKeyFields before s key) (written : TermRecordWritten before after key record)
+    (read : TermNodeAt target imports record t) :
+    Layered.Terms.physicalNodeV t = Leap.ModuleTheory.NodeView.reloc ρ (Layered.Terms.physicalNodeV s) := by
+  have placeChild (source index resolved : U32) (ref : WireRow)
+      (memo : lookupTermId before source = Result.ok index) (same : ref = wireRow (ownRow index))
+      (operand : TermRowOperand target imports .Terms ref resolved) : resolved.val = ρ.node source.val :=
+    terms source index resolved memo (same ▸ operand)
+  cases record <;> cases key
+  all_goals first
+    | exact written.elim
+    | simp only [TermRecordWritten] at written
+  all_goals cases s
+  all_goals first
+    | exact keyed.elim
+    | simp only [TermKeyFields, reduceCtorEq] at keyed
+  all_goals cases t
+  all_goals first
+    | exact read.elim
+    | simp only [TermNodeAt] at read
+  all_goals simp only [Layered.Terms.physicalNodeV, Layered.Session.nodeV, Leap.ModuleTheory.NodeView.reloc]
+  case bound.Bound.Bound.Bound =>
+    injection keyed with same
+    rw [← read, written, same]
+  case sort.Sort.Sort.Sort =>
+    obtain ⟨row, _, writtenRef, selected⟩ := written
+    obtain ⟨ref, flag, readRef, resolved⟩ := read
+    injection keyed with same
+    rw [same, levels _ _ _ _ _ _ _ selected (writtenRef.trans readRef.symm) resolved]
+  case const.Const.Const.Const =>
+    obtain ⟨row, encoded, tag, headEnd, countEnd, args, refs, headRef, levelRefs, selected,
+      _, _, asSlice, _, argumentWrites⟩ := written
+    obtain ⟨readHead, values, ops, readRefs, valuesAt, resolved, interned⟩ := read
+    injection keyed with sameHead sameArgs
+    have headAt := decls _ _ _ _ selected (headRef.symm ▸ readHead)
+    have argsAt := argumentWrites.placed levels (levelRefs.trans readRefs) resolved
+    have argsEq := Layered.Check.universe_args_slice asSlice
+    rw [sameHead, sameArgs, headAt, universe_args_handles interned, ← argsEq]
+    simp only [alloc.vec.Vec.deref, Slice.from_val, valuesAt, List.map_map, Function.comp_def]
+    rw [argsAt]
+  case app.App.App.App | lam.Lam.Lam.Lam | pi.Pi.Pi.Pi =>
+    have left := placeChild _ _ _ _ keyed.1 written.1 read.1
+    have right := placeChild _ _ _ _ keyed.2 written.2 read.2
+    rw [left, right]
+  case letE.Let.Let.Let =>
+    have ty := placeChild _ _ _ _ keyed.1 written.1 read.1
+    have value := placeChild _ _ _ _ keyed.2.1 written.2.1 read.2.1
+    have body := placeChild _ _ _ _ keyed.2.2 written.2.2 read.2.2
+    rw [ty, value, body]
+  case proj.Proj.Proj.Proj =>
+    obtain ⟨row, _, ownerAt, fieldAt, subjectAt, selected⟩ := written
+    have parent := decls _ _ _ _ selected (ownerAt.symm ▸ read.1)
+    have subject := placeChild _ _ _ _ keyed.2.2 subjectAt read.2.2
+    rw [keyed.1, keyed.2.1, parent, ← read.2.1, fieldAt, subject]
+  case natLit.Nat.Nat.Nat =>
+    obtain ⟨limbs, words, made⟩ := read
+    have digits := word_values_injective (words.symm.trans written)
+    injection keyed with same
+    rw [num_bigint.biguint.BigUint.new_spec, digits, num_bigint.biguint.BigUint.digitsValue_digits] at made
+    have value := congrArg num_bigint.biguint.BigUint.val (Result.ok_injective made)
+    exact congrArg Leap.SessionTheory.NodeView.natLit
+      (value.symm.trans (congrArg num_bigint.biguint.BigUint.val same.symm))
+  case strLit.Str.Str.Str =>
+    obtain ⟨sourceText, sourceView, sourceUtf8⟩ := written
+    obtain ⟨targetText, targetUtf8, made⟩ := read
+    have sourceWritten := Layered.Session.strToUTF8_of_bytes (Layered.Session.bv_strOfString sourceView)
+    have targetRead := Layered.Session.strToUTF8_of_bytes (Layered.Session.bv_stringOfStr made)
+    have value := Option.some.inj (targetRead.symm.trans
+      (targetUtf8.trans (sourceUtf8.symm.trans sourceWritten)))
+    injection keyed with same
+    exact congrArg Leap.SessionTheory.NodeView.strLit (value.trans same.symm)
 
 /-- The selected term uses the exact prefix of previously read term indices.
 The name, universe and declaration tables are already fixed at that bind. -/
@@ -192,7 +299,7 @@ theorem ReaderBinds.term_at {H : Type} {inst : parse.artifact.SectionHasher H}
       reads readTerm (remainingBytes start) record (remainingBytes finish) ∧
       TermNodeAt atRows call.replay.imported.deref record fields ∧
       scope_backend.Storage.construct_artifact receiver.t.scope fields poly = Result.ok (some key, scope) := by
-  obtain ⟨observed, read, _, terms, _, _, termsEq, handles, trace⟩ := call.decoded_section
+  obtain ⟨observed, read, _, terms, _, _, termsEq, handles, trace, _⟩ := call.decoded_section
   have same := Option.some.inj (decoded.symm.trans read)
   rw [same, termsEq, List.getElem?_map] at selected
   obtain ⟨⟨field, key⟩, indexed, fieldEq⟩ := Option.map_eq_some_iff.mp selected

@@ -978,9 +978,10 @@ theorem ReaderBinds.directory_prefix {H : Type} {inst : parse.artifact.SectionHa
         pure ({ hd with sparse }, names, levels, blocks))
         (bytes.val.map fun b => UInt8.ofNat b.val) (manifest, names, levels, blocks)
         (remainingBytes call.replay.dirTail) ∧
-      blocks.map (fun b => b.members.length) = call.replay.directory.sizes.val.map UScalar.val := by
+      blocks.map (fun b => b.members.length) = call.replay.directory.sizes.val.map UScalar.val ∧
+      StructuralReadsAt call.replay.initialRows call.replay.tables call.replay.imported.deref names levels := by
   obtain ⟨manifest, _, manifestRead, _, _, provenance, _⟩ := call.manifest_fields
-  obtain ⟨names, levels, _, namesRead, levelsRead⟩ := read_tables_decoded call.replay.readTables
+  obtain ⟨names, levels, _, namesRead, levelsRead, structural⟩ := read_tables_decoded call.replay.readTables
   obtain ⟨layout, directoryRead, _, aligned, columns, _, _⟩ := directory_placement call.replay.readDirectory
   let blocks := layout.map DirectoryBlockRead.record
   have counts : blocks.map (fun b => b.members.length) = call.replay.directory.sizes.val.map UScalar.val := by
@@ -988,7 +989,7 @@ theorem ReaderBinds.directory_prefix {H : Type} {inst : parse.artifact.SectionHa
     simp only [emptyDirectory, alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append,
       List.map_map, DirectoryBlockRead.record, Function.comp_def, blocks]
     exact List.map_congr_left (fun b present => (aligned b present).1)
-  refine ⟨manifest, names, levels, blocks, provenance, ?_, counts⟩
+  refine ⟨manifest, names, levels, blocks, provenance, ?_, counts, structural⟩
   let input := bytes.val.map fun b => UInt8.ofNat b.val
   have inputAt : bytes.val.map (fun b => UInt8.ofNat b.val) = input := rfl
   simp only [reads, Bind.bind, StateT.bind, Pure.pure, StateT.pure, inputAt] at manifestRead ⊢

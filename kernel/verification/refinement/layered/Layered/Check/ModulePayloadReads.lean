@@ -513,15 +513,17 @@ theorem ReaderBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
         call.rows.terms.val = call.replay.dirRows.terms.val ++ terms.map Prod.snd ∧
         TermRowsRead call.replay.imported.deref call.replay.afterDir start call.replay.dirRows
           (alloc.vec.Vec.new parse.artifact.arena.Needs) base terms call.replay.afterTerms call.replay.termsTail
-          call.rows call.replay.needs call.replay.literals := by
-  obtain ⟨manifest, names, levels, blocks, terms, base, start, tagAt, preamble, counts, termsAt, handles, trace⟩ :=
+          call.rows call.replay.needs call.replay.literals ∧
+        StructuralReadsAt call.replay.initialRows call.replay.tables call.replay.imported.deref
+          records.names records.levels := by
+  obtain ⟨manifest, names, levels, blocks, terms, base, start, tagAt, preamble, counts, termsAt, handles, trace, structural⟩ :=
     call.term_prefix
   obtain ⟨pairs, len, payloadAt⟩ := call.payload_decoded
   have payloadLen : (blocks.map (fun b => b.members.length)).sum = pairs.length :=
     (congrArg List.sum counts).trans len.symm
   let input := bytes.val.map (fun b => UInt8.ofNat b.val)
   refine ⟨⟨manifest, names, levels, blocks, terms.map Prod.fst, pairs.map Prod.fst⟩,
-    ?_, tagAt, terms, base, start, rfl, handles, trace⟩
+    ?_, tagAt, terms, base, start, rfl, handles, trace, structural⟩
   change decodeSection input = _
   change reads _ input _ _ at preamble
   simp only [reads, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at preamble

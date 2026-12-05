@@ -162,22 +162,22 @@ theorem LevelWriteSteps.decoded {before after : Encoder} (writes : LevelWriteSte
     refine ⟨source :: sources, ?_, TableOutput.cons rfl decoded rest⟩
     rw [order, appended, fields.level_rows, List.append_assoc, List.singleton_append]
 
-private theorem ArgumentWrites.decoded {before after : Encoder} {args : List U32}
-    (writes : ArgumentWrites before args after) :
-    ∃ (bytes : WireBytes) (refs : List WireRow),
+private theorem ArgumentWrites.decoded {before after : Encoder} {args : List U32} {refs : List Row}
+    (writes : ArgumentWrites before args refs after) :
+    ∃ bytes : WireBytes,
       writerBytes after.terms = writerBytes before.terms ++ bytes ∧ bytes.length = 8 * args.length ∧
-      ∀ tail, reads (readMany args.length readRow) (bytes ++ tail) refs tail := by
+      ∀ tail, reads (readMany args.length readRow) (bytes ++ tail) (refs.map wireRow) tail := by
   induction writes with
-  | nil => exact ⟨[], [], by simp, rfl, fun _ => rfl⟩
-  | @cons before source rest encoded row wrote final level reference _ ih =>
+  | nil => exact ⟨[], by simp, rfl, fun _ => rfl⟩
+  | @cons before source rest encoded row wrote refs final level reference _ ih =>
     obtain ⟨levels, _, _⟩ := level_write_steps level
     obtain ⟨first, firstAt, firstRead⟩ := row_output reference
-    obtain ⟨suffix, refs, appended, width, readRest⟩ := ih
+    obtain ⟨suffix, appended, width, readRest⟩ := ih
     have firstWidth : first.length = 8 := by
       have eq := congrArg List.length firstAt
       simp [writerBytes, write_row_bytes reference] at eq
       omega
-    refine ⟨first ++ suffix, wireRow row :: refs, ?_, ?_, ?_⟩
+    refine ⟨first ++ suffix, ?_, ?_, ?_⟩
     · rw [appended]
       change writerBytes wrote ++ suffix = _
       rw [firstAt, levels.term_frame.2.1, List.append_assoc]
@@ -187,11 +187,11 @@ private theorem ArgumentWrites.decoded {before after : Encoder} {args : List U32
       have head := firstRead (suffix ++ tail)
       have rest := readRest tail
       simp only [reads] at head rest
-      simp only [reads, readMany, List.length_cons, Bind.bind, StateT.bind, List.append_assoc,
+      simp only [reads, readMany, List.length_cons, List.map_cons, Bind.bind, StateT.bind, List.append_assoc,
         head, rest, Option.bind_some, Pure.pure, StateT.pure]
 
-private theorem ArgumentWrites.frame {before after : Encoder} {args : List U32}
-    (writes : ArgumentWrites before args after) :
+private theorem ArgumentWrites.frame {before after : Encoder} {args : List U32} {refs : List Row}
+    (writes : ArgumentWrites before args refs after) :
     after.input = before.input ∧ after.rows.terms = before.rows.terms ∧ after.addresses = before.addresses := by
   induction writes with
   | nil => exact ⟨rfl, rfl, rfl⟩
@@ -207,28 +207,55 @@ private theorem literal_support_section {before after : Encoder} {isString : Boo
   simp only [mode, core.option.Option.is_none] at call
   exact (congrArg Prod.snd (Result.ok_injective call)).symm
 
+/-- The emitted term record retains the exact key fields and the row indices
+assigned by the writer at the corresponding operand calls. -/
+def TermRecordWritten (before after : Encoder) : Node → TermRec → Prop
+  | .Bound index, .bound value => value = index.val
+  | .Sort level, .sort operand => ∃ row encoded,
+      wireRow row = operand ∧ before.level level = ok (.Ok row, encoded)
+  | .Const head levels, .const operand operands => ∃ row encoded tag headEnd countEnd args refs,
+      wireRow row = operand ∧ refs.map wireRow = operands ∧
+      before.declaration head = ok (.Ok row, encoded) ∧
+      encoded.terms.byte 2#u8 = ok tag ∧ tag.row row = ok headEnd ∧
+      expr_ast.universe_args.UniverseArgs.as_slice levels = ok args ∧
+      headEnd.count (Slice.len args) = ok (.Ok (), countEnd) ∧
+      ArgumentWrites { encoded with terms := countEnd } args.val refs after
+  | .App left right, .app a b | .Lam left right, .lam a b | .Pi left right, .pi a b =>
+      a = wireRow (ownRow left) ∧ b = wireRow (ownRow right)
+  | .Let ty value body, .letE t v b =>
+      t = wireRow (ownRow ty) ∧ v = wireRow (ownRow value) ∧ b = wireRow (ownRow body)
+  | .Proj parent field child, .proj owner i subject => ∃ row encoded,
+      wireRow row = owner ∧ i = field.val ∧ subject = wireRow (ownRow child) ∧
+      before.declaration parent = ok (.Ok row, encoded)
+  | .Nat value, .natLit words =>
+      words = (num_bigint.biguint.BigUint.digits value.val).map UScalar.val
+  | .Str value, .strLit text => ∃ string,
+      alloc.string.String.as_str (alloc.sync.Arc.deref value) = ok string ∧
+      Leap.EndStatement.strToUTF8? string = some text
+  | _, _ => False
+
 theorem TermFieldWrites.decoded {before after : Encoder} {node : Node}
     (fields : TermFieldWrites before node after) (mode : before.addresses = none)
     (utf8 : ∀ value string, node = .Str value →
       alloc.string.String.as_str (alloc.sync.Arc.deref value) = ok string →
       ∃ s, Leap.EndStatement.strToUTF8? string = some s) :
-    ∃ row : TermRec, FieldOutput before.terms after.terms readTerm row := by
+    ∃ row : TermRec, TermRecordWritten before after node row ∧ FieldOutput before.terms after.terms readTerm row := by
   cases fields with
   | @bound index tag final tagAt indexAt =>
-    refine ⟨.bound index.val, ?_⟩
+    refine ⟨.bound index.val, rfl, ?_⟩
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
     apply FieldOutput.bind (word_output indexAt)
     exact FieldOutput.pure _
   | @sort level encoded row tag final levelAt tagAt refAt =>
     obtain ⟨levels, _, _⟩ := level_write_steps levelAt
-    refine ⟨.sort (wireRow row), ?_⟩
+    refine ⟨.sort (wireRow row), ⟨row, encoded, rfl, levelAt⟩, ?_⟩
     rw [← levels.term_frame.2.1]
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
     apply FieldOutput.bind (row_output refAt)
     exact FieldOutput.pure _
-  | @const head levels encoded row tag headEnd countStart countEnd args final
+  | @const head levels encoded row tag headEnd countStart countEnd args refs final
     source tagAt refAt countSource countAt arguments wrote =>
     have frame := encoder_section_declaration_frame mode source
     have terms : encoded.terms = before.terms := congrArg (·.terms) frame
@@ -236,12 +263,14 @@ theorem TermFieldWrites.decoded {before after : Encoder} {node : Node}
       change expr_ast.universe_args.UniverseArgs.as_slice levels = ok countStart at countSource
       exact Result.ok_injective (countSource.symm.trans arguments)
     subst countStart
-    obtain ⟨bytes, refs, appended, width, readArgs⟩ := wrote.decoded
-    have argsOutput : FieldOutput headEnd after.terms (readVec 8 readRow) refs :=
+    obtain ⟨bytes, appended, width, readArgs⟩ := wrote.decoded
+    have argsOutput : FieldOutput headEnd after.terms (readVec 8 readRow) (refs.map wireRow) :=
       counted_output (field := fun n => readMany n readRow) (emitted := bytes) (by decide) countAt
         (by simp only [Slice.len_val, Slice.length, width, Nat.mul_comm, Nat.le_refl]) appended
         (by simpa only [Slice.len_val] using readArgs)
-    refine ⟨.const (wireRow row) refs, ?_⟩
+    refine ⟨.const (wireRow row) (refs.map wireRow),
+      ⟨row, encoded, tag, headEnd, countEnd, args, refs, rfl, rfl, source, tagAt, refAt,
+        arguments, countAt, wrote⟩, ?_⟩
     rw [← terms]
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
@@ -249,28 +278,28 @@ theorem TermFieldWrites.decoded {before after : Encoder} {node : Node}
     apply FieldOutput.bind argsOutput
     exact FieldOutput.pure _
   | @app left right tag middle final tagAt leftAt rightAt =>
-    refine ⟨.app (wireRow (ownRow left)) (wireRow (ownRow right)), ?_⟩
+    refine ⟨.app (wireRow (ownRow left)) (wireRow (ownRow right)), ⟨rfl, rfl⟩, ?_⟩
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
     apply FieldOutput.bind (row_output leftAt)
     apply FieldOutput.bind (row_output rightAt)
     exact FieldOutput.pure _
   | @lam left right tag middle final tagAt leftAt rightAt =>
-    refine ⟨.lam (wireRow (ownRow left)) (wireRow (ownRow right)), ?_⟩
+    refine ⟨.lam (wireRow (ownRow left)) (wireRow (ownRow right)), ⟨rfl, rfl⟩, ?_⟩
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
     apply FieldOutput.bind (row_output leftAt)
     apply FieldOutput.bind (row_output rightAt)
     exact FieldOutput.pure _
   | @pi left right tag middle final tagAt leftAt rightAt =>
-    refine ⟨.pi (wireRow (ownRow left)) (wireRow (ownRow right)), ?_⟩
+    refine ⟨.pi (wireRow (ownRow left)) (wireRow (ownRow right)), ⟨rfl, rfl⟩, ?_⟩
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
     apply FieldOutput.bind (row_output leftAt)
     apply FieldOutput.bind (row_output rightAt)
     exact FieldOutput.pure _
   | @letE ty val body tag typeEnd valueEnd final tagAt typeAt valueAt bodyAt =>
-    refine ⟨.letE (wireRow (ownRow ty)) (wireRow (ownRow val)) (wireRow (ownRow body)), ?_⟩
+    refine ⟨.letE (wireRow (ownRow ty)) (wireRow (ownRow val)) (wireRow (ownRow body)), ⟨rfl, rfl, rfl⟩, ?_⟩
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
     apply FieldOutput.bind (row_output typeAt)
@@ -280,7 +309,8 @@ theorem TermFieldWrites.decoded {before after : Encoder} {node : Node}
   | @proj parent field child row encoded tag parentEnd fieldEnd final source tagAt parentAt fieldAt childAt =>
     have terms : encoded.terms = before.terms :=
       congrArg (·.terms) (encoder_section_declaration_frame mode source)
-    refine ⟨.proj (wireRow row) field.val (wireRow (ownRow child)), ?_⟩
+    refine ⟨.proj (wireRow row) field.val (wireRow (ownRow child)),
+      ⟨row, encoded, rfl, rfl, rfl, source⟩, ?_⟩
     rw [← terms]
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
@@ -289,9 +319,9 @@ theorem TermFieldWrites.decoded {before after : Encoder} {node : Node}
     apply FieldOutput.bind (row_output childAt)
     exact FieldOutput.pure _
   | @nat value supported tag final support tagAt number =>
-    obtain ⟨words, _, wordOutput⟩ := write_nat_decoded number
+    obtain ⟨words, wordsAt, wordOutput⟩ := write_nat_decoded number
     cases literal_support_section mode support
-    refine ⟨.natLit (words.map UScalar.val), ?_⟩
+    refine ⟨.natLit (words.map UScalar.val), congrArg (List.map UScalar.val) wordsAt, ?_⟩
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
     apply FieldOutput.bind wordOutput
@@ -301,7 +331,7 @@ theorem TermFieldWrites.decoded {before after : Encoder} {node : Node}
     simp only [core.str.Str.as_bytes] at bytesAt
     cases Result.ok_injective bytesAt
     cases literal_support_section mode support
-    refine ⟨.strLit text, ?_⟩
+    refine ⟨.strLit text, ⟨string, textAt, encoding⟩, ?_⟩
     unfold readTerm
     apply FieldOutput.bind (byte_output tagAt)
     apply FieldOutput.bind (text_output written encoding)
@@ -352,24 +382,83 @@ private theorem term_text_at {before : Encoder} {source : U32} {node key : Node}
   cases node <;> simp only [TermKeyFields] at keyed
   all_goals first | contradiction | exact utf8 source value string (keyed ▸ actual) textAt
 
-/-- Key reuse consumes no term bytes, and a new key adds exactly the record at
-the selected index of its accompanying source handle. -/
+/-- The selected source cell and its memoized term key at the encoder bind
+for one independently decoded term record. -/
+def TermSourceAt (input : parse.Input) (source : U32) (record : TermRec) : Prop :=
+  ∃ (before written : Encoder) (node key : Node),
+    before.input = input ∧ termNode before source = ok node ∧
+    TermKeyFields before node key ∧ TermRecordWritten before written key record
+
+/-- An emitted suffix keeps its source handles and the corresponding term
+records in the same order. -/
+def TermTableGrowth (before after : Encoder) : Prop :=
+  ∃ (sources : List U32) (records : List TermRec) (bytes : WireBytes),
+    after.rows.terms.val = before.rows.terms.val ++ sources ∧
+    writerBytes after.terms = writerBytes before.terms ++ bytes ∧ sources.length ≤ bytes.length ∧
+    List.Forall₂ (TermSourceAt before.input) sources records ∧
+    ∀ tail, reads (readMany sources.length readTerm) (bytes ++ tail) records tail
+
+private theorem TermTableGrowth.of_eq {before after : Encoder}
+    (rows : after.rows.terms.val = before.rows.terms.val) (bytes : after.terms = before.terms) :
+    TermTableGrowth before after :=
+  ⟨[], [], [], by simp [rows], by simp [bytes], Nat.zero_le _, .nil, fun _ => rfl⟩
+
+private theorem TermTableGrowth.trans {before middle after : Encoder}
+    (first : TermTableGrowth before middle) (rest : TermTableGrowth middle after)
+    (same : middle.input = before.input) : TermTableGrowth before after := by
+  obtain ⟨prefixRows, prefixTerms, prefixBytes, rowAt, byteAt, prefWidth, prefFields, readPrefix⟩ := first
+  obtain ⟨suffixRows, suffixTerms, suffixBytes, rows, bytes, suffWidth, suffix, readSuffix⟩ := rest
+  rw [same] at suffix
+  have matched : List.Forall₂ (TermSourceAt before.input) (prefixRows ++ suffixRows)
+      (prefixTerms ++ suffixTerms) := by
+    clear rowAt prefWidth readPrefix
+    induction prefFields with
+    | nil => exact suffix
+    | cons goes _ ih => exact .cons goes ih
+  refine ⟨prefixRows ++ suffixRows, prefixTerms ++ suffixTerms, prefixBytes ++ suffixBytes,
+    by rw [rows, rowAt, List.append_assoc], by rw [bytes, byteAt, List.append_assoc], ?_,
+    matched, ?_⟩
+  · simpa only [List.length_append] using Nat.add_le_add prefWidth suffWidth
+  · intro tail
+    simpa only [List.length_append, List.append_assoc] using
+      readMany_append_of_reads (readPrefix (suffixBytes ++ tail)) (readSuffix tail)
+
+/-- Key reuse leaves the emitted term records alone. A new key adds the
+record at the selected index with its actual source cell and key computation. -/
 theorem TermKeySteps.decoded {before after : Encoder} (writes : TermKeySteps before after)
-    (mode : before.addresses = none) (utf8 : TermTextsDecode before) :
-    ∃ sources : List U32, after.rows.terms.val = before.rows.terms.val ++ sources ∧
-      TableOutput readTerm sources.length before.terms after.terms := by
+    (mode : before.addresses = none) (utf8 : TermTextsDecode before) : TermTableGrowth before after := by
   induction writes with
-  | nil => exact ⟨[], by simp, .empty _ _⟩
+  | nil => exact .of_eq rfl rfl
   | @cons before written final source node key id previous memo _ actual keyed recorded _ _ ih =>
     cases recorded with
     | reused _ => exact ih mode utf8
     | added _ _ written appended _ =>
       have fields := write_term_fields written
       have frame := fields.frame mode
-      obtain ⟨record, emitted⟩ := fields.decoded mode (term_text_at actual keyed utf8)
-      obtain ⟨sources, order, later⟩ := ih frame.2.2 (utf8.of_input frame.1)
-      refine ⟨source :: sources, ?_, TableOutput.cons rfl emitted later⟩
-      rw [order, appended, frame.2.1, List.append_assoc, List.singleton_append]
+      obtain ⟨record, emittedAt, emitted⟩ := fields.decoded mode (term_text_at actual keyed utf8)
+      obtain ⟨first, firstAt, firstRead⟩ := emitted
+      obtain ⟨sources, records, suffixBytes, order, bytes, width, matching, readRest⟩ :=
+        ih frame.2.2 (utf8.of_input frame.1)
+      have positive : 0 < first.length := by
+        cases first with
+        | nil =>
+          have impossible := firstRead []
+          simp only [reads, List.nil_append, show readTerm [] = none by rfl] at impossible
+          cases impossible
+        | cons => simp
+      refine ⟨source :: sources, record :: records, first ++ suffixBytes, ?_, ?_, ?_, ?_, ?_⟩
+      · rw [order, appended, frame.2.1, List.append_assoc, List.singleton_append]
+      · rw [bytes, firstAt, List.append_assoc]
+      · simp only [List.length_cons, List.length_append]
+        omega
+      · exact .cons ⟨before, _, node, key, rfl, actual, keyed, emittedAt⟩
+          (by simpa only [frame.1] using matching)
+      · intro tail
+        have head := firstRead (suffixBytes ++ tail)
+        have rest := readRest tail
+        simp only [reads] at head rest
+        simp only [reads, readMany, List.length_cons, Bind.bind, StateT.bind, List.append_assoc,
+          head, rest, Option.bind_some, Pure.pure, StateT.pure]
 
 /-- A table extension appends the source vector and the corresponding decoded records. -/
 def TableGrowth {α : Type} (read : Leap.EndStatement.ModuleWire.Field α)
@@ -416,8 +505,8 @@ private theorem LevelWriteSteps.name_growth {before after : Encoder} (writes : L
     obtain ⟨first, input⟩ := field.name_growth utf8
     exact TableGrowth.trans first (ih (by rwa [input]))
 
-private theorem ArgumentWrites.name_level_growth {before after : Encoder} {args : List U32}
-    (writes : ArgumentWrites before args after) (utf8 : NameTextsDecode before.input.env) :
+private theorem ArgumentWrites.name_level_growth {before after : Encoder} {args : List U32} {refs : List Row}
+    (writes : ArgumentWrites before args refs after) (utf8 : NameTextsDecode before.input.env) :
     NameGrowth before after ∧ LevelGrowth before after := by
   induction writes with
   | nil => exact ⟨TableGrowth.of_eq rfl rfl, TableGrowth.of_eq rfl rfl⟩
@@ -436,7 +525,7 @@ private theorem TermFieldWrites.name_level_growth {before after : Encoder} {node
   | sort called _ _ =>
     obtain ⟨levels, _, _⟩ := level_write_steps called
     exact ⟨levels.name_growth utf8, levels.decoded⟩
-  | @const head levels encoded row tag headEnd countStart countEnd args final
+  | @const head levels encoded row tag headEnd countStart countEnd args refs final
     called _ _ _ _ _ wrote =>
     have frame := encoder_section_declaration_frame mode called
     have same := congrArg (·.input) frame
@@ -476,17 +565,17 @@ private theorem TermKeySteps.name_level_growth {before after : Encoder}
 def EncoderTableGrowth (before after : Encoder) : Prop :=
   after.input = before.input ∧ after.addresses = none ∧
   NameGrowth before after ∧ LevelGrowth before after ∧
-  TableGrowth readTerm before.rows.terms.val after.rows.terms.val before.terms after.terms
+  TermTableGrowth before after
 
 theorem EncoderTableGrowth.refl {encoder : Encoder} (mode : encoder.addresses = none) :
     EncoderTableGrowth encoder encoder :=
-  ⟨rfl, mode, TableGrowth.of_eq rfl rfl, TableGrowth.of_eq rfl rfl, TableGrowth.of_eq rfl rfl⟩
+  ⟨rfl, mode, TableGrowth.of_eq rfl rfl, TableGrowth.of_eq rfl rfl, TermTableGrowth.of_eq rfl rfl⟩
 
 theorem EncoderTableGrowth.trans {before middle after : Encoder}
     (first : EncoderTableGrowth before middle) (rest : EncoderTableGrowth middle after) :
     EncoderTableGrowth before after :=
   ⟨rest.1.trans first.1, rest.2.1, first.2.2.1.trans rest.2.2.1,
-    first.2.2.2.1.trans rest.2.2.2.1, first.2.2.2.2.trans rest.2.2.2.2⟩
+    first.2.2.2.1.trans rest.2.2.2.1, first.2.2.2.2.trans rest.2.2.2.2 first.1⟩
 
 def EncoderTextsDecode (encoder : Encoder) : Prop :=
   NameTextsDecode encoder.input.env ∧ TermTextsDecode encoder
@@ -503,7 +592,7 @@ theorem name_table_growth {before after : Encoder} {source : U32} {row : Row}
   obtain ⟨input, terms, termRows, _, _, levels, address⟩ := steps.term_frame
   exact ⟨input, address.trans mode, steps.decoded utf8.1,
     TableGrowth.of_eq (congrArg alloc.vec.Vec.val steps.level_frame.1) levels,
-    TableGrowth.of_eq (congrArg alloc.vec.Vec.val termRows) terms⟩
+    TermTableGrowth.of_eq (congrArg alloc.vec.Vec.val termRows) terms⟩
 
 theorem level_table_growth {before after : Encoder} {source : U32} {row : Row}
     (mode : before.addresses = none) (utf8 : EncoderTextsDecode before)
@@ -511,7 +600,7 @@ theorem level_table_growth {before after : Encoder} {source : U32} {row : Row}
   obtain ⟨steps, _, _⟩ := level_write_steps call
   obtain ⟨input, terms, termRows, address⟩ := steps.term_frame
   exact ⟨input, address.trans mode, steps.name_growth utf8.1, steps.decoded,
-    TableGrowth.of_eq (congrArg alloc.vec.Vec.val termRows) terms⟩
+    TermTableGrowth.of_eq (congrArg alloc.vec.Vec.val termRows) terms⟩
 
 theorem term_table_growth {before after : Encoder} {source : U32} {row : Row}
     (mode : before.addresses = none) (utf8 : EncoderTextsDecode before)
@@ -527,6 +616,6 @@ theorem declaration_table_growth {before after : Encoder} {source : U32} {row : 
   exact ⟨congrArg (·.input) frame, (congrArg (·.addresses) frame).trans mode,
     TableGrowth.of_eq (congrArg (·.rows.names.val) frame) (congrArg (·.names) frame),
     TableGrowth.of_eq (congrArg (·.rows.levels.val) frame) (congrArg (·.levels) frame),
-    TableGrowth.of_eq (congrArg (·.rows.terms.val) frame) (congrArg (·.terms) frame)⟩
+    TermTableGrowth.of_eq (congrArg (·.rows.terms.val) frame) (congrArg (·.terms) frame)⟩
 
 end Layered.Check.ModuleCodec

@@ -481,10 +481,11 @@ theorem ReaderBinds.term_prefix {H : Type} {inst : parse.artifact.SectionHasher 
       call.rows.terms.val = call.replay.dirRows.terms.val ++ terms.map Prod.snd ∧
       TermRowsRead call.replay.imported.deref call.replay.afterDir start call.replay.dirRows
         (alloc.vec.Vec.new Needs) base terms call.replay.afterTerms call.replay.termsTail
-        call.rows call.replay.needs call.replay.literals := by
-  obtain ⟨manifest, names, levels, directory, prov, prefixRead, counts⟩ := call.directory_prefix
+        call.rows call.replay.needs call.replay.literals ∧
+      StructuralReadsAt call.replay.initialRows call.replay.tables call.replay.imported.deref names levels := by
+  obtain ⟨manifest, names, levels, directory, prov, prefixRead, counts, structural⟩ := call.directory_prefix
   obtain ⟨terms, base, start, read, handles, trace⟩ := read_terms_decoded call.replay.readTerms
-  exact ⟨manifest, names, levels, directory, terms, base, start, prov, prefixRead, counts, read, handles, trace⟩
+  exact ⟨manifest, names, levels, directory, terms, base, start, prov, prefixRead, counts, read, handles, trace, structural⟩
 
 private theorem ReadNameFields.decl_frame {rows imported input tag start appended id tail}
     (fields : ReadNameFields rows imported input tag start appended id tail) :
