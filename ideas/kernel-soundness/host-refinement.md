@@ -1,5 +1,9 @@
 # From deployed calls to the returned graph
 
+**Signed by the Astra reviewer and the Fable reviewer.**
+
+2026-12-05 — These signatures cover the host execution graph and the session worker amendment, extraction and executable inventories, checkpoint identity, delivered worker outcomes, native arithmetic and its verifier frame, and the two returning witnesses. The reference extraction is Rust `574a24aeff` at proof image `c3abae55a7`. The mutable cancellation poll and its regenerated image supply the implementation pin for the affected equations. The operational interpreter and its two adequacy theorems follow the consuming equations and witnesses.
+
 Use the [host interface](host-interface.md) with the Rust bodies at `574a24aeff`. The construction below supplies host and extraction inputs to the signed [session refinement](session-refinement.md) and [module refinement](module-refinement.md). The [native refinement](host-native-refinement.md) supplies the verifier frame and concrete transcripts. Give each deployed instance its own generated-image and executable stamps. References to a private intermediate image identify a proof to transport, with its source and target definitions compared before reuse.
 
 ## Interpretation at an invocation

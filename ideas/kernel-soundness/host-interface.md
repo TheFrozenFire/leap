@@ -1,5 +1,9 @@
 # The linked kernel and its host
 
+**Signed by the Astra reviewer and the Fable reviewer.**
+
+2026-12-05 — These signatures cover the host execution graph and the session worker amendment, extraction and executable inventories, checkpoint identity, delivered worker outcomes, native arithmetic and its verifier frame, and the two returning witnesses. The reference extraction is Rust `574a24aeff` at proof image `c3abae55a7`. The mutable cancellation poll and its regenerated image supply the implementation pin for the affected equations. The operational interpreter and its two adequacy theorems follow the consuming equations and witnesses.
+
 Milestone 4 connects normally returning executions of a particular deployed kernel to the [session](session-interface.md) and [module](module-interface.md) theorems. Those theorems start at a returned call graph. Here the graph must include the execution of the extracted body, the interpretation of each foreign call at its actual invocation, and the mutations and moves at the public boundary. The two closed returning witnesses use the same interpretation. Semantic obligations about declarations, external sections and query operands remain in the positions fixed by the earlier milestones. The image extension adds operations to this same graph.
 
 ## Build and alphabet
