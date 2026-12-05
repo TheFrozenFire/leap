@@ -262,11 +262,12 @@ levels and abstracted parameters over the parameter locals, and as owner that co
 constructor, named by the old constructor with the container's prefix replaced by `priv a`, has as
 template the old constructor at the same levels and parameters, and as label the old constructor.
 Private recursor `privRec a` maps to the public recursor `pubRec a`. Nothing else is mapped. -/
-def RestoreMapsOK [DecidableEq H] (C : Cells H) (named : List NamedPlacement) (P : List (OpenBinder H))
+def RestoreMapsOK [DecidableEq H] (C : Cells H) (h : Cut H) (P : List (OpenBinder H))
     (registry : List DiscoverAuxEntry) (priv : Nat → Lean.Name)
     (privFam privRec pubRec : Fin registry.length → H)
     (template : H → Option (BlockRaw H)) (recName ownerName ctorLabel : H → Option H) : Prop :=
   let ps := P.map Prod.fst
+  let named := h.named index
   (∀ a, decodeName index C (privFam a) = some (priv a.val) ∧
     ∃ t cname ch, template (privFam a) = some t ∧
       nameAt named (registry[a]).key.containerOcc = some cname ∧
@@ -274,6 +275,14 @@ def RestoreMapsOK [DecidableEq H] (C : Cells H) (named : List NamedPlacement) (P
         ((registry[a]).key.abstractedParams.foldl .app (.const cname (registry[a]).key.rawLevels)) ∧
       ownerName (privFam a) = some ch ∧ decodeName index C ch = some cname) ∧
   (∀ a, recName (privRec a) = some (pubRec a)) ∧
+  (∀ a : Fin registry.length, ∃ pr cname ctors, pr ∈ h.rows index ∧
+    pr.occ = (registry[a]).key.containerOcc ∧ nameAt named (registry[a]).key.containerOcc = some cname ∧
+    (∃ np' ni rec refl nst all res il, pr.row.kind = .former np' ni ctors rec refl nst all res il) ∧
+    ∀ k : Fin ctors.length, ∃ cn n t ch, NameDenotes index pr.cells.key (ctors[k]) cn ∧
+      decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧ template n = some t ∧
+      OpenDecodes index C ps 0 t
+        ((registry[a]).key.abstractedParams.foldl .app (.const cn (registry[a]).key.rawLevels)) ∧
+      ctorLabel n = some ch ∧ decodeName index C ch = some cn) ∧
   (∀ n t, template n = some t → (∃ a, n = privFam a) ∨
     ∃ a : Fin registry.length, ∃ cname cn ch, nameAt named (registry[a]).key.containerOcc = some cname ∧
       decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧
@@ -416,8 +425,12 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   recName : H → Option H
   ownerName : H → Option H
   ctorLabel : H → Option H
-  restoreMaps : RestoreMapsOK index q.after (h.named index) P registry priv privFam privRec pubRec template recName
+  restoreMaps : RestoreMapsOK index q.after h P registry priv privFam privRec pubRec template recName
     ownerName ctorLabel
+  privRec_gen : ∀ a : Fin registry.length,
+    privRec a = (genSorts ⟨types.length + a.val, by simp [memberCount]⟩).recName
+  pubRec_row : ∀ a : Fin registry.length,
+    (q.rows[types.length + ctorCount types + types.length + a.val]?).map Prod.fst = some (pubRec a)
   restored : GeneratedPackage H
   restoredEq : RestoreViews registry.isEmpty genP template recName ownerName ctorLabel
     (GenerateViews genP genSorts blockLevels recLevels recUniverses elim kFlag) = some restored
