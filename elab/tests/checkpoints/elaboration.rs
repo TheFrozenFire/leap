@@ -543,3 +543,44 @@ fn let_rec_do_block_uses_parameters() {
 fn a_mutual_block_under_copied_names_refers_to_its_members_by_their_copies() {
     check_project(&[("CompPoly", include_str!("../fixtures/nested_structural_unsafe_rec.lean"))]);
 }
+
+#[test]
+fn hygienic_structure_helpers_are_named_before_the_macro_scopes() {
+    check_project(&[("Aeneas", include_str!("../fixtures/hygienic_structure_names.lean"))]);
+}
+
+/// A term elaborator that declines after elaborating a subterm takes the subterm's pending instance problem and logged
+/// error with it.
+#[test]
+fn declining_term_elaborator_restores_pending_work() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/term_elab_decline_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/term_elab_decline_consumer.lean")),
+    ]);
+}
+
+/// The syntax the `have`, `let` and `suffices` tactics elaborate has the positions of the quotations that make it: an
+/// error about a placeholder left in a `have`'s value is reported at the tactic.
+#[test]
+fn refine_lift_syntax_has_its_reference_positions() {
+    check_project(&[("CompPoly", include_str!("../fixtures/tactic_refine_lift_positions.lean"))]);
+}
+
+/// A `·` function's expansion rebuilds the nodes it passes through as synthetic: a deprecated syntax inside one is
+/// reported at the macro.
+#[test]
+fn cdot_expansion_nodes_are_synthetic() {
+    check_project(&[("CompPoly", include_str!("../fixtures/cdot_deprecated_syntax.lean"))]);
+}
+
+/// A `Simp.mainCore` run on the state an earlier one returned finds what that one simplified in its cache.
+#[test]
+fn simp_state_carries_its_cache() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_state_cache.lean"))]);
+}
+
+/// `instantiateMVars` visits a shared subterm once at whatever binder depths it occurs.
+#[test]
+fn instantiate_visits_shared_subterms_once() {
+    check_project(&[("CompPoly", include_str!("../fixtures/instantiate_shared_subterms.lean"))]);
+}

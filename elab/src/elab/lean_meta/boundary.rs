@@ -134,7 +134,7 @@ struct SynthesisScope {
 pub(super) struct TermStates {
     /// Active root references `(r, owner, last_state_ptr)`. Tracking `last_state_ptr` per root ref
     /// prevents an untouched outer root from appearing restored after a nested root advances `owner`.
-    roots: Vec<(O, usize, usize)>,
+    roots: Vec<(Obj<StRef<lean::TermState>>, usize, usize)>,
     own: rustc_hash::FxHashMap<usize, TermStateSlot>,
     /// The term state whose list the engine's is: a reference of Lean code's own, 0 for the native caller's.
     pub current: usize,
@@ -146,27 +146,23 @@ impl TermStates {
     pub fn roots(&self) -> usize {
         self.roots.len()
     }
-    fn is_root(&self, r: O) -> bool {
-        self.roots.iter().any(|&(root, _, _)| root == r)
+    fn is_root(&self, r: Ref<'_, StRef<lean::TermState>>) -> bool {
+        self.roots.iter().any(|(root, _, _)| root.borrow().addr() == r.addr())
     }
-    fn root_owner(&self, r: O) -> Option<usize> {
-        self.roots.iter().rev().find_map(|&(root, owner, _)| (root == r).then_some(owner))
+    /// The owner of the term state reference `r`: the root's it was pushed with, else its own.
+    fn owner_of(&self, r: Ref<'_, StRef<lean::TermState>>) -> usize {
+        self.roots.iter().rev().find_map(|(root, owner, _)| (root.borrow().addr() == r.addr()).then_some(*owner)).unwrap_or(r.addr())
     }
-    fn last_of(&self, r: O, owner: usize) -> Option<usize> {
-        self.roots.iter().rev().find_map(|&(root, _, last)| (root == r).then_some(last))
+    fn last_of(&self, r: Ref<'_, StRef<lean::TermState>>, owner: usize) -> Option<usize> {
+        self.roots.iter().rev().find_map(|(root, _, last)| (root.borrow().addr() == r.addr()).then_some(*last))
             .or_else(|| self.own.get(&owner).and_then(|slot| slot.last))
     }
-    fn set_last_of(&mut self, r: O, owner: usize, key: usize) {
-        if let Some(entry) = self.roots.iter_mut().rev().find(|entry| entry.0 == r) {
+    fn set_last_of(&mut self, r: Ref<'_, StRef<lean::TermState>>, owner: usize, key: usize) {
+        if let Some(entry) = self.roots.iter_mut().rev().find(|entry| entry.0.borrow().addr() == r.addr()) {
             entry.2 = key;
         }
         if let Some(slot) = self.own.get_mut(&owner) {
             slot.last = Some(key);
-        }
-    }
-    fn drop_roots(&mut self, mark: usize) {
-        for (r, _, _) in self.roots.drain(mark..) {
-            dec(r);
         }
     }
     pub fn clear(&mut self) {
@@ -188,12 +184,6 @@ impl TermStates {
     }
 }
 
-impl Drop for TermStates {
-    fn drop(&mut self) {
-        self.drop_roots(0);
-    }
-}
-
 /// `Leap.termStateRoot r`: `r` is the term state of the `runTerm` or `runTactic` running.
 fn term_state_root_of<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) -> R<Obj<Any>> {
     let owner = rt.host.term_states.current;
@@ -208,19 +198,18 @@ fn term_state_root_of<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermSta
     let key = st.borrow().addr();
     let captured = NativeTermState::capture(rt.elab());
     rt.host.term_states.own.entry(owner).or_default().record_version(key, st.erase(), captured);
-    rt.host.term_states.roots.push((r.erase().to_owned().into_raw(), owner, key));
+    rt.host.term_states.roots.push((r.to_owned(), owner, key));
     Ok(Obj::scalar(0))
 }
 
 /// Release the root term states pushed since `mark`, syncing any direct `Term.State` restore they left behind.
 pub(super) fn end_term_state_roots<C: Core>(rt: &mut Rt<H<C>>, mark: usize) {
-    let popped: Vec<(O, usize, usize)> = rt.host.term_states.roots.drain(mark..).collect();
+    let popped: Vec<_> = rt.host.term_states.roots.drain(mark..).collect();
     for (r, owner, last) in popped.into_iter().rev() {
-        let key = lent_cell::<lean::TermState>(r).with_value(rt, |st| st.addr());
+        let key = r.borrow().with_value(rt, |st| st.addr());
         if key != last {
-            sync_restored_term_state_from(rt, r, owner, key);
+            sync_restored_term_state_from(rt, r.borrow(), owner, key);
         }
-        dec(r);
     }
 }
 
@@ -246,8 +235,8 @@ fn restore_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize, saved: NativeTer
 
 /// If Lean restored `*r` (or a `Term.SavedState`'s `s.elab`) to an earlier recorded `Term.State` for `owner`,
 /// restore its native term state and bind the post-restore `*r` pointer (which `setInfoState` may have copied) to it.
-fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize, saved_key: usize) {
-    let cell = lent_cell::<lean::TermState>(r);
+fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>, owner: usize, saved_key: usize) {
+    let cell = r;
     let after_key = cell.with_value(rt, |st| st.addr());
     let restored = {
         let Some(slot) = rt.host.term_states.own.get(&owner) else { return };
@@ -272,8 +261,8 @@ fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize,
 }
 
 /// Sync the currently installed owner's native term state with `*r` on entry to a native `TermElabM` call.
-fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
-    let cell = lent_cell::<lean::TermState>(r);
+fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) {
+    let cell = r;
     let owner = rt.host.term_states.current;
     let key = cell.with_value(rt, |st| st.addr());
     if rt.host.term_states.last_of(r, owner) == Some(key) {
@@ -293,8 +282,8 @@ fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
 }
 
 /// Publish native term-state changes on `*r` so an earlier `Term.SavedState` keeps its own `Term.State` pointer.
-fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
-    let cell = lent_cell::<lean::TermState>(r);
+fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) {
+    let cell = r;
     let owner = rt.host.term_states.current;
     let key = cell.with_value(rt, |st| st.addr());
     let existing_holds = {
@@ -322,14 +311,11 @@ fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
 }
 
 /// Keep the term state installed and synchronized with Lean's `Term.State` reference across a native call.
-fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
-    let owner = rt.host.term_states.root_owner(r).unwrap_or(r as usize);
+fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let owner = rt.host.term_states.owner_of(r);
     let switched = if rt.host.term_states.current != owner {
         if owner != 0 {
-            rt.host.term_states.own.entry(owner).or_insert_with(|| {
-                inc(r);
-                TermStateSlot { _reference: Some(unsafe { Obj::from_raw(r) }), ..Default::default() }
-            });
+            rt.host.term_states.own.entry(owner).or_insert_with(|| TermStateSlot { _reference: Some(r.erase().to_owned()), ..Default::default() });
         } else {
             rt.host.term_states.own.entry(0).or_default();
         }
@@ -385,11 +371,6 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, l
 }
 
 /// [`commit_command_aux`] for a Lean call's Core context and state reference as the interpreter passes them.
-pub(super) fn commit_command_aux_words<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_ref: O) -> R<crate::meta::R<()>> {
-    // SAFETY: a Lean call's `Core.Context` and `ST.Ref Core.State` arguments, borrowed for the call.
-    let (ctx, state) = unsafe { (Ref::from_raw(core_ctx).cast(), Ref::from_raw(core_ref).cast()) };
-    commit_command_aux(rt, ctx, state)
-}
 
 /// `Meta.Context`'s fields, which the tests build by hand.
 #[cfg(test)]
@@ -405,11 +386,6 @@ pub(super) fn enter<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<Entere
     enter_in_view(rt, m, exported)
 }
 
-/// [`enter`] from a raw primitive's words `[ctx, sref, cctx, csref]`, borrowed for the call.
-pub(super) fn enter_words<'a, C: Core>(rt: &mut Rt<H<C>>, a: &'a [u64]) -> R<EnteredMeta<'a>> {
-    // SAFETY: the words are a `MetaM` call's references, which its caller lends for the call.
-    enter(rt, unsafe { MetaRefs::of_words(a) })
-}
 
 /// Set the engine up for a call of the native elaborator from Lean code (Meta context, Meta state, Core context and
 /// Core state references, all borrowed): metavariable context, local context, and every Meta setting of the caller's
@@ -448,7 +424,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
         };
         for id in ids.borrow().iter() {
             // An `FVarId` is its unboxed name.
-            let key = lean_rt::name::NameKey(id.raw());
+            let key = lean_rt::name::NameKey::of(id);
             // The ID's variable in the caller's context, of the declarations Lean code made under it (`in_context`).
             let alt = rt.host.hs.fvar_alts().get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
             match alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) {
@@ -459,9 +435,9 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     }
     let (track, univ_approx, in_tc) = (mctx.track_zeta_delta(), mctx.univ_approx(), mctx.in_type_class_resolution());
     let can_unfold: Option<crate::meta::CanUnfold> = mctx.custom_can_unfold_predicate().get().map(|custom| {
-        // The predicate and configuration, which the caller holds for the call, as words the closure carries.
-        let (p, cfg) = (custom.raw() as usize, mctx.keyed_config().config().raw() as usize);
-        let (core_ctx, cs_ref) = (m.cctx.raw() as usize, m.csref.raw() as usize);
+        // The predicate and configuration, and the caller's Core context and state, held by the closure.
+        let (p, cfg) = (custom.to_owned(), mctx.keyed_config().config().to_owned());
+        let (core_ctx, csref) = (m.cctx.to_owned(), m.csref.to_owned());
         let el = rt.elab();
         let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
         // The elaborators the predicate's calls hold the lending engine's data in, one per nested call.
@@ -479,7 +455,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
             let r = {
                 let mut meta = super::Meta::enter(&mut el).expect("a loaded meta layer");
                 let rt = &mut meta.rt;
-                match custom_can_unfold(rt, p as O, cfg as O, core_ctx as O, cs_ref as O, n) {
+                match custom_can_unfold(rt, p.borrow().erase(), cfg.borrow().erase(), core_ctx.borrow(), csref.borrow(), n) {
                     Ok(Ok(b)) => b,
                     Ok(Err(msg)) | Err(lean_rt::interp::Trap(msg)) => {
                         rt.host.unfold_failure.get_or_insert(msg);
@@ -495,7 +471,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let key = mctx.keyed_config().key();
     let mark = rt.elab().m.lean_fresh();
     let scope = super::messages::enter(rt, super::messages::Caller::Core(m.csref.raw()));
-    let outer_depth = rt.elab().m.replace_recursion_depth(core_recursion_depth(m.cctx.raw()));
+    let outer_depth = rt.elab().m.replace_recursion_depth(core_recursion_depth(m.cctx));
     rt.host.fresh_marks.push((mark, m.csref.raw(), scope, outer_depth));
     let engine = &mut rt.elab().m;
     let view = engine.enter_view(exported);
@@ -504,62 +480,55 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let diagnostics = m.cctx.diag();
     let outer_diagnostics = std::mem::replace(&mut engine.opts_mut().diagnostics, diagnostics);
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
-    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(m.cctx.raw()));
+    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(m.cctx));
     Ok(EnteredMeta { m, config: Some(config), pending, reduction,
         outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
-pub(super) fn core_recursion_depth(ctx: O) -> crate::core::RecursionDepth {
-    let nat = |o| unsafe { Ref::from_raw(o).cast::<Nat>() }.to_machine().unwrap_or(u32::MAX);
-    unsafe {
-        crate::core::RecursionDepth {
-            current: nat(ctor_get(ctx, 1)), // Core.Context.currRecDepth
-            limit: Some(nat(ctor_get(ctor_get(ctx, 0), 3))), // Core.Context.Cold.maxRecDepth
-        }
-    }
+pub(super) fn core_recursion_depth(ctx: Ref<'_, lean::CoreContext>) -> crate::core::RecursionDepth {
+    let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u32::MAX);
+    crate::core::RecursionDepth { current: nat(ctx.curr_rec_depth()), limit: Some(nat(ctx.to_cold().max_rec_depth())) }
+}
+
+/// The `Core.Context` `ctx` a Lean call lends.
+pub(super) fn lent_core_context<'a>(ctx: O) -> Ref<'a, lean::CoreContext> {
+    // SAFETY: a `Core.Context` Lean code passed, alive for the call.
+    unsafe { Ref::from_raw(ctx).cast() }
 }
 
 /// The heartbeat budget of a Lean call (`Core.Context.Cold.initHeartbeats` and `maxHeartbeats`), which
 /// `withCurrHeartbeats` restarts, as [`crate::core::Core::replace_core_budget`] takes it.
-pub(super) fn core_heartbeat_budget(ctx: O) -> (u64, u64) {
-    let nat = |o| unsafe { Ref::from_raw(o).cast::<Nat>() }.to_machine().unwrap_or(u64::MAX);
-    unsafe { (nat(ctor_get(ctor_get(ctx, 0), 6)), nat(ctor_get(ctor_get(ctx, 0), 7))) }
+pub(super) fn core_heartbeat_budget(ctx: Ref<'_, lean::CoreContext>) -> (u64, u64) {
+    let cold = ctx.to_cold();
+    let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u64::MAX);
+    (nat(cold.init_heartbeats()), nat(cold.max_heartbeats()))
 }
 
 /// Continue in an existing Core reader at the native caller's current recursion depth.
-pub(super) fn core_at_depth(ctx: O, depth: u32) -> O {
-    let depth = bx(depth as usize);
-    unsafe {
-        if ctor_get(ctx, 1) == depth {
-            inc(ctx);
-            return ctx;
-        }
-        let ctx = copy_ctor(ctx);
-        dec(ctor_get(ctx, 1));
-        ctor_set(ctx, 1, depth);
-        ctx
+pub(super) fn core_at_depth(ctx: Ref<'_, lean::CoreContext>, depth: u32) -> Obj<lean::CoreContext> {
+    if ctx.curr_rec_depth().small() == Some(depth as usize) {
+        return ctx.to_owned();
     }
+    let mut ctx = ctx.to_owned().into_mut();
+    ctx.set_curr_rec_depth(Obj::<Nat>::small(depth as usize));
+    ctx.into_obj()
 }
 
 /// Lean code's unfolding predicate `p` (`Config → ConstantInfo → CoreM Bool`) on the definition `n` with `cfg`, in
 /// the caller's Core context and state (all borrowed); `Err` with an exception's message.
-fn custom_can_unfold<C: Core>(rt: &mut Rt<H<C>>, p: O, cfg: O, core_ctx: O, cs_ref: O, n: crate::name::Name) -> R<Result<bool, String>> {
-    let env = unsafe { ctor_get(*cell_val(cs_ref), 0) };
-    let name = super::syntax::lean_name(&mut rt.host, n);
-    let Some(info) = super::env::lookup_constant(rt, env, name)? else { return Ok(Ok(false)) };
+fn custom_can_unfold<C: Core>(
+    rt: &mut Rt<H<C>>, p: Ref<'_>, cfg: Ref<'_>, core_ctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>, n: crate::name::Name,
+) -> R<Result<bool, String>> {
+    let env = csref.with_value(rt, |st| st.env().to_owned());
+    let name = super::syntax::lean_name_owned(&mut rt.host, n);
+    let Some(info) = super::env::lookup_constant_info(rt, env.borrow(), name.borrow())? else { return Ok(Ok(false)) };
     let core_ctx = core_at_depth(core_ctx, rt.elab().m.recursion_depth().current);
-    for o in [p, cfg, info.0, cs_ref] {
-        inc(o);
-    }
-    let r = rt.apply(p, &[cfg, info.0, core_ctx, cs_ref, bx(0)])?;
-    let out = if unsafe { tag(r) } == 0 {
-        Ok(unsafe { ctor_get(r, 0) } != bx(0))
-    } else {
-        Err("a custom unfolding predicate threw an exception".to_string())
-    };
-    dec(r);
-    Ok(out)
+    let r: Obj<IoResult<Any>> = rt.apply_obj(p.to_owned(), [cfg.to_owned(), info.erase(), core_ctx.erase(), csref.erase().to_owned(), Obj::scalar(0)])?;
+    Ok(match r.into_result() {
+        Ok(b) => Ok(b.borrow().unbox() != 0),
+        Err(_) => Err("a custom unfolding predicate threw an exception".to_string()),
+    })
 }
 
 macro_rules! entered_try {
@@ -722,7 +691,7 @@ fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetaContext>)
     };
     for d in ds.borrow().iter() {
         // `FVarId`, a structure of one field, is its `Name`.
-        let key = lean_rt::name::NameKey(d.fst().raw());
+        let key = lean_rt::name::NameKey::of(d.fst());
         let alt = rt.host.hs.fvar_alts().get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
         let Some(x) = alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) else {
             std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(before);
@@ -746,17 +715,22 @@ pub(super) fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::Expr>) -
 
 /// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
 pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
+    meta_result::<C, Any>(rt, msg).map(|r| r.into_raw() as u64)
+}
+
+/// The `IO` error result of Lean's `throwError msg`.
+pub(super) fn meta_result<C: Core, T>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj<IoResult<T>>> {
     if rt.trace_frames {
         eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
     let e = lean_rt::calls::mk_error(rt, Obj::string_of(msg))?;
-    Ok(Obj::<IoResult<Any>>::error(e).into_raw() as u64)
+    Ok(Obj::<IoResult<T>>::error(e))
 }
 
-fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<u64>> {
+fn engine_err<C: Core, T, U>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<Obj<IoResult<U>>>> {
     match r {
         Ok(v) => Ok(v),
-        Err(e) => Err(ex_error(rt, e)),
+        Err(e) => Err(ex_result(rt, e)),
     }
 }
 
@@ -783,8 +757,8 @@ fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, 
     let name = super::syntax::native_name_ref(&mut rt.host, name);
     let info = rt.elab().m.info();
     if info.matchers.contains_key(&name) || info.projections.contains_key(&name) { return Ok(None); }
-    let mut depth = core_recursion_depth(m.cctx.raw());
-    if let Err(error) = depth.enter(0) { return io_result(ex_error(rt, error)).map(Some); }
+    let mut depth = core_recursion_depth(m.cctx);
+    if let Err(error) = depth.enter(0) { return ex_result(rt, error).map(Some); }
     let label = Obj::<lean_rt::view::Str>::string_of("whnf");
     let checked = check_system_of(rt, label.borrow(), m.cctx, m.csref)?;
     if checked.borrow().tag() != 0 { return Ok(Some(checked.rethrow())); }
@@ -803,12 +777,12 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     if rt.elab().m.take_rec_depth_exceeded() {
         leave(rt, old, &[])?;
-        return io_result(ex_error(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into())));
+        return ex_result(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
     }
     leave(rt, old, &[r])?;
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
@@ -845,15 +819,11 @@ pub(super) fn check_system_of<C: Core>(rt: &mut Rt<H<C>>, module: Ref<'_, lean_r
     Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
 }
 
-#[cfg(test)]
-fn local_decl(context: O, id: O) -> R<Option<O>> {
-    Ok(super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(context, 0)).cast() }, unsafe { Ref::from_raw(id).cast() }).map(Ref::raw))
-}
 
 /// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` with the term state reference `tsref`: Lean's body
 /// (`lean`), whose `pendingMVars := []` and `pendingMVars ++ pendingMVarsSaved` scope the engine's pending list too,
 /// so that its synthesis sees only what `k` registered.
-fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: O, lean: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: Ref<'_, StRef<lean::TermState>>, lean: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     with_term_state(rt, tsref, |rt| {
         let saved = std::mem::take(&mut rt.elab().pending);
         let owner = rt.host.term_states.current;
@@ -881,12 +851,12 @@ fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: O, lean: impl FnOn
 /// `Lean.Elab.Term.saveState` (and `._redArg`), Lean's result `r` for the term state reference `tsref`: record the
 /// saved `Term.State` pointer with the owner's current native term state so a later `SavedState.restore` always finds
 /// it, even if Lean mutated `Term.State` between native calls before calling `saveState`.
-fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean::TermSavedState>>) -> R<Obj<IoResult<lean::TermSavedState>>> {
+fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: Ref<'_, StRef<lean::TermState>>, r: Obj<IoResult<lean::TermSavedState>>) -> R<Obj<IoResult<lean::TermSavedState>>> {
     let (saved, key) = match r.borrow().view() {
         lean::EstOutView::Ok(v) => (v.field0().to_owned(), v.field0().elab().addr()),
         lean::EstOutView::Error(_) => return Ok(r),
     };
-    let owner = rt.host.term_states.root_owner(tsref).unwrap_or(tsref as usize);
+    let owner = rt.host.term_states.owner_of(tsref);
     let is_current = owner == rt.host.term_states.current;
     // If Lean restored `*tsref` to an earlier recorded `Term.State` (e.g. `set s` in
     // `withoutModifyingElabMetaStateWithInfo`) before calling `saveState`, restore that snapshot
@@ -916,7 +886,7 @@ fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean
             drop(r);
             let fresh = saved.borrow().elab().copy_ctor();
             let fresh_key = fresh.borrow().addr();
-            let cell = lent_cell::<lean::TermState>(tsref);
+            let cell = tsref;
             if cell.with_value(rt, |st| st.addr()) == key {
                 drop(cell.swap(rt, fresh.clone())?);
             }
@@ -936,7 +906,7 @@ fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean
                 };
                 if !is_current && owner != 0 {
                     rt.host.term_states.own.entry(owner).or_insert_with(|| {
-                        TermStateSlot { _reference: Some(lent_cell::<lean::TermState>(tsref).erase().to_owned()), ..Default::default() }
+                        TermStateSlot { _reference: Some(tsref.erase().to_owned()), ..Default::default() }
                     });
                 }
                 let elab = saved.borrow().elab().to_owned();
@@ -952,11 +922,11 @@ fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean
 /// `s.meta`, writes `s.elab` into `tsref`, and (when `restoreInfo == false`) calls `setInfoState`, which allocates a
 /// fresh `Term.State` copy in `tsref`: look up `s.elab` to restore the native term state and record the post-restore
 /// `*tsref` pointer.
-fn term_saved_state_restore_of<C: Core>(rt: &mut Rt<H<C>>, s: Ref<'_, lean::TermSavedState>, tsref: O, lean: impl FnOnce(&mut Rt<H<C>>) -> R<Obj<IoResult<Any>>>) -> R<Obj<IoResult<Any>>> {
+fn term_saved_state_restore_of<C: Core>(rt: &mut Rt<H<C>>, s: Ref<'_, lean::TermSavedState>, tsref: Ref<'_, StRef<lean::TermState>>, lean: impl FnOnce(&mut Rt<H<C>>) -> R<Obj<IoResult<Any>>>) -> R<Obj<IoResult<Any>>> {
     let saved_key = s.elab().addr();
     let r = lean(rt)?;
     if r.borrow().tag() == 0 {
-        let owner = rt.host.term_states.root_owner(tsref).unwrap_or(tsref as usize);
+        let owner = rt.host.term_states.owner_of(tsref);
         sync_restored_term_state_from(rt, tsref, owner, saved_key);
     }
     Ok(r)
@@ -986,7 +956,7 @@ fn whnf_core_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[r])?;
@@ -1124,7 +1094,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[r])?;
@@ -1152,7 +1122,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, t));
     let y = entered_try!(rt, old, to_expr_here(rt, s));
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
@@ -1164,7 +1134,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[])?;
@@ -1179,13 +1149,13 @@ fn is_level_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, u: Ref<'_, lean::Level>, v: Re
     leave(rt, old, &[])?;
     match r {
         Ok(equal) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(equal as usize))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 /// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
 fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: Ref<'_, lean::CoreContext>, action: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let opts = core.to_cold().options().to_owned();
-    super::options::with_native(rt, opts.into_raw(), |rt| {
+    super::options::with_native(rt, opts, |rt| {
         let result = action(rt);
         emit_meta_traces(rt, core)?;
         result
@@ -1209,14 +1179,14 @@ fn emit_meta_traces<C: Core>(rt: &mut Rt<H<C>>, core: Ref<'_, lean::CoreContext>
 /// `synthPending mvar` in the caller's `MetaM` (`m`), in the caller's environment.
 fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Name>, m: MetaRefs<'_>) -> R<Obj<IoResult<Any>>> {
     let old = m.enter(rt)?;
-    let Some(&mv) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameKey(mvar.raw())) else {
+    let Some(&mv) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameKey::of(mvar)) else {
         return trap(format!("synthPending of a metavariable the engine does not know: {}", lean_rt::name::name_string(mvar.raw())));
     };
     let Some(depth) = m.ctx.synth_pending_depth().small().and_then(|d| u32::try_from(d).ok()) else {
         leave(rt, old, &[])?;
         return trap("index out of range");
     };
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let r = entered_try!(rt, old, traced_meta(rt, m.cctx, |rt| {
         super::overlay::with(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
     }));
@@ -1225,7 +1195,7 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[e])?;
@@ -1254,7 +1224,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
         engine.set_lctx(c2);
     }
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let r = traced_meta(rt, m.cctx, |rt| {
         super::overlay::with(rt, env, |rt| {
             Ok(rt.elab().with_exporting(super::env::exporting(env), |elab| elab.m.synth_instance(ty)))
@@ -1266,7 +1236,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, r.as_slice())?;
@@ -1395,17 +1365,26 @@ pub(super) fn set_decl_ngen<C: Core>(h: &mut MetaHost<C>, g: Ref<'_, lean::DeclN
     Ok(())
 }
 /// The generator of the Core state `state` (an `ST.Ref`, borrowed) becomes the native elaborator's.
-pub(super) fn decl_ngen_from_core<C: Core>(h: &mut MetaHost<C>, state: O) -> R<()> {
-    set_decl_ngen(h, lent_cell::<lean::CoreState>(state).get_owned().borrow().aux_decl_n_gen())
+pub(super) fn decl_ngen_from_core<C: Core>(h: &mut MetaHost<C>, state: Ref<'_, StRef<lean::CoreState>>) -> R<()> {
+    set_decl_ngen(h, state.get_owned().borrow().aux_decl_n_gen())
 }
 /// The native elaborator's generator becomes that of the Core state `state` (an `ST.Ref`, borrowed).
-pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
+pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef<lean::CoreState>>) -> R<()> {
     let g = decl_ngen(&mut rt.host);
-    lent_cell::<lean::CoreState>(state).modify(rt, |st| {
+    state.modify(rt, |st| {
         let mut st = st.into_mut();
         st.set_aux_decl_n_gen(g);
         (st.into_obj(), ())
     })
+}
+/// The environment of the Core state `csref` holds, borrowed while the state holds it.
+pub(super) fn state_env(csref: Ref<'_, StRef<lean::CoreState>>) -> O {
+    csref.get_owned().borrow().env().raw()
+}
+/// The object `o` Lean code lends for a call, borrowed while it does.
+pub(super) fn lent<'a>(o: O) -> Ref<'a> {
+    // SAFETY: an object Lean code passed, alive for the call.
+    unsafe { Ref::from_raw(o) }
 }
 /// The state reference `cell` Lean code lends for a call, borrowed while it does.
 pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
@@ -1432,13 +1411,6 @@ impl<'a> MetaRefs<'a> {
     pub(super) fn of(ctx: &'a Obj<lean::MetaContext>, sref: &'a Obj<lean_rt::view::StRef<lean::MetaState>>,
         cctx: &'a Obj<lean::CoreContext>, csref: &'a Obj<lean_rt::view::StRef<lean::CoreState>>) -> Self {
         MetaRefs { ctx: ctx.borrow(), sref: sref.borrow(), cctx: cctx.borrow(), csref: csref.borrow() }
-    }
-    /// Those of a raw primitive's words `[ctx, sref, cctx, csref]`.
-    ///
-    /// # Safety
-    /// The words are a `MetaM` call's references, alive for `'a`.
-    pub(super) unsafe fn of_words(a: &'a [u64]) -> Self {
-        unsafe { MetaRefs { ctx: Ref::from_raw(a[0] as O).cast(), sref: Ref::from_raw(a[1] as O).cast(), cctx: Ref::from_raw(a[2] as O).cast(), csref: Ref::from_raw(a[3] as O).cast() } }
     }
     /// Whether the caller's environment is one the engine elaborates in; Lean's code runs for the others.
     pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
@@ -1482,12 +1454,6 @@ fn command_options<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandSta
     })
 }
 
-/// A raw result word (`ok`, `ex_error`): an `IO` result.
-fn io_result<T>(r: R<u64>) -> R<Obj<IoResult<T>>> {
-    // SAFETY: the words those give are owned `IO` results.
-    r.map(|w| unsafe { Obj::from_raw(w as O).cast() })
-}
-
 /// Set field `field` of the structure the state reference `cell` (borrowed) holds to `v`: taken, updated in place when
 /// exclusive, put back, as `ST.Ref.modify` does, also for a reference shared between threads.
 pub(super) fn set_state_field<C: Core>(rt: &mut Rt<H<C>>, cell: O, field: usize, v: Obj) -> R<()> {
@@ -1518,9 +1484,6 @@ fn mk_app_n_of<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, args: Ref<'_, Arr
 
 pub(super) const MAX_BVAR_RANGE: u32 = (1 << 20) - 1;
 
-pub(super) fn objs(arr: O) -> Vec<O> {
-    (0..unsafe { array_size(arr) }).map(|i| unsafe { array_get(arr, i) }).collect()
-}
 /// The Lean value of store term `e`.
 pub(super) fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
     // SAFETY: `handles::expr` gives an `Expr`.
@@ -1728,7 +1691,7 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     let old = t.enter(rt)?;
     let stx = entered_try!(rt, old, super::syntax::of_lean(&mut rt.host, stx.erase()));
     // `Tactic.State` has one field, so its reference holds the goal list itself.
-    let mut goals = entered_try!(rt, old, super::goals_of(&mut rt.host, goals_ref.get_owned().borrow().raw()));
+    let mut goals = entered_try!(rt, old, super::goals_of(&mut rt.host, goals_ref.get_owned().borrow()));
     let trees0 = info_mark(rt);
     let realized0 = realization_marks(rt);
     // `evalTactic`'s `withRef` falls back to the caller's reference when the tactic has no position.
@@ -1738,7 +1701,7 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     } else { None };
     let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, tctx.recover());
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt|
-        super::options::with_core(rt, t.m.cctx.raw(), t.m.csref.raw(), |e| {
+        super::options::with_core(rt, t.m.cctx, t.m.csref, |e| {
             let lctx = e.m.lctx();
             e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
         }))).and_then(|r| r);
@@ -1753,13 +1716,13 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     }
     let roots: Vec<Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
     leave(rt, old, &roots)?;
-    hand_realizations(rt, realized0, t.m.csref.raw());
+    hand_realizations(rt, realized0, t.m.csref);
     hand_info_trees(rt, trees0, t.m)?;
     let gl = super::lean_goals(&mut rt.host, &goals);
     drop(goals_ref.swap(rt, gl)?);
     match r {
         Ok(()) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -1813,7 +1776,8 @@ fn realization_marks<C: Core>(rt: &mut Rt<H<C>>) -> (usize, usize) {
 /// The constants the native elaborator realized since `marks` (a reserved name it resolved, say) and the memoized
 /// realizations it replayed, in the Lean caller's environment (its `Core.State` in `core_ref`), as Lean's
 /// `realizeConst` adds them there.
-fn hand_realizations<C: Core>(rt: &mut Rt<H<C>>, (consts, replayed): (usize, usize), core_ref: O) {
+fn hand_realizations<C: Core>(rt: &mut Rt<H<C>>, (consts, replayed): (usize, usize), core_ref: Ref<'_, StRef<lean::CoreState>>) {
+    let core_ref = core_ref.raw();
     let e = rt.elab();
     let added: Vec<crate::name::Name> = e.effects.consts[consts.min(e.effects.consts.len())..].iter().map(|c| c.name).collect();
     let replays: Vec<crate::name::Name> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
@@ -1846,7 +1810,7 @@ fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, mark: InfoMark, m: MetaRefs<'_>) 
         .collect();
     // The Meta state is read, not written, while its trees go to the Core state.
     let st = m.sref.get_owned();
-    super::info::push_core_trees(rt, m.csref.raw(), st.borrow().mctx().raw(), &trees, &filled)
+    super::info::push_core_trees(rt, m.csref, st.borrow().mctx().to_owned(), &trees, &filled)
 }
 
 
@@ -1999,37 +1963,33 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
             throw_action(rt, text, &crate::meta::Msg::Text)?
         }
     };
-    let f = super::fun(rt, "Leap.nativeHintSuggestion");
     let mut suggestions = Vec::with_capacity(hint.suggestions.len());
     for suggestion in &hint.suggestions {
-        let replacement = State(match &suggestion.replacement {
-            SuggestionReplacement::Text(text) => super::syntax::mk(1, &[mk_string(text)]),
-            SuggestionReplacement::Syntax(cat, stx) => super::syntax::mk(0, &[
-                super::syntax::lean_name(&mut rt.host, *cat), super::syntax::to_lean(&mut rt.host, stx),
-            ]),
-        });
-        let span = State(suggestion.span.as_ref().map_or(bx(0), |r| {
-            super::env::some(super::syntax::mk(0, &[bx(r.start as usize), bx(r.end as usize)]))
-        }));
-        let preview = State(suggestion.preview.as_ref().map_or(bx(0), |s| super::env::some(super::syntax::to_lean(&mut rt.host, s))));
-        let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
-        let label = State(suggestion.constant_label.map_or(bx(0), |n| super::env::some(super::syntax::lean_name(&mut rt.host, n))));
-        let pre_info = State(suggestion.pre_info.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
-        suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, preview.0 as u64, title.0 as u64,
-            label.0 as u64, u64::from(suggestion.without_diff), pre_info.0 as u64])? as O));
+        let h = &mut rt.host;
+        // `TryThis.SuggestionText`: `tsyntax` of a syntax category's term, or `string`.
+        let replacement = match &suggestion.replacement {
+            SuggestionReplacement::Text(text) => Obj::ctor(1, [Obj::string_of(text).erase()], 0),
+            SuggestionReplacement::Syntax(cat, stx) =>
+                Obj::ctor(0, [super::syntax::lean_name_owned(h, *cat).erase(), super::syntax::to_lean_owned(h, stx).erase()], 0),
+        };
+        let span = suggestion.span.as_ref().map_or_else(Obj::none, |r| Obj::some(Obj::pair(Obj::<lean_rt::view::Nat>::small(r.start as usize), Obj::<lean_rt::view::Nat>::small(r.end as usize))));
+        let preview = suggestion.preview.as_ref().map_or_else(Obj::none, |s| Obj::some(super::syntax::to_lean_owned(h, s)));
+        let title = suggestion.title.as_ref().map_or_else(Obj::none, |t| Obj::some(Obj::string_of(t)));
+        let label = suggestion.constant_label.map_or_else(Obj::none, |n| Obj::some(super::syntax::lean_name_owned(h, n)));
+        let pre_info = suggestion.pre_info.as_ref().map_or_else(Obj::none, |t| Obj::some(Obj::string_of(t)));
+        suggestions.push(lean_rt::calls::native_hint_suggestion(rt, replacement, span, preview, title, label,
+            suggestion.without_diff, pre_info)?);
     }
-    let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
-    let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
-        State(native_msg(rt, &hint.text)?.into_raw()), State(lean_rt::prims::array::mk_array(&edits))];
+    let reference = super::syntax::to_lean_owned(&mut rt.host, &hint.reference).erase();
+    let mut args = vec![k, State(reference.into_raw()), State(native_msg(rt, &hint.text)?.into_raw()),
+        State(Obj::array_of(suggestions.into_iter()).into_raw())];
     meta_action(rt, "Leap.throwWithHint", &mut args)
 }
 
 /// `Leap.NativeMsg` of `m` (owned).
 pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> R<Obj> {
     use crate::meta::msg_data::MsgData;
-    let name = |rt: &mut Rt<H<C>>, n| {
-        unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned()
-    };
+    let name = |rt: &mut Rt<H<C>>, n| super::syntax::lean_name_owned(&mut rt.host, n).erase();
     Ok(match m {
         MsgData::Text(s) => Obj::ctor(0, [Obj::string(s)], 0),
         MsgData::Expr(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
@@ -2051,10 +2011,10 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
             None => Obj::scalar(0),
         }))], 0),
         MsgData::Captured(msg) => match observed_structure(rt, msg)? {
-            Some(data) => Obj::ctor(16, [unsafe { Obj::from_raw(data.data(rt)?.into_object()) }], 0),
+            Some(data) => Obj::ctor(16, [data.data(rt)?.into_obj()], 0),
             None => Obj::ctor(0, [Obj::string(super::messages::error_text(rt, msg))], 0),
         },
-        MsgData::Syntax(stx) => Obj::ctor(17, [unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, stx)) }], 0),
+        MsgData::Syntax(stx) => Obj::ctor(17, [super::syntax::to_lean_owned(&mut rt.host, stx).erase()], 0),
         MsgData::AutoImplicitFailure { name: id, expected } => Obj::ctor(18, [name(rt, *id), Obj::string(expected)], 0),
         MsgData::InlineExprTrailing(e) => Obj::ctor(19, [expr(&mut rt.host, *e)], 0),
         MsgData::Level(l) => Obj::ctor(20, [super::handles::level(&mut rt.host, *l).erase()], 0),
@@ -2064,8 +2024,8 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         ], 0),
         MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l).erase()))], 0),
         MsgData::UniverseConstraint { entry, stuck, .. } => {
-            let message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?.erase()], 1);
-            unsafe { *ctor_scalar(message.borrow().raw(), 1, 0) = u8::from(*stuck); }
+            let mut message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?.erase()], 1);
+            message.set_scalar_field::<u8>(1, 0, u8::from(*stuck));
             message
         }
     })
@@ -2076,26 +2036,26 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
     let f = super::fun(rt, name);
     let f = super::boxed_function(rt, f)?;
     let arity = rt.arity(f).expect("MetaM function arity");
-    let nargs = arity - 5;
-    let erased = nargs.checked_sub(fixed.len()).expect("MetaM function arguments");
-    unsafe {
-        let c = alloc_closure(f as usize, arity as u16, nargs as u16);
-        for (i, o) in std::iter::repeat_n(bx(0), erased).chain(fixed.drain(..).map(super::env::State::into_object)).enumerate() {
-            *closure_args(c).add(i) = o;
-        }
-        Ok(super::env::State(c))
-    }
+    // The function's arguments before its five `MetaM` ones: its erased ones, then those `fixed` gives.
+    let erased = (arity - 5).checked_sub(fixed.len()).expect("MetaM function arguments");
+    let args = std::iter::repeat_with(|| Obj::scalar(0)).take(erased).chain(fixed.drain(..).map(super::env::State::into_obj)).collect();
+    Ok(super::env::State(super::closure_of(f, arity, args).into_raw()))
 }
 
 /// An exception crosses the boundary with the message data and source reference it acquired when raised.
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
+    ex_result::<C, Any>(rt, e).map(|r| r.into_raw() as u64)
+}
+
+/// The `IO` error result of the engine's exception `e`.
+pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
     use crate::meta::Ex;
     let ex: Obj = match e {
         Ex::Error(msg) => match observed_structure(rt, &msg)? {
             None => {
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
-                let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &text) };
+                let Some(reference) = msg.reference().cloned() else { return meta_result(rt, &text) };
                 let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
             }
@@ -2119,7 +2079,7 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
         Ex::Internal(ex) => ex.value.into_obj(),
         Ex::UnsupportedSyntax => lean_rt::calls::mk_unsupported_syntax_exception(rt, Obj::scalar(0))?,
     };
-    Ok(Obj::<IoResult<Any>>::error(ex).into_raw() as u64)
+    Ok(Obj::<IoResult<T>>::error(ex))
 }
 
 
@@ -2132,9 +2092,8 @@ enum CommandEntry {
 // A Lean command calls a native elaborator in its own scope and environment. The macro scopes continue from the
 // caller and back; the native elaborator and the Lean code it runs have metavariable versions of their own.
 fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cctx: Ref<'_, lean::CommandContext>, csref: Ref<'_, StRef<lean::CommandState>>, entry: CommandEntry) -> R<Obj<IoResult<Any>>> {
-    let a = [syntax.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
     let s_ref = csref.raw();
-    let stx = super::parser::decode_stx(&mut rt.host, syntax.raw())?;
+    let stx = super::parser::stx_of(&mut rt.host, syntax)?;
     let suppress = cctx.suppress_elab_errors();
     csref.with_value(rt, |st| super::advance_macro_scope(st.next_macro_scope()))?;
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
@@ -2188,14 +2147,14 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     messages?;
     match r? {
         Ok(Some(report)) => match entry {
-            CommandEntry::Command => io_result(super::kernel_exception::log(rt, &a, &report)),
+            CommandEntry::Command => super::kernel_exception::log(rt, syntax, cctx, csref, &report),
             CommandEntry::Declaration => {
                 let opts = command_options(rt, csref)?;
-                io_result(super::kernel_exception::kernel_error(rt, Some(&report), "", opts.borrow().raw()))
+                super::kernel_exception::kernel_result(rt, Some(&report), "", opts.borrow().raw())
             }
         },
         Ok(None) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
-        Err(ex) => io_result(ex_error(rt, ex)),
+        Err(ex) => ex_result(rt, ex),
     }
 }
 
@@ -2214,11 +2173,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
-    let outer_options = super::env::State(super::options::caller(rt)?.into_raw());
+    let outer_options = super::options::caller(rt)?;
     if let Err(e) = super::scopes::set_native(rt, state.borrow().scopes())? {
         return Ok(Err(e));
     }
-    let opts = super::env::State(command_options(rt, csref)?.into_raw());
+    let opts = command_options(rt, csref)?;
     let consts0 = rt.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.elab().effects.parser.len();
@@ -2423,7 +2382,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     let let_recs0 = rt.elab().let_recs_to_lift.len();
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt|
         with_error_recovery(rt, t.tctx, |rt| with_term_levels(rt, t.tsref, |rt|
-            super::options::with_core(rt, t.m.cctx.raw(), t.m.csref.raw(), |e| e.elab_term(&stx, expected, catch, implicit))))).and_then(|r| r);
+            super::options::with_core(rt, t.m.cctx, t.m.csref, |e| e.elab_term(&stx, expected, catch, implicit))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().may_postpone = outer;
@@ -2442,7 +2401,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     }
     // The `let rec`s registered for a term state of Lean code's own are that term state's, as Lean's `elabLetRec`
     // registers them in the caller's; a root's is the native caller's, whose declaration lifts them.
-    let let_recs = if rt.host.term_states.is_root(t.tsref.raw()) {
+    let let_recs = if rt.host.term_states.is_root(t.tsref) {
         Vec::new()
     } else {
         let e = rt.elab();
@@ -2478,7 +2437,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     }
     leave(rt, old, &roots)?;
     hand_info_trees(rt, trees0, t.m)?;
-    hand_realizations(rt, realized0, t.m.csref.raw());
+    hand_realizations(rt, realized0, t.m.csref);
     hand_mvar_errors(rt, &errors0, t.tsref)?;
     if !let_recs.is_empty() {
         let registered = hand_let_recs(rt, let_recs, t)?;
@@ -2488,7 +2447,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     }
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2526,7 +2485,7 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
 fn term_callback_of<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Expr>>, t: TermRefs<'_>,
     call: impl FnOnce(&mut Rt<H<C>>, Option<Expr>) -> R<crate::meta::R<Expr>>,
 ) -> R<Obj<IoResult<lean::Expr>>> {
-    with_term_state(rt, t.tsref.raw(), |rt| term_callback_body(rt, expected, t, call))
+    with_term_state(rt, t.tsref, |rt| term_callback_body(rt, expected, t, call))
 }
 
 fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Expr>>, t: TermRefs<'_>,
@@ -2549,7 +2508,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Ex
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt| with_term_levels(rt, t.tsref, |rt|
-        super::options::with_core_rt(rt, t.m.cctx.raw(), t.m.csref.raw(), |rt| call(rt, expected))))).and_then(|r| r);
+        super::options::with_core_rt(rt, t.m.cctx, t.m.csref, |rt| call(rt, expected))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().may_postpone = outer;
@@ -2557,11 +2516,11 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Ex
     let r = entered_try!(rt, old, r);
     leave(rt, old, r.as_ref().ok().copied().as_slice())?;
     hand_info_trees(rt, trees0, t.m)?;
-    hand_realizations(rt, realized0, t.m.csref.raw());
+    hand_realizations(rt, realized0, t.m.csref);
     hand_mvar_errors(rt, &errors0, t.tsref)?;
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 fn postpone(b: u8) -> crate::elab::Postpone {
@@ -2587,7 +2546,7 @@ fn synthesize_of<C: Core>(
     drop(out);
     let trees0 = info_mark(rt);
     let r = r.and_then(|()| super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt|
-        super::options::with_core(rt, t.m.cctx.raw(), t.m.csref.raw(), run)))).and_then(|r| r);
+        super::options::with_core(rt, t.m.cctx, t.m.csref, run)))).and_then(|r| r);
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|k| r.and_then(|x| k.map(|()| x))));
     rt.elab().ignore_tc_failures = outer_ignore;
     let r = entered_try!(rt, old, r);
@@ -2595,7 +2554,7 @@ fn synthesize_of<C: Core>(
     hand_info_trees(rt, trees0, t.m)?;
     match r {
         Ok(value) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(value))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2606,7 +2565,7 @@ fn term_registry_of<C: Core, T>(
 ) -> R<crate::meta::R<T>> {
     let old = t.enter(rt)?;
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt|
-        super::options::with_core_rt(rt, t.m.cctx.raw(), t.m.csref.raw(), f)).and_then(|r| r);
+        super::options::with_core_rt(rt, t.m.cctx, t.m.csref, f)).and_then(|r| r);
     let r = entered_try!(rt, old, r);
     leave(rt, old, &[])?;
     Ok(r)
@@ -2615,7 +2574,7 @@ fn term_registry_of<C: Core, T>(
 /// A registration of Lean code (`registerMVarErrorInfo`, `registerMVarArgName`, `registerLevelMVarErrorInfo`, each
 /// variant of which passes the term state `ts_ref`) in that term state's registries.
 fn register_in<C: Core>(rt: &mut Rt<H<C>>, ts_ref: Ref<'_>, make: impl FnOnce(&mut Rt<H<C>>) -> R<super::LeanRegistration>) -> R<Obj<IoResult<Any>>> {
-    with_term_state(rt, ts_ref.raw(), |rt| {
+    with_term_state(rt, io_ref::<lean::TermState>(ts_ref), |rt| {
         let registration = make(rt)?;
         rt.elab().push_lean_registration(registration);
         Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
@@ -2634,7 +2593,7 @@ fn log_unassigned_using_error_infos_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<
     })?;
     match r {
         Ok(logged) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(usize::from(logged)))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2646,7 +2605,7 @@ fn log_unassigned_levels_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<'_, Array<l
     })?;
     match r {
         Ok(logged) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(usize::from(logged)))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 
@@ -2697,7 +2656,7 @@ fn binding_of<C: Core>(rt: &mut Rt<H<C>>, xs: Ref<'_, Array<lean::Expr>>, e: Obj
     leave(rt, old, r.as_ref().ok().copied().as_slice())?;
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
-        Err(e) => io_result(ex_error(rt, e)),
+        Err(e) => ex_result(rt, e),
     }
 }
 fn binder_info(b: u8) -> crate::expr::BI {
@@ -2715,14 +2674,13 @@ fn get_match_equations_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>,
     let old = enter_independent(rt, m)?;
     let n = super::syntax::native_name_ref(&mut rt.host, name);
     // `match_eqns` is the `realizeConst` keyed on the splitter.
-    let r = entered_try!(rt, old, super::reserved::realize(rt, m.cctx.raw(), m.csref.raw(), |e| e.match_eqns(n)));
+    let r = entered_try!(rt, old, super::reserved::realize(rt, m.cctx, m.csref, |e| e.match_eqns(n)));
     leave(rt, old, &[])?;
     let eqns = match r {
         Ok(x) => x,
-        Err(e) => return io_result(ex_error(rt, e)),
+        Err(e) => return ex_result(rt, e),
     };
-    // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
-    let info = unsafe { Obj::from_raw(super::records::matcher_info(rt, &eqns.splitter_info)?).cast() };
+    let info = super::records::matcher_info(rt, &eqns.splitter_info)?;
     let names = Obj::array_of(eqns.eqn_names.iter().map(|&x| super::syntax::lean_name_owned(&mut rt.host, x)).collect::<Vec<_>>().into_iter());
     let splitter = super::syntax::lean_name_owned(&mut rt.host, eqns.splitter);
     Ok(Obj::<IoResult<lean::MetaMatchMatchEqns>>::ok(lean_rt::calls::match_eqns_of(rt, names, splitter, info)?))
@@ -2747,7 +2705,7 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
         AppHead::Const(n) => Err(super::syntax::native_name_ref(&mut rt.host, n)),
         AppHead::Term(f) => Ok(entered_try!(rt, old, to_expr_here(rt, f))),
     };
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let fresh0 = rt.elab().app_builder_fresh;
     let r = super::overlay::with(rt, env, |rt| {
         let e = rt.elab();
@@ -2763,7 +2721,7 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
         Ok(b) => b,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     let app = rt.elab().m.st().apps(built.head, &built.args);
@@ -2786,14 +2744,14 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
 /// `addDecl`s put them there.
 fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Prod<lean::Name, Array<lean::Name>>>>, m: MetaRefs<'_>) -> R<Obj<IoResult<Any>>> {
     if !(rt.host.command && rt.host.realizing.is_empty()) {
-        return io_result(meta_error(rt, "setComputedFields from Lean code outside a command elaborator"));
+        return meta_result(rt, "setComputedFields from Lean code outside a command elaborator");
     }
     let old = enter_elaborator(rt, m)?;
     if let Err(e) = entered_try!(rt, old, commit_command_aux(rt, m.cctx, m.csref)) {
         leave(rt, old, &[])?;
-        return io_result(ex_error(rt, e));
+        return ex_result(rt, e);
     }
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let mut blocks = Vec::new();
     let mut inlines = rustc_hash::FxHashMap::default();
     for pair in computed.iter() {
@@ -2812,12 +2770,12 @@ fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Pr
         blocks.push((ind, fields));
     }
     let before = rt.elab().effects.consts.len();
-    let r = entered_try!(rt, old, for_core_state(rt, m.csref.raw(), |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks, &inlines)))).and_then(|r| r));
+    let r = entered_try!(rt, old, for_core_state(rt, m.csref, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks, &inlines)))).and_then(|r| r));
     let names: Vec<crate::name::Name> = rt.elab().effects.consts[before..].iter().map(|c| c.name).collect();
     super::env::added_constants(rt, &names, m.csref.raw());
     if let Err(e) = engine_err(rt, r) {
         leave(rt, old, &[])?;
-        return io_result(e);
+        return e;
     }
     leave(rt, old, &[])?;
     Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
@@ -2837,10 +2795,10 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
             rt.elab().m.st_ref().names.display(n).to_string()
         }
     };
-    entered_try!(rt, old, decl_ngen_from_core(&mut rt.host, m.csref.raw()));
-    let env = m.csref.get_owned().borrow().env().raw();
+    entered_try!(rt, old, decl_ngen_from_core(&mut rt.host, m.csref));
+    let env = state_env(m.csref);
     // Marked in the caller's environment, after what it went back from left (`for_core_state`).
-    let (r, before) = entered_try!(rt, old, for_core_state(rt, m.csref.raw(), |rt| {
+    let (r, before) = entered_try!(rt, old, for_core_state(rt, m.csref, |rt| {
         let e = rt.elab();
         let before = e.aux_decls.len();
         let exporting = e.replace_exporting(super::env::exporting(env));
@@ -2850,13 +2808,13 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
         (r, before)
     }));
     let names: Vec<crate::name::Name> = rt.elab().aux_decls[before..].iter().map(|d| d.name).collect();
-    decl_ngen_to_core(rt, m.csref.raw())?;
+    decl_ngen_to_core(rt, m.csref)?;
     super::env::added_constants(rt, &names, m.csref.raw());
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
-            return io_result(e);
+            return e;
         }
     };
     leave(rt, old, &[r])?;
@@ -2873,8 +2831,7 @@ fn matcher_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Na
     }
     let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
     let Some(mi) = rt.elab().m.info().matchers.get(&n).cloned() else { return Ok(r) };
-    // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
-    Ok(Obj::some(unsafe { Obj::from_raw(super::records::matcher_info(rt, &mi)?).cast() }))
+    Ok(Obj::some(super::records::matcher_info(rt, &mi)?))
 }
 
 lean_rt::prim! {
@@ -2892,7 +2849,7 @@ lean_rt::prim! {
     /// Memoize `getReducibilityStatusCore (env) (declName)` in the caller's environment.
     fn reducibility_status[C: Core](rt: H<C>) for lean_rt::overrides::GetReducibilityStatusCore => (env, name) -> u8 {
         rt.host.reducibility.at(env.borrow().raw());
-        if let Some(&value) = rt.host.reducibility.values.get(&lean_rt::name::NameKey(name.borrow().raw())) {
+        if let Some(&value) = rt.host.reducibility.values.get(&lean_rt::name::NameKey::of(name.borrow())) {
             return Ok(value as u8);
         }
         let value: u8 = rt.fallback_fn((env, name.clone()))?;
@@ -2924,7 +2881,7 @@ fn can_unfold_default_of<C: Core>(rt: &mut Rt<H<C>>, cfg: Ref<'_, lean::MetaConf
 /// Projection metadata is immutable for a supplied environment, including negative queries.
 fn projection_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Name>) -> R<Obj<Opt<Any>>> {
     rt.host.reducibility.at(env.borrow().raw());
-    if let Some(value) = rt.host.reducibility.projections.get(&lean_rt::name::NameKey(name.borrow().raw())) {
+    if let Some(value) = rt.host.reducibility.projections.get(&lean_rt::name::NameKey::of(name.borrow())) {
         return Ok(value.clone());
     }
     let value: Obj<Opt<Any>> = rt.fallback_fn((env.clone(), name.clone()))?;
@@ -3359,7 +3316,8 @@ lean_rt::prim! {
 /// `f` with the Lean caller's `Core.State` reference `state` as the one the native elaborator runs in, seeing the
 /// module's constants that environment sees (`enter_caller`): what it adds for Lean code is in that caller's
 /// environment, as Lean's `addDecl` puts it in the environment of the code calling it.
-pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> R<T> {
+pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef<lean::CoreState>>, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> R<T> {
+    let state = state.raw();
     let engine = super::layers::prepare_caller(rt, state)?;
     let view = super::enter_caller(rt, state);
     let records = engine.then(|| super::layers::enter(rt));
@@ -3380,7 +3338,7 @@ lean_rt::prim! {
     fn eval_tactic[C: Core](rt: H<C>) for lean_rt::overrides::TacticEvalTactic => (stx, tac, goals, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((stx, tac, goals, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| eval_tactic_of(rt, stx.borrow(), tac, goals, t))
+        with_term_state(rt, tsref, |rt| eval_tactic_of(rt, stx.borrow(), tac, goals, t))
     }
 }
 
@@ -3389,7 +3347,7 @@ lean_rt::prim! {
     fn elab_term[C: Core](rt: H<C>) for lean_rt::overrides::TermElabTerm => (stx, expected, catch, implicit, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((stx, expected, catch, implicit, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| elab_term_of(rt, stx.borrow(), expected.borrow(), catch, implicit, t))
+        with_term_state(rt, tsref, |rt| elab_term_of(rt, stx.borrow(), expected.borrow(), catch, implicit, t))
     }
 }
 
@@ -3444,7 +3402,7 @@ lean_rt::prim! {
     fn synthesize[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeSyntheticMVars => (mode, ignore, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((mode, ignore, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(postpone(mode), ignore).map(|()| 0)))
+        with_term_state(rt, tsref, |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(postpone(mode), ignore).map(|()| 0)))
     }
 }
 
@@ -3453,7 +3411,7 @@ lean_rt::prim! {
     fn synthesize_no_postponing[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeSyntheticMVarsNoPostponing => (ignore, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((ignore, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore).map(|()| 0)))
+        with_term_state(rt, tsref, |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore).map(|()| 0)))
     }
 }
 
@@ -3462,7 +3420,7 @@ lean_rt::prim! {
     fn synthesize_using_default[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeUsingDefault => (tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_using_default_pub().map(usize::from)))
+        with_term_state(rt, tsref, |rt| synthesize_of(rt, t, |e| e.synthesize_using_default_pub().map(usize::from)))
     }
 }
 
@@ -3513,7 +3471,7 @@ lean_rt::prim! {
     fn log_unassigned_using_error_infos[C: Core](rt: H<C>) for lean_rt::overrides::TermLogUnassignedUsingErrorInfos => (pending, extra, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((pending, extra, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| log_unassigned_using_error_infos_of(rt, pending, extra.borrow(), t))
+        with_term_state(rt, tsref, |rt| log_unassigned_using_error_infos_of(rt, pending, extra.borrow(), t))
     }
 }
 
@@ -3522,7 +3480,7 @@ lean_rt::prim! {
     fn log_unassigned_levels[C: Core](rt: H<C>) for lean_rt::overrides::TermLogUnassignedLevelMVarsUsingErrorInfos => (pending, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((pending, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| log_unassigned_levels_of(rt, pending, t))
+        with_term_state(rt, tsref, |rt| log_unassigned_levels_of(rt, pending, t))
     }
 }
 
@@ -3603,28 +3561,28 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `withSynthesizeImp (k) (postpone)` in `TermElabM`.
     fn with_synthesize[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImp => (ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 lean_rt::prim! {
     /// `withSynthesizeImp._redArg (k) (postpone)` in `TermElabM`.
     fn with_synthesize_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImpRedArg => (k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 lean_rt::prim! {
     /// `withSynthesizeLightImp (k)` in `TermElabM`.
     fn with_synthesize_light[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImp => (ty, k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((ty, k, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((ty, k, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 lean_rt::prim! {
     /// `withSynthesizeLightImp._redArg (k)` in `TermElabM`.
     fn with_synthesize_light_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImpRedArg => (k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
@@ -3632,7 +3590,7 @@ lean_rt::prim! {
     /// `Term.saveState` in `TermElabM`.
     fn save_state[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveState => (tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
         let r = rt.fallback_fn((tctx, tsref, ctx, sref, cctx, csref, w))?;
-        term_save_state_of(rt, tsref.raw(), r)
+        term_save_state_of(rt, tsref, r)
     }
 }
 
@@ -3640,7 +3598,7 @@ lean_rt::prim! {
     /// `Term.saveState._redArg (tsref) (sref) (csref)`.
     fn save_state_red[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveStateRedArg => (tsref, sref, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
         let r = rt.fallback_fn((tsref, sref, csref, w))?;
-        term_save_state_of(rt, tsref.raw(), r)
+        term_save_state_of(rt, io_ref::<lean::TermState>(tsref), r)
     }
 }
 
@@ -3648,12 +3606,12 @@ lean_rt::prim! {
     /// `Term.SavedState.restore (s) (restoreInfo)` in `TermElabM`.
     fn saved_state_restore[C: Core](rt: H<C>) for lean_rt::overrides::TermSavedStateRestore => (s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let saved = s.clone();
-        term_saved_state_restore_of(rt, saved.borrow(), tsref.raw(), |rt| rt.fallback_fn((s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w)))
+        term_saved_state_restore_of(rt, saved.borrow(), tsref, |rt| rt.fallback_fn((s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>);
+    rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>, lean_rt::interp::Own::Borrow);
     rt.over_sig::<lean_rt::overrides::LeapTermStateRoot>(term_state_root::<C>);
     rt.over_sig::<lean_rt::overrides::MatchGetMatcherInfo>(matcher_info::<C>);
     if super::file_build() { rt.over_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>(projection_info::<C>); }
@@ -3734,25 +3692,6 @@ mod expression_tests {
     use lean_rt::interp::Own;
     use lean_rt::typed::arg;
 
-    /// `FVarId.getType` on the words `[fvarId, ctx, sref, cctx, csref, world]` (borrowed).
-    fn fvar_type_words<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-        // SAFETY: the query's arguments, borrowed for the call.
-        let (id, ctx) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast()) };
-        fvar_type_of(rt, id, ctx, unsafe { Ref::from_raw(a[3] as O).cast() }, lent_cell(a[4] as O)).map(|o| o.into_raw() as u64)
-    }
-
-    /// `getProjectionFnInfo?` on the words `[env, projName]` (borrowed).
-    fn projection_info_words<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-        // SAFETY: the query's arguments, borrowed for the call.
-        let (env, name) = unsafe { (Ref::from_raw(a[0] as O), Ref::from_raw(a[1] as O).cast::<lean::Name>()) };
-        projection_info_of(rt, env.to_owned(), name.to_owned()).map(|o| o.into_raw() as u64)
-    }
-
-    /// `liftLooseBVars` (`lowerLooseBVars` when `lower`) on the words `[e, s, d]`.
-    fn shift<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lower: bool) -> R<u64> {
-        let (e, s, d) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[2] as O).cast()) };
-        if lower { lower_loose_of(rt, e, s, d) } else { lift_loose_of(rt, e, s, d) }.map(|o| o.into_raw() as u64)
-    }
     /// `findImpl?` (`findExtImpl?` when `ext`) on the words `[p, e]`.
     fn search<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], ext: bool) -> R<u64> {
         let (p, e) = unsafe { (Ref::from_raw(a[0] as O), Ref::from_raw(a[1] as O).cast()) };
@@ -3760,8 +3699,6 @@ mod expression_tests {
     }
     fn find_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { search(rt, a, false) }
     fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { search(rt, a, true) }
-    fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, false) }
-    fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, true) }
     use crate::meta::Transparency;
 
     #[test]
@@ -3769,9 +3706,11 @@ mod expression_tests {
     fn expression_search_keeps_lean_objects_and_matches_native_views() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
-            fn predicate<const EXTENDED: bool>(rt: &mut Rt<H<Native>>, a: &[u64]) -> R<u64> {
-                let found = matches!(unsafe { arg(a, 0).cast::<lean::Expr>() }.view(rt)?, ExprView::Fvar(_));
-                Ok(bx(if EXTENDED { usize::from(!found) } else { usize::from(found) }) as u64)
+            lean_rt::prim! {
+                fn predicate[const EXTENDED: bool](rt: H<Native>, e: Ref<lean::Expr>) -> Obj {
+                    let found = matches!(e.view(rt)?, ExprView::Fvar(_));
+                    Ok(Obj::scalar(if EXTENDED { usize::from(!found) } else { usize::from(found) }))
+                }
             }
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
@@ -3782,42 +3721,32 @@ mod expression_tests {
             let local = elab.m.push_local(name, ty, None, crate::expr::BI::Default, true);
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let name = lean_rt::images::mk_name("x");
-            let raw = rt.call_borrowing(rt.host.hs.expr_ctor[1], &[name as u64]).unwrap() as O;
-            let view = expr(&mut rt.host, local).into_raw();
-            let mut nodes = vec![raw, view];
+            let name = || Obj::<lean::Name>::of_str("x");
+            let raw = lean_rt::calls::expr_fvar(rt, name()).unwrap();
+            let view = lean_expr(&mut rt.host, local);
+            let mut nodes = vec![raw.clone(), view.clone()];
             for child in [raw, view] {
-                for (tag, args) in [
-                    (5, vec![child as u64, child as u64]),
-                    (6, vec![name as u64, child as u64, child as u64, 0]),
-                    (7, vec![name as u64, child as u64, child as u64, 0]),
-                    (8, vec![name as u64, child as u64, child as u64, child as u64, 0]),
-                    (10, vec![bx(0) as u64, child as u64]),
-                    (11, vec![name as u64, bx(0) as u64, child as u64]),
-                ] {
-                    nodes.push(rt.call_borrowing(rt.host.hs.expr_ctor[tag], &args).unwrap() as O);
-                }
+                let c = || child.clone();
+                nodes.push(lean_rt::calls::expr_app(rt, c(), c()).unwrap());
+                nodes.push(lean_rt::calls::expr_lam(rt, name(), c(), c(), 0).unwrap());
+                nodes.push(lean_rt::calls::expr_forall(rt, name(), c(), c(), 0).unwrap());
+                nodes.push(lean_rt::calls::expr_let(rt, name(), c(), c(), c(), false).unwrap());
+                nodes.push(lean_rt::calls::expr_mdata(rt, Obj::list_of(std::iter::empty()), c()).unwrap());
+                nodes.push(lean_rt::calls::expr_proj(rt, name(), Obj::<Nat>::small(0), c()).unwrap());
             }
-            let missing = lean_rt::images::mk_name("unknown");
-            nodes.push(rt.call_borrowing(rt.host.hs.expr_ctor[1], &[missing as u64]).unwrap() as O);
-            for (extended, handler) in [(false, predicate::<false> as Prim<H<Native>>), (true, predicate::<true>)] {
-                let f = rt.fun_id(lean_rt::images::mk_name(if extended { "testFindExt" } else { "testFind" }));
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler, Own::Borrow);
-                let p = unsafe { alloc_closure(f as usize, 1, 0) };
-                for &e in &nodes {
-                    let expected = terms::find(rt, unsafe { Ref::from_raw(e).cast() }, unsafe { Ref::from_raw(p).cast() }, extended).unwrap().into_raw();
+            nodes.push(lean_rt::calls::expr_fvar(rt, Obj::<lean::Name>::of_str("unknown")).unwrap());
+            for (extended, handler) in [(false, predicate::<false>()), (true, predicate::<true>())] {
+                let f = rt.fun_id_of(Obj::<lean::Name>::of_str(if extended { "testFindExt" } else { "testFind" }).borrow());
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, Own::Typed(handler.sig));
+                let p = super::super::closure_of(f, 1, Vec::new());
+                for e in &nodes {
+                    let expected = terms::find(rt, e.borrow(), p.borrow(), extended).unwrap();
                     let expressions = rt.elab().m.st_ref().ex.len();
-                    let out = if extended { find_ext_in(rt, &[p as u64, e as u64]) }
-                        else { find_in(rt, &[p as u64, e as u64]) }.unwrap() as O;
+                    let out = find_of(rt, p.borrow(), e.borrow(), extended).unwrap();
                     assert_eq!(rt.elab().m.st_ref().ex.len(), expressions);
-                    assert_eq!(is_scalar(out), is_scalar(expected));
-                    if !is_scalar(out) { assert_eq!(unsafe { ctor_get(out, 0) }, unsafe { ctor_get(expected, 0) }); }
-                    dec(out); dec(expected);
+                    assert_eq!(out.borrow().get().map(|x| x.addr()), expected.borrow().get().map(|x| x.addr()));
                 }
-                dec(p);
             }
-            for e in nodes { dec(e); }
-            dec(name); dec(missing);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -3827,61 +3756,47 @@ mod expression_tests {
     fn fixed_transparency_queries_match_lean_and_preserve_the_callers_mode() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
+            use super::super::metam::testing;
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let ctx_init = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
-            let st_init = super::super::fun(rt, "Lean.Meta.instInhabitedState");
-            let context = rt.call(ctx_init, &[]).unwrap() as O;
-            let state = rt.call(st_init, &[]).unwrap() as O;
-            let initial = state::initial(rt, &[]).unwrap();
-            let state = unsafe { let s = copy_ctor(state); dec(ctor_get(s, 0)); ctor_set(s, 0, initial.into_raw()); s };
-            let reference = unsafe { alloc_cell(REF, state, bx(0)) };
+            let context = lean_rt::calls::meta_context_default(rt).unwrap();
+            let reference = testing::meta_state(rt, &[]);
             let prop = elab.m.st.prop();
             let bound = elab.m.st.bvar(0);
             let identity = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, bound);
             let beta = elab.m.st.app(identity, prop);
             // `whnf` reads the Core state's environment and the Core context's limits.
-            let core_ctx = super::super::metam::testing::core_context(rt, 1000);
+            let core_ctx = testing::core_context(rt, 1000);
             let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
-            let core_state = super::super::metam::testing::core_state(rt, env);
-            for mode in 0..6 {
-                let keyed = unsafe { ctor_get(context, MCTX_CONFIG) };
-                let set = rt.host.fns.config_set_transparency;
-                let keyed = rt.call_borrowing(set, &[mode, keyed as u64]).unwrap() as O;
-                let ctx = unsafe { let c = copy_ctor(context); dec(ctor_get(c, MCTX_CONFIG)); ctor_set(c, MCTX_CONFIG, keyed); c };
-                fn fixed<const MODE: u8>(rt: &mut Rt<H<Native>>, a: &[u64]) -> R<u64> {
-                    // SAFETY: `whnf`'s arguments, borrowed for the call.
-                    let (e, m) = unsafe { (Ref::from_raw(a[0] as O).cast(), MetaRefs::of_words(&a[1..5])) };
-                    whnf_fixed_of::<Native, MODE>(rt, e, m).map(|o| o.into_raw() as u64)
-                }
-                for (name, handler) in [("Lean.Meta.whnfD", fixed::<1> as Prim<H<Native>>),
-                    ("Lean.Meta.whnfR", fixed::<2>), ("Lean.Meta.whnfI", fixed::<3>)] {
-                    let f = super::super::fun(rt, name);
-                    for term in [prop, identity, beta] {
-                        let term = expr(&mut rt.host, term).into_raw();
-                        let args = [term as u64, ctx as u64, reference as u64, core_ctx.borrow().raw() as u64, core_state.borrow().raw() as u64, 0];
-                        for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) {
-                            if p.ty.is_obj() && !p.borrow { inc(o as O); }
+            let core_state = testing::core_state(rt, env);
+            for mode in 0..6u8 {
+                let keyed = lean_rt::calls::config_set_transparency(rt, mode, context.borrow().keyed_config().to_owned()).unwrap();
+                let mut ctx = context.clone().into_mut();
+                ctx.set_keyed_config(keyed.clone());
+                let ctx = ctx.into_obj();
+                macro_rules! check {
+                    ($sig:ty, $mode:literal) => {
+                        let ir = rt.ir_fn::<$sig>().unwrap();
+                        for term in [prop, identity, beta] {
+                            let term = lean_expr(&mut rt.host, term);
+                            let expected = rt.call_ir_sig(ir, (term.clone(), ctx.borrow(), reference.borrow(), core_ctx.borrow(), core_state.borrow(), Erased)).unwrap();
+                            let actual = whnf_fixed_of::<Native, $mode>(rt, term.borrow(), MetaRefs::of(&ctx, &reference, &core_ctx, &core_state)).unwrap();
+                            let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("whnf threw") };
+                            assert!(terms::eq(rt, expected.borrow(), actual.borrow(), false).unwrap());
+                            assert_eq!(keyed.borrow().config().transparency(), mode);
+                            assert_eq!(ctx.borrow().keyed_config().addr(), keyed.borrow().addr());
+                            assert_eq!(elab.m.transparency(), Transparency::Default);
                         }
-                        let expected = rt.call_ir(f, &args).unwrap() as O;
-                        let actual = handler(rt, &args).unwrap() as O;
-                        unsafe {
-                            assert_eq!(tag(expected), 0); assert_eq!(tag(actual), 0);
-                            assert!(terms::eq(rt, unsafe { Ref::from_raw(ctor_get(expected, 0)).cast() }, unsafe { Ref::from_raw(ctor_get(actual, 0)).cast() }, false).unwrap());
-                            assert_eq!(*ctor_scalar(ctor_get(keyed, 0), 0, 9) as u64, mode);
-                            assert_eq!(ctor_get(ctx, MCTX_CONFIG), keyed);
-                        }
-                        assert_eq!(elab.m.transparency(), Transparency::Default);
-                        dec(expected); dec(actual); dec(term);
-                    }
+                    };
                 }
-                dec(ctx);
+                check!(lean_rt::overrides::MetaWhnfD, 1);
+                check!(lean_rt::overrides::MetaWhnfR, 2);
+                check!(lean_rt::overrides::MetaWhnfI, 3);
             }
-            dec(context); dec(reference);
             rt.host.sync.end_declaration();
             rt.host.hs.end_declaration();
             rt.host.set_test_elab(std::ptr::null_mut());
@@ -3933,17 +3848,14 @@ mod expression_tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let locals: Vec<_> = ["range.x", "range.y", "range.z"].into_iter().map(|text| {
-                let name = lean_rt::images::mk_name(text);
-                rt.call(rt.host.hs.expr_ctor[1], &[name as u64]).unwrap() as O
-            }).collect();
-            for &o in &locals { inc(o); }
-            let values = lean_rt::prims::array::mk_array(&locals);
+            let locals: Vec<Obj<lean::Expr>> = ["x", "y", "z"].into_iter()
+                .map(|text| lean_rt::calls::expr_fvar(rt, lean_rt::name::mk_str(lean_rt::name::mk_str(Obj::<lean::Name>::anonymous_impl(), "range"), text)).unwrap())
+                .collect();
+            let values = Obj::array_of(locals.iter().cloned());
             // `instantiateRange` (`instantiateRevRange` when `rev`) of term `e` by `values[begin..end]`.
-            let inst_range_of = |rt: &mut Rt<H<Native>>, e: O, begin: usize, end: usize, rev: bool| {
+            let inst_range_of = |rt: &mut Rt<H<Native>>, e: Ref<'_, lean::Expr>, begin: usize, end: usize, rev: bool| {
                 let (begin, end) = (Obj::<Nat>::small(begin), Obj::<Nat>::small(end));
-                let (e, subst) = unsafe { (Ref::from_raw(e).cast(), Ref::from_raw(values).cast()) };
-                inst_range(rt, e, begin.borrow(), end.borrow(), subst, rev)
+                inst_range(rt, e, begin.borrow(), end.borrow(), values.borrow(), rev)
             };
             let zero = elab.m.st.bvar(0);
             let one = elab.m.st.bvar(1);
@@ -3951,48 +3863,45 @@ mod expression_tests {
             let prop = elab.m.st.prop();
             let bound = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, one);
             let closed = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, zero);
+            let closed_term = lean_expr(&mut rt.host, closed);
             for term in [zero, app, bound, closed] {
-                let term = expr(&mut rt.host, term).into_raw();
-                let range = handles::expr_range(rt, unsafe { Ref::from_raw(term) }).unwrap();
-                assert_eq!(range, (handles::expr_data(rt, unsafe { Ref::from_raw(term) }).unwrap() >> 44) as u32);
+                let term = lean_expr(&mut rt.host, term);
+                let range = handles::expr_range(rt, term.borrow().erase()).unwrap();
+                assert_eq!(range, (handles::expr_data(rt, term.borrow().erase()).unwrap() >> 44) as u32);
                 for start in 0..=range + 1 {
+                    let start = Obj::<Nat>::small(start as usize);
                     // A shift by nothing, or of the bound variables past the range, keeps the term.
-                    for (handler, delta) in [(lift_loose_in::<Native> as Prim<H<Native>>, 0), (lower_loose_in::<Native>, 0), (lift_loose_in::<Native>, 1)] {
-                        let result = handler(rt, &[term as u64, bx(start as usize) as u64, bx(delta) as u64]).unwrap() as O;
-                        if delta == 0 || start >= range { assert_eq!(result, term); }
-                        dec(result);
+                    for (lower, delta) in [(false, 0), (true, 0), (false, 1)] {
+                        let delta_nat = Obj::<Nat>::small(delta);
+                        let result = if lower { lower_loose_of(rt, term.borrow(), start.borrow(), delta_nat.borrow()) }
+                            else { lift_loose_of(rt, term.borrow(), start.borrow(), delta_nat.borrow()) }.unwrap();
+                        if delta == 0 || start.borrow().small().unwrap() >= range as usize { assert_eq!(result.borrow().addr(), term.borrow().addr()); }
                     }
                 }
                 for begin in 0..=locals.len() {
                     for end in begin..=locals.len() {
                         for rev in [false, true] {
-                            let result = inst_range_of(rt, term, begin, end, rev).unwrap();
-                            if begin == end || term == expr(&mut rt.host, closed).into_raw() { assert_eq!(result.borrow().raw(), term); }
+                            let result = inst_range_of(rt, term.borrow(), begin, end, rev).unwrap();
+                            if begin == end || term.borrow().addr() == closed_term.borrow().addr() { assert_eq!(result.borrow().addr(), term.borrow().addr()); }
                         }
                     }
                 }
             }
-            let name = lean_rt::images::mk_name("closedObject");
-            let closed_object = rt.call_borrowing(rt.host.hs.expr_ctor[4], &[name as u64, bx(0) as u64]).unwrap() as O;
-            dec(name);
+            let closed_object = lean_rt::calls::expr_const(rt, Obj::<lean::Name>::of_str("closedObject"), Obj::list_of(std::iter::empty())).unwrap();
             let before = rt.elab().m.st.ex.local_len();
-            assert!(!has_loose_bvar_of(rt, unsafe { Ref::from_raw(closed_object).cast() }, Obj::<Nat>::small(0).borrow()).unwrap());
-            for handler in [lift_loose_in::<Native> as Prim<H<Native>>, lower_loose_in::<Native>] {
-                let result = handler(rt, &[closed_object as u64, bx(0) as u64, bx(1) as u64]).unwrap() as O;
-                assert_eq!(result, closed_object);
-                dec(result);
+            assert!(!has_loose_bvar_of(rt, closed_object.borrow(), Obj::<Nat>::small(0).borrow()).unwrap());
+            for lower in [false, true] {
+                let (s, d) = (Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+                let result = if lower { lower_loose_of(rt, closed_object.borrow(), s.borrow(), d.borrow()) }
+                    else { lift_loose_of(rt, closed_object.borrow(), s.borrow(), d.borrow()) }.unwrap();
+                assert_eq!(result.borrow().addr(), closed_object.borrow().addr());
             }
             assert_eq!(rt.elab().m.st.ex.local_len(), before);
-            dec(closed_object);
-            let typed: Vec<Ref<lean::Expr>> = locals.iter().map(|&l| unsafe { Ref::from_raw(l).cast() }).collect();
-            let closed_local = inst_go(rt, typed[0], &typed[1..], false).unwrap().into_raw();
-            assert_eq!(closed_local, locals[0]);
-            dec(closed_local);
-            let closed = expr(&mut rt.host, closed).into_raw();
-            assert!(inst_range_of(rt, closed, 2, 1, false).is_err());
-            assert!(inst_range_of(rt, closed, 0, 4, true).is_err());
-            dec(values);
-            for o in locals { dec(o); }
+            let typed: Vec<Ref<lean::Expr>> = locals.iter().map(|l| l.borrow()).collect();
+            let closed_local = inst_go(rt, typed[0], &typed[1..], false).unwrap();
+            assert_eq!(closed_local.borrow().addr(), locals[0].borrow().addr());
+            assert!(inst_range_of(rt, closed_term.borrow(), 2, 1, false).is_err());
+            assert!(inst_range_of(rt, closed_term.borrow(), 0, 4, true).is_err());
             rt.host.hs.end_declaration();
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
@@ -4010,27 +3919,28 @@ mod expression_tests {
             let rt = &mut layer.rt;
             let zero = terms::mk_bvar(rt, 0).unwrap();
             let native_zero = elab.m.st.bvar(0);
-            let external_zero = expr(&mut rt.host, native_zero);
+            let external_zero = lean_expr(&mut rt.host, native_zero);
             let wide = 1usize << 32;
-            let heap = Obj::of_big(num_bigint::BigInt::from(u64::MAX) + 1u32);
-            for term in [zero.erase(), external_zero] {
-                let value = term.borrow().raw() as u64;
-                for index in [bx(wide) as u64, heap.borrow().raw() as u64] {
-                    assert!(!has_loose_bvar_of(rt, unsafe { Ref::from_raw(value as O).cast() }, unsafe { Ref::from_raw(index as O).cast() }).unwrap());
-                    let lowered = owned(lower_loose_in(rt, &[value, bx(0) as u64, index])).unwrap();
-                    assert!(lowered.borrow().same(term.borrow()));
+            let heap = Obj::<Nat>::of_big(num_bigint::BigInt::from(u64::MAX) + 1u32);
+            let nat = Obj::<Nat>::small;
+            for term in [zero, external_zero] {
+                let term = term.borrow();
+                for index in [nat(wide), heap.clone()] {
+                    assert!(!has_loose_bvar_of(rt, term, index.borrow()).unwrap());
+                    let lowered = lower_loose_of(rt, term, nat(0).borrow(), index.borrow()).unwrap();
+                    assert!(lowered.borrow().same(term));
                 }
-                assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(wide) as u64]).is_err());
-                let boxed = owned(lift_loose_in(rt, &[value, bx(0) as u64, heap.borrow().raw() as u64])).unwrap();
-                assert!(boxed.borrow().same(term.borrow()));
-                assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(MAX_BVAR_RANGE as usize) as u64]).is_err());
-                let unchanged = owned(lift_loose_in(rt, &[value, bx(wide) as u64, bx(1) as u64])).unwrap();
-                assert!(unchanged.borrow().same(term.borrow()));
+                assert!(lift_loose_of(rt, term, nat(0).borrow(), nat(wide).borrow()).is_err());
+                let boxed = lift_loose_of(rt, term, nat(0).borrow(), heap.borrow()).unwrap();
+                assert!(boxed.borrow().same(term));
+                assert!(lift_loose_of(rt, term, nat(0).borrow(), nat(MAX_BVAR_RANGE as usize).borrow()).is_err());
+                let unchanged = lift_loose_of(rt, term, nat(wide).borrow(), nat(1).borrow()).unwrap();
+                assert!(unchanged.borrow().same(term));
             }
-            let invalid = Obj::ctor(tags::BVAR as u8, [Obj::scalar(wide)], 8);
-            unsafe { (ctor_scalar(invalid.borrow().raw(), 1, 0) as *mut u64).write_unaligned(1 << 44); }
+            let mut invalid = Obj::ctor(tags::BVAR as u8, [Obj::scalar(wide)], 8);
+            invalid.set_scalar_field::<u64>(1, 0, 1 << 44);
             assert!(matches!(handles::to_expr(&mut rt.host, invalid.borrow()), Err(Trap(message)) if message == "too many bound variables"));
-            let invalid: Ref<lean::Expr> = unsafe { invalid.borrow().cast() };
+            let invalid = invalid.borrow().downcast::<lean::Expr>().expect("a bound variable");
             assert!(!terms::has_loose_bvar(rt, invalid, 0).unwrap());
             assert!(terms::lift(rt, invalid, 0, 1).unwrap().borrow().same(invalid));
             rt.host.hs.end_declaration();
@@ -4043,6 +3953,7 @@ mod expression_tests {
     fn local_queries_match_lean_for_variables_and_opaque_lets() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
+            use super::super::metam::testing;
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
@@ -4056,47 +3967,36 @@ mod expression_tests {
             }
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let ctx_init = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
-            let empty_ctx = rt.call(ctx_init, &[]).unwrap() as O;
-            let context = unsafe { copy_ctor(empty_ctx) };
-            dec(empty_ctx);
             let lctx = state::lean_lctx(rt, elab.m.lctx()).unwrap();
-            unsafe { dec(ctor_get(context, MCTX_LCTX)); ctor_set(context, MCTX_LCTX, lctx.clone().into_raw()); }
-            let get_type = super::super::fun(rt, "Lean.FVarId.getType");
-            let reduced = super::super::fun(rt, "Lean.FVarId.getType._redArg");
-            for f in [get_type, reduced] { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
-            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
-            let core_ctx = unsafe {
-                let cold = alloc_ctor(0, 12, 0);
-                for i in 0..12 { ctor_set(cold, i, bx(0)); }
-                ctor_set(cold, 2, options);
-                let ctx = alloc_ctor(0, 3, 2);
-                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
-                *ctor_scalar(ctx, 3, 0) = 0; *ctor_scalar(ctx, 3, 1) = 0;
-                ctx
-            };
-            for e in locals {
-                let e = expr(&mut rt.host, e).into_raw();
-                let app = rt.call_borrowing(rt.host.hs.expr_ctor[5], &[e as u64, e as u64]).unwrap() as O;
-                let ExprView::Fvar(var) = unsafe { Ref::from_raw(e).cast::<lean::Expr>() }.view(rt).unwrap() else { unreachable!("the local") };
-                let id = var.fvar_id(rt).unwrap().raw();
-                let Some(decl) = local_decl(lctx.borrow().raw(), id).unwrap() else { panic!("local lookup"); };
-                assert_eq!(unsafe { ctor_get(decl, 1) }, id);
-                for (f, input, handler) in [(get_type, id, fvar_type_words::<Native> as Prim<H<Native>>)] {
-                    let args = [input as u64, context as u64, bx(0) as u64, core_ctx as u64, bx(0) as u64, 0];
-                    for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) { if p.ty.is_obj() && !p.borrow { inc(o as O); } }
-                    let expected = rt.call_ir(f, &args).unwrap() as O;
-                    let actual = handler(rt, &args).unwrap() as O;
-                    unsafe {
-                        assert_eq!(tag(expected), 0);
-                        assert_eq!(tag(actual), 0);
-                        assert!(terms::eq(rt, unsafe { Ref::from_raw(ctor_get(expected, 0)).cast() }, unsafe { Ref::from_raw(ctor_get(actual, 0)).cast() }, false).unwrap());
-                    }
-                    dec(expected); dec(actual);
-                }
-                dec(app); dec(e);
+            let mut context = lean_rt::calls::meta_context_default(rt).unwrap().into_mut();
+            context.set_lctx(lctx.clone());
+            let context = context.into_obj();
+            // Lean's own code throughout: the getter and its reduced-arity variant it calls.
+            for name in ["Lean.FVarId.getType", "Lean.FVarId.getType._redArg"] {
+                let f = super::super::fun(rt, name);
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
             }
-            dec(core_ctx); dec(context);
+            let core_ctx = testing::core_context(rt, 0);
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+            let core_state = testing::core_state(rt, env);
+            let meta_state = testing::meta_state(rt, &[]);
+            let ir = rt.ir_fn::<lean_rt::overrides::FVarIdGetType>().unwrap();
+            for e in locals {
+                let e = lean_expr(&mut rt.host, e);
+                let ExprView::Fvar(var) = e.borrow().view(rt).unwrap() else { unreachable!("the local") };
+                let id = var.fvar_id(rt).unwrap();
+                let decl = super::super::phm::id_value(lctx.borrow().fvar_id_to_decl(), id).expect("local lookup");
+                let decl_id = match decl.view() {
+                    lean::LocalDeclView::Cdecl(d) => d.fvar_id(),
+                    lean::LocalDeclView::Ldecl(d) => d.fvar_id(),
+                };
+                assert_eq!(decl_id.addr(), id.addr());
+                let expected = rt.call_ir_sig(ir, (id.to_owned(), context.borrow(), meta_state.borrow(), core_ctx.borrow(), core_state.borrow(), Erased)).unwrap();
+                let actual = fvar_type_of(rt, id, context.borrow(), core_ctx.borrow(), core_state.borrow()).unwrap();
+                let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("FVarId.getType threw") };
+                assert!(terms::eq(rt, expected.borrow(), actual.borrow(), false).unwrap());
+            }
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -4106,53 +4006,44 @@ mod expression_tests {
     fn system_check_matches_lean_at_heartbeat_boundaries_and_cancellation() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
+            use super::super::metam::testing;
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
-            let f = rt.find_str("Lean.Core.checkSystem").expect("Lean.Core.checkSystem");
-            let token_new = super::super::fun(rt, "IO.CancelToken.new");
-            let token_set = super::super::fun(rt, "IO.CancelToken.set");
-            let module = lean_rt::obj::mk_string("transform");
-            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
+            let module = Obj::<lean_rt::view::Str>::string_of("transform");
+            let base = testing::core_context(rt, 0);
+            let core_state = testing::core_state(rt, Obj::scalar(0));
+            let ir = rt.ir_fn::<lean_rt::overrides::CoreCheckSystem>().unwrap();
             let saved_beats = lean_rt::obj::heartbeats();
-            unsafe {
-                let cold = alloc_ctor(0, 12, 0);
-                for i in 0..12 { ctor_set(cold, i, bx(0)); }
-                ctor_set(cold, 2, options);
-                let ctx = alloc_ctor(0, 3, 2);
-                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
-                let args = [module as u64, ctx as u64, bx(0) as u64, 0];
-                for cancel in 0..3 {
-                    let tk = rt.call(token_new, &[0]).unwrap() as O;
-                    let token = tk;
-                    if cancel == 2 {
-                        let out = rt.call_borrowing(token_set, &[token as u64, 0]).unwrap() as O;
-                        dec(out);
-                    }
-                    let value = if cancel == 0 { bx(0) } else {
-                        let some = alloc_ctor(1, 1, 0);
-                        inc(token); ctor_set(some, 0, token); some
-                    };
-                    ctor_set(cold, 10, value);
-                    for (init, max, now) in [(0, 0, 1000), (0, 100, 99), (0, 100, 100), (0, 100, 101), (100, 100, 200), (100, 100, 201), (1000, 1, 1)] {
-                        ctor_set(cold, 6, bx(init)); ctor_set(cold, 7, bx(max));
-                        lean_rt::obj::set_heartbeats(now);
-                        inc(module);
-                        let expected = rt.call_ir(f, &args).unwrap() as O;
-                        lean_rt::obj::set_heartbeats(now);
-                        let references = ref_count(ctx);
-                        // SAFETY: `checkSystem`'s arguments, borrowed for the call.
-                        let actual = unsafe { check_system_of(rt, Ref::from_raw(module).cast(), Ref::from_raw(ctx).cast(), Ref::from_raw(bx(0)).cast()) }.unwrap().into_raw();
-                        assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
-                        if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
-                        else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }
-                        dec(actual);
-                        assert_eq!(ref_count(ctx), references, "checkSystem retained its caller's context");
-                        dec(expected);
-                    }
-                    ctor_set(cold, 10, bx(0)); dec(value); dec(tk);
+            for cancel in 0..3 {
+                let token = lean_rt::calls::cancel_token_new(rt, Erased).unwrap();
+                if cancel == 2 {
+                    lean_rt::calls::cancel_token_set(rt, token.borrow(), Erased).unwrap();
                 }
-                dec(ctx); dec(module);
+                let tk = if cancel == 0 { Obj::none() } else { Obj::some(token.clone()) };
+                for (init, max, now) in [(0, 0, 1000), (0, 100, 99), (0, 100, 100), (0, 100, 101), (100, 100, 200), (100, 100, 201), (1000, 1, 1)] {
+                    let mut ctx = base.clone().into_mut();
+                    ctx.update_to_cold(|cold| {
+                        let mut cold = cold.into_mut();
+                        cold.set_init_heartbeats(Obj::<Nat>::small(init));
+                        cold.set_max_heartbeats(Obj::<Nat>::small(max));
+                        cold.set_cancel_tk(tk.clone());
+                        cold.into_obj()
+                    });
+                    let ctx = ctx.into_obj();
+                    lean_rt::obj::set_heartbeats(now);
+                    let expected = rt.call_ir_sig(ir, (module.clone(), ctx.borrow(), core_state.borrow(), Erased)).unwrap();
+                    lean_rt::obj::set_heartbeats(now);
+                    let exclusive = ctx.is_exclusive();
+                    let actual = check_system_of(rt, module.borrow(), ctx.borrow(), core_state.borrow()).unwrap();
+                    assert_eq!(ctx.is_exclusive(), exclusive, "checkSystem retained its caller's context");
+                    let at = format!("cancel {cancel}, init {init}, max {max}, now {now}");
+                    match (expected.into_result(), actual.into_result()) {
+                        (Ok(e), Ok(a)) => assert_eq!(e.borrow().addr(), a.borrow().addr(), "{at}"),
+                        (Err(e), Err(a)) => assert_eq!(e.borrow().tag(), a.borrow().tag(), "{at}"),
+                        _ => panic!("checkSystem's outcome differs: {at}"),
+                    }
+                }
             }
             lean_rt::obj::set_heartbeats(saved_beats);
         }).unwrap().join().unwrap();
@@ -4163,51 +4054,38 @@ mod expression_tests {
     fn transparency_hierarchy_equals_lean_across_local_reducibility_changes() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
+            use super::super::metam::testing;
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let n = rt.elab().n("Reducibility.fixture");
-            let name = super::super::syntax::lean_name(&mut rt.host, n);
+            let name = super::super::syntax::lean_name_owned(&mut rt.host, n);
             let prop = rt.elab().m.st().prop();
-            let ty = expr(&mut rt.host, prop).into_raw();
-            let mk = |fields: &[O], scalar| unsafe {
-                let o = alloc_ctor(0, fields.len(), scalar);
-                for (i, &a) in fields.iter().enumerate() { ctor_set(o, i, a); }
-                o
-            };
-            let cv = mk(&[name, bx(0), ty], 0);
-            let ax = mk(&[cv], 1);
-            unsafe { *ctor_scalar(ax, 1, 0) = 0; }
-            let info = mk(&[ax], 0);
-            let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
-            let env = env_root.0;
-            let cfg = mk(&[], 16);
-            let f_name = lean_rt::images::mk_name("Lean.Meta.canUnfoldDefault");
-            let f = rt.find(f_name).unwrap();
-            dec(f_name);
+            let ty = lean_expr(&mut rt.host, prop);
+            let cv = Obj::<lean::ConstantVal>::new(name.clone(), Obj::list_of(std::iter::empty()), ty);
+            let info = Obj::<lean::ConstantInfo>::axiom_info(Obj::<lean::AxiomVal>::new(cv, false));
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+            let core_ctx = testing::core_context(rt, 0);
+            let f = super::super::fun(rt, "Lean.Meta.canUnfoldDefault");
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
             rt.fns[f as usize].host = false;
-            let set = rt.find_str("_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore").unwrap();
+            let ir = rt.ir_fn::<lean_rt::overrides::MetaCanUnfoldDefault>().unwrap();
             for status in [crate::info::Red::Reducible, crate::info::Red::Semireducible, crate::info::Red::Irreducible,
                 crate::info::Red::ImplicitReducible, crate::info::Red::InstanceReducible] {
-                let env = rt.call_borrowing(set, &[env as u64, name as u64, status as u64, 1, bx(0) as u64]).unwrap() as O;
-                let state = unsafe { alloc_cell(REF, mk(&[env], 0), bx(0)) };
-                for mode in 0..6 {
-                    unsafe { *ctor_scalar(cfg, 0, 9) = mode; }
-                    let args = [cfg as u64, info as u64, bx(0) as u64, state as u64, bx(0) as u64];
-                    let expected = rt.call_borrowing(f, &args).unwrap() as O;
-                    let actual = unsafe { can_unfold_default_of(rt, Ref::from_raw(cfg).cast(), Ref::from_raw(info).cast(), Ref::from_raw(state).cast()) }.unwrap().into_raw();
-                    unsafe {
-                        assert_eq!(tag(actual), tag(expected));
-                        assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0), "{status:?}, mode {mode}");
-                    }
-                    dec(actual); dec(expected);
+                let env = lean_rt::calls::set_reducibility_status_core(rt, env.clone(), name.clone(), status as u8, 1, Obj::<lean::Name>::anonymous_impl()).unwrap();
+                let state = testing::core_state(rt, env);
+                for mode in 0..6u8 {
+                    let mut cfg = Obj::ctor(0, [], 32);
+                    cfg.set_scalar_field::<u8>(0, 9, mode);
+                    let cfg = cfg.borrow().downcast::<lean::MetaConfig>().expect("a Meta.Config").to_owned();
+                    let expected = rt.call_ir_sig(ir, (cfg.borrow(), info.borrow(), core_ctx.borrow(), state.borrow(), Erased)).unwrap();
+                    let actual = can_unfold_default_of(rt, cfg.borrow(), info.borrow(), state.borrow()).unwrap();
+                    let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("canUnfoldDefault threw") };
+                    assert_eq!(actual.borrow().unbox(), expected.borrow().unbox(), "{status:?}, mode {mode}");
                 }
-                dec(state);
             }
-            dec(info); dec(cfg);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -4222,28 +4100,20 @@ mod expression_tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
-            let env = env_root.0;
-            let projection = lean_rt::images::mk_name("ProjectionQuery.field");
-            let ctor = lean_rt::images::mk_name("ProjectionQuery.mk");
-            let add = super::super::fun(rt, "Lean.addProjectionFnInfo");
-            let f = super::super::fun(rt, "Lean.Environment.getProjectionFnInfo?");
-            let extended = rt.call_borrowing(add, &[env as u64, projection as u64, ctor as u64, bx(2) as u64, bx(1) as u64, 1]).unwrap() as O;
-            for source in [env, env, extended, extended, env, extended] {
-                let a = [source as u64, projection as u64];
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-                rt.fns[f as usize].host = false;
-                let expected = rt.call_borrowing(f, &a).unwrap() as O;
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(projection_info_words, Own::Borrow);
-                rt.fns[f as usize].host = true;
-                let actual = rt.call_borrowing(f, &a).unwrap() as O;
-                assert_eq!(is_scalar(expected), is_scalar(actual));
-                assert_eq!(is_scalar(actual), source == env);
-                if !is_scalar(expected) { unsafe { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); } }
-                dec(expected); dec(actual);
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+            let dotted = |c: &str| lean_rt::name::mk_str(Obj::<lean::Name>::of_str("ProjectionQuery"), c);
+            let (projection, ctor) = (dotted("field"), dotted("mk"));
+            let extended = lean_rt::calls::add_projection_fn_info(rt, env.clone(), projection.clone(), ctor, Obj::<Nat>::small(2), Obj::<Nat>::small(1), true).unwrap();
+            let ir = rt.ir_fn::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>().unwrap();
+            for source in [&env, &env, &extended, &extended, &env, &extended] {
+                let expected = rt.call_ir_sig(ir, (source.clone(), projection.clone())).unwrap();
+                // Through the runtime's dispatch, which runs the native replacement as Lean code calls it.
+                let actual = lean_rt::calls::get_projection_fn_info(rt, source.clone(), projection.clone()).unwrap();
+                let (expected, actual) = (expected.borrow().get().map(|i| i.addr()), actual.borrow().get().map(|i| i.addr()));
+                assert_eq!(expected, actual);
+                assert_eq!(actual.is_none(), source.borrow().addr() == env.borrow().addr());
             }
             rt.host.reducibility.clear();
-            dec(extended); dec(env); dec(projection); dec(ctor);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -4259,13 +4129,13 @@ mod expression_tests {
             let prop = elab.m.st().prop();
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let f: lean_rt::typed::Fun<(Obj<lean::Expr>, Ref<'_, Array<lean::Expr>>), Obj<lean::Expr>> = rt.typed_fn(rt.find(lean_rt::images::mk_name("Lean.mkAppN")).unwrap());
+            let ir = rt.ir_fn::<lean_rt::overrides::MkAppN>().unwrap();
             let head = lean_expr(&mut rt.host, prop);
             for n in 0..=3 {
                 let args = Obj::array_of(std::iter::repeat_n(head.clone(), n));
                 let mut expected_head = head.clone();
                 for _ in 0..3 {
-                    let expected = rt.call_fn_ir(f, (expected_head.clone(), args.borrow())).unwrap();
+                    let expected = rt.call_ir_sig(ir, (expected_head.clone(), args.borrow())).unwrap();
                     let actual = mk_app_n_of(rt, expected_head, args.borrow()).unwrap();
                     assert!(terms::eq(rt, expected.borrow(), actual.borrow(), true).unwrap());
                     assert_eq!(handles::expr_data(rt, expected.borrow().erase()).unwrap(), handles::expr_data(rt, actual.borrow().erase()).unwrap());

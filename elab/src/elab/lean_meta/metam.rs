@@ -100,9 +100,7 @@ pub(super) mod testing {
 
     /// A Core context whose recursion limit is `limit`, with Lean's empty options, its other fields empty.
     pub(in crate::elab::lean_meta) fn core_context<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>, limit: usize) -> Obj<lean::CoreContext> {
-        let empty = super::super::fun(rt, "Lean.Options.empty");
-        let empty: lean_rt::typed::Fun<(), Obj<lean::Options>> = rt.typed_fn(empty);
-        let options = rt.call_fn(empty, ()).expect("Lean's empty options");
+        let options = lean_rt::calls::options_empty(rt).expect("Lean's empty options");
         let anonymous = Obj::<lean::Name>::anonymous_impl;
         let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
         let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::<lean::FileMap>::new(Obj::<Str>::string_of(""), Obj::array_of(std::iter::once(Obj::small(0)))), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
@@ -113,9 +111,7 @@ pub(super) mod testing {
     /// A state cell with Lean's default fields and the engine's initial metavariable context.
     pub(in crate::elab::lean_meta) fn meta_state<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>, roots: &[crate::expr::Expr]) -> Obj<StRef<lean::MetaState>> {
         let context = super::super::state::initial(rt, roots).expect("the initial metavariable context");
-        let f = super::super::fun(rt, "Lean.Meta.instInhabitedState");
-        let f: Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
-        let mut state = rt.call_fn(f, ()).expect("Lean's default Meta state").into_mut();
+        let mut state = lean_rt::calls::meta_state_default(rt).expect("Lean's default Meta state").into_mut();
         state.set_mctx(context);
         rt.new_ref(state.into_obj())
     }

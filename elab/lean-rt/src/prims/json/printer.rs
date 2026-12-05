@@ -171,7 +171,7 @@ mod tests {
         let (mut rt, _images) = crate::load::load(super::super::tests::NoHost, crate::images::Images::imported(search, &[root], &mut |_| None).unwrap(), &[], |_| {}).unwrap();
         dec(root);
         let reference = rt.find_str("Lean.Json.compress").unwrap();
-        let go = rt.fns.iter().position(|f| crate::name::name_string(f.name) == "_private.Lean.Data.Json.Printer.0.Lean.Json.compress.go").unwrap() as u32;
+        let go = rt.fns.iter().position(|f| f.name.to_string() == "_private.Lean.Data.Json.Printer.0.Lean.Json.compress.go").unwrap() as u32;
         assert_eq!(rt.fns[go as usize].head.as_ref().unwrap().params.len(), 2);
         let check = |rt: &mut Rt<_>, value| {
             inc(value);
@@ -224,7 +224,7 @@ mod tests {
         let (mut native_rt, _native_images) = crate::load::load(super::super::tests::NoHost, crate::images::Images::imported(search, &[root], &mut |_| None).unwrap(), &[], register).unwrap();
         dec(root);
         let public = native_rt.find_str("Lean.Json.compress").unwrap();
-        let go = native_rt.fns.iter().find(|f| crate::name::name_string(f.name) == "_private.Lean.Data.Json.Printer.0.Lean.Json.compress.go").unwrap();
+        let go = native_rt.fns.iter().find(|f| f.name.to_string() == "_private.Lean.Data.Json.Printer.0.Lean.Json.compress.go").unwrap();
         assert!(matches!(go.kind, crate::interp::Kind::Prim(..)));
         let value = ctor(4, &[crate::prims::array::mk_array(&[json_bool(false), json_bool(true), bx(0), ctor(3, &[mk_string("\\α\t")])])]);
         // Running the wrapper's IR reaches the native continuation even when callers inline the wrapper.

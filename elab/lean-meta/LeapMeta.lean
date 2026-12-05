@@ -1769,6 +1769,14 @@ def elabSimpConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (kind : 
     let config ← run.run { elaborator := ``Tactic.evalSimp, recover } |>.run' { goals }
     return (config.config, config.userConfig)
 
+/-- `norm_cast`'s configuration `cfg` (its `optConfig`) as Lean's `elabNormCastConfig` elaborates it: the simp
+configuration its `derive` runs its passes with (`NormCastConfig.toConfig`). -/
+def elabNormCastConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) : IO (Out Simp.Config) :=
+  runFrame s do
+    let run := Tactic.NormCast.elabNormCastConfig cfg
+    let config ← run.run { elaborator := ``Tactic.NormCast.evalNormCast0, recover } |>.run' { goals }
+    return config.toConfig
+
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/
 def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) : IO (Out Expr) :=

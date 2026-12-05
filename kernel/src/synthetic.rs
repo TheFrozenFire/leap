@@ -57,9 +57,10 @@ pub(crate) fn is_spelling(env: &Environment, n: Name) -> bool {
 pub(crate) type Resolutions = [Option<Name>; SPELLINGS.len()];
 
 /// How every spelling resolves in one context, and the context's generation, which a later context shares exactly
-/// when it resolves every spelling alike and no mask or rollback came between. [`Context::LIVE`] instead resolves each
-/// spelling as the environment names it when it is looked up: the parser's, which checks packages and reserved
-/// signatures while it installs them, and never a job's (`check_declaration` refuses it).
+/// when it resolves every spelling alike and no mask or rollback came between: a job's, captured when it is queued,
+/// and each stage's of an inductive check and each reserved-signature check on the parser, captured when it starts
+/// (`Input::context`). [`Context::LIVE`] instead resolves each spelling as the environment names it when it is looked
+/// up: a query's and a quotient's, and never a job's (`check_declaration` refuses it).
 pub(crate) struct Context {
     pub(crate) generation: u64,
     names: Resolutions,
@@ -74,11 +75,11 @@ impl Context {
         let known = crate::nbe::Known::resolved(|text| position(text).and_then(|i| names[i]));
         Self { generation, names, known, live: false }
     }
-    /// The heads native arithmetic results are built from (`native`): `Nat`, `Nat.zero`, `Nat.succ`, `Bool.true` and
-    /// `Bool.false`, as this context resolves them.
-    pub(crate) fn heads(&self) -> [Option<Name>; 5] {
-        let k = &self.known;
-        [k.nat, k.nat_zero, k.nat_succ, k.bool_true, k.bool_false]
+    /// The engine-known names (`nbe::Known`) as this context resolves them, which a native verdict is checked with
+    /// and kept for (`native`). Not [`Context::LIVE`]'s, which resolves them at each lookup (`known`).
+    pub(crate) fn known(&self) -> crate::nbe::Known {
+        assert!(!self.live, "the live context resolves the engine-known names at each lookup");
+        self.known
     }
     /// Whether this is [`Context::LIVE`].
     pub(crate) fn live(&self) -> bool {

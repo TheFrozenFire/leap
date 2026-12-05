@@ -35,12 +35,12 @@ impl<C: Core> Meta<C> {
         let core_state = self.rt.host.core_state.get();
         if let Some(s) = core_state { frame::take_macro_scope(s).map_err(|Trap(s)| Ex::error(s))?; }
         let caller = self.rt.host.sync.suspend();
-        let tactic = syntax::to_lean_owned(&mut self.rt.host, stx).erase();
+        let tactic = syntax::to_lean_owned(&mut self.rt.host, stx);
         let reference = if stx.head_pos().is_some() {
             tactic.clone()
         } else {
             let reference = self.rt.elab().reference.clone();
-            syntax::to_lean_owned(&mut self.rt.host, &reference).erase()
+            syntax::to_lean_owned(&mut self.rt.host, &reference)
         };
         let el = self.rt.elab();
         let (lctx, transparency) = (el.m.lctx(), el.m.transparency());
@@ -156,15 +156,11 @@ impl<C: Core> Meta<C> {
             Handler::Macro(f, core) => match self.rt.elab().native_macro(decl) {
                 Some(native) => native(self.rt.elab(), stx),
                 None => {
-                    let input = syntax::to_lean(&mut self.rt.host, stx);
+                    let input = syntax::to_lean_owned(&mut self.rt.host, stx);
                     let scope = crate::elab::hygiene::QuotationScope::Current(scope);
                     match self.core_run(core, kind, |m| m.expand_one_in(f, input, scope)) {
-                        Ok(out) => out.map(|out| {
-                            let out = super::env::State(out);
-                            let s = syntax::of_lean(&mut self.rt.host, out.ref_handle())
-                                .map_err(|Trap(message)| crate::meta::Ex::error(message))?;
-                            Ok(s)
-                        }).transpose(),
+                        Ok(out) => out.map(|out| syntax::of_lean(&mut self.rt.host, out.borrow().erase())
+                            .map_err(|Trap(message)| crate::meta::Ex::error(message))).transpose(),
                         Err(e) if e.is_trap() => return Err(e.into_ex()),
                         Err(e) => Err(e.into_ex()),
                     }

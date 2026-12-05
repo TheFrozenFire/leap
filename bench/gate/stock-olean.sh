@@ -120,6 +120,10 @@ uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Hyg u
 taken Mix.Hyg && [[ $uses == *"useHyg: #[hygLen._redArg._@.Mix.A."*"._hyg."* && $uses == *"hygFns: #[hygLen._redArg."*"_@"*".Mix.A."*"._boxed]"* ]] \
   && grep -q 'info: Mix/Run.lean:.*hyg 7 \[4\]' "$out/mix.log"
 row mix-hygienic $(( $? == 0 )) "Mix.Hyg $(state Mix.Hyg), calling ${uses//$'\n'/; }; $(grep -h 'info: Mix/Run.lean:.*hyg' "$out/mix.log")"
+# Mix.HygExt calls Mix.A's hygienic `@[extern]` hygAdd: equal to stock's, but its compiled code is the attribute's:
+# refused.
+refused_for Mix.HygExt "an \`@[extern]\` definition"
+row mix-hygienic-extern $(( $? == 0 )) "Mix.HygExt $(state Mix.HygExt)"
 # Stock's ackA.match_1 read as another definition (LEAP_TEST_STOCK_AUX_OTHER): Mix.Q, which mentions it, is refused;
 # Mix.R, which mentions Mix.Q's qf.match_1, is taken over the Mix.Q leap built.
 cp -r "$w/mix-base" "$w/mix-other"

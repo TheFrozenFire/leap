@@ -2004,13 +2004,11 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
                 return 1;
             }
         };
-        let base_set = load_set(&ws.base);
-        let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
-        let ws_imports: Vec<String> = imports
-            .iter()
-            .map(|i| i.module.clone())
-            .filter(|m| !base_names.contains(m.as_str()))
-            .collect();
+        let ws_imports: Vec<String> = {
+            let base_set = load_set(&ws.base);
+            let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+            imports.iter().map(|i| i.module.clone()).filter(|m| !base_names.contains(m.as_str())).collect()
+        };
         if ws_imports.is_empty() {
             return build_standalone_file(&ws.base, &file_abs, &ws.dir, is_module, &imports, cfg);
         }
@@ -2376,20 +2374,30 @@ impl Workspace {
             if let Some(j) = cfg.jobs {
                 build.env("LEAP_BUILD_LANES", j.to_string());
             }
+            // While the build runs, this process holds none of the sets it read to plan it.
+            let unbuilt = unbuilt.len();
+            drop(targets);
+            drop(cached);
+            drop(hits);
+            drop(present);
+            drop(base_set);
+            drop(cache);
+            release_loaded_sets();
+            crate::elab::return_freed_memory();
             let failed = run_build_streaming(
                 build.current_dir(&self.dir).stdin(Stdio::null()),
                 out,
                 &out.with_extension("log"),
                 &self.dir,
                 plan,
-                unbuilt.len(),
+                unbuilt,
                 cfg,
                 is_deps,
             );
             // The modules the build took from the user's cache, which it lists only when verbose.
             let cached = std::fs::read_to_string(out.join("status.jsonl")).map_or(0, |text| text.lines().filter(|l| l.contains("\"cached\":true")).count());
             if cached > 0 && !cfg.is_verbose() {
-                let built = unbuilt.len().saturating_sub(cached);
+                let built = unbuilt.saturating_sub(cached);
                 log_line(cfg, &format!("{cached} {} cached, {built} built", if cached == 1 { "module" } else { "modules" }));
             }
             failed
@@ -2533,16 +2541,14 @@ impl Workspace {
     }
 
     /// Run package `package`'s script `name` with the arguments `args`, as `lake test` and `lake lint` run a script
-    /// driver: its exit status, its output printed once it has run.
+    /// driver: its exit status, its output printed as it runs.
     fn run_script(&self, package: &str, name: &str, args: &[String]) -> i32 {
         let leap = std::env::current_exe().expect("this executable");
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args: Vec<String> = ["script", package, name, &sysroot.display().to_string()].into_iter().map(String::from)
             .chain(args.iter().cloned()).collect();
-        let (code, _, output) = run_main(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)]);
-        std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the script's output");
-        code
+        run_main_live(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)])
     }
 
     /// Run any custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
@@ -2856,17 +2862,16 @@ impl Workspace {
 
     /// `lake update PACKAGE…` (all of the root's dependencies when `packages` is empty), run by Lake in the resolver
     /// (LakeOptions' `update`) without Mathlib's post-update hook (`MATHLIB_NO_CACHE_ON_UPDATE`): the exit status, Lake's
-    /// output printed once it has run.
+    /// output printed as it runs.
     fn update(&self, packages: &[String], cfg: BuildCfg) -> i32 {
         log_progress(cfg, "Updating the workspace's dependencies...");
         let leap = std::env::current_exe().expect("this executable");
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args: Vec<String> = ["update".to_string(), sysroot.display().to_string()].into_iter().chain(packages.iter().cloned()).collect();
-        let (code, _, output) = run_main(&self.prepared_resolver(cfg), "LakeOptions", &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("MATHLIB_NO_CACHE_ON_UPDATE", "1".into())]);
+        let resolver = self.prepared_resolver(cfg);
         clear_any_transient();
-        std::io::Write::write_all(&mut std::io::stderr(), format_resolver_output(&output).as_bytes()).expect("print Lake's output");
-        code
+        run_main_live(&resolver, "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("MATHLIB_NO_CACHE_ON_UPDATE", "1".into())])
     }
 
     /// Whether the workspace's manifest has a package named `name`.
@@ -3569,15 +3574,23 @@ pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn Fn
     program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on])
 }
 
+thread_local! {
+    /// The dependency sets this command has loaded, by directory ([`load_set`]).
+    static LOADED_SETS: std::cell::RefCell<rustc_hash::FxHashMap<PathBuf, std::rc::Rc<crate::build::deps::DependencySet>>> = Default::default();
+}
+
 /// The dependency set in `dir`, loaded once by this command: the sets a command reads other than the workspace's own
 /// (`.lake/leap/set`, which its build replaces), the toolchain's and those of `~/.cache/leap/sets`, are written once
 /// and never rewritten.
 fn load_set(dir: &Path) -> std::rc::Rc<crate::build::deps::DependencySet> {
-    thread_local! {
-        static LOADED: std::cell::RefCell<rustc_hash::FxHashMap<PathBuf, std::rc::Rc<crate::build::deps::DependencySet>>> = Default::default();
-    }
-    LOADED.with_borrow_mut(|loaded| loaded.entry(dir.to_path_buf())
+    LOADED_SETS.with_borrow_mut(|loaded| loaded.entry(dir.to_path_buf())
         .or_insert_with(|| std::rc::Rc::new(crate::build::deps::DependencySet::load(dir))).clone())
+}
+
+/// Forget the sets [`load_set`] holds: a command that waits for a build process holds none of them meanwhile (a set
+/// over Mathlib is a few hundred MiB), and loads a set again if it reads one after.
+fn release_loaded_sets() {
+    LOADED_SETS.with_borrow_mut(|loaded| loaded.clear());
 }
 
 /// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it ([`program_set`], the build with
@@ -3819,7 +3832,7 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     own_build(&mut build);
     build.arg("build").arg("--plan").arg(work.join("plan.json")).arg(base).arg(&out).arg(module).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
-    quiet_build(build.stdin(Stdio::null()), &out, &work.join("build.log"));
+    quiet_build(build.stdin(Stdio::null()), &out, &work.join("build.log"), None);
     let built = built_modules(&out);
     if built.is_empty() {
         let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
@@ -3838,7 +3851,28 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
 
 /// The build in `out` of the command `build` (`leap-elab build`), its output in `log`; it fails when the build did not
 /// end (a module's failure is the build's status row, not its exit status).
-fn quiet_build(build: &mut Command, out: &Path, log: &Path) {
+/// The new bytes of a file another process writes, copied to standard output as they come ([`quiet_build`]).
+struct Follow {
+    path: PathBuf,
+    offset: u64,
+}
+
+impl Follow {
+    /// Copy what the file holds past what was copied: none while it does not exist yet.
+    fn pump(&mut self) {
+        use std::io::{Read, Seek, Write};
+        let Ok(mut file) = std::fs::File::open(&self.path) else { return };
+        if file.seek(std::io::SeekFrom::Start(self.offset)).is_err() { return; }
+        let mut new = Vec::new();
+        if file.read_to_end(&mut new).is_err() || new.is_empty() { return; }
+        self.offset += new.len() as u64;
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(&new).expect("print the program's output");
+        stdout.flush().expect("print the program's output");
+    }
+}
+
+fn quiet_build(build: &mut Command, out: &Path, log: &Path, mut follow: Option<Follow>) {
     check_received_signal();
     prepare_managed_child(build);
     // An internal helper build (`program_set`, `run_main`) can be invoked from inside an outer build
@@ -3863,11 +3897,13 @@ fn quiet_build(build: &mut Command, out: &Path, log: &Path) {
             guard.disarm();
             check_received_signal();
         }
+        if let Some(f) = follow.as_mut() { f.pump(); }
         match child.try_wait().expect("wait for the build") {
             Some(status) => break status,
             None => std::thread::sleep(std::time::Duration::from_millis(25)),
         }
     };
+    if let Some(f) = follow.as_mut() { f.pump(); }
     guard.disarm();
     check_received_signal();
     if !status.success() || !out.join("status.jsonl").is_file() {
@@ -3900,6 +3936,19 @@ fn own_build(cmd: &mut Command) {
 pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)])
     -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
 {
+    run_program(set, module, args, app, cwd, env, false)
+}
+
+/// [`run_main`] of a program the user runs (`lake update`, a script driver, `lean --run`): its output, standard
+/// output and error both, printed to standard output as it writes it. Its exit status.
+pub fn run_main_live(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)]) -> i32 {
+    run_program(set, module, args, app, cwd, env, true).0
+}
+
+/// [`run_main`]'s run, its output followed live when `live` ([`run_main_live`]).
+fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)], live: bool)
+    -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
+{
     let temp = TempDir::new("leap-run");
     let dir = temp.path();
     // The program's module, named apart from every workspace's (`Leap` names leap's own).
@@ -3915,7 +3964,8 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Pat
     own_build(&mut build);
     build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
         .arg("--run-main").args(args).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
-    quiet_build(build.current_dir(cwd).stdin(Stdio::inherit()), &out, &dir.join("build.log"));
+    let follow = live.then(|| Follow { path: out.join("Leap.RunMain.run"), offset: 0 });
+    quiet_build(build.current_dir(cwd).stdin(Stdio::inherit()), &out, &dir.join("build.log"), follow);
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
         .expect("the run's status row");
     if row["status"] != "built" {
@@ -4012,9 +4062,7 @@ pub fn lean_main(args: &[String]) -> i32 {
         use_toolchain(&base);
         let set = program_set(&base, "lean-run", &module, &source, &[]);
         let leap = std::env::current_exe().expect("this executable");
-        let (code, _, output) = run_main(&set, &module, rest, &leap, &std::env::current_dir().expect("the current directory"), &[]);
-        std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the program's output");
-        return code;
+        return run_main_live(&set, &module, rest, &leap, &std::env::current_dir().expect("the current directory"), &[]);
     }
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
         print_lean_shim_help();

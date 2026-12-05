@@ -20,7 +20,7 @@ use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
-pub use crate::verified_shift::shift_right;
+pub(crate) use crate::verified_shift::shift_right;
 
 /// The heartbeats the schemas of one operation may take. Lean 4.35's take a small fraction; the bound makes a
 /// verdict on any definition a function of the definition alone.
@@ -76,7 +76,7 @@ impl Op {
     }
 
     /// Every operation.
-    const ALL: [Op; 14] = [
+    pub(crate) const ALL: [Op; 14] = [
         Op::Add,
         Op::Sub,
         Op::Mul,
@@ -94,7 +94,7 @@ impl Op {
     ];
 
     /// The spelling of the declaration this operation is.
-    fn spelling(self) -> &'static str {
+    pub(crate) fn spelling(self) -> &'static str {
         match self {
             Op::Add => "Nat.add",
             Op::Sub => "Nat.sub",
@@ -146,22 +146,25 @@ pub(crate) fn authorized(
     verdict
 }
 
-/// Record in `verdicts` the verdict of each operation `env` declares under its spelling that has none yet: for the
-/// checks of inductive types and quotients, whose engines use only recorded verdicts (`nbe::Native::Recorded`).
-pub(crate) fn record(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut FxHashMap<Name, bool>) {
+/// Record in `verdicts` the verdict of each of `operations` that has none yet, checked in `context`: for the checks
+/// of inductive types, whose engines use only recorded verdicts (`nbe::Native::Recorded`), and for a frozen base.
+pub(crate) fn record(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut FxHashMap<Name, bool>, operations: &[Name]) {
     let mut i = 0;
-    while i < Op::ALL.len() {
-        let op = Op::ALL[i];
-        if let Some(&n) = env.name_map().get(op.spelling())
-            && env.contains_decl(n)
-        {
-            authorized(t, env, context, verdicts, n);
-        }
+    while i < operations.len() {
+        authorized(t, env, context, verdicts, operations[i]);
         i += 1;
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The schema checks this thread ran (`verify`), for tests that a check runs none.
+    pub(crate) static VERIFICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn verify(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut FxHashMap<Name, bool>, n: Name) -> bool {
+    #[cfg(test)]
+    VERIFICATIONS.with(|c| c.set(c.get() + 1));
     let Some(op) = Op::of(&spelling(env, n)) else {
         return false;
     };
@@ -2165,12 +2168,88 @@ mod tests {
         assert_eq!(native(&mut input), except(&["gcd"]));
     }
 
+    /// Declare the inductive type `name : ty` with `params` parameters and constructors `(suffix, type, fields)`.
+    fn block(input: &mut Input, name: &str, params: u32, ty: crate::term::Expr, ctors: &[(&str, crate::term::Expr, u32)]) -> crate::check::Result<()> {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature};
+        let name = input.env.name(name);
+        let constructors = ctors
+            .iter()
+            .map(|&(c, ty, fields)| {
+                let c = input.env.str_name(name, c);
+                Constructor { signature: Signature { name: c, params: vec![], ty }, fields, unsafe_: false }
+            })
+            .collect();
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params,
+            types: vec![Inductive { signature: Signature { name, params: vec![], ty }, indices: 0, constructors, unsafe_: false }],
+        }))?;
+        input.flush()
+    }
+
+    fn schema_checks() -> usize {
+        VERIFICATIONS.with(std::cell::Cell::get)
+    }
+
+    /// Only a package's front checks schemas, on the declarations installed before the package. A block that
+    /// declares `List`, an engine-known spelling, takes its later stages' stores under a whole `Known` its front did
+    /// not have: they keep only an equal-`Known` base's verdicts (here none) and check no schemas.
+    #[test]
+    fn a_package_checks_schemas_only_at_its_front() {
+        use crate::term::Node;
+        let mut input = init();
+        input.record_package_verdicts();
+        let front = input.checks.verdict_known();
+        assert_eq!(input.checks.recorded_verdicts().len(), OPERATIONS.len());
+        VERIFICATIONS.with(|c| c.set(0));
+        let one = input.t.succ(0);
+        let type_ = input.t.node(Node::Sort(one));
+        let list = input.env.name("List");
+        let lt = input.t.constant(list, &[]);
+        let cons = input.t.node(Node::Pi(lt, lt));
+        block(&mut input, "List", 0, type_, &[("nil", lt, 0), ("cons", cons, 1)]).unwrap();
+        assert_eq!(schema_checks(), 0);
+        assert_ne!(input.checks.verdict_known(), front);
+        assert_eq!(input.checks.verdict_known().list, Some(list));
+        assert!(input.checks.recorded_verdicts().is_empty());
+    }
+
+    /// A block that declares no engine-known spelling keeps its front's verdicts through its stages, the nested pass
+    /// whose declarations are restored and the recursor rules included, and checks no schemas after its front.
+    #[test]
+    fn a_block_without_a_spelling_keeps_its_fronts_verdicts() {
+        use crate::term::Node;
+        let mut input = init();
+        let one = input.t.succ(0);
+        let type_ = input.t.node(Node::Sort(one));
+        let family = input.t.node(Node::Pi(type_, type_));
+        let boxed = input.env.name("Box");
+        let bf = input.t.constant(boxed, &[]);
+        let b0 = input.t.node(Node::Bound(0));
+        let b1 = input.t.node(Node::Bound(1));
+        let box_b1 = input.t.app(bf, b1);
+        let field = input.t.node(Node::Pi(b0, box_b1));
+        let mk = input.t.node(Node::Pi(type_, field));
+        block(&mut input, "Box", 1, family, &[("mk", mk, 1)]).unwrap();
+        input.record_package_verdicts();
+        let (front_known, front) = (input.checks.verdict_known(), input.checks.recorded_verdicts().clone());
+        assert_eq!(front.len(), OPERATIONS.len());
+        VERIFICATIONS.with(|c| c.set(0));
+        let tree = input.env.name("Tree");
+        let tt = input.t.constant(tree, &[]);
+        let children = input.t.app(bf, tt);
+        let node = input.t.node(Node::Pi(children, tt));
+        block(&mut input, "Tree", 0, type_, &[("leaf", tt, 0), ("node", node, 1)]).unwrap();
+        assert_eq!(schema_checks(), 0);
+        assert_eq!(input.checks.verdict_known(), front_known);
+        assert_eq!(input.checks.recorded_verdicts(), &front);
+    }
+
     /// `Nat.mod` is named in Init well before its definition, with inductive types checked in between: those checks
     /// record no verdict for it, and every operation is native in the store of inductive checks once declared.
     #[test]
     fn a_spelling_named_before_its_declaration_gets_no_early_verdict() {
         let mut input = init();
-        input.record_check_verdicts();
+        input.record_package_verdicts();
         for op in OPERATIONS {
             let n = input.env.name_map()[format!("Nat.{op}").as_str()];
             assert_eq!(input.checks.recorded_verdicts().get(&n), Some(&true), "Nat.{op}");

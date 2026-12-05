@@ -303,28 +303,148 @@ fn level_maps(m: Ref<lean::MetavarContext>) -> (usize, usize) {
 struct DeclarationIndices {
     /// The index of each native ID, `NO_INDEX` for one that has none. Tasks share these indices with the
     /// expressions they return, so restoring a task's context reuses the ID in its native expressions.
-    by_id: Rc<RefCell<Vec<usize>>>,
+    by_id: Rc<RefCell<IdIndices>>,
     /// An isolated context's indices (`isolate`): it reads its caller's `by_id` and numbers the declarations that has
     /// no index here, so that the caller's numbering stays as if the isolated context had not run.
-    own: Option<Rc<RefCell<rustc_hash::FxHashMap<u32, usize>>>>,
+    own: Option<Rc<RefCell<OwnIndices>>>,
     /// Every native ID below has an index.
     reserved: usize,
     /// One past the largest index seen or reserved in the running task.
     next: usize,
+    /// The numbering the last context isolated in this one gave its unreserved declarations.
+    memo: IsolatedMemo,
 }
 
 const NO_INDEX: usize = usize::MAX;
 
-impl DeclarationIndices {
+/// `DeclarationIndices::by_id`, with the number of writes to it.
+#[derive(Default)]
+struct IdIndices {
+    ids: Vec<usize>,
+    writes: u64,
+}
+
+/// The numbering a context isolated in a caller gives the caller's declarations past its `reserved`, kept for the next
+/// context it isolates (`DeclarationIndices::isolated`): it depends on the caller's `reserved`, `next`, `by_id` and own
+/// layer (`key`) and on which declarations are undone, so the next one keeps it below the lowest ID whose undone status
+/// changed since (`Undone::low_since`) and numbers on from there. A context is isolated for each message (a trace's
+/// every node), and a long search between them makes declarations without reserving them.
+#[derive(Default)]
+struct IsolatedMemo(Option<MemoNumbering>);
+
+struct MemoNumbering {
+    /// The caller's `reserved` and `next`, the writes to its `by_id` and own layer, and the undone IDs' history its
+    /// epoch counts in.
+    key: (usize, usize, u64, u64, u64),
+    /// The undone IDs' epoch it is numbered at.
+    epoch: u64,
+    /// The numbering, dense from the caller's `reserved`: the isolated contexts' layer under their own.
+    layer: Rc<RefCell<OwnIndices>>,
+    /// The counter after each ID of the numbering.
+    counters: Vec<usize>,
+}
+
+/// A copy of the indices does not isolate contexts in the original's place.
+impl Clone for IsolatedMemo {
+    fn clone(&self) -> Self { IsolatedMemo(None) }
+}
+
+/// The index Lean's counter gives a declaration: one undone takes the index before `counter` and leaves it, a live
+/// one the counter or `next` past it, and moves the counter past that.
+fn number(counter: &mut usize, next: usize, undone: bool) -> usize {
+    if undone {
+        counter.saturating_sub(1)
+    } else {
+        let index = (*counter).max(next);
+        *counter = index + 1;
+        index
+    }
+}
+
+/// An isolated context's own indices, layered on those of the isolated context it runs in (`parent`, read and not
+/// copied: the parent is suspended while it runs): dense from `base`, its caller's `reserved` when it was isolated,
+/// where it numbers the declarations its caller has not, and the few below that it sets itself. A context is isolated
+/// for each message (a trace's every node), so making one costs no copy of its caller's numbering.
+#[derive(Default)]
+struct OwnIndices {
+    parent: Option<Rc<RefCell<OwnIndices>>>,
+    base: usize,
+    dense: Vec<usize>,
+    below: rustc_hash::FxHashMap<u32, usize>,
+    /// The number of writes to it.
+    writes: u64,
+}
+
+impl OwnIndices {
     fn get(&self, id: u32) -> Option<usize> {
-        if let Some(own) = &self.own && let Some(&index) = own.borrow().get(&id) { return Some(index); }
-        self.by_id.borrow().get(id as usize).copied().filter(|&index| index != NO_INDEX)
+        let index = match (id as usize).checked_sub(self.base) {
+            Some(k) => self.dense.get(k).copied(),
+            None => self.below.get(&id).copied(),
+        };
+        match index.filter(|&index| index != NO_INDEX) {
+            Some(index) => Some(index),
+            None => self.parent.as_ref().and_then(|parent| parent.borrow().get(id)),
+        }
     }
 
-    /// The indices of an isolated context run in this one: this one's, which it reads, and its own past them.
-    fn isolated(&self) -> Self {
-        let own = self.own.as_ref().map_or_else(Default::default, |own| own.borrow().clone());
-        DeclarationIndices { by_id: self.by_id.clone(), own: Some(Rc::new(RefCell::new(own))), reserved: self.reserved, next: self.next }
+    fn insert(&mut self, id: u32, index: usize) {
+        self.writes += 1;
+        match (id as usize).checked_sub(self.base) {
+            Some(k) => {
+                if self.dense.len() <= k { self.dense.resize(k + 1, NO_INDEX); }
+                self.dense[k] = index;
+            }
+            None => { self.below.insert(id, index); }
+        }
+    }
+}
+
+impl DeclarationIndices {
+    fn get(&self, id: u32) -> Option<usize> {
+        if let Some(own) = &self.own && let Some(index) = own.borrow().get(id) { return Some(index); }
+        self.by_id.borrow().ids.get(id as usize).copied().filter(|&index| index != NO_INDEX)
+    }
+
+    /// The indices of a context isolated in this one when `count` declarations exist, `undone` of them undone: this
+    /// one's, which it reads, and its own past them, those up to `count` numbered as its `reserve` numbers them
+    /// (through the memo) and reserved.
+    fn isolated(&mut self, count: usize, undone: &crate::meta::Undone) -> Self {
+        let layer = |parent: Option<Rc<RefCell<OwnIndices>>>, base: usize| Some(Rc::new(RefCell::new(OwnIndices { parent, base, ..Default::default() })));
+        if count <= self.reserved {
+            self.memo.0 = None;
+            return DeclarationIndices { by_id: self.by_id.clone(), own: layer(self.own.clone(), self.reserved), reserved: self.reserved, next: self.next, memo: Default::default() };
+        }
+        let key = (self.reserved, self.next, self.by_id.borrow().writes, self.own.as_ref().map_or(0, |own| own.borrow().writes), undone.history());
+        let mut memo = match self.memo.0.take() {
+            // A layer an isolated context still holds stays as it is.
+            Some(mut memo) if memo.key == key && Rc::strong_count(&memo.layer) == 1 => {
+                let changed = undone.low_since(memo.epoch).map_or(usize::MAX, |low| (low as usize).saturating_sub(self.reserved));
+                let keep = changed.min(count - self.reserved).min(memo.counters.len());
+                memo.counters.truncate(keep);
+                memo.layer.borrow_mut().dense.truncate(keep);
+                memo
+            }
+            _ => MemoNumbering { key, epoch: 0, layer: layer(self.own.clone(), self.reserved).expect("a layer"), counters: Vec::new() },
+        };
+        memo.epoch = undone.epoch();
+        {
+            let by_id = self.by_id.borrow();
+            let mut own = memo.layer.borrow_mut();
+            let mut counter = memo.counters.last().copied().unwrap_or(self.next);
+            for id in self.reserved + memo.counters.len()..count {
+                if !(by_id.ids.get(id).is_some_and(|&index| index != NO_INDEX) || own.get(id as u32).is_some()) {
+                    let index = number(&mut counter, self.next, undone.contains(id as u32));
+                    own.insert(id as u32, index);
+                }
+                memo.counters.push(counter);
+            }
+        }
+        let counter = memo.counters.last().copied().unwrap_or(self.next);
+        let isolated = DeclarationIndices {
+            by_id: self.by_id.clone(), own: layer(Some(memo.layer.clone()), count), reserved: count, next: self.next.max(counter), memo: Default::default(),
+        };
+        self.memo.0 = Some(memo);
+        isolated
     }
 
     /// Number new native declarations in creation order and return the context's updated counter. Live declarations
@@ -332,30 +452,22 @@ impl DeclarationIndices {
     /// declaration takes the index before the context's counter and leaves it unchanged.
     fn reserve(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
         let from = self.reserved.min(count);
-        let mut number = |counter: &mut usize, next: usize, id: usize| -> usize {
-            if undone(id as u32) {
-                counter.saturating_sub(1)
-            } else {
-                let index = (*counter).max(next);
-                *counter = index + 1;
-                index
-            }
-        };
         match &self.own {
             None => {
                 let mut by_id = self.by_id.borrow_mut();
-                if by_id.len() < count { by_id.resize(count, NO_INDEX); }
+                by_id.writes += 1;
+                if by_id.ids.len() < count { by_id.ids.resize(count, NO_INDEX); }
                 for id in from..count {
-                    if by_id[id] != NO_INDEX { continue; }
-                    by_id[id] = number(&mut counter, self.next, id);
+                    if by_id.ids[id] != NO_INDEX { continue; }
+                    by_id.ids[id] = number(&mut counter, self.next, undone(id as u32));
                 }
             }
             Some(own) => {
                 let by_id = self.by_id.borrow();
                 let mut own = own.borrow_mut();
                 for id in from..count {
-                    if by_id.get(id).is_some_and(|&index| index != NO_INDEX) || own.contains_key(&(id as u32)) { continue; }
-                    let index = number(&mut counter, self.next, id);
+                    if by_id.ids.get(id).is_some_and(|&index| index != NO_INDEX) || own.get(id as u32).is_some() { continue; }
+                    let index = number(&mut counter, self.next, undone(id as u32));
                     own.insert(id as u32, index);
                 }
             }
@@ -370,8 +482,9 @@ impl DeclarationIndices {
             None => {
                 let id = id as usize;
                 let mut by_id = self.by_id.borrow_mut();
-                if by_id.len() <= id { by_id.resize(id + 1, NO_INDEX); }
-                by_id[id] = index;
+                by_id.writes += 1;
+                if by_id.ids.len() <= id { by_id.ids.resize(id + 1, NO_INDEX); }
+                by_id.ids[id] = index;
             }
             Some(own) => { own.borrow_mut().insert(id, index); }
         }
@@ -1080,8 +1193,10 @@ fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::H
     swap(&mut rt.host.hs, &mut names);
     let mut fresh = Sync::new(rt.host.sync.f);
     // The native metavariables keep their indices: the isolated context numbers only those its caller has not.
-    fresh.expr_indices = rt.host.sync.expr_indices.isolated();
-    fresh.level_indices = rt.host.sync.level_indices.isolated();
+    let (el, sync) = rt.host.elab_and_sync();
+    let (exprs, levels) = el.m.undone_ids();
+    fresh.expr_indices = sync.expr_indices.isolated(el.m.num_mvars(), exprs);
+    fresh.level_indices = sync.level_indices.isolated(el.m.num_lmvars(), levels);
     let outer = std::mem::replace(&mut rt.host.sync, fresh);
     let result = initial(rt, &[]).and_then(|base| { drop(base); f(rt) });
     super::messages::freeze(rt);
@@ -1686,6 +1801,18 @@ struct Added<'m> {
     lassigns: Vec<Change<'m, lean::Level>>,
 }
 
+/// Whether context `m` is a context made from nothing: its counters at zero and its maps empty. Every declaration
+/// counts, so a context with a nonzero counter is decided at once, without reading its maps.
+fn is_empty(m: Ref<'_, lean::MetavarContext>) -> bool {
+    fn none<V>(n: Ref<'_, PhmNode<lean::Name, V>>) -> bool {
+        let (mut changes, mut removed) = (Vec::new(), false);
+        super::phm::phm_diff(None, n, &|x, y| x.eq(y), &mut changes, &mut removed);
+        changes.is_empty()
+    }
+    m.mvar_counter().to_machine::<u64>() == Some(0) && m.lmvar_counter().to_machine::<u64>() == Some(0)
+        && none(m.decls()) && none(m.e_assignment()) && none(m.d_assignment()) && none(m.l_decls()) && none(m.l_assignment())
+}
+
 /// What `m` adds to the version context `base`, when `m` extends it: it has every entry `base` has.
 fn extension<'m>(base: Ref<'_, lean::MetavarContext>, m: Ref<'m, lean::MetavarContext>) -> Option<Added<'m>> {
     let mut a = Added { decls: Vec::new(), assigns: Vec::new(), delayed: Vec::new(), ldecls: Vec::new(), lassigns: Vec::new() };
@@ -1716,6 +1843,8 @@ fn base_of<'m, C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'m, lean::MetavarContex
     let mut sibling = false;
     for i in (1..=top).rev() {
         let Some(base) = rt.host.sync.versions[i].obj.as_ref() else { continue };
+        // Every context extends an empty one: only the frame's base stands for a context made from nothing.
+        if is_empty(base.borrow()) { continue; }
         let Some(a) = extension(base.borrow(), m) else { continue };
         if !a.reassigns() {
             return Some((i, a));
@@ -1852,6 +1981,22 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 if value.is_some() { lopen.remove(&j); } else { lopen.insert(j); }
                 continue;
             }
+        }
+        // A universe metavariable is its name, as an expression metavariable is: a name a restore retired keeps its
+        // engine universe metavariable, which the engine's terms made through the name mention, declared anew.
+        if let Some(j) = rt.host.hs.retired_lmvar(k)
+            && rt.elab().m.lassignment(j).is_none()
+        {
+            if rt.elab().m.lmvar_depth(j) != lean_depth {
+                rt.elab().m.redeclare_lmvar(j, lean_depth);
+            }
+            rt.host.hs.retain_variable_name(key.erase());
+            rt.host.hs.lmvar_name.insert(j, k);
+            rt.host.sync.level_indices.set(j, index);
+            rt.host.hs.bind_lean_mvar(k, j, true);
+            lmvars.insert(j);
+            lopen.insert(j);
+            continue;
         }
         let lean_name = super::syntax::native_name(&mut rt.host, k);
         let order = super::handles::lmvar_order(&mut rt.host, lean_name);
@@ -2373,5 +2518,108 @@ mod prefix_tests {
             rt.host.hs.end_declaration();
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod isolated_memo_tests {
+    use super::*;
+    use crate::core::Core as _;
+    use crate::meta::{MKind, Meta};
+
+    fn meta() -> Meta {
+        Meta::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default())
+    }
+
+    fn new_mvars(m: &mut Meta, n: usize) {
+        let prop = m.st.prop();
+        for _ in 0..n { m.new_mvar(prop, MKind::Natural); }
+    }
+
+    /// The indices and counter of a context isolated in `caller` numbered from scratch: a layer of its own over the
+    /// caller's `reserved`, reserved up to the metavariables that exist.
+    fn from_scratch(caller: &DeclarationIndices, m: &Meta) -> (Vec<Option<usize>>, usize) {
+        let own = OwnIndices { parent: caller.own.clone(), base: caller.reserved, ..Default::default() };
+        let mut fresh = DeclarationIndices {
+            by_id: caller.by_id.clone(), own: Some(Rc::new(RefCell::new(own))), reserved: caller.reserved, next: caller.next, memo: Default::default(),
+        };
+        let (count, next) = (m.num_mvars(), fresh.next);
+        let counter = fresh.reserve(count, next, |i| m.undone_mvar(i));
+        ((0..count).map(|i| fresh.get(i as u32)).collect(), counter)
+    }
+
+    /// The same through `isolated` and its memo, the isolated context dropped afterwards as `isolate` drops it.
+    fn memoized(caller: &mut DeclarationIndices, m: &Meta) -> (Vec<Option<usize>>, usize) {
+        let count = m.num_mvars();
+        let mut isolated = caller.isolated(count, m.undone_ids().0);
+        let next = isolated.next;
+        let counter = isolated.reserve(count, next, |i| m.undone_mvar(i));
+        ((0..count).map(|i| isolated.get(i as u32)).collect(), counter)
+    }
+
+    fn agree(caller: &mut DeclarationIndices, m: &Meta) {
+        let scratch = from_scratch(caller, m);
+        assert_eq!(memoized(caller, m), scratch);
+    }
+
+    /// The memo numbers as an isolated context does from scratch across restores that undo below, at and above its
+    /// end, a return to a point that brings undone metavariables back, and the caller's own reservations and writes.
+    #[test]
+    fn memoized_isolated_numbering_is_the_numbering_from_scratch() {
+        let mut m = meta();
+        let mut caller = DeclarationIndices::default();
+        new_mvars(&mut m, 3);
+        caller.reserve(3, 0, |i| m.undone_mvar(i));
+        new_mvars(&mut m, 5);
+        agree(&mut caller, &m);
+        // Above the memo's end: metavariables made and undone past it.
+        let above = m.save();
+        new_mvars(&mut m, 4);
+        m.restore(above);
+        new_mvars(&mut m, 2);
+        agree(&mut caller, &m);
+        // At its end.
+        let at = m.save();
+        agree(&mut caller, &m);
+        new_mvars(&mut m, 3);
+        agree(&mut caller, &m);
+        m.restore(at);
+        agree(&mut caller, &m);
+        // Below it, then back to a point that holds the undone ones.
+        new_mvars(&mut m, 1);
+        let below = m.save();
+        new_mvars(&mut m, 2);
+        let point = m.point();
+        new_mvars(&mut m, 2);
+        agree(&mut caller, &m);
+        m.restore(below);
+        new_mvars(&mut m, 3);
+        agree(&mut caller, &m);
+        m.goto_point(&point);
+        agree(&mut caller, &m);
+        // The caller's own index and reservation.
+        caller.set(9, 40);
+        agree(&mut caller, &m);
+        let (count, next) = (m.num_mvars() - 2, caller.next);
+        caller.reserve(count, next, |i| m.undone_mvar(i));
+        new_mvars(&mut m, 2);
+        agree(&mut caller, &m);
+        // The engine's undone IDs replaced by a copy, whose epochs count a history of their own.
+        let copy = m.undone.0.clone();
+        let undo = m.save();
+        new_mvars(&mut m, 2);
+        m.restore(undo);
+        m.undone.0 = copy;
+        new_mvars(&mut m, 1);
+        agree(&mut caller, &m);
+        // A caller that is itself isolated.
+        let mut inner = caller.isolated(m.num_mvars(), m.undone_ids().0);
+        new_mvars(&mut m, 4);
+        agree(&mut inner, &m);
+        let undo = m.save();
+        new_mvars(&mut m, 2);
+        agree(&mut inner, &m);
+        m.restore(undo);
+        agree(&mut inner, &m);
     }
 }

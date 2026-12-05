@@ -841,7 +841,7 @@ fn callback_frames_continue_while_the_engine_grew() {
 fn isolated_indices_leave_the_callers_numbering() {
     let mut caller = DeclarationIndices::default();
     assert_eq!(caller.reserve(3, 0, |_| false), 3);
-    let mut isolated = caller.isolated();
+    let mut isolated = caller.isolated(3, &crate::meta::Undone::default());
     assert_eq!(isolated.get(2), Some(2));
     assert_eq!(isolated.reserve(5, isolated.next, |id| id == 3), 4);
     assert_eq!((isolated.get(3), isolated.get(4)), (Some(2), Some(3)));
@@ -851,4 +851,83 @@ fn isolated_indices_leave_the_callers_numbering() {
     assert_eq!((caller.get(1), caller.get(3), caller.get(4)), (Some(1), None, None));
     assert_eq!(caller.reserve(5, 10, |_| false), 12);
     assert_eq!((caller.get(3), caller.get(4)), (Some(10), Some(11)));
+}
+
+/// Lean's empty context is one shared object that every independent `MetaM` run starts from (a reserved name's
+/// realization, run again for a memoized one), so an empty version can be on the path when Lean goes on with a context
+/// of an earlier lineage. Every context extends the empty one: the later context continues from the version it extends,
+/// which keeps its metavariables as they were there, never from the empty one.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn the_shared_empty_context_is_a_branch_made_from_nothing() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let id_of = |elab: &mut Elab<Native>, e: Expr| { let E::MVar(i) = elab.m.st.get(e) else { unreachable!() }; i };
+        let root = elab.m.new_mvar(ty, MKind::Natural);
+        let other = elab.m.new_mvar(ty, MKind::Natural);
+        let (id, other) = (id_of(&mut elab, root), id_of(&mut elab, other));
+        layer.rt.host.set_test_elab(&mut elab);
+        let rt = &mut layer.rt;
+        let base = initial(rt, &[root]).unwrap();
+        elab.m.assign(id, prop);
+        let assigned = write_back(rt, base.clone(), &[root]).unwrap();
+        let empty = rt.host.sync.f.empty_mctx();
+        sync_to(rt, empty.borrow()).unwrap();
+        sync_to(rt, assigned.borrow()).unwrap();
+        sync_to(rt, empty.borrow()).unwrap();
+        let name = mvar_name(&mut rt.host, id);
+        let later = add_decl(rt, base.clone(), other, 1).unwrap();
+        sync_to(rt, later.borrow()).unwrap();
+        assert_eq!(rt.host.hs.known_mvar(name.borrow(), false), Some(id), "the metavariable keeps its binding");
+        assert_eq!(elab.m.assignment(id), None, "the context continues from the version before the assignment");
+        drop((base, assigned, empty, later, name));
+        rt.host.sync.end_declaration();
+        rt.host.hs.end_declaration();
+        rt.host.set_test_elab(std::ptr::null_mut());
+    }).unwrap().join().unwrap();
+}
+
+/// A universe metavariable is its name, as an expression metavariable is: Lean declaring a name again after it went
+/// back to a context without it (a restore retired the name's binding) gives the name its engine universe
+/// metavariable again, which the engine's terms made through the name mention, and Lean's assignment reaches it.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn a_redeclared_universe_name_keeps_its_engine_metavariable() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        // A base that declares something: Lean going back to it is a restore, not a branch made from nothing.
+        let root = elab.m.new_mvar(ty, MKind::Natural);
+        layer.rt.host.set_test_elab(&mut elab);
+        let rt = &mut layer.rt;
+        let base = initial(rt, &[root]).unwrap();
+        let name = lean_rt::images::mk_name("lean.lmvar");
+        mark_persistent(name);
+        let declared = add_level_decl(base.clone(), name, 0, 0);
+        sync_to(rt, declared.borrow()).unwrap();
+        let j = rt.host.hs.lmvar_bindings()[&NameKey(name)];
+        sync_to(rt, base.borrow()).unwrap();
+        assert_eq!(rt.host.hs.retired_lmvar(name), Some(j), "going back to the base retires the name's binding");
+        // The engine goes on making universe metavariables, so a fresh one for the name would not take its index.
+        elab.m.new_lmvar();
+        let zero = super::super::handles::level(&mut rt.host, crate::level::Level(0)).into_raw();
+        let again = assign_field(add_level_decl(base.clone(), name, 0, 0), mctx::LASSIGNMENT, name, zero);
+        sync_to(rt, again.borrow()).unwrap();
+        assert_eq!(rt.host.hs.lmvar_bindings()[&NameKey(name)], j, "the name keeps its engine universe metavariable");
+        assert_eq!(elab.m.lassignment(j), Some(crate::level::Level(0)), "Lean's assignment reaches it");
+        drop((base, declared, again));
+        rt.host.sync.end_declaration();
+        rt.host.hs.end_declaration();
+        rt.host.set_test_elab(std::ptr::null_mut());
+    }).unwrap().join().unwrap();
 }

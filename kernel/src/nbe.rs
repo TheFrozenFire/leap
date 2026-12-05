@@ -30,7 +30,7 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
-pub type Result<T> = std::result::Result<T, Failure>;
+pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 mod diagnostic;
 mod env_index;
@@ -39,7 +39,7 @@ use diagnostic::{DiagnosticExpr, DiagnosticKind};
 use env_index::{EnvIndex, NeuIndex};
 
 /// A verdict failure or immutable codes retained for boundary readback.
-pub enum Failure {
+pub(crate) enum Failure {
     Error(Error),
     Diagnostic(Box<diagnostic::PendingDiagnostic>),
 }
@@ -114,9 +114,9 @@ const DEPTH_LIMIT: u32 = 500_000;
 const PROBE_BUDGET: u32 = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-pub struct V(u32);
+pub(crate) struct V(u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct EnvId(u32);
+pub(crate) struct EnvId(u32);
 /// A type along a Π telescope: a value, or a term under an environment
 /// that is evaluated only when needed.
 #[derive(Clone, Copy)]
@@ -136,7 +136,7 @@ enum Pi {
 
 /// An interned universe argument list.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct List(u32);
+pub(crate) struct List(u32);
 
 const ROOT: EnvId = EnvId(0);
 /// The number of arguments an application is taken apart into on the stack.
@@ -364,7 +364,7 @@ struct LocalInfo {
 /// frozen (shared, append-only) term storage, never to terms an engine
 /// creates, and to the store's own universe levels. Read-back, which creates
 /// terms, is only used by the term-level interface with stores of its own.
-pub struct Store {
+pub(crate) struct Store {
     /// The universe levels of values; independent of any term storage, so
     /// that a store can outlive the term snapshots it evaluated.
     u: Universes,
@@ -439,7 +439,6 @@ pub struct Store {
     infer: Table<(V, u32)>,
     types: FxHashMap<V, V>,
     checked: Table<V>,
-    string_types: FxHashMap<(Expr, u32), V>,
     props: FxHashMap<V, bool>,
     /// Closedness of immutable value graphs, computed only when queried.
     closed: Vec<Option<bool>>,
@@ -454,8 +453,8 @@ pub struct Store {
     signatures: FxHashMap<Name, Signature>,
     /// The context generation of the jobs whose values it holds (`synthetic`).
     generation: Option<u64>,
-    /// The result heads its native verdicts were checked with (`synthetic::Context::heads`).
-    verdict_heads: [Option<Name>; 5],
+    /// The engine-known names its native verdicts were checked with (`synthetic::Context::known`).
+    verdict_known: Known,
 }
 
 impl Default for Store {
@@ -507,7 +506,6 @@ impl Default for Store {
             infer: Default::default(),
             types: Default::default(),
             checked: Default::default(),
-            string_types: Default::default(),
             props: Default::default(),
             closed: Default::default(),
             equal: Default::default(),
@@ -518,7 +516,7 @@ impl Default for Store {
             native: Default::default(),
             signatures: Default::default(),
             generation: None,
-            verdict_heads: [None; 5],
+            verdict_known: Known::NONE,
         };
         store.init();
         store
@@ -529,7 +527,7 @@ impl Store {
     /// Start afresh, keeping what is known about constants independently of
     /// any value (relevance signatures and arithmetic authorizations) and the
     /// tables' allocations.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         let Store {
             u,
             level_eqs,
@@ -577,7 +575,6 @@ impl Store {
             infer,
             types,
             checked,
-            string_types,
             props,
             closed,
             equal,
@@ -588,7 +585,7 @@ impl Store {
             native: _,
             signatures: _,
             generation: _,
-            verdict_heads: _,
+            verdict_known: _,
         } = self;
         *u = Universes::default();
         level_eqs.clear();
@@ -636,7 +633,6 @@ impl Store {
         infer.clear();
         types.clear();
         checked.clear();
-        string_types.clear();
         props.clear();
         closed.clear();
         equal[0].clear();
@@ -658,7 +654,7 @@ impl Store {
             native: std::mem::take(&mut self.native),
             signatures: std::mem::take(&mut self.signatures),
             generation: self.generation,
-            verdict_heads: self.verdict_heads,
+            verdict_known: self.verdict_known,
             ..Self::default()
         };
     }
@@ -666,16 +662,24 @@ impl Store {
     /// This store afresh, keeping its native verdicts, which depend only on declarations installed before them: for a
     /// store that serves the checks of the next package.
     pub(crate) fn reset_keeping_verdicts(&mut self) {
-        *self = Self { native: std::mem::take(&mut self.native), verdict_heads: self.verdict_heads, ..Self::default() };
+        *self = Self { native: std::mem::take(&mut self.native), verdict_known: self.verdict_known, ..Self::default() };
     }
 
-    /// A fresh store holding `verdicts`, checked with the result heads `heads`.
-    pub(crate) fn with_verdicts(heads: [Option<Name>; 5], verdicts: FxHashMap<Name, bool>) -> Self {
-        Self { native: verdicts, verdict_heads: heads, ..Self::default() }
+    /// A fresh store holding `verdicts`, checked with the engine-known names `known`.
+    pub(crate) fn with_verdicts(known: Known, verdicts: FxHashMap<Name, bool>) -> Self {
+        Self { native: verdicts, verdict_known: known, ..Self::default() }
     }
-    /// The result heads its native verdicts were checked with.
-    pub(crate) fn verdict_heads(&self) -> [Option<Name>; 5] {
-        self.verdict_heads
+    /// The engine-known names its native verdicts were checked with.
+    pub(crate) fn verdict_known(&self) -> Known {
+        self.verdict_known
+    }
+    /// Keep its native verdicts for checks that resolve the engine-known names as `known`: only when they were
+    /// checked with the same resolution of every one of them, which a verdict's schema check read (`native`).
+    pub(crate) fn keep_verdicts_for(&mut self, known: Known) {
+        if self.verdict_known != known {
+            self.native.clear();
+            self.verdict_known = known;
+        }
     }
     /// The native verdicts it holds.
     pub(crate) fn recorded_verdicts(&self) -> &FxHashMap<Name, bool> {
@@ -697,19 +701,16 @@ impl Store {
         self.generation
     }
     /// This store for a job of `context`: a fresh store unless its values are of that context generation's jobs. A
-    /// fresh store keeps the native verdicts when `context` resolves the result heads alike: a verdict depends only on
-    /// the operations' definitions, which a later generation keeps (only a rollback, which drops every store, removes
-    /// declarations, and a mask swaps only partial definitions, which no check unfolds), and on those heads.
+    /// fresh store keeps the native verdicts when `context` resolves every engine-known name alike
+    /// ([`Store::keep_verdicts_for`]): a verdict depends only on the operations' definitions, which a later generation
+    /// keeps (only a rollback, which drops every store, removes declarations, and a mask swaps only partial
+    /// definitions, which no check unfolds), and on those names.
     pub(crate) fn for_context(mut self, context: &crate::synthetic::Context) -> Self {
-        let heads = context.heads();
         if self.generation.is_some_and(|g| g != context.generation) {
-            self = Self { native: std::mem::take(&mut self.native), verdict_heads: self.verdict_heads, ..Self::default() };
+            self = Self { native: std::mem::take(&mut self.native), verdict_known: self.verdict_known, ..Self::default() };
         }
-        if self.verdict_heads != heads {
-            self.native.clear();
-        }
+        self.keep_verdicts_for(context.known());
         self.generation = Some(context.generation);
-        self.verdict_heads = heads;
         self
     }
 
@@ -746,12 +747,12 @@ impl Store {
 
     /// The bytes the store's table entries occupy.
     /// Start a local context whose locals are new values.
-    pub fn new_local_context(&mut self) {
+    pub(crate) fn new_local_context(&mut self) {
         self.context = self.context.checked_add(1).expect("local context overflow");
         self.insts.clear();
     }
 
-    pub fn size(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         fn vec<T>(v: &Vec<T>) -> usize {
             v.len() * std::mem::size_of::<T>()
         }
@@ -805,7 +806,7 @@ pub(crate) fn canonical_string_package(t: &Terms, env: &Environment, known: Know
 pub(crate) const EAGER_REDUCE_NAME: &str = "eagerReduce";
 
 /// Names the engine treats specially, resolved once per engine or snapshot.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Known {
     pub(crate) nat: Option<Name>,
     pub(crate) nat_zero: Option<Name>,
@@ -855,11 +856,10 @@ impl Known {
 }
 
 /// Names introduced by native arithmetic and numeral expansion, and the
-/// constant occurrences in the expansion of a string literal.
-pub(crate) fn recursor_dependency_names(env: &Environment) -> (
+/// constant occurrences in the expansion of a string literal, as `known` names them.
+pub(crate) fn recursor_dependency_names(known: Known) -> (
     [Option<Name>; 5], [Option<Name>; 3], [Option<Name>; 2],
 ) {
-    let known = Known::new(env, &crate::synthetic::Context::LIVE);
     (
         [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false],
         [known.string_of_list, known.list_nil, known.char_],
@@ -885,7 +885,7 @@ pub(crate) enum Native {
     /// Never: the engine checking equation schemas (`native`).
     Off,
     /// For the operations the store has a positive verdict for: the checks of inductive types and quotients, whose
-    /// owner records the verdicts first (`native::record`).
+    /// owner records the verdicts first (`Input::record_package_verdicts`) or records none.
     Recorded,
     /// As `Recorded`, and an operation without a verdict stops the check, recording it as wanted.
     OnDemand,
@@ -917,7 +917,7 @@ enum Step {
     Next(V, V),
 }
 
-pub struct Engine<'a> {
+pub(crate) struct Engine<'a> {
     pub t: Terms,
     /// The frozen terms, indexed directly; later terms are read through `t`.
     nodes: &'a [Node],
@@ -925,8 +925,8 @@ pub struct Engine<'a> {
     #[cfg(debug_assertions)]
     frozen_len: usize,
     pub env: &'a Environment,
-    /// How spellings resolve for this check: its job's context, or [`crate::synthetic::Context::LIVE`] for a check on
-    /// the parser, which resolves them in `env`.
+    /// How spellings resolve for this check: the context of its job or of its package's stage (`Input::context`), or
+    /// [`crate::synthetic::Context::LIVE`], which resolves them in `env`, for a query or a quotient.
     pub(crate) context: &'a crate::synthetic::Context,
     s: Store,
     pub(crate) params: Vec<Name>,
@@ -1449,7 +1449,7 @@ impl<'a> Engine<'a> {
     /// under universe parameters `params`, with no locals, resolving spellings
     /// in `context` (in `env` without one). `nodes` and `meta` are the frozen
     /// prefix of `t`, read directly.
-    pub fn new(
+    pub(crate) fn new(
         t: Terms,
         nodes: Option<&'a crate::storage::Base<Node>>,
         meta: Option<&'a crate::storage::Base<Meta>>,
@@ -1480,6 +1480,8 @@ impl<'a> Engine<'a> {
             scope
         };
         let known = Known::new(env, context);
+        // A native verdict holds only for the resolution of the engine-known names it was checked with.
+        s.keep_verdicts_for(known);
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
@@ -1564,7 +1566,7 @@ impl<'a> Engine<'a> {
     }
 
     /// The term storage and the store, handed back to their owner.
-    pub fn into_parts(self) -> (Terms, Store) {
+    pub(crate) fn into_parts(self) -> (Terms, Store) {
         (self.t, self.s)
     }
 
@@ -2372,7 +2374,7 @@ impl<'a> Engine<'a> {
     }
 
     /// A level of the store as a level of the term storage.
-    pub fn export_level(&mut self, l: Level) -> Level {
+    pub(crate) fn export_level(&mut self, l: Level) -> Level {
         let node = match self.s.u.levels[l as usize] {
             Univ::Zero => Univ::Zero,
             Univ::Param(p) => Univ::Param(p),
@@ -2981,9 +2983,8 @@ impl<'a> Engine<'a> {
         ))
     }
 
-    /// The list of characters of a string literal, built from the tail; with
-    /// `check`, each prefix is type-checked as it is built.
-    fn string_list(&mut self, s: V, check: bool) -> Result<V> {
+    /// The list of characters of a string literal, built from the tail.
+    fn string_list(&mut self, s: V) -> Result<V> {
         let Val::Str(e) = self.view().val(s) else {
             unreachable!("string_list of a non-string")
         };
@@ -2996,18 +2997,12 @@ impl<'a> Engine<'a> {
         let cons = self.named(cons, &[0]);
         let of_nat = self.named(of_nat, &[]);
         let mut list = self.apply(nil, char_ty)?;
-        if check {
-            self.checked_type(list)?;
-        }
         let cons = self.apply(cons, char_ty)?;
         for c in text.chars().rev() {
             let code = self.nat(BigUint::from(c as u32));
             let ch = self.apply(of_nat, code)?;
             let partial = self.apply(cons, ch)?;
             list = self.apply(partial, list)?;
-            if check {
-                self.checked_type(list)?;
-            }
         }
         Ok(list)
     }
@@ -3018,7 +3013,7 @@ impl<'a> Engine<'a> {
         if !self.string_expansion_supported() {
             return Ok(None);
         }
-        let list = self.string_list(s, false)?;
+        let list = self.string_list(s)?;
         let (.., of_list) = self.string_parts()?;
         let of_list = self.named(of_list, &[]);
         self.apply(of_list, list).map(Some)
@@ -3037,43 +3032,13 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// The type of a string literal: `String`, after checking (in checking
-    /// mode) that its constructor form has type `String`. Under the
-    /// supported schema every constructor form has that type: the schema
-    /// fixes the closed, safe signatures of `String.ofList`, `List.cons`,
-    /// `List.nil` at level 0, `Char.ofNat` and `Char`, and each character
-    /// is `Char.ofNat` of a Nat literal. Other environments check the
-    /// literal's own constructor form.
-    fn string_type(&mut self, s: V, check: bool) -> Result<V> {
-        let string_name = self.view().known(self.known.string, "String")?;
-        let string = self.named(string_name, &[]);
-        if !check || self.string_expansion_supported() {
-            return Ok(string);
+    /// The type of a string literal in the canonical package.
+    fn string_type(&mut self) -> Result<V> {
+        if !self.string_expansion_supported() {
+            return Err("string literal requires the canonical String package".into());
         }
-        let d = self.view().decl(string_name)?;
-        if d.unsafe_ || d.partial || !d.params.is_empty() {
-            return Err("invalid 'String' declaration".into());
-        }
-        let Val::Str(e) = self.view().val(s) else {
-            unreachable!("string_type of a non-string")
-        };
-        if self.s.string_types.contains_key(&(e, self.scope)) {
-            return Ok(string);
-        }
-        // Check from the tail outward, so each step finds its tail's type cached.
-        let list = self.string_list(s, true)?;
-        let (.., of_list) = self.string_parts()?;
-        let of_list = self.named(of_list, &[]);
-        let constructor = self.apply(of_list, list)?;
-        let actual = self.checked_type(constructor)?;
-        if !self.conv_types(actual, string)? {
-            return Err(self.diagnostic(DiagnosticKind::ExprTypeMismatch {
-                expr: constructor,
-                expected_type: string,
-            }));
-        }
-        self.s.string_types.insert((e, self.scope), string);
-        Ok(string)
+        let name = self.view().known(self.known.string, "String")?;
+        Ok(self.named(name, &[]))
     }
 
     /// A natural number as a constructor application, for iota reduction.
@@ -4047,7 +4012,7 @@ impl<'a> Engine<'a> {
                 let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
-            Val::Str(_) => self.string_type(v, false),
+            Val::Str(_) => self.string_type(),
             Val::Pi(..) | Val::LamType(..) => {
                 let l = self.type_level(v)?;
                 Ok(self.sort(l))
@@ -4170,7 +4135,7 @@ impl<'a> Engine<'a> {
                 en.value_type(v)
             }
             Val::Nat(_) => en.value_type(v),
-            Val::Str(_) => en.string_type(v, true),
+            Val::Str(_) => en.string_type(),
             Val::Lam(dom, env, body) => {
                 let dt = en.infer(true, env, dom)?;
                 en.source_sort_level(dt, env, dom)?;
@@ -4471,10 +4436,7 @@ impl<'a> Engine<'a> {
                 let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
-            Node::Str(_) => {
-                let s = self.literal(e);
-                self.string_type(s, check)
-            }
+            Node::Str(_) => self.string_type(),
             _ => {
                 self.heartbeat()?;
                 let meta = self.view().meta(e);
@@ -5762,18 +5724,18 @@ impl<'a> Engine<'a> {
     }
 
     /// Whether a store level is definitionally zero.
-    pub fn is_level_zero(&mut self, l: Level) -> bool {
+    pub(crate) fn is_level_zero(&mut self, l: Level) -> bool {
         self.level_eq(l, 0)
     }
 
     /// The value of a term without loose bound variables.
-    pub fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {
+    pub(crate) fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {
         let r = self.eval(ROOT, e);
         diagnostic::verdict(self, r)
     }
 
     /// The type of a term without loose bound variables.
-    pub fn infer_term(&mut self, check: bool, e: Expr) -> crate::check::Result<V> {
+    pub(crate) fn infer_term(&mut self, check: bool, e: Expr) -> crate::check::Result<V> {
         let r = self.infer(check, ROOT, e);
         diagnostic::verdict(self, r)
     }
@@ -5793,32 +5755,32 @@ impl<'a> Engine<'a> {
     }
 
     /// The sort level of a type value.
-    pub fn level_of_sort(&mut self, v: V) -> crate::check::Result<Level> {
+    pub(crate) fn level_of_sort(&mut self, v: V) -> crate::check::Result<Level> {
         let r = self.sort_level(v);
         diagnostic::verdict(self, r)
     }
 
     /// Whether `v` reduces to `Prop`.
-    pub fn is_sort_zero(&mut self, v: V) -> crate::check::Result<bool> {
+    pub(crate) fn is_sort_zero(&mut self, v: V) -> crate::check::Result<bool> {
         let r = self.whnf(v);
         let w = diagnostic::verdict(self, r)?;
         Ok(matches!(self.view().val(w), Val::Sort(l) if self.level_eq(l, 0)))
     }
 
     /// The weak head normal form of a value.
-    pub fn weak_head(&mut self, v: V) -> crate::check::Result<V> {
+    pub(crate) fn weak_head(&mut self, v: V) -> crate::check::Result<V> {
         let r = self.whnf(v);
         diagnostic::verdict(self, r)
     }
 
     /// Whether two types are definitionally equal.
-    pub fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
+    pub(crate) fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
         let r = self.conv_types(x, y);
         diagnostic::verdict(self, r)
     }
 
     /// The term a value denotes.
-    pub fn read_back(&mut self, v: V) -> crate::check::Result<Expr> {
+    pub(crate) fn read_back(&mut self, v: V) -> crate::check::Result<Expr> {
         let r = self.quote(v);
         diagnostic::verdict(self, r)
     }
@@ -7350,11 +7312,11 @@ mod tests {
                     vec![],
                     eng_unsafe,
                 );
-                let v = ck.en.eval_term(lit).unwrap();
-                assert!(
-                    ck.en.string_type(v, true).is_err(),
-                    "case={case} eng_unsafe={eng_unsafe}"
-                );
+                for check in [false, true] {
+                    let err = ck.en.infer_term(check, lit).unwrap_err();
+                    assert_eq!(err.to_string(), "string literal requires the canonical String package",
+                        "case={case} eng_unsafe={eng_unsafe} check={check}");
+                }
             }
         }
     }

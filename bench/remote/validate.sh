@@ -33,7 +33,7 @@ order=(selfhost fixtures rc-check perf-compstark rc-check-interp files-compstark
 lanes=(0 1)
 perf_tree=/home/agent/validate/performance
 # The parts' lane counts are lib.sh's part_lanes.
-perf_suite=$( { cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py"; echo "lanes $FULL_LANES"; } | sha256sum | cut -d' ' -f1)
+perf_suite=$( { cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-builds.sh" "$repo/bench/cgroup-anon-peak.py"; echo "lanes $FULL_LANES"; } | sha256sum | cut -d' ' -f1)
 start=$(date +%s)
 # The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
 printf '%s\n' "${order[@]}" > "$out/parts.txt"
@@ -53,7 +53,7 @@ up() {
   native_objects_get "$id" >> "$out/vm-$id.log" 2>&1 || return 1
   vm_ssh "$id" "touch /home/agent/validate/.native-marker" || return 1
   # The parts script and its memory sampler are the lane's, so any commit can be validated.
-  vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/" || return 1
+  vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/validate-builds.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/" || return 1
 }
 
 # Stock's wall time for a full build of each project, the baseline of the files parts' wall times, changes only with
