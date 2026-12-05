@@ -85,4 +85,50 @@ def nctors (j : Fin (memberCount types S.registry)) : Nat :=
 
 end BlockSyntaxCore
 
+
+/-! ### Opened constructors and their field walks -/
+
+/-- An occurrence test on open trees: a constant or projection owner whose name is active, or a
+literal whose supporting names include an active one. -/
+def blockMentions (decode : H → Option Lean.Name) (active natSupport strSupport : List Lean.Name) :
+    BlockRaw H → Bool
+  | .const n _ => match decode n with
+    | some nm => active.contains nm
+    | none => false
+  | .proj o _ x => (match decode o with
+    | some nm => active.contains nm
+    | none => false) || blockMentions decode active natSupport strSupport x
+  | .natLit _ => natSupport.any active.contains
+  | .strLit _ => strSupport.any active.contains
+  | .app f a => blockMentions decode active natSupport strSupport f ||
+      blockMentions decode active natSupport strSupport a
+  | .lam A b | .pi A b => blockMentions decode active natSupport strSupport A ||
+      blockMentions decode active natSupport strSupport b
+  | .letE A v b => blockMentions decode active natSupport strSupport A ||
+      blockMentions decode active natSupport strSupport v || blockMentions decode active natSupport strSupport b
+  | _ => false
+
+/-- The free local `x` occurs in the tree. -/
+def freeIn [DecidableEq H] (x : H) : BlockRaw H → Bool
+  | .free y => decide (y = x)
+  | .app f a => freeIn x f || freeIn x a
+  | .lam A b | .pi A b => freeIn x A || freeIn x b
+  | .letE A v b => freeIn x A || freeIn x v || freeIn x b
+  | .proj _ _ b => freeIn x b
+  | _ => false
+
+/-- The exit a walk reaches: an ordinary tail, or the active member at the shared levels applied to the
+parameter locals and its full index arity. -/
+def ExitAt [DecidableEq H] (decode : H → Option Lean.Name) (memberName : Nat → Lean.Name) (levels : List H)
+    (P : List (OpenBinder H)) (arity : Nat → Nat) (Clean : BlockRaw H → Prop) {p : Nat}
+    {r : List DiscoverAuxEntry} : FieldExit H p r → BlockRaw H → Prop
+  | .ordinary, z => Clean z
+  | .recursive t indices, z =>
+    let tn := match t with
+      | .inl s => s.val
+      | .inr a => p + a.val
+    ∃ n, decode n = some (memberName tn) ∧ spine z = (.const n levels, vars P ++ indices) ∧
+      indices.length = arity tn ∧ ∀ i ∈ indices, Clean i
+
+
 end Leap.SessionTheory
