@@ -4,6 +4,7 @@ import Layered.Check.InductiveClosed
 import Layered.Check.ReserveNames
 import Layered.Check.Uniform
 import Layered.Check.EnvTransaction
+import Layered.Check.SpellTrack
 
 /-!
 # Inductive Block Frames
@@ -765,12 +766,6 @@ theorem reserved_recursor_names_loop_tables :
       rcases hrn with hrn | rfl
       · exact (hgood rn hrn).mono hnt.1 hnt'.1 (hkeep hnt.1).2
       · exact rec_name_unreserved hnt' hcell
-
-/-- At a captured (non-live) context a resolution reads only the context's slots, not the environment. -/
-theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context} (hl : ctx.live = false)
-    (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
-  unfold synthetic.resolve
-  simp only [hl, Bool.false_eq_true, ↓reduceIte]
 
 /-- Interning the recursor names keeps a clean context cache: the cached context resolves as before, the
 synthetic install counter and the views stay, and no spelling text changes its spelling. -/

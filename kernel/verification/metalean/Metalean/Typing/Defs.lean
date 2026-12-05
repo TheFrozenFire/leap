@@ -61,6 +61,13 @@ def QuotRegular {ζ : Sigs} (K : HeadRuleSet ζ) : Prop :=
 theorem all_quotRegular {ζ : Sigs} : (all (ζ := ζ)).QuotRegular :=
   fun _ _ => trivial
 
+/-- A head-rule set allows every rule at every quotient head. -/
+def QuotAll {ζ : Sigs} (K : HeadRuleSet ζ) : Prop :=
+  ∀ (η : Head ζ .quot) (k : HeadRuleKind), K.allow η k
+
+theorem all_quotAll {ζ : Sigs} : (all (ζ := ζ)).QuotAll :=
+  fun _ _ => trivial
+
 theorem noRec_quotRegular {ζ₀ : Sigs} {ι : IndSig} :
     (noRec (ζ₀ := ζ₀) (ι := ι)).QuotRegular := by
   intro η _
@@ -78,6 +85,15 @@ def MapsTo {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) (K₁ : HeadRuleSet ζ�
 theorem MapsTo.all_right {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) (K₁ : HeadRuleSet ζ₁) :
     MapsTo pre K₁ .all :=
   fun _ _ _ => trivial
+
+theorem MapsTo.comp {ζ₁ ζ₂ ζ₃ : Sigs} {p₁ : ζ₁ ⟶ ζ₂} {p₂ : ζ₂ ⟶ ζ₃} {K₁ : HeadRuleSet ζ₁}
+    {K₂ : HeadRuleSet ζ₂} {K₃ : HeadRuleSet ζ₃} (h₁ : MapsTo p₁ K₁ K₂) (h₂ : MapsTo p₂ K₂ K₃) :
+    MapsTo (p₁ ≫ p₂) K₁ K₃ := by
+  intro sig η k hk
+  have hmap := ConcreteCategory.congr_hom ((Head.functor sig).map_comp p₁ p₂) η
+  dsimp at hmap
+  rw [hmap]
+  exact h₂ _ _ (h₁ _ _ hk)
 
 theorem Le.all_right {ζ : Sigs} (K : HeadRuleSet ζ) : Le K .all :=
   fun _ _ _ => trivial
@@ -688,6 +704,7 @@ abbrev TypeEqNoRec {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductiv
   TypeEqR (E₀.snoc (.inductive I)) .noRec Γ
 
 notation:65 E "[" Γ "]" " ⊢ " t₁:51 " ≡ " t₂:51 " typ" => TypeEq E Γ t₁ t₂
+notation:65 E "[" Γ "]" " ⊢[" K "] " t₁:51 " ≡ " t₂:51 " typ" => TypeEqR E K Γ t₁ t₂
 
 def SubstEqR (E : Env ζ) (K : HeadRuleSet ζ) {ℓ n m : Nat}
     (Γ₁ : Ctx ζ ℓ 0 n) (Γ₂ : Ctx ζ ℓ 0 m) (σ₁ σ₂ : Subst ζ ℓ n m) : Prop :=
@@ -698,6 +715,7 @@ abbrev SubstEq (E : Env ζ) {ℓ n m : Nat} (Γ₁ : Ctx ζ ℓ 0 n) (Γ₂ : Ct
   SubstEqR E .all Γ₁ Γ₂ σ₁ σ₂
 
 notation:65 E "[" Γ₂ "]" " ⊢ " σ₁:51 " ≡ " σ₂:51 " ⊣ " Γ₁:51 => SubstEq E Γ₁ Γ₂ σ₁ σ₂
+notation:65 E "[" Γ₂ "]" " ⊢[" K "] " σ₁:51 " ≡ " σ₂:51 " ⊣ " Γ₁:51 => SubstEqR E K Γ₁ Γ₂ σ₁ σ₂
 
 @[app_unexpander SubstEq]
 meta def SubstEq.unexpand : Lean.PrettyPrinter.Unexpander
@@ -713,6 +731,7 @@ abbrev SubstWF (E : Env ζ) {ℓ n m : Nat} (Γ₁ : Ctx ζ ℓ 0 n) (Γ₂ : Ct
   SubstWFR E .all Γ₁ Γ₂ σ
 
 notation:65 E "[" Γ₂ "]" " ⊢ " σ:51 " ⊣ " Γ₁:51 => SubstWF E Γ₁ Γ₂ σ
+notation:65 E "[" Γ₂ "]" " ⊢[" K "] " σ:51 " ⊣ " Γ₁:51 => SubstWFR E K Γ₁ Γ₂ σ
 
 @[app_unexpander SubstWF]
 meta def SubstWF.unexpand : Lean.PrettyPrinter.Unexpander
@@ -738,6 +757,7 @@ abbrev IsType (E : Env ζ) {ℓ n : Nat}
   IsTypeR E .all Γ t
 
 notation:65 E "[" Γ "]" " ⊢ " t:51 " typ" => IsType E Γ t
+notation:65 E "[" Γ "]" " ⊢[" K "] " t:51 " typ" => IsTypeR E K Γ t
 
 def CtxWFR (E : Env ζ) (K : HeadRuleSet ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n) : Prop :=
   Γ.Forall fun Γ₁ t => IsTypeR E K Γ₁ t
@@ -746,6 +766,7 @@ abbrev CtxWF (E : Env ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n) : Prop :=
   CtxWFR E .all Γ
 
 notation:65 E "[" Γ "]" " ⊢ " "ok" => CtxWF E Γ
+notation:65 E "[" Γ "]" " ⊢[" K "] " "ok" => CtxWFR E K Γ
 
 def TeleWFR (E : Env ζ) (K : HeadRuleSet ζ) {ℓ n m : Nat}
     (P : Level ℓ → Prop) (Γ : Ctx ζ ℓ 0 n) (Δ : Ctx ζ ℓ n m) : Prop :=
@@ -763,13 +784,13 @@ abbrev TeleWFNoRec {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductiv
 variable (E) {ι : IndSig} (I : Inductive ζ ι) {nfields : Nat} {s : Fin ι.nsorts}
 
 def Inductive.IdxWF (Γ : Ctx ζ ℓ 0 n) (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ)
-    (ps : Fin ι.nparams → Expr ζ ℓ n) (is : Fin (ι.nindices s) → Expr ζ ℓ n) : Prop :=
-  ∀ i, E[Γ] ⊢ is i : I.indexType ls s ps is i
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (is : Fin (ι.nindices s) → Expr ζ ℓ n) (K : HeadRuleSet ζ := .all) : Prop :=
+  ∀ i, E[Γ] ⊢[K] is i : I.indexType ls s ps is i
 
 /-- (M3) Unrestricted ordinary field formation: no `I.LevelOK` bound. -/
 structure FieldWF (Γ : Ctx ζ ι.nlevels 0 (ι.nparams + nfields))
-    (fd : Field ζ ι nfields) : Prop where
-  typeExact : E[Γ] ⊢ fd.type : .sort fd.level
+    (fd : Field ζ ι nfields) (K : HeadRuleSet ζ := .all) : Prop where
+  typeExact : E[Γ] ⊢[K] fd.type : .sort fd.level
 
 /-- (M4) Unrestricted primary recursive-field formation with `DefeqNoRec` target indices. -/
 structure RecFieldWF (Γ : Ctx ζ ι.nlevels 0 (ι.nparams + nfields))

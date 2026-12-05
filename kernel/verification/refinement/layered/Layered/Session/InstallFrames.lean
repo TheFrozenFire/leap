@@ -206,34 +206,84 @@ theorem CoreStep.of_fields {a b : parse.Input} (he : b.env = a.env) (ht : b.t = 
     (hr : b.root = a.root) (hf : b.fingerprints = a.fingerprints) : CoreStep b a :=
   ⟨fun _ _ hc => hc.congr he ht hv hr hf⟩
 
+open Lean Meta in
+/-- The input a record update starts from: for `{ x with … }`, elaborated as `parse.Input.mk` applied to the kept
+fields `x.f`, the input `x`; otherwise the input itself. -/
+partial def inputBase (e : Expr) : MetaM Expr := do
+  let e ← whnfR (← instantiateMVars e).consumeMData
+  if e.isAppOf ``parse.Input.mk then
+    for arg in e.getAppArgs do
+      match arg with
+      | .proj ``parse.Input _ x => return ← inputBase x
+      | _ =>
+        if arg.getAppNumArgs == 1 then
+          if let some n := arg.getAppFn.constName? then
+            if n.getPrefix == ``parse.Input then return ← inputBase arg.appArg!
+  return e
+
+open Lean Meta in
+/-- Whether two inputs agree up to reducible unfolding. -/
+def sameInput (a b : Expr) : MetaM Bool := withReducible (isDefEq a b)
+
+open Lean Meta in
+/-- A core of `x` gives a core of `a` when the two inputs have the same core fields up to definitional unfolding. -/
+def coreCongr? (a : Expr) (c : LocalDecl) : MetaM (Option Expr) := do
+  let cty := (← instantiateMVars c.type).consumeMData
+  let x := cty.getArg! 0
+  let s ← saveState
+  try
+    let refl (f : Name) : MetaM Expr := mkEqRefl (mkApp (mkConst f) a)
+    let pf ← mkAppOptM ``InputCore.congr #[some x, some a, some (cty.getArg! 1), some (cty.getArg! 2), some c.toExpr,
+      some (← refl ``parse.Input.env), some (← refl ``parse.Input.t), some (← refl ``parse.Input.views),
+      some (← refl ``parse.Input.root), some (← refl ``parse.Input.fingerprints)]
+    return some pf
+  catch _ =>
+    s.restore
+    return none
+
 open Lean Elab Tactic Meta in
-/-- Forward-chain the recorded `CoreStep b a` facts from the core hypotheses `InputCore a rows k`. -/
+/-- Forward-chain the recorded `CoreStep b a` facts from the core hypotheses `InputCore a rows k`. When no core
+hypothesis is about `a` itself, one about an input with the same base serves if the two agree on the core fields. -/
 elab "core_chain" : tactic => do
-  for _ in [0:16] do
+  for _ in [0:32] do
     let found ← withMainContext do
       let lctx ← getLCtx
       let mut steps : Array LocalDecl := #[]
       let mut cores : Array LocalDecl := #[]
       for ld in lctx do
         if ld.isImplementationDetail then continue
-        let ty ← instantiateMVars ld.type
+        let ty := (← instantiateMVars ld.type).consumeMData
         if ty.isAppOfArity ``CoreStep 2 then steps := steps.push ld
         else if ty.isAppOfArity ``InputCore 3 then cores := cores.push ld
+      let present (ty : Expr) : MetaM Bool := do
+        for c2 in cores do
+          if ← withReducible (isDefEq (← instantiateMVars c2.type).consumeMData ty) then return true
+        return false
       let mut result : Option Expr := none
       for st in steps do
         if result.isSome then break
-        let sty ← instantiateMVars st.type
+        let sty := (← instantiateMVars st.type).consumeMData
         for c in cores do
           if result.isSome then break
-          let cty ← instantiateMVars c.type
-          if ← isDefEq (cty.getArg! 0) (sty.getArg! 1) then
+          let cty := (← instantiateMVars c.type).consumeMData
+          if ← sameInput (cty.getArg! 0) (sty.getArg! 1) then
             let newTy := mkApp3 cty.getAppFn (sty.getArg! 0) (cty.getArg! 1) (cty.getArg! 2)
-            let mut present := false
-            for c2 in cores do
-              if !present then
-                if ← isDefEq (← instantiateMVars c2.type) newTy then present := true
-            unless present do
+            unless ← present newTy do
               result := some (← mkAppM ``CoreStep.step #[st.toExpr, cty.getArg! 1, cty.getArg! 2, c.toExpr])
+      for st in steps do
+        if result.isSome then break
+        let a := (← instantiateMVars st.type).consumeMData.getArg! 1
+        let mut sourced := false
+        for c in cores do
+          if ← sameInput ((← instantiateMVars c.type).consumeMData.getArg! 0) a then sourced := true
+        unless sourced do
+          let b ← inputBase a
+          for c in cores do
+            if result.isSome then break
+            let x := (← instantiateMVars c.type).consumeMData.getArg! 0
+            if (← sameInput x b) || (← sameInput (← inputBase x) b) then
+              if let some pf ← coreCongr? a c then
+                unless ← present (← inferType pf) do result := some pf
       return result
     match found with
     | none => return
@@ -248,7 +298,7 @@ open Lean Elab Tactic Meta in
 elab "core_close" : tactic => withMainContext do
   for ld in (← getLCtx) do
     if ld.isImplementationDetail then continue
-    let ty ← instantiateMVars ld.type
+    let ty := (← instantiateMVars ld.type).consumeMData
     if ty.isAppOfArity ``InputCore 3 then
       let s ← saveState
       try

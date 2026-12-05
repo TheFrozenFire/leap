@@ -177,6 +177,59 @@ theorem checker_continuing_fields {t : term.Terms} {ev : env.Environment} {ctx :
   obtain ⟨ht, hev, hctx, hkn, -⟩ := engine_new_fields hnew
   exact ⟨ht, hev, hctx, hkn⟩
 
+/-- `Store::for_context` (`nbe.rs:708-715`) tags the store with the context's generation. -/
+theorem for_context_generation {s s' : nbe.Store} {ctx : synthetic.Context}
+    (h : nbe.Store.for_context s ctx = ok s') : s'.generation = some ctx.generation := by
+  unfold nbe.Store.for_context at h
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+
+/-- A local context keeps the store's generation. -/
+theorem new_local_context_generation {s s' : nbe.Store} (h : nbe.Store.new_local_context s = ok s') :
+    s'.generation = s.generation := by
+  unfold nbe.Store.new_local_context at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+/-- A fresh checker's store has the handed store's generation. -/
+theorem checker_with_safety_generation {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    (h : check.Checker.with_safety t ev ctx s params unsafe_ = ok ck) : ck.en.s.generation = s.generation := by
+  unfold check.Checker.with_safety at h
+  obtain ⟨store1, hs1, h⟩ := bind_eq_ok h
+  obtain ⟨en, hnew, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact (engine_new_same_generation hnew).trans (new_local_context_generation hs1)
+
+/-- A continuing checker's store has the handed store's generation. -/
+theorem checker_continuing_generation {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    {locals : alloc.vec.Vec (U32 × Option U32)} {lbs : alloc.vec.Vec (U32 × U32)}
+    (h : check.Checker.continuing t ev ctx s params unsafe_ locals lbs = ok ck) : ck.en.s.generation = s.generation := by
+  unfold check.Checker.continuing at h
+  obtain ⟨e, hnew, h⟩ := bind_eq_ok h
+  obtain ⟨e1, hil, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold nbe.Engine.initialize_locals at hil
+  obtain ⟨b, -, hil⟩ := bind_eq_ok hil
+  obtain ⟨_, -, hil⟩ := bind_eq_ok hil
+  cases Result.ok_injective hil
+  have := engine_new_same_generation hnew
+  exact this
+
 theorem NatReservedOK.mono_world {W W' : World} (hX : WorldExtends W W') (h : NatReservedOK W) : NatReservedOK W' := by
   obtain ⟨hz, hs⟩ := h
   refine ⟨fun z hz' => ?_, fun s hs' => ?_⟩
