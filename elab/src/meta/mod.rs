@@ -1962,8 +1962,7 @@ impl Meta {
             realization_parent: None,
             data_names: 0,
         };
-        m.st.lv.checkpoint();
-        m.st.ex.set_checkpoint();
+        m.st.set_checkpoint();
         m
     }
 

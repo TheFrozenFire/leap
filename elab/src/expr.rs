@@ -636,6 +636,8 @@ pub struct Pool<T> {
     persisted: ChunkedArena<T>,
     /// Pool indices, built on first use; values stay in their owning segments.
     index: std::cell::RefCell<Option<hashbrown::HashTable<u32>>>,
+    /// Whether a new value is added to the persistent segment ([`Exprs::persist_closed`]).
+    persists_new: bool,
 }
 
 impl<T> Pool<T> {
@@ -646,7 +648,7 @@ impl<T> Pool<T> {
 
 impl<T: Eq + std::hash::Hash> Pool<T> {
     pub fn new(local: Vec<T>) -> Pool<T> {
-        Pool { local, persisted: ChunkedArena::new(), index: std::cell::RefCell::new(None) }
+        Pool { local, persisted: ChunkedArena::new(), index: std::cell::RefCell::new(None), persists_new: false }
     }
     /// The number of entries outside the persistent segment.
     pub fn len(&self) -> usize {
@@ -670,8 +672,12 @@ impl<T: Eq + std::hash::Hash> Pool<T> {
         if let Some(&i) = index.find(hash, |&i| Self::value(&self.local, &self.persisted, i) == &x) {
             return i;
         }
-        let i = self.local.len() as u32;
-        self.local.push(x);
+        let i = if self.persists_new {
+            PERSIST_BASE + self.persisted.push_shared(x) as u32
+        } else {
+            self.local.push(x);
+            self.local.len() as u32 - 1
+        };
         let (local, persisted) = (&self.local, &self.persisted);
         index.insert_unique(hash, i,
             |&j| rustc_hash::FxBuildHasher.hash_one(Self::value(local, persisted, j)));
@@ -803,6 +809,9 @@ pub struct Exprs {
     /// base can mention: a node mentioning a later one is not in the base.
     pub base_limits: [u32; 5],
     checkpoint: (usize, usize, usize, usize),
+    /// Whether a closed node (no free variable or metavariable, all its parts lasting) is made in the persistent
+    /// segment ([`Exprs::persist_closed`]).
+    closed_persisted: bool,
 }
 
 impl Exprs {
@@ -841,6 +850,7 @@ impl Exprs {
             base_len,
             base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0, 0),
+            closed_persisted: false,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
@@ -1156,6 +1166,9 @@ impl Exprs {
             Ok(idx) => return Expr(self.base_len + idx),
             Err(slot) => slot,
         };
+        if self.closed_persisted && self.is_closed(lv, &n) {
+            return self.intern_persisted(lv, n).expect("persistent expr segment full");
+        }
         crate::units::unit(crate::units::Path::Store);
         let properties = self.compute_properties(lv, &n);
         let idx = self.nodes.len() as u32;
@@ -1180,6 +1193,36 @@ impl Exprs {
         }
     }
 
+    /// Whether `n` is closed: no free variable or metavariable, and its children, levels, literals and metadata all
+    /// outlive the declaration.
+    fn is_closed(&self, lv: &LevelStore, n: &Node) -> bool {
+        let expr = |x: u32| x < self.base_len + self.checkpoint.0 as u32 || x >= self.persist_start();
+        let pooled = |i: u32, at: usize| i >= PERSIST_BASE || (i as usize) < at;
+        match n.tag & 0xff {
+            T_FVAR | T_MVAR => false,
+            T_SORT => lv.is_lasting(crate::level::Level(n.a)),
+            T_CONST => lv.list_is_lasting(crate::level::Levels(n.b)),
+            T_APP => expr(n.a) && expr(n.b),
+            T_LAM | T_PI => expr(n.b) && expr(n.c),
+            T_LET => expr(n.b) && expr(n.c) && expr(n.d),
+            T_BIGNAT => pooled(n.a, self.checkpoint.1),
+            T_STR => pooled(n.a, self.checkpoint.2),
+            T_PROJ => expr(n.c) && (n.d == 0 || pooled(n.b, self.checkpoint.1)),
+            T_MDATA => pooled(n.a, self.checkpoint.3) && expr(n.b),
+            _ => true,
+        }
+    }
+    /// From now on, a closed node, big number, string and metadata map is made in the persistent segment, so that the
+    /// declaration's terms hold no copy of one: decoding a constant into the persistent segment mid-declaration
+    /// (`Env::at`) or persisting an auxiliary declaration's terms (`Store::persist`) finds the declaration's node, and
+    /// equal terms keep one id.
+    pub fn persist_closed(&mut self) {
+        self.closed_persisted = true;
+        self.bignats.persists_new = true;
+        self.strs.persists_new = true;
+        self.kvs.persists_new = true;
+    }
+
     /// The persisted node equal to `n`, whose children are all lasting, added if missing; `None` when the
     /// segment is full.
     pub(crate) fn intern_persisted(&mut self, lv: &LevelStore, n: Node) -> Option<Expr> {
@@ -1187,6 +1230,9 @@ impl Exprs {
         if self.may_be_base(&n)
             && let Some(e) = self.base_find(&n, h)
         {
+            return Some(e);
+        }
+        if let Some(e) = self.lasting_local(&n, h) {
             return Some(e);
         }
         if let Some(z) = &self.zygote_index
@@ -1212,12 +1258,22 @@ impl Exprs {
         self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
         Some(e)
     }
+    /// The local node equal to `n` (hash `h`) made before the checkpoint, which outlives the declarations. With closed
+    /// nodes persisted, no node made since is equal to a node being persisted.
+    fn lasting_local(&self, n: &Node, h: u32) -> Option<Expr> {
+        let idx = self.local.find(h, n, self.nodes.local()).ok()?;
+        debug_assert!(!self.closed_persisted || (idx as usize) < self.checkpoint.0, "a persisted node equal to a node of the declaration");
+        ((idx as usize) < self.checkpoint.0).then_some(Expr(self.base_len + idx))
+    }
     /// Intern a lasting node into the persistent segment through `&self`, for lazy constant decoding.
     pub(crate) fn intern_persisted_shared(&self, lv: &LevelStore, n: Node) -> Option<Expr> {
         let h = hash_node(&n);
         if self.may_be_base(&n)
             && let Some(e) = self.base_find(&n, h)
         {
+            return Some(e);
+        }
+        if let Some(e) = self.lasting_local(&n, h) {
             return Some(e);
         }
         if let Some(z) = &self.zygote_index
