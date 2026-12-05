@@ -38,6 +38,8 @@ structure ImageSelection where
   terminal : ModuleCut Nat → ModuleCut Nat
   /-- The encoding of a source's capture cells into a file base's virtual chain. -/
   encode : ModuleCut Nat → Cells Nat → Cells Nat
+  /-- The order of the bases in the selection: a thaw comes after its producer's base. -/
+  rank : ModuleCut Nat → Nat
 
 /-- An axiom occurrence and its image: the source occurrence holds an axiom head, the image holds
 the mapped head, and its type is the mapped type. -/
@@ -174,10 +176,11 @@ theorem RepresentativeChain.mono {C : CaptureData Nat} {D D' : TDiagramM} (hle :
   · obtain ⟨hj, e⟩ := ht j; exact ⟨hle.inDom hj, (hle.world hj _).trans e⟩
 
 /-- The base case of `RealizesM` at an initial base. A file base: each selected node's cut and
-presentation are in the diagram with the same world up to its seed, and the node is placed onto the
-base; the first node is the representative, whose placed virtual chain under its placement ends at
-the terminal cut; and its world is the terminal cut's reseeded, with the same rows and safe axioms. A thaw: its world is its producer's, with the producer's rows and
-safe axioms. -/
+presentation are in the diagram with the same world up to its seed and the same rows, and the node
+is placed onto the base; the first node is the representative, whose placed virtual chain under its
+placement ends at the terminal cut; and its world is the terminal cut's reseeded, with the same rows
+and safe axioms. A thaw: its world is its producer's, with the producer's rows and safe axioms, and
+its producer's base comes earlier in the selection. -/
 noncomputable def ImageBase (C : CaptureData Nat) (O : Origins Nat) (sel : ImageSelection) : BasePred :=
   fun D h hh =>
     match h, hh with
@@ -185,7 +188,7 @@ noncomputable def ImageBase (C : CaptureData Nat) (O : Origins Nat) (sel : Image
       let h : ModuleCut Nat := .fileBase e a rs
       (∀ n ∈ sel.nodes h, ∃ (hhS : D.inDom n.cut) (hhP : D.inDom n.presentation),
         (D.world n.cut hhS).reseed = (D.world n.presentation hhP).reseed ∧
-        Nonempty (FilePlacement C O D n.cut n.presentation h (D.world n.presentation hhP) (D.world h hh))) ∧
+        RowsAgree id n.presentation n.cut ∧ Nonempty (FilePlacement C O D n.cut n.presentation h (D.world n.presentation hhP) (D.world h hh))) ∧
       (∃ rep rest, sel.nodes h = rep :: rest ∧ ∃ hhP : D.inDom rep.presentation,
         ∃ p : FilePlacement C O D rep.cut rep.presentation h (D.world rep.presentation hhP) (D.world h hh),
           VirtualOf id C (sel.encode h) p.place rep.presentation (sel.terminal h) ∧
@@ -196,7 +199,8 @@ noncomputable def ImageBase (C : CaptureData Nat) (O : Origins Nat) (sel : Image
       let h : ModuleCut Nat := .thawBase e t f i rs
       ∃ hw : D.inDom (sel.producer h), D.world h hh = D.world _ hw ∧
         (sel.producer h).rows id = h.rows id ∧
-        ∀ a, a ∈ h.safeAxioms C ↔ a ∈ (sel.producer h).safeAxioms C
+        (∀ a, a ∈ h.safeAxioms C ↔ a ∈ (sel.producer h).safeAxioms C) ∧
+        sel.rank (sel.producer h).root < sel.rank h
     | _, _ => False
 
 theorem CertifiedPrefixesAt.mono {D D' : TDiagramM} (hle : D.Le D') {p : ModuleCut Nat} {Ws : TWorld}
@@ -217,8 +221,8 @@ theorem imageBase_mono (C : CaptureData Nat) (O : Origins Nat) (sel : ImageSelec
   | fileBase e a rs =>
     obtain ⟨placed, ⟨rep, rest, hnodes, hhR, p, virt, chain⟩, hv, hw, rows, ax⟩ := base
     refine ⟨fun hS mem => ?_, ⟨rep, rest, hnodes, hle.inDom hhR, ?_⟩, hle.inDom hv, ?_, rows, ax⟩
-    · obtain ⟨hhS, hhP, same, ⟨p⟩⟩ := placed hS mem
-      refine ⟨hle.inDom hhS, hle.inDom hhP, ?_, ⟨?_⟩⟩
+    · obtain ⟨hhS, hhP, same, rowsP, ⟨p⟩⟩ := placed hS mem
+      refine ⟨hle.inDom hhS, hle.inDom hhP, ?_, rowsP, ⟨?_⟩⟩
       · rw [hle.world hhS, hle.world hhP]; exact same
       · rw [hle.world hhP, hle.world hh]
         exact p.mono hle
@@ -228,8 +232,8 @@ theorem imageBase_mono (C : CaptureData Nat) (O : Origins Nat) (sel : ImageSelec
       exact ⟨p.mono hle, virt, chain.mono hle⟩
     · rw [hle.world hh, hle.world hv]; exact hw
   | thawBase e t f i rs =>
-    obtain ⟨hw, hworld, rows, ax⟩ := base
-    refine ⟨hle.inDom hw, ?_, rows, ax⟩
+    obtain ⟨hw, hworld, rows, ax, rank⟩ := base
+    refine ⟨hle.inDom hw, ?_, rows, ax, rank⟩
     rw [hle.world hh, hle.world hw]; exact hworld
   | fresh => exact base.elim
   | push => exact base.elim
@@ -256,6 +260,7 @@ theorem thaw_world {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel
     (axioms : ∀ a, a ∈ (ModuleCut.thawBase e t f i rs).safeAxioms C ↔
       a ∈ (sel.producer (.thawBase e t f i rs)).safeAxioms C)
     (unique : QuotUniqueAt id C (sel.producer (.thawBase e t f i rs)))
+    (rank : sel.rank (sel.producer (.thawBase e t f i rs)).root < sel.rank (.thawBase e t f i rs))
     (hcov : ∀ o site, NotInstalled site → C.entryDemand (.thawBase e t f i rs) o site →
       C.entryDemand (sel.producer (.thawBase e t f i rs)) o site ∨
         Reserved (D.world _ hw)
@@ -273,7 +278,7 @@ theorem thaw_world {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel
   obtain ⟨⟨-, wf, cat, ledger⟩, sem⟩ := inv.«ok» w hw
   obtain ⟨semθ, uniqueθ, orgθ⟩ := thaw_transfer id C hrows hcov sem O
   refine ⟨?_, ?_, ?_, ?_, ?_, uniqueθ.mpr unique, orgθ.mpr (inv.orgInj w hw), ?_⟩
-  · exact ⟨hw', hW.trans hWw.symm, hrows, axioms⟩
+  · exact ⟨hw', hW.trans hWw.symm, hrows, axioms, rank⟩
   · rw [hW]; exact wf
   · rw [hW]; exact (thaw_catOKM hrows _).mpr cat
   · exact ledgerM_of_same (hW.trans hWw.symm) axioms (LedgerM.mono hle hw hw' ledger)
@@ -289,6 +294,7 @@ theorem thaw_extends {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {s
     (axioms : ∀ a, a ∈ (ModuleCut.thawBase e t f i rs).safeAxioms C ↔
       a ∈ (sel.producer (.thawBase e t f i rs)).safeAxioms C)
     (unique : QuotUniqueAt id C (sel.producer (.thawBase e t f i rs)))
+    (rank : sel.rank (sel.producer (.thawBase e t f i rs)).root < sel.rank (.thawBase e t f i rs))
     (hcov : ∀ o site, NotInstalled site → C.entryDemand (.thawBase e t f i rs) o site →
       C.entryDemand (sel.producer (.thawBase e t f i rs)) o site ∨
         Reserved (D.world _ hw)
@@ -296,7 +302,7 @@ theorem thaw_extends {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {s
     Inv fullInd C O (ImageBase C O sel)
       (D.extend (.thawBase e t f i rs) (D.world _ hw) (closes_base D (h := .thawBase e t f i rs) trivial)) :=
   inv_extend_base inv (imageBase_mono C O sel D) (h := .thawBase e t f i rs) trivial fresh
-    (thaw_world inv fresh hw hrows axioms unique hcov)
+    (thaw_world inv fresh hw hrows axioms unique rank hcov)
 
 /-- The ledger of a cut whose world is another's reseeded, with the same safe axioms. -/
 theorem ledgerM_of_reseed {C : CaptureData Nat} {D : TDiagramM} {h h' : ModuleCut Nat}
@@ -324,7 +330,8 @@ theorem file_world {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel
     (hv : D.inDom (sel.terminal (.fileBase e a rs)))
     (rows : RowsAgree id (sel.terminal (.fileBase e a rs)) (.fileBase e a rs))
     (placed : ∀ n ∈ sel.nodes (.fileBase e a rs), ∃ (hhS : D.inDom n.cut) (hhP : D.inDom n.presentation),
-      (D.world n.cut hhS).reseed = (D.world n.presentation hhP).reseed ∧ Nonempty (FilePlacement C O D n.cut n.presentation (.fileBase e a rs) (D.world n.presentation hhP)
+      (D.world n.cut hhS).reseed = (D.world n.presentation hhP).reseed ∧
+      RowsAgree id n.presentation n.cut ∧ Nonempty (FilePlacement C O D n.cut n.presentation (.fileBase e a rs) (D.world n.presentation hhP)
         (D.world _ hv).reseed))
     (representative : ∃ rep rest, sel.nodes (.fileBase e a rs) = rep :: rest ∧
       ∃ hhP : D.inDom rep.presentation,
@@ -354,8 +361,8 @@ theorem file_world {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel
   obtain ⟨rep, rest, hnodes, hhR, pR, virt, chain⟩ := representative
   refine ⟨⟨fun hS mem => ?_, ⟨rep, rest, hnodes, hle.inDom hhR, ?_⟩, hv', ?_, rows, axioms⟩, ?_, ?_, ?_, ?_,
     unique, ?_, ?_⟩
-  · obtain ⟨hhS, hhP, same, ⟨p⟩⟩ := placed hS mem
-    refine ⟨hle.inDom hhS, hle.inDom hhP, ?_, ⟨?_⟩⟩
+  · obtain ⟨hhS, hhP, same, rowsP, ⟨p⟩⟩ := placed hS mem
+    refine ⟨hle.inDom hhS, hle.inDom hhP, ?_, rowsP, ⟨?_⟩⟩
     · rw [hle.world hhS, hle.world hhP]; exact same
     · rw [hle.world hhP, hW]
       exact p.mono hle
