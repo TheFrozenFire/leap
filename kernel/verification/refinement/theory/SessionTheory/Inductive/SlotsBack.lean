@@ -596,4 +596,31 @@ theorem slots_back (hQ : K.QuotRegular)
 
 end RoundTrip
 
+section HeadsAtStage
+
+variable {K : HeadRuleSet (ζ₀.snoc (.inductive ι))} {E₀ I}
+
+/-- The new block is installed at any quotient-regular rule set containing the family-only rules. -/
+theorem inductiveWF_here (hE₀ : EnvWF E₀) (hI : InductiveBlockWF E₀ I) (hK : HeadRuleSet.noRec.Le K)
+    (hQ : K.QuotRegular) : InductiveWF (E₀.snoc (.inductive I)) .here K :=
+  ⟨_, E₀, I, .refl, rfl, hE₀, hI, fun η k h => hK η k h, hQ⟩
+
+/-- Every permitted role's head specification is well formed at a quotient-regular rule set containing
+the family-only rules and allowing constructors wherever it allows the recursor. -/
+theorem headOK_of_permitted (hE₀ : EnvWF E₀) (hI : InductiveBlockWF E₀ I) (hK : HeadRuleSet.noRec.Le K)
+    (hQ : K.QuotRegular) (hRC : K.allow .here .recrDF → K.allow .here .ctorDF) :
+    ∀ x : Slot ι ℓ, Permitted K I x → HeadOK E₀ I K x
+  | .fam s ls, _ => by
+    obtain ⟨htele, hbody⟩ := indHeadSpec_wfR (s := s) (ls := ls) (inductiveWF_here hE₀ hI hK hQ)
+    exact ⟨htele, DefeqR.regular hbody hQ, hbody⟩
+  | .ctor s c ls, hc => by
+    obtain ⟨htele, hbody⟩ := canonCtorHeadSpec_wfR (s := s) (c := c) (ls := ls) (inductiveWF_here hE₀ hI hK hQ) hc
+    exact ⟨htele, DefeqR.regular hbody hQ, hbody⟩
+  | .recr s ls l, hr => by
+    obtain ⟨htele, hbody⟩ := recrHeadSpec_wfR (s := s) (ls := ls) (l := l) (inductiveWF_here hE₀ hI hK hQ)
+      (hRC hr.1) hr.1 ((Inductive.recAllowed_map I (.step .refl) ls l).2 hr.2)
+    exact ⟨htele, DefeqR.regular hbody hQ, hbody⟩
+
+end HeadsAtStage
+
 end Leap.SessionTheory
