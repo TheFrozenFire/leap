@@ -168,3 +168,7 @@ Lean.Elab.InfoTree as InfoTree
 Lean.Elab.InfoState as InfoState
 Lean.Option as LeanOption
 Leap.LakeSetup
+Lean.EnvExtension
+Lean.PersistentEnvExtensionState
+Lean.ScopedEnvExtension.StateStack as ScopedStateStack
+Lean.ScopedEnvExtension.State as ScopedState

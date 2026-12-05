@@ -4895,7 +4895,8 @@ impl<C: Core> crate::elab::Elab<C> {
             let env = environment(rt, module)?;
             let Some(state) = built_state(rt, ext.borrow().erase(), env.ref_handle())? else { return Ok(None) };
             let ty = expr(&mut rt.host, ty);
-            let name = lean_rt::calls::cached_aux_lemma(rt, state.ref_handle(), ty.borrow(), private, defeq)?;
+            let state = state.ref_handle().downcast().map_err(Trap)?;
+            let name = lean_rt::calls::cached_aux_lemma(rt, state, ty, private, defeq)?;
             let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
             Ok((n != Name::ANON).then_some(n))
         })();
