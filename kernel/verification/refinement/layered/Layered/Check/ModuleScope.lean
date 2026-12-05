@@ -311,4 +311,83 @@ theorem context_scoped {inp out : parse.Input} {ctx : synthetic.Context}
   rw [← input_spelling_physical_iff hRows.map]
   rw [hResolve, hSpelling]
 
+private noncomputable abbrev moduleMapGet {α : Type} (m : storage.Map U32 α) (key : U32) :
+    Result (Option α) :=
+  storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    (core.borrow.Borrow.Blanket U32) m key
+
+/-- The section writer's dependency lookup uses the closure of the registered module, even
+after the active view has closed. -/
+theorem artifact_imports_fields {inp : parse.Input} {importing dependency : U32}
+    (h : parse.views.Input.artifact_imports inp importing dependency = ok true) :
+    ∃ src dst, moduleMapGet inp.views.modules importing = ok (some src) ∧
+      moduleMapGet inp.views.modules dependency = ok (some dst) ∧ src ≠ dst ∧
+      parse.views.ModuleViews.includes inp.views src dst = ok true := by
+  unfold parse.views.Input.artifact_imports at h
+  obtain ⟨parent, hParent, h⟩ := bind_eq_ok h
+  cases parent with
+  | none => cases Result.ok_injective h
+  | some src =>
+    obtain ⟨child, hChild, h⟩ := bind_eq_ok h
+    cases child with
+    | none => cases Result.ok_injective h
+    | some dst =>
+      by_cases equal : src = dst
+      · simp [equal] at h
+      · exact ⟨src, dst, hParent, hChild, equal, by simpa [equal] using h⟩
+
+/-- A qualified declaration operand comes from its exact row in a registered dependency. -/
+theorem imported_declaration_fields {inp : parse.Input} {importing key dependency row : U32}
+    {installed : alloc.sync.Arc parse.artifact.Installed}
+    (h : parse.artifact.imported_declaration inp importing key = ok (some (dependency, row, installed))) :
+    ∃ moduleName,
+      parse.views.Input.declaration_identity inp key = ok (some ⟨.Native moduleName, row⟩) ∧
+      parse.views.Input.native_module_index inp moduleName = ok (some dependency) ∧
+      parse.views.Input.artifact_imports inp importing dependency = ok true ∧
+      moduleMapGet inp.views.artifacts dependency = ok (some installed) ∧
+      parse.artifact.InstalledRows.get (alloc.sync.Arc.deref installed).rows .Declarations
+        (UScalar.cast .Usize row) = ok (some key) := by
+  unfold parse.artifact.imported_declaration at h
+  obtain ⟨id, hId, h⟩ := bind_eq_ok h
+  cases id with
+  | none => cases Result.ok_injective h
+  | some id =>
+    obtain ⟨identity, declRow⟩ := id
+    cases identity with
+    | Local _ => cases Result.ok_injective h
+    | Native moduleName =>
+      obtain ⟨idx, hIdx, h⟩ := bind_eq_ok h
+      cases idx with
+      | none => cases Result.ok_injective h
+      | some idx =>
+        obtain ⟨b, hImports, h⟩ := bind_eq_ok h
+        cases b with
+        | false => cases Result.ok_injective h
+        | true =>
+          obtain ⟨artifact, hArtifact, h⟩ := bind_eq_ok h
+          cases artifact with
+          | none => cases Result.ok_injective h
+          | some entry =>
+            simp only [lift, bind_ok] at h
+            obtain ⟨value, hRow, h⟩ := bind_eq_ok h
+            obtain ⟨different, hDifferent, h⟩ := bind_eq_ok h
+            cases different with
+            | true => cases Result.ok_injective h
+            | false =>
+              have same := Option.some.inj (Result.ok_injective h)
+              obtain ⟨rfl, paired⟩ := Prod.mk.inj same
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj paired
+              have hv : value = some key := by
+                cases value with
+                | none =>
+                  simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+                    core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hDifferent
+                | some n =>
+                  simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+                    core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+                    core.cmp.impls.PartialEqU32.eq, liftFun2] at hDifferent
+                  exact congrArg some hDifferent
+              exact ⟨moduleName, hId, hIdx, hImports, hArtifact, hv ▸ hRow⟩
+
 end Layered.Check

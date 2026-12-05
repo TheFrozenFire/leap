@@ -1,6 +1,6 @@
 module
 
-public import SessionTheory.World
+public import ModuleTheory.Morphism
 
 /-! # Quotient groups at an introducing capture -/
 
@@ -8,7 +8,7 @@ public import SessionTheory.World
 
 namespace Leap.ModuleTheory
 
-open CategoryTheory Metalean Metalean.Checker.Value Leap.EndStatement Leap.SessionTheory
+open CategoryTheory Metalean Metalean.Checker.Value Leap.EndStatement Leap.SessionTheory Layered.Check
 
 structure QuotCapture where
   row : Placement
@@ -17,6 +17,9 @@ structure QuotCapture where
   eqCtor : Placement
   family : Option Placement
   mkRow : Option Placement
+
+def QuotCapture.map (φ : Placement → Placement) (q : QuotCapture) : QuotCapture :=
+  ⟨φ q.row, q.kind, φ q.eqFormer, φ q.eqCtor, q.family.map φ, q.mkRow.map φ⟩
 
 def quotRole {ζ : Sigs} (k : KQuotKind) (h : Head ζ .quot) : RoleCoord (ζ := ζ) :=
   match k with
@@ -74,5 +77,55 @@ theorem vacant_of_unique {W : TWorld} {prior next : List QuotCapture}
   have hOwner : o' = o := W.coordInj _ _ _ hType typeCoord
   subst o'
   exact fresh c hc (unique c (kept hc) q installed o hk hFamily family)
+
+theorem quotRole_mapHead {ζ ζ' : Sigs} (r : HeadRen ζ ζ') (k : KQuotKind) (h : Head ζ .quot) :
+    roleCoordMapHead r (quotRole k h) = quotRole k (r.apply h) := by
+  cases k <;> rfl
+
+theorem quotGroups_map {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    {captures : List QuotCapture} (groups : QuotGroups captures Ws) :
+    QuotGroups (captures.map (QuotCapture.map φ)) Wt := by
+  intro placed hPlaced
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hPlaced
+  obtain ⟨ηQ, ηEq, ⟨eqFormer, eqCtor, eqBlock⟩, eqHead, row, members⟩ := groups q hq
+  have mappedBlock : (Wt.E.get (m.ρ.apply ηEq)).block = Eq.block := by
+    rw [EnvMap.get_block m.env ηEq, eqBlock, eq_block_mapHead]
+  have mappedHead : (Wt.E.get (m.ρ.apply ηQ)).eqHead = m.ρ.apply ηEq := by
+    rw [EnvMap.get_eqHead m.env ηQ, eqHead]
+  refine ⟨m.ρ.apply ηQ, m.ρ.apply ηEq, ⟨m.coord _ _ eqFormer, m.coord _ _ eqCtor, mappedBlock⟩,
+    mappedHead, ?_, ?_⟩
+  · simpa only [QuotCapture.map, quotRole_mapHead] using m.coord _ _ row
+  have mapFamily :
+      (∃ o, q.family = some o ∧ Ws.coord o = some (.quotTy ηQ)) →
+      (∃ o, (q.family.map φ) = some o ∧ Wt.coord o = some (.quotTy (m.ρ.apply ηQ))) := by
+    rintro ⟨o, ho, hc⟩
+    exact ⟨φ o, congrArg (Option.map φ) ho, m.coord o _ hc⟩
+  have mapCtor :
+      (∃ o, q.mkRow = some o ∧ Ws.coord o = some (.quotMk ηQ)) →
+      (∃ o, (q.mkRow.map φ) = some o ∧ Wt.coord o = some (.quotMk (m.ρ.apply ηQ))) := by
+    rintro ⟨o, ho, hc⟩
+    exact ⟨φ o, congrArg (Option.map φ) ho, m.coord o _ hc⟩
+  cases hk : q.kind <;> rw [hk] at members <;> simp only [QuotCapture.map, hk]
+  · exact ⟨congrArg (Option.map φ) members.1, congrArg (Option.map φ) members.2⟩
+  · exact ⟨mapFamily members.1, congrArg (Option.map φ) members.2⟩
+  · exact ⟨mapFamily members.1, mapCtor members.2⟩
+  · exact ⟨mapFamily members.1, mapCtor members.2⟩
+
+/-- Extending the receiver preserves old groups and places the new source groups. -/
+theorem quotGroups_transported {Ws Wt₀ Wt₁ : TWorld} {φ : Placement → Placement}
+    (keep : WMor Wt₀ Wt₁ id) (place : WMor Ws Wt₁ φ)
+    {old added : List QuotCapture} (oldGroups : QuotGroups old Wt₀)
+    (newGroups : QuotGroups added Ws) :
+    QuotGroups (old ++ added.map (QuotCapture.map φ)) Wt₁ := by
+  have hOld := quotGroups_map keep oldGroups
+  have mapId : QuotCapture.map id = id := by
+    funext q
+    cases q
+    simp [QuotCapture.map]
+  rw [mapId, List.map_id] at hOld
+  intro q hq
+  rcases List.mem_append.mp hq with hq | hq
+  · exact hOld q hq
+  · exact quotGroups_map place newGroups q hq
 
 end Leap.ModuleTheory

@@ -83,7 +83,9 @@ private theorem headPositionInj {ζ : Sigs} {s₁ s₂ : Sig} {η₁ : Head ζ s
       exact ⟨rfl, HEq.rfl⟩
 
 /-- On a coupled source world, a placement embedding fixes the image of every logical head. -/
-theorem wmor_unique {Ws Wt : TWorld} {φ : Placement → Placement} (m m' : WMor Ws Wt φ)
+theorem wmor_unique_on {Ws Wt : TWorld} {φ ψ : Placement → Placement}
+    (m : WMor Ws Wt φ) (m' : WMor Ws Wt ψ)
+    (agree : ∀ o rc, Ws.coord o = some rc → φ o = ψ o)
     (roles : ∀ sig (η : Head Ws.ζ sig), RolesBound Ws sig η)
     (formers : ∀ {ι} (η : Head Ws.ζ (.inductive ι)),
       η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws.pre.sigs).position →
@@ -91,8 +93,10 @@ theorem wmor_unique {Ws Wt : TWorld} {φ : Placement → Placement} (m m' : WMor
     m.ρ = m'.ρ := by
   ext sig η
   have mapped {o rc} (h : Ws.coord o = some rc) :
-      roleCoordMapHead m.ρ rc = roleCoordMapHead m'.ρ rc :=
-    Option.some.inj ((m.coord o rc h).symm.trans (m'.coord o rc h))
+      roleCoordMapHead m.ρ rc = roleCoordMapHead m'.ρ rc := by
+    have left := m.coord o rc h
+    rw [agree o rc h] at left
+    exact Option.some.inj (left.symm.trans (m'.coord o rc h))
   cases sig with
   | const k nl =>
     obtain ⟨_, h⟩ := roles (.const k nl) η
@@ -113,6 +117,13 @@ theorem wmor_unique {Ws Wt : TWorld} {φ : Placement → Placement} (m m' : WMor
       rw [RolesBound, ite_eq_right h] at hRoles
       obtain ⟨_, h⟩ := hRoles.2.1 ⟨0, formers η h⟩
       exact eq_of_heq (RoleCoord.ind.inj (mapped h)).2.1
+
+theorem wmor_unique {Ws Wt : TWorld} {φ : Placement → Placement} (m m' : WMor Ws Wt φ)
+    (roles : ∀ sig (η : Head Ws.ζ sig), RolesBound Ws sig η)
+    (formers : ∀ {ι} (η : Head Ws.ζ (.inductive ι)),
+      η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws.pre.sigs).position →
+      0 < ι.nsorts) : m.ρ = m'.ρ :=
+  wmor_unique_on m m' (fun _ _ _ => rfl) roles formers
 
 /-- A prefix carries the earlier world when decorations also reflect along the prefix. -/
 def WMor.ofPrefix {W₀ W₁ : TWorld} {ext : W₀.E.as ⟶ W₁.E.as}
@@ -176,5 +187,58 @@ def Ext {Ws₀ Ws₁ Wt₀ : TWorld} {φ : Placement → Placement} (m : WMor Ws
     (exts : Ws₀.E.as ⟶ Ws₁.E.as) (added : List (Placement × RoleCoord (ζ := Ws₁.ζ)))
     (Wt₁ : TWorld) : Prop :=
   ∃ extt m₁, ExtAt m exts added Wt₁ extt m₁
+
+/-- Two placements of one source step give the receiver step between their endpoints. -/
+theorem ext_composite {Wh₀ Wh₁ Ws₀ Ws₁ Wt₀ Wt₁ : TWorld} {φs φt ψ : Placement → Placement}
+    {s₀ : WMor Wh₀ Ws₀ φs} {s₁ : WMor Wh₁ Ws₁ φs}
+    {t₀ : WMor Wh₀ Wt₀ φt} {t₁ : WMor Wh₁ Wt₁ φt}
+    {eh : Wh₀.E.as ⟶ Wh₁.E.as} {es : Ws₀.E.as ⟶ Ws₁.E.as} {et : Wt₀.E.as ⟶ Wt₁.E.as}
+    {added : List (Placement × RoleCoord (ζ := Wh₁.ζ))}
+    (home : BindingsExtendT Wh₀ Wh₁ eh added)
+    (source : ExtAt s₀ eh added Ws₁ es s₁) (target : ExtAt t₀ eh added Wt₁ et t₁)
+    (n₀ : WMor Ws₀ Wt₀ ψ) (n₁ : WMor Ws₁ Wt₁ ψ)
+    (agree : ∀ o rc, Wh₁.coord o = some rc → ψ (φs o) = φt o)
+    (sRoles : ∀ sig (η : Head Ws₀.ζ sig), RolesBound Ws₀ sig η)
+    (sFormers : ∀ {ι} (η : Head Ws₀.ζ (.inductive ι)),
+      η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws₀.pre.sigs).position →
+      0 < ι.nsorts)
+    (hRoles : ∀ sig (η : Head Wh₁.ζ sig), RolesBound Wh₁ sig η)
+    (hFormers : ∀ {ι} (η : Head Wh₁.ζ (.inductive ι)),
+      η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Wh₁.pre.sigs).position →
+      0 < ι.nsorts) :
+    ExtAt n₀ es (added.map fun (o, rc) => (φs o, roleCoordMapHead s₁.ρ rc)) Wt₁ et n₁ := by
+  let ps := WMor.ofPrefix source.2.1 source.2.2.2
+  let pt := WMor.ofPrefix target.2.1 target.2.2.2
+  have squareRen : (n₁.comp ps).ρ = (pt.comp n₀).ρ :=
+    wmor_unique (n₁.comp ps) (pt.comp n₀) sRoles sFormers
+  have square : ∀ {sig} (η : Head Ws₀.ζ sig),
+      n₁.ρ.apply (η.map es.sigs) = (n₀.ρ.apply η).map et.sigs :=
+    fun η => congrArg (fun r => r.apply η) squareRen
+  have nextRen : (n₁.comp s₁).ρ = t₁.ρ :=
+    wmor_unique_on (n₁.comp s₁) t₁ agree hRoles hFormers
+  have mapAdded :
+      (added.map fun (o, rc) => (φs o, roleCoordMapHead s₁.ρ rc)).map
+          (fun (o, rc) => (ψ o, roleCoordMapHead n₁.ρ rc)) =
+        added.map fun (o, rc) => (φt o, roleCoordMapHead t₁.ρ rc) := by
+    rw [List.map_map]
+    apply List.map_congr_left
+    rintro ⟨o, rc⟩ hMem
+    have hc := (bindingsExtend_mem_iff home).mp hMem
+    change (ψ (φs o), roleCoordMapHead n₁.ρ (roleCoordMapHead s₁.ρ rc)) =
+      (φt o, roleCoordMapHead t₁.ρ rc)
+    rw [agree o rc hc.2, roleCoordMapHead_comp]
+    exact congrArg (fun ren => (φt o, roleCoordMapHead ren rc)) nextRen
+  refine ⟨square, ?_, ?_, target.2.2.2⟩
+  · rw [mapAdded]
+    exact target.2.1
+  · intro sig η
+    by_cases earlier : ∃ η₀ : Head Wt₀.ζ sig, η = η₀.map et.sigs
+    · exact .inl earlier
+    · rcases target.2.2.1 η with old | ⟨ηh, hPlaced, _⟩
+      · exact (earlier old).elim
+      · have relocated : η = n₁.ρ.apply (s₁.ρ.apply ηh) :=
+          hPlaced.trans (congrArg (fun ren => ren.apply ηh) nextRen).symm
+        refine .inr ⟨s₁.ρ.apply ηh, relocated, fun η₀ hOld => earlier ⟨n₀.ρ.apply η₀, ?_⟩⟩
+        rw [relocated, hOld, square]
 
 end Leap.ModuleTheory

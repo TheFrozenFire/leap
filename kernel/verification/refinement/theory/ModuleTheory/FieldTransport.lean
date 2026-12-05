@@ -18,6 +18,20 @@ private theorem mapFieldVariable {ζ₁ ζ₂ : Sigs} {ℓ n : Nat} (ρ : HeadRe
       (if h : p then Expr.var (ζ := ζ₂) (ℓ := ℓ) (x h) else .var (y h)) := by
   by_cases hp : p <;> simp [hp, Expr.mapHead]
 
+theorem stageCRules_liftSelf {ζ₁ ζ₂ : Sigs} {ι : IndSig} (r : HeadRen ζ₁ ζ₂) :
+    MapsToHeadRen (stageCRules (ζ₀ := ζ₁)) (r.liftSelf (.inductive ι)) (stageCRules (ζ₀ := ζ₂)) := by
+  intro sig η k h
+  cases η with
+  | here => exact h
+  | there _ => trivial
+
+theorem stageR0Rules_liftSelf {ζ₁ ζ₂ : Sigs} {ι : IndSig} (r : HeadRen ζ₁ ζ₂) :
+    MapsToHeadRen (stageR0Rules (ζ₀ := ζ₁)) (r.liftSelf (.inductive ι)) (stageR0Rules (ζ₀ := ζ₂)) := by
+  intro sig η k h
+  cases η with
+  | here => exact h
+  | there _ => trivial
+
 theorem typedFieldExchange_mapHead {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     {ρ : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ ρ)
     {ι : IndSig} {I : Inductive ζ₁ ι}

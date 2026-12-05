@@ -2,6 +2,7 @@ module
 
 public import ModuleTheory.HeadTransport
 public import ModuleTheory.Placement
+public import ModuleTheory.ReadingCoherence
 import Mathlib.Tactic.FinCases
 
 /-! # Transport of readings at relocated operands -/
@@ -419,5 +420,47 @@ theorem reads_placed {r : HeadRen ζ₁ ζ₂} {K₁ : HeadRuleSet ζ₁} {K₂ 
     exact .proj (placed.node below hn) hres' hc' hd' hUnique hlt hfi
       (ih (.child below hn (by simp [NodeView.children]))) (stageSubject_arity hlen hMapped)
       (fun k => hK η k (hStage k)) (telescopeProjOK_arity hlen hProj')
+
+private theorem reading_typing_arity {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {u v n m : Nat} (hlen : u = v) {Ξ : LocalTele ζ u n m} {t : Expr ζ u n} {T : Expr ζ u m}
+    (ht : DefeqR E K Ξ.toCtx (t.subst Ξ.letSubst) (t.subst Ξ.letSubst) T) :
+    let Ξ' := arityTele hlen Ξ
+    let t' := arityExpr hlen t
+    DefeqR E K Ξ'.toCtx (t'.subst Ξ'.letSubst) (t'.subst Ξ'.letSubst) (arityExpr hlen T) := by
+  cases hlen
+  exact ht
+
+private theorem reading_ctx_arity {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {u v n m : Nat}
+    (hlen : u = v) {Ξ : LocalTele ζ u n m} (hΓ : CtxWFR E K Ξ.toCtx) :
+    CtxWFR E K (arityTele hlen Ξ).toCtx := by
+  cases hlen
+  exact hΓ
+
+/-- A typed reading in the full rule set follows the relocated cells and head map. -/
+theorem typedRead_placed {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r) (wf : EnvWF E₂)
+    {a b : Cells Nat} {ρ : Reloc} {root : Nat}
+    {B₁ : BindingTable Nat E₁ pre₁} {B₂ : BindingTable Nat E₂ pre₂}
+    (placed : TreePlaced a b ρ root) (bindings : TreeBindingsPlaced a ρ root B₁ B₂ r)
+    {ps : List Nat} {hn : ps.Nodup} (hm : (ps.map ρ.name).Nodup)
+    {n m : Nat} {Ξ : LocalTele ζ₁ ps.length n m} {free : Nat → Option (Var n)}
+    {t : Expr ζ₁ ps.length n} {T : Expr ζ₁ ps.length m}
+    (ctx : E₁[Ξ.toCtx] ⊢ ok)
+    (read : Leap.SessionTheory.TypedRead id E₁ .all B₁ a.node a.level ps hn Ξ free root t T) :
+    let hlen : ps.length = (ps.map ρ.name).length := (List.length_map _).symm
+    Leap.SessionTheory.TypedRead id E₂ .all B₂ b.node b.level (ps.map ρ.name) hm
+      (arityTele hlen (localTeleMapHead r Ξ)) free (ρ.node root)
+      (arityExpr hlen (t.mapHead r)) (arityExpr hlen (T.mapHead r)) := by
+  dsimp only
+  let hlen : ps.length = (ps.map ρ.name).length := (List.length_map _).symm
+  let world : Leap.SessionTheory.LogicalWorld Nat :=
+    ⟨ζ₂, E₂, wf, pre₂, B₂, b.node, b.level, ps.map ρ.name, hm, false, false⟩
+  have mappedRead := reads_placed hE (MapsToHeadRen.all_right .all r) placed bindings hm read.1 .root
+  have mappedCtx := ctxWF_mapHead hE ctx
+  rw [← localTeleMapHead_toCtx] at mappedCtx
+  have mappedTyping := defeqR_mapHead hE (MapsToHeadRen.all_right .all r) read.2.1
+  simp only [← localTeleMapHead_toCtx, Expr.mapHead_subst, ← localTeleMapHead_letSubst] at mappedTyping
+  have ht := reading_typing_arity hlen mappedTyping
+  exact ⟨mappedRead, ht, fun _ other =>
+    reading_coherent (L := world) id (reading_ctx_arity hlen mappedCtx) mappedRead other ht⟩
 
 end Leap.ModuleTheory
