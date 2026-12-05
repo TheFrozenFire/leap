@@ -299,7 +299,7 @@ impl OwnerMap {
     }
 
     #[inline]
-    pub(crate) fn get(&self, name: u32) -> Option<(u32, u32)> {
+    pub(crate) fn lookup_entry(&self, name: u32) -> Option<(u32, u32)> {
         if let Some(&v) = self.local.get(&name) {
             return Some(v);
         }
@@ -308,17 +308,17 @@ impl OwnerMap {
 
     #[inline]
     pub(crate) fn owner(&self, name: u32) -> Option<u32> {
-        self.get(name).map(|(o, _)| o)
+        self.lookup_entry(name).map(|(o, _)| o)
     }
 
     #[inline]
     pub(crate) fn declaration_row(&self, name: u32) -> Option<(u32, u32)> {
-        self.get(name).and_then(|(o, r)| (r != NO_DECLARATION_ROW).then_some((o, r)))
+        self.lookup_entry(name).and_then(|(o, r)| (r != NO_DECLARATION_ROW).then_some((o, r)))
     }
 
     #[inline]
     pub(crate) fn contains_key(&self, name: u32) -> bool {
-        self.get(name).is_some()
+        self.lookup_entry(name).is_some()
     }
 
     #[inline]
