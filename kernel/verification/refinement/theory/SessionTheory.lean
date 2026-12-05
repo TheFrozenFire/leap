@@ -28,3 +28,4 @@ public import SessionTheory.QuotSig
 public import SessionTheory.ArmQuot
 public import SessionTheory.Arms
 public import SessionTheory.Inversion
+public import SessionTheory.Inductive.Evidence

@@ -152,7 +152,7 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   have hck0 : check.Checker.with_safety inp1.t inp1.env synthetic.Context.LIVE s params false = Result.ok ck := by
     unfold check.Checker.new at hck; exact hck
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, -, -, hpar, -⟩ :=
-    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (worldOf_static _ _ _) hNat hst
+    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (knownOK_live hK) (worldOf_static _ _ _ _) hNat hst
   have hd0 := with_safety_d hck0
   obtain ⟨G'', hq, -, -, -, hmot⟩ := reduce_sound hF hinv ho (by rw [hckt]; exact he) hred
   have ht' : inp'.t = ck'.en.t := by rw [hout]
@@ -306,7 +306,7 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
   have hck0 : check.Checker.with_safety inp1.t inp1.env synthetic.Context.LIVE s params false = Result.ok ck := by
     unfold check.Checker.new at hck; exact hck
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, -, hpar, hus, -⟩ :=
-    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (worldOf_static _ _ _) hNat hst
+    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (knownOK_live hK) (worldOf_static _ _ _ _) hNat hst
   have hd0 := with_safety_d hck0
   obtain ⟨G'', hq, hlocs, -, -, hmot⟩ := infer_sound hF hinv ho hus hinf
   have ht' : inp'.t = ck'.en.t := by rw [hout]
@@ -636,7 +636,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   have hck0 : check.Checker.with_safety inp1.t inp1.env synthetic.Context.LIVE s params false = Result.ok ck := by
     unfold check.Checker.new at hck; exact hck
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, hmeta, hpar, -⟩ :=
-    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (worldOf_static _ _ _) hNat hst
+    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (knownOK_live hK) (worldOf_static _ _ _ _) hNat hst
   have hd0 := with_safety_d hck0
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [hckt]; exact hlt)
   have hnil : List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) (alloc.vec.Vec.new U32).val
@@ -840,7 +840,7 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
   have hck0 : check.Checker.with_safety inp1.t inp1.env synthetic.Context.LIVE s params false = Result.ok ck := by
     unfold check.Checker.new at hck; exact hck
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, hmeta, hpar, hus, -⟩ :=
-    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (worldOf_static _ _ _) hNat hst
+    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (knownOK_live hK) (worldOf_static _ _ _ _) hNat hst
   have hd0 := with_safety_d hck0
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [hckt]; exact hlt)
   have hnil : List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) (alloc.vec.Vec.new U32).val
