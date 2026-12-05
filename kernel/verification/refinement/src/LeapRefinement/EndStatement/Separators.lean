@@ -1804,7 +1804,7 @@ theorem sep_B5_closureAndFieldExchange
                           obtain ⟨rfl, rfl, rfl⟩ := hsp
                           rw [hci] at hci'; cases Option.some.inj hci'
                           obtain ⟨_, _, hne, _⟩ := hsib
-                          simp only [List.nil_append, List.length_append] at hleCod hleRest hleQ
+                          simp only [List.nil_append] at hleCod hleRest hleQ
                           omega
                         | app hmiss _ _ =>
                           exact hmiss ⟨.name (.str .anonymous "List"), [],
@@ -1956,9 +1956,9 @@ theorem sep_B5_phantomAndFifoDiscovery :
         cases hct1Tail
         dsimp only [phantomCtor, T, N] at hpi1
         cases hpi1 with
-        | existing hhit => simp [SessionTheory.ContainerHit, phantomCtor, SessionTheory.DExpr.spine] at hhit
-        | allocate hhit => simp [SessionTheory.ContainerHit, phantomCtor, SessionTheory.DExpr.spine] at hhit
-        | leaf h => simp [phantomCtor] at h
+        | existing hhit => simp [SessionTheory.ContainerHit, SessionTheory.DExpr.spine] at hhit
+        | allocate hhit => simp [SessionTheory.ContainerHit, SessionTheory.DExpr.spine] at hhit
+        | leaf h => simp at h
         | pi hdom1 hcod1 =>
           cases hdom1 with
           | existing _ _ a _ => exact Fin.elim0 a
@@ -1970,12 +1970,12 @@ theorem sep_B5_phantomAndFifoDiscovery :
             obtain ⟨hsp, hci, _⟩ := hhit
             simp [SessionTheory.DExpr.spine] at hsp
             obtain ⟨rfl, rfl, rfl⟩ := hsp
-            simp [containers, N] at hci; subst hci
+            simp [containers] at hci; subst hci
             obtain ⟨_, _, hne, hall⟩ := hsib
             cases hcod1 with
             | existing hhit | allocate hhit =>
               obtain ⟨hsp', hci', -⟩ := hhit
-              simp [T, N, SessionTheory.DExpr.spine] at hsp'
+              simp [SessionTheory.DExpr.spine] at hsp'
               obtain ⟨rfl, rfl, rfl⟩ := hsp'
               simp [containers] at hci'
             | leaf =>
@@ -2089,11 +2089,232 @@ theorem sep_B5_phantomAndFifoDiscovery :
           have hj0 : j = 0 := by simp [ciPhantom] at hj; omega
           subst hj0
           exact ⟨rfl, by simp [entPhT, ciPhantom]⟩⟩ (by decide)
-
-
       ⟩
     obtain ⟨out, hrun⟩ := hrun
-    exact ⟨out, _, hrun, rfl⟩/-- Minimal 1-index, 1-constructor, 1-recursive-field inductive signature used to test
+    exact ⟨out, _, hrun, rfl⟩
+
+/-- The separating cases of the nested level copy and of the private roles, on the discovery run
+(after the kernel's `nested_copies_instantiate_levels_as_stock_does`): each run ends with the stated
+registry, whose keys carry the copied levels.
+1. Nonzero maximum specialization: `D.{u,v} α := PC.{max u v} α` and `T | mk : D.{1,2} T → PC.{2} T → T`.
+   The copy rebuilds `max 1 2` as `2`, so `PC.{2} T` is one family: two auxiliary families.
+2. A parameter-free raw maximum beside a substituted level: `D.{u} α := PC2.{max 0 0, u} α` and
+   `T | mk : D.{0} T → PC2.{max 0 0, 0} T → T`. The raw `max 0 0` survives the copy: two families.
+3. Same-name substitution under a maximum: `D.{u} α := PC.{max u u} α` and
+   `T.{u} | mk : D.{u} T → PC.{u} T → T`. The copy marks `u := u` and rebuilds `max u u` as `u`:
+   two families.
+4. A public predecessor named `_aux_0`: `T | mk : W T → W _aux_0 → T`. `W _aux_0` mentions no family of
+   the block (the private family of ordinal 0 is a distinct head), so there is one family. -/
+theorem sep_B5_nestedCopyAndPrivateRoles :
+    let N : Lean.Name → SessionTheory.SessionHead := .name
+    let occPC  : Occurrence := { epoch := 0, eventIdx := 1, rowInBlock := 0 }
+    let occD   : Occurrence := { epoch := 0, eventIdx := 2, rowInBlock := 0 }
+    let occPC2 : Occurrence := { epoch := 0, eventIdx := 3, rowInBlock := 0 }
+    let occD2  : Occurrence := { epoch := 0, eventIdx := 4, rowInBlock := 0 }
+    let occD1  : Occurrence := { epoch := 0, eventIdx := 5, rowInBlock := 0 }
+    let occW   : Occurrence := { epoch := 0, eventIdx := 6, rowInBlock := 0 }
+    let one : RawUniv := .succ .zero
+    let two : RawUniv := .succ one
+    let ciPC : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
+      occ := occPC, sortIdx := 0, nsorts := 1, nlevels := 1, nparams := 1,
+      siblingOccs := [occPC], levelParams := [`w],
+      siblingCtors := [[.pi (.sort .zero) (.pi (.bound 0) (.app (.const (N `PC) ([.param `w])) (.bound 1)))]]
+    }
+    let ciD : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
+      occ := occD, sortIdx := 0, nsorts := 1, nlevels := 2, nparams := 1,
+      siblingOccs := [occD], levelParams := [`u, `v],
+      siblingCtors := [[.pi (.sort .zero) (.pi
+        (.app (.const (N `PC) ([.max (.param `u) (.param `v)])) (.bound 0))
+        (.app (.const (N `D) ([.param `u, .param `v])) (.bound 1)))]]
+    }
+    let ciPC2 : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
+      occ := occPC2, sortIdx := 0, nsorts := 1, nlevels := 2, nparams := 1,
+      siblingOccs := [occPC2], levelParams := [`w1, `w2],
+      siblingCtors := [[.pi (.sort .zero) (.pi (.bound 0)
+        (.app (.const (N `PC2) ([.param `w1, .param `w2])) (.bound 1)))]]
+    }
+    let ciD2 : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
+      occ := occD2, sortIdx := 0, nsorts := 1, nlevels := 1, nparams := 1,
+      siblingOccs := [occD2], levelParams := [`u],
+      siblingCtors := [[.pi (.sort .zero) (.pi
+        (.app (.const (N `PC2) ([.max .zero .zero, .param `u])) (.bound 0))
+        (.app (.const (N `D2) ([.param `u])) (.bound 1)))]]
+    }
+    let ciD1 : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
+      occ := occD1, sortIdx := 0, nsorts := 1, nlevels := 1, nparams := 1,
+      siblingOccs := [occD1], levelParams := [`u],
+      siblingCtors := [[.pi (.sort .zero) (.pi
+        (.app (.const (N `PC) ([.max (.param `u) (.param `u)])) (.bound 0))
+        (.app (.const (N `D1) ([.param `u])) (.bound 1)))]]
+    }
+    let ciW : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
+      occ := occW, sortIdx := 0, nsorts := 1, nlevels := 0, nparams := 1,
+      siblingOccs := [occW], levelParams := [],
+      siblingCtors := [[.pi (.sort .zero) (.pi (.bound 0) (.app (.const (N `W) List.nil) (.bound 1)))]]
+    }
+    let containers : SessionTheory.SessionHead → Option (SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence) :=
+      fun
+      | .name `PC  => some ciPC
+      | .name `D   => some ciD
+      | .name `PC2 => some ciPC2
+      | .name `D2  => some ciD2
+      | .name `D1  => some ciD1
+      | .name `W   => some ciW
+      | _          => none
+    let T : SessionTheory.DExpr SessionTheory.SessionHead := .const (N `T) List.nil
+    let Tu : SessionTheory.DExpr SessionTheory.SessionHead := .const (N `T) ([.param `u])
+    let run (lsB : List RawUniv) := SessionTheory.ReplaceQueueAt containers ([N `T]) SessionTheory.SessionHead.priv
+      SessionTheory.sessionLitSupport 0 lsB List.nil
+    -- (1) nonzero maximum specialization:
+    (∃ outss reg, run List.nil ([[.pi (.app (.const (N `D) ([one, two])) T) (.pi (.app (.const (N `PC) ([two])) T) T)]])
+        outss reg ∧ reg.map (·.key.containerOcc) = [occD, occPC] ∧ reg.map (·.key.rawLevels) = [[one, two], [two]]) ∧
+    -- (2) a raw parameter-free maximum beside a substituted level:
+    (∃ outss reg, run List.nil ([[.pi (.app (.const (N `D2) ([.zero])) T)
+          (.pi (.app (.const (N `PC2) ([.max .zero .zero, .zero])) T) T)]]) outss reg ∧
+        reg.map (·.key.containerOcc) = [occD2, occPC2] ∧
+        reg.map (·.key.rawLevels) = [[.zero], [.max .zero .zero, .zero]]) ∧
+    -- (3) same-name substitution under a maximum:
+    (∃ outss reg, run ([.param `u]) ([[.pi (.app (.const (N `D1) ([.param `u])) Tu)
+          (.pi (.app (.const (N `PC) ([.param `u])) Tu) Tu)]]) outss reg ∧
+        reg.map (·.key.containerOcc) = [occD1, occPC] ∧ reg.map (·.key.rawLevels) = [[.param `u], [.param `u]]) ∧
+    -- (4) a public `_aux_0` is not the private family of ordinal 0:
+    (∃ outss reg, run List.nil ([[.pi (.app (.const (N `W) List.nil) T)
+          (.pi (.app (.const (N `W) List.nil) (.const (N `_aux_0) List.nil)) T)]]) outss reg ∧
+        reg.map (·.key.containerOcc) = [occW]) := by
+  intro N occPC occD occPC2 occD2 occD1 occW one two ciPC ciD ciPC2 ciD2 ciD1 ciW containers T Tu run
+  have hit : ∀ {σ : List (SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence)} {e hd ls args ci} (d : SessionTheory.DExpr SessionTheory.SessionHead),
+      e.spine = (.const hd ls, args) → containers hd = some ci → ls.length = ci.nlevels → ci.nparams ≤ args.length →
+      d ∈ args.take ci.nparams →
+      d.Mentions (fun x => x ∈ [N `T] ∨ ∃ a, a < σ.length ∧ SessionTheory.SessionHead.priv a = x)
+        SessionTheory.sessionLitSupport →
+      SessionTheory.ContainerHit containers ([N `T]) SessionTheory.SessionHead.priv SessionTheory.sessionLitSupport σ e hd ls
+        args ci :=
+    fun d h1 h2 h3 h4 h5 h6 => ⟨h1, h2, h3, h4, d, h5, h6⟩
+  have mT : ∀ {σ : List (SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence)} (us : List RawUniv),
+      (SessionTheory.DExpr.const (N `T) us).Mentions
+        (fun x => x ∈ [N `T] ∨ ∃ a, a < σ.length ∧ SessionTheory.SessionHead.priv a = x)
+        SessionTheory.sessionLitSupport := fun _ => by simp [N, SessionTheory.DExpr.Mentions]
+  refine ⟨?c1, ?c2, ?c3, ?c4⟩
+  case c1 =>
+    let eD : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
+      { key := ⟨occD, 0, [one, two], [T]⟩,
+        specializedCtorBodies := [.pi (.app (.const (N `PC) ([two])) T) (.app (.const (N `D) ([one, two])) T)] }
+    let ePC : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
+      { key := ⟨occPC, 0, [two], [T]⟩, specializedCtorBodies := [.pi T (.app (.const (N `PC) ([two])) T)] }
+    have hrun : ∃ outss, run List.nil ([[.pi (.app (.const (N `D) ([one, two])) T) (.pi (.app (.const (N `PC) ([two])) T) T)]])
+        outss ([eD, ePC]) := ⟨_, by
+      dsimp only [run]
+      apply SessionTheory.ReplaceQueueAt.step (.cons (.pi (.allocate (entries := [eD]) (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+        (fun _ h => by cases h) ⟨rfl, rfl, rfl, fun j => by
+          rcases j with ⟨j, hj⟩; obtain rfl : j = 0 := by simp [ciD] at hj; omega
+          exact ⟨rfl, .cons ⟨_, .pi (.app (.const (N `PC) ([two])) (.bound 0)) (.app (.const (N `D) ([one, two])) (.bound 1)), rfl,
+            by simp [ciD, N, one, two, SessionTheory.DExpr.copyLevels, SessionTheory.univCopy,
+              SessionTheory.univMkMax, SessionTheory.univOffset,
+              SessionTheory.univMaxHas, List.idxOf?, List.findIdx?_cons],
+            by simp [SessionTheory.DExpr.instTerms, SessionTheory.DExpr.lift, T, N]⟩ .nil⟩⟩ (by decide))
+        (.pi (.allocate (entries := [ePC]) (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+          (fun e he hk => by simp at he; subst he; simp [eD, occD, occPC] at hk) ⟨rfl, rfl, rfl, fun j => by
+          rcases j with ⟨j, hj⟩; obtain rfl : j = 0 := by simp [ciPC] at hj; omega
+          exact ⟨rfl, .cons ⟨_, .pi (.bound 0) (.app (.const (N `PC) ([two])) (.bound 1)), rfl,
+            by simp [ciPC, N, one, two, SessionTheory.DExpr.copyLevels, SessionTheory.univCopy,
+              List.idxOf?, List.findIdx?_cons],
+            by simp [SessionTheory.DExpr.instTerms, SessionTheory.DExpr.lift, T, N]⟩ .nil⟩⟩
+          (by decide)) (.leaf trivial))) .nil)
+      apply SessionTheory.ReplaceQueueAt.step (.cons (.pi (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl ⟨1, by simp⟩ rfl)
+        (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl ⟨0, by simp⟩ rfl)) .nil)
+      exact .step (.cons (.pi (.leaf trivial) (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+        ⟨1, by simp⟩ rfl)) .nil) .done⟩
+    obtain ⟨outss, hrun⟩ := hrun
+    exact ⟨outss, _, hrun, rfl, rfl⟩
+  case c2 =>
+    let eD2 : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
+      { key := ⟨occD2, 0, [.zero], [T]⟩,
+        specializedCtorBodies := [.pi (.app (.const (N `PC2) ([.max .zero .zero, .zero])) T)
+          (.app (.const (N `D2) ([.zero])) T)] }
+    let ePC2 : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
+      { key := ⟨occPC2, 0, [.max .zero .zero, .zero], [T]⟩,
+        specializedCtorBodies := [.pi T (.app (.const (N `PC2) ([.max .zero .zero, .zero])) T)] }
+    have hrun : ∃ outss, run List.nil ([[.pi (.app (.const (N `D2) ([.zero])) T)
+          (.pi (.app (.const (N `PC2) ([.max .zero .zero, .zero])) T) T)]]) outss ([eD2, ePC2]) := ⟨_, by
+      dsimp only [run]
+      apply SessionTheory.ReplaceQueueAt.step (.cons (.pi (.allocate (entries := [eD2]) (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+        (fun _ h => by cases h) ⟨rfl, rfl, rfl, fun j => by
+          rcases j with ⟨j, hj⟩; obtain rfl : j = 0 := by simp [ciD2] at hj; omega
+          exact ⟨rfl, .cons ⟨_, .pi (.app (.const (N `PC2) ([.max .zero .zero, .zero])) (.bound 0)) (.app (.const (N `D2) ([.zero])) (.bound 1)), rfl,
+            by simp [ciD2, N, SessionTheory.DExpr.copyLevels, SessionTheory.univCopy,
+              SessionTheory.univMkMax, SessionTheory.univOffset,
+              SessionTheory.univMaxHas, List.idxOf?, List.findIdx?_cons],
+            by simp [SessionTheory.DExpr.instTerms, SessionTheory.DExpr.lift, T, N]⟩ .nil⟩⟩ (by decide))
+        (.pi (.allocate (entries := [ePC2]) (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+          (fun e he hk => by simp at he; subst he; simp [eD2, occD2, occPC2] at hk) ⟨rfl, rfl, rfl, fun j => by
+          rcases j with ⟨j, hj⟩; obtain rfl : j = 0 := by simp [ciPC2] at hj; omega
+          exact ⟨rfl, .cons ⟨_, .pi (.bound 0) (.app (.const (N `PC2) ([.max .zero .zero, .zero])) (.bound 1)), rfl,
+            by simp [ciPC2, N, SessionTheory.DExpr.copyLevels, SessionTheory.univCopy,
+              List.idxOf?, List.findIdx?_cons],
+            by simp [SessionTheory.DExpr.instTerms, SessionTheory.DExpr.lift, T, N]⟩ .nil⟩⟩
+          (by decide)) (.leaf trivial))) .nil)
+      apply SessionTheory.ReplaceQueueAt.step (.cons (.pi (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl ⟨1, by simp⟩ rfl)
+        (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl ⟨0, by simp⟩ rfl)) .nil)
+      exact .step (.cons (.pi (.leaf trivial) (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+        ⟨1, by simp⟩ rfl)) .nil) .done⟩
+    obtain ⟨outss, hrun⟩ := hrun
+    exact ⟨outss, _, hrun, rfl, rfl⟩
+  case c3 =>
+    let eD1 : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
+      { key := ⟨occD1, 0, [.param `u], [Tu]⟩,
+        specializedCtorBodies := [.pi (.app (.const (N `PC) ([.param `u])) Tu) (.app (.const (N `D1) ([.param `u])) Tu)] }
+    let ePC : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
+      { key := ⟨occPC, 0, [.param `u], [Tu]⟩, specializedCtorBodies := [.pi Tu (.app (.const (N `PC) ([.param `u])) Tu)] }
+    have hrun : ∃ outss, run ([.param `u]) ([[.pi (.app (.const (N `D1) ([.param `u])) Tu)
+          (.pi (.app (.const (N `PC) ([.param `u])) Tu) Tu)]]) outss ([eD1, ePC]) := ⟨_, by
+      dsimp only [run]
+      apply SessionTheory.ReplaceQueueAt.step (.cons (.pi (.allocate (entries := [eD1]) (hit Tu rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+        (fun _ h => by cases h) ⟨rfl, rfl, rfl, fun j => by
+          rcases j with ⟨j, hj⟩; obtain rfl : j = 0 := by simp [ciD1] at hj; omega
+          exact ⟨rfl, .cons ⟨_, .pi (.app (.const (N `PC) ([.param `u])) (.bound 0)) (.app (.const (N `D1) ([.param `u])) (.bound 1)), rfl,
+            by simp [ciD1, N, SessionTheory.DExpr.copyLevels, SessionTheory.univCopy,
+              SessionTheory.univMkMax, SessionTheory.univOffset,
+              SessionTheory.univMaxHas, List.idxOf?, List.findIdx?_cons],
+            by simp [SessionTheory.DExpr.instTerms, SessionTheory.DExpr.lift, Tu, N]⟩ .nil⟩⟩ (by decide))
+        (.pi (.allocate (entries := [ePC]) (hit Tu rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+          (fun e he hk => by simp at he; subst he; simp [eD1, ciPC, occD1, occPC] at hk) ⟨rfl, rfl, rfl, fun j => by
+          rcases j with ⟨j, hj⟩; obtain rfl : j = 0 := by simp [ciPC] at hj; omega
+          exact ⟨rfl, .cons ⟨_, .pi (.bound 0) (.app (.const (N `PC) ([.param `u])) (.bound 1)), rfl,
+            by simp [ciPC, N, SessionTheory.DExpr.copyLevels, SessionTheory.univCopy,
+              List.idxOf?, List.findIdx?_cons],
+            by simp [SessionTheory.DExpr.instTerms, SessionTheory.DExpr.lift, Tu, N]⟩ .nil⟩⟩
+          (by decide)) (.leaf trivial))) .nil)
+      apply SessionTheory.ReplaceQueueAt.step (.cons (.pi (.existing (hit Tu rfl rfl rfl (by decide) (by simp) (mT _)) rfl ⟨1, by simp⟩ rfl)
+        (.existing (hit Tu rfl rfl rfl (by decide) (by simp) (mT _)) rfl ⟨0, by simp⟩ rfl)) .nil)
+      exact .step (.cons (.pi (.leaf trivial) (.existing (hit Tu rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+        ⟨1, by simp⟩ rfl)) .nil) .done⟩
+    obtain ⟨outss, hrun⟩ := hrun
+    exact ⟨outss, _, hrun, rfl, rfl⟩
+  case c4 =>
+    let eW : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
+      { key := ⟨occW, 0, List.nil, [T]⟩, specializedCtorBodies := [.pi T (.app (.const (N `W) List.nil) T)] }
+    have hrun : ∃ outss, run List.nil ([[.pi (.app (.const (N `W) List.nil) T)
+          (.pi (.app (.const (N `W) List.nil) (.const (N `_aux_0) List.nil)) T)]]) outss ([eW]) := ⟨_, by
+      dsimp only [run]
+      apply SessionTheory.ReplaceQueueAt.step (.cons (.pi (.allocate (entries := [eW]) (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+        (fun _ h => by cases h) ⟨rfl, rfl, rfl, fun j => by
+          rcases j with ⟨j, hj⟩; obtain rfl : j = 0 := by simp [ciW] at hj; omega
+          exact ⟨rfl, .cons ⟨_, .pi (.bound 0) (.app (.const (N `W) List.nil) (.bound 1)), rfl,
+            by simp [ciW, N, SessionTheory.DExpr.copyLevels],
+            by simp [SessionTheory.DExpr.instTerms, SessionTheory.DExpr.lift, T, N]⟩ .nil⟩⟩ (by decide))
+        (.pi (.app (by
+          rintro ⟨hd, ls, args, ci, hsp, hci, _, _, d, hd', hm⟩
+          simp [SessionTheory.DExpr.spine] at hsp
+          obtain ⟨rfl, rfl, rfl⟩ := hsp
+          simp [containers, N] at hci; subst hci
+          simp [ciW] at hd'; subst hd'
+          simp [N, SessionTheory.DExpr.Mentions] at hm) (.leaf trivial) (.leaf trivial)) (.leaf trivial))) .nil)
+      exact .step (.cons (.pi (.leaf trivial) (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
+        ⟨0, by simp⟩ rfl)) .nil) .done⟩
+    obtain ⟨outss, hrun⟩ := hrun
+    exact ⟨outss, _, hrun, rfl⟩
+
+/-- Minimal 1-index, 1-constructor, 1-recursive-field inductive signature used to test
 pre-conversion structural equality of middle index arguments in `OrientedRuleRhs`. -/
 def idxTreeSig : IndSig := {
   nlevels := 0
