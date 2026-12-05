@@ -1230,11 +1230,9 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         let entry = rt.host.fns.simp_callback_env;
         let args = [config.argument(rt, entry, 0), user.argument(rt, entry, 1), full.argument(rt, entry, 2), cached.argument(rt, entry, 3),
             mk.argument(rt, entry, 4), spec.argument(rt, entry, 5), bx(0) as u64];
-        let ex = env::call_io(rt, entry, &args, "simp's callback environment")?;
+        let result = env::call_io(rt, entry, &args, "simp's callback environment")?;
         drop(spec);
         // `Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray)`.
-        // SAFETY: the call's owned result.
-        let result = unsafe { Obj::from_raw(ex) };
         let ex = result.borrow();
         if ex.obj_tag() == 0 {
             return Ok(Err(crate::meta::Ex::error(ex.field(0).str().to_string())));
@@ -1524,9 +1522,8 @@ impl<C: Core> Elab<C> {
             }).collect();
             let listed = lean_rt::prims::array::mk_array(&listed);
             let f = rt.host.fns.simprocs_array;
+            // The call's `Except String SimprocsArray`.
             let ex = env::call_io(rt, f, &[(!only) as u64, sets as u64, listed as u64, env_root.argument(rt, f, 3), opts, bx(0) as u64], "the simprocs array")?;
-            // SAFETY: the call's owned `Except String SimprocsArray`.
-            let ex: Obj = unsafe { Obj::from_raw(ex) };
             let ex = ex.borrow();
             if ex.obj_tag() == 0 {
                 return Ok(Err(crate::meta::Ex::error(ex.field(0).str().to_string())));
@@ -1580,8 +1577,8 @@ impl<C: Core> Elab<C> {
         let r = (|| -> R<Option<Name>> {
             let f = rt.find_str("Leap.simpExtensionName?").expect("Leap.simpExtensionName?");
             let ln = super::syntax::lean_name(&mut rt.host, n);
-            // SAFETY: the call's owned `Option Name`.
-            let o: Obj<lean_rt::view::Opt<lean::Name>> = unsafe { Obj::from_raw(super::env::call_io(rt, f, &[ln as u64, bx(0) as u64], "a simp set's extension")?).cast() };
+            // SAFETY: the call's `Option Name`.
+            let o: Obj<lean_rt::view::Opt<lean::Name>> = unsafe { super::env::call_io(rt, f, &[ln as u64, bx(0) as u64], "a simp set's extension")?.cast() };
             Ok(o.borrow().get().map(|n| native_name_ref(&mut rt.host, n)))
         })();
         drop(meta);

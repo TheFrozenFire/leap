@@ -5421,22 +5421,9 @@ pub(in crate::elab::lean_meta) fn import_work<C: Core, T>(rt: &mut Rt<H<C>>, wor
     r
 }
 
-/// Call a polymorphic Lean helper, consuming its value parameters. Erased type parameters precede them.
-/// [`helper`] of owned values.
+/// Call a polymorphic Lean helper on `values`, its last parameters: erased type parameters precede them.
 fn helper_obj<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: impl IntoIterator<Item = Obj>) -> R<Obj> {
-    let values: Vec<O> = values.into_iter().map(Obj::into_raw).collect();
-    helper(rt, f, &values).map(|o| State(o).into_obj())
-}
-
-fn helper<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: &[O]) -> R<O> {
-    let arity = rt.arity(f).expect("Lean helper arity");
-    let mut args = vec![bx(0) as u64; arity.checked_sub(values.len()).expect("Lean helper parameters")];
-    args.extend(values.iter().map(|&v| v as u64));
-    let borrowed: Vec<_> = rt.fns[f as usize].head.as_ref().expect("Lean helper signature").params.iter()
-        .map(|p| p.borrow && p.ty.is_obj()).collect();
-    let out = rt.call(f, &args);
-    for (&arg, borrowed) in args.iter().zip(borrowed) { if borrowed { dec(arg as O); } }
-    out.map(|o| o as O)
+    rt.call_objs(f, values.into_iter().collect())
 }
 
 fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
@@ -6397,13 +6384,11 @@ pub fn ir_difference<C: Core>(
             let env = environment(rt, mod_name).map_err(|lean_rt::interp::Trap(t)| t)?;
             let f = rt.find_str("Leap.sameLCNFEntries").expect("Leap.sameLCNFEntries");
             let name = rt.elab().n(ext);
-            let n = lean_name(&mut rt.host, name);
-            inc(n);
-            let left = ours[ext].to_owned().into_raw();
-            let right = stock[ext].to_owned().into_raw();
-            let value = helper(rt, f, &[env.into_object(), n, left, right, bx(0)]).map_err(|lean_rt::interp::Trap(t)| t)?;
-            let same = est_value(rt, value, "LCNF comparison").map_err(|lean_rt::interp::Trap(t)| t)?;
-            if unbx(same) != 0 { continue; }
+            let n = super::syntax::lean_name_owned(&mut rt.host, name).erase();
+            let (left, right) = (ours[ext].to_owned(), stock[ext].to_owned());
+            let value = helper_obj(rt, f, [env.into_obj(), n, left, right, Obj::scalar(0)]).map_err(|lean_rt::interp::Trap(t)| t)?;
+            let same = est_value_obj(rt, value, "LCNF comparison").map_err(|lean_rt::interp::Trap(t)| t)?;
+            if same.borrow().unbox() != 0 { continue; }
         }
         out.extensions.push(ext.clone());
         fixed_difference = true;
@@ -6950,9 +6935,9 @@ pub fn add_stand_in_entries<C: Core>(
 
 /// Run the Lean function `f` of an `IO` (`EStateM`) type on `args`: its value (owned), or its `IO.Error` as a trap
 /// naming `what`. Host code reads a Lean IO function's result only through this, never the result's fields.
-pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<O> {
-    let out = rt.call(f, args)? as O;
-    est_value(rt, out, what)
+pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<Obj> {
+    let out = owned(rt.call(f, args))?;
+    est_value_obj(rt, out, what)
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
@@ -8062,14 +8047,13 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         0 => {
             // An unboxed result is boxed, as Lean's interpreter boxes it for `evalConst`'s caller.
             let ret = rt.fns[f as usize].head.as_ref().map(|h| h.ret.clone());
-            let v = rt.call(f, &[])?;
-            State(match ret {
-                Some(t @ (lean_rt::ir::Ty::U8 | lean_rt::ir::Ty::U16 | lean_rt::ir::Ty::U32 | lean_rt::ir::Ty::U64 | lean_rt::ir::Ty::USize | lean_rt::ir::Ty::Float | lean_rt::ir::Ty::Float32)) => lean_rt::interp::box_scalar(&t, v),
-                _ => {
-                    inc(v as O);
-                    v as O
+            match ret {
+                Some(t @ (lean_rt::ir::Ty::U8 | lean_rt::ir::Ty::U16 | lean_rt::ir::Ty::U32 | lean_rt::ir::Ty::U64 | lean_rt::ir::Ty::USize | lean_rt::ir::Ty::Float | lean_rt::ir::Ty::Float32)) => {
+                    let v = rt.call(f, &[])?;
+                    State(lean_rt::interp::box_scalar(&t, v)).into_obj()
                 }
-            }).into_obj()
+                _ => rt.call_objs(f, Vec::new())?,
+            }
         }
         _ => {
             // Isolated evaluations may compile a fresh wrapper under a name the runtime has used before.
@@ -8246,7 +8230,7 @@ fn list_elems(mut l: Ref<'_>) -> Vec<Ref<'_>> {
 
 fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Option<InductDecl>> {
     let lparams: Vec<Name> = list_elems(d.field(0)).into_iter().map(|n| super::syntax::native_name_ref(&mut rt.host, n)).collect();
-    let Ok(nparams) = super::nat(d.field(1).raw(), "inductive parameter count out of range") else {
+    let Some(nparams) = d.field(1).downcast::<lean_rt::view::Nat>().ok().and_then(|n| n.to_machine()) else {
         return Ok(None);
     };
     let unsafe_ = d.scalar_field::<u8>(3, 0) != 0;
@@ -8727,7 +8711,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         // `quotDecl`: Lean's `addDecl` adds it to the environment (`Environment.addDecl`) and sets that.
         4 => {
             let env = call.state.get_owned().borrow().env().to_owned();
-            let r = State(add_decl_to(rt, env.borrow(), d, true, &crate::kernel::worker::Limits::NONE)? as O).into_obj();
+            let r = owned(add_decl_to(rt, env.borrow(), d, true, &crate::kernel::worker::Limits::NONE))?;
             let value = r.borrow().field(0).to_owned();
             if r.borrow().obj_tag() == 0 {
                 let e = lean_rt::calls::kernel_error(rt, value, opts.to_owned())?;
@@ -9103,8 +9087,8 @@ fn registry_array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], source_name: &str) -> R
     } else {
         rt.find_str(source_name).expect("attribute registry reference")
     };
-    let reference = State(rt.call(source, &[])? as O);
-    let input = State::reference_value(reference.0);
+    let reference = rt.call_objs(source, Vec::new())?;
+    let input = State::from(super::boundary::io_ref::<Any>(reference.borrow()).get_owned());
     drop(reference);
     if let Some(cached) = rt.host.exts.registries.get(&f)
         && cached.input.0 == input.0
@@ -9112,7 +9096,7 @@ fn registry_array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], source_name: &str) -> R
         return Ok(lean_rt::prims::sys::io_ok(cached.output.clone().into_object()) as u64);
     }
     // `EIO`'s result, owned.
-    let result = State(rt.call_ir(f, a)? as O);
+    let result = State::from(owned(rt.call_ir(f, a))?);
     if result.ref_handle().obj_tag() == 0 {
         let output = State::of(result.ref_handle().field(0));
         rt.host.exts.registries.insert(f, RegistryArray { source, input, output });

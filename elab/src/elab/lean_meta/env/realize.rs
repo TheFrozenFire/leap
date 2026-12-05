@@ -854,6 +854,18 @@ pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, add: impl F
     })
 }
 
+/// Call a polymorphic Lean helper, consuming its value parameters. Erased type parameters precede them.
+fn helper<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: &[O]) -> R<O> {
+    let arity = rt.arity(f).expect("Lean helper arity");
+    let mut args = vec![bx(0) as u64; arity.checked_sub(values.len()).expect("Lean helper parameters")];
+    args.extend(values.iter().map(|&v| v as u64));
+    let borrowed: Vec<_> = rt.fns[f as usize].head.as_ref().expect("Lean helper signature").params.iter()
+        .map(|p| p.borrow && p.ty.is_obj()).collect();
+    let out = rt.call(f, &args);
+    for (&arg, borrowed) in args.iter().zip(borrowed) { if borrowed { dec(arg as O); } }
+    out.map(|o| o as O)
+}
+
 fn context_lookup<C: Core>(rt: &mut Rt<H<C>>, map: O, name: O) -> R<O> {
     let f = rt.host.fns.realization_helpers[0];
     inc(map); inc(name);
