@@ -452,7 +452,7 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
     ∃ (nst2 : inductive.Nested) (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32))
       (input3 inp0 inpA inpB inpC input4 input5 input6 input7 input8 input9 input10 input11 : parse.Input)
       (generated : alloc.vec.Vec env.Decl) (ilsA : alloc.vec.Vec U32) (s1 : nbe.Store) (v : alloc.vec.Vec env.Decl)
-      (i0 : inductive.Ind),
+      (i0 : inductive.Ind) (depCtx : synthetic.Context) (known : nbe.Known) (inputD : parse.Input),
       nested.val = nst1.mapping.val.length ∧
       (∃ order, inductive.Nested.group_order nst1 inp2 = ok (.Ok order)) ∧
       inductive.Nested.set_nested_count nst1 nested = ok nst2 ∧
@@ -476,9 +476,10 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
       inductive.Nested.check_original_ctors nst2 input5 inds ctors res = ok (.Ok (), input6) ∧
       inductive.Nested.check_occurrences nst2 input6 = ok (.Ok (), input7) ∧
       inductive.declare_constructors input7 ctors i0.params = ok (.Ok (), input8) ∧
-      inductive.dependencies.check input8 inds ctors (alloc.vec.Vec.deref decls) = ok (.Ok ()) ∧
+      parse.views.Input.context input8 = ok (depCtx, inputD) ∧ synthetic.Context.impl.known depCtx = ok known ∧
+      inductive.dependencies.check inputD known inds ctors (alloc.vec.Vec.deref decls) = ok (.Ok ()) ∧
       inductive.without_rules (alloc.vec.Vec.deref decls) = ok v ∧
-      inductive.declare input8 (alloc.vec.Vec.deref v) = ok (.Ok (), input9) ∧
+      inductive.declare inputD (alloc.vec.Vec.deref v) = ok (.Ok (), input9) ∧
       inductive.check_all_restored input9 (alloc.vec.Vec.deref decls) = ok (.Ok (), input10) ∧
       inductive.check_computation_rules input10 (alloc.vec.Vec.deref decls) = ok (.Ok (), input11) ∧
       inductive.install_rules input11 (alloc.vec.Vec.deref decls) = ok out := by
@@ -562,6 +563,10 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
   have e11 := map_err_eq hme12 () rfl
   subst e11
   try simp only at h17
+  obtain ⟨⟨depCtx, inputD⟩, hdctx, h17⟩ := bind_eq_ok h17
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h17
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h17
+  obtain ⟨known, hkn, h17⟩ := bind_eq_ok h17
   obtain ⟨r13, hdep, h18⟩ := bind_eq_ok h17
   obtain ⟨r14, hme14, h19⟩ := bind_eq_ok h18
   cases r14 with
@@ -612,10 +617,10 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
     (alloc.vec.Vec.deref recmap) = _ at hcall
   obtain ⟨inpA, inpB, generated, ilsA, hgi, hccl, hils, hilsl, hrr⟩ := generate_auxiliary_split hcall
   exact ⟨nst2, auxrecnames, recmap, input3, inp0, inpA, inpB, inp1a, input4, input5, input6, input7, input8,
-    input9, input10, input11, generated, ilsA, s1, v, i0, by rw [← hnn]; rfl, ⟨order, hgo⟩,
+    input9, input10, input11, generated, ilsA, s1, v, i0, depCtx, known, inputD, by rw [← hnn]; rfl, ⟨order, hgo⟩,
     by rw [← hnn]; exact hsnc, hrn, hd0, hc0, hn0, hm0, hk0,
     hi0', ht0, hch0, hgi, hccl, hils, hilsl, hrr, hd4, hc4, hn4, hm4, hk4, hi4, ht4, hch4, hs1,
-    by simpa using slice_index_usize_eq hi0, hdi, hoc, hocc, hdc, hdep, hwr, hdcl, hcar, hcr, hir⟩
+    by simpa using slice_index_usize_eq hi0, hdi, hoc, hocc, hdc, hdctx, hkn, hdep, hwr, hdcl, hcar, hcr, hir⟩
 
 #print axioms generate_nested_split
 
