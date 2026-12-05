@@ -1671,6 +1671,120 @@ def storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
   let o ← storage.Base.get self i
   core.option.Option.expect o (toStr "base index out of bounds")
 
+/-- Trait implementation: [bytemuck::zeroable::{impl bytemuck::zeroable::Zeroable for u64}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 45:0-45:28
+    Name pattern: [bytemuck::zeroable::Zeroable<u64>] -/
+@[reducible, rust_trait_impl "bytemuck::zeroable::Zeroable<u64>"]
+def U64.Insts.BytemuckZeroableZeroable : bytemuck.zeroable.Zeroable Std.U64
+  := {
+}
+
+/-- Trait implementation: [bytemuck::pod::{impl bytemuck::pod::Pod for u64}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 46:0-46:23
+    Name pattern: [bytemuck::pod::Pod<u64>] -/
+@[reducible, rust_trait_impl "bytemuck::pod::Pod<u64>"]
+def U64.Insts.BytemuckPodPod : bytemuck.pod.Pod Std.U64 := {
+  zeroableZeroableInst := U64.Insts.BytemuckZeroableZeroable
+  coremarkerCopyInst := core.marker.CopyU64
+}
+
+/-- Trait implementation: [bytemuck::zeroable::{impl bytemuck::zeroable::Zeroable for u32}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 43:0-43:28
+    Name pattern: [bytemuck::zeroable::Zeroable<u32>] -/
+@[reducible, rust_trait_impl "bytemuck::zeroable::Zeroable<u32>"]
+def U32.Insts.BytemuckZeroableZeroable : bytemuck.zeroable.Zeroable Std.U32
+  := {
+}
+
+/-- Trait implementation: [bytemuck::pod::{impl bytemuck::pod::Pod for u32}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 44:0-44:23
+    Name pattern: [bytemuck::pod::Pod<u32>] -/
+@[reducible, rust_trait_impl "bytemuck::pod::Pod<u32>"]
+def U32.Insts.BytemuckPodPod : bytemuck.pod.Pod Std.U32 := {
+  zeroableZeroableInst := U32.Insts.BytemuckZeroableZeroable
+  coremarkerCopyInst := core.marker.CopyU32
+}
+
+/-- Trait implementation: [bytemuck::zeroable::{impl bytemuck::zeroable::Zeroable for u8}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 39:0-39:27
+    Name pattern: [bytemuck::zeroable::Zeroable<u8>] -/
+@[reducible, rust_trait_impl "bytemuck::zeroable::Zeroable<u8>"]
+def U8.Insts.BytemuckZeroableZeroable : bytemuck.zeroable.Zeroable Std.U8 := {
+}
+
+/-- Trait implementation: [bytemuck::pod::{impl bytemuck::pod::Pod for u8}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 40:0-40:22
+    Name pattern: [bytemuck::pod::Pod<u8>] -/
+@[reducible, rust_trait_impl "bytemuck::pod::Pod<u8>"]
+def U8.Insts.BytemuckPodPod : bytemuck.pod.Pod Std.U8 := {
+  zeroableZeroableInst := U8.Insts.BytemuckZeroableZeroable
+  coremarkerCopyInst := core.marker.CopyU8
+}
+
+/-- Trait implementation: [bytemuck::no_uninit::{impl bytemuck::no_uninit::NoUninit for T}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/no_uninit.rs', lines 72:0-72:34
+    Name pattern: [bytemuck::no_uninit::NoUninit<@T>] -/
+@[reducible, rust_trait_impl "bytemuck::no_uninit::NoUninit<@T>"]
+def bytemuck.no_uninit.NoUninit.Blanket {T : Type _} (podPodInst :
+  bytemuck.pod.Pod T) : bytemuck.no_uninit.NoUninit T := {
+  coremarkerCopyInst := podPodInst.coremarkerCopyInst
+}
+
+/-- Trait implementation: [bytemuck::anybitpattern::{impl bytemuck::anybitpattern::AnyBitPattern for T}]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/anybitpattern.rs', lines 56:0-56:39
+    Name pattern: [bytemuck::anybitpattern::AnyBitPattern<@T>] -/
+@[reducible, rust_trait_impl "bytemuck::anybitpattern::AnyBitPattern<@T>"]
+def bytemuck.anybitpattern.AnyBitPattern.Blanket {T : Type _} (podPodInst :
+  bytemuck.pod.Pod T) : bytemuck.anybitpattern.AnyBitPattern T := {
+  zeroableZeroableInst := podPodInst.zeroableZeroableInst
+  coremarkerCopyInst := podPodInst.coremarkerCopyInst
+}
+
+/-- [leap_kernel::flat::{leap_kernel::flat::Data}::bytes]:
+    Source: 'src/flat.rs', lines 48:4-55:5 -/
+def flat.Data.bytes (self : flat.Data) : Result (Slice Std.U8) := do
+  match self with
+  | flat.Data.U32 v =>
+    let v1 ← lift (alloc.sync.Arc.deref v)
+    let s ← alloc.vec.Vec.as_slice alloc.alloc.Global v1
+    bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket
+      U32.Insts.BytemuckPodPod) (bytemuck.anybitpattern.AnyBitPattern.Blanket
+      U8.Insts.BytemuckPodPod) s
+  | flat.Data.U64 v =>
+    let v1 ← lift (alloc.sync.Arc.deref v)
+    let s ← alloc.vec.Vec.as_slice alloc.alloc.Global v1
+    bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket
+      U64.Insts.BytemuckPodPod) (bytemuck.anybitpattern.AnyBitPattern.Blanket
+      U8.Insts.BytemuckPodPod) s
+  | flat.Data.Bytes v =>
+    let v1 ← lift (alloc.sync.Arc.deref v)
+    ok (alloc.vec.Vec.deref v1)
+  | flat.Data.Loaded mapped range =>
+    let s ← flat.mapped_bytes mapped
+    let r ←
+      core.ops.range.Range.Insts.CoreCloneClone.clone core.clone.CloneUsize
+        range
+    core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
+      Std.U8) s r
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::DenseIndex}::as_slice]:
+    Source: 'src/storage/packed.rs', lines 37:4-39:5 -/
+def storage.packed.DenseIndex.as_slice
+  (self : storage.packed.DenseIndex) : Result (Slice Std.U32) := do
+  let s ← flat.Data.bytes self
+  bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket
+    U8.Insts.BytemuckPodPod) (bytemuck.anybitpattern.AnyBitPattern.Blanket
+    U32.Insts.BytemuckPodPod) s
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}::as_slice]:
+    Source: 'src/storage/packed.rs', lines 15:4-17:5 -/
+def storage.packed.HashSlots.as_slice
+  (self : storage.packed.HashSlots) : Result (Slice Std.U64) := do
+  let s ← flat.Data.bytes self
+  bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket
+    U8.Insts.BytemuckPodPod) (bytemuck.anybitpattern.AnyBitPattern.Blanket
+    U64.Insts.BytemuckPodPod) s
+
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get_base]: loop 0:
     Source: 'src/storage.rs', lines 577:8-593:5 -/
 @[rust_loop]
@@ -5460,102 +5574,6 @@ def
   call_once :=
     hint_index.HintIndex.candidates.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1PairUsizeUsizeBool.call_once
 }
-
-/-- Trait implementation: [bytemuck::zeroable::{impl bytemuck::zeroable::Zeroable for u64}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 45:0-45:28
-    Name pattern: [bytemuck::zeroable::Zeroable<u64>] -/
-@[reducible, rust_trait_impl "bytemuck::zeroable::Zeroable<u64>"]
-def U64.Insts.BytemuckZeroableZeroable : bytemuck.zeroable.Zeroable Std.U64
-  := {
-}
-
-/-- Trait implementation: [bytemuck::pod::{impl bytemuck::pod::Pod for u64}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 46:0-46:23
-    Name pattern: [bytemuck::pod::Pod<u64>] -/
-@[reducible, rust_trait_impl "bytemuck::pod::Pod<u64>"]
-def U64.Insts.BytemuckPodPod : bytemuck.pod.Pod Std.U64 := {
-  zeroableZeroableInst := U64.Insts.BytemuckZeroableZeroable
-  coremarkerCopyInst := core.marker.CopyU64
-}
-
-/-- Trait implementation: [bytemuck::zeroable::{impl bytemuck::zeroable::Zeroable for u32}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 43:0-43:28
-    Name pattern: [bytemuck::zeroable::Zeroable<u32>] -/
-@[reducible, rust_trait_impl "bytemuck::zeroable::Zeroable<u32>"]
-def U32.Insts.BytemuckZeroableZeroable : bytemuck.zeroable.Zeroable Std.U32
-  := {
-}
-
-/-- Trait implementation: [bytemuck::pod::{impl bytemuck::pod::Pod for u32}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 44:0-44:23
-    Name pattern: [bytemuck::pod::Pod<u32>] -/
-@[reducible, rust_trait_impl "bytemuck::pod::Pod<u32>"]
-def U32.Insts.BytemuckPodPod : bytemuck.pod.Pod Std.U32 := {
-  zeroableZeroableInst := U32.Insts.BytemuckZeroableZeroable
-  coremarkerCopyInst := core.marker.CopyU32
-}
-
-/-- Trait implementation: [bytemuck::zeroable::{impl bytemuck::zeroable::Zeroable for u8}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 39:0-39:27
-    Name pattern: [bytemuck::zeroable::Zeroable<u8>] -/
-@[reducible, rust_trait_impl "bytemuck::zeroable::Zeroable<u8>"]
-def U8.Insts.BytemuckZeroableZeroable : bytemuck.zeroable.Zeroable Std.U8 := {
-}
-
-/-- Trait implementation: [bytemuck::pod::{impl bytemuck::pod::Pod for u8}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 40:0-40:22
-    Name pattern: [bytemuck::pod::Pod<u8>] -/
-@[reducible, rust_trait_impl "bytemuck::pod::Pod<u8>"]
-def U8.Insts.BytemuckPodPod : bytemuck.pod.Pod Std.U8 := {
-  zeroableZeroableInst := U8.Insts.BytemuckZeroableZeroable
-  coremarkerCopyInst := core.marker.CopyU8
-}
-
-/-- Trait implementation: [bytemuck::no_uninit::{impl bytemuck::no_uninit::NoUninit for T}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/no_uninit.rs', lines 72:0-72:34
-    Name pattern: [bytemuck::no_uninit::NoUninit<@T>] -/
-@[reducible, rust_trait_impl "bytemuck::no_uninit::NoUninit<@T>"]
-def bytemuck.no_uninit.NoUninit.Blanket {T : Type _} (podPodInst :
-  bytemuck.pod.Pod T) : bytemuck.no_uninit.NoUninit T := {
-  coremarkerCopyInst := podPodInst.coremarkerCopyInst
-}
-
-/-- Trait implementation: [bytemuck::anybitpattern::{impl bytemuck::anybitpattern::AnyBitPattern for T}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/anybitpattern.rs', lines 56:0-56:39
-    Name pattern: [bytemuck::anybitpattern::AnyBitPattern<@T>] -/
-@[reducible, rust_trait_impl "bytemuck::anybitpattern::AnyBitPattern<@T>"]
-def bytemuck.anybitpattern.AnyBitPattern.Blanket {T : Type _} (podPodInst :
-  bytemuck.pod.Pod T) : bytemuck.anybitpattern.AnyBitPattern T := {
-  zeroableZeroableInst := podPodInst.zeroableZeroableInst
-  coremarkerCopyInst := podPodInst.coremarkerCopyInst
-}
-
-/-- [leap_kernel::flat::{leap_kernel::flat::Data}::bytes]:
-    Source: 'src/flat.rs', lines 48:4-55:5 -/
-def flat.Data.bytes (self : flat.Data) : Result (Slice Std.U8) := do
-  match self with
-  | flat.Data.U32 v =>
-    let v1 ← lift (alloc.sync.Arc.deref v)
-    let s ← alloc.vec.Vec.as_slice alloc.alloc.Global v1
-    bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket
-      U32.Insts.BytemuckPodPod) (bytemuck.anybitpattern.AnyBitPattern.Blanket
-      U8.Insts.BytemuckPodPod) s
-  | flat.Data.U64 v =>
-    let v1 ← lift (alloc.sync.Arc.deref v)
-    let s ← alloc.vec.Vec.as_slice alloc.alloc.Global v1
-    bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket
-      U64.Insts.BytemuckPodPod) (bytemuck.anybitpattern.AnyBitPattern.Blanket
-      U8.Insts.BytemuckPodPod) s
-  | flat.Data.Bytes v =>
-    let v1 ← lift (alloc.sync.Arc.deref v)
-    ok (alloc.vec.Vec.deref v1)
-  | flat.Data.Loaded mapped range =>
-    let s ← flat.mapped_bytes mapped
-    let r ←
-      core.ops.range.Range.Insts.CoreCloneClone.clone core.clone.CloneUsize
-        range
-    core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
-      Std.U8) s r
 
 /-- [leap_kernel::flat::{leap_kernel::flat::Image}::u32s]:
     Source: 'src/flat.rs', lines 253:4-255:5 -/
@@ -112534,21 +112552,666 @@ def snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl :
     snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl.decoded_bytes
 }
 
-/-- Trait implementation: [leap_kernel::snapshot::{impl core::ops::drop::Drop for leap_kernel::snapshot::Staged<'_0>}]
-    Source: 'src/snapshot.rs', lines 139:0-145:1 -/
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::frozen_map]:
+    Source: 'src/verified_interner.rs', lines 42:4-51:5 -/
+def verified_interner.Interner.frozen_map
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (coremarkerCopyInst : core.marker.Copy K) (corecloneCloneInst :
+  core.clone.Clone V) (self : verified_interner.Interner K V) :
+  Result ((Option (storage.Map K V)) × (verified_interner.Interner K V))
+  := do
+  if self.private
+  then ok (none, self)
+  else
+    if self.leases > 0#usize
+    then ok (none, self)
+    else
+      let (b, self1) ←
+        verified_interner.Interner.freeze corehashHashInst corecmpEqInst
+          storageStableHashInst coremarkerCopyInst corecloneCloneInst self
+      if b
+      then
+        let m ← lift (alloc.sync.Arc.deref self1.base)
+        let m1 ←
+          storage.Map.Insts.CoreCloneClone.clone coremarkerCopyInst.cloneInst
+            corecloneCloneInst m
+        ok (some m1, self1)
+      else ok (none, self1)
+
+/-- [leap_kernel::storage::packed::{impl core::clone::Clone for leap_kernel::storage::packed::DenseIndex}::clone]:
+    Source: 'src/storage/packed.rs', lines 29:9-29:14
+    Visibility: public -/
+def storage.packed.DenseIndex.Insts.CoreCloneClone.clone
+  (self : storage.packed.DenseIndex) : Result storage.packed.DenseIndex := do
+  let d ← flat.Data.Insts.CoreCloneClone.clone self
+  ok d
+
+/-- [leap_kernel::storage::packed::{impl core::clone::Clone for leap_kernel::storage::packed::HashSlots}::clone]:
+    Source: 'src/storage/packed.rs', lines 7:9-7:14
+    Visibility: public -/
+def storage.packed.HashSlots.Insts.CoreCloneClone.clone
+  (self : storage.packed.HashSlots) : Result storage.packed.HashSlots := do
+  let d ← flat.Data.Insts.CoreCloneClone.clone self
+  ok d
+
+/-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}::clone]:
+    Source: 'src/storage.rs', lines 340:9-340:14
+    Visibility: public -/
+def storage.Lookup.Insts.CoreCloneClone.clone
+  (self : storage.Lookup) : Result storage.Lookup := do
+  match self with
+  | storage.Lookup.MappedHash __self_0 =>
+    let hs ← storage.packed.HashSlots.Insts.CoreCloneClone.clone __self_0
+    ok (storage.Lookup.MappedHash hs)
+  | storage.Lookup.MappedDense __self_0 =>
+    let di ← storage.packed.DenseIndex.Insts.CoreCloneClone.clone __self_0
+    ok (storage.Lookup.MappedDense di)
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::renew_pages]:
+    Source: 'src/storage.rs', lines 131:4-135:5 -/
+def storage.Base.renew_pages
+  {T : Type _} (self : storage.Base T) : Result (storage.Base T) := do
+  match self.flat with
+  | none => ok self
+  | some f =>
+    match f.pages with
+    | none => ok self
+    | some pages =>
+      let pages1 ← storage.page_cache.Pages.renewed pages
+      ok { self with flat := (some { f with pages := (some pages1) }) }
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::renew_pages]:
+    Source: 'src/storage.rs', lines 495:4-505:5 -/
+def storage.Map.renew_pages
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (self : storage.Map K V) :
+  Result (storage.Map K V)
+  := do
+  match self.flat with
+  | none => ok self
+  | some flat1 =>
+    let fm ← lift (alloc.sync.Arc.deref flat1)
+    let o ← storage.Base.Insts.Leap_kernelStoragePageCache.pages fm.entries
+    let b := core.option.Option.is_some o
+    if b
+    then
+      let fm1 ← lift (alloc.sync.Arc.deref flat1)
+      let entries ← storage.Base.share fm1.entries
+      let entries1 ← storage.Base.renew_pages entries
+      let fm2 ← lift (alloc.sync.Arc.deref flat1)
+      let l ← storage.Lookup.Insts.CoreCloneClone.clone fm2.lookup
+      let renewed ←
+        lift (alloc.sync.Arc.new ({ entries := entries1, lookup := l } :
+          storage.FlatMap K V))
+      ok { self with flat := (some renewed) }
+    else ok self
+
+/-- [leap_kernel::snapshot::thaw::{leap_kernel::snapshot::thaw::Frozen}::renew_pages]:
+    Source: 'src/snapshot/thaw.rs', lines 124:4-134:5 -/
+def snapshot.thaw.Frozen.renew_pages
+  (self : snapshot.thaw.Frozen) : Result snapshot.thaw.Frozen := do
+  let b ← storage.Base.renew_pages self.nodes
+  let b1 ← storage.Base.renew_pages self.meta
+  let b2 ← storage.Base.renew_pages self.levels
+  let b3 ← storage.Base.renew_pages self.names
+  let b4 ← storage.Base.renew_pages self.name_keys
+  let m ←
+    storage.Map.renew_pages level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash self.level_map
+  let m1 ←
+    storage.Map.renew_pages (alloc.sync.Arc.Insts.CoreHashHash
+      alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash self.name_map
+  let m2 ←
+    storage.Map.renew_pages env.NameKey.Insts.CoreHashHash
+      env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash self.name_intern
+  let m3 ←
+    storage.Map.renew_pages U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.decls
+  ok
+    {
+      self
+        with
+        nodes := b,
+        «meta» := b1,
+        levels := b2,
+        level_map := m,
+        names := b3,
+        name_keys := b4,
+        name_map := m1,
+        name_intern := m2,
+        decls := m3
+    }
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::page_cache::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}::call_once]:
+    Source: 'src/storage.rs', lines 488:88-488:109 -/
+def
+  storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize.call_once
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (c : storage.Map.shared_page_bytes.closure K V)
+  (tupled_args : storage.page_cache.Pages (K × V)) :
+  Result Std.Usize
+  := do
+  storage.page_cache.Pages.bytes tupled_args
+
+/-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::page_cache::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}]
+    Source: 'src/storage.rs', lines 488:88-488:109 -/
 @[reducible]
-def snapshot.Staged.Insts.CoreOpsDropDrop : core.ops.drop.Drop snapshot.Staged
-  := {
-  drop := snapshot.Staged.Insts.CoreOpsDropDrop.drop
+def
+  storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize
+  {K : Type _} (V : Type _) (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
+  core.ops.function.FnOnce (storage.Map.shared_page_bytes.closure K V)
+  (storage.page_cache.Pages (K × V)) Std.Usize := {
+  call_once :=
+    storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize.call_once
+    corehashHashInst corecmpEqInst StableHashInst
 }
 
-/-- Trait implementation: [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Base<T>}]
-    Source: 'src/storage.rs', lines 55:0-59:1 -/
-@[reducible]
-def storage.Base.Insts.CoreDefaultDefault (T : Type _) : core.default.Default
-  (storage.Base T) := {
-  default := storage.Base.Insts.CoreDefaultDefault.default T
-}
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::shared_page_bytes]:
+    Source: 'src/storage.rs', lines 124:4-129:5 -/
+def storage.Base.shared_page_bytes
+  {T : Type _} (self : storage.Base T) : Result Std.Usize := do
+  match self.flat with
+  | none => ok 0#usize
+  | some f =>
+    match f.pages with
+    | none => ok 0#usize
+    | some pages =>
+      let b ← storage.page_cache.Pages.is_shared pages
+      if b
+      then storage.page_cache.Pages.bytes pages
+      else ok 0#usize
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes]:
+    Source: 'src/storage.rs', lines 485:4-492:5 -/
+def storage.Map.shared_page_bytes
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (self : storage.Map K V) :
+  Result Std.Usize
+  := do
+  match self.flat with
+  | none => ok 0#usize
+  | some flat1 =>
+    let i ← alloc.sync.Arc.strong_count alloc.alloc.Global flat1
+    if i > 1#usize
+    then
+      let fm ← lift (alloc.sync.Arc.deref flat1)
+      let o ← storage.Base.Insts.Leap_kernelStoragePageCache.pages fm.entries
+      core.option.Option.map_or
+        (storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize
+        V corehashHashInst corecmpEqInst StableHashInst) o 0#usize ()
+    else
+      let fm ← lift (alloc.sync.Arc.deref flat1)
+      storage.Base.shared_page_bytes fm.entries
+
+/-- [leap_kernel::snapshot::thaw::{leap_kernel::snapshot::thaw::Frozen}::shared_page_bytes]:
+    Source: 'src/snapshot/thaw.rs', lines 113:4-123:5 -/
+def snapshot.thaw.Frozen.shared_page_bytes
+  (self : snapshot.thaw.Frozen) : Result Std.Usize := do
+  let i ← storage.Base.shared_page_bytes self.nodes
+  let i1 ← storage.Base.shared_page_bytes self.meta
+  let i2 ← lift (Std.Usize.wrapping_add i i1)
+  let i3 ← storage.Base.shared_page_bytes self.levels
+  let i4 ← lift (Std.Usize.wrapping_add i2 i3)
+  let i5 ← storage.Base.shared_page_bytes self.names
+  let i6 ← lift (Std.Usize.wrapping_add i4 i5)
+  let i7 ← storage.Base.shared_page_bytes self.name_keys
+  let i8 ← lift (Std.Usize.wrapping_add i6 i7)
+  let i9 ←
+    storage.Map.shared_page_bytes level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash self.level_map
+  let i10 ← lift (Std.Usize.wrapping_add i8 i9)
+  let i11 ←
+    storage.Map.shared_page_bytes (alloc.sync.Arc.Insts.CoreHashHash
+      alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash self.name_map
+  let i12 ← lift (Std.Usize.wrapping_add i10 i11)
+  let i13 ←
+    storage.Map.shared_page_bytes env.NameKey.Insts.CoreHashHash
+      env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash self.name_intern
+  let i14 ← lift (Std.Usize.wrapping_add i12 i13)
+  let i15 ←
+    storage.Map.shared_page_bytes U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.decls
+  ok (Std.Usize.wrapping_add i14 i15)
+
+/-- [leap_kernel::snapshot::thaw::held]:
+    Source: 'src/snapshot/thaw.rs', lines 107:0-109:1 -/
+def snapshot.thaw.held : Result core.io.error.Error := do
+  snapshot.thaw.refused (toStr
+    "freezing an input that a fork or a checking family holds")
+
+/-- [leap_kernel::snapshot::thaw::freeze_within]:
+    Source: 'src/snapshot/thaw.rs', lines 48:0-99:1 -/
+def snapshot.thaw.freeze_within
+  (input : parse.Input) (budget : Std.Usize) :
+  Result (core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
+    (core.io.error.Error × parse.Input))
+  := do
+  let r ← parse.Input.ensure_quiescent input
+  match r with
+  | core.result.Result.Ok _ =>
+    let b ← parse.views.Input.in_module input
+    if b
+    then
+      let e ← snapshot.thaw.refused (toStr "freezing an input inside a module")
+      ok (core.result.Result.Err (e, input))
+    else
+      let b1 ← verified_arena.Arena.leased input.t.scope.nodes
+      if b1
+      then let e ← snapshot.thaw.held
+           ok (core.result.Result.Err (e, input))
+      else
+        let b2 ← verified_arena.Arena.leased input.t.scope.meta
+        if b2
+        then let e ← snapshot.thaw.held
+             ok (core.result.Result.Err (e, input))
+        else
+          let b3 ← verified_arena.Arena.leased input.t.u.levels
+          if b3
+          then
+            let e ← snapshot.thaw.held
+            ok (core.result.Result.Err (e, input))
+          else
+            let b4 ←
+              verified_interner.Interner.leased
+                level_ast.Univ.Insts.CoreHashHash
+                level_ast.Univ.Insts.CoreCmpEq
+                level_ast.Univ.Insts.Leap_kernelStorageStableHash input.t.u.map
+            if b4
+            then
+              let e ← snapshot.thaw.held
+              ok (core.result.Result.Err (e, input))
+            else
+              let b5 ← env.Environment.held input.env
+              if b5
+              then
+                let e ← snapshot.thaw.held
+                ok (core.result.Result.Err (e, input))
+              else
+                let (context, input1) ← parse.views.Input.context input
+                let c ← lift (alloc.sync.Arc.deref context)
+                let known ← synthetic.Context.impl.known c
+                let verdicts ← parse.Input.pooled_verdicts input1 known
+                let operations ← parse.Input.visible_operations input1
+                let c1 ← lift (alloc.sync.Arc.deref context)
+                let s := alloc.vec.Vec.deref operations
+                let (t, verdicts1) ←
+                  native.record input1.t input1.env c1 verdicts s
+                let (o, a) ← verified_arena.Arena.seal_shared t.scope.nodes
+                match o with
+                | none =>
+                  let e ← snapshot.thaw.held
+                  ok (core.result.Result.Err (e,
+                    {
+                      input1
+                        with
+                        t := { t with scope := { t.scope with nodes := a } }
+                    }))
+                | some nodes =>
+                  let (o1, a1) ← verified_arena.Arena.seal_shared t.scope.meta
+                  match o1 with
+                  | none =>
+                    let e ← snapshot.thaw.held
+                    ok (core.result.Result.Err (e,
+                      {
+                        input1
+                          with
+                          t :=
+                            {
+                              t
+                                with
+                                scope :=
+                                  { t.scope with nodes := a, «meta» := a1 }
+                            }
+                      }))
+                  | some «meta» =>
+                    let (o2, a2) ← verified_arena.Arena.seal_shared t.u.levels
+                    match o2 with
+                    | none =>
+                      let e ← snapshot.thaw.held
+                      ok (core.result.Result.Err (e,
+                        {
+                          input1
+                            with
+                            t :=
+                              {
+                                t
+                                  with
+                                  scope :=
+                                    { t.scope with nodes := a, «meta» := a1 },
+                                  u := { t.u with levels := a2 }
+                              }
+                        }))
+                    | some levels =>
+                      let (o3, i) ←
+                        verified_interner.Interner.frozen_map
+                          level_ast.Univ.Insts.CoreHashHash
+                          level_ast.Univ.Insts.CoreCmpEq
+                          level_ast.Univ.Insts.Leap_kernelStorageStableHash
+                          level_ast.Univ.Insts.CoreMarkerCopy
+                          core.clone.CloneU32 t.u.map
+                      match o3 with
+                      | none =>
+                        let e ← snapshot.thaw.held
+                        ok (core.result.Result.Err (e,
+                          {
+                            input1
+                              with
+                              t :=
+                                {
+                                  t
+                                    with
+                                    scope :=
+                                      { t.scope with nodes := a, «meta» := a1 },
+                                    u := { levels := a2, map := i }
+                                }
+                          }))
+                      | some level_map =>
+                        let (o4, e) ← env.Environment.freeze_tables input1.env
+                        match o4 with
+                        | none =>
+                          let e1 ← snapshot.thaw.held
+                          ok (core.result.Result.Err (e1,
+                            {
+                              input1
+                                with
+                                t :=
+                                  {
+                                    t
+                                      with
+                                      scope :=
+                                        { t.scope with nodes := a, «meta» := a1
+                                        },
+                                      u := { levels := a2, map := i }
+                                  },
+                                env := e
+                            }))
+                        | some t1 =>
+                          let (names, name_keys, name_map, name_intern, decls)
+                            :=
+                            t1
+                          let (views, input2) ←
+                            parse.Input.freeze_views
+                              {
+                                input1
+                                  with
+                                  t :=
+                                    {
+                                      t
+                                        with
+                                        scope :=
+                                          {
+                                            t.scope
+                                              with
+                                              nodes := a, «meta» := a1
+                                          },
+                                        u := { levels := a2, map := i }
+                                    },
+                                  env := e
+                              }
+                          let o5 ←
+                            core.option.Option.Insts.CoreCloneClone.clone
+                              (core.clone.CloneArc hint_index.HintIndex)
+                              input2.t.scope.hints.packed
+                          let c2 ←
+                            verified_cache.Cache.fork input2.t.scope.free_names
+                          core.mem.drop input2
+                          let i1 ←
+                            snapshot.thaw.Frozen.shared_page_bytes
+                              {
+                                nodes,
+                                «meta»,
+                                hints := o5,
+                                free_names := c2,
+                                levels,
+                                level_map,
+                                names,
+                                name_keys,
+                                name_map,
+                                name_intern,
+                                decls,
+                                views,
+                                count := input2.count,
+                                verdicts := (known, verdicts1)
+                              }
+                          if i1 > budget
+                          then
+                            let frozen ←
+                              snapshot.thaw.Frozen.renew_pages
+                                {
+                                  nodes,
+                                  «meta»,
+                                  hints := o5,
+                                  free_names := c2,
+                                  levels,
+                                  level_map,
+                                  names,
+                                  name_keys,
+                                  name_map,
+                                  name_intern,
+                                  decls,
+                                  views,
+                                  count := input2.count,
+                                  verdicts := (known, verdicts1)
+                                }
+                            let a3 ← lift (alloc.sync.Arc.new frozen)
+                            ok (core.result.Result.Ok a3)
+                          else
+                            let a3 ←
+                              lift (alloc.sync.Arc.new
+                                ({
+                                   nodes,
+                                   «meta»,
+                                   hints := o5,
+                                   free_names := c2,
+                                   levels,
+                                   level_map,
+                                   names,
+                                   name_keys,
+                                   name_map,
+                                   name_intern,
+                                   decls,
+                                   views,
+                                   count := input2.count,
+                                   verdicts := (known, verdicts1)
+                                 } : snapshot.thaw.Frozen))
+                            ok (core.result.Result.Ok a3)
+  | core.result.Result.Err error1 =>
+    ok (core.result.Result.Err (error1, input))
+
+/-- [leap_kernel::snapshot::thaw::freeze]:
+    Source: 'src/snapshot/thaw.rs', lines 43:0-45:1
+    Visibility: public -/
+def snapshot.thaw.freeze
+  (input : parse.Input) :
+  Result (core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
+    (core.io.error.Error × parse.Input))
+  := do
+  let i ← parse.pages.LIMIT
+  snapshot.thaw.freeze_within input i
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::from_base]:
+    Source: 'src/verified_interner.rs', lines 33:4-35:5 -/
+def verified_interner.Interner.from_base
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
+  K) (base : storage.Map K V) :
+  Result (verified_interner.Interner K V)
+  := do
+  let a ← lift (alloc.sync.Arc.new base)
+  let hm ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  ok { base := a, tail := hm, «private» := false, leases := 0#usize }
+
+/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::from_base]:
+    Source: 'src/verified_arena.rs', lines 30:4-32:5 -/
+def verified_arena.Arena.from_base
+  {T : Type _} (base : storage.Base T) : Result (verified_arena.Arena T) := do
+  let a ← lift (alloc.sync.Arc.new base)
+  ok
+    {
+      base := a,
+      tail := (alloc.vec.Vec.new T),
+      «private» := false,
+      leases := 0#usize
+    }
+
+/-- [leap_kernel::snapshot::thaw::thaw]:
+    Source: 'src/snapshot/thaw.rs', lines 140:0-163:1
+    Visibility: public -/
+def snapshot.thaw.thaw
+  (base : alloc.sync.Arc snapshot.thaw.Frozen)
+  (threads : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) :
+  Result parse.Input
+  := do
+  let terms ← term.Terms.new
+  let f ← lift (alloc.sync.Arc.deref base)
+  let b ← storage.Base.share f.nodes
+  let a ← verified_arena.Arena.from_base b
+  let f1 ← lift (alloc.sync.Arc.deref base)
+  let b1 ← storage.Base.share f1.meta
+  let a1 ← verified_arena.Arena.from_base b1
+  let f2 ← lift (alloc.sync.Arc.deref base)
+  let o ←
+    core.option.Option.Insts.CoreCloneClone.clone (core.clone.CloneArc
+      hint_index.HintIndex) f2.hints
+  let th ← scope_backend.TermHints.Insts.CoreDefaultDefault.default
+  let f3 ← lift (alloc.sync.Arc.deref base)
+  let c ← verified_cache.Cache.fork f3.free_names
+  let s ← scope_backend.Storage.Insts.CoreDefaultDefault.default
+  let f4 ← lift (alloc.sync.Arc.deref base)
+  let b2 ← storage.Base.share f4.levels
+  let a2 ← verified_arena.Arena.from_base b2
+  let f5 ← lift (alloc.sync.Arc.deref base)
+  let m ←
+    storage.Map.Insts.CoreCloneClone.clone level_ast.Univ.Insts.CoreCloneClone
+      core.clone.CloneU32 f5.level_map
+  let i ←
+    verified_interner.Interner.from_base level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash m
+  let input ← parse.Input.new threads
+  let f6 ← lift (alloc.sync.Arc.deref base)
+  let b3 ← storage.Base.share f6.names
+  let a3 ← verified_arena.Arena.from_base b3
+  let f7 ← lift (alloc.sync.Arc.deref base)
+  let b4 ← storage.Base.share f7.name_keys
+  let a4 ← verified_arena.Arena.from_base b4
+  let f8 ← lift (alloc.sync.Arc.deref base)
+  let m1 ←
+    storage.Map.Insts.CoreCloneClone.clone (core.clone.CloneArc Str)
+      core.clone.CloneU32 f8.name_map
+  let f9 ← lift (alloc.sync.Arc.deref base)
+  let m2 ←
+    storage.Map.Insts.CoreCloneClone.clone env.NameKey.Insts.CoreCloneClone
+      core.clone.CloneU32 f9.name_intern
+  let f10 ← lift (alloc.sync.Arc.deref base)
+  let m3 ←
+    storage.Map.Insts.CoreCloneClone.clone core.clone.CloneU32
+      (core.clone.CloneArc env.Decl) f10.decls
+  let e ← env.Environment.from_loaded a3 a4 m1 m2 m3
+  let f11 ← lift (alloc.sync.Arc.deref base)
+  let f12 ← lift (alloc.sync.Arc.deref base)
+  let input1 ←
+    parse.Input.thaw_views
+      {
+        input
+          with
+          t :=
+            {
+              terms
+                with
+                scope :=
+                  {
+                    s
+                      with
+                      nodes := a,
+                      «meta» := a1,
+                      hints := { th with packed := o },
+                      free_names := c
+                  },
+                u := { levels := a2, map := i }
+            },
+          env := e,
+          count := f11.count
+      } f12.views
+  let f13 ← lift (alloc.sync.Arc.deref base)
+  let p ←
+    (BuiltinClone (nbe.Known × (std.collections.hash.map.HashMap Std.U32 Bool
+      rustc_hash.FxBuildHasher alloc.alloc.Global))).clone f13.verdicts
+  ok { input1 with base_verdicts := p }
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_lookup]:
+    Source: 'src/storage.rs', lines 512:4-521:5 -/
+def storage.Map.from_lookup
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (entries : storage.Base (K × V)) (lookup : storage.Lookup) :
+  Result (storage.Map K V)
+  := do
+  let len ← storage.Base.impl.len entries
+  let a ← lift (alloc.sync.Arc.new ({ entries, lookup } : storage.FlatMap K V))
+  let hm ←
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let hs ←
+    std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default K
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  ok { flat := (some a), «local» := hm, removed := hs, len, undo := none }
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_mapped_dense]:
+    Source: 'src/storage.rs', lines 509:4-511:5 -/
+def storage.Map.from_mapped_dense
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (entries : storage.Base (K × V)) (index : storage.packed.DenseIndex) :
+  Result (storage.Map K V)
+  := do
+  storage.Map.from_lookup corehashHashInst corecmpEqInst StableHashInst entries
+    (storage.Lookup.MappedDense index)
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_mapped_hash]:
+    Source: 'src/storage.rs', lines 506:4-508:5 -/
+def storage.Map.from_mapped_hash
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (entries : storage.Base (K × V)) (slots : storage.packed.HashSlots) :
+  Result (storage.Map K V)
+  := do
+  storage.Map.from_lookup corehashHashInst corecmpEqInst StableHashInst entries
+    (storage.Lookup.MappedHash slots)
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::DenseIndex}::new]:
+    Source: 'src/storage/packed.rs', lines 33:4-35:5 -/
+def storage.packed.DenseIndex.new
+  (image : flat.Image) («section» : Std.Usize) :
+  Result storage.packed.DenseIndex
+  := do
+  let d ← flat.Image.section image «section»
+  ok d
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}::new]:
+    Source: 'src/storage/packed.rs', lines 11:4-13:5 -/
+def storage.packed.HashSlots.new
+  (image : flat.Image) («section» : Std.Usize) :
+  Result storage.packed.HashSlots
+  := do
+  let d ← flat.Image.section image «section»
+  ok d
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::from_packed]:
     Source: 'src/storage.rs', lines 68:4-80:5 -/
@@ -112571,33 +113234,176 @@ def storage.Base.from_packed
           })
     }
 
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::shared_page_bytes]:
-    Source: 'src/storage.rs', lines 124:4-129:5 -/
-def storage.Base.shared_page_bytes
-  {T : Type _} (self : storage.Base T) : Result Std.Usize := do
-  match self.flat with
-  | none => ok 0#usize
-  | some f =>
-    match f.pages with
-    | none => ok 0#usize
-    | some pages =>
-      let b ← storage.page_cache.Pages.is_shared pages
-      if b
-      then storage.page_cache.Pages.bytes pages
-      else ok 0#usize
+/-- [leap_kernel::snapshot::thaw::base]:
+    Source: 'src/snapshot/thaw.rs', lines 214:0-216:1 -/
+def snapshot.thaw.base
+  {T : Type _} {D : Type _} (storageDecoderInst : storage.Decoder D T)
+  (image : alloc.sync.Arc flat.Image) (len : Std.Usize) :
+  Result (storage.Base T)
+  := do
+  let p ← storage.page_cache.Pages.new storageDecoderInst image len
+  storage.Base.from_packed len p
 
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::renew_pages]:
-    Source: 'src/storage.rs', lines 131:4-135:5 -/
-def storage.Base.renew_pages
-  {T : Type _} (self : storage.Base T) : Result (storage.Base T) := do
-  match self.flat with
-  | none => ok self
-  | some f =>
-    match f.pages with
-    | none => ok self
-    | some pages =>
-      let pages1 ← storage.page_cache.Pages.renewed pages
-      ok { self with flat := (some { f with pages := (some pages1) }) }
+/-- [leap_kernel::snapshot::thaw::from_image]: loop 0:
+    Source: 'src/snapshot/thaw.rs', lines 184:4-187:5 -/
+@[rust_loop]
+def snapshot.thaw.from_image_loop
+  (t : term.Terms) (pairs : Slice Std.U32) (i : Std.Usize) :
+  Result term.Terms
+  := do
+  let i1 ← lift (Std.Usize.wrapping_add i 1#usize)
+  let i2 := Slice.len pairs
+  if i1 < i2
+  then
+    let i3 ← Slice.index_usize pairs i
+    let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
+    let i5 ← Slice.index_usize pairs i4
+    let c ←
+      verified_cache.Cache.insert t.scope.free_names (i3, 0#u32, 0#u32) i5
+    let i6 ← lift (Std.Usize.wrapping_add i 2#usize)
+    snapshot.thaw.from_image_loop
+      { t with scope := { t.scope with free_names := c } } pairs i6
+  else ok t
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::thaw::from_image]:
+    Source: 'src/snapshot/thaw.rs', lines 166:0-211:1 -/
+def snapshot.thaw.from_image
+  (image : alloc.sync.Arc flat.Image)
+  (threads : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) :
+  Result (core.result.Result parse.Input core.io.error.Error)
+  := do
+  let a ← lift (alloc.sync.Arc.clone image)
+  let i ← lift (alloc.sync.Arc.deref image)
+  let i1 ← flat.Image.records i flat.NODES
+  let b ←
+    snapshot.thaw.base
+      snapshot.decode.Nodes.Insts.Leap_kernelStorageDecoderNode a i1
+  let nodes ← verified_arena.Arena.from_base b
+  let a1 ← lift (alloc.sync.Arc.clone image)
+  let i2 ← lift (alloc.sync.Arc.deref image)
+  let i3 ← flat.Image.records i2 flat.META
+  let b1 ←
+    snapshot.thaw.base
+      snapshot.decode.Metas.Insts.Leap_kernelStorageDecoderMeta a1 i3
+  let «meta» ← verified_arena.Arena.from_base b1
+  let a2 ← lift (alloc.sync.Arc.clone image)
+  let hints ← hint_index.HintIndex.new a2
+  let a3 ← lift (alloc.sync.Arc.clone image)
+  let i4 ← lift (alloc.sync.Arc.deref image)
+  let i5 ← flat.Image.records i4 flat.LEVELS
+  let b2 ←
+    snapshot.thaw.base
+      snapshot.decode.Levels.Insts.Leap_kernelStorageDecoderUniv a3 i5
+  let levels ← verified_arena.Arena.from_base b2
+  let a4 ← lift (alloc.sync.Arc.clone image)
+  let i6 ← lift (alloc.sync.Arc.deref image)
+  let i7 ← flat.Image.records i6 flat.LEVELS
+  let b3 ←
+    snapshot.thaw.base
+      snapshot.decode.LevelEntries.Insts.Leap_kernelStorageDecoderPairUnivU32
+      a4 i7
+  let i8 ← lift (alloc.sync.Arc.deref image)
+  let hs ← storage.packed.HashSlots.new i8 flat.LEVEL_TABLE
+  let level_map ←
+    storage.Map.from_mapped_hash level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash b3 hs
+  let terms ← term.Terms.new
+  let th ← scope_backend.TermHints.from_packed hints
+  let s ← scope_backend.Storage.Insts.CoreDefaultDefault.default
+  let i9 ← lift (alloc.sync.Arc.deref image)
+  let pairs ← flat.Image.u32s i9 flat.FREE_NAMES
+  let t ←
+    snapshot.thaw.from_image_loop
+      { terms with scope := { s with nodes, «meta», hints := th } } pairs
+      0#usize
+  let i10 ←
+    verified_interner.Interner.from_base level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_map
+  let a5 ← lift (alloc.sync.Arc.clone image)
+  let i11 ← lift (alloc.sync.Arc.deref image)
+  let i12 ← flat.Image.records i11 flat.NAMES
+  let b4 ←
+    snapshot.thaw.base
+      snapshot.decode.Displays.Insts.Leap_kernelStorageDecoderArcStr a5 i12
+  let names ← verified_arena.Arena.from_base b4
+  let a6 ← lift (alloc.sync.Arc.clone image)
+  let i13 ← lift (alloc.sync.Arc.deref image)
+  let i14 ← flat.Image.records i13 flat.NAMES
+  let b5 ←
+    snapshot.thaw.base
+      snapshot.decode.NameKeys.Insts.Leap_kernelStorageDecoderNameKey a6 i14
+  let name_keys ← verified_arena.Arena.from_base b5
+  let a7 ← lift (alloc.sync.Arc.clone image)
+  let i15 ← lift (alloc.sync.Arc.deref image)
+  let i16 ← flat.Image.records i15 flat.NAMES
+  let b6 ←
+    snapshot.thaw.base
+      snapshot.decode.DisplayEntries.Insts.Leap_kernelStorageDecoderPairArcStrU32
+      a7 i16
+  let i17 ← lift (alloc.sync.Arc.deref image)
+  let hs1 ← storage.packed.HashSlots.new i17 flat.DISPLAY_TABLE
+  let name_map ←
+    storage.Map.from_mapped_hash (alloc.sync.Arc.Insts.CoreHashHash
+      alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash b6 hs1
+  let a8 ← lift (alloc.sync.Arc.clone image)
+  let i18 ← lift (alloc.sync.Arc.deref image)
+  let i19 ← flat.Image.records i18 flat.NAMES
+  let b7 ←
+    snapshot.thaw.base
+      snapshot.decode.NameEntries.Insts.Leap_kernelStorageDecoderPairNameKeyU32
+      a8 i19
+  let i20 ← lift (alloc.sync.Arc.deref image)
+  let hs2 ← storage.packed.HashSlots.new i20 flat.NAME_TABLE
+  let name_intern ←
+    storage.Map.from_mapped_hash env.NameKey.Insts.CoreHashHash
+      env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash b7 hs2
+  let a9 ← lift (alloc.sync.Arc.clone image)
+  let i21 ← lift (alloc.sync.Arc.deref image)
+  let i22 ← flat.Image.records i21 flat.DECLS
+  let b8 ←
+    snapshot.thaw.base
+      snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl
+      a9 i22
+  let i23 ← lift (alloc.sync.Arc.deref image)
+  let di ← storage.packed.DenseIndex.new i23 flat.DECL_INDEX
+  let decls ←
+    storage.Map.from_mapped_dense U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash b8 di
+  let input ← parse.Input.new threads
+  let e ←
+    env.Environment.from_loaded names name_keys name_map name_intern decls
+  let i24 ← lift (alloc.sync.Arc.deref image)
+  ok (core.result.Result.Ok
+    {
+      input
+        with
+        t := { t with u := { levels, map := i10 } },
+        env := e,
+        count := i24.count
+    })
+
+/-- Trait implementation: [leap_kernel::snapshot::{impl core::ops::drop::Drop for leap_kernel::snapshot::Staged<'_0>}]
+    Source: 'src/snapshot.rs', lines 142:0-148:1 -/
+@[reducible]
+def snapshot.Staged.Insts.CoreOpsDropDrop : core.ops.drop.Drop snapshot.Staged
+  := {
+  drop := snapshot.Staged.Insts.CoreOpsDropDrop.drop
+}
+
+/-- Trait implementation: [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Base<T>}]
+    Source: 'src/storage.rs', lines 55:0-59:1 -/
+@[reducible]
+def storage.Base.Insts.CoreDefaultDefault (T : Type _) : core.default.Default
+  (storage.Base T) := {
+  default := storage.Base.Insts.CoreDefaultDefault.default T
+}
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::ops::index::Index<usize, T> for leap_kernel::storage::Base<T>}]
     Source: 'src/storage.rs', lines 257:0-263:1 -/
@@ -112687,141 +113493,12 @@ def storage.table
       (core.iter.traits.iterator.IteratorSliceIter Std.U32) i2
   storage.table_loop0 iter cap slots
 
-/-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}::clone]:
-    Source: 'src/storage.rs', lines 340:9-340:14
-    Visibility: public -/
-def storage.Lookup.Insts.CoreCloneClone.clone
-  (self : storage.Lookup) : Result storage.Lookup := do
-  match self with
-  | storage.Lookup.MappedHash __self_0 =>
-    let hs ← storage.packed.HashSlots.Insts.CoreCloneClone.clone __self_0
-    ok (storage.Lookup.MappedHash hs)
-  | storage.Lookup.MappedDense __self_0 =>
-    let di ← storage.packed.DenseIndex.Insts.CoreCloneClone.clone __self_0
-    ok (storage.Lookup.MappedDense di)
-
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}]
     Source: 'src/storage.rs', lines 340:9-340:14 -/
 @[reducible]
 def storage.Lookup.Insts.CoreCloneClone : core.clone.Clone storage.Lookup := {
   clone := storage.Lookup.Insts.CoreCloneClone.clone
 }
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::page_cache::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 488:88-488:109 -/
-def
-  storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize.call_once
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (c : storage.Map.shared_page_bytes.closure K V)
-  (tupled_args : storage.page_cache.Pages (K × V)) :
-  Result Std.Usize
-  := do
-  storage.page_cache.Pages.bytes tupled_args
-
-/-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::page_cache::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}]
-    Source: 'src/storage.rs', lines 488:88-488:109 -/
-@[reducible]
-def
-  storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize
-  {K : Type _} (V : Type _) (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
-  core.ops.function.FnOnce (storage.Map.shared_page_bytes.closure K V)
-  (storage.page_cache.Pages (K × V)) Std.Usize := {
-  call_once :=
-    storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize.call_once
-    corehashHashInst corecmpEqInst StableHashInst
-}
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes]:
-    Source: 'src/storage.rs', lines 485:4-492:5 -/
-def storage.Map.shared_page_bytes
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (self : storage.Map K V) :
-  Result Std.Usize
-  := do
-  match self.flat with
-  | none => ok 0#usize
-  | some flat1 =>
-    let i ← alloc.sync.Arc.strong_count alloc.alloc.Global flat1
-    if i > 1#usize
-    then
-      let fm ← lift (alloc.sync.Arc.deref flat1)
-      let o ← storage.Base.Insts.Leap_kernelStoragePageCache.pages fm.entries
-      core.option.Option.map_or
-        (storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize
-        V corehashHashInst corecmpEqInst StableHashInst) o 0#usize ()
-    else
-      let fm ← lift (alloc.sync.Arc.deref flat1)
-      storage.Base.shared_page_bytes fm.entries
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::renew_pages]:
-    Source: 'src/storage.rs', lines 495:4-505:5 -/
-def storage.Map.renew_pages
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (self : storage.Map K V) :
-  Result (storage.Map K V)
-  := do
-  match self.flat with
-  | none => ok self
-  | some flat1 =>
-    let fm ← lift (alloc.sync.Arc.deref flat1)
-    let o ← storage.Base.Insts.Leap_kernelStoragePageCache.pages fm.entries
-    let b := core.option.Option.is_some o
-    if b
-    then
-      let fm1 ← lift (alloc.sync.Arc.deref flat1)
-      let entries ← storage.Base.share fm1.entries
-      let entries1 ← storage.Base.renew_pages entries
-      let fm2 ← lift (alloc.sync.Arc.deref flat1)
-      let l ← storage.Lookup.Insts.CoreCloneClone.clone fm2.lookup
-      let renewed ←
-        lift (alloc.sync.Arc.new ({ entries := entries1, lookup := l } :
-          storage.FlatMap K V))
-      ok { self with flat := (some renewed) }
-    else ok self
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_lookup]:
-    Source: 'src/storage.rs', lines 512:4-521:5 -/
-def storage.Map.from_lookup
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (entries : storage.Base (K × V)) (lookup : storage.Lookup) :
-  Result (storage.Map K V)
-  := do
-  let len ← storage.Base.impl.len entries
-  let a ← lift (alloc.sync.Arc.new ({ entries, lookup } : storage.FlatMap K V))
-  let hm ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let hs ←
-    std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default K
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  ok { flat := (some a), «local» := hm, removed := hs, len, undo := none }
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_mapped_hash]:
-    Source: 'src/storage.rs', lines 506:4-508:5 -/
-def storage.Map.from_mapped_hash
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (entries : storage.Base (K × V)) (slots : storage.packed.HashSlots) :
-  Result (storage.Map K V)
-  := do
-  storage.Map.from_lookup corehashHashInst corecmpEqInst StableHashInst entries
-    (storage.Lookup.MappedHash slots)
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_mapped_dense]:
-    Source: 'src/storage.rs', lines 509:4-511:5 -/
-def storage.Map.from_mapped_dense
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (entries : storage.Base (K × V)) (index : storage.packed.DenseIndex) :
-  Result (storage.Map K V)
-  := do
-  storage.Map.from_lookup corehashHashInst corecmpEqInst StableHashInst entries
-    (storage.Lookup.MappedDense index)
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::ops::index::Index<&'_0 Q, V> for leap_kernel::storage::Map<K, V>}]
     Source: 'src/storage.rs', lines 670:0-678:1 -/
@@ -113111,19 +113788,6 @@ def expr_ast.universe_args.UniverseArgs.Insts.CoreConvertAsRefSliceU32 :
     expr_ast.universe_args.UniverseArgs.Insts.CoreConvertAsRefSliceU32.as_ref
 }
 
-/-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::from_base]:
-    Source: 'src/verified_arena.rs', lines 30:4-32:5 -/
-def verified_arena.Arena.from_base
-  {T : Type _} (base : storage.Base T) : Result (verified_arena.Arena T) := do
-  let a ← lift (alloc.sync.Arc.new base)
-  ok
-    {
-      base := a,
-      tail := (alloc.vec.Vec.new T),
-      «private» := false,
-      leases := 0#usize
-    }
-
 /-- Trait implementation: [leap_kernel::verified_arena::{impl core::default::Default for leap_kernel::verified_arena::Arena<T>}]
     Source: 'src/verified_macros.rs', lines 63:57-63:58; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 115:0-121:1 -/
 @[reducible]
@@ -113211,47 +113875,6 @@ def verified_driver.status
   match error1 with
   | none => ok 0#i32
   | some error2 => error_ast.Error.exit_code error2
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::from_base]:
-    Source: 'src/verified_interner.rs', lines 33:4-35:5 -/
-def verified_interner.Interner.from_base
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (base : storage.Map K V) :
-  Result (verified_interner.Interner K V)
-  := do
-  let a ← lift (alloc.sync.Arc.new base)
-  let hm ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      K V rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  ok { base := a, tail := hm, «private» := false, leases := 0#usize }
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::frozen_map]:
-    Source: 'src/verified_interner.rs', lines 42:4-51:5 -/
-def verified_interner.Interner.frozen_map
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (coremarkerCopyInst : core.marker.Copy K) (corecloneCloneInst :
-  core.clone.Clone V) (self : verified_interner.Interner K V) :
-  Result ((Option (storage.Map K V)) × (verified_interner.Interner K V))
-  := do
-  if self.private
-  then ok (none, self)
-  else
-    if self.leases > 0#usize
-    then ok (none, self)
-    else
-      let (b, self1) ←
-        verified_interner.Interner.freeze corehashHashInst corecmpEqInst
-          storageStableHashInst coremarkerCopyInst corecloneCloneInst self
-      if b
-      then
-        let m ← lift (alloc.sync.Arc.deref self1.base)
-        let m1 ←
-          storage.Map.Insts.CoreCloneClone.clone coremarkerCopyInst.cloneInst
-            corecloneCloneInst m
-        ok (some m1, self1)
-      else ok (none, self1)
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{impl core::ops::function::FnMut<(&'_3 (&'_0 K, &'_1 V),), bool> for leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}<'_0, '_1, '_2, K, V>}::call_mut]:
     Source: 'src/verified_interner.rs', lines 53:50-53:89 -/

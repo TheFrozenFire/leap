@@ -58,6 +58,46 @@ def compare_library(fields):
             f"| .ok r => r.start == {int(new_start)}#u32 && r.end == {int(new_end)}#u32 | _ => false"]
 
 
+def thaw_refusal_messages(source):
+    """Require each Rust call of refused to supply an observable literal message."""
+    calls = re.sub(r"\bfn\s+refused\s*\(", "fn (", source)
+    literals = re.findall(r'\brefused\s*\(\s*("(?:[^"\\]|\\.)*")\s*\)', calls)
+    if len(literals) != len(re.findall(r"\brefused\s*\(", calls)):
+        raise ValueError("the thaw refusal messages include a nonliteral call")
+    return {json.loads(literal) for literal in literals}
+
+
+def compare_owner(fields):
+    _, operation, data, argument, observed = fields
+    key = int(argument)
+    fixture = {"words": "wordsData", "ragged": "raggedData"}[data]
+    stop = key if operation == "construct" else 8
+    target, observe = {
+        "construct": ("storage.packed.MappedOwnerBase.ofByteRange", "fun _ => ok ()"),
+        "get": ("storage.packed.MappedOwnerBase.get", f"fun b => storage.packed.MappedOwnerBase.get b {key}#u32"),
+        "lookup": ("Kernel.storage.packed.OwnerMap.lookup_entry",
+                   f"fun b => Kernel.storage.packed.OwnerMap.lookup_entry (seededOwners b) {key}#u32"),
+    }[operation]
+    call = f"(ownerBase {fixture} {stop}#usize >>= {observe})"
+    command = f"example : {call} = {observed} := by\n  owner_case"
+    return target, command
+
+
+def compare_dense_range(fields):
+    _, start, end, raw, alignment, observed = fields
+    start, end = int(start), int(end)
+    if alignment == "misaligned" and start % 4 and observed == "null":
+        return None
+    if alignment != "aligned" or start % 4:
+        raise ValueError(f"invalid packed reader observation: {fields}")
+    source = container_term("Slice", json.loads(raw), "U8")
+    words = json.loads(observed)
+    expected = "fail Error.panic" if words is None else f"ok {container_term('Slice', words, 'U32')}"
+    return (f"example (mapped : flat.Mapped) (h : flat.observe mapped = ok ({source}, true)) : "
+            f"Kernel.storage.packed.DenseIndex.as_slice (.Loaded mapped ⟨{start}#usize, {end}#usize⟩) "
+            f"= {expected} := by\n  dense_range")
+
+
 def add_checked_case(equations, counts, name, command):
     index = sum(counts.values())
     label = f"LoaderValueCase.c{index}"
@@ -82,14 +122,28 @@ def write_coverage(counts):
                 scope = "primitive u8 equality"
             elif name == "core.ops.range.Range.Insts.CoreCloneClone.clone":
                 scope = "primitive u32 clone"
-            writer.writerow((name, "direct on listed cases", count, name, scope))
+            kind = "direct on listed cases"
+            if name == "storage.packed.MappedOwnerBase.ofByteRange":
+                kind = "comparison fixture"
+                scope = "validated owner range and deferred index reader, observed through construction and get"
+            if name in {"Kernel.storage.packed.DenseIndex.as_slice", "Kernel.storage.packed.OwnerMap.lookup_entry"}:
+                kind = "generated definition on listed cases"
+            if name == "Kernel.storage.packed.OwnerMap.lookup_entry":
+                scope = "seeded local overlay, one hit and one miss on the ragged base"
+            if name == "storage.packed.MappedOwnerBase.get":
+                scope = "one-based slots, out-of-range key and deferred failure on an aligned ragged index"
+            if name == "Kernel.storage.packed.DenseIndex.as_slice":
+                scope = "loaded backing observed eight-aligned; ranges 0..0, 0..16, 4..12, 0..3"
+            writer.writerow((name, kind, count, name, scope))
+        writer.writerow(("Kernel.storage.packed.DenseIndex.as_slice", "left unrelated", "",
+                         "bytemuck.cast_slice", "misaligned starts at 1..5, 2..6, 3..7, 1..1; Rust panics"))
         for name, (kind, _) in sorted(parse_defined_names([MODELS / "FlatCast.lean"]).items()):
             if kind == "def":
                 writer.writerow((name, "cast model helper", "", "bytemuck.cast_slice",
                                  "separate coverage requires comparison through every caller"))
         for name in ("flat.Mapped.Insts.CoreCloneClone.clone", "flat.mapped_bytes", "flat.Image.load"):
             writer.writerow((name, "conditional on backing interpretation", "", name, ""))
-        for name in ("flat.bad", "flat.Rejection.into_io"):
+        for name in ("flat.bad", "flat.Rejection.into_io", "snapshot.thaw.refused"):
             writer.writerow((name, "opaque error constructor interpretation", "", name, ""))
     print(f"Loader coverage and host-refinement rows: {path}")
 
@@ -116,6 +170,12 @@ def main():
             shutil.copyfile(LOADER / module, example / module)
         with (example / "flat.rs").open("a") as source:
             source.write("\n" + (LOADER / "rejections.rs").read_text())
+        with (example / "storage/packed.rs").open("a") as source:
+            source.write("\n" + (LOADER / "owner.rs").read_text())
+        with (example / "snapshot.rs").open("a") as source:
+            source.write("\npub(crate) use thaw::compare_refusals;\n")
+        with (example / "snapshot/thaw.rs").open("a") as source:
+            source.write("\n" + (LOADER / "refusal.rs").read_text())
         # Cargo executes the stamped build.rs over the original src tree; the probe lives in examples.
         cargo_env = {**os.environ, "CARGO_TARGET_DIR": str(temp / "target"),
                      "CARGO_ENCODED_RUSTFLAGS": "-Cdebug-assertions=no\x1f-Coverflow-checks=no"}
@@ -141,8 +201,12 @@ def main():
         add_checked_case(equations, counts, "flat.fingerprint",
                          f"example : flat.fingerprint = ok 0x{match[1]}#u64 := by rfl")
         equations.append((LOADER / "DecoderPrelude.lean").read_text())
+        equations.append((LOADER / "OwnerPrelude.lean").read_text())
+        owner_rows = set()
+        dense_ranges = []
         seen = []
         rejections = set()
+        refusals = {}
         library_cases = {"slice-array": 0, "range-clone": 0}
         for row in rows:
             if row.startswith("rejection\t"):
@@ -159,6 +223,27 @@ def main():
                 rejections.add(variant)
                 continue
             fields = row.split("\t")
+            if fields[0] == "refused":
+                _, caller, kind, message = fields
+                if kind != "Other" or caller not in {"freeze_within", "held"} or caller in refusals:
+                    raise ValueError(f"unexpected thaw refusal: {fields}")
+                refusals[caller] = message
+                arg = f"(toStr {json.dumps(message)})"
+                equations.append(f"example : snapshot.thaw.refused {arg} = ok (snapshot.thaw.otherError {arg}) := by rfl")
+                continue
+            if fields[0] == "dense-range":
+                dense_ranges.append((int(fields[1]), int(fields[2]), fields[4]))
+                if command := compare_dense_range(fields):
+                    add_checked_case(equations, counts, "Kernel.storage.packed.DenseIndex.as_slice", command)
+                continue
+            if fields[0] == "owner":
+                key = tuple(fields[1:4])
+                if key in owner_rows:
+                    raise ValueError(f"duplicate owner observation: {key}")
+                owner_rows.add(key)
+                target, command = compare_owner(fields)
+                add_checked_case(equations, counts, target, command)
+                continue
             if fields[0] == "decoder":
                 _, symbol, command = fields
                 add_checked_case(equations, counts, symbol, command)
@@ -178,6 +263,22 @@ def main():
                      "core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold"):
             if name not in counts:
                 raise ValueError(f"missing decoder comparison for {name}")
+        messages = thaw_refusal_messages((kernel / "src/snapshot/thaw.rs").read_text())
+        if len(refusals) != 2 or set(refusals.values()) != messages:
+            raise ValueError(f"thaw refusal observations {refusals} differ from source messages {messages}")
+        uses = temp / "RefusalCalls.lean"
+        commands = [f"#check_thaw_refusal Kernel.snapshot.thaw.{caller} {json.dumps(message)}"
+                    for caller, message in sorted(refusals.items())]
+        uses.write_text((LOADER / "RefusalUses.lean").read_text() + "\n" + "\n".join(commands) + "\n")
+        subprocess.run(["lake", "env", "lean", str(uses)], cwd=ROOT, check=True)
+        required_ranges = [(0, 0), (0, 16), (4, 12), (0, 3), (1, 5), (2, 6), (3, 7), (1, 1)]
+        if sorted(dense_ranges) != sorted((a, b, "misaligned" if a % 4 else "aligned") for a, b in required_ranges):
+            raise ValueError(f"unexpected dense index ranges: {dense_ranges}")
+        required_owners = {("get", "words", str(i)) for i in range(4)} | {
+            ("construct", "ragged", "8"), ("construct", "ragged", "7"), ("get", "ragged", str(2**32-1)),
+            ("lookup", "ragged", "42"), ("lookup", "ragged", "43")}
+        if owner_rows != required_owners:
+            raise ValueError(f"unexpected owner cases: {owner_rows ^ required_owners}")
         if not all(library_cases.values()):
             raise ValueError(f"missing library cases: {library_cases}")
         if "Eof" not in rejections:
@@ -190,8 +291,11 @@ def main():
         subprocess.run(["lake", "env", "lean", str(file)], cwd=ROOT, check=True)
         write_coverage(counts)
         for row in rows:
-            print(f"checked\t{row}")
-        print(f"Checked fingerprint {match[1]}, {len(rejections)} rejections, {len(seen)} casts, "
+            columns = row.split("\t")
+            status = "rust-only" if columns[0] == "dense-range" and columns[4] == "misaligned" else "checked"
+            print(f"{status}\t{row}")
+        print(f"Checked fingerprint {match[1]}, {len(rejections)} rejections, {len(refusals)} thaw refusals, "
+              f"{len(owner_rows)} owner observations, {len(dense_ranges)} dense ranges, {len(seen)} casts, "
               f"{2 * library_cases['slice-array']} slice/array comparisons and {library_cases['range-clone']} "
               f"range clones at {stamp['commit']}.")
 

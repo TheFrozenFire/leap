@@ -18,3 +18,7 @@ pub(crate) fn check_rejection_values() {
         println!("rejection\t{variant:?}\t{kind:?}\t{error}");
     }
 }
+
+pub(crate) fn loaded_probe_section(backing: Backing, range: std::ops::Range<usize>) -> Data {
+    Data::Loaded(Mapped(backing), range)
+}

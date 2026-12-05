@@ -19,6 +19,15 @@ private partial def collectCasts (e : Expr) (found : IO.Ref (List (Name × Name)
 
 run_cmd do
   let env ← getEnv
+  let packedReaders := [(``Kernel.storage.packed.DenseIndex.as_slice, (``U8, ``U32)),
+                        (``Kernel.storage.packed.HashSlots.as_slice, (``U8, ``U64))]
+  for (reader, expected) in packedReaders do
+    let some ci := env.find? reader | throwError "missing packed reader {reader}"
+    let some body := ci.value? (allowOpaque := true) | throwError "no body for {reader}"
+    let sites ← IO.mkRef []
+    collectCasts body sites
+    unless (← sites.get) == [expected] do throwError "unexpected cast in {reader}"
+    logInfo m!"checked {reader}: {expected}"
   let found ← IO.mkRef []
   for (n, ci) in env.constants.map₁ do
     let some idx := env.getModuleIdxFor? n | continue

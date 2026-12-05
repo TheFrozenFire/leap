@@ -17,7 +17,7 @@ repo=$(cd "$here/../../.." && pwd)
 refinement="$here/../refinement"
 gen_dir="$refinement/generated/Kernel"
 
-commit=3de74e29405f660a5e37de38938d4336686ab645
+commit=55e4a29da19b3241c661720cc45b8cea0f2748d2
 mode=whole
 apply_probe_patches=0
 setup_only=0

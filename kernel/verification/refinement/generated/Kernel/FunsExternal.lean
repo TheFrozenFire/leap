@@ -370,11 +370,6 @@ axiom alloc.sync.Arc.get_mut
   {T : Type _} (A : Type _) :
   alloc.sync.Arc T → Result ((Option T) × (Option T → alloc.sync.Arc T))
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}::as_slice]:
-    Source: 'src/storage/packed.rs', lines 126:4-128:5 -/
-axiom storage.packed.HashSlots.as_slice
-  : storage.packed.HashSlots → Result (Slice Std.U64)
-
 /-- [alloc::vec::{alloc::vec::Vec<T>}::capacity]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1444:4-1444:41
     Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::capacity]
@@ -1026,9 +1021,6 @@ axiom
 axiom storage.page_cache.Pages.renewed
   {T : Type _} : storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
 
-axiom storage.packed.HashSlots.Insts.CoreCloneClone.clone
-  : storage.packed.HashSlots → Result storage.packed.HashSlots
-
 
 axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
@@ -1047,7 +1039,7 @@ noncomputable def flat.mapped_bytes (backing : flat.Mapped) : Result (Slice Std.
 axiom flat.identity : std.path.Path → Result (core.result.Result (Std.U64 × Std.U64) core.io.error.Error)
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0xfdb0168502754e2b#u64
+def flat.fingerprint : Result Std.U64 := ok 0x30adeb33546892dc#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 
@@ -1253,31 +1245,6 @@ axiom snapshot.load_bootstrap_mapped_root
     core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner →
     Result (core.result.Result parse.Input core.io.error.Error)
 
-axiom snapshot.freeze
-  :
-  parse.Input → Result (core.result.Result (alloc.sync.Arc snapshot.Frozen)
-    (core.io.error.Error × parse.Input))
-
-axiom snapshot.freeze_within
-  :
-  parse.Input → Std.Usize → Result (core.result.Result (alloc.sync.Arc
-    snapshot.Frozen) (core.io.error.Error × parse.Input))
-
-axiom snapshot.thaw
-  :
-  alloc.sync.Arc snapshot.Frozen → core.num.nonzero.NonZero Std.Usize
-    core.num.niche_types.NonZeroUsizeInner → Result parse.Input
-
-axiom snapshot.from_image
-  :
-  alloc.sync.Arc flat.Image → core.num.nonzero.NonZero Std.Usize
-    core.num.niche_types.NonZeroUsizeInner → Result (core.result.Result
-    parse.Input core.io.error.Error)
-
-axiom snapshot.base
-  {T : Type _} {D : Type _} (storageDecoderInst : storage.Decoder D T) :
-  alloc.sync.Arc flat.Image → Std.Usize → Result (storage.Base T)
-
 axiom snapshot.narrow : Std.Usize → Result Std.U32
 
 axiom snapshot.shared_base_image
@@ -1307,3 +1274,13 @@ axiom snapshot.encode
   (coreioseekSeekInst : core.io.seek.Seek W) :
   parse.Input → Slice Std.U8 → (Std.U64 × Std.U64) → W → Result
     (core.result.Result W core.io.error.Error)
+
+/-- The host constructs an io::Error of kind Other with the supplied message. -/
+axiom snapshot.thaw.otherError : Str → core.io.error.Error
+
+noncomputable def snapshot.thaw.refused (message : Str) : Result core.io.error.Error :=
+  ok (snapshot.thaw.otherError message)
+
+axiom storage.page_cache.Pages.new
+  {T : Type _} {D : Type _} (DecoderInst : storage.Decoder D T) :
+  alloc.sync.Arc flat.Image → Std.Usize → Result (storage.page_cache.Pages T)
