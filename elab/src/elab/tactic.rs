@@ -131,7 +131,7 @@ impl<C: Core> Elab<C> {
         if leaving {
             self.set_exporting(false);
         }
-        let r = (|| {
+        let r: R<()> = (|| {
             let remaining = self.tactic_run(goal, by, kind)?;
             if !remaining.is_empty() {
                 self.log_tactic_kind_error(by, kind)?;
