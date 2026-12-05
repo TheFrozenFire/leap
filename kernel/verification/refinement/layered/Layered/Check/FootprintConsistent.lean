@@ -1151,7 +1151,8 @@ private def tr1 : RawOpTrace S0 S1 :=
                       · exact ⟨occBoolFalse, hResBF, hCoBF⟩
                       · exact ⟨occBoolTrue, hResBT, hCoBT⟩⟩,
                     (fun _ => ⟨rfl, fun s c => by fin_cases s; fin_cases c <;> rfl⟩),
-                    (fun c => by fin_cases c <;> exact fun j => Fin.elim0 j),
+                    (fun c => Layered.Nbe.rowFieldExchange_arity_zero (.snoc L₀.hE (.inductive hBlock)) _
+                      (by fin_cases c <;> rfl)),
                     (fun _ => ⟨fun s c f => by fin_cases s; fin_cases c <;> exact Fin.elim0 f,
                       fun s c r => by fin_cases s; fin_cases c <;> exact Fin.elim0 r⟩),
                     ⟨Lvl.zero.succ, rfl, .succ rfl (.zero rfl), .succ .zero⟩⟩),
