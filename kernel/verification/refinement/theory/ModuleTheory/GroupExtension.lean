@@ -143,7 +143,8 @@ theorem ext_snoc_roles {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor
       p ∈ added → q ∈ added → φ p.1 = φ q.1 → p.1 = q.1)
     (wf : EnvWF Wt.E) (entryWF : EntryWF Ws.E entry) :
     ∃ Wt₁, Ext m (Ws₁ := worldSnocRoles Ws entry added functional injective new extra)
-      (.step .refl) added Wt₁ ∧ EnvWF Wt₁.E := by
+      (.step .refl) added Wt₁ ∧ EnvWF Wt₁.E ∧
+      ∃ hζ : Wt₁.ζ = Wt.ζ.snoc sig, HEq Wt₁.E (Wt.E.snoc (entryMapHead m.ρ entry)) := by
   let entry' := entryMapHead m.ρ entry
   let r := m.ρ.liftSelf sig
   let added' := added.map fun (o, rc) => (φ o, roleCoordMapHead r rc)
@@ -218,7 +219,8 @@ theorem ext_snoc_roles {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor
             exact (congrArg (fun ren => (fields s c).mapHead ren) (liftSelf_step m.ρ sig).symm).trans
               (Ctx.mapHead_comp r (Sigs.Prefix.step .refl).toHeadRen (fields s c)).symm
   }
-  refine ⟨Wt₁, ⟨stepT, next, fun _ => rfl, target, ?_, ?_⟩, wf.snoc (entryWF_mapHead m.env entryWF)⟩
+  refine ⟨Wt₁, ⟨stepT, next, fun _ => rfl, target, ?_, ?_⟩, wf.snoc (entryWF_mapHead m.env entryWF),
+    rfl, HEq.rfl⟩
   · intro j η
     cases η with
     | here => exact .inr ⟨Head.here, rfl, by intro η h; cases h⟩
