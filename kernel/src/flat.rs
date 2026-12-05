@@ -47,9 +47,18 @@ impl Data {
             Self::U32(v) => bytemuck::cast_slice(v.as_slice()),
             Self::U64(v) => bytemuck::cast_slice(v.as_slice()),
             Self::Bytes(v) => v,
-            Self::Loaded(backing, range) => &(**backing).as_ref()[range.clone()],
+            Self::Loaded(backing, range) => &backing_bytes(backing)[range.clone()],
         }
     }
+}
+/// The bytes of `backing` and whether they start 8-byte aligned, from one reading of it.
+fn observe(backing: &Backing) -> (&[u8], bool) {
+    let all: &[u8] = (**backing).as_ref();
+    (all, all.as_ptr() as usize % 8 == 0)
+}
+/// The bytes of `backing`.
+fn backing_bytes(backing: &Backing) -> &[u8] {
+    (**backing).as_ref()
 }
 /// A file's bytes in 8-byte aligned heap storage.
 #[cfg(test)]
@@ -140,8 +149,8 @@ impl Image {
         if !cfg!(target_endian = "little") {
             return Err(bad("flat bases require a little-endian host"));
         }
-        let all: &[u8] = (*backing).as_ref();
-        if all.as_ptr() as usize % 8 != 0 {
+        let (all, aligned) = observe(&backing);
+        if !aligned {
             return Err(bad("kernel base backing is not 8-byte aligned"));
         }
         let file_len = all.len() as u64;
