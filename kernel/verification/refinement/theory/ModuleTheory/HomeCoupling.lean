@@ -76,6 +76,26 @@ def HomeInstalled (C : CaptureData Nat) (h : ModuleCut Nat) (q : RecordView Nat)
   ∀ site submitted root, submittedField q site = some (submitted, root) →
     InstalledAsSubmitted C h (.submitted q) ⟨q.epoch, q.eventIdx, 0⟩ submitted site root
 
+/-- (iii-home): every site demanded at the extended cut has a site demanded at `h` with the same
+reserved supports, misses included, or is reserved directly in `W₁`. -/
+def HomeReservedAt (C : CaptureData Nat) (h : ModuleCut Nat) (x : ModuleItem Nat) (W₀ W₁ : TWorld) :
+    Prop :=
+  ∀ o site, Demanded id C (h.push x) o site →
+    (∃ o₀ site₀, Demanded id C h o₀ site₀ ∧ ∀ k ∈ reservedNames,
+      (TWorld.chkAt W₁ (capAt id C (h.push x) o site)).support k =
+        (TWorld.chkAt W₀ (capAt id C h o₀ site₀)).support k) ∨
+    Reserved W₁ (TWorld.chkAt W₁ (capAt id C (h.push x) o site))
+
+/-- The capture hypotheses of a submission at home: (H) for a safe record, and (iii-home) at every
+world its step relates to the predecessor's. -/
+structure HomeCaptures (fullInd : Bool) (C : CaptureData Nat) (D : TDiagramM) (h : ModuleCut Nat)
+    (q : RecordView Nat) (hh : D.inDom h) : Prop where
+  installed : q.submittedSafe = true → HomeInstalled C h q
+  reserved : ∀ (W₁ : TWorld) (ext : (D.world h hh).E.as ⟶ W₁.E.as)
+    (added : List (Placement × RoleCoord (ζ := W₁.ζ))),
+    BindingsExtendT (D.world h hh) W₁ ext added → StepM fullInd C h q (D.world h hh) W₁ →
+    HomeReservedAt C h (.submitted q) (D.world h hh) W₁
+
 /-- A public reading at the source capture is a checker reading at the target capture: the
 target resolves the placed operands to placements with the mapped coordinates. -/
 theorem TreeRefsPlaced.pubChk {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
@@ -153,11 +173,7 @@ theorem coupling_home {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat} (
     (newGroups : QuotGroups (x.quotCaptures C) W₁)
     (newKinds : ∀ p ∈ added, ∀ k (ηQ : Head W₁.ζ .quot), p.2 = quotRole k ηQ →
       ∃ c ∈ x.quotCaptures C, c.row = p.1 ∧ c.kind = k)
-    (reservedSites : ∀ o site, Demanded id C (h.push x) o site →
-      (∃ o₀ site₀, Demanded id C h o₀ site₀ ∧ ∀ k ∈ reservedNames,
-        (TWorld.chkAt W₁ (capAt id C (h.push x) o site)).support k =
-          (TWorld.chkAt (D.world h hh) (capAt id C h o₀ site₀)).support k) ∨
-      Reserved W₁ (TWorld.chkAt W₁ (capAt id C (h.push x) o site)))
+    (reservedSites : HomeReservedAt C h x (D.world h hh) W₁)
     (newProp : ∀ {ι} (η : Head W₁.ζ (.inductive ι)) d, W₁.indDecor η = some d →
       (∀ η₀ : Head (D.world h hh).ζ (.inductive ι), η ≠ η₀.map ext.sigs) →
       PropProjMotiveOKMapStable W₁.E W₁.pre η d)

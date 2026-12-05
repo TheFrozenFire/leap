@@ -74,6 +74,31 @@ theorem home_extend (inv : Inv fullInd C O Base D)
   obtain rfl : ext' = ext := envPrefix_eq _ _
   exact reflect η d₁ hd₁
 
+/-- The new placement of a submission has no coordinate in the predecessor's world. -/
+theorem home_occ_free {h : ModuleCut Nat} {x : ModuleItem Nat} {W : TWorld} (cat : CatOKM h W)
+    (rows : CutRowsWF id C (h.push x)) {r : PlacedRow Nat} (hr : r ∈ x.rows id) : W.coord r.occ = none := by
+  cases hc : W.coord r.occ with
+  | none => rfl
+  | some rc =>
+    exfalso
+    have old := old_row cat rows (List.mem_append_right _ hr) hc
+    have hn := rows.1
+    simp only [ModuleCut.rows, List.map_append] at hn
+    exact List.disjoint_of_nodup_append hn (List.mem_map_of_mem old) (List.mem_map_of_mem hr)
+
+/-- Decorations of old heads reflect along a constant snoc. -/
+theorem snoc_reflect (W₀ : TWorld) {kind : ConstKind} {nl : Nat} (entry : Entry W₀.ζ (.const kind nl))
+    (occ : Placement) :
+    ∀ {ι} (η : Head W₀.ζ (.inductive ι)) d₁,
+      (W₀.snoc entry occ (.const kind nl .here) rfl).indDecor
+        (η.map (Env.Prefix.step (E₁ := W₀.E) (entry := entry) .refl).sigs) = some d₁ →
+      ∃ d₀, W₀.indDecor η = some d₀ ∧ d₁ = d₀.map (Env.Prefix.step .refl) := by
+  intro ι η d₁ hd
+  change (W₀.snoc entry occ (.const kind nl .here) rfl).indDecor (.there η) = some d₁ at hd
+  rw [TWorld.snoc_indDecor_there W₀ entry occ (.const kind nl .here) rfl η] at hd
+  obtain ⟨d₀, hd₀, rfl⟩ := Option.map_eq_some_iff.mp hd
+  exact ⟨d₀, hd₀, rfl⟩
+
 /-- The arm of a safe submission at home whose one row adds one constant head. -/
 theorem home_snoc_const (inv : Inv fullInd C O Base D)
     (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
@@ -91,6 +116,7 @@ theorem home_snoc_const (inv : Inv fullInd C O Base D)
     let occ : Placement := ⟨q.epoch, q.eventIdx, 0⟩
     let W₁ := W₀.snoc entry occ (.const kind nl .here) rfl
     let ext : W₀.E.as ⟶ W₁.E.as := Env.Prefix.step .refl
+    BindingsExtendT W₀ W₁ ext ([(occ, RoleCoord.const kind nl .here)]) →
     StepM fullInd C h q W₀ W₁ →
     (∀ wf₁ : EnvWF W₁.E,
       RowReadsAt id C (h.push (.submitted q)) W₁ wf₁ ⟨nm, occ, r, q.after, q.submittedSafe⟩) →
@@ -106,36 +132,15 @@ theorem home_snoc_const (inv : Inv fullInd C O Base D)
       (∃ η₀ : Head W₀.ζ (.const .axiom nl'), η = η₀.map ext.sigs) ∨
       ∃ a ∈ axiomsOf h (axiomSite (.submitted q)) ((ModuleItem.submitted q).rows id),
         a.row.params.length = nl' ∧ W₁.coord a.occ = some (.const .axiom nl' η)) →
-    (∀ o site, Demanded id C (h.push (.submitted q)) o site →
-      (∃ o₀ site₀, Demanded id C h o₀ site₀ ∧ ∀ k ∈ reservedNames,
-        (TWorld.chkAt W₁ (capAt id C (h.push (.submitted q)) o site)).support k =
-          (TWorld.chkAt W₀ (capAt id C h o₀ site₀)).support k) ∨
-      Reserved W₁ (TWorld.chkAt W₁ (capAt id C (h.push (.submitted q)) o site))) →
+    HomeReservedAt C h (.submitted q) W₀ W₁ →
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
   subst home₀
-  intro W₀ occ W₁ ext step hrow hax hbx hres
+  intro W₀ occ W₁ ext hB step hrow hax hbx hres
   obtain ⟨⟨-, wf₀, cat₀, ledger₀⟩, sem₀⟩ := inv.«ok» _ hh
   have itemRows : (ModuleItem.submitted q).rows id = q.placed id := rfl
-  have hr : (⟨nm, occ, r, q.after, q.submittedSafe⟩ : PlacedRow Nat) ∈ (ModuleItem.submitted q).rows id := by
-    rw [itemRows, hplaced]; exact List.mem_singleton.mpr rfl
-  have hfree : W₀.coord occ = none := by
-    cases hc : W₀.coord occ with
-    | none => rfl
-    | some rc =>
-      exfalso
-      have old := old_row cat₀ rows (List.mem_append_right _ hr) hc
-      have hn := rows.1
-      simp only [ModuleCut.rows, List.map_append] at hn
-      exact List.disjoint_of_nodup_append hn (List.mem_map_of_mem old) (List.mem_map_of_mem hr)
-  have hB : BindingsExtendT W₀ W₁ ext ([(occ, RoleCoord.const kind nl .here)]) :=
-    snoc_extends W₀ entry occ (.const kind nl .here) rfl hfree
   have reflect : ∀ {ι} (η : Head W₀.ζ (.inductive ι)) d₁, W₁.indDecor (η.map ext.sigs) = some d₁ →
-      ∃ d₀, W₀.indDecor η = some d₀ ∧ d₁ = d₀.map ext := by
-    intro ι η d₁ hd
-    change W₁.indDecor (.there η) = some d₁ at hd
-    rw [TWorld.snoc_indDecor_there W₀ entry occ (.const kind nl .here) rfl η] at hd
-    obtain ⟨d₀, hd₀, rfl⟩ := Option.map_eq_some_iff.mp hd
-    exact ⟨d₀, hd₀, rfl⟩
+      ∃ d₀, W₀.indDecor η = some d₀ ∧ d₁ = d₀.map ext :=
+    fun η d₁ hd => snoc_reflect W₀ entry occ η d₁ hd
   have wf₁ : EnvWF W₁.E := EnvWF.snoc wf₀ entryWF
   have noQuot : ModuleItem.quotCaptures C (.submitted q) = [] := by
     simp only [ModuleItem.quotCaptures, itemRows, hplaced, List.filterMap_cons, List.filterMap_nil]
@@ -169,5 +174,80 @@ theorem home_snoc_const (inv : Inv fullInd C O Base D)
     cases η with
     | there η₀ => exact inv.former _ hh η₀
   exact ⟨W₁, home_extend inv baseMono hh atHome fresh hB reflect wf₁ step orgInj₁ coupled former₁⟩
+
+theorem CutWF.submittedParts {h : ModuleCut Nat} {q : RecordView Nat}
+    (wf : CutWF id C (h.push (.submitted q))) :
+    CutRowsWF id C (h.push (.submitted q)) ∧ CellsLe q.before q.after ∧ ModuleRecordShape id q := by
+  cases wf with
+  | submitted _ rows _ _ cellsLe _ shape _ => exact ⟨rows, cellsLe, shape⟩
+
+/-- The home arm of a safe axiom (T16 at captures). -/
+theorem home_axiom (inv : Inv fullInd C O Base D)
+    (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
+      Base D h hh → Base D' h hh')
+    {h : ModuleCut Nat} {q : RecordView Nat} (hh : D.inDom h)
+    (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
+    (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
+    (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
+    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    {sig : SignatureView Nat} (hsafe : q.submittedSafe = true) (hsub : q.submitted = .axiomRow sig false)
+    (ev : ConstEvidenceAt C h ⟨q.epoch, q.eventIdx, 0⟩ (.submittedSignature 0) (.submittedValue 0) sig
+      none false)
+    (caps : HomeCaptures fullInd C D h q hh) :
+    ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
+  obtain ⟨rows, cellsLe, shape⟩ := wf.submittedParts
+  have hs : SingleRowShape id q sig (· = .axiomRow) := by
+    simp only [ModuleRecordShape, RecordShape, hsafe, hsub] at shape; exact shape
+  obtain ⟨r, nm, -, hrn, hrp, hrt, -, hrk, -, hplaced⟩ := single_row id cellsLe hs
+  obtain ⟨⟨-, wf₀, cat₀, -⟩, sem₀⟩ := inv.«ok» h hh
+  obtain ⟨nd, A, u, read, proj, -, -⟩ := ev.2.2 (D.world h hh) wf₀ cat₀ sem₀
+  have hA := typedRead_typing_nil id read
+  obtain ⟨tree, refs⟩ := caps.installed hsafe .signature (.submittedSignature 0) sig.ty
+    (by simp [submittedField, hsub])
+  obtain ⟨⟨rn, rps, rty⟩, rk, ru, rp, rid⟩ := r
+  obtain ⟨sn, sps, sty⟩ := sig
+  simp only at hrn hrp hrt hrk
+  subst hrp hrt hrk
+  let W₀ := D.world h hh
+  let occ : Placement := ⟨q.epoch, q.eventIdx, 0⟩
+  let entry : Entry W₀.ζ (.const .axiom rps.length) := .axiom A
+  let W₁ := W₀.snoc entry occ (.const .axiom rps.length .here) rfl
+  let ext : W₀.E.as ⟶ W₁.E.as := Env.Prefix.step .refl
+  let row : RowView Nat := ⟨⟨rn, rps, rty⟩, .axiomRow, ru, rp, rid⟩
+  have hr : (⟨nm, occ, row, q.after, q.submittedSafe⟩ : PlacedRow Nat) ∈ (ModuleItem.submitted q).rows id := by
+    change _ ∈ q.placed id
+    rw [hplaced]; exact List.mem_singleton.mpr rfl
+  have hB : BindingsExtendT W₀ W₁ ext ([(occ, RoleCoord.const .axiom rps.length .here)]) :=
+    snoc_extends W₀ entry occ (.const .axiom rps.length .here) rfl (home_occ_free cat₀ rows hr)
+  have reflect : ∀ {ι} (η : Head W₀.ζ (.inductive ι)) d₁, W₁.indDecor (η.map ext.sigs) = some d₁ →
+      ∃ d₀, W₀.indDecor η = some d₀ ∧ d₁ = d₀.map ext :=
+    fun η d₁ hd => snoc_reflect W₀ entry occ η d₁ hd
+  have step : StepM fullInd C h q W₀ W₁ := by
+    simp only [StepM, StepRecordAt, hsafe, hsub]
+    exact ⟨nd, A, u, entry, read, hA, fun h => absurd h (by decide), ⟨rfl, HEq.rfl⟩, rfl, HEq.rfl, ext, hB⟩
+  have hco : W₁.coord occ = some (.const .axiom rps.length .here) := by simp [W₁, TWorld.snoc]
+  refine home_snoc_const inv baseMono hh home₀ atHome fresh orgInj₁ rows cells entry
+    (EntryWF.axiom ⟨u, hA⟩) hplaced hsafe (fun tag h => by cases h) hB step ?_ ?_ ?_
+    (caps.reserved _ _ _ hB step)
+  · intro wf₁
+    obtain ⟨hd, hp⟩ := installed_reads hB reflect
+      (source := capAt id C h occ (.submittedSignature 0))
+      (target := capAt id C (h.push (.submitted q)) occ (.installed .signature)) tree refs read proj
+    unfold RowReadsAt
+    dsimp only
+    exact rowReads_new_axiom id (d := row) rfl hco hd hp
+      (Defeq.map (Env.Prefix.step (E₁ := W₀.E) (entry := entry) .refl) hA)
+  · intro a ha
+    obtain ⟨r', hr', -, -, rfl⟩ := mem_axiomsOf.mp ha
+    change r' ∈ q.placed id at hr'
+    rw [hplaced, List.mem_singleton] at hr'
+    subst hr'
+    exact ⟨.here, nd, A, hco, read.1, rfl⟩
+  · intro nl' η
+    cases η with
+    | here =>
+      exact .inr ⟨⟨occ, h, row, .submittedSignature 0⟩, mem_axiomsOf.mpr ⟨_, hr, hsafe, rfl, rfl⟩,
+        rfl, hco⟩
+    | there η₀ => exact .inl ⟨η₀, rfl⟩
 
 end Leap.ModuleTheory
