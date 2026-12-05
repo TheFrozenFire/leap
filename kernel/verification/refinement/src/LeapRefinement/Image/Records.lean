@@ -9,8 +9,9 @@ public import SessionTheory.Views
 The independent structural decoders of single records: nodes with their escapes, term metadata,
 levels, name keys and display strings, and declaration rows with their kind payload and identity.
 A decoder returns `none` exactly where `snapshot.rs`'s decoder panics: an index outside its
-section, a bad tag, an invalid escape or flag word, or bytes that are not UTF-8. A decoder reads
-the fields of a record in the order `snapshot.rs` reads them.
+section, a bad tag, an invalid escape or flag word, or bytes that are not UTF-8. A decoder returns
+the values `snapshot/decode.rs` (at `6a38713182`) returns; the former arms of `decodeKind` and
+`decodeIdentity` and the recursor arm of `decodeKind` read their fields in that file's order.
 -/
 
 @[expose] public section
