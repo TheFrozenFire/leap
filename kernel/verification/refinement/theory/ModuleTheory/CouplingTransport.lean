@@ -3,6 +3,8 @@ module
 public import ModuleTheory.RowTransport
 public import ModuleTheory.References
 public import ModuleTheory.Morphism
+public import ModuleTheory.ItemPlacement
+public import ModuleTheory.Coherence
 
 /-!
 # The coupling along a placed step (X1)
@@ -144,5 +146,145 @@ theorem rowReadsAt_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {Ws Wt : T
   · intro rc hco
     rw [occ]
     exact m.coord _ rc hco
+
+/-! ### The kinds of coordinates along a placed step -/
+
+section Placed
+
+variable {O : Origins Nat} {C : CaptureData Nat} {φ : Placement → Placement}
+  {s₀ t₀ : ModuleCut Nat} {x y : ModuleItem Nat}
+  {Ws₀ Ws₁ Wt₀ Wt₁ : TWorld} {m : WMor Ws₀ Wt₀ φ} {m₁ : WMor Ws₁ Wt₁ φ}
+  {exts : Ws₀.E.as ⟶ Ws₁.E.as} {extt : Wt₀.E.as ⟶ Wt₁.E.as}
+  {addeds : List (Placement × RoleCoord (ζ := Ws₁.ζ))}
+
+/-- A row of the placed item and the row it stands for. -/
+theorem ItemPlaced.pair (place : ItemPlaced O φ x y) (nodup : ((y.rows id).map (·.occ)).Nodup)
+    {r : PlacedRow Nat} (hr : r ∈ y.rows id) :
+    ∃ r₀ ∈ x.rows id, r.occ = φ r₀.occ ∧ r.safeRecord = r₀.safeRecord ∧
+      ∃ ρ, RowPlaced r₀.cells r.cells ρ r₀.row r.row := by
+  obtain ⟨r₀, h₀, hocc, hsafe⟩ := place.backward r hr
+  obtain ⟨r'', h'', hocc', _, _, ρ, hρ⟩ := place.forward r₀ h₀
+  have same : r'' = r := List.inj_on_of_nodup_map nodup h'' hr (hocc'.trans hocc.symm)
+  subst same
+  exact ⟨r₀, h₀, hocc, hsafe, ρ, hρ⟩
+
+theorem nodup_item {h : ModuleCut Nat} {x : ModuleItem Nat} (rows : CutRowsWF id C (h.push x)) :
+    ((x.rows id).map (·.occ)).Nodup := by
+  have := rows.1
+  rw [ModuleCut.rows, List.map_append] at this
+  exact (List.nodup_append.mp this).2.1
+
+theorem disjoint_item {h : ModuleCut Nat} {x : ModuleItem Nat} (rows : CutRowsWF id C (h.push x))
+    {o : Placement} (hh : o ∈ (h.rows id).map (·.occ)) (hx : o ∈ (x.rows id).map (·.occ)) : False := by
+  have := rows.1
+  rw [ModuleCut.rows, List.map_append] at this
+  exact List.disjoint_of_nodup_append this hh hx
+
+/-- A new binding of the home step sits at a row of its item. -/
+theorem added_row (homeB : BindingsExtendT Ws₀ Ws₁ exts addeds) (catS₀ : CatOKM s₀ Ws₀)
+    (catS₁ : CatOKM (s₀.push x) Ws₁) {p : Placement × RoleCoord (ζ := Ws₁.ζ)} (hp : p ∈ addeds) :
+    ∃ r ∈ x.rows id, r.occ = p.1 ∧ r.safeRecord = true := by
+  obtain ⟨vacant, bound⟩ := homeB.2.2.2.2.2.1 p hp
+  have hs := (catS₁.dom p.1).mp ⟨_, bound⟩
+  rw [ModuleCut.safeOccs_push, List.mem_append] at hs
+  rcases hs with old | new
+  · obtain ⟨rc, hc⟩ := (catS₀.dom p.1).mpr old
+    rw [vacant] at hc
+    cases hc
+  · obtain ⟨r, hr, hro⟩ := List.mem_map.mp new
+    exact ⟨r, (List.mem_filter.mp hr).1, hro, (List.mem_filter.mp hr).2⟩
+
+/-- X1, the constructor clause. -/
+theorem ctorKind_transported (place : ItemPlaced O φ x y)
+    (homeB : BindingsExtendT Ws₀ Ws₁ exts addeds) (step : ExtAt m exts addeds Wt₁ extt m₁)
+    (catS₀ : CatOKM s₀ Ws₀) (catS₁ : CatOKM (s₀.push x) Ws₁) (catT₀ : CatOKM t₀ Wt₀)
+    (rowsT : CutRowsWF id C (t₀.push y))
+    (semS₁ : ∀ (r : PlacedRow Nat) {ι} (η : Head Ws₁.ζ (.inductive ι)) s c, r ∈ (s₀.push x).rows id →
+      Ws₁.coord r.occ = some (.ctor η s c) → ∃ parent np nf, r.row.kind = .ctor parent np nf)
+    (semT₀ : ∀ (r : PlacedRow Nat) {ι} (η : Head Wt₀.ζ (.inductive ι)) s c, r ∈ t₀.rows id →
+      Wt₀.coord r.occ = some (.ctor η s c) → ∃ parent np nf, r.row.kind = .ctor parent np nf) :
+    ∀ (r : PlacedRow Nat) {ι} (η : Head Wt₁.ζ (.inductive ι)) s c, r ∈ (t₀.push y).rows id →
+      Wt₁.coord r.occ = some (.ctor η s c) → ∃ parent np nf, r.row.kind = .ctor parent np nf := by
+  intro r ι η s c hr hc
+  rcases step.2.1.2.2.2.2.1 r.occ _ hc with ⟨rc₀, h₀, hmap⟩ | hnew
+  · rcases List.mem_append.mp hr with old | new
+    · cases rc₀ <;> simp only [RoleCoord.map, reduceCtorEq] at hmap
+      exact semT₀ r _ _ _ old h₀
+    · exact (disjoint_item rowsT (catT₀.occ h₀) (List.mem_map_of_mem new)).elim
+  · obtain ⟨⟨p, rcs⟩, hp, heq⟩ := List.mem_map.mp hnew
+    simp only [Prod.mk.injEq] at heq
+    obtain ⟨hpo, hrc⟩ := heq
+    obtain ⟨r₀, hr₀, hocc₀, -⟩ := added_row homeB catS₀ catS₁ hp
+    have bound := (bindingsExtend_mem_iff homeB).mp hp |>.2
+    cases rcs <;> simp only [roleCoordMapHead, reduceCtorEq] at hrc
+    obtain ⟨parent, np, nf, hk⟩ := semS₁ r₀ _ _ _ (List.mem_append_right _ hr₀) (by rw [hocc₀]; exact bound)
+    obtain ⟨r'', hr'', hocc'', -, -, ρ, hρ⟩ := place.forward r₀ hr₀
+    have hpr : r''.occ = r.occ := by rw [hocc'', hocc₀, hpo]
+    have hrr : r'' ∈ (t₀.push y).rows id := List.mem_append_right _ hr''
+    have same : r'' = r := List.inj_on_of_nodup_map rowsT.1 hrr hr hpr
+    subst same
+    exact ⟨_, _, _, by rw [hρ.kind, hk]; rfl⟩
+
+theorem mem_quotCaptures {h : ModuleCut Nat} {c : QuotCapture} :
+    c ∈ h.quotCaptures id C ↔ ∃ r ∈ h.rows id, (∃ tag, r.row.kind = .quotient tag) ∧ c = C.quotient r.occ := by
+  unfold ModuleCut.quotCaptures
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨r, hr, hc⟩
+    split at hc
+    · rename_i tag hk; cases hc; exact ⟨r, hr, ⟨tag, hk⟩, rfl⟩
+    · cases hc
+  · rintro ⟨r, hr, ⟨tag, hk⟩, rfl⟩
+    exact ⟨r, hr, by rw [hk]⟩
+
+/-- X1, the quotient group clause. -/
+theorem quotGroups_placed (place : ItemPlaced O φ x y) (rowsT : CutRowsWF id C (t₀.push y))
+    (keep : WMor Wt₀ Wt₁ id) (m₁ : WMor Ws₁ Wt₁ φ)
+    (oldG : QuotGroups (t₀.quotCaptures id C) Wt₀)
+    (srcG : QuotGroups ((s₀.push x).quotCaptures id C) Ws₁)
+    (capPlaced : ∀ r₀ ∈ x.rows id, ∀ tag, r₀.row.kind = .quotient tag →
+      CapturePlaced C φ r₀.occ (φ r₀.occ)) :
+    QuotGroups ((t₀.push y).quotCaptures id C) Wt₁ := by
+  have G := quotGroups_transported keep m₁ oldG srcG
+  intro c hc
+  apply G
+  obtain ⟨r, hr, ⟨tag, hk⟩, rfl⟩ := mem_quotCaptures.mp hc
+  rcases List.mem_append.mp hr with old | new
+  · exact List.mem_append_left _ (mem_quotCaptures.mpr ⟨r, old, ⟨tag, hk⟩, rfl⟩)
+  · obtain ⟨r₀, hr₀, hocc, -, ρ, hρ⟩ := place.pair (nodup_item rowsT) new
+    have hk₀ : r₀.row.kind = .quotient tag := by
+      have := hρ.kind; rw [hk] at this; exact reloc_quotient this.symm
+    refine List.mem_append_right _ (List.mem_map.mpr ⟨C.quotient r₀.occ,
+      mem_quotCaptures.mpr ⟨r₀, List.mem_append_right _ hr₀, ⟨tag, hk₀⟩, rfl⟩, ?_⟩)
+    rw [hocc, capPlaced r₀ hr₀ tag hk₀]
+
+/-- X1, the quotient kind clause. -/
+theorem quotKind_placed (place : ItemPlaced O φ x y) (rowsS : CutRowsWF id C (s₀.push x))
+    (homeB : BindingsExtendT Ws₀ Ws₁ exts addeds) (step : ExtAt m exts addeds Wt₁ extt m₁)
+    (catS₀ : CatOKM s₀ Ws₀) (catS₁ : CatOKM (s₀.push x) Ws₁)
+    (matchS : QuotCapturesMatch C ((s₀.push x).rows id))
+    (oldK : ModuleTheory.quotKind (t₀.quotCaptures id C) Wt₀)
+    (srcK : ModuleTheory.quotKind ((s₀.push x).quotCaptures id C) Ws₁)
+    (capPlaced : ∀ r₀ ∈ x.rows id, ∀ tag, r₀.row.kind = .quotient tag →
+      CapturePlaced C φ r₀.occ (φ r₀.occ)) :
+    ModuleTheory.quotKind ((t₀.push y).quotCaptures id C) Wt₁ := by
+  refine quotKind_transported step homeB oldK srcK ?_ ?_
+  · intro c hc
+    obtain ⟨r, hr, hk, rfl⟩ := mem_quotCaptures.mp hc
+    exact mem_quotCaptures.mpr ⟨r, List.mem_append_left _ hr, hk, rfl⟩
+  · intro q hq hadded
+    obtain ⟨r₀, hr₀, ⟨tag, hk₀⟩, rfl⟩ := mem_quotCaptures.mp hq
+    obtain ⟨⟨o, rc⟩, hp, ho⟩ := List.mem_map.mp hadded
+    obtain ⟨r, hr, hro, -⟩ := added_row homeB catS₀ catS₁ hp
+    have hrow := (matchS r₀ hr₀ tag hk₀).1
+    have same : r = r₀ := List.inj_on_of_nodup_map rowsS.1 (List.mem_append_right _ hr) hr₀
+      (by rw [hro]; exact ho.trans hrow)
+    subst same
+    obtain ⟨r'', hr'', hocc'', -, -, ρ, hρ⟩ := place.forward r hr
+    have hk'' : r''.row.kind = .quotient tag := by rw [hρ.kind, hk₀]; rfl
+    refine mem_quotCaptures.mpr ⟨r'', List.mem_append_right _ hr'', ⟨tag, hk''⟩, ?_⟩
+    rw [hocc'', capPlaced r hr tag hk₀]
+
+end Placed
 
 end Leap.ModuleTheory
