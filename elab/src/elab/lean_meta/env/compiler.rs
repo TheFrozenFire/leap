@@ -170,7 +170,7 @@ mod tests {
             set = rt.call(insert, &[set as u64, tagged.0 as u64]).unwrap() as O;
             let imported = unsafe { ctor_get(s.0, 0) }; inc(imported);
             let next = mk(0, &[imported, set], 0);
-            let version = set_version(rt, env_exts(env.ref_handle()).unwrap(), crate::elab::lean_meta::boundary::lent(ext), next).unwrap();
+            let version = set_version(rt, env_exts(env.ref_handle()).unwrap(), crate::elab::lean_meta::boundary::lent(ext), State(next).into_obj()).unwrap();
             let branch = State(unsafe {
                 let kernel = copy_ctor(ctor_get(ctor_get(env.0, 0), 0));
                 dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version.into_raw());
@@ -290,7 +290,7 @@ mod tests {
                 let map = unsafe { super::super::super::phm::phm_insert::<Any, Any, _>(&mut Names, Obj::from_raw(local_state).cast(), lean_rt::name::name_hash(Ref::from_raw(local)), 1, Obj::from_raw(local), Obj::from_raw(entry)).map(Obj::into_raw) }.unwrap();
                 let modules = unsafe { ctor_get(exported.0, 0) }; inc(modules);
                 let next = mk(0, &[modules, map], 0);
-                let version = set_version(rt, env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap(), crate::elab::lean_meta::boundary::lent(envext), next).unwrap();
+                let version = set_version(rt, env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap(), crate::elab::lean_meta::boundary::lent(envext), State(next).into_obj()).unwrap();
                 let branch = unsafe {
                     let kernel = copy_ctor(ctor_get(ctor_get(env, 0), 0));
                     dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version.into_raw());

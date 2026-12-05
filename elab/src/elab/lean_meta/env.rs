@@ -7381,27 +7381,27 @@ pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut su
 }
 
 /// A new version of the states `exts` with extension `ext`'s state `s` (owned).
-fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: Ref<'_>, ext: Ref<'_>, s: O) -> R<Obj> {
+fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: Ref<'_>, ext: Ref<'_>, s: Obj) -> R<Obj> {
     let mode = ext.field(2);
     if !mode.is_scalar() || mode.unbox() == 0 { rt.host.exts.checked_extensions.insert(ext_idx(ext)); }
     let v = exts_version(exts)?;
     sync_version(rt, v)?;
     let scope = realize::extension_scope(rt, v);
     let mut m = if v == 0 || v & (1 << 63) != 0 { ExtensionStates::default() } else { rt.host.exts.versions[v - 1].clone() };
-    m.insert(ext_idx(ext), State(s));
+    m.insert(ext_idx(ext), State::from(s));
     Ok(rt.host.exts.push_version(m, scope))
 }
 
 /// Set an owned extension array, reusing a unique version as Lean's `Array.set` does.
-fn set_owned_version<C: Core>(rt: &mut Rt<H<C>>, exts: State, ext: Ref<'_>, s: O) -> R<O> {
-    let v = exts_version(exts.ref_handle())?;
-    if v != 0 && v & (1 << 63) == 0 && unsafe { is_exclusive(exts.0) } {
+fn set_owned_version<C: Core>(rt: &mut Rt<H<C>>, exts: Obj, ext: Ref<'_>, s: Obj) -> R<Obj> {
+    let v = exts_version(exts.borrow())?;
+    if v != 0 && v & (1 << 63) == 0 && exts.is_exclusive() {
         let mode = ext.field(2);
         if !mode.is_scalar() || mode.unbox() == 0 { rt.host.exts.checked_extensions.insert(ext_idx(ext)); }
-        rt.host.exts.versions[v - 1].insert(ext_idx(ext), State(s));
-        return Ok(exts.into_object());
+        rt.host.exts.versions[v - 1].insert(ext_idx(ext), State::from(s));
+        return Ok(exts);
     }
-    set_version(rt, exts.ref_handle(), ext, s).map(Obj::into_raw)
+    set_version(rt, exts.borrow(), ext, s)
 }
 
 fn get_state_unsafe_in<C: Core>(
@@ -7868,10 +7868,12 @@ lean_rt::prim! {
 
 /// `ParametricAttribute.getParamFromExt?`: imported values follow the extension's ordered or sorted export.
 fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let args = &a[a.len() - 4..];
-    // SAFETY: the primitive's borrowed arguments: the extension, its order flag, the environment and the name.
-    let (ext, preserve_order, env, name): (Ref<'_>, bool, Ref<'_>, Ref<'_>) =
-        unsafe { (Ref::from_raw(args[0] as O), args[1] != 0, Ref::from_raw(args[2] as O), Ref::from_raw(args[3] as O)) };
+    let i = a.len() - 4;
+    // The primitive's borrowed arguments: the extension, its order flag, the environment and the name.
+    let (Some(ext), Some(env), Some(name)) = (rt.object_arg(a, i), rt.object_arg(a, i + 2), rt.object_arg(a, i + 3)) else {
+        return rt.fallback(a);
+    };
+    let preserve_order = a[i + 1] != 0;
     let keys = if preserve_order { DeclarationKeys::OrderedPairs } else { DeclarationKeys::SortedPairs };
     kept_query(rt, env, 4, ext, name, preserve_order as u64, 0, true, |rt| imported_value(rt, ext, env, name, 0, keys), |rt| {
         match declaration_entry(rt, ext, env, name, 0, keys)? {
@@ -7890,36 +7892,36 @@ lean_rt::prim! {
     /// `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
     fn modify_state_impl[C: Core](rt: H<C>, _sigma: Erased, ext: Ref, exts: Obj, f: Obj) -> Obj {
         if lean_states(exts.borrow()) {
-            return owned(rt.fallback(&[bx(0) as u64, ext.raw() as u64, exts.borrow().raw() as u64, f.borrow().raw() as u64]));
+            return rt.fallback_fn((Erased, ext, exts, f));
         }
-        owned(modify_state(rt, ext, State(exts.into_raw()), f.into_raw()))
+        modify_state(rt, ext, exts, f)
     }
 }
 /// `modifyStateImpl` of `ext` (borrowed) on `exts` with `f` (both consumed).
-fn modify_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, exts: State, f: O) -> R<u64> {
+fn modify_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, exts: Obj, f: Obj) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let v = exts_version(exts.ref_handle())?;
+    let v = exts_version(exts.borrow())?;
     sync_version(rt, v)?;
     // `Array.modify` transfers a unique array's element into the callback. Removing the map entry
     // also lets a unique persistent-map path transfer its state without an extra reference.
-    let s = if v != 0 && v & (1 << 63) == 0 && unsafe { is_exclusive(exts.0) } {
+    let s = if v != 0 && v & (1 << 63) == 0 && exts.is_exclusive() {
         rt.host.exts.versions[v - 1].remove(&ext_idx(ext))
     } else { None };
     let s = match s { Some(s) => s, None => state(rt, ext, v)? };
     let s2 = {
         let _callback = super::meters::pause();
-        rt.apply(f, &[s.into_object()])?
+        rt.apply_obj(f, [s.into_obj()])?
     };
-    Ok(set_owned_version(rt, exts, ext, s2)? as u64)
+    set_owned_version(rt, exts, ext, s2)
 }
 lean_rt::prim! {
     /// `setStateImpl (σ) (ext : @&) (exts) (s)`.
     fn set_state_impl[C: Core](rt: H<C>, _sigma: Erased, ext: Ref, exts: Obj, s: Obj) -> Obj {
         if lean_states(exts.borrow()) {
-            return owned(rt.fallback(&[bx(0) as u64, ext.raw() as u64, exts.borrow().raw() as u64, s.borrow().raw() as u64]));
+            return rt.fallback_fn((Erased, ext, exts, s));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
-        Ok(unsafe { Obj::from_raw(set_owned_version(rt, State(exts.into_raw()), ext, s.into_raw())?) })
+        set_owned_version(rt, exts, ext, s)
     }
 }
 
