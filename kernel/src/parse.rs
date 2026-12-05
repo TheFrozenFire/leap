@@ -1930,9 +1930,10 @@ impl Input {
         operations
     }
     /// The store of inductive checks for a stage checked in `context`, the current view's (`context`): its values of
-    /// that context's generation only, and the native verdict of every operation the view resolves, checked in
-    /// `context`, with its own and the base's kept only when they were checked with the same engine-known names
-    /// (`Store::for_context`).
+    /// that context's generation only, and its own verdicts and the base's kept only when they were checked with the
+    /// same engine-known names (`Store::for_context`), so that they may hold more than the operations below. Each
+    /// operation the view resolves without a verdict is then checked in `context` (`native::record`), and with it the
+    /// operations its schemas build on, found through its definition closure.
     pub(crate) fn package_store(&mut self, context: &crate::synthetic::Context) -> Store {
         let mut store = std::mem::take(&mut self.checks).for_context(context);
         if context.known() == self.base_verdicts.0 {
