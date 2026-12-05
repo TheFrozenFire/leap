@@ -4,7 +4,7 @@
 
 2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration.
 
-2026-12-05 — The display of `StepBlock` shows the source presentation of its full arm and the decoration of its positional arm, in the forms the inductive interface's statement amendments define.
+2026-12-05 — The full arm of `StepBlock` binds one typed discovery run, shared by submission and the source presentation, with private families as heads of their own; the positional arm takes the decoration. The forms are those the inductive interface's statement amendments define.
 
 This milestone concerns every live prefix of returned calls. The two existence claims about closed returning transcripts belong to the extraction and host milestone. Both standing reviewers own the interface. A worker proposes an amendment to them, and both approve the exact revision before either side uses the change.
 
@@ -527,7 +527,7 @@ def StepQuotMember (h : Cut H) (q : RecordView H) (sig : SignatureView H) (kq : 
 
 These are the two quotient arms of the signed text (E/Realizes.lean:1547-1602) under these removals. Milestone 1 owns the following pure definition of the signed inductive arm and all the pure correspondence predicates in it. Milestone 2 supplies evidence that a fresh block satisfies this definition. `StepT fullInd h q W₀ W₁` dispatches on `q.submittedSafe` and `q.submitted` exactly as the signed definition does, with `False` at a safe `mutualDefs`. `TDiagram H` is the signed `Diagram` over `Cut H` and `TWorld` with `Le`, `extend`, `extend_le`, `extend_self` (`src/LeapRefinement/Session/Diagram.lean:20-63`, copied). `RealizesT fullInd D h hh` is the signed recursion (E/Realizes.lean:1681-1686) with `FreshSeedEq` reduced to its first four conjuncts and `∀ o, W.coord o = none`, `∀ η, W.indDecor η = none`.
 
-The pure copies of `FamilyStageTable`, `AuxDiscoverySpec`, `OrientedRuleRhs`, `SubmittedIndCorresp`, `GeneratedRecCorresp` and `PositionalIndCorresp` take the fields of the signed definitions in E/Realizes.lean:519–554,1024–1129,1149–1413 in their existing order. Replace the single block argument by `(params : Nat) (types : List (SubmittedFormer H))`, and the final installation delta argument by `(installed : List (H × RowView H)) (after : Cells H)`. Read the parameter count and family vector directly from the first two arguments, and row lookups and post-call cells directly from the last two. Substitute `Cut`, `Placement`, `Cells`, the pure reading judgments and the projected raw-tree discovery predicates for their signed counterparts. Drop only the field `exactRoles` from the generated and positional structures. The other fields, including auxiliary discovery order, telescope order, rule body orientation, finite index bounds and positional rule typings, retain the signed quantifiers. The refinement paper gives both directions of these transports and the physical premise that restores `exactRoles`.
+The pure copies of `FamilyStageTable`, `AuxDiscoverySpec`, `OrientedRuleRhs`, `SubmittedIndCorresp`, `GeneratedRecCorresp` and `PositionalIndCorresp` take the fields of the signed definitions in E/Realizes.lean:519–554,1024–1129,1149–1413 in their existing order. Replace the single block argument by `(params : Nat) (types : List (SubmittedFormer H))`, and the final installation delta argument by `(installed : List (H × RowView H)) (after : Cells H)`. Read the parameter count and family vector directly from the first two arguments, and row lookups and post-call cells directly from the last two. Substitute `Cut`, `Placement`, `Cells`, the pure reading judgments and the typed discovery run displayed below for their signed counterparts. `SubmittedIndCorresp` takes the run as its last argument and passes it to `AuxDiscoverySpec`; `GeneratedRecCorresp` takes the head reading of its rules and the block's source presentation as its last two. Drop only the field `exactRoles` from the generated and positional structures. The other fields, including auxiliary discovery order, telescope order, rule body orientation, finite index bounds and positional rule typings, retain the signed quantifiers. The refinement paper gives both directions of these transports and the physical premise that restores `exactRoles`.
 
 ```lean
 noncomputable def StepBlock (fullInd : Bool) (h : Cut H) (q : RecordView H)
@@ -550,15 +550,39 @@ noncomputable def StepBlock (fullInd : Bool) (h : Cut H) (q : RecordView H)
     ∃ B : BindingTable H (W₀.E.snoc (.inductive I)) (Env.Prefix.trans W₀.pre (Env.Prefix.step .refl)),
       HEq (W₁.pub index (h.snoc q) q.after) B ∧ B.indDecor .here = some decor ∧
       (if fullInd then
-        ∃ pres, SessionPresentation index h (W₀.pub index h q.before) q.before params types
-          (memberArity ι) (memberFields ι) pres ∧
-        SubmittedIndCorresp index h W₀.E (W₀.pub index h q.before) I decor q.epoch q.eventIdx params types q.before ∧
-        GeneratedRecCorresp index W₀.E I B decor params types q.before q.rows q.after
-          (NameDenotes index q.after.key) pres
+        ∃ (w : DiscoveryAt SessionHead) (pres : SourcePresentation SessionHead),
+          SessionPresentation index h q.before params types w (memberArity ι) (memberFields ι) pres ∧
+          SubmittedIndCorresp index h W₀.E (W₀.pub index h q.before) I decor q.epoch q.eventIdx
+            params types q.before w ∧
+          GeneratedRecCorresp index W₀.E I B decor params types q.before q.rows q.after
+            (sessionHead index q.after) pres
        else PositionalIndCorresp index W₀.E I B decor params types q.before q.rows q.after)
 ```
 
-The full arm binds one source presentation of the block, `SessionPresentation`, before the two correspondences, and `GeneratedRecCorresp` takes it with the head reading of its rules, the structural name denotation in the cells after the call. `PositionalIndCorresp` takes the installed decoration, at which it types each installed rule at the public redex. These are the forms of the [inductive interface](inductive-interface.md), "Statement amendments", which defines the presentation, the rule clause bound to it and the positional rule typing.
+The full arm binds one discovery run `w` and one source presentation `pres` of the block before the two correspondences. Submission's nested discovery is a statement about `w`, the presentation is computed from the expanded bodies `w.outss` of that same run, and the generated package is bound to that presentation, so the three share one catalogue, one seed queue and one registry. `PositionalIndCorresp` takes the installed decoration, at which it types each installed rule at the public redex.
+
+```lean
+inductive SessionHead where
+  | name (n : Lean.Name)
+  | priv (a : Nat)
+
+structure DiscoveryAt (Hd : Type) where
+  primary : List Hd
+  containers : Hd → Option (ContainerAt Hd)
+  seeds : List (List (DExpr Hd))
+  registry : List (AuxEntryAt Hd)
+  outss : List (List (DExpr Hd))
+
+def sessionHead (C : Cells H) (slot : H) (hd : SessionHead) : Prop :=
+  ∃ n, NameDenotes index C.key slot n ∧ hd = .name n
+
+def AuxDiscoverySpec … (w : DiscoveryAt SessionHead) : Prop :=
+  AuxDiscoveryAt index E₀ B₀ I B_F (fun i => ⟨epoch, eventIdx, i⟩) params types before ps hnl w
+    (sessionHdAt index h) (sessionHead index before) (fun _ _ => sessionHead index before) SessionHead.priv
+    sessionLitSupport (rowsAt index h) (sessionRowKey index h) (fun r => sessionHead index r.cells)
+```
+
+A declaration head of the session is a structural name or the private family of an allocation ordinal of the block, so a public predecessor whose name looks like a private one is a different head. `DExpr Hd` is the decoded tree with heads in `Hd` at constants and projection owners, raw universe trees and literals. `ContainerAt`, `AuxKeyAt` and `AuxEntryAt` are the predecessor container, the registry key and the registry entry over `Hd`: a key is the container's placement and sort, its raw levels and its abstracted parameter trees. `AuxDiscoveryAt` is the discovery predicate of the [inductive interface](inductive-interface.md) over any head type and per-site readings: the primary heads, `ContainerCatalogueAt` for `w.containers`, each submitted constructor body below the parameters decoded into `w.seeds`, the run `ReplaceQueueAt` from `[]` and `w.seeds` to `w.outss` and `w.registry` with the nested level copy, and for each auxiliary sort its container coordinate, sort, levels and parameter trees read at the stage table. The session's readings are the ones displayed: a head resolves by its structural name among the named rows of the cut (`sessionHdAt`, and a private head resolves to no predecessor), every tree is decoded by structural names in its own cells, a constructor key of an older former resolves by its name at that former's row (`sessionRowKey`), a primary family head stands at its role placement of the record, and the guard reads a literal as mentioning the structural names of its supporting spellings (`sessionLitSupport`, the three names of a natural-number literal and the ten of a string literal). `GeneratedRecCorresp` requires for each rule that the presentation's IH count is the rule's and that its IH targets are the rule's in public order. Where the inductive and module plans say `PriorContainerSpec`, `AuxSpecKey`, `DiscoverAuxEntry`, `PriorContainerCatalogue`, `DiscoverQueueRun` and `RawExprReadsIn`, they mean `ContainerAt`, `AuxKeyAt`, `AuxEntryAt`, `ContainerCatalogueAt`, `ReplaceQueueAt` and `DExprReadsIn` at `SessionHead` and these readings. The definitions of the presentation, the rule clause bound to it and the positional rule typing are in the inductive interface, "Statement amendments".
 
 ```lean
 /-- The signed `AxiomLedger` over theory worlds. `Cut.safeAxioms` lists, for every row of kind `axiomRow` of a safe record, its placement, the predecessor cut it was introduced at, the row and its cells. -/
