@@ -208,4 +208,28 @@ theorem virtual_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {
     obtain ⟨W, inv'⟩ := replay_block inv (mono D) hv₀ fresh (by simpa using input) orgInj₁ ready
     exact ⟨W, inv', keep⟩
 
+theorem _root_.Leap.ModuleTheory.ModuleCut.IsPrefix.sub {a t : ModuleCut Nat} (p : a.IsPrefix t) :
+    Sub a t := by
+  induction p with
+  | refl => exact Sub.refl' _
+  | push x _ ih => exact .skip x ih
+
+/-- Quotient uniqueness depends only on the rows' faces. -/
+theorem QuotUniqueAt.of_rowsAgree {C : CaptureData Nat} {h h' : ModuleCut Nat} (hr : RowsAgree id h h')
+    (u : QuotUniqueAt id C h') : QuotUniqueAt id C h := by
+  have keep : h.quotCaptures id C ⊆ h'.quotCaptures id C := by
+    intro q hq
+    obtain ⟨r, hr', hq⟩ := List.mem_filterMap.mp hq
+    obtain ⟨r', hm, hocc, hrow, -⟩ := RowsAgree.face (index := id) (RowsAgree.symm (index := id) hr) hr'
+    exact List.mem_filterMap.mpr ⟨r', hm, by rw [hrow, hocc]; exact hq⟩
+  intro c hc d hd o hk hf hf'
+  exact u c (keep hc) d (keep hd) o hk hf hf'
+
+/-- B1, quotient uniqueness at a virtual push: a prefix of the terminal virtual cut, whose rows agree
+with the file base's, inherits the file base's quotient uniqueness (B6). -/
+theorem quotUnique_virtual {C : CaptureData Nat} {v₀ v h : ModuleCut Nat} {y : ModuleItem Nat}
+    (p : (v₀.push y).IsPrefix v) (rows : RowsAgree id v h) (u : QuotUniqueAt id C h) :
+    QuotUniqueAt id C (v₀.push y) :=
+  QuotUniqueAt.of_sub id C p.sub (QuotUniqueAt.of_rowsAgree rows u)
+
 end Leap.ImageTheory
