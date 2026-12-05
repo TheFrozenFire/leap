@@ -120,17 +120,17 @@ private theorem slice_index_mem {α : Type} {s : Slice α} {i : Usize} {x : α}
     cases Result.ok_injective h
     exact List.mem_of_getElem? hg
 
-private theorem bind_loop0_priv_ext (self : check.Checker)
-    (e : env.Environment) (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
-    (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
-    (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (i1 i2 i3 : U32) (b2 : limits.Budget)
-    (a : nbe.reduction.Admission) (b3 : Bool) (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
-    (o1 : Option U32) (b4 : Bool) (o2 : Option inductive.Gadgets)
-    (lambda : Bool) (first last first1 last1 lo : U32) (t₀ : term.Terms) :
+private theorem bind_loop0_priv_ext {self : check.Checker}
+    {e : env.Environment} {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
+    {v1 : alloc.vec.Vec (U32 × Option U32)} {v2 : alloc.vec.Vec (U32 × U32)}
+    {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
+    {k : nbe.Known} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget}
+    {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32} {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {o1 : Option U32} {b4 : Bool} {o2 : Option inductive.Gadgets}
+    {lambda : Bool} {first last first1 last1 lo : U32} {t₀ : term.Terms} :
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
-      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
         i4 v4 o1 b4 o2 body lambda first last first1 last1 lo = Result.ok res →
       TermsPrivExt t₀ t →
       body.val < arenaLen t.scope.nodes →
@@ -174,16 +174,16 @@ private theorem bind_loop0_priv_ext (self : check.Checker)
     exact ih iter1 t4 body1 res h (hExt.trans hExt4) hbod4
       (fun p hp => Nat.lt_of_lt_of_le (hloc p hp) hle4)
 
-private theorem bind_loop1_priv_ext (self : check.Checker)
-    (e : env.Environment) (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
-    (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
-    (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (i1 i2 i3 : U32) (b2 : limits.Budget)
-    (a : nbe.reduction.Admission) (b3 : Bool) (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
-    (o1 : Option U32) (b4 : Bool) (lambda : Bool) (t₀ : term.Terms) :
+private theorem bind_loop1_priv_ext {self : check.Checker}
+    {e : env.Environment} {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
+    {v1 : alloc.vec.Vec (U32 × Option U32)} {v2 : alloc.vec.Vec (U32 × U32)}
+    {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
+    {k : nbe.Known} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget}
+    {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32} {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {o1 : Option U32} {b4 : Bool} {lambda : Bool} {t₀ : term.Terms} :
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
-      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
         i4 v4 o1 b4 body lambda = Result.ok res →
       TermsPrivExt t₀ t →
       body.val < arenaLen t.scope.nodes →
@@ -262,7 +262,7 @@ theorem checker_bind_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
             obtain ⟨hExt1, hbod1⟩ := terms_abstract_range_priv_ext
               (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1) hbod habs
             have hle1 := arenaLen_le_of_extends hCk.1.1.terms.nodesWF hExt1.1.terms.nodesWF hExt1.nodesExt
-            obtain ⟨hExt2, hbod2⟩ := bind_loop0_priv_ext _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ck.en.t
+            obtain ⟨hExt2, hbod2⟩ := bind_loop0_priv_ext (t₀ := ck.en.t)
               _ t1 body1 _ hlp0 hExt1 hbod1 (fun q hq => Nat.lt_of_lt_of_le (hCk.2 q hq) hle1)
             exact ⟨checkerPrivExt_set_t hCk hExt2, hbod2⟩
           · cases Result.ok_injective hs1
@@ -272,7 +272,7 @@ theorem checker_bind_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
     obtain ⟨iter, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨t1, body1⟩, hlp1, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨hExt1, hbod1⟩ := bind_loop1_priv_ext _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ck.en.t
+    obtain ⟨hExt1, hbod1⟩ := bind_loop1_priv_ext (t₀ := ck.en.t)
       _ ck.en.t body _ hlp1 (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1) hbod hCk.2
     exact ⟨checkerPrivExt_set_t hCk hExt1, hbod1⟩
   | inr p =>
@@ -2669,7 +2669,7 @@ private theorem nativeOK_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Envi
     unfold staticWorld; dsimp only
     exact ⟨fun ⟨a, b⟩ => ⟨a, (nativeAuthorizedFrame t₀ t₁ ev ctx rows n hok0 hlw0 hE0 hxN hxL).mp b⟩,
            fun ⟨a, b⟩ => ⟨a, (nativeAuthorizedFrame t₀ t₁ ev ctx rows n hok0 hlw0 hE0 hxN hxL).mpr b⟩⟩
-  exact fun hy => hAuthEq.mp (h1 hy)
+  exact fun hy op hop => hAuthEq.mp (h1 hy op hop)
 
 private theorem signaturesOK_init_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}

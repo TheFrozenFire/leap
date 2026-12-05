@@ -1,6 +1,6 @@
 module
 
-public import SessionTheory.Inductive.IHWitness
+public import SessionTheory.Inductive.Presentation
 
 @[expose] public section
 
@@ -30,7 +30,7 @@ def LevelsRead (C : Cells H) (levels names : List H) : Prop :=
   List.Forall₂ (fun l u => C.level (index l) = some (.param u)) levels names
 
 /-- The number of members of an expanded block. -/
-abbrev memberCount {H : Type} (types : List (SubmittedFormer H)) (registry : List DiscoverAuxEntry) : Nat :=
+abbrev memberCount {H : Type} (types : List (SubmittedFormer H)) (registry : List (AuxEntryAt SessionHead)) : Nat :=
   types.length + registry.length
 
 /-- The syntax of the universes, nested discovery and member dimensions of a block. -/
@@ -48,7 +48,12 @@ structure BlockSyntaxCore (h : Cut H) (q : RecordView H) (np : Nat) (types : Lis
   recUniverses : List H
   recLevels : List H
   elim : H
-  recUniverses_eq : if onlyProp then recUniverses = universes else ∃ u, recUniverses = u :: universes
+  /-- The decoded universe names, distinct. -/
+  universeNames : List Lean.Name
+  universeNames_dec : List.Forall₂ (NameDenotes index q.before.key) universes universeNames
+  universeNames_nodup : universeNames.Nodup
+  recUniverses_eq : if onlyProp then recUniverses = universes else
+    ∃ u nm, recUniverses = u :: universes ∧ NameDenotes index q.after.key u nm ∧ nm ∉ universeNames
   recLevels_read : LevelsRead index q.after recLevels recUniverses
   elim_read : if onlyProp then q.after.level (index elim) = some .zero
     else ∃ u, recUniverses.head? = some u ∧ q.after.level (index elim) = some (.param u)
@@ -58,27 +63,31 @@ structure BlockSyntaxCore (h : Cut H) (q : RecordView H) (np : Nat) (types : Lis
   primaryNames : List Lean.Name
   primaryNames_dec : List.Forall₂ (NameDenotes index q.before.key) (types.map (·.sig.name)) primaryNames
   lsB : List RawUniv
-  lsB_dec : ∃ names : List Lean.Name, List.Forall₂ (NameDenotes index q.before.key) universes names ∧
-    lsB = names.map .param
-  seeds : List DiscoverWorkItem
-  seeds_dec : List.Forall₂ (fun (t : SubmittedFormer H) (item : DiscoverWorkItem) =>
-    List.Forall₂ (fun (c : SubmittedCtor H) body => ∃ r, RawExprTreeDenotes index q.before c.sig.ty r ∧
-      peelRawPis np r = some body) t.constructors item) types seeds
-  /-- The prior containers, the registry, the private names and the expanded constructor bodies of
-  every popped work item. -/
-  containers : Lean.Name → Option PriorContainerSpec
-  registry : List DiscoverAuxEntry
+  lsB_dec : lsB = universeNames.map .param
+  seeds : List (List (DExpr SessionHead))
+  seeds_dec : List.Forall₂ (fun (t : SubmittedFormer H) (item : List (DExpr SessionHead)) =>
+    List.Forall₂ (fun (c : SubmittedCtor H) body => ∃ d,
+      DExprDenotes index (sessionHead index q.before) q.before c.sig.ty d ∧ d.peelPis np = some body)
+      t.constructors item) types seeds
+  /-- The prior containers, the registry and the expanded constructor bodies of the block's discovery
+  run, and the actual fresh spelling of each private family. -/
+  containers : SessionHead → Option (ContainerAt SessionHead)
+  registry : List (AuxEntryAt SessionHead)
+  outss : List (List (DExpr SessionHead))
+  queueRun : ReplaceQueueAt containers (primaryNames.map .name) SessionHead.priv sessionLitSupport np lsB List.nil
+    seeds outss registry
+  members : outss.length = memberCount types registry
   priv : Nat → Lean.Name
   priv_inj : ∀ a b, a < registry.length → b < registry.length → priv a = priv b → a = b
-  priv_fresh : ∀ a, a < registry.length → priv a ∉ primaryNames ∧ containers (priv a) = none
-  outss : List (List RawExpr)
-  queueRun : ReplaceQueueRun containers primaryNames np priv lsB List.nil seeds outss registry
-  members : outss.length = memberCount types registry
+  priv_fresh : ∀ a, a < registry.length → priv a ∉ primaryNames ∧ atName (h.named index) (priv a) = none
 
 namespace BlockSyntaxCore
 
 variable {index} {h : Cut H} {q : RecordView H} {np : Nat} {types : List (SubmittedFormer H)}
   (S : BlockSyntaxCore index h q np types)
+
+/-- The block's discovery run. -/
+def run : DiscoveryAt SessionHead := ⟨S.primaryNames.map .name, S.containers, S.seeds, S.registry, S.outss⟩
 
 /-- The constructor count of an expanded member. -/
 def nctors (j : Fin (memberCount types S.registry)) : Nat :=
@@ -122,7 +131,7 @@ def freeIn [DecidableEq H] (x : H) : BlockRaw H → Bool
 parameter locals and its full index arity. -/
 def ExitAt [DecidableEq H] (decode : H → Option Lean.Name) (memberName : Nat → Lean.Name) (levels : List H)
     (P : List (OpenBinder H)) (arity : Nat → Nat) (Clean : BlockRaw H → Prop) {p : Nat}
-    {r : List DiscoverAuxEntry} : FieldExit H p r → BlockRaw H → Prop
+    {r : List (AuxEntryAt SessionHead)} : FieldExit H p r → BlockRaw H → Prop
   | .ordinary, z => Clean z
   | .recursive t indices, z =>
     let tn := match t with
@@ -131,13 +140,6 @@ def ExitAt [DecidableEq H] (decode : H → Option Lean.Name) (memberName : Nat �
     ∃ n, decode n = some (memberName tn) ∧ spine z = (.const n levels, vars P ++ indices) ∧
       indices.length = arity tn ∧ ∀ i ∈ indices, Clean i
 
-
-/-- Names whose rows support a natural-number literal. -/
-def natLiteralNames : List Lean.Name := [`Nat, `Nat.zero, `Nat.succ]
-
-/-- Names whose rows support a string literal. -/
-def stringLiteralNames : List Lean.Name :=
-  [`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons, `Nat, `Nat.zero, `Nat.succ]
 
 /-- The predecessor row a name handle resolves to at the submission cells. -/
 noncomputable def priorRow (h : Cut H) (C : Cells H) (n : H) : Option (RowView H) :=
@@ -158,9 +160,10 @@ def GadgetSlots (h : Cut H) (C : Cells H) (unary binary : H → Bool) : Prop :=
 /-- An expanded constructor opened at the parameter locals: its literal field binders with their
 written domains and unannotations, and its terminal member spine at the shared levels and the
 parameter variables. -/
-def OpenedCtor [DecidableEq H] (root : BlockRaw H) (P : List (OpenBinder H)) (unary binary : H → Bool)
+def OpenedCtor [DecidableEq H] (root : BlockRaw H) (P params : List (OpenBinder H)) (unary binary : H → Bool)
     (fields : List (OpenBinder H)) (unannotated : List (BlockRaw H)) (ret : BlockRaw H) : Prop :=
-  root = bindRaw false P (bindRaw false fields ret) ∧ unannotated.length = fields.length ∧
+  params.map Prod.fst = P.map Prod.fst ∧
+  root = bindRaw false params (bindRaw false fields ret) ∧ unannotated.length = fields.length ∧
     ∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
       Unannotates unary binary (fields[g]).2 unannotated[g.val]
 
@@ -168,7 +171,7 @@ def OpenedCtor [DecidableEq H] (root : BlockRaw H) (P : List (OpenBinder H)) (un
 independence tests, the exit's validity, and fresh argument locals scoped by the surrounding context. -/
 def FieldWalkAt [DecidableEq H] (h : Cut H) (C : Cells H) (unary binary : H → Bool) (active : List Lean.Name)
     (memberName : Nat → Lean.Name) (levels : List H) (P : List (OpenBinder H)) (arity : Nat → Nat)
-    (earlier : List H) (recIds : List H) {p : Nat} {r : List DiscoverAuxEntry}
+    (earlier : List H) (recIds : List H) {p : Nat} {r : List (AuxEntryAt SessionHead)}
     (dom : BlockRaw H) (args : List (OpenBinder H)) (z : BlockRaw H) (exit : FieldExit H p r) : Prop :=
   let Avoid := fun x => blockMentions (decodeName index C) active natLiteralNames stringLiteralNames x = false
   let Indep := fun x => ∀ y ∈ recIds, freeIn y x = false
@@ -198,9 +201,9 @@ field domains, its return indices, and one induction hypothesis per recursive fi
 whose target, argument domains and indices reopen that field's recursive shape at the generator's
 parameters and preceding fields. -/
 def GenCtorOf [DecidableEq H] (unary binary : H → Bool) (genP : List (OpenBinder H)) (root : BlockRaw H)
-    (memberHead : Nat → Option (BlockRaw H)) {p : Nat} {r : List DiscoverAuxEntry} {k : Nat}
+    (memberHead : Nat → Option (BlockRaw H)) {p : Nat} {r : List (AuxEntryAt SessionHead)} {k : Nat}
     (exits : List (FieldExit H p r)) (shapes : List (Option (BlockRaw H))) (j : Nat) (gc : GenCtor H k) : Prop :=
-  (∃ written ret, root = bindRaw false genP (bindRaw false written ret) ∧
+  (∃ own written ret, own.map Prod.fst = genP.map Prod.fst ∧ root = bindRaw false own (bindRaw false written ret) ∧
     List.Forall₂ (fun w f => w.1 = f.1 ∧ Unannotates unary binary w.2 f.2) written gc.fields ∧
     ∃ hd, memberHead j = some hd ∧ spine ret = (hd, vars genP ++ gc.resultIndices)) ∧
   exits.length = gc.fields.length ∧ shapes.length = gc.fields.length ∧
@@ -226,26 +229,32 @@ def GenSortOf [DecidableEq H] (C : Cells H) (rows : H → Option (RowView H)) (g
     ∃ l, TeleOpens index C rows formerTree (genP ++ s.indices) (.sort l)
 
 /-- An open tree decodes, at the locals `xs` read as the innermost-last bound variables above
-`depth` binders, to a raw tree. -/
-inductive OpenDecodes [DecidableEq H] (C : Cells H) (xs : List H) : Nat → BlockRaw H → RawExpr → Prop where
-  | bound {d i} : OpenDecodes C xs d (.bound i) (.bound i)
-  | free {d x i} : xs.idxOf? x = some i → OpenDecodes C xs d (.free x) (.bound (d + (xs.length - 1 - i)))
-  | sort {d l u} : RawUnivTreeDenotes index C l u → OpenDecodes C xs d (.sort l) (.sort u)
-  | const {d n us nm rus} : NameDenotes index C.key n nm → List.Forall₂ (RawUnivTreeDenotes index C) us rus →
-      OpenDecodes C xs d (.const n us) (.const nm rus)
-  | app {d f a rf ra} : OpenDecodes C xs d f rf → OpenDecodes C xs d a ra →
-      OpenDecodes C xs d (.app f a) (.app rf ra)
-  | lam {d A b rA rb} : OpenDecodes C xs d A rA → OpenDecodes C xs (d + 1) b rb →
-      OpenDecodes C xs d (.lam A b) (.lam rA rb)
-  | pi {d A b rA rb} : OpenDecodes C xs d A rA → OpenDecodes C xs (d + 1) b rb →
-      OpenDecodes C xs d (.pi A b) (.pi rA rb)
-  | letE {d A v b rA rv rb} : OpenDecodes C xs d A rA → OpenDecodes C xs d v rv →
-      OpenDecodes C xs (d + 1) b rb → OpenDecodes C xs d (.letE A v b) (.letE rA rv rb)
-  | proj {d o i x nm rx} : NameDenotes index C.key o nm → OpenDecodes C xs d x rx →
-      OpenDecodes C xs d (.proj o i x) (.proj nm i rx)
-  | natLit {d n} : OpenDecodes C xs d (.natLit n) (.natLit n)
-  | strLit {d t} : OpenDecodes C xs d (.strLit t) (.strLit t)
+`depth` binders, to a decoded tree, reading declaration heads by `hd`. -/
+inductive OpenDecodes [DecidableEq H] (C : Cells H) (hd : H → SessionHead → Prop) (xs : List H) :
+    Nat → BlockRaw H → DExpr SessionHead → Prop where
+  | bound {d i} : OpenDecodes C hd xs d (.bound i) (.bound i)
+  | free {d x i} : xs.idxOf? x = some i → OpenDecodes C hd xs d (.free x) (.bound (d + (xs.length - 1 - i)))
+  | sort {d l u} : RawUnivTreeDenotes index C l u → OpenDecodes C hd xs d (.sort l) (.sort u)
+  | const {d n us x rus} : hd n x → List.Forall₂ (RawUnivTreeDenotes index C) us rus →
+      OpenDecodes C hd xs d (.const n us) (.const x rus)
+  | app {d f a rf ra} : OpenDecodes C hd xs d f rf → OpenDecodes C hd xs d a ra →
+      OpenDecodes C hd xs d (.app f a) (.app rf ra)
+  | lam {d A b rA rb} : OpenDecodes C hd xs d A rA → OpenDecodes C hd xs (d + 1) b rb →
+      OpenDecodes C hd xs d (.lam A b) (.lam rA rb)
+  | pi {d A b rA rb} : OpenDecodes C hd xs d A rA → OpenDecodes C hd xs (d + 1) b rb →
+      OpenDecodes C hd xs d (.pi A b) (.pi rA rb)
+  | letE {d A v b rA rv rb} : OpenDecodes C hd xs d A rA → OpenDecodes C hd xs d v rv →
+      OpenDecodes C hd xs (d + 1) b rb → OpenDecodes C hd xs d (.letE A v b) (.letE rA rv rb)
+  | proj {d o i x y rx} : hd o y → OpenDecodes C hd xs d x rx →
+      OpenDecodes C hd xs d (.proj o i x) (.proj y i rx)
+  | natLit {d n} : OpenDecodes C hd xs d (.natLit n) (.natLit n)
+  | strLit {d t} : OpenDecodes C hd xs d (.strLit t) (.strLit t)
 
+/-- The head of a name slot of the block's arena: the private family of an allocation ordinal below
+`nAux` when its name is that ordinal's fresh spelling, and otherwise its structural name. -/
+def sessionPrivHead (C : Cells H) (priv : Nat → Lean.Name) (nAux : Nat) (n : H) (x : SessionHead) : Prop :=
+  ∃ nm, NameDenotes index C.key n nm ∧
+    ((∃ a, a < nAux ∧ priv a = nm ∧ x = .priv a) ∨ ((∀ a, a < nAux → priv a ≠ nm) ∧ x = .name nm))
 
 /-- The public name at a placement among the named rows. -/
 def nameAt (named : List NamedPlacement) (o : Placement) : Option Lean.Name :=
@@ -257,24 +266,35 @@ levels and abstracted parameters over the parameter locals, and as owner that co
 constructor, named by the old constructor with the container's prefix replaced by `priv a`, has as
 template the old constructor at the same levels and parameters, and as label the old constructor.
 Private recursor `privRec a` maps to the public recursor `pubRec a`. Nothing else is mapped. -/
-def RestoreMapsOK [DecidableEq H] (C : Cells H) (named : List NamedPlacement) (P : List (OpenBinder H))
-    (registry : List DiscoverAuxEntry) (priv : Nat → Lean.Name)
+def RestoreMapsOK [DecidableEq H] (C : Cells H) (h : Cut H) (P : List (OpenBinder H))
+    (registry : List (AuxEntryAt SessionHead)) (priv : Nat → Lean.Name)
     (privFam privRec pubRec : Fin registry.length → H)
     (template : H → Option (BlockRaw H)) (recName ownerName ctorLabel : H → Option H) : Prop :=
   let ps := P.map Prod.fst
+  let named := h.named index
+  let hd := sessionPrivHead index C priv registry.length
   (∀ a, decodeName index C (privFam a) = some (priv a.val) ∧
     ∃ t cname ch, template (privFam a) = some t ∧
       nameAt named (registry[a]).key.containerOcc = some cname ∧
-      OpenDecodes index C ps 0 t
-        ((registry[a]).key.abstractedParams.foldl .app (.const cname (registry[a]).key.rawLevels)) ∧
+      OpenDecodes index C hd ps 0 t
+        ((registry[a]).key.abstractedParams.foldl .app (.const (.name cname) (registry[a]).key.rawLevels)) ∧
       ownerName (privFam a) = some ch ∧ decodeName index C ch = some cname) ∧
   (∀ a, recName (privRec a) = some (pubRec a)) ∧
+  (∀ a : Fin registry.length, ∃ pr cname ctors, pr ∈ h.rows index ∧
+    pr.occ = (registry[a]).key.containerOcc ∧ nameAt named (registry[a]).key.containerOcc = some cname ∧
+    (∃ np' ni rec refl nst all res il, pr.row.kind = .former np' ni ctors rec refl nst all res il) ∧
+    ∀ k : Fin ctors.length, ∃ cn n t ch, NameDenotes index pr.cells.key (ctors[k]) cn ∧
+      cname.isPrefixOf cn ∧ decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧
+      template n = some t ∧
+      OpenDecodes index C hd ps 0 t
+        ((registry[a]).key.abstractedParams.foldl .app (.const (.name cn) (registry[a]).key.rawLevels)) ∧
+      ctorLabel n = some ch ∧ decodeName index C ch = some cn) ∧
   (∀ n t, template n = some t → (∃ a, n = privFam a) ∨
     ∃ a : Fin registry.length, ∃ cname cn ch, nameAt named (registry[a]).key.containerOcc = some cname ∧
-      decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧
+      cname.isPrefixOf cn ∧ decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧
       ctorLabel n = some ch ∧ decodeName index C ch = some cn ∧
-      OpenDecodes index C ps 0 t
-        ((registry[a]).key.abstractedParams.foldl .app (.const cn (registry[a]).key.rawLevels))) ∧
+      OpenDecodes index C hd ps 0 t
+        ((registry[a]).key.abstractedParams.foldl .app (.const (.name cn) (registry[a]).key.rawLevels))) ∧
   (∀ n n', recName n = some n' → ∃ a, n = privRec a ∧ n' = pubRec a) ∧
   (∀ n n', ownerName n = some n' → ∃ a, n = privFam a) ∧
   (∀ n n', ctorLabel n = some n' → (template n).isSome ∧ ∀ a, n ≠ privFam a)
@@ -295,11 +315,11 @@ def PrefixRows (q : RecordView H) (np : Nat) (types : List (SubmittedFormer H)) 
     d.kind = .ctor (ctors[i]).1.sig.name np (ctors[i]).2.fields
 
 /-- The constructor count of member `j` in the expanded bodies. -/
-def ctorsOf (outss : List (List RawExpr)) (j : Nat) : Nat := ((outss[j]?).getD List.nil).length
+def ctorsOf (outss : List (List (DExpr SessionHead))) (j : Nat) : Nat := ((outss[j]?).getD List.nil).length
 
 
 /-- The slots of the fields before `g` whose walks end in a recursive exit. -/
-def recIdsBefore {p : Nat} {r : List DiscoverAuxEntry} (fields : List (OpenBinder H))
+def recIdsBefore {p : Nat} {r : List (AuxEntryAt SessionHead)} (fields : List (OpenBinder H))
     (exits : Fin fields.length → FieldExit H p r) (g : Nat) : List H :=
   (List.finRange fields.length).filterMap fun f =>
     if f.val < g then match exits f with
@@ -308,10 +328,16 @@ def recIdsBefore {p : Nat} {r : List DiscoverAuxEntry} (fields : List (OpenBinde
     else none
 
 /-- The member number of an exit target. -/
-def FieldExit.targetNum {p : Nat} {r : List DiscoverAuxEntry} : FieldExit H p r → Option Nat
+def FieldExit.targetNum {p : Nat} {r : List (AuxEntryAt SessionHead)} : FieldExit H p r → Option Nat
   | .ordinary => none
   | .recursive (.inl s) _ => some s.val
   | .recursive (.inr a) _ => some (p + a.val)
+
+/-- The family slot of expanded member `t`: the submitted former name of a primary member, the
+private family slot of an auxiliary one. -/
+def memberSlot {r : Nat} (types : List (SubmittedFormer H)) (privFam : Fin r → H) (t : Nat) : Option H :=
+  if ht : t < types.length then some (types[t]).sig.name
+  else if ha : t - types.length < r then some (privFam ⟨t - types.length, ha⟩) else none
 
 /-- The syntax of a checked inductive block. -/
 structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) (types : List (SubmittedFormer H))
@@ -325,9 +351,19 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   arity_primary : ∀ s : Fin types.length, arity s.val = (types[s]).indices
   /-- Located former types and constructor roots. -/
   former : Fin (memberCount types registry) → Located index q.after
+  former_primary : ∀ s : Fin types.length, (former (Fin.castAdd registry.length s)).1 = (types[s]).sig.ty
   pubRoot : (s : Fin types.length) → Fin (types[s]).constructors.length → Located index q.before
   pubRoot_eq : ∀ s c, (pubRoot s c).1 = ((types[s]).constructors[c]).sig.ty
   expandedRoot : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → Located index q.after
+  /-- An expanded root is the submitted root on an empty registry, and otherwise the FIFO body of its
+  work item reclosed at the parameters. -/
+  expandedRoot_link : ∀ j c,
+    (registry = List.nil → ((types[j.val]?).bind (·.constructors[c.val]?)).map (·.sig.ty) =
+      some (expandedRoot j c).1) ∧
+    (registry ≠ List.nil → ∃ r body,
+      OpenDecodes index q.after (sessionPrivHead index q.after priv registry.length) List.nil 0
+        (expandedRoot j c).2.1 r ∧
+      r.peelPis np = some body ∧ (outss[j.val]?).bind (·[c.val]?) = some body)
   /-- The shared parameter locals and the canonical gadget slots. -/
   P : List (OpenBinder H)
   P_length : P.length = np
@@ -345,7 +381,9 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   fields : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → List (OpenBinder H)
   unannotated : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → List (BlockRaw H)
   ret : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → BlockRaw H
-  opened : ∀ j c, OpenedCtor (expandedRoot j c).2.1 P unary binary (fields j c) (unannotated j c) (ret j c)
+  ctorParams : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → List (OpenBinder H)
+  opened : ∀ j c, OpenedCtor (expandedRoot j c).2.1 P (ctorParams j c) unary binary (fields j c) (unannotated j c)
+    (ret j c)
   /-- The walk of every field, with its argument binders and exit. -/
   exits : (j : Fin (memberCount types registry)) → (c : Fin (ctorsOf outss j.val)) →
     Fin (fields j c).length → FieldExit H types.length registry
@@ -358,6 +396,14 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
     FieldWalkAt index h q.after unary binary active (fun t => active[t]?.getD .anonymous) blockLevels P arity
       (((fields j c).take g.val).map Prod.fst) (recIdsBefore (fields j c) (exits j c) g.val)
       ((fields j c)[g]).2 (args j c g) (tails j c g) (exits j c g)
+  /-- Each terminal spine is the member's family at the shared levels applied to the parameters and
+  its full index arity, every index avoiding the active members and all recursive fields. -/
+  ret_spine : ∀ j c,
+    let active := primaryNames ++ List.ofFn (fun a : Fin registry.length => priv a.val)
+    ∃ n idx, memberSlot types privFam j.val = some n ∧
+      spine (ret j c) = (.const n blockLevels, vars P ++ idx) ∧ idx.length = arity j.val ∧
+      ∀ i ∈ idx, blockMentions (decodeName index q.after) active natLiteralNames stringLiteralNames i = false ∧
+        ∀ y ∈ recIdsBefore (fields j c) (exits j c) (fields j c).length, freeIn y i = false
   /-- The installed metadata of the primary formers. -/
   recursive : Bool
   reflexive : Bool
@@ -375,8 +421,7 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   genSorts : Fin (memberCount types registry) → GenSort H (memberCount types registry)
   genSortsOK : ∀ j,
     let active := primaryNames ++ List.ofFn (fun a : Fin registry.length => priv a.val)
-    let slot := fun t : Nat => if ht : t < types.length then some (types[t]).sig.name
-      else if ha : t - types.length < registry.length then some (privFam ⟨t - types.length, ha⟩) else none
+    let slot := memberSlot types privFam
     GenSortOf index q.after (priorRow index h q.before) genP (former j).2.1 (active[j.val]?.getD .anonymous)
         (genSorts j) ∧
       (genSorts j).ctors.length = ctorsOf outss j.val ∧
@@ -401,8 +446,12 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   recName : H → Option H
   ownerName : H → Option H
   ctorLabel : H → Option H
-  restoreMaps : RestoreMapsOK index q.after (h.named index) P registry priv privFam privRec pubRec template recName
+  restoreMaps : RestoreMapsOK index q.after h P registry priv privFam privRec pubRec template recName
     ownerName ctorLabel
+  privRec_gen : ∀ a : Fin registry.length,
+    privRec a = (genSorts ⟨types.length + a.val, by simp [memberCount]⟩).recName
+  pubRec_row : ∀ a : Fin registry.length,
+    (q.rows[types.length + ctorCount types + types.length + a.val]?).map Prod.fst = some (pubRec a)
   restored : GeneratedPackage H
   restoredEq : RestoreViews registry.isEmpty genP template recName ownerName ctorLabel
     (GenerateViews genP genSorts blockLevels recLevels recUniverses elim kFlag) = some restored
