@@ -494,21 +494,21 @@ private theorem ReadNameFields.decl_frame {rows imported input tag start appende
   | str _ _ _ intern => exact ⟨str_name_decl_frame intern, rfl⟩
   | num _ _ _ intern => exact ⟨num_name_decl_frame intern, rfl⟩
 
-private theorem NameRowReads.decl_frame {imported input reader rows names out tail result}
+theorem NameRowReads.decl_frame {imported input reader rows names out tail result}
     (run : NameRowReads imported input reader rows names out tail result) :
     DeclarationFrame input out ∧ result.declarations = rows.declarations := by
   induction run with
   | nil => exact ⟨⟨rfl, rfl⟩, rfl⟩
   | cons _ fields _ _ ih => exact ⟨fields.decl_frame.trans ih.1, ih.2⟩
 
-private theorem LevelRowReads.decl_frame {imported input reader rows levels out tail result}
+theorem LevelRowReads.decl_frame {imported input reader rows levels out tail result}
     (run : LevelRowReads imported input reader rows levels out tail result) :
     DeclarationFrame input out ∧ result.declarations = rows.declarations := by
   induction run with
   | nil => exact ⟨⟨rfl, rfl⟩, rfl⟩
   | cons _ _ _ _ _ _ ih => exact ih
 
-private theorem TermRowsRead.decl_frame {imports input reader rows needs literals records
+theorem TermRowsRead.decl_frame {imports input reader rows needs literals records
     out tail outRows outNeeds outLiterals}
     (run : TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals) :
     DeclarationFrame input out ∧ outRows.declarations = rows.declarations := by

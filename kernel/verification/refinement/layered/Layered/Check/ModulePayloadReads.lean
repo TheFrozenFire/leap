@@ -268,30 +268,67 @@ private theorem DirectoryMembersAligned.key_count {blocks : List DirectoryBlockR
     have tail := ih (fun b inTail => aligned b (List.mem_cons_of_mem _ inTail))
     simp [count, tail]
 
-private theorem NameRowReads.declarations_unchanged {imported input reader rows names final tail result}
-    (trace : NameRowReads imported input reader rows names final tail result) :
-    result.declarations = rows.declarations := by
-  induction trace with
-  | nil => rfl
-  | cons _ _ _ _ ih => exact ih
+/-- The selected sparse slot is the packed table of the registry entry read
+at that position of the manifest. -/
+theorem ReaderBinds.sparse_slot_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    {slot : Nat} {installed : parse.artifact.InstalledRows}
+    (chosen : call.replay.imported.deref.val[slot]? = some installed) :
+    ∃ (refs : List SparseRef) (dep : SparseRef),
+      reads (readVec 36 readDependency) (remainingBytes call.payload) (refs.map Prod.fst)
+        (remainingBytes call.replay.refsTail) ∧
+      refs[slot]? = some dep ∧ SparseRefAt call.opened arg.index arg.toolchain dep ∧
+      installed = (alloc.sync.Arc.deref dep.2.2).rows := by
+  obtain ⟨refs, read, refsAt, _, registry⟩ := read_references_fields call.replay.readRefs
+  simp only [alloc.vec.Vec.deref, Slice.from_val, call.replay.importedRows, refsAt, List.map_map,
+    List.getElem?_map] at chosen
+  obtain ⟨dep, depAt, same⟩ := Option.map_eq_some_iff.mp chosen
+  exact ⟨refs, dep, read, depAt, registry dep (List.mem_of_getElem? depAt), same.symm⟩
 
-private theorem LevelRowReads.declarations_unchanged {imported input reader rows levels final tail result}
-    (trace : LevelRowReads imported input reader rows levels final tail result) :
-    result.declarations = rows.declarations := by
-  induction trace with
-  | nil => rfl
-  | cons _ _ _ _ _ _ ih => exact ih
+/-- An external name, term or declaration operand uses the table from the same
+sparse slot it read, and the index within that table. -/
+theorem ReaderBinds.dependency_operand_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    {rows : parse.artifact.arena.Rows} {table : parse.artifact.arena.Table}
+    {ref : parse.artifact.wire.Row} {key : U32}
+    (imported : ref.slot ≠ parse.artifact.wire.SELF_SLOT)
+    (resolved : parse.artifact.arena.resolve ref rows call.replay.imported.deref table = ok (.Ok key)) :
+    ∃ (refs : List SparseRef) (dep : SparseRef),
+      reads (readVec 36 readDependency) (remainingBytes call.payload) (refs.map Prod.fst)
+        (remainingBytes call.replay.refsTail) ∧
+      refs[ref.slot.val]? = some dep ∧ SparseRefAt call.opened arg.index arg.toolchain dep ∧
+      (alloc.sync.Arc.deref dep.2.2).rows.get table (UScalar.cast .Usize ref.index) = ok (some key) := by
+  rcases resolve_fields resolved with localRead | sparse
+  · exact (imported localRead.1).elim
+  · obtain ⟨_, installed, installedAt, keyAt⟩ := sparse
+    obtain ⟨refs, dep, read, depAt, registry, named⟩ := call.sparse_slot_at installedAt
+    exact ⟨refs, dep, read, depAt, registry, named ▸ keyAt⟩
 
-private theorem TermRowsRead.declarations_unchanged {imports input reader rows needs literals records
-    output tail outRows outNeeds outLiterals}
-    (trace : TermRowsRead imports input reader rows needs literals records output tail outRows outNeeds outLiterals) :
-    outRows.declarations = rows.declarations := by
-  induction trace with
-  | nil => rfl
-  | cons _ _ _ _ _ _ ih => exact ih
+/-- A universe operand reads the parameter bit together with the level from
+the same position of the selected dependency table. -/
+theorem ReaderBinds.dependency_level_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    {rows : parse.artifact.arena.Rows} {ref : parse.artifact.wire.Row} {key : U32} {param : Bool}
+    (imported : ref.slot ≠ parse.artifact.wire.SELF_SLOT)
+    (resolved : LevelRowAt rows call.replay.imported.deref ref key param) :
+    ∃ (refs : List SparseRef) (dep : SparseRef),
+      reads (readVec 36 readDependency) (remainingBytes call.payload) (refs.map Prod.fst)
+        (remainingBytes call.replay.refsTail) ∧
+      refs[ref.slot.val]? = some dep ∧ SparseRefAt call.opened arg.index arg.toolchain dep ∧
+      (alloc.sync.Arc.deref dep.2.2).rows.level (UScalar.cast .Usize ref.index) = ok (some (key, param)) := by
+  simp only [LevelRowAt, ite_eq_right imported] at resolved
+  obtain ⟨_, installedAt, keyAt⟩ := resolved
+  obtain ⟨refs, dep, read, depAt, registry, named⟩ := call.sparse_slot_at installedAt
+  exact ⟨refs, dep, read, depAt, registry, named ▸ keyAt⟩
 
-/-- Access to a qualified declaration operand uses the registry entry named
-by the actual sparse slot, and that entry's own packed member address. -/
+/-- Access to a qualified declaration operand also reads that entry's own
+packed member address. -/
 theorem ReaderBinds.dependency_member_at {H : Type} {inst : parse.artifact.SectionHasher H}
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
@@ -305,16 +342,9 @@ theorem ReaderBinds.dependency_member_at {H : Type} {inst : parse.artifact.Secti
       refs[ref.slot.val]? = some dep ∧ SparseRefAt call.opened arg.index arg.toolchain dep ∧
       (alloc.sync.Arc.deref dep.2.2).rows.get .Declarations (UScalar.cast .Usize ref.index) = ok (some key) ∧
       (alloc.sync.Arc.deref dep.2.2).rows.address (UScalar.cast .Usize ref.index) = ok (some address) := by
-  rcases resolve_fields resolved with localRead | sparse
-  · exact (imported localRead.1).elim
-  · obtain ⟨_, installed, installedAt, keyAt⟩ := sparse
-    obtain ⟨refs, read, refsAt, _, registry⟩ := read_references_fields call.replay.readRefs
-    simp only [alloc.vec.Vec.deref, Slice.from_val, call.replay.importedRows, refsAt,
-      List.map_map, List.getElem?_map] at installedAt
-    obtain ⟨dep, depAt, same⟩ := Option.map_eq_some_iff.mp installedAt
-    subst installed
-    obtain ⟨addr, addrAt⟩ := packed_address_of_declaration keyAt
-    exact ⟨refs, dep, addr, read, depAt, registry dep (List.mem_of_getElem? depAt), keyAt, addrAt⟩
+  obtain ⟨refs, dep, read, depAt, registry, keyAt⟩ := call.dependency_operand_at imported resolved
+  obtain ⟨address, addressAt⟩ := packed_address_of_declaration keyAt
+  exact ⟨refs, dep, address, read, depAt, registry, keyAt, addressAt⟩
 
 /-- The section part of a qualified address is built from the producing or
 acquiring module's actual name, toolchain and section digest. -/
@@ -337,6 +367,7 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
       PayloadBlocksRead call.replay.imported.deref call.replay.needs.deref call.rows
         call.replay.directory 0#usize 0#usize call.replay.afterTerms call.replay.termsTail
         declarations call.replayed call.replay.finalTail ∧
+      declarations.flatten.map (·.name) = call.rows.declarations.val ∧
       (blocks.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
       ∀ address ordinal member,
         localDirectoryMember sectionId blocks address = some (ordinal, member) →
@@ -367,7 +398,7 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
     rw [← Result.ok_injective initialized]
     rfl
   have tableEmpty : call.replay.tables.declarations.val = [] := by
-    rw [levels.declarations_unchanged, names.declarations_unchanged]
+    rw [levels.decl_frame.2, names.decl_frame.2]
     exact initialEmpty
   obtain ⟨declarations, length, trace⟩ := call.payload_calls
   have groups : call.replay.directory.groups.val = blocks.map (·.group) := columns.1
@@ -377,15 +408,24 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
   have decodedSizes := trace.sizes (by simpa using length) sizesLength
   simp only [show (0#usize).val = 0 from rfl, List.drop_zero, sizes, List.map_map, Function.comp_def] at decodedSizes
   have keyColumn : call.rows.declarations.val = blocks.flatMap (fun b => b.placed.map (·.key)) := by
-    rw [terms.declarations_unchanged, columns.2.2.1, tableEmpty, List.nil_append]
+    rw [terms.decl_frame.2, columns.2.2.1, tableEmpty, List.nil_append]
   have flatCount : declarations.flatten.length = call.rows.declarations.val.length := by
     rw [List.length_flatten, decodedSizes, keyColumn, aligned.key_count]
-  refine ⟨sectionId, blocks, declarations, sectionAt, read, aligned, trace, fresh, ?_⟩
+  have keyOrder : declarations.flatten.map (·.name) = call.rows.declarations.val := by
+    apply List.ext_getElem (by simpa only [List.length_map] using flatCount)
+    intro i inPayload inDirectory
+    have inRows : i < declarations.flatten.length := by simpa only [List.length_map] using inPayload
+    have fits : i < Usize.max := inDirectory.trans_le call.rows.declarations.slice.property
+    have nameAt := trace.key_at (List.getElem?_eq_getElem inRows) (by simpa using fits)
+    simp only [show (0#usize).val = 0 from rfl, Nat.zero_add,
+      List.getElem?_eq_getElem inDirectory] at nameAt
+    simpa only [List.getElem_map] using (Option.some.inj nameAt).symm
+  refine ⟨sectionId, blocks, declarations, sectionAt, read, aligned, trace, keyOrder, fresh, ?_⟩
   intro address ordinal member memberAt
   obtain ⟨key, display, generated, arity, block, _⟩ := columns.localMember memberAt
   rw [tableEmpty, List.length_nil, Nat.zero_add] at key
   have key : call.rows.declarations.val[address.index]? = some member.key := by
-    rw [terms.declarations_unchanged]
+    rw [terms.decl_frame.2]
     exact key
   have within := (List.getElem?_eq_some_iff.mp key).1
   have indexBound : address.index < Usize.max := within.trans_le call.rows.declarations.slice.property

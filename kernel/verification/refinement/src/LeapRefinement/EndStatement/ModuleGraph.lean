@@ -383,6 +383,31 @@ theorem moduleGraph.products {LaterOp : Type → Type} {b : BuildIdentity} {I : 
         simp only [EndEvent.product]
         exact (congrArg EndHostState.products result.2).trans (by rw [preserved])
 
+/-- The product table is exactly the successful commits at their creation
+indices, including products whose producing input has since been dropped. -/
+theorem ModuleExec.products_eq {LaterOp : Type → Type} {b : BuildIdentity} {I : ArtifactInterpretation b}
+    {p : EndPrefix LaterOp} (run : ModuleExec I p) (index : Nat) :
+    p.endState.products index = p[index]?.bind EndEvent.product := by
+  induction run with
+  | nil => rfl
+  | @snoc p ev _ atIndex step ih =>
+    have endAt : (p ++ [ev]).endState = ev.post := by simp [EndPrefix.endState]
+    rw [endAt, moduleGraph.products step.2]
+    by_cases earlier : index < p.length
+    · rw [List.getElem?_append_left earlier]
+      have different : index ≠ ev.index := by omega
+      cases ev.product <;> simp [setHostEntry, different, ih]
+    · have outside := Nat.le_of_not_gt earlier
+      rw [List.getElem?_append_right outside, List.getElem?_singleton]
+      have missing : p[index]? = none := List.getElem?_eq_none_iff.mpr outside
+      have empty : p.endState.products index = none := by simp [ih, missing]
+      by_cases last : index = p.length
+      · subst index
+        cases found : ev.product <;> simp [setHostEntry, atIndex, empty, found]
+      · have different : index ≠ ev.index := by omega
+        have beyond : index - p.length ≠ 0 := by omega
+        cases ev.product <;> simp [setHostEntry, different, beyond, empty]
+
 structure Product {LaterOp : Type → Type} (p : EndPrefix LaterOp) where
   event : Fin p.length
   value : ProductReturn
@@ -392,6 +417,12 @@ structure Acq {LaterOp : Type → Type} (p : EndPrefix LaterOp) where
   event : Fin p.length
   value : AcquisitionReturn
   returned : p[event].acquisition = some value
+
+theorem Product.retained {LaterOp : Type → Type} {b : BuildIdentity} {I : ArtifactInterpretation b}
+    {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p) :
+    p.endState.products w.event = some w.value := by
+  rw [run.products_eq, List.getElem?_eq_getElem w.event.isLt, Option.bind_some]
+  exact w.returned
 
 def Product.before {LaterOp : Type → Type} {p : EndPrefix LaterOp} (w : Product p) :
     Option parse.Input :=
