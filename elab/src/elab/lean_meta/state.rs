@@ -333,8 +333,9 @@ struct IdIndices {
 struct IsolatedMemo(Option<MemoNumbering>);
 
 struct MemoNumbering {
-    /// The caller's `reserved` and `next`, and the writes to its `by_id` and own layer.
-    key: (usize, usize, u64, u64),
+    /// The caller's `reserved` and `next`, the writes to its `by_id` and own layer, and the undone IDs' history its
+    /// epoch counts in.
+    key: (usize, usize, u64, u64, u64),
     /// The undone IDs' epoch it is numbered at.
     epoch: u64,
     /// The numbering, dense from the caller's `reserved`: the isolated contexts' layer under their own.
@@ -413,7 +414,7 @@ impl DeclarationIndices {
             self.memo.0 = None;
             return DeclarationIndices { by_id: self.by_id.clone(), own: layer(self.own.clone(), self.reserved), reserved: self.reserved, next: self.next, memo: Default::default() };
         }
-        let key = (self.reserved, self.next, self.by_id.borrow().writes, self.own.as_ref().map_or(0, |own| own.borrow().writes));
+        let key = (self.reserved, self.next, self.by_id.borrow().writes, self.own.as_ref().map_or(0, |own| own.borrow().writes), undone.history());
         let mut memo = match self.memo.0.take() {
             // A layer an isolated context still holds stays as it is.
             Some(mut memo) if memo.key == key && Rc::strong_count(&memo.layer) == 1 => {
@@ -2602,6 +2603,14 @@ mod isolated_memo_tests {
         let (count, next) = (m.num_mvars() - 2, caller.next);
         caller.reserve(count, next, |i| m.undone_mvar(i));
         new_mvars(&mut m, 2);
+        agree(&mut caller, &m);
+        // The engine's undone IDs replaced by a copy, whose epochs count a history of their own.
+        let copy = m.undone.0.clone();
+        let undo = m.save();
+        new_mvars(&mut m, 2);
+        m.restore(undo);
+        m.undone.0 = copy;
+        new_mvars(&mut m, 1);
         agree(&mut caller, &m);
         // A caller that is itself isolated.
         let mut inner = caller.isolated(m.num_mvars(), m.undone_ids().0);

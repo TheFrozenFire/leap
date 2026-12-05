@@ -1309,17 +1309,40 @@ impl Point {
 pub struct Undone(Vec<(u32, u32)>, UndoneChanges);
 
 /// The changes' lowest IDs by epoch, each lower than those of the later changes kept: a change dominates the earlier
-/// ones whose lowest ID is not below its own.
-#[derive(Clone, Default, Debug)]
+/// ones whose lowest ID is not below its own. `id` names this history: a copy starts one of its own, so an epoch read
+/// from one history is never compared with another's.
+#[derive(Debug)]
 struct UndoneChanges {
+    id: u64,
     epoch: u64,
     lows: Vec<(u64, u32)>,
+}
+
+fn undone_history() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for UndoneChanges {
+    fn default() -> Self {
+        UndoneChanges { id: undone_history(), epoch: 0, lows: Vec::new() }
+    }
+}
+
+impl Clone for UndoneChanges {
+    fn clone(&self) -> Self {
+        UndoneChanges { id: undone_history(), epoch: self.epoch, lows: self.lows.clone() }
+    }
 }
 
 impl Undone {
     /// The epoch of the last change.
     pub fn epoch(&self) -> u64 {
         self.1.epoch
+    }
+    /// The history the epochs count: its own for each copy.
+    pub fn history(&self) -> u64 {
+        self.1.id
     }
     /// The lowest ID whose undone status changed after epoch `epoch` (made anew, undone, brought back): none when none
     /// changed.
