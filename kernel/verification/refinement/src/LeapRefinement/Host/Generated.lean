@@ -500,7 +500,7 @@ def passBudget (lim : limits.Limits) :
   have source : (sourceCall .pass_check_check_declaration_loop lim.cancel >>= fun token =>
       limits.Budget.from { lim with cancel := token }) = limits.Budget.from lim := by
     exact bind_ok lim.cancel (fun (t : limits.CancelToken) => limits.Budget.from { lim with cancel := t })
-  exact source ▸ pass
+  exact ⟨pass.core, source ▸ pass.factors⟩
 
 def checkOneCore :=
   checkOneBody (checkJobBody (validatedBody
