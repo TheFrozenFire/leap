@@ -168,10 +168,10 @@ independence tests, the exit's validity, and fresh argument locals scoped by the
 def FieldWalkAt [DecidableEq H] (h : Cut H) (C : Cells H) (unary binary : H → Bool) (active : List Lean.Name)
     (memberName : Nat → Lean.Name) (levels : List H) (P : List (OpenBinder H)) (arity : Nat → Nat)
     (earlier : List H) (recIds : List H) {p : Nat} {r : List DiscoverAuxEntry}
-    (dom : BlockRaw H) (exit : FieldExit H p r) : Prop :=
+    (dom : BlockRaw H) (args : List (OpenBinder H)) (exit : FieldExit H p r) : Prop :=
   let Avoid := fun x => blockMentions (decodeName index C) active natLiteralNames stringLiteralNames x = false
   let Indep := fun x => ∀ y ∈ recIds, freeIn y x = false
-  ∃ e e' args z, FieldWalk index C (priorRow index h C) Avoid Indep unary binary e dom args e' z ∧
+  ∃ e e' z, FieldWalk index C (priorRow index h C) Avoid Indep unary binary e dom args e' z ∧
     ExitAt (decodeName index C) memberName levels P arity (fun x => Avoid x ∧ Indep x) exit z ∧
     (P.map Prod.fst ++ earlier ++ args.map Prod.fst).Nodup ∧
     BinderScope (P.map Prod.fst ++ earlier) args
@@ -197,11 +197,11 @@ field domains, its return indices, and one induction hypothesis per recursive fi
 whose target, argument domains and indices reopen that field's recursive shape at the generator's
 parameters and preceding fields. -/
 def GenCtorOf [DecidableEq H] (unary binary : H → Bool) (genP : List (OpenBinder H)) (root : BlockRaw H)
-    (memberHead : Nat → BlockRaw H) {p : Nat} {r : List DiscoverAuxEntry} {k : Nat}
+    (memberHead : Nat → Option (BlockRaw H)) {p : Nat} {r : List DiscoverAuxEntry} {k : Nat}
     (exits : List (FieldExit H p r)) (shapes : List (Option (BlockRaw H))) (j : Nat) (gc : GenCtor H k) : Prop :=
   (∃ written ret, root = bindRaw false genP (bindRaw false written ret) ∧
     List.Forall₂ (fun w f => w.1 = f.1 ∧ Unannotates unary binary w.2 f.2) written gc.fields ∧
-    spine ret = (memberHead j, vars genP ++ gc.resultIndices)) ∧
+    ∃ hd, memberHead j = some hd ∧ spine ret = (hd, vars genP ++ gc.resultIndices)) ∧
   exits.length = gc.fields.length ∧ shapes.length = gc.fields.length ∧
   gc.ihs.map (fun ih => ih.field.val) = (List.range gc.fields.length).filter (fun g =>
     match exits[g]? with
@@ -212,8 +212,9 @@ def GenCtorOf [DecidableEq H] (unary binary : H → Bool) (genP : List (OpenBind
       | .inl s => s.val
       | .inr a => p + a.val) ∧
     shapes[ih.field.val]? = some (some shape) ∧
-    openPis shape (vars genP ++ vars (gc.fields.take ih.field.val)) =
-      some (bindRaw false ih.args (apps (memberHead ih.target.val) (vars genP ++ ih.indices)))
+    ∃ hd, memberHead ih.target.val = some hd ∧
+      openPis shape (vars genP ++ vars (gc.fields.take ih.field.val)) =
+        some (bindRaw false ih.args (apps hd (vars genP ++ ih.indices)))
 
 
 /-- A generated sort: the family named by its member, its index binders opened from the former type
@@ -276,5 +277,125 @@ def RestoreMapsOK [DecidableEq H] (C : Cells H) (named : List NamedPlacement) (P
   (∀ n n', recName n = some n' → ∃ a, n = privRec a ∧ n' = pubRec a) ∧
   (∀ n n', ownerName n = some n' → ∃ a, n = privFam a) ∧
   (∀ n n', ctorLabel n = some n' → (template n).isSome ∧ ∀ a, n ≠ privFam a)
+
+
+/-- The installed prefix rows: the formers, then the constructors in family-major order, each with its
+submitted name, universe list and type, the installed kind and false unsafe and partial bits. -/
+def PrefixRows (q : RecordView H) (np : Nat) (types : List (SubmittedFormer H)) (recursive reflexive : Bool)
+    (nested : Nat) (resultLevel : H) (indexLevels : List H) : Prop :=
+  let ctors := types.flatMap fun t => t.constructors.map fun c => (t, c)
+  (∀ s : Fin types.length, ∃ d il, q.rows[s.val]? = some ((types[s]).sig.name, d) ∧
+    d.toSignatureView = (types[s]).sig ∧ d.unsafeFlag = false ∧ d.partialFlag = false ∧
+    indexLevels[s.val]? = some il ∧
+    d.kind = .former np (types[s]).indices ((types[s]).constructors.map (·.sig.name)) recursive reflexive
+      nested (types.map (·.sig.name)) resultLevel il) ∧
+  ∀ i : Fin ctors.length, ∃ d, q.rows[types.length + i.val]? = some ((ctors[i]).2.sig.name, d) ∧
+    d.toSignatureView = (ctors[i]).2.sig ∧ d.unsafeFlag = false ∧ d.partialFlag = false ∧
+    d.kind = .ctor (ctors[i]).1.sig.name np (ctors[i]).2.fields
+
+/-- The constructor count of member `j` in the expanded bodies. -/
+def ctorsOf (outss : List (List RawExpr)) (j : Nat) : Nat := ((outss[j]?).getD List.nil).length
+
+
+/-- The slots of the fields before `g` whose walks end in a recursive exit. -/
+def recIdsBefore {p : Nat} {r : List DiscoverAuxEntry} (fields : List (OpenBinder H))
+    (exits : Fin fields.length → FieldExit H p r) (g : Nat) : List H :=
+  (List.finRange fields.length).filterMap fun f =>
+    if f.val < g then match exits f with
+      | .recursive _ _ => some (fields[f]).1
+      | .ordinary => none
+    else none
+
+/-- The member number of an exit target. -/
+def FieldExit.targetNum {p : Nat} {r : List DiscoverAuxEntry} : FieldExit H p r → Option Nat
+  | .ordinary => none
+  | .recursive (.inl s) _ => some s.val
+  | .recursive (.inr a) _ => some (p + a.val)
+
+/-- The syntax of a checked inductive block. -/
+structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) (types : List (SubmittedFormer H))
+    extends BlockSyntaxCore index h q np types where
+  /-- The private family and recursor slots and the public auxiliary recursor slots. -/
+  privFam : Fin registry.length → H
+  privRec : Fin registry.length → H
+  pubRec : Fin registry.length → H
+  /-- The index arity of each expanded member. -/
+  arity : Nat → Nat
+  arity_primary : ∀ s : Fin types.length, arity s.val = (types[s]).indices
+  /-- Located former types and constructor roots. -/
+  former : Fin (memberCount types registry) → Located index q.after
+  pubRoot : (s : Fin types.length) → Fin (types[s]).constructors.length → Located index q.before
+  pubRoot_eq : ∀ s c, (pubRoot s c).1 = ((types[s]).constructors[c]).sig.ty
+  expandedRoot : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → Located index q.after
+  /-- The shared parameter locals and the canonical gadget slots. -/
+  P : List (OpenBinder H)
+  P_length : P.length = np
+  unary : H → Bool
+  binary : H → Bool
+  gadgets : GadgetSlots index h q.before unary binary
+  /-- Each expanded constructor opened at the parameters: fields, unannotations and terminal spine. -/
+  fields : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → List (OpenBinder H)
+  unannotated : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → List (BlockRaw H)
+  ret : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → BlockRaw H
+  opened : ∀ j c, OpenedCtor (expandedRoot j c).2.1 P unary binary (fields j c) (unannotated j c) (ret j c)
+  /-- The walk of every field, with its argument binders and exit. -/
+  exits : (j : Fin (memberCount types registry)) → (c : Fin (ctorsOf outss j.val)) →
+    Fin (fields j c).length → FieldExit H types.length registry
+  args : (j : Fin (memberCount types registry)) → (c : Fin (ctorsOf outss j.val)) →
+    Fin (fields j c).length → List (OpenBinder H)
+  walks : ∀ j c g,
+    let active := primaryNames ++ List.ofFn (fun a : Fin registry.length => priv a.val)
+    FieldWalkAt index h q.after unary binary active (fun t => active[t]?.getD .anonymous) blockLevels P arity
+      (((fields j c).take g.val).map Prod.fst) (recIdsBefore (fields j c) (exits j c) g.val)
+      ((fields j c)[g]).2 (args j c g) (exits j c g)
+  /-- The installed metadata of the primary formers. -/
+  recursive : Bool
+  reflexive : Bool
+  resultLevel : H
+  indexLevels : List H
+  prefixRows : PrefixRows q np types recursive reflexive registry.length resultLevel indexLevels
+  notRecursive : recursive = false → registry = List.nil ∧ ∀ j c g, exits j c g = .ordinary
+  /-- The k-like test: one expanded member at result level zero with one constructor without fields. -/
+  kFlag_eq : kFlag = true ↔ memberCount types registry = 1 ∧
+    (∃ v, LvlEvalV index q.after resultLevel v ∧ ∀ φ, v φ = 0) ∧
+    ∃ (j : Fin (memberCount types registry)) (c : Fin (ctorsOf outss j.val)),
+      ctorsOf outss j.val = 1 ∧ fields j c = List.nil
+  /-- The generator input, its output restored, and the installed package. -/
+  genP : List (OpenBinder H)
+  genSorts : Fin (memberCount types registry) → GenSort H (memberCount types registry)
+  genSortsOK : ∀ j,
+    let active := primaryNames ++ List.ofFn (fun a : Fin registry.length => priv a.val)
+    let slot := fun t : Nat => if ht : t < types.length then some (types[t]).sig.name
+      else if ha : t - types.length < registry.length then some (privFam ⟨t - types.length, ha⟩) else none
+    GenSortOf index q.after (priorRow index h q.before) genP (former j).2.1 (active[j.val]?.getD .anonymous)
+        (genSorts j) ∧
+      (genSorts j).ctors.length = ctorsOf outss j.val ∧
+      ∀ (c : Fin (ctorsOf outss j.val)) (gc : GenCtor H (memberCount types registry)),
+        (genSorts j).ctors[c.val]? = some gc →
+        GenCtorOf unary binary genP (expandedRoot j c).2.1 (fun t => (slot t).map (.const · blockLevels))
+          (List.ofFn (exits j c))
+          (List.ofFn fun g => match exits j c g with
+            | .recursive t indices => ((FieldExit.recursive t indices).targetNum.bind slot).map fun n =>
+                recShape P ((fields j c).take g.val) (args j c g) (.const n blockLevels) indices
+            | .ordinary => none)
+          j.val gc
+  genWF : GenInputWF genP genSorts (fun j => arity j.val) fun j c g =>
+    if hc : c.val < ctorsOf outss j.val then
+      if hg : g.val < (fields j ⟨c.val, hc⟩).length then
+        match exits j ⟨c.val, hc⟩ ⟨g.val, hg⟩ with
+        | .recursive _ _ => some (args j ⟨c.val, hc⟩ ⟨g.val, hg⟩).length
+        | .ordinary => none
+      else none
+    else none
+  template : H → Option (BlockRaw H)
+  recName : H → Option H
+  ownerName : H → Option H
+  ctorLabel : H → Option H
+  restoreMaps : RestoreMapsOK index q.after (h.named index) P registry priv privFam privRec pubRec template recName
+    ownerName ctorLabel
+  restored : GeneratedPackage H
+  restoredEq : RestoreViews registry.isEmpty genP template recName ownerName ctorLabel
+    (GenerateViews genP genSorts blockLevels recLevels recUniverses elim kFlag) = some restored
+  installed : InstalledPackage index q types.length (ctorCount types) restored
 
 end Leap.SessionTheory
