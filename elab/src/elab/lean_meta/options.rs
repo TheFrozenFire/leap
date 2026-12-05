@@ -607,7 +607,7 @@ mod tests {
             rt.host.set_test_elab(&mut elab);
             let default = elab.m.replace_recursion_depth(RecursionDepth { current: 7, limit: Some(8) });
             let spec = env::State(frame::spec(rt, frame::FrameIn {
-                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
+                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false,
             }).unwrap().into_raw());
             let init = fun(rt, "Leap.FrameSpec.coreContext");
             let out = rt.call_borrowing(init, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
@@ -627,8 +627,8 @@ mod tests {
                 elab.m.dec_rec_depth();
                 Ok(())
             }).unwrap().unwrap();
-            let exhausted = env::State(boundary::core_at_depth(ctx.0, 8));
-            let result = with_core(rt, super::super::boundary::lent_core_context(exhausted.0), core_ref, |elab| elab.m.inc_rec_depth()).unwrap();
+            let exhausted = boundary::core_at_depth(boundary::lent_core_context(ctx.0), 8);
+            let result = with_core(rt, exhausted.borrow(), core_ref, |elab| elab.m.inc_rec_depth()).unwrap();
             assert!(result.is_err());
             assert_eq!(elab.m.recursion_depth().current, 0);
             assert_eq!(elab.m.recursion_depth().limit, None);
