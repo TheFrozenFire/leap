@@ -1801,7 +1801,7 @@ stages, each at its selected store (`generate_inner_calls`), with every certific
 from the generation output's physical invariants and its dependency fields. -/
 theorem inductive_generate_inner_of_front
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
-    {rows : U32 → Option env.Decl} {input recorded input3 inp2 out4 : parse.Input} {kn : nbe.Known}
+    {rows : U32 → Option env.Decl} {input recorded input3 inp2 out4 : parse.Input}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
     {recnames : alloc.vec.Vec U32} {decls : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
     {res : U32} {ils : alloc.vec.Vec U32} {i0 : inductive.Ind}
@@ -1813,7 +1813,6 @@ theorem inductive_generate_inner_of_front
     (ht3 : input3.t = recorded.t) (hck3 : input3.checks = recorded.checks)
     (hxNm3 : ArenaExtends input.env.names input3.env.names)
     (hE3 : EnvOK recorded.t input3.env synthetic.Context.LIVE rows)
-    (hK3 : nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn)
     (cached3 : CachedContextOK input3) (hrst3 : input3.context_reset = false)
     (hsrc3 : input3.context_source = (input3.env.synthetic_installs, input3.views.current, input3.views.generation))
     (hflat3 : input3.env.name_map.flat = none) (hcur3 : input3.views.current = none)
@@ -1843,7 +1842,8 @@ theorem inductive_generate_inner_of_front
       ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes → ArenaExtends ck5.en.t.u.levels out4.t.u.levels →
       ArenaExtends input.env.names out4.env.names → NameTablesOK out4.env →
       nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE →
-      (∀ W', StoreInv W' Ghost.init out4.checks out4.env) →
+      (∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env) →
+      HolderOK out4.t out4.env out4.checks.verdict_known out4.checks.native →
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
       (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) →
       (∀ d ∈ decls.val, RowOK out4.t out4.env d) →
