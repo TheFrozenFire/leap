@@ -19,6 +19,14 @@ open Layered.Check Layered.Builtins
 
 namespace Layered.Check
 
+theorem InputOuterEq.vtf {a b : parse.Input} (o : InputOuterEq a b) :
+    a.views = b.views ∧ a.transaction = b.transaction ∧ a.transaction_failed = b.transaction_failed :=
+  ⟨o.2.2.2.2.1, o.2.2.2.2.2.1, o.2.2.2.2.2.2.1⟩
+
+theorem InputInstallCoreEq.vtf {a b : parse.Input} (h : InputInstallCoreEq a b) :
+    a.views = b.views ∧ a.transaction = b.transaction ∧ a.transaction_failed = b.transaction_failed :=
+  h.2.2.2.2.2.2.vtf
+
 /-! ### 4. Declaration Submission (`parse.Input.install`, `finish_package`, `declare_ok_dispatch`, Quotients & Inductives) -/
 
 private theorem env_name_loop_tables (s : Str) (bytes : Slice U8) :
@@ -516,7 +524,9 @@ theorem input_install_views_frame
                 have hCore20 : InputInstallCoreEq self2 inp := hCore2.trans hCore1
                 cases unint with
                 | true =>
-                  simp only [↓reduceIte] at h
+                  simp only [↓reduceIte, lift, bind_ok] at h
+                  obtain ⟨⟨ctx3, self3⟩, hctx3, h⟩ := bind_eq_ok h
+                  have hF3 := (input_context_frame hctx3).2.2.2.2.1.vtf
                   obtain ⟨⟨r2, e4⟩, _, h⟩ := bind_eq_ok h
                   cases r2 with
                   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -525,10 +535,10 @@ theorem input_install_views_frame
                     cases r3 with
                     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                     | Ok _ =>
-                      obtain ⟨_, _, h⟩ := bind_eq_ok h
+                      simp only [Aeneas.Std.uncurry_apply_pair] at h
                       have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                       rw [← hinp']
-                      exact ⟨hCore20.2.2.2.2.2.2.2.2.1, hCore20.2.2.2.2.2.2.2.2.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.1⟩
+                      exact ⟨hF3.1.trans hCore20.vtf.1, hF3.2.1.trans hCore20.vtf.2.1, hF3.2.2.trans hCore20.vtf.2.2⟩
                 | false =>
                   simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
                   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -548,9 +558,9 @@ theorem input_install_views_frame
                       rw [hds] at h; simp only [↓reduceIte] at h
                       have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                       rw [← hinp']
-                      exact ⟨hF3.1.trans hCore20.2.2.2.2.2.2.2.2.1,
-                        hF3.2.1.trans hCore20.2.2.2.2.2.2.2.2.2.1,
-                        hF3.2.2.trans hCore20.2.2.2.2.2.2.2.2.2.2.1⟩
+                      exact ⟨hF3.1.trans hCore20.vtf.1,
+                        hF3.2.1.trans hCore20.vtf.2.1,
+                        hF3.2.2.trans hCore20.vtf.2.2⟩
                     | false =>
                       rw [hds] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
                       split at h
@@ -562,14 +572,14 @@ theorem input_install_views_frame
                           have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                           rw [← hinp']
                           obtain ⟨_, _, hv4, ht4, htf4, _⟩ := submit_ok hMapErr1 hsub
-                          exact ⟨hv4.trans (hF3.1.trans hCore20.2.2.2.2.2.2.2.2.1),
-                            ht4.trans (hF3.2.1.trans hCore20.2.2.2.2.2.2.2.2.2.1),
-                            htf4.trans (hF3.2.2.trans hCore20.2.2.2.2.2.2.2.2.2.2.1)⟩
+                          exact ⟨hv4.trans (hF3.1.trans hCore20.vtf.1),
+                            ht4.trans (hF3.2.1.trans hCore20.vtf.2.1),
+                            htf4.trans (hF3.2.2.trans hCore20.vtf.2.2)⟩
                       · have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                         rw [← hinp']
-                        exact ⟨hF3.1.trans hCore20.2.2.2.2.2.2.2.2.1,
-                          hF3.2.1.trans hCore20.2.2.2.2.2.2.2.2.2.1,
-                          hF3.2.2.trans hCore20.2.2.2.2.2.2.2.2.2.2.1⟩
+                        exact ⟨hF3.1.trans hCore20.vtf.1,
+                          hF3.2.1.trans hCore20.vtf.2.1,
+                          hF3.2.2.trans hCore20.vtf.2.2⟩
 
 /-- **Full specification of `parse.Input.install` for safe constant declarations**
 (`Axiom`, `Definition`, `Theorem`/`Opaque` with `d.unsafe_ = false ∧ d.partial = false`):
@@ -703,7 +713,7 @@ theorem input_install_safe_ok
                 obtain ⟨⟨r2, self1'⟩, hd2, hs2⟩ := bind_eq_ok hs2
                 change (match r2 with | core.result.Result.Ok _ => _ | core.result.Result.Err _ => _) = _ at hs2
                 have hC1' : InputInstallCoreEq self1' inp :=
-                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
+                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
                 cases r2 with
                 | Err e => dsimp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
                 | Ok _ =>
@@ -817,14 +827,14 @@ theorem input_install_safe_ok
                   obtain ⟨vJobs, hvJobs, hAfter1⟩ := bind_eq_ok hAfter1
                   let d1 : env.Decl := { d with kind := d.kind, identity := idOpt }
                   have hE2 : EnvOK self2.t self2.env self2.context rows := by
-                    rw [hCore20.1, hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hE
+                    rw [hCore20.1, hCore20.2.1, hCore20.2.2.2.2.1]; exact hE
                   have hnt2 : NameTablesOK self2.env := by rw [hCore20.2.1]; exact hnt
-                  have hlive2 : self2.context.live = false := by rw [hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hlive
+                  have hlive2 : self2.context.live = false := by rw [hCore20.2.2.2.2.1]; exact hlive
                   have hknOK2 : KnownOK self2.env self2.context self2.context.known := by
-                    rw [hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hknOK
+                    rw [hCore20.2.1, hCore20.2.2.2.2.1]; exact hknOK
                   have hNoLoc2 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
                       U32.Insts.Leap_kernelStorageStableHash self2.views.«local» = Result.ok 0#usize := by
-                    rw [hCore20.2.2.2.2.2.2.2.2.1]; exact hNoLoc
+                    rw [hCore20.vtf.1]; exact hNoLoc
                   obtain ⟨ht3, he3, hchk3, hjb3, hpd3, hpb3, hst3, hvw3, htr3, htf3,
                     hctxEq3, hlive3, hgenStep3, hknOK3, hknNew3, hE3⟩ :=
                     views_context_ok (self := { self2 with dep_graph := dg }) hnt2 hE2 hlive2 hknOK2 hNoLoc2 hctx3
@@ -884,13 +894,13 @@ theorem input_install_safe_ok
                   have hvJobsVal : vJobs.val = inp.jobs.val ++
                       [{ decl := d1, value := value2, «theorem» := thm, limits := lim, context := inpMid.context }] := by
                     dsimp only [inpMid]
-                    rw [Layered.Nbe.vec_push hvJobs, hjb3, hCore20.2.2.2.2.1, hctxEq3]
+                    rw [Layered.Nbe.vec_push hvJobs, hjb3, hCore20.2.2.2.2.2.2.1, hctxEq3]
                   refine ⟨hNone3, hTyClosed, hValClosed, d1, inpMid, lim,
                     rfl, rfl, rfl, rfl, hSafe.1, hSafe.2,
                     ht3.trans hCore20.1, hchk3.trans hCore20.2.2.1,
-                    hpd3.trans hCore20.2.2.2.2.2.1, hpb3.trans hCore20.2.2.2.2.2.2.1,
-                    hst3.trans hCore20.2.2.2.2.2.2.2.1, hvw3.trans hCore20.2.2.2.2.2.2.2.2.1,
-                    htr3.trans hCore20.2.2.2.2.2.2.2.2.2.1, htf3.trans hCore20.2.2.2.2.2.2.2.2.2.2.1,
+                    hpd3.trans hCore20.2.2.2.2.2.2.2.1, hpb3.trans hCore20.2.2.2.2.2.2.2.2.1,
+                    hst3.trans hCore20.2.2.2.2.2.2.2.2.2.1, hvw3.trans hCore20.vtf.1,
+                    htr3.trans hCore20.vtf.2.1, htf3.trans hCore20.vtf.2.2,
                     hDef3.trans hCore20.2.2.2.1,
                     he4N.trans (congrArg env.Environment.names (he3.trans hCore20.2.1)),
                     he4NM.trans (congrArg env.Environment.name_map (he3.trans hCore20.2.1)),
@@ -900,8 +910,8 @@ theorem input_install_safe_ok
                     by
                       dsimp only [inpMid]
                       rcases hgenStep3 with ⟨hc3, hg3⟩ | ⟨hlt3, hcg3, hres3, heag3, hand3⟩
-                      · exact Or.inl ⟨hc3.trans hCore20.2.2.2.2.2.2.2.2.2.2.2.1, hg3.trans hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1⟩
-                      · refine Or.inr ⟨by rw [← hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hlt3, hcg3, fun text n hres => ?_, ?_, ?_⟩
+                      · exact Or.inl ⟨hc3.trans hCore20.2.2.2.2.1, hg3.trans hCore20.2.2.2.2.2.1⟩
+                      · refine Or.inr ⟨by rw [← hCore20.2.2.2.2.2.1]; exact hlt3, hcg3, fun text n hres => ?_, ?_, ?_⟩
                         · unfold nameGet
                           rw [he4NM]
                           apply hres3 text n
