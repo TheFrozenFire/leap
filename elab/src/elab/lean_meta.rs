@@ -167,7 +167,7 @@ pub struct MetaHost<C: Core> {
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
     /// The Lean terms info tree conversions made of the module's lasting terms (`Store::is_lasting`: stable, without
     /// variables), each holding one reference, for the conversions of later commands.
-    pub(in crate::elab) info_lasting_exprs: FxHashMap<u32, Obj>,
+    pub(in crate::elab) info_lasting_exprs: FxHashMap<u32, Obj<lean_rt::views::Expr>>,
     /// The module's linter step so far (`lean_meta_frontend_linters`): instructions converting its info trees, and
     /// running Lean's linters on them.
     pub(in crate::elab) linter_instructions: [u64; 2],
@@ -6605,9 +6605,9 @@ impl<C: Core> Elab<C> {
 }
 
 /// The scope's `open`s as Lean's `List OpenDecl` (`simple ns except`, `explicit id declName`), the latest first.
-fn open_decls<C: Core>(h: &mut MetaHost<C>) -> O {
+fn open_decls<C: Core>(h: &mut MetaHost<C>) -> Obj<lean_rt::view::List<lean_rt::views::OpenDecl>> {
     let opens = h.elab_held().scope.opens.clone();
-    scopes::open_decls(h, &opens).into_raw()
+    scopes::open_decls(h, &opens)
 }
 
 /// A macro's failure: a trap of the meta layer, or the `Macro.Exception.error ref msg` it throws.

@@ -104,28 +104,17 @@ impl std::fmt::Debug for LeanTree {
 }
 
 /// The owned Lean values of a scoped command context. Its metavariable context is made with the tree it encloses.
-#[derive(Debug)]
+#[derive(Clone)]
 pub struct LeanContext {
-    pub(crate) env: O,
-    pub(crate) options: O,
-    pub(crate) namespace: O,
-    pub(crate) opens: O,
+    pub(crate) env: lean_rt::obj::Obj,
+    pub(crate) options: lean_rt::obj::Obj<lean_rt::views::Options>,
+    pub(crate) namespace: lean_rt::obj::Obj<lean_rt::views::Name>,
+    pub(crate) opens: lean_rt::obj::Obj<lean_rt::view::List<lean_rt::views::OpenDecl>>,
 }
 
-impl Clone for LeanContext {
-    fn clone(&self) -> Self {
-        for object in [self.env, self.options, self.namespace, self.opens] {
-            lean_rt::obj::inc(object);
-        }
-        Self { env: self.env, options: self.options, namespace: self.namespace, opens: self.opens }
-    }
-}
-
-impl Drop for LeanContext {
-    fn drop(&mut self) {
-        for object in [self.env, self.options, self.namespace, self.opens] {
-            dec(object);
-        }
+impl std::fmt::Debug for LeanContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LeanContext({:#x})", self.env.borrow().addr())
     }
 }
 

@@ -748,7 +748,7 @@ fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Option<Ob
 /// An inductive type at the head has no reduction rule. Its arguments are not
 /// inspected by weak-head normalization, so a saved context need not be imported.
 fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
-    if !rt.host.frozen_mctxs.is_frozen(m.sref.get_owned().borrow().mctx().raw()) { return Ok(None); }
+    if !rt.host.frozen_mctxs.is_frozen(m.sref.get_owned().borrow().mctx()) { return Ok(None); }
     if m.cctx.diag() { return Ok(None); }
     let mut head = term;
     while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
@@ -1256,7 +1256,7 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
     if (handles::expr_flags(rt, e.erase())? >> 41) & 3 == 0 {
         return Ok(Obj::pair(mctx.to_owned(), e.to_owned()));
     }
-    let h = if rt.host.frozen_mctxs.is_frozen(mctx.raw()) {
+    let h = if rt.host.frozen_mctxs.is_frozen(mctx) {
         terms::instantiate_frozen_mvars(rt, mctx, e)?
     } else {
         state::sync(rt, mctx.raw())?;
@@ -1298,7 +1298,7 @@ fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::Metavar
     if data & (1 << 32) == 0 {
         return Ok(Obj::pair(mctx.to_owned(), l.to_owned()));
     }
-    let h = if rt.host.frozen_mctxs.is_frozen(mctx.raw()) {
+    let h = if rt.host.frozen_mctxs.is_frozen(mctx) {
         terms::instantiate_frozen_level(rt, mctx, l)?
     } else {
         state::sync(rt, mctx.raw())?;

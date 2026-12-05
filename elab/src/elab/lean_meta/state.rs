@@ -1123,10 +1123,10 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
     for &(i, depth, value) in &ctx.levels {
         let id = super::handles::lmvar_name(&mut rt.host, i);
         let index = rt.host.sync.level_indices.declare(i, &mut lcounter);
-        m = add_level_decl(m, id.borrow().raw(), depth, index);
+        m = add_level_decl(m, id.borrow(), depth, index);
         if let Some(v) = value {
             let value = super::handles::level(&mut rt.host, v);
-            m = assign_field(m, mctx::LASSIGNMENT, id.borrow().raw(), value.into_raw());
+            m = assign_level(m, id.borrow(), value);
         }
     }
     for (i, decl, value, delayed) in &ctx.exprs {
@@ -1137,8 +1137,8 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
         }
         if let Some(v) = value {
             let id = mvar_name(&mut rt.host, *i);
-            let value = expr(&mut rt.host, *v);
-            m = assign_field(m, mctx::EASSIGNMENT, id.borrow().raw(), value.into_raw());
+            let value = super::boundary::lean_expr(&mut rt.host, *v);
+            m = assign_expr(m, id.borrow(), value);
         }
     }
     Ok(with_counters(m, counter, lcounter))
@@ -1458,24 +1458,37 @@ fn insert_map<K, V, S: super::phm::Keys<K, Error = std::convert::Infallible>>(
     super::phm::phm_insert(&mut keys, map, hash, 1, key, value).unwrap()
 }
 
-/// Insert `value` (owned) under `id` (borrowed) in a metavariable declaration or assignment map of `m` (owned).
-pub(super) fn assign_field(m: Obj<lean::MetavarContext>, field: usize, id: O, value: O) -> Obj<lean::MetavarContext> {
+/// Declare `id` (borrowed) in `m` (owned) by `decl`.
+pub(super) fn add_decl_of(m: Obj<lean::MetavarContext>, id: Ref<'_, lean::Name>, decl: Obj<lean::MetavarDecl>) -> Obj<lean::MetavarContext> {
     let mut m = m.into_mut();
-    let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
-    match field {
-        mctx::DECLS => { m.update_decls(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
-        mctx::LASSIGNMENT => { m.update_l_assignment(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
-        mctx::EASSIGNMENT => { m.update_e_assignment(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
-        mctx::DASSIGNMENT => { m.update_d_assignment(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
-        _ => panic!("an assignment field"),
-    }
+    m.update_decls(|map| insert_map(map, IdKeys, id.to_owned(), decl));
+    m.into_obj()
+}
+
+/// Assign universe metavariable `id` (borrowed) in `m` (owned).
+pub(super) fn assign_level(m: Obj<lean::MetavarContext>, id: Ref<'_, lean::Name>, value: Obj<lean::Level>) -> Obj<lean::MetavarContext> {
+    let mut m = m.into_mut();
+    m.update_l_assignment(|map| insert_map(map, IdKeys, id.to_owned(), value));
+    m.into_obj()
+}
+
+/// Assign metavariable `id` (borrowed) in `m` (owned).
+pub(super) fn assign_expr(m: Obj<lean::MetavarContext>, id: Ref<'_, lean::Name>, value: Obj<lean::Expr>) -> Obj<lean::MetavarContext> {
+    let mut m = m.into_mut();
+    m.update_e_assignment(|map| insert_map(map, IdKeys, id.to_owned(), value));
+    m.into_obj()
+}
+
+/// Delay-assign metavariable `id` (borrowed) in `m` (owned).
+pub(super) fn assign_delayed(m: Obj<lean::MetavarContext>, id: Ref<'_, lean::Name>, value: Obj<lean::DelayedMetavarAssignment>) -> Obj<lean::MetavarContext> {
+    let mut m = m.into_mut();
+    m.update_d_assignment(|map| insert_map(map, IdKeys, id.to_owned(), value));
     m.into_obj()
 }
 
 /// Erase the binding of `id` (borrowed) from `field` of `m` (owned).
-pub(super) fn erase_field(m: Obj<lean::MetavarContext>, field: usize, id: O) -> Obj<lean::MetavarContext> {
+pub(super) fn erase_field(m: Obj<lean::MetavarContext>, field: usize, id: Ref<'_, lean::Name>) -> Obj<lean::MetavarContext> {
     let mut m = m.into_mut();
-    let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() };
     let hash = IdKeys.hash(id).unwrap();
     match field {
         mctx::LDECLS => { m.update_l_decls(|map| super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
@@ -1488,19 +1501,16 @@ pub(super) fn erase_field(m: Obj<lean::MetavarContext>, field: usize, id: O) -> 
     m.into_obj()
 }
 
-pub(super) fn add_user_name(m: Obj<lean::MetavarContext>, user_name: O, id: O) -> Obj<lean::MetavarContext> {
+pub(super) fn add_user_name(m: Obj<lean::MetavarContext>, user_name: Obj<lean::Name>, id: Ref<'_, lean::Name>) -> Obj<lean::MetavarContext> {
     let mut m = m.into_mut();
-    let name = unsafe { Obj::from_raw(user_name).cast::<lean::Name>() };
-    let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
-    m.update_user_names(|map| insert_map(map, NameKeys, name, id));
+    m.update_user_names(|map| insert_map(map, NameKeys, user_name, id.to_owned()));
     m.into_obj()
 }
 
-/// Use the user-name table of `source` (borrowed) in `m` (owned).
-pub(super) fn with_user_names(m: Obj<lean::MetavarContext>, source: O) -> Obj<lean::MetavarContext> {
+/// Use the user-name table of `source` in `m` (owned).
+pub(super) fn with_user_names(m: Obj<lean::MetavarContext>, source: Ref<'_, lean::MetavarContext>) -> Obj<lean::MetavarContext> {
     let mut m = m.into_mut();
-    let names = unsafe { Ref::from_raw(source).cast::<lean::MetavarContext>() }.user_names().to_owned();
-    m.set_user_names(names);
+    m.set_user_names(source.user_names().to_owned());
     m.into_obj()
 }
 
@@ -1512,11 +1522,10 @@ pub(super) fn with_depth(m: Obj<lean::MetavarContext>, depth: u32) -> Obj<lean::
 }
 
 /// Insert the level declaration of `id` (borrowed) into `m` (owned) at its original depth and index.
-pub(super) fn add_level_decl(m: Obj<lean::MetavarContext>, id: O, depth: u32, index: usize) -> Obj<lean::MetavarContext> {
+pub(super) fn add_level_decl(m: Obj<lean::MetavarContext>, id: Ref<'_, lean::Name>, depth: u32, index: usize) -> Obj<lean::MetavarContext> {
     let mut m = m.into_mut();
     let decl = Obj::ctor(0, [Obj::<lean_rt::view::Nat>::of_u64(depth as u64).erase(), Obj::<lean_rt::view::Nat>::of_u64(index as u64).erase()], 0);
-    let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
-    m.update_l_decls(|map| insert_map(map, IdKeys, id, decl));
+    m.update_l_decls(|map| insert_map(map, IdKeys, id.to_owned(), decl));
     m.into_obj()
 }
 
@@ -1533,28 +1542,23 @@ fn small<T: TryFrom<u64>>(n: Ref<'_, Nat>, message: &str) -> R<T> {
     n.to_machine().ok_or_else(|| Trap(message.into()))
 }
 
-pub(super) fn add_expr_decl(m: Obj<lean::MetavarContext>, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> Obj<lean::MetavarContext> {
-    let mut m = m.into_mut();
-    let name = unsafe { Obj::from_raw(user_name).cast::<lean::Name>() };
-    let anonymous = name.borrow().is_scalar();
-    let for_table = (!anonymous).then(|| name.clone());
-    let decl = unsafe { Obj::from_raw(expr_decl(name.into_raw(), lctx, insts, ty, kind, num_scope_args, depth, index)).cast::<lean::MetavarDecl>() };
-    let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
-    m.update_decls(|map| insert_map(map, IdKeys, id.clone(), decl));
-    if let Some(name) = for_table {
-        m.update_user_names(|map| insert_map(map, NameKeys, name, id));
+/// Declare `id` (borrowed) in `m` (owned) by `decl`, its user name in the user-name table.
+pub(super) fn add_expr_decl(m: Obj<lean::MetavarContext>, id: Ref<'_, lean::Name>, decl: Obj<lean::MetavarDecl>) -> Obj<lean::MetavarContext> {
+    let name = decl.borrow().user_name();
+    let for_table = (!name.is_scalar()).then(|| name.to_owned());
+    let m = add_decl_of(m, id, decl);
+    match for_table {
+        Some(name) => add_user_name(m, name, id),
+        None => m,
     }
-    m.into_obj()
 }
 
-pub(super) fn expr_decl(user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
-    unsafe {
-        // `MetavarDecl`: userName, lctx, type, depth, localInstances, numScopeArgs, index; kind in the scalar area.
-        let decl = alloc_ctor(0, 7, 1);
-        for (i, v) in [user_name, lctx, ty, bx(depth as usize), insts, bx(num_scope_args), bx(index)].into_iter().enumerate() { ctor_set(decl, i, v); }
-        *ctor_scalar(decl, 7, 0) = kind;
-        decl
-    }
+/// `MetavarDecl` of its parts.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn expr_decl(user_name: Obj<lean::Name>, lctx: Obj<lean::LocalContext>, insts: Obj<lean_rt::view::Array<lean::LocalInstance>>,
+    ty: Obj<lean::Expr>, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> Obj<lean::MetavarDecl> {
+    let nat = |n: usize| Obj::<lean_rt::view::Nat>::small(n);
+    Obj::<lean::MetavarDecl>::new(user_name, lctx, ty, nat(depth as usize), insts, kind, nat(num_scope_args), nat(index))
 }
 
 /// Declare the universe metavariables named since the version `v` describes, at indices from the context's universe
@@ -1570,7 +1574,8 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v
             if lmvars.insert(i) {
                 let depth = rt.elab().m.lmvar_depth(i);
                 let index = rt.host.sync.level_indices.declare(i, counter);
-                m = add_level_decl(m, rt.host.hs.lmvar_name[&i], depth, index);
+                let name = super::handles::lmvar_name(&mut rt.host, i);
+                m = add_level_decl(m, name.borrow(), depth, index);
                 written.declared.push((i, depth));
                 lopen.insert(i);
                 check.push(i);
@@ -1581,7 +1586,7 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v
         }
         for i in std::mem::take(&mut check) {
             if let Some(l) = rt.elab().m.lassignment(i) {
-                let name = rt.host.hs.lmvar_name[&i];
+                let name = super::handles::lmvar_name(&mut rt.host, i);
                 let mut todo = vec![l];
                 let mut seen = FxHashSet::default();
                 while let Some(u) = todo.pop() {
@@ -1593,8 +1598,8 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v
                         _ => {}
                     }
                 }
-                let v = super::handles::level(&mut rt.host, l).into_raw();
-                m = assign_field(m, mctx::LASSIGNMENT, name, v);
+                let v = super::handles::level(&mut rt.host, l);
+                m = assign_level(m, name.borrow(), v);
                 written.assigned.push((i, l));
                 lopen.remove(&i);
             }
@@ -1640,26 +1645,14 @@ fn add_delayed<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, 
 }
 
 fn add_delayed_value<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, i: u32, d: &crate::meta::Delayed) -> R<Obj<lean::MetavarContext>> {
-    let f = rt.host.sync.f;
-    let xs: Vec<Obj> = d
-        .fvars
-        .iter()
-        .map(|&x| {
-            let e = rt.elab().m.st().fvar(x);
-            expr(&mut rt.host, e)
-        })
-        .collect();
+    let xs: Vec<_> = d.fvars.iter().map(|&x| {
+        let e = rt.elab().m.st().fvar(x);
+        super::boundary::lean_expr(&mut rt.host, e)
+    }).collect();
     let pending = mvar_name(&mut rt.host, d.pending);
     let name = mvar_name(&mut rt.host, i);
-    let da = Obj::ctor(0, [Obj::array(xs.into_iter()), pending.erase()], 0).into_raw();
-    let beq = call(rt, f.beq_mvar, &[])?;
-    let hash = call(rt, f.hash_mvar, &[])?;
-    let name = super::env::borrowed_argument(rt, f.phm_insert, 5, name.borrow().raw());
-    let m = m.into_mut().try_update_d_assignment(|map| {
-        let map2 = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, map.into_raw() as u64, name, da as u64])?;
-        Ok(unsafe { Obj::from_raw(map2).cast() })
-    })?;
-    Ok(m.into_obj())
+    let da = Obj::<lean::DelayedMetavarAssignment>::new(Obj::array_of(xs.into_iter()), pending);
+    Ok(assign_delayed(m, name.borrow(), da))
 }
 
 /// Add engine metavariable `i`'s declaration to `m` (consumed) at `index`.
@@ -1670,11 +1663,12 @@ fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, i: 
 
 fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, i: u32, d: &crate::meta::MVarDecl, index: usize) -> R<Obj<lean::MetavarContext>> {
     let name = mvar_name(&mut rt.host, i);
-    let un = lean_name(&mut rt.host, d.user_name);
+    let un = super::syntax::lean_name_owned(&mut rt.host, d.user_name);
     let lctx = lean_lctx(rt, d.lctx)?;
     let insts = lean_insts(rt, d.lctx)?;
-    let ty = expr(&mut rt.host, d.ty).into_raw();
-    Ok(add_expr_decl(m, name.borrow().raw(), un, lctx.into_raw(), insts.into_raw(), ty, kind_byte(d.kind) as u8, d.num_scope_args as usize, d.depth, index))
+    let ty = super::boundary::lean_expr(&mut rt.host, d.ty);
+    let decl = expr_decl(un, lctx, insts, ty, kind_byte(d.kind) as u8, d.num_scope_args as usize, d.depth, index);
+    Ok(add_expr_decl(m, name.borrow(), decl))
 }
 
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value, held:
@@ -2352,8 +2346,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
         }
         let v = rt.elab().m.assignment(i).unwrap();
         let name = mvar_name(&mut rt.host, i);
-        let v = expr(&mut rt.host, v).into_raw();
-        m = assign_field(m, mctx::EASSIGNMENT, name.borrow().raw(), v);
+        let v = super::boundary::lean_expr(&mut rt.host, v);
+        m = assign_expr(m, name.borrow(), v);
     }
     let seq = rt.host.sync.versions[top].seq;
     let base = level_maps(m.borrow());
