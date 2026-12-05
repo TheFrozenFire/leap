@@ -70,7 +70,12 @@ def session(work: Path, stderr: Path) -> str | None:
             if m is None:
                 raise RuntimeError(f'the server exited (status {p.wait()}) before {what}')
             if m.get('method') == 'textDocument/publishDiagnostics':
-                diagnostics[(m['params']['uri'], m['params'].get('version'))] = m['params']['diagnostics']
+                # An incremental report adds to the version's diagnostics; another replaces them.
+                key = (m['params']['uri'], m['params'].get('version'))
+                if m['params'].get('isIncremental'):
+                    diagnostics.setdefault(key, []).extend(m['params']['diagnostics'])
+                else:
+                    diagnostics[key] = m['params']['diagnostics']
             if pred(m):
                 return m
 
