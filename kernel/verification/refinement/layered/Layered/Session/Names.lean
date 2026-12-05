@@ -133,8 +133,7 @@ theorem InputCore.strName {inp inp' : parse.Input} {rows : U32 → Option env.De
     (hutf : ∃ str, strToUTF8? part = some str) (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
     InputCore inp' rows k := by
   unfold parse.Input.str_name env.Environment.str_name at h
-  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok,
-    Aeneas.Std.bind_assoc] at h
+  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
   obtain ⟨⟨n', ev'⟩, hs, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact hc.intern (key := .Str pre part) ⟨hpre, hutf⟩ hs
