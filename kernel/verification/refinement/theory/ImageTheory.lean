@@ -6,6 +6,7 @@ public import ImageTheory.Coherence
 public import ImageTheory.CutExt
 public import ImageTheory.ImageBase
 public import ImageTheory.Inverse
+public import ImageTheory.OtherNodes
 public import ImageTheory.Seeds
 public import ImageTheory.Thaw
 public import ImageTheory.Virtual
