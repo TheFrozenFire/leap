@@ -119,4 +119,56 @@ theorem checkpoint_factors
     cases r <;> rfl
   exact eq ▸ (checkpointEquation flush afterFlush i).factors
 
+def dropWaitLoop
+  (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (q : Cursor signature) : Result (Unit × Cursor signature) := do
+  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
+  match o with
+  | none => ok ((), q)
+  | some dispatched =>
+    let (_, rest) ← takeReply (σ := signature) .wait_parse_Input_Insts_CoreOpsDropDrop_drop_loop dispatched.handle q
+    dropWaitLoop iter1 rest
+partial_fixpoint
+
+theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) :
+    Factors (σ := signature) sourceCall (parse.Input.Insts.CoreOpsDropDrop.drop_loop iter) (dropWaitLoop iter) := by
+  generalize he : iter.val = xs
+  induction xs generalizing iter with
+  | nil =>
+    have hn : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (none, iter) := by
+      unfold alloc.vec.into_iter.IteratorIntoIter.next
+      split
+      · rfl
+      · rename_i hd tl hh
+        cases he.symm.trans hh
+    have hs : parse.Input.Insts.CoreOpsDropDrop.drop_loop iter = ok () := by
+      rw [parse.Input.Insts.CoreOpsDropDrop.drop_loop]; simp [hn]
+    have hc : dropWaitLoop iter = liftCore (σ := signature) (ok ()) := by
+      funext q
+      rw [dropWaitLoop]; simp [hn, liftCore]
+    rw [hs, hc]
+    exact .liftCore _
+  | cons d ds ih =>
+    have bound : ds.length ≤ Usize.max := by
+      have h := iter.property
+      rw [he] at h
+      simpa using Nat.le_trans (Nat.le_succ ds.length) h
+    let tail : alloc.vec.into_iter.IntoIter parse.Dispatched := alloc.vec.Vec.from ds bound
+    have hn : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) := by
+      unfold alloc.vec.into_iter.IteratorIntoIter.next
+      split
+      · rename_i hh
+        cases he.symm.trans hh
+      · rename_i hd tl hh
+        obtain ⟨rfl, rfl⟩ := List.cons.inj (he.symm.trans hh)
+        rfl
+    have hs : parse.Input.Insts.CoreOpsDropDrop.drop_loop iter = (parse.checkers.Handle.wait d.handle >>= fun _ => parse.Input.Insts.CoreOpsDropDrop.drop_loop tail) := by
+      rw [parse.Input.Insts.CoreOpsDropDrop.drop_loop]; simp [hn]; rfl
+    have hc : dropWaitLoop iter =
+        bindCore (takeReply (σ := signature) .wait_parse_Input_Insts_CoreOpsDropDrop_drop_loop d.handle) (fun _ => dropWaitLoop tail) := by
+      funext q
+      rw [dropWaitLoop]; simp [hn, bindCore]
+    rw [hs, hc]
+    exact (Factors.takeReply (σ := signature) (call := sourceCall) .wait_parse_Input_Insts_CoreOpsDropDrop_drop_loop d.handle).bind
+      (fun _ => ih tail (by simp [tail, alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]))
+
 end Leap.Host.Generated

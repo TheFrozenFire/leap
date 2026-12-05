@@ -237,6 +237,60 @@ theorem checkpoint_factors
     cases r <;> rfl
   exact eq ▸ (checkpointEquation flush afterFlush i).factors
 
+""".rstrip())
+
+    drop = "parse.Input.Insts.CoreOpsDropDrop.drop_loop"
+    tag, = [tag for tag, target, c in sites if c == drop and target == "parse.checkers.Handle.wait"]
+    head, body = bodies[drop].split(":= do\n", 1)
+    head = head.replace("def " + drop, "def dropWaitLoop").replace(": Result Unit", "(q : Cursor signature) : Result (Unit × Cursor signature)")
+    body = body.replace("ok ()", "ok ((), q)").replace(
+        "let _ ← parse.checkers.Handle.wait dispatched.handle",
+        f"let (_, rest) ← takeReply (σ := signature) .{tag} dispatched.handle q",
+    ).replace(f"{drop} iter1", "dropWaitLoop iter1 rest")
+    print("\n" + head + ":= do\n" + body)
+    print(f"""
+theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) :
+    Factors (σ := signature) sourceCall ({drop} iter) (dropWaitLoop iter) := by
+  generalize he : iter.val = xs
+  induction xs generalizing iter with
+  | nil =>
+    have hn : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (none, iter) := by
+      unfold alloc.vec.into_iter.IteratorIntoIter.next
+      split
+      · rfl
+      · rename_i hd tl hh
+        cases he.symm.trans hh
+    have hs : {drop} iter = ok () := by
+      rw [{drop}]; simp [hn]
+    have hc : dropWaitLoop iter = liftCore (σ := signature) (ok ()) := by
+      funext q
+      rw [dropWaitLoop]; simp [hn, liftCore]
+    rw [hs, hc]
+    exact .liftCore _
+  | cons d ds ih =>
+    have bound : ds.length ≤ Usize.max := by
+      have h := iter.property
+      rw [he] at h
+      simpa using Nat.le_trans (Nat.le_succ ds.length) h
+    let tail : alloc.vec.into_iter.IntoIter parse.Dispatched := alloc.vec.Vec.from ds bound
+    have hn : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) := by
+      unfold alloc.vec.into_iter.IteratorIntoIter.next
+      split
+      · rename_i hh
+        cases he.symm.trans hh
+      · rename_i hd tl hh
+        obtain ⟨rfl, rfl⟩ := List.cons.inj (he.symm.trans hh)
+        rfl
+    have hs : {drop} iter = (parse.checkers.Handle.wait d.handle >>= fun _ => {drop} tail) := by
+      rw [{drop}]; simp [hn]; rfl
+    have hc : dropWaitLoop iter =
+        bindCore (takeReply (σ := signature) .{tag} d.handle) (fun _ => dropWaitLoop tail) := by
+      funext q
+      rw [dropWaitLoop]; simp [hn, bindCore]
+    rw [hs, hc]
+    exact (Factors.takeReply (σ := signature) (call := sourceCall) .{tag} d.handle).bind
+      (fun _ => ih tail (by simp [tail, alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]))
+
 end Leap.Host.Generated""".rstrip())
 
 
