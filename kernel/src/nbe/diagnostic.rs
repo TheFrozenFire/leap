@@ -47,7 +47,7 @@ struct DiagnosticState {
 }
 
 /// Value handles and their immutable binder context, independent of unwind depth.
-pub struct PendingDiagnostic {
+pub(crate) struct PendingDiagnostic {
     pub(super) kind: DiagnosticKind,
     state: DiagnosticState,
     binders: Vec<(DiagnosticState, V, Option<Expr>)>,

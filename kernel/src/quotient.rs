@@ -6,7 +6,7 @@ use crate::{
     parse::*,
     term::*,
 };
-pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
+pub(crate) fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     exactly(v, &["name", "levelParams", "type", "kind"])?;
     let kind = v.field("kind")?.as_str()?;
     let kind = &*kind;
