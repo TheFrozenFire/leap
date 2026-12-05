@@ -914,6 +914,7 @@ fn a_redeclared_universe_name_keeps_its_engine_metavariable() {
         sync_to(rt, declared.borrow()).unwrap();
         let j = rt.host.hs.lmvar_bindings()[&NameKey(name)];
         sync_to(rt, base.borrow()).unwrap();
+        assert_eq!(rt.host.hs.retired_lmvar(name), Some(j), "going back to the base retires the name's binding");
         // The engine goes on making universe metavariables, so a fresh one for the name would not take its index.
         elab.m.new_lmvar();
         let zero = super::super::handles::level(&mut rt.host, crate::level::Level(0)).into_raw();
