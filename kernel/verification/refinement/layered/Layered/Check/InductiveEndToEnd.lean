@@ -6,6 +6,7 @@ import Layered.Check.ParseSoundness
 import Layered.Check.ValidateAllDeps
 import Layered.Check.RecursorRowBind
 import Layered.Check.ShapeRead
+import Layered.Check.GenerateInnerOk
 
 /-!
 # End-to-End Non-Nested Inductive Soundness (`InductiveEndToEnd`)
