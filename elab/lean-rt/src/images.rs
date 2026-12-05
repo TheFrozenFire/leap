@@ -97,6 +97,11 @@ impl Images {
     }
 
     pub fn modules(&self) -> &[Module] { &self.mapped.modules }
+    /// The name of module `i`, an object of its image.
+    pub fn module_name(&self, i: usize) -> Ref<'static, crate::views::Name> {
+        // SAFETY: a mapped image's objects are persistent, and a module's name is a `Name`.
+        unsafe { Ref::from_raw(self.mapped.modules[i].name).cast() }
+    }
 
     /// Changes when another immutable object region is mapped.
     pub fn generation(&self) -> usize { self.mapped.generation.load(Ordering::Acquire) }

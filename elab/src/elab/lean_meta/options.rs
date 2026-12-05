@@ -442,7 +442,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     let env = super::boundary::state_env(csref);
     let engine = env::engine_environment(super::boundary::lent(env));
     if engine {
-        super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
+        super::layers::select_environment(rt, super::env::env_epoch(super::boundary::lent(env)), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         super::take_up_before_native(rt, state)?;
     }
     let opts = lean_rt::calls::core_options(rt, ctx)?.into_raw();
@@ -474,13 +474,13 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     // Lean code inside a term elaborator and a command shares the caller's environment with native work.
     let share_extensions = engine && super::file_build();
     let view = super::enter_caller(rt, state);
-    let result = super::overlay::with(rt, env, |rt| if share_extensions { env::with_caller_extensions(rt, state, run) } else { run(rt) });
+    let result = super::overlay::with(rt, env, |rt| if share_extensions { env::with_caller_extensions(rt, super::boundary::lent_cell(state), run) } else { run(rt) });
     super::leave_caller(rt, view);
     if engine {
         env::adopt_frames_epoch(rt, super::boundary::lent_cell(state));
     }
     if let Some(layer) = layer {
-        super::layers::leave_into(rt, layer, state);
+        super::layers::leave_into(rt, layer, super::boundary::lent_cell(state));
     }
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();

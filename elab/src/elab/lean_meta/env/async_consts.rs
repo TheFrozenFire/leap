@@ -93,9 +93,9 @@ pub(super) fn template_async_consts_map(map: Ref<'_>) -> Obj {
 
 /// Whether the collection of `asyncConstsMap` environment `env` (borrowed) reads is one the engine makes, whose constants
 /// report no extension states (`AsyncConst.exts?`) and are not realized on another branch (`isRealized`).
-pub(super) fn reports_no_states(env: O) -> bool {
-    let level = unsafe { ctor_num_objs(env) == 8 }.then(|| unsafe { ctor_get(ctor_get(env, 3), usize::from(exporting(crate::elab::lean_meta::boundary::lent(env)))) });
-    level.and_then(view_of).is_some_and(|view| view.base.is_null())
+pub(super) fn reports_no_states(env: Ref<'_>) -> bool {
+    let level = (env.num_objs() == 8).then(|| env.field(3).field(usize::from(exporting(env))));
+    level.and_then(|level| view_of(level.raw())).is_some_and(|view| view.base.is_null())
 }
 
 /// Field `i` of the collection view `o` (borrowed; the field is borrowed from it).

@@ -288,7 +288,7 @@ pub(super) fn hashmap_entries<'a, K, V>(m: Ref<'a, lean::HashMapRaw<K, V>>) -> V
 /// `StateStack`, whose first `State` holds it.
 fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, sext: O, env: O) -> R<Option<env::State>> {
     let ext = unsafe { ctor_get(ctor_get(sext, 1), 0) };
-    let Some(ps) = env::built_state(rt, ext, env)? else { return Ok(None) };
+    let Some(ps) = env::built_state(rt, ext, super::boundary::lent(env))? else { return Ok(None) };
     unsafe {
         let stack = ctor_get(ctor_get(ps.0, 1), 0);
         if is_scalar(stack) {

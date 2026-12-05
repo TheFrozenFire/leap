@@ -353,7 +353,7 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, l
     // Their records are in force at once, in the layers that logged them.
     let recs = e.new_entries.split_off(queued);
     e.publish_entries(recs);
-    super::env::added_constants(rt, &names, core_ref);
+    super::env::added_constants(rt, &names, core_ref)?;
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
     let e = rt.elab();
@@ -397,7 +397,7 @@ pub(super) fn enter_elaborator<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) 
 }
 
 fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool) -> R<EnteredMeta<'a>> {
-    let engine = super::layers::prepare_caller(rt, m.csref.raw())?;
+    let engine = super::layers::prepare_caller(rt, m.csref)?;
     let outer = super::enter_caller(rt, m.csref.raw());
     match enter_caller_view(rt, m, exported, outer.clone()) {
         Ok(mut entered) => {
@@ -636,7 +636,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     // The names Lean's implementation would have drawn during the call.
     let (mark, cs_ref, scope, outer_depth) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
     if let Some(records) = old.records {
-        super::layers::leave_into(rt, records, cs_ref);
+        super::layers::leave_into(rt, records, super::boundary::lent_cell(cs_ref))?;
     }
     rt.elab().m.replace_recursion_depth(outer_depth);
     super::messages::leave(rt, scope)?;
@@ -1719,7 +1719,7 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     }
     let roots: Vec<Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
     leave(rt, old, &roots)?;
-    hand_realizations(rt, realized0, t.m.csref);
+    hand_realizations(rt, realized0, t.m.csref)?;
     hand_info_trees(rt, trees0, t.m)?;
     let gl = super::lean_goals(&mut rt.host, &goals);
     drop(goals_ref.swap(rt, gl)?);
@@ -1779,13 +1779,12 @@ fn realization_marks<C: Core>(rt: &mut Rt<H<C>>) -> (usize, usize) {
 /// The constants the native elaborator realized since `marks` (a reserved name it resolved, say) and the memoized
 /// realizations it replayed, in the Lean caller's environment (its `Core.State` in `core_ref`), as Lean's
 /// `realizeConst` adds them there.
-fn hand_realizations<C: Core>(rt: &mut Rt<H<C>>, (consts, replayed): (usize, usize), core_ref: Ref<'_, StRef<lean::CoreState>>) {
-    let core_ref = core_ref.raw();
+fn hand_realizations<C: Core>(rt: &mut Rt<H<C>>, (consts, replayed): (usize, usize), core_ref: Ref<'_, StRef<lean::CoreState>>) -> R<()> {
     let e = rt.elab();
     let added: Vec<crate::name::Name> = e.effects.consts[consts.min(e.effects.consts.len())..].iter().map(|c| c.name).collect();
     let replays: Vec<crate::name::Name> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
-    super::env::added_constants(rt, &added, super::boundary::lent_cell(core_ref));
-    super::env::replayed_constants(rt, &replays, super::boundary::lent_cell(core_ref));
+    super::env::added_constants(rt, &added, core_ref)?;
+    super::env::replayed_constants(rt, &replays, core_ref)
 }
 
 /// Where the native elaborator's info state stood when a Lean caller's elaboration began: its trees, and the holes it
@@ -2173,7 +2172,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     // (`#eval` runs its action after dropping its `_eval`; the engine does not see its constants, `enter_caller`), and
     // the command's epochs descend from that environment's, so that none of them brings it back.
     super::env::select_constants_epoch(rt, super::boundary::lent(env));
-    super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
+    super::layers::select_environment(rt, super::env::env_epoch(super::boundary::lent(env)), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
     let outer_options = super::env::State(super::options::caller(rt)?.into_raw());
@@ -2193,7 +2192,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     let layer = super::layers::enter(rt);
     let r = super::env::with_forwarded_declarations(rt, consts0, |rt| {
         super::overlay::with(rt, env, |rt| {
-            super::env::with_forwarded_extensions(rt, env, |rt| {
+            super::env::with_forwarded_extensions(rt, super::boundary::lent(env), |rt| {
                 super::options::with_native_from(rt, outer_options, opts, |rt| {
                     let el = rt.elab();
                     // In the caller's environment's scope, public when it `isExporting` (`withExporting`).
@@ -2246,7 +2245,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     // that goes back to an earlier environment drops it, as it drops what Lean code adds (`withoutModifyingEnv`, a
     // docstring's examples). Lean code's parser extension takes up the syntax it declared.
     let added: Vec<crate::name::Name> = rt.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
-    let epoch = super::env::forwarded_effects(rt, before, &added, states, s_ref);
+    let epoch = super::env::forwarded_effects(rt, before, &added, states, lent_cell(s_ref))?;
     if let Some(layer) = layer {
         super::env::bind_record_layer_at(rt, layer, epoch);
     }
@@ -2440,7 +2439,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     }
     leave(rt, old, &roots)?;
     hand_info_trees(rt, trees0, t.m)?;
-    hand_realizations(rt, realized0, t.m.csref);
+    hand_realizations(rt, realized0, t.m.csref)?;
     hand_mvar_errors(rt, &errors0, t.tsref)?;
     if !let_recs.is_empty() {
         let registered = hand_let_recs(rt, let_recs, t)?;
@@ -2519,7 +2518,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Ex
     let r = entered_try!(rt, old, r);
     leave(rt, old, r.as_ref().ok().copied().as_slice())?;
     hand_info_trees(rt, trees0, t.m)?;
-    hand_realizations(rt, realized0, t.m.csref);
+    hand_realizations(rt, realized0, t.m.csref)?;
     hand_mvar_errors(rt, &errors0, t.tsref)?;
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
@@ -2775,7 +2774,7 @@ fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Pr
     let before = rt.elab().effects.consts.len();
     let r = entered_try!(rt, old, for_core_state(rt, m.csref, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks, &inlines)))).and_then(|r| r));
     let names: Vec<crate::name::Name> = rt.elab().effects.consts[before..].iter().map(|c| c.name).collect();
-    super::env::added_constants(rt, &names, m.csref);
+    super::env::added_constants(rt, &names, m.csref)?;
     if let Err(e) = engine_err(rt, r) {
         leave(rt, old, &[])?;
         return e;
@@ -2812,7 +2811,7 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
     }));
     let names: Vec<crate::name::Name> = rt.elab().aux_decls[before..].iter().map(|d| d.name).collect();
     decl_ngen_to_core(rt, m.csref)?;
-    super::env::added_constants(rt, &names, m.csref);
+    super::env::added_constants(rt, &names, m.csref)?;
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
@@ -3321,13 +3320,13 @@ lean_rt::prim! {
 /// environment, as Lean's `addDecl` puts it in the environment of the code calling it.
 pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef<lean::CoreState>>, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> R<T> {
     let state = state.raw();
-    let engine = super::layers::prepare_caller(rt, state)?;
+    let engine = super::layers::prepare_caller(rt, super::boundary::lent_cell(state))?;
     let view = super::enter_caller(rt, state);
     let records = engine.then(|| super::layers::enter(rt));
     let outer = rt.host.core_state.replace(Some(state));
     let r = f(rt);
     if let Some(records) = records {
-        super::layers::leave_into(rt, records, state);
+        super::layers::leave_into(rt, records, super::boundary::lent_cell(state))?;
     }
     rt.host.core_state.set(outer);
     super::leave_caller(rt, view);

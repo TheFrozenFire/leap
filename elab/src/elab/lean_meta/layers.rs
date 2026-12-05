@@ -10,7 +10,7 @@ use super::{MetaHost, env};
 use crate::core::Core;
 use crate::record::RecordLayer;
 use lean_rt::interp::{R, Rt, Trap};
-use lean_rt::obj::{O, cell_val, ctor_get};
+use lean_rt::obj::Ref;
 
 type H<C> = MetaHost<C>;
 
@@ -22,12 +22,12 @@ pub(super) struct Entered {
 }
 
 /// Select the record layers of the Lean caller's Core state.
-pub(super) fn prepare_caller<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<bool> {
-    let env = unsafe { ctor_get(*cell_val(state), 0) };
-    if !env::engine_environment(super::boundary::lent(env)) {
+pub(super) fn prepare_caller<C: Core>(rt: &mut Rt<H<C>>, state: env::CoreRef<'_>) -> R<bool> {
+    let (engine, seen) = state.with_value(rt, |st| (env::engine_environment(st.env()), env::env_epoch(st.env())));
+    if !engine {
         return Ok(false);
     }
-    select_environment(rt, env, Selection::Caller(state)).map_err(Trap)?;
+    select_environment(rt, seen, Selection::Caller(state.addr())).map_err(Trap)?;
     Ok(true)
 }
 
@@ -50,22 +50,23 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, entered: Entered) -> Option<Reco
 
 /// Go back to the layers `enter` replaced, the records of the layer entered in the environment of the Lean caller
 /// with the Core state reference `state_ref` from now on.
-pub(super) fn leave_into<C: Core>(rt: &mut Rt<H<C>>, entered: Entered, state_ref: O) {
+pub(super) fn leave_into<C: Core>(rt: &mut Rt<H<C>>, entered: Entered, state: env::CoreRef<'_>) -> R<()> {
     if let Some(layer) = leave(rt, entered) {
-        env::bind_record_layer(rt, layer, state_ref);
+        env::bind_record_layer(rt, layer, state)?;
     }
+    Ok(())
 }
 
 pub(super) enum Selection {
     /// A writable frame is selecting the environment it leaves.
     After(usize),
-    /// A callback can select the records of its own Core state.
-    Caller(O),
+    /// A callback can select the records of its own Core state (its reference's address).
+    Caller(usize),
 }
 
 /// Select the record layers in the scope of `env` (borrowed) using its constants epoch.
-pub(super) fn select_environment<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: Selection) -> Result<(), String> {
-    let layers = env::select_record_layers(rt, super::boundary::lent(env), scope);
+pub(super) fn select_environment<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope: Selection) -> Result<(), String> {
+    let layers = env::select_record_layers(rt, seen, scope);
     if layers.is_empty() {
         return Ok(());
     }

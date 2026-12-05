@@ -69,8 +69,8 @@ pub(super) fn lean_name_owned<C: Core>(h: &mut MetaHost<C>, n: Name) -> Obj<lean
 /// The size of `MetaHost`'s name memos, direct-mapped tables: 4096 entries each.
 pub(super) const NAME_MEMO_BITS: u32 = 12;
 
-/// Intern a borrowed Lean name in the elaborator's name store.
-pub(super) fn native_name_ref<C: Core>(h: &mut MetaHost<C>, name: Ref<lean_rt::views::Name>) -> Name {
+/// Intern a borrowed Lean name in the elaborator's name store: `name` is a `Lean.Name`, at its view's type or erased.
+pub(super) fn native_name_ref<C: Core, T>(h: &mut MetaHost<C>, name: Ref<'_, T>) -> Name {
     native_name(h, name.raw())
 }
 

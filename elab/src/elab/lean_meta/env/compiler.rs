@@ -173,7 +173,7 @@ mod tests {
             let version = set_version(rt, env_exts(env.ref_handle()).unwrap(), ext, next).unwrap();
             let branch = State(unsafe {
                 let kernel = copy_ctor(ctor_get(ctor_get(env.0, 0), 0));
-                dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version);
+                dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version.into_raw());
                 inc(kernel);
                 let checked = completed_task(kernel, rt.tasks.owner_id());
                 let base = copy_ctor(ctor_get(env.0, 0));
@@ -293,7 +293,7 @@ mod tests {
                 let version = set_version(rt, env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap(), envext, next).unwrap();
                 let branch = unsafe {
                     let kernel = copy_ctor(ctor_get(ctor_get(env, 0), 0));
-                    dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version);
+                    dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version.into_raw());
                     inc(kernel);
                     let checked = completed_task(kernel, rt.tasks.owner_id());
                     let base = copy_ctor(ctor_get(env, 0));

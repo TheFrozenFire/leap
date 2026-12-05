@@ -252,7 +252,7 @@ pub struct MetaHost<C: Core> {
     /// The snapshot task of what each realization of the module logged, by the constant it realized, which a request
     /// replaying the memoized realization logs again (`realizeConst`'s `res.snap?`).
     realization_snapshots: FxHashMap<crate::name::Name, Obj>,
-    eval_envs: Vec<O>,
+    eval_envs: Vec<env::State>,
     /// The environments of `eval_envs` the running task began with, held for it.
     eval_envs_held: Vec<Obj>,
     /// The pending synthetic metavariables of Lean's term states.
@@ -374,7 +374,7 @@ struct TaskCalls<C: Core> {
     command_aux: usize,
     branch_view: crate::meta::BranchState,
     adds_native: Option<String>,
-    eval_envs: Vec<O>,
+    eval_envs: Vec<env::State>,
     eval_envs_held: Vec<Obj>,
     term_states: boundary::TermStates,
     unfold_failure: Option<String>,
@@ -402,7 +402,7 @@ impl<C: Core> TaskContext<C> {
     fn fork(rt: &mut Rt<MetaHost<C>>) -> Self {
         let h = &rt.host;
         let el = h.elab_ref();
-        let held: Vec<Obj> = h.eval_envs.iter().map(|&env| unsafe { Ref::from_raw(env) }.to_owned()).collect();
+        let held: Vec<Obj> = h.eval_envs.iter().map(|env| env.clone().into_obj()).collect();
         TaskContext {
             generation: el.reset_generation,
             world: None,
@@ -581,7 +581,7 @@ impl<C: Core> Host for MetaHost<C> {
     /// module's.
     fn resolve(rt: &mut Rt<Self>, f: u32) -> lean_rt::interp::R<bool> {
         let env = match rt.host.eval_envs.last() {
-            Some(&env) => env::State::retain(env),
+            Some(env) => env.clone(),
             // No module is being elaborated (the runtime's initializers).
             None if !rt.host.has_elab() => return Ok(false),
             None => {
@@ -1052,7 +1052,7 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
     let layer = layers::enter(rt);
     let taken_up = rt.elab().take_records(lean_records(&out));
     env::hold_logged(rt, &versions);
-    layers::leave_into(rt, layer, state_ref);
+    layers::leave_into(rt, layer, boundary::lent_cell(state_ref));
     taken_up.map_err(|x| Trap(format!("meta layer: Lean code's records before native work: {x:?}")))
 }
 
@@ -2702,7 +2702,7 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     forget_unseen_constants(rt, epoch0, env)?;
-    layers::select_environment(rt, env, layers::Selection::After(epoch0))
+    layers::select_environment(rt, env::env_epoch(boundary::lent(env)), layers::Selection::After(epoch0))
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's

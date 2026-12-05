@@ -1183,6 +1183,15 @@ impl<H: Host> Rt<H> {
         self.release_owned(self.current(), args);
     }
 
+    /// Argument `i` of the running function's arguments `args`, borrowed while they are, when its declaration passes
+    /// it as an object: what a primitive of positional arguments (a specialization's) reads.
+    pub fn object_arg<'a>(&self, args: &'a [u64], i: usize) -> Option<Ref<'a>> {
+        let h = self.fns[self.current() as usize].head.as_ref()?;
+        let (p, &a) = (h.params.get(i)?, args.get(i)?);
+        // SAFETY: an object argument of the running call, alive while its arguments are.
+        p.ty.is_obj().then(|| unsafe { Ref::from_raw(a as O) })
+    }
+
     /// Release the arguments `args` of function `f` that its declaration takes owned.
     fn release_owned(&self, f: u32, args: &[u64]) {
         if let Some(h) = &self.fns[f as usize].head {
@@ -1252,6 +1261,11 @@ impl<H: Host> Rt<H> {
         } else if self.fns[f as usize].host {
             self.exported_original.entry(f).or_insert(imp);
         }
+    }
+
+    /// Add the persistent IR declaration `d`.
+    pub fn add_ir_decl(&mut self, d: Ref<'static, crate::views::IrDecl>) {
+        self.add_decl(d.raw());
     }
 
     /// Add an IR declaration (a `Lean.IR.Decl` object of a loaded image).

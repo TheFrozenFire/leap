@@ -59,8 +59,8 @@ fn get_fun_induct_in<C: Core>(
         let replays: Vec<_> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
         (principle, added, replays, result.is_ok() && e.m.find(principle).is_some())
     })?;
-    env::added_constants(rt, &added, csref);
-    env::replayed_constants(rt, &replays, csref);
+    env::added_constants(rt, &added, csref)?;
+    env::replayed_constants(rt, &replays, csref)?;
     let result = if success { Obj::some(lean_name_owned(&mut rt.host, principle)) } else { Obj::none() };
     Ok(Obj::<IoResult<Opt<lean::Name>>>::ok(result))
 }

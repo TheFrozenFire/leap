@@ -217,7 +217,7 @@ mod tests {
                 let version = rt.host.exts.push_version(states, 0);
                 unsafe {
                     let kernel = copy_ctor(ctor_get(ctor_get(initial, 0), 0));
-                    dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version);
+                    dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version.into_raw());
                     inc(kernel); inc(kernel);
                     let env = copy_ctor(initial);
                     dec(ctor_get(env, 0)); ctor_set(env, 0, mk(0, &[kernel, kernel], 0));

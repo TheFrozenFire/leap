@@ -175,7 +175,7 @@
                 let name = super::super::syntax::native_name(&mut rt.host, read.borrow().raw());
                 let ty = rt.elab().m.st.prop();
                 rt.elab().m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
-                super::super::env::added_constants(rt, &[name], core_state);
+                super::super::env::added_constants(rt, &[name], crate::elab::lean_meta::boundary::lent_cell(core_state)).unwrap();
                 let next = rt.call_borrowing(f, &args).unwrap() as O;
                 same(expected, next);
                 assert_ne!(ctor_get(previous, 0), ctor_get(next, 0), "a queried constant binding changed");

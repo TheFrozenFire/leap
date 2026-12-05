@@ -94,7 +94,7 @@ lean_rt::prim! {
         let name = native_name_ref(&mut rt.host, lname.borrow());
         let core_env = super::boundary::state_env(csref);
         if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, super::boundary::lent(core_env), name) {
-            super::layers::prepare_caller(rt, csref.raw())?;
+            super::layers::prepare_caller(rt, csref)?;
             super::env::replayed_constants(rt, &made, csref);
             publish_congr_kinds(rt, csref, name)?;
             return Ok(Obj::<IoResult<_>>::ok(Obj::scalar(0)));

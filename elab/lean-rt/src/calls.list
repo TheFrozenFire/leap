@@ -452,3 +452,5 @@ Leap.throwData as throw_data
 _private.Lean.ImportingFlag.0.Lean.importingRef as importing_ref
 _private.Lean.ImportingFlag.0.Lean.runInitializersRef as run_initializers_ref
 Task.get as task_get
+Lean.Kernel.Environment.find? as kernel_environment_find
+Lean.Environment.find? as environment_find

@@ -52,10 +52,10 @@ fn extension_versions_live_with_their_environments_and_release_nested_branches()
     inc(state);
     let mut states = ExtensionStates::default();
     states.insert(0, State(state));
-    let first = exts.push_version(states.clone(), 0);
-    let first_index = exts_version(first).unwrap();
-    let second = exts.push_version(states, 0);
-    let second_index = exts_version(second).unwrap();
+    let first = exts.push_version(states.clone(), 0).into_raw();
+    let first_index = exts_version(crate::elab::lean_meta::boundary::lent(first)).unwrap();
+    let second = exts.push_version(states, 0).into_raw();
+    let second_index = exts_version(crate::elab::lean_meta::boundary::lent(second)).unwrap();
     inc(first);
     dec(first);
     exts.end_declaration();
@@ -66,8 +66,8 @@ fn extension_versions_live_with_their_environments_and_release_nested_branches()
     assert_eq!(exts.versions[second_index - 1][&0].0, state);
     let mut nested = ExtensionStates::default();
     nested.insert(1, State(mk(0, &[second], 0)));
-    let outer = exts.push_version(nested, 0);
-    let outer_index = exts_version(outer).unwrap();
+    let outer = exts.push_version(nested, 0).into_raw();
+    let outer_index = exts_version(crate::elab::lean_meta::boundary::lent(outer)).unwrap();
     exts.collect_versions();
     assert!(!exts.versions[second_index - 1].is_empty());
     dec(outer);
@@ -97,7 +97,7 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         let ext = mk(0, &[bx(7), bx(0), bx(0)], 0);
         let first = mk_string("first"); inc(first);
         let mut states = ExtensionStates::default(); states.insert(7, State(first));
-        let original = rt.host.exts.push_version(states, 0);
+        let original = rt.host.exts.push_version(states, 0).into_raw();
         let next = mk_string("next"); inc(next);
         let unique = rt.call(set, &[bx(0) as u64, ext as u64, original as u64, next as u64]).unwrap() as O;
         assert_eq!(unique, original);
@@ -105,8 +105,8 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         inc(unique);
         let branch = rt.call(set, &[bx(0) as u64, ext as u64, unique as u64, bx(19) as u64]).unwrap() as O;
         assert_ne!(branch, unique);
-        assert_eq!(state(rt, ext, exts_version(super::boundary::lent(unique)).unwrap()).unwrap().0, next);
-        assert_eq!(state(rt, ext, exts_version(super::boundary::lent(branch)).unwrap()).unwrap().0, bx(19));
+        assert_eq!(state(rt, ext, exts_version(crate::elab::lean_meta::boundary::lent(unique)).unwrap()).unwrap().0, next);
+        assert_eq!(state(rt, ext, exts_version(crate::elab::lean_meta::boundary::lent(branch)).unwrap()).unwrap().0, bx(19));
         fn identity(_: &mut Rt<H<Native>>, args: &[u64]) -> R<u64> {
             assert_eq!(unsafe { ref_count(args[0] as O) }, 2);
             Ok(args[0])
@@ -116,7 +116,7 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         let closure = unsafe { alloc_closure(identity_id as usize, 1, 0) };
         let modified = rt.call(modify, &[bx(0) as u64, ext as u64, unique as u64, closure as u64]).unwrap() as O;
         assert_eq!(modified, unique);
-        assert_eq!(state(rt, ext, exts_version(super::boundary::lent(modified)).unwrap()).unwrap().0, next);
+        assert_eq!(state(rt, ext, exts_version(crate::elab::lean_meta::boundary::lent(modified)).unwrap()).unwrap().0, next);
         dec(modified); dec(branch);
         rt.host.exts.collect_versions();
         assert_eq!(unsafe { ref_count(next) }, 1);
@@ -145,7 +145,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
             let init = super::super::fun(rt, attr);
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(ctor_get(attr, 1), 0) };
-            let s = state(rt, ext, exts_version(env_exts(super::boundary::lent(env)).unwrap()).unwrap()).unwrap();
+            let s = state(rt, ext, exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
             let entries = unsafe { ctor_get(s.0, 0) };
             let mut names = vec![local];
             for (position, (src, _)) in srcs.iter().enumerate() {
@@ -252,7 +252,7 @@ fn check_attribute_declarations() {
     assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
     let current = unsafe { ctor_get(*cell_val(state), 0) };
     let name = lean_name(&mut rt.host, theorem);
-    assert_eq!(environment_contains(rt, super::boundary::lent(current), name, false).unwrap(), 1);
+    assert_eq!(environment_contains(rt, crate::elab::lean_meta::boundary::lent(current), name, false).unwrap(), 1);
     dec(state);
     dec(decl);
     rt.host.hs.end_declaration();
@@ -267,8 +267,8 @@ fn declaration_reset_releases_only_dead_extension_versions() {
     let mut first = ExtensionStates::default();
     first.insert(3, State(root));
     let mut exts = Exts::default();
-    let dead = exts.push_version(first.clone(), 0);
-    let live = exts.push_version(first, 0);
+    let dead = exts.push_version(first.clone(), 0).into_raw();
+    let live = exts.push_version(first, 0).into_raw();
     dec(dead);
     exts.end_declaration();
     assert!(exts.versions[0].is_empty());
@@ -278,8 +278,8 @@ fn declaration_reset_releases_only_dead_extension_versions() {
     inc(next);
     let mut branch = exts.versions[1].clone();
     branch.insert(3, State(next));
-    let dead = exts.push_version(branch, 0);
-    let dead_index = exts_version(dead).unwrap();
+    let dead = exts.push_version(branch, 0).into_raw();
+    let dead_index = exts_version(crate::elab::lean_meta::boundary::lent(dead)).unwrap();
     dec(dead);
     exts.end_declaration();
     assert!(exts.versions[dead_index - 1].is_empty());
@@ -293,11 +293,11 @@ fn declaration_reset_releases_only_dead_extension_versions() {
 #[test]
 fn extension_version_slots_are_reused_only_after_the_last_reference_dies() {
     let mut exts = Exts::default();
-    let live = exts.push_version(ExtensionStates::default(), 0);
-    let live_index = exts_version(live).unwrap();
+    let live = exts.push_version(ExtensionStates::default(), 0).into_raw();
+    let live_index = exts_version(crate::elab::lean_meta::boundary::lent(live)).unwrap();
     for _ in 0..1000 {
-        let version = exts.push_version(ExtensionStates::default(), 0);
-        let index = exts_version(version).unwrap();
+        let version = exts.push_version(ExtensionStates::default(), 0).into_raw();
+        let index = exts_version(crate::elab::lean_meta::boundary::lent(version)).unwrap();
         assert_ne!(index, live_index);
         assert_eq!(exts.version_scopes[index - 1], 0);
         inc(version);
@@ -352,7 +352,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
             let init = super::super::fun(rt, attr_name);
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(attr, 1) };
-            let state = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(env_exts(super::boundary::lent(env)).unwrap()).unwrap()).unwrap();
+            let state = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
             let modules = unsafe { ctor_get(state.0, 0) };
             let mut names = vec![local, absent];
             rt.host.exts.extra_owners.insert(NameKey(absent), 0);
@@ -443,12 +443,12 @@ fn ordered_entries_share_only_closed_empty_fields_and_preserve_reader_updates() 
 fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_binding() {
     let mut exts = Exts::default();
     let name = Name(42);
-    let root = State(constants_object(&exts, 0, &exts.added_at));
+    let root = State(constants_object(&exts, 0, &exts.added_at).into_raw());
     let inner_epoch = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
-    let inner = State(constants_object(&exts, inner_epoch, &exts.added_at));
+    let inner = State(constants_object(&exts, inner_epoch, &exts.added_at).into_raw());
     let inner_binding = exts.added_at[&name.0].clone();
     let outer_epoch = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
-    let outer = State(constants_object(&exts, outer_epoch, &exts.added_at));
+    let outer = State(constants_object(&exts, outer_epoch, &exts.added_at).into_raw());
     let outer_binding = exts.added_at.remove(name.0).unwrap();
     assert!(std::rc::Rc::ptr_eq(&inner_binding.retired, &outer_binding.retired));
     let reused = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
@@ -468,13 +468,13 @@ fn an_earlier_modules_branch_binding_is_not_hidden_from_the_next_module() {
     let main = exts.enter_constants_epoch(earlier, 0, &[]);
     let branch = exts.enter_constants_epoch(earlier, 0, &[(name, Some(7))]);
     let end = exts.enter_constants_epoch(earlier, main, &[]);
-    assert!(exts.hidden_at(State(constants_object(&exts, end, &exts.added_at)).0, name));
+    assert!(exts.hidden_at(constants_object(&exts, end, &exts.added_at).borrow(), name));
     assert!(exts.hidden_from(end).get(&name).is_some());
     exts.epochs.begin_module();
     let start = exts.enter_constants_epoch(next, end, &[]);
     let fork = exts.enter_constants_epoch(next, end, &[]);
     for epoch in [start, fork] {
-        assert!(!exts.hidden_at(State(constants_object(&exts, epoch, &exts.added_at)).0, name));
+        assert!(!exts.hidden_at(constants_object(&exts, epoch, &exts.added_at).borrow(), name));
         assert!(exts.hidden_from(epoch).get(&name).is_none());
     }
     assert!(!exts.sees_epoch(fork, start) && exts.sees_epoch(fork, branch));
@@ -485,13 +485,13 @@ fn discarding_realization_aliases_preserves_live_installations() {
     let mut exts = Exts::default();
     let module = Name(2);
     let (native, earlier, speculative) = (Name(10), Name(11), Name(12));
-    let root = State(constants_object(&exts, 0, &exts.added_at));
+    let root = State(constants_object(&exts, 0, &exts.added_at).into_raw());
     let restored = unsafe { &*(external_data(root.0) as *const Constants) };
     let prior = exts.enter_constants_epoch(module, 0, &[(earlier, None)]);
     let fork = exts.enter_constants_epoch_with_ownership(
         module, 0, [(native, false, None), (earlier, false, None), (speculative, true, None)],
     );
-    let branch = State(constants_object(&exts, fork, &exts.added_at));
+    let branch = State(constants_object(&exts, fork, &exts.added_at).into_raw());
     assert!(!exts.hidden_at(branch.ref_handle(), native));
     assert!(exts.hidden_at(root.ref_handle(), native));
     assert!(exts.retract_binding(native.0, prior, restored).is_none());
@@ -519,7 +519,7 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
     let module = Name(2);
     let mut exts = Exts::default();
     // The constants of the environment at each epoch, by epoch.
-    let mut envs = vec![State(constants_object(&exts, 0, &exts.added_at))];
+    let mut envs = vec![State(constants_object(&exts, 0, &exts.added_at).into_raw())];
     for _ in 0..4000 {
         let last = exts.newest_epoch();
         let recent = |below: &mut dyn FnMut(usize) -> usize| match below(4) {
@@ -546,7 +546,7 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
             let names: Vec<Name> = (0..1 + below(3)).map(|_| Name(10 + below(300) as u32)).collect();
             let names: Vec<(Name, Option<u32>)> = names.into_iter().map(|n| (n, None)).collect();
             let epoch = exts.enter_constants_epoch(module, parent, &names);
-            envs.push(State(constants_object(&exts, epoch, &exts.added_at)));
+            envs.push(State(constants_object(&exts, epoch, &exts.added_at).into_raw()));
         }
     }
 }
@@ -750,15 +750,15 @@ fn stage_two_order_is_the_trie_fold() {
 #[test]
 fn constants_extra_overlay_is_persistent_and_retires_on_drop() {
     let exts = Exts::default();
-    let base = State(constants_object(&exts, 0, &exts.added_at));
+    let base = State(constants_object(&exts, 0, &exts.added_at).into_raw());
     let v1 = mk(0, &[], 0);
     let v2 = mk(1, &[], 0);
     let mut map1 = ExtraConsts::default();
     map1.insert(10, std::rc::Rc::new(ExtraConst(v1, exts.retired_objects.clone())));
-    let c1 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map1.clone())));
+    let c1 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map1.clone())).into_raw());
     let mut map2 = map1;
     map2.insert(20, std::rc::Rc::new(ExtraConst(v2, exts.retired_objects.clone())));
-    let c2 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map2)));
+    let c2 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map2)).into_raw());
     assert_eq!(extra_constant(base.ref_handle(), Name(10)), None);
     assert_eq!(extra_constant(c1.ref_handle(), Name(10)), Some(v1));
     assert_eq!(extra_constant(c1.ref_handle(), Name(20)), None);
