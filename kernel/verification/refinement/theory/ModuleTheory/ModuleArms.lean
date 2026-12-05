@@ -250,4 +250,149 @@ theorem home_axiom (inv : Inv fullInd C O Base D)
         rfl, hco⟩
     | there η₀ => exact .inl ⟨η₀, rfl⟩
 
+/-- The home arm of a safe definition (T16 at captures). -/
+theorem home_def (inv : Inv fullInd C O Base D)
+    (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
+      Base D h hh → Base D' h hh')
+    {h : ModuleCut Nat} {q : RecordView Nat} (hh : D.inDom h)
+    (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
+    (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
+    (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
+    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    {dsub : SubmittedDef Nat} (hsafe : q.submittedSafe = true)
+    (hsub : q.submitted = .definition dsub .safe)
+    (ev : ConstEvidenceAt C h ⟨q.epoch, q.eventIdx, 0⟩ (.submittedSignature 0) (.submittedValue 0)
+      dsub.sig (some dsub.value) false)
+    (caps : HomeCaptures fullInd C D h q hh) :
+    ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
+  obtain ⟨rows, cellsLe, shape⟩ := wf.submittedParts
+  have hs : SingleRowShape id q dsub.sig (fun k => ∃ hints, k = .definition dsub.value hints) := by
+    simp only [ModuleRecordShape, RecordShape, hsafe, hsub] at shape; exact shape
+  obtain ⟨r, nm, -, hrn, hrp, hrt, -, ⟨hints, hrk⟩, -, hplaced⟩ := single_row id cellsLe hs
+  obtain ⟨⟨-, wf₀, cat₀, -⟩, sem₀⟩ := inv.«ok» h hh
+  obtain ⟨nd, A, u, read, proj, -, body⟩ := ev.2.2 (D.world h hh) wf₀ cat₀ sem₀
+  obtain ⟨t, readV, projV⟩ := body dsub.value rfl
+  have hA := typedRead_typing_nil id read
+  have ht := typedRead_typing_nil id readV
+  obtain ⟨tree, refs⟩ := caps.installed hsafe .signature (.submittedSignature 0) dsub.sig.ty
+    (by simp [submittedField, hsub])
+  obtain ⟨treeV, refsV⟩ := caps.installed hsafe .value (.submittedValue 0) dsub.value
+    (by simp [submittedField, hsub])
+  obtain ⟨⟨rn, rps, rty⟩, rk, ru, rp, rid⟩ := r
+  obtain ⟨⟨sn, sps, sty⟩, sval, shints⟩ := dsub
+  simp only at hrn hrp hrt hrk
+  subst hrp hrt hrk
+  let W₀ := D.world h hh
+  let occ : Placement := ⟨q.epoch, q.eventIdx, 0⟩
+  let entry : Entry W₀.ζ (.const .def rps.length) := .def A t
+  let W₁ := W₀.snoc entry occ (.const .def rps.length .here) rfl
+  let ext : W₀.E.as ⟶ W₁.E.as := Env.Prefix.step .refl
+  let row : RowView Nat := ⟨⟨rn, rps, rty⟩, .definition sval hints, ru, rp, rid⟩
+  have hr : (⟨nm, occ, row, q.after, q.submittedSafe⟩ : PlacedRow Nat) ∈ (ModuleItem.submitted q).rows id := by
+    change _ ∈ q.placed id
+    rw [hplaced]; exact List.mem_singleton.mpr rfl
+  have hB : BindingsExtendT W₀ W₁ ext ([(occ, RoleCoord.const .def rps.length .here)]) :=
+    snoc_extends W₀ entry occ (.const .def rps.length .here) rfl (home_occ_free cat₀ rows hr)
+  have reflect : ∀ {ι} (η : Head W₀.ζ (.inductive ι)) d₁, W₁.indDecor (η.map ext.sigs) = some d₁ →
+      ∃ d₀, W₀.indDecor η = some d₀ ∧ d₁ = d₀.map ext :=
+    fun η d₁ hd => snoc_reflect W₀ entry occ η d₁ hd
+  have step : StepM fullInd C h q W₀ W₁ := by
+    simp only [StepM, StepRecordAt, hsafe, hsub]
+    exact ⟨nd, A, u, entry, read, hA, fun h => absurd h (by decide), ⟨sval, t, rfl, readV, ht, HEq.rfl⟩,
+      rfl, HEq.rfl, ext, hB⟩
+  have hco : W₁.coord occ = some (.const .def rps.length .here) := by simp [W₁, TWorld.snoc]
+  refine home_snoc_const inv baseMono hh home₀ atHome fresh orgInj₁ rows cells entry
+    (EntryWF.def ⟨u, hA⟩ ht) hplaced hsafe (fun tag h => by cases h) hB step ?_ ?_ ?_
+    (caps.reserved _ _ _ hB step)
+  · intro wf₁
+    obtain ⟨hd, hp⟩ := installed_reads hB reflect
+      (source := capAt id C h occ (.submittedSignature 0))
+      (target := capAt id C (h.push (.submitted q)) occ (.installed .signature)) tree refs read proj
+    obtain ⟨hvd, hvp⟩ := installed_reads hB reflect
+      (source := capAt id C h occ (.submittedValue 0))
+      (target := capAt id C (h.push (.submitted q)) occ (.installed .value)) treeV refsV readV projV
+    unfold RowReadsAt
+    dsimp only
+    exact rowReads_new_def id (d := row) rfl hco hd hp
+      (Defeq.map (Env.Prefix.step (E₁ := W₀.E) (entry := entry) .refl) hA) hvd hvp
+      (Defeq.map (Env.Prefix.step (E₁ := W₀.E) (entry := entry) .refl) ht)
+  · intro a ha
+    obtain ⟨r', hr', -, hk, -⟩ := mem_axiomsOf.mp ha
+    change r' ∈ q.placed id at hr'
+    rw [hplaced, List.mem_singleton] at hr'
+    subst hr'
+    cases hk
+  · intro nl' η
+    cases η with
+    | there η₀ => exact .inl ⟨η₀, rfl⟩
+
+/-- The home arm of a safe opaque or theorem record (T16 at captures). -/
+theorem home_opaque (inv : Inv fullInd C O Base D)
+    (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
+      Base D h hh → Base D' h hh')
+    {h : ModuleCut Nat} {q : RecordView Nat} (hh : D.inDom h)
+    (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
+    (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
+    (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
+    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    {sig : SignatureView Nat} {v : Nat} {isThm : Bool} (hsafe : q.submittedSafe = true)
+    (hshape : SingleRowShape id q sig (· = .opaqueRow))
+    (hdisp : ∀ W₀ W₁, StepConstAt C h ⟨q.epoch, q.eventIdx, 0⟩ (.submittedSignature 0)
+      (.submittedValue 0) sig (some v) isThm .opaque W₀ W₁ → StepM fullInd C h q W₀ W₁)
+    (sigField : submittedField q .signature = some (.submittedSignature 0, sig.ty))
+    (ev : ConstEvidenceAt C h ⟨q.epoch, q.eventIdx, 0⟩ (.submittedSignature 0) (.submittedValue 0)
+      sig (some v) isThm)
+    (caps : HomeCaptures fullInd C D h q hh) :
+    ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
+  obtain ⟨rows, cellsLe, -⟩ := wf.submittedParts
+  obtain ⟨r, nm, -, hrn, hrp, hrt, -, hrk, -, hplaced⟩ := single_row id cellsLe hshape
+  obtain ⟨⟨-, wf₀, cat₀, -⟩, sem₀⟩ := inv.«ok» h hh
+  obtain ⟨nd, A, u, read, proj, thm, body⟩ := ev.2.2 (D.world h hh) wf₀ cat₀ sem₀
+  obtain ⟨t, readV, -⟩ := body v rfl
+  have hA := typedRead_typing_nil id read
+  have ht := typedRead_typing_nil id readV
+  obtain ⟨tree, refs⟩ := caps.installed hsafe .signature (.submittedSignature 0) sig.ty sigField
+  obtain ⟨⟨rn, rps, rty⟩, rk, ru, rp, rid⟩ := r
+  obtain ⟨sn, sps, sty⟩ := sig
+  simp only at hrn hrp hrt hrk
+  subst hrp hrt hrk
+  let W₀ := D.world h hh
+  let occ : Placement := ⟨q.epoch, q.eventIdx, 0⟩
+  let entry : Entry W₀.ζ (.const .opaque rps.length) := .opaque A
+  let W₁ := W₀.snoc entry occ (.const .opaque rps.length .here) rfl
+  let ext : W₀.E.as ⟶ W₁.E.as := Env.Prefix.step .refl
+  let row : RowView Nat := ⟨⟨rn, rps, rty⟩, .opaqueRow, ru, rp, rid⟩
+  have hr : (⟨nm, occ, row, q.after, q.submittedSafe⟩ : PlacedRow Nat) ∈ (ModuleItem.submitted q).rows id := by
+    change _ ∈ q.placed id
+    rw [hplaced]; exact List.mem_singleton.mpr rfl
+  have hB : BindingsExtendT W₀ W₁ ext ([(occ, RoleCoord.const .opaque rps.length .here)]) :=
+    snoc_extends W₀ entry occ (.const .opaque rps.length .here) rfl (home_occ_free cat₀ rows hr)
+  have reflect : ∀ {ι} (η : Head W₀.ζ (.inductive ι)) d₁, W₁.indDecor (η.map ext.sigs) = some d₁ →
+      ∃ d₀, W₀.indDecor η = some d₀ ∧ d₁ = d₀.map ext :=
+    fun η d₁ hd => snoc_reflect W₀ entry occ η d₁ hd
+  have step : StepM fullInd C h q W₀ W₁ :=
+    hdisp _ _ ⟨nd, A, u, entry, read, hA, thm, ⟨HEq.rfl, fun v' hv => by cases hv; exact ⟨t, readV, ht⟩⟩,
+      rfl, HEq.rfl, ext, hB⟩
+  have hco : W₁.coord occ = some (.const .opaque rps.length .here) := by simp [W₁, TWorld.snoc]
+  refine home_snoc_const inv baseMono hh home₀ atHome fresh orgInj₁ rows cells entry
+    (EntryWF.opaque ht ⟨u, hA⟩) hplaced hsafe (fun tag h => by cases h) hB step ?_ ?_ ?_
+    (caps.reserved _ _ _ hB step)
+  · intro wf₁
+    obtain ⟨hd, hp⟩ := installed_reads hB reflect
+      (source := capAt id C h occ (.submittedSignature 0))
+      (target := capAt id C (h.push (.submitted q)) occ (.installed .signature)) tree refs read proj
+    unfold RowReadsAt
+    dsimp only
+    exact rowReads_new_opaque id (d := row) rfl hco hd hp
+      (Defeq.map (Env.Prefix.step (E₁ := W₀.E) (entry := entry) .refl) hA)
+  · intro a ha
+    obtain ⟨r', hr', -, hk, -⟩ := mem_axiomsOf.mp ha
+    change r' ∈ q.placed id at hr'
+    rw [hplaced, List.mem_singleton] at hr'
+    subst hr'
+    cases hk
+  · intro nl' η
+    cases η with
+    | there η₀ => exact .inl ⟨η₀, rfl⟩
+
 end Leap.ModuleTheory
