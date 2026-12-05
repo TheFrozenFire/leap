@@ -47,6 +47,7 @@ Leap.cbvData as cbv_data
 Leap.mkFrameSpec as mk_frame_spec
 Leap.zetaDeltaFVarIds as zeta_delta_fvars
 Leap.exceptionInfo as exception_info
+Leap.messageHasTag as message_has_tag
 Leap.scopeOps as scope_ops
 Lean.scopedEnvExtensionsRef as scoped_exts_ref
 Leap.parserEntriesCommand as parser_entries_command

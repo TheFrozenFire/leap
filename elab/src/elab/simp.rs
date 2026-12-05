@@ -4943,7 +4943,15 @@ impl<C: Core> Elab<C> {
         probe.disch = None;
         let lctx = self.m.lctx();
         let result = run(self, ctx);
-        let forced = result.as_ref().err().is_some_and(|ex| ex.runtime_kind() == Some(crate::meta::RuntimeLimit::RecDepth));
+        // `withLoopChecking`: `e.isMaxRecDepth || e.toMessageData.hasTag (· = `nested.runtime.maxRecDepth)`.
+        let forced = match result.as_ref().err() {
+            Some(ex) if ex.runtime_kind() == Some(crate::meta::RuntimeLimit::RecDepth) => true,
+            Some(ex) => match ex.error_msg() {
+                Some(msg) => self.message_has_tag(msg, "nested.runtime.maxRecDepth")?,
+                None => false,
+            },
+            None => false,
+        };
         if crate::stack::exceeded() || (!forced && (result.is_err() || !self.simp_loop_linter_enabled()?)) {
             return result;
         }

@@ -306,14 +306,15 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
             let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
             Ex::error(crate::meta::ErrMsg::thrown(reference, data, None))
         }
-        // A runtime error (`Exception.isRuntime`), whose limit native code reads from its text.
-        8 => {
+        // A runtime error (`Exception.isMaxRecDepth`, `isMaxHeartbeat`).
+        8 | 9 => {
             let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
             let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
-            let text = text();
-            let limit = if text.contains("maximum recursion depth") { RuntimeLimit::RecDepth } else { RuntimeLimit::Heartbeats };
-            Runtime::limit(limit, crate::meta::ErrMsg::thrown(reference, data, Some(text))).raise()
+            let limit = if k == 8 { RuntimeLimit::RecDepth } else { RuntimeLimit::Heartbeats };
+            Runtime::limit(limit, crate::meta::ErrMsg::thrown(reference, data, Some(text()))).raise()
         }
+        // An interrupt (`Exception.isInterrupt`).
+        10 => Runtime::interrupt(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() }).raise(),
         1 => Ex::postpone(),
         2 => Ex::stuck(),
         3 => Ex::unsupported_syntax(),
@@ -321,10 +322,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
         6 => Ex::abort_tactic(),
         7 => Ex::abort_term(),
         _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
-            None => {
-                let internal = super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() };
-                if internal.is_interrupt() { Runtime::interrupt(internal).raise() } else { Ex::internal(internal) }
-            }
+            None => Ex::internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() }),
             Some(n) => Ex::auto_bound(syntax::native_name_ref(&mut rt.host, n)),
         },
     })

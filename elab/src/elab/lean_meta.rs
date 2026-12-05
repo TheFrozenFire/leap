@@ -1212,11 +1212,6 @@ pub struct InternalException {
     pub(crate) name: String,
 }
 
-impl InternalException {
-    /// Lean's `Exception.isInterrupt` (`exceptionInfo` names `interruptExceptionId` so).
-    pub(crate) fn is_interrupt(&self) -> bool { self.name == "internal exception interrupt" }
-}
-
 impl std::fmt::Debug for InternalException {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.name) }
 }
@@ -5029,6 +5024,20 @@ impl<C: Core> Elab<C> {
     /// The message composed of `parts`.
     pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::msg_data::MsgData>) -> crate::meta::ErrMsg {
         self.msg(crate::meta::msg_data::MsgData::Compose(parts))
+    }
+
+    /// Whether error `msg`'s message has tag `tag` (`MessageData.hasTag`), read in Lean from its structure; a plain
+    /// text has none.
+    pub(crate) fn message_has_tag(&mut self, msg: &crate::meta::ErrMsg, tag: &str) -> crate::meta::R<bool> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(false) };
+        let rt = &mut meta.rt;
+        let has_tag = (|| {
+            let Some(data) = boundary::observed_structure(rt, msg)? else { return Ok(false) };
+            let data = data.data(rt)?.into_obj();
+            let data = data.borrow().downcast::<lean_rt::views::MessageData>().map_err(Trap)?.to_owned();
+            lean_rt::calls::message_has_tag(rt, data, Obj::<lean_rt::views::Name>::of_str(tag))
+        })();
+        has_tag.map_err(crate::meta::Ex::trap)
     }
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
