@@ -376,6 +376,8 @@ def ExactFreshRows (preArenas : CapturedArenas) (fpRel : U32 → U128 → Prop)
           nP.val = blk.params.val ∧
           nM.val = m + N)
 
+/-- Preservation of epoch seed, composed `aboveSeed` prefix arrow, old coordinates, and old
+decorations across a world extension `W₀ → W₁` with prefix arrow `ext : W₀.E.as ⟶ W₁.E.as`,
 uniformly across all read scopes (§3.1 & §3.3). -/
 def BindingsExtend (W₀ W₁ : World) (ext : W₀.E.as ⟶ W₁.E.as)
     (added : List (Occurrence × RoleCoord (ζ := W₁.ζ))) : Prop :=

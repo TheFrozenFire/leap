@@ -70,8 +70,6 @@ def IndBlockDecor.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
   srcFields := fun s c => (d.srcFields s c).map pre.sigs
   onlyProp := d.onlyProp
 
-/-- Preservation of epoch seed, composed `aboveSeed` prefix arrow, old coordinates, and old
-decorations across a world extension `W₀ → W₁` with prefix arrow `ext : W₀.E.as ⟶ W₁.E.as`,
 
 /-! ### §2.3 Let-bearing local telescopes (`LocalTele`), `denoteCoord`, literals, `ExprDenotes` -/
 
@@ -768,5 +766,20 @@ def globalMinorIdx {ι : IndSig} (idx : ι.SortIdx) (c : Fin (ι.allNctors idx))
   match idx with
   | .inl s => (Fin.encodeSigma ι.nctors ⟨s, c⟩).val
   | .inr a => Fin.sum ι.nctors + (Fin.encodeSigma ι.auxNctors ⟨a, c⟩).val
+
+/-- Well-formedness of a `LocalTele` under `E`: at each prefix `A[σ]` is a type and a `let`
+has `v[σ] : A[σ]`, with `σ = Ξ.letSubst` at that prefix (§4.1 line 378). -/
+inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
+    {n m : Nat} → LocalTele ζ ℓ n m → Prop where
+  | nil : LocalTeleWF E .nil
+  | snocVar {n m} {Ξ : LocalTele ζ ℓ n m} {A} {u : Level ℓ} :
+      LocalTeleWF E Ξ →
+      E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst : .sort u →
+      LocalTeleWF E (Ξ.snocVar A)
+  | snocLet {n m} {Ξ : LocalTele ζ ℓ n m} {A v} {u : Level ℓ} :
+      LocalTeleWF E Ξ →
+      E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst : .sort u →
+      E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : A.subst Ξ.letSubst →
+      LocalTeleWF E (Ξ.snocLet A v)
 
 end Leap.EndStatement

@@ -1,3 +1,4 @@
+import SessionTheory.HeadsMap
 import Layered.Check.SigsEmbSyntax
 import Layered.Check.FootprintClosure
 import Layered.Check.ParseSoundness
@@ -531,40 +532,6 @@ end PropProjStable
 
 section BindingBuilders
 
-theorem head_position_lt {ζ : Sigs} {sig : Sig} (η : Head ζ sig) : η.position < ζ.length := by
-  induction η with
-  | here => simp [Head.position, Sigs.length]
-  | there η ih => exact Nat.lt_trans ih (by simp [Sigs.length])
-
-theorem roleCoord_entryIndex_lt {ζ : Sigs} (rc : RoleCoord (ζ := ζ)) :
-    rc.entryIndex < ζ.length := by
-  cases rc <;> exact head_position_lt _
-
-@[simp] theorem roleCoord_entryIndex_map {ζ₀ ζ₁ : Sigs} (p : ζ₀ ⟶ ζ₁) (rc : RoleCoord (ζ := ζ₀)) :
-    (rc.map p).entryIndex = rc.entryIndex := by
-  have hpos : ∀ {sig : Sig} (η : Head ζ₀ sig), (η.map p).position = η.position := by
-    intro sig η
-    induction p with
-    | refl => rfl
-    | step p ih => exact ih
-  cases rc <;> exact hpos _
-
-@[simp] theorem roleCoord_map_refl {ζ : Sigs} (rc : RoleCoord (ζ := ζ)) :
-    rc.map .refl = rc := by
-  cases rc <;> rfl
-
-theorem roleCoord_map_step_inj {ζ : Sigs} {sig : Sig} {rc₁ rc₂ : RoleCoord (ζ := ζ)}
-    (h : rc₁.map (Sigs.Prefix.step (sig := sig) .refl) =
-      rc₂.map (Sigs.Prefix.step (sig := sig) .refl)) : rc₁ = rc₂ := by
-  cases rc₁ <;> cases rc₂ <;> simp [RoleCoord.map, Head.map] at h
-  · obtain ⟨rfl, rfl, h1⟩ := h; cases h1; rfl
-  · obtain ⟨rfl, h1, h2⟩ := h; cases h1; cases h2; rfl
-  · obtain ⟨rfl, h1, h2, h3⟩ := h; cases h1; cases h2; cases h3; rfl
-  · obtain ⟨rfl, h1, h2⟩ := h; cases h1; cases h2; rfl
-  · cases h; rfl
-  · cases h; rfl
-  · cases h; rfl
-  · cases h; rfl
 
 /-- Canonical support lookup derived directly from `(g, W, res)`. -/
 def supportOf (g : GenContextC) (W : World) (res : U32 → Option Occurrence)
@@ -2650,13 +2617,6 @@ private theorem envPrefix_sigs_trans {ζ₀ ζ₁ ζ₂ : Sigs} {E₀ : Env ζ�
   induction p₂ with
   | refl => rfl
   | step p ih => simp only [Env.Prefix.trans, Env.Prefix.sigs, Sigs.Prefix.trans, ih]
-
-private theorem head_map_trans {ζ₀ ζ₁ ζ₂ : Sigs} {sig : Sig}
-    (p₁ : ζ₀ ⟶ ζ₁) (p₂ : ζ₁ ⟶ ζ₂) (η : Head ζ₀ sig) :
-    (η.map p₁).map p₂ = η.map (Sigs.Prefix.trans p₁ p₂) := by
-  induction p₂ with
-  | refl => rfl
-  | step p ih => simp only [Head.map, Sigs.Prefix.trans, ih]
 
 private theorem prefix_toHeadRen_comp {ζ₀ ζ₁ ζ₂ : Sigs} (p₁ : ζ₀ ⟶ ζ₁) (p₂ : ζ₁ ⟶ ζ₂) :
     p₂.toHeadRen.comp p₁.toHeadRen = (Sigs.Prefix.trans p₁ p₂).toHeadRen := by
