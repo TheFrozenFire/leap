@@ -1,5 +1,6 @@
 import Layered.Check.FlushFrames
 import Layered.Check.IntoDecl
+import Layered.Check.QuotientPrimitiveFrame
 
 /-!
 # Declaration submission
@@ -1057,266 +1058,27 @@ theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {k
     simp only [lift, alloc.sync.Arc.new, bind_ok] at hi
     obtain ⟨h1, h2, h3, h4⟩ := env_insert_arc_tables hi
     exact hnt.congr h1 h2 h3 h4
-  unfold quotient.declare at h
-  obtain ⟨r, _, h⟩ := bind_eq_ok h
-  cases r with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-  | Ok _ =>
-    obtain ⟨b, _, h⟩ := bind_eq_ok h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    cases s with
-    | inr p =>
-      have hp := (Prod.mk.inj (Result.ok_injective h)).1
-      have hErr : ∃ e, p.1 = .Err e := by
-        split at hs
-        · cases Result.ok_injective hs
-        · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-          split at hs
-          · cases Result.ok_injective hs
-          · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-            split at hs
-            · cases Result.ok_injective hs
-            · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-              split at hs
-              · cases Result.ok_injective hs
-              · obtain ⟨e, _, hs⟩ := bind_eq_ok hs
-                cases Sum.inr.inj (Result.ok_injective hs); exact ⟨e, rfl⟩
-      obtain ⟨_, he⟩ := hErr; rw [he] at hp; cases hp
-    | inl expected =>
-      obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨input1, display⟩, hdisp, h⟩ := bind_eq_ok h
-      have hDispOT : InputOuterCtxEq input1 inp ∧ DepKeep input1 inp ∧ (NameTablesOK inp.env → NameTablesOK input1.env) := by
-        cases bRoot with
-        | false =>
-          rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hdisp
-          obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hdisp)
-          exact ⟨InputOuterCtxEq.refl _, DepKeep.refl _, id⟩
-        | true =>
-          rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hdisp
-          obtain ⟨⟨d1, inp2⟩, hdn, hdisp⟩ := bind_eq_ok hdisp
-          obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hdisp)
-          exact display_name_outer_tables hdn
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨b2, _, h⟩ := bind_eq_ok h
-      cases b2 with
-      | true =>
-        rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-      | false =>
-        rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
-        obtain ⟨b3, _, h⟩ := bind_eq_ok h
-        obtain ⟨count, _, h⟩ := bind_eq_ok h
-        by_cases hlenc : (alloc.vec.Vec.len d.params != count) = true
-        · rw [ite_eq_left_of_eq_true _ _ (eq_true hlenc)] at h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-        · rw [ite_eq_right_of_eq_false _ _ (eq_false hlenc)] at h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, input2⟩, hpr1, h⟩ := bind_eq_ok h
-          obtain ⟨hPr1O, hPr1D, hPr1NT⟩ := quotient_prerequisite_outer_tables hpr1
-          obtain ⟨⟨_, input3⟩, hpr2, h⟩ := bind_eq_ok h
-          obtain ⟨hPr2O, hPr2D, hPr2NT⟩ := quotient_prerequisite_outer_tables hpr2
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨s2, hs2, h2⟩ := bind_eq_ok h
-          clear h
-          cases s2 with
-          | inr p =>
-            have hp := (Prod.mk.inj (Result.ok_injective h2)).1
-            have hErr : ∃ e0, p.1 = .Err e0 := by
-              split at hs2
-              · obtain ⟨r1, _, hs2⟩ := bind_eq_ok hs2
-                cases r1 with
-                | Err e0 => cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
-                | Ok val =>
-                  obtain ⟨⟨d1, b5⟩, _, hs2⟩ := bind_eq_ok hs2
-                  change (if b5 = true then _ else _) = _ at hs2
-                  split at hs2
-                  · split at hs2
-                    · obtain ⟨e0, _, hs2⟩ := bind_eq_ok hs2
-                      cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
-                    · split at hs2
-                      · obtain ⟨e0, _, hs2⟩ := bind_eq_ok hs2
-                        cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
-                      · cases Result.ok_injective hs2
-                  · obtain ⟨e0, _, hs2⟩ := bind_eq_ok hs2
-                    cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
-              · cases Result.ok_injective hs2
-            obtain ⟨_, he0⟩ := hErr; rw [he0] at hp; cases hp
-          | inl input4 =>
-            have h4Eq : input4 = input3 := by
-              split at hs2
-              · obtain ⟨r1, _, hs2⟩ := bind_eq_ok hs2
-                cases r1 with
-                | Err _ => cases Result.ok_injective hs2
-                | Ok val =>
-                  obtain ⟨⟨d1, b5⟩, _, hs2⟩ := bind_eq_ok hs2
-                  change (if b5 = true then _ else _) = _ at hs2
-                  split at hs2
-                  · split at hs2
-                    · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2
-                    · split at hs2
-                      · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2
-                      · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
-                  · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2
-              · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
-            subst input4
-            obtain ⟨_, _, h⟩ := bind_eq_ok h2
-            obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-            cases s3 with
-            | inr p =>
-              have hp := (Prod.mk.inj (Result.ok_injective h)).1
-              have hErr : ∃ e0, p.1 = .Err e0 := by
-                split at hs3
-                · obtain ⟨r1, _, hs3⟩ := bind_eq_ok hs3
-                  cases r1 with
-                  | Err e0 => cases Sum.inr.inj (Result.ok_injective hs3); exact ⟨e0, rfl⟩
-                  | Ok val =>
-                    obtain ⟨⟨d1, b6⟩, _, hs3⟩ := bind_eq_ok hs3
-                    change (if b6 = true then _ else _) = _ at hs3
-                    split at hs3
-                    · split at hs3
-                      · obtain ⟨e0, _, hs3⟩ := bind_eq_ok hs3
-                        cases Sum.inr.inj (Result.ok_injective hs3); exact ⟨e0, rfl⟩
-                      · split at hs3
-                        · obtain ⟨e0, _, hs3⟩ := bind_eq_ok hs3
-                          cases Sum.inr.inj (Result.ok_injective hs3); exact ⟨e0, rfl⟩
-                        · cases Result.ok_injective hs3
-                    · obtain ⟨e0, _, hs3⟩ := bind_eq_ok hs3
-                      cases Sum.inr.inj (Result.ok_injective hs3); exact ⟨e0, rfl⟩
-                · cases Result.ok_injective hs3
-              obtain ⟨_, he0⟩ := hErr; rw [he0] at hp; cases hp
-            | inl _ =>
-              obtain ⟨⟨_, input5⟩, hpr3, h⟩ := bind_eq_ok h
-              obtain ⟨hPr3O, hPr3D, hPr3NT⟩ := quotient_prerequisite_outer_tables hpr3
-              obtain ⟨r1, _, h⟩ := bind_eq_ok h
-              cases r1 with
-              | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-              | Ok _ =>
-                obtain ⟨r2, _, h⟩ := bind_eq_ok h
-                cases r2 with
-                | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                | Ok val =>
-                  simp only [] at h
-                  cases hvk : val.kind with
-                  | Inductive i3 i4 ctors _ _ nst all _ _ =>
-                    rw [hvk] at h; dsimp only at h
-                    cases hi3 : i3.val with
-                    | zero =>
-                      rw [hi3] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                      cases (Prod.mk.inj (Result.ok_injective h)).1
-                    | succ k1 =>
-                      cases k1 with
-                      | zero =>
-                        rw [hi3] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                        cases (Prod.mk.inj (Result.ok_injective h)).1
-                      | succ k2 =>
-                        cases k2 with
-                        | succ _ =>
-                          rw [hi3] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                          cases (Prod.mk.inj (Result.ok_injective h)).1
-                        | zero =>
-                          rw [hi3] at h
-                          cases hi4 : i4.val with
-                          | zero =>
-                            rw [hi4] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                            cases (Prod.mk.inj (Result.ok_injective h)).1
-                          | succ m1 =>
-                            cases m1 with
-                            | succ _ =>
-                              rw [hi4] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                              cases (Prod.mk.inj (Result.ok_injective h)).1
-                            | zero =>
-                              rw [hi4] at h
-                              obtain ⟨_, _, h⟩ := bind_eq_ok h
-                              obtain ⟨b6All, _, h⟩ := bind_eq_ok h
-                              cases b6All with
-                              | true =>
-                                rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
-                                obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                              | false =>
-                                rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
-                                by_cases hnst0 : (nst != 0#usize) = true
-                                · rw [ite_eq_left_of_eq_true _ _ (eq_true hnst0)] at h
-                                  obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                · rw [ite_eq_right_of_eq_false _ _ (eq_false hnst0)] at h
-                                  by_cases hplen : (alloc.vec.Vec.len val.params != 1#usize) = true
-                                  · rw [ite_eq_left_of_eq_true _ _ (eq_true hplen)] at h
-                                    obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                  · rw [ite_eq_right_of_eq_false _ _ (eq_false hplen)] at h
-                                    by_cases hclen : (alloc.vec.Vec.len ctors != 1#usize) = true
-                                    · rw [ite_eq_left_of_eq_true _ _ (eq_true hclen)] at h
-                                      obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                    · rw [ite_eq_right_of_eq_false _ _ (eq_false hclen)] at h
-                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                      obtain ⟨r3, _, h⟩ := bind_eq_ok h
-                                      cases r3 with
-                                      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                      | Ok _ =>
-                                        obtain ⟨r4, _, h⟩ := bind_eq_ok h
-                                        cases r4 with
-                                        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                        | Ok _ =>
-                                          obtain ⟨⟨d1Eq, b7Eq⟩, _, h⟩ := bind_eq_ok h
-                                          change (if b7Eq = true then _ else _) = _ at h
-                                          cases b7Eq with
-                                          | false =>
-                                            rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
-                                            obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                          | true =>
-                                            rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
-                                            by_cases hvu : val.unsafe_ = true
-                                            · rw [ite_eq_left_of_eq_true _ _ (eq_true hvu)] at h
-                                              obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                            · rw [ite_eq_right_of_eq_false _ _ (eq_false hvu)] at h
-                                              by_cases hvp : val.partial = true
-                                              · rw [ite_eq_left_of_eq_true _ _ (eq_true hvp)] at h
-                                                obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                              · rw [ite_eq_right_of_eq_false _ _ (eq_false hvp)] at h
-                                                by_cases hdu : d1Eq.unsafe_ = true
-                                                · rw [ite_eq_left_of_eq_true _ _ (eq_true hdu)] at h
-                                                  obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                · rw [ite_eq_right_of_eq_false _ _ (eq_false hdu)] at h
-                                                  by_cases hdp : d1Eq.partial = true
-                                                  · rw [ite_eq_left_of_eq_true _ _ (eq_true hdp)] at h
-                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                  · rw [ite_eq_right_of_eq_false _ _ (eq_false hdp)] at h
-                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨r5, _⟩, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                    cases r5 with
-                                                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                    | Ok _ =>
-                                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨⟨r6, _⟩, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                      cases r6 with
-                                                      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                      | Ok _ =>
-                                                        obtain ⟨⟨r7, _⟩, _, h⟩ := bind_eq_ok h
-                                                        cases r7 with
-                                                        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                        | Ok _ =>
-                                                          obtain ⟨⟨r8, e4⟩, hins, h⟩ := bind_eq_ok h
-                                                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                                                          have hOut : InputOuterCtxEq input5 inp :=
-                                                            hPr3O.trans (hPr2O.trans (hPr1O.trans hDispOT.1))
-                                                          refine ⟨hOut, hPr3D.trans (hPr2D.trans (hPr1D.trans hDispOT.2.1)), fun hnt => ?_⟩
-                                                          exact hInsNT hins (hPr3NT (hPr2NT (hPr1NT (hDispOT.2.2 hnt))))
-                  | _ =>
-                    rw [hvk] at h; dsimp only at h
-                    obtain ⟨_, _, h⟩ := bind_eq_ok h
-                    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨_, _, first, _, selected, _, atMk, _, atEq, _, checked, _, _, _, _, display,
+    _, family, lookupMk, _, _, lookupEq, _, _, _, primitive, _, _, insert, rfl⟩ :=
+    quotient_declare_calls h
+  have displayFrame : InputOuterCtxEq first inp ∧ DepKeep first inp ∧
+      (NameTablesOK inp.env → NameTablesOK first.env) := by
+    rcases display with ⟨_, rfl, _⟩ | ⟨_, call⟩
+    · exact ⟨.refl _, .refl _, id⟩
+    · exact display_name_outer_tables call
+  have familyFrame : InputOuterCtxEq selected first ∧ DepKeep selected first ∧
+      (NameTablesOK first.env → NameTablesOK selected.env) := by
+    rcases family with ⟨_, _, rfl⟩ | ⟨_, call⟩
+    · exact ⟨.refl _, .refl _, id⟩
+    · exact quotient_prerequisite_outer_tables call
+  obtain ⟨outerMk, depsMk, tablesMk⟩ := quotient_prerequisite_outer_tables lookupMk
+  obtain ⟨outerEq, depsEq, tablesEq⟩ := quotient_prerequisite_outer_tables lookupEq
+  obtain ⟨t, hchecked⟩ : ∃ t, checked = {atEq with t := t} :=
+    ⟨_, quotient_primitive_frame primitive⟩
+  subst checked
+  exact ⟨outerEq.trans (outerMk.trans (familyFrame.1.trans displayFrame.1)),
+    depsEq.trans (depsMk.trans (familyFrame.2.1.trans displayFrame.2.1)),
+    fun hnt => hInsNT insert (tablesEq (tablesMk (familyFrame.2.2 (displayFrame.2.2 hnt))))⟩
 
 /-- `quotient::declare` leaves the dependency tables as they were. -/
 theorem quotient_declare_depKeep {inp inp' : parse.Input} {d : env.Decl} {kind : Str}
@@ -2779,7 +2541,8 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
     (hqd : quotient.declare inp decl kindStr = Result.ok (.Ok (), inp1))
     (hfp : parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
-      env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
+      ((kindStr = toStr "type" ∧ quot = decl.name ∧ eA = inp.env) ∨
+       (kindStr ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
       env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
       env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3) ∧
       ((kindStr = toStr "type" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot")) ∨
@@ -2912,7 +2675,8 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       decl.kind = .Quot s ∧ decl.params.val.Nodup ∧
       quotient.declare inp decl kindStr = Result.ok (.Ok (), inp1) ∧
       parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp') ∧
-      env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
+      ((kindStr = toStr "type" ∧ quot = decl.name ∧ eA = inp.env) ∨
+       (kindStr ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
       env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
       env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3) ∧
       ((kindStr = toStr "type" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot")) ∨

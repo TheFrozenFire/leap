@@ -84,6 +84,31 @@ theorem read_allocated (h : Heap p s) (k : IdKind) (t : s.Tag k) (v : s.Value t)
     (h.allocate k t v).2.read ⟨k, (h.allocate k t v).1, t⟩ = some v := by
   simp [allocate, read, setEntry]
 
+theorem read_after_replace {h updated : Heap p s} {key : CellKey p s} {v : s.Value key.tag}
+    (step : h.replace key v = some updated) : updated.read key = some v := by
+  classical
+  unfold replace at step
+  cases found : h.read key with
+  | none => simp [found] at step
+  | some old =>
+    simp [found] at step
+    subst updated
+    simp [read, setEntry]
+
+theorem read_after_replace_away {h updated : Heap p s} {key : CellKey p s} {v : s.Value key.tag}
+    (step : h.replace key v = some updated) (other : CellKey p s)
+    (away : key.kind ≠ other.kind ∨ key.id.serial ≠ other.id.serial) :
+    updated.read other = h.read other := by
+  classical
+  unfold replace at step
+  cases found : h.read key with
+  | none => simp [found] at step
+  | some old =>
+    simp [found] at step
+    subst updated
+    unfold read
+    rw [setEntry_away _ _ _ _ _ _ away]
+
 theorem replace_fresh {h updated : Heap p s} {key : CellKey p s} {v : s.Value key.tag}
     (fresh : h.Fresh) (step : h.replace key v = some updated) : updated.Fresh := by
   classical
@@ -102,6 +127,23 @@ theorem replace_fresh {h updated : Heap p s} {key : CellKey p s} {v : s.Value ke
       have empty := fresh key.kind key.id (by simpa only [setEntry, serial] using high)
       simp [read, empty] at found
     · exact .inl eq
+
+theorem remove_cells {h updated : Heap p s} {key : CellKey p s} {old : s.Value key.tag}
+    (step : h.remove key = some (old, updated)) :
+    h.read key = some old ∧ updated.read key = none ∧
+    ∀ other : CellKey p s, key.kind ≠ other.kind ∨ key.id.serial ≠ other.id.serial →
+      updated.read other = h.read other := by
+  classical
+  unfold remove at step
+  cases found : h.read key with
+  | none => simp [found] at step
+  | some previous =>
+    simp [found] at step
+    obtain ⟨rfl, rfl⟩ := step
+    refine ⟨rfl, by simp [read, setEntry], ?_⟩
+    intro other away
+    unfold read
+    rw [setEntry_away _ _ _ _ _ _ away]
 
 theorem remove_fresh {h updated : Heap p s} {key : CellKey p s} {old : s.Value key.tag}
     (fresh : h.Fresh) (step : h.remove key = some (old, updated)) : updated.Fresh := by
