@@ -97,6 +97,18 @@ theorem FailureOK.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) (hn :
   | .Error _, _ => trivial
   | .Diagnostic _, h => ⟨KindAt.mono hx hg hn h.1, fun b hb => ValAt.mono hx hg (h.2 b hb)⟩
 
+theorem ValAt.post {W : World} {en en' : nbe.Engine} {v : nbe.V} (hp : EnginePost W G Δ en en' G')
+    (h : ValAt G Δ (EngineRd en) en.d v) : ValAt G' Δ (EngineRd en') en'.d v := by
+  rw [hp.sameD]; exact ValAt.mono hp.ext hp.ghost h
+
+theorem EnvAt.post {W : World} {en en' : nbe.Engine} {env : nbe.EnvId} (hp : EnginePost W G Δ en en' G')
+    (h : EnvAt G Δ (EngineRd en) en.d env) : EnvAt G' Δ (EngineRd en') en'.d env := by
+  rw [hp.sameD]; exact EnvAt.mono hp.ext hp.ghost h
+
+theorem TyAt.post {W : World} {en en' : nbe.Engine} {t : nbe.Ty} (hp : EnginePost W G Δ en en' G')
+    (h : TyAt G Δ (EngineRd en) en.d t) : TyAt G' Δ (EngineRd en') en'.d t := by
+  rw [hp.sameD]; exact TyAt.mono hp.ext hp.ghost h
+
 /-- An engine post-state keeps the payload of every failure raised before it. -/
 theorem FailureIn.post {W : World} {en en' : nbe.Engine} {f : nbe.Failure} (hp : EnginePost W G Δ en en' G')
     (h : FailureIn W G Δ en f) : FailureIn W G' Δ en' f :=

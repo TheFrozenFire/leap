@@ -13,8 +13,7 @@ substituted with those values. Run over a payload that reads at the engine's sta
 (`QuotePost`), and a refusal it returns carries a payload of its own (`FailureAt`). `exception` and `verdict` read a
 refusal back by running it at each recorded state.
 
-The engine's metadata overlay is empty, as it is for every checker engine (`VerifierState.noMeta`): readback writes
-terms, and a write keeps an empty overlay.
+The frames here are for engines whose metadata overlay is empty (`en.meta.val = []`): readback writes terms, and a write keeps an empty overlay. The verifier's engines supply that premise (`VerifierState.noMeta`). The declaration checker's engine (`check.rs`) runs over the frozen arenas and its overlay grows as it instantiates and substitutes, so these frames do not cover a refusal read back from it.
 -/
 
 set_option autoImplicit false
@@ -26,48 +25,6 @@ open Leap.EndStatement (arenaLen arenaCell)
 namespace Layered.Session
 
 variable {rows : U32 → Option env.Decl}
-
-/-! ### Plain errors -/
-
-theorem failure_of_str {m : Str} {f : nbe.Failure}
-    (h : core.convert.IntoFrom.into nbe.Failure.Insts.CoreConvertFromShared0Str m = Result.ok f) :
-    ∃ e, f = .Error e := by
-  unfold core.convert.IntoFrom.into nbe.Failure.Insts.CoreConvertFromShared0Str
-    nbe.Failure.Insts.CoreConvertFromShared0Str.from at h
-  obtain ⟨e, -, h⟩ := bind_eq_ok h
-  exact ⟨e, (Result.ok_injective h).symm⟩
-
-theorem FailureOK.of_error {G : Ghost} {Δ : Ctx} {R : Rd} {Nd : U32 → Prop} {f : nbe.Failure}
-    (h : ∃ e, f = .Error e) : FailureOK G Δ R Nd f := by
-  obtain ⟨e, rfl⟩ := h
-  trivial
-
-/-- `View::lookup_loop` refuses only with a plain error. -/
-theorem lookup_loop_err (self : nbe.View) :
-    ∀ (t : term.Terms) (s : nbe.Store) (ev : env.Environment) (c : synthetic.Context) (k : nbe.Known)
-      (i i1 : U32) (node : nbe.EnvNode) out,
-      nbe.View.lookup_loop self t s ev c k i i1 node = Result.ok out →
-      ∀ f, out = Sum.inl (.Err f) → ∃ e, f = .Error e := by
-  partial_induct nbe.View.lookup_loop
-  intro loop ih t s ev c k i i1 node out h f hf
-  unwind h
-  all_goals first
-    | exact ih _ _ _ _ _ _ _ _ _ h f hf
-    | (cases Result.ok_injective h; simp at hf; done)
-    | (cases Result.ok_injective h
-       simp only [Sum.inl.injEq, core.result.Result.Err.injEq] at hf
-       subst hf
-       exact failure_of_str ‹_›)
-
-/-- `View::lookup` refuses only with a plain error. -/
-theorem view_lookup_err {vw : nbe.View} {env1 : nbe.EnvId} {i : U32} {f : nbe.Failure}
-    (h : nbe.View.lookup vw env1 i = Result.ok (.Err f)) : ∃ e, f = .Error e := by
-  unfold nbe.View.lookup at h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact failure_of_str ‹_›)
-    | (cases Result.ok_injective h; done)
-    | exact lookup_loop_err vw _ _ _ _ _ _ _ _ _ ‹_› f (by rw [Result.ok_injective h])
 
 theorem slice_to_vec_u32 {s : Slice U32} {v : alloc.vec.Vec U32}
     (h : alloc.slice.Slice.to_vec core.clone.CloneU32 s = Result.ok v) : v.val = s.val := by

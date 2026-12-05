@@ -1,4 +1,5 @@
 import Layered.Nbe.Physical.Inv
+import Layered.Nbe.Physical.FailureTac
 import LeapRefinement.Levels.Universe
 
 /-!
@@ -1061,7 +1062,7 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
     (h : nbe.Engine.subst_root en n levels = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok root =>
         ∃ σ, EnvRep (EngineRd en') root σ ∧ σ.IsRoot d.params us ∧
           G'.handles.env root = .independent := by
@@ -1071,7 +1072,7 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
   cases rd with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, EnginePost.refl hinv, trivial⟩
+    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
   | Ok declVal =>
     obtain ⟨di, hdi, hdiP, _, _, _, _⟩ := hinv.world.decl vw n declVal hvw hrd
     rw [hd] at hdi; cases hdi

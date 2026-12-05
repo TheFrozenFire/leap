@@ -568,7 +568,7 @@ theorem nbe_check_telescope_sound {W : World} {g : GenContextC} {G : Ghost} {Δ 
                 (∀ e₂ : Expr L.ζ L.ps.length 0,
                   ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty e₂ →
                   L.E[Γ] ⊢ e'.wkClosed ≡ e₂.wkClosed : .sort lv) := by
-  obtain ⟨G', hp, hout⟩ := check_telescope_sound W hinv hct
+  obtain ⟨G', hp, hout, -⟩ := check_telescope_sound W hinv hct
   refine ⟨G', hp, fun l hl => ?_⟩
   obtain ⟨τ, u, huR, hinfEv, hwhEv⟩ := hout l hl
   have ho : evalOrigin W Δ G.handles nbe.ROOT ty = .independent := by
@@ -632,7 +632,7 @@ theorem nbe_check_value_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ct
           Δ'.unsafe_ = Δ.unsafe_ →
           Δ'.partial_ = Δ.partial_ →
           MotiveCheckValue W g Δ' true CEnv.empty value ty) := by
-  obtain ⟨G', hp, hout⟩ := check_value_sound W hinv hcv
+  obtain ⟨G', hp, hout, -⟩ := check_value_sound W hinv hcv
   refine ⟨G', hp, fun hOk Δ' hcur hctx hps hsc hu hpa => ?_⟩
   obtain ⟨info, hinfo, hder⟩ := hout hOk
   rw [hp.inv.frame.scopeEntry] at hinfo

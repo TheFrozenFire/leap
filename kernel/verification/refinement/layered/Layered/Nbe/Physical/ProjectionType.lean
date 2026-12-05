@@ -150,6 +150,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
     s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3 s9 s10 e4 c4
     a A tc o out hinv hsR hle hend htyR haBel hABel htcBel hoA hsUs htyUs htyA hcall
   core_opaque dsimp only [Proof.Core.projection_type_loop0_loop0.body] at hcall
+  have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨a, hsR, haBel, hsUs Δ hoA⟩
   obtain ⟨⟨o1, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨hnextSome, hnextNone⟩ := range_next_u32_spec hnext
   by_cases hlt : iter.start.val < iter.end.val
@@ -164,7 +165,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
       rw [projection_error_spec hperr] at hs11'
       cases Result.ok_injective hs11'
       cases Result.ok_injective hcall
-      exact ⟨fun r en' heq => by cases heq; exact ⟨G1, hp1, f1, rfl⟩,
+      exact ⟨fun r en' heq => by cases heq; exact ⟨G1, hp1, f1, rfl, by receipt⟩,
              fun _ _ heq => (nomatch heq)⟩
     | Ok pi =>
       obtain ⟨T0, P, hpiR, hscP, htyEv0, hwh0⟩ := htypiOut
@@ -188,7 +189,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
               Evidence W G2.locals o (.project a n iter.start.val fieldVal)) ∨
              (fieldVal = .unused ∧ PiAvoids W P))) ∨
           (∃ G2 rErr self2', s12 = .inr (rErr, self2') ∧ EnginePost W G1 Δ self1 self2' G2 ∧
-            ∃ err, rErr = .Err err) := by
+            ∃ err, rErr = .Err err ∧ FailureIn W G2 Δ self2' err) := by
         cases b4 with
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte] at hs12
@@ -206,7 +207,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
                 (prop = true → ∃ D, Evidence W G2.locals o (.dom P D) ∧
                   Evidence W G2.locals o (.propGuard prop D))) ∨
               (∃ G2 rErr self2', s13a = .inr (rErr, self2') ∧ EnginePost W G1 Δ self1 self2' G2 ∧
-                ∃ err, rErr = .Err err) := by
+                ∃ err, rErr = .Err err ∧ FailureIn W G2 Δ self2' err) := by
             cases prop with
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte] at hs13a
@@ -222,7 +223,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
               | Err e1 =>
                 cases Result.ok_injective hs14b
                 cases Result.ok_injective hs13a
-                exact .inr ⟨G2, .Err e1, self3, rfl, hp2, e1, rfl⟩
+                exact .inr ⟨G2, .Err e1, self3, rfl, hp2, e1, rfl, by receipt⟩
               | Ok valD =>
                 obtain ⟨D, hDR, hscD, huD, hevD⟩ := hdomOut
                 obtain ⟨⟨r2, self4⟩, hisp, hs14b⟩ := bind_eq_ok hs14b
@@ -236,7 +237,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
                   cases Result.ok_injective hs15b
                   cases Result.ok_injective hs14b
                   cases Result.ok_injective hs13a
-                  exact .inr ⟨G3, .Err e2, self4, rfl, hp23, e2, rfl⟩
+                  exact .inr ⟨G3, .Err e2, self4, rfl, hp23, e2, rfl, by receipt⟩
                 | Ok isP =>
                   cases isP with
                   | true =>
@@ -254,8 +255,8 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
                     cases Result.ok_injective hs15b'
                     cases Result.ok_injective hs14b
                     cases Result.ok_injective hs13a
-                    exact .inr ⟨G3, .Err f1, self4, rfl, hp23, f1, rfl⟩
-          rcases hs13aSpec with ⟨G2, self2', rfl, hp2, hpropEv⟩ | ⟨G2, rErr, self2', rfl, hp2, err, rfl⟩
+                    exact .inr ⟨G3, .Err f1, self4, rfl, hp23, f1, rfl, by receipt⟩
+          rcases hs13aSpec with ⟨G2, self2', rfl, hp2, hpropEv⟩ | ⟨G2, rErr, self2', rfl, hp2, err, rfl, hf_hp2⟩
           · obtain ⟨⟨r2, self4⟩, hproj, hs14a⟩ := bind_eq_ok hs14a
             have hsUs2 : UsableBy o (G2.handles.val s) := by
               rw [(hp1.trans hp2).ghost.valOrigin hsR]; exact hsUs
@@ -266,7 +267,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
             | Err e2 =>
               cases Result.ok_injective hs14a
               cases Result.ok_injective hs12
-              exact .inr ⟨G3, .Err e2, self4, rfl, hp23, e2, rfl⟩
+              exact .inr ⟨G3, .Err e2, self4, rfl, hp23, e2, rfl, by receipt⟩
             | Ok fvH =>
               cases Result.ok_injective hs14a
               cases Result.ok_injective hs12
@@ -284,9 +285,9 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
                   fun Δ' hcur hΔ' => hevFv Δ' hcur (hsUs2 Δ' hΔ')⟩
           · cases Result.ok_injective hs14a
             cases Result.ok_injective hs12
-            exact .inr ⟨G2, .Err err, self2', rfl, hp2, err, rfl⟩
+            exact .inr ⟨G2, .Err err, self2', rfl, hp2, err, rfl, by receipt⟩
       rcases hs12Spec with ⟨G2, self2', field, fieldVal, rfl, hp2, hfvR, hscFv, huFv, hfieldKind⟩ |
-          ⟨G2, rErr, self2', rfl, hp2, err, rfl⟩
+          ⟨G2, rErr, self2', rfl, hp2, err, rfl, hf_hp2⟩
       · have hp12 := hp1.trans hp2
         obtain ⟨⟨r1, self4⟩, hpia, hs13⟩ := bind_eq_ok hs13
         have hpiR2 := piRep_mono_post hp2 hpiR_o
@@ -299,7 +300,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
           cases Result.ok_injective hs13
           cases Result.ok_injective hs11
           cases Result.ok_injective hcall
-          exact ⟨fun r en' heq => by cases heq; exact ⟨G3, hp13, e5, rfl⟩,
+          exact ⟨fun r en' heq => by cases heq; exact ⟨G3, hp13, e5, rfl, by receipt⟩,
                  fun _ _ heq => nomatch heq⟩
         | Ok tyNext =>
           cases Result.ok_injective hs13
@@ -347,7 +348,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
       · cases Result.ok_injective hs13
         cases Result.ok_injective hs11
         cases Result.ok_injective hcall
-        exact ⟨fun r en' heq => by cases heq; exact ⟨G2, hp1.trans hp2, err, rfl⟩,
+        exact ⟨fun r en' heq => by cases heq; exact ⟨G2, hp1.trans hp2, err, rfl, by receipt⟩,
                fun _ _ heq => nomatch heq⟩
   · have hge : iter.end.val ≤ iter.start.val := Nat.le_of_not_lt hlt
     have hnone := (hnextNone hge).1
@@ -362,7 +363,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
       rw [projection_error_spec hperr] at hs11'
       cases Result.ok_injective hs11'
       cases Result.ok_injective hcall
-      exact ⟨fun r en' heq => by cases heq; exact ⟨G1, hp1, f1, rfl⟩,
+      exact ⟨fun r en' heq => by cases heq; exact ⟨G1, hp1, f1, rfl, by receipt⟩,
              fun _ _ heq => (nomatch heq)⟩
     | Ok pi =>
       obtain ⟨T0, P, hpiR, hscP, htyEv0, hwh0⟩ := htypiOut
@@ -380,7 +381,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
         cases Result.ok_injective hs12
         cases Result.ok_injective hs11
         cases Result.ok_injective hcall
-        exact ⟨fun r en' heq => by cases heq; exact ⟨G2, hp12, e1, rfl⟩,
+        exact ⟨fun r en' heq => by cases heq; exact ⟨G2, hp12, e1, rfl, by receipt⟩,
                fun _ _ heq => nomatch heq⟩
       | Ok valT =>
         obtain ⟨τ, hτR, hscτ, huτ, hevDom⟩ := hdomOut
@@ -415,7 +416,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
             cases Result.ok_injective hs12
             cases Result.ok_injective hs11
             cases Result.ok_injective hcall
-            exact ⟨fun r en' heq => by cases heq; exact ⟨G3, hp13, e5, rfl⟩,
+            exact ⟨fun r en' heq => by cases heq; exact ⟨G3, hp13, e5, rfl, by receipt⟩,
                    fun _ _ heq => nomatch heq⟩
           | Ok isP =>
             cases isP with
@@ -447,7 +448,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
               cases Result.ok_injective hs12
               cases Result.ok_injective hs11
               cases Result.ok_injective hcall
-              exact ⟨fun r en' heq => by cases heq; exact ⟨G3, hp13, f1, rfl⟩,
+              exact ⟨fun r en' heq => by cases heq; exact ⟨G3, hp13, f1, rfl, by receipt⟩,
                      fun _ _ heq => (nomatch heq)⟩
 
 /-- Batch D step theorem for `nbe.Engine.projection_type_loop0` on `Proof.Core`. -/
@@ -461,6 +462,7 @@ theorem projection_type_loop0_step {W : World} {fs : Proof.Core.Functions}
     a A sargs vs tc o out hinv hsR hsp hbvs hspNd hle hend htyR haBel hABel hsargsBel htcBel
     hoA hsUs hargUs htyUs htyA hcall
   core_opaque dsimp only [Proof.Core.projection_type_loop0.body] at hcall
+  have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨a, hsR, haBel, hsUs Δ hoA⟩
   obtain ⟨⟨o1, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨hnextSome, hnextNone⟩ := range_next_usize_spec hnext
   obtain ⟨nd, hnd, hstart, hparamsLen⟩ := hspNd
@@ -503,7 +505,7 @@ theorem projection_type_loop0_step {W : World} {fs : Proof.Core.Functions}
       rw [projection_error_spec hperr] at hs9'
       cases Result.ok_injective hs9'
       cases Result.ok_injective hcall
-      exact ⟨fun r en' heq => by cases heq; exact ⟨G1, hp1, f1, rfl⟩,
+      exact ⟨fun r en' heq => by cases heq; exact ⟨G1, hp1, f1, rfl, by receipt⟩,
              fun _ _ heq => (nomatch heq)⟩
     | Ok pi =>
       obtain ⟨T0, P, hpiR, hscP, htyEv0, hwh0⟩ := htypiOut
@@ -522,7 +524,7 @@ theorem projection_type_loop0_step {W : World} {fs : Proof.Core.Functions}
       | Err e4 =>
         cases Result.ok_injective hs9
         cases Result.ok_injective hcall
-        exact ⟨fun r en' heq => by cases heq; exact ⟨G2, hp12, e4, rfl⟩,
+        exact ⟨fun r en' heq => by cases heq; exact ⟨G2, hp12, e4, rfl, by receipt⟩,
                fun _ _ heq => nomatch heq⟩
       | Ok tyNext =>
         cases Result.ok_injective hs9
@@ -595,12 +597,13 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.projection_type.eq_body]
   intro G Δ en en' s st n i check1 a A r hinv hsR hstR haBel hABel hsA hstA hcall
   core_opaque dsimp only [Proof.Core.projection_type.body] at hcall
+  have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨a, hsR, haBel, hsA⟩
   obtain ⟨⟨r0, self1⟩, hwh, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hwhOut⟩ := hc.whnf hinv hstR hABel hstA hwh
   cases r0 with
   | Err e0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp1, trivial⟩
+    exact ⟨G1, hp1, (by receipt)⟩
   | Ok stVal =>
     obtain ⟨B, hBR, hscB, huB, hevWh⟩ := hwhOut
     obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
@@ -625,14 +628,14 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
               cases r1 with
               | Err e1 =>
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                exact ⟨G1, hp1, trivial⟩
+                exact ⟨G1, hp1, (by receipt)⟩
               | Ok val1 =>
                 dsimp only at hcall
                 obtain ⟨s1Guard, hs1Guard, hcall⟩ := bind_eq_ok hcall
                 have hs1GuardSpec :
                     (s1Guard = .inl val1 ∧
                       (check1 = true → self1.unsafe_ = false → val1.unsafe_ = false ∧ val1.partial = false)) ∨
-                    (∃ err, s1Guard = .inr (.Err err, self1)) := by
+                    (∃ err, s1Guard = .inr (.Err err, self1) ∧ ∃ e, err = .Error e) := by
                   cases check1 with
                   | false =>
                     simp only [Bool.false_eq_true, ↓reduceIte] at hs1Guard
@@ -642,7 +645,7 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                     obtain ⟨s2Guard, hs2Guard, hs1Guard⟩ := bind_eq_ok hs1Guard
                     have hs2Spec :
                         (s2Guard = .inl () ∧ (self1.unsafe_ = false → val1.unsafe_ = false)) ∨
-                        ∃ err, s2Guard = .inr (.Err err, self1) := by
+                        ∃ err, s2Guard = .inr (.Err err, self1) ∧ ∃ e, err = .Error e := by
                       cases hUn : val1.unsafe_ with
                       | false =>
                         rw [hUn] at hs2Guard; simp only [Bool.false_eq_true, ↓reduceIte] at hs2Guard
@@ -661,8 +664,8 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                           obtain ⟨_, _, hs2Guard⟩ := bind_eq_ok hs2Guard
                           obtain ⟨_, _, hs2Guard⟩ := bind_eq_ok hs2Guard
                           obtain ⟨f, _, hs2Guard⟩ := bind_eq_ok hs2Guard
-                          exact .inr ⟨f, (Result.ok_injective hs2Guard).symm⟩
-                    rcases hs2Spec with ⟨hs2Inl, hValUn⟩ | ⟨err, hs2Inr⟩
+                          exact .inr ⟨f, (Result.ok_injective hs2Guard).symm, by plain⟩
+                    rcases hs2Spec with ⟨hs2Inl, hValUn⟩ | ⟨err, hs2Inr, hpl⟩
                     · rw [hs2Inl] at hs1Guard; dsimp only at hs1Guard
                       cases hPa : val1.partial with
                       | false =>
@@ -682,13 +685,13 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                           obtain ⟨_, _, hs1Guard⟩ := bind_eq_ok hs1Guard
                           obtain ⟨_, _, hs1Guard⟩ := bind_eq_ok hs1Guard
                           obtain ⟨f, _, hs1Guard⟩ := bind_eq_ok hs1Guard
-                          exact .inr ⟨f, (Result.ok_injective hs1Guard).symm⟩
+                          exact .inr ⟨f, (Result.ok_injective hs1Guard).symm, by plain⟩
                     · rw [hs2Inr] at hs1Guard; dsimp only at hs1Guard
-                      exact .inr ⟨err, (Result.ok_injective hs1Guard).symm⟩
-                rcases hs1GuardSpec with ⟨rfl, hValSafe⟩ | ⟨err, rfl⟩
+                      exact .inr ⟨err, (Result.ok_injective hs1Guard).symm, hpl⟩
+                rcases hs1GuardSpec with ⟨rfl, hValSafe⟩ | ⟨err, rfl, hpl⟩
                 swap
                 · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                  exact ⟨G1, hp1, trivial⟩
+                  exact ⟨G1, hp1, (by receipt)⟩
                 dsimp only at hcall
                 obtain ⟨di, hwd, _, _, hdiKind, hdiUn, hdiPa⟩ := hp1.inv.world.decl vw sn val1 hvw hdecl
                 cases hkind : val1.kind with
@@ -731,7 +734,7 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                               Evidence W G2.locals ((G.handles.val s).join (G.handles.val st))
                                 (.projProp (if check1 then .full else .io) (.neutral (.const sn us cls) sargs) prop)) ∨
                             (∃ G2 rErr self2, s1 = .inr (rErr, self2) ∧
-                              EnginePost W G1 Δ self1 self2 G2 ∧ ∃ err, rErr = .Err err) := by
+                              EnginePost W G1 Δ self1 self2 G2 ∧ ∃ err, rErr = .Err err ∧ FailureIn W G2 Δ self2 err) := by
                           cases check1 with
                           | false =>
                             simp only [Bool.false_eq_true, ↓reduceIte] at hs1 ⊢
@@ -758,13 +761,13 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                               | Err e2 =>
                                 cases Result.ok_injective hs2
                                 cases Result.ok_injective hs1
-                                exact .inr ⟨G2, .Err e2, self2, rfl, hp2, e2, rfl⟩
+                                exact .inr ⟨G2, .Err e2, self2, rfl, hp2, e2, rfl, by receipt⟩
                               | Ok val2 =>
                                 cases Result.ok_injective hs2
                                 cases Result.ok_injective hs1
                                 exact .inl ⟨G2, self2, val2, rfl, hp2, fun Δ' hcur hΔ' =>
                                   .projPropCheck hpos (hispOut Δ' hcur (huBJoin Δ' hΔ'))⟩
-                        rcases hs1Spec with ⟨G2, self2, prop, rfl, hp2, hppEv⟩ | ⟨G2, rErr, self2, rfl, hp2, err, rfl⟩
+                        rcases hs1Spec with ⟨G2, self2, prop, rfl, hp2, hppEv⟩ | ⟨G2, rErr, self2, rfl, hp2, err, rfl, hf_hp2⟩
                         · have hp12 := hp1.trans hp2
                           obtain ⟨ctor, hctorIdx, hcall⟩ := bind_eq_ok hcall
                           obtain ⟨⟨r2, self3⟩, hct, hcall⟩ := bind_eq_ok hcall
@@ -787,7 +790,7 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                           cases r2 with
                           | Err e2 =>
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                            exact ⟨G3, hp13, trivial⟩
+                            exact ⟨G3, hp13, (by receipt)⟩
                           | Ok val2 =>
                             obtain ⟨T0, hT0R, hclT0, hGval2, hevCT⟩ := hctOut
                             obtain ⟨nd, hnd, hcall⟩ := bind_eq_ok hcall
@@ -824,8 +827,8 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                             cases s3 with
                             | inl p1 =>
                               cases Result.ok_injective hcall
-                              obtain ⟨G4, hp4, err, rfl⟩ := hrec.1 r en' rfl
-                              exact ⟨G4, hp13.trans hp4, trivial⟩
+                              obtain ⟨G4, hp4, err, rfl, hf4⟩ := hrec.1 r en' rfl
+                              exact ⟨G4, hp13.trans hp4, hf4⟩
                             | inr p1 =>
                               rcases p1 with ⟨v3, e1⟩
                               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
@@ -870,48 +873,48 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                                   (hpfEv Δ' hcur hΔ') (hwh2 Δ' hcur hΔ') hpi2 (hdom2 Δ' hcur hΔ')
                                   (hpg2 Δ' hcur hΔ')
                         · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                          exact ⟨G2, hp1.trans hp2, trivial⟩
+                          exact ⟨G2, hp1.trans hp2, (by receipt)⟩
                       · have hspNe : (UScalar.cast .Usize i4 != params) = true := by simp [hspEq]
                         simp only [hspNe, ↓reduceIte] at hcall
                         obtain ⟨⟨f0, self2⟩, hperr, hcall'⟩ := bind_eq_ok hcall
                         rw [projection_error_spec hperr] at hcall'
                         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-                        exact ⟨G1, hp1, trivial⟩
+                        exact ⟨G1, hp1, (by receipt)⟩
                     · have hctNe : (alloc.vec.Vec.len ctors != 1#usize) = true := by simp [hct1]
                       simp only [hctNe, ↓reduceIte] at hcall
                       obtain ⟨⟨f0, self2⟩, hperr, hcall'⟩ := bind_eq_ok hcall
                       rw [projection_error_spec hperr] at hcall'
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-                      exact ⟨G1, hp1, trivial⟩
+                      exact ⟨G1, hp1, (by receipt)⟩
                   · have hindNe : (indices != 0#usize) = true := by simp [hind0]
                     simp only [hindNe, ↓reduceIte] at hcall
                     obtain ⟨⟨f0, self2⟩, hperr, hcall'⟩ := bind_eq_ok hcall
                     rw [projection_error_spec hperr] at hcall'
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-                    exact ⟨G1, hp1, trivial⟩
+                    exact ⟨G1, hp1, (by receipt)⟩
                 | _ =>
                   rw [hkind] at hcall
                   obtain ⟨⟨f0, self2⟩, hperr, hcall'⟩ := bind_eq_ok hcall
                   rw [projection_error_spec hperr] at hcall'
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-                  exact ⟨G1, hp1, trivial⟩
+                  exact ⟨G1, hp1, (by receipt)⟩
             · have hneT : (sn != n) = true := by simp [hsn]
               simp only [hneT, ↓reduceIte] at hcall
               obtain ⟨⟨f0, self2⟩, hperr, hcall'⟩ := bind_eq_ok hcall
               rw [projection_error_spec hperr] at hcall'
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-              exact ⟨G1, hp1, trivial⟩
+              exact ⟨G1, hp1, (by receipt)⟩
         | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
           rw [hsv] at hsv'; cases hsv'
       | _ =>
         obtain ⟨⟨f0, self2⟩, hperr, hcall'⟩ := bind_eq_ok hcall
         rw [projection_error_spec hperr] at hcall'
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-        exact ⟨G1, hp1, trivial⟩
+        exact ⟨G1, hp1, (by receipt)⟩
     | _ =>
       obtain ⟨⟨f0, self2⟩, hperr, hcall'⟩ := bind_eq_ok hcall
       rw [projection_error_spec hperr] at hcall'
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-      exact ⟨G1, hp1, trivial⟩
+      exact ⟨G1, hp1, (by receipt)⟩
 
 end Layered.Nbe.Physical
