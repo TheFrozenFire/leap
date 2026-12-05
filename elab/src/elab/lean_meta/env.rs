@@ -33,6 +33,11 @@ impl ImageEntryTable {
         (!o.is_null()).then_some(o)
     }
 
+    /// Whether the module's part has a nonempty entry array.
+    fn has_entries(&self, module: usize, private: bool) -> bool {
+        self.get(module, private).is_some_and(|a| unsafe { array_size(a) } > 0)
+    }
+
     /// The modules that have entries.
     fn present(&self) -> &[usize] {
         &self.1
@@ -8493,8 +8498,7 @@ pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, 
 /// How many persistent extensions are registered (`persistentEnvExtensionsRef`).
 fn registered_extensions<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let exts = State::reference_value(r);
-    Ok(unsafe { array_size(exts.0) })
+    Ok(State::reference_value(r).ref_handle().array_size())
 }
 
 lean_rt::prim! {
