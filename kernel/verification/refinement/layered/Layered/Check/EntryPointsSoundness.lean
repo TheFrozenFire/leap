@@ -6746,7 +6746,8 @@ def M1InputCoupled (inp : parse.Input) (T : M1Target) : Prop :=
     inp.transaction_failed = false ∧
     inp.pending_batch = none ∧
     (∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) ∧
-    (∀ W' ev', StoreInv W' Ghost.init inp.checks ev') ∧
+    ((∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
+      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native) ∧
     (∀ job ∈ inp.jobs.val,
       job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
       rows job.decl.name = some job.decl ∧
@@ -6777,7 +6778,8 @@ def M1InputCoupledF (inp : parse.Input) (T : M1Target) : Prop :=
     inp.transaction_failed = false ∧
     inp.pending_batch = none ∧
     (∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) ∧
-    (∀ W' ev', StoreInv W' Ghost.init inp.checks ev') ∧
+    ((∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
+      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native) ∧
     (∀ job ∈ inp.jobs.val,
       job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
       rows job.decl.name = some job.decl ∧

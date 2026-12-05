@@ -881,8 +881,7 @@ def term.level_record
   | level_ast.Univ.IMax a b => ok (Array.make 3#usize [ 4#u32, a, b ])
 
 /-- [leap_kernel::storage::mix]:
-    Source: 'src/storage.rs', lines 262:0-269:1
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 263:0-270:1 -/
 def storage.mix (h : Std.U64) (word : Std.U64) : Result Std.U64 := do
   let h1 ← lift (h ^^^ word)
   let h2 ← lift (core.num.U64.wrapping_mul h1 11400714819323198485#u64)
@@ -894,8 +893,7 @@ def storage.mix (h : Std.U64) (word : Std.U64) : Result Std.U64 := do
   ok (core.num.U64.wrapping_mul h5 10723151780598845931#u64)
 
 /-- [leap_kernel::storage::words_hash]: loop 0:
-    Source: 'src/storage.rs', lines 272:4-274:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 273:4-275:5 -/
 @[rust_loop]
 def storage.words_hash_loop
   (iter : core.slice.iter.Iter Std.U32) (h : Std.U64) : Result Std.U64 := do
@@ -909,8 +907,7 @@ def storage.words_hash_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::words_hash]:
-    Source: 'src/storage.rs', lines 270:0-276:1
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 271:0-277:1 -/
 def storage.words_hash (words : Slice Std.U32) : Result Std.U32 := do
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
@@ -920,8 +917,7 @@ def storage.words_hash (words : Slice Std.U32) : Result Std.U32 := do
   ok (UScalar.cast .U32 i)
 
 /-- [leap_kernel::term::{impl leap_kernel::storage::StableHash for leap_kernel::level_ast::Univ}::stable_hash]:
-    Source: 'src/term.rs', lines 15:4-17:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 15:4-17:5 -/
 def level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : level_ast.Univ) : Result Std.U32 := do
   let a ← term.level_record self
@@ -929,8 +925,7 @@ def level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash
   storage.words_hash s
 
 /-- [leap_kernel::storage::StableHash::dense_id]:
-    Source: 'src/storage.rs', lines 258:4-260:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 259:4-261:5 -/
 @[trait_default]
 def storage.StableHash.dense_id.default
   {Self : Type _} (self : Self) : Result (Option Std.Usize) := do
@@ -1047,7 +1042,7 @@ def level_ast.Univ.Insts.CoreCloneClone : core.clone.Clone level_ast.Univ := {
 }
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::retire]:
-    Source: 'src/term.rs', lines 429:4-432:5 -/
+    Source: 'src/term.rs', lines 430:4-433:5 -/
 def term.Universes.retire
   (self : term.Universes) (levels : verified_arena.ArenaLease)
   (map : verified_interner.InternerLease) :
@@ -1062,16 +1057,14 @@ def term.Universes.retire
   ok { levels := a, map := i }
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::dense_id]:
-    Source: 'src/storage.rs', lines 286:4-288:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 287:4-289:5 -/
 def U32.Insts.Leap_kernelStorageStableHash.dense_id
   (self : Std.U32) : Result (Option Std.Usize) := do
   let i ← lift (UScalar.cast .Usize self)
   ok (some i)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u64}::stable_hash]:
-    Source: 'src/storage.rs', lines 278:4-280:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 279:4-281:5 -/
 def U64.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : Std.U64) : Result Std.U32 := do
   let i ← storage.mix 0#u64 self
@@ -1079,15 +1072,14 @@ def U64.Insts.Leap_kernelStorageStableHash.stable_hash
   ok (UScalar.cast .U32 i1)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::stable_hash]:
-    Source: 'src/storage.rs', lines 283:4-285:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 284:4-286:5 -/
 def U32.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : Std.U32) : Result Std.U32 := do
   let i ← lift (UScalar.cast .U64 self)
   U64.Insts.Leap_kernelStorageStableHash.stable_hash i
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}]
-    Source: 'src/storage.rs', lines 282:0-289:1 -/
+    Source: 'src/storage.rs', lines 283:0-290:1 -/
 @[reducible]
 def U32.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U32 := {
   stable_hash := U32.Insts.Leap_kernelStorageStableHash.stable_hash
@@ -1450,8 +1442,7 @@ def parse.Input.release_batch
   ok { self with env := e }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::len]:
-    Source: 'src/storage.rs', lines 127:4-129:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 127:4-129:5 -/
 def storage.Base.impl.len
   {T : Type _} (self : storage.Base T) : Result Std.Usize := do
   ok self.len
@@ -1474,8 +1465,7 @@ def term.Terms.Insts.CoreOpsDerefDerefStorage.deref
   ok self.scope
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::checkpoint]:
-    Source: 'src/term.rs', lines 171:4-173:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 171:4-173:5 -/
 def term.Terms.checkpoint
   (self : term.Terms) : Result (Std.Usize × Std.Usize) := do
   let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self
@@ -1498,7 +1488,7 @@ def verified_exclusive.arc_exclusive_mut
   ok (t, back)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::MapUndo<K, V>,), K> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}<'_0, '_1, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 617:46-617:61 -/
+    Source: 'src/storage.rs', lines 599:46-599:61 -/
 def
   storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -1510,7 +1500,7 @@ def
   corecloneCloneInst.clone c
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::MapUndo<K, V>,), K> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}<'_0, '_1, K, V>}]
-    Source: 'src/storage.rs', lines 617:46-617:61 -/
+    Source: 'src/storage.rs', lines 599:46-599:61 -/
 @[reducible]
 def storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK
   {K : Type _} (V : Type _) (corehashHashInst : core.hash.Hash K)
@@ -1523,8 +1513,7 @@ def storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK
 }
 
 /-- [leap_kernel::storage::slot]:
-    Source: 'src/storage.rs', lines 304:0-306:1
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 305:0-307:1 -/
 def storage.slot (hash : Std.U32) (len : Std.Usize) : Result Std.Usize := do
   let i ← lift (UScalar.cast .U64 hash)
   let i1 ← lift (core.num.U64.wrapping_mul i 11400714819323198485#u64)
@@ -1622,8 +1611,7 @@ def storage.Base.get_packed
   | none => ok none
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get]:
-    Source: 'src/storage.rs', lines 136:4-140:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 136:4-140:5 -/
 def storage.Base.get
   {T : Type _} (self : storage.Base T) (i : Std.Usize) :
   Result (Option T)
@@ -1639,7 +1627,7 @@ def storage.Base.get
   | some _ => ok o
 
 /-- [leap_kernel::storage::{impl core::ops::index::Index<usize, T> for leap_kernel::storage::Base<T>}::index]:
-    Source: 'src/storage.rs', lines 249:4-251:5
+    Source: 'src/storage.rs', lines 250:4-252:5
     Visibility: public -/
 def storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
   {T : Type _} (self : storage.Base T) (i : Std.Usize) : Result T := do
@@ -1647,14 +1635,15 @@ def storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
   core.option.Option.expect o (toStr "base index out of bounds")
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get_base]: loop 0:
-    Source: 'src/storage.rs', lines 585:8-601:5 -/
+    Source: 'src/storage.rs', lines 567:8-583:5 -/
 @[rust_loop]
 def storage.Map.get_base_loop
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq Q) (coreborrowBorrowInst : core.borrow.Borrow K
   Q) (m : storage.Map K V) (key : Q)
   (val : alloc.sync.Arc (storage.FlatMap K V)) (slots : Slice Std.U64)
-  (hash : Std.U32) (s : Std.Usize) (remaining : Std.Usize) :
+  (hash : Std.U32) (s : Std.Usize) (remaining : Std.Usize)
+  (b : storage.Base (K × V)) (slots1 : storage.packed.HashSlots) :
   Result (_root_.Sum (Option V) Unit)
   := do
   if remaining > 0#usize
@@ -1679,10 +1668,10 @@ def storage.Map.get_base_loop
             let (k, v) ←
               storage.Base.Insts.CoreOpsIndexIndexUsizeT.index fm.entries i3
             let t ← coreborrowBorrowInst.borrow k
-            let b ←
+            let b1 ←
               core.cmp.impls.PartialEqShared.eq corecmpEqInst.partialEqInst t
                 key
-            if b
+            if b1
             then ok (Sum.inr (some v))
             else ok (Sum.inl ())
           else ok (Sum.inl ())
@@ -1693,19 +1682,19 @@ def storage.Map.get_base_loop
           let i4 ← lift (Std.Usize.wrapping_sub i3 1#usize)
           let s3 ← lift (i2 &&& i4)
           let remaining1 ← lift (Std.Usize.wrapping_sub remaining 1#usize)
-          ok (Sum.inr (m, key, val, slots, hash, s3, remaining1))
+          ok (Sum.inr (m, key, val, slots, hash, s3, remaining1, b, slots1))
         | Sum.inr o => ok (Sum.inl o)
     match s1 with
     | Sum.inl o => ok (Sum.inl o)
     | Sum.inr t =>
-      let (m1, t1, a, s2, i, i1, i2) := t
+      let (m1, t1, a, s2, i, i1, i2, b1, hs) := t
       storage.Map.get_base_loop corehashHashInst corecmpEqInst
-        coreborrowBorrowInst m1 t1 a s2 i i1 i2
+        coreborrowBorrowInst m1 t1 a s2 i i1 i2 b1 hs
   else ok (Sum.inr ())
 partial_fixpoint
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get_base]:
-    Source: 'src/storage.rs', lines 556:4-601:5 -/
+    Source: 'src/storage.rs', lines 547:4-583:5 -/
 def storage.Map.get_base
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -1718,87 +1707,47 @@ def storage.Map.get_base
   match o with
   | some val =>
     let fm ← lift (alloc.sync.Arc.deref val)
-    let s : _root_.Sum _ (Option V) ←
-      match fm.lookup with
-      | storage.Lookup.Hash slots =>
-        do
-        let v ← lift (alloc.sync.Arc.deref slots)
-        let slots1 ← alloc.vec.Vec.as_slice alloc.alloc.Global v
-        ok (Sum.inl slots1)
-      | storage.Lookup.Dense index =>
-        do
-        let v ← lift (alloc.sync.Arc.deref index)
-        let s1 := alloc.vec.Vec.deref v
-        let o1 ← StableHashInst1.dense_id key
-        match o1 with
-        | some val1 =>
-          let o2 ←
-            core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice
-              Std.U32) s1 val1
-          match o2 with
-          | some val2 =>
-            if val2 = 0#u32
-            then ok (Sum.inr none)
-            else
-              let fm1 ← lift (alloc.sync.Arc.deref val)
-              let i ← lift (UScalar.cast .Usize val2)
-              let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
-              let (k, v1) ←
-                storage.Base.Insts.CoreOpsIndexIndexUsizeT.index fm1.entries i1
-              let t ← coreborrowBorrowInst.borrow k
-              let b ←
-                core.cmp.impls.PartialEqShared.eq corecmpEqInst1.partialEqInst
-                  t key
-              if b
-              then ok (Sum.inr (some v1))
-              else ok (Sum.inr none)
-          | none => ok (Sum.inr none)
-        | none => ok (Sum.inr none)
-      | storage.Lookup.MappedHash slots =>
-        do
-        let slots1 ← storage.packed.HashSlots.as_slice slots
-        ok (Sum.inl slots1)
-      | storage.Lookup.MappedDense index =>
-        do
-        let s1 ← storage.packed.DenseIndex.as_slice index
-        let o1 ← StableHashInst1.dense_id key
-        match o1 with
-        | some val1 =>
-          let o2 ←
-            core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice
-              Std.U32) s1 val1
-          match o2 with
-          | some val2 =>
-            if val2 = 0#u32
-            then ok (Sum.inr none)
-            else
-              let fm1 ← lift (alloc.sync.Arc.deref val)
-              let i ← lift (UScalar.cast .Usize val2)
-              let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
-              let (k, v) ←
-                storage.Base.Insts.CoreOpsIndexIndexUsizeT.index fm1.entries i1
-              let t ← coreborrowBorrowInst.borrow k
-              let b ←
-                core.cmp.impls.PartialEqShared.eq corecmpEqInst1.partialEqInst
-                  t key
-              if b
-              then ok (Sum.inr (some v))
-              else ok (Sum.inr none)
-          | none => ok (Sum.inr none)
-        | none => ok (Sum.inr none)
-    match s with
-    | Sum.inl slots =>
+    match fm.lookup with
+    | storage.Lookup.MappedHash slots =>
+      let slots1 ← storage.packed.HashSlots.as_slice slots
       let hash ← StableHashInst1.stable_hash key
-      let i := Slice.len slots
-      let s1 ← storage.slot hash i
-      let remaining := Slice.len slots
-      let s2 : _root_.Sum (Option V) Unit ←
+      let i := Slice.len slots1
+      let s ← storage.slot hash i
+      let remaining := Slice.len slots1
+      let s1 : _root_.Sum (Option V) Unit ←
         storage.Map.get_base_loop corehashHashInst corecmpEqInst1
-          coreborrowBorrowInst self key val slots hash s1 remaining
-      match s2 with
+          coreborrowBorrowInst self key val slots1 hash s remaining fm.entries
+          slots
+      match s1 with
       | Sum.inl o1 => ok o1
       | Sum.inr _ => ok none
-    | Sum.inr o1 => ok o1
+    | storage.Lookup.MappedDense index =>
+      let s ← storage.packed.DenseIndex.as_slice index
+      let o1 ← StableHashInst1.dense_id key
+      match o1 with
+      | some val1 =>
+        let o2 ←
+          core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            s val1
+        match o2 with
+        | some val2 =>
+          if val2 = 0#u32
+          then ok none
+          else
+            let fm1 ← lift (alloc.sync.Arc.deref val)
+            let i ← lift (UScalar.cast .Usize val2)
+            let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+            let (k, v) ←
+              storage.Base.Insts.CoreOpsIndexIndexUsizeT.index fm1.entries i1
+            let t ← coreborrowBorrowInst.borrow k
+            let b ←
+              core.cmp.impls.PartialEqShared.eq corecmpEqInst1.partialEqInst t
+                key
+            if b
+            then ok (some v)
+            else ok none
+        | none => ok none
+      | none => ok none
   | none => ok none
 
 /-- Trait implementation: [rustc_hash::{impl core::hash::Hasher for rustc_hash::FxHasher}]
@@ -1824,8 +1773,7 @@ def rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher :
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get]:
-    Source: 'src/storage.rs', lines 543:4-554:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 534:4-545:5 -/
 def storage.Map.get
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -1859,8 +1807,7 @@ def storage.Map.get
   | some _ => ok o
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::contains_key]:
-    Source: 'src/storage.rs', lines 602:4-607:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 584:4-589:5 -/
 def storage.Map.contains_key
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -1876,8 +1823,7 @@ def storage.Map.contains_key
   ok (core.option.Option.is_some o)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert]:
-    Source: 'src/storage.rs', lines 609:4-623:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 591:4-605:5 -/
 def storage.Map.insert
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -2028,8 +1974,7 @@ def verified_interner.Interner.freeze
         ok (true, { self with base := a, tail := hm })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::append]:
-    Source: 'src/storage.rs', lines 175:4-184:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 175:4-184:5 -/
 def storage.Base.append
   {T : Type _} (self : storage.Base T) (tail : alloc.vec.Vec T) :
   Result ((storage.Base T) × (alloc.vec.Vec T))
@@ -2092,8 +2037,7 @@ def level_ast.Univ.Insts.CoreMarkerCopy : core.marker.Copy level_ast.Univ := {
 }
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::freeze]:
-    Source: 'src/term.rs', lines 433:4-436:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 434:4-437:5 -/
 def term.Universes.freeze (self : term.Universes) : Result term.Universes := do
   let (b, a) ← verified_arena.Arena.freeze self.levels
   massert b
@@ -2106,8 +2050,7 @@ def term.Universes.freeze (self : term.Universes) : Result term.Universes := do
   ok { levels := a, map := i }
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::freeze]:
-    Source: 'src/scope_backend.rs', lines 496:4-501:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 496:4-501:5 -/
 def scope_backend.Storage.freeze
   (self : scope_backend.Storage) : Result (Bool × scope_backend.Storage) := do
   let (b, a) ← verified_arena.Arena.freeze self.nodes
@@ -2145,8 +2088,7 @@ def scope_backend.Storage.freeze
   else ok (false, { self with nodes := a })
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::freeze]:
-    Source: 'src/term.rs', lines 167:4-170:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 167:4-170:5 -/
 def term.Terms.freeze (self : term.Terms) : Result term.Terms := do
   let (b, s) ← scope_backend.Storage.freeze self.scope
   massert b
@@ -2207,7 +2149,7 @@ def verified_arena.Arena.fork_leased
       }, { held := () }), { self with leases := i })
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::fork_leased]:
-    Source: 'src/term.rs', lines 424:4-428:5 -/
+    Source: 'src/term.rs', lines 425:4-429:5 -/
 def term.Universes.fork_leased
   (self : term.Universes) :
   Result ((term.Universes × (verified_arena.ArenaLease ×
@@ -2325,8 +2267,7 @@ def term.Terms.fork_leased
     { self with scope := s, u := u1 })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_with_tail]:
-    Source: 'src/storage.rs', lines 146:4-150:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 146:4-150:5 -/
 def storage.Base.get_with_tail
   {T : Type _} (self : storage.Base T) (i : Std.Usize) (tail : Slice T) :
   Result (Option T)
@@ -2361,8 +2302,7 @@ def verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
   verified_arena.Arena.get self i
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::remove]:
-    Source: 'src/storage.rs', lines 624:4-644:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 606:4-626:5 -/
 def storage.Map.remove
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -2480,8 +2420,7 @@ def verified_interner.Interner.remove
         ok (true, { self with base := a, tail := hm })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::split_off]:
-    Source: 'src/storage.rs', lines 218:4-225:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 218:4-225:5 -/
 def storage.Base.split_off
   {T : Type _} (self : storage.Base T) (n : Std.Usize) :
   Result ((alloc.vec.Vec T) × (storage.Base T))
@@ -2500,8 +2439,7 @@ def storage.Base.split_off
       { self with len := n, flat := (some { flat1 with tail := v }) })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::can_rewind]:
-    Source: 'src/storage.rs', lines 205:4-210:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 205:4-210:5 -/
 def storage.Base.can_rewind
   {T : Type _} (self : storage.Base T) (n : Std.Usize) : Result Bool := do
   match self.flat with
@@ -2588,8 +2526,7 @@ def verified_level_store.rewind
     ok (true, source1, hints1)
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::rewind]:
-    Source: 'src/term.rs', lines 437:4-442:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 438:4-443:5 -/
 def term.Universes.rewind
   (self : term.Universes) (len : Std.Usize) : Result term.Universes := do
   let (b, a, i) ← verified_level_store.rewind self.levels self.map len
@@ -2831,8 +2768,7 @@ def verified_cache.Cache.retain_below
   ok { data := retained1 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::truncate]:
-    Source: 'src/storage.rs', lines 211:4-217:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 211:4-217:5 -/
 def storage.Base.truncate
   {T : Type _} (self : storage.Base T) (n : Std.Usize) :
   Result (storage.Base T)
@@ -3045,8 +2981,7 @@ def scope_backend.TermHints.pop
       ok (b1, { self with heads := i, previous := i1 })
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::rewind]: loop 0:
-    Source: 'src/scope_backend.rs', lines 561:8-567:9
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 561:8-567:9 -/
 @[rust_loop]
 def scope_backend.Storage.rewind_loop
   (removed : alloc.vec.Vec expr_ast.Node) (s : scope_backend.Storage)
@@ -3070,8 +3005,7 @@ def scope_backend.Storage.rewind_loop
 partial_fixpoint
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::rewind]:
-    Source: 'src/scope_backend.rs', lines 540:4-569:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 540:4-569:5 -/
 def scope_backend.Storage.rewind
   (self : scope_backend.Storage) (length : Std.Usize) :
   Result (Bool × scope_backend.Storage)
@@ -3190,8 +3124,7 @@ def scope_backend.Storage.rewind
   | Sum.inr p => ok p
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::rewind_nodes]:
-    Source: 'src/term.rs', lines 179:4-184:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 179:4-184:5 -/
 def term.Terms.rewind_nodes
   (self : term.Terms) (nodes : Std.Usize) : Result term.Terms := do
   let hm ← std.collections.hash.map.HashMap.clear self.instantiated
@@ -3210,8 +3143,7 @@ def term.Terms.rewind_nodes
     }
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::rewind]:
-    Source: 'src/term.rs', lines 174:4-177:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 174:4-177:5 -/
 def term.Terms.rewind
   (self : term.Terms) (p : (Std.Usize × Std.Usize)) : Result term.Terms := do
   let (nodes, levels) := p
@@ -3366,8 +3298,7 @@ def verified_level_store.intern
   else ok (none, source, hints)
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::level]:
-    Source: 'src/term.rs', lines 443:4-446:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 444:4-447:5 -/
 def term.Universes.level
   (self : term.Universes) (n : level_ast.Univ) :
   Result (Std.U32 × term.Universes)
@@ -3379,8 +3310,7 @@ def term.Universes.level
   ok (i1, { levels := a, map := i })
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::level]:
-    Source: 'src/term.rs', lines 230:4-232:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 230:4-232:5 -/
 def term.Terms.level
   (self : term.Terms) (n : level_ast.Univ) :
   Result (Std.U32 × term.Terms)
@@ -3389,7 +3319,7 @@ def term.Terms.level
   ok (i, { self with u })
 
 /-- [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Map<K, V>}::default]:
-    Source: 'src/storage.rs', lines 354:4-362:5
+    Source: 'src/storage.rs', lines 353:4-361:5
     Visibility: public -/
 def storage.Map.Insts.CoreDefaultDefault.default
   (K : Type _) (V : Type _) : Result (storage.Map K V) := do
@@ -3416,8 +3346,7 @@ def verified_interner.Interner.Insts.CoreDefaultDefault.default
   ok { base := a, tail := hm, «private» := false, leases := 0#usize }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::new]:
-    Source: 'src/storage.rs', lines 51:4-57:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 51:4-57:5 -/
 def storage.Base.new (T : Type _) : Result (storage.Base T) := do
   ok { values := (alloc.vec.Vec.new T), len := 0#usize, flat := none }
 
@@ -3437,7 +3366,7 @@ def verified_arena.Arena.Insts.CoreDefaultDefault.default
     }
 
 /-- [leap_kernel::term::{impl core::default::Default for leap_kernel::term::Universes}::default]:
-    Source: 'src/term.rs', lines 408:4-415:5
+    Source: 'src/term.rs', lines 409:4-416:5
     Visibility: public -/
 def term.Universes.Insts.CoreDefaultDefault.default
   : Result term.Universes := do
@@ -3936,8 +3865,7 @@ def error_ast.ErrorDiagnostic.Insts.CoreConvertFromString : core.convert.From
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::names]:
-    Source: 'src/env.rs', lines 280:4-282:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 280:4-282:5 -/
 def env.Environment.impl.names
   (self : env.Environment) :
   Result (verified_arena.Arena (alloc.sync.Arc Str))
@@ -3945,22 +3873,19 @@ def env.Environment.impl.names
   ok self.names
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::into_parts]:
-    Source: 'src/nbe.rs', lines 1569:4-1571:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 1569:4-1571:5 -/
 def nbe.Engine.into_parts
   (self : nbe.Engine) : Result (term.Terms × nbe.Store) := do
   ok (self.t, self.s)
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::into_parts]:
-    Source: 'src/check.rs', lines 221:4-223:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 221:4-223:5 -/
 def check.Checker.into_parts
   (self : check.Checker) : Result (term.Terms × nbe.Store) := do
   nbe.Engine.into_parts self.en
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::contiguous]:
-    Source: 'src/storage.rs', lines 132:4-134:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 132:4-134:5 -/
 def storage.Base.contiguous
   {T : Type _} (self : storage.Base T) : Result (Slice T) := do
   ok (alloc.vec.Vec.deref self.values)
@@ -4007,8 +3932,7 @@ def
 }
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]: loop 0:
-    Source: 'src/storage.rs', lines 293:8-295:9
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 294:8-296:9 -/
 @[rust_loop]
 def Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop
   (iter : core.slice.iter.Iter Std.U8) (h : Std.U64) : Result Std.U64 := do
@@ -4022,8 +3946,7 @@ def Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]:
-    Source: 'src/storage.rs', lines 291:4-297:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 292:4-298:5 -/
 def Str.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : Str) : Result Std.U32 := do
   let s ← core.str.Str.as_bytes self
@@ -4034,15 +3957,14 @@ def Str.Insts.Leap_kernelStorageStableHash.stable_hash
   ok (UScalar.cast .U32 i)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}::stable_hash]:
-    Source: 'src/storage.rs', lines 300:4-302:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 301:4-303:5 -/
 def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : alloc.sync.Arc Str) : Result Std.U32 := do
   let s ← lift (alloc.sync.Arc.deref self)
   Str.Insts.Leap_kernelStorageStableHash.stable_hash s
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}]
-    Source: 'src/storage.rs', lines 299:0-303:1 -/
+    Source: 'src/storage.rs', lines 300:0-304:1 -/
 @[reducible]
 def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash : storage.StableHash
   (alloc.sync.Arc Str) := {
@@ -4052,7 +3974,7 @@ def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash : storage.StableHash
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}]
-    Source: 'src/storage.rs', lines 290:0-298:1 -/
+    Source: 'src/storage.rs', lines 291:0-299:1 -/
 @[reducible]
 def Str.Insts.Leap_kernelStorageStableHash : storage.StableHash Str := {
   stable_hash := Str.Insts.Leap_kernelStorageStableHash.stable_hash
@@ -4060,8 +3982,7 @@ def Str.Insts.Leap_kernelStorageStableHash : storage.StableHash Str := {
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::name_map]:
-    Source: 'src/env.rs', lines 284:4-286:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 284:4-286:5 -/
 def env.Environment.impl.name_map
   (self : env.Environment) :
   Result (storage.Map (alloc.sync.Arc Str) Std.U32)
@@ -4455,8 +4376,7 @@ def TupleVUT.Insts.CoreCmpEq {V : Type _} {U : Type _} {T : Type _} (cmpEqInst
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new]:
-    Source: 'src/nbe.rs', lines 1452:4-1518:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 1452:4-1518:5 -/
 def nbe.Engine.new
   (t : term.Terms) (nodes : Option (storage.Base expr_ast.Node))
   («meta» : Option (storage.Base scope_backend.Meta)) (env1 : env.Environment)
@@ -4576,8 +4496,7 @@ def nbe.Engine.new
     }
 
 /-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::clear]: loop 0:
-    Source: 'src/table.rs', lines 274:12-276:13
-    Visibility: public -/
+    Source: 'src/table.rs', lines 274:12-276:13 -/
 @[rust_loop]
 def table.Lossy.clear_loop
   {T : Type _} (iter : core.slice.iter.IterMut (table.LossySlot T))
@@ -4597,8 +4516,7 @@ def table.Lossy.clear_loop
 partial_fixpoint
 
 /-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::clear]:
-    Source: 'src/table.rs', lines 268:4-279:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 268:4-279:5 -/
 def table.Lossy.clear
   {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
@@ -4621,8 +4539,7 @@ def table.Lossy.clear
     else ok { self with epoch := i }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::new_local_context]:
-    Source: 'src/nbe.rs', lines 750:4-753:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 750:4-753:5 -/
 def nbe.Store.new_local_context (self : nbe.Store) : Result nbe.Store := do
   let o ← lift (U32.checked_add self.context 1#u32)
   let i ← core.option.Option.expect o (toStr "local context overflow")
@@ -4643,8 +4560,7 @@ def check.Checker.with_safety
   ok { en := e, gadgets := none }
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::new]:
-    Source: 'src/check.rs', lines 172:4-174:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 172:4-174:5 -/
 def check.Checker.new
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
   (store : nbe.Store) (params : alloc.vec.Vec Std.U32) :
@@ -5125,8 +5041,7 @@ def verified_structural.same
 partial_fixpoint
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::same_structure]:
-    Source: 'src/term.rs', lines 222:4-224:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 222:4-224:5 -/
 def term.Terms.same_structure
   (self : term.Terms) (a : Std.U32) (b : Std.U32) : Result Bool := do
   let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self
@@ -5782,8 +5697,7 @@ def
   verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.meta i
 
 /-- [leap_kernel::scope_backend::ALL_VARIABLES]
-    Source: 'src/scope_backend.rs', lines 17:0-17:40
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 17:0-17:47 -/
 @[global_simps, irreducible]
 def scope_backend.ALL_VARIABLES : Std.U64 := core.num.U64.MAX
 
@@ -5805,16 +5719,14 @@ def scope_backend.union (a : Std.U64) (b : Std.U64) : Result Std.U64 := do
     else ok (a ||| b)
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Meta}::mask]:
-    Source: 'src/scope_backend.rs', lines 132:4-134:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 132:4-134:5 -/
 def scope_backend.Meta.mask (self : scope_backend.Meta) : Result Std.U64 := do
   if self.short_bound = core.num.U16.MAX
   then ok scope_backend.ALL_VARIABLES
   else ok self.support_or_bound
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Meta}::loose]:
-    Source: 'src/scope_backend.rs', lines 127:4-129:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 127:4-129:5 -/
 def scope_backend.Meta.loose (self : scope_backend.Meta) : Result Std.U64 := do
   if self.short_bound = core.num.U16.MAX
   then ok self.support_or_bound
@@ -5832,8 +5744,7 @@ def scope_backend.KeySupport.classify
     else ok scope_backend.KeySupport.Masked
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Meta}::new]:
-    Source: 'src/scope_backend.rs', lines 63:4-78:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 63:4-78:5 -/
 def scope_backend.Meta.new
   (loose : Std.U64) (mask : Std.U64) (free : Std.U32) (polymorphic : Bool) :
   Result scope_backend.Meta
@@ -6132,8 +6043,7 @@ def scope_backend.next_index (len : Std.Usize) : Result (Option Std.U32) := do
     o ()
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::free_variable]:
-    Source: 'src/scope_backend.rs', lines 352:4-365:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 352:4-365:5 -/
 def scope_backend.Storage.free_variable
   (self : scope_backend.Storage) (var : Std.U32) :
   Result ((Option Std.U32) × scope_backend.Storage)
@@ -6264,8 +6174,7 @@ def scope_backend.Storage.node
     else ok (none, self)
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::construct]:
-    Source: 'src/scope_backend.rs', lines 474:4-480:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 474:4-480:5 -/
 def scope_backend.Storage.construct
   (self : scope_backend.Storage) (node : expr_ast.Node)
   (levels : verified_arena.Arena level_ast.Univ) :
@@ -6280,8 +6189,7 @@ def scope_backend.Storage.construct
   else ok (none, self)
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::node]:
-    Source: 'src/term.rs', lines 186:4-190:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 186:4-190:5 -/
 def term.Terms.node
   (self : term.Terms) (n : expr_ast.Node) : Result (Std.U32 × term.Terms) := do
   let (o, s) ← scope_backend.Storage.construct self.scope n self.u.levels
@@ -6291,8 +6199,7 @@ def term.Terms.node
   ok (i, { self with scope := s })
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::app]:
-    Source: 'src/term.rs', lines 249:4-251:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 250:4-252:5 -/
 def term.Terms.app
   (self : term.Terms) (f : Std.U32) (a : Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -6300,8 +6207,7 @@ def term.Terms.app
   term.Terms.node self (expr_ast.Node.App f a)
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::apps]: loop 0:
-    Source: 'src/term.rs', lines 253:8-255:9
-    Visibility: public -/
+    Source: 'src/term.rs', lines 254:8-256:9 -/
 @[rust_loop]
 def term.Terms.apps_loop
   (iter : core.slice.iter.Iter Std.U32) (self : term.Terms) (f : Std.U32) :
@@ -6316,8 +6222,7 @@ def term.Terms.apps_loop
 partial_fixpoint
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::apps]:
-    Source: 'src/term.rs', lines 252:4-257:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 253:4-258:5 -/
 def term.Terms.apps
   (self : term.Terms) (f : Std.U32) (args : Slice Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -6328,8 +6233,7 @@ def term.Terms.apps
   term.Terms.apps_loop iter self f
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::succ]:
-    Source: 'src/term.rs', lines 455:4-457:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 456:4-458:5 -/
 def term.Universes.succ
   (self : term.Universes) (a : Std.U32) :
   Result (Std.U32 × term.Universes)
@@ -6337,8 +6241,7 @@ def term.Universes.succ
   term.Universes.level self (level_ast.Univ.Succ a)
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::succ]:
-    Source: 'src/term.rs', lines 237:4-239:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 237:4-239:5 -/
 def term.Terms.succ
   (self : term.Terms) (a : Std.U32) : Result (Std.U32 × term.Terms) := do
   let (i, u) ← term.Universes.succ self.u a
@@ -6386,15 +6289,14 @@ def expr_ast.universe_args.UniverseArgs.from_slice
   expr_ast.universe_args.UniverseArgs.new copied
 
 /-- [leap_kernel::term::universe_args]:
-    Source: 'src/term.rs', lines 485:0-487:1
+    Source: 'src/term.rs', lines 486:0-488:1
     Visibility: public -/
 def term.universe_args
   (levels : Slice Std.U32) : Result expr_ast.universe_args.UniverseArgs := do
   expr_ast.universe_args.UniverseArgs.from_slice levels
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::constant]:
-    Source: 'src/term.rs', lines 264:4-266:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 265:4-267:5 -/
 def term.Terms.constant
   (self : term.Terms) (n : Std.U32) (us : Slice Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -6432,7 +6334,7 @@ def alloc.sync.Arc.Insts.CoreFmtDisplay {T : Type _} (A : Type _)
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::unknown_constant]:
-    Source: 'src/env.rs', lines 647:4-653:5 -/
+    Source: 'src/env.rs', lines 648:4-654:5 -/
 def env.Environment.unknown_constant
   (self : env.Environment) (n : Std.U32) :
   Result (error_ast.Error error.Diagnostic)
@@ -6619,7 +6521,7 @@ def synthetic.require
     (env1, text)
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::env::{leap_kernel::env::Environment}::get::{closure#3}<'_0, '_1>}::call_once]:
-    Source: 'src/env.rs', lines 638:24-638:51 -/
+    Source: 'src/env.rs', lines 639:24-639:51 -/
 def
   env.Environment.get.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
   (c : env.Environment.get.closure_3) (_ : Unit) :
@@ -6629,7 +6531,7 @@ def
   env.Environment.unknown_constant e i
 
 /-- Trait implementation: [leap_kernel::env::{leap_kernel::env::Environment}::get::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::env::{leap_kernel::env::Environment}::get::{closure#3}<'_0, '_1>}]
-    Source: 'src/env.rs', lines 638:24-638:51 -/
+    Source: 'src/env.rs', lines 639:24-639:51 -/
 @[reducible]
 def
   env.Environment.get.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic
@@ -6640,7 +6542,7 @@ def
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::env::{leap_kernel::env::Environment}::get::{closure#2}<'_0, '_1>}::call_once]:
-    Source: 'src/env.rs', lines 633:28-633:55 -/
+    Source: 'src/env.rs', lines 634:28-634:55 -/
 def
   env.Environment.get.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
   (c : env.Environment.get.closure_2) (_ : Unit) :
@@ -6650,7 +6552,7 @@ def
   env.Environment.unknown_constant e i
 
 /-- Trait implementation: [leap_kernel::env::{leap_kernel::env::Environment}::get::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::env::{leap_kernel::env::Environment}::get::{closure#2}<'_0, '_1>}]
-    Source: 'src/env.rs', lines 633:28-633:55 -/
+    Source: 'src/env.rs', lines 634:28-634:55 -/
 @[reducible]
 def
   env.Environment.get.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic
@@ -6661,7 +6563,7 @@ def
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get::{impl core::ops::function::FnOnce<(&'_0 core::option::Option<alloc::sync::Arc<leap_kernel::env::Decl>>,), core::option::Option<&'_1 leap_kernel::env::Decl>> for leap_kernel::env::{leap_kernel::env::Environment}::get::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/env.rs', lines 632:26-632:42 -/
+    Source: 'src/env.rs', lines 633:26-633:42 -/
 def
   env.Environment.get.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0OptionArcDeclOptionShared1Decl.call_once
   (c : env.Environment.get.closure_1)
@@ -6671,7 +6573,7 @@ def
   core.option.Option.as_deref (core.ops.deref.DerefArc env.Decl) tupled_args
 
 /-- Trait implementation: [leap_kernel::env::{leap_kernel::env::Environment}::get::{impl core::ops::function::FnOnce<(&'_0 core::option::Option<alloc::sync::Arc<leap_kernel::env::Decl>>,), core::option::Option<&'_1 leap_kernel::env::Decl>> for leap_kernel::env::{leap_kernel::env::Environment}::get::{closure#1}<'_0, '_1>}]
-    Source: 'src/env.rs', lines 632:26-632:42 -/
+    Source: 'src/env.rs', lines 633:26-633:42 -/
 @[reducible]
 def
   env.Environment.get.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0OptionArcDeclOptionShared1Decl
@@ -6682,7 +6584,7 @@ def
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::CheckingCache,), core::option::Option<&'_1 [core::option::Option<alloc::sync::Arc<leap_kernel::env::Decl>>]>> for leap_kernel::env::{leap_kernel::env::Environment}::get::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/env.rs', lines 629:60-629:88 -/
+    Source: 'src/env.rs', lines 630:60-630:88 -/
 def
   env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CheckingCacheOptionShared1SliceOptionArcDecl.call_once
   (c : env.Environment.get.closure) (tupled_args : env.CheckingCache) :
@@ -6692,7 +6594,7 @@ def
     env.Decl))) tupled_args.dense_decls
 
 /-- Trait implementation: [leap_kernel::env::{leap_kernel::env::Environment}::get::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::CheckingCache,), core::option::Option<&'_1 [core::option::Option<alloc::sync::Arc<leap_kernel::env::Decl>>]>> for leap_kernel::env::{leap_kernel::env::Environment}::get::{closure}<'_0, '_1>}]
-    Source: 'src/env.rs', lines 629:60-629:88 -/
+    Source: 'src/env.rs', lines 630:60-630:88 -/
 @[reducible]
 def
   env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CheckingCacheOptionShared1SliceOptionArcDecl
@@ -6724,8 +6626,7 @@ def
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get]:
-    Source: 'src/env.rs', lines 628:4-639:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 629:4-640:5 -/
 def env.Environment.get
   (self : env.Environment) (n : Std.U32) :
   Result (core.result.Result env.Decl (error_ast.Error error.Diagnostic))
@@ -6764,8 +6665,7 @@ def env.Environment.get
       o3 (self, n)
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::named_const]:
-    Source: 'src/check.rs', lines 471:4-475:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 471:4-475:5 -/
 def check.Checker.named_const
   (self : check.Checker) (n : Str) (us : Slice Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -6865,7 +6765,7 @@ def Pair.Insts.CoreCmpEq {U : Type _} {T : Type _} (cmpEqInst : core.cmp.Eq U)
 }
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::abstract_range::go]:
-    Source: 'src/term.rs', lines 287:8-327:9 -/
+    Source: 'src/term.rs', lines 288:8-328:9 -/
 def term.Terms.abstract_range.go
   (t : term.Terms) (e : Std.U32) (p : (Std.U32 × Std.U32)) (depth : Std.U32)
   (cache : std.collections.hash.map.HashMap (Std.U32 × Std.U32) Std.U32
@@ -6978,8 +6878,7 @@ def term.Terms.abstract_range.go
 partial_fixpoint
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::abstract_range]:
-    Source: 'src/term.rs', lines 286:4-329:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 287:4-330:5 -/
 def term.Terms.abstract_range
   (self : term.Terms) (e : Std.U32) (lo : Std.U32) (hi : Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -7096,8 +6995,7 @@ def verified_scope_engine.close_atom
 partial_fixpoint
 
 /-- [leap_kernel::scope_backend::make_node]:
-    Source: 'src/scope_backend.rs', lines 246:0-256:1
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 246:0-256:1 -/
 def scope_backend.make_node
   (shape : scope_store.Shape) : Result (Option expr_ast.Node) := do
   match shape with
@@ -7112,8 +7010,7 @@ def scope_backend.make_node
   | scope_store.Shape.Proj n i a => ok (some (expr_ast.Node.Proj n i a))
 
 /-- [leap_kernel::scope_backend::is_rigid]:
-    Source: 'src/scope_backend.rs', lines 234:0-244:1
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 234:0-244:1 -/
 def scope_backend.is_rigid (node : expr_ast.Node) : Result Bool := do
   match node with
   | expr_ast.Node.Free _ => ok (¬ false)
@@ -7336,8 +7233,7 @@ def scope_backend.Storage.Insts.Leap_kernelScope_storeStore : scope_store.Store
 }
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::close]:
-    Source: 'src/scope_backend.rs', lines 349:4-351:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 349:4-351:5 -/
 def scope_backend.Storage.close
   (self : scope_backend.Storage) (e : Std.U32) (target : Std.U32)
   (depth : Std.U32) :
@@ -7360,8 +7256,7 @@ def term.scope_adapter.close
   ok (i, { terms1 with scope := s })
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::abstract_free]:
-    Source: 'src/term.rs', lines 277:4-282:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 278:4-283:5 -/
 def term.Terms.abstract_free
   (self : term.Terms) (e : Std.U32) (var : Std.U32) (depth : Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -7519,8 +7414,7 @@ def
 }
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::bind]: loop 0:
-    Source: 'src/check.rs', lines 290:12-302:13
-    Visibility: public -/
+    Source: 'src/check.rs', lines 290:12-302:13 -/
 @[rust_loop]
 def check.Checker.bind_loop0
   (self : check.Checker)
@@ -7600,8 +7494,7 @@ def check.Checker.bind_loop0
 partial_fixpoint
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::bind]: loop 1:
-    Source: 'src/check.rs', lines 305:8-316:9
-    Visibility: public -/
+    Source: 'src/check.rs', lines 305:8-316:9 -/
 @[rust_loop]
 def check.Checker.bind_loop1
   (self : check.Checker)
@@ -7678,8 +7571,7 @@ def check.Checker.bind_loop1
 partial_fixpoint
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::bind]:
-    Source: 'src/check.rs', lines 282:4-318:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 282:4-318:5 -/
 def check.Checker.bind
   (self : check.Checker) (vars : Slice Std.U32) (body : Std.U32)
   (lambda : Bool) :
@@ -7764,8 +7656,7 @@ def nbe.Engine.push_local
   ok (index, { self with locals := v })
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::local]:
-    Source: 'src/check.rs', lines 248:4-254:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 248:4-254:5 -/
 def check.Checker.local
   (self : check.Checker) (ty : Std.U32) (val : Option Std.U32)
   (binder : Option Std.U32) :
@@ -8360,8 +8251,7 @@ def builtins.quotient_name («name» : Str) : Result Bool := do
         else ok false
 
 /-- [leap_kernel::builtins::validate]:
-    Source: 'src/builtins.rs', lines 68:0-137:1
-    Visibility: public -/
+    Source: 'src/builtins.rs', lines 68:0-137:1 -/
 def builtins.validate
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
   (d : env.Decl) :
@@ -8798,15 +8688,13 @@ def term.Terms.frozen (self : term.Terms) : Result term.Frozen := do
   ok { nodes := a, «meta» := a1 }
 
 /-- [leap_kernel::term::{leap_kernel::term::Frozen}::meta]:
-    Source: 'src/term.rs', lines 109:4-111:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 109:4-111:5 -/
 def term.Frozen.impl.meta
   (self : term.Frozen) : Result (storage.Base scope_backend.Meta) := do
   ok (alloc.sync.Arc.deref self.meta)
 
 /-- [leap_kernel::term::{leap_kernel::term::Frozen}::nodes]:
-    Source: 'src/term.rs', lines 106:4-108:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 106:4-108:5 -/
 def term.Frozen.impl.nodes
   (self : term.Frozen) : Result (storage.Base expr_ast.Node) := do
   ok (alloc.sync.Arc.deref self.nodes)
@@ -8876,8 +8764,7 @@ def nbe.Engine.without_native
   ok { en with native := nbe.Native.Off, depth_limit := depth, budget := b }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::decls]:
-    Source: 'src/env.rs', lines 276:4-278:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 276:4-278:5 -/
 def env.Environment.impl.decls
   (self : env.Environment) :
   Result (storage.Map Std.U32 (alloc.sync.Arc env.Decl))
@@ -9069,8 +8956,7 @@ def verified_structural.spine
   ok (head, args2)
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::spine]:
-    Source: 'src/term.rs', lines 261:4-263:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 262:4-264:5 -/
 def term.Terms.spine
   (self : term.Terms) (e : Std.U32) :
   Result (Std.U32 × small_args.Arguments)
@@ -9870,22 +9756,19 @@ def verified_universe.equivalent
   else ok false
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::level_eq]:
-    Source: 'src/term.rs', lines 472:4-474:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 473:4-475:5 -/
 def term.Universes.level_eq
   (self : term.Universes) (a : Std.U32) (b : Std.U32) : Result Bool := do
   verified_universe.equivalent self.levels a b
 
 /-- [leap_kernel::universe::{leap_kernel::term::Terms}::level_eq]:
-    Source: 'src/universe.rs', lines 8:4-10:5
-    Visibility: public -/
+    Source: 'src/universe.rs', lines 8:4-10:5 -/
 def universe.Terms.level_eq
   (self : term.Terms) (a : Std.U32) (b : Std.U32) : Result Bool := do
   term.Universes.level_eq self.u a b
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::level_allowed]:
-    Source: 'src/term.rs', lines 475:4-477:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 476:4-478:5 -/
 def term.Universes.level_allowed
   (self : term.Universes) (l : Std.U32) (params : Slice Std.U32) :
   Result Bool
@@ -9938,8 +9821,7 @@ def verified_universe.definitely_positive
 partial_fixpoint
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::positive]:
-    Source: 'src/term.rs', lines 466:4-468:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 467:4-469:5 -/
 def term.Universes.positive
   (self : term.Universes) (a : Std.U32) : Result Bool := do
   verified_universe.definitely_positive self.levels a
@@ -9989,8 +9871,7 @@ def verified_level_store.make_imax
         else verified_level_store.intern source hints (level_ast.Univ.IMax a b)
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::imax]:
-    Source: 'src/term.rs', lines 462:4-465:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 463:4-466:5 -/
 def term.Universes.imax
   (self : term.Universes) (a : Std.U32) (b : Std.U32) :
   Result (Std.U32 × term.Universes)
@@ -10002,8 +9883,7 @@ def term.Universes.imax
   ok (i1, { levels := a1, map := i })
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::param_levels]: loop 0:
-    Source: 'src/term.rs', lines 450:8-452:9
-    Visibility: public -/
+    Source: 'src/term.rs', lines 451:8-453:9 -/
 @[rust_loop]
 def term.Universes.param_levels_loop
   (iter : core.slice.iter.Iter Std.U32) (self : term.Universes)
@@ -10020,8 +9900,7 @@ def term.Universes.param_levels_loop
 partial_fixpoint
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::param_levels]:
-    Source: 'src/term.rs', lines 448:4-454:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 449:4-455:5 -/
 def term.Universes.param_levels
   (self : term.Universes) (ps : Slice Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × term.Universes)
@@ -10033,8 +9912,7 @@ def term.Universes.param_levels
   term.Universes.param_levels_loop iter self levels
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::positive]:
-    Source: 'src/term.rs', lines 246:4-248:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 247:4-249:5 -/
 def term.Terms.positive (self : term.Terms) (a : Std.U32) : Result Bool := do
   term.Universes.positive self.u a
 
@@ -10090,8 +9968,7 @@ def table.Lossy.idx
   ok (UScalar.cast .Usize i2)
 
 /-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::insert]:
-    Source: 'src/table.rs', lines 242:4-252:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 242:4-252:5 -/
 def table.Lossy.insert
   {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
@@ -10118,8 +9995,7 @@ def table.Lossy.insert
     ok { self with slots := v }
 
 /-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::get]:
-    Source: 'src/table.rs', lines 229:4-239:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 229:4-239:5 -/
 def table.Lossy.get
   {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
@@ -10159,8 +10035,7 @@ def table.Table.home
   ok (UScalar.cast .Usize i1)
 
 /-- [leap_kernel::table::pack]:
-    Source: 'src/table.rs', lines 36:0-38:1
-    Visibility: public -/
+    Source: 'src/table.rs', lines 36:0-38:1 -/
 def table.pack (a : Std.U32) (b : Std.U32) : Result Std.U64 := do
   let i ← lift (core.convert.num.FromU64U32.from a)
   let i1 ← lift (Std.UScalar.wrapping_shl_IScalar i 32#i32)
@@ -10282,8 +10157,7 @@ def table.words (key : Std.U64) : Result (Array Std.U32 2#usize) := do
   ok (Array.make 2#usize [ i1, i2 ])
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::insert_at]:
-    Source: 'src/table.rs', lines 87:4-95:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 87:4-95:5 -/
 def table.Table.insert_at
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Table T)
@@ -10299,8 +10173,7 @@ def table.Table.insert_at
   ok { self with slots := v, len := i }
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::insert]: loop 0:
-    Source: 'src/table.rs', lines 126:16-137:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 126:16-137:5 -/
 @[rust_loop]
 def table.Table.insert_loop
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -10338,8 +10211,7 @@ def table.Table.insert_loop
 partial_fixpoint
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::insert]:
-    Source: 'src/table.rs', lines 117:4-137:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 117:4-137:5 -/
 def table.Table.insert
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Table T)
@@ -10358,8 +10230,7 @@ def table.Table.insert
     value mask i1 key_words
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::get]: loop 0:
-    Source: 'src/table.rs', lines 106:16-109:13
-    Visibility: public -/
+    Source: 'src/table.rs', lines 106:16-109:13 -/
 @[rust_loop]
 def table.Table.get_loop
   {T : Type _} (t : table.Table T) (key : Std.U64) (mask : Std.Usize)
@@ -10394,8 +10265,7 @@ def table.Table.get_loop
 partial_fixpoint
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::get]:
-    Source: 'src/table.rs', lines 98:4-115:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 98:4-115:5 -/
 def table.Table.get
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Table T)
@@ -10413,8 +10283,7 @@ def table.Table.get
     table.Table.get_loop self key mask i1 key1
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Meta}::short_bound]:
-    Source: 'src/scope_backend.rs', lines 121:4-123:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 121:4-123:5 -/
 def scope_backend.Meta.impl.short_bound
   (self : scope_backend.Meta) : Result Std.U16 := do
   ok self.short_bound
@@ -12733,7 +12602,7 @@ def nbe.View.class (self : nbe.View) (n : Std.U32) : Result nbe.Class := do
     | _ => ok nbe.Class.Opaque
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::DeclMeta,), bool> for leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{closure#1}<'_0>}::call_once]:
-    Source: 'src/env.rs', lines 643:52-643:72 -/
+    Source: 'src/env.rs', lines 644:52-644:72 -/
 def
   env.Environment.contains_decl.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0DeclMetaBool.call_once
   (c : env.Environment.contains_decl.closure_1) (tupled_args : env.DeclMeta) :
@@ -12743,7 +12612,7 @@ def
   ok (i != 0#u8)
 
 /-- Trait implementation: [leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::DeclMeta,), bool> for leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{closure#1}<'_0>}]
-    Source: 'src/env.rs', lines 643:52-643:72 -/
+    Source: 'src/env.rs', lines 644:52-644:72 -/
 @[reducible]
 def
   env.Environment.contains_decl.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0DeclMetaBool
@@ -12754,7 +12623,7 @@ def
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::CheckingCache,), core::option::Option<&'_1 [leap_kernel::env::DeclMeta]>> for leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/env.rs', lines 642:59-642:85 -/
+    Source: 'src/env.rs', lines 643:59-643:85 -/
 def
   env.Environment.contains_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CheckingCacheOptionShared1SliceDeclMeta.call_once
   (c : env.Environment.contains_decl.closure) (tupled_args : env.CheckingCache)
@@ -12765,7 +12634,7 @@ def
     tupled_args.decl_meta
 
 /-- Trait implementation: [leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::CheckingCache,), core::option::Option<&'_1 [leap_kernel::env::DeclMeta]>> for leap_kernel::env::{leap_kernel::env::Environment}::contains_decl::{closure}<'_0, '_1>}]
-    Source: 'src/env.rs', lines 642:59-642:85 -/
+    Source: 'src/env.rs', lines 643:59-643:85 -/
 @[reducible]
 def
   env.Environment.contains_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CheckingCacheOptionShared1SliceDeclMeta
@@ -12776,7 +12645,7 @@ def
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::contains_decl]:
-    Source: 'src/env.rs', lines 641:4-646:5 -/
+    Source: 'src/env.rs', lines 642:4-647:5 -/
 def env.Environment.contains_decl
   (self : env.Environment) (n : Std.U32) : Result Bool := do
   let o ← env.Environment.impl.checking_cache self
@@ -17909,8 +17778,7 @@ def verified_level_subst.substitute
 partial_fixpoint
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::subst_level]:
-    Source: 'src/term.rs', lines 478:4-482:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 479:4-483:5 -/
 def term.Universes.subst_level
   (self : term.Universes) (l : Std.U32) (ps : Slice Std.U32)
   (us : Slice Std.U32) :
@@ -18171,8 +18039,7 @@ def nbe.Engine.neutral_proj
   nbe.Engine.neutral_apply_slice self (nbe.Head.Proj n i s) 0#u32 s1
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::probe]: loop 0:
-    Source: 'src/table.rs', lines 75:16-84:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 75:16-84:5 -/
 @[rust_loop]
 def table.Table.probe_loop
   {T : Type _} (t : table.Table T) (mask : Std.Usize) (i : Std.Usize)
@@ -18199,8 +18066,7 @@ def table.Table.probe_loop
 partial_fixpoint
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::probe]:
-    Source: 'src/table.rs', lines 66:4-84:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 66:4-84:5 -/
 def table.Table.probe
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Table T)
@@ -18978,8 +18844,7 @@ def nbe.Native.Insts.CoreCmpPartialEqNative.eq
   ok (decide (self1 = other1))
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::size]:
-    Source: 'src/table.rs', lines 155:4-157:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 155:4-157:5 -/
 def table.Table.size
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Table T) :
@@ -19083,8 +18948,7 @@ def nbe.env_index.EnvIndex.size
   ok (Std.Usize.wrapping_mul self.len i)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size]:
-    Source: 'src/nbe.rs', lines 755:4-795:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 755:4-795:5 -/
 def nbe.Store.size (self : nbe.Store) : Result Std.Usize := do
   let i ← nbe.Store.size.vec self.vals
   let i1 ← nbe.Store.size.vec self.spines
@@ -49074,8 +48938,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::export_level]:
-    Source: 'src/nbe.rs', lines 2377:4-2386:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 2377:4-2386:5 -/
 def nbe.Engine.export_level
   (self : nbe.Engine) (l : Std.U32) : Result (Std.U32 × nbe.Engine) := do
   let i ← lift (UScalar.cast .Usize l)
@@ -49414,8 +49277,7 @@ def verified_level_subst.identity
     | Sum.inr _ => ok true
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::subst_level]:
-    Source: 'src/term.rs', lines 397:4-399:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 398:4-400:5 -/
 def term.Terms.subst_level
   (self : term.Terms) (l : Std.U32) (ps : Slice Std.U32) (us : Slice Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -49424,7 +49286,7 @@ def term.Terms.subst_level
   ok (i, { self with u })
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::instantiate_levels::subst_levels]: loop 0:
-    Source: 'src/term.rs', lines 373:12-375:13 -/
+    Source: 'src/term.rs', lines 374:12-376:13 -/
 @[rust_loop]
 def term.Terms.instantiate_levels.subst_levels_loop
   (ps : Slice Std.U32) (us : Slice Std.U32)
@@ -49442,7 +49304,7 @@ def term.Terms.instantiate_levels.subst_levels_loop
 partial_fixpoint
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::instantiate_levels::subst_levels]:
-    Source: 'src/term.rs', lines 366:8-377:9 -/
+    Source: 'src/term.rs', lines 367:8-378:9 -/
 def term.Terms.instantiate_levels.subst_levels
   (t : term.Terms) (ls : Slice Std.U32) (ps : Slice Std.U32)
   (us : Slice Std.U32) :
@@ -49458,7 +49320,7 @@ def term.Terms.instantiate_levels.subst_levels
   ok (ua, t1)
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::instantiate_levels::go]:
-    Source: 'src/term.rs', lines 331:8-365:9 -/
+    Source: 'src/term.rs', lines 332:8-366:9 -/
 def term.Terms.instantiate_levels.go
   (t : term.Terms) (e : Std.U32) (ps : Slice Std.U32) (us : Slice Std.U32)
   (cache : std.collections.hash.map.HashMap Std.U32 Std.U32
@@ -49572,8 +49434,7 @@ def std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault (K :
 }
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::instantiate_levels]:
-    Source: 'src/term.rs', lines 330:4-396:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 331:4-397:5 -/
 def term.Terms.instantiate_levels
   (self : term.Terms) (e : Std.U32) (ps : Slice Std.U32) (us : Slice Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -50001,8 +49862,7 @@ def verified_scope_engine.subst
 partial_fixpoint
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::single]:
-    Source: 'src/scope_backend.rs', lines 335:4-337:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 335:4-337:5 -/
 def scope_backend.Storage.single
   (self : scope_backend.Storage) (e : Std.U32) (value : Std.U32)
   (depth : Std.U32) :
@@ -50049,8 +49909,7 @@ def verified_node_eq.same_indices
     | Sum.inr _ => ok true
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::set_arguments]:
-    Source: 'src/scope_backend.rs', lines 328:4-334:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 328:4-334:5 -/
 def scope_backend.Storage.set_arguments
   (self : scope_backend.Storage) (values : alloc.vec.Vec Std.U32) :
   Result scope_backend.Storage
@@ -50065,8 +49924,7 @@ def scope_backend.Storage.set_arguments
     ok { self with block_cache := c, values }
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::many]:
-    Source: 'src/scope_backend.rs', lines 338:4-348:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 338:4-348:5 -/
 def scope_backend.Storage.many
   (self : scope_backend.Storage) (e : Std.U32) (values : alloc.vec.Vec Std.U32)
   :
@@ -50132,8 +49990,7 @@ def term.scope_adapter.many
     ok (i1, { terms with scope := s })
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::subst_many]:
-    Source: 'src/term.rs', lines 271:4-273:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 272:4-274:5 -/
 def term.Terms.subst_many
   (self : term.Terms) (e : Std.U32) (values : Slice Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -50906,8 +50763,7 @@ def nbe.diagnostic.Engine.diagnostic_context
   ok { locals, bound := (alloc.vec.Vec.new error.LocalDeclaration) }
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::new]:
-    Source: 'src/term.rs', lines 136:4-138:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 136:4-138:5 -/
 def term.Terms.new : Result term.Terms := do
   term.Terms.Insts.CoreDefaultDefault.default
 
@@ -51944,8 +51800,7 @@ def nbe.diagnostic.verdict
         ok (core.result.Result.Err error3, engine1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::types_agree]:
-    Source: 'src/nbe.rs', lines 5777:4-5780:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 5777:4-5780:5 -/
 def nbe.Engine.types_agree
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -51955,8 +51810,7 @@ def nbe.Engine.types_agree
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_term]:
-    Source: 'src/nbe.rs', lines 5732:4-5735:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 5732:4-5735:5 -/
 def nbe.Engine.eval_term
   (self : nbe.Engine) (e : Std.U32) :
   Result ((core.result.Result nbe.V (error_ast.Error error.Diagnostic)) ×
@@ -56760,8 +56614,7 @@ def limits.Limits.impl.max_rec_depth
   ok self.max_rec_depth
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::read_back]:
-    Source: 'src/nbe.rs', lines 5783:4-5786:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 5783:4-5786:5 -/
 def nbe.Engine.read_back
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -56771,8 +56624,7 @@ def nbe.Engine.read_back
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_term]:
-    Source: 'src/nbe.rs', lines 5738:4-5741:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 5738:4-5741:5 -/
 def nbe.Engine.infer_term
   (self : nbe.Engine) (check1 : Bool) (e : Std.U32) :
   Result ((core.result.Result nbe.V (error_ast.Error error.Diagnostic)) ×
@@ -56782,8 +56634,7 @@ def nbe.Engine.infer_term
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_level_zero]:
-    Source: 'src/nbe.rs', lines 5727:4-5729:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 5727:4-5729:5 -/
 def nbe.Engine.is_level_zero
   (self : nbe.Engine) (l : Std.U32) : Result (Bool × nbe.Engine) := do
   nbe.Engine.level_eq self l 0#u32
@@ -56997,8 +56848,7 @@ def check.declaration_error
   else ok error1
 
 /-- [leap_kernel::check::check_declaration]: loop 0:
-    Source: 'src/check.rs', lines 29:12-55:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 29:12-55:5 -/
 @[rust_loop]
 def check.check_declaration_loop
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
@@ -57033,8 +56883,7 @@ def check.check_declaration_loop
 partial_fixpoint
 
 /-- [leap_kernel::check::check_declaration]:
-    Source: 'src/check.rs', lines 18:0-65:1
-    Visibility: public -/
+    Source: 'src/check.rs', lines 18:0-65:1 -/
 def check.check_declaration
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
   (store : nbe.Store) (d : env.Decl) (value : Option Std.U32)
@@ -57163,8 +57012,7 @@ def nbe.Store.release_values (self : nbe.Store) : Result nbe.Store := do
     }
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::clear]: loop 0:
-    Source: 'src/table.rs', lines 166:16-168:17
-    Visibility: public -/
+    Source: 'src/table.rs', lines 166:16-168:17 -/
 @[rust_loop]
 def table.Table.clear_loop
   {T : Type _} (iter : core.slice.iter.IterMut (table.Slot T))
@@ -57184,8 +57032,7 @@ def table.Table.clear_loop
 partial_fixpoint
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::clear]:
-    Source: 'src/table.rs', lines 159:4-172:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 159:4-172:5 -/
 def table.Table.clear
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Table T) :
@@ -57250,8 +57097,7 @@ def nbe.env_index.EnvIndex.clear
   else ok self
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::clear]:
-    Source: 'src/nbe.rs', lines 530:4-647:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 530:4-647:5 -/
 def nbe.Store.clear (self : nbe.Store) : Result nbe.Store := do
   let u ← term.Universes.Insts.CoreDefaultDefault.default
   let level_eqs ← std.collections.hash.map.HashMap.clear self.level_eqs
@@ -57424,8 +57270,7 @@ def nbe.Store.clear (self : nbe.Store) : Result nbe.Store := do
     }
 
 /-- [leap_kernel::error::{leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>}::context]:
-    Source: 'src/error.rs', lines 358:4-362:5
-    Visibility: public -/
+    Source: 'src/error.rs', lines 358:4-362:5 -/
 def error.ErrorDiagnostic.context
   (self : error_ast.Error error.Diagnostic) («prefix» : Str) :
   Result (error_ast.Error error.Diagnostic)
@@ -57967,7 +57812,7 @@ def core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure
   else ok (r, back)
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::owner::{impl core::ops::function::FnOnce<((u32, u32),), u32> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::owner::{closure}}::call_once]:
-    Source: 'src/storage/packed.rs', lines 311:36-311:46 -/
+    Source: 'src/storage/packed.rs', lines 319:36-319:46 -/
 def
   storage.packed.OwnerMap.owner.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32U32.call_once
   (c : storage.packed.OwnerMap.owner.closure)
@@ -57978,7 +57823,7 @@ def
   ok o
 
 /-- Trait implementation: [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::owner::{impl core::ops::function::FnOnce<((u32, u32),), u32> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::owner::{closure}}]
-    Source: 'src/storage/packed.rs', lines 311:36-311:46 -/
+    Source: 'src/storage/packed.rs', lines 319:36-319:46 -/
 @[reducible]
 def
   storage.packed.OwnerMap.owner.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32U32
@@ -57989,7 +57834,7 @@ def
 }
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::lookup_entry]:
-    Source: 'src/storage/packed.rs', lines 302:4-307:5 -/
+    Source: 'src/storage/packed.rs', lines 310:4-315:5 -/
 def storage.packed.OwnerMap.lookup_entry
   (self : storage.packed.OwnerMap) («name» : Std.U32) :
   Result (Option (Std.U32 × Std.U32))
@@ -58010,7 +57855,7 @@ def storage.packed.OwnerMap.lookup_entry
   | some _ => ok o
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::owner]:
-    Source: 'src/storage/packed.rs', lines 310:4-312:5 -/
+    Source: 'src/storage/packed.rs', lines 318:4-320:5 -/
 def storage.packed.OwnerMap.owner
   (self : storage.packed.OwnerMap) («name» : Std.U32) :
   Result (Option Std.U32)
@@ -58074,7 +57919,7 @@ def parse.views.ModuleViews.visible
     | some owner => parse.views.ModuleViews.includes self current owner
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_dependency_visibility]:
-    Source: 'src/parse/views.rs', lines 932:4-937:5 -/
+    Source: 'src/parse/views.rs', lines 935:4-940:5 -/
 def parse.views.Input.check_dependency_visibility
   (self : parse.Input) («name» : Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -58087,8 +57932,7 @@ def parse.views.Input.check_dependency_visibility
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::level_of_sort]:
-    Source: 'src/nbe.rs', lines 5758:4-5761:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 5758:4-5761:5 -/
 def nbe.Engine.level_of_sort
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -58133,8 +57977,7 @@ def
 }
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort]:
-    Source: 'src/check.rs', lines 342:4-353:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 342:4-353:5 -/
 def check.Checker.infer_sort
   (self : check.Checker) (e : Std.U32) (check1 : Bool) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -58325,8 +58168,7 @@ def parse.Input.is_root (self : parse.Input) : Result Bool := do
   ok self.root
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::len]:
-    Source: 'src/storage.rs', lines 519:4-521:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 512:4-514:5 -/
 def storage.Map.impl.len
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -58339,7 +58181,7 @@ def storage.Map.impl.len
   else ok self.len
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::visible_constant]:
-    Source: 'src/parse/views.rs', lines 681:4-686:5
+    Source: 'src/parse/views.rs', lines 684:4-689:5
     Visibility: public -/
 def parse.views.Input.visible_constant
   (self : parse.Input) (n : Std.U32) : Result Std.U32 := do
@@ -58358,7 +58200,7 @@ def parse.views.Input.visible_constant
     ok (core.option.Option.unwrap_or o1 n)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::overlay_entry]:
-    Source: 'src/storage.rs', lines 466:4-471:5 -/
+    Source: 'src/storage.rs', lines 465:4-470:5 -/
 def storage.Map.overlay_entry
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -58384,7 +58226,7 @@ def storage.Map.overlay_entry
     ok (storage.Entry.Occupied t, back)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::local_entry]:
-    Source: 'src/storage.rs', lines 459:4-464:5 -/
+    Source: 'src/storage.rs', lines 458:4-463:5 -/
 def storage.Map.local_entry
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -58414,7 +58256,7 @@ def storage.Map.local_entry
     ok (storage.Entry.Vacant (storage.VacantEntry.Local entry), back)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::entry]:
-    Source: 'src/storage.rs', lines 451:4-457:5 -/
+    Source: 'src/storage.rs', lines 450:4-456:5 -/
 def storage.Map.entry
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -58438,8 +58280,7 @@ def storage.Map.entry
       corecloneCloneInst corecloneCloneInst1 self key
 
 /-- [leap_kernel::storage::{leap_kernel::storage::VacantEntry<'_0, K, V>}::insert]:
-    Source: 'src/storage.rs', lines 442:4-447:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 441:4-446:5 -/
 def storage.VacantEntry.insert
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -58460,8 +58301,7 @@ def storage.VacantEntry.insert
     ok (storage.VacantEntry.Overlay map1 key)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::VacantEntry<'_0, K, V>}::with_key]:
-    Source: 'src/storage.rs', lines 433:4-441:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 432:4-440:5 -/
 def storage.VacantEntry.with_key
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -58493,8 +58333,7 @@ def storage.VacantEntry.with_key
     ok ((t, self), back)
 
 /-- [leap_kernel::env::{impl leap_kernel::storage::StableHash for leap_kernel::env::NameKey}::stable_hash]: loop 0:
-    Source: 'src/env.rs', lines 1066:16-1068:17
-    Visibility: public -/
+    Source: 'src/env.rs', lines 1067:16-1069:17 -/
 @[rust_loop]
 def env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop0
   (iter : core.slice.iter.Iter Std.U8) (h : Std.U64) : Result Std.U64 := do
@@ -58508,8 +58347,7 @@ def env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop0
 partial_fixpoint
 
 /-- [leap_kernel::env::{impl leap_kernel::storage::StableHash for leap_kernel::env::NameKey}::stable_hash]: loop 1:
-    Source: 'src/env.rs', lines 1071:16-1073:17
-    Visibility: public -/
+    Source: 'src/env.rs', lines 1072:16-1074:17 -/
 @[rust_loop]
 def env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop1
   (iter : alloc.vec.into_iter.IntoIter Std.U32) (h : Std.U64) :
@@ -58525,8 +58363,7 @@ def env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop1
 partial_fixpoint
 
 /-- [leap_kernel::env::{impl leap_kernel::storage::StableHash for leap_kernel::env::NameKey}::stable_hash]:
-    Source: 'src/env.rs', lines 1058:4-1078:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 1059:4-1079:5 -/
 def env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : env.NameKey) : Result Std.U32 := do
   let s ←
@@ -58567,7 +58404,7 @@ def env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash
   | Sum.inr i => ok i
 
 /-- Trait implementation: [leap_kernel::env::{impl leap_kernel::storage::StableHash for leap_kernel::env::NameKey}]
-    Source: 'src/env.rs', lines 1057:0-1079:1 -/
+    Source: 'src/env.rs', lines 1058:0-1080:1 -/
 @[reducible]
 def env.NameKey.Insts.Leap_kernelStorageStableHash : storage.StableHash
   env.NameKey := {
@@ -58576,7 +58413,7 @@ def env.NameKey.Insts.Leap_kernelStorageStableHash : storage.StableHash
 }
 
 /-- [leap_kernel::env::needs_escape]: loop 0:
-    Source: 'src/env.rs', lines 778:4-787:1 -/
+    Source: 'src/env.rs', lines 779:4-788:1 -/
 @[rust_loop]
 def env.needs_escape_loop
   (b : Slice Std.U8) (i : Std.Usize) (i1 : Std.U8) :
@@ -58629,7 +58466,7 @@ def env.needs_escape_loop
 partial_fixpoint
 
 /-- [leap_kernel::env::needs_escape]:
-    Source: 'src/env.rs', lines 772:0-787:1 -/
+    Source: 'src/env.rs', lines 773:0-788:1 -/
 def env.needs_escape (part : Str) : Result Bool := do
   let b ← core.str.Str.as_bytes part
   let b1 ← core.slice.Slice.is_empty b
@@ -58665,7 +58502,7 @@ def core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr :
 }
 
 /-- [leap_kernel::env::push_digit]:
-    Source: 'src/env.rs', lines 765:0-767:1 -/
+    Source: 'src/env.rs', lines 766:0-768:1 -/
 def env.push_digit (text : String) (digit : Std.Usize) : Result String := do
   let i ← lift (Std.Usize.wrapping_add digit 1#usize)
   let s ←
@@ -58689,7 +58526,7 @@ def
 }
 
 /-- [leap_kernel::env::push_reversed_digits]: loop 0:
-    Source: 'src/env.rs', lines 760:4-762:5 -/
+    Source: 'src/env.rs', lines 761:4-763:5 -/
 @[rust_loop]
 def env.push_reversed_digits_loop
   (iter : core.iter.adapters.rev.Rev (alloc.vec.into_iter.IntoIter Std.U8))
@@ -58709,7 +58546,7 @@ def env.push_reversed_digits_loop
 partial_fixpoint
 
 /-- [leap_kernel::env::push_reversed_digits]:
-    Source: 'src/env.rs', lines 759:0-763:1 -/
+    Source: 'src/env.rs', lines 760:0-764:1 -/
 def env.push_reversed_digits
   (text : String) (digits : alloc.vec.Vec Std.U8) : Result String := do
   let ii ← alloc.vec.IntoIteratorVec.into_iter digits
@@ -58721,8 +58558,7 @@ def env.push_reversed_digits
   env.push_reversed_digits_loop iter text
 
 /-- [leap_kernel::env::push_decimal]:
-    Source: 'src/env.rs', lines 734:0-739:1
-    Visibility: public -/
+    Source: 'src/env.rs', lines 735:0-740:1 -/
 def env.push_decimal (text : String) (n : Std.U64) : Result String := do
   if n >= 10#u64
   then
@@ -58738,7 +58574,7 @@ def env.push_decimal (text : String) (n : Std.U64) : Result String := do
 partial_fixpoint
 
 /-- [leap_kernel::env::push_big_decimal]: loop 0:
-    Source: 'src/env.rs', lines 750:4-754:5 -/
+    Source: 'src/env.rs', lines 751:4-755:5 -/
 @[rust_loop]
 def env.push_big_decimal_loop
   (n : num_bigint.biguint.BigUint) (digits : alloc.vec.Vec Std.U8)
@@ -58766,7 +58602,7 @@ def env.push_big_decimal_loop
 partial_fixpoint
 
 /-- [leap_kernel::env::push_big_decimal]:
-    Source: 'src/env.rs', lines 742:0-757:1 -/
+    Source: 'src/env.rs', lines 743:0-758:1 -/
 def env.push_big_decimal
   (text : String) (n : num_bigint.biguint.BigUint) : Result String := do
   let o ← num_bigint.biguint.BigUint.Insts.Num_traitsCastToPrimitive.to_u64 n
@@ -58785,7 +58621,7 @@ def env.push_big_decimal
   | some small => env.push_decimal text small
 
 /-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::MapUndo<K, V>}::clone]:
-    Source: 'src/storage.rs', lines 347:9-347:14
+    Source: 'src/storage.rs', lines 346:9-346:14
     Visibility: public -/
 def storage.MapUndo.Insts.CoreCloneClone.clone
   {K : Type _} {V : Type _} (corecloneCloneInst : core.clone.Clone K)
@@ -58802,7 +58638,7 @@ def storage.MapUndo.Insts.CoreCloneClone.clone
   ok { len := i, entries := v, checkpoints := v1 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::MapUndo<K, V>}]
-    Source: 'src/storage.rs', lines 347:9-347:14 -/
+    Source: 'src/storage.rs', lines 346:9-346:14 -/
 @[reducible]
 def storage.MapUndo.Insts.CoreCloneClone {K : Type _} {V : Type _}
   (corecloneCloneInst : core.clone.Clone K) (corecloneCloneInst1 :
@@ -58812,7 +58648,7 @@ def storage.MapUndo.Insts.CoreCloneClone {K : Type _} {V : Type _}
 }
 
 /-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Map<K, V>}::clone]:
-    Source: 'src/storage.rs', lines 365:4-373:5
+    Source: 'src/storage.rs', lines 364:4-372:5
     Visibility: public -/
 def storage.Map.Insts.CoreCloneClone.clone
   {K : Type _} {V : Type _} (corecloneCloneInst : core.clone.Clone K)
@@ -58838,7 +58674,7 @@ def storage.Map.Insts.CoreCloneClone.clone
   ok { self with flat := o, «local» := hm, removed := hs, undo := o1 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 364:0-374:1 -/
+    Source: 'src/storage.rs', lines 363:0-373:1 -/
 @[reducible]
 def storage.Map.Insts.CoreCloneClone {K : Type _} {V : Type _}
   (corecloneCloneInst : core.clone.Clone K) (corecloneCloneInst1 :
@@ -58848,14 +58684,14 @@ def storage.Map.Insts.CoreCloneClone {K : Type _} {V : Type _}
 }
 
 /-- [leap_kernel::env::fresh_label]:
-    Source: 'src/env.rs', lines 790:0-793:1 -/
+    Source: 'src/env.rs', lines 791:0-794:1 -/
 def env.fresh_label (last : Std.U64) : Result (Std.U64 × Std.U64) := do
   let o ← lift (U64.checked_add last 1#u64)
   let last1 ← core.option.Option.expect o (toStr "map labels exhausted")
   ok (last1, last1)
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::name_map_mut]:
-    Source: 'src/env.rs', lines 705:4-709:5 -/
+    Source: 'src/env.rs', lines 706:4-710:5 -/
 def env.Environment.name_map_mut
   (self : env.Environment) :
   Result ((storage.Map (alloc.sync.Arc Str) Std.U32) × (storage.Map
@@ -59141,8 +58977,7 @@ def alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str : core.convert.From
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::str_name]:
-    Source: 'src/env.rs', lines 460:4-462:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 460:4-462:5 -/
 def env.Environment.str_name
   (self : env.Environment) (pre : Std.U32) (part : Str) :
   Result (Std.U32 × env.Environment)
@@ -59153,8 +58988,7 @@ def env.Environment.str_name
   env.Environment.intern_name self (env.NameKey.Str pre a)
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::name]: loop 0:
-    Source: 'src/env.rs', lines 449:8-457:9
-    Visibility: public -/
+    Source: 'src/env.rs', lines 449:8-457:9 -/
 @[rust_loop]
 def env.Environment.name_loop
   (s : Str) (self : env.Environment) (bytes : Slice Std.U8) (n : Std.U32)
@@ -59198,8 +59032,7 @@ def env.Environment.name_loop
 partial_fixpoint
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::name]:
-    Source: 'src/env.rs', lines 441:4-459:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 441:4-459:5 -/
 def env.Environment.name
   (self : env.Environment) (s : Str) : Result (Std.U32 × env.Environment) := do
   let m ← lift (alloc.sync.Arc.deref self.name_map)
@@ -59271,7 +59104,7 @@ def parse.Input.check_closed
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::get_dependency]:
-    Source: 'src/parse/views.rs', lines 928:4-931:5 -/
+    Source: 'src/parse/views.rs', lines 931:4-934:5 -/
 def parse.views.Input.get_dependency
   (self : parse.Input) («name» : Std.U32) :
   Result (core.result.Result env.Decl (error_ast.Error error.Diagnostic))
@@ -59282,7 +59115,7 @@ def parse.views.Input.get_dependency
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{impl core::ops::function::FnOnce<(), core::option::Option<&'_0 u32>> for leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse/views.rs', lines 831:61-831:89 -/
+    Source: 'src/parse/views.rs', lines 834:61-834:89 -/
 def
   parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32.call_once
   (c : parse.views.Input.display.closure) (_ : Unit) :
@@ -59295,7 +59128,7 @@ def
     (core.borrow.Borrow.Blanket Std.U32) m i
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{impl core::ops::function::FnOnce<(), core::option::Option<&'_0 u32>> for leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse/views.rs', lines 831:61-831:89 -/
+    Source: 'src/parse/views.rs', lines 834:61-834:89 -/
 @[reducible]
 def
   parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32
@@ -59306,16 +59139,14 @@ def
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::name_key]:
-    Source: 'src/env.rs', lines 467:4-469:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 467:4-469:5 -/
 def env.Environment.name_key
   (self : env.Environment) (n : Std.U32) : Result env.NameKey := do
   let i ← lift (UScalar.cast .Usize n)
   verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index self.name_keys i
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::num_name]:
-    Source: 'src/env.rs', lines 463:4-465:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 463:4-465:5 -/
 def env.Environment.num_name
   (self : env.Environment) (pre : Std.U32) (num : num_bigint.biguint.BigUint) :
   Result (Std.U32 × env.Environment)
@@ -59323,7 +59154,7 @@ def env.Environment.num_name
   env.Environment.intern_name self (env.NameKey.Num pre num)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::display]:
-    Source: 'src/parse/views.rs', lines 830:4-845:5 -/
+    Source: 'src/parse/views.rs', lines 833:4-848:5 -/
 def parse.views.Input.display
   (self : parse.Input) (n : Std.U32) : Result (Std.U32 × parse.Input) := do
   let o ←
@@ -59360,7 +59191,7 @@ def parse.views.Input.display
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::display_name]:
-    Source: 'src/parse/views.rs', lines 824:4-829:5
+    Source: 'src/parse/views.rs', lines 827:4-832:5
     Visibility: public -/
 def parse.views.Input.display_name
   (self : parse.Input) (n : Std.U32) : Result (Std.U32 × parse.Input) := do
@@ -59411,7 +59242,7 @@ def synthetic.is_spelling
     o ()
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::decls_mut]:
-    Source: 'src/env.rs', lines 699:4-703:5 -/
+    Source: 'src/env.rs', lines 700:4-704:5 -/
 def env.Environment.decls_mut
   (self : env.Environment) :
   Result ((storage.Map Std.U32 (alloc.sync.Arc env.Decl)) × (storage.Map
@@ -59437,7 +59268,7 @@ def env.Environment.decls_mut
   ok (m, back)
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::put]:
-    Source: 'src/env.rs', lines 672:4-677:5 -/
+    Source: 'src/env.rs', lines 673:4-678:5 -/
 def env.Environment.put
   (self : env.Environment) (d : alloc.sync.Arc env.Decl) :
   Result env.Environment
@@ -59464,7 +59295,7 @@ def env.Environment.put
     ok (decls_mut_back m1)
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::insert_arc]:
-    Source: 'src/env.rs', lines 657:4-670:5 -/
+    Source: 'src/env.rs', lines 658:4-671:5 -/
 def env.Environment.insert_arc
   (self : env.Environment) (d : alloc.sync.Arc env.Decl) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -59526,8 +59357,7 @@ def env.Environment.insert_arc
         ok (core.result.Result.Ok (), self1)
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::insert]:
-    Source: 'src/env.rs', lines 654:4-656:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 655:4-657:5 -/
 def env.Environment.insert
   (self : env.Environment) (d : env.Decl) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -61382,7 +61212,7 @@ def parse.DepGraph.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::local_entries]:
-    Source: 'src/storage.rs', lines 529:4-532:5 -/
+    Source: 'src/storage.rs', lines 522:4-525:5 -/
 def storage.Map.local_entries
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -61394,8 +61224,7 @@ def storage.Map.local_entries
   std.collections.hash.map.HashMap.iter self.local
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::is_local_only]:
-    Source: 'src/storage.rs', lines 525:4-527:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 518:4-520:5 -/
 def storage.Map.is_local_only
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -61780,7 +61609,7 @@ def parse.Input.submit
   | core.result.Result.Err _ => ok (r, self1)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::spelling]:
-    Source: 'src/parse/views.rs', lines 796:4-799:5 -/
+    Source: 'src/parse/views.rs', lines 799:4-802:5 -/
 def parse.views.Input.spelling
   (self : parse.Input) (text : Str) : Result (Option Std.U32) := do
   let m ← env.Environment.impl.name_map self.env
@@ -63966,7 +63795,7 @@ def parse.views.has_copy_component
   parse.views.has_copy_component_loop env1 n
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::screen_copy_name]:
-    Source: 'src/parse/views.rs', lines 881:4-889:5 -/
+    Source: 'src/parse/views.rs', lines 884:4-892:5 -/
 def parse.views.Input.screen_copy_name
   (self : parse.Input) (n : Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -64029,7 +63858,7 @@ def parse.views.Input.screen_copy_name
     else ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::reject_copy_name]:
-    Source: 'src/parse/views.rs', lines 872:4-877:5 -/
+    Source: 'src/parse/views.rs', lines 875:4-880:5 -/
 def parse.views.Input.reject_copy_name
   (self : parse.Input) (n : Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -64152,7 +63981,7 @@ def synthetic.Context.new
   ok { generation, names, known, live := false }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::context]: loop 0:
-    Source: 'src/parse/views.rs', lines 806:12-808:13 -/
+    Source: 'src/parse/views.rs', lines 809:12-811:13 -/
 @[rust_loop]
 def parse.views.Input.context_loop
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str))
@@ -64172,7 +64001,7 @@ def parse.views.Input.context_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::context]:
-    Source: 'src/parse/views.rs', lines 802:4-817:5 -/
+    Source: 'src/parse/views.rs', lines 805:4-820:5 -/
 def parse.views.Input.context
   (self : parse.Input) :
   Result ((alloc.sync.Arc synthetic.Context) × parse.Input)
@@ -64259,8 +64088,7 @@ def parse.views.Input.context
   | Sum.inr p => ok p
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::has_root]: loop 0:
-    Source: 'src/env.rs', lines 611:8-617:9
-    Visibility: public -/
+    Source: 'src/env.rs', lines 611:8-617:9 -/
 @[rust_loop]
 def env.Environment.has_root_loop
   (root : Str) (self : env.Environment) (n : Std.U32) : Result Bool := do
@@ -64285,8 +64113,7 @@ def env.Environment.has_root_loop
 partial_fixpoint
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::has_root]:
-    Source: 'src/env.rs', lines 610:4-618:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 610:4-618:5 -/
 @[reducible]
 def env.Environment.has_root
   (self : env.Environment) (n : Std.U32) (root : Str) : Result Bool := do
@@ -64798,12 +64625,12 @@ def declaration.identical.Fingerprints.level
   ok (i, self1)
 
 /-- [leap_kernel::storage::packed::NO_DECLARATION_ROW]
-    Source: 'src/storage/packed.rs', lines 233:0-233:52 -/
+    Source: 'src/storage/packed.rs', lines 241:0-241:52 -/
 @[global_simps, irreducible]
 def storage.packed.NO_DECLARATION_ROW : Std.U32 := core.num.U32.MAX
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::declaration_row::{impl core::ops::function::FnOnce<((u32, u32),), core::option::Option<(u32, u32)>> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::declaration_row::{closure}}::call_once]:
-    Source: 'src/storage/packed.rs', lines 316:41-316:93 -/
+    Source: 'src/storage/packed.rs', lines 324:41-324:93 -/
 def
   storage.packed.OwnerMap.declaration_row.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32OptionPairU32U32.call_once
   (c : storage.packed.OwnerMap.declaration_row.closure)
@@ -64814,7 +64641,7 @@ def
   core.bool.Bool.then_some (r != storage.packed.NO_DECLARATION_ROW) tupled_args
 
 /-- Trait implementation: [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::declaration_row::{impl core::ops::function::FnOnce<((u32, u32),), core::option::Option<(u32, u32)>> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::declaration_row::{closure}}]
-    Source: 'src/storage/packed.rs', lines 316:41-316:93 -/
+    Source: 'src/storage/packed.rs', lines 324:41-324:93 -/
 @[reducible]
 def
   storage.packed.OwnerMap.declaration_row.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32OptionPairU32U32
@@ -64825,7 +64652,7 @@ def
 }
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::declaration_row]:
-    Source: 'src/storage/packed.rs', lines 315:4-317:5 -/
+    Source: 'src/storage/packed.rs', lines 323:4-325:5 -/
 def storage.packed.OwnerMap.declaration_row
   (self : storage.packed.OwnerMap) («name» : Std.U32) :
   Result (Option (Std.U32 × Std.U32))
@@ -64836,8 +64663,7 @@ def storage.packed.OwnerMap.declaration_row
     o ()
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::declaration_identity]:
-    Source: 'src/parse/views.rs', lines 549:4-566:5
-    Visibility: public -/
+    Source: 'src/parse/views.rs', lines 549:4-566:5 -/
 def parse.views.Input.declaration_identity
   (self : parse.Input) («name» : Std.U32) :
   Result (Option parse.DeclarationIdentity)
@@ -65300,8 +65126,7 @@ def declaration.identical.Fingerprints.Insts.CoreDefaultDefault :
 }
 
 /-- [leap_kernel::declaration::identical::fingerprint_of]:
-    Source: 'src/declaration/identical.rs', lines 114:0-119:1
-    Visibility: public -/
+    Source: 'src/declaration/identical.rs', lines 114:0-119:1 -/
 def declaration.identical.fingerprint_of
   (input : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Std.U128 (error_ast.Error error.Diagnostic)) ×
@@ -66078,7 +65903,7 @@ def parse.Input.guarded
   ok (r, { self1 with transaction_failed := failed })
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::discard_decls]:
-    Source: 'src/env.rs', lines 726:4-730:5 -/
+    Source: 'src/env.rs', lines 727:4-731:5 -/
 def env.Environment.discard_decls
   (self : env.Environment) (saved : env.SavedDecls) :
   Result env.Environment
@@ -66088,7 +65913,7 @@ def env.Environment.discard_decls
   ok { self with decls_ledger := ml }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::restore_decls]:
-    Source: 'src/env.rs', lines 716:4-724:5 -/
+    Source: 'src/env.rs', lines 717:4-725:5 -/
 def env.Environment.restore_decls
   (self : env.Environment) (saved : env.SavedDecls) :
   Result env.Environment
@@ -66108,7 +65933,7 @@ def env.Environment.restore_decls
     }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::save_decls]:
-    Source: 'src/env.rs', lines 711:4-714:5 -/
+    Source: 'src/env.rs', lines 712:4-715:5 -/
 def env.Environment.save_decls
   (self : env.Environment) : Result (env.SavedDecls × env.Environment) := do
   let (label, ml) ← env.MapLedger.hold self.decls_ledger
@@ -66140,8 +65965,7 @@ def parse.Input.with_saved_decls
     ok (r, { self1 with env := e1 })
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer]:
-    Source: 'src/check.rs', lines 387:4-391:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 387:4-391:5 -/
 def check.Checker.infer
   (self : check.Checker) (e : Std.U32) (check1 : Bool) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -67748,7 +67572,7 @@ def inductive.Nested.check_container_levels
     result
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::subst_at]:
-    Source: 'src/term.rs', lines 274:4-276:5 -/
+    Source: 'src/term.rs', lines 275:4-277:5 -/
 def term.Terms.subst_at
   (self : term.Terms) (e : Std.U32) (val : Std.U32) (depth : Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -67756,8 +67580,7 @@ def term.Terms.subst_at
   term.scope_adapter.single self e val depth
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::subst]:
-    Source: 'src/term.rs', lines 267:4-269:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 268:4-270:5 -/
 def term.Terms.subst
   (self : term.Terms) (e : Std.U32) (val : Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -68514,8 +68337,7 @@ def verified_structural.head_arity
   verified_structural.head_arity_loop nodes e 0#usize
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::head_arity]:
-    Source: 'src/term.rs', lines 258:4-260:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 259:4-261:5 -/
 def term.Terms.head_arity
   (self : term.Terms) (e : Std.U32) : Result (Std.U32 × Std.Usize) := do
   let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self
@@ -68870,8 +68692,7 @@ def inductive.Nested.restore_recursors
     (alloc.vec.Vec.new env.Decl)
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::param_levels]:
-    Source: 'src/term.rs', lines 233:4-235:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 233:4-235:5 -/
 def term.Terms.param_levels
   (self : term.Terms) (ps : Slice Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × term.Terms)
@@ -69175,8 +68996,7 @@ def
 }
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::defeq]:
-    Source: 'src/check.rs', lines 465:4-470:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 465:4-470:5 -/
 def check.Checker.defeq
   (self : check.Checker) (a : Std.U32) (b : Std.U32) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -69195,8 +69015,7 @@ def check.Checker.defeq
   | core.result.Result.Err e => ok (core.result.Result.Err e, { self with en })
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::certify]:
-    Source: 'src/check.rs', lines 414:4-428:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 414:4-428:5 -/
 def check.Checker.certify
   (self : check.Checker) (e : Std.U32) (w : Std.U32) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -69228,8 +69047,7 @@ def check.Checker.certify
     | core.result.Result.Err e1 => ok (core.result.Result.Err e1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::weak_head]:
-    Source: 'src/nbe.rs', lines 5771:4-5774:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 5771:4-5774:5 -/
 def nbe.Engine.weak_head
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V (error_ast.Error error.Diagnostic)) ×
@@ -69337,8 +69155,7 @@ def check.Checker.is_whnf
   | Sum.inr b => ok b
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::reduce]:
-    Source: 'src/check.rs', lines 399:4-411:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 399:4-411:5 -/
 def check.Checker.reduce
   (self : check.Checker) (e : Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -69362,8 +69179,7 @@ def check.Checker.reduce
       ok (core.result.Result.Err e1, { self with en })
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::whnf]:
-    Source: 'src/check.rs', lines 393:4-397:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 393:4-397:5 -/
 def check.Checker.whnf
   (self : check.Checker) (e : Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -69379,8 +69195,7 @@ def check.Checker.whnf
   | core.result.Result.Err _ => ok (r, self1)
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::telescope]: loop 0:
-    Source: 'src/check.rs', lines 330:8-340:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 330:8-340:5 -/
 @[rust_loop]
 def check.Checker.telescope_loop
   {T1 : Type _}
@@ -69425,8 +69240,7 @@ def check.Checker.telescope_loop
 partial_fixpoint
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::telescope]:
-    Source: 'src/check.rs', lines 323:4-340:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 323:4-340:5 -/
 @[reducible]
 def check.Checker.telescope
   {T1 : Type _}
@@ -69781,8 +69595,7 @@ def check.Checker.local_context
   nbe.diagnostic.Engine.diagnostic_context self.en
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::pi]:
-    Source: 'src/check.rs', lines 369:4-380:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 369:4-380:5 -/
 def check.Checker.pi
   (self : check.Checker) (e : Std.U32) :
   Result ((core.result.Result (Std.U32 × Std.U32 × Std.U32) (error_ast.Error
@@ -70703,15 +70516,13 @@ def inductive.ind_app
   | _ => ok (none, ck)
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::level_le]:
-    Source: 'src/term.rs', lines 469:4-471:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 470:4-472:5 -/
 def term.Universes.level_le
   (self : term.Universes) (a : Std.U32) (b : Std.U32) : Result Bool := do
   verified_universe.less_or_equal self.levels a b
 
 /-- [leap_kernel::universe::{leap_kernel::term::Terms}::level_le]:
-    Source: 'src/universe.rs', lines 5:4-7:5
-    Visibility: public -/
+    Source: 'src/universe.rs', lines 5:4-7:5 -/
 def universe.Terms.level_le
   (self : term.Terms) (a : Std.U32) (b : Std.U32) : Result Bool := do
   term.Universes.level_le self.u a b
@@ -71246,8 +71057,7 @@ def inductive.positive
   inductive.positive_loop inds params levels earlier ck e xs argument names
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::annotation]:
-    Source: 'src/check.rs', lines 261:4-263:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 261:4-263:5 -/
 def check.Checker.annotation
   (self : check.Checker) (v : Std.U32) : Result Std.U32 := do
   let s ← nbe.Engine.impl.locals self.en
@@ -71646,8 +71456,7 @@ def
       ok (core.result.Result.Err e, ck, c, back, back1, back2, back3)
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::telescope::<_, _, leap_kernel::inductive::check_ctor::{closure}<_, _, _, _, _, _, _, _, _, _, _, _, _>>]: loop 0:
-    Source: 'src/check.rs', lines 330:8-340:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 330:8-340:5 -/
 @[rust_loop]
 def check.Checker.telescope01check_ctorclosure_loop
   (back : inductive.check_ctor.closure → alloc.vec.Vec Std.U32)
@@ -71747,8 +71556,7 @@ def check.Checker.telescope01check_ctorclosure_loop
 partial_fixpoint
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::telescope::<_, _, leap_kernel::inductive::check_ctor::{closure}<_, _, _, _, _, _, _, _, _, _, _, _, _>>]:
-    Source: 'src/check.rs', lines 323:4-340:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 323:4-340:5 -/
 def check.Checker.telescope01check_ctorclosure
   (self : check.Checker) (e : Std.U32) (next : inductive.check_ctor.closure) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × Std.U32)
@@ -73212,8 +73020,7 @@ def inductive.recursor_declarations
   | core.result.Result.Err e => ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_sort_zero]:
-    Source: 'src/nbe.rs', lines 5764:4-5768:5
-    Visibility: public -/
+    Source: 'src/nbe.rs', lines 5764:4-5768:5 -/
 def nbe.Engine.is_sort_zero
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -73235,8 +73042,7 @@ def nbe.Engine.is_sort_zero
   | core.result.Result.Err e => ok (core.result.Result.Err e, self2)
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_prop]:
-    Source: 'src/check.rs', lines 382:4-386:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 382:4-386:5 -/
 def check.Checker.is_prop
   (self : check.Checker) (e : Std.U32) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -73370,8 +73176,7 @@ def
 }
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::max]:
-    Source: 'src/term.rs', lines 458:4-461:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 459:4-462:5 -/
 def term.Universes.max
   (self : term.Universes) (a : Std.U32) (b : Std.U32) :
   Result (Std.U32 × term.Universes)
@@ -73383,8 +73188,7 @@ def term.Universes.max
   ok (i1, { levels := a1, map := i })
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::max]:
-    Source: 'src/term.rs', lines 240:4-242:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 240:4-242:5 -/
 def term.Terms.max
   (self : term.Terms) (a : Std.U32) (b : Std.U32) :
   Result (Std.U32 × term.Terms)
@@ -73561,8 +73365,7 @@ def inductive.type_former_telescope
   | core.result.Result.Err e => ok (core.result.Result.Err e, ck1, params)
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::ensure_sort]:
-    Source: 'src/check.rs', lines 356:4-367:5
-    Visibility: public -/
+    Source: 'src/check.rs', lines 356:4-367:5 -/
 def check.Checker.ensure_sort
   (self : check.Checker) (e : Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -75278,8 +75081,7 @@ def
 }
 
 /-- [leap_kernel::nested_key::same_level]:
-    Source: 'src/nested_key.rs', lines 8:0-21:1
-    Visibility: public -/
+    Source: 'src/nested_key.rs', lines 8:0-21:1 -/
 def nested_key.same_level
   (levels : verified_arena.Arena level_ast.Univ) (a : Std.U32) (b : Std.U32) :
   Result Bool
@@ -75330,8 +75132,7 @@ def nested_key.same_level
 partial_fixpoint
 
 /-- [leap_kernel::nested_key::same_levels]: loop 0:
-    Source: 'src/nested_key.rs', lines 29:4-36:1
-    Visibility: public -/
+    Source: 'src/nested_key.rs', lines 29:4-36:1 -/
 @[rust_loop]
 def nested_key.same_levels_loop
   (a : Slice Std.U32) (b : Slice Std.U32)
@@ -75353,8 +75154,7 @@ def nested_key.same_levels_loop
 partial_fixpoint
 
 /-- [leap_kernel::nested_key::same_levels]:
-    Source: 'src/nested_key.rs', lines 24:0-36:1
-    Visibility: public -/
+    Source: 'src/nested_key.rs', lines 24:0-36:1 -/
 def nested_key.same_levels
   (levels : verified_arena.Arena level_ast.Univ) (a : Slice Std.U32)
   (b : Slice Std.U32) :
@@ -75372,8 +75172,7 @@ def nested_key.same_levels
     | Sum.inr _ => ok true
 
 /-- [leap_kernel::nested_key::same_key]:
-    Source: 'src/nested_key.rs', lines 40:0-64:1
-    Visibility: public -/
+    Source: 'src/nested_key.rs', lines 40:0-64:1 -/
 def nested_key.same_key
   (nodes : verified_arena.Arena expr_ast.Node)
   (levels : verified_arena.Arena level_ast.Univ) (a : Std.U32) (b : Std.U32) :
@@ -75477,8 +75276,7 @@ def nested_key.same_key
 partial_fixpoint
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::same_nested_key]:
-    Source: 'src/term.rs', lines 227:4-229:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 227:4-229:5 -/
 def term.Terms.same_nested_key
   (self : term.Terms) (a : Std.U32) (b : Std.U32) : Result Bool := do
   let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self
@@ -76049,8 +75847,7 @@ def inductive.pi_arity (t : term.Terms) (e : Std.U32) : Result Std.Usize := do
   inductive.pi_arity_loop t e 0#usize
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::replace_prefix]:
-    Source: 'src/env.rs', lines 519:4-534:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 519:4-534:5 -/
 def env.Environment.replace_prefix
   (self : env.Environment) (n : Std.U32) (old : Std.U32) (new : Std.U32) :
   Result ((Option Std.U32) × env.Environment)
@@ -76193,8 +75990,7 @@ def
 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::append_after]: loop 0:
-    Source: 'src/env.rs', lines 538:8-540:9
-    Visibility: public -/
+    Source: 'src/env.rs', lines 538:8-540:9 -/
 @[rust_loop]
 def env.Environment.append_after_loop0
   (tail : Std.U32) (self : env.Environment) : Result Std.U32 := do
@@ -76205,8 +76001,7 @@ def env.Environment.append_after_loop0
 partial_fixpoint
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::append_after]: loop 1:
-    Source: 'src/env.rs', lines 546:12-555:13
-    Visibility: public -/
+    Source: 'src/env.rs', lines 546:12-555:13 -/
 @[rust_loop]
 def env.Environment.append_after_loop1
   (self : env.Environment) (n : Std.U32) (tail : Std.U32) (base : Std.U32)
@@ -76232,8 +76027,7 @@ def env.Environment.append_after_loop1
 partial_fixpoint
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::append_after]:
-    Source: 'src/env.rs', lines 536:4-570:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 536:4-570:5 -/
 def env.Environment.append_after
   (self : env.Environment) (n : Std.U32) (suffix : Str) :
   Result (Std.U32 × env.Environment)
@@ -81820,7 +81614,7 @@ def declaration.QuotientKind.as_str
   | declaration.QuotientKind.Induction => ok (toStr "ind")
 
 /-- [leap_kernel::storage::{impl core::ops::index::Index<&'_0 Q, V> for leap_kernel::storage::Map<K, V>}::index]:
-    Source: 'src/storage.rs', lines 683:4-685:5
+    Source: 'src/storage.rs', lines 665:4-667:5
     Visibility: public -/
 def storage.Map.Insts.CoreOpsIndexIndexShared0QV.index
   {K : Type _} {Q : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -84136,7 +83930,7 @@ def parse.views.ModuleViews.select_all
     else ok (core.result.Result.Ok (), { mv with «local» := local1 })
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure#1}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse/views.rs', lines 655:22-655:68 -/
+    Source: 'src/parse/views.rs', lines 658:22-658:68 -/
 def
   parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
   (c : parse.views.Input.enter_module_view.closure_1) (_ : Unit) :
@@ -84585,7 +84379,7 @@ def parse.artifact.wire.index32
     r ()
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::artifact_imports]:
-    Source: 'src/parse/views.rs', lines 907:4-911:5 -/
+    Source: 'src/parse/views.rs', lines 910:4-914:5 -/
 def parse.views.Input.artifact_imports
   (self : parse.Input) (module : Std.U32) (dependency : Std.U32) :
   Result Bool
@@ -84611,7 +84405,7 @@ def parse.views.Input.artifact_imports
       else ok false
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::native_module_index]:
-    Source: 'src/parse/views.rs', lines 904:4-906:5 -/
+    Source: 'src/parse/views.rs', lines 907:4-909:5 -/
 def parse.views.Input.native_module_index
   (self : parse.Input) («name» : Str) : Result (Option Std.U32) := do
   let o ←
@@ -87416,7 +87210,7 @@ def parse.artifact.decls.Group.read
   | core.result.Result.Err e => ok (core.result.Result.Err e, reader1)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::committed_display_name]:
-    Source: 'src/parse/views.rs', lines 918:4-920:5 -/
+    Source: 'src/parse/views.rs', lines 921:4-923:5 -/
 def parse.views.Input.committed_display_name
   (self : parse.Input) («name» : Std.U32) : Result Std.U32 := do
   let o ←
@@ -88210,7 +88004,7 @@ def parse.artifact.decls.write_block
     ok (core.result.Result.Err e, encoder, directory, payload)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::artifact_has_copy_component]:
-    Source: 'src/parse/views.rs', lines 921:4-923:5 -/
+    Source: 'src/parse/views.rs', lines 924:4-926:5 -/
 def parse.views.Input.artifact_has_copy_component
   (self : parse.Input) («name» : Std.U32) : Result Bool := do
   parse.views.has_copy_component self.env «name»
@@ -88254,7 +88048,7 @@ def synthetic.is_protected
     o ()
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::is_current_view_copy]:
-    Source: 'src/parse/views.rs', lines 754:4-758:5 -/
+    Source: 'src/parse/views.rs', lines 757:4-761:5 -/
 def parse.views.Input.is_current_view_copy
   (self : parse.Input) (copy : Std.U32) : Result Bool := do
   let b ←
@@ -88278,7 +88072,7 @@ def parse.views.Input.is_current_view_copy
     else ok false
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::relocate_minted_prefix]:
-    Source: 'src/parse/views.rs', lines 768:4-792:5 -/
+    Source: 'src/parse/views.rs', lines 771:4-795:5 -/
 def parse.views.Input.relocate_minted_prefix
   (self : parse.Input) (n : Std.U32) :
   Result ((Option Std.U32) × parse.Input)
@@ -88344,7 +88138,7 @@ def parse.views.Input.relocate_minted_prefix
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::minted_prefix]:
-    Source: 'src/parse/views.rs', lines 762:4-767:5 -/
+    Source: 'src/parse/views.rs', lines 765:4-770:5 -/
 def parse.views.Input.minted_prefix
   (self : parse.Input) (n : Std.U32) :
   Result ((Option Std.U32) × parse.Input)
@@ -88357,7 +88151,7 @@ def parse.views.Input.minted_prefix
   else parse.views.Input.relocate_minted_prefix self n
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::view_declaration_name]: loop 0:
-    Source: 'src/parse/views.rs', lines 739:16-745:17 -/
+    Source: 'src/parse/views.rs', lines 742:16-748:17 -/
 @[rust_loop]
 def parse.views.Input.view_declaration_name_loop
   (i : parse.Input) (marker : Std.U32) (k : Std.U32) :
@@ -88390,7 +88184,7 @@ def parse.views.Input.view_declaration_name_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::view_declaration_name]:
-    Source: 'src/parse/views.rs', lines 705:4-752:5 -/
+    Source: 'src/parse/views.rs', lines 708:4-755:5 -/
 def parse.views.Input.view_declaration_name
   (self : parse.Input) (n : Std.U32) (protect : Bool) :
   Result (Std.U32 × parse.Input)
@@ -88521,7 +88315,7 @@ def parse.views.Input.view_declaration_name
     | some c => ok (c, self)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::replay_declaration_name]:
-    Source: 'src/parse/views.rs', lines 702:4-704:5 -/
+    Source: 'src/parse/views.rs', lines 705:4-707:5 -/
 def parse.views.Input.replay_declaration_name
   (self : parse.Input) (n : Std.U32) : Result (Std.U32 × parse.Input) := do
   parse.views.Input.view_declaration_name self n false
@@ -90503,8 +90297,7 @@ def parse.artifact.decls.BlockReader.declaration
   | core.result.Result.Err e => ok (core.result.Result.Err e, reader1)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::push]:
-    Source: 'src/storage.rs', lines 185:4-192:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 185:4-192:5 -/
 def storage.Base.push
   {T : Type _} (self : storage.Base T) (value : T) :
   Result (storage.Base T)
@@ -90520,14 +90313,14 @@ def storage.Base.push
     ok { self with len, flat := (some { flat1 with tail := v }) }
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::contains_key]:
-    Source: 'src/storage/packed.rs', lines 320:4-322:5 -/
+    Source: 'src/storage/packed.rs', lines 328:4-330:5 -/
 def storage.packed.OwnerMap.contains_key
   (self : storage.packed.OwnerMap) («name» : Std.U32) : Result Bool := do
   let o ← storage.packed.OwnerMap.lookup_entry self «name»
   ok (core.option.Option.is_some o)
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::insert]:
-    Source: 'src/storage/packed.rs', lines 325:4-338:5 -/
+    Source: 'src/storage/packed.rs', lines 333:4-346:5 -/
 def storage.packed.OwnerMap.insert
   (self : storage.packed.OwnerMap) («name» : Std.U32)
   (value : (Std.U32 × Std.U32)) :
@@ -90702,7 +90495,7 @@ def parse.views.ModuleViews.register
           }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_artifact_declaration]:
-    Source: 'src/parse/views.rs', lines 924:4-926:5 -/
+    Source: 'src/parse/views.rs', lines 927:4-929:5 -/
 def parse.views.Input.register_artifact_declaration
   (self : parse.Input) («name» : Std.U32) (display : Std.U32) :
   Result parse.Input
@@ -90711,7 +90504,7 @@ def parse.views.Input.register_artifact_declaration
   ok { self with views := mv }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::has_partial_axioms]:
-    Source: 'src/parse/views.rs', lines 671:4-673:5 -/
+    Source: 'src/parse/views.rs', lines 674:4-676:5 -/
 def parse.views.Input.has_partial_axioms
   (self : parse.Input) : Result Bool := do
   let b ←
@@ -92309,7 +92102,7 @@ def parse.Input.ensure_publishes
   else ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::len]:
-    Source: 'src/storage/packed.rs', lines 297:4-299:5 -/
+    Source: 'src/storage/packed.rs', lines 305:4-307:5 -/
 def storage.packed.OwnerMap.impl.len
   (self : storage.packed.OwnerMap) : Result Std.Usize := do
   let b := core.option.Option.is_none self.base
@@ -92318,7 +92111,7 @@ def storage.packed.OwnerMap.impl.len
   else ok self.len
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::has_unowned_declarations]:
-    Source: 'src/parse/views.rs', lines 912:4-914:5 -/
+    Source: 'src/parse/views.rs', lines 915:4-917:5 -/
 def parse.views.Input.has_unowned_declarations
   (self : parse.Input) : Result Bool := do
   let m ← env.Environment.impl.decls self.env
@@ -92329,7 +92122,7 @@ def parse.views.Input.has_unowned_declarations
   ok (i != i1)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::native_module_name]:
-    Source: 'src/parse/views.rs', lines 901:4-903:5 -/
+    Source: 'src/parse/views.rs', lines 904:4-906:5 -/
 def parse.views.Input.native_module_name
   (self : parse.Input) (module : Std.U32) : Result (Option Str) := do
   let o ←
@@ -92342,7 +92135,7 @@ def parse.views.Input.native_module_name
     Str alloc.alloc.Global) o ()
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::in_module]:
-    Source: 'src/parse/views.rs', lines 898:4-900:5 -/
+    Source: 'src/parse/views.rs', lines 901:4-903:5 -/
 def parse.views.Input.in_module (self : parse.Input) : Result Bool := do
   ok (core.option.Option.is_some self.views.current)
 
@@ -92375,7 +92168,7 @@ def parse.Input.clear_dependencies
     }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<(&'_0 str,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse/views.rs', lines 649:55-649:82 -/
+    Source: 'src/parse/views.rs', lines 652:55-652:82 -/
 def
   parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool.call_once
   (c : parse.views.Input.enter_module_view.closure) (tupled_args : Str) :
@@ -92384,7 +92177,7 @@ def
   core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr tupled_args c
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<(&'_0 str,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse/views.rs', lines 649:55-649:82 -/
+    Source: 'src/parse/views.rs', lines 652:55-652:82 -/
 @[reducible]
 def
   parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool
@@ -92401,7 +92194,7 @@ def env.MapLedger.held (self : env.MapLedger) : Result Bool := do
   ok (core.option.Option.is_some o)
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::replace_view_declaration]:
-    Source: 'src/env.rs', lines 691:4-696:5 -/
+    Source: 'src/env.rs', lines 692:4-697:5 -/
 def env.Environment.replace_view_declaration
   (self : env.Environment) (d : alloc.sync.Arc env.Decl) :
   Result env.Environment
@@ -92622,8 +92415,7 @@ def parse.views.ModuleViews.select_partial_axioms
     (toStr "an entered module")
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::pop]:
-    Source: 'src/storage.rs', lines 194:4-204:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 194:4-204:5 -/
 def storage.Base.pop
   {T : Type _} (self : storage.Base T) :
   Result ((Option T) × (storage.Base T))
@@ -92933,7 +92725,7 @@ def parse.transaction.Input.clear_checking_stores_for_mask
   ok { self with checks := s, context_reset := true }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view]:
-    Source: 'src/parse/views.rs', lines 636:4-670:5 -/
+    Source: 'src/parse/views.rs', lines 639:4-673:5 -/
 def parse.views.Input.enter_module_view
   (self : parse.Input) (module : Std.U32) («name» : Str)
   (imports : Slice Std.U32) (partial_axioms : Slice (Std.U32 × Std.U32)) :
@@ -93209,7 +93001,7 @@ def parse.IndexMap.rollback
   else ok { dense := v2, sparse := hm, undo := none }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::rollback]: loop 0:
-    Source: 'src/storage.rs', lines 662:8-670:9 -/
+    Source: 'src/storage.rs', lines 644:8-652:9 -/
 @[rust_loop]
 def storage.Map.rollback_loop
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -93271,7 +93063,7 @@ def storage.Map.rollback_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::rollback]:
-    Source: 'src/storage.rs', lines 658:4-675:5 -/
+    Source: 'src/storage.rs', lines 640:4-657:5 -/
 def storage.Map.rollback
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -93296,7 +93088,7 @@ def storage.Map.rollback
     ok { self with «local» := hm, removed := hs, len, undo := o2 }
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::rollback]: loop 0:
-    Source: 'src/storage/packed.rs', lines 364:8-374:9 -/
+    Source: 'src/storage/packed.rs', lines 372:8-382:9 -/
 @[rust_loop]
 def storage.packed.OwnerMap.rollback_loop
   (hm : std.collections.hash.map.HashMap Std.U32 (Std.U32 × Std.U32)
@@ -93329,7 +93121,7 @@ def storage.packed.OwnerMap.rollback_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::rollback]:
-    Source: 'src/storage/packed.rs', lines 359:4-379:5 -/
+    Source: 'src/storage/packed.rs', lines 367:4-387:5 -/
 def storage.packed.OwnerMap.rollback
   (self : storage.packed.OwnerMap) : Result storage.packed.OwnerMap := do
   match self.undo with
@@ -94277,7 +94069,7 @@ def parse.IndexMap.begin (self : parse.IndexMap) : Result parse.IndexMap := do
     ok { self with undo := (some { undo with dense := i2, checkpoints := v }) }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::begin]:
-    Source: 'src/storage.rs', lines 645:4-651:5 -/
+    Source: 'src/storage.rs', lines 627:4-633:5 -/
 def storage.Map.begin
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -94304,7 +94096,7 @@ def storage.Map.begin
     ok { self with undo := (some { undo with checkpoints := v }) }
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{impl core::ops::function::FnOnce<(), leap_kernel::storage::packed::OwnerUndo> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{closure}}::call_once]:
-    Source: 'src/storage/packed.rs', lines 342:48-345:9 -/
+    Source: 'src/storage/packed.rs', lines 350:48-353:9 -/
 def
   storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo.call_once
   (c : storage.packed.OwnerMap.begin.closure) (_ : Unit) :
@@ -94317,7 +94109,7 @@ def
     }
 
 /-- Trait implementation: [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{impl core::ops::function::FnOnce<(), leap_kernel::storage::packed::OwnerUndo> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{closure}}]
-    Source: 'src/storage/packed.rs', lines 342:48-345:9 -/
+    Source: 'src/storage/packed.rs', lines 350:48-353:9 -/
 @[reducible]
 def
   storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo
@@ -94328,7 +94120,7 @@ def
 }
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin]:
-    Source: 'src/storage/packed.rs', lines 340:4-347:5 -/
+    Source: 'src/storage/packed.rs', lines 348:4-355:5 -/
 def storage.packed.OwnerMap.begin
   (self : storage.packed.OwnerMap) : Result storage.packed.OwnerMap := do
   let (undo, get_or_insert_with_back) ←
@@ -94635,7 +94427,7 @@ def parse.artifact.Input.begin_module_artifact
   | core.result.Result.Err e => ok (core.result.Result.Err e, self)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse/views.rs', lines 916:39-916:98 -/
+    Source: 'src/parse/views.rs', lines 919:39-919:98 -/
 def
   parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
   (c : parse.views.Input.current_module_is.closure) (tupled_args : Std.U32) :
@@ -94651,7 +94443,7 @@ def
     core.cmp.PartialEqU32) o (some tupled_args)
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}<'_0, '_1>}]
-    Source: 'src/parse/views.rs', lines 916:39-916:98 -/
+    Source: 'src/parse/views.rs', lines 919:39-919:98 -/
 @[reducible]
 def
   parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -94662,7 +94454,7 @@ def
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is]:
-    Source: 'src/parse/views.rs', lines 915:4-917:5 -/
+    Source: 'src/parse/views.rs', lines 918:4-920:5 -/
 def parse.views.Input.current_module_is
   (self : parse.Input) (module : Std.U32) : Result Bool := do
   core.option.Option.is_some_and
@@ -94710,7 +94502,7 @@ def parse.IndexMap.commit (self : parse.IndexMap) : Result parse.IndexMap := do
     ok { self with undo := o3 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::restore_partial_definitions]:
-    Source: 'src/parse/views.rs', lines 674:4-679:5 -/
+    Source: 'src/parse/views.rs', lines 677:4-682:5 -/
 def parse.views.Input.restore_partial_definitions
   (self : parse.Input) : Result parse.Input := do
   let b ← parse.views.Input.has_partial_axioms self
@@ -94723,7 +94515,7 @@ def parse.views.Input.restore_partial_definitions
   else ok self
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::commit]:
-    Source: 'src/storage.rs', lines 652:4-657:5 -/
+    Source: 'src/storage.rs', lines 634:4-639:5 -/
 def storage.Map.commit
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -94743,7 +94535,7 @@ def storage.Map.commit
     ok { self with undo := o3 }
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::commit]:
-    Source: 'src/storage/packed.rs', lines 349:4-357:5 -/
+    Source: 'src/storage/packed.rs', lines 357:4-365:5 -/
 def storage.packed.OwnerMap.commit
   (self : storage.packed.OwnerMap) : Result storage.packed.OwnerMap := do
   match self.undo with
@@ -95992,7 +95784,7 @@ def declaration.Declaration.names
     ok (names, alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{closure}<'_0>}::call_once]:
-    Source: 'src/parse/views.rs', lines 967:42-967:99 -/
+    Source: 'src/parse/views.rs', lines 970:42-970:99 -/
 def
   parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
   (c : parse.views.Input.register_installed.closure) (tupled_args : Std.U32) :
@@ -96003,7 +95795,7 @@ def
   ok (core.option.Option.is_some o)
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{closure}<'_0>}]
-    Source: 'src/parse/views.rs', lines 967:42-967:99 -/
+    Source: 'src/parse/views.rs', lines 970:42-970:99 -/
 @[reducible]
 def
   parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -96014,7 +95806,7 @@ def
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]: loop 0:
-    Source: 'src/parse/views.rs', lines 943:8-946:9 -/
+    Source: 'src/parse/views.rs', lines 946:8-949:9 -/
 @[rust_loop]
 def parse.views.Input.register_installed_loop0
   (types : Slice Std.U32) (self : parse.Input)
@@ -96034,7 +95826,7 @@ def parse.views.Input.register_installed_loop0
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]: loop 1:
-    Source: 'src/parse/views.rs', lines 953:12-970:5 -/
+    Source: 'src/parse/views.rs', lines 956:12-973:5 -/
 @[rust_loop]
 def parse.views.Input.register_installed_loop1
   (i : parse.Input) (installed : alloc.vec.Vec Std.U32) (i1 : Std.Usize)
@@ -96057,7 +95849,7 @@ def parse.views.Input.register_installed_loop1
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]: loop 2:
-    Source: 'src/parse/views.rs', lines 961:8-966:9 -/
+    Source: 'src/parse/views.rs', lines 964:8-969:9 -/
 @[rust_loop]
 def parse.views.Input.register_installed_loop2
   (self : parse.Input) (installed : alloc.vec.Vec Std.U32) (i : Std.Usize) :
@@ -96078,7 +95870,7 @@ def parse.views.Input.register_installed_loop2
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]:
-    Source: 'src/parse/views.rs', lines 940:4-970:5 -/
+    Source: 'src/parse/views.rs', lines 943:4-973:5 -/
 def parse.views.Input.register_installed
   (self : parse.Input) (names : Slice Std.U32) (types : Slice Std.U32) :
   Result parse.Input
@@ -96114,7 +95906,7 @@ def parse.views.Input.register_installed
   else ok self3
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::screen_copy_names]: loop 0:
-    Source: 'src/parse/views.rs', lines 892:14-897:5 -/
+    Source: 'src/parse/views.rs', lines 895:14-900:5 -/
 @[rust_loop]
 def parse.views.Input.screen_copy_names_loop
   (names : Slice Std.U32) (self : parse.Input) (i : Std.Usize) :
@@ -96134,7 +95926,7 @@ def parse.views.Input.screen_copy_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::screen_copy_names]:
-    Source: 'src/parse/views.rs', lines 890:4-897:5 -/
+    Source: 'src/parse/views.rs', lines 893:4-900:5 -/
 @[reducible]
 def parse.views.Input.screen_copy_names
   (self : parse.Input) (names : Slice Std.U32) :
@@ -96661,7 +96453,7 @@ def env.DeclMeta.Insts.CoreDefaultDefault : core.default.Default env.DeclMeta
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 353:0-363:1 -/
+    Source: 'src/storage.rs', lines 352:0-362:1 -/
 @[reducible]
 def storage.Map.Insts.CoreDefaultDefault (K : Type _) (V : Type _) :
   core.default.Default (storage.Map K V) := {
@@ -96728,7 +96520,7 @@ def env.MapLedger.Insts.CoreDefaultDefault : core.default.Default env.MapLedger
 }
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<Clause0_Record> for alloc::sync::Arc<C>}::pages_mut]:
-    Source: 'src/storage.rs', lines 415:4-420:5 -/
+    Source: 'src/storage.rs', lines 414:4-419:5 -/
 def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut
   {C : Type _} {Clause0_Record : Type _} (PageCacheInst : storage.PageCache C
   Clause0_Record) (self : alloc.sync.Arc C) :
@@ -96747,7 +96539,7 @@ def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut
     ok (o1, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<T> for leap_kernel::storage::Base<T>}::pages_mut]:
-    Source: 'src/storage.rs', lines 388:4-393:5 -/
+    Source: 'src/storage.rs', lines 387:4-392:5 -/
 def storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut
   {T : Type _} (self : storage.Base T) :
   Result ((Option (storage.packed.Pages T)) × (Option (storage.packed.Pages T)
@@ -96765,7 +96557,7 @@ def storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut
     ok (o, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<T> for leap_kernel::storage::Base<T>}::pages]:
-    Source: 'src/storage.rs', lines 385:4-387:5 -/
+    Source: 'src/storage.rs', lines 384:4-386:5 -/
 def storage.Base.Insts.Leap_kernelStoragePageCache.pages
   {T : Type _} (self : storage.Base T) :
   Result (Option (storage.packed.Pages T))
@@ -96776,7 +96568,7 @@ def storage.Base.Insts.Leap_kernelStoragePageCache.pages
   | none => ok none
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::PageCache<T> for leap_kernel::storage::Base<T>}]
-    Source: 'src/storage.rs', lines 383:0-394:1 -/
+    Source: 'src/storage.rs', lines 382:0-393:1 -/
 @[reducible]
 def storage.Base.Insts.Leap_kernelStoragePageCache (T : Type _) :
   storage.PageCache (storage.Base T) T := {
@@ -96799,7 +96591,7 @@ def verified_arena.Arena.Insts.Leap_kernelStoragePageCache.pages_mut
   ok (o, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<Clause0_Record> for alloc::sync::Arc<C>}::pages]:
-    Source: 'src/storage.rs', lines 412:4-414:5 -/
+    Source: 'src/storage.rs', lines 411:4-413:5 -/
 def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages
   {C : Type _} {Clause0_Record : Type _} (PageCacheInst : storage.PageCache C
   Clause0_Record) (self : alloc.sync.Arc C) :
@@ -96827,7 +96619,7 @@ def verified_arena.Arena.Insts.Leap_kernelStoragePageCache (T : Type _) :
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::PageCache<Clause0_Record> for alloc::sync::Arc<C>}]
-    Source: 'src/storage.rs', lines 410:0-421:1 -/
+    Source: 'src/storage.rs', lines 409:0-420:1 -/
 @[reducible]
 def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache {C : Type _}
   {Clause0_Record : Type _} (PageCacheInst : storage.PageCache C
@@ -96838,7 +96630,7 @@ def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache {C : Type _}
 }
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<(K, V)> for leap_kernel::storage::Map<K, V>}::pages_mut]:
-    Source: 'src/storage.rs', lines 401:4-407:5 -/
+    Source: 'src/storage.rs', lines 400:4-406:5 -/
 def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut
   {K : Type _} {V : Type _} (self : storage.Map K V) :
   Result ((Option (storage.packed.Pages (K × V))) × (Option
@@ -96867,7 +96659,7 @@ def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut
       ok (o1, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<(K, V)> for leap_kernel::storage::Map<K, V>}::pages]:
-    Source: 'src/storage.rs', lines 398:4-400:5 -/
+    Source: 'src/storage.rs', lines 397:4-399:5 -/
 def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages
   {K : Type _} {V : Type _} (self : storage.Map K V) :
   Result (Option (storage.packed.Pages (K × V)))
@@ -96880,7 +96672,7 @@ def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages
   | none => ok none
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::PageCache<(K, V)> for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 396:0-408:1 -/
+    Source: 'src/storage.rs', lines 395:0-407:1 -/
 @[reducible]
 def storage.Map.Insts.Leap_kernelStoragePageCachePair (K : Type _) (V : Type _)
   : storage.PageCache (storage.Map K V) (K × V) := {
@@ -97244,8 +97036,7 @@ def env.Environment.from_loaded
   ok { e with decls := a1, names, name_map := a, name_keys, name_intern }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::new]:
-    Source: 'src/env.rs', lines 327:4-334:5
-    Visibility: public -/
+    Source: 'src/env.rs', lines 327:4-334:5 -/
 def env.Environment.new : Result env.Environment := do
   let e ← env.Environment.Insts.CoreDefaultDefault.default
   let a ← alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from (toStr "")
@@ -97268,8 +97059,7 @@ def env.Environment.new : Result env.Environment := do
   ok (name_map_mut_back m2)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::reserve]:
-    Source: 'src/storage.rs', lines 169:4-174:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 169:4-174:5 -/
 def storage.Base.reserve
   {T : Type _} (self : storage.Base T) (n : Std.Usize) :
   Result (storage.Base T)
@@ -97283,8 +97073,7 @@ def storage.Base.reserve
     ok { self with flat := (some { flat1 with tail := v }) }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::is_empty]:
-    Source: 'src/storage.rs', lines 168:4-168:52
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 168:4-168:59 -/
 def storage.Base.is_empty
   {T : Type _} (self : storage.Base T) : Result Bool := do
   ok (decide (self.len = 0#usize))
@@ -97320,8 +97109,7 @@ def verified_arena.Arena.reserve
     else ok self
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::reserve]:
-    Source: 'src/storage.rs', lines 522:4-524:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 515:4-517:5 -/
 def storage.Map.reserve
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -97376,45 +97164,8 @@ def env.Environment.reserve_for_export
           U32.Insts.Leap_kernelStorageStableHash m4 decls_est
       ok (decls_mut_back m5)
 
-/-- [leap_kernel::env::{leap_kernel::env::Environment}::same_name]:
-    Source: 'src/env.rs', lines 619:4-626:5
-    Visibility: public -/
-def env.Environment.same_name
-  (self : env.Environment) (n : Std.U32) (other : env.Environment)
-  (m : Std.U32) :
-  Result Bool
-  := do
-  let i ← lift (UScalar.cast .Usize n)
-  let nk ←
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index self.name_keys i
-  let i1 ← lift (UScalar.cast .Usize m)
-  let nk1 ←
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index other.name_keys i1
-  match nk with
-  | env.NameKey.Root =>
-    match nk1 with
-    | env.NameKey.Root => ok true
-    | _ => ok false
-  | env.NameKey.Str p a =>
-    match nk1 with
-    | env.NameKey.Str q b =>
-      let b1 ← alloc.sync.Arc.eq Str.Insts.CoreCmpPartialEqStr a b
-      if b1
-      then env.Environment.same_name self p other q
-      else ok false
-    | _ => ok false
-  | env.NameKey.Num p a =>
-    match nk1 with
-    | env.NameKey.Num q b =>
-      let b1 ← num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq a b
-      if b1
-      then env.Environment.same_name self p other q
-      else ok false
-    | _ => ok false
-partial_fixpoint
-
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::log_writes]:
-    Source: 'src/env.rs', lines 679:4-681:5 -/
+    Source: 'src/env.rs', lines 680:4-682:5 -/
 def env.Environment.log_writes
   (self : env.Environment) : Result env.Environment := do
   let (o, o1) ←
@@ -97424,7 +97175,7 @@ def env.Environment.log_writes
   ok { self with written := o1 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::take_writes]:
-    Source: 'src/env.rs', lines 683:4-685:5 -/
+    Source: 'src/env.rs', lines 684:4-686:5 -/
 def env.Environment.take_writes
   (self : env.Environment) :
   Result ((alloc.vec.Vec Std.U32) × env.Environment)
@@ -97434,7 +97185,7 @@ def env.Environment.take_writes
   ok (v, { self with written := o1 })
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::drop_intern_for_checking]:
-    Source: 'src/env.rs', lines 688:4-690:5 -/
+    Source: 'src/env.rs', lines 689:4-691:5 -/
 def env.Environment.drop_intern_for_checking
   (self : env.Environment) : Result env.Environment := do
   let m ← storage.Map.Insts.CoreDefaultDefault.default env.NameKey Std.U32
@@ -98727,8 +98478,7 @@ def json.Value.item (self : json.Value) : Result json.Item := do
     self.doc.items i
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::members]:
-    Source: 'src/json.rs', lines 403:4-413:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 403:4-413:5 -/
 def json.Value.members
   (self : json.Value) :
   Result (core.iter.adapters.map.Map (core.slice.iter.ChunksExact Std.U32)
@@ -98762,8 +98512,7 @@ def json.Value.members
       ce self
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get]:
-    Source: 'src/json.rs', lines 416:4-420:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 416:4-420:5 -/
 def json.Value.get
   (self : json.Value) (key : Str) : Result (Option json.Value) := do
   let m ← json.Value.members self
@@ -98778,8 +98527,7 @@ def json.Value.get
     o ()
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::field]:
-    Source: 'src/json.rs', lines 422:4-425:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 422:4-425:5 -/
 def json.Value.field
   (self : json.Value) (key : Str) :
   Result (core.result.Result json.Value (error_ast.Error error.Diagnostic))
@@ -98790,8 +98538,7 @@ def json.Value.field
     key
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::len]:
-    Source: 'src/json.rs', lines 391:4-396:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 391:4-396:5 -/
 def json.Value.len (self : json.Value) : Result Std.Usize := do
   let i ← json.Value.item self
   match i with
@@ -98842,8 +98589,7 @@ def ingest.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool
 }
 
 /-- [leap_kernel::ingest::exactly]:
-    Source: 'src/ingest.rs', lines 70:0-75:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 70:0-75:1 -/
 def ingest.exactly
   (v : json.Value) (keys : Slice Str) :
   Result (core.result.Result json.Value (error_ast.Error error.Diagnostic))
@@ -98903,8 +98649,7 @@ def ingest.exactly
     else ok (core.result.Result.Ok v)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::elements]:
-    Source: 'src/json.rs', lines 427:4-436:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 427:4-436:5 -/
 def json.Value.elements
   (self : json.Value) :
   Result (core.result.Result json.Elements (error_ast.Error error.Diagnostic))
@@ -99133,8 +98878,7 @@ def json.Value.natural_digits
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural]:
-    Source: 'src/json.rs', lines 471:4-478:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 471:4-478:5 -/
 def json.Value.as_natural
   (self : json.Value) :
   Result (core.result.Result (core.result.Result Std.U64
@@ -99152,8 +98896,7 @@ def json.Value.as_natural
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::ingest::index]:
-    Source: 'src/ingest.rs', lines 58:0-63:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 58:0-63:1 -/
 def ingest.index
   (v : json.Value) :
   Result (core.result.Result ingest.Index (error_ast.Error error.Diagnostic))
@@ -99169,8 +98912,7 @@ def ingest.index
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name]:
-    Source: 'src/parse.rs', lines 486:4-491:5
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 486:4-491:5 -/
 def parse.Input.name
   (self : parse.Input) (v : json.Value) :
   Result (core.result.Result Std.U32 (error_ast.Error error.Diagnostic))
@@ -99186,8 +98928,7 @@ def parse.Input.name
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::names]: loop 0:
-    Source: 'src/parse.rs', lines 512:8-514:9
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 512:8-514:9 -/
 @[rust_loop]
 def parse.Input.impl.names_loop
   (iter : json.Elements) (self : parse.Input) (names : alloc.vec.Vec Std.U32) :
@@ -99209,8 +98950,7 @@ def parse.Input.impl.names_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::names]:
-    Source: 'src/parse.rs', lines 510:4-516:5
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 510:4-516:5 -/
 def parse.Input.impl.names
   (self : parse.Input) (v : json.Value) :
   Result (core.result.Result (alloc.vec.Vec Std.U32) (error_ast.Error
@@ -99251,8 +98991,7 @@ def parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic :
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr]:
-    Source: 'src/parse.rs', lines 504:4-509:5
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 504:4-509:5 -/
 def parse.Input.expr
   (self : parse.Input) (v : json.Value) :
   Result (core.result.Result Std.U32 (error_ast.Error error.Diagnostic))
@@ -99281,8 +99020,7 @@ def parse.Input.constant_name
   | core.result.Result.Err _ => ok r
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_bool]:
-    Source: 'src/json.rs', lines 442:4-447:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 442:4-447:5 -/
 def json.Value.as_bool
   (self : json.Value) :
   Result (core.result.Result Bool (error_ast.Error error.Diagnostic))
@@ -99298,8 +99036,7 @@ def json.Value.as_bool
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl]:
-    Source: 'src/parse.rs', lines 517:4-537:5
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 517:4-537:5 -/
 def parse.Input.base_decl
   (self : parse.Input) (v : json.Value) (kind : env.Kind) :
   Result (core.result.Result env.Decl (error_ast.Error error.Diagnostic))
@@ -99440,8 +99177,7 @@ def
 }
 
 /-- [leap_kernel::parse::flag]:
-    Source: 'src/parse.rs', lines 313:0-317:1
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 313:0-317:1 -/
 def parse.flag
   (v : json.Value) (k : Str) :
   Result (core.result.Result Bool (error_ast.Error error.Diagnostic))
@@ -99536,8 +99272,7 @@ def
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64]:
-    Source: 'src/json.rs', lines 463:4-467:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 463:4-467:5 -/
 def json.Value.as_u64
   (self : json.Value) :
   Result (core.result.Result Std.U64 (error_ast.Error error.Diagnostic))
@@ -99552,8 +99287,7 @@ def json.Value.as_u64
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::uint]:
-    Source: 'src/parse.rs', lines 304:0-312:1
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 304:0-312:1 -/
 def parse.uint
   (v : json.Value) (k : Str) :
   Result (core.result.Result Std.Usize (error_ast.Error error.Diagnostic))
@@ -100186,8 +99920,7 @@ def inductive.read_inds
   | core.result.Result.Err e => ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::add]:
-    Source: 'src/inductive.rs', lines 473:0-481:1
-    Visibility: public -/
+    Source: 'src/inductive.rs', lines 473:0-481:1 -/
 def inductive.add
   (input : parse.Input) (v : json.Value) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -100365,8 +100098,7 @@ def ingest.pair
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_str]:
-    Source: 'src/json.rs', lines 438:4-440:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 438:4-440:5 -/
 def json.Value.as_str
   (self : json.Value) :
   Result (core.result.Result (alloc.borrow.Cow Str String) (error_ast.Error
@@ -101309,8 +101041,7 @@ partial_fixpoint
 end
 
 /-- [leap_kernel::json::{leap_kernel::json::Document}::parse]:
-    Source: 'src/json.rs', lines 44:4-63:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 44:4-63:5 -/
 def json.Document.parse
   (self : json.Document) (text : Str) :
   Result ((core.result.Result json.Value (error_ast.Error error.Diagnostic)) ×
@@ -101844,8 +101575,7 @@ def
   json.Value.get c tupled_args
 
 /-- [leap_kernel::ingest::decode]:
-    Source: 'src/ingest.rs', lines 87:0-144:1
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 87:0-144:1 -/
 def ingest.decode
   (doc : json.Document) (line : Str) :
   Result ((core.result.Result ingest.Record (error_ast.Error error.Diagnostic))
@@ -102053,14 +101783,12 @@ def ingest.decode
   | core.result.Result.Err e => ok (core.result.Result.Err e, doc1)
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::new]:
-    Source: 'src/ingest.rs', lines 220:4-222:5
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 220:4-222:5 -/
 def ingest.Exact.new (bytes : Slice Std.U8) : Result ingest.Exact := do
   ok { bytes, «at» := 0#usize }
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::literal]:
-    Source: 'src/ingest.rs', lines 224:4-227:5
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 224:4-227:5 -/
 def ingest.Exact.literal
   (self : ingest.Exact) (s : Slice Std.U8) :
   Result ((Option Unit) × ingest.Exact)
@@ -102241,8 +101969,7 @@ def ingest.bytewise_natural
   core.bool.Bool.then_some b (n, len)
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::natural]:
-    Source: 'src/ingest.rs', lines 230:4-242:5
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 230:4-242:5 -/
 def ingest.Exact.natural
   (self : ingest.Exact) : Result ((Option Std.U64) × ingest.Exact) := do
   let rest ←
@@ -102315,8 +102042,7 @@ def ingest.plain_end
   ingest.plain_end_loop bytes «at»
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::plain_string]:
-    Source: 'src/ingest.rs', lines 244:4-251:5
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 244:4-251:5 -/
 def ingest.Exact.plain_string
   (self : ingest.Exact) : Result ((Option Str) × ingest.Exact) := do
   let s ← lift (Array.to_slice (Array.make 1#usize [ 34#u8 ]))
@@ -102341,8 +102067,7 @@ def ingest.Exact.plain_string
   | none => ok (none, self1)
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::binder_info]: loop 0:
-    Source: 'src/ingest.rs', lines 254:20-266:5
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 254:20-266:5 -/
 @[rust_loop]
 def ingest.Exact.binder_info_loop
   (iter : core.array.iter.IntoIter (Slice Std.U8) 4#usize)
@@ -102362,8 +102087,7 @@ def ingest.Exact.binder_info_loop
 partial_fixpoint
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::binder_info]:
-    Source: 'src/ingest.rs', lines 252:4-266:5
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 252:4-266:5 -/
 def ingest.Exact.binder_info
   (self : ingest.Exact) : Result ((Option Unit) × ingest.Exact) := do
   let s ←
@@ -102396,8 +102120,7 @@ def ingest.Exact.binder_info
   ingest.Exact.binder_info_loop iter self self.at
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::line_end]:
-    Source: 'src/ingest.rs', lines 268:4-273:5
-    Visibility: public -/
+    Source: 'src/ingest.rs', lines 268:4-273:5 -/
 def ingest.Exact.line_end
   (self : ingest.Exact) : Result (Option Std.Usize) := do
   let o ←
@@ -102615,8 +102338,7 @@ def json.Value.Insts.CoreMarkerCopy : core.marker.Copy json.Value := {
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::is_object]:
-    Source: 'src/json.rs', lines 398:4-400:5
-    Visibility: public -/
+    Source: 'src/json.rs', lines 398:4-400:5 -/
 def json.Value.is_object (self : json.Value) : Result Bool := do
   let i ← json.Value.item self
   match i with
@@ -104512,7 +104234,7 @@ def storage.Base.Insts.CoreDefaultDefault.default
   storage.Base.new T
 
 /-- [leap_kernel::storage::packed::{impl core::default::Default for leap_kernel::storage::packed::OwnerMap}::default]:
-    Source: 'src/storage/packed.rs', lines 270:16-270:23
+    Source: 'src/storage/packed.rs', lines 278:16-278:23
     Visibility: public -/
 def storage.packed.OwnerMap.Insts.CoreDefaultDefault.default
   : Result storage.packed.OwnerMap := do
@@ -104622,7 +104344,7 @@ def parse.views.ModuleViews.seal
     }
 
 /-- [leap_kernel::storage::packed::{impl core::clone::Clone for leap_kernel::storage::packed::OwnerUndo}::clone]:
-    Source: 'src/storage/packed.rs', lines 262:9-262:14
+    Source: 'src/storage/packed.rs', lines 270:9-270:14
     Visibility: public -/
 def storage.packed.OwnerUndo.Insts.CoreCloneClone.clone
   (self : storage.packed.OwnerUndo) : Result storage.packed.OwnerUndo := do
@@ -104635,7 +104357,7 @@ def storage.packed.OwnerUndo.Insts.CoreCloneClone.clone
   ok { entries := v, checkpoints := v1 }
 
 /-- Trait implementation: [leap_kernel::storage::packed::{impl core::clone::Clone for leap_kernel::storage::packed::OwnerUndo}]
-    Source: 'src/storage/packed.rs', lines 262:9-262:14 -/
+    Source: 'src/storage/packed.rs', lines 270:9-270:14 -/
 @[reducible]
 def storage.packed.OwnerUndo.Insts.CoreCloneClone : core.clone.Clone
   storage.packed.OwnerUndo := {
@@ -104643,7 +104365,7 @@ def storage.packed.OwnerUndo.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::storage::packed::{impl core::clone::Clone for leap_kernel::storage::packed::OwnerMap}::clone]:
-    Source: 'src/storage/packed.rs', lines 270:9-270:14
+    Source: 'src/storage/packed.rs', lines 278:9-278:14
     Visibility: public -/
 def storage.packed.OwnerMap.Insts.CoreCloneClone.clone
   (self : storage.packed.OwnerMap) : Result storage.packed.OwnerMap := do
@@ -104829,237 +104551,8 @@ def parse.views.Input.name_native_module
                 })
   | core.result.Result.Err _ => ok (r, self)
 
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::base_modules]: loop 1:
-    Source: 'src/parse/views.rs', lines 579:16-582:17
-    Visibility: public -/
-@[rust_loop]
-def parse.views.Input.base_modules_loop0_loop0
-  (i : parse.Input) (i1 : Std.Usize) : Result parse.Input := do
-  if i1 > 0#usize
-  then
-    let i2 ← lift (Std.Usize.wrapping_sub i1 1#usize)
-    let i3 ← lift (UScalar.cast .U32 i2)
-    let mv ← parse.views.ModuleViews.remove_last_module i.views i3
-    parse.views.Input.base_modules_loop0_loop0 { i with views := mv } i2
-  else ok i
-partial_fixpoint
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::base_modules]: loop 0:
-    Source: 'src/parse/views.rs', lines 576:8-590:5
-    Visibility: public -/
-@[rust_loop]
-def parse.views.Input.base_modules_loop0
-  (modules : Slice (String × (alloc.vec.Vec Std.U32))) (i : parse.Input)
-  (i1 : Std.Usize) :
-  Result (_root_.Sum ((error_ast.Error error.Diagnostic) × parse.Input)
-    parse.Input)
-  := do
-  let i2 := Slice.len modules
-  if i1 < i2
-  then
-    let («name», imports) ← Slice.index_usize modules i1
-    let i3 ← lift (UScalar.cast .U32 i1)
-    let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref «name»
-    let s1 := alloc.vec.Vec.deref imports
-    let (r, mv) ← parse.views.ModuleViews.add_module i.views i3 s s1
-    match r with
-    | core.result.Result.Ok _ =>
-      let i4 ← lift (Std.Usize.wrapping_add i1 1#usize)
-      parse.views.Input.base_modules_loop0 modules { i with views := mv } i4
-    | core.result.Result.Err error1 =>
-      let i4 ←
-        parse.views.Input.base_modules_loop0_loop0 { i with views := mv } i1
-      ok (Sum.inl (error1, i4))
-  else ok (Sum.inr i)
-partial_fixpoint
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::base_modules]:
-    Source: 'src/parse/views.rs', lines 570:4-590:5
-    Visibility: public -/
-def parse.views.Input.base_modules
-  (self : parse.Input) (modules : Slice (String × (alloc.vec.Vec Std.U32))) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-  := do
-  let r ← parse.transaction.Input.transaction_ready self
-  match r with
-  | core.result.Result.Ok _ =>
-    let i ← storage.Base.impl.len self.views.closures
-    if i != 0#usize
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-          "base modules must be entered first")
-      ok (core.result.Result.Err e, self)
-    else
-      let s : _root_.Sum ((error_ast.Error error.Diagnostic) × parse.Input)
-        parse.Input ←
-        parse.views.Input.base_modules_loop0 modules self 0#usize
-      match s with
-      | Sum.inl p => let (e, i1) := p
-                     ok (core.result.Result.Err e, i1)
-      | Sum.inr i1 =>
-        let i2 := Slice.len modules
-        let self1 ←
-          declaration.identical.Input.forget_fingerprints
-            { i1 with views := { i1.views with base := i2 } }
-        ok (core.result.Result.Ok (), self1)
-  | core.result.Result.Err _ => ok (r, self)
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::base_owner]:
-    Source: 'src/parse/views.rs', lines 593:4-609:5
-    Visibility: public -/
-def parse.views.Input.base_owner
-  (self : parse.Input) (n : Std.U32) (module : Std.U32) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-  := do
-  let r ← parse.transaction.Input.transaction_ready self
-  match r with
-  | core.result.Result.Ok _ =>
-    let o ←
-      storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-        (core.borrow.Borrow.Blanket Std.U32) self.views.modules module
-    match o with
-    | none =>
-      let a ← core.fmt.rt.Argument.new_display U32.Insts.CoreFmtDisplay module
-      let a1 ←
-        core.fmt.Arguments.new
-          (Array.make 32#usize [
-            7#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 32#u8,
-            192#u8, 21#u8, 32#u8, 105#u8, 115#u8, 32#u8, 110#u8, 111#u8,
-            116#u8, 32#u8, 97#u8, 32#u8, 98#u8, 97#u8, 115#u8, 101#u8, 32#u8,
-            109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 0#u8
-            ]) (Array.make 1#usize [ a ])
-      let s ← alloc.fmt.format a1
-      let s1 ← core.hint.must_use s
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
-      ok (core.result.Result.Err e, self)
-    | some o1 =>
-      let i ← lift (UScalar.cast .Usize o1)
-      if i < self.views.base
-      then
-        let o2 ← storage.packed.OwnerMap.owner self.views.owners n
-        match o2 with
-        | none =>
-          let m ← env.Environment.impl.decls self.env
-          let b ←
-            storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
-              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-              (core.borrow.Borrow.Blanket Std.U32) m n
-          if b
-          then
-            let om ←
-              storage.packed.OwnerMap.insert self.views.owners n (o1,
-                storage.packed.NO_DECLARATION_ROW)
-            let self1 ←
-              parse.Input.clear_dependencies
-                { self with views := { self.views with owners := om } }
-            ok (core.result.Result.Ok (), { self1 with context_reset := true })
-          else
-            let a ← env.Environment.impl.names self.env
-            let i1 ← lift (UScalar.cast .Usize n)
-            let args ←
-              verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i1
-            let a1 ←
-              core.fmt.rt.Argument.new_display
-                (alloc.sync.Arc.Insts.CoreFmtDisplay alloc.alloc.Global
-                Str.Insts.CoreFmtDisplay) args
-            let a2 ←
-              core.fmt.Arguments.new
-                (Array.make 41#usize [
-                  1#u8, 39#u8, 192#u8, 36#u8, 39#u8, 32#u8, 105#u8, 115#u8,
-                  32#u8, 110#u8, 111#u8, 116#u8, 32#u8, 97#u8, 110#u8, 32#u8,
-                  117#u8, 110#u8, 111#u8, 119#u8, 110#u8, 101#u8, 100#u8,
-                  32#u8, 98#u8, 97#u8, 115#u8, 101#u8, 32#u8, 100#u8, 101#u8,
-                  99#u8, 108#u8, 97#u8, 114#u8, 97#u8, 116#u8, 105#u8, 111#u8,
-                  110#u8, 0#u8
-                  ]) (Array.make 1#usize [ a1 ])
-            let s ← alloc.fmt.format a2
-            let s1 ← core.hint.must_use s
-            let e ←
-              core.convert.IntoFrom.into
-                error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
-            ok (core.result.Result.Err e, self)
-        | some owner =>
-          if owner = o1
-          then ok (core.result.Result.Ok (), self)
-          else
-            let a ← env.Environment.impl.names self.env
-            let i1 ← lift (UScalar.cast .Usize n)
-            let args ←
-              verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i1
-            let a1 ←
-              core.fmt.rt.Argument.new_display
-                (alloc.sync.Arc.Insts.CoreFmtDisplay alloc.alloc.Global
-                Str.Insts.CoreFmtDisplay) args
-            let a2 ←
-              core.fmt.Arguments.new
-                (Array.make 41#usize [
-                  1#u8, 39#u8, 192#u8, 36#u8, 39#u8, 32#u8, 105#u8, 115#u8,
-                  32#u8, 110#u8, 111#u8, 116#u8, 32#u8, 97#u8, 110#u8, 32#u8,
-                  117#u8, 110#u8, 111#u8, 119#u8, 110#u8, 101#u8, 100#u8,
-                  32#u8, 98#u8, 97#u8, 115#u8, 101#u8, 32#u8, 100#u8, 101#u8,
-                  99#u8, 108#u8, 97#u8, 114#u8, 97#u8, 116#u8, 105#u8, 111#u8,
-                  110#u8, 0#u8
-                  ]) (Array.make 1#usize [ a1 ])
-            let s ← alloc.fmt.format a2
-            let s1 ← core.hint.must_use s
-            let e ←
-              core.convert.IntoFrom.into
-                error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
-            ok (core.result.Result.Err e, self)
-      else
-        let a ←
-          core.fmt.rt.Argument.new_display U32.Insts.CoreFmtDisplay module
-        let a1 ←
-          core.fmt.Arguments.new
-            (Array.make 32#usize [
-              7#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 32#u8,
-              192#u8, 21#u8, 32#u8, 105#u8, 115#u8, 32#u8, 110#u8, 111#u8,
-              116#u8, 32#u8, 97#u8, 32#u8, 98#u8, 97#u8, 115#u8, 101#u8, 32#u8,
-              109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 0#u8
-              ]) (Array.make 1#usize [ a ])
-        let s ← alloc.fmt.format a1
-        let s1 ← core.hint.must_use s
-        let e ←
-          core.convert.IntoFrom.into
-            error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
-        ok (core.result.Result.Err e, self)
-  | core.result.Result.Err _ => ok (r, self)
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module]:
-    Source: 'src/parse/views.rs', lines 614:4-620:5
-    Visibility: public -/
-def parse.views.Input.enter_module
-  (self : parse.Input) (module : Std.U32) («name» : Str)
-  (imports : Slice Std.U32) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-  := do
-  let r ← parse.transaction.Input.transaction_ready self
-  match r with
-  | core.result.Result.Ok _ =>
-    if self.root
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-          "an import root's input enters its view with enter_root_view")
-      ok (core.result.Result.Err e, self)
-    else
-      let s ← lift (Array.to_slice (Std.Array.empty (Std.U32 × Std.U32)))
-      parse.views.Input.enter_module_view self module «name» imports s
-  | core.result.Result.Err _ => ok (r, self)
-
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_root_view]:
-    Source: 'src/parse/views.rs', lines 624:4-635:5
+    Source: 'src/parse/views.rs', lines 627:4-638:5
     Visibility: public -/
 def parse.views.Input.enter_root_view
   (self : parse.Input) (module : Std.U32) («name» : Str)
@@ -105099,14 +104592,14 @@ def parse.views.Input.enter_root_view
   | core.result.Result.Err _ => ok (r, self)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::declaration_name]:
-    Source: 'src/parse/views.rs', lines 695:4-698:5
+    Source: 'src/parse/views.rs', lines 698:4-701:5
     Visibility: public -/
 def parse.views.Input.declaration_name
   (self : parse.Input) (n : Std.U32) : Result (Std.U32 × parse.Input) := do
   parse.views.Input.view_declaration_name self n self.root
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::declared]:
-    Source: 'src/parse/views.rs', lines 819:4-822:5
+    Source: 'src/parse/views.rs', lines 822:4-825:5
     Visibility: public -/
 def parse.views.Input.declared
   (self : parse.Input) (n : Std.U32) : Result Bool := do
@@ -105122,7 +104615,7 @@ def parse.views.Input.declared
   else ok false
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::repeated]:
-    Source: 'src/parse/views.rs', lines 847:4-849:5
+    Source: 'src/parse/views.rs', lines 850:4-852:5
     Visibility: public -/
 def parse.views.Input.repeated
   (self : parse.Input) (n : Std.U32) : Result Bool := do
@@ -105140,14 +104633,14 @@ def parse.views.Input.repeated
       (core.borrow.Borrow.Blanket Std.U32) self.views.local n
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::view_generation]:
-    Source: 'src/parse/views.rs', lines 859:4-861:5
+    Source: 'src/parse/views.rs', lines 862:4-864:5
     Visibility: public -/
 def parse.views.Input.view_generation
   (self : parse.Input) : Result Std.U64 := do
   ok self.views.generation
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::read_name_part]:
-    Source: 'src/parse/views.rs', lines 864:4-868:5 -/
+    Source: 'src/parse/views.rs', lines 867:4-871:5 -/
 def parse.views.Input.read_name_part
   (self : parse.Input) (part : Str) : Result parse.Input := do
   let i ← core.str.Str.len part
@@ -105991,7 +105484,7 @@ def parse.Input.node
   | Sum.inr p => ok p
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::storage::FlatMap<K, V>>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}<'_0, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 535:43-540:13 -/
+    Source: 'src/storage.rs', lines 528:43-531:13 -/
 def
   storage.Map.capacity.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcFlatMapUsize.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -106002,12 +105495,6 @@ def
   := do
   let fm ← lift (alloc.sync.Arc.deref tupled_args)
   match fm.lookup with
-  | storage.Lookup.Hash s =>
-    let v ← lift (alloc.sync.Arc.deref s)
-    ok (alloc.vec.Vec.len v)
-  | storage.Lookup.Dense s =>
-    let v ← lift (alloc.sync.Arc.deref s)
-    ok (alloc.vec.Vec.len v)
   | storage.Lookup.MappedHash s =>
     let s1 ← storage.packed.HashSlots.as_slice s
     ok (Slice.len s1)
@@ -106016,7 +105503,7 @@ def
     ok (Slice.len s1)
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::storage::FlatMap<K, V>>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}<'_0, K, V>}]
-    Source: 'src/storage.rs', lines 535:43-540:13 -/
+    Source: 'src/storage.rs', lines 528:43-531:13 -/
 @[reducible]
 def
   storage.Map.capacity.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcFlatMapUsize
@@ -106030,8 +105517,7 @@ def
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity]:
-    Source: 'src/storage.rs', lines 533:4-541:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 526:4-532:5 -/
 def storage.Map.capacity
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -106067,8 +105553,7 @@ def verified_interner.Interner.allocation_counts
   ok (i, i1, i2, i3)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::capacity]:
-    Source: 'src/storage.rs', lines 161:4-166:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 161:4-166:5 -/
 def storage.Base.capacity
   {T : Type _} (self : storage.Base T) : Result Std.Usize := do
   match self.flat with
@@ -106090,8 +105575,7 @@ def verified_arena.Arena.allocation_counts
   ok (i, i1)
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::reserve]:
-    Source: 'src/term.rs', lines 213:4-216:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 213:4-216:5 -/
 def term.Terms.reserve
   (self : term.Terms) (n : Std.Usize) : Result term.Terms := do
   let a ← verified_arena.Arena.reserve self.scope.nodes n
@@ -106786,8 +106270,7 @@ def expr_ast.universe_args.UniverseArgs.Insts.CoreConvertFromVecU32 :
 }
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::append]:
-    Source: 'src/scope_backend.rs', lines 468:4-473:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 468:4-473:5 -/
 def scope_backend.Storage.append
   (self : scope_backend.Storage) (node : expr_ast.Node)
   («meta» : scope_backend.Meta) :
@@ -106801,8 +106284,7 @@ def scope_backend.Storage.append
   ok (index, { self with nodes := a, «meta» := a1 })
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::import_compound]:
-    Source: 'src/term.rs', lines 201:4-211:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 201:4-211:5 -/
 def term.Terms.import_compound
   (self : term.Terms) (n : expr_ast.Node) : Result (Std.U32 × term.Terms) := do
   match n with
@@ -106845,8 +106327,7 @@ def term.Terms.import_compound
   | _ => fail panic
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::import]:
-    Source: 'src/scope_backend.rs', lines 485:4-495:5
-    Visibility: public -/
+    Source: 'src/scope_backend.rs', lines 485:4-495:5 -/
 def scope_backend.Storage.import
   (self : scope_backend.Storage) (node : expr_ast.Node)
   (levels : verified_arena.Arena level_ast.Univ) :
@@ -106867,8 +106348,7 @@ def scope_backend.Storage.import
   else ok (none, self)
 
 /-- [leap_kernel::term::{leap_kernel::term::Terms}::import_node]:
-    Source: 'src/term.rs', lines 191:4-197:5
-    Visibility: public -/
+    Source: 'src/term.rs', lines 191:4-197:5 -/
 def term.Terms.import_node
   (self : term.Terms) (n : expr_ast.Node) : Result (Std.U32 × term.Terms) := do
   let (o, s) ← scope_backend.Storage.import self.scope n self.u.levels
@@ -107709,8 +107189,7 @@ def parse.Input.check_kept_handles
   parse.Input.check_kept_handles_loop iter self nodes levels
 
 /-- [leap_kernel::quotient::add]:
-    Source: 'src/quotient.rs', lines 9:0-15:1
-    Visibility: public -/
+    Source: 'src/quotient.rs', lines 9:0-15:1 -/
 def quotient.add
   (input : parse.Input) (v : json.Value) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -109169,8 +108648,7 @@ def parse.Input.release_checking_memory
   | core.result.Result.Err _ => ok (r, self)
 
 /-- [leap_kernel::parse::STACK_BYTES]
-    Source: 'src/parse.rs', lines 2136:0-2136:39
-    Visibility: public -/
+    Source: 'src/parse.rs', lines 2136:0-2136:46 -/
 @[global_simps, irreducible]
 def parse.STACK_BYTES : Result Std.Usize := 1#usize <<< 30#i32
 
@@ -109558,66 +109036,8 @@ def storage.Base.renew_pages
       let pages1 ← storage.packed.Pages.renewed pages
       ok { self with flat := (some { f with pages := (some pages1) }) }
 
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{impl core::ops::function::FnMut<(usize,), &'_0 T> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{closure}<'_0, '_1, T>}::call_mut]:
-    Source: 'src/storage.rs', lines 227:28-227:40 -/
-def
-  storage.Base.iter.closure.Insts.CoreOpsFunctionFnMutTupleUsizeShared0T.call_mut
-  {T : Type _} (c : storage.Base.iter.closure T) (tupled_args : Std.Usize) :
-  Result (T × (storage.Base.iter.closure T))
-  := do
-  let t ← storage.Base.Insts.CoreOpsIndexIndexUsizeT.index c tupled_args
-  ok (t, c)
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{impl core::ops::function::FnOnce<(usize,), &'_0 T> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{closure}<'_0, '_1, T>}::call_once]:
-    Source: 'src/storage.rs', lines 227:28-227:40 -/
-def
-  storage.Base.iter.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeShared0T.call_once
-  {T : Type _} (c : storage.Base.iter.closure T) (i : Std.Usize) :
-  Result T
-  := do
-  let (t, _) ←
-    storage.Base.iter.closure.Insts.CoreOpsFunctionFnMutTupleUsizeShared0T.call_mut
-      c i
-  ok t
-
-/-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{impl core::ops::function::FnOnce<(usize,), &'_0 T> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{closure}<'_0, '_1, T>}]
-    Source: 'src/storage.rs', lines 227:28-227:40 -/
-@[reducible]
-def storage.Base.iter.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeShared0T (T
-  : Type _) : core.ops.function.FnOnce (storage.Base.iter.closure T) Std.Usize
-  T := {
-  call_once :=
-    storage.Base.iter.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeShared0T.call_once
-}
-
-/-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{impl core::ops::function::FnMut<(usize,), &'_0 T> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{closure}<'_0, '_1, T>}]
-    Source: 'src/storage.rs', lines 227:28-227:40 -/
-@[reducible]
-def storage.Base.iter.closure.Insts.CoreOpsFunctionFnMutTupleUsizeShared0T (T :
-  Type _) : core.ops.function.FnMut (storage.Base.iter.closure T) Std.Usize T
-  := {
-  FnOnceInst :=
-    storage.Base.iter.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeShared0T T
-  call_mut :=
-    storage.Base.iter.closure.Insts.CoreOpsFunctionFnMutTupleUsizeShared0T.call_mut
-}
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter]:
-    Source: 'src/storage.rs', lines 226:4-228:5
-    Visibility: public -/
-def storage.Base.iter
-  {T : Type _} (self : storage.Base T) :
-  Result (core.iter.adapters.map.Map (core.ops.range.Range Std.Usize)
-    (storage.Base.iter.closure T))
-  := do
-  let i ← storage.Base.impl.len self
-  core.iter.traits.iterator.Iterator.map.default
-    (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
-    (storage.Base.iter.closure.Insts.CoreOpsFunctionFnMutTupleUsizeShared0T T)
-    { start := 0#usize, «end» := i } self
-
 /-- Trait implementation: [leap_kernel::storage::{impl core::ops::index::Index<usize, T> for leap_kernel::storage::Base<T>}]
-    Source: 'src/storage.rs', lines 246:0-252:1 -/
+    Source: 'src/storage.rs', lines 247:0-253:1 -/
 @[reducible]
 def storage.Base.Insts.CoreOpsIndexIndexUsizeT (T : Type _) :
   core.ops.index.Index (storage.Base T) Std.Usize T := {
@@ -109625,7 +109045,7 @@ def storage.Base.Insts.CoreOpsIndexIndexUsizeT (T : Type _) :
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u64}]
-    Source: 'src/storage.rs', lines 277:0-281:1 -/
+    Source: 'src/storage.rs', lines 278:0-282:1 -/
 @[reducible]
 def U64.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U64 := {
   stable_hash := U64.Insts.Leap_kernelStorageStableHash.stable_hash
@@ -109633,8 +109053,7 @@ def U64.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U64 := {
 }
 
 /-- [leap_kernel::storage::table]: loop 1:
-    Source: 'src/storage.rs', lines 321:8-323:9
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 322:8-324:9 -/
 @[rust_loop]
 def storage.table_loop0_loop0
   (cap : Std.Usize) (slots : alloc.vec.Vec Std.U64) (s : Std.Usize) :
@@ -109652,8 +109071,7 @@ def storage.table_loop0_loop0
 partial_fixpoint
 
 /-- [leap_kernel::storage::table]: loop 0:
-    Source: 'src/storage.rs', lines 315:4-325:5
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 316:4-326:5 -/
 @[rust_loop]
 def storage.table_loop0
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
@@ -109688,8 +109106,7 @@ def storage.table_loop0
 partial_fixpoint
 
 /-- [leap_kernel::storage::table]:
-    Source: 'src/storage.rs', lines 307:0-327:1
-    Visibility: public -/
+    Source: 'src/storage.rs', lines 308:0-328:1 -/
 def storage.table
   (hashes : Slice Std.U32) : Result (alloc.vec.Vec Std.U64) := do
   let i := Slice.len hashes
@@ -109708,17 +109125,11 @@ def storage.table
   storage.table_loop0 iter cap slots
 
 /-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}::clone]:
-    Source: 'src/storage.rs', lines 329:9-329:14
+    Source: 'src/storage.rs', lines 330:9-330:14
     Visibility: public -/
 def storage.Lookup.Insts.CoreCloneClone.clone
   (self : storage.Lookup) : Result storage.Lookup := do
   match self with
-  | storage.Lookup.Hash __self_0 =>
-    let a ← lift (alloc.sync.Arc.clone __self_0)
-    ok (storage.Lookup.Hash a)
-  | storage.Lookup.Dense __self_0 =>
-    let a ← lift (alloc.sync.Arc.clone __self_0)
-    ok (storage.Lookup.Dense a)
   | storage.Lookup.MappedHash __self_0 =>
     let hs ← storage.packed.HashSlots.Insts.CoreCloneClone.clone __self_0
     ok (storage.Lookup.MappedHash hs)
@@ -109727,14 +109138,14 @@ def storage.Lookup.Insts.CoreCloneClone.clone
     ok (storage.Lookup.MappedDense di)
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}]
-    Source: 'src/storage.rs', lines 329:9-329:14 -/
+    Source: 'src/storage.rs', lines 330:9-330:14 -/
 @[reducible]
 def storage.Lookup.Insts.CoreCloneClone : core.clone.Clone storage.Lookup := {
   clone := storage.Lookup.Insts.CoreCloneClone.clone
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::packed::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 479:88-479:109 -/
+    Source: 'src/storage.rs', lines 478:88-478:109 -/
 def
   storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -109746,7 +109157,7 @@ def
   storage.packed.Pages.bytes tupled_args
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::packed::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}]
-    Source: 'src/storage.rs', lines 479:88-479:109 -/
+    Source: 'src/storage.rs', lines 478:88-478:109 -/
 @[reducible]
 def
   storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize
@@ -109760,7 +109171,7 @@ def
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes]:
-    Source: 'src/storage.rs', lines 476:4-483:5 -/
+    Source: 'src/storage.rs', lines 475:4-482:5 -/
 def storage.Map.shared_page_bytes
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -109783,7 +109194,7 @@ def storage.Map.shared_page_bytes
       storage.Base.shared_page_bytes fm.entries
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::renew_pages]:
-    Source: 'src/storage.rs', lines 486:4-496:5 -/
+    Source: 'src/storage.rs', lines 485:4-495:5 -/
 def storage.Map.renew_pages
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -109810,7 +109221,7 @@ def storage.Map.renew_pages
     else ok self
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_lookup]:
-    Source: 'src/storage.rs', lines 509:4-518:5 -/
+    Source: 'src/storage.rs', lines 502:4-511:5 -/
 def storage.Map.from_lookup
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -109827,34 +109238,8 @@ def storage.Map.from_lookup
       rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
   ok { flat := (some a), «local» := hm, removed := hs, len, undo := none }
 
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_flat]:
-    Source: 'src/storage.rs', lines 497:4-499:5
-    Visibility: public -/
-def storage.Map.from_flat
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (entries : storage.Base (K × V))
-  (slots : alloc.sync.Arc (alloc.vec.Vec Std.U64)) :
-  Result (storage.Map K V)
-  := do
-  storage.Map.from_lookup corehashHashInst corecmpEqInst StableHashInst entries
-    (storage.Lookup.Hash slots)
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_dense]:
-    Source: 'src/storage.rs', lines 500:4-502:5
-    Visibility: public -/
-def storage.Map.from_dense
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (entries : storage.Base (K × V))
-  (index : alloc.sync.Arc (alloc.vec.Vec Std.U32)) :
-  Result (storage.Map K V)
-  := do
-  storage.Map.from_lookup corehashHashInst corecmpEqInst StableHashInst entries
-    (storage.Lookup.Dense index)
-
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_mapped_hash]:
-    Source: 'src/storage.rs', lines 503:4-505:5 -/
+    Source: 'src/storage.rs', lines 496:4-498:5 -/
 def storage.Map.from_mapped_hash
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -109865,7 +109250,7 @@ def storage.Map.from_mapped_hash
     (storage.Lookup.MappedHash slots)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_mapped_dense]:
-    Source: 'src/storage.rs', lines 506:4-508:5 -/
+    Source: 'src/storage.rs', lines 499:4-501:5 -/
 def storage.Map.from_mapped_dense
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -109876,7 +109261,7 @@ def storage.Map.from_mapped_dense
     (storage.Lookup.MappedDense index)
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::ops::index::Index<&'_0 Q, V> for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 678:0-686:1 -/
+    Source: 'src/storage.rs', lines 660:0-668:1 -/
 @[reducible]
 def storage.Map.Insts.CoreOpsIndexIndexShared0QV {K : Type _} {Q : Type _} (V :
   Type _) (corehashHashInst : core.hash.Hash K) (corecmpEqInst : core.cmp.Eq K)
@@ -109890,7 +109275,7 @@ def storage.Map.Insts.CoreOpsIndexIndexShared0QV {K : Type _} {Q : Type _} (V :
 }
 
 /-- [leap_kernel::storage::{impl core::iter::traits::collect::FromIterator<(K, V)> for leap_kernel::storage::Map<K, V>}::from_iter]: loop 0:
-    Source: 'src/storage.rs', lines 690:8-692:9
+    Source: 'src/storage.rs', lines 672:8-674:9
     Visibility: public -/
 @[rust_loop]
 def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter_loop
@@ -109919,7 +109304,7 @@ def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{impl core::iter::traits::collect::FromIterator<(K, V)> for leap_kernel::storage::Map<K, V>}::from_iter]:
-    Source: 'src/storage.rs', lines 688:4-694:5
+    Source: 'src/storage.rs', lines 670:4-676:5
     Visibility: public -/
 def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter
   {K : Type _} {V : Type _} {I : Type _} {Clause4_IntoIter : Type _}
@@ -109940,7 +109325,7 @@ def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter
     coreitertraitscollectIntoIteratorIPairClause4_IntoIterInst iter map
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::iter::traits::collect::FromIterator<(K, V)> for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 687:0-695:1 -/
+    Source: 'src/storage.rs', lines 669:0-677:1 -/
 @[reducible]
 def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair {K : Type _} (V :
   Type _) (corehashHashInst : core.hash.Hash K) (corecmpEqInst : core.cmp.Eq K)
@@ -109964,8 +109349,7 @@ def table.Slot.Insts.CoreMarkerCopy {T : Type _} (coremarkerCopyInst :
 }
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::len]:
-    Source: 'src/table.rs', lines 151:4-153:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 151:4-153:5 -/
 def table.Table.impl.len
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Table T) :
@@ -110018,8 +109402,7 @@ def table.Lossy.Insts.CoreDefaultDefault {T : Type _} (BITS : Std.U32)
 }
 
 /-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::size]:
-    Source: 'src/table.rs', lines 281:4-283:5
-    Visibility: public -/
+    Source: 'src/table.rs', lines 281:4-283:5 -/
 def table.Lossy.size
   {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
@@ -110078,7 +109461,7 @@ def term.Frozen.Insts.CoreDefaultDefault : core.default.Default term.Frozen
 }
 
 /-- [leap_kernel::term::{leap_kernel::term::Universes}::fork]:
-    Source: 'src/term.rs', lines 418:4-423:5 -/
+    Source: 'src/term.rs', lines 419:4-424:5 -/
 def term.Universes.fork (self : term.Universes) : Result term.Universes := do
   let a ← verified_arena.Arena.fork self.levels
   let i ←
@@ -110105,32 +109488,13 @@ def term.Terms.fork (self : term.Terms) : Result term.Terms := do
       instance_levels := (alloc.vec.Vec.new Std.U32)
     }
 
-/-- [leap_kernel::term::{leap_kernel::term::Terms}::imax]:
-    Source: 'src/term.rs', lines 243:4-245:5
-    Visibility: public -/
-def term.Terms.imax
-  (self : term.Terms) (a : Std.U32) (b : Std.U32) :
-  Result (Std.U32 × term.Terms)
-  := do
-  let (i, u) ← term.Universes.imax self.u a b
-  ok (i, { self with u })
-
 /-- Trait implementation: [leap_kernel::term::{impl core::default::Default for leap_kernel::term::Universes}]
-    Source: 'src/term.rs', lines 407:0-416:1 -/
+    Source: 'src/term.rs', lines 408:0-417:1 -/
 @[reducible]
 def term.Universes.Insts.CoreDefaultDefault : core.default.Default
   term.Universes := {
   default := term.Universes.Insts.CoreDefaultDefault.default
 }
-
-/-- [leap_kernel::universe::{leap_kernel::term::Terms}::level_allowed]:
-    Source: 'src/universe.rs', lines 11:4-13:5
-    Visibility: public -/
-def universe.Terms.level_allowed
-  (self : term.Terms) (l : Std.U32) (params : Slice Std.U32) :
-  Result Bool
-  := do
-  term.Universes.level_allowed self.u l params
 
 /-- Trait implementation: [leap_kernel::expr_ast::universe_args::{impl core::hash::Hash for leap_kernel::expr_ast::universe_args::UniverseArgs}]
     Source: 'src/universe_args.rs', lines 7:19-7:23 -/

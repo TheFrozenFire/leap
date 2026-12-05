@@ -45,9 +45,11 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
       p4 : PackageCapture {p3.taken with t := t4, env := e4, checks := end3.en.s}, ∃ ck4 end4
       depCtx depInput known without declared checked,
       Slice.index_usize inds 0#usize = ok i ∧
+      ps = i.d.params ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref ps) = ok (levels, t) ∧
       check.Checker.with_safety p1.taken.t p1.taken.env p1.ctx p1.selected ps i.d.unsafe_ = ok ck1 ∧
       inductive.check_formers_and_domains ck1 inds ctors i.params (alloc.vec.Vec.new U32) =
         ok (.Ok (result, indexLevels), end1, formerParams) ∧
+      inductive.has_recursive_ctor end1.en.t p1.taken.env ctors (alloc.vec.Vec.deref formCtorNames) = ok recursive ∧
       inductive.declare_checked_inductives {p1.taken with t := end1.en.t, checks := end1.en.s}
         inds ctors (alloc.vec.Vec.deref formCtorNames) recursive result (alloc.vec.Vec.deref indexLevels) = ok (.Ok (), before2) ∧
       check.Checker.continuing p2.taken.t p2.taken.env p2.ctx p2.selected ps i.d.unsafe_ local1 binders1 = ok ck2 ∧
@@ -57,6 +59,20 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
         ctors i.params = ok (.Ok (), before3) ∧
       check.Checker.continuing p3.taken.t p3.taken.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 = ok ck3 ∧
       inductive.eliminates_only_into_prop ck3 inds ctors (alloc.vec.Vec.deref formerParams) result = ok (.Ok onlyProp, end3) ∧
+      (if Slice.len inds = 1#usize then do
+          let isZero ← universe.Terms.level_eq end3.en.t result 0#u32
+          if isZero then
+            if Slice.len ctors = 1#usize then do
+              let ctor ← Slice.index_usize ctors 0#usize
+              ok (end3, decide (ctor.fields = 0#usize))
+            else ok (end3, false)
+          else ok (end3, false)
+        else ok (end3, false)) = ok (end3, k) ∧
+      (if onlyProp then ok (end3.en.t, p3.taken.env, ps, 0#u32) else do
+          let (freshName, nextEnv) ← inductive.fresh_universe p3.taken.env (alloc.vec.Vec.deref ps)
+          let recParams ← alloc.vec.Vec.insert ps 0#usize freshName
+          let (elimLevel, nextTerms) ← term.Terms.level end3.en.t (.Param freshName)
+          ok (nextTerms, nextEnv, recParams, elimLevel)) = ok (t4, e4, recPs, elim) ∧
       check.Checker.with_safety p4.taken.t p4.taken.env p4.ctx p4.selected recPs i.d.unsafe_ = ok ck4 ∧
       inductive.recursor_declarations ck4 inds ctors (alloc.vec.Vec.deref shapes) names
         (alloc.vec.Vec.deref recPs) (alloc.vec.Vec.deref levels) k elim = ok (.Ok decls, end4) ∧
@@ -72,7 +88,7 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
     core.iter.traits.iterator.Iterator.map.default, check.Checker.into_parts, nbe.Engine.into_parts] at run
   obtain ⟨table, _, run⟩ := bind_eq_ok run
   obtain ⟨i, at0, run⟩ := bind_eq_ok run
-  obtain ⟨ps, _, run⟩ := bind_eq_ok run
+  obtain ⟨ps, clone0, run⟩ := bind_eq_ok run
   obtain ⟨⟨levels, t⟩, paramsEq, run⟩ := bind_eq_ok run
   obtain ⟨⟨ctx1, cap1⟩, capEq1, run⟩ := bind_eq_ok run
   obtain ⟨⟨store1, take1⟩, sel1, run⟩ := bind_eq_ok run
@@ -170,10 +186,79 @@ theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls rec
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := fields
   rw [vec_clone_ok (fun _ => rfl) rps] at clone4
   cases Result.ok_injective clone4
-  exact ⟨t, i, vp1, levels, params, local1, bs1, local2, bs2, table, shapes, prop, k, rps, elim,
+  rw [vec_clone_ok (fun _ => rfl) ps] at clone1
+  cases Result.ok_injective clone1
+  rw [vec_clone_ok (fun _ => rfl) i.d.params] at clone0
+  exact ⟨t, i, ps, levels, params, local1, bs1, local2, bs2, table, shapes, prop, k, rps, elim,
     ⟨_, _, _, _, capEq1, sel1⟩, ck1, end1, before2, ⟨_, _, _, _, capEq2, sel2⟩, ck2, end2, before3,
     ⟨_, _, _, _, capEq3, sel3⟩, ck3, end3, t4, e4, ⟨_, _, _, _, capEq4, sel4⟩, ck4, end4,
-    depCtx, depInput, known, without, declared, checked, at0, open1, formers, declare2, open2, ctorsEq,
-    declare3, open3, elimProp, open4, recs, depCapture, key, deps, withoutEq, declareD, checkD, install⟩
+    depCtx, depInput, known, without, declared, checked, at0, (Result.ok_injective clone0).symm, paramsEq, open1, formers, recursiveEq, declare2, open2, ctorsEq,
+    declare3, open3, elimProp, flag, branch, open4, recs, depCapture, key, deps, withoutEq, declareD, checkD, install⟩
+
+/-- The state returned by checking computation rules, including captures between recursors. -/
+structure RuleCheckFrame (entry out : parse.Input) : Prop where
+  fields : out = { entry with
+    t := out.t
+    checks := out.checks
+    context := out.context
+    context_source := out.context_source
+    context_reset := out.context_reset
+    generations := out.generations }
+  generations : entry.generations.val ≤ out.generations.val
+  cached : CachedContextOK entry → CachedContextOK out
+  reuseOrFresh : out.context = entry.context ∨ entry.generations.val < out.context.generation.val
+
+private theorem RuleCheckFrame.trans {a b c} (ab : RuleCheckFrame a b) (bc : RuleCheckFrame b c) :
+    RuleCheckFrame a c := by
+  refine ⟨?_, ab.generations.trans bc.generations, bc.cached ∘ ab.cached, ?_⟩
+  · rw [bc.fields, ab.fields]
+  · rcases bc.reuseOrFresh with same | fresh
+    · rw [same]; exact ab.reuseOrFresh
+    · exact .inr (Nat.lt_of_le_of_lt ab.generations fresh)
+
+theorem check_recursor_rules_frame {entry out : parse.Input} {d r}
+    (h : inductive.check_recursor_rules entry d = ok (r, out)) :
+    RuleCheckFrame entry out := by
+  unfold inductive.check_recursor_rules at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, check.Checker.into_parts, nbe.Engine.into_parts] at h
+  obtain ⟨⟨ctx, captured⟩, cap, h⟩ := bind_eq_ok h
+  obtain ⟨⟨selected, taken⟩, store, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, ck⟩, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨shape, same, _, count, choice⟩ := input_context_progress cap
+  obtain ⟨_, _, _, take, _⟩ := package_store_fields store
+  rw [take]
+  refine ⟨?_, count, fun cache => (input_context_cached cache cap).2.2, ?_⟩
+  · rw [shape]
+  · exact same ▸ choice
+
+private theorem check_computation_rules_loop_frame :
+    ∀ it inp res, inductive.check_computation_rules_loop it inp = ok res →
+      RuleCheckFrame inp res.2 := by
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih it inp res run
+  obtain ⟨⟨o, it'⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨rfl, Nat.le_refl _, id, .inl rfl⟩
+  | some d =>
+    obtain ⟨⟨r, checked⟩, hr, run⟩ := bind_eq_ok run
+    have step := check_recursor_rules_frame hr
+    cases r with
+    | Err _ => cases Result.ok_injective run; exact step
+    | Ok _ => exact step.trans (ih _ _ _ run)
+
+theorem check_computation_rules_frame {inp out : parse.Input} {recs r}
+    (run : inductive.check_computation_rules inp recs = ok (r, out)) :
+    RuleCheckFrame inp out := by
+  unfold inductive.check_computation_rules at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  exact check_computation_rules_loop_frame _ _ _ run
+
+#print axioms check_computation_rules_frame
 
 end Layered.Check

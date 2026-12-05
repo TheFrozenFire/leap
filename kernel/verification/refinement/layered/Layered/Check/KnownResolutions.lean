@@ -130,15 +130,14 @@ theorem input_context_shape {inp out : parse.Input} {ctx : synthetic.Context}
 
 /-- A context capture keeps the package fields. It either reuses the cached key or constructs
 a context at the incremented generation, whose fourteen resolutions follow from the constructor. -/
-theorem input_context_fields {inp out : parse.Input} {ctx : synthetic.Context}
-    (cached : KnownResolutions inp.env inp.context inp.context.known)
+theorem input_context_progress {inp out : parse.Input} {ctx : synthetic.Context}
     (h : parse.views.Input.context inp = ok (ctx, out)) :
     out = { inp with
       context := out.context
       context_source := out.context_source
       context_reset := out.context_reset
       generations := out.generations } ∧
-    ctx = out.context ∧ KnownResolutions out.env ctx ctx.known ∧
+    ctx = out.context ∧ (KnownResolutions inp.env inp.context inp.context.known → KnownResolutions out.env ctx ctx.known) ∧
     inp.generations.val ≤ out.generations.val ∧
     (ctx = inp.context ∨ inp.generations.val < ctx.generation.val) := by
   unfold parse.views.Input.context at h
@@ -153,7 +152,7 @@ theorem input_context_fields {inp out : parse.Input} {ctx : synthetic.Context}
       · simp only [lift, alloc.sync.Arc.clone, bind_ok] at hs
         cases Sum.inr.inj (Result.ok_injective hs)
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨rfl, rfl, cached, Nat.le_refl _, Or.inl rfl⟩
+        exact ⟨rfl, rfl, id, Nat.le_refl _, Or.inl rfl⟩
   | inl _ =>
     simp only [lift, bind_ok, alloc.sync.Arc.new, alloc.sync.Arc.clone, alloc.sync.Arc.deref] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -178,16 +177,30 @@ theorem input_context_fields {inp out : parse.Input} {ctx : synthetic.Context}
       obtain ⟨_, hc, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       obtain ⟨res, le, lt⟩ := fresh hi hc
-      exact ⟨rfl, rfl, res, le, Or.inr lt⟩
+      exact ⟨rfl, rfl, fun _ => res, le, Or.inr lt⟩
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
       split at h
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨rfl, rfl, cached, Nat.le_refl _, Or.inl rfl⟩
+        exact ⟨rfl, rfl, id, Nat.le_refl _, Or.inl rfl⟩
       · obtain ⟨_, hi, h⟩ := bind_eq_ok h
         obtain ⟨_, hc, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨res, le, lt⟩ := fresh hi hc
-        exact ⟨rfl, rfl, res, le, Or.inr lt⟩
+        exact ⟨rfl, rfl, fun _ => res, le, Or.inr lt⟩
+
+theorem input_context_fields {inp out : parse.Input} {ctx : synthetic.Context}
+    (cached : KnownResolutions inp.env inp.context inp.context.known)
+    (h : parse.views.Input.context inp = ok (ctx, out)) :
+    out = { inp with
+      context := out.context
+      context_source := out.context_source
+      context_reset := out.context_reset
+      generations := out.generations } ∧
+    ctx = out.context ∧ KnownResolutions out.env ctx ctx.known ∧
+    inp.generations.val ≤ out.generations.val ∧
+    (ctx = inp.context ∨ inp.generations.val < ctx.generation.val) := by
+  obtain ⟨fields, context, key, progress⟩ := input_context_progress h
+  exact ⟨fields, context, key cached, progress⟩
 
 #print axioms input_context_fields
 #print axioms knownResolutions_of_captured_key
