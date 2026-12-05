@@ -162,4 +162,67 @@ theorem siblings_mapHead (φ : Placement → Placement) (f : Hd → He) {ls : Li
     · rw [DExpr.copyLevels_mapHead, copy]
       rfl
 
+/-- The occurrence guard only sees explicit declaration heads and the two
+literal support tests, which are observations of the guard's raw name map. -/
+theorem _root_.Leap.SessionTheory.DExpr.Mentions.mapHead_iff (f : Hd → He)
+    {active : Hd → Prop} {active' : He → Prop} {lit : Bool → Hd → Prop} {lit' : Bool → He → Prop}
+    (heads : ∀ h, active' (f h) ↔ active h)
+    (literals : ∀ tag, (∃ h, lit' tag h ∧ active' h) ↔ (∃ h, lit tag h ∧ active h))
+    (tree : DExpr Hd) : (tree.mapHead f).Mentions active' lit' ↔ tree.Mentions active lit := by
+  induction tree with
+  | natLit => exact literals true
+  | strLit => exact literals false
+  | const h _ => exact heads h
+  | bound | sort => rfl
+  | proj h _ e ih => exact or_congr (heads h) ih
+  | app _ _ ihf iha | pi _ _ ihf iha | lam _ _ ihf iha => exact or_congr ihf iha
+  | letE _ _ _ iht ihv ihb => exact or_congr iht (or_congr ihv ihb)
+
+/-- Transport a discovery test at the actual read head. The option equation
+also transports an absent container. The guard equations preserve both hits
+and misses on the tested arguments. -/
+theorem containerHit_mapHead_iff (φ : Placement → Placement) (f : Hd → He)
+    {containers : Hd → Option (ContainerAt Hd)} {containers' : He → Option (ContainerAt He)}
+    {primary : List Hd} {primary' : List He} {privAt : Nat → Hd} {privAt' : Nat → He}
+    {lit : Bool → Hd → Prop} {lit' : Bool → He → Prop}
+    {reg : List (AuxEntryAt Hd)} {e : DExpr Hd} {hd : Hd} {ls : List RawUniv}
+    {args : List (DExpr Hd)} {ci : ContainerAt Hd} (spine : e.spine = (.const hd ls, args))
+    (catalogue : containers' (f hd) = (containers hd).map (ContainerAt.mapHead φ f))
+    (guardAgreement : ∀ d ∈ args.take ci.nparams,
+      (d.mapHead f).Mentions
+        (fun h => h ∈ primary' ∨ ∃ a, a < reg.length ∧ privAt' a = h) lit' ↔
+      d.Mentions (fun h => h ∈ primary ∨ ∃ a, a < reg.length ∧ privAt a = h) lit)
+    (reflect : ∀ c, ContainerAt.mapHead φ f c = ci.mapHead φ f → c = ci) :
+    ContainerHit containers' primary' privAt' lit' (reg.map (AuxEntryAt.mapHead φ f)) (e.mapHead f)
+      (f hd) ls (args.map (DExpr.mapHead f)) (ci.mapHead φ f) ↔
+    ContainerHit containers primary privAt lit reg e hd ls args ci := by
+  have mappedSpine : (e.mapHead f).spine = (.const (f hd) ls, args.map (DExpr.mapHead f)) := by
+    rw [DExpr.spine_mapHead, spine]
+    rfl
+  simp only [ContainerHit, spine, mappedSpine, true_and, List.length_map, catalogue,
+    show (ci.mapHead φ f).nparams = ci.nparams from rfl,
+    show (ci.mapHead φ f).nlevels = ci.nlevels from rfl, ← List.map_take, List.mem_map]
+  have sameContainer :
+      (containers hd).map (ContainerAt.mapHead φ f) = some (ci.mapHead φ f) ↔
+        containers hd = some ci := by
+    constructor
+    · intro seen
+      obtain ⟨entry, source, same⟩ := Option.map_eq_some_iff.mp seen
+      rw [source, reflect entry same]
+    · intro seen
+      rw [seen]
+      rfl
+  rw [sameContainer]
+  apply and_congr_right
+  intro _
+  apply and_congr_right
+  intro _
+  apply and_congr_right
+  intro _
+  constructor
+  · rintro ⟨d', ⟨d, kept, rfl⟩, mentioned⟩
+    exact ⟨d, kept, (guardAgreement d kept).mp mentioned⟩
+  · rintro ⟨d, kept, mentioned⟩
+    exact ⟨d.mapHead f, ⟨d, kept, rfl⟩, (guardAgreement d kept).mpr mentioned⟩
+
 end Leap.ModuleTheory
