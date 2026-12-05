@@ -359,14 +359,14 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
 /-- The last phase of `generate_inner` (`inductive.rs:1061-1072`): the generated recursors are declared
 without their rules, the computation rules are checked, and the rules are installed, resetting the
 checking store. -/
-theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option env.Decl} {inp2 : parse.Input}
-    {t9 : term.Terms} {e : env.Environment} {s20 : nbe.Store} {decls : Slice env.Decl}
+theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option env.Decl} {inpD : parse.Input}
+    {t9 : term.Terms} {e : env.Environment} {decls : Slice env.Decl}
     {v2 : alloc.vec.Vec env.Decl} {inp3 inp4 inp5 : parse.Input}
     (hok9 : StoreOK t9.u.levels t9.scope) (hlw9 : LevelArenaWF t9.u.levels) (hinst9 : InstOK t9)
     (hE9 : EnvOK t9 e synthetic.Context.LIVE rows2) (hrows : ∀ d ∈ decls.val, RowOK t9 e d)
     (hwr : inductive.without_rules decls = ok v2)
-    (hdc : inductive.declare { inp2 with t := t9, env := e, checks := s20 } (alloc.vec.Vec.deref v2) =
-      ok (.Ok (), inp3))
+    (htD : inpD.t = t9) (heD : inpD.env = e)
+    (hdc : inductive.declare inpD (alloc.vec.Vec.deref v2) = ok (.Ok (), inp3))
     (hcr : inductive.check_computation_rules inp3 decls = ok (.Ok (), inp4))
     (hir : inductive.install_rules inp4 decls = ok inp5) :
     StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
@@ -379,14 +379,14 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
           = some d0) ∧
       EnvOK inp5.t inp5.env synthetic.Context.LIVE
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) ∧
-      inp5 = { inp2 with t := inp5.t, env := inp5.env, checks := inp5.checks } := by
+      inp5 = { inpD with t := inp5.t, env := inp5.env, checks := inp5.checks } := by
   have hv2 : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules := by
     rw [← without_rules_val hwr]; simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
-  obtain ⟨hinp3, hn3, hm3, hk3, hi3, hnot3, hE3⟩ := declare_ok hdc hE9 (fun d hd => by
+  obtain ⟨hinp3, hn3, hm3, hk3, hi3, hnot3, hE3⟩ := declare_ok hdc (by rw [htD, heD]; exact hE9) (fun d hd => by
     rw [hv2] at hd
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
-    exact (hrows d0 hd0).clear_rules)
-  have ht3 : inp3.t = t9 := by rw [hinp3]
+    rw [htD, heD]; exact (hrows d0 hd0).clear_rules)
+  have ht3 : inp3.t = t9 := by rw [hinp3]; exact htD
   obtain ⟨hinp4, hok4, hlw4, hinst4, hxN4, hxL4⟩ :=
     hccr inp3 inp4 decls hcr (by rw [ht3]; exact hok9) (by rw [ht3]; exact hlw9) (by rw [ht3]; exact hinst9)
   rw [ht3] at hxN4 hxL4

@@ -25,7 +25,9 @@ formers and the constructors' parameter domains, and the formers are declared. -
 theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ctx : synthetic.Context} {s : nbe.Store} {kn : nbe.Known} {W : World} {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
-    (hEI : EnvOK inp.t inp.env ctx rows)
+    (hEI : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
+    (envCtx : ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
+      EnvOK t' inp.env synthetic.Context.LIVE rows' → EnvOK t' inp.env ctx rows')
     (hKI : nbe.Known.new inp.env ctx = ok kn) (hKO : KnownOK inp.env ctx kn) (hWI : WorldOf inp.t inp.env ctx kn W)
     (hstI : StoreInv W G s inp.env) (hNat : ∀ n, W.authorized n → NatReservedOK W)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < arenaLen inp.t.scope.nodes)
@@ -44,8 +46,8 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     {recursive : Bool}
     (hrec : inductive.has_recursive_ctor ck1.en.t inp.env ctors
       (alloc.vec.Vec.deref names) = ok recursive)
-    {inp1 : parse.Input}
-    (hdci : inductive.declare_checked_inductives { inp with t := ck1.en.t, checks := ck1.en.s } inds ctors
+    {taken inp1 : parse.Input} (htaken : taken.env = inp.env)
+    (hdci : inductive.declare_checked_inductives { taken with t := ck1.en.t, checks := ck1.en.s } inds ctors
       (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = ok (.Ok (), inp1)) :
     ∃ (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (ds : List env.Decl),
       Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧ OuterOK rows ck1.en ∧ WorldExtends W (engineWorld ck1.en) ∧
@@ -74,7 +76,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
             (alloc.vec.Vec.deref names) = ok true)
           (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true) a) ∧
-      inp1 = { inp with t := ck1.en.t, checks := ck1.en.s, env := inp1.env } ∧ inp1.env.names = inp.env.names ∧
+      inp1 = { taken with t := ck1.en.t, checks := ck1.en.s, env := inp1.env } ∧ inp1.env.names = inp.env.names ∧
       inp1.env.name_map = inp.env.name_map ∧ inp1.env.name_keys = inp.env.name_keys ∧
       inp1.env.name_intern = inp.env.name_intern ∧
       res.val < arenaLen ck1.en.t.u.levels ∧ ils.val.length = inds.val.length ∧
@@ -83,7 +85,9 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
-      EnvOK ck1.en.t inp1.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) := by
+      EnvOK ck1.en.t inp1.env synthetic.Context.LIVE (ds.foldl (fun r d => Function.update r d.name (some d)) rows) := by
+  have hEL := hEI
+  replace hEI : EnvOK inp.t inp.env ctx rows := envCtx _ _ hEL
   -- the universe parameters
   obtain ⟨hsc, hokT, hlwT, hinstT, hxLT⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
   have hxNT : ArenaExtends inp.t.scope.nodes t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
@@ -138,8 +142,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     have := hq1.xN; rw [htc] at this; exact hxNT.trans this
   have hxL1 : ArenaExtends inp.t.u.levels ck1.en.t.u.levels := by
     have := hq1.xL; rw [htc] at this; exact hxLT.trans this
-  have hE1 : EnvOK ck1.en.t inp.env ctx rows := by
-    have := hq1.outer.env; rw [hev1, hctx1] at this; exact this
+  have hE1 : EnvOK ck1.en.t inp.env synthetic.Context.LIVE rows := hEL.grow hxN1 hlwI.mem hq1.outer.levels.mem hxL1
   have hlv : List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) := by
     have hx : ArenaExtends t.u.levels ck1.en.t.u.levels := by have := hq1.xL; rw [htc] at this; exact this
     have := terms_param_levels_lvl hpl hlwI
@@ -153,10 +156,15 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     exact this.imp fun _ _ h => hx _ _ h
   -- the recursive constructors and the formers' rows
   have hnil : inds.val ≠ [] := by intro h; rw [h] at hi0; simp at hi0
-  obtain ⟨hinp1, hn1, hm1, hk1, hi1, hres1, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
+  obtain ⟨hinp1, hn1, hm1, hk1, hi1, hres1, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_ok hdci
+    (by change EnvOK ck1.en.t taken.env _ rows; rw [htaken]; exact hE1) hq1.outer.levels.mem hi0
     (fun i hi => by
       obtain ⟨⟨raw, hr, h0⟩, h2, h3⟩ := hfs i hi
+      change DeclFacts ck1.en.t taken.env i.d
+      rw [htaken]
       exact ⟨⟨raw, hr.mono hxN1, h0⟩, h2, h3⟩)
+  simp only at hn1 hm1 hk1 hi1 hres1 hE2
+  rw [htaken] at hn1 hm1 hk1 hi1
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hpar0, huns0,
     hpart0, hxN1, hxL1, hres, hlv, hlvC, hall, fun S hfr hN => ?_, hgI1, ⟨pqs, hrun, hTP⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
     by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2⟩
