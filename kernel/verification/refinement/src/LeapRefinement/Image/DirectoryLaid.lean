@@ -67,8 +67,8 @@ theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {
 theorem ite_ok {ε β : Type} {c : Prop} [Decidable c] {e : ε} {x : Except ε β} {r : β}
     (h : (if c then Except.error e else x) = .ok r) : ¬ c ∧ x = .ok r := by
   by_cases hc : c
-  · rw [if_pos hc] at h; cases h
-  · rw [if_neg hc] at h; exact ⟨hc, h⟩
+  · rw [ite_eq_left hc] at h; cases h
+  · rw [ite_eq_right hc] at h; exact ⟨hc, h⟩
 
 /-- A successful load lays the seventeen sections out from the header's end to the file's end,
 and checks the count relations, the hint directory and the table capacities. -/
@@ -105,7 +105,7 @@ theorem loadDirectory_ok {f : ImageFormat} {b : ByteArray} {d : Directory}
   obtain ⟨hcap, h⟩ := ite_ok h
   cases h
   obtain ⟨hlen, hlaid⟩ := readEntries_ok he
-  simp only [not_or, Decidable.not_not, Bool.not_eq_false] at hc hk hcap
+  simp only [not_or, Decidable.not_not] at hc hk hcap
   obtain ⟨rfl, hc⟩ := hc
   exact ⟨hlen, hlaid, hc, hk, hcap⟩
 

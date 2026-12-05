@@ -66,12 +66,14 @@ section. -/
 def headerLen : Nat := 8 + 8 * 7 + 24 + sectionCount * 32
 
 /-- The build's view of an image: its ABI fingerprint, the expected source identity (the export's
-length and timestamp, or zeros), and the target's pointer-sized bounds. -/
+length and timestamp, or zeros for a bootstrap image), the target's pointer-sized bounds, and
+whether it is a bootstrap image (with a registry) or an export base (with none). -/
 structure ImageFormat where
   abi : Nat
   source : Nat × Nat
   usizeMax : Nat
   isizeMax : Nat
+  bootstrap : Bool
 
 /-- The error branches of `Image::load`. `eof` is a short read of the header. -/
 inductive LoadError where
