@@ -418,4 +418,37 @@ theorem ModuleRegistration.includes_iff {before after : parse.views.ModuleViews}
   · rintro rfl
     exact ⟨rfl, overlap.mpr rfl⟩
 
+private theorem parent_closure_at {before : parse.views.ModuleViews}
+    {keys : List U32} {records : List (U32 × alloc.vec.Vec U64)}
+    (ordered : List.Forall₂ (fun key (ord, bits) =>
+      moduleMapGet before.modules key = ok (some ord) ∧
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.closures
+        (UScalar.cast .Usize ord) = ok bits) keys records) :
+    ∀ record ∈ records, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.closures
+      (UScalar.cast .Usize record.1) = ok record.2 := by
+  induction ordered with
+  | nil => simp
+  | cons chosen _ ih =>
+    intro record occurs
+    rcases List.mem_cons.mp occurs with rfl | later
+    · exact chosen.2
+    · exact ih record later
+
+/-- The immediate-parent version uses the ordered ordinals actually stored by registration. -/
+theorem ModuleRegistration.includes_parents {before after : parse.views.ModuleViews}
+    {moduleIndex ordinal owner : U32} {moduleName : Str} {imports : Slice U32}
+    (registration : ModuleRegistration before after moduleIndex moduleName imports ordinal)
+    (wellFormed : BaseLenWF before.closures) :
+    parse.views.ModuleViews.includes after ordinal owner = ok true ↔
+      ordinal = owner ∨ ∃ parent ∈ registration.parents.val,
+        parse.views.ModuleViews.includes before parent owner = ok true := by
+  rw [registration.includes_iff wellFormed, registration.orderedParents]
+  refine or_congr Iff.rfl ⟨?_, ?_⟩
+  · rintro ⟨p, hp, included⟩
+    exact ⟨p.1, List.mem_map_of_mem hp,
+      (includes_iff_closureHas (parent_closure_at registration.orderedImports p hp)).mpr included⟩
+  · rintro ⟨parent, hParent, included⟩
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hParent
+    exact ⟨p, hp, (includes_iff_closureHas (parent_closure_at registration.orderedImports p hp)).mp included⟩
+
 end Layered.Check
