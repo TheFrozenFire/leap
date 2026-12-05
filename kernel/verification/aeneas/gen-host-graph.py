@@ -135,6 +135,33 @@ def pointwise_body(label, source, implementations, reads=()):
     print("  derive_host_body [" + ",\n    ".join(rules) + "]")
 
 
+def receive_loop(label, source, tag):
+    """The iterator loses one element on every returning recursive branch."""
+    print(f"""
+def {label} : host_impl% signature sourceCall for {source} := by
+  intro iter
+  generalize he : iter.val = xs
+  induction xs generalizing iter with
+  | nil =>
+    intros
+    rw [{source}, dispatchedNextNil iter he]
+    simp only [bind_ok, uncurry_apply_pair]
+    exact .lift _
+  | cons d ds ih =>
+    let tail := dispatchedTail iter he
+    have hn := dispatchedNextCons iter he
+    change alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) at hn
+    have recur := ih tail (dispatchedTail_val iter he)
+    intros
+    rw [{source}, hn]
+    simp only [bind_ok, uncurry_apply_pair]
+    derive_host_body [
+      parse.checkers.Handle.wait := fun h =>
+        Implementation.read (σ := signature) (call := sourceCall) .{tag} h,
+      {source} := recur]
+""".rstrip())
+
+
 def main():
     check_inputs()
     bodies = declarations()
@@ -255,6 +282,38 @@ theorem checkpoint_factors
 
 """.rstrip())
 
+    print("""
+theorem dispatchedNextNil (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    (he : iter.val = []) : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (none, iter) := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next
+  split
+  · rfl
+  · rename_i hd tl hh
+    cases he.symm.trans hh
+
+def dispatchedTail (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    {d ds} (he : iter.val = d :: ds) : alloc.vec.into_iter.IntoIter parse.Dispatched :=
+  alloc.vec.Vec.from ds (by
+    have h := iter.property
+    rw [he] at h
+    exact Nat.le_trans (Nat.le_succ ds.length) h)
+
+theorem dispatchedTail_val (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    {d ds} (he : iter.val = d :: ds) : (dispatchedTail iter he).val = ds := by
+  simp [dispatchedTail, alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]
+
+theorem dispatchedNextCons (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    {d ds} (he : iter.val = d :: ds) :
+    alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, dispatchedTail iter he) := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next
+  split
+  · rename_i hh
+    cases he.symm.trans hh
+  · rename_i hd tl hh
+    obtain ⟨rfl, rfl⟩ := List.cons.inj (he.symm.trans hh)
+    rfl
+""".rstrip())
+
     drop = "parse.Input.Insts.CoreOpsDropDrop.drop_loop"
     tag, = [tag for tag, target, c in sites if c == drop and target == "parse.checkers.Handle.wait"]
     head, body = bodies[drop].split(":= do\n", 1)
@@ -270,12 +329,7 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
   generalize he : iter.val = xs
   induction xs generalizing iter with
   | nil =>
-    have hn : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (none, iter) := by
-      unfold alloc.vec.into_iter.IteratorIntoIter.next
-      split
-      · rfl
-      · rename_i hd tl hh
-        cases he.symm.trans hh
+    have hn := dispatchedNextNil iter he
     have hs : {drop} iter = ok () := by
       rw [{drop}]; simp [hn]
     have hc : dropWaitLoop iter = liftCore (σ := signature) (ok ()) := by
@@ -284,19 +338,9 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
     rw [hs, hc]
     exact .liftCore _
   | cons d ds ih =>
-    have bound : ds.length ≤ Usize.max := by
-      have h := iter.property
-      rw [he] at h
-      simpa using Nat.le_trans (Nat.le_succ ds.length) h
-    let tail : alloc.vec.into_iter.IntoIter parse.Dispatched := alloc.vec.Vec.from ds bound
-    have hn : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) := by
-      unfold alloc.vec.into_iter.IteratorIntoIter.next
-      split
-      · rename_i hh
-        cases he.symm.trans hh
-      · rename_i hd tl hh
-        obtain ⟨rfl, rfl⟩ := List.cons.inj (he.symm.trans hh)
-        rfl
+    let tail := dispatchedTail iter he
+    have hn := dispatchedNextCons iter he
+    change alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) at hn
     have hs : {drop} iter = (parse.checkers.Handle.wait d.handle >>= fun _ => {drop} tail) := by
       rw [{drop}]; simp [hn]; rfl
     have hc : dropWaitLoop iter =
@@ -305,16 +349,38 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
       rw [dropWaitLoop]; simp [hn, bindCore]
     rw [hs, hc]
     exact (Factors.takeReply (σ := signature) (call := sourceCall) .{tag} d.handle).bind
-      (fun _ => ih tail (by simp [tail, alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]))
+      (fun _ => ih tail (dispatchedTail_val iter he))
 
 """.rstrip())
+    for name, source in [("abandonedReceives", "parse.Input.join_abandoned_loop"),
+                         ("batchReceives", "parse.Input.settle_batch_loop")]:
+        tag, = [t for t, target, c in sites if c == source and target == "parse.checkers.Handle.wait"]
+        receive_loop(name, source, tag)
+
+    for target, leaf in [("parse.Input.recheck", "recheckBody"), ("parse.worker_entry", "workerBody")]:
+        tag, = [t for t, seam, c in sites if c == target and seam == "parse.catch_worker"]
+        specs = callback_instances("parse.catch_worker", target, bodies[target], bodies)
+        for index, (_, dictionary) in enumerate(specs):
+            name = leaf
+            callee = target
+            if target == "parse.worker_entry":
+                ranges = concrete_arguments(bodies, target)[index]
+                callee = f"({target} {ranges})"
+                name += f"_{index}"
+            catch_tag = f"{tag}_{index}"
+            rule = (f"parse.catch_worker := fun (s : _) (o : _) (f : _) => "
+                    f"Implementation.read (σ := signature) (call := sourceCall) .{catch_tag} "
+                    f"({dictionary}, s, o, f)")
+            print(f"\ndef {name} : host_impl% signature sourceCall for {callee} := by")
+            print(f"  intros; unfold {target}")
+            print(f"  derive_host_body [{rule}]")
     install_tag, = [t for t, target, _ in sites if target == "limits.Limits.declaring"]
     pointwise_body("installBody", "parse.Input.install", [], [
         f"limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .{install_tag} ()"
     ])
-    pointwise_body("settleBody", "parse.Input.settle_batch", [
-        ("parse.Input.settle_batch_loop", "loop"),
-        ("parse.Input.recheck", "recheck"),
+    pointwise_body("settleBody", "parse.Input.settle_batch", [], [
+        "parse.Input.settle_batch_loop := batchReceives",
+        "parse.Input.recheck := recheckBody",
     ])
     pointwise_body("finishBody", "parse.Input.finish", [("parse.Input.settle_batch", "settle")])
     pointwise_body("submitBody", "parse.Input.submit", [
@@ -331,13 +397,98 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
         ("parse.Input.submit", "submit"),
         ("core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure", "cont"),
     ])
-    pointwise_body("joinAbandonedBody", "parse.Input.join_abandoned", [
-        ("parse.Input.join_abandoned_loop", "loop"),
+    pointwise_body("joinAbandonedBody", "parse.Input.join_abandoned", [], [
+        "parse.Input.join_abandoned_loop := abandonedReceives",
     ])
     pointwise_body("dropBody", "parse.Input.Insts.CoreOpsDropDrop.drop", [("parse.Input.finish", "finish")], [
         "parse.Input.Insts.CoreOpsDropDrop.drop_loop := fun iter => "
         "(⟨dropWaitLoop iter, dropWaitLoop_factors iter⟩ : Implementation (σ := signature) sourceCall _)"
     ])
+    dispatch = "parse.Input.dispatch"
+    loop = dispatch + "_loop"
+    tag, = [t for t, target, c in sites if c == loop and target == "parse.checkers.run"]
+    dictionaries = re.findall(r"(?<![.\w])parse\.Input\.dispatch\s+([.\w]+)\s+([.\w]+)",
+                              bodies["parse.Input.submit_jobs"])
+    if [once for once, _ in dictionaries] != concrete_arguments(bodies, dispatch):
+        raise ValueError("unaccounted dispatch specialization")
+    print("""
+theorem dispatchRangeReturns (iter : core.ops.range.Range Usize) :
+    ∃ picked, core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok picked := by
+  have hs := core.iter.range.IteratorRange.next_UScalar_spec (ty := .Usize)
+    (cloneInst := core.clone.CloneUsize) (partialOrdInst := core.cmp.PartialOrdUsize)
+    (fun _ => rfl) (fun _ _ => rfl) iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepUsize iter ⦃ _ ⦄ at hs
+  cases h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter using Result.cases with
+  | ret v => exact ⟨v, rfl⟩
+  | vis i k => rw [h] at hs; simp at hs
+  | div => rw [h] at hs; simp at hs
+
+theorem dispatchRangeShrinks {iter rest : core.ops.range.Range Usize} {worker : Usize}
+    (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok (some worker, rest)) :
+    rest.end.val - rest.start.val < iter.end.val - iter.start.val := by
+  have hs := core.iter.range.IteratorRange.next_UScalar_spec (ty := .Usize)
+    (cloneInst := core.clone.CloneUsize) (partialOrdInst := core.cmp.PartialOrdUsize)
+    (fun _ => rfl) (fun _ _ => rfl) iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepUsize iter ⦃ _ ⦄ at hs
+  rw [h, WP.spec_ok] at hs
+  obtain ⟨step, endEq⟩ := hs
+  split at step
+  · rw [step.2, endEq]; omega
+  · cases step.1
+""".rstrip())
+    for i, (once, make) in enumerate(dictionaries):
+        print(f"""
+def dispatchLoop_{i} : host_impl% signature sourceCall for ({loop} {once} {make}) := by
+  intro iter
+  generalize he : iter.end.val - iter.start.val = count
+  induction count using Nat.strongRecOn generalizing iter with
+  | ind count ih =>
+    intros
+    rw [{loop}]
+    cases hn : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter using Result.cases with
+    | vis e k =>
+      exfalso
+      obtain ⟨_, eq⟩ := dispatchRangeReturns iter
+      exact False.elim (vis_not_ok (hn.symm.trans eq))
+    | div =>
+      exfalso
+      obtain ⟨_, eq⟩ := dispatchRangeReturns iter
+      exact False.elim (div_not_ok (hn.symm.trans eq))
+    | ret picked =>
+      obtain ⟨o, rest⟩ := picked
+      cases o with
+      | none => exact .lift _
+      | some worker =>
+        have lt := dispatchRangeShrinks hn
+        rw [he] at lt
+        have recur := ih _ lt rest rfl
+        simp only [bind_ok, uncurry_apply_pair]
+        derive_host_body [parse.checkers.run := fun f =>
+          Implementation.read (σ := signature) (call := sourceCall) .{tag}_{i} ({once}, f),
+          {loop} := recur, parse.Input.join_abandoned := joinAbandonedBody]
+
+def dispatch_{i} : host_impl% signature sourceCall for ({dispatch} {once} {make}) := by
+  intros; unfold {dispatch}
+  derive_host_body [{loop} := dispatchLoop_{i}]
+""".rstrip())
+    pointwise_body("submitJobsBody", "parse.Input.submit_jobs", [], [
+        f"{dispatch} := dispatch_{i}" for i in range(len(dictionaries))
+    ])
+    print("""
+def finishCore := finishBody settleBody
+
+def submitCore := submitBody finishCore submitJobsBody
+
+def flushCore := flushBody submitCore (flushContinuationBody (flushCallbackBody finishCore))
+
+def checkpointCore (i : parse.Input) :=
+  checkpointEquation flushCore (fun j owner => Implementation.lift
+    (call := sourceCall) (σ := signature) (parse.transaction.Input.checkpoint_after_flush j owner)) i
+
+theorem checkpointCore_factors (i : parse.Input) :
+    Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointCore i).core :=
+  checkpoint_factors _ _ i
+""".rstrip())
     print("\nend Leap.Host.Generated")
 
 

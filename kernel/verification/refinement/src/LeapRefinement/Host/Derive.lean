@@ -28,7 +28,7 @@ elab_rules : term
 
 private partial def deriveBody (rules : Array (Name × Expr)) (goal : MVarId) : TacticM Unit :=
   goal.withContext do
-    let ty ← instantiateMVars (← goal.getType)
+    let ty ← whnf (← instantiateMVars (← goal.getType))
     if ty.isForall then
       let (_, sub) ← goal.intro1P
       return ← deriveBody rules sub
@@ -40,10 +40,14 @@ private partial def deriveBody (rules : Array (Name × Expr)) (goal : MVarId) : 
         | throwError "failed to lift {body}"
       return
     let head := body.getAppFn
-    if let some (_, impl) := rules.find? (fun r => head.isConstOf r.1) then
+    let candidates := rules.filter fun r => head.isConstOf r.1
+    unless candidates.isEmpty do
       if body.getAppArgs.any marked then throwError "nested host instruction at {body}"
-      let [] ← goal.apply impl | throwError "incomplete specialization at {body}"
-      return
+      for candidate in candidates do
+        if let some () ← observing? (do
+          let [] ← goal.apply candidate.2 | throwError "incomplete specialization"
+          pure ()) then return
+      throwError "no host implementation for the arguments at {body}"
     if head.isConstOf ``Bind.bind || head.isConstOf ``Aeneas.Std.bind then
       let subs ← goal.apply (← mkConstWithFreshMVarLevels ``Implementation.bind)
       for sub in subs do deriveBody rules sub
@@ -81,11 +85,13 @@ private partial def deriveBody (rules : Array (Name × Expr)) (goal : MVarId) : 
     for sub in subs do deriveBody rules sub
 
 elab_rules : tactic
-  | `(tactic| derive_host_body [$[$names:ident := $impls:term],*]) => do
+  | `(tactic| derive_host_body [$[$names:ident := $impls:term],*]) => withMainContext do
     let rules ← (names.zip impls).mapM fun entry => do
       return (← realizeGlobalConstNoOverloadWithInfo entry.1, ← elabTerm entry.2 none)
     let goal ← getMainGoal
-    let body := (← instantiateMVars (← goal.getType)).appArg!
+    let target ← whnf (← instantiateMVars (← goal.getType))
+    unless target.isAppOf ``Implementation do throwError "expected host implementation, got {target}"
+    let body := target.appArg!
     for rule in rules do
       unless (body.find? (·.isConstOf rule.1)).isSome do
         throwError "expected call to {rule.1} in the unfolded source equation"

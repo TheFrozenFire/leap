@@ -120,6 +120,36 @@ theorem checkpoint_factors
     cases r <;> rfl
   exact eq ▸ (checkpointEquation flush afterFlush i).factors
 
+theorem dispatchedNextNil (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    (he : iter.val = []) : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (none, iter) := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next
+  split
+  · rfl
+  · rename_i hd tl hh
+    cases he.symm.trans hh
+
+def dispatchedTail (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    {d ds} (he : iter.val = d :: ds) : alloc.vec.into_iter.IntoIter parse.Dispatched :=
+  alloc.vec.Vec.from ds (by
+    have h := iter.property
+    rw [he] at h
+    exact Nat.le_trans (Nat.le_succ ds.length) h)
+
+theorem dispatchedTail_val (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    {d ds} (he : iter.val = d :: ds) : (dispatchedTail iter he).val = ds := by
+  simp [dispatchedTail, alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]
+
+theorem dispatchedNextCons (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    {d ds} (he : iter.val = d :: ds) :
+    alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, dispatchedTail iter he) := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next
+  split
+  · rename_i hh
+    cases he.symm.trans hh
+  · rename_i hd tl hh
+    obtain ⟨rfl, rfl⟩ := List.cons.inj (he.symm.trans hh)
+    rfl
+
 def dropWaitLoop
   (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (q : Cursor signature) : Result (Unit × Cursor signature) := do
   let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
@@ -135,12 +165,7 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
   generalize he : iter.val = xs
   induction xs generalizing iter with
   | nil =>
-    have hn : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (none, iter) := by
-      unfold alloc.vec.into_iter.IteratorIntoIter.next
-      split
-      · rfl
-      · rename_i hd tl hh
-        cases he.symm.trans hh
+    have hn := dispatchedNextNil iter he
     have hs : parse.Input.Insts.CoreOpsDropDrop.drop_loop iter = ok () := by
       rw [parse.Input.Insts.CoreOpsDropDrop.drop_loop]; simp [hn]
     have hc : dropWaitLoop iter = liftCore (σ := signature) (ok ()) := by
@@ -149,19 +174,9 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
     rw [hs, hc]
     exact .liftCore _
   | cons d ds ih =>
-    have bound : ds.length ≤ Usize.max := by
-      have h := iter.property
-      rw [he] at h
-      simpa using Nat.le_trans (Nat.le_succ ds.length) h
-    let tail : alloc.vec.into_iter.IntoIter parse.Dispatched := alloc.vec.Vec.from ds bound
-    have hn : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) := by
-      unfold alloc.vec.into_iter.IteratorIntoIter.next
-      split
-      · rename_i hh
-        cases he.symm.trans hh
-      · rename_i hd tl hh
-        obtain ⟨rfl, rfl⟩ := List.cons.inj (he.symm.trans hh)
-        rfl
+    let tail := dispatchedTail iter he
+    have hn := dispatchedNextCons iter he
+    change alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) at hn
     have hs : parse.Input.Insts.CoreOpsDropDrop.drop_loop iter = (parse.checkers.Handle.wait d.handle >>= fun _ => parse.Input.Insts.CoreOpsDropDrop.drop_loop tail) := by
       rw [parse.Input.Insts.CoreOpsDropDrop.drop_loop]; simp [hn]; rfl
     have hc : dropWaitLoop iter =
@@ -170,7 +185,63 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
       rw [dropWaitLoop]; simp [hn, bindCore]
     rw [hs, hc]
     exact (Factors.takeReply (σ := signature) (call := sourceCall) .wait_parse_Input_Insts_CoreOpsDropDrop_drop_loop d.handle).bind
-      (fun _ => ih tail (by simp [tail, alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]))
+      (fun _ => ih tail (dispatchedTail_val iter he))
+
+def abandonedReceives : host_impl% signature sourceCall for parse.Input.join_abandoned_loop := by
+  intro iter
+  generalize he : iter.val = xs
+  induction xs generalizing iter with
+  | nil =>
+    intros
+    rw [parse.Input.join_abandoned_loop, dispatchedNextNil iter he]
+    simp only [bind_ok, uncurry_apply_pair]
+    exact .lift _
+  | cons d ds ih =>
+    let tail := dispatchedTail iter he
+    have hn := dispatchedNextCons iter he
+    change alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) at hn
+    have recur := ih tail (dispatchedTail_val iter he)
+    intros
+    rw [parse.Input.join_abandoned_loop, hn]
+    simp only [bind_ok, uncurry_apply_pair]
+    derive_host_body [
+      parse.checkers.Handle.wait := fun h =>
+        Implementation.read (σ := signature) (call := sourceCall) .wait_parse_Input_join_abandoned_loop h,
+      parse.Input.join_abandoned_loop := recur]
+
+def batchReceives : host_impl% signature sourceCall for parse.Input.settle_batch_loop := by
+  intro iter
+  generalize he : iter.val = xs
+  induction xs generalizing iter with
+  | nil =>
+    intros
+    rw [parse.Input.settle_batch_loop, dispatchedNextNil iter he]
+    simp only [bind_ok, uncurry_apply_pair]
+    exact .lift _
+  | cons d ds ih =>
+    let tail := dispatchedTail iter he
+    have hn := dispatchedNextCons iter he
+    change alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) at hn
+    have recur := ih tail (dispatchedTail_val iter he)
+    intros
+    rw [parse.Input.settle_batch_loop, hn]
+    simp only [bind_ok, uncurry_apply_pair]
+    derive_host_body [
+      parse.checkers.Handle.wait := fun h =>
+        Implementation.read (σ := signature) (call := sourceCall) .wait_parse_Input_settle_batch_loop h,
+      parse.Input.settle_batch_loop := recur]
+
+def recheckBody : host_impl% signature sourceCall for parse.Input.recheck := by
+  intros; unfold parse.Input.recheck
+  derive_host_body [parse.catch_worker := fun (s : _) (o : _) (f : _) => Implementation.read (σ := signature) (call := sourceCall) .catchWorker_parse_Input_recheck_0 (parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore, s, o, f)]
+
+def workerBody_0 : host_impl% signature sourceCall for (parse.worker_entry parse.Shared.Insts.Leap_kernelParseRanges) := by
+  intros; unfold parse.worker_entry
+  derive_host_body [parse.catch_worker := fun (s : _) (o : _) (f : _) => Implementation.read (σ := signature) (call := sourceCall) .catchWorker_parse_worker_entry_0 ((parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges), s, o, f)]
+
+def workerBody_1 : host_impl% signature sourceCall for (parse.worker_entry parse.Cursor.Insts.Leap_kernelParseRanges) := by
+  intros; unfold parse.worker_entry
+  derive_host_body [parse.catch_worker := fun (s : _) (o : _) (f : _) => Implementation.read (σ := signature) (call := sourceCall) .catchWorker_parse_worker_entry_1 ((parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges), s, o, f)]
 
 def installBody
     : host_impl% signature sourceCall for parse.Input.install := by
@@ -178,12 +249,10 @@ def installBody
   derive_host_body [limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .declaring_parse_Input_install ()]
 
 def settleBody
-    (loop : host_impl% signature sourceCall for parse.Input.settle_batch_loop)
-    (recheck : host_impl% signature sourceCall for parse.Input.recheck)
     : host_impl% signature sourceCall for parse.Input.settle_batch := by
   intros; unfold parse.Input.settle_batch
-  derive_host_body [parse.Input.settle_batch_loop := loop,
-    parse.Input.recheck := recheck]
+  derive_host_body [parse.Input.settle_batch_loop := batchReceives,
+    parse.Input.recheck := recheckBody]
 
 def finishBody
     (settle : host_impl% signature sourceCall for parse.Input.settle_batch)
@@ -220,10 +289,9 @@ def flushBody
     core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure := cont]
 
 def joinAbandonedBody
-    (loop : host_impl% signature sourceCall for parse.Input.join_abandoned_loop)
     : host_impl% signature sourceCall for parse.Input.join_abandoned := by
   intros; unfold parse.Input.join_abandoned
-  derive_host_body [parse.Input.join_abandoned_loop := loop]
+  derive_host_body [parse.Input.join_abandoned_loop := abandonedReceives]
 
 def dropBody
     (finish : host_impl% signature sourceCall for parse.Input.finish)
@@ -231,5 +299,115 @@ def dropBody
   intros; unfold parse.Input.Insts.CoreOpsDropDrop.drop
   derive_host_body [parse.Input.finish := finish,
     parse.Input.Insts.CoreOpsDropDrop.drop_loop := fun iter => (⟨dropWaitLoop iter, dropWaitLoop_factors iter⟩ : Implementation (σ := signature) sourceCall _)]
+
+theorem dispatchRangeReturns (iter : core.ops.range.Range Usize) :
+    ∃ picked, core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok picked := by
+  have hs := core.iter.range.IteratorRange.next_UScalar_spec (ty := .Usize)
+    (cloneInst := core.clone.CloneUsize) (partialOrdInst := core.cmp.PartialOrdUsize)
+    (fun _ => rfl) (fun _ _ => rfl) iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepUsize iter ⦃ _ ⦄ at hs
+  cases h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter using Result.cases with
+  | ret v => exact ⟨v, rfl⟩
+  | vis i k => rw [h] at hs; simp at hs
+  | div => rw [h] at hs; simp at hs
+
+theorem dispatchRangeShrinks {iter rest : core.ops.range.Range Usize} {worker : Usize}
+    (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok (some worker, rest)) :
+    rest.end.val - rest.start.val < iter.end.val - iter.start.val := by
+  have hs := core.iter.range.IteratorRange.next_UScalar_spec (ty := .Usize)
+    (cloneInst := core.clone.CloneUsize) (partialOrdInst := core.cmp.PartialOrdUsize)
+    (fun _ => rfl) (fun _ _ => rfl) iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepUsize iter ⦃ _ ⦄ at hs
+  rw [h, WP.spec_ok] at hs
+  obtain ⟨step, endEq⟩ := hs
+  split at step
+  · rw [step.2, endEq]; omega
+  · cases step.1
+
+def dispatchLoop_0 : host_impl% signature sourceCall for (parse.Input.dispatch_loop parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool parse.Input.submit_jobs.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_1closure) := by
+  intro iter
+  generalize he : iter.end.val - iter.start.val = count
+  induction count using Nat.strongRecOn generalizing iter with
+  | ind count ih =>
+    intros
+    rw [parse.Input.dispatch_loop]
+    cases hn : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter using Result.cases with
+    | vis e k =>
+      exfalso
+      obtain ⟨_, eq⟩ := dispatchRangeReturns iter
+      exact False.elim (vis_not_ok (hn.symm.trans eq))
+    | div =>
+      exfalso
+      obtain ⟨_, eq⟩ := dispatchRangeReturns iter
+      exact False.elim (div_not_ok (hn.symm.trans eq))
+    | ret picked =>
+      obtain ⟨o, rest⟩ := picked
+      cases o with
+      | none => exact .lift _
+      | some worker =>
+        have lt := dispatchRangeShrinks hn
+        rw [he] at lt
+        have recur := ih _ lt rest rfl
+        simp only [bind_ok, uncurry_apply_pair]
+        derive_host_body [parse.checkers.run := fun f =>
+          Implementation.read (σ := signature) (call := sourceCall) .run_parse_Input_dispatch_loop_0 (parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool, f),
+          parse.Input.dispatch_loop := recur, parse.Input.join_abandoned := joinAbandonedBody]
+
+def dispatch_0 : host_impl% signature sourceCall for (parse.Input.dispatch parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool parse.Input.submit_jobs.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_1closure) := by
+  intros; unfold parse.Input.dispatch
+  derive_host_body [parse.Input.dispatch_loop := dispatchLoop_0]
+
+def dispatchLoop_1 : host_impl% signature sourceCall for (parse.Input.dispatch_loop parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool parse.Input.submit_jobs.closure_3.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_3closure) := by
+  intro iter
+  generalize he : iter.end.val - iter.start.val = count
+  induction count using Nat.strongRecOn generalizing iter with
+  | ind count ih =>
+    intros
+    rw [parse.Input.dispatch_loop]
+    cases hn : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter using Result.cases with
+    | vis e k =>
+      exfalso
+      obtain ⟨_, eq⟩ := dispatchRangeReturns iter
+      exact False.elim (vis_not_ok (hn.symm.trans eq))
+    | div =>
+      exfalso
+      obtain ⟨_, eq⟩ := dispatchRangeReturns iter
+      exact False.elim (div_not_ok (hn.symm.trans eq))
+    | ret picked =>
+      obtain ⟨o, rest⟩ := picked
+      cases o with
+      | none => exact .lift _
+      | some worker =>
+        have lt := dispatchRangeShrinks hn
+        rw [he] at lt
+        have recur := ih _ lt rest rfl
+        simp only [bind_ok, uncurry_apply_pair]
+        derive_host_body [parse.checkers.run := fun f =>
+          Implementation.read (σ := signature) (call := sourceCall) .run_parse_Input_dispatch_loop_1 (parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool, f),
+          parse.Input.dispatch_loop := recur, parse.Input.join_abandoned := joinAbandonedBody]
+
+def dispatch_1 : host_impl% signature sourceCall for (parse.Input.dispatch parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool parse.Input.submit_jobs.closure_3.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_3closure) := by
+  intros; unfold parse.Input.dispatch
+  derive_host_body [parse.Input.dispatch_loop := dispatchLoop_1]
+
+def submitJobsBody
+    : host_impl% signature sourceCall for parse.Input.submit_jobs := by
+  intros; unfold parse.Input.submit_jobs
+  derive_host_body [parse.Input.dispatch := dispatch_0,
+    parse.Input.dispatch := dispatch_1]
+
+def finishCore := finishBody settleBody
+
+def submitCore := submitBody finishCore submitJobsBody
+
+def flushCore := flushBody submitCore (flushContinuationBody (flushCallbackBody finishCore))
+
+def checkpointCore (i : parse.Input) :=
+  checkpointEquation flushCore (fun j owner => Implementation.lift
+    (call := sourceCall) (σ := signature) (parse.transaction.Input.checkpoint_after_flush j owner)) i
+
+theorem checkpointCore_factors (i : parse.Input) :
+    Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointCore i).core :=
+  checkpoint_factors _ _ i
 
 end Leap.Host.Generated
