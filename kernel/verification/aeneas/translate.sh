@@ -50,7 +50,13 @@ fi
 start_from=()
 transparent=(core::result::_::and_then)
 if [[ "$mode" == "whole" ]]; then
-  transparent+=(leap_kernel::snapshot::decode)
+  transparent+=(
+    leap_kernel::snapshot::thaw
+    leap_kernel::storage::packed::HashSlots
+    "leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}"
+    leap_kernel::storage::packed::DenseIndex
+    "leap_kernel::storage::packed::{leap_kernel::storage::packed::DenseIndex}"
+  )
   opaque=(
     leap_kernel::main
     leap_kernel::ingest::lines
@@ -68,7 +74,7 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::limits::_::never
     leap_kernel::limits::_::poll
     "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
-    leap_kernel::snapshot
+    "leap_kernel::snapshot::_"
     leap_kernel::snapshot::create
     leap_kernel::snapshot::write
     leap_kernel::snapshot::load
@@ -83,7 +89,7 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::flat::writer
     leap_kernel::flat::_::load
     leap_kernel::storage::producer
-    leap_kernel::storage::packed
+    "leap_kernel::storage::packed::_"
     leap_kernel::storage::page_cache
   )
 elif [[ "$mode" == "run3" ]]; then
