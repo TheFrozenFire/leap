@@ -376,27 +376,6 @@ def ExactFreshRows (preArenas : CapturedArenas) (fpRel : U32 → U128 → Prop)
           nP.val = blk.params.val ∧
           nM.val = m + N)
 
-/-- Transport a `RoleCoord` along a signature prefix morphism `pre : ζ₁ ⟶ ζ₂`. -/
-def RoleCoord.map {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) : RoleCoord (ζ := ζ₁) → RoleCoord (ζ := ζ₂)
-  | .const kind nl η => .const kind nl (η.map pre)
-  | .ind η s         => .ind (η.map pre) s
-  | .ctor η s c      => .ctor (η.map pre) s c
-  | .recr η s        => .recr (η.map pre) s
-  | .quotTy η        => .quotTy (η.map pre)
-  | .quotMk η        => .quotMk (η.map pre)
-  | .quotLift η      => .quotLift (η.map pre)
-  | .quotInd η       => .quotInd (η.map pre)
-
-/-- Transport `IndBlockDecor` along an environment prefix morphism `pre : E₁.as ⟶ E₂.as`. -/
-def IndBlockDecor.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
-    (pre : E₁.as ⟶ E₂.as) {ι : IndSig} {η : Head ζ₁ (.inductive ι)}
-    (d : IndBlockDecor E₁ η) : IndBlockDecor E₂ (η.map pre.sigs) where
-  ctorPerm := d.ctorPerm
-  srcFields := fun s c => (d.srcFields s c).map pre.sigs
-  onlyProp := d.onlyProp
-
-/-- Preservation of epoch seed, composed `aboveSeed` prefix arrow, old coordinates, and old
-decorations across a world extension `W₀ → W₁` with prefix arrow `ext : W₀.E.as ⟶ W₁.E.as`,
 uniformly across all read scopes (§3.1 & §3.3). -/
 def BindingsExtend (W₀ W₁ : World) (ext : W₀.E.as ⟶ W₁.E.as)
     (added : List (Occurrence × RoleCoord (ζ := W₁.ζ))) : Prop :=
@@ -412,106 +391,6 @@ def BindingsExtend (W₀ W₁ : World) (ext : W₀.E.as ⟶ W₁.E.as)
     (∀ p ∈ added, B₀.coord p.1 = none ∧ B₁.coord p.1 = some p.2) ∧
     (∀ {ι} (η : Head W₀.ζ (.inductive ι)) (d : IndBlockDecor W₀.E η),
       B₀.indDecor η = some d → B₁.indDecor (η.map ext.sigs) = some (d.map ext))
-
-/-! ### §3.2 Private formation stages (`F`, `C`, `R₀`) and inductive block correspondence -/
-
-/-- Stage `F` head-rule set (`ideas/inductive-admission.md:30-38`): earlier heads unrestricted,
-new inductive head permits `.indDF` only (no constructors, no recursor, no ι/projections on `Head.here`). -/
-def stageFRules {ζ₀ : Sigs} {ι : IndSig} : HeadRuleSet (ζ₀.snoc (.inductive ι)) :=
-  HeadRuleSet.noRec
-
-/-- Stage `C` head-rule set: earlier heads unrestricted, new head permits `.indDF` and `.ctorDF`. -/
-def stageCRules {ζ₀ : Sigs} {ι : IndSig} : HeadRuleSet (ζ₀.snoc (.inductive ι)) where
-  allow := fun η k =>
-    match η with
-    | .there _ => True
-    | .here    => k = .indDF ∨ k = .ctorDF
-
-/-- Stage `R₀` head-rule set: earlier heads unrestricted, new head permits `.indDF`, `.ctorDF`,
-and `.recrDF` (no ι / auxIota / etaStruct rules yet). -/
-def stageR0Rules {ζ₀ : Sigs} {ι : IndSig} : HeadRuleSet (ζ₀.snoc (.inductive ι)) where
-  allow := fun η k =>
-    match η with
-    | .there _ => True
-    | .here    => k = .indDF ∨ k = .ctorDF ∨ k = .recrDF
-
-/-- `TypedFieldExchange` (`ideas/kernel-end-statement.md` §3.2):
-requires well-formed public and positional field contexts in `stageFRules`, well-typed inverse
-variable substitutions `toPubSubst` / `toPosSubst` induced by `ctorPerm`, explicit `TypeEqR`
-domain agreement for every ordinary and recursive field (carrying binder telescopes, target sorts,
-and recursive indices), result-index well-typedness in `stageFRules`, and strict public-order
-alignment of IH slots with their exact recursive fields. -/
-def TypedFieldExchange {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
-    (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
-    (s : ι.SortIdx) (c : Fin (ι.allNctors s)) : Prop :=
-  let E₁ := E₀.snoc (.inductive I)
-  let K := stageFRules (ζ₀ := ζ₀) (ι := ι)
-  let arity := ι.allCtorArity s c
-  let p := decor.ctorPerm s c
-  let paramsCtx := I.params.map (.step (sig := .inductive ι) .refl)
-  let pubCtx : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels 0 (ι.nparams + arity) :=
-    paramsCtx ++ decor.srcFields s c
-  let posFieldsCore := E₁.allFieldTele .here Level.param
-    (fun q => .var ⟨q.val, q.isLt⟩) s c
-  let posCtx : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels 0 (ι.nparams + arity) :=
-    paramsCtx ++ posFieldsCore.castEnd (by dsimp [arity, IndSig.allCtorArity]; omega)
-  let toPubSubst : Subst (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + arity) (ι.nparams + arity) :=
-    fun v =>
-      if h : v.val < ι.nparams then .var v
-      else
-        let pos : Fin arity := ⟨v.val - ι.nparams, by omega⟩
-        .var ⟨ι.nparams + (p.toLean pos).val, by have := (p.toLean pos).isLt; omega⟩
-  let toPosSubst : Subst (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + arity) (ι.nparams + arity) :=
-    fun v =>
-      if h : v.val < ι.nparams then .var v
-      else
-        let pub : Fin arity := ⟨v.val - ι.nparams, by omega⟩
-        .var ⟨ι.nparams + (p.toMeta pub).val, by have := (p.toMeta pub).isLt; omega⟩
-  let psPub : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + arity) :=
-    fun q => .var ⟨q.val, by have := q.isLt; omega⟩
-  let fdsPub : Fin (ι.allCtorNfields s c) → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + arity) :=
-    fun f => .var ⟨ι.nparams + (p.toLean ⟨f.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).val,
-      by have := (p.toLean ⟨f.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).isLt; omega⟩
-  let psPos : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + arity) :=
-    fun q => .var ⟨q.val, by have := q.isLt; omega⟩
-  let fdsPos : Fin (ι.allCtorNfields s c) → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + arity) :=
-    fun f => .var ⟨ι.nparams + f.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩
-  CtxWFR E₁ K pubCtx ∧
-  CtxWFR E₁ K posCtx ∧
-  SubstWFR E₁ K posCtx pubCtx toPubSubst ∧
-  SubstWFR E₁ K pubCtx posCtx toPosSubst ∧
-  (∀ v : Var (ι.nparams + arity), (toPubSubst v).subst toPosSubst = .var v) ∧
-  (∀ v : Var (ι.nparams + arity), (toPosSubst v).subst toPubSubst = .var v) ∧
-  -- Carry every ordinary and recursive field domain in BOTH directions (`toPubSubst` & `toPosSubst`):
-  (∀ f : Fin arity,
-    TypeEqR E₁ K pubCtx
-      (pubCtx.get ⟨ι.nparams + (p.toLean f).val, by have := (p.toLean f).isLt; omega⟩)
-      ((posCtx.get ⟨ι.nparams + f.val, by have := f.isLt; omega⟩).subst toPubSubst) ∧
-    TypeEqR E₁ K posCtx
-      (posCtx.get ⟨ι.nparams + f.val, by have := f.isLt; omega⟩)
-      ((pubCtx.get ⟨ι.nparams + (p.toLean f).val, by have := (p.toLean f).isLt; omega⟩).subst toPosSubst)) ∧
-  -- Carry result indices between positional and public presentations in BOTH directions:
-  (∀ k : Fin (ι.allNindices s),
-    (∃ tyPub, DefeqR E₁ K pubCtx
-      (E₁.allTargetIndex .here Level.param psPub s c fdsPub k)
-      ((E₁.allTargetIndex .here Level.param psPos s c fdsPos k).subst toPubSubst) tyPub) ∧
-    (∃ tyPos, DefeqR E₁ K posCtx
-      (E₁.allTargetIndex .here Level.param psPos s c fdsPos k)
-      ((E₁.allTargetIndex .here Level.param psPub s c fdsPub k).subst toPosSubst) tyPos)) ∧
-  -- Strict public-field order alignment of IH slots (`publicIhOrder` vs `allCtorIhFieldPos`)
-  -- and exact IH recursive-field domain transport at each selected public field:
-  (∀ (q : Fin (ι.allCtorNIhs s c)),
-    let coreIdx := publicIhCoreIdx decor s c q
-    let posField := ι.allCtorIhFieldPos s c coreIdx
-    let pubField := p.toLean posField
-    TypeEqR E₁ K pubCtx
-      (pubCtx.get ⟨ι.nparams + pubField.val, by have := pubField.isLt; omega⟩)
-      ((posCtx.get ⟨ι.nparams + posField.val, by have := posField.isLt; omega⟩).subst toPubSubst)) ∧
-  (∀ (q₁ q₂ : Fin (ι.allCtorNIhs s c)),
-    q₁.val < q₂.val →
-    let f₁ := publicIhCoreIdx decor s c q₁
-    let f₂ := publicIhCoreIdx decor s c q₂
-    (p.toLean (ι.allCtorIhFieldPos s c f₁)).val < (p.toLean (ι.allCtorIhFieldPos s c f₂)).val)
 
 /-- Exact family-stage binding table `FamilyStageTable` (`ideas/kernel-end-statement.md` §2.1 & §3.2):
 pins the single shared stage-`F` binding table `B_F` to `B₀` extended only
@@ -550,30 +429,6 @@ def FamilyStageTable {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶
       NameKeyDenotes preArenas.keys ind.signature.«name» k) ∧
       B₀.support k = some occ)))
 
-/-- Structural raw universe tree decoded from `CapturedArenas` (for exact structural equality
-in nested discovery keys, never semantic level equivalence). -/
-inductive RawUniv where
-  | zero
-  | param (nm : Lean.Name)
-  | succ (u : RawUniv)
-  | max (a b : RawUniv)
-  | imax (a b : RawUniv)
-  deriving DecidableEq
-
-/-- Structural raw expression tree decoded from `CapturedArenas` (for exact structural key
-comparison and FIFO nested discovery in `ideas/inductive-admission.md` §§6–7). -/
-inductive RawExpr where
-  | bound (idx : Nat)
-  | sort (u : RawUniv)
-  | const (nm : Lean.Name) (us : List RawUniv)
-  | app (f a : RawExpr)
-  | lam (ty body : RawExpr)
-  | pi (ty body : RawExpr)
-  | letE (ty val body : RawExpr)
-  | proj (owner : Lean.Name) (idx : Nat) (struct : RawExpr)
-  | natLit (n : Nat)
-  | strLit (s : String)
-  deriving DecidableEq
 
 /-- Decoding relation from a raw `U32` level handle in `arenas` to `RawUniv`. -/
 inductive RawUnivTreeDenotes (arenas : CapturedArenas) : U32 → RawUniv → Prop where
@@ -642,23 +497,6 @@ inductive RawExprTreeDenotes (arenas : CapturedArenas) : U32 → RawExpr → Pro
       arenas.nodes e.val = some (.Str s) →
       RawExprTreeDenotes arenas e (.strLit s)
 
-/-- Interpret a `RawUniv` against an ordered list of decoded level parameter names `psNames`. -/
-def rawUnivToLevel (psNames : List Lean.Name) : RawUniv → Option (Level psNames.length)
-  | .zero => some .zero
-  | .param nm =>
-    match psNames.findIdx? (· == nm) with
-    | some idx =>
-      if h : idx < psNames.length then some (.param ⟨idx, h⟩) else none
-    | none => none
-  | .succ a => (rawUnivToLevel psNames a).map .succ
-  | .max a b => do
-    let la ← rawUnivToLevel psNames a
-    let lb ← rawUnivToLevel psNames b
-    some (.max la lb)
-  | .imax a b => do
-    let la ← rawUnivToLevel psNames a
-    let lb ← rawUnivToLevel psNames b
-    some (.imax la lb)
 
 /-- Structural specialization key `(containerOcc, containerSort, rawLevels, abstractedParams)`
 of an auxiliary nested sort (`ideas/inductive-admission.md` §7, `ideas/kernel-end-statement.md`
@@ -669,117 +507,6 @@ structure AuxSpecKey where
   rawLevels : List RawUniv
   abstractedParams : List RawExpr
   deriving DecidableEq
-
-/-- Application spine `(hd, args)` of a `RawExpr`. -/
-def rawExprSpine : RawExpr → RawExpr × List RawExpr
-  | .app f a =>
-    let (hd, args) := rawExprSpine f
-    (hd, args ++ [a])
-  | e => (e, [])
-
-/-- Peel exactly `k` leading literal `RawExpr.pi` binders. -/
-def peelRawPis : Nat → RawExpr → Option RawExpr
-  | 0, e => some e
-  | k + 1, .pi _ b => peelRawPis k b
-  | _ + 1, _ => none
-
-/-- Syntactic occurrence of any constant name in `targets` inside a `RawExpr`
-(`ideas/inductive-admission.md` §§5–6, including `.proj` owners and struct receivers). -/
-def rawExprMentions (targets : List Lean.Name) : RawExpr → Bool
-  | .const nm _ => targets.contains nm
-  | .app f a => rawExprMentions targets f || rawExprMentions targets a
-  | .lam t b | .pi t b => rawExprMentions targets t || rawExprMentions targets b
-  | .letE t v b => rawExprMentions targets t || rawExprMentions targets v || rawExprMentions targets b
-  | .proj o _ s => targets.contains o || rawExprMentions targets s
-  | _ => false
-
-/-- Capture-avoiding level substitution on `RawUniv`. -/
-def rawUnivSubst (pNames : List Lean.Name) (ls : List RawUniv) : RawUniv → RawUniv
-  | .zero => .zero
-  | .param nm =>
-    match pNames.findIdx? (· == nm) with
-    | some idx => ls[idx]?.getD (.param nm)
-    | none => .param nm
-  | .succ a => .succ (rawUnivSubst pNames ls a)
-  | .max a b => .max (rawUnivSubst pNames ls a) (rawUnivSubst pNames ls b)
-  | .imax a b => .imax (rawUnivSubst pNames ls a) (rawUnivSubst pNames ls b)
-
-/-- Lift free de Bruijn indices `≥ cutoff` in a `RawExpr` by `amount`. -/
-def rawExprLift (amount cutoff : Nat) : RawExpr → RawExpr
-  | .bound idx => .bound (if idx < cutoff then idx else idx + amount)
-  | .sort u => .sort u
-  | .const nm us => .const nm us
-  | .app f a => .app (rawExprLift amount cutoff f) (rawExprLift amount cutoff a)
-  | .lam t b => .lam (rawExprLift amount cutoff t) (rawExprLift amount (cutoff + 1) b)
-  | .pi t b => .pi (rawExprLift amount cutoff t) (rawExprLift amount (cutoff + 1) b)
-  | .letE t v b =>
-    .letE (rawExprLift amount cutoff t) (rawExprLift amount cutoff v)
-      (rawExprLift amount (cutoff + 1) b)
-  | .proj o i s => .proj o i (rawExprLift amount cutoff s)
-  | .natLit n => .natLit n
-  | .strLit s => .strLit s
-
-/-- Instantiate a container constructor body (with `q := ds.length` leading container parameters
-already peeled) at level vector `ls` and parameter expressions `ds` (each abstracted over outer
-block parameters `P`), under `depth` constructor-local binders. -/
-def rawExprInstParams (pNames : List Lean.Name) (ls : List RawUniv) (ds : List RawExpr)
-    (depth : Nat) : RawExpr → RawExpr
-  | .bound idx =>
-    if idx < depth then .bound idx
-    else if idx < depth + ds.length then
-      let paramIdx := ds.length - 1 - (idx - depth)
-      rawExprLift depth 0 (ds[paramIdx]?.getD (.bound idx))
-    else .bound idx
-  | .sort u => .sort (rawUnivSubst pNames ls u)
-  | .const nm us => .const nm (us.map (rawUnivSubst pNames ls))
-  | .app f a =>
-    .app (rawExprInstParams pNames ls ds depth f) (rawExprInstParams pNames ls ds depth a)
-  | .lam t b =>
-    .lam (rawExprInstParams pNames ls ds depth t) (rawExprInstParams pNames ls ds (depth + 1) b)
-  | .pi t b =>
-    .pi (rawExprInstParams pNames ls ds depth t) (rawExprInstParams pNames ls ds (depth + 1) b)
-  | .letE t v b =>
-    .letE (rawExprInstParams pNames ls ds depth t)
-      (rawExprInstParams pNames ls ds depth v)
-      (rawExprInstParams pNames ls ds (depth + 1) b)
-  | .proj o i s => .proj o i (rawExprInstParams pNames ls ds depth s)
-  | .natLit n => .natLit n
-  | .strLit s => .strLit s
-
-/-- Abstract a container parameter argument `d` over outer block parameters `P` (`np` binders)
-when `d` occurs under `ctorBinders` constructor-local binders and `innerBinders` binders internal
-to `d` (`ideas/inductive-admission.md` §§6–7 lines 189 & 205). Returns `none` if `d` references
-any local bound since `P` or any out-of-scope index. -/
-def abstractRawParam (np ctorBinders innerBinders : Nat) : RawExpr → Option RawExpr
-  | .bound idx =>
-    if idx < innerBinders then some (.bound idx)
-    else if idx < innerBinders + ctorBinders then none
-    else if idx < innerBinders + ctorBinders + np then some (.bound (idx - ctorBinders))
-    else none
-  | .sort u => some (.sort u)
-  | .const nm us => some (.const nm us)
-  | .app f a => do
-    let f' ← abstractRawParam np ctorBinders innerBinders f
-    let a' ← abstractRawParam np ctorBinders innerBinders a
-    some (.app f' a')
-  | .lam t b => do
-    let t' ← abstractRawParam np ctorBinders innerBinders t
-    let b' ← abstractRawParam np ctorBinders (innerBinders + 1) b
-    some (.lam t' b')
-  | .pi t b => do
-    let t' ← abstractRawParam np ctorBinders innerBinders t
-    let b' ← abstractRawParam np ctorBinders (innerBinders + 1) b
-    some (.pi t' b')
-  | .letE t v b => do
-    let t' ← abstractRawParam np ctorBinders innerBinders t
-    let v' ← abstractRawParam np ctorBinders innerBinders v
-    let b' ← abstractRawParam np ctorBinders (innerBinders + 1) b
-    some (.letE t' v' b')
-  | .proj o i s => do
-    let s' ← abstractRawParam np ctorBinders innerBinders s
-    some (.proj o i s')
-  | .natLit n => some (.natLit n)
-  | .strLit s => some (.strLit s)
 
 /-- Predecessor container package metadata used by the deterministic FIFO nested-discovery
 worklist `discover(b)` (`ideas/inductive-admission.md` §§6–7). -/
@@ -1008,11 +735,6 @@ inductive RawExprReadsIn {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
       RawExprReadsIn E K B arenas psNames Ξ (.proj o idx rs)
         (canonicalProjTerm E η (Head.here.map pre.sigs) sSort c hi ls v ps_raw fieldIdx es)
 
-/-- Convert a `Ctx` into a `LocalTele` of pure variable binders (no `let`s). -/
-def LocalTele.ofCtx {ζ : Sigs} {ℓ : Nat} : {n : Nat} → Ctx ζ ℓ 0 n → LocalTele ζ ℓ n n
-  | 0, .nil => .nil
-  | _ + 1, .snoc Γ A => (LocalTele.ofCtx Γ).snocVar A
-
 /-- Exact finite FIFO nested specialization closure (`ideas/kernel-end-statement.md` §3.2 line 383,
 `ideas/inductive-admission.md` §§6–7):
 - Decodes all submitted primary family names, level params, and constructor raw trees.
@@ -1126,12 +848,6 @@ structure SubmittedIndCorresp {ζ₀ : Sigs} (h : HistoryCut) (E₀ : Env ζ₀)
                 (decor.ctorPerm (.inl s) c) (decor.srcFields (.inl s) c)).type
   fieldExchanges : ∀ (s : ι.SortIdx) (c : Fin (ι.allNctors s)),
     TypedFieldExchange E₀ I decor s c
-
-/-- Global 0-based minor index of constructor `(idx, c)` across primary then auxiliary sorts. -/
-def globalMinorIdx {ι : IndSig} (idx : ι.SortIdx) (c : Fin (ι.allNctors idx)) : Nat :=
-  match idx with
-  | .inl s => (Fin.encodeSigma ι.nctors ⟨s, c⟩).val
-  | .inr a => Fin.sum ι.nctors + (Fin.encodeSigma ι.auxNctors ⟨a, c⟩).val
 
 /-- Pre-conversion oriented recursor rule RHS syntax check (`ideas/inductive-admission.md` §10,
 `ideas/kernel-end-statement.md` §3.2):

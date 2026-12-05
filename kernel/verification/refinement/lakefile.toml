@@ -1,6 +1,6 @@
 name = "leap_refinement"
 version = "0.1.0"
-defaultTargets = ["KernelModel", "Kernel", "LeapRefinement", "Layered", "ReleaseAudit"]
+defaultTargets = ["KernelModel", "Kernel", "SessionTheory", "LeapRefinement", "Layered", "ReleaseAudit"]
 packagesDir = "../metalean/.lake/packages"
 
 [leanOptions]
@@ -34,6 +34,10 @@ leanOptions = { autoImplicit = false, weak.linter.mathlibStandardSet = false }
 name = "Kernel"
 srcDir = "generated"
 leanOptions = { autoImplicit = true, weak.linter.mathlibStandardSet = false, weak.linter.style.nameCheck = false }
+
+[[lean_lib]]
+name = "SessionTheory"
+srcDir = "theory"
 
 [[lean_lib]]
 name = "LeapRefinement"
