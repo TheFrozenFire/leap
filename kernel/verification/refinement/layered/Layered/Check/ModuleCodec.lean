@@ -1,4 +1,6 @@
 import Kernel.Funs
+import Layered.Check.ModuleUtf8
+import LeapRefinement.Decode
 import LeapRefinement.EndStatement.ModuleWire
 import LeapRefinement.Models.Host
 
@@ -240,6 +242,69 @@ theorem reader_blob_fields {r r' : parse.artifact.wire.Reader} {field : Slice U8
       some (field.val.map fun b => UInt8.ofNat b.val, remainingBytes r') at hBytes
     change (do let (size, tail) ← readCount 1 (remainingBytes r); takeBytes size tail) = _
     simp [hCount, hBytes]
+
+theorem reader_text_fields {r r' : parse.artifact.wire.Reader} {field : Str}
+    (h : parse.artifact.wire.Reader.text r = ok (.Ok field, r')) :
+    ∃ text, Leap.EndStatement.strToUTF8? field = some text ∧
+      reads readText (remainingBytes r) text (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.text at h
+  obtain ⟨⟨blob, tail⟩, hBlob, h⟩ := bind_eq_ok h
+  cases blob with
+  | Err _ => cases Result.ok_injective h
+  | Ok bytes =>
+    change (do
+      let decoded ← core.str.converts.from_utf8 bytes
+      let returned ← core.result.Result.map_err
+        parse.artifact.wire.Reader.text.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorErrorDiagnostic
+        decoded ()
+      ok (returned, tail)) = _ at h
+    obtain ⟨decoded, hDecoded, h⟩ := bind_eq_ok h
+    obtain ⟨returned, hReturned, h⟩ := bind_eq_ok h
+    obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    subst returned
+    cases valid : StdModel.utf8Error bytes.val 0 with
+    | none =>
+      simp only [core.str.converts.from_utf8, valid] at hDecoded
+      cases Result.ok_injective hDecoded
+      change ok (core.result.Result.Ok bytes) = _ at hReturned
+      cases core.result.Result.Ok.inj (Result.ok_injective hReturned)
+      have validBytes := utf8Error_none_valid _ _ valid
+      let text := String.fromUTF8 _ validBytes
+      have hText : String.fromUTF8? (field.val.map (fun b => UInt8.ofNat b.val)).toByteArray = some text := by
+        unfold String.fromUTF8?
+        split
+        · rfl
+        · rename_i invalid
+          exact (invalid validBytes).elim
+      have hText' : String.fromUTF8? ⟨(field.val.map (fun b => UInt8.ofNat b.val)).toArray⟩ = some text := by
+        rw [← List.data_toByteArray]
+        exact hText
+      refine ⟨text, ?_, ?_⟩
+      · simpa only [Leap.EndStatement.strToUTF8?, List.map_toArray] using hText'
+      · have decoded := reader_blob_fields hBlob
+        change (readCount 1 (remainingBytes r)).bind (fun (n, remaining) => takeBytes n remaining) =
+          _ at decoded
+        simp only [reads, readText, Bind.bind, StateT.bind]
+        rw [← Option.bind_assoc, decoded, Option.bind_some, hText']
+        rfl
+    | some err =>
+      simp only [core.str.converts.from_utf8, valid] at hDecoded
+      cases Result.ok_injective hDecoded
+      unfold core.result.Result.map_err at hReturned
+      obtain ⟨_, _, hReturned⟩ := bind_eq_ok hReturned
+      cases Result.ok_injective hReturned
+
+theorem reader_digest_fields {r r' : parse.artifact.wire.Reader} {field : Slice U8}
+    (h : parse.artifact.wire.Reader.bytes r 32#usize = ok (.Ok field, r')) :
+    ∃ digest : Digest, digest.toArray = (field.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
+      reads readDigest (remainingBytes r) digest (remainingBytes r') := by
+  obtain ⟨bound, hField, hRest⟩ := bytes_split h
+  have length : (field.val.map (fun b => UInt8.ofNat b.val)).toArray.size = 32 := by
+    simpa [hField, List.length_take, Nat.min_eq_left bound]
+  refine ⟨⟨_, length⟩, rfl, ?_⟩
+  have fits : 32 ≤ r.remaining.val.length := bound
+  have count : (32#usize).val = 32 := rfl
+  simp [reads, readDigest, remainingBytes, fits, hField, hRest, count, List.map_take, List.map_drop]
 
 theorem reader_row_fields {r r' : parse.artifact.wire.Reader} {v : parse.artifact.wire.Row}
     (h : parse.artifact.wire.Reader.row r = ok (.Ok v, r')) :
