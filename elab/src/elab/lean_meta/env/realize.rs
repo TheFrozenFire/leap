@@ -866,7 +866,7 @@ pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: Ref<'_>)
     // Imported contexts are shared by every branch of this module's environment.
     let context = if let Some(ctx) = rt.host.exts.realizations.imported.get(&module.0) { ctx.clone() } else {
         let saved = freeze(rt, env.borrow(), true)?;
-        let opts = State(super::super::options::imported(rt)?).into_obj();
+        let opts = super::super::options::imported(rt)?.erase();
         let ref_ = State(unsafe { alloc_cell(REF, map.into_raw(), bx(0)) }).into_obj();
         let ctx = State::from(Obj::ctor(0, [saved, opts, ref_], 0));
         rt.host.exts.realizations.imported.insert(module.0, ctx.clone());
@@ -1006,13 +1006,13 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 lean_rt::prim! {
     /// `Leap.realizeValueIsolated (action) (env) (opts) (world)`.
-    pub(super) fn isolated[C: Core](rt: H<C>, action: Obj, env: Obj, opts: Obj, _w: Erased) -> Obj {
-        super::super::owned(isolated_in(rt, action.borrow().raw(), env.borrow(), opts.borrow().raw()))
+    pub(super) fn isolated[C: Core](rt: H<C>, action: Obj, env: Obj, opts: Obj<lean_rt::views::Options>, _w: Erased) -> Obj {
+        super::super::owned(isolated_in(rt, action.borrow().raw(), env.borrow(), opts))
     }
 }
 
-/// `realizeValueIsolated` of `action`, `env` and `opts` (borrowed).
-fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: Ref<'_>, opts: O) -> R<u64> {
+/// `realizeValueIsolated` of `action` and `env` (borrowed) in the options `opts`.
+fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: Ref<'_>, opts: Obj<lean_rt::views::Options>) -> R<u64> {
     let env = env.raw();
     let id = scope(crate::elab::lean_meta::boundary::lent(env));
     if id == 0 { return trap("a realization needs a declaration-time environment"); }
@@ -1021,12 +1021,11 @@ fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: Ref<'_>, opts: O) -> 
     let action = owned(rt, unsafe { Ref::from_raw(action) })?;
     let result = isolated_scope(rt, id, false, |rt| {
         let hygiene = rt.elab().m.opts().hygiene;
-        *rt.elab().m.opts_mut() = native_options(rt, opts)?;
+        *rt.elab().m.opts_mut() = native_options(rt, opts.borrow().raw())?;
         rt.elab().m.opts_mut().hygiene = hygiene;
-        inc(opts);
-        super::super::options::with_inherited(rt, opts, |rt| {
-            inc(action.borrow().raw()); inc(env); inc(opts);
-            let result = rt.apply(action.borrow().raw(), &[env, opts, bx(0)])?;
+        super::super::options::with_inherited(rt, opts.clone(), |rt| {
+            inc(action.borrow().raw()); inc(env);
+            let result = rt.apply(action.borrow().raw(), &[env, opts.clone().into_raw(), bx(0)])?;
             let result_owned = owned(rt, unsafe { Ref::from_raw(result) });
             dec(result);
             result_owned.map(|x| x.into_raw() as u64)

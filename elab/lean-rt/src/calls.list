@@ -454,6 +454,11 @@ _private.Lean.ImportingFlag.0.Lean.runInitializersRef as run_initializers_ref
 Task.get as task_get
 Lean.Kernel.Environment.find? as kernel_environment_find
 Lean.Environment.find? as environment_find
+Leap.importOptions as import_options
+Leap.installModulePackage as install_module_package
+Leap.moduleOptions as module_options
+IO.userError as io_user_error
+Leap.FrameSpec.coreContext as frame_spec_core_context
 Lean.Elab.PartialFixpoint.eqnInfoExt as partial_fixpoint_eqn_info_ext
 Lean.attributeExtension as attribute_extension
 Lean.Name.instBEq as name_inst_beq

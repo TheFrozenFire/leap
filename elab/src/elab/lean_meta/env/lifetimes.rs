@@ -172,7 +172,7 @@ pub(in crate::elab::lean_meta) fn warm_parser_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let module = rt.elab().module;
     let env = environment(rt, module)?;
     let opts = super::super::options::header(rt)?;
-    let ctx = State(mk(0, &[env.into_object(), opts], 0));
+    let ctx = State(mk(0, &[env.into_object(), opts.into_raw()], 0));
     let table = image_entry_table(rt, PARSER_EXTENSION)?;
     let state = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(empty_array_literal))

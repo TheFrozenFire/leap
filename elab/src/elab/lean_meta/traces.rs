@@ -6,7 +6,7 @@ use crate::syntax::Syntax;
 
 pub(super) fn begin_profile<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<()> {
     // SAFETY: the header's `Options`, owned.
-    let opts = unsafe { Obj::from_raw(options::header(rt)?).cast() };
+    let opts = options::header(rt)?;
     let out = lean_rt::calls::begin_frontend_profile(rt, opts, lean_rt::typed::Erased)?;
     io_value(rt, out, "start the frontend profile").map(drop)
 }
