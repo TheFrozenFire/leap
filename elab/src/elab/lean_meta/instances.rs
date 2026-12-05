@@ -21,7 +21,7 @@ fn added_names(top: Ref<'_, PhmNode<Any, Any>>, below: Ref<'_, PhmNode<Any, Any>
 fn top_instances<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Option<Obj<PhmNode<Any, Any>>>> {
     let extension = calls::instance_extension(rt)?;
     let persistent = extension.borrow().ext().erase().downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(lean_rt::interp::Trap)?;
-    let mode = persistent.to_env_extension().field(2);
+    let mode = persistent.to_env_extension().async_mode();
     let state = calls::pext_get_state(rt, Obj::scalar(0), persistent, env.to_owned(), mode, Obj::<lean::Name>::anonymous_impl())?;
     let stack = state.borrow().field(0);
     if stack.is_scalar() { return Ok(None); }

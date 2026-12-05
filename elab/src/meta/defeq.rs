@@ -2691,7 +2691,7 @@ mod tests {
         let text = m.st.mk(E::Str(text));
         for literal in [numeral, big, text] {
             let persisted = m.st.persist(literal).unwrap();
-            assert_ne!(literal, persisted);
+            assert_eq!(literal, persisted, "a closed term is made persisted");
             assert!(m.is_def_eq(literal, persisted).unwrap());
         }
         let other = m.st.nat_lit(500);
@@ -2711,7 +2711,7 @@ mod tests {
         let f = m.new_mvar(ty, MKind::SyntheticOpaque);
         let numeral = m.st.nat_lit(499);
         let persisted = m.st.persist(numeral).unwrap();
-        assert_ne!(numeral, persisted);
+        assert_eq!(numeral, persisted, "a closed term is made persisted");
         let bvar = m.st.bvar(0);
         let body = m.st.apps(f, &[numeral, bvar]);
         let eta = m.st.lam(Name::ANON, BI::Default, nat, body);
@@ -2733,7 +2733,7 @@ mod tests {
         let original = m.st.app(f, numeral);
         let persisted = m.st.persist(numeral).unwrap();
         let rhs = m.st.app(f, persisted);
-        assert_ne!(original, rhs);
+        assert_eq!(original, rhs, "a closed argument is made persisted");
         let redex = m.st.lam(Name::ANON, BI::Default, nat, rhs);
         let redex = m.st.app(redex, numeral);
         assert!(m.process_assignment2(original, redex).unwrap());

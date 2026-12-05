@@ -786,7 +786,7 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
     };
     if rt.elab().m.take_rec_depth_exceeded() {
         leave(rt, old, &[])?;
-        return ex_result(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+        return ex_result(rt, crate::meta::Ex::Error(crate::meta::ErrMsg::runtime(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE.into())));
     }
     leave(rt, old, &[r])?;
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
@@ -2060,6 +2060,18 @@ pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<
 pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj> {
     use crate::meta::Ex;
     Ok(match e {
+        Ex::Error(msg) if msg.runtime_limit().is_some() => {
+            // Lean's `throwMaxRecDepthAt` and `throwMaxHeartbeat`: the message tagged with the limit, which
+            // `Exception.isRuntime` reads, so that only `tryCatchRuntimeEx` catches the exception.
+            let limit = msg.runtime_limit().expect("a runtime limit");
+            let text = super::messages::error_text(rt, &msg).to_owned();
+            let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
+            let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
+            // `MessageData.ofFormat (.text text)`.
+            let data = lean_rt::calls::instance_note_of_string(rt, Obj::string_of(&text))?;
+            let data = Obj::<lean::MessageData>::tagged(Obj::<lean::Name>::of_str(limit.tag()), data);
+            Obj::ctor(0, [reference.erase(), data.erase()], 0)
+        }
         Ex::Error(msg) => match observed_structure(rt, &msg)? {
             None => {
                 // A plain error at the reference it has.
