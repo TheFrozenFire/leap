@@ -1,4 +1,5 @@
 import Layered.Check.FlushFrames
+import Layered.Check.IntoDecl
 
 /-!
 # Declaration submission
@@ -18,6 +19,24 @@ open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
 
 namespace Layered.Check
+
+theorem InputOuterEq.vtf {a b : parse.Input} (o : InputOuterEq a b) :
+    a.views = b.views ∧ a.transaction = b.transaction ∧ a.transaction_failed = b.transaction_failed :=
+  ⟨o.2.2.2.2.1, o.2.2.2.2.2.1, o.2.2.2.2.2.2.1⟩
+
+/-- The outer fields and the cached context and generations agree. -/
+def InputOuterCtxEq (a b : parse.Input) : Prop :=
+  InputOuterEq a b ∧ a.context = b.context ∧ a.generations = b.generations
+
+theorem InputOuterCtxEq.refl (a : parse.Input) : InputOuterCtxEq a a := ⟨InputOuterEq.refl a, rfl, rfl⟩
+
+theorem InputOuterCtxEq.trans {a b c : parse.Input} (h1 : InputOuterCtxEq a b) (h2 : InputOuterCtxEq b c) :
+    InputOuterCtxEq a c :=
+  ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
+
+theorem InputInstallCoreEq.vtf {a b : parse.Input} (h : InputInstallCoreEq a b) :
+    a.views = b.views ∧ a.transaction = b.transaction ∧ a.transaction_failed = b.transaction_failed :=
+  h.2.2.2.2.2.2.vtf
 
 /-! ### 4. Declaration Submission (`parse.Input.install`, `finish_package`, `declare_ok_dispatch`, Quotients & Inductives) -/
 
@@ -516,7 +535,9 @@ theorem input_install_views_frame
                 have hCore20 : InputInstallCoreEq self2 inp := hCore2.trans hCore1
                 cases unint with
                 | true =>
-                  simp only [↓reduceIte] at h
+                  simp only [↓reduceIte, lift, bind_ok] at h
+                  obtain ⟨⟨ctx3, self3⟩, hctx3, h⟩ := bind_eq_ok h
+                  have hF3 := (input_context_frame hctx3).2.2.2.2.1.vtf
                   obtain ⟨⟨r2, e4⟩, _, h⟩ := bind_eq_ok h
                   cases r2 with
                   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -525,10 +546,10 @@ theorem input_install_views_frame
                     cases r3 with
                     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                     | Ok _ =>
-                      obtain ⟨_, _, h⟩ := bind_eq_ok h
+                      simp only [Aeneas.Std.uncurry_apply_pair] at h
                       have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                       rw [← hinp']
-                      exact ⟨hCore20.2.2.2.2.2.2.2.2.1, hCore20.2.2.2.2.2.2.2.2.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.1⟩
+                      exact ⟨hF3.1.trans hCore20.vtf.1, hF3.2.1.trans hCore20.vtf.2.1, hF3.2.2.trans hCore20.vtf.2.2⟩
                 | false =>
                   simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
                   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -548,9 +569,9 @@ theorem input_install_views_frame
                       rw [hds] at h; simp only [↓reduceIte] at h
                       have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                       rw [← hinp']
-                      exact ⟨hF3.1.trans hCore20.2.2.2.2.2.2.2.2.1,
-                        hF3.2.1.trans hCore20.2.2.2.2.2.2.2.2.2.1,
-                        hF3.2.2.trans hCore20.2.2.2.2.2.2.2.2.2.2.1⟩
+                      exact ⟨hF3.1.trans hCore20.vtf.1,
+                        hF3.2.1.trans hCore20.vtf.2.1,
+                        hF3.2.2.trans hCore20.vtf.2.2⟩
                     | false =>
                       rw [hds] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
                       split at h
@@ -562,14 +583,14 @@ theorem input_install_views_frame
                           have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                           rw [← hinp']
                           obtain ⟨_, _, hv4, ht4, htf4, _⟩ := submit_ok hMapErr1 hsub
-                          exact ⟨hv4.trans (hF3.1.trans hCore20.2.2.2.2.2.2.2.2.1),
-                            ht4.trans (hF3.2.1.trans hCore20.2.2.2.2.2.2.2.2.2.1),
-                            htf4.trans (hF3.2.2.trans hCore20.2.2.2.2.2.2.2.2.2.2.1)⟩
+                          exact ⟨hv4.trans (hF3.1.trans hCore20.vtf.1),
+                            ht4.trans (hF3.2.1.trans hCore20.vtf.2.1),
+                            htf4.trans (hF3.2.2.trans hCore20.vtf.2.2)⟩
                       · have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                         rw [← hinp']
-                        exact ⟨hF3.1.trans hCore20.2.2.2.2.2.2.2.2.1,
-                          hF3.2.1.trans hCore20.2.2.2.2.2.2.2.2.2.1,
-                          hF3.2.2.trans hCore20.2.2.2.2.2.2.2.2.2.2.1⟩
+                        exact ⟨hF3.1.trans hCore20.vtf.1,
+                          hF3.2.1.trans hCore20.vtf.2.1,
+                          hF3.2.2.trans hCore20.vtf.2.2⟩
 
 /-- **Full specification of `parse.Input.install` for safe constant declarations**
 (`Axiom`, `Definition`, `Theorem`/`Opaque` with `d.unsafe_ = false ∧ d.partial = false`):
@@ -703,7 +724,7 @@ theorem input_install_safe_ok
                 obtain ⟨⟨r2, self1'⟩, hd2, hs2⟩ := bind_eq_ok hs2
                 change (match r2 with | core.result.Result.Ok _ => _ | core.result.Result.Err _ => _) = _ at hs2
                 have hC1' : InputInstallCoreEq self1' inp :=
-                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
+                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
                 cases r2 with
                 | Err e => dsimp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
                 | Ok _ =>
@@ -817,14 +838,14 @@ theorem input_install_safe_ok
                   obtain ⟨vJobs, hvJobs, hAfter1⟩ := bind_eq_ok hAfter1
                   let d1 : env.Decl := { d with kind := d.kind, identity := idOpt }
                   have hE2 : EnvOK self2.t self2.env self2.context rows := by
-                    rw [hCore20.1, hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hE
+                    rw [hCore20.1, hCore20.2.1, hCore20.2.2.2.2.1]; exact hE
                   have hnt2 : NameTablesOK self2.env := by rw [hCore20.2.1]; exact hnt
-                  have hlive2 : self2.context.live = false := by rw [hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hlive
+                  have hlive2 : self2.context.live = false := by rw [hCore20.2.2.2.2.1]; exact hlive
                   have hknOK2 : KnownOK self2.env self2.context self2.context.known := by
-                    rw [hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hknOK
+                    rw [hCore20.2.1, hCore20.2.2.2.2.1]; exact hknOK
                   have hNoLoc2 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
                       U32.Insts.Leap_kernelStorageStableHash self2.views.«local» = Result.ok 0#usize := by
-                    rw [hCore20.2.2.2.2.2.2.2.2.1]; exact hNoLoc
+                    rw [hCore20.vtf.1]; exact hNoLoc
                   obtain ⟨ht3, he3, hchk3, hjb3, hpd3, hpb3, hst3, hvw3, htr3, htf3,
                     hctxEq3, hlive3, hgenStep3, hknOK3, hknNew3, hE3⟩ :=
                     views_context_ok (self := { self2 with dep_graph := dg }) hnt2 hE2 hlive2 hknOK2 hNoLoc2 hctx3
@@ -884,13 +905,13 @@ theorem input_install_safe_ok
                   have hvJobsVal : vJobs.val = inp.jobs.val ++
                       [{ decl := d1, value := value2, «theorem» := thm, limits := lim, context := inpMid.context }] := by
                     dsimp only [inpMid]
-                    rw [Layered.Nbe.vec_push hvJobs, hjb3, hCore20.2.2.2.2.1, hctxEq3]
+                    rw [Layered.Nbe.vec_push hvJobs, hjb3, hCore20.2.2.2.2.2.2.1, hctxEq3]
                   refine ⟨hNone3, hTyClosed, hValClosed, d1, inpMid, lim,
                     rfl, rfl, rfl, rfl, hSafe.1, hSafe.2,
                     ht3.trans hCore20.1, hchk3.trans hCore20.2.2.1,
-                    hpd3.trans hCore20.2.2.2.2.2.1, hpb3.trans hCore20.2.2.2.2.2.2.1,
-                    hst3.trans hCore20.2.2.2.2.2.2.2.1, hvw3.trans hCore20.2.2.2.2.2.2.2.2.1,
-                    htr3.trans hCore20.2.2.2.2.2.2.2.2.2.1, htf3.trans hCore20.2.2.2.2.2.2.2.2.2.2.1,
+                    hpd3.trans hCore20.2.2.2.2.2.2.2.1, hpb3.trans hCore20.2.2.2.2.2.2.2.2.1,
+                    hst3.trans hCore20.2.2.2.2.2.2.2.2.2.1, hvw3.trans hCore20.vtf.1,
+                    htr3.trans hCore20.vtf.2.1, htf3.trans hCore20.vtf.2.2,
                     hDef3.trans hCore20.2.2.2.1,
                     he4N.trans (congrArg env.Environment.names (he3.trans hCore20.2.1)),
                     he4NM.trans (congrArg env.Environment.name_map (he3.trans hCore20.2.1)),
@@ -900,8 +921,8 @@ theorem input_install_safe_ok
                     by
                       dsimp only [inpMid]
                       rcases hgenStep3 with ⟨hc3, hg3⟩ | ⟨hlt3, hcg3, hres3, heag3, hand3⟩
-                      · exact Or.inl ⟨hc3.trans hCore20.2.2.2.2.2.2.2.2.2.2.2.1, hg3.trans hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1⟩
-                      · refine Or.inr ⟨by rw [← hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hlt3, hcg3, fun text n hres => ?_, ?_, ?_⟩
+                      · exact Or.inl ⟨hc3.trans hCore20.2.2.2.2.1, hg3.trans hCore20.2.2.2.2.2.1⟩
+                      · refine Or.inr ⟨by rw [← hCore20.2.2.2.2.2.1]; exact hlt3, hcg3, fun text n hres => ?_, ?_, ?_⟩
                         · unfold nameGet
                           rw [he4NM]
                           apply hres3 text n
@@ -948,7 +969,7 @@ theorem DepKeep.trans {a b c : parse.Input} (h1 : DepKeep a b) (h2 : DepKeep b c
 private theorem display_outer_tables (inp : parse.Input) :
     ∀ (n : U32) (res : U32 × parse.Input),
       parse.views.Input.display inp n = Result.ok res →
-      InputOuterEq res.2 inp ∧ DepKeep res.2 inp ∧ (NameTablesOK inp.env → NameTablesOK res.2.env) := by
+      InputOuterCtxEq res.2 inp ∧ DepKeep res.2 inp ∧ (NameTablesOK inp.env → NameTablesOK res.2.env) := by
   partial_induct parse.views.Input.display
   intro loop ih n res h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -956,14 +977,14 @@ private theorem display_outer_tables (inp : parse.Input) :
   cases o1 with
   | some _ =>
     cases Result.ok_injective h
-    exact ⟨InputOuterEq.refl _, DepKeep.refl _, id⟩
+    exact ⟨InputOuterCtxEq.refl _, DepKeep.refl _, id⟩
   | none =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨nk1, _, h⟩ := bind_eq_ok h
     cases nk1 with
     | Root =>
       cases Result.ok_injective h
-      exact ⟨InputOuterEq.refl _, DepKeep.refl _, id⟩
+      exact ⟨InputOuterCtxEq.refl _, DepKeep.refl _, id⟩
     | Str pre s =>
       obtain ⟨⟨p, self1⟩, hrec, h⟩ := bind_eq_ok h
       obtain ⟨hO1, hD1, hnt1⟩ := ih pre (p, self1) hrec
@@ -993,7 +1014,7 @@ private theorem display_outer_tables (inp : parse.Input) :
 
 private theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
     (h : parse.views.Input.display_name inp n = Result.ok (d, inp')) :
-    InputOuterEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
+    InputOuterCtxEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
   unfold parse.views.Input.display_name at h
   obtain ⟨i, _, h⟩ := bind_eq_ok h
   by_cases hi : i = 0#usize
@@ -1002,7 +1023,7 @@ private theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
     by_cases hi1 : i1 = 0#usize
     · rw [ite_eq_left_of_eq_true _ _ (eq_true hi1)] at h
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨InputOuterEq.refl _, DepKeep.refl _, id⟩
+      exact ⟨InputOuterCtxEq.refl _, DepKeep.refl _, id⟩
     · rw [ite_eq_right_of_eq_false _ _ (eq_false hi1)] at h
       exact display_outer_tables inp n (d, inp') h
   · rw [ite_eq_right_of_eq_false _ _ (eq_false hi)] at h
@@ -1010,7 +1031,7 @@ private theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
 
 private theorem quotient_prerequisite_outer_tables {inp inp' : parse.Input} {text : Str} {n : U32}
     (h : quotient.prerequisite inp text = Result.ok (n, inp')) :
-    InputOuterEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
+    InputOuterCtxEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
   unfold quotient.prerequisite at h
   obtain ⟨⟨n0, e⟩, he, h⟩ := bind_eq_ok h
   obtain ⟨b, _, h⟩ := bind_eq_ok h
@@ -1019,15 +1040,15 @@ private theorem quotient_prerequisite_outer_tables {inp inp' : parse.Input} {tex
     rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
     obtain ⟨n1, _, h⟩ := bind_eq_ok h
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨InputOuterEq.refl _, DepKeep.refl _, fun hnt => env_name_tables hnt he⟩
+    exact ⟨InputOuterCtxEq.refl _, DepKeep.refl _, fun hnt => env_name_tables hnt he⟩
   | false =>
     rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨InputOuterEq.refl _, DepKeep.refl _, fun hnt => env_name_tables hnt he⟩
+    exact ⟨InputOuterCtxEq.refl _, DepKeep.refl _, fun hnt => env_name_tables hnt he⟩
 
 theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {kind : Str}
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
-    InputOuterEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
+    InputOuterCtxEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
   have hInsNT : ∀ {e1 e2 : env.Environment} {d0 : env.Decl},
       env.Environment.insert e1 d0 = Result.ok (.Ok (), e2) →
       NameTablesOK e1 → NameTablesOK e2 := by
@@ -1064,12 +1085,12 @@ theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {k
     | inl expected =>
       obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨input1, display⟩, hdisp, h⟩ := bind_eq_ok h
-      have hDispOT : InputOuterEq input1 inp ∧ DepKeep input1 inp ∧ (NameTablesOK inp.env → NameTablesOK input1.env) := by
+      have hDispOT : InputOuterCtxEq input1 inp ∧ DepKeep input1 inp ∧ (NameTablesOK inp.env → NameTablesOK input1.env) := by
         cases bRoot with
         | false =>
           rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hdisp
           obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hdisp)
-          exact ⟨InputOuterEq.refl _, DepKeep.refl _, id⟩
+          exact ⟨InputOuterCtxEq.refl _, DepKeep.refl _, id⟩
         | true =>
           rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hdisp
           obtain ⟨⟨d1, inp2⟩, hdn, hdisp⟩ := bind_eq_ok hdisp
@@ -1275,7 +1296,6 @@ theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {k
                                                     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                                                     | Ok _ =>
                                                       obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
                                                       obtain ⟨_, _, h⟩ := bind_eq_ok h
                                                       obtain ⟨_, _, h⟩ := bind_eq_ok h
                                                       obtain ⟨⟨r6, _⟩, _, h⟩ := bind_eq_ok h
@@ -1289,7 +1309,7 @@ theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {k
                                                         | Ok _ =>
                                                           obtain ⟨⟨r8, e4⟩, hins, h⟩ := bind_eq_ok h
                                                           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                                                          have hOut : InputOuterEq input5 inp :=
+                                                          have hOut : InputOuterCtxEq input5 inp :=
                                                             hPr3O.trans (hPr2O.trans (hPr1O.trans hDispOT.1))
                                                           refine ⟨hOut, hPr3D.trans (hPr2D.trans (hPr1D.trans hDispOT.2.1)), fun hnt => ?_⟩
                                                           exact hInsNT hins (hPr3NT (hPr2NT (hPr1NT (hDispOT.2.2 hnt))))
@@ -1311,7 +1331,7 @@ private theorem check_string_literals_loop_outer_eq (i : parse.Input) :
   intro loop ih ret seen s h
   unwind h
   all_goals first
-    | (cases Result.ok_injective h; first | exact InputOuterEq.refl _ | exact (string_literal_support_install_core ‹_›).2.2.2.2)
+    | (cases Result.ok_injective h; first | exact InputOuterEq.refl _ | exact (string_literal_support_install_core ‹_›).2.2.2.2.2.2)
     | exact ih _ _ _ h
 
 private theorem check_string_literals_outer_eq {inp inp' : parse.Input} {e : U32}
@@ -2715,11 +2735,10 @@ theorem declare_inner_views_frame
         | Ok _ =>
           obtain ⟨⟨res1, inp0⟩, hqd, hfp⟩ := bind_eq_ok h
           obtain ⟨rfl, _, _, _, _, _, _, hvw, htr, htf, _, _, _⟩ := finish_package_ok hfp
-          have hO := (quotient_declare_outer_tables hqd).1
-          exact ⟨hvw.trans hO.2.2.2.2.1, htr.trans hO.2.2.2.2.2.1, htf.trans hO.2.2.2.2.2.2.1⟩
+          have hO := (quotient_declare_outer_tables hqd).1.1.vtf
+          exact ⟨hvw.trans hO.1, htr.trans hO.2.1, htf.trans hO.2.2⟩
       | MutualDefinitions defs safety =>
-        have hO := mutual_definition_block_outer_eq h
-        exact ⟨hO.2.2.2.2.1, hO.2.2.2.2.2.1, hO.2.2.2.2.2.2.1⟩
+        exact (mutual_definition_block_outer_eq h).1.vtf
 
 /-- **Exact Rust-faithful case analysis of `declaration.Input.declare` (`R1` fixed — ZERO `hNoMod'`):**
 takes ONLY `(hNoMod : inp.views.current = none)` (plus `hMapErr1` for the auto-submit path in
@@ -2827,7 +2846,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) decl.ty ty₂ →
               (L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
   obtain ⟨_, htEq, hevEq, hjb, hpd, hpb, hst, hvw, htr, htf1, hctx, hgenEq, hMap, hKey, hstOut, _⟩ := finish_package_ok hfp
-  obtain ⟨hO, -, hnt1Of⟩ := quotient_declare_outer_tables hqd
+  obtain ⟨⟨hO, hOc, hOg⟩, -, hnt1Of⟩ := quotient_declare_outer_tables hqd
   have hnt' : NameTablesOK inp'.env := by rw [hevEq]; exact hnt1Of hnt
   have hStrOk : ∃ x, StdModel.strOfString s = Result.ok x := ⟨kindStr, hStrEq⟩
   have hELive : EnvOK inp.t inp.env synthetic.Context.LIVE rows := envOK_live_of_nameTablesOK hE hnt
@@ -2836,7 +2855,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
     huns, hpart, hE1, hnone, hN3, hNM3, hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
     hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, hPost⟩ :=
     quotient_declare_metalean_sound hok hlw hinst hELive hdk hStrOk hroot hqd
-  have hCtxEq : inp'.context = inp.context := hctx.trans hO.2.2.2.2.2.2.2.1
+  have hCtxEq : inp'.context = inp.context := hctx.trans hOc
   have hExtNames : ArenaExtends inp.env.names inp'.env.names := by
     rw [hevEq, hN3]; exact (hNK3 hE.namesWF).2
   have hDeadRes : ∀ (t0 : term.Terms) (hEL : EnvOK t0 inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl))),
@@ -2856,7 +2875,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
     hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, htEq, hevEq,
     hjb.trans hO.1, hpd.trans hO.2.1, hpb.trans hO.2.2.1, hst.trans hO.2.2.2.1,
     hvw.trans hO.2.2.2.2.1, htr.trans hO.2.2.2.2.2.1, htf1.trans (hO.2.2.2.2.2.2.1.trans htf), hCtxEq,
-    hgenEq.trans hO.2.2.2.2.2.2.2.2.1, hCheckEq, hMap.trans (congrArg nbe.Store.native hCheckEq),
+    hgenEq.trans hOg, hCheckEq, hMap.trans (congrArg nbe.Store.native hCheckEq),
     hKey.trans (congrArg nbe.Store.verdict_known hCheckEq), hstOut, ?_⟩
   intro g W hgkmW hauthW
   obtain ⟨⟨hE1', hok1', hlw1', hinst1', hxN', hxL', hxLc'⟩, hMeta⟩ :=
@@ -2982,7 +3001,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
         | Ok _ =>
           obtain ⟨⟨_, inp0⟩, hqd, hfp⟩ := bind_eq_ok hdi
           obtain ⟨rfl, _, _, _, _, _, _, hvw, _, htf, _, _, _⟩ := finish_package_ok hfp
-          have hO := (quotient_declare_outer_tables hqd).1
+          have hO := (quotient_declare_outer_tables hqd).1.1
           exact ⟨by rw [hvw, hO.2.2.2.2.1]; exact hNoMod, htf.trans hO.2.2.2.2.2.2.1⟩
   obtain ⟨_, htfOut, _, hCases⟩ := declare_ok_dispatch_with hIF h
   rcases hCases with ⟨hid, _⟩ | ⟨_, kindStr, s, decl, inp1, hks, hs, hsig, hqd, hfp⟩
@@ -2994,7 +3013,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       exact strOfString_stringOfStr hs
     have htf0 : inp.transaction_failed = false := by
       obtain ⟨_, _, _, _, _, _, _, _, _, htf1, _⟩ := finish_package_ok hfp
-      rw [← (quotient_declare_outer_tables hqd).1.2.2.2.2.2.2.1, ← htf1]; exact htfOut
+      rw [← (quotient_declare_outer_tables hqd).1.1.2.2.2.2.2.2.1, ← htf1]; exact htfOut
     obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6, hrest⟩ :=
       quotient_package_entry_sound hok hlw hinst hnt hE hlive hroot htf0 hdk hStrEq hqd hfp
     exact ⟨kindStr, s, decl, inp1, quot, mk, eq, u, v, eA, eB, e3, ck6, hks, hStrEq, hsig, hdk, hnd, hqd, hfp, hrest⟩

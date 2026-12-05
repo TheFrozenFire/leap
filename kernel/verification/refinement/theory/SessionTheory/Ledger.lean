@@ -83,14 +83,14 @@ theorem catOK_step {W₀ W₁ : TWorld} {h : Cut H} {q : RecordView H} {ext : W�
         rw [hseed, head_position_map]
         split
         · rename_i hpos
-          rw [if_pos hpos] at h₀
+          rw [ite_eq_left hpos] at h₀
           cases hd : W₁.indDecor (η₀.map ext.sigs) with
           | none => rfl
           | some d₁ =>
             obtain ⟨d₀, hd₀, -⟩ := hc η₀ d₁ hd
             rw [h₀] at hd₀; cases hd₀
         · rename_i hpos
-          rw [if_neg hpos] at h₀
+          rw [ite_eq_right hpos] at h₀
           obtain ⟨⟨d, hd⟩, hind, hctor, hrec⟩ := h₀
           refine ⟨⟨_, hB.2.2.2.2.2.2 η₀ d hd⟩, fun s => ?_, fun s c => ?_, fun s => ?_⟩
           · obtain ⟨o, ho⟩ := hind s; exact ⟨o, hB.2.2.2.1 o _ ho⟩
