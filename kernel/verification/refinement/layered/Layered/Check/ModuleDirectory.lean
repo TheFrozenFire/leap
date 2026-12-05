@@ -1,4 +1,5 @@
-import Layered.Check.ModuleManifest
+import Layered.Check.ModuleBinds
+import Layered.Check.ModuleTableDecode
 
 /-! # Directory block headers at their wire cursors -/
 
@@ -473,5 +474,44 @@ theorem directory_reads {r tail : parse.artifact.wire.Reader} {imported : Slice 
       have zero : (0#usize).val = 0 := rfl
       simp only [reads, zero, Nat.sub_zero] at readBlocks
       exact ⟨blocks, by simp [reads, readVec, Bind.bind, StateT.bind, counted, readBlocks]⟩
+
+/-- Through the declaration directory, the independent decoder reads exactly
+the prefix consumed by a successful acquisition. -/
+theorem ReaderBinds.directory_prefix {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag) :
+    ∃ (manifest : Manifest) (names : List NameRec) (levels : List LevelRec) (blocks : List DirBlock),
+      manifest.tag = provenanceView tag ∧
+      reads (do
+        let hd ← readManifestPrefix
+        let sparse ← readVec 36 readDependency
+        let names ← readVec 1 readName
+        let levels ← readVec 1 readLevel
+        let blocks ← readVec 37 (readDirBlock hd.tag)
+        pure ({ hd with sparse }, names, levels, blocks))
+        (bytes.val.map fun b => UInt8.ofNat b.val) (manifest, names, levels, blocks)
+        (remainingBytes call.replay.dirTail) := by
+  obtain ⟨manifest, _, manifestRead, _, _, provenance, _⟩ := call.manifest_fields
+  obtain ⟨names, levels, _, namesRead, levelsRead⟩ := read_tables_decoded call.replay.readTables
+  obtain ⟨blocks, directoryRead⟩ := directory_reads call.replay.readDirectory
+  refine ⟨manifest, names, levels, blocks, provenance, ?_⟩
+  simp only [reads] at manifestRead namesRead levelsRead directoryRead ⊢
+  let metadata : Leap.EndStatement.ModuleWire.Field Manifest := do
+    let hd ← readManifestPrefix
+    let sparse ← readVec 36 readDependency
+    pure { hd with sparse }
+  let suffix : Manifest → Leap.EndStatement.ModuleWire.Field (Manifest × List NameRec × List LevelRec × List DirBlock) :=
+    fun hd => do
+      let names ← readVec 1 readName
+      let levels ← readVec 1 readLevel
+      let blocks ← readVec 37 (readDirBlock hd.tag)
+      pure (hd, names, levels, blocks)
+  have joined :
+      (metadata >>= suffix) (bytes.val.map fun b => UInt8.ofNat b.val) =
+        some ((manifest, names, levels, blocks), remainingBytes call.replay.dirTail) := by
+    simp only [Bind.bind, StateT.bind, show metadata _ = _ from manifestRead, Option.bind_some,
+      suffix, namesRead, levelsRead, provenance, directoryRead, Pure.pure, StateT.pure]
+  exact joined
 
 end Layered.Check.ModuleCodec
