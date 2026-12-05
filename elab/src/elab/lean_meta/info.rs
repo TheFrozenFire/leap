@@ -153,8 +153,7 @@ fn some(x: O) -> O {
 
 /// The Lean trees `ts`, as an array.
 pub(super) fn tree_array(ts: &[LeanTree]) -> Obj<lean_rt::view::Array<lean_rt::views::InfoTree>> {
-    // SAFETY: each a Lean `InfoTree` that `ts` holds.
-    Obj::array_of(ts.iter().map(|t| unsafe { Ref::from_raw(t.0).cast::<lean_rt::views::InfoTree>() }.to_owned()).collect::<Vec<_>>().into_iter())
+    Obj::array_of(ts.iter().map(|t| t.0.clone()))
 }
 
 /// Call a helper with owned arguments, releasing those its declaration borrows.
@@ -1282,8 +1281,7 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             Ok(lean_rt::calls::info_hole(rt, made(m))?.into_raw())
         }
         Tree::Lean(t) => {
-            // SAFETY: a Lean `InfoTree` the native tree holds.
-            let t = unsafe { Ref::from_raw(t.0).cast::<lean_rt::views::InfoTree>() }.to_owned();
+            let t = t.0.clone();
             if rt.host.info_conv.as_ref().is_some_and(|c| c.live) {
                 return Ok(t.into_raw());
             }
@@ -1294,10 +1292,7 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             })?;
             Ok(frozen.into_raw())
         }
-        Tree::Frozen(t) => {
-            inc(t.0);
-            Ok(t.0)
-        }
+        Tree::Frozen(t) => Ok(t.0.clone().into_raw()),
     }
 }
 
@@ -1385,7 +1380,7 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) 
         let a = lean_rt::calls::substitute_info_trees(rt, ts, ids.borrow(), vals.borrow())?;
         out = a.borrow().iter().map(|t| t.to_owned().into_raw()).collect();
     }
-    Ok(out.into_iter().map(LeanTree).collect())
+    Ok(out.into_iter().map(|t| LeanTree(made::<lean_rt::views::InfoTree>(t))).collect())
 }
 
 /// Hand the trees the native elaborator recorded for a command Lean code had it elaborate to the command state
@@ -1397,7 +1392,7 @@ pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tre
 
 /// The trees of a Lean `Array InfoTree` (borrowed).
 pub(super) fn lean_trees(a: Ref<'_, lean_rt::view::Array<lean_rt::views::InfoTree>>) -> Vec<LeanTree> {
-    a.iter().map(|t| LeanTree(t.to_owned().into_raw())).collect()
+    a.iter().map(|t| LeanTree(t.to_owned())).collect()
 }
 
 /// An object of Lean type `T` the conversion or its context holds, retained.
@@ -1571,7 +1566,7 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
     let trees = cell.with_value(rt, |st| st.to_owned());
     let a = lean_rt::calls::command_info_trees(rt, trees.borrow())?;
     drop(trees);
-    let ts: Vec<Tree> = a.borrow().iter().map(|t| Tree::Lean(LeanTree(t.to_owned().into_raw()))).collect();
+    let ts: Vec<Tree> = a.borrow().iter().map(|t| Tree::Lean(LeanTree(t.to_owned()))).collect();
     if ts.is_empty() {
         return Ok(());
     }

@@ -94,8 +94,14 @@ pub enum Context {
 }
 
 /// A Lean `InfoTree` object Lean code recorded, owned.
-#[derive(Debug)]
-pub struct LeanTree(pub O);
+#[derive(Clone)]
+pub struct LeanTree(pub lean_rt::obj::Obj<lean_rt::views::InfoTree>);
+
+impl std::fmt::Debug for LeanTree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LeanTree({:#x})", self.0.borrow().addr())
+    }
+}
 
 /// The owned Lean values of a scoped command context. Its metavariable context is made with the tree it encloses.
 #[derive(Debug)]
@@ -120,19 +126,6 @@ impl Drop for LeanContext {
         for object in [self.env, self.options, self.namespace, self.opens] {
             dec(object);
         }
-    }
-}
-
-impl Clone for LeanTree {
-    fn clone(&self) -> Self {
-        lean_rt::obj::inc(self.0);
-        LeanTree(self.0)
-    }
-}
-
-impl Drop for LeanTree {
-    fn drop(&mut self) {
-        dec(self.0);
     }
 }
 
