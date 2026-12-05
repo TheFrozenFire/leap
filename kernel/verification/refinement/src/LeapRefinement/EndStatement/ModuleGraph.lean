@@ -271,6 +271,31 @@ def moduleGraph {LaterOp : Type → Type} {b : BuildIdentity} (I : ArtifactInter
     (st : EndHostState) (ev : EndEvent LaterOp) : Prop :=
   moduleGraphWith b I.commit I.importSection st ev
 
+theorem movePair.consumes {α β : Type} {pre post : EndHostState} {i : InputId} {id : TokenId}
+    {ret : core.result.Result β KernelError} {obs : EndHostObs}
+    {run : parse.Input → parse.artifact.ModuleCheckpoint → Result (core.result.Result α KernelError × parse.Input)}
+    {abi : α → β} {publish : α → Nat → Option ProductReturn}
+    (event : movePair pre post i id ret obs run abi publish) :
+    post.pairs id = none ∧ ∀ other ≠ id, post.pairs other = pre.pairs other := by
+  obtain ⟨_, _, raw, _, _, _, _, _, result⟩ := event
+  cases raw <;> obtain ⟨_, rfl⟩ := result <;> refine ⟨by simp [setHostEntry], ?_⟩ <;>
+    intro other unequal <;> simp [setHostEntry, unequal]
+
+theorem moduleGraph_consumes_pair {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {st : EndHostState} {ev : EndEvent LaterOp} {α : Type}
+    {op : ModuleOp α} {id : TokenId} (step : moduleGraph I st ev)
+    (call : ev.call = .moduleOp op) (owned : op.consumedPair = some id) :
+    ev.post.pairs id = none ∧ ∀ other ≠ id, ev.post.pairs other = ev.pre.pairs other := by
+  rcases ev with ⟨_, event, _, _, _, _⟩
+  change event = .moduleOp op at call
+  cases call
+  cases op <;> try cases owned
+  case refl.commitArtifact.refl =>
+    obtain ⟨_, _, _, run⟩ := step
+    exact movePair.consumes run
+  case refl.rollbackArtifact.refl =>
+    exact movePair.consumes step.2
+
 theorem moduleGraph_iff_public {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {rust : PublicArtifactOps b}
     (binding : ArtifactWrapperBinding rust I) (st : EndHostState) (ev : EndEvent LaterOp) :
@@ -314,6 +339,49 @@ def EndEvent.acquisition {LaterOp : Type → Type} (ev : EndEvent LaterOp) : Opt
   match ev.call, ev.ret with
   | .moduleOp (.importArtifact i arg bytes hash), .Ok tag => some ⟨i, arg, bytes, hash, tag⟩
   | _, _ => none
+
+theorem moduleGraph.products {LaterOp : Type → Type} {b : BuildIdentity} {I : ArtifactInterpretation b}
+    {st : EndHostState} {ev : EndEvent LaterOp} (step : moduleGraph I st ev) :
+    ev.post.products = match ev.product with
+      | none => st.products
+      | some value => setHostEntry st.products ev.index (some value) := by
+  obtain ⟨index, call, pre, ret, post, obs⟩ := ev
+  obtain ⟨drop, run⟩ := step
+  have preserved := congrArg EndHostState.products drop
+  change pre.products = st.products at preserved
+  cases call with
+  | session call => exact run.2.2.2.trans preserved
+  | later _ => exact False.elim run
+  | moduleOp op =>
+    cases op <;> dsimp only [moduleGraphWith, mutateAt, beginAt, movePair] at run
+    case newRoot =>
+      obtain ⟨_, _, _, updated⟩ := run
+      exact (congrArg EndHostState.products updated).trans preserved
+    case nameNative =>
+      obtain ⟨_, _, _, _, _, _, updated⟩ := run
+      exact (congrArg EndHostState.products updated).trans preserved
+    case enterRootView =>
+      obtain ⟨_, _, _, _, _, _, _, _, updated⟩ := run
+      exact (congrArg EndHostState.products updated).trans preserved
+    case importArtifact =>
+      obtain ⟨_, _, _, _, _, _, _, _, updated⟩ := run
+      exact (congrArg EndHostState.products updated).trans preserved
+    case beginArtifact =>
+      obtain ⟨_, _, _, _, raw, _, _, _, result⟩ := run
+      cases raw <;> exact (congrArg EndHostState.products result.2).trans preserved
+    case rollbackArtifact =>
+      obtain ⟨_, _, raw, _, _, _, _, _, result⟩ := run
+      cases raw <;> exact (congrArg EndHostState.products result.2).trans preserved
+    case commitArtifact =>
+      obtain ⟨_, _, _, _, raw, _, _, _, _, _, result⟩ := run
+      cases raw with
+      | Err _ =>
+        rw [result.1]
+        exact (congrArg EndHostState.products result.2).trans preserved
+      | Ok _ =>
+        rw [result.1]
+        simp only [EndEvent.product]
+        exact (congrArg EndHostState.products result.2).trans (by rw [preserved])
 
 structure Product {LaterOp : Type → Type} (p : EndPrefix LaterOp) where
   event : Fin p.length

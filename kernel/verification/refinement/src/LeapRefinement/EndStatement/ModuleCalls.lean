@@ -100,6 +100,13 @@ def ArtifactWrapperBinding {b : BuildIdentity} (rust : PublicArtifactOps b)
   rust.importModuleArtifact = I.importSection ∧
   ∀ bytes, I.dictionary.hash I.hasher bytes = .ok (rust.blake3Digest bytes)
 
+theorem ArtifactInterpretation.commit_refused {b : BuildIdentity} {I : ArtifactInterpretation b}
+    {input : parse.Input} {pair : parse.artifact.ModuleCheckpoint} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {error : KernelError}
+    (guard : parse.Input.ensure_publishes input = .ok (.Err error)) :
+    I.commit input pair arg tag = .ok (.Err error, input) := by
+  simp [commit, guard]
+
 theorem ArtifactInterpretation.commit_success_iff {b : BuildIdentity}
     {I : ArtifactInterpretation b} {input after : parse.Input}
     {pair : parse.artifact.ModuleCheckpoint} {arg : parse.artifact.Module}
