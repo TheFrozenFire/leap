@@ -3099,8 +3099,7 @@ mod tests {
     fn store() -> Store {
         let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(Base::default(), Vec::new(), Vec::new(), Vec::new()),
             pool: MapPool::default(), fvar_alias: Default::default() };
-        st.lv.checkpoint();
-        st.ex.set_checkpoint();
+        st.set_checkpoint();
         st
     }
 
@@ -3146,7 +3145,7 @@ mod tests {
         assert_eq!(first_difference(&st, lam, annotated), None);
         assert_eq!(first_difference(&st, annotated, lam), None);
         let persisted = st.persist(annotated).unwrap();
-        assert_ne!(persisted, annotated);
+        assert_eq!(persisted, annotated, "a closed term is made persisted");
         assert_eq!(first_difference(&st, persisted, lam), None);
         let small = st.mk(E::Nat(5));
         let big = st.ex.bignats.intern(num_bigint::BigUint::from(5u32));

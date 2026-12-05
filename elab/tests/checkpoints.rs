@@ -115,7 +115,7 @@ fn ir_decls<T>(project: &Project, module: &str, f: impl Fn(lean_rt::obj::Ref<'_>
 }
 
 fn ir_names(project: &Project, module: &str) -> Vec<String> {
-    ir_decls(project, module, |d| lean_rt::name::name_string(d.field(0).raw()))
+    ir_decls(project, module, |d| d.field(0).downcast::<lean_rt::views::Name>().unwrap().to_string())
 }
 
 /// Lean object `o` written out whole: constructors with their tags, scalar fields and fields, arrays, strings and
