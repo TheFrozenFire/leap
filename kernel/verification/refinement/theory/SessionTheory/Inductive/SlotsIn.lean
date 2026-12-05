@@ -229,6 +229,37 @@ theorem subst {m n : Nat} {σ : Subst (ζ₀.snoc (.inductive ι)) ℓ m n} (hσ
     · simp [Subst.lift]; trivial
     · simp only [Subst.lift_castSucc]; exact (hσ w).rename _
 
+/-- The roles of an expression occur in every substitution instance of it. -/
+theorem of_subst {m n : Nat} {σ : Subst (ζ₀.snoc (.inductive ι)) ℓ m n}
+    {e : Expr (ζ₀.snoc (.inductive ι)) ℓ m} (h : (e.subst σ).SlotsIn P) : e.SlotsIn P := by
+  induction e generalizing n with
+  | var | sort | const => trivial
+  | ind η _ _ _ _ ihps ihis =>
+    cases η with
+    | here => exact ⟨h.1, fun i => ihps i (h.2.1 i), fun i => ihis i (h.2.2 i)⟩
+    | there _ => exact ⟨fun i => ihps i (h.1 i), fun i => ihis i (h.2 i)⟩
+  | ctor η _ _ _ _ _ _ ihps ihf ihr =>
+    cases η with
+    | here => exact ⟨h.1, fun i => ihps i (h.2.1 i), fun i => ihf i (h.2.2.1 i), fun i => ihr i (h.2.2.2 i)⟩
+    | there _ => exact ⟨fun i => ihps i (h.1 i), fun i => ihf i (h.2.1 i), fun i => ihr i (h.2.2 i)⟩
+  | recr η _ _ _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
+    cases η with
+    | here =>
+      exact ⟨h.1, fun i => ihps i (h.2.1 i), fun t => ihms t (h.2.2.1 t),
+        fun t c => ihmins t c (h.2.2.2.1 t c), fun i => ihis i (h.2.2.2.2.1 i), ihmaj h.2.2.2.2.2⟩
+    | there _ =>
+      exact ⟨fun i => ihps i (h.1 i), fun t => ihms t (h.2.1 t),
+        fun t c => ihmins t c (h.2.2.1 t c), fun i => ihis i (h.2.2.2.1 i), ihmaj h.2.2.2.2⟩
+  | quot _ _ _ _ ihα ihr => exact ⟨ihα h.1, ihr h.2⟩
+  | quotMk _ _ _ _ _ ihα ihr iha => exact ⟨ihα h.1, ihr h.2.1, iha h.2.2⟩
+  | quotLift _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    exact ⟨ihα h.1, ihr h.2.1, ihβ h.2.2.1, ihf h.2.2.2.1, ihh h.2.2.2.2.1, iha h.2.2.2.2.2⟩
+  | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
+    exact ⟨ihα h.1, ihr h.2.1, ihβ h.2.2.1, ihf h.2.2.2.1, iha h.2.2.2.2⟩
+  | app _ _ ih₁ ih₂ => exact ⟨ih₁ h.1, ih₂ h.2⟩
+  | lam _ _ ih₁ ih₂ | forallE _ _ ih₁ ih₂ => exact ⟨ih₁ h.1, ih₂ h.2⟩
+  | letE _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁ h.1, ih₂ h.2.1, ih₃ h.2.2⟩
+
 theorem inst {n : Nat} {e : Expr (ζ₀.snoc (.inductive ι)) ℓ (n + 1)} {a : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
     (he : e.SlotsIn P) (ha : a.SlotsIn P) : (e.inst a).SlotsIn P := by
   refine he.subst fun v => ?_
