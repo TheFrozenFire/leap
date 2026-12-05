@@ -117,4 +117,10 @@ theorem InputCore.install_safe (hL : SubmitLaws) {inp out : parse.Input} {d : en
   · exact install_safe_plain hL hc hU hP hR h
   · exact install_safe_recording hL hc hU hP hR h
 
+/-- `a` reaches an output `b` that keeps the core, possibly with more rows. -/
+def CoreReach (b a : parse.Input) : Prop := ∀ rows k, InputCore a rows k → ∃ rows', InputCore b rows' k
+
+theorem CoreReach.apply {a b : parse.Input} {k : Nat} (hr : CoreReach b a) :
+    (∃ rows, InputCore a rows k) → ∃ rows', InputCore b rows' k := fun ⟨rows, hc⟩ => hr rows k hc
+
 end Layered.Session
