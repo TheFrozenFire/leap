@@ -300,7 +300,8 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
         // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
         0 | 8 => {
             let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
-            let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
+            let data = ex.field(1).downcast::<lean::MessageData>().map_err(lean_rt::interp::Trap)?;
+            let data = super::StructuredMessage::thrown(rt, data)?;
             Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
         }
         1 => Ex::Postpone,

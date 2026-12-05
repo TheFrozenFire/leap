@@ -109,7 +109,6 @@ pub struct HostFns {
     phm_empty: u32,
     pexts_ref: u32,
     run_module_inits: u32,
-    messages: messages::Functions,
     scope_ops: u32,
     scoped_exts_ref: u32,
     parser_entries_command: u32,
@@ -151,7 +150,7 @@ pub struct MetaHost<C: Core> {
     ident_raws: Box<[(u32, O)]>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: O,
-    diagnostic_file: env::State,
+    diagnostic_file: Option<Obj<messages::DiagnosticFile>>,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     /// The term primitives' Lean functions, resolved at load.
     term_fns: Option<terms::Fns>,
@@ -1504,7 +1503,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         ident_raws: vec![(0, std::ptr::null_mut()); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         source: { let s = mk_string(""); mark_persistent(s); s },
-        diagnostic_file: env::State(bx(0)),
+        diagnostic_file: None,
         term_fns: None,
         info_epoch: 0,
         info_conv: None,
@@ -1784,7 +1783,7 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
-        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             simp_use_decls: fun(&mut rt, "Leap.simpUseDecls"),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
@@ -1888,8 +1887,8 @@ impl<C: Core> Meta<C> {
             if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
             rt.categories = Some(lean_rt::interp::CategoryProfile::new(crate::instr::raw));
         }
-        rt.host.diagnostic_file = messages::initial_file(&mut rt)
-            .unwrap_or_else(|t| panic!("meta layer: {}", t.0));
+        rt.host.diagnostic_file = Some(messages::initial_file(&mut rt)
+            .unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
         rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt });
         m.rt.install_segv_handler();
@@ -2838,7 +2837,7 @@ fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: O) -> 
     // SAFETY: the file's source text, which the host keeps for the run.
     let source = unsafe { Ref::from_raw(source).cast::<lean_rt::view::Str>() }.to_owned();
     let out = lean_rt::calls::set_file(rt, Obj::string_of(file), source, lean_rt::typed::Erased)?;
-    rt.host.diagnostic_file = env::State(io_value(rt, out, "the source file")?.into_raw());
+    rt.host.diagnostic_file = Some(io_value(rt, out, "the source file")?);
     Ok(())
 }
 
@@ -4597,7 +4596,7 @@ impl<C: Core> Elab<C> {
             return Err("meta layer unavailable".into());
         };
         if let Some(lm) = &msg.lean {
-            return lsp_server::msg_to_interactive_diag(&mut meta.rt, file_map, lm.raw(), has_widgets);
+            return lsp_server::msg_to_interactive_diag(&mut meta.rt, file_map, lm.message().raw(), has_widgets);
         }
         // Materialize a `Lean.Message` for native-only diagnostics (parse errors, kernel refusals, etc.).
         let rt = &mut meta.rt;
@@ -5155,8 +5154,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let result = (|| {
             if let Some(data) = boundary::observed_structure(rt, &msg).map_err(crate::meta::Ex::trap)? {
-                // SAFETY: a structured message's `MessageData`, owned.
-                let lean = unsafe { data.data(rt).map_err(crate::meta::Ex::trap)?.into_obj().cast() };
+                let lean = data.data(rt).map_err(crate::meta::Ex::trap)?;
                 messages::logging(rt, &data, |rt| messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
                     let linter = match linter {
                         Some(n) => Obj::some(syntax::lean_name_owned(&mut rt.host, n)),
@@ -5171,7 +5169,7 @@ impl<C: Core> Elab<C> {
                     let (pos, sev) = (Obj::<lean_rt::view::Nat>::small(start as usize), Obj::<lean_rt::view::Nat>::small(severity as usize));
                     let stop = stop.map_or_else(Obj::none, |p| Obj::some(Obj::<lean_rt::view::Nat>::small(p as usize)));
                     let m = lean_rt::calls::native_text_message(rt, pos.borrow(), stop, sev.borrow(), text, opts.borrow(), lean_rt::typed::Erased)?;
-                    messages::append(rt, m.borrow().raw())
+                    messages::append(rt, m.borrow())
                 })();
                 logged.map_err(crate::meta::Ex::trap)?;
             }
@@ -5203,7 +5201,7 @@ impl<C: Core> Elab<C> {
             let mut m = m.into_mut();
             m.update_data(|data| Obj::<lean_rt::views::MessageData>::tagged(Obj::<lean_rt::views::Name>::of_str(tag_name), data));
             m.set_is_silent(true);
-            messages::append(rt, m.into_obj().borrow().raw())
+            messages::append(rt, m.into_obj().borrow())
         })();
         drop(meta);
         result.map_err(crate::meta::Ex::trap)

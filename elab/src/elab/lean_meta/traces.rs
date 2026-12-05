@@ -202,8 +202,6 @@ fn meta_entry<C: Core>(
     let children = Obj::array_of(children.into_iter().map(env::State::into_obj));
     let class = Obj::<lean_rt::views::Name>::of_str(event.class.name());
     let reference = syntax::to_lean_owned(&mut rt.host, reference);
-    // SAFETY: a structured message's `MessageData`, owned.
-    let data = unsafe { data.into_obj().cast() };
     let (start, stop) = (Obj::<lean_rt::view::Nat>::of_u64(event.start), Obj::<lean_rt::view::Nat>::of_u64(event.stop));
     let outcome = Obj::<lean_rt::view::Nat>::small(event.outcome as usize);
     let entry = lean_rt::calls::native_meta_trace(rt, reference, class, data, outcome.borrow(), start, stop, event.heartbeats, children)?;

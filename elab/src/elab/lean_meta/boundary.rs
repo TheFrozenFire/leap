@@ -1929,8 +1929,7 @@ pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::me
         let message = observed_structure(rt, msg)?.ok_or_else(|| lean_rt::interp::Trap(super::messages::error_text(rt, msg).to_owned()))?;
         data.push(message.data(rt)?);
     }
-    let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
-    let mut args = vec![State(lean_rt::prims::array::mk_array(&data))];
+    let mut args = vec![State(Obj::array_of(data.into_iter()).into_raw())];
     meta_action(rt, "Leap.throwAppAmbiguity", &mut args)
 }
 
@@ -1955,7 +1954,7 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
     use crate::meta::SuggestionReplacement;
     let k = match observed_structure(rt, message)? {
         Some(data) => {
-            let data = data.data(rt)?;
+            let data = State(data.data(rt)?.into_raw());
             meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
         }
         None => {
@@ -2011,7 +2010,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
             None => Obj::scalar(0),
         }))], 0),
         MsgData::Captured(msg) => match observed_structure(rt, msg)? {
-            Some(data) => Obj::ctor(16, [data.data(rt)?.into_obj()], 0),
+            Some(data) => Obj::ctor(16, [data.data(rt)?.erase()], 0),
             None => Obj::ctor(0, [Obj::string(super::messages::error_text(rt, msg))], 0),
         },
         MsgData::Syntax(stx) => Obj::ctor(17, [super::syntax::to_lean_owned(&mut rt.host, stx).erase()], 0),
@@ -2064,7 +2063,7 @@ pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<
                 data.bind(rt, &reference)?;
                 let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 // `Exception.error ref msg`.
-                Obj::ctor(0, [reference.erase(), data.data(rt)?.into_obj()], 0)
+                Obj::ctor(0, [reference.erase(), data.data(rt)?.erase()], 0)
             }
         },
         Ex::AutoBound(n) => {
@@ -2587,7 +2586,7 @@ fn log_unassigned_using_error_infos_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<
         let pending = pending.iter().map(|n| super::registry::mvar_of(rt, n, false)).collect::<R<Vec<_>>>()?;
         let extra = match extra.get() {
             None => None,
-            Some(m) => Some(super::registry::lean_message(rt, m.erase())?),
+            Some(m) => Some(super::registry::lean_message(rt, m)?),
         };
         Ok(rt.elab().log_unassigned_using_error_infos(&pending, extra))
     })?;
