@@ -2279,7 +2279,7 @@ impl ModuleTransaction {
 }
 
 /// Encoded section bytes replayed between checkpoints, rounded up to a module boundary.
-const BOOTSTRAP_REPLAY_BYTES: u64 = 320 << 20;
+const BOOTSTRAP_REPLAY_BYTES: u64 = 224 << 20;
 
 /// Replay the dependency sections in their canonical order and write their kernel image.
 fn write_bootstrap_image(

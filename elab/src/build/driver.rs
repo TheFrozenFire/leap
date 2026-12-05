@@ -589,6 +589,13 @@ fn build_with(
     let mut save_lane_learning = false;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
+        // The parser extension's state for the imports every lane's target starts with, folded once here.
+        if let Some((target, layer)) = crate::elab::lean_meta::parser_prefix(&cx.e, &planned_modules) {
+            let modules = cx.e.m.modules.as_ref().expect("the build's modules");
+            let name = cx.e.m.st.names.display(modules.name(target)).to_string();
+            enter_module(&mut cx, &name);
+            cx.e.lean_meta_warm_parser_prefix(layer);
+        }
         crate::elab::lean_meta::freeze_import_layers();
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, leap_only });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
@@ -596,8 +603,7 @@ fn build_with(
         if zygote.remaining_unpublished() > 1 {
             crate::elab::lean_meta::note_file_mappings();
             zygote.build_image_caches();
-            unsafe extern "C" { fn mi_collect(force: bool); }
-            unsafe { mi_collect(true); }
+            crate::elab::return_freed_memory();
         }
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
@@ -909,8 +915,7 @@ fn build_with(
         cx.e.m.st.ex.release_unused_pages();
         cx.e.m.st.ex.release_file_pages();
         // Module exports own their live allocations; return the completed command's free pages.
-        unsafe extern "C" { fn mi_collect(force: bool); }
-        unsafe { mi_collect(true); }
+        crate::elab::return_freed_memory();
         stages.elaborated(i0, meta0, workers0);
         if recovery.replaying() && !matches!(s, Status::Built { .. }) {
             recovery::remove_outputs(out, m).expect("remove incomplete module outputs");

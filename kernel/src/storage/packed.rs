@@ -215,6 +215,14 @@ impl HashSlots {
     }
 }
 
+#[cfg(test)]
+impl HashSlots {
+    /// The hash index `slots`, held in memory.
+    pub(crate) fn owned(slots: Vec<u64>) -> Self {
+        Self(Data::U64(std::sync::Arc::new(slots)))
+    }
+}
+
 /// A dense `u32` index sharing the immutable image backing (e.g. `DECL_INDEX`).
 #[derive(Clone)]
 pub(crate) struct DenseIndex(Data);
