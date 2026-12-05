@@ -23,7 +23,7 @@ open Leap.SessionTheory Leap.ModuleTheory Metalean Metalean.Checker.Value Layere
 /-- The read pairing of the safe axioms of a source cut `hS` and a file base `h` under a placement and
 relocation, both ways, each pair's type read at its two introducing captures as placed. -/
 structure LedgerReads (C : CaptureData Nat) (place : Placement → Placement) (reloc : Reloc)
-    (hS σ h : ModuleCut Nat) : Prop where
+    (hS h : ModuleCut Nat) : Prop where
   fwd : ∀ a ∈ hS.safeAxioms C, ∃ a' ∈ h.safeAxioms C, a'.occ = place a.occ ∧
     AxiomReadsPlaced C place reloc a a'
   bwd : ∀ a' ∈ h.safeAxioms C, ∃ a ∈ hS.safeAxioms C, a'.occ = place a.occ ∧
@@ -87,7 +87,7 @@ from the read pairing and the presentation's ledger. -/
 theorem ledgerImageEq_of_reads {C : CaptureData Nat} {D : TDiagramM} {σ : ModuleCut Nat}
     {hσ : D.inDom σ} (led : LedgerM C D σ hσ) {W : TWorld} {place : Placement → Placement}
     (m : WMor (D.world σ hσ) W place) {reloc : Reloc} {hS h : ModuleCut Nat}
-    (rowsSP : RowsAgree id hS σ) (reads : LedgerReads C place reloc hS σ h) :
+    (rowsSP : RowsAgree id hS σ) (reads : LedgerReads C place reloc hS h) :
     LedgerImageEq C place reloc m.ρ hS h := by
   have image : ∀ a ∈ hS.safeAxioms C, AxiomImage m.ρ a.occ (place a.occ) := by
     intro a ha

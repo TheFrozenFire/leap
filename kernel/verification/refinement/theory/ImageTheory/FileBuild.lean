@@ -222,7 +222,7 @@ theorem filePlacement_of_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origi
     (relocR : ∀ σ₀ x v₀ y hp p q, ∀ r ∈ x.rows id, (companion σ₀ x v₀ y hp p q).reads.reloc r = R)
     (loc : SourceLocal C σ) (wfS : CutWF C hS) (wfσ : CutWF C σ) (wfH : CutWF C h)
     (rowsSP : RowsAgree id hS σ) (rowsVH : RowsAgree id v h)
-    (reads : LedgerReads C place R hS σ h) :
+    (reads : LedgerReads C place R hS h) :
     ∃ p : FilePlacement C O D hS σ h (D.world σ hσ) (D.world v hvD).reseed,
       VirtualOf C enc p.place σ v ∧ RepresentativeChain C D enc p.place σ v p.map.ρ := by
   obtain ⟨m, chain⟩ := representativeChain_of_diagram inv so hv hσ hvD companion

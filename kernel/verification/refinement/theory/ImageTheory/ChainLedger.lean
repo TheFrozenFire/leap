@@ -120,7 +120,7 @@ theorem ledgerReads_of_chain {C : CaptureData Nat} {place : Placement → Placem
         AxiomReadsPlaced C place R a a') ∧
       (∀ a' ∈ v.safeAxioms C, ∃ a ∈ σ.safeAxioms C, a'.occ = place a.occ ∧
         AxiomReadsPlaced C place R a a'))
-    (baseTie : LedgerTie C v h) : LedgerReads C place R hS σ h where
+    (baseTie : LedgerTie C v h) : LedgerReads C place R hS h where
   fwd a ha := by
     obtain ⟨ap, hap, hocc₁, r₁⟩ := presTie.1 a ha
     obtain ⟨a', ha', hocc₂, r₂⟩ := chain.1 ap hap
@@ -131,5 +131,41 @@ theorem ledgerReads_of_chain {C : CaptureData Nat} {place : Placement → Placem
     obtain ⟨ap, hap, hocc₂, r₂⟩ := chain.2 a' ha'
     obtain ⟨a, ha, hocc₁, r₁⟩ := presTie.2 ap hap
     exact ⟨a, ha, by rw [hocc₃, hocc₂, hocc₁], AxiomReadsPlaced.trans (AxiomReadsPlaced.trans r₁ r₂) r₃⟩
+
+theorem AxiomReadsPlaced.refl (C : CaptureData Nat) (a : ModuleAxiom) :
+    AxiomReadsPlaced C id Reloc.id a a :=
+  ⟨rfl, by simp, (rowPlaced_id _ a.row).trees _ (List.mem_cons_self ..), ⟨fun _ h => h, fun _ h => h⟩⟩
+
+/-- A cut's ledger is tied to itself: a source that is its own presentation has the tie. -/
+theorem LedgerTie.refl (C : CaptureData Nat) (s : ModuleCut Nat) : LedgerTie C s s :=
+  ⟨fun a ha => ⟨a, ha, rfl, AxiomReadsPlaced.refl C a⟩, fun a ha => ⟨a, ha, rfl, AxiomReadsPlaced.refl C a⟩⟩
+
+/-- B1, the base-ledger tie: a file base whose rows agree with the terminal virtual cut's, and whose
+recorded introducer and site at each of the terminal cut's safe axioms are that axiom's own, has the
+terminal cut's ledger. -/
+theorem ledgerTie_of_baseSite {C : CaptureData Nat} {v : ModuleCut Nat} {e a : Nat}
+    {rs : List (PlacedRow Nat)} (rows : RowsAgree id v (.fileBase e a rs))
+    (site : ∀ ax ∈ v.safeAxioms C, C.baseAxiomSite (.fileBase e a rs) ax.occ = (ax.intro, ax.site)) :
+    LedgerTie C v (.fileBase e a rs) := by
+  refine ⟨fun ax hax => ?_, fun b hb => ?_⟩
+  · obtain ⟨r, hr, hocc, hrow, hs, hk⟩ := (safeAxioms_face (C := C)).mp ⟨ax, hax, rfl, rfl⟩
+    obtain ⟨rh, hrh, hocch, hrowh, hsafeh⟩ :=
+      RowsAgree.face (index := id) (RowsAgree.symm (index := id) rows) hr
+    have hb : (⟨rh.occ, (C.baseAxiomSite (.fileBase e a rs) rh.occ).1, rh.row,
+        (C.baseAxiomSite (.fileBase e a rs) rh.occ).2⟩ : ModuleAxiom) = ax := by
+      rw [hocch, hocc, site ax hax, hrowh, hrow]
+    refine ⟨_, mem_baseAxioms.mpr ⟨rh, hrh, by rw [hsafeh, hs], by rw [hrowh, hk], rfl⟩, ?_, ?_⟩
+    · rw [hb]
+    · rw [hb]; exact AxiomReadsPlaced.refl C ax
+  · obtain ⟨rh, hrh, hs, hk, rfl⟩ := mem_baseAxioms.mp hb
+    obtain ⟨r, hr, hocc, hrow, hsafe⟩ := RowsAgree.face (index := id) rows hrh
+    obtain ⟨ax, hax, haocc, harow⟩ := (safeAxioms_face (C := C)).mpr
+      ⟨r, hr, rfl, rfl, by rw [hsafe, hs], by rw [hrow, hk]⟩
+    have hb : (⟨rh.occ, (C.baseAxiomSite (.fileBase e a rs) rh.occ).1, rh.row,
+        (C.baseAxiomSite (.fileBase e a rs) rh.occ).2⟩ : ModuleAxiom) = ax := by
+      rw [← hocc, ← haocc, site ax hax, ← hrow, ← harow]
+    refine ⟨ax, hax, by rw [hb], ?_⟩
+    rw [hb]; exact AxiomReadsPlaced.refl C ax
+
 
 end Leap.ImageTheory
