@@ -678,6 +678,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
             Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
             rows))) ∧
+      (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) ∧
+      (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
       out = { depInput with t := out.t, env := out.env, checks := out.checks } := by
   obtain ⟨hpt1, hpe1, -⟩ := p1.fields
   simp only at hpt1 hpe1
@@ -1130,6 +1132,21 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnO, hmO, hkO, hiO, hstO, hpresO, hEO, hfrO⟩ :=
     generate_phase5 hccr hq8.outer.store hq8.outer.levels hq8.outer.inst hE9 hrows hwr htD heD hdcl hcr hir
   rw [vec_deref_val] at hEO
+  have hDeclRec : ∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind := by
+    intro d hd
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hd
+    have hlenD : decls.val.length = inds.val.length := by
+      have := hdo.length_eq; simpa using this
+    obtain ⟨_, _, _, _, _, _, _, rules, hdk, _⟩ := hdo.get (i := j) hj (by simp; omega)
+    exact ⟨_, _, _, _, rules, _, _, hdk⟩
+  have hDeclNames : ∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name := by
+    intro j hj
+    have hlenD : decls.val.length = inds.val.length := by
+      have := hdo.length_eq; simpa using this
+    obtain ⟨_, _, hnm, _⟩ := hdo.get (i := j) hj (by simp; omega)
+    rw [hsn] at hnm
+    simp at hnm
+    exact hnm
   have hN58 : ArenaExtends ck5.en.t.scope.nodes ck8.en.t.scope.nodes := by
     rw [← hsc7]; exact hxN78
   have hL58 : ArenaExtends ck5.en.t.u.levels ck8.en.t.u.levels := hxL7.trans hxL78
@@ -1150,7 +1167,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     hN58.trans hxNO, hL58.trans hxLO, hxNO, hxLO, hq8.xL, by rw [hnO]; exact hIE, hntE.congr hnO hmO hkO hiO,
     by rw [known_new_name_map hmO, hknE, known_new_name_map hmI3], hstO,
     fun d hd => (hrows d (by rw [vec_deref_val]; exact hd)).mono hxNO hq8.outer.levels.mem hlwO.mem hxLO hnO,
-    fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO, hfrO⟩
+    fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO, hDeclRec, hDeclNames, hfrO⟩
 
 #print axioms generate_inner_ok
 #print axioms ctorRaw_of_certs
