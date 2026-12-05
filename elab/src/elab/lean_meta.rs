@@ -29,6 +29,7 @@ mod ir_compare;
 mod instances;
 mod kernel_exception;
 mod layers;
+mod lazy_value;
 mod lend;
 use lend::Lend;
 mod lsp_server;
@@ -93,11 +94,7 @@ pub struct HostFns {
     compile_command: u32,
     deriving_command: u32,
     def_deriving_command: u32,
-    simprocs_array: u32,
-    simp_use_decls: u32,
-    is_simproc_decl: u32,
     aux_lemma_cache: [u32; 2],
-    simp_callback_env: u32,
     realization_helpers: [u32; 6],
     find_ir_decl: u32,
     ir_uses: u32,
@@ -116,13 +113,14 @@ pub struct HostFns {
     original_kind: u32,
     io_error_to_string: u32,
     /// `ConfigWithKey.setTransparency`.
-    config_set_transparency: u32,
     /// `Leap.compileDeclsInPlace`, which `Lean.compileDecls` runs.
     compile_decls_in_place: u32,
     /// `Leap.realizationState` and `Leap.endRealizationState`, around a realization Lean code runs.
     realization_state: [u32; 4],
     never_extract_attr: u32,
     has_tag: u32,
+    /// `Simp.preDefault`, whose closures carry the simprocs `Simp.mkMethods` runs.
+    simp_pre_default: Option<lean_rt::typed::IrFn<lean_rt::overrides::SimpPreDefaultBoxed>>,
 }
 
 /// Extensions a command's environment keeps (carried, the module exports their entries) whose new entries are
@@ -150,7 +148,7 @@ pub struct MetaHost<C: Core> {
     /// held each).
     ident_raws: Box<[(u32, O)]>,
     /// The current module's text (a persistent Lean string), which source information spans.
-    source: O,
+    source: Obj<lean_rt::view::Str>,
     diagnostic_file: env::State,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     /// The term primitives' Lean functions, resolved at load.
@@ -211,20 +209,19 @@ pub struct MetaHost<C: Core> {
     /// The native simp runs whose Lean callbacks are running, innermost last.
     simp_runs: Vec<simp::ActiveRun>,
     /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
-    simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
+    simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (Obj<lean_rt::views::MetaSimpSimprocs>, std::rc::Rc<simp::SimprocsOf>)>,
     /// The last immutable `SimpCongrTheorems` state seen across the Lean boundary.
-    simp_congr_cache: Option<(env::State, simp::CongrView)>,
+    simp_congr_cache: Option<(Obj<simp::CongrTheorems>, simp::CongrView)>,
     /// The native caches of the `Simp.State` the last native `mainCore` returned, for the call that is handed that
     /// state back (grind's simp calls): the engine terms they hold live until the declaration ends.
-    simp_state_caches: Option<(env::State, crate::elab::simp::SimpCaches)>,
+    simp_state_caches: Option<(Obj<lean_rt::views::MetaSimpState>, crate::elab::simp::SimpCaches)>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
     /// The parsing calls in progress and `LeapMeta`'s parser helpers.
     parsing: parser::Parsing<C>,
-    parsing_fns: parser::Fns,
     /// The parsers written in Lean the native parser runs, by handle (persistent).
-    lean_parsers: Vec<O>,
+    lean_parsers: Vec<Obj>,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues. A shared cell: the native elaborator reads it through the
     /// meta layer's own handle (`Meta::get`) while a primitive's `&mut Rt` is live, which a store through that
@@ -1503,7 +1500,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         persistent_name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         ident_raws: vec![(0, std::ptr::null_mut()); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
-        source: { let s = mk_string(""); mark_persistent(s); s },
+        source: persistent_source(""),
         diagnostic_file: env::State(bx(0)),
         term_fns: None,
         info_epoch: 0,
@@ -1576,7 +1573,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         macro_methods: Obj::scalar(0),
         expanded_macro_decls: Vec::new(),
         parsing: parser::Parsing::default(),
-        parsing_fns: parser::Fns::default(),
         lean_parsers: Vec::new(),
     };
     let setup = |rt: &mut Rt<MetaHost<C>>| {
@@ -1763,7 +1759,6 @@ impl<C: Core> Meta<C> {
             panic!("meta layer: the LeapMeta build on LEAP_LEAN_PATH is not of this binary's LeapMeta.lean: run `lake build` in the lean-meta directory of the tree the binary was built from, and put that build on LEAP_LEAN_PATH");
         }
         rt.host.hs.level_data_fn = fun(&mut rt, "Lean.Level.data._override");
-        rt.host.parsing_fns = parser::fns(&mut rt);
         rt.host.sync.f = state::Fns {
             add_mvar_decl: fun(&mut rt, "Lean.MetavarContext.addExprMVarDecl"),
             assign: fun(&mut rt, "Lean.assignExp"),
@@ -1784,12 +1779,12 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
-        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
-            simp_use_decls: fun(&mut rt, "Leap.simpUseDecls"),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
            
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
+            simp_pre_default: Some(rt.ir_fn().unwrap_or_else(|e| panic!("meta layer: {}", e.0))),
         };
         // The functions the host calls through `lean_rt::calls`, each as its stub passes it.
         rt.resolve_calls().unwrap_or_else(|e| panic!("meta layer: {e}"));
@@ -2829,14 +2824,19 @@ pub fn unverified_externs_reached<C: Core>() -> serde_json::Value {
 /// Read the input file associated with the active elaboration frame.
 pub(super) fn with_file_source<C: Core, T>(f: impl FnOnce(&str) -> T) -> T {
     match Meta::<C>::loaded().then(Meta::<C>::enter_alone).flatten() {
-        Some(meta) => f(unsafe { str_ref(meta.rt.host.source) }),
+        Some(meta) => f(meta.rt.host.source.borrow().as_str()),
         None => f(""),
     }
 }
 
-fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: O) -> lean_rt::interp::R<()> {
-    // SAFETY: the file's source text, which the host keeps for the run.
-    let source = unsafe { Ref::from_raw(source).cast::<lean_rt::view::Str>() }.to_owned();
+/// A module's source text, persistent: the syntax of the run refers to it.
+fn persistent_source(text: &str) -> Obj<lean_rt::view::Str> {
+    let source = Obj::<lean_rt::view::Str>::string_of(text);
+    source.mark_persistent();
+    source
+}
+
+fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: Obj<lean_rt::view::Str>) -> lean_rt::interp::R<()> {
     let out = lean_rt::calls::set_file(rt, Obj::string_of(file), source, lean_rt::typed::Erased)?;
     rt.host.diagnostic_file = env::State(io_value(rt, out, "the source file")?.into_raw());
     Ok(())
@@ -2892,9 +2892,8 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
 pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()) };
     let rt = &mut meta.rt;
-    let source = mk_string(text);
-    mark_persistent(source);
-    rt.host.source = source;
+    let source = persistent_source(text);
+    rt.host.source = source.clone();
     set_source_file(rt, file, source).map_err(|Trap(t)| t)
 }
 
@@ -2922,9 +2921,8 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
     rt.host.info_lasting_exprs.clear();
-    let source = mk_string(text);
-    mark_persistent(source);
-    rt.host.source = source;
+    let source = persistent_source(text);
+    rt.host.source = source.clone();
     let r = set_source_file(rt, file, source)
         .and_then(|()| options::prepare_import(rt, settings))
         .map(|()| {
@@ -4303,8 +4301,8 @@ impl<C: Core> Meta<C> {
             let expansion = match el.native_macro(decl) {
                 Some(native) => native(self.rt.elab(), &stx.to_syntax())?.map(|s| PStx::of_syntax(&s)),
                 None => {
-                    let source = self.rt.host.source;
-                    let l = parser::encode_stx(&mut self.rt.host, source, stx);
+                    let source = self.rt.host.source.clone();
+                    let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
                     match self.core_run(core, kind, |meta| meta.expand_one(f, l)) {
                         Ok(Some(e)) => Some(parser::stx_of(&mut self.rt.host, e.borrow()).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?),
                         Ok(None) => None,
@@ -4318,8 +4316,8 @@ impl<C: Core> Meta<C> {
         }
         // Lean's `elabCommandUsing`: an elaborator that throws `unsupportedSyntax` lets the next one run.
         for &f in es {
-            let source = self.rt.host.source;
-            let l = parser::encode_stx(&mut self.rt.host, source, stx);
+            let source = self.rt.host.source.clone();
+            let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
             match self.core_run(core, kind, |meta| meta.run_command(f, l)) {
                 Ok(Some(recs)) => return Ok(CommandStep::Ran(recs)),
                 Ok(None) => continue,
@@ -4477,8 +4475,8 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_def_deriving(&mut self, decl: crate::name::Name, classes: &[crate::syntax::Syntax]) -> R<()> {
         let Some(mut meta) = Meta::enter(self) else { return err("delta deriving without the meta layer") };
         let n = syntax::lean_name_owned(&mut meta.rt.host, decl);
-        let source = meta.rt.host.source;
-        let cs: Vec<Obj> = classes.iter().map(|c| parser::encode_stx(&mut meta.rt.host, source, &crate::parse::stx::Stx::of_syntax(c)).erase()).collect();
+        let source = meta.rt.host.source.clone();
+        let cs: Vec<Obj> = classes.iter().map(|c| parser::encode_stx(&mut meta.rt.host, source.borrow(), &crate::parse::stx::Stx::of_syntax(c)).erase()).collect();
         let cs = Obj::array_of(cs.into_iter());
         let cmd = partial(&meta.rt, meta.rt.host.fns.def_deriving_command, vec![n.erase(), cs.erase()]);
         let r = meta.run_lean_command(Obj::<lean_rt::views::Syntax>::missing(), |rt, spec| lean_rt::calls::run_command(rt, spec, cmd, Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased));
@@ -4866,8 +4864,8 @@ impl<C: Core> Elab<C> {
         let mut ran = None;
         for &f in &es {
             // Its source information spans the module's text, which `reprint` and `prettyPrint` read.
-            let source = meta.rt.host.source;
-            let l = parser::encode_stx(&mut meta.rt.host, source, stx);
+            let source = meta.rt.host.source.clone();
+            let l = parser::encode_stx(&mut meta.rt.host, source.borrow(), stx);
             match meta.core_run(false, &kind, |meta| meta.run_command(f, l)) {
                 Ok(Some(recs)) => {
                     ran = Some(Ok(recs));
@@ -4895,8 +4893,8 @@ impl<C: Core> Elab<C> {
             return err(format!("meta layer: no IR for {decl}"));
         };
         let out = meta.core_run(core_tactic, label, |meta| {
-            let source = meta.rt.host.source;
-            let l = parser::encode_stx(&mut meta.rt.host, source, stx);
+            let source = meta.rt.host.source.clone();
+            let l = parser::encode_stx(&mut meta.rt.host, source.borrow(), stx);
             meta.run_command(f, l)
         });
         drop(meta);
@@ -5482,7 +5480,7 @@ impl<C: Core> Elab<C> {
                 .map(|(&n, &k)| Obj::pair(syntax::lean_name_owned(&mut rt.host, n), Obj::<lean_rt::view::Nat>::small(k as usize))).collect();
             let congr = Obj::array_of(congr.into_iter());
             // SAFETY: `bad_key_entries` gives the `Array (Origin × Array DiscrTree.Key × Expr)`, owned.
-            let bad: Obj<lean_rt::view::Array<_>> = unsafe { Obj::from_raw(simp::bad_key_entries(rt, diag, |rt, o| native_origin(rt, o).into_raw())).cast() };
+            let bad = simp::bad_key_entries(rt, diag, native_origin);
             lean_rt::calls::report_simp_diag(rt, spec, used.borrow(), tried.borrow(), congr.borrow(), bad.borrow(), lean_rt::typed::Erased)
         });
         drop(meta);

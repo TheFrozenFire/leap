@@ -412,6 +412,13 @@ pub(crate) struct SimpCaches {
     alpha_keys: crate::meta::termcache::ShapeKeys<true>,
 }
 
+/// An empty context, which stands in for a run's while the run hands it over (a Lean callback's run).
+impl Default for SimpCtx {
+    fn default() -> SimpCtx {
+        SimpCtx::new(Vec::new(), SimpCfg::default())
+    }
+}
+
 impl SimpCtx {
     /// The run's caches, which it leaves empty.
     pub(crate) fn take_caches(&mut self) -> SimpCaches {

@@ -392,6 +392,28 @@ impl<S> Clone for IrFn<S> {
 
 impl<S> Copy for IrFn<S> {}
 
+/// The Lean type `T` of a generated signature's object parameter `N`, as its declaration gives it.
+pub trait ParamAt<const N: usize> {
+    type T;
+}
+
+impl<S> IrFn<S> {
+    /// The argument for parameter `N` that closure `c` holds, when `c` applies this function: of the type the
+    /// declaration gives parameter `N`.
+    pub fn fixed_arg<'a, const N: usize>(self, c: crate::view::ClosureView<'a>) -> Option<Ref<'a, <S as ParamAt<N>>::T>>
+    where
+        S: ParamAt<N>,
+    {
+        if c.fun_id() != self.0 {
+            return None;
+        }
+        let a = c.arg(N)?;
+        // SAFETY: the argument a closure of `S`'s function holds for its parameter `N`, of the type `S`'s declaration
+        // gives that parameter (the signature was checked against the function's IR when `self` was made).
+        Some(unsafe { a.cast() })
+    }
+}
+
 /// A primitive replacing a function of a generated signature: it reads its arguments through the signature.
 pub type SigPrim<H> = fn(&mut crate::interp::Rt<H>, PrimArgs<'_>) -> crate::interp::R<u64>;
 
@@ -491,6 +513,39 @@ impl<H: Host> crate::interp::Rt<H> {
     {
         let words = args.words();
         self.call_ir(f.0, words.as_ref()).map(result)
+    }
+
+    /// Function `f` on `values` as its last parameters, the leading ones (erased type parameters) a boxed zero:
+    /// giving each value to a parameter the declaration takes owned and lending it to a borrowed one; its result,
+    /// owned (a nullary function's value, which the runtime holds, with a reference of its own).
+    pub fn call_objs(&mut self, f: u32, values: Vec<Obj>) -> crate::interp::R<Obj> {
+        let Some(head) = self.fns[f as usize].head.as_ref() else {
+            return crate::interp::trap(format!("{} has no declaration", self.name_of(f)));
+        };
+        let Some(pad) = head.params.len().checked_sub(values.len()) else {
+            return crate::interp::trap(format!("{} takes {} parameters, not {}", self.name_of(f), head.params.len(), values.len()));
+        };
+        if !head.ret.is_obj() || head.params.iter().any(|p| !p.ty.is_obj()) {
+            return crate::interp::trap(format!("{} passes a scalar where call_objs gives objects", self.name_of(f)));
+        }
+        let nullary = head.params.is_empty();
+        let borrowed: Vec<bool> = head.params[pad..].iter().map(|p| p.borrow).collect();
+        let mut words = vec![bx(0) as u64; pad];
+        let mut lent = Vec::new();
+        for (v, borrow) in values.into_iter().zip(borrowed) {
+            if borrow {
+                words.push(v.borrow().word());
+                lent.push(v);
+            } else {
+                words.push(v.word());
+            }
+        }
+        let r = self.call(f, &words)?;
+        drop(lent);
+        let r = r as O;
+        if nullary { inc(r); }
+        // SAFETY: `f`'s result, an object (its declaration says), owned.
+        Ok(unsafe { Obj::from_raw(r) })
     }
 
     /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to
