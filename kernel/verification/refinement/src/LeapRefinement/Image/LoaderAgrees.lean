@@ -3,6 +3,7 @@ module
 public import Kernel
 public import LeapRefinement.Image.Directory
 public import LeapRefinement.Image.DirectoryLaid
+public import LeapRefinement.Image.Records
 import all Aeneas.Std.Alloc.Vec.IntoIter
 
 /-!
@@ -2013,5 +2014,54 @@ theorem decode_u32 (bs : List U8) (h : bs.length % 4 = 0) (hmax : bs.length / 4 
   · have hl := hlen j (List.mem_range.mpr hj)
     simp only [Slice.from_val, List.getElem!_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hj,
       Option.map_some, Option.getD_some, g, hl, _root_.dite_true, from_le_bytes_u32_val, Std.Array.from_val]
+
+theorem leValue_four (l : List U8) (h : l.length = 4) :
+    leValue (l.map U8.bv) = (l[0]'(by omega)).val + 256 * ((l[1]'(by omega)).val + 256 *
+      ((l[2]'(by omega)).val + 256 * (l[3]'(by omega)).val)) := by
+  match l, h with
+  | [a, b, c, e], _ =>
+    simp only [List.map, leValue, Nat.mul_zero, Nat.add_zero]
+    rfl
+
+theorem u32s_eq (img : alloc.sync.Arc Kernel.flat.Image) (id : Usize) :
+    Kernel.flat.Image.u32s img id = Std.bind (Kernel.flat.Image.section_bytes img id) (fun s =>
+      bytemuck.cast_slice (Kernel.bytemuck.no_uninit.NoUninit.Blanket Kernel.U8.Insts.BytemuckPodPod)
+        (Kernel.bytemuck.anybitpattern.AnyBitPattern.Blanket Kernel.U32.Insts.BytemuckPodPod) s) := by
+  unfold Kernel.flat.Image.u32s Kernel.flat.Image.section_bytes
+  rw [Std.bind_assoc]; congr 1; funext i; rw [Std.bind_assoc]
+
+/-- `Image::u32s` of an image `from_mapped` returned: the section's little-endian words, each the
+reading's `u32At`. -/
+theorem u32s_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
+    (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
+    (h17 : id.val ≤ sectionCount) (hw : (d.hi id.val - d.lo id.val) % 4 = 0) :
+    Kernel.flat.Image.u32s img id ⦃ ws => ws.val.length = (d.hi id.val - d.lo id.val) / 4 ∧
+      ∀ j < ws.val.length, u32At (bytesOf all) d id.val j = some (ws.val[j]!).val ⦄ := by
+  rw [u32s_eq]
+  apply WP.spec_bind (section_bytes_spec mapped all hobs hd himg id h1 h17)
+  intro s hs
+  have hle := rangeOf_le hd h1 h17
+  rw [bytesOf_size] at hle
+  change d.hi id.val ≤ _ at hle
+  have hlohi : d.lo id.val ≤ d.hi id.val := by simp [Directory.lo, Directory.hi, Directory.rangeOf]
+  have hslen : s.val.length = d.hi id.val - d.lo id.val := by
+    change s.val = all.val.slice (d.lo id.val) (d.hi id.val) at hs
+    rw [hs]; simp [List.slice]; omega
+  have hmax : s.val.length / 4 ≤ Usize.max := by
+    have := Slice.length_ineq s; omega
+  obtain ⟨ws, hdec, hwl, hwv⟩ := decode_u32 s.val (by rw [hslen]; exact hw) hmax
+  simp only [bytemuck.cast_slice, KernelModel.FlatCast.bytesToU32, hdec, WP.spec_ok]
+  refine ⟨by rw [hwl, hslen], fun j hj => ?_⟩
+  rw [hwl, hslen] at hj
+  have hin : d.lo id.val + 4 * (j + 1) ≤ d.hi id.val := by omega
+  have hall : d.lo id.val + 4 * j + 4 ≤ all.val.length := by omega
+  simp only [u32At, wordAt, ite_eq_left hin, leNat4_bytesOf, dite_eq_left hall]
+  have h4 : (List.take 4 (List.drop (j * 4) s.val)).length = 4 := by simp; omega
+  rw [hwv j (by rw [hslen]; exact hj), leValue_four _ h4]
+  change s.val = all.val.slice (d.lo id.val) (d.hi id.val) at hs
+  simp only [hs, List.slice, List.getElem_take, List.getElem_drop]
+  simp only [Nat.mul_comm j 4, ← Nat.add_assoc, Nat.add_zero]
 
 end Leap.Image
