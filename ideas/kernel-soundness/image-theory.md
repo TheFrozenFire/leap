@@ -1,0 +1,49 @@
+# Image theorem, theory side: base worlds, thaws and coherence across inputs
+
+This is the pure half of the image milestone. It is Lean over Metalean's rules and over the pure objects of the [session interface](session-interface.md), the [module interface](module-interface.md) and the [image interface](image-interface.md); it mentions no Rust state, no bytes and no extracted code. The [module theory](module-theory.md) extends a coupled diagram of worlds at a record whose step was justified at another cut. This plan gives the diagram its two new kinds of initial cut, a base loaded from a file and a thaw of a frozen input, and shows that everything the module theory proves above a fresh cut holds above them.
+
+## Scope
+
+In scope: the world of a loaded base, built from one selected source and related to every other selected source; the world of a thaw; the invariant `Inv` of the module theory on diagrams with such initial cuts; coherence across inputs that share a source or a freeze; the per-step theorem above any initial cut.
+
+Not in scope: decoding and the independent structural interpretation, the three-valued lookup and its total form under `EncodesAt`, the writer's bytes and the staging premise, the frozen allocation and the native holder across freeze and thaw (image interface and refinement).
+
+The objects `Origins`, `Reloc`, `ItemPlaced`, `RefsPlaced`, `CapturePlaced`, `WMor`, `Ext`, `Inv`, `QuotUnique`, `TransportReady` and the lemmas C0, C1, R, E2, PD, `module_arms` are those of the module theory. Three objects are taken from the image interface and are named here as that interface names them: the initial cuts of a loaded and of a thawed input, the whole-domain placement `ExactPlacement` of a source into a receiver, and the base invariant a loaded input starts from.
+
+## 1. Seeds
+
+A `TWorld` stores `ζseed`, `seedEnv`, `seedFromPUnit` and `aboveSeed`, and `pre` is the composite of the last two (session interface, section 1.2). For a world `W` let `W.reseed` have the signature, environment, coordinates, decorations and tables of `W`, with `ζseed := W.ζ`, `seedEnv := W.E`, `seedFromPUnit := W.seedFromPUnit ≫ W.aboveSeed` and `aboveSeed := 𝟙`.
+
+**B0 (`reseed_keeps`).** `(W.reseed).pre = W.pre`, and for every cut `h`: `CatOKM h W ↔ CatOKM h W.reseed`, `CutSemM h W ↔ CutSemM h W.reseed`, the ledger at `(h, W)` is the ledger at `(h, W.reseed)`, and a `WMor Ws Wt φ` is a `WMor Ws.reseed Wt φ` and a `WMor Ws Wt.reseed φ` with the same `ρ`. *Proof.* Each of these statements mentions the seed only through `pre`: the `seed` clause of `WMor` is about the image of the `PUnit` head under `pre.sigs` (module theory, section 2.4), the catalogue and coupling clauses read coordinates, decorations and the binding table over `pre`, and the ledger is a field of the cut's coupling and not a function of `aboveSeed`. `pre` is unchanged up to the associativity of composition with an identity. So reseeding is a statement about the diagram, which arrow above which seed it shows, and changes no world morphism. The step relations whose conclusion is `AboveSeedExtendsByPlacedDelta` or `SameSeed` are restated at the reseeded world with the reflexive arrow, by the same first three conjuncts of `BindingsExtendT`.
+
+## 2. The world of a loaded base
+
+Let a selection have, for a file acquisition `a` into a receiver, the selected sources `S₁, …, S_n`, each with its certified history (a cut `σ_i` in the diagram with `Inv`, or for an outside source a virtual cut with the leaf evidence L1 to L3) and its `ExactPlacement` `π_i` of the placements of `σ_i` onto the public rows of the receiver's base. Let `S_r` be the representative of the selection, a function of `J`, the plans and the roots.
+
+**B1 (`base_world`).** Assume `Inv fullInd D O`, the cut `σ_r` and its prefixes in the domain, `π_r` injective and onto the base's placements, and for the base cut `β` of the receiver: `CutWF β`, its rows being the `π_r`-images of the rows of `σ_r` item by item (`ItemPlaced`, `RefsPlaced`, and `CapturePlaced` at quotient rows), and `QuotUnique β`. Then there are a world `W_β` and a `WMor (D.world σ_r) W_β π_r` whose `ρ` is onto the heads of `W_β.ζ`, such that the diagram extended by `β ↦ W_β.reseed` satisfies `Inv`, with `O` extended by the origins `π_r` induces. *Proof.* List the items of `σ_r` in their order as `x₁ … x_k` and let `β_j` be the receiver cut holding the images of the first `j`, with `β₀` the fresh cut of the receiver and `β_k` the expansion of `β`. Apply R to each `β_j`, `x_{j+1}`: its hypotheses are `TransportReady`, which is the item-wise placement assumed, the freshness of the image's origins, and `QuotUnique` of the prefix, which follows from `QuotUnique β` by restriction. PD at `t₀ := β₀` gives the morphisms `mor j`, the squares and the ledger; `mor k` is the required `WMor`. Its `ρ` is onto: by the third clause of each `Ext` a head of `recv (j+1)` is the image of a head of `recv j` or of a new source head, and `recv 0` is the fresh world, whose only head is the seed's. Take `W_β := recv k` and apply B0. The base cut `β` of the image interface and its expansion `β_k` have the same rows, placements and captures, so the clauses of `Inv` at `β` are those at `β_k`: `ok` from R and B0, `orgInj` because `π_r` is injective, `former` because every head is the image of a source head, `reflect` vacuous at an initial cut, and `home` at each row of `β` the home of the source row it stands for, composed with `mor k`.
+
+The receiver's logical order is the representative's. No order is asked of the file: the flat base is sorted by name, and two sources can list independent rows in different orders.
+
+**B2 (`base_other_sources`).** For every other selected source `S_i` of the same acquisition, with `σ_i` in the diagram and the forced-overlap equations between `S_i` and `S_r` on the rows that `π_i` and `π_r` send to the same base row, there is a `WMor (D.world σ_i) W_β π_i`, its `ρ` is onto, and the ledger and decorated roles of `σ_i` map to those of `β`. *Proof.* The overlap equations make the origins of `σ_i` occur in `β` with `π_i` the origin embedding, so C1 gives the morphism. It is onto because `π_i` is onto the base's placements and every head of `W_β` other than the seed's is bound at a placement (`CatOKM.roles`). Ledger and roles are the corresponding fields of the coupling at `σ_i`, moved by `WMor.coord` and the ledger clause of X1.
+
+## 3. The world of a thaw
+
+**B3 (`thaw_world`).** Let `w` be the cut of the producer at its freeze, in the domain of `D` with `Inv`, and `θ` the initial cut of a thaw of that frozen allocation: the rows of `w` at the same placements, under a new input. Then the diagram extended by `θ ↦ D.world w` satisfies `Inv`, with every item of `θ` taking the origin of the item of `w` it copies, and the identity is a `WMor (D.world w) (D.world θ) id`. *Proof.* All four seed fields, the environment, coordinates and decorations are copied, so every clause of `Inv` at `θ` is its clause at `w`. `orgInj` holds because the origins of `θ` are those of `w`. `home` at an item of `θ` is `home` at the item of `w`. Later items of the thawed input are ordinary steps and replays above `θ`.
+
+Several thaws of one freeze have initial cuts with equal rows and origins, so by C1 their worlds are related by the identity morphism at the initial cut and by the origin embedding afterwards.
+
+## 4. Coherence and the arms
+
+**B4 (`coherence_image`).** C1 holds for diagrams whose initial cuts are fresh, loaded or thawed: for `u`, `t` in the domain with every origin of `u` occurring in `t` there is a `WMor (D.world u) (D.world t) φ` over the origin embedding, and these compose. *Proof.* The induction of C1 on `u` has one base case, the fresh cut. Add two: at a loaded cut `β` use the expansion `β_k` of B1, for which the statement is the inductive one, and B0; at a thawed cut `θ` use the statement at `w` with B3. The step case is unchanged, since it uses `Inv.home`, `Inv.reflect` and C0 only. C0 is unchanged: its hypotheses are `CatOKM` at the source and the `former` clause.
+
+**B5 (`image_arms`).** `module_arms` holds at every cut of such a diagram. *Proof.* Its statement and proof take a cut `h` in the domain with `Inv` and extend it by one item; neither mentions how `h` begins. The session and inductive theories it calls are stated for a predecessor world with `CatOK`, `CutSem` and the ledger, which B1 and B3 supply at the initial cut. To check when transcribing: that no lemma of the three earlier theories uses the emptiness of the fresh world's catalogue outside the base case of an induction on cuts.
+
+**B6 (`quotUnique_initial`).** `QuotUnique β` for a loaded cut is a premise of B1; the image refinement supplies it from the load-time check under the canonical-name and copies premises of the image interface. `QuotUnique θ` is `QuotUnique w`.
+
+## 5. What this plan needs
+
+1. From the image interface: the constructors of the loaded and thawed initial cuts and their rows, placements and captures; `ExactPlacement` with injectivity, surjectivity onto the base's public rows, and the item-wise placement of rows, references and quotient captures; the representative as a function of the selection; the forced-overlap equations between selected sources of one acquisition.
+2. From the image refinement: for a loaded receiver, `CutWF β`, the item-wise placement facts at the decoded base, and `QuotUnique β`; for a thaw, that the initial cut has the producer's rows at the producer's placements.
+3. From the module theory: R, PD, C0, C1 and `module_arms` as stated.
+
+Risk: B1 expands a loaded cut into the representative's items so that R applies; if the image interface gives the base cut a different structure than a list of placed items, the expansion needs a lemma relating the two, which is the one place this plan depends on a definition it has not seen in Lean.
