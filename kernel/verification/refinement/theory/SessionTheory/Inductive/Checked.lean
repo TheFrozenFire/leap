@@ -216,4 +216,50 @@ def FormerReadings (syn : BlockSyntax index h q np types) (W : TWorld)
       ((syn.genSorts j).indices[i.val]'(by rw [hI]; exact i.isLt)).2 D ∧
     W.E[fe.params ++ teleTake (fe.indices j) i i.isLt.le] ⊢ D ≡ teleAt (fe.indices j) i : .sort u
 
+
+/-- The support of field `g` of a public constructor as earlier fields. -/
+def supportFins (fields : List (OpenBinder H)) (g : Nat) : List (Fin g) :=
+  (supportOf fields g).filterMap fun j => if hj : j < g then some ⟨j, hj⟩ else none
+
+/-- The expanded constructor of a primary member at a public constructor ordinal. -/
+def BlockSyntax.pubToExp (syn : BlockSyntax index h q np types) (s : Fin types.length)
+    (c : Fin ((types[s]).constructors.length)) : Fin (ctorsOf syn.outss (Fin.castAdd syn.registry.length s).val) :=
+  ⟨c.val, by
+    have hc := BlockSyntaxCore.ctorsOf_primary index syn.toBlockSyntaxCore s
+    simp only [Fin.coe_castAdd]
+    rw [hc]; exact c.isLt⟩
+
+/-- The checked evidence of a block over a predecessor world: former, entry and constructor evidence
+with dimensions tied to the syntax, the support items of qualifying constructors, the chosen readings
+and the elimination decision. -/
+structure CheckedBlock (syn : BlockSyntax index h q np types) (W : TWorld) where
+  catalogue : PriorContainerCatalogue index h (W.pub index h q.before) q.before syn.containers
+  fe : FormerEv W.E syn.universes.length (types.length + syn.registry.length)
+  np_eq : fe.np = np
+  entry : (a : Fin syn.registry.length) → EntryEv fe a
+  ctor : (j : Fin (memberCount types syn.registry)) → Fin (ctorsOf syn.outss j.val) → CtorEv fe j
+  pubCtor : (s : Fin types.length) → Fin ((types[s]).constructors.length) → PubCtorEv fe s
+  dims_idx : ∀ j, fe.nidx j = syn.arity j.val
+  dims_ctor : ∀ j c, (ctor j c).nf = (syn.fields j c).length
+  dims_pub : ∀ s c, (pubCtor s c).nf = (syn.pubFields s c).length
+  nf_eq : ∀ s c, (pubCtor s c).nf = (ctor (Fin.castAdd syn.registry.length s) (syn.pubToExp s c)).nf
+  support : ∀ s c, Qualifies fe (fun s => (types[s]).constructors.length) s →
+    ∀ g, SupportEv fe (ctor (Fin.castAdd syn.registry.length s) (syn.pubToExp s c)) (pubCtor s c) (nf_eq s c)
+      (fun g => supportFins (syn.pubFields s c) g.val) g
+  inc : ∀ s c (_ : Qualifies fe (fun s => (types[s]).constructors.length) s)
+    (g : Fin (ctor (Fin.castAdd syn.registry.length s) (syn.pubToExp s c)).nf)
+    (i : Fin (supportFins (syn.pubFields s c) g.val).length),
+    Fin (fe.np + (supportFins (syn.pubFields s c)
+      (supportField fe g ((supportFins (syn.pubFields s c) g.val).get i)).val).length) → Fin (fe.np + i)
+  inc_eq : ∀ s c hq g i v,
+    (supportThin (np := fe.np) (supportFins (syn.pubFields s c) g.val) i.val i.isLt.le (inc s c hq g i v)).val =
+      (supportThin (np := fe.np) (supportFins (syn.pubFields s c)
+        (supportField fe g ((supportFins (syn.pubFields s c) g.val).get i)).val)
+        _ (Nat.le_refl _) v).val
+  supported : ∀ s c hq g, SupportTyped fe (support s c hq) (inc s c hq) g
+  reads : RootReadings syn W fe ctor pubCtor ∧ FieldReadings syn W fe ctor dims_ctor ∧
+    ExitReadings syn W fe ctor dims_ctor ∧ ReturnReadings syn W fe ctor ∧ PublicReadings syn W fe pubCtor ∧
+    EntryReadings syn W fe entry ∧ FormerReadings syn W fe
+  elimination : syn.EliminationEv fe ctor dims_ctor
+
 end Leap.SessionTheory
