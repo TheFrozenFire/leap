@@ -95,4 +95,26 @@ theorem certifiedFamilyRead_placed {Ws Wt : TWorld} {φ : Placement → Placemen
     rfl
   simpa only [localTeleMapHead, arityNil] using placed
 
+/-- The expected constructor type uses the same permutation and
+transported written-field telescope as the target decoration. -/
+theorem submittedCtorType_placed {r : HeadRen ζ₁ ζ₂} {ι : IndSig} {I : Inductive ζ₁ ι}
+    (env : EnvMap E₁ E₂ r) {decor : IndBlockDecor (E₁.snoc (.inductive I)) .here}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {type : Expr (ζ₁.snoc (.inductive ι)) ι.nlevels 0}
+    (read : TypeEqR (E₁.snoc (.inductive I)) stageFRules .nil type
+      (ctorHeadSpec (E₁.snoc (.inductive I)) .here s c Level.param
+        (decor.ctorPerm (.inl s) c) (decor.srcFields (.inl s) c)).type) :
+    let J := inductiveMapHead r I
+    let extended := r.liftSelf (.inductive ι)
+    let target : IndBlockDecor (E₂.snoc (.inductive J)) .here := indBlockDecorMapHead extended decor
+    TypeEqR (E₂.snoc (.inductive J)) stageFRules .nil (type.mapHead extended)
+      (ctorHeadSpec (E₂.snoc (.inductive J)) .here s c Level.param
+        (target.ctorPerm (.inl s) c) (target.srcFields (.inl s) c)).type := by
+  dsimp only
+  have mapped : EnvMap (E₁.snoc (.inductive I)) (E₂.snoc (.inductive (inductiveMapHead r I)))
+      (r.liftSelf (.inductive ι)) :=
+    EnvMap.snoc (e₁ := .inductive I) (e₂ := .inductive (inductiveMapHead r I)) env rfl
+  have moved := typeEqR_mapHead mapped (MapsToHeadRen.noRec_liftSelf r) read
+  rw [ctorHeadSpec_type_mapHead mapped] at moved
+  exact moved
+
 end Leap.ModuleTheory
