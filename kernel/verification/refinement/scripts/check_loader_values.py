@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the loader ABI, rejection errors, cast sites and cast results against the stamped Rust kernel."""
+import csv
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,33 @@ def compare_library(fields):
             f"| .ok r => r.start == {int(new_start)}#u32 && r.end == {int(new_end)}#u32 | _ => false"]
 
 
+def add_checked_case(equations, counts, name, command):
+    index = sum(counts.values())
+    label = f"LoaderValueCase.c{index}"
+    if command.startswith("#guard "):
+        equations.extend([command, f"noncomputable def {label} : Bool := {command.removeprefix('#guard ')}"])
+    elif command.startswith("example "):
+        equations.append(f"theorem {label} {command.removeprefix('example ')}")
+    else:
+        raise ValueError(f"unrecognized loader comparison: {command}")
+    equations.append(f"#check_case_reference {label} {name}")
+    counts[name] = counts.get(name, 0) + 1
+
+
+def write_coverage(counts):
+    path = ROOT / ".lake/build/loader-value-coverage.tsv"
+    with path.open("w") as stream:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(("name", "comparison", "cases", "host_refinement_row"))
+        for name, count in sorted(counts.items()):
+            writer.writerow((name, "direct on listed cases", count, name))
+        for name in ("flat.Mapped.Insts.CoreCloneClone.clone", "flat.mapped_bytes", "flat.Image.load"):
+            writer.writerow((name, "conditional on backing interpretation", "", name))
+        for name in ("flat.bad", "flat.Rejection.into_io"):
+            writer.writerow((name, "opaque error constructor interpretation", "", name))
+    print(f"Loader coverage and host-refinement rows: {path}")
+
+
 def main():
     stamp = dict(line.split(" ", 1) for line in (GEN / "Generated.stamp").read_text().splitlines())
     if stamp["patches"] != "none" or stamp["mode"] != "whole":
@@ -95,8 +123,12 @@ def main():
                 fingerprint = ((fingerprint ^ byte) * 0x100000001b3) & 0xffffffffffffffff
         if not inputs or f"{fingerprint:016x}" != match[1]:
             raise ValueError(f"{len(inputs)} ABI inputs give {fingerprint:016x}, but Cargo supplied {match[1]}")
-        equations = ["import Kernel.Loader", "open Aeneas Aeneas.Std Result Kernel KernelModel.FlatCast",
-                     f"example : flat.fingerprint = ok 0x{match[1]}#u64 := by rfl"]
+        references = (LOADER.parent / "external_values/CaseReferences.lean").read_text()
+        counts = {}
+        equations = ["import Kernel.Loader", "import Lean", references,
+                     "open Aeneas Aeneas.Std Result Kernel KernelModel.FlatCast"]
+        add_checked_case(equations, counts, "flat.fingerprint",
+                         f"example : flat.fingerprint = ok 0x{match[1]}#u64 := by rfl")
         seen = []
         rejections = set()
         library_cases = {"slice-array": 0, "range-clone": 0}
@@ -116,13 +148,16 @@ def main():
                 continue
             fields = row.split("\t")
             if fields[0] in library_cases:
-                equations.extend(compare_library(fields))
+                names = (["Slice.Insts.CoreCmpPartialEqArray.eq", "Slice.Insts.CoreCmpPartialEqArray.ne"]
+                         if fields[0] == "slice-array" else ["core.ops.range.Range.Insts.CoreCloneClone.clone"])
+                for name, command in zip(names, compare_library(fields), strict=True):
+                    add_checked_case(equations, counts, name, command)
                 library_cases[fields[0]] += 1
                 continue
             src, dst, raw, observed = fields
             words, result = json.loads(raw), json.loads(observed)
             seen.append((src, dst, result is None))
-            equations.append(compare_cast(src, dst, words, result))
+            add_checked_case(equations, counts, "bytemuck.cast_slice", compare_cast(src, dst, words, result))
         if not all(library_cases.values()):
             raise ValueError(f"missing library cases: {library_cases}")
         if "Eof" not in rejections:
@@ -133,6 +168,7 @@ def main():
         file = temp / "LoaderValues.lean"
         file.write_text("\n\n".join(equations) + "\n")
         subprocess.run(["lake", "env", "lean", str(file)], cwd=ROOT, check=True)
+        write_coverage(counts)
         for row in rows:
             print(f"checked\t{row}")
         print(f"Checked fingerprint {match[1]}, {len(rejections)} rejections, {len(seen)} casts, "
