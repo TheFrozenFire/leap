@@ -76,11 +76,11 @@ inductive DExprReadsIn {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
 /-- The predecessor container catalogue keyed by the typed head: a head is a container when the
 placement it resolves to (`hdAt`) is a former in `B₀`, whose sibling formers are the rows `rowAt` gives
 at their placements; each sibling's constructors are matched in order, the `k`-th constructor key of
-the former row resolving at that row's capture (`rowKey`) to the row of the `k`-th constructor, whose
+the former row resolving at that row's capture, as its `k`-th constructor read (`rowKey`), to the row of the `k`-th constructor, whose
 type decodes at that row's head reading to the catalogue's `k`-th constructor tree. -/
 def ContainerCatalogueAt {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as} (B₀ : BindingTable H E₀ pre₀)
     {Hd : Type} (hdAt : Hd → Placement → Prop) (rowAt : Placement → Option (PlacedRow H))
-    (rowKey : PlacedRow H → H → Placement → Prop) (rowHead : PlacedRow H → H → Hd → Prop)
+    (rowKey : PlacedRow H → Nat → H → Placement → Prop) (rowHead : PlacedRow H → H → Hd → Prop)
     (containers : Hd → Option (ContainerAt Hd Placement)) : Prop :=
   ∀ hd,
     match containers hd with
@@ -103,7 +103,7 @@ def ContainerCatalogueAt {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as
             ∃ (hcn : ctorsV.length = ι_c.nctors j) (hct : ctorTrees.length = ctorsV.length),
             ∀ (k : Nat) (hk : k < ctorsV.length),
               ∃ (o : Placement) (r : PlacedRow H),
-                rowKey sib (ctorsV[k]'hk) o ∧ rowAt o = some r ∧
+                rowKey sib k (ctorsV[k]'hk) o ∧ rowAt o = some r ∧
                 B₀.coord o = some (.ctor η_c j ⟨k, by omega⟩) ∧
                 DExprDenotes index (rowHead r) r.cells r.row.ty (ctorTrees[k]'(by omega))
     | none =>
@@ -123,7 +123,7 @@ def AuxDiscoveryAt {ζ₀ : Sigs} (E₀ : Env ζ₀) {pre₀ : punitEnv.as ⟶ E
     (ps : List H) (hnl : ι.nlevels = ps.length) {Hd : Type} (w : DiscoveryAt Hd Placement)
     (hdAt : Hd → Placement → Prop) (famHead : H → Hd → Prop) (seedHead : Nat → Nat → H → Hd → Prop)
     (privAt : Nat → Hd) (litSupport : Bool → Hd → Prop) (rowAt : Placement → Option (PlacedRow H))
-    (rowKey : PlacedRow H → H → Placement → Prop) (rowHead : PlacedRow H → H → Hd → Prop) : Prop :=
+    (rowKey : PlacedRow H → Nat → H → Placement → Prop) (rowHead : PlacedRow H → H → Hd → Prop) : Prop :=
   ∃ (psNames : List Lean.Name) (hpsNames : List.Forall₂ (NameDenotes index before.key) ps psNames)
     (hlen : w.registry.length = ι.nnested),
     List.Forall₂ famHead (types.map fun ty => ty.sig.name) w.primary ∧
@@ -178,7 +178,7 @@ noncomputable def sessionHdAt (h : Cut H) : SessionHead → Placement → Prop
   | .priv _, _ => False
 
 /-- The session resolves a key of a predecessor row by its structural name in the cut. -/
-noncomputable def sessionRowKey (h : Cut H) (r : PlacedRow H) (key : H) (o : Placement) : Prop :=
+noncomputable def sessionRowKey (h : Cut H) (r : PlacedRow H) (_k : Nat) (key : H) (o : Placement) : Prop :=
   resolveAt (h.named index) (decodeName index r.cells) key = some o
 
 end Leap.SessionTheory

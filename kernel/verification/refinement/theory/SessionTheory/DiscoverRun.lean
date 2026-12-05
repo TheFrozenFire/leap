@@ -1,7 +1,6 @@
 module
 
 public import SessionTheory.DExpr
-public import SessionTheory.Views
 
 @[expose] public section
 
@@ -356,6 +355,31 @@ theorem ReplaceQueueAt.lengths {reg q outss regF}
       congr 1
       simp [← htl, List.getElem_append_left hj']
 
+/-- Replacement only appends to the registry. -/
+theorem ReplaceBodyAt.reg_le {cb e σ out τ}
+    (h : ReplaceBodyAt containers primary privAt litSupport np lsB cb e σ out τ) : σ.1.length ≤ τ.1.length := by
+  induction h with
+  | existing => exact Nat.le_refl _
+  | allocate => simp
+  | app _ _ _ ih1 ih2 => exact ih1.trans ih2
+  | pi _ _ ih1 ih2 => exact ih1.trans ih2
+  | lam _ _ ih1 ih2 => exact ih1.trans ih2
+  | letE _ _ _ ih1 ih2 ih3 => exact (ih1.trans ih2).trans ih3
+  | proj _ ih => exact ih
+  | leaf => exact Nat.le_refl _
+
+theorem ReplaceCtorsAt.reg_le {cs σ outs τ}
+    (h : ReplaceCtorsAt containers primary privAt litSupport np lsB cs σ outs τ) : σ.1.length ≤ τ.1.length := by
+  induction h with
+  | nil => exact Nat.le_refl _
+  | cons hb _ ih => exact hb.reg_le.trans ih
+
+theorem ReplaceQueueAt.reg_le {reg q outss regF}
+    (h : ReplaceQueueAt containers primary privAt litSupport np lsB reg q outss regF) : reg.length ≤ regF.length := by
+  induction h with
+  | done => exact Nat.le_refl _
+  | step hc _ ih => exact hc.reg_le.trans ih
+
 end Replace
 
 /-! ### The session's heads -/
@@ -381,6 +405,11 @@ def sessionLitSupport : Bool → SessionHead → Prop
 
 
 /-! ### The source presentation -/
+
+/-- The expanded member of a sort: the primary sorts, then the auxiliary sorts. -/
+def sortMember (ι : IndSig) : ι.SortIdx → Nat
+  | .inl s => s.val
+  | .inr a => ι.nsorts + a.val
 
 /-- The sort of the block at expanded member `t`: the primary sorts, then the auxiliary sorts. -/
 def memberSortAt (ι : IndSig) (t : Nat) : Option ι.SortIdx :=

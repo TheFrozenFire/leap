@@ -52,7 +52,7 @@ structure BlockReads (H : Type) (W₀ W₁ : TWorld) (Hd : Type) where
   (`false`) literal. -/
   litSupport : Bool → Hd → Prop
   rowAt : Placement → Option (PlacedRow H)
-  rowKey : PlacedRow H → H → Placement → Prop
+  rowKey : PlacedRow H → Nat → H → Placement → Prop
   rowHead : PlacedRow H → H → Hd → Prop
   /-- The table of each field of the installed recursor rows and their rules. -/
   outAt : RecSite → BindingTable H W₁.E W₁.pre

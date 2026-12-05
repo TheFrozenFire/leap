@@ -283,11 +283,6 @@ def OrientedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inducti
     (fun q args => List.Forall₂ (ExprTreeEq index c₁ c₁) args (ihSpecs q).2)
     (fun target name => NameHandleEq index c₁.key c₁.key name (recNameFor target)) rhs
 
-/-- The expanded member of a sort: the primary sorts, then the auxiliary sorts. -/
-def sortMember (ι : IndSig) : ι.SortIdx → Nat
-  | .inl s => s.val
-  | .inr a => ι.nsorts + a.val
-
 /-- The rule clause over a source presentation: the binder domains and the index slice of the recursor
 spine that the inspection selects at each induction hypothesis decode through `head` at the rule cells
 and agree with the presentation over the rule's ordered universe parameters `psNames`, and the

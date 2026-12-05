@@ -34,7 +34,7 @@ structure SubmittedIndCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : puni
     {Hd : Type} (w : DiscoveryAt Hd Placement) (hdAt : Hd → Placement → Prop) (famHead : H → Hd → Prop)
     (seedHead : Nat → Nat → H → Hd → Prop) (privAt : Nat → Hd) (litSupport : Bool → Hd → Prop)
     (rowAt : Placement → Option (PlacedRow H))
-    (rowKey : PlacedRow H → H → Placement → Prop) (rowHead : PlacedRow H → H → Hd → Prop) : Prop where
+    (rowKey : PlacedRow H → Nat → H → Placement → Prop) (rowHead : PlacedRow H → H → Hd → Prop) : Prop where
   nsortsEq : ι.nsorts = types.length
   nparamsEq : ι.nparams = params
   levelsExist : ∃ (ps : List H) (hnodup : ps.Nodup) (hnl : ι.nlevels = ps.length)
