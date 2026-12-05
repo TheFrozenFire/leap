@@ -515,15 +515,22 @@ theorem ReaderBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
           (alloc.vec.Vec.new parse.artifact.arena.Needs) base terms call.replay.afterTerms call.replay.termsTail
           call.rows call.replay.needs call.replay.literals ∧
         StructuralReadsAt call.replay.initialRows call.replay.tables call.replay.imported.deref
-          records.names records.levels := by
-  obtain ⟨manifest, names, levels, blocks, terms, base, start, tagAt, preamble, counts, termsAt, handles, trace, structural⟩ :=
-    call.term_prefix
+          records.names records.levels ∧
+        ∃ layout : List DirectoryBlockRead, records.directory = layout.map DirectoryBlockRead.record ∧
+          DirectoryMembersAligned layout ∧
+          DirectoryColumns emptyDirectory call.replay.directory call.replay.tables call.replay.dirRows layout ∧
+          (layout.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
+          ∀ b ∈ layout, ∀ member ∈ b.placed,
+            DirectoryMemberFields call.replay.tables call.replay.imported.deref member := by
+  obtain ⟨manifest, names, levels, layout, terms, base, start, tagAt, preamble, counts, aligned, columns,
+    distinct, fields, termsAt, handles, trace, structural⟩ := call.term_prefix
+  let blocks := layout.map DirectoryBlockRead.record
   obtain ⟨pairs, len, payloadAt⟩ := call.payload_decoded
   have payloadLen : (blocks.map (fun b => b.members.length)).sum = pairs.length :=
     (congrArg List.sum counts).trans len.symm
   let input := bytes.val.map (fun b => UInt8.ofNat b.val)
   refine ⟨⟨manifest, names, levels, blocks, terms.map Prod.fst, pairs.map Prod.fst⟩,
-    ?_, tagAt, terms, base, start, rfl, handles, trace, structural⟩
+    ?_, tagAt, terms, base, start, rfl, handles, trace, structural, layout, rfl, aligned, columns, distinct, fields⟩
   change decodeSection input = _
   change reads _ input _ _ at preamble
   simp only [reads, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at preamble

@@ -497,6 +497,30 @@ theorem RegistryBinds.tables_at {before after : parse.Input} {cp : parse.transac
     change PackedRowsAt after rows addresses.deref call.packed
     simpa only [PackedRowsAt, display, names, terms] using packed
 
+/-- The inner writer close settles the package and restores its mask
+without changing the installed dependency entries read by the encoder. -/
+theorem WriterBinds.inner_registry {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) (key : U32) :
+    moduleMapGet call.closed.views.artifacts key = moduleMapGet before.views.artifacts key := by
+  obtain ⟨flushed, restored, closes, flush, _, restore, remains, _, viewsCommit, _⟩ :=
+    input_commit_frame (artifact_commit_success call.closeModule)
+  obtain ⟨_, flushedViews, _⟩ := flush_rows_views mapErrOk flush
+  have kept : restored.views.artifacts = flushed.views.artifacts := by
+    cases closes
+    · rw [remains rfl]
+    · rcases (restore_input_frame (restore rfl)).1 with ⟨rfl, _⟩ | restoredAt
+      · rfl
+      · unfold parse.views.ModuleViews.restore_partial_definitions at restoredAt
+        iterate 2 obtain ⟨_, _, restoredAt⟩ := bind_eq_ok restoredAt
+        exact (congrArg (fun pair : parse.views.ModuleViews × env.Environment => pair.1.artifacts)
+          (Result.ok_injective restoredAt)).symm
+  change wordMapGet call.closed.views.artifacts key = wordMapGet before.views.artifacts key
+  rw [(commit_views_lookups viewsCommit).1, kept, flushedViews]
+
 /-- The writer packs at the inner checkpoint return and publishes those
 tables at the caller's final receiver. -/
 theorem WriterBinds.tables_at {H : Type} {inst : parse.artifact.SectionHasher H}

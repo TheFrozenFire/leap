@@ -124,7 +124,7 @@ theorem ReaderBinds.name_at {H : Type} {inst : parse.artifact.SectionHasher H}
       rows = { call.replay.initialRows with names := rows.names } ∧
       rows.names.val = call.replay.tables.names.val.take (call.replay.initialRows.names.val.length + i) ∧
       NameRecordAt rows call.replay.imported.deref source target key record := by
-  obtain ⟨observed, read, _, _, _, _, _, _, _, names, _, order, _, _, atName, _⟩ := call.decoded_section
+  obtain ⟨observed, read, _, _, _, _, _, _, _, ⟨names, _, order, _, _, atName, _⟩, _⟩ := call.decoded_section
   have same := Option.some.inj (read.symm.trans decoded)
   obtain ⟨source, target, rows, key, keyAt, tables, earlier, interner⟩ :=
     atName i record (same.symm ▸ selected)
@@ -150,7 +150,7 @@ theorem ReaderBinds.level_at {H : Type} {inst : parse.artifact.SectionHasher H}
       rows.level_parameters.val = final.level_parameters.val.take (initial.level_parameters.val.length + i) ∧
       LevelRecordAt rows call.replay.imported.deref bit record node ∧
       verified_level_store.intern source.t.u.levels source.t.u.map node = Result.ok (some key, out.levels, out.map) := by
-  obtain ⟨observed, read, _, _, _, _, _, _, _, _, _, _, order, flags, _, atLevel⟩ := call.decoded_section
+  obtain ⟨observed, read, _, _, _, _, _, _, _, ⟨_, _, _, order, flags, _, atLevel⟩, _⟩ := call.decoded_section
   have same := Option.some.inj (read.symm.trans decoded)
   obtain ⟨source, rows, key, node, bit, out, keyAt, tables, earlier, bits, fields, interner⟩ :=
     atLevel i record (same.symm ▸ selected)

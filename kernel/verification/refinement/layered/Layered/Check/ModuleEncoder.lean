@@ -93,4 +93,36 @@ theorem encoder_section_declaration_frame {e e' : parse.artifact.arena.Encoder} 
     obtain ⟨_, rfl⟩ := encoder_declaration_hit selected call
     rfl
 
+/-- The module names stored in the installed registry are UTF-8. -/
+def RegistryNamesDecode (input : parse.Input) : Prop :=
+  ∀ index entry, moduleMapGet input.views.artifacts index = ok (some entry) →
+    ∃ spelling, Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some spelling
+
+/-- Each sparse entry added by a declaration operand is the installed
+dependency selected by that operand at the encoder's source input. -/
+theorem encoder_section_sparse_entries {e e' : parse.artifact.arena.Encoder} {key : U32}
+    {ref : parse.artifact.wire.Row} (sectionMode : e.addresses = none)
+    (call : e.declaration key = ok (.Ok ref, e')) :
+    ∀ entry ∈ e'.imported.val, entry ∈ e.imported.val ∨
+      ∃ dependency, moduleMapGet e.input.views.artifacts dependency = ok (some entry) := by
+  have observed := call
+  unfold parse.artifact.arena.Encoder.declaration at observed
+  obtain ⟨hit, selected, _⟩ := bind_eq_ok observed
+  cases hit with
+  | none =>
+    obtain ⟨dep, installed, matched, reused | added, _⟩ :=
+      encoder_section_declaration_miss selected sectionMode call
+    · rw [reused.2]
+      exact fun _ found => .inl found
+    · intro entry found
+      rw [added.2.2] at found
+      rcases List.mem_append.mp found with before | new
+      · exact .inl before
+      · obtain rfl := List.mem_singleton.mp new
+        obtain ⟨_, _, _, _, registered, _⟩ := imported_declaration_fields matched
+        exact .inr ⟨dep, registered⟩
+  | some old =>
+    obtain ⟨_, rfl⟩ := encoder_declaration_hit selected call
+    exact fun _ found => .inl found
+
 end Layered.Check.ModuleCodec

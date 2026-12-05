@@ -51,7 +51,7 @@ private theorem encoder_initial_tables {input : parse.Input} {refs : ReferenceMa
       encoder.rows.names.val = [] ∧ writerBytes encoder.names = [] ∧
       encoder.rows.levels.val = [] ∧ encoder.rows.level_parameters.val = [] ∧
       writerBytes encoder.levels = [] ∧
-      encoder.rows.terms.val = [] ∧ writerBytes encoder.terms = [] := by
+      encoder.rows.terms.val = [] ∧ writerBytes encoder.terms = [] ∧ encoder.imported.val = [] := by
   unfold parse.artifact.arena.Encoder.new at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨rows, init, call⟩ := bind_eq_ok call
@@ -61,7 +61,7 @@ private theorem encoder_initial_tables {input : parse.Input} {refs : ReferenceMa
   simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at init
   cases Result.ok_injective init
   cases Result.ok_injective call
-  exact ⟨rfl, rfl, rfl, writer_empty empty, rfl, rfl, writer_empty empty, rfl, writer_empty empty⟩
+  exact ⟨rfl, rfl, rfl, writer_empty empty, rfl, rfl, writer_empty empty, rfl, writer_empty empty, rfl⟩
 
 private def countedBytes (word : U32) (buffer : Writer) : WireBytes :=
   (core.num.U32.to_le_bytes word).val.map (fun b => UInt8.ofNat b.val) ++ writerBytes buffer
@@ -101,9 +101,9 @@ private theorem zip_projections {α β : Type} (pairs : List (α × β)) :
 private theorem BlockWrites.counted_directory {H : Type} {inst : parse.artifact.SectionHasher H}
     {input : parse.Input} {arg : parse.artifact.Module} {hasher : H}
     {before after : Encoder} {header start payload outDir outPayload : Writer}
-    {known : AddressMap} {addresses outputAddresses : alloc.vec.Vec BlockAddress}
+    {known : AddressMap} {outputAddresses : alloc.vec.Vec BlockAddress}
     {blocks : Slice (alloc.vec.Vec U32)} {tag : Provenance}
-    (writes : BlockWrites inst input arg hasher before start payload known addresses
+    (writes : BlockWrites inst input arg hasher before start payload known (alloc.vec.Vec.new BlockAddress)
       blocks.val after outDir outPayload outputAddresses)
     (count : header.count (Slice.len blocks) = ok (.Ok (), start))
     (guards : ∀ members ∈ blocks.val, ∀ digest e e' d p d' p',
@@ -111,9 +111,12 @@ private theorem BlockWrites.counted_directory {H : Type} {inst : parse.artifact.
         ok (.Ok (), e', d', p') → DirectoryGuards tag members.deref d d') :
     ∃ fields : List DirBlock,
       (fields.map (fun b => b.members.length)).sum = (blocks.val.flatMap (fun b => b.val)).length ∧
+      DirectoryAddresses fields outputAddresses.val ∧
       FieldOutput header outDir (readVec 37 (readDirBlock tag)) fields := by
-  obtain ⟨bytes, fields, out, order, size, readback⟩ := writes.directory_decoded guards
-  refine ⟨fields, ?_, ?_⟩
+  obtain ⟨bytes, fields, out, order, size, readback, added, addressesAt, placed⟩ :=
+    writes.directory_decoded guards
+  simp only [alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append] at addressesAt
+  refine ⟨fields, ?_, addressesAt.symm ▸ placed, ?_⟩
   · rw [order, List.length_flatMap]
   · exact counted_output (field := fun n => readMany n (readDirBlock tag)) (emitted := bytes) (by decide)
       count (by simpa only [Slice.len_val, Slice.length, Nat.mul_comm] using size) out
@@ -147,11 +150,9 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
     (assembly : SectionAssembly inst input module toolchain tag imports hasher blocks built rows addresses)
     (text : ∀ encoder : Encoder, encoder.input = input → EncoderTextsDecode encoder)
     (moduleName : Leap.EndStatement.strToUTF8? module.name = some moduleText)
-    (importText : ∀ (start manifest : Writer) (sparse : Slice (alloc.sync.Arc parse.artifact.Installed)),
-      parse.artifact.manifest.write start module.name toolchain tag imports.modules.deref sparse =
-        ok (.Ok (), manifest) →
-      ∀ entry ∈ imports.modules.deref.val ++ sparse.val, ∃ nameText,
-        Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some nameText)
+    (directText : ∀ entry ∈ imports.modules.deref.val, ∃ nameText,
+      Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some nameText)
+    (sparseText : RegistryNamesDecode input)
     (canonical : CanonicalQuotPayloads input)
     (guards : ∀ members ∈ blocks.val, ∀ digest e e' d p d' p',
       parse.artifact.decls.write_block input (alloc.vec.Vec.deref members) digest e d p =
@@ -160,16 +161,17 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
       records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag ∧
       SyntaxSourcesAt input rows records ∧
       ManifestDependenciesWritten module toolchain tag imports records.manifest ∧
+      DirectoryAddresses records.directory addresses.val ∧
       List.Forall₂ (PayloadSourceAt input) (blocks.val.flatMap (·.val)) records.payload := by
   obtain ⟨_, initial, encoder, header, directoryStart, directory, payload, _, _, started, empty,
     counted, writes, _, buffers⟩ := assembly
   have headerEmpty := writer_empty empty
-  obtain ⟨inputAt, mode, emptyNames, nameBuffer, emptyLevels, emptyFlags, levelBuffer, emptyTerms, termBuffer⟩ :=
+  obtain ⟨inputAt, mode, emptyNames, nameBuffer, emptyLevels, emptyFlags, levelBuffer, emptyTerms, termBuffer, emptyImports⟩ :=
     encoder_initial_tables started
   obtain ⟨_, _, ⟨nameKeys, nameOrder, nameOutput⟩, ⟨levelPairs, levelOrder, flagOrder, levelOutput⟩,
-    ⟨termKeys, terms, termBytes, termOrder, termAt, termWidth, termSources, termOutput⟩⟩ :=
+    ⟨termKeys, terms, termBytes, termOrder, termAt, termWidth, termSources, termOutput⟩, sparseEntries⟩ :=
     writes.table_growth canonical mode (text initial inputAt)
-  obtain ⟨fields, fieldCount, directoryOutput⟩ := writes.counted_directory counted guards
+  obtain ⟨fields, fieldCount, directoryAddresses, directoryOutput⟩ := writes.counted_directory counted guards
   obtain ⟨pairs, payloadBytes, _, payloadAt, payloadSources, readPayloads⟩ := writes.payload_decoded canonical
 
   obtain ⟨writtenManifest, nameWord, levelWord, termWord, manifestAt, namesAt, levelsAt, termsAt, bytesAt, _⟩ :=
@@ -193,9 +195,19 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
       List.nil_append, zip_projections] using levelSources
   have termsMatch : List.Forall₂ (TermSourceAt input) rows.terms.val terms := by
     simpa only [inputAt, termRows, termOrder, emptyTerms, List.nil_append] using termSources
+  have importText : ∀ entry ∈ imports.modules.deref.val ++ encoder.imported.deref.val, ∃ nameText,
+      Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some nameText := by
+    intro entry found
+    rcases List.mem_append.mp found with direct | sparse
+    · exact directText entry direct
+    · obtain initialEntry | ⟨index, fromRegistry⟩ := sparseEntries entry
+        (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using sparse)
+      · rw [emptyImports] at initialEntry
+        cases initialEntry
+      · exact sparseText index entry (by simpa only [inputAt] using fromRegistry)
   obtain ⟨_, manifest, sparse, nameAt, tagAt, toolchainAt, directAt, sparseAt, ⟨manifestBytes, manifestOffset, manifestRead⟩,
     ⟨sparseBytes, sparseOffset, sparseRead⟩⟩ :=
-    write_manifest_decoded moduleName (importText _ _ _ manifestAt) manifestAt
+    write_manifest_decoded moduleName importText manifestAt
   obtain ⟨directoryBytes, directoryAt, directoryRead⟩ := directoryOutput
   rw [headerEmpty, List.nil_append] at manifestOffset directoryAt payloadAt
   rw [manifestOffset] at sparseOffset
@@ -226,7 +238,8 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   simp only [reads, List.append_nil, ← fieldCount] at payloadRecords
   simp only [reads] at first references nameRecords levelRecords directoryRecords termRecords
   refine ⟨⟨{ manifest with sparse }, names, levels, fields, terms, pairs.map Prod.fst⟩, ?_, nameAt, tagAt,
-    ⟨namesMatch, levelsMatch, termsMatch⟩, ⟨toolchainAt, directAt, _, _, _, manifestAt, sparseAt⟩, payloadSources⟩
+    ⟨namesMatch, levelsMatch, termsMatch⟩, ⟨toolchainAt, directAt, _, _, _, manifestAt, sparseAt⟩,
+    directoryAddresses, payloadSources⟩
   change readVec 36 readDependency manifestTail = _ at references
   change readVec 1 readName sparseTail = _ at nameRecords
   change readVec 1 readLevel nameTail = _ at levelRecords

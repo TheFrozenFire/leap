@@ -1,5 +1,6 @@
 import LeapRefinement.EndStatement.ModuleGraph
 import Layered.Check.ModuleCommit
+import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleSectionWrites
 import Layered.Session.Spelling
 
@@ -46,22 +47,37 @@ theorem name_texts_decode {environment : env.Environment}
   rw [index] at found
   exact names.utf8 _ _ _ found
 
-/-- Local inputs to independent decoding of the emitted bytes. The sparse
-names are read from the exact list passed to the manifest writer. -/
+/-- Local inputs to independent decoding of the emitted bytes. The direct
+and sparse name operands inherit their text from the installed registries. -/
 def WriterBinds.DecoderInputs {H : Type} {inst : parse.artifact.SectionHasher H}
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product) : Prop :=
   NameTextsDecode call.closed.env ∧
-  (∀ (start manifest : Writer) (sparse : Slice (alloc.sync.Arc parse.artifact.Installed)),
-    parse.artifact.manifest.write start arg.name arg.toolchain tag call.imports.modules.deref sparse =
-      .ok (.Ok (), manifest) →
-    ∀ entry ∈ call.imports.modules.deref.val ++ sparse.val, ∃ nameText,
-      strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some nameText) ∧
+  RegistryNamesDecode before ∧ RegistryNamesDecode call.closed ∧
   CanonicalQuotPayloads call.closed ∧
   (∀ members ∈ call.blocks.val, ∀ digest e e' d p d' p',
     parse.artifact.decls.write_block call.closed members.deref digest e d p =
       .ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d')
+
+/-- The decoder's text premises follow from the source name arena and
+the single predecessor registry of the producing call. -/
+theorem WriterBinds.decoderInputs_of_registry {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (names : Layered.Session.NameKeysOK call.closed.env) (registry : RegistryNamesDecode before)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (quotients : CanonicalQuotPayloads call.closed)
+    (directory : ∀ members ∈ call.blocks.val, ∀ digest e e' d p d' p',
+      parse.artifact.decls.write_block call.closed members.deref digest e d p =
+        .ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d') :
+    call.DecoderInputs := by
+  refine ⟨name_texts_decode names, registry, ?_, quotients, directory⟩
+  intro index entry selected
+  rw [call.inner_registry mapErrOk index] at selected
+  exact registry index entry selected
 
 /-- Independently decode the product and recover the syntax operands at
 their producing encoder calls. -/
@@ -75,15 +91,16 @@ theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
       records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag ∧
       SyntaxSourcesAt call.closed call.rows records ∧
       ManifestDependenciesWritten arg arg.toolchain tag call.imports records.manifest ∧
+      DirectoryAddresses records.directory call.addresses.val ∧
       List.Forall₂ (PayloadSourceAt call.closed) call.rows.declarations.val records.payload := by
   obtain ⟨order, _, assembly⟩ := call.section_assembly
-  obtain ⟨texts, imported, canonical, guards⟩ := inputs
+  obtain ⟨texts, direct, sparse, canonical, guards⟩ := inputs
   have textAt : ∀ encoder : Encoder, encoder.input = call.closed → EncoderTextsDecode encoder := by
     intro encoder inputAt
     exact ⟨by rwa [inputAt], fun _ value _ _ read =>
       ⟨alloc.sync.Arc.deref value, Layered.Session.strToUTF8_of_bytes (Layered.Session.bv_strOfString read)⟩⟩
   simpa only [bytesAtReturn, order, alloc.vec.Vec.deref, Slice.from_val] using
-    assembly.decoded textAt moduleName imported canonical
+    assembly.decoded textAt moduleName (call.direct_names_decode direct) sparse canonical
       (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
 
 private theorem source_at {α β : Type} {related : α → β → Prop}
@@ -108,7 +125,7 @@ theorem WriterBinds.syntax_sources {H : Type} {inst : parse.artifact.SectionHash
     (inputs : call.DecoderInputs) {records : SectionRecords}
     (decoded : decodeSection (bytesAtReturn product.bytes) = some records) :
     SyntaxSourcesAt call.closed call.rows records := by
-  obtain ⟨observed, read, _, _, fields, _, _⟩ := call.decoded_section moduleName inputs
+  obtain ⟨observed, read, _, _, fields, _, _, _⟩ := call.decoded_section moduleName inputs
   exact Option.some.inj (read.symm.trans decoded) ▸ fields
 
 theorem WriterBinds.name_at {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -156,7 +173,7 @@ theorem WriterBinds.decoded_payload_at {H : Type} {inst : parse.artifact.Section
     (decoded : decodeSection (bytesAtReturn product.bytes) = some records)
     {i : Nat} {record : PayloadRec} (selected : records.payload[i]? = some record) :
     ∃ key, call.rows.declarations.val[i]? = some key ∧ PayloadSourceAt call.closed key record := by
-  obtain ⟨observed, read, _, _, _, _, fields⟩ := call.decoded_section moduleName inputs
+  obtain ⟨observed, read, _, _, _, _, _, fields⟩ := call.decoded_section moduleName inputs
   have same := Option.some.inj (read.symm.trans decoded)
   exact source_at fields (same.symm ▸ selected)
 
@@ -191,21 +208,18 @@ theorem reader_binds_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   obtain ⟨before, after, module, fits, tag, pre, post, argAt, read, tagAt⟩ := a.import_at run
   exact ⟨before, after, module, fits, tag, pre, post, argAt, tagAt, reader_binds read⟩
 
+private theorem abiBytes_roundtrip (bytes : WireBytes) (fits : bytes.length ≤ Usize.max) :
+    (abiBytes bytes fits).val.map (fun b => UInt8.ofNat b.val) = bytes := by
+  rw [abiBytes, abiSlice, Slice.from_val, List.map_map]
+  conv_rhs => rw [← List.map_id bytes]
+  exact List.map_congr_left (fun byte _ => show UInt8.ofNat byte.toNat = byte from UInt8.ofNat_toNat)
+
 theorem receiver_decodes_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p) :
     ∃ records : SectionRecords, decodeSection a.value.bytes = some records ∧ records.manifest.tag = a.value.tag := by
   obtain ⟨_, _, _, fits, tag, _, _, _, tagAt, ⟨call⟩⟩ := reader_binds_at_return run a
-  have bytesAt : (abiBytes a.value.bytes fits).val.map (fun b => UInt8.ofNat b.val) =
-      a.value.bytes := by
-    rw [abiBytes, abiSlice, Slice.from_val, List.map_map]
-    conv_rhs => rw [← List.map_id a.value.bytes]
-    apply List.map_congr_left
-    intro byte _
-    change UInt8.ofNat byte.toNat = byte
-    exact UInt8.ofNat_toNat
-  have provenance : provenanceView tag = a.value.tag := tagAt.symm
   obtain ⟨records, decoded, tagRead, _⟩ := call.decoded_section
-  exact ⟨records, by simpa only [bytesAt] using decoded, tagRead.trans provenance⟩
+  exact ⟨records, by simpa only [abiBytes_roundtrip] using decoded, tagRead.trans tagAt.symm⟩
 
 /-- The public writer's digest is the digest of the bytes it returned. -/
 theorem writer_hash_at_return {LaterOp : Type → Type} {b : BuildIdentity}
@@ -357,6 +371,42 @@ theorem writer_tables_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   exact ⟨before, after, pair, module, sec, atPre, atPost, pairAt, argAt, bytes, digest, call,
     call.tables_at arc mapErr mapErrOk (marks w.value.pair pair pairAt), call.section_assembly.1⟩
 
+/-- The independent decoder, source operands and registry tables refer to
+one successful commit and the same packed declaration order. -/
+theorem writer_fields_at_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (inputs : ∀ {before after pair module sec},
+      w.before = some before → w.after = some after →
+      p[w.event].pre.pairs w.value.pair = some pair → w.value.arg.AtABI module →
+      w.value.bytes = bytesAtReturn sec.bytes → w.value.digest = digestAtReturn sec.hash →
+      ∀ call : WriterBinds I.dictionary I.hasher before after pair module (abiProvenance w.value.tag) sec,
+        call.DecoderInputs) :
+    ∃ before after pair module sec,
+      w.before = some before ∧ w.after = some after ∧
+      p[w.event].pre.pairs w.value.pair = some pair ∧ w.value.arg.AtABI module ∧
+      w.value.bytes = bytesAtReturn sec.bytes ∧ w.value.digest = digestAtReturn sec.hash ∧
+      ∃ (call : WriterBinds I.dictionary I.hasher before after pair module (abiProvenance w.value.tag) sec)
+        (records : SectionRecords),
+        decodeSection w.value.bytes = some records ∧
+        records.manifest.name = w.value.arg.name ∧ records.manifest.tag = w.value.tag ∧
+        ManifestDependenciesWritten module module.toolchain (abiProvenance w.value.tag) call.imports
+          records.manifest ∧
+        SyntaxSourcesAt call.closed call.rows records ∧
+        List.Forall₂ (PayloadSourceAt call.closed) call.rows.declarations.val records.payload ∧
+        DirectoryAddresses records.directory call.addresses.val ∧
+        InstalledTablesAt after module.index call.rows call.addresses ∧
+        call.rows.declarations.val = call.blocks.val.flatMap (fun block => block.val) := by
+  obtain ⟨_, _, _, _, _, pre, post, pairAt, argAt, bytes, digest, call, registry, ordered⟩ :=
+    writer_tables_at_return run w arc mapErr mapErrOk
+  obtain ⟨records, decoded, nameAt, tagAt, syntaxFields, dependencies, directory, payload⟩ :=
+    call.decoded_section (module_arg_name_decodes argAt) (inputs pre post pairAt argAt bytes digest call)
+  have tagEq : provenanceView (abiProvenance w.value.tag) = w.value.tag := by cases w.value.tag <;> rfl
+  exact ⟨_, _, _, _, _, pre, post, pairAt, argAt, bytes, digest, call, records, bytes.symm ▸ decoded, nameAt,
+    tagAt.trans tagEq, dependencies, syntaxFields, payload, directory, registry, ordered⟩
+
 /-- A successful acquisition retains the rows installed by its actual payload
 and the registry tables at its returned receiver. -/
 theorem receiver_rows_at_return {LaterOp : Type → Type} {b : BuildIdentity}
@@ -370,7 +420,18 @@ theorem receiver_rows_at_return {LaterOp : Type → Type} {b : BuildIdentity}
       a.before = some before ∧ a.after = some after ∧ a.value.arg.AtABI module ∧
       a.value.tag = provenanceAtReturn tag ∧
       ∃ (call : ReaderBinds I.dictionary I.hasher before after module (abiBytes a.value.bytes fits)
-          (abiDigest a.value.expected) tag) (declarations : List (List env.Decl)),
+          (abiDigest a.value.expected) tag) (declarations : List (List env.Decl))
+        (records : SectionRecords) (layout : List DirectoryBlockRead),
+        decodeSection a.value.bytes = some records ∧ records.manifest.tag = a.value.tag ∧
+        records.directory = layout.map DirectoryBlockRead.record ∧
+        DirectoryMembersAligned layout ∧
+        DirectoryColumns emptyDirectory call.replay.directory call.replay.tables call.replay.dirRows layout ∧
+        (layout.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
+        (∀ b ∈ layout, ∀ member ∈ b.placed,
+          DirectoryMemberFields call.replay.tables call.replay.imported.deref member) ∧
+        (∀ sectionId address ordinal member,
+          localDirectoryMember sectionId layout address = some (ordinal, member) →
+          call.addresses.val[address.index]? = some (member.digest, member.member)) ∧
         PayloadBlocksRead call.replay.imported.deref call.replay.needs.deref call.rows call.replay.directory
           0#usize 0#usize call.replay.afterTerms call.replay.termsTail declarations call.replayed call.replay.finalTail ∧
         declarations.flatten.map (·.name) = call.rows.declarations.val ∧
@@ -380,7 +441,13 @@ theorem receiver_rows_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     reader_binds_at_return run a
   obtain ⟨declarations, trace, names, installed, packed⟩ :=
     call.committed_rows arc mapErr mapErrOk (table before atPre) (unmasked before atPre)
-  exact ⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, call, declarations,
-    trace, names, installed, packed⟩
+  obtain ⟨records, decoded, provenance, _, _, _, _, _, _, _, layout, directory, aligned, columns, distinct, fields⟩ :=
+    call.decoded_section
+  refine ⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, call, declarations,
+    records, layout, by simpa only [abiBytes_roundtrip] using decoded, provenance.trans tagAt.symm,
+    directory, aligned, columns, distinct, fields, ?_, trace, names, installed, packed⟩
+  intro sectionId address ordinal member found
+  rw [call.replay.memberAddresses]
+  exact (columns.localMember found).2.2.2.2.2
 
 end Layered.Check.ModuleCodec

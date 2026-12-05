@@ -463,7 +463,7 @@ theorem ReaderBinds.term_prefix {H : Type} {inst : parse.artifact.SectionHasher 
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag) :
-    ∃ (manifest : Manifest) (names : List NameRec) (levels : List LevelRec) (directory : List DirBlock)
+    ∃ (manifest : Manifest) (names : List NameRec) (levels : List LevelRec) (layout : List DirectoryBlockRead)
       (terms : List (TermRec × U32)) (base : Needs) (start : Reader),
       manifest.tag = provenanceView tag ∧
       reads (do
@@ -473,9 +473,15 @@ theorem ReaderBinds.term_prefix {H : Type} {inst : parse.artifact.SectionHasher 
         let levels ← readVec 1 readLevel
         let blocks ← readVec 37 (readDirBlock hd.tag)
         pure ({hd with sparse}, names, levels, blocks))
-        (bytes.val.map fun b => UInt8.ofNat b.val) (manifest, names, levels, directory)
+        (bytes.val.map fun b => UInt8.ofNat b.val) (manifest, names, levels, layout.map DirectoryBlockRead.record)
         (remainingBytes call.replay.dirTail) ∧
-      directory.map (fun b => b.members.length) = call.replay.directory.sizes.val.map UScalar.val ∧
+      (layout.map DirectoryBlockRead.record).map (fun b => b.members.length) =
+        call.replay.directory.sizes.val.map UScalar.val ∧
+      DirectoryMembersAligned layout ∧
+      DirectoryColumns emptyDirectory call.replay.directory call.replay.tables call.replay.dirRows layout ∧
+      (layout.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
+      (∀ b ∈ layout, ∀ member ∈ b.placed,
+        DirectoryMemberFields call.replay.tables call.replay.imported.deref member) ∧
       reads (readVec 1 readTerm) (remainingBytes call.replay.dirTail) (terms.map Prod.fst)
         (remainingBytes call.replay.termsTail) ∧
       call.rows.terms.val = call.replay.dirRows.terms.val ++ terms.map Prod.snd ∧
@@ -483,9 +489,10 @@ theorem ReaderBinds.term_prefix {H : Type} {inst : parse.artifact.SectionHasher 
         (alloc.vec.Vec.new Needs) base terms call.replay.afterTerms call.replay.termsTail
         call.rows call.replay.needs call.replay.literals ∧
       StructuralReadsAt call.replay.initialRows call.replay.tables call.replay.imported.deref names levels := by
-  obtain ⟨manifest, names, levels, directory, prov, prefixRead, counts, structural⟩ := call.directory_prefix
+  obtain ⟨manifest, names, levels, layout, prov, prefixRead, counts, aligned, columns, distinct, fields, structural⟩ := call.directory_prefix
   obtain ⟨terms, base, start, read, handles, trace⟩ := read_terms_decoded call.replay.readTerms
-  exact ⟨manifest, names, levels, directory, terms, base, start, prov, prefixRead, counts, read, handles, trace, structural⟩
+  exact ⟨manifest, names, levels, layout, terms, base, start, prov, prefixRead, counts, aligned, columns, distinct, fields,
+    read, handles, trace, structural⟩
 
 private theorem ReadNameFields.decl_frame {rows imported input tag start appended id tail}
     (fields : ReadNameFields rows imported input tag start appended id tail) :

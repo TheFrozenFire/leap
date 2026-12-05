@@ -514,6 +514,23 @@ theorem write_block_directory_decoded {input : parse.Input} {names : Slice U32} 
       simp only [Pure.pure, StateT.pure, Option.bind_some, digestRead, memberRead]
 
 
+/-- The packed address vector lists the decoded block digest and member
+ordinal for every directory member, in flat declaration order. -/
+def DirectoryAddresses (fields : List DirBlock) (addresses : List BlockAddress) : Prop :=
+  addresses.map (fun a => ((a.1.val.map (fun b => UInt8.ofNat b.val)).toArray, a.2.val)) =
+    fields.flatMap (fun b => (List.range b.members.length).map (fun i => (b.digest.toArray, i)))
+
+private theorem directoryAddresses_one {block : DirBlock} {digest : Array U8 32#usize}
+    {addresses : List BlockAddress} (size : addresses.length = block.members.length)
+    (hash : block.digest.toArray = (digest.val.map (fun b => UInt8.ofNat b.val)).toArray)
+    (members : MemberAddresses digest 0 addresses) : DirectoryAddresses [block] addresses := by
+  simp only [DirectoryAddresses, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+  apply List.ext_getElem (by simp [size])
+  intro i bounds _
+  have within : i < addresses.length := by simpa only [List.length_map] using bounds
+  obtain ⟨digestAt, ordinal⟩ := members i addresses[i] (List.getElem?_eq_getElem within)
+  simp only [List.getElem_map, List.getElem_range, digestAt, ordinal, Nat.zero_add, hash]
+
 /-- The block part of a directory contains one parsed group per emitted block. -/
 theorem BlockWrites.directory_decoded {H : Type} {inst : parse.artifact.SectionHasher H}
     {input : parse.Input} {arg : parse.artifact.Module} {hasher : H}
@@ -529,16 +546,17 @@ theorem BlockWrites.directory_decoded {H : Type} {inst : parse.artifact.SectionH
       writerBytes outDir = writerBytes directory ++ bytes ∧
       fields.map (fun b => b.members.length) = blocks.map (fun b => b.val.length) ∧
       37 * blocks.length ≤ bytes.length ∧
-      ∀ tail, reads (readMany blocks.length (readDirBlock tag)) (bytes ++ tail) fields tail := by
+      (∀ tail, reads (readMany blocks.length (readDirBlock tag)) (bytes ++ tail) fields tail) ∧
+      ∃ added, outputAddresses.val = addresses.val ++ added ∧ DirectoryAddresses fields added := by
   induction writes with
-  | nil => exact ⟨[], [], by simp, rfl, by simp, fun _ => rfl⟩
+  | nil => exact ⟨[], [], by simp, rfl, by simp, fun _ => rfl, [], by simp, rfl⟩
   | @cons encoder directory payload known addresses head rest digest nextKnown nextAddresses
-      nextEncoder nextDir nextPayload final outDir outPayload outAddresses _ written _ _ ih =>
-    obtain ⟨headBytes, block, headOut, size, headWidth, _, headRead⟩ :=
+      nextEncoder nextDir nextPayload final outDir outPayload outAddresses _ written indexed _ ih =>
+    obtain ⟨headBytes, block, headOut, size, headWidth, digestAt, headRead⟩ :=
       write_block_directory_decoded written (guards head (by simp) _ _ _ _ _ _ _ written)
-    obtain ⟨restBytes, fields, out, lengths, restWidth, restRead⟩ :=
+    obtain ⟨restBytes, fields, out, lengths, restWidth, restRead, trailing, trailingAt, trailingFields⟩ :=
       ih (fun members present => guards members (List.mem_cons_of_mem _ present))
-    refine ⟨headBytes ++ restBytes, block :: fields, by rw [out, headOut, List.append_assoc], ?_, ?_, ?_⟩
+    refine ⟨headBytes ++ restBytes, block :: fields, by rw [out, headOut, List.append_assoc], ?_, ?_, ?_, ?_⟩
     · simp only [List.map_cons, lengths]
       exact congrArg (· :: rest.map (fun b => b.val.length))
         (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using size.symm)
@@ -550,6 +568,13 @@ theorem BlockWrites.directory_decoded {H : Type} {inst : parse.artifact.SectionH
       simp only [reads] at first next
       simp only [reads, List.length_cons, readMany, List.append_assoc,
         Bind.bind, StateT.bind, Pure.pure, StateT.pure, first, next, Option.bind_some]
+    · obtain ⟨first, firstAt, firstSize, firstMembers⟩ := append_addresses_fields indexed
+      refine ⟨first ++ trailing, by rw [trailingAt, firstAt, List.append_assoc], ?_⟩
+      have headFields := directoryAddresses_one (firstSize.trans size) digestAt firstMembers
+      simp only [DirectoryAddresses, List.flatMap_cons, List.flatMap_nil, List.append_nil] at headFields
+      unfold DirectoryAddresses at trailingFields ⊢
+      simp only [List.map_append, List.flatMap_cons, headFields, trailingFields]
+
 
 /-- Independently decode the counted directory of the actual writer, with
 each member count supplied by the same ordered block vector as its payload. -/
@@ -563,6 +588,7 @@ theorem WriterBinds.directory_decoded {H : Type} {inst : parse.artifact.SectionH
     ∃ (pre directory post : WireBytes) (fields : List DirBlock),
       product.bytes.val.map (fun b => UInt8.ofNat b.val) = pre ++ directory ++ post ∧
       fields.map (fun b => b.members.length) = call.blocks.val.map (fun b => b.val.length) ∧
+      DirectoryAddresses fields call.addresses.val ∧
       ∀ tail, reads (readVec 37 (readDirBlock (provenanceView tag))) (directory ++ tail) fields tail := by
   obtain ⟨_, _, assembly⟩ := call.section_assembly
   obtain ⟨_, _, encoder, header, start, directory, payload, _, _, _, empty, count, writes, _, buffers⟩ := assembly
@@ -571,8 +597,9 @@ theorem WriterBinds.directory_decoded {H : Type} {inst : parse.artifact.SectionH
     simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at empty
     rw [← Result.ok_injective empty]
     rfl
-  obtain ⟨content, fields, emitted, lengths, width, parsed⟩ :=
+  obtain ⟨content, fields, emitted, lengths, width, parsed, added, addressesAt, placed⟩ :=
     writes.directory_decoded (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
+  simp only [alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append] at addressesAt
   simp only [alloc.vec.Vec.deref, Slice.from_val] at lengths width parsed
   obtain ⟨word, narrowed, countAt⟩ := written_count_word count
   have countValue : word.val = call.blocks.val.length := by
@@ -587,7 +614,7 @@ theorem WriterBinds.directory_decoded {H : Type} {inst : parse.artifact.SectionH
     (core.num.U32.to_le_bytes levels).val ++ encoder.levels.bytes.val
   let post := (core.num.U32.to_le_bytes terms).val ++ encoder.terms.bytes.val ++ payload.bytes.val
   refine ⟨pre.map (fun b => UInt8.ofNat b.val), writerBytes directory, post.map (fun b => UInt8.ofNat b.val),
-    fields, ?_, lengths, ?_⟩
+    fields, ?_, lengths, addressesAt.symm ▸ placed, ?_⟩
   · rw [sectionBytes]
     simp only [pre, post, writerBytes, List.map_append, List.append_assoc]
   · intro tail
