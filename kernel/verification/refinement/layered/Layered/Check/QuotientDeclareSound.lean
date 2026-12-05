@@ -1,5 +1,4 @@
 import Layered.Check.EnvOKSteps
-import Layered.Check.PackageVerdicts
 
 /-!
 # Declaring a Quotient Primitive Is Sound
@@ -9,9 +8,7 @@ with one universe parameter (two for `Quot.lift`), whose type, in the input's te
 canonical quotient signature for its kind over the interned `Quot`, `Quot.mk` and `Eq`. The
 primitives it depends on are installed and safe, and `Eq` is an inductive with the canonical type
 whose single constructor has the canonical `Eq.refl` type. The environment invariant holds of the
-new environment. In every world matching the engine that checked the type, given the store
-invariant of the checking store returned by verdict recording, the type infers to a sort and the output's term store
-keeps the environment and store invariants.
+new environment. Both checkers start from private default stores. The package store is preserved, and in every world matching the signature checker the type infers to a sort.
 -/
 
 set_option autoImplicit false
@@ -77,19 +74,12 @@ private theorem prerequisite_nonroot {inp inp' : parse.Input} {text : Str} {n : 
 theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}
     {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
-    (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
-    (vf : VerifierFrame) {kn : nbe.Known} (hkn : nbe.Known.new inp.env synthetic.Context.LIVE = ok kn)
-    (hres : KnownResolutions inp.env synthetic.Context.LIVE kn) (hclosedRows : DeclsClosed inp.t inp.env)
-    (hchecks : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native)
-    (hbase : PackageBaseVerdicts inp) (hk : d.kind = .Quot k)
+    (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hk : d.kind = .Quot k)
     (hks : ∃ x, StdModel.strOfString k = ok x)
     (hroot : inp.root = false)
     (h : quotient.declare inp d kind = ok (.Ok (), inp')) :
-    ∃ (recorded : parse.Input) (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
-      parse.Input.record_check_verdicts inp = ok recorded ∧
-      recorded = { inp with t := recorded.t, checks := { inp.checks with native := recorded.checks.native } } ∧
-      VerdictsOK recorded.t inp.env synthetic.Context.LIVE recorded.checks.native ∧
-      ArenaExtends recorded.t.scope.nodes ck6.en.t.scope.nodes ∧ ArenaExtends recorded.t.u.levels ck6.en.t.u.levels ∧
+    ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
+      inp'.checks = inp.checks ∧ ck6.en.s.native.contents.entries = [] ∧
       env.Environment.name inp.env (toStr "Quot") = ok (quot, eA) ∧
       env.Environment.name eA (toStr "Quot.mk") = ok (mk, eB) ∧
       env.Environment.name eB (toStr "Eq") = ok (eq, e3) ∧
@@ -125,15 +115,11 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
         ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
-        ∀ (W : World) (G : Ghost),
-        StoreInv W G recorded.checks e3 → WorldMatches W ck6.en →
+        ∀ (W : World), WorldMatches W ck6.en →
         (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
           ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels ∧
-          inp'.checks.native = recorded.checks.native ∧
-          (VerdictsOK ck6.en.t e3 synthetic.Context.LIVE recorded.checks.native →
-            VerdictsOK inp'.t inp'.env synthetic.Context.LIVE inp'.checks.native)) ∧
+          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
         ∃ τ u', ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = 0 ∧ Δ0.params = d.params.val ∧
           Δ0.unsafe_ = false ∧ Δ0.partial_ = false ∧
           Derives W Δ0 (.infer .full CEnv.empty d.ty τ) ∧ Derives W Δ0 (.whnf τ (.sort u')) := by
@@ -142,18 +128,9 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
   cases r0 with
   | Err e => cases (Prod.mk.inj (Result.ok_injective h1)).1
   | Ok _ =>
-  have closed0 := check_closed_ok hok hr0
-  obtain ⟨recorded, hrecord, tail⟩ := bind_eq_ok h1
-  obtain ⟨hshape, hokR, hlwR, hiR, heR, hnodesR, hlevelsR, hvR⟩ :=
-    record_check_verdicts_frame vf hok hlw hinst hE hkn hres hclosedRows hchecks hbase hrecord
-  have heEnv0 := congrArg parse.Input.env hshape
-  have heEnv : recorded.env = inp.env := heEnv0
-  have hrootR : recorded.root = false := (congrArg parse.Input.root hshape).trans hroot
-  have hclosed : TermClosed recorded.t d.ty := by simpa only [TermClosed, hnodesR] using closed0
-  have hinN : ArenaExtends inp.t.scope.nodes recorded.t.scope.nodes := fun _ _ h => hnodesR ▸ h
-  have hinL : ArenaExtends inp.t.u.levels recorded.t.u.levels := fun _ _ h => hlevelsR ▸ h
-  rw [← heEnv] at heR
-  obtain ⟨b, hb, h2⟩ := bind_eq_ok tail
+  have hclosed := check_closed_ok hok hr0
+  dsimp only at h1
+  obtain ⟨b, hb, h2⟩ := bind_eq_ok h1
   obtain ⟨sk, hsk, h3⟩ := bind_eq_ok h2
   have hexp : ∀ expected, sk = Sum.inl expected →
       (kind = toStr "type" ∧ expected = toStr "Quot") ∨ (kind = toStr "ctor" ∧ expected = toStr "Quot.mk") ∨
@@ -213,7 +190,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
   dsimp only at h3
   obtain ⟨bRoot, hbRoot, h3⟩ := bind_eq_ok h3
   unfold parse.Input.is_root at hbRoot
-  rw [hrootR] at hbRoot
+  rw [hroot] at hbRoot
   cases Result.ok_injective hbRoot
   obtain ⟨⟨input1, display⟩, hdisp, h3⟩ := bind_eq_ok h3
   simp only [Bool.false_eq_true, ↓reduceIte] at hdisp
@@ -240,7 +217,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
   have hq : builtins.quotient_name nm = ok true := quotient_name_of (hnmEq ▸ hexp4)
   unfold env.Environment.impl.names at hnames
   cases Result.ok_injective hnames
-  have hnw := heR.namesWF
+  have hnw := hE.namesWF
   have hnmCell := arena_index_cell hnw hnm
   obtain ⟨b2, hb2, h7⟩ := bind_eq_ok h6
   obtain ⟨count, hcount, h8⟩ := bind_eq_ok h7
@@ -268,10 +245,10 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     split <;> rfl
   obtain ⟨i2, hi2, h9⟩ := bind_eq_ok h8
   obtain ⟨⟨u, tA⟩, hu, h10⟩ := bind_eq_ok h9
-  obtain ⟨tA1, hokA, hwA, hiA, hxA, hcA⟩ := terms_level_ok hokR hlwR hiR hu
+  obtain ⟨tA1, hokA, hwA, hiA, hxA, hcA⟩ := terms_level_ok hok hlw hinst hu
   obtain ⟨⟨t1, v⟩, hv, h11⟩ := bind_eq_ok h10
-  have hT1 : t1.scope = recorded.t.scope ∧ StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧ InstOK t1 ∧
-      ArenaExtends recorded.t.u.levels t1.u.levels ∧ ArenaExtends tA.u.levels t1.u.levels ∧
+  have hT1 : t1.scope = inp.t.scope ∧ StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧ InstOK t1 ∧
+      ArenaExtends inp.t.u.levels t1.u.levels ∧ ArenaExtends tA.u.levels t1.u.levels ∧
       (kind = toStr "lift" → arenaCell t1.u.levels v.val = d.params.val[1]?.map level_ast.Univ.Param) := by
     split at hv
     · obtain ⟨i3, hi3, hv⟩ := bind_eq_ok hv
@@ -287,18 +264,18 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       exact absurd (by rw [hcnt, ite_eq_left_of_eq_true _ _ (eq_true hk)]) hc2
   obtain ⟨hscope1, hok1, hw1, hi1, hx1, hxA1, hcV⟩ := hT1
   obtain ⟨⟨quot, input2⟩, hquot0, h12⟩ := bind_eq_ok h11
-  obtain ⟨eA, hquot, rfl⟩ := prerequisite_nonroot (inp := { recorded with t := t1 }) hrootR hquot0
+  obtain ⟨eA, hquot, rfl⟩ := prerequisite_nonroot (inp := { inp with t := t1 }) hroot hquot0
   obtain ⟨⟨mk, input3⟩, hmk0, h13⟩ := bind_eq_ok h12
-  obtain ⟨eB, hmk, rfl⟩ := prerequisite_nonroot (inp := { recorded with t := t1, env := eA }) hrootR hmk0
+  obtain ⟨eB, hmk, rfl⟩ := prerequisite_nonroot (inp := { inp with t := t1, env := eA }) hroot hmk0
   obtain ⟨b3, hb3, h14⟩ := bind_eq_ok h13
   obtain ⟨s2, hs2, h15⟩ := bind_eq_ok h14
-  have hEB : EnvOK recorded.t eB synthetic.Context.LIVE rows := (heR.name hquot).name hmk
+  have hEB : EnvOK inp.t eB synthetic.Context.LIVE rows := (hE.name hquot).name hmk
   have hcond : b3 = true ↔ kind ≠ toStr "type" := by
     simp only [core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default,
       Str.Insts.CoreCmpPartialEqStr.eq, bind_tc_ok] at hb3
     rw [← Result.ok_injective hb3]
     simp
-  have hs2' : (s2 = Sum.inl { recorded with t := t1, env := eB } ∧
+  have hs2' : (s2 = Sum.inl { inp with t := t1, env := eB } ∧
       (kind ≠ toStr "type" → ∃ dq, rows quot = some dq ∧ dq.kind = .Quot "type" ∧
         dq.unsafe_ = false ∧ dq.«partial» = false)) ∨
       ∃ e x, s2 = Sum.inr (core.result.Result.Err e, x) := by
@@ -427,9 +404,9 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
   · cases (Prod.mk.inj (Result.ok_injective h17)).1
   dsimp only at h17
   obtain ⟨⟨eq, input5⟩, heq0, h18⟩ := bind_eq_ok h17
-  obtain ⟨e3, heq, rfl⟩ := prerequisite_nonroot (inp := { recorded with t := t1, env := eB }) hrootR heq0
-  have hE3 : EnvOK recorded.t e3 synthetic.Context.LIVE rows := ((heR.name hquot).name hmk).name heq
-  have hK3 : NamesKeep recorded.env e3 := ((name_keep hquot).trans (name_keep hmk)).trans (name_keep heq)
+  obtain ⟨e3, heq, rfl⟩ := prerequisite_nonroot (inp := { inp with t := t1, env := eB }) hroot heq0
+  have hE3 : EnvOK inp.t e3 synthetic.Context.LIVE rows := ((hE.name hquot).name hmk).name heq
+  have hK3 : NamesKeep inp.env e3 := ((name_keep hquot).trans (name_keep hmk)).trans (name_keep heq)
   obtain ⟨hnw3, hnx3⟩ := hK3 hnw
   obtain ⟨r1, _, h19⟩ := bind_eq_ok h18
   cases r1 with
@@ -527,7 +504,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     obtain ⟨⟨eu, t2⟩, heu, h25⟩ := bind_eq_ok h24
     obtain ⟨ht2, hok2, hw2, hin2, hx2, hcell2⟩ := terms_level_ok hok1 hw1 hi1 heu
     obtain ⟨⟨t3, _⟩, ht3, h26⟩ := bind_eq_ok h25
-    obtain ⟨⟨s4, _⟩, hs4, h27⟩ := bind_eq_ok h26
+    obtain ⟨s4, hs4, h27⟩ := bind_eq_ok h26
     obtain ⟨v1, _, h28⟩ := bind_eq_ok h27
     obtain ⟨eqck, heqck, h29⟩ := bind_eq_ok h28
     obtain ⟨⟨r5, eqck1⟩, hce, h30⟩ := bind_eq_ok h29
@@ -537,7 +514,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     | Ok _ =>
     try dsimp only at h31
     obtain ⟨⟨t5, _⟩, ht5, h32⟩ := bind_eq_ok h31
-    obtain ⟨⟨s6, _⟩, hs6, h33⟩ := bind_eq_ok h32
+    obtain ⟨s6, hdefault6, h33⟩ := bind_eq_ok h32
     obtain ⟨v2, hv2, h34⟩ := bind_eq_ok h33
     obtain ⟨ck, hck, h35⟩ := bind_eq_ok h34
     obtain ⟨⟨r6, ck1⟩, hcqt, h36⟩ := bind_eq_ok h35
@@ -554,11 +531,10 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h39)
     -- the two checkers
     cases take_terms ht3
-    cases take_store hs4
-    obtain ⟨hckt0, _, _, _, _, _, _, _, hmap0⟩ := checker_new_fields heqck
+    obtain ⟨hckt0, -, -, -, -, -, -⟩ := checker_new_fields heqck
     have hrow : ∀ {n : U32} {dd : env.Decl}, env.Environment.get e3 n = ok (.Ok dd) → rows n = some dd :=
       fun hg => (env_get_rows hE3.table _ _).mp hg
-    have hsc2 : t2.scope = recorded.t.scope := by rw [ht2]; exact hscope1
+    have hsc2 : t2.scope = inp.t.scope := by rw [ht2]; exact hscope1
     obtain ⟨TI, hTI0, -⟩ := hE3.tyClosed _ _ (hrow hr2)
     obtain ⟨TC, hTC0, -⟩ := hE3.tyClosed _ _ (hrow hr4)
     have hTI : RawTermDenotes (arenaCell eqck.en.t.scope.nodes) val.ty TI := by rw [hckt0, hsc2]; exact hTI0
@@ -568,8 +544,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     obtain ⟨hTIeq, hmap, hgE, hxN, hxL, hokE, hwE, hiE⟩ := check_eq_sound (hckt0 ▸ hok2) (hckt0 ▸ hw2) (hckt0 ▸ hin2) hTI hTC
       (by rw [hckt0]; exact LvlEval.param hcell2) hce
     cases take_terms ht5
-    cases take_store hs6
-    obtain ⟨hckt, hcke, hckc, hckk, hckkn, hckn, hckm, _, hmap1⟩ := checker_new_fields hck
+    obtain ⟨hckt, hcke, hckc, hckk, hckkn, hckn, hckm, -⟩ := checker_new_fields hck
     obtain ⟨T, hT, hT0⟩ := hclosed
     have hTck : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T := by
       rw [hckt]
@@ -580,7 +555,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       rw [cast_usize_val] at hnmCell; exact hnx3 _ _ hnmCell
     have hsafe := validate_quotient_safe (arena_index_of_cell hnw3 (by rw [cast_usize_val]; exact hnmCell3))
       hq (reserved_shape_quot (hnmEq ▸ hexp4)) hk hval
-    obtain ⟨hrn, hrows4, hnames4, hmap4, hkeys4, _⟩ := env_insert_rows hE3.table hins
+    obtain ⟨hrn, -, hnames4, hmap4, -, -⟩ := env_insert_rows hE3.table hins
     have hE4 := hE3.insert_quot hins hk ⟨T, hT, hT0⟩ ⟨hsafe.1, hsafe.2.1⟩ (arenaCell_some_lt hnw3 hnmCell3) hks
     obtain ⟨t6', lv, lb, xs, hck6, _⟩ := hg6
     subst hck6
@@ -589,15 +564,15 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       simpa [hckt] using this
     have hw6 : LevelArenaWF t6'.u.levels := by rw [hu6]; exact hwE
     have hi6 : InstOK t6' := (hckt ▸ hiE).scope_grow hs6 hx6
-    have hNodes : ArenaExtends recorded.t.scope.nodes t6'.scope.nodes := fun i x hc =>
+    have hNodes : ArenaExtends inp.t.scope.nodes t6'.scope.nodes := fun i x hc =>
       hx6 i x (by rw [hckt]; exact hxN i x (by rw [hckt0, hsc2]; exact hc))
-    have hLev : ArenaExtends recorded.t.u.levels t6'.u.levels := fun i x hc => by
+    have hLev : ArenaExtends inp.t.u.levels t6'.u.levels := fun i x hc => by
       rw [hu6]; exact hxL i x (by rw [hckt0]; exact hx2 i x (hx1 i x hc))
     have hnb : NodeOverlayOK { ck with en := { ck.en with t := t6', locals := lv, local_binders := lb } }.en :=
       fun k x hx => by simp [hckn] at hx
     have hmb : MetaOverlayOK { ck with en := { ck.en with t := t6', locals := lv, local_binders := lb } }.en :=
       fun k x hx => by simp [hckm] at hx
-    have hnameCell : arenaCell recorded.env.names d.name.val = some nm := by
+    have hnameCell : arenaCell inp.env.names d.name.val = some nm := by
       rw [cast_usize_val] at hnmCell; exact hnmCell
     have hL1 : ArenaExtends t1.u.levels t6'.u.levels := fun i x hc => by
       rw [hu6]; exact hxL i x (by rw [hckt0]; exact hx2 i x hc)
@@ -622,28 +597,23 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     have hmap' : RawLvlMap (LevelSubst (arenaCell t6'.u.levels) val1.params.val (val.params.val.map Lvl.param)) TC
         (eqReflRaw eq eu) := by
       rw [hu6, hvp]; exact hmap
-    have post0 := hE4.grow (t' := inp.t) (fun _ _ h => hnodesR ▸ h) hlwR.mem hlw.mem
-      (fun _ _ h => hlevelsR ▸ h)
-    rw [← heEnv]
-    refine ⟨recorded, quot, mk, eq, u, v, eA, eB, e3,
-      { ck with en := { ck.en with t := t6', locals := lv, local_binders := lb } }, hrecord, by simpa only [heEnv] using hshape, heEnv ▸ hvR, hNodes, hLev, hquot, hmk, heq, by
+    refine ⟨quot, mk, eq, u, v, eA, eB, e3,
+      { ck with en := { ck.en with t := t6', locals := lv, local_binders := lb } }, rfl, checker_new_default_native hdefault6 hck, hquot, hmk, heq, by
         rcases hexp with ⟨hk', he⟩ | ⟨hk', he⟩ | ⟨hk', he⟩ | ⟨hk', he⟩ <;>
           [exact .inl ⟨hk', by rw [hnameCell, hnmEq, he]⟩;
            exact .inr (.inl ⟨hk', by rw [hnameCell, hnmEq, he]⟩);
            exact .inr (.inr (.inl ⟨hk', by rw [hnameCell, hnmEq, he]⟩));
            exact .inr (.inr (.inr ⟨hk', by rw [hnameCell, hnmEq, he]⟩))],
-      hlen, hcellU, hcellV, hnodesR ▸ hTsig ▸ hT, hdepQ, hdepM,
+      hlen, hcellU, hcellV, hTsig ▸ hT, hdepQ, hdepM,
       ⟨val, val1, i7, eu, TC, hrow hr2, ⟨i3, i4, ctors, rec, refl, nst, all, res, idx, hvk, hnp, hni, hctors⟩,
-        hvlen, hrow hr4, hcellE, hnodesR ▸ hTIeq ▸ hTI0, hnodesR ▸ hTC0, hmap'⟩,
-      hsafe.1, hsafe.2.1, post0, hrn, hnames4, hmap4,
+        hvlen, hrow hr4, hcellE, hTIeq ▸ hTI0, hTC0, hmap'⟩,
+      hsafe.1, hsafe.2.1, hE4, hrn, hnames4, hmap4,
       ((name_kept hquot).trans (name_kept hmk)).trans (name_kept heq),
       ((name_grow hquot).trans (name_grow hmk)).trans (name_grow heq), hK3,
-      hE3.grow hNodes hlwR.mem hw6.mem hLev, hckk, hckkn, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hinN.trans hNodes, hinL.trans hLev, ?_⟩
-    intro W G hstore hw
-    obtain ⟨G1, Δ1, -, hstore1, -⟩ := checker_with_safety_grown_inv hstore heqck
-    have hs5 : eqck1.en.s = eqck.en.s := by obtain ⟨_, _, _, _, rfl, _⟩ := hgE; rfl
+      hE3.grow hNodes hlw.mem hw6.mem hLev, hckk, hckkn, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hNodes, hLev, ?_⟩
+    intro W hw
     obtain ⟨G2, Δ2, hgrown, -, -, hdep2, hpar2, huns2, hpart2, hloc2, -⟩ :=
-      checker_with_safety_grown_inv (hs5 ▸ hstore1) hck
+      checker_with_safety_grown_inv (store_default_inv (W := W) (env := e3) hdefault6).1 hck
     have hnf := not_hasFree_of_matches hw hok6.terms.nodesWF hnb ⟨T, hT6, hT0⟩
     obtain ⟨_, en1, t', hp, hls, hck1, τ, u', Δ0, hl0, hdep0, hpar0, -, huns0, hpart0, hd1, hd2⟩ :=
       infer_sort_closed_sound W (hgrown t6' lv lb hw) hnf hinf
@@ -654,28 +624,13 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     subst ht7
     have hls' : LevelSteps t6' t7 := by rw [hp.sameT] at hls; exact hls
     obtain ⟨hsT, hokT, hwT, hiT, hxT⟩ := hls'.ok hok6 hw6 hi6
-    have hNT : ArenaExtends recorded.t.scope.nodes t7.scope.nodes := by rw [hsT]; exact hNodes
+    have hNT : ArenaExtends inp.t.scope.nodes t7.scope.nodes := by rw [hsT]; exact hNodes
     have hv2' : v2.val = d.params.val := by
       have := vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl) d.params
       rw [this] at hv2
       cases Result.ok_injective hv2
       rfl
-    have hmapOut := hp.sameNative.trans (hmap1.trans ((congrArg nbe.Store.native hs5).trans hmap0))
-    have hRows : RowsKept e3 e4 := by
-      intro m row hm
-      have hold := Result.ok_injective ((hE3.table.map m).symm.trans hm)
-      have hne : m ≠ d.name := by rintro rfl; rw [hrn] at hold; cases hold
-      exact ⟨row, by rw [hrows4.map, Function.update_of_ne hne, hold], RowKept.refl row⟩
-    have heads : HeadsKept e3 synthetic.Context.LIVE e4 synthetic.Context.LIVE := by
-      intro text _ m hr
-      rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hr ⊢
-      simpa only [nameGet, hmap4] using hr
-    refine ⟨⟨hE4.grow hNT hlwR.mem hwT.mem (hLev.trans hxT), hokT, hwT, hiT, hinN.trans hNT, hinL.trans (hLev.trans hxT), hxT,
-      hmapOut, fun hv => ?_⟩, ?_⟩
-    · change VerdictsOK t7 e4 synthetic.Context.LIVE en1.s.native
-      rw [hmapOut]
-      exact hv.grow (by rw [hsT]; exact ArenaExtends.refl _) hxT
-        (by rw [hkeys4]; exact fun _ _ h => h) (by rw [hnames4]; exact fun _ _ h => h) heads hRows
+    refine ⟨⟨hE4.grow hNT hlw.mem hwT.mem (hLev.trans hxT), hokT, hwT, hiT, hNT, hLev.trans hxT, hxT⟩, ?_⟩
     exact ⟨τ, u', Δ0, hl0, hdep0.trans hdep2, hpar0.trans (hpar2.trans hv2'), huns0.trans huns2,
       hpart0.trans hpart2, hd1, hd2⟩
   | _ =>

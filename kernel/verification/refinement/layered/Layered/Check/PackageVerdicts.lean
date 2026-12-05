@@ -199,7 +199,7 @@ theorem StoreInvAt.recorded {inp recorded : parse.Input} {kn : nbe.Known}
     (fun _ _ p => p) rfl rfl (fun _ _ p => p) hs.cache.scopes hs.scopesValid hs.scopesBound hs.lastScopeValid⟩
 
 /-- Finishing a package clears value storage while preserving the map, its key,
-and its live receipts. -/
+and the receipts for that key. -/
 theorem finish_package_ok {inp inp' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.finish_package inp r = Result.ok (.Ok (), inp')) :
@@ -215,10 +215,10 @@ theorem finish_package_ok {inp inp' : parse.Input}
     inp'.transaction_failed = inp.transaction_failed ∧
     inp'.context = inp.context ∧
     inp'.generations = inp.generations ∧
-    inp'.checks.native = inp.checks.native ∧ inp'.checks.verdict_heads = inp.checks.verdict_heads ∧
+    inp'.checks.native = inp.checks.native ∧ inp'.checks.verdict_known = inp.checks.verdict_known ∧
     (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
-    (VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native →
-      VerdictsOK inp'.t inp'.env synthetic.Context.LIVE inp'.checks.native) := by
+    (HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+      HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native) := by
   unfold parse.Input.finish_package at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases r with

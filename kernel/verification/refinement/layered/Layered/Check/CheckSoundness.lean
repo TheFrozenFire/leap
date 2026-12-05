@@ -492,14 +492,10 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
     (hk : d.kind = .Quot k) (hks : ∃ x, StdModel.strOfString k = Result.ok x)
-    (vf : VerifierFrame) {kn : nbe.Known} (hkn : nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok kn)
-    (hres : KnownResolutions inp.env synthetic.Context.LIVE kn) (hclosedRows : DeclsClosed inp.t inp.env)
-    (hchecks : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native)
-    (hbase : PackageBaseVerdicts inp) (hkeys : InMemoryArenaWF inp.env.name_keys)
-    (hparallel : arenaLen inp.env.name_keys = arenaLen inp.env.names)
     (hroot : inp.root = false)
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
+      inp'.checks = inp.checks ∧ ck6.en.s.native.contents.entries = [] ∧
       env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
       env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
       env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3) ∧
@@ -536,9 +532,8 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
       ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧
       ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
-      ∀ (g : GenContextC) (G : Ghost),
+      ∀ (g : GenContextC),
         let W := engineWorld ck6.en
-        (∃ vs, StoreInv W G { inp.checks with native := vs } e3) →
         GenKnownMatch W g →
         (∀ (n : U32), W.authorized n →
           (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
@@ -547,8 +542,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
           ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
           ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels ∧
-          VerdictsOK inp'.t inp'.env synthetic.Context.LIVE inp'.checks.native) ∧
+          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
         ∀ (L : LogicalWorld),
           WorldAgreesC W g (CTermNames W.node d.ty) L →
           L.ps = d.params.val → L.unsafe_ = false →
@@ -559,43 +553,22 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
             (∀ ty₂ : Expr L.ζ L.ps.length 0,
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
               L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
-  obtain ⟨recorded, quot, mk, eq, u, v, eA, eB, e3, ck6,
-    hRecord, hShape, hvR, hRN, hRL, hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
+  obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
+    checks, empty, hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
     hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
     hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels, hCont⟩ :=
-    quotient_declare_sound hok hlw hinst hE vf hkn hres hclosedRows hchecks hbase hk hks hroot h
+    quotient_declare_sound hok hlw hinst hE hk hks hroot h
   refine ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
-    hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
+    checks, empty, hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
     hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
     hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels,
-    fun g G hSInv hkm hNat => ?_⟩
+    fun g hkm hNat => ?_⟩
   have hWM : WorldMatches (engineWorld ck6.en) ck6.en :=
     engineWorld_matches hok6 hlw6 hnb6 hmb6
       (hEnv6 ▸ hCtx6 ▸ hE6) (hEnv6 ▸ hCtx6 ▸ hK6) hNat
-  have frame := ((name_frame hQ).trans (name_frame hM)).trans (name_frame hEq)
-  have hkeyExt := (frame.keys hE.namesWF hkeys hparallel).2.2.2
-  have hHeads : HeadsKept inp.env synthetic.Context.LIVE e3 synthetic.Context.LIVE := by
-    intro text _ m hr
-    rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hr ⊢
-    obtain ⟨o, ho, hr⟩ := bind_eq_ok hr
-    cases Result.ok_injective hr
-    rw [frame.bindings _ _ ho, bind_ok]
-  have hv := hvR.grow hRN hRL (IndexExtends.of_extends hkeyExt)
-    (IndexExtends.of_extends (hNamesKeep hE.namesWF).2) hHeads
-    (fun m d hd => ⟨d, by rw [hDeclsKept.1]; exact hd, RowKept.refl d⟩)
-  have hGuard : NativeOK (engineWorld ck6.en) ⟨recorded.checks, e3⟩ :=
-    VerdictsOK.nativeOK_for (by rw [hEnv6, hCtx6]; exact hv)
-  obtain ⟨vs, hS⟩ := hSInv
-  have hstore : StoreInv (engineWorld ck6.en) G recorded.checks e3 := by
-    have hc := congrArg parse.Input.checks hShape
-    change recorded.checks = { inp.checks with native := recorded.checks.native } at hc
-    rw [hc] at hGuard ⊢
-    exact hS.transport (hnat := hGuard) (by cases hS.clearable; constructor <;> assumption)
-      (fun _ _ h => h) rfl rfl (fun _ _ h => h) hS.cache.scopes hS.scopesValid hS.scopesBound hS.lastScopeValid
   obtain ⟨hPost, τ, u', Δ0, hnl, _, hΔps, hΔuns, _, hdInf, hdWhnf⟩ :=
-    hCont (engineWorld ck6.en) G hstore hWM
-  obtain ⟨he, hs, hl, hi, hn, hlev, hx, _, receipts⟩ := hPost
-  refine ⟨⟨he, hs, hl, hi, hn, hlev, hx, receipts hv⟩, fun L hL hLps hLu => ?_⟩
+    hCont (engineWorld ck6.en) hWM
+  refine ⟨hPost, fun L hL hLps hLu => ?_⟩
   have hMInf : MotiveInferFull (engineWorld ck6.en) g Δ0 CEnv.empty d.ty τ :=
     derives_sound hkm hdInf
   have hMWh : MotiveWhnf (engineWorld ck6.en) g Δ0 τ (.sort u') :=
