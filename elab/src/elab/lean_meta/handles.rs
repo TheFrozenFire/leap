@@ -44,6 +44,23 @@ pub(super) unsafe fn handle_kind(o: O) -> usize {
     unsafe { external_kind(o) & 0xff }
 }
 
+/// Where a handle's term lives: a slot of the current declaration's or a shared one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum HandleSlot {
+    Local(usize),
+    Global(usize),
+}
+
+/// The kind (`K_EXPR`, `K_LEVEL`, `K_DEAD`) and slot of handle `o`, when it is one.
+pub(super) fn kind_of(o: Ref<'_>) -> Option<(usize, HandleSlot)> {
+    if !o.is_external() { return None; }
+    let o = o.raw();
+    // SAFETY: an external object's kind and data words.
+    let (k, d) = unsafe { (handle_kind(o), external_data(o)) };
+    if !matches!(k, K_EXPR | K_LEVEL | K_DEAD) { return None; }
+    Some((k, if d & LOCAL != 0 { HandleSlot::Local(d & !LOCAL) } else { HandleSlot::Global(d) }))
+}
+
 /// The store id handle `o` stands for.
 #[inline]
 unsafe fn handle_store_id(o: O) -> u32 {
@@ -72,7 +89,7 @@ struct VariableNames(Vec<Obj>);
 
 impl VariableNames {
     fn retain(&mut self, name: Ref) {
-        if !name.is_scalar() && unsafe { !is_persistent(name.raw()) } {
+        if !name.is_scalar() && !name.is_persistent() {
             self.0.push(name.to_owned());
         }
     }
@@ -1701,7 +1718,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
         _ => return trap(format!("an object with tag {t} as a term")),
     };
     if shared {
-        if unsafe { !is_persistent(o.raw()) } {
+        if !o.is_persistent() {
             h.hs.conv_held.push(o.to_owned());
         }
         h.hs.conv.insert(o.addr(), e);
