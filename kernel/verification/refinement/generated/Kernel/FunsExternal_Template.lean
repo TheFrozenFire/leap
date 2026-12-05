@@ -4571,6 +4571,15 @@ axiom alloc.io.read.Read.read.default
   Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self × (Slice Std.U8))
 
+/-- [alloc::string::{impl core::cmp::PartialEq<&'_0 str> for alloc::string::String}::ne]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 2744:12-2744:46; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2764:0-2764:25
+    Name pattern: [alloc::string::{core::cmp::PartialEq<alloc::string::String, &'0 str>}::ne]
+    Visibility: public -/
+@[rust_fun
+  "alloc::string::{core::cmp::PartialEq<alloc::string::String, &'0 str>}::ne"]
+axiom alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne
+  : String → Str → Result Bool
+
 /-- [alloc::string::{impl core::cmp::PartialEq<str> for alloc::borrow::Cow<'_0, str, alloc::string::String>}::ne]:
     Source: '/rustc/library/alloc/src/string.rs', lines 2744:12-2744:46; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2766:0-2766:30
     Name pattern: [alloc::string::{core::cmp::PartialEq<alloc::borrow::Cow<'0, str, alloc::string::String>, str>}::ne]

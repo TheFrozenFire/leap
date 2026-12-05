@@ -28,4 +28,15 @@ theorem name_quot_of_display {ev : env.Environment} (keys : NameKeysOK ev) {n : 
              | some n => Result.ok (n, ev)) = _
   simp only [hit, bind_tc_ok]
 
+/-- The selected session family gives the historical lookup at the same returned environment. -/
+theorem name_quot_of_family {ev selected : env.Environment} {declName quot : U32} {kind : Str}
+    (keys : NameKeysOK ev)
+    (family : (kind = toStr "type" ∧ quot = declName ∧ selected = ev) ∨
+      (kind ≠ toStr "type" ∧ env.Environment.name ev (toStr "Quot") = Result.ok (quot, selected)))
+    (typeCell : kind = toStr "type" → arenaCell ev.names declName.val = some (toStr "Quot")) :
+    env.Environment.name ev (toStr "Quot") = Result.ok (quot, selected) := by
+  rcases family with ⟨isType, rfl, rfl⟩ | ⟨_, found⟩
+  · exact name_quot_of_display keys (typeCell isType)
+  · exact found
+
 end Layered.Check
