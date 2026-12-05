@@ -266,6 +266,20 @@ axiom std.ffi.os_str.OsStr : Type
 @[rust_type "std::ffi::os_str::OsString"]
 axiom std.ffi.os_str.OsString : Type
 
+/-- [std::fs::File]
+    Source: '/rustc/library/std/src/fs.rs', lines 135:0-135:15
+    Name pattern: [std::fs::File]
+    Visibility: public -/
+@[rust_type "std::fs::File"]
+axiom std.fs.File : Type
+
+/-- [std::path::PathBuf]
+    Source: '/rustc/library/std/src/path.rs', lines 1214:0-1214:18
+    Name pattern: [std::path::PathBuf]
+    Visibility: public -/
+@[rust_type "std::path::PathBuf"]
+axiom std.path.PathBuf : Type
+
 /-- [std::path::Path]
     Source: '/rustc/library/std/src/path.rs', lines 2356:0-2356:15
     Name pattern: [std::path::Path]
@@ -294,10 +308,45 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
 @[rust_type "std::thread::local::LocalKey"]
 axiom std.thread.local.LocalKey (T : Type _) : Type
 
+/-- [alloc::io::buffered::bufwriter::BufWriter]
+    Source: '/rustc/library/alloc/src/io/buffered/bufwriter.rs', lines 70:0-70:39
+    Name pattern: [alloc::io::buffered::bufwriter::BufWriter]
+    Visibility: public -/
+@[rust_type "alloc::io::buffered::bufwriter::BufWriter"]
+axiom alloc.io.buffered.bufwriter.BufWriter (W : Type _) : Type
+
+/-- [alloc::string::FromUtf8Error]
+    Source: '/rustc/library/alloc/src/string.rs', lines 391:0-391:24
+    Name pattern: [alloc::string::FromUtf8Error]
+    Visibility: public -/
+@[rust_type "alloc::string::FromUtf8Error"]
+axiom alloc.string.FromUtf8Error : Type
+
 /-- [num_bigint::ParseBigIntError]
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/lib.rs', lines 129:0-129:27
     Name pattern: [num_bigint::ParseBigIntError]
     Visibility: public -/
 @[rust_type "num_bigint::ParseBigIntError"]
 axiom num_bigint.ParseBigIntError : Type
+
+/-- [leap_kernel::flat::writer::Writer]
+    Source: 'src/flat/writer.rs', lines 6:0-11:1 -/
+axiom flat.writer.Writer (W : Type _) : Type
+
+/-- [leap_kernel::snapshot::Staged]
+    Source: 'src/snapshot.rs', lines 134:0-137:1 -/
+axiom snapshot.Staged : Type
+
+/-- [leap_kernel::snapshot::Backing]
+    Source: 'src/snapshot.rs', lines 149:0-149:40 -/
+axiom snapshot.Backing : Type
+
+/-- [leap_kernel::snapshot::Frozen]
+    Source: 'src/snapshot.rs', lines 225:0-242:1
+    Visibility: public -/
+axiom snapshot.Frozen : Type
+
+/-- [leap_kernel::snapshot::Pools]
+    Source: 'src/snapshot.rs', lines 410:0-415:1 -/
+axiom snapshot.Pools : Type
 

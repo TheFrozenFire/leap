@@ -114,3 +114,19 @@ axiom std.thread.local.LocalKey (T : Type _) : Type
 axiom flat.Mapped : Type
 
 axiom std.path.Path : Type
+
+axiom std.fs.File : Type
+
+axiom std.path.PathBuf : Type
+
+axiom alloc.io.buffered.bufwriter.BufWriter (W : Type _) : Type
+
+axiom flat.writer.Writer (W : Type _) : Type
+
+axiom snapshot.Staged : Type
+
+axiom snapshot.Backing : Type
+
+axiom snapshot.Frozen : Type
+
+axiom snapshot.Pools : Type

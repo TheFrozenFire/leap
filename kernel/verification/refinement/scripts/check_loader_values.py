@@ -99,7 +99,8 @@ def main():
     if stamp["patches"] != "none" or stamp["mode"] != "whole":
         raise ValueError("the loader contract requires an unpatched whole extraction")
     subprocess.run(["lake", "build", "Kernel.Loader"], cwd=ROOT, check=True)
-    subprocess.run(["lake", "env", "lean", str(LOADER / "CastUses.lean")], cwd=ROOT, check=True)
+    for check in ("CastUses.lean", "UnusedExternals.lean"):
+        subprocess.run(["lake", "env", "lean", str(LOADER / check)], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as workspace:
         temp = Path(workspace)
         archive = temp / "kernel.tar"

@@ -189,6 +189,18 @@ axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.count
   {T : Type _} {N : Std.Usize} :
   core.array.iter.IntoIter T N → Result Std.Usize
 
+/-- [core::array::iter::{impl core::iter::traits::iterator::Iterator<T> for core::array::iter::IntoIter<T, N>}::fold]:
+    Source: '/rustc/library/core/src/array/iter.rs', lines 255:4-257:44
+    Name pattern: [core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::fold"]
+axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.fold
+  {T : Type _} {Acc : Type _} {Fold : Type _} {N : Std.Usize}
+  (opsfunctionFnMutFoldPairAccInst : core.ops.function.FnMut Fold (Acc × T)
+  Acc) :
+  core.array.iter.IntoIter T N → Acc → Fold → Result Acc
+
 /-- [core::array::iter::{impl core::iter::traits::iterator::Iterator<T> for core::array::iter::IntoIter<T, N>}::next]:
     Source: '/rustc/library/core/src/array/iter.rs', lines 245:4-245:44
     Name pattern: [core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::next]
@@ -317,6 +329,17 @@ axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.sum
 axiom Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
   {T : Type _} {N : Std.Usize} :
   Array T N → Result (core.array.iter.IntoIter T N)
+
+/-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::fold]:
+    Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 254:12-256:49; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
+    Name pattern: [core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::fold"]
+axiom core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold
+  {T : Type _} {B : Type _} {F : Type _} (opsfunctionFnMutFPairBSharedATBInst :
+  core.ops.function.FnMut F (B × T) B) :
+  core.slice.iter.Iter T → B → F → Result B
 
 /-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::count]:
     Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 219:12-219:35; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
@@ -769,6 +792,21 @@ axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.find
   core.iter.adapters.chain.Chain A B → P → Result ((Option Clause0_Item) ×
     (core.iter.adapters.chain.Chain A B))
 
+/-- [core::iter::adapters::chain::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::chain::Chain<A, B>}::fold]:
+    Source: '/rustc/library/core/src/iter/adapters/chain.rs', lines 116:4-118:41
+    Name pattern: [core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::fold"]
+axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.fold
+  {A : Type _} {B : Type _} {Acc : Type _} {F : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
+  Clause0_Item) (traitsiteratorIteratorInst1 :
+  core.iter.traits.iterator.Iterator B Clause0_Item)
+  (opsfunctionFnMutFPairAccInst : core.ops.function.FnMut F (Acc ×
+  Clause0_Item) Acc) :
+  core.iter.adapters.chain.Chain A B → Acc → F → Result Acc
+
 /-- [core::iter::adapters::chain::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::chain::Chain<A, B>}::count]:
     Source: '/rustc/library/core/src/iter/adapters/chain.rs', lines 87:4-87:27
     Name pattern: [core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::count]
@@ -931,6 +969,20 @@ axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.sum
   core.iter.traits.accum.Sum S Clause0_Item) :
   core.iter.adapters.chain.Chain A B → Result S
 
+/-- [core::iter::adapters::enumerate::{impl core::iter::traits::iterator::Iterator<(usize, Clause0_Item)> for core::iter::adapters::enumerate::Enumerate<I>}::fold]:
+    Source: '/rustc/library/core/src/iter/adapters/enumerate.rs', lines 129:4-131:44
+    Name pattern: [core::iter::adapters::enumerate::{core::iter::traits::iterator::Iterator<core::iter::adapters::enumerate::Enumerate<@I>, (usize, @Clause0_Item)>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "core::iter::adapters::enumerate::{core::iter::traits::iterator::Iterator<core::iter::adapters::enumerate::Enumerate<@I>, (usize, @Clause0_Item)>}::fold"]
+axiom
+  core.iter.adapters.enumerate.Enumerate.Insts.CoreIterTraitsIteratorIteratorPairUsizeClause0_Item.fold
+  {I : Type _} {Acc : Type _} {Fold : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutFoldPairAccPairUsizeClause0_ItemAccInst :
+  core.ops.function.FnMut Fold (Acc × (Std.Usize × Clause0_Item)) Acc) :
+  core.iter.adapters.enumerate.Enumerate I → Acc → Fold → Result Acc
+
 /-- [core::iter::adapters::enumerate::{impl core::iter::traits::iterator::Iterator<(usize, Clause0_Item)> for core::iter::adapters::enumerate::Enumerate<I>}::count]:
     Source: '/rustc/library/core/src/iter/adapters/enumerate.rs', lines 101:4-101:27
     Name pattern: [core::iter::adapters::enumerate::{core::iter::traits::iterator::Iterator<core::iter::adapters::enumerate::Enumerate<@I>, (usize, @Clause0_Item)>}::count]
@@ -942,6 +994,21 @@ axiom
   {I : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst :
   core.iter.traits.iterator.Iterator I Clause0_Item) :
   core.iter.adapters.enumerate.Enumerate I → Result Std.Usize
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::fold]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 161:4-163:44
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::fold"]
+axiom
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.fold
+  {I : Type _} {P : Type _} {Acc : Type _} {Fold : Type _} {Clause0_Item :
+  Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool) (opsfunctionFnMutFoldPairAccInst
+  : core.ops.function.FnMut Fold (Acc × Clause0_Item) Acc) :
+  core.iter.adapters.filter.Filter I P → Acc → Fold → Result Acc
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::count]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 135:4-135:27
@@ -1135,6 +1202,21 @@ axiom core.iter.traits.iterator.Iterator.count.default
   core.iter.traits.iterator.Iterator Self Clause0_Item) :
   Self → Result Std.Usize
 
+/-- [core::iter::adapters::map::{impl core::iter::traits::iterator::Iterator<B> for core::iter::adapters::map::Map<I, F>}::fold]:
+    Source: '/rustc/library/core/src/iter/adapters/map.rs', lines 124:4-126:41
+    Name pattern: [core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::fold"]
+axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.fold
+  {B : Type _} {I : Type _} {F : Type _} {Acc : Type _} {G : Type _}
+  {Clause0_Item : Type _} (traitsiteratorIteratorInst :
+  core.iter.traits.iterator.Iterator I Clause0_Item)
+  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
+  Clause0_Item B) (opsfunctionFnMutGPairAccInst : core.ops.function.FnMut G
+  (Acc × B) Acc) :
+  core.iter.adapters.map.Map I F → Acc → G → Result Acc
+
 /-- [core::iter::adapters::map::{impl core::iter::traits::iterator::Iterator<B> for core::iter::adapters::map::Map<I, F>}::next]:
     Source: '/rustc/library/core/src/iter/adapters/map.rs', lines 106:4-106:35
     Name pattern: [core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::next]
@@ -1317,6 +1399,20 @@ axiom core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.find
   core.iter.adapters.rev.Rev I → P → Result ((Option Clause0_Clause0_Item) ×
     (core.iter.adapters.rev.Rev I))
 
+/-- [core::iter::adapters::rev::{impl core::iter::traits::iterator::Iterator<Clause0_Clause0_Item> for core::iter::adapters::rev::Rev<I>}::fold]:
+    Source: '/rustc/library/core/src/iter/adapters/rev.rs', lines 79:4-81:41
+    Name pattern: [core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::fold"]
+axiom core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.fold
+  {I : Type _} {Acc : Type _} {F : Type _} {Clause0_Clause0_Item : Type _}
+  (traitsdouble_endedDoubleEndedIteratorInst :
+  core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
+  (opsfunctionFnMutFPairAccInst : core.ops.function.FnMut F (Acc ×
+  Clause0_Clause0_Item) Acc) :
+  core.iter.adapters.rev.Rev I → Acc → F → Result Acc
+
 /-- [core::iter::adapters::rev::{impl core::iter::traits::iterator::Iterator<Clause0_Clause0_Item> for core::iter::adapters::rev::Rev<I>}::count]:
     Source: '/rustc/library/core/src/iter/adapters/rev.rs', lines 45:0-47:27
     Name pattern: [core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::count] -/
@@ -1450,6 +1546,21 @@ axiom core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.sum
   core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
   (traitsaccumSumInst : core.iter.traits.accum.Sum S Clause0_Clause0_Item) :
   core.iter.adapters.rev.Rev I → Result S
+
+/-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::fold]:
+    Source: '/rustc/library/core/src/iter/mod.rs', lines 374:8-376:47; this code is generated from a macro invocation at: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 99:4-99:48
+    Name pattern: [core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::fold"]
+axiom
+  core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.fold
+  {I : Type _} {P : Type _} {AAA : Type _} {FFF : Type _} {Clause0_Item :
+  Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool) (opsfunctionFnMutFFFPairAAAInst
+  : core.ops.function.FnMut FFF (AAA × Clause0_Item) AAA) :
+  core.iter.adapters.take_while.TakeWhile I P → AAA → FFF → Result AAA
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::next]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 44:4-44:41
@@ -1638,6 +1749,21 @@ axiom
   core.iter.traits.accum.Sum S Clause0_Item) :
   core.iter.adapters.take_while.TakeWhile I P → Result S
 
+/-- [core::iter::adapters::zip::{impl core::iter::traits::iterator::Iterator<(Clause0_Item, Clause1_Item)> for core::iter::adapters::zip::Zip<A, B>}::fold]:
+    Source: '/rustc/library/core/src/iter/adapters/zip.rs', lines 97:4-99:41
+    Name pattern: [core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::fold"]
+axiom core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.fold
+  {A : Type _} {B : Type _} {Acc : Type _} {F : Type _} {Clause0_Item : Type _}
+  {Clause1_Item : Type _} (traitsiteratorIteratorInst :
+  core.iter.traits.iterator.Iterator A Clause0_Item)
+  (traitsiteratorIteratorInst1 : core.iter.traits.iterator.Iterator B
+  Clause1_Item) (opsfunctionFnMutFPairAccPairAccInst : core.ops.function.FnMut
+  F (Acc × (Clause0_Item × Clause1_Item)) Acc) :
+  core.iter.adapters.zip.Zip A B → Acc → F → Result Acc
+
 /-- [core::iter::adapters::zip::{impl core::iter::traits::iterator::Iterator<(Clause0_Item, Clause1_Item)> for core::iter::adapters::zip::Zip<A, B>}::count]:
     Source: '/rustc/library/core/src/iter/adapters/zip.rs', lines 74:0-77:16
     Name pattern: [core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::count] -/
@@ -1801,6 +1927,18 @@ axiom core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.sum
   core.iter.traits.iterator.Iterator B Clause1_Item) (traitsaccumSumSPairInst :
   core.iter.traits.accum.Sum S (Clause0_Item × Clause1_Item)) :
   core.iter.adapters.zip.Zip A B → Result S
+
+/-- [core::iter::traits::iterator::Iterator::fold]:
+    Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 2674:4-2677:64
+    Name pattern: [core::iter::traits::iterator::Iterator::fold]
+    Visibility: public -/
+@[trait_default, rust_fun "core::iter::traits::iterator::Iterator::fold"]
+axiom core.iter.traits.iterator.Iterator.fold.default
+  {Self : Type _} {B : Type _} {F : Type _} {Clause0_Item : Type _}
+  (IteratorInst : core.iter.traits.iterator.Iterator Self Clause0_Item)
+  (opsfunctionFnMutFPairBInst : core.ops.function.FnMut F (B × Clause0_Item) B)
+  :
+  Self → B → F → Result B
 
 /-- [core::iter::range::{impl core::iter::traits::iterator::Iterator<A> for core::ops::range::Range<A>}::min]:
     Source: '/rustc/library/core/src/iter/range.rs', lines 1221:4-1223:15
@@ -3773,6 +3911,16 @@ axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.take_while
   alloc.vec.drain.Drain T A → P → Result
     (core.iter.adapters.take_while.TakeWhile (alloc.vec.drain.Drain T A) P)
 
+/-- [alloc::vec::drain::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::drain::Drain<'_0, T, A>}::fold]:
+    Source: '/rustc/library/alloc/src/vec/drain.rs', lines 153:0-153:50
+    Name pattern: [alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::fold] -/
+@[rust_fun
+  "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::fold"]
+axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.fold
+  {T : Type _} {A : Type _} {B : Type _} {F : Type _}
+  (coreopsfunctionFnMutFPairBInst : core.ops.function.FnMut F (B × T) B) :
+  alloc.vec.drain.Drain T A → B → F → Result B
+
 /-- [alloc::vec::drain::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::drain::Drain<'_0, T, A>}::all]:
     Source: '/rustc/library/alloc/src/vec/drain.rs', lines 153:0-153:50
     Name pattern: [alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::all] -/
@@ -4170,6 +4318,17 @@ axiom
   alloc.vec.into_iter.IntoIter T → Result ((Option T) ×
     (alloc.vec.into_iter.IntoIter T))
 
+/-- [alloc::vec::into_iter::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::into_iter::IntoIter<T, A>}::fold]:
+    Source: '/rustc/library/alloc/src/vec/into_iter.rs', lines 367:4-369:37
+    Name pattern: [alloc::vec::into_iter::{core::iter::traits::iterator::Iterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "alloc::vec::into_iter::{core::iter::traits::iterator::Iterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::fold"]
+axiom alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.fold
+  {T : Type _} {A : Type _} {B : Type _} {F : Type _}
+  (coreopsfunctionFnMutFPairBInst : core.ops.function.FnMut F (B × T) B) :
+  alloc.vec.into_iter.IntoIter T → B → F → Result B
+
 /-- [alloc::vec::into_iter::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::into_iter::IntoIter<T, A>}::count]:
     Source: '/rustc/library/alloc/src/vec/into_iter.rs', lines 321:4-321:27
     Name pattern: [alloc::vec::into_iter::{core::iter::traits::iterator::Iterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::count]
@@ -4506,6 +4665,19 @@ axiom std.collections.hash.map.HashMap.reserve
   std.collections.hash.map.HashMap K V S A → Std.Usize → Result
     (std.collections.hash.map.HashMap K V S A)
 
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::fold]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2117:4-2120:37
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::fold]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::fold"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.fold
+  {K : Type _} {V : Type _} {B : Type _} {F : Type _}
+  (coreopsfunctionFnMutFPairBPairSharedAKSharedAVBInst :
+  core.ops.function.FnMut F (B × (K × V)) B) :
+  std.collections.hash.map.Iter K V → B → F → Result B
+
 /-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::count]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2113:4-2113:27
     Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::count]
@@ -4769,6 +4941,27 @@ axiom alloc.io.read.Read.read.default
   Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self × (Slice Std.U8))
 
+/-- [alloc::string::{impl core::fmt::Debug for alloc::string::FromUtf8Error}::fmt]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 390:9-390:14
+    Name pattern: [alloc::string::{core::fmt::Debug<alloc::string::FromUtf8Error>}::fmt]
+    Visibility: public -/
+@[rust_fun
+  "alloc::string::{core::fmt::Debug<alloc::string::FromUtf8Error>}::fmt"]
+axiom alloc.string.FromUtf8Error.Insts.CoreFmtDebug.fmt
+  :
+  alloc.string.FromUtf8Error → core.fmt.Formatter → Result ((core.result.Result
+    Unit core.fmt.Error) × core.fmt.Formatter)
+
+/-- [alloc::string::{alloc::string::String}::from_utf8]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 569:4-569:67
+    Name pattern: [alloc::string::{alloc::string::String}::from_utf8]
+    Visibility: public -/
+@[rust_fun "alloc::string::{alloc::string::String}::from_utf8"]
+axiom alloc.string.String.from_utf8
+  :
+  alloc.vec.Vec Std.U8 → Result (core.result.Result String
+    alloc.string.FromUtf8Error)
+
 /-- [alloc::string::{impl core::cmp::PartialEq<&'_0 str> for alloc::string::String}::ne]:
     Source: '/rustc/library/alloc/src/string.rs', lines 2744:12-2744:46; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2764:0-2764:25
     Name pattern: [alloc::string::{core::cmp::PartialEq<alloc::string::String, &'0 str>}::ne]
@@ -4919,6 +5112,15 @@ axiom num_bigint.biguint.BigUint.Insts.CoreFmtDebug.fmt
   num_bigint.biguint.BigUint → core.fmt.Formatter → Result ((core.result.Result
     Unit core.fmt.Error) × core.fmt.Formatter)
 
+/-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::from_bytes_le]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 651:4-651:49
+    Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::from_bytes_le]
+    Visibility: public -/
+@[rust_fun
+  "num_bigint::biguint::{num_bigint::biguint::BigUint}::from_bytes_le"]
+axiom num_bigint.biguint.BigUint.from_bytes_le
+  : Slice Std.U8 → Result num_bigint.biguint.BigUint
+
 /-- [num_bigint::{impl core::fmt::Debug for num_bigint::ParseBigIntError}::fmt]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/lib.rs', lines 128:9-128:14
     Name pattern: [num_bigint::{core::fmt::Debug<num_bigint::ParseBigIntError>}::fmt]
@@ -4957,6 +5159,11 @@ axiom storage.packed.MappedArtifactRows.address
   :
   storage.packed.MappedArtifactRows → Std.Usize → Result (Option ((Array Std.U8
     32#usize) × Std.U32))
+
+/-- [leap_kernel::parse::artifact::io::section_hash]:
+    Source: 'src/artifact/io.rs', lines 17:0-19:1 -/
+axiom parse.artifact.io.section_hash
+  : Slice Std.U8 → Result (Array Std.U8 32#usize)
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::from_owned]:
     Source: 'src/storage/packed.rs', lines 228:4-299:5 -/
@@ -5081,6 +5288,13 @@ axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.take_while
   json.Elements → P → Result (core.iter.adapters.take_while.TakeWhile
     json.Elements P)
 
+/-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::fold]:
+    Source: 'src/json.rs', lines 367:0-380:1 -/
+axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.fold
+  {B : Type _} {F : Type _} (coreopsfunctionFnMutFPairBValueBInst :
+  core.ops.function.FnMut F (B × json.Value) B) :
+  json.Elements → B → F → Result B
+
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::all]:
     Source: 'src/json.rs', lines 367:0-380:1 -/
 axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.all
@@ -5175,6 +5389,192 @@ axiom main : Result Unit
     Source: 'src/parse.rs', lines 377:4-386:5 -/
 axiom parse.Input.ensure_quiescent
   : parse.Input → Result (core.result.Result Unit core.io.error.Error)
+
+/-- [leap_kernel::snapshot::pages::decoded_bytes]:
+    Source: 'src/snapshot/pages.rs', lines 13:0-15:1 -/
+axiom snapshot.pages.decoded_bytes
+  {T : Type _} (FootprintInst : snapshot.pages.Footprint T) :
+  Slice T → Result Std.Usize
+
+/-- [leap_kernel::snapshot::KEPT_BASES]
+    Source: 'src/snapshot.rs', lines 34:0-34:28 -/
+axiom snapshot.KEPT_BASES : Result Std.Usize
+
+/-- [leap_kernel::snapshot::path]:
+    Source: 'src/snapshot.rs', lines 38:0-43:1
+    Visibility: public -/
+axiom snapshot.path : std.path.Path → Result std.path.PathBuf
+
+/-- [leap_kernel::snapshot::prune_bases]:
+    Source: 'src/snapshot.rs', lines 46:0-74:1 -/
+axiom snapshot.prune_bases
+  : std.path.Path → Result (core.result.Result Unit core.io.error.Error)
+
+/-- [leap_kernel::snapshot::create]:
+    Source: 'src/snapshot.rs', lines 78:0-90:1
+    Visibility: public -/
+axiom snapshot.create
+  :
+  std.path.Path → Result (core.result.Result std.path.PathBuf
+    core.io.error.Error)
+
+/-- [leap_kernel::snapshot::write]:
+    Source: 'src/snapshot.rs', lines 94:0-105:1 -/
+axiom snapshot.write
+  :
+  parse.Input → std.path.Path → Result (core.result.Result Unit
+    core.io.error.Error)
+
+/-- [leap_kernel::snapshot::write_image]:
+    Source: 'src/snapshot.rs', lines 107:0-130:1 -/
+axiom snapshot.write_image
+  {T0 : Type _} {T1 : Type _}
+  (coreopsfunctionFnOnceT0TupleBufWriterFileResultBufWriterFileErrorInst :
+  core.ops.function.FnOnce T0 (alloc.io.buffered.bufwriter.BufWriter
+  std.fs.File) (core.result.Result (alloc.io.buffered.bufwriter.BufWriter
+  std.fs.File) core.io.error.Error))
+  (coreopsfunctionFnOnceT1TupleResultTupleErrorInst : core.ops.function.FnOnce
+  T1 Unit (core.result.Result Unit core.io.error.Error)) :
+  std.path.Path → T0 → T1 → Result (core.result.Result Unit
+    core.io.error.Error)
+
+/-- [leap_kernel::snapshot::{impl core::ops::drop::Drop for leap_kernel::snapshot::Staged<'_0>}::drop]:
+    Source: 'src/snapshot.rs', lines 140:4-144:5
+    Visibility: public -/
+axiom snapshot.Staged.Insts.CoreOpsDropDrop.drop
+  : snapshot.Staged → Result snapshot.Staged
+
+/-- [leap_kernel::snapshot::load_mapped]:
+    Source: 'src/snapshot.rs', lines 161:0-163:1
+    Visibility: public -/
+axiom snapshot.load_mapped
+  :
+  std.path.Path → alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn
+    (Slice Std.U8))) → core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner → Result (core.result.Result
+    parse.Input core.io.error.Error)
+
+/-- [leap_kernel::snapshot::from_export_image]:
+    Source: 'src/snapshot.rs', lines 165:0-172:1 -/
+axiom snapshot.from_export_image
+  :
+  alloc.sync.Arc flat.Image → core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner → Result (core.result.Result
+    parse.Input core.io.error.Error)
+
+/-- [leap_kernel::snapshot::BOOTSTRAP_SOURCE]
+    Source: 'src/snapshot.rs', lines 174:0-174:44 -/
+axiom snapshot.BOOTSTRAP_SOURCE : Result (Std.U64 × Std.U64)
+
+/-- [leap_kernel::snapshot::write_bootstrap]:
+    Source: 'src/snapshot.rs', lines 179:0-189:1
+    Visibility: public -/
+axiom snapshot.write_bootstrap
+  :
+  parse.Input → std.path.Path → Slice (Std.U32 × (Array Std.U8 32#usize)) →
+    Array Std.U8 32#usize → Result (core.result.Result Unit
+    core.io.error.Error)
+
+/-- [leap_kernel::snapshot::load_bootstrap_mapped]:
+    Source: 'src/snapshot.rs', lines 193:0-205:1
+    Visibility: public -/
+axiom snapshot.load_bootstrap_mapped
+  :
+  alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8))) →
+    Slice (Std.U32 × (Array Std.U8 32#usize)) → Array Std.U8 32#usize →
+    core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner →
+    Result (core.result.Result parse.Input core.io.error.Error)
+
+/-- [leap_kernel::snapshot::load_bootstrap_mapped_root]:
+    Source: 'src/snapshot.rs', lines 210:0-217:1
+    Visibility: public -/
+axiom snapshot.load_bootstrap_mapped_root
+  :
+  alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8))) →
+    Slice (Std.U32 × (Array Std.U8 32#usize)) → Array Std.U8 32#usize →
+    core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner →
+    Result (core.result.Result parse.Input core.io.error.Error)
+
+/-- [leap_kernel::snapshot::freeze]:
+    Source: 'src/snapshot.rs', lines 247:0-249:1
+    Visibility: public -/
+axiom snapshot.freeze
+  :
+  parse.Input → Result (core.result.Result (alloc.sync.Arc snapshot.Frozen)
+    (core.io.error.Error × parse.Input))
+
+/-- [leap_kernel::snapshot::freeze_within]:
+    Source: 'src/snapshot.rs', lines 252:0-304:1 -/
+axiom snapshot.freeze_within
+  :
+  parse.Input → Std.Usize → Result (core.result.Result (alloc.sync.Arc
+    snapshot.Frozen) (core.io.error.Error × parse.Input))
+
+/-- [leap_kernel::snapshot::thaw]:
+    Source: 'src/snapshot.rs', lines 335:0-358:1
+    Visibility: public -/
+axiom snapshot.thaw
+  :
+  alloc.sync.Arc snapshot.Frozen → core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner → Result parse.Input
+
+/-- [leap_kernel::snapshot::from_image]:
+    Source: 'src/snapshot.rs', lines 361:0-403:1 -/
+axiom snapshot.from_image
+  :
+  alloc.sync.Arc flat.Image → core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner → Result (core.result.Result
+    parse.Input core.io.error.Error)
+
+/-- [leap_kernel::snapshot::base]:
+    Source: 'src/snapshot.rs', lines 406:0-408:1 -/
+axiom snapshot.base
+  {T : Type _} {D : Type _} (storageDecoderInst : storage.Decoder D T) :
+  alloc.sync.Arc flat.Image → Std.Usize → Result (storage.Base T)
+
+/-- [leap_kernel::snapshot::narrow]:
+    Source: 'src/snapshot.rs', lines 416:0-418:1 -/
+axiom snapshot.narrow : Std.Usize → Result Std.U32
+
+/-- [leap_kernel::snapshot::shared_base_image]:
+    Source: 'src/snapshot.rs', lines 446:0-470:1 -/
+axiom snapshot.shared_base_image
+  : parse.Input → Result (Option (alloc.sync.Arc flat.Image))
+
+/-- [leap_kernel::snapshot::encode_decl_record]:
+    Source: 'src/snapshot.rs', lines 472:0-577:1 -/
+axiom snapshot.encode_decl_record
+  :
+  Std.U32 → env.Decl → snapshot.Pools → Result ((Array Std.U32 8#usize) ×
+    snapshot.Pools)
+
+/-- [leap_kernel::snapshot::hashes_from_base_table]:
+    Source: 'src/snapshot.rs', lines 579:0-596:1 -/
+axiom snapshot.hashes_from_base_table
+  : Slice Std.U64 → Std.Usize → Std.Usize → Result (alloc.vec.Vec Std.U32)
+
+/-- [leap_kernel::snapshot::old_hint_key]:
+    Source: 'src/snapshot.rs', lines 599:0-609:1 -/
+axiom snapshot.old_hint_key
+  : Std.U32 → Std.U32 → Std.U32 → Std.U32 → Std.U32 → Result (Option Std.U32)
+
+/-- [leap_kernel::snapshot::stream_hint_table]:
+    Source: 'src/snapshot.rs', lines 613:0-632:1 -/
+axiom snapshot.stream_hint_table
+  {W : Type _} {T1 : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (coreopsfunctionFnMutT1TupleU32U32Inst : core.ops.function.FnMut T1 Std.U32
+  Std.U32) :
+  flat.writer.Writer W → Std.U32 → T1 → Result ((core.result.Result Std.U32
+    core.io.error.Error) × (flat.writer.Writer W))
+
+/-- [leap_kernel::snapshot::encode]:
+    Source: 'src/snapshot.rs', lines 637:0-1011:1 -/
+axiom snapshot.encode
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) :
+  parse.Input → Slice Std.U8 → (Std.U64 × Std.U64) → W → Result
+    (core.result.Result W core.io.error.Error)
 
 /-- [leap_kernel::storage::packed::{impl core::clone::Clone for leap_kernel::storage::packed::HashSlots}::clone]:
     Source: 'src/storage/packed.rs', lines 7:9-7:14

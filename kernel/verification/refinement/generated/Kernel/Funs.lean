@@ -62106,7 +62106,7 @@ def parse.Input.submit_jobs
           { start := 0#usize, «end» := i1 }
       ok (v1, dg, order1)
   let order1 ← lift (alloc.sync.Arc.new order)
-  let ((env1, snapshot), e) ← env.Environment.snapshot_for_checking self.env
+  let ((env1, snapshot1), e) ← env.Environment.snapshot_for_checking self.env
   let a ← lift (alloc.sync.Arc.clone jobs)
   let a1 ← lift (alloc.sync.Arc.clone order1)
   let i1 ←
@@ -62160,7 +62160,7 @@ def parse.Input.submit_jobs
           pending_batch :=
             (some
               {
-                snapshot,
+                snapshot := snapshot1,
                 jobs := a,
                 env := env1,
                 order := a1,
@@ -62172,7 +62172,7 @@ def parse.Input.submit_jobs
     let self2 ←
       parse.Input.release_batch self1
         {
-          snapshot,
+          snapshot := snapshot1,
           jobs := a,
           env := env1,
           order := a1,
@@ -85245,6 +85245,15 @@ def Str.Insts.AllocBorrowToOwnedString : alloc.borrow.ToOwned Str String := {
   to_owned := Str.Insts.AllocBorrowToOwnedString.to_owned
 }
 
+/-- Trait implementation: [alloc::string::{impl core::fmt::Debug for alloc::string::FromUtf8Error}]
+    Source: '/rustc/library/alloc/src/string.rs', lines 390:9-390:14
+    Name pattern: [core::fmt::Debug<alloc::string::FromUtf8Error>] -/
+@[reducible, rust_trait_impl "core::fmt::Debug<alloc::string::FromUtf8Error>"]
+def alloc.string.FromUtf8Error.Insts.CoreFmtDebug : core.fmt.Debug
+  alloc.string.FromUtf8Error := {
+  fmt := alloc.string.FromUtf8Error.Insts.CoreFmtDebug.fmt
+}
+
 /-- Trait implementation: [alloc::string::{impl core::cmp::PartialEq<str> for alloc::borrow::Cow<'_0, str, alloc::string::String>}]
     Source: '/rustc/library/alloc/src/string.rs', lines 2738:8-2738:37; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2766:0-2766:30
     Name pattern: [core::cmp::PartialEq<alloc::borrow::Cow<'0, str, alloc::string::String>, str>] -/
@@ -92764,705 +92773,22 @@ def parse.artifact.decls.read_blocks
   parse.artifact.decls.read_blocks_loop imported needs input reader rows
     directory 0#usize 0#usize
 
-/-- [leap_kernel::parse::artifact::manifest::{impl core::clone::Clone for leap_kernel::parse::artifact::manifest::Import}::clone]:
-    Source: 'src/artifact/manifest.rs', lines 10:9-10:14
-    Visibility: public -/
-def parse.artifact.manifest.Import.Insts.CoreCloneClone.clone
-  (self : parse.artifact.manifest.Import) :
-  Result parse.artifact.manifest.Import
+/-- [leap_kernel::parse::artifact::io::{impl leap_kernel::parse::artifact::SectionHasher for leap_kernel::parse::artifact::io::Blake3}::hash]:
+    Source: 'src/artifact/io.rs', lines 12:4-14:5 -/
+def parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher.hash
+  (self : parse.artifact.io.Blake3) (bytes : Slice Std.U8) :
+  Result (Array Std.U8 32#usize)
   := do
-  ok self
+  parse.artifact.io.section_hash bytes
 
-/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::clone::Clone for leap_kernel::parse::artifact::manifest::Import}]
-    Source: 'src/artifact/manifest.rs', lines 10:9-10:14 -/
+/-- Trait implementation: [leap_kernel::parse::artifact::io::{impl leap_kernel::parse::artifact::SectionHasher for leap_kernel::parse::artifact::io::Blake3}]
+    Source: 'src/artifact/io.rs', lines 11:0-15:1 -/
 @[reducible]
-def parse.artifact.manifest.Import.Insts.CoreCloneClone : core.clone.Clone
-  parse.artifact.manifest.Import := {
-  clone := parse.artifact.manifest.Import.Insts.CoreCloneClone.clone
+def parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher :
+  parse.artifact.SectionHasher parse.artifact.io.Blake3 := {
+  hash :=
+    parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher.hash
 }
-
-/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::marker::Copy for leap_kernel::parse::artifact::manifest::Import}]
-    Source: 'src/artifact/manifest.rs', lines 10:16-10:20 -/
-@[reducible]
-def parse.artifact.manifest.Import.Insts.CoreMarkerCopy : core.marker.Copy
-  parse.artifact.manifest.Import := {
-  cloneInst := parse.artifact.manifest.Import.Insts.CoreCloneClone
-}
-
-/-- [leap_kernel::parse::artifact::manifest::{impl core::clone::Clone for leap_kernel::parse::artifact::manifest::Provenance}::clone]:
-    Source: 'src/artifact/manifest.rs', lines 17:9-17:14
-    Visibility: public -/
-def parse.artifact.manifest.Provenance.Insts.CoreCloneClone.clone
-  (self : parse.artifact.manifest.Provenance) :
-  Result parse.artifact.manifest.Provenance
-  := do
-  ok self
-
-/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::clone::Clone for leap_kernel::parse::artifact::manifest::Provenance}]
-    Source: 'src/artifact/manifest.rs', lines 17:9-17:14 -/
-@[reducible]
-def parse.artifact.manifest.Provenance.Insts.CoreCloneClone : core.clone.Clone
-  parse.artifact.manifest.Provenance := {
-  clone := parse.artifact.manifest.Provenance.Insts.CoreCloneClone.clone
-}
-
-/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::marker::Copy for leap_kernel::parse::artifact::manifest::Provenance}]
-    Source: 'src/artifact/manifest.rs', lines 17:16-17:20 -/
-@[reducible]
-def parse.artifact.manifest.Provenance.Insts.CoreMarkerCopy : core.marker.Copy
-  parse.artifact.manifest.Provenance := {
-  cloneInst := parse.artifact.manifest.Provenance.Insts.CoreCloneClone
-}
-
-/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::cmp::PartialEq<leap_kernel::parse::artifact::manifest::Provenance> for leap_kernel::parse::artifact::manifest::Provenance}]
-    Source: 'src/artifact/manifest.rs', lines 17:26-17:35 -/
-@[reducible]
-impl_def parse.artifact.manifest.Provenance.Insts.CoreCmpPartialEqProvenance :
-  core.cmp.PartialEq parse.artifact.manifest.Provenance
-  parse.artifact.manifest.Provenance := {
-  eq := parse.artifact.manifest.Provenance.Insts.CoreCmpPartialEqProvenance.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    parse.artifact.manifest.Provenance.Insts.CoreCmpPartialEqProvenance
-}
-
-/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::cmp::Eq for leap_kernel::parse::artifact::manifest::Provenance}]
-    Source: 'src/artifact/manifest.rs', lines 17:22-17:24 -/
-@[reducible]
-def parse.artifact.manifest.Provenance.Insts.CoreCmpEq : core.cmp.Eq
-  parse.artifact.manifest.Provenance := {
-  partialEqInst :=
-    parse.artifact.manifest.Provenance.Insts.CoreCmpPartialEqProvenance
-}
-
-/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::marker::StructuralPartialEq for leap_kernel::parse::artifact::manifest::Provenance}]
-    Source: 'src/artifact/manifest.rs', lines 17:26-17:35 -/
-@[reducible]
-def parse.artifact.manifest.Provenance.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq parse.artifact.manifest.Provenance := {
-}
-
-/-- [leap_kernel::parse::artifact::wire::VERSION]
-    Source: 'src/artifact/wire.rs', lines 4:0-4:34 -/
-@[global_simps, irreducible] def parse.artifact.wire.VERSION : Std.U32 := 2#u32
-
-/-- [leap_kernel::parse::artifact::wire::MAGIC]
-    Source: 'src/artifact/wire.rs', lines 3:0-3:55 -/
-@[global_simps, irreducible]
-def parse.artifact.wire.MAGIC : Slice Std.U8 :=
-  Array.to_slice
-    (Array.make 19#usize [
-      108#u8, 101#u8, 97#u8, 112#u8, 45#u8, 107#u8, 101#u8, 114#u8, 110#u8,
-      101#u8, 108#u8, 45#u8, 115#u8, 101#u8, 99#u8, 116#u8, 105#u8, 111#u8,
-      110#u8
-      ])
-
-/-- [leap_kernel::parse::artifact::manifest::write_imports]: loop 0:
-    Source: 'src/artifact/manifest.rs', lines 49:4-56:1 -/
-@[rust_loop]
-def parse.artifact.manifest.write_imports_loop
-  (imports : Slice (alloc.sync.Arc parse.artifact.Installed))
-  (writer : parse.artifact.wire.Writer) (i : Std.Usize) :
-  Result (_root_.Sum ((core.result.Result Unit (error_ast.Error
-    error.Diagnostic)) × parse.artifact.wire.Writer)
-    parse.artifact.wire.Writer)
-  := do
-  let i1 := Slice.len imports
-  if i < i1
-  then
-    let a ← Slice.index_usize imports i
-    let «import» ← lift (alloc.sync.Arc.as_ref a)
-    let s ← lift (alloc.sync.Arc.deref «import».name)
-    let s1 ← core.str.Str.as_bytes s
-    let (r, writer1) ← parse.artifact.wire.Writer.blob writer s1
-    match r with
-    | core.result.Result.Ok _ =>
-      let s2 ← lift (Array.to_slice «import».hash)
-      let v ←
-        alloc.vec.Vec.extend_from_slice core.clone.CloneU8 writer1.bytes s2
-      let i2 ← lift (Std.Usize.wrapping_add i 1#usize)
-      parse.artifact.manifest.write_imports_loop imports { bytes := v } i2
-    | core.result.Result.Err _ => ok (Sum.inl (r, writer1))
-  else ok (Sum.inr writer)
-partial_fixpoint
-
-/-- [leap_kernel::parse::artifact::manifest::write_imports]:
-    Source: 'src/artifact/manifest.rs', lines 46:0-56:1 -/
-def parse.artifact.manifest.write_imports
-  (writer : parse.artifact.wire.Writer)
-  (imports : Slice (alloc.sync.Arc parse.artifact.Installed)) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.artifact.wire.Writer)
-  := do
-  let i := Slice.len imports
-  let (r, writer1) ← parse.artifact.wire.Writer.count writer i
-  match r with
-  | core.result.Result.Ok _ =>
-    let s : _root_.Sum ((core.result.Result Unit (error_ast.Error
-      error.Diagnostic)) × parse.artifact.wire.Writer)
-      parse.artifact.wire.Writer ←
-      parse.artifact.manifest.write_imports_loop imports writer1 0#usize
-    match s with
-    | Sum.inl p => ok p
-    | Sum.inr writer2 => ok (core.result.Result.Ok (), writer2)
-  | core.result.Result.Err _ => ok (r, writer1)
-
-/-- [leap_kernel::parse::artifact::manifest::write]:
-    Source: 'src/artifact/manifest.rs', lines 25:0-44:1 -/
-def parse.artifact.manifest.write
-  (writer : parse.artifact.wire.Writer) («name» : Str)
-  (toolchain : Array Std.U8 32#usize)
-  (provenance : parse.artifact.manifest.Provenance)
-  (direct : Slice (alloc.sync.Arc parse.artifact.Installed))
-  (referenced : Slice (alloc.sync.Arc parse.artifact.Installed)) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.artifact.wire.Writer)
-  := do
-  let v ←
-    alloc.vec.Vec.extend_from_slice core.clone.CloneU8 writer.bytes
-      parse.artifact.wire.MAGIC
-  let writer1 ←
-    parse.artifact.wire.Writer.u32 { bytes := v } parse.artifact.wire.VERSION
-  let s ← lift (Array.to_slice toolchain)
-  let v1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 writer1.bytes s
-  let i ←
-    match provenance with
-    | parse.artifact.manifest.Provenance.Source => ok 0#u8
-    | parse.artifact.manifest.Provenance.StandIn => ok 1#u8
-    | parse.artifact.manifest.Provenance.StockBootstrap => ok 2#u8
-  let writer2 ← parse.artifact.wire.Writer.byte { bytes := v1 } i
-  let s1 ← core.str.Str.as_bytes «name»
-  let (r, writer3) ← parse.artifact.wire.Writer.blob writer2 s1
-  match r with
-  | core.result.Result.Ok _ =>
-    let (r1, writer4) ← parse.artifact.manifest.write_imports writer3 direct
-    match r1 with
-    | core.result.Result.Ok _ =>
-      parse.artifact.manifest.write_imports writer4 referenced
-    | core.result.Result.Err _ => ok (r1, writer4)
-  | core.result.Result.Err _ => ok (r, writer3)
-
-/-- [leap_kernel::parse::artifact::manifest::read]: loop 0:
-    Source: 'src/artifact/manifest.rs', lines 82:4-90:1 -/
-@[rust_loop]
-def parse.artifact.manifest.read_loop
-  (direct : Slice (alloc.sync.Arc parse.artifact.Installed))
-  (reader : parse.artifact.wire.Reader) (i : Std.U32)
-  (a : Array Std.U8 32#usize) (provenance : parse.artifact.manifest.Provenance)
-  (i1 : Std.Usize) (s : Slice Std.U8) (s1 : Slice Std.U8) (i2 : Std.U32)
-  (s2 : Slice Std.U8) (s3 : Slice Std.U8) (s4 : Slice Std.U8)
-  (s5 : Slice Std.U8) (s6 : Slice Std.U8) :
-  Result (_root_.Sum ((core.result.Result parse.artifact.manifest.Provenance
-    (error_ast.Error error.Diagnostic)) × parse.artifact.wire.Reader)
-    (parse.artifact.manifest.Provenance × parse.artifact.wire.Reader))
-  := do
-  let i3 := Slice.len direct
-  if i1 < i3
-  then
-    let a1 ← Slice.index_usize direct i1
-    let «import» ← lift (alloc.sync.Arc.as_ref a1)
-    let (r, reader1) ← parse.artifact.wire.Reader.text reader
-    match r with
-    | core.result.Result.Ok val =>
-      let s7 ← lift (alloc.sync.Arc.as_ref «import».name)
-      let b ←
-        core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr val s7
-      let s8 : _root_.Sum _ (_root_.Sum _ ((core.result.Result
-        parse.artifact.manifest.Provenance (error_ast.Error error.Diagnostic))
-        × _)) ←
-        if b
-        then ok (Sum.inl reader1)
-        else
-          do
-          let (r1, reader2) ← parse.artifact.wire.Reader.bytes reader1 32#usize
-          match r1 with
-          | core.result.Result.Ok val1 =>
-            let s9 ← lift (Array.to_slice «import».hash)
-            let b1 ←
-              core.cmp.impls.PartialEqShared.ne
-                (Slice.Insts.CoreCmpPartialEqSlice core.cmp.PartialEqU8) val1
-                s9
-            if b1
-            then ok (Sum.inl reader2)
-            else
-              let i4 ← lift (Std.Usize.wrapping_add i1 1#usize)
-              ok (Sum.inr (Sum.inl (reader2, i, a, provenance, i4, s, s1, i2,
-                s2, s3, s4, s5, s6)))
-          | core.result.Result.Err e =>
-            ok (Sum.inr (Sum.inr (core.result.Result.Err e, reader2)))
-      let s9 : _root_.Sum ((core.result.Result
-        parse.artifact.manifest.Provenance (error_ast.Error error.Diagnostic))
-        × parse.artifact.wire.Reader) _ ←
-        match s8 with
-        | Sum.inl reader2 =>
-          do
-          let e ←
-            core.convert.IntoFrom.into
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-              "kernel artifact direct import identity or order mismatch")
-          ok (Sum.inl (core.result.Result.Err e, reader2))
-        | Sum.inr s10 =>
-          match s10 with
-          | Sum.inl t => ok (Sum.inr t)
-          | Sum.inr p => ok (Sum.inl p)
-      match s9 with
-      | Sum.inl p => ok (Sum.inl p)
-      | Sum.inr t =>
-        let (r1, i4, a2, p, i5, s10, s11, i6, s12, s13, s14, s15, s16) := t
-        parse.artifact.manifest.read_loop direct r1 i4 a2 p i5 s10 s11 i6 s12
-          s13 s14 s15 s16
-    | core.result.Result.Err e =>
-      ok (Sum.inl (core.result.Result.Err e, reader1))
-  else ok (Sum.inr (provenance, reader))
-partial_fixpoint
-
-/-- [leap_kernel::parse::artifact::manifest::read]:
-    Source: 'src/artifact/manifest.rs', lines 58:0-90:1 -/
-def parse.artifact.manifest.read
-  (reader : parse.artifact.wire.Reader) (module : parse.artifact.Module)
-  (direct : Slice (alloc.sync.Arc parse.artifact.Installed)) :
-  Result ((core.result.Result parse.artifact.manifest.Provenance
-    (error_ast.Error error.Diagnostic)) × parse.artifact.wire.Reader)
-  := do
-  let i := Slice.len parse.artifact.wire.MAGIC
-  let (r, reader1) ← parse.artifact.wire.Reader.bytes reader i
-  match r with
-  | core.result.Result.Ok val =>
-    let b ←
-      core.cmp.impls.PartialEqShared.ne (Slice.Insts.CoreCmpPartialEqSlice
-        core.cmp.PartialEqU8) val parse.artifact.wire.MAGIC
-    if b
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-          "unrecognized kernel artifact version")
-      ok (core.result.Result.Err e, reader1)
-    else
-      let (r1, reader2) ← parse.artifact.wire.Reader.u32 reader1
-      match r1 with
-      | core.result.Result.Ok val1 =>
-        if val1 != parse.artifact.wire.VERSION
-        then
-          let e ←
-            core.convert.IntoFrom.into
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-              "unrecognized kernel artifact version")
-          ok (core.result.Result.Err e, reader2)
-        else
-          let (r2, reader3) ← parse.artifact.wire.Reader.bytes reader2 32#usize
-          match r2 with
-          | core.result.Result.Ok val2 =>
-            let s ← lift (Array.to_slice module.toolchain)
-            let b1 ←
-              core.cmp.impls.PartialEqShared.ne
-                (Slice.Insts.CoreCmpPartialEqSlice core.cmp.PartialEqU8) val2 s
-            if b1
-            then
-              let e ←
-                core.convert.IntoFrom.into
-                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                  (toStr "kernel artifact toolchain mismatch")
-              ok (core.result.Result.Err e, reader3)
-            else
-              let (r3, reader4) ← parse.artifact.wire.Reader.byte reader3
-              match r3 with
-              | core.result.Result.Ok val3 =>
-                let s1 : _root_.Sum (_ × parse.artifact.manifest.Provenance)
-                  ((core.result.Result parse.artifact.manifest.Provenance
-                  (error_ast.Error error.Diagnostic)) × _) ←
-                  match val3 with
-                  | 0#uscalar =>
-                    ok (Sum.inl (reader4,
-                      parse.artifact.manifest.Provenance.Source))
-                  | 1#uscalar =>
-                    ok (Sum.inl (reader4,
-                      parse.artifact.manifest.Provenance.StandIn))
-                  | 2#uscalar =>
-                    ok (Sum.inl (reader4,
-                      parse.artifact.manifest.Provenance.StockBootstrap))
-                  | _ =>
-                    do
-                    let e ←
-                      core.convert.IntoFrom.into
-                        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                        (toStr "invalid kernel artifact provenance")
-                    ok (Sum.inr (core.result.Result.Err e, reader4))
-                match s1 with
-                | Sum.inl p =>
-                  let (reader5, provenance) := p
-                  let (r4, reader6) ← parse.artifact.wire.Reader.text reader5
-                  match r4 with
-                  | core.result.Result.Ok val4 =>
-                    let b2 ←
-                      core.cmp.impls.PartialEqShared.ne
-                        Str.Insts.CoreCmpPartialEqStr val4 module.name
-                    if b2
-                    then
-                      let e ←
-                        core.convert.IntoFrom.into
-                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                          (toStr "kernel artifact module name mismatch")
-                      ok (core.result.Result.Err e, reader6)
-                    else
-                      let (r5, reader7) ←
-                        parse.artifact.wire.Reader.count reader6 36#usize
-                      match r5 with
-                      | core.result.Result.Ok val5 =>
-                        let i1 := Slice.len direct
-                        if val5 != i1
-                        then
-                          let e ←
-                            core.convert.IntoFrom.into
-                              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                              (toStr
-                              "kernel artifact direct import count mismatch")
-                          ok (core.result.Result.Err e, reader7)
-                        else
-                          let s2 : _root_.Sum ((core.result.Result
-                            parse.artifact.manifest.Provenance (error_ast.Error
-                            error.Diagnostic)) × parse.artifact.wire.Reader)
-                            (parse.artifact.manifest.Provenance ×
-                            parse.artifact.wire.Reader) ←
-                            parse.artifact.manifest.read_loop direct reader7
-                              module.index module.toolchain provenance 0#usize
-                              parse.artifact.wire.MAGIC
-                              parse.artifact.wire.MAGIC
-                              parse.artifact.wire.VERSION reader1.remaining
-                              reader2.remaining reader3.remaining
-                              reader5.remaining reader6.remaining
-                          match s2 with
-                          | Sum.inl p1 => ok p1
-                          | Sum.inr p1 =>
-                            let (p2, r6) := p1
-                            ok (core.result.Result.Ok p2, r6)
-                      | core.result.Result.Err e =>
-                        ok (core.result.Result.Err e, reader7)
-                  | core.result.Result.Err e =>
-                    ok (core.result.Result.Err e, reader6)
-                | Sum.inr p => ok p
-              | core.result.Result.Err e =>
-                ok (core.result.Result.Err e, reader4)
-          | core.result.Result.Err e => ok (core.result.Result.Err e, reader3)
-      | core.result.Result.Err e => ok (core.result.Result.Err e, reader2)
-  | core.result.Result.Err e => ok (core.result.Result.Err e, reader1)
-
-/-- [leap_kernel::parse::artifact::manifest::read_references]: loop 0:
-    Source: 'src/artifact/manifest.rs', lines 103:4-123:1 -/
-@[rust_loop]
-def parse.artifact.manifest.read_references_loop
-  (reader : parse.artifact.wire.Reader) (input : parse.Input) (i : Std.U32)
-  (a : Array Std.U8 32#usize) (count : Std.Usize)
-  (references : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
-  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
-  alloc.alloc.Global) (i1 : Std.Usize) :
-  Result (_root_.Sum ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
-    parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) ×
-    parse.artifact.wire.Reader) ((alloc.vec.Vec (alloc.sync.Arc
-    parse.artifact.Installed)) × parse.artifact.wire.Reader))
-  := do
-  if i1 < count
-  then
-    let (r, reader1) ← parse.artifact.wire.Reader.text reader
-    let s : _root_.Sum ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
-      parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) ×
-      parse.artifact.wire.Reader) (parse.artifact.wire.Reader × parse.Input ×
-      Std.U32 × (Array Std.U8 32#usize) × Std.Usize × (alloc.vec.Vec
-      (alloc.sync.Arc parse.artifact.Installed)) ×
-      (std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
-      alloc.alloc.Global) × Std.Usize) ←
-      match r with
-      | core.result.Result.Ok val =>
-        do
-        let (r1, reader2) ← parse.artifact.wire.Reader.bytes reader1 32#usize
-        let s1 : _root_.Sum ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
-          parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) × _) _
-          ←
-          match r1 with
-          | core.result.Result.Ok val1 =>
-            do
-            let o ← parse.views.Input.native_module_index input val
-            let r2 ←
-              core.option.Option.ok_or o (toStr
-                "kernel artifact reference module is not registered")
-            match r2 with
-            | core.result.Result.Ok val2 =>
-              let b ← parse.views.Input.artifact_imports input i val2
-              if b
-              then
-                let (b1, seen1) ←
-                  std.collections.hash.set.HashSet.insert core.cmp.EqU32
-                    U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    seen val2
-                if b1
-                then
-                  let o1 ←
-                    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-                      U32.Insts.Leap_kernelStorageStableHash
-                      U32.Insts.CoreHashHash core.cmp.EqU32
-                      U32.Insts.Leap_kernelStorageStableHash
-                      (core.borrow.Borrow.Blanket Std.U32)
-                      input.views.artifacts val2
-                  let r3 ←
-                    core.option.Option.ok_or o1 (toStr
-                      "kernel artifact reference module is not installed")
-                  match r3 with
-                  | core.result.Result.Ok val3 =>
-                    let i2 ← lift (alloc.sync.Arc.deref val3)
-                    let b2 ←
-                      core.array.equality.PartialEqArray.ne
-                        core.cmp.PartialEqU8 i2.toolchain a
-                    let s2 ←
-                      if b2
-                      then ok (Sum.inl reader2)
-                      else
-                        do
-                        let i3 ← lift (alloc.sync.Arc.deref val3)
-                        let s3 ← lift (Array.to_slice i3.hash)
-                        let b3 ←
-                          core.cmp.impls.PartialEqShared.ne
-                            (Slice.Insts.CoreCmpPartialEqSlice
-                            core.cmp.PartialEqU8) val1 s3
-                        if b3
-                        then ok (Sum.inl reader2)
-                        else
-                          let a1 ← lift (alloc.sync.Arc.clone val3)
-                          let references1 ← alloc.vec.Vec.push references a1
-                          let i4 ← lift (Std.Usize.wrapping_add i1 1#usize)
-                          ok (Sum.inr (reader2, input, i, a, count,
-                            references1, seen1, i4))
-                    match s2 with
-                    | Sum.inl reader3 =>
-                      let e ←
-                        core.convert.IntoFrom.into
-                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                          (toStr
-                          "kernel artifact reference import identity mismatch")
-                      ok (Sum.inl (core.result.Result.Err e, reader3))
-                    | Sum.inr t => ok (Sum.inr t)
-                  | core.result.Result.Err e =>
-                    let e1 ←
-                      error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
-                        e
-                    ok (Sum.inl (core.result.Result.Err e1, reader2))
-                else
-                  let e ←
-                    core.convert.IntoFrom.into
-                      error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                      (toStr "kernel artifact reference module is repeated")
-                  ok (Sum.inl (core.result.Result.Err e, reader2))
-              else
-                let e ←
-                  core.convert.IntoFrom.into
-                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                    (toStr
-                    "kernel artifact reference module is outside its imports")
-                ok (Sum.inl (core.result.Result.Err e, reader2))
-            | core.result.Result.Err e =>
-              let e1 ←
-                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
-                  e
-              ok (Sum.inl (core.result.Result.Err e1, reader2))
-          | core.result.Result.Err e =>
-            ok (Sum.inl (core.result.Result.Err e, reader2))
-        match s1 with
-        | Sum.inl _ => ok s1
-        | Sum.inr _ => ok s1
-      | core.result.Result.Err e =>
-        ok (Sum.inl (core.result.Result.Err e, reader1))
-    match s with
-    | Sum.inl p => ok (Sum.inl p)
-    | Sum.inr t =>
-      let (r1, i2, i3, a1, i4, v, hs, i5) := t
-      parse.artifact.manifest.read_references_loop r1 i2 i3 a1 i4 v hs i5
-  else ok (Sum.inr (references, reader))
-partial_fixpoint
-
-/-- [leap_kernel::parse::artifact::manifest::read_references]:
-    Source: 'src/artifact/manifest.rs', lines 94:0-123:1 -/
-def parse.artifact.manifest.read_references
-  (reader : parse.artifact.wire.Reader) (input : parse.Input)
-  (module : parse.artifact.Module) :
-  Result ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
-    parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) ×
-    parse.artifact.wire.Reader)
-  := do
-  let (r, reader1) ← parse.artifact.wire.Reader.count reader 36#usize
-  match r with
-  | core.result.Result.Ok val =>
-    let references :=
-      alloc.vec.Vec.with_capacity (alloc.sync.Arc parse.artifact.Installed) val
-    let seen ←
-      std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
-        Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-    let s : _root_.Sum ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
-      parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) ×
-      parse.artifact.wire.Reader) ((alloc.vec.Vec (alloc.sync.Arc
-      parse.artifact.Installed)) × parse.artifact.wire.Reader) ←
-      parse.artifact.manifest.read_references_loop reader1 input module.index
-        module.toolchain val references seen 0#usize
-    match s with
-    | Sum.inl p => ok p
-    | Sum.inr p => let (v, r1) := p
-                   ok (core.result.Result.Ok v, r1)
-  | core.result.Result.Err e => ok (core.result.Result.Err e, reader1)
-
-/-- [leap_kernel::parse::artifact::installed_import]:
-    Source: 'src/artifact/mod.rs', lines 178:0-188:1 -/
-def parse.artifact.installed_import
-  (input : parse.Input) (entry : parse.artifact.manifest.Import)
-  (toolchain : Array Std.U8 32#usize) :
-  Result (core.result.Result (alloc.sync.Arc parse.artifact.Installed)
-    (error_ast.Error error.Diagnostic))
-  := do
-  let o ←
-    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket Std.U32) input.views.artifacts entry.module
-  let r ←
-    core.option.Option.ok_or o (toStr
-      "kernel artifact import is not installed")
-  match r with
-  | core.result.Result.Ok val =>
-    let i ← lift (alloc.sync.Arc.deref val)
-    let b ←
-      core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 i.hash
-        entry.hash
-    if b
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-          "kernel artifact import identity mismatch")
-      ok (core.result.Result.Err e)
-    else
-      let i1 ← lift (alloc.sync.Arc.deref val)
-      let b1 ←
-        core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 i1.toolchain
-          toolchain
-      if b1
-      then
-        let e ←
-          core.convert.IntoFrom.into
-            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-            "kernel artifact import identity mismatch")
-        ok (core.result.Result.Err e)
-      else let a ← lift (alloc.sync.Arc.clone val)
-           ok (core.result.Result.Ok a)
-  | core.result.Result.Err e =>
-    let e1 ← error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
-    ok (core.result.Result.Err e1)
-
-/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::ResolvedImports}::new]: loop 0:
-    Source: 'src/artifact/mod.rs', lines 144:8-154:5 -/
-@[rust_loop]
-def parse.artifact.ResolvedImports.new_loop
-  (entries : Slice parse.artifact.manifest.Import) (input : parse.Input)
-  (module : Std.U32) (toolchain : Array Std.U8 32#usize)
-  (modules : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
-  (direct : alloc.vec.Vec Std.U32) (i : Std.Usize) :
-  Result (core.result.Result parse.artifact.ResolvedImports (error_ast.Error
-    error.Diagnostic))
-  := do
-  let i1 := Slice.len entries
-  if i < i1
-  then
-    let entry ← Slice.index_usize entries i
-    if entry.module = module
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-          "kernel artifact manifest imports its own module")
-      ok (core.result.Result.Err e)
-    else
-      let r ← parse.artifact.installed_import input entry toolchain
-      match r with
-      | core.result.Result.Ok val =>
-        let modules1 ← alloc.vec.Vec.push modules val
-        let direct1 ← alloc.vec.Vec.push direct entry.module
-        let i2 ← lift (Std.Usize.wrapping_add i 1#usize)
-        parse.artifact.ResolvedImports.new_loop entries input module toolchain
-          modules1 direct1 i2
-      | core.result.Result.Err e => ok (core.result.Result.Err e)
-  else ok (core.result.Result.Ok { modules, direct })
-partial_fixpoint
-
-/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::ResolvedImports}::new]:
-    Source: 'src/artifact/mod.rs', lines 135:4-154:5 -/
-def parse.artifact.ResolvedImports.new
-  (input : parse.Input) (module : Std.U32) (toolchain : Array Std.U8 32#usize)
-  (entries : Slice parse.artifact.manifest.Import) :
-  Result (core.result.Result parse.artifact.ResolvedImports (error_ast.Error
-    error.Diagnostic))
-  := do
-  let i := Slice.len entries
-  let modules :=
-    alloc.vec.Vec.with_capacity (alloc.sync.Arc parse.artifact.Installed) i
-  let i1 := Slice.len entries
-  let direct := alloc.vec.Vec.with_capacity Std.U32 i1
-  parse.artifact.ResolvedImports.new_loop entries input module toolchain
-    modules direct 0#usize
-
-/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::Module<'_0>}::resolve_imports]:
-    Source: 'src/artifact/mod.rs', lines 40:4-42:5 -/
-def parse.artifact.Module.resolve_imports
-  (self : parse.artifact.Module) (input : parse.Input) :
-  Result (core.result.Result parse.artifact.ResolvedImports (error_ast.Error
-    error.Diagnostic))
-  := do
-  parse.artifact.ResolvedImports.new input self.index self.toolchain
-    self.imports
-
-/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::from_owned]: loop 0:
-    Source: 'src/artifact/mod.rs', lines 73:8-76:9 -/
-@[rust_loop]
-def parse.artifact.InstalledRows.from_owned_loop
-  (input : parse.Input) (r : parse.artifact.arena.Rows)
-  (display_names : alloc.vec.Vec Std.U32) (i : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  let i1 := alloc.vec.Vec.len r.declarations
-  if i < i1
-  then
-    let i2 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        r.declarations i
-    let i3 ← parse.views.Input.committed_display_name input i2
-    let display_names1 ← alloc.vec.Vec.push display_names i3
-    let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
-    parse.artifact.InstalledRows.from_owned_loop input r display_names1 i4
-  else ok display_names
-partial_fixpoint
-
-/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::from_owned]:
-    Source: 'src/artifact/mod.rs', lines 70:4-89:5 -/
-def parse.artifact.InstalledRows.from_owned
-  (input : parse.Input) (rows : parse.artifact.arena.Rows)
-  (addresses : Slice ((Array Std.U8 32#usize) × Std.U32)) :
-  Result parse.artifact.InstalledRows
-  := do
-  let i := alloc.vec.Vec.len rows.declarations
-  let display_names := alloc.vec.Vec.with_capacity Std.U32 i
-  let display_names1 ←
-    parse.artifact.InstalledRows.from_owned_loop input rows display_names
-      0#usize
-  let s := alloc.vec.Vec.deref rows.names
-  let s1 := alloc.vec.Vec.deref rows.levels
-  let s2 := alloc.vec.Vec.deref rows.level_parameters
-  let s3 := alloc.vec.Vec.deref rows.terms
-  let s4 := alloc.vec.Vec.deref rows.declarations
-  let s5 := alloc.vec.Vec.deref display_names1
-  let a ← env.Environment.impl.names input.env
-  let i1 ← verified_arena.Arena.len a
-  let i2 ← verified_arena.Arena.len input.t.u.levels
-  let s6 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
-  let i3 ← verified_arena.Arena.len s6.nodes
-  let mar ←
-    storage.packed.MappedArtifactRows.from_owned s s1 s2 s3 s4 s5 addresses i1
-      i2 i3
-  ok mar
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::ensure_publishes]:
     Source: 'src/parse.rs', lines 369:4-374:5 -/
@@ -93478,760 +92804,6 @@ def parse.Input.ensure_publishes
         "an import root's kernel input publishes nothing")
     ok (core.result.Result.Err e)
   else ok (core.result.Result.Ok ())
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::len]:
-    Source: 'src/storage/packed.rs', lines 107:4-109:5 -/
-def storage.packed.OwnerMap.impl.len
-  (self : storage.packed.OwnerMap) : Result Std.Usize := do
-  let b := core.option.Option.is_none self.base
-  if b
-  then std.collections.hash.map.HashMap.len self.local
-  else ok self.len
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::has_unowned_declarations]:
-    Source: 'src/parse/views.rs', lines 915:4-917:5 -/
-def parse.views.Input.has_unowned_declarations
-  (self : parse.Input) : Result Bool := do
-  let m ← env.Environment.impl.decls self.env
-  let i ←
-    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash m
-  let i1 ← storage.packed.OwnerMap.impl.len self.views.owners
-  ok (i != i1)
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::native_module_name]:
-    Source: 'src/parse/views.rs', lines 904:4-906:5 -/
-def parse.views.Input.native_module_name
-  (self : parse.Input) (module : Std.U32) : Result (Option Str) := do
-  let o ←
-    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket Std.U32) self.views.native_modules module
-  core.option.Option.map
-    (alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T
-    Str alloc.alloc.Global) o ()
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::in_module]:
-    Source: 'src/parse/views.rs', lines 901:4-903:5 -/
-def parse.views.Input.in_module (self : parse.Input) : Result Bool := do
-  ok (core.option.Option.is_some self.views.current)
-
-/-- [leap_kernel::node_memo::{leap_kernel::node_memo::NodeMemo<T>}::clear]:
-    Source: 'src/node_memo.rs', lines 85:4-88:5 -/
-def node_memo.NodeMemo.clear
-  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T)
-  (self : node_memo.NodeMemo T) :
-  Result (node_memo.NodeMemo T)
-  := do
-  ok
-    { len := 0#usize, pages := (alloc.vec.Vec.new (Option (alloc.vec.Vec T))) }
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::clear_dependencies]:
-    Source: 'src/parse.rs', lines 1734:4-1738:5 -/
-def parse.Input.clear_dependencies
-  (self : parse.Input) : Result parse.Input := do
-  let nm ←
-    node_memo.NodeMemo.clear core.marker.CopyBool Bool.Insts.CoreDefaultDefault
-      self.dependencies
-  let v ← alloc.vec.Vec.clear alloc.alloc.Global self.dep_graph.owner
-  ok
-    {
-      self
-        with
-        dep_graph := { self.dep_graph with owner := v },
-        dependencies := nm,
-        string_package := false
-    }
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<(&'_0 str,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse/views.rs', lines 652:55-652:82 -/
-def
-  parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool.call_once
-  (c : parse.views.Input.enter_module_view.closure) (tupled_args : Str) :
-  Result Bool
-  := do
-  core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr tupled_args c
-
-/-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<(&'_0 str,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse/views.rs', lines 652:55-652:82 -/
-@[reducible]
-def
-  parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool
-  : core.ops.function.FnOnce parse.views.Input.enter_module_view.closure Str
-  Bool := {
-  call_once :=
-    parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool.call_once
-}
-
-/-- [leap_kernel::env::{leap_kernel::env::MapLedger}::held]:
-    Source: 'src/env.rs', lines 166:4-168:5 -/
-def env.MapLedger.held (self : env.MapLedger) : Result Bool := do
-  let o ← env.MapLedger.entry self self.label
-  ok (core.option.Option.is_some o)
-
-/-- [leap_kernel::env::{leap_kernel::env::Environment}::replace_view_declaration]:
-    Source: 'src/env.rs', lines 692:4-697:5 -/
-def env.Environment.replace_view_declaration
-  (self : env.Environment) (d : alloc.sync.Arc env.Decl) :
-  Result env.Environment
-  := do
-  let b ← env.MapLedger.held self.decls_ledger
-  massert (¬ b)
-  let (i, i1) ← env.fresh_label self.last_label
-  let (m, arc_exclusive_mut_back) ←
-    verified_exclusive.arc_exclusive_mut self.decls
-  let d1 ← lift (alloc.sync.Arc.deref d)
-  let m1 ←
-    storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 m d1.name d
-  let a := arc_exclusive_mut_back m1
-  ok
-    {
-      self
-        with
-        decls := a,
-        checking_cache := none,
-        decls_ledger := { self.decls_ledger with label := i },
-        last_label := i1
-    }
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::restore_partial_definitions]: loop 0:
-    Source: 'src/parse/views.rs', lines 259:8-261:9 -/
-@[rust_loop]
-def parse.views.ModuleViews.restore_partial_definitions_loop
-  (iter : alloc.vec.drain.Drain (alloc.sync.Arc env.Decl) alloc.alloc.Global)
-  (env1 : env.Environment) :
-  Result env.Environment
-  := do
-  let (o, iter1) ←
-    alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next iter
-  match o with
-  | none => ok env1
-  | some d =>
-    let env2 ← env.Environment.replace_view_declaration env1 d
-    parse.views.ModuleViews.restore_partial_definitions_loop iter1 env2
-partial_fixpoint
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::restore_partial_definitions]:
-    Source: 'src/parse/views.rs', lines 258:4-262:5 -/
-def parse.views.ModuleViews.restore_partial_definitions
-  (self : parse.views.ModuleViews) (env1 : env.Environment) :
-  Result (parse.views.ModuleViews × env.Environment)
-  := do
-  let (iter, v) ←
-    alloc.vec.Vec.drain alloc.alloc.Global
-      (core.ops.range.RangeFull.Insts.CoreOpsRangeRangeBounds Std.Usize)
-      self.partial_definitions ()
-  let env2 ← parse.views.ModuleViews.restore_partial_definitions_loop iter env1
-  ok ({ self with partial_definitions := v }, env2)
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_partial_axioms]: loop 1:
-    Source: 'src/parse/views.rs', lines 232:16-239:17 -/
-@[rust_loop]
-def parse.views.ModuleViews.select_partial_axioms_loop0_loop0
-  (mv : parse.views.ModuleViews) (env1 : env.Environment) (current : Std.U32)
-  (module : Std.U32) (display : Std.U32)
-  (iter : core.slice.iter.Iter (Std.U32 × Std.U32)) (module1 : Std.U32)
-  (display1 : Std.U32) (val : Std.U32) (copies : alloc.vec.Vec Std.U32)
-  (ci : Std.Usize) (s : Str) (s1 : Str) :
-  Result (Option Std.U32)
-  := do
-  let i := alloc.vec.Vec.len copies
-  if ci < i
-  then
-    let cand ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        copies ci
-    let o ← storage.packed.OwnerMap.owner mv.owners cand
-    let b ←
-      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
-        o (some val)
-    if b
-    then ok (some cand)
-    else
-      let ci1 ← lift (Std.Usize.wrapping_add ci 1#usize)
-      parse.views.ModuleViews.select_partial_axioms_loop0_loop0 mv env1 current
-        module display iter module1 display1 val copies ci1 s s1
-  else ok none
-partial_fixpoint
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_partial_axioms]: loop 0:
-    Source: 'src/parse/views.rs', lines 224:8-257:5 -/
-@[rust_loop]
-def parse.views.ModuleViews.select_partial_axioms_loop0
-  (iter : core.slice.iter.Iter (Std.U32 × Std.U32))
-  (mv : parse.views.ModuleViews) (env1 : env.Environment) (current : Std.U32)
-  (s : Str) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.views.ModuleViews × env.Environment)
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (core.result.Result.Ok (), mv, env1)
-  | some p =>
-    let (module, display) := p
-    let o1 ←
-      storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-        (core.borrow.Borrow.Blanket Std.U32) mv.modules module
-    let r ← core.option.Option.ok_or o1 (toStr "unknown partial axiom owner")
-    match r with
-    | core.result.Result.Ok val =>
-      if val = current
-      then
-        let e ←
-          core.convert.IntoFrom.into
-            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-            "partial axiom owner is outside the module's imports")
-        ok (core.result.Result.Err e, mv, env1)
-      else
-        let b ← parse.views.ModuleViews.includes mv current val
-        if b
-        then
-          let o2 ←
-            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-              (core.borrow.Borrow.Blanket Std.U32) mv.copies display
-          let n ←
-            match o2 with
-            | none =>
-              do
-              let o3 ← storage.packed.OwnerMap.owner mv.owners display
-              let b1 ←
-                core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                  core.cmp.PartialEqU32 o3 (some val)
-              core.bool.Bool.then_some b1 display
-            | some copies =>
-              parse.views.ModuleViews.select_partial_axioms_loop0_loop0 mv env1
-                current module display iter1 module display val copies 0#usize
-                s (toStr "unknown partial axiom owner")
-          let r1 ←
-            core.option.Option.ok_or n (toStr
-              "partial axiom has no installed declaration")
-          match r1 with
-          | core.result.Result.Ok val1 =>
-            let m ← env.Environment.impl.decls env1
-            let o3 ←
-              storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-                U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-                core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-                (core.borrow.Borrow.Blanket Std.U32) m val1
-            let r2 ←
-              core.option.Option.ok_or o3 (toStr
-                "partial axiom has no installed declaration")
-            match r2 with
-            | core.result.Result.Ok val2 =>
-              let d ← lift (alloc.sync.Arc.deref val2)
-              if d.partial
-              then
-                let d1 ← lift (alloc.sync.Arc.deref val2)
-                let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 d1.params
-                let d2 ← lift (alloc.sync.Arc.deref val2)
-                let a ← lift (alloc.sync.Arc.clone val2)
-                let v1 ← alloc.vec.Vec.push mv.partial_definitions a
-                let a1 ←
-                  lift (alloc.sync.Arc.new
-                    {
-                      d2
-                        with
-                        «name» := val1,
-                        params := v,
-                        kind := env.Kind.Axiom,
-                        unsafe_ := true,
-                        «partial» := false,
-                        identity := none
-                    })
-                let env2 ← env.Environment.replace_view_declaration env1 a1
-                parse.views.ModuleViews.select_partial_axioms_loop0 iter1
-                  { mv with partial_definitions := v1 } env2 current s
-              else
-                let e ←
-                  core.convert.IntoFrom.into
-                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                    (toStr "partial axiom does not name a partial definition")
-                ok (core.result.Result.Err e, mv, env1)
-            | core.result.Result.Err e =>
-              let e1 ←
-                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
-                  e
-              ok (core.result.Result.Err e1, mv, env1)
-          | core.result.Result.Err e =>
-            let e1 ←
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
-                e
-            ok (core.result.Result.Err e1, mv, env1)
-        else
-          let e ←
-            core.convert.IntoFrom.into
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-              "partial axiom owner is outside the module's imports")
-          ok (core.result.Result.Err e, mv, env1)
-    | core.result.Result.Err e =>
-      let e1 ←
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
-      ok (core.result.Result.Err e1, mv, env1)
-partial_fixpoint
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_partial_axioms]:
-    Source: 'src/parse/views.rs', lines 222:4-257:5 -/
-def parse.views.ModuleViews.select_partial_axioms
-  (self : parse.views.ModuleViews) (env1 : env.Environment)
-  (axioms : Slice (Std.U32 × Std.U32)) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.views.ModuleViews × env.Environment)
-  := do
-  let current ←
-    core.option.Option.expect self.current (toStr "an entered module")
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      axioms
-  parse.views.ModuleViews.select_partial_axioms_loop0 iter self env1 current
-    (toStr "an entered module")
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::pop]:
-    Source: 'src/storage.rs', lines 204:4-214:5 -/
-def storage.Base.pop
-  {T : Type _} (self : storage.Base T) :
-  Result ((Option T) × (storage.Base T))
-  := do
-  let (v, value, o) ←
-    match self.flat with
-    | none =>
-      do
-      let (value1, v1) ← alloc.vec.Vec.pop alloc.alloc.Global self.values
-      ok (v1, value1, none)
-    | some flat1 =>
-      do
-      let flat2 ←
-        do
-        massert ((¬ (decide (self.len > 0#usize))) || (¬ (decide (self.len =
-          flat1.sealed_len))))
-        if self.len > 0#usize
-        then ok flat1
-        else ok flat1
-      let (value1, v1) ← alloc.vec.Vec.pop alloc.alloc.Global flat2.tail
-      ok (self.values, value1, some { flat2 with tail := v1 })
-  let b := core.option.Option.is_some value
-  if b
-  then
-    let i ← lift (Std.Usize.wrapping_sub self.len 1#usize)
-    ok (value, { values := v, len := i, flat := o })
-  else ok (value, { self with values := v, flat := o })
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::remove_last_module]:
-    Source: 'src/parse/views.rs', lines 208:4-215:5 -/
-def parse.views.ModuleViews.remove_last_module
-  (self : parse.views.ModuleViews) (module : Std.U32) :
-  Result parse.views.ModuleViews
-  := do
-  let (o, b) ← storage.Base.pop self.names
-  let «name» ← core.option.Option.expect o (toStr "module was added")
-  let (_, m) ←
-    storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 self.modules
-      module
-  let (_, m1) ←
-    storage.Map.remove (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
-      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
-      alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc
-      Str) self.ordinals_by_name «name»
-  let (_, b1) ← storage.Base.pop self.identities
-  let (_, b2) ← storage.Base.pop self.parents
-  let (_, b3) ← storage.Base.pop self.closures
-  ok
-    {
-      self
-        with
-        modules := m,
-        ordinals_by_name := m1,
-        names := b,
-        parents := b2,
-        closures := b3,
-        identities := b1
-    }
-
-/-- [leap_kernel::parse::views::union_closure]: loop 0:
-    Source: 'src/parse/views.rs', lines 460:4-463:5 -/
-@[rust_loop]
-def parse.views.union_closure_loop
-  (imported : Slice Std.U64) (closure : Slice Std.U64) (i : Std.Usize) :
-  Result (Slice Std.U64)
-  := do
-  let i1 := Slice.len imported
-  if i < i1
-  then
-    let i2 ← Slice.index_usize imported i
-    let i3 ← Slice.index_usize closure i
-    let i4 ← lift (i3 ||| i2)
-    let s ← Slice.update closure i i4
-    let i5 ← lift (Std.Usize.wrapping_add i 1#usize)
-    parse.views.union_closure_loop imported s i5
-  else ok closure
-partial_fixpoint
-
-/-- [leap_kernel::parse::views::union_closure]:
-    Source: 'src/parse/views.rs', lines 458:0-464:1 -/
-@[reducible]
-def parse.views.union_closure
-  (closure : Slice Std.U64) (imported : Slice Std.U64) :
-  Result (Slice Std.U64)
-  := do
-  parse.views.union_closure_loop imported closure 0#usize
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{closure}<'_0>}::call_once]:
-    Source: 'src/parse/views.rs', lines 185:65-185:87 -/
-def
-  parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
-  (c : parse.views.ModuleViews.add_module.closure)
-  (tupled_args : core.num.error.TryFromIntError) :
-  Result Str
-  := do
-  ok (toStr "too many modules")
-
-/-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{closure}<'_0>}]
-    Source: 'src/parse/views.rs', lines 185:65-185:87 -/
-@[reducible]
-def
-  parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
-  : core.ops.function.FnOnce parse.views.ModuleViews.add_module.closure
-  core.num.error.TryFromIntError Str := {
-  call_once :=
-    parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
-}
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module]: loop 0:
-    Source: 'src/parse/views.rs', lines 190:8-207:5 -/
-@[rust_loop]
-def parse.views.ModuleViews.add_module_loop
-  (imports : Slice Std.U32) (mv : parse.views.ModuleViews) (module : Std.U32)
-  (closure : alloc.vec.Vec Std.U64) (parents : alloc.vec.Vec Std.U32)
-  (i : Std.Usize) :
-  Result (_root_.Sum ((error_ast.Error error.Diagnostic) ×
-    parse.views.ModuleViews) (parse.views.ModuleViews × (alloc.vec.Vec Std.U64)
-    × (alloc.vec.Vec Std.U32)))
-  := do
-  let i1 := Slice.len imports
-  if i < i1
-  then
-    let «import» ← Slice.index_usize imports i
-    let o ←
-      storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-        (core.borrow.Borrow.Blanket Std.U32) mv.modules «import»
-    match o with
-    | none =>
-      let a ← core.fmt.rt.Argument.new_display U32.Insts.CoreFmtDisplay module
-      let a1 ←
-        core.fmt.rt.Argument.new_display U32.Insts.CoreFmtDisplay «import»
-      let a2 ←
-        core.fmt.Arguments.new
-          (Array.make 51#usize [
-            7#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 32#u8,
-            192#u8, 16#u8, 32#u8, 105#u8, 109#u8, 112#u8, 111#u8, 114#u8,
-            116#u8, 115#u8, 32#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8,
-            101#u8, 32#u8, 192#u8, 22#u8, 44#u8, 32#u8, 119#u8, 104#u8, 105#u8,
-            99#u8, 104#u8, 32#u8, 105#u8, 115#u8, 32#u8, 110#u8, 111#u8,
-            116#u8, 32#u8, 101#u8, 110#u8, 116#u8, 101#u8, 114#u8, 101#u8,
-            100#u8, 0#u8
-            ]) (Array.make 2#usize [ a, a1 ])
-      let s ← alloc.fmt.format a2
-      let s1 ← core.hint.must_use s
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
-      ok (Sum.inl (e, mv))
-    | some o1 =>
-      let parents1 ← alloc.vec.Vec.push parents o1
-      let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut closure)
-      let i2 ← lift (UScalar.cast .Usize o1)
-      let v ← storage.Base.Insts.CoreOpsIndexIndexUsizeT.index mv.closures i2
-      let s1 := alloc.vec.Vec.deref v
-      let s2 ← parse.views.union_closure s s1
-      let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
-      let closure1 := deref_mut_back s2
-      parse.views.ModuleViews.add_module_loop imports mv module closure1
-        parents1 i3
-  else ok (Sum.inr (mv, closure, parents))
-partial_fixpoint
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module]:
-    Source: 'src/parse/views.rs', lines 181:4-207:5 -/
-def parse.views.ModuleViews.add_module
-  (self : parse.views.ModuleViews) (module : Std.U32) («name» : Str)
-  (imports : Slice Std.U32) :
-  Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
-    parse.views.ModuleViews)
-  := do
-  let b ←
-    storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket Std.U32) self.modules module
-  if b
-  then
-    let a ←
-      core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay
-        Str.Insts.CoreFmtDisplay) «name»
-    let a1 ←
-      core.fmt.Arguments.new
-        (Array.make 30#usize [
-          7#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 32#u8, 192#u8,
-          19#u8, 32#u8, 105#u8, 115#u8, 32#u8, 101#u8, 110#u8, 116#u8, 101#u8,
-          114#u8, 101#u8, 100#u8, 32#u8, 97#u8, 108#u8, 114#u8, 101#u8, 97#u8,
-          100#u8, 121#u8, 0#u8
-          ]) (Array.make 1#usize [ a ])
-    let s ← alloc.fmt.format a1
-    let s1 ← core.hint.must_use s
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
-    ok (core.result.Result.Err e, self)
-  else
-    let b1 ←
-      storage.Map.contains_key (alloc.sync.Arc.Insts.CoreHashHash
-        alloc.alloc.Global Str.Insts.CoreHashHash)
-        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-        alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-        Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-        Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str)
-        self.ordinals_by_name «name»
-    if b1
-    then
-      let a ←
-        core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay
-          Str.Insts.CoreFmtDisplay) «name»
-      let a1 ←
-        core.fmt.Arguments.new
-          (Array.make 30#usize [
-            7#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 32#u8,
-            192#u8, 19#u8, 32#u8, 105#u8, 115#u8, 32#u8, 101#u8, 110#u8,
-            116#u8, 101#u8, 114#u8, 101#u8, 100#u8, 32#u8, 97#u8, 108#u8,
-            114#u8, 101#u8, 97#u8, 100#u8, 121#u8, 0#u8
-            ]) (Array.make 1#usize [ a ])
-      let s ← alloc.fmt.format a1
-      let s1 ← core.hint.must_use s
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
-      ok (core.result.Result.Err e, self)
-    else
-      let i ← storage.Base.impl.len self.closures
-      let r ← core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from i
-      let r1 ←
-        core.result.Result.map_err
-          parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
-          r ()
-      match r1 with
-      | core.result.Result.Ok val =>
-        let i1 ← lift (UScalar.cast .Usize val)
-        let i2 ← i1 / 64#usize
-        let i3 ← lift (Std.Usize.wrapping_add i2 1#usize)
-        let closure ← alloc.vec.from_elem core.clone.CloneU64 0#u64 i3
-        let i4 ← val % 64#u32
-        let i5 ← lift (Std.U64.wrapping_shl 1#u64 i4)
-        let i6 ← lift (UScalar.cast .Usize val)
-        let i7 ← i6 / 64#usize
-        let (i8, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U64) closure i7
-        let i9 ← lift (i8 ||| i5)
-        let i10 := Slice.len imports
-        let parents := alloc.vec.Vec.with_capacity Std.U32 i10
-        let closure1 := index_mut_back i9
-        let s : _root_.Sum ((error_ast.Error error.Diagnostic) ×
-          parse.views.ModuleViews) (parse.views.ModuleViews × (alloc.vec.Vec
-          Std.U64) × (alloc.vec.Vec Std.U32)) ←
-          parse.views.ModuleViews.add_module_loop imports self module closure1
-            parents 0#usize
-        match s with
-        | Sum.inl p => let (e, mv) := p
-                       ok (core.result.Result.Err e, mv)
-        | Sum.inr t =>
-          let (mv, closure2, parents1) := t
-          let b2 ← storage.Base.push mv.closures closure2
-          let o ←
-            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-              (core.borrow.Borrow.Blanket Std.U32) mv.native_modules module
-          let o1 ←
-            core.option.OptionShared0T.cloned (core.clone.CloneArc Str) o
-          let b3 ← storage.Base.push mv.identities o1
-          let m ←
-            storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
-              U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-              mv.modules module val
-          let name1 ←
-            alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from «name»
-          let a ← lift (alloc.sync.Arc.clone name1)
-          let m1 ←
-            storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash
-              alloc.alloc.Global Str.Insts.CoreHashHash)
-              (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global
-              Str.Insts.CoreCmpEq)
-              alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-              (core.clone.CloneArc Str) mv.ordinals_by_name a val
-          let b4 ← storage.Base.push mv.names name1
-          let b5 ← storage.Base.push mv.parents parents1
-          ok (core.result.Result.Ok val,
-            {
-              mv
-                with
-                modules := m,
-                ordinals_by_name := m1,
-                names := b4,
-                parents := b5,
-                closures := b2,
-                identities := b3
-            })
-      | core.result.Result.Err e =>
-        let e1 ←
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
-        ok (core.result.Result.Err e1, self)
-
-/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::clear_checking_stores_for_mask]:
-    Source: 'src/parse/transaction.rs', lines 608:4-611:5 -/
-def parse.transaction.Input.clear_checking_stores_for_mask
-  (self : parse.Input) : Result parse.Input := do
-  let s ← nbe.Store.reset_keeping_verdicts self.checks
-  ok { self with checks := s, context_reset := true }
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view]:
-    Source: 'src/parse/views.rs', lines 639:4-673:5 -/
-def parse.views.Input.enter_module_view
-  (self : parse.Input) (module : Std.U32) («name» : Str)
-  (imports : Slice Std.U32) (partial_axioms : Slice (Std.U32 × Std.U32)) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-  := do
-  let b := core.option.Option.is_none self.transaction
-  if b
-  then
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-        "entering a module requires an active checkpoint")
-    ok (core.result.Result.Err e, self)
-  else
-    let b1 := core.option.Option.is_some self.views.current
-    if b1
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-          "a module is entered already")
-      ok (core.result.Result.Err e, self)
-    else
-      let b2 ← core.slice.Slice.is_empty partial_axioms
-      let s : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
-        error.Diagnostic)) × _) ←
-        if b2
-        then ok (Sum.inl ())
-        else
-          do
-          let b3 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.jobs
-          if b3
-          then
-            let b4 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.pending
-            if b4
-            then ok (Sum.inl ())
-            else
-              let e ←
-                core.convert.IntoFrom.into
-                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                  (toStr
-                  "masking partial axioms requires the earlier checks to be finished")
-              ok (Sum.inr (core.result.Result.Err e, self))
-          else
-            let e ←
-              core.convert.IntoFrom.into
-                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-                (toStr
-                "masking partial axioms requires the earlier checks to be finished")
-            ok (Sum.inr (core.result.Result.Err e, self))
-      match s with
-      | Sum.inl _ =>
-        let o ← parse.views.Input.native_module_name self module
-        let b3 ←
-          core.option.Option.is_some_and
-            parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool
-            o «name»
-        if b3
-        then
-          let e ←
-            core.convert.IntoFrom.into
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-              "module name differs from its registered artifact identity")
-          ok (core.result.Result.Err e, self)
-        else
-          let (r, mv) ←
-            parse.views.ModuleViews.add_module self.views module «name» imports
-          match r with
-          | core.result.Result.Ok val =>
-            let (r1, mv1, e) ←
-              parse.views.ModuleViews.select_partial_axioms
-                { mv with current := (some val) } self.env partial_axioms
-            let (selected, c) ←
-              core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
-                r1 (self.t, e, mv1)
-            match selected with
-            | core.result.Result.Ok _ =>
-              let (_, _, mv2) := c
-              let i ← lift (UScalar.cast .Usize val)
-              let o1 ←
-                storage.Base.Insts.CoreOpsIndexIndexUsizeT.index mv2.identities
-                  i
-              let b4 := core.option.Option.is_some o1
-              let v ←
-                if b4
-                then
-                  alloc.vec.Vec.extend_from_slice core.clone.CloneU32
-                    mv2.direct_imports imports
-                else ok mv2.direct_imports
-              let b5 ←
-                parse.views.Input.has_partial_axioms
-                  {
-                    self
-                      with
-                      env := e, views := { mv2 with direct_imports := v }
-                  }
-              if b5
-              then
-                let self1 ←
-                  parse.transaction.Input.clear_checking_stores_for_mask
-                    {
-                      self
-                        with
-                        env := e, views := { mv2 with direct_imports := v }
-                    }
-                let self2 ← parse.Input.clear_dependencies self1
-                ok (core.result.Result.Ok (), self2)
-              else
-                let self1 ←
-                  parse.Input.clear_dependencies
-                    {
-                      self
-                        with
-                        env := e, views := { mv2 with direct_imports := v }
-                    }
-                ok (core.result.Result.Ok (), self1)
-            | core.result.Result.Err _ =>
-              let (_, _, mv2) := c
-              let (mv3, e1) ←
-                parse.views.ModuleViews.restore_partial_definitions mv2 e
-              let mv4 ←
-                parse.views.ModuleViews.remove_last_module
-                  { mv3 with current := none } module
-              ok (selected, { self with env := e1, views := mv4 })
-          | core.result.Result.Err e =>
-            ok (core.result.Result.Err e, { self with views := mv })
-      | Sum.inr p => ok p
 
 /-- [leap_kernel::ingest::{impl core::cmp::PartialEq<leap_kernel::ingest::Index> for leap_kernel::ingest::Index}::eq]:
     Source: 'src/ingest.rs', lines 14:29-14:38
@@ -95076,6 +93648,17 @@ def parse.transaction.Input.owns_checkpoint
         "checkpoint does not belong to this active input transaction")
     ok (core.result.Result.Err e)
 
+/-- [leap_kernel::node_memo::{leap_kernel::node_memo::NodeMemo<T>}::clear]:
+    Source: 'src/node_memo.rs', lines 85:4-88:5 -/
+def node_memo.NodeMemo.clear
+  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
+  (coredefaultDefaultInst : core.default.Default T)
+  (self : node_memo.NodeMemo T) :
+  Result (node_memo.NodeMemo T)
+  := do
+  ok
+    { len := 0#usize, pages := (alloc.vec.Vec.new (Option (alloc.vec.Vec T))) }
+
 /-- [leap_kernel::node_memo::{leap_kernel::node_memo::NodeMemo<T>}::truncate]: loop 0:
     Source: 'src/node_memo.rs', lines 76:16-79:17 -/
 @[rust_loop]
@@ -95147,6 +93730,12 @@ def node_memo.NodeMemo.impl.len
   Result Std.Usize
   := do
   ok self.len
+
+/-- [leap_kernel::env::{leap_kernel::env::MapLedger}::held]:
+    Source: 'src/env.rs', lines 166:4-168:5 -/
+def env.MapLedger.held (self : env.MapLedger) : Result Bool := do
+  let o ← env.MapLedger.entry self self.label
+  ok (core.option.Option.is_some o)
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::rollback_transaction]:
     Source: 'src/env.rs', lines 252:4-269:5 -/
@@ -95304,836 +93893,6 @@ def parse.transaction.Input.rollback
           views := mv
       })
   | core.result.Result.Err _ => ok (r, self)
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::clique_complete]:
-    Source: 'src/parse.rs', lines 1966:4-1974:5 -/
-def parse.Input.clique_complete
-  (self : parse.Input) :
-  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
-  := do
-  match self.clique with
-  | none => ok (core.result.Result.Ok ())
-  | some clique =>
-    let i := alloc.vec.Vec.len clique.defs
-    let next ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        clique.all i
-    let a ← env.Environment.impl.names self.env
-    let i1 ← lift (UScalar.cast .Usize next)
-    let args ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i1
-    let a1 ←
-      core.fmt.rt.Argument.new_display (alloc.sync.Arc.Insts.CoreFmtDisplay
-        alloc.alloc.Global Str.Insts.CoreFmtDisplay) args
-    let a2 ←
-      core.fmt.Arguments.new
-        (Array.make 50#usize [
-          45#u8, 105#u8, 110#u8, 99#u8, 111#u8, 109#u8, 112#u8, 108#u8, 101#u8,
-          116#u8, 101#u8, 32#u8, 109#u8, 117#u8, 116#u8, 117#u8, 97#u8, 108#u8,
-          32#u8, 100#u8, 101#u8, 102#u8, 105#u8, 110#u8, 105#u8, 116#u8,
-          105#u8, 111#u8, 110#u8, 32#u8, 98#u8, 108#u8, 111#u8, 99#u8, 107#u8,
-          58#u8, 32#u8, 109#u8, 105#u8, 115#u8, 115#u8, 105#u8, 110#u8, 103#u8,
-          32#u8, 39#u8, 192#u8, 1#u8, 39#u8, 0#u8
-          ]) (Array.make 1#usize [ a1 ])
-    let s ← alloc.fmt.format a2
-    let s1 ← core.hint.must_use s
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
-    ok (core.result.Result.Err e)
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::parse::{leap_kernel::parse::Input}::flush::{closure#1}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 1962:84-1962:111 -/
-def
-  parse.Input.flush.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
-  (c : parse.Input.flush.closure_1) (_ : Unit) :
-  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
-  := do
-  parse.Input.clique_complete c
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::flush::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::parse::{leap_kernel::parse::Input}::flush::{closure#1}<'_0>}]
-    Source: 'src/parse.rs', lines 1962:84-1962:111 -/
-@[reducible]
-def
-  parse.Input.flush.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic
-  : core.ops.function.FnOnce parse.Input.flush.closure_1 Unit
-  (core.result.Result Unit (error_ast.Error error.Diagnostic)) := {
-  call_once :=
-    parse.Input.flush.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
-}
-
-/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::transaction_result]:
-    Source: 'src/parse/transaction.rs', lines 486:4-491:5 -/
-def parse.transaction.Input.transaction_result
-  {T : Type _} (self : parse.Input)
-  (result : core.result.Result T (error_ast.Error error.Diagnostic)) :
-  Result ((core.result.Result T (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-  := do
-  let b ← core.result.Result.is_err result
-  if b
-  then ok (result, { self with transaction_failed := true })
-  else ok (result, self)
-
-/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::transaction_ready]:
-    Source: 'src/parse/transaction.rs', lines 479:4-485:5 -/
-def parse.transaction.Input.transaction_ready
-  (self : parse.Input) :
-  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
-  := do
-  if self.transaction_failed
-  then
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-        "input transaction has failed; rollback required")
-    ok (core.result.Result.Err e)
-  else ok (core.result.Result.Ok ())
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush]:
-    Source: 'src/parse.rs', lines 1960:4-1964:5
-    Visibility: public -/
-def parse.Input.flush
-  (self : parse.Input) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-  := do
-  let r ← parse.transaction.Input.transaction_ready self
-  match r with
-  | core.result.Result.Ok _ =>
-    let i ← parse.STORE_BYTES
-    let (r1, self1) ← parse.Input.submit self i
-    let (r2, c) ←
-      core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure r1 self1
-    let result ←
-      core.result.Result.and_then
-        parse.Input.flush.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic
-        r2 c
-    parse.transaction.Input.transaction_result c result
-  | core.result.Result.Err _ => ok (r, self)
-
-/-- [leap_kernel::parse::{impl core::default::Default for leap_kernel::parse::IndexUndo}::default]:
-    Source: 'src/parse.rs', lines 21:9-21:16
-    Visibility: public -/
-def parse.IndexUndo.Insts.CoreDefaultDefault.default
-  : Result parse.IndexUndo := do
-  let v ← alloc.vec.Vec.Insts.CoreDefaultDefault.default (Std.Usize × Std.U32)
-  let v1 ←
-    alloc.vec.Vec.Insts.CoreDefaultDefault.default (ingest.Index × (Option
-      Std.U32))
-  let v2 ←
-    alloc.vec.Vec.Insts.CoreDefaultDefault.default (Std.Usize × Std.Usize ×
-      Std.Usize)
-  ok
-    {
-      dense := (core.default.DefaultUsize.default),
-      replacements := v,
-      sparse := v1,
-      checkpoints := v2
-    }
-
-/-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::begin]:
-    Source: 'src/parse.rs', lines 67:4-74:5 -/
-def parse.IndexMap.begin (self : parse.IndexMap) : Result parse.IndexMap := do
-  match self.undo with
-  | none =>
-    let i := alloc.vec.Vec.len self.dense
-    let iu ← parse.IndexUndo.Insts.CoreDefaultDefault.default
-    ok { self with undo := (some { iu with dense := i }) }
-  | some undo =>
-    let i := alloc.vec.Vec.len undo.replacements
-    let i1 := alloc.vec.Vec.len undo.sparse
-    let v ← alloc.vec.Vec.push undo.checkpoints (undo.dense, i, i1)
-    let i2 := alloc.vec.Vec.len self.dense
-    ok { self with undo := (some { undo with dense := i2, checkpoints := v }) }
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::begin]:
-    Source: 'src/storage.rs', lines 637:4-643:5 -/
-def storage.Map.begin
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (self : storage.Map K V) :
-  Result (storage.Map K V)
-  := do
-  match self.undo with
-  | none =>
-    ok
-      {
-        self
-          with
-          undo :=
-            (some
-              {
-                len := self.len,
-                entries := (alloc.vec.Vec.new (K × (Option V) × Bool)),
-                checkpoints := (alloc.vec.Vec.new (Std.Usize × Std.Usize))
-              })
-      }
-  | some undo =>
-    let i := alloc.vec.Vec.len undo.entries
-    let v ← alloc.vec.Vec.push undo.checkpoints (self.len, i)
-    ok { self with undo := (some { undo with checkpoints := v }) }
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{impl core::ops::function::FnOnce<(), leap_kernel::storage::packed::OwnerUndo> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{closure}}::call_once]:
-    Source: 'src/storage/packed.rs', lines 152:48-155:9 -/
-def
-  storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo.call_once
-  (c : storage.packed.OwnerMap.begin.closure) (_ : Unit) :
-  Result storage.packed.OwnerUndo
-  := do
-  ok
-    {
-      entries := (alloc.vec.Vec.new (Std.U32 × (Option (Std.U32 × Std.U32)))),
-      checkpoints := (alloc.vec.Vec.new (Std.Usize × Std.Usize))
-    }
-
-/-- Trait implementation: [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{impl core::ops::function::FnOnce<(), leap_kernel::storage::packed::OwnerUndo> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{closure}}]
-    Source: 'src/storage/packed.rs', lines 152:48-155:9 -/
-@[reducible]
-def
-  storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo
-  : core.ops.function.FnOnce storage.packed.OwnerMap.begin.closure Unit
-  storage.packed.OwnerUndo := {
-  call_once :=
-    storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo.call_once
-}
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin]:
-    Source: 'src/storage/packed.rs', lines 150:4-157:5 -/
-def storage.packed.OwnerMap.begin
-  (self : storage.packed.OwnerMap) : Result storage.packed.OwnerMap := do
-  let (undo, get_or_insert_with_back) ←
-    core.option.Option.get_or_insert_with
-      storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo
-      self.undo ()
-  let i := alloc.vec.Vec.len undo.entries
-  let v ← alloc.vec.Vec.push undo.checkpoints (i, self.len)
-  let o := get_or_insert_with_back { undo with checkpoints := v }
-  ok { self with undo := o }
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::begin]:
-    Source: 'src/parse/views.rs', lines 117:4-132:5 -/
-def parse.views.ModuleViews.begin
-  (self : parse.views.ModuleViews) :
-  Result (parse.views.ViewsMark × parse.views.ModuleViews)
-  := do
-  let m ←
-    storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.modules
-  let m1 ←
-    storage.Map.begin (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
-      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
-      alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-      self.ordinals_by_name
-  let m2 ←
-    storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.artifacts
-  let om ← storage.packed.OwnerMap.begin self.owners
-  let m3 ←
-    storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.copies
-  let m4 ←
-    storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.copy_of
-  let i ← storage.Base.impl.len self.closures
-  let i1 ← storage.Base.impl.len self.repeated
-  let i2 := alloc.vec.Vec.len self.installed_blocks
-  ok
-    ({
-       closures := i,
-       base := self.base,
-       repeated := i1,
-       current := self.current,
-       next_row := self.next_row,
-       blocks := i2
-     },
-    {
-      self
-        with
-        modules := m,
-        ordinals_by_name := m1,
-        owners := om,
-        artifacts := m2,
-        copies := m3,
-        copy_of := m4
-    })
-
-/-- [leap_kernel::env::{leap_kernel::env::Environment}::begin_transaction]:
-    Source: 'src/env.rs', lines 231:4-244:5 -/
-def env.Environment.begin_transaction
-  (self : env.Environment) :
-  Result ((core.result.Result Std.Usize (error_ast.Error error.Diagnostic)) ×
-    env.Environment)
-  := do
-  let b ← env.MapLedger.held self.decls_ledger
-  if b
-  then
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-        "checkpoint requires exclusive environment maps")
-    ok (core.result.Result.Err e, { self with checking_cache := none })
-  else
-    let b1 ← env.MapLedger.held self.names_ledger
-    if b1
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-          "checkpoint requires exclusive environment maps")
-      ok (core.result.Result.Err e, { self with checking_cache := none })
-    else
-      let (b2, a) ← verified_arena.Arena.freeze self.names
-      massert b2
-      let (b3, a1) ← verified_arena.Arena.freeze self.name_keys
-      massert b3
-      let (m, arc_exclusive_mut_back) ←
-        verified_exclusive.arc_exclusive_mut self.decls
-      let m1 ←
-        storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash m
-      let (m2, arc_exclusive_mut_back1) ←
-        verified_exclusive.arc_exclusive_mut self.name_map
-      let m3 ←
-        storage.Map.begin (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
-          Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
-          alloc.alloc.Global Str.Insts.CoreCmpEq)
-          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash m2
-      let m4 ←
-        storage.Map.begin env.NameKey.Insts.CoreHashHash
-          env.NameKey.Insts.CoreCmpEq
-          env.NameKey.Insts.Leap_kernelStorageStableHash self.name_intern
-      let i ← verified_arena.Arena.len a
-      let a2 := arc_exclusive_mut_back m1
-      let a3 := arc_exclusive_mut_back1 m3
-      ok (core.result.Result.Ok i,
-        {
-          self
-            with
-            decls := a2,
-            names := a,
-            name_map := a3,
-            name_keys := a1,
-            name_intern := m4,
-            checking_cache := none
-        })
-
-/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::checkpoint_after_flush]:
-    Source: 'src/parse/transaction.rs', lines 500:4-520:5 -/
-def parse.transaction.Input.checkpoint_after_flush
-  (self : parse.Input) (owner : Option Std.U64) :
-  Result ((core.result.Result parse.transaction.Checkpoint (error_ast.Error
-    error.Diagnostic)) × parse.Input)
-  := do
-  let r ←
-    core.option.Option.ok_or owner (toStr "checkpoint identities exhausted")
-  match r with
-  | core.result.Result.Ok val =>
-    let t ← term.Terms.freeze self.t
-    let (r1, e) ← env.Environment.begin_transaction self.env
-    match r1 with
-    | core.result.Result.Ok val1 =>
-      let im ← parse.IndexMap.begin self.names
-      let im1 ← parse.IndexMap.begin self.levels
-      let im2 ← parse.IndexMap.begin self.exprs
-      let (views, mv) ← parse.views.ModuleViews.begin self.views
-      let (parent, o) ← core.option.Option.replace self.transaction val
-      let p ← term.Terms.checkpoint t
-      let i ←
-        node_memo.NodeMemo.impl.len core.marker.CopyBool
-          Bool.Insts.CoreDefaultDefault self.dependencies
-      let i1 := alloc.vec.Vec.len self.dependency_undo
-      ok (core.result.Result.Ok
-        {
-          owner := val,
-          parent,
-          terms := p,
-          names := val1,
-          dependencies := i,
-          dependency_undo := i1,
-          count := self.count,
-          string_package := self.string_package,
-          views
-        },
-        {
-          self
-            with
-            t,
-            env := e,
-            names := im,
-            levels := im1,
-            exprs := im2,
-            transaction := o,
-            views := mv
-        })
-    | core.result.Result.Err e1 =>
-      ok (core.result.Result.Err e1, { self with t, env := e })
-  | core.result.Result.Err e =>
-    let e1 ← error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
-    ok (core.result.Result.Err e1, self)
-
-/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::checkpoint]:
-    Source: 'src/parse/transaction.rs', lines 495:4-498:5
-    Visibility: public -/
-def parse.transaction.Input.checkpoint
-  (self : parse.Input) :
-  Result ((core.result.Result parse.transaction.Checkpoint (error_ast.Error
-    error.Diagnostic)) × parse.Input)
-  := do
-  let (r, self1) ← parse.Input.flush self
-  match r with
-  | core.result.Result.Ok _ =>
-    let a ← parse.transaction.CHECKPOINTS
-    let o ← parse.transaction.next_checkpoint a
-    parse.transaction.Input.checkpoint_after_flush self1 o
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
-
-/-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::rollback_module_artifact]:
-    Source: 'src/artifact/mod.rs', lines 234:4-237:5
-    Visibility: public -/
-def parse.artifact.Input.rollback_module_artifact
-  (self : parse.Input) (checkpoint : parse.artifact.ModuleCheckpoint) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-  := do
-  let (r, self1) ← parse.transaction.Input.rollback self checkpoint.module
-  match r with
-  | core.result.Result.Ok _ =>
-    parse.transaction.Input.rollback self1 checkpoint.publication
-  | core.result.Result.Err _ => ok (r, self1)
-
-/-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::open_module_artifact]:
-    Source: 'src/artifact/mod.rs', lines 198:4-231:5 -/
-def parse.artifact.Input.open_module_artifact
-  (self : parse.Input) (module : parse.artifact.Module)
-  (imports : parse.artifact.ResolvedImports) :
-  Result ((core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error
-    error.Diagnostic)) × parse.Input)
-  := do
-  let r ← parse.transaction.Input.transaction_ready self
-  match r with
-  | core.result.Result.Ok _ =>
-    let b ← parse.views.Input.in_module self
-    if b
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-          "kernel artifact entry requires no active module")
-      ok (core.result.Result.Err e, self)
-    else
-      let o ← parse.views.Input.native_module_name self module.index
-      let b1 ←
-        core.cmp.PartialEq.ne.trait_default
-          (core.option.Option.Insts.CoreCmpPartialEqOption
-          (core.cmp.PartialEqShared Str.Insts.CoreCmpPartialEqStr)) o (some
-          module.name)
-      if b1
-      then
-        let e ←
-          core.convert.IntoFrom.into
-            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-            "kernel artifact entry requires its registered module name")
-        ok (core.result.Result.Err e, self)
-      else
-        let b2 ← parse.views.Input.has_unowned_declarations self
-        if b2
-        then
-          let e ←
-            core.convert.IntoFrom.into
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-              "kernel artifact input contains unowned declarations; import a bootstrap section first")
-          ok (core.result.Result.Err e, self)
-        else
-          let (r1, self1) ← parse.transaction.Input.checkpoint self
-          match r1 with
-          | core.result.Result.Ok val =>
-            let (r2, self2) ← parse.transaction.Input.checkpoint self1
-            match r2 with
-            | core.result.Result.Ok checkpoint =>
-              let s := alloc.vec.Vec.deref imports.direct
-              let (r3, self3) ←
-                parse.views.Input.enter_module_view self2 module.index
-                  module.name s module.partial_axioms
-              match r3 with
-              | core.result.Result.Ok _ =>
-                ok (core.result.Result.Ok
-                  {
-                    module := checkpoint,
-                    publication := val,
-                    toolchain := module.toolchain
-                  }, self3)
-              | core.result.Result.Err error1 =>
-                let (r4, self4) ←
-                  parse.artifact.Input.rollback_module_artifact self3
-                    {
-                      module := checkpoint,
-                      publication := val,
-                      toolchain := module.toolchain
-                    }
-                match r4 with
-                | core.result.Result.Ok _ =>
-                  ok (core.result.Result.Err error1, self4)
-                | core.result.Result.Err e =>
-                  ok (core.result.Result.Err e, self4)
-            | core.result.Result.Err error1 =>
-              let (r3, self3) ← parse.transaction.Input.rollback self2 val
-              match r3 with
-              | core.result.Result.Ok _ =>
-                ok (core.result.Result.Err error1, self3)
-              | core.result.Result.Err e =>
-                ok (core.result.Result.Err e, self3)
-          | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
-
-/-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::begin_module_artifact]:
-    Source: 'src/artifact/mod.rs', lines 192:4-196:5
-    Visibility: public -/
-def parse.artifact.Input.begin_module_artifact
-  (self : parse.Input) (module : parse.artifact.Module) :
-  Result ((core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error
-    error.Diagnostic)) × parse.Input)
-  := do
-  let r ← parse.Input.ensure_publishes self
-  match r with
-  | core.result.Result.Ok _ =>
-    let r1 ← parse.artifact.Module.resolve_imports module self
-    match r1 with
-    | core.result.Result.Ok val =>
-      parse.artifact.Input.open_module_artifact self module val
-    | core.result.Result.Err e => ok (core.result.Result.Err e, self)
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse/views.rs', lines 919:39-919:98 -/
-def
-  parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-  (c : parse.views.Input.current_module_is.closure) (tupled_args : Std.U32) :
-  Result Bool
-  := do
-  let (i, i1) := c
-  let o ←
-    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket Std.U32) i.views.modules i1
-  core.option.Option.Insts.CoreCmpPartialEqOption.eq (core.cmp.PartialEqShared
-    core.cmp.PartialEqU32) o (some tupled_args)
-
-/-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}<'_0, '_1>}]
-    Source: 'src/parse/views.rs', lines 919:39-919:98 -/
-@[reducible]
-def
-  parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-  : core.ops.function.FnOnce parse.views.Input.current_module_is.closure
-  Std.U32 Bool := {
-  call_once :=
-    parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-}
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is]:
-    Source: 'src/parse/views.rs', lines 918:4-920:5 -/
-def parse.views.Input.current_module_is
-  (self : parse.Input) (module : Std.U32) : Result Bool := do
-  core.option.Option.is_some_and
-    parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-    self.views.current (self, module)
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 343:35-343:64 -/
-def
-  parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-  (c : parse.Input.in_root_view.closure) (tupled_args : Std.U32) :
-  Result Bool
-  := do
-  parse.views.Input.current_module_is c tupled_args
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{closure}<'_0>}]
-    Source: 'src/parse.rs', lines 343:35-343:64 -/
-@[reducible]
-def parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool :
-  core.ops.function.FnOnce parse.Input.in_root_view.closure Std.U32 Bool := {
-  call_once :=
-    parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-}
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view]:
-    Source: 'src/parse.rs', lines 342:4-344:5 -/
-def parse.Input.in_root_view (self : parse.Input) : Result Bool := do
-  core.option.Option.is_some_and
-    parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-    self.root_view self
-
-/-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::commit]:
-    Source: 'src/parse.rs', lines 75:4-82:5 -/
-def parse.IndexMap.commit (self : parse.IndexMap) : Result parse.IndexMap := do
-  let (o, as_mut_back) ← core.option.Option.as_mut self.undo
-  let (undo, expect_back) ←
-    core.option.Option.expect0Mut1T0 o (toStr "missing index checkpoint")
-  let (o1, v) ← alloc.vec.Vec.pop alloc.alloc.Global undo.checkpoints
-  match o1 with
-  | none => ok { self with undo := none }
-  | some t =>
-    let (dense, _, _) := t
-    let o2 := expect_back { undo with dense, checkpoints := v }
-    let o3 := as_mut_back o2
-    ok { self with undo := o3 }
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::restore_partial_definitions]:
-    Source: 'src/parse/views.rs', lines 677:4-682:5 -/
-def parse.views.Input.restore_partial_definitions
-  (self : parse.Input) : Result parse.Input := do
-  let b ← parse.views.Input.has_partial_axioms self
-  if b
-  then
-    let (mv, e) ←
-      parse.views.ModuleViews.restore_partial_definitions self.views self.env
-    parse.transaction.Input.clear_checking_stores_for_mask
-      { self with env := e, views := mv }
-  else ok self
-
-/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::commit]:
-    Source: 'src/storage.rs', lines 644:4-649:5 -/
-def storage.Map.commit
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (self : storage.Map K V) :
-  Result (storage.Map K V)
-  := do
-  let (o, as_mut_back) ← core.option.Option.as_mut self.undo
-  let (undo, expect_back) ←
-    core.option.Option.expect0Mut1T0 o (toStr "missing map checkpoint")
-  let (o1, v) ← alloc.vec.Vec.pop alloc.alloc.Global undo.checkpoints
-  let b := core.option.Option.is_none o1
-  if b
-  then ok { self with undo := none }
-  else
-    let o2 := expect_back { undo with checkpoints := v }
-    let o3 := as_mut_back o2
-    ok { self with undo := o3 }
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::commit]:
-    Source: 'src/storage/packed.rs', lines 159:4-167:5 -/
-def storage.packed.OwnerMap.commit
-  (self : storage.packed.OwnerMap) : Result storage.packed.OwnerMap := do
-  match self.undo with
-  | none => fail panic
-  | some undo =>
-    let (o, v) ← alloc.vec.Vec.pop alloc.alloc.Global undo.checkpoints
-    let _ ← core.option.Option.expect o (toStr "commit without checkpoint")
-    let b ← alloc.vec.Vec.is_empty alloc.alloc.Global v
-    if b
-    then ok { self with undo := none }
-    else ok { self with undo := (some { undo with checkpoints := v }) }
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::commit]:
-    Source: 'src/parse/views.rs', lines 134:4-148:5 -/
-def parse.views.ModuleViews.commit
-  (self : parse.views.ModuleViews) (mark : parse.views.ViewsMark) :
-  Result parse.views.ModuleViews
-  := do
-  let m ←
-    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.modules
-  let m1 ←
-    storage.Map.commit (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
-      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
-      alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-      self.ordinals_by_name
-  let m2 ←
-    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.artifacts
-  let om ← storage.packed.OwnerMap.commit self.owners
-  let m3 ←
-    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.copies
-  let m4 ←
-    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.copy_of
-  let b := core.option.Option.is_none mark.current
-  if b
-  then
-    let b1 := core.option.Option.is_some self.current
-    if b1
-    then
-      let v ← alloc.vec.Vec.clear alloc.alloc.Global self.direct_imports
-      let v1 ← alloc.vec.Vec.clear alloc.alloc.Global self.installed_blocks
-      parse.views.ModuleViews.clear_view
-        {
-          self
-            with
-            modules := m,
-            ordinals_by_name := m1,
-            owners := om,
-            artifacts := m2,
-            next_row := 0#u32,
-            direct_imports := v,
-            installed_blocks := v1,
-            copies := m3,
-            copy_of := m4,
-            current := none
-        }
-    else
-      ok
-        {
-          self
-            with
-            modules := m,
-            ordinals_by_name := m1,
-            owners := om,
-            artifacts := m2,
-            copies := m3,
-            copy_of := m4
-        }
-  else
-    ok
-      {
-        self
-          with
-          modules := m,
-          ordinals_by_name := m1,
-          owners := om,
-          artifacts := m2,
-          copies := m3,
-          copy_of := m4
-      }
-
-/-- [leap_kernel::env::{leap_kernel::env::Environment}::commit_transaction]:
-    Source: 'src/env.rs', lines 245:4-251:5 -/
-def env.Environment.commit_transaction
-  (self : env.Environment) : Result env.Environment := do
-  let b ← env.MapLedger.held self.decls_ledger
-  massert (¬ b)
-  let (m, arc_exclusive_mut_back) ←
-    verified_exclusive.arc_exclusive_mut self.decls
-  let m1 ←
-    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash m
-  let b1 ← env.MapLedger.held self.names_ledger
-  massert (¬ b1)
-  let (m2, arc_exclusive_mut_back1) ←
-    verified_exclusive.arc_exclusive_mut self.name_map
-  let m3 ←
-    storage.Map.commit (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
-      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
-      alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash m2
-  let m4 ←
-    storage.Map.commit env.NameKey.Insts.CoreHashHash
-      env.NameKey.Insts.CoreCmpEq
-      env.NameKey.Insts.Leap_kernelStorageStableHash self.name_intern
-  let a := arc_exclusive_mut_back m1
-  let a1 := arc_exclusive_mut_back1 m3
-  ok { self with decls := a, name_map := a1, name_intern := m4 }
-
-/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::commit_checkpoint]:
-    Source: 'src/parse/transaction.rs', lines 533:4-557:5
-    Visibility: public -/
-def parse.transaction.Input.commit_checkpoint
-  (self : parse.Input) (checkpoint : parse.transaction.Checkpoint) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-  := do
-  let r ← parse.transaction.Input.owns_checkpoint self checkpoint
-  match r with
-  | core.result.Result.Ok _ =>
-    let b := core.option.Option.is_none checkpoint.views.current
-    let closes_module ←
-      if b
-      then parse.views.Input.in_module self
-      else ok false
-    let s : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
-      error.Diagnostic)) × _) ←
-      if closes_module
-      then
-        do
-        let b1 ← parse.Input.in_root_view self
-        if b1
-        then
-          let e ←
-            core.convert.IntoFrom.into
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-              "an import root's view lasts as long as its input: its checkpoint is never committed")
-          ok (Sum.inr (core.result.Result.Err e, self))
-        else ok (Sum.inl ())
-      else ok (Sum.inl ())
-    match s with
-    | Sum.inl _ =>
-      let (r1, self1) ← parse.Input.flush self
-      match r1 with
-      | core.result.Result.Ok _ =>
-        let self2 ←
-          if closes_module
-          then parse.views.Input.restore_partial_definitions self1
-          else ok self1
-        let e ← env.Environment.commit_transaction self2.env
-        let im ← parse.IndexMap.commit self2.names
-        let im1 ← parse.IndexMap.commit self2.levels
-        let im2 ← parse.IndexMap.commit self2.exprs
-        let mv ← parse.views.ModuleViews.commit self2.views checkpoint.views
-        let self3 ←
-          if closes_module
-          then
-            parse.Input.clear_dependencies
-              {
-                self2
-                  with
-                  env := e,
-                  names := im,
-                  levels := im1,
-                  exprs := im2,
-                  views := mv
-              }
-          else
-            ok
-              {
-                self2
-                  with
-                  env := e,
-                  names := im,
-                  levels := im1,
-                  exprs := im2,
-                  views := mv
-              }
-        let b1 := core.option.Option.is_none checkpoint.parent
-        if b1
-        then
-          let v ← alloc.vec.Vec.clear alloc.alloc.Global self3.dependency_undo
-          ok (core.result.Result.Ok (),
-            {
-              self3
-                with
-                transaction := checkpoint.parent,
-                dependency_undo := v,
-                transaction_failed := false
-            })
-        else
-          ok (core.result.Result.Ok (),
-            {
-              self3
-                with
-                transaction := checkpoint.parent, transaction_failed := false
-            })
-      | core.result.Result.Err _ => ok (r1, self1)
-    | Sum.inr p => ok p
-  | core.result.Result.Err _ => ok (r, self)
-
-/-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::commit_artifact_checkpoint]:
-    Source: 'src/artifact/mod.rs', lines 239:4-245:5 -/
-def parse.artifact.Input.commit_artifact_checkpoint
-  (self : parse.Input) (checkpoint : parse.transaction.Checkpoint) :
-  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-  := do
-  let (r, self1) ← parse.transaction.Input.commit_checkpoint self checkpoint
-  match r with
-  | core.result.Result.Ok _ => ok (core.result.Result.Ok (), self1)
-  | core.result.Result.Err _ =>
-    let (r1, self2) ← parse.transaction.Input.rollback self1 checkpoint
-    match r1 with
-    | core.result.Result.Ok _ => ok (r, self2)
-    | core.result.Result.Err _ => ok (r1, self2)
 
 /-- [leap_kernel::parse::artifact::wire::{leap_kernel::parse::artifact::wire::Row}::local]:
     Source: 'src/artifact/wire.rs', lines 14:4-19:5 -/
@@ -96440,6 +94199,106 @@ def parse.artifact.append_references
   := do
   parse.artifact.append_references_loop block references names 0#usize
 
+/-- [leap_kernel::parse::artifact::wire::VERSION]
+    Source: 'src/artifact/wire.rs', lines 4:0-4:34 -/
+@[global_simps, irreducible] def parse.artifact.wire.VERSION : Std.U32 := 2#u32
+
+/-- [leap_kernel::parse::artifact::wire::MAGIC]
+    Source: 'src/artifact/wire.rs', lines 3:0-3:55 -/
+@[global_simps, irreducible]
+def parse.artifact.wire.MAGIC : Slice Std.U8 :=
+  Array.to_slice
+    (Array.make 19#usize [
+      108#u8, 101#u8, 97#u8, 112#u8, 45#u8, 107#u8, 101#u8, 114#u8, 110#u8,
+      101#u8, 108#u8, 45#u8, 115#u8, 101#u8, 99#u8, 116#u8, 105#u8, 111#u8,
+      110#u8
+      ])
+
+/-- [leap_kernel::parse::artifact::manifest::write_imports]: loop 0:
+    Source: 'src/artifact/manifest.rs', lines 49:4-56:1 -/
+@[rust_loop]
+def parse.artifact.manifest.write_imports_loop
+  (imports : Slice (alloc.sync.Arc parse.artifact.Installed))
+  (writer : parse.artifact.wire.Writer) (i : Std.Usize) :
+  Result (_root_.Sum ((core.result.Result Unit (error_ast.Error
+    error.Diagnostic)) × parse.artifact.wire.Writer)
+    parse.artifact.wire.Writer)
+  := do
+  let i1 := Slice.len imports
+  if i < i1
+  then
+    let a ← Slice.index_usize imports i
+    let «import» ← lift (alloc.sync.Arc.as_ref a)
+    let s ← lift (alloc.sync.Arc.deref «import».name)
+    let s1 ← core.str.Str.as_bytes s
+    let (r, writer1) ← parse.artifact.wire.Writer.blob writer s1
+    match r with
+    | core.result.Result.Ok _ =>
+      let s2 ← lift (Array.to_slice «import».hash)
+      let v ←
+        alloc.vec.Vec.extend_from_slice core.clone.CloneU8 writer1.bytes s2
+      let i2 ← lift (Std.Usize.wrapping_add i 1#usize)
+      parse.artifact.manifest.write_imports_loop imports { bytes := v } i2
+    | core.result.Result.Err _ => ok (Sum.inl (r, writer1))
+  else ok (Sum.inr writer)
+partial_fixpoint
+
+/-- [leap_kernel::parse::artifact::manifest::write_imports]:
+    Source: 'src/artifact/manifest.rs', lines 46:0-56:1 -/
+def parse.artifact.manifest.write_imports
+  (writer : parse.artifact.wire.Writer)
+  (imports : Slice (alloc.sync.Arc parse.artifact.Installed)) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.artifact.wire.Writer)
+  := do
+  let i := Slice.len imports
+  let (r, writer1) ← parse.artifact.wire.Writer.count writer i
+  match r with
+  | core.result.Result.Ok _ =>
+    let s : _root_.Sum ((core.result.Result Unit (error_ast.Error
+      error.Diagnostic)) × parse.artifact.wire.Writer)
+      parse.artifact.wire.Writer ←
+      parse.artifact.manifest.write_imports_loop imports writer1 0#usize
+    match s with
+    | Sum.inl p => ok p
+    | Sum.inr writer2 => ok (core.result.Result.Ok (), writer2)
+  | core.result.Result.Err _ => ok (r, writer1)
+
+/-- [leap_kernel::parse::artifact::manifest::write]:
+    Source: 'src/artifact/manifest.rs', lines 25:0-44:1 -/
+def parse.artifact.manifest.write
+  (writer : parse.artifact.wire.Writer) («name» : Str)
+  (toolchain : Array Std.U8 32#usize)
+  (provenance : parse.artifact.manifest.Provenance)
+  (direct : Slice (alloc.sync.Arc parse.artifact.Installed))
+  (referenced : Slice (alloc.sync.Arc parse.artifact.Installed)) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.artifact.wire.Writer)
+  := do
+  let v ←
+    alloc.vec.Vec.extend_from_slice core.clone.CloneU8 writer.bytes
+      parse.artifact.wire.MAGIC
+  let writer1 ←
+    parse.artifact.wire.Writer.u32 { bytes := v } parse.artifact.wire.VERSION
+  let s ← lift (Array.to_slice toolchain)
+  let v1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 writer1.bytes s
+  let i ←
+    match provenance with
+    | parse.artifact.manifest.Provenance.Source => ok 0#u8
+    | parse.artifact.manifest.Provenance.StandIn => ok 1#u8
+    | parse.artifact.manifest.Provenance.StockBootstrap => ok 2#u8
+  let writer2 ← parse.artifact.wire.Writer.byte { bytes := v1 } i
+  let s1 ← core.str.Str.as_bytes «name»
+  let (r, writer3) ← parse.artifact.wire.Writer.blob writer2 s1
+  match r with
+  | core.result.Result.Ok _ =>
+    let (r1, writer4) ← parse.artifact.manifest.write_imports writer3 direct
+    match r1 with
+    | core.result.Result.Ok _ =>
+      parse.artifact.manifest.write_imports writer4 referenced
+    | core.result.Result.Err _ => ok (r1, writer4)
+  | core.result.Result.Err _ => ok (r, writer3)
+
 /-- [leap_kernel::parse::artifact::encode]: loop 1:
     Source: 'src/artifact/mod.rs', lines 407:4-450:1 -/
 @[rust_loop]
@@ -96612,6 +94471,162 @@ def parse.artifact.encode
     module.index module.toolchain provenance imports hasher references
     known_addresses (alloc.vec.Vec.new Std.U32) 0#usize
 
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/parse/views.rs', lines 919:39-919:98 -/
+def
+  parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+  (c : parse.views.Input.current_module_is.closure) (tupled_args : Std.U32) :
+  Result Bool
+  := do
+  let (i, i1) := c
+  let o ←
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket Std.U32) i.views.modules i1
+  core.option.Option.Insts.CoreCmpPartialEqOption.eq (core.cmp.PartialEqShared
+    core.cmp.PartialEqU32) o (some tupled_args)
+
+/-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}<'_0, '_1>}]
+    Source: 'src/parse/views.rs', lines 919:39-919:98 -/
+@[reducible]
+def
+  parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+  : core.ops.function.FnOnce parse.views.Input.current_module_is.closure
+  Std.U32 Bool := {
+  call_once :=
+    parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+}
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is]:
+    Source: 'src/parse/views.rs', lines 918:4-920:5 -/
+def parse.views.Input.current_module_is
+  (self : parse.Input) (module : Std.U32) : Result Bool := do
+  core.option.Option.is_some_and
+    parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+    self.views.current (self, module)
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::native_module_name]:
+    Source: 'src/parse/views.rs', lines 904:4-906:5 -/
+def parse.views.Input.native_module_name
+  (self : parse.Input) (module : Std.U32) : Result (Option Str) := do
+  let o ←
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket Std.U32) self.views.native_modules module
+  core.option.Option.map
+    (alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T
+    Str alloc.alloc.Global) o ()
+
+/-- [leap_kernel::parse::artifact::installed_import]:
+    Source: 'src/artifact/mod.rs', lines 178:0-188:1 -/
+def parse.artifact.installed_import
+  (input : parse.Input) (entry : parse.artifact.manifest.Import)
+  (toolchain : Array Std.U8 32#usize) :
+  Result (core.result.Result (alloc.sync.Arc parse.artifact.Installed)
+    (error_ast.Error error.Diagnostic))
+  := do
+  let o ←
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket Std.U32) input.views.artifacts entry.module
+  let r ←
+    core.option.Option.ok_or o (toStr
+      "kernel artifact import is not installed")
+  match r with
+  | core.result.Result.Ok val =>
+    let i ← lift (alloc.sync.Arc.deref val)
+    let b ←
+      core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 i.hash
+        entry.hash
+    if b
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "kernel artifact import identity mismatch")
+      ok (core.result.Result.Err e)
+    else
+      let i1 ← lift (alloc.sync.Arc.deref val)
+      let b1 ←
+        core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 i1.toolchain
+          toolchain
+      if b1
+      then
+        let e ←
+          core.convert.IntoFrom.into
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+            "kernel artifact import identity mismatch")
+        ok (core.result.Result.Err e)
+      else let a ← lift (alloc.sync.Arc.clone val)
+           ok (core.result.Result.Ok a)
+  | core.result.Result.Err e =>
+    let e1 ← error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+    ok (core.result.Result.Err e1)
+
+/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::ResolvedImports}::new]: loop 0:
+    Source: 'src/artifact/mod.rs', lines 144:8-154:5 -/
+@[rust_loop]
+def parse.artifact.ResolvedImports.new_loop
+  (entries : Slice parse.artifact.manifest.Import) (input : parse.Input)
+  (module : Std.U32) (toolchain : Array Std.U8 32#usize)
+  (modules : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
+  (direct : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (core.result.Result parse.artifact.ResolvedImports (error_ast.Error
+    error.Diagnostic))
+  := do
+  let i1 := Slice.len entries
+  if i < i1
+  then
+    let entry ← Slice.index_usize entries i
+    if entry.module = module
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "kernel artifact manifest imports its own module")
+      ok (core.result.Result.Err e)
+    else
+      let r ← parse.artifact.installed_import input entry toolchain
+      match r with
+      | core.result.Result.Ok val =>
+        let modules1 ← alloc.vec.Vec.push modules val
+        let direct1 ← alloc.vec.Vec.push direct entry.module
+        let i2 ← lift (Std.Usize.wrapping_add i 1#usize)
+        parse.artifact.ResolvedImports.new_loop entries input module toolchain
+          modules1 direct1 i2
+      | core.result.Result.Err e => ok (core.result.Result.Err e)
+  else ok (core.result.Result.Ok { modules, direct })
+partial_fixpoint
+
+/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::ResolvedImports}::new]:
+    Source: 'src/artifact/mod.rs', lines 135:4-154:5 -/
+def parse.artifact.ResolvedImports.new
+  (input : parse.Input) (module : Std.U32) (toolchain : Array Std.U8 32#usize)
+  (entries : Slice parse.artifact.manifest.Import) :
+  Result (core.result.Result parse.artifact.ResolvedImports (error_ast.Error
+    error.Diagnostic))
+  := do
+  let i := Slice.len entries
+  let modules :=
+    alloc.vec.Vec.with_capacity (alloc.sync.Arc parse.artifact.Installed) i
+  let i1 := Slice.len entries
+  let direct := alloc.vec.Vec.with_capacity Std.U32 i1
+  parse.artifact.ResolvedImports.new_loop entries input module toolchain
+    modules direct 0#usize
+
+/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::Module<'_0>}::resolve_imports]:
+    Source: 'src/artifact/mod.rs', lines 40:4-42:5 -/
+def parse.artifact.Module.resolve_imports
+  (self : parse.artifact.Module) (input : parse.Input) :
+  Result (core.result.Result parse.artifact.ResolvedImports (error_ast.Error
+    error.Diagnostic))
+  := do
+  parse.artifact.ResolvedImports.new input self.index self.toolchain
+    self.imports
+
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::artifact_commit_imports]:
     Source: 'src/artifact/mod.rs', lines 296:4-307:5 -/
 def parse.artifact.Input.artifact_commit_imports
@@ -96657,6 +94672,556 @@ def parse.artifact.Input.artifact_commit_imports
         error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
         "kernel artifact module differs from the entered module")
     ok (core.result.Result.Err e)
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::clique_complete]:
+    Source: 'src/parse.rs', lines 1966:4-1974:5 -/
+def parse.Input.clique_complete
+  (self : parse.Input) :
+  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+  := do
+  match self.clique with
+  | none => ok (core.result.Result.Ok ())
+  | some clique =>
+    let i := alloc.vec.Vec.len clique.defs
+    let next ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        clique.all i
+    let a ← env.Environment.impl.names self.env
+    let i1 ← lift (UScalar.cast .Usize next)
+    let args ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i1
+    let a1 ←
+      core.fmt.rt.Argument.new_display (alloc.sync.Arc.Insts.CoreFmtDisplay
+        alloc.alloc.Global Str.Insts.CoreFmtDisplay) args
+    let a2 ←
+      core.fmt.Arguments.new
+        (Array.make 50#usize [
+          45#u8, 105#u8, 110#u8, 99#u8, 111#u8, 109#u8, 112#u8, 108#u8, 101#u8,
+          116#u8, 101#u8, 32#u8, 109#u8, 117#u8, 116#u8, 117#u8, 97#u8, 108#u8,
+          32#u8, 100#u8, 101#u8, 102#u8, 105#u8, 110#u8, 105#u8, 116#u8,
+          105#u8, 111#u8, 110#u8, 32#u8, 98#u8, 108#u8, 111#u8, 99#u8, 107#u8,
+          58#u8, 32#u8, 109#u8, 105#u8, 115#u8, 115#u8, 105#u8, 110#u8, 103#u8,
+          32#u8, 39#u8, 192#u8, 1#u8, 39#u8, 0#u8
+          ]) (Array.make 1#usize [ a1 ])
+    let s ← alloc.fmt.format a2
+    let s1 ← core.hint.must_use s
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
+    ok (core.result.Result.Err e)
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::parse::{leap_kernel::parse::Input}::flush::{closure#1}<'_0>}::call_once]:
+    Source: 'src/parse.rs', lines 1962:84-1962:111 -/
+def
+  parse.Input.flush.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+  (c : parse.Input.flush.closure_1) (_ : Unit) :
+  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+  := do
+  parse.Input.clique_complete c
+
+/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::flush::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::parse::{leap_kernel::parse::Input}::flush::{closure#1}<'_0>}]
+    Source: 'src/parse.rs', lines 1962:84-1962:111 -/
+@[reducible]
+def
+  parse.Input.flush.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic
+  : core.ops.function.FnOnce parse.Input.flush.closure_1 Unit
+  (core.result.Result Unit (error_ast.Error error.Diagnostic)) := {
+  call_once :=
+    parse.Input.flush.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+}
+
+/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::transaction_result]:
+    Source: 'src/parse/transaction.rs', lines 486:4-491:5 -/
+def parse.transaction.Input.transaction_result
+  {T : Type _} (self : parse.Input)
+  (result : core.result.Result T (error_ast.Error error.Diagnostic)) :
+  Result ((core.result.Result T (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let b ← core.result.Result.is_err result
+  if b
+  then ok (result, { self with transaction_failed := true })
+  else ok (result, self)
+
+/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::transaction_ready]:
+    Source: 'src/parse/transaction.rs', lines 479:4-485:5 -/
+def parse.transaction.Input.transaction_ready
+  (self : parse.Input) :
+  Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+  := do
+  if self.transaction_failed
+  then
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+        "input transaction has failed; rollback required")
+    ok (core.result.Result.Err e)
+  else ok (core.result.Result.Ok ())
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush]:
+    Source: 'src/parse.rs', lines 1960:4-1964:5
+    Visibility: public -/
+def parse.Input.flush
+  (self : parse.Input) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let r ← parse.transaction.Input.transaction_ready self
+  match r with
+  | core.result.Result.Ok _ =>
+    let i ← parse.STORE_BYTES
+    let (r1, self1) ← parse.Input.submit self i
+    let (r2, c) ←
+      core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure r1 self1
+    let result ←
+      core.result.Result.and_then
+        parse.Input.flush.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic
+        r2 c
+    parse.transaction.Input.transaction_result c result
+  | core.result.Result.Err _ => ok (r, self)
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::clear_dependencies]:
+    Source: 'src/parse.rs', lines 1734:4-1738:5 -/
+def parse.Input.clear_dependencies
+  (self : parse.Input) : Result parse.Input := do
+  let nm ←
+    node_memo.NodeMemo.clear core.marker.CopyBool Bool.Insts.CoreDefaultDefault
+      self.dependencies
+  let v ← alloc.vec.Vec.clear alloc.alloc.Global self.dep_graph.owner
+  ok
+    {
+      self
+        with
+        dep_graph := { self.dep_graph with owner := v },
+        dependencies := nm,
+        string_package := false
+    }
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{closure}<'_0>}::call_once]:
+    Source: 'src/parse.rs', lines 343:35-343:64 -/
+def
+  parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+  (c : parse.Input.in_root_view.closure) (tupled_args : Std.U32) :
+  Result Bool
+  := do
+  parse.views.Input.current_module_is c tupled_args
+
+/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{closure}<'_0>}]
+    Source: 'src/parse.rs', lines 343:35-343:64 -/
+@[reducible]
+def parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool :
+  core.ops.function.FnOnce parse.Input.in_root_view.closure Std.U32 Bool := {
+  call_once :=
+    parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+}
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view]:
+    Source: 'src/parse.rs', lines 342:4-344:5 -/
+def parse.Input.in_root_view (self : parse.Input) : Result Bool := do
+  core.option.Option.is_some_and
+    parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+    self.root_view self
+
+/-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::commit]:
+    Source: 'src/parse.rs', lines 75:4-82:5 -/
+def parse.IndexMap.commit (self : parse.IndexMap) : Result parse.IndexMap := do
+  let (o, as_mut_back) ← core.option.Option.as_mut self.undo
+  let (undo, expect_back) ←
+    core.option.Option.expect0Mut1T0 o (toStr "missing index checkpoint")
+  let (o1, v) ← alloc.vec.Vec.pop alloc.alloc.Global undo.checkpoints
+  match o1 with
+  | none => ok { self with undo := none }
+  | some t =>
+    let (dense, _, _) := t
+    let o2 := expect_back { undo with dense, checkpoints := v }
+    let o3 := as_mut_back o2
+    ok { self with undo := o3 }
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::in_module]:
+    Source: 'src/parse/views.rs', lines 901:4-903:5 -/
+def parse.views.Input.in_module (self : parse.Input) : Result Bool := do
+  ok (core.option.Option.is_some self.views.current)
+
+/-- [leap_kernel::env::{leap_kernel::env::Environment}::replace_view_declaration]:
+    Source: 'src/env.rs', lines 692:4-697:5 -/
+def env.Environment.replace_view_declaration
+  (self : env.Environment) (d : alloc.sync.Arc env.Decl) :
+  Result env.Environment
+  := do
+  let b ← env.MapLedger.held self.decls_ledger
+  massert (¬ b)
+  let (i, i1) ← env.fresh_label self.last_label
+  let (m, arc_exclusive_mut_back) ←
+    verified_exclusive.arc_exclusive_mut self.decls
+  let d1 ← lift (alloc.sync.Arc.deref d)
+  let m1 ←
+    storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 m d1.name d
+  let a := arc_exclusive_mut_back m1
+  ok
+    {
+      self
+        with
+        decls := a,
+        checking_cache := none,
+        decls_ledger := { self.decls_ledger with label := i },
+        last_label := i1
+    }
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::restore_partial_definitions]: loop 0:
+    Source: 'src/parse/views.rs', lines 259:8-261:9 -/
+@[rust_loop]
+def parse.views.ModuleViews.restore_partial_definitions_loop
+  (iter : alloc.vec.drain.Drain (alloc.sync.Arc env.Decl) alloc.alloc.Global)
+  (env1 : env.Environment) :
+  Result env.Environment
+  := do
+  let (o, iter1) ←
+    alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next iter
+  match o with
+  | none => ok env1
+  | some d =>
+    let env2 ← env.Environment.replace_view_declaration env1 d
+    parse.views.ModuleViews.restore_partial_definitions_loop iter1 env2
+partial_fixpoint
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::restore_partial_definitions]:
+    Source: 'src/parse/views.rs', lines 258:4-262:5 -/
+def parse.views.ModuleViews.restore_partial_definitions
+  (self : parse.views.ModuleViews) (env1 : env.Environment) :
+  Result (parse.views.ModuleViews × env.Environment)
+  := do
+  let (iter, v) ←
+    alloc.vec.Vec.drain alloc.alloc.Global
+      (core.ops.range.RangeFull.Insts.CoreOpsRangeRangeBounds Std.Usize)
+      self.partial_definitions ()
+  let env2 ← parse.views.ModuleViews.restore_partial_definitions_loop iter env1
+  ok ({ self with partial_definitions := v }, env2)
+
+/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::clear_checking_stores_for_mask]:
+    Source: 'src/parse/transaction.rs', lines 608:4-611:5 -/
+def parse.transaction.Input.clear_checking_stores_for_mask
+  (self : parse.Input) : Result parse.Input := do
+  let s ← nbe.Store.reset_keeping_verdicts self.checks
+  ok { self with checks := s, context_reset := true }
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::restore_partial_definitions]:
+    Source: 'src/parse/views.rs', lines 677:4-682:5 -/
+def parse.views.Input.restore_partial_definitions
+  (self : parse.Input) : Result parse.Input := do
+  let b ← parse.views.Input.has_partial_axioms self
+  if b
+  then
+    let (mv, e) ←
+      parse.views.ModuleViews.restore_partial_definitions self.views self.env
+    parse.transaction.Input.clear_checking_stores_for_mask
+      { self with env := e, views := mv }
+  else ok self
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::commit]:
+    Source: 'src/storage.rs', lines 644:4-649:5 -/
+def storage.Map.commit
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (self : storage.Map K V) :
+  Result (storage.Map K V)
+  := do
+  let (o, as_mut_back) ← core.option.Option.as_mut self.undo
+  let (undo, expect_back) ←
+    core.option.Option.expect0Mut1T0 o (toStr "missing map checkpoint")
+  let (o1, v) ← alloc.vec.Vec.pop alloc.alloc.Global undo.checkpoints
+  let b := core.option.Option.is_none o1
+  if b
+  then ok { self with undo := none }
+  else
+    let o2 := expect_back { undo with checkpoints := v }
+    let o3 := as_mut_back o2
+    ok { self with undo := o3 }
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::commit]:
+    Source: 'src/storage/packed.rs', lines 159:4-167:5 -/
+def storage.packed.OwnerMap.commit
+  (self : storage.packed.OwnerMap) : Result storage.packed.OwnerMap := do
+  match self.undo with
+  | none => fail panic
+  | some undo =>
+    let (o, v) ← alloc.vec.Vec.pop alloc.alloc.Global undo.checkpoints
+    let _ ← core.option.Option.expect o (toStr "commit without checkpoint")
+    let b ← alloc.vec.Vec.is_empty alloc.alloc.Global v
+    if b
+    then ok { self with undo := none }
+    else ok { self with undo := (some { undo with checkpoints := v }) }
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::commit]:
+    Source: 'src/parse/views.rs', lines 134:4-148:5 -/
+def parse.views.ModuleViews.commit
+  (self : parse.views.ModuleViews) (mark : parse.views.ViewsMark) :
+  Result parse.views.ModuleViews
+  := do
+  let m ←
+    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.modules
+  let m1 ←
+    storage.Map.commit (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
+      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
+      alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      self.ordinals_by_name
+  let m2 ←
+    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.artifacts
+  let om ← storage.packed.OwnerMap.commit self.owners
+  let m3 ←
+    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.copies
+  let m4 ←
+    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.copy_of
+  let b := core.option.Option.is_none mark.current
+  if b
+  then
+    let b1 := core.option.Option.is_some self.current
+    if b1
+    then
+      let v ← alloc.vec.Vec.clear alloc.alloc.Global self.direct_imports
+      let v1 ← alloc.vec.Vec.clear alloc.alloc.Global self.installed_blocks
+      parse.views.ModuleViews.clear_view
+        {
+          self
+            with
+            modules := m,
+            ordinals_by_name := m1,
+            owners := om,
+            artifacts := m2,
+            next_row := 0#u32,
+            direct_imports := v,
+            installed_blocks := v1,
+            copies := m3,
+            copy_of := m4,
+            current := none
+        }
+    else
+      ok
+        {
+          self
+            with
+            modules := m,
+            ordinals_by_name := m1,
+            owners := om,
+            artifacts := m2,
+            copies := m3,
+            copy_of := m4
+        }
+  else
+    ok
+      {
+        self
+          with
+          modules := m,
+          ordinals_by_name := m1,
+          owners := om,
+          artifacts := m2,
+          copies := m3,
+          copy_of := m4
+      }
+
+/-- [leap_kernel::env::{leap_kernel::env::Environment}::commit_transaction]:
+    Source: 'src/env.rs', lines 245:4-251:5 -/
+def env.Environment.commit_transaction
+  (self : env.Environment) : Result env.Environment := do
+  let b ← env.MapLedger.held self.decls_ledger
+  massert (¬ b)
+  let (m, arc_exclusive_mut_back) ←
+    verified_exclusive.arc_exclusive_mut self.decls
+  let m1 ←
+    storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash m
+  let b1 ← env.MapLedger.held self.names_ledger
+  massert (¬ b1)
+  let (m2, arc_exclusive_mut_back1) ←
+    verified_exclusive.arc_exclusive_mut self.name_map
+  let m3 ←
+    storage.Map.commit (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
+      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
+      alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash m2
+  let m4 ←
+    storage.Map.commit env.NameKey.Insts.CoreHashHash
+      env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash self.name_intern
+  let a := arc_exclusive_mut_back m1
+  let a1 := arc_exclusive_mut_back1 m3
+  ok { self with decls := a, name_map := a1, name_intern := m4 }
+
+/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::commit_checkpoint]:
+    Source: 'src/parse/transaction.rs', lines 533:4-557:5
+    Visibility: public -/
+def parse.transaction.Input.commit_checkpoint
+  (self : parse.Input) (checkpoint : parse.transaction.Checkpoint) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let r ← parse.transaction.Input.owns_checkpoint self checkpoint
+  match r with
+  | core.result.Result.Ok _ =>
+    let b := core.option.Option.is_none checkpoint.views.current
+    let closes_module ←
+      if b
+      then parse.views.Input.in_module self
+      else ok false
+    let s : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+      error.Diagnostic)) × _) ←
+      if closes_module
+      then
+        do
+        let b1 ← parse.Input.in_root_view self
+        if b1
+        then
+          let e ←
+            core.convert.IntoFrom.into
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+              "an import root's view lasts as long as its input: its checkpoint is never committed")
+          ok (Sum.inr (core.result.Result.Err e, self))
+        else ok (Sum.inl ())
+      else ok (Sum.inl ())
+    match s with
+    | Sum.inl _ =>
+      let (r1, self1) ← parse.Input.flush self
+      match r1 with
+      | core.result.Result.Ok _ =>
+        let self2 ←
+          if closes_module
+          then parse.views.Input.restore_partial_definitions self1
+          else ok self1
+        let e ← env.Environment.commit_transaction self2.env
+        let im ← parse.IndexMap.commit self2.names
+        let im1 ← parse.IndexMap.commit self2.levels
+        let im2 ← parse.IndexMap.commit self2.exprs
+        let mv ← parse.views.ModuleViews.commit self2.views checkpoint.views
+        let self3 ←
+          if closes_module
+          then
+            parse.Input.clear_dependencies
+              {
+                self2
+                  with
+                  env := e,
+                  names := im,
+                  levels := im1,
+                  exprs := im2,
+                  views := mv
+              }
+          else
+            ok
+              {
+                self2
+                  with
+                  env := e,
+                  names := im,
+                  levels := im1,
+                  exprs := im2,
+                  views := mv
+              }
+        let b1 := core.option.Option.is_none checkpoint.parent
+        if b1
+        then
+          let v ← alloc.vec.Vec.clear alloc.alloc.Global self3.dependency_undo
+          ok (core.result.Result.Ok (),
+            {
+              self3
+                with
+                transaction := checkpoint.parent,
+                dependency_undo := v,
+                transaction_failed := false
+            })
+        else
+          ok (core.result.Result.Ok (),
+            {
+              self3
+                with
+                transaction := checkpoint.parent, transaction_failed := false
+            })
+      | core.result.Result.Err _ => ok (r1, self1)
+    | Sum.inr p => ok p
+  | core.result.Result.Err _ => ok (r, self)
+
+/-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::commit_artifact_checkpoint]:
+    Source: 'src/artifact/mod.rs', lines 239:4-245:5 -/
+def parse.artifact.Input.commit_artifact_checkpoint
+  (self : parse.Input) (checkpoint : parse.transaction.Checkpoint) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let (r, self1) ← parse.transaction.Input.commit_checkpoint self checkpoint
+  match r with
+  | core.result.Result.Ok _ => ok (core.result.Result.Ok (), self1)
+  | core.result.Result.Err _ =>
+    let (r1, self2) ← parse.transaction.Input.rollback self1 checkpoint
+    match r1 with
+    | core.result.Result.Ok _ => ok (r, self2)
+    | core.result.Result.Err _ => ok (r1, self2)
+
+/-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::rollback_module_artifact]:
+    Source: 'src/artifact/mod.rs', lines 234:4-237:5
+    Visibility: public -/
+def parse.artifact.Input.rollback_module_artifact
+  (self : parse.Input) (checkpoint : parse.artifact.ModuleCheckpoint) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let (r, self1) ← parse.transaction.Input.rollback self checkpoint.module
+  match r with
+  | core.result.Result.Ok _ =>
+    parse.transaction.Input.rollback self1 checkpoint.publication
+  | core.result.Result.Err _ => ok (r, self1)
+
+/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::from_owned]: loop 0:
+    Source: 'src/artifact/mod.rs', lines 73:8-76:9 -/
+@[rust_loop]
+def parse.artifact.InstalledRows.from_owned_loop
+  (input : parse.Input) (r : parse.artifact.arena.Rows)
+  (display_names : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let i1 := alloc.vec.Vec.len r.declarations
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        r.declarations i
+    let i3 ← parse.views.Input.committed_display_name input i2
+    let display_names1 ← alloc.vec.Vec.push display_names i3
+    let i4 ← lift (Std.Usize.wrapping_add i 1#usize)
+    parse.artifact.InstalledRows.from_owned_loop input r display_names1 i4
+  else ok display_names
+partial_fixpoint
+
+/-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::from_owned]:
+    Source: 'src/artifact/mod.rs', lines 70:4-89:5 -/
+def parse.artifact.InstalledRows.from_owned
+  (input : parse.Input) (rows : parse.artifact.arena.Rows)
+  (addresses : Slice ((Array Std.U8 32#usize) × Std.U32)) :
+  Result parse.artifact.InstalledRows
+  := do
+  let i := alloc.vec.Vec.len rows.declarations
+  let display_names := alloc.vec.Vec.with_capacity Std.U32 i
+  let display_names1 ←
+    parse.artifact.InstalledRows.from_owned_loop input rows display_names
+      0#usize
+  let s := alloc.vec.Vec.deref rows.names
+  let s1 := alloc.vec.Vec.deref rows.levels
+  let s2 := alloc.vec.Vec.deref rows.level_parameters
+  let s3 := alloc.vec.Vec.deref rows.terms
+  let s4 := alloc.vec.Vec.deref rows.declarations
+  let s5 := alloc.vec.Vec.deref display_names1
+  let a ← env.Environment.impl.names input.env
+  let i1 ← verified_arena.Arena.len a
+  let i2 ← verified_arena.Arena.len input.t.u.levels
+  let s6 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+  let i3 ← verified_arena.Arena.len s6.nodes
+  let mar ←
+    storage.packed.MappedArtifactRows.from_owned s s1 s2 s3 s4 s5 addresses i1
+      i2 i3
+  ok mar
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::commit_hashed_artifact]:
     Source: 'src/artifact/mod.rs', lines 247:4-294:5 -/
@@ -96756,6 +95321,24 @@ def parse.artifact.Input.commit_hashed_artifact
         | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
   | core.result.Result.Err e => ok (core.result.Result.Err e, self)
 
+/-- [leap_kernel::parse::artifact::io::{leap_kernel::parse::Input}::commit_module_artifact]:
+    Source: 'src/artifact/io.rs', lines 23:4-31:5
+    Visibility: public -/
+def parse.artifact.io.Input.commit_module_artifact
+  (self : parse.Input) (checkpoint : parse.artifact.ModuleCheckpoint)
+  (module : parse.artifact.Module)
+  (provenance : parse.artifact.manifest.Provenance) :
+  Result ((core.result.Result parse.artifact.Section (error_ast.Error
+    error.Diagnostic)) × parse.Input)
+  := do
+  let r ← parse.Input.ensure_publishes self
+  match r with
+  | core.result.Result.Ok _ =>
+    parse.artifact.Input.commit_hashed_artifact
+      parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher self
+      checkpoint module provenance ()
+  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+
 /-- [leap_kernel::parse::artifact::wire::{leap_kernel::parse::artifact::wire::Reader<'a>}::new]:
     Source: 'src/artifact/wire.rs', lines 31:4-33:5 -/
 def parse.artifact.wire.Reader.new
@@ -96777,6 +95360,167 @@ def parse.artifact.wire.Reader.end
         error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
         "trailing bytes in kernel artifact")
     ok (core.result.Result.Err e)
+
+/-- [leap_kernel::parse::artifact::manifest::read_references]: loop 0:
+    Source: 'src/artifact/manifest.rs', lines 103:4-123:1 -/
+@[rust_loop]
+def parse.artifact.manifest.read_references_loop
+  (reader : parse.artifact.wire.Reader) (input : parse.Input) (i : Std.U32)
+  (a : Array Std.U8 32#usize) (count : Std.Usize)
+  (references : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
+  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+  alloc.alloc.Global) (i1 : Std.Usize) :
+  Result (_root_.Sum ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
+    parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) ×
+    parse.artifact.wire.Reader) ((alloc.vec.Vec (alloc.sync.Arc
+    parse.artifact.Installed)) × parse.artifact.wire.Reader))
+  := do
+  if i1 < count
+  then
+    let (r, reader1) ← parse.artifact.wire.Reader.text reader
+    let s : _root_.Sum ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
+      parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) ×
+      parse.artifact.wire.Reader) (parse.artifact.wire.Reader × parse.Input ×
+      Std.U32 × (Array Std.U8 32#usize) × Std.Usize × (alloc.vec.Vec
+      (alloc.sync.Arc parse.artifact.Installed)) ×
+      (std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+      alloc.alloc.Global) × Std.Usize) ←
+      match r with
+      | core.result.Result.Ok val =>
+        do
+        let (r1, reader2) ← parse.artifact.wire.Reader.bytes reader1 32#usize
+        let s1 : _root_.Sum ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
+          parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) × _) _
+          ←
+          match r1 with
+          | core.result.Result.Ok val1 =>
+            do
+            let o ← parse.views.Input.native_module_index input val
+            let r2 ←
+              core.option.Option.ok_or o (toStr
+                "kernel artifact reference module is not registered")
+            match r2 with
+            | core.result.Result.Ok val2 =>
+              let b ← parse.views.Input.artifact_imports input i val2
+              if b
+              then
+                let (b1, seen1) ←
+                  std.collections.hash.set.HashSet.insert core.cmp.EqU32
+                    U32.Insts.CoreHashHash
+                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                    seen val2
+                if b1
+                then
+                  let o1 ←
+                    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+                      U32.Insts.Leap_kernelStorageStableHash
+                      U32.Insts.CoreHashHash core.cmp.EqU32
+                      U32.Insts.Leap_kernelStorageStableHash
+                      (core.borrow.Borrow.Blanket Std.U32)
+                      input.views.artifacts val2
+                  let r3 ←
+                    core.option.Option.ok_or o1 (toStr
+                      "kernel artifact reference module is not installed")
+                  match r3 with
+                  | core.result.Result.Ok val3 =>
+                    let i2 ← lift (alloc.sync.Arc.deref val3)
+                    let b2 ←
+                      core.array.equality.PartialEqArray.ne
+                        core.cmp.PartialEqU8 i2.toolchain a
+                    let s2 ←
+                      if b2
+                      then ok (Sum.inl reader2)
+                      else
+                        do
+                        let i3 ← lift (alloc.sync.Arc.deref val3)
+                        let s3 ← lift (Array.to_slice i3.hash)
+                        let b3 ←
+                          core.cmp.impls.PartialEqShared.ne
+                            (Slice.Insts.CoreCmpPartialEqSlice
+                            core.cmp.PartialEqU8) val1 s3
+                        if b3
+                        then ok (Sum.inl reader2)
+                        else
+                          let a1 ← lift (alloc.sync.Arc.clone val3)
+                          let references1 ← alloc.vec.Vec.push references a1
+                          let i4 ← lift (Std.Usize.wrapping_add i1 1#usize)
+                          ok (Sum.inr (reader2, input, i, a, count,
+                            references1, seen1, i4))
+                    match s2 with
+                    | Sum.inl reader3 =>
+                      let e ←
+                        core.convert.IntoFrom.into
+                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                          (toStr
+                          "kernel artifact reference import identity mismatch")
+                      ok (Sum.inl (core.result.Result.Err e, reader3))
+                    | Sum.inr t => ok (Sum.inr t)
+                  | core.result.Result.Err e =>
+                    let e1 ←
+                      error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                        e
+                    ok (Sum.inl (core.result.Result.Err e1, reader2))
+                else
+                  let e ←
+                    core.convert.IntoFrom.into
+                      error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                      (toStr "kernel artifact reference module is repeated")
+                  ok (Sum.inl (core.result.Result.Err e, reader2))
+              else
+                let e ←
+                  core.convert.IntoFrom.into
+                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                    (toStr
+                    "kernel artifact reference module is outside its imports")
+                ok (Sum.inl (core.result.Result.Err e, reader2))
+            | core.result.Result.Err e =>
+              let e1 ←
+                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                  e
+              ok (Sum.inl (core.result.Result.Err e1, reader2))
+          | core.result.Result.Err e =>
+            ok (Sum.inl (core.result.Result.Err e, reader2))
+        match s1 with
+        | Sum.inl _ => ok s1
+        | Sum.inr _ => ok s1
+      | core.result.Result.Err e =>
+        ok (Sum.inl (core.result.Result.Err e, reader1))
+    match s with
+    | Sum.inl p => ok (Sum.inl p)
+    | Sum.inr t =>
+      let (r1, i2, i3, a1, i4, v, hs, i5) := t
+      parse.artifact.manifest.read_references_loop r1 i2 i3 a1 i4 v hs i5
+  else ok (Sum.inr (references, reader))
+partial_fixpoint
+
+/-- [leap_kernel::parse::artifact::manifest::read_references]:
+    Source: 'src/artifact/manifest.rs', lines 94:0-123:1 -/
+def parse.artifact.manifest.read_references
+  (reader : parse.artifact.wire.Reader) (input : parse.Input)
+  (module : parse.artifact.Module) :
+  Result ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
+    parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) ×
+    parse.artifact.wire.Reader)
+  := do
+  let (r, reader1) ← parse.artifact.wire.Reader.count reader 36#usize
+  match r with
+  | core.result.Result.Ok val =>
+    let references :=
+      alloc.vec.Vec.with_capacity (alloc.sync.Arc parse.artifact.Installed) val
+    let seen ←
+      std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+        Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+    let s : _root_.Sum ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
+      parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) ×
+      parse.artifact.wire.Reader) ((alloc.vec.Vec (alloc.sync.Arc
+      parse.artifact.Installed)) × parse.artifact.wire.Reader) ←
+      parse.artifact.manifest.read_references_loop reader1 input module.index
+        module.toolchain val references seen 0#usize
+    match s with
+    | Sum.inl p => ok p
+    | Sum.inr p => let (v, r1) := p
+                   ok (core.result.Result.Ok v, r1)
+  | core.result.Result.Err e => ok (core.result.Result.Err e, reader1)
 
 /-- [leap_kernel::parse::artifact::replay]: loop 0:
     Source: 'src/artifact/mod.rs', lines 503:4-506:5 -/
@@ -96871,6 +95615,1211 @@ def parse.artifact.replay
     | core.result.Result.Err e => ok (core.result.Result.Err e, input1)
   | core.result.Result.Err e => ok (core.result.Result.Err e, input)
 
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::len]:
+    Source: 'src/storage/packed.rs', lines 107:4-109:5 -/
+def storage.packed.OwnerMap.impl.len
+  (self : storage.packed.OwnerMap) : Result Std.Usize := do
+  let b := core.option.Option.is_none self.base
+  if b
+  then std.collections.hash.map.HashMap.len self.local
+  else ok self.len
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::has_unowned_declarations]:
+    Source: 'src/parse/views.rs', lines 915:4-917:5 -/
+def parse.views.Input.has_unowned_declarations
+  (self : parse.Input) : Result Bool := do
+  let m ← env.Environment.impl.decls self.env
+  let i ←
+    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash m
+  let i1 ← storage.packed.OwnerMap.impl.len self.views.owners
+  ok (i != i1)
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<(&'_0 str,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure}<'_0, '_1, '_2>}::call_once]:
+    Source: 'src/parse/views.rs', lines 652:55-652:82 -/
+def
+  parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool.call_once
+  (c : parse.views.Input.enter_module_view.closure) (tupled_args : Str) :
+  Result Bool
+  := do
+  core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr tupled_args c
+
+/-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<(&'_0 str,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure}<'_0, '_1, '_2>}]
+    Source: 'src/parse/views.rs', lines 652:55-652:82 -/
+@[reducible]
+def
+  parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool
+  : core.ops.function.FnOnce parse.views.Input.enter_module_view.closure Str
+  Bool := {
+  call_once :=
+    parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool.call_once
+}
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_partial_axioms]: loop 1:
+    Source: 'src/parse/views.rs', lines 232:16-239:17 -/
+@[rust_loop]
+def parse.views.ModuleViews.select_partial_axioms_loop0_loop0
+  (mv : parse.views.ModuleViews) (env1 : env.Environment) (current : Std.U32)
+  (module : Std.U32) (display : Std.U32)
+  (iter : core.slice.iter.Iter (Std.U32 × Std.U32)) (module1 : Std.U32)
+  (display1 : Std.U32) (val : Std.U32) (copies : alloc.vec.Vec Std.U32)
+  (ci : Std.Usize) (s : Str) (s1 : Str) :
+  Result (Option Std.U32)
+  := do
+  let i := alloc.vec.Vec.len copies
+  if ci < i
+  then
+    let cand ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        copies ci
+    let o ← storage.packed.OwnerMap.owner mv.owners cand
+    let b ←
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
+        o (some val)
+    if b
+    then ok (some cand)
+    else
+      let ci1 ← lift (Std.Usize.wrapping_add ci 1#usize)
+      parse.views.ModuleViews.select_partial_axioms_loop0_loop0 mv env1 current
+        module display iter module1 display1 val copies ci1 s s1
+  else ok none
+partial_fixpoint
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_partial_axioms]: loop 0:
+    Source: 'src/parse/views.rs', lines 224:8-257:5 -/
+@[rust_loop]
+def parse.views.ModuleViews.select_partial_axioms_loop0
+  (iter : core.slice.iter.Iter (Std.U32 × Std.U32))
+  (mv : parse.views.ModuleViews) (env1 : env.Environment) (current : Std.U32)
+  (s : Str) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.views.ModuleViews × env.Environment)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (core.result.Result.Ok (), mv, env1)
+  | some p =>
+    let (module, display) := p
+    let o1 ←
+      storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        (core.borrow.Borrow.Blanket Std.U32) mv.modules module
+    let r ← core.option.Option.ok_or o1 (toStr "unknown partial axiom owner")
+    match r with
+    | core.result.Result.Ok val =>
+      if val = current
+      then
+        let e ←
+          core.convert.IntoFrom.into
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+            "partial axiom owner is outside the module's imports")
+        ok (core.result.Result.Err e, mv, env1)
+      else
+        let b ← parse.views.ModuleViews.includes mv current val
+        if b
+        then
+          let o2 ←
+            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+              (core.borrow.Borrow.Blanket Std.U32) mv.copies display
+          let n ←
+            match o2 with
+            | none =>
+              do
+              let o3 ← storage.packed.OwnerMap.owner mv.owners display
+              let b1 ←
+                core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                  core.cmp.PartialEqU32 o3 (some val)
+              core.bool.Bool.then_some b1 display
+            | some copies =>
+              parse.views.ModuleViews.select_partial_axioms_loop0_loop0 mv env1
+                current module display iter1 module display val copies 0#usize
+                s (toStr "unknown partial axiom owner")
+          let r1 ←
+            core.option.Option.ok_or n (toStr
+              "partial axiom has no installed declaration")
+          match r1 with
+          | core.result.Result.Ok val1 =>
+            let m ← env.Environment.impl.decls env1
+            let o3 ←
+              storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+                U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+                core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+                (core.borrow.Borrow.Blanket Std.U32) m val1
+            let r2 ←
+              core.option.Option.ok_or o3 (toStr
+                "partial axiom has no installed declaration")
+            match r2 with
+            | core.result.Result.Ok val2 =>
+              let d ← lift (alloc.sync.Arc.deref val2)
+              if d.partial
+              then
+                let d1 ← lift (alloc.sync.Arc.deref val2)
+                let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 d1.params
+                let d2 ← lift (alloc.sync.Arc.deref val2)
+                let a ← lift (alloc.sync.Arc.clone val2)
+                let v1 ← alloc.vec.Vec.push mv.partial_definitions a
+                let a1 ←
+                  lift (alloc.sync.Arc.new
+                    {
+                      d2
+                        with
+                        «name» := val1,
+                        params := v,
+                        kind := env.Kind.Axiom,
+                        unsafe_ := true,
+                        «partial» := false,
+                        identity := none
+                    })
+                let env2 ← env.Environment.replace_view_declaration env1 a1
+                parse.views.ModuleViews.select_partial_axioms_loop0 iter1
+                  { mv with partial_definitions := v1 } env2 current s
+              else
+                let e ←
+                  core.convert.IntoFrom.into
+                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                    (toStr "partial axiom does not name a partial definition")
+                ok (core.result.Result.Err e, mv, env1)
+            | core.result.Result.Err e =>
+              let e1 ←
+                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                  e
+              ok (core.result.Result.Err e1, mv, env1)
+          | core.result.Result.Err e =>
+            let e1 ←
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                e
+            ok (core.result.Result.Err e1, mv, env1)
+        else
+          let e ←
+            core.convert.IntoFrom.into
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+              "partial axiom owner is outside the module's imports")
+          ok (core.result.Result.Err e, mv, env1)
+    | core.result.Result.Err e =>
+      let e1 ←
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+      ok (core.result.Result.Err e1, mv, env1)
+partial_fixpoint
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_partial_axioms]:
+    Source: 'src/parse/views.rs', lines 222:4-257:5 -/
+def parse.views.ModuleViews.select_partial_axioms
+  (self : parse.views.ModuleViews) (env1 : env.Environment)
+  (axioms : Slice (Std.U32 × Std.U32)) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.views.ModuleViews × env.Environment)
+  := do
+  let current ←
+    core.option.Option.expect self.current (toStr "an entered module")
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      axioms
+  parse.views.ModuleViews.select_partial_axioms_loop0 iter self env1 current
+    (toStr "an entered module")
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::pop]:
+    Source: 'src/storage.rs', lines 204:4-214:5 -/
+def storage.Base.pop
+  {T : Type _} (self : storage.Base T) :
+  Result ((Option T) × (storage.Base T))
+  := do
+  let (v, value, o) ←
+    match self.flat with
+    | none =>
+      do
+      let (value1, v1) ← alloc.vec.Vec.pop alloc.alloc.Global self.values
+      ok (v1, value1, none)
+    | some flat1 =>
+      do
+      let flat2 ←
+        do
+        massert ((¬ (decide (self.len > 0#usize))) || (¬ (decide (self.len =
+          flat1.sealed_len))))
+        if self.len > 0#usize
+        then ok flat1
+        else ok flat1
+      let (value1, v1) ← alloc.vec.Vec.pop alloc.alloc.Global flat2.tail
+      ok (self.values, value1, some { flat2 with tail := v1 })
+  let b := core.option.Option.is_some value
+  if b
+  then
+    let i ← lift (Std.Usize.wrapping_sub self.len 1#usize)
+    ok (value, { values := v, len := i, flat := o })
+  else ok (value, { self with values := v, flat := o })
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::remove_last_module]:
+    Source: 'src/parse/views.rs', lines 208:4-215:5 -/
+def parse.views.ModuleViews.remove_last_module
+  (self : parse.views.ModuleViews) (module : Std.U32) :
+  Result parse.views.ModuleViews
+  := do
+  let (o, b) ← storage.Base.pop self.names
+  let «name» ← core.option.Option.expect o (toStr "module was added")
+  let (_, m) ←
+    storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 self.modules
+      module
+  let (_, m1) ←
+    storage.Map.remove (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
+      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
+      alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc
+      Str) self.ordinals_by_name «name»
+  let (_, b1) ← storage.Base.pop self.identities
+  let (_, b2) ← storage.Base.pop self.parents
+  let (_, b3) ← storage.Base.pop self.closures
+  ok
+    {
+      self
+        with
+        modules := m,
+        ordinals_by_name := m1,
+        names := b,
+        parents := b2,
+        closures := b3,
+        identities := b1
+    }
+
+/-- [leap_kernel::parse::views::union_closure]: loop 0:
+    Source: 'src/parse/views.rs', lines 460:4-463:5 -/
+@[rust_loop]
+def parse.views.union_closure_loop
+  (imported : Slice Std.U64) (closure : Slice Std.U64) (i : Std.Usize) :
+  Result (Slice Std.U64)
+  := do
+  let i1 := Slice.len imported
+  if i < i1
+  then
+    let i2 ← Slice.index_usize imported i
+    let i3 ← Slice.index_usize closure i
+    let i4 ← lift (i3 ||| i2)
+    let s ← Slice.update closure i i4
+    let i5 ← lift (Std.Usize.wrapping_add i 1#usize)
+    parse.views.union_closure_loop imported s i5
+  else ok closure
+partial_fixpoint
+
+/-- [leap_kernel::parse::views::union_closure]:
+    Source: 'src/parse/views.rs', lines 458:0-464:1 -/
+@[reducible]
+def parse.views.union_closure
+  (closure : Slice Std.U64) (imported : Slice Std.U64) :
+  Result (Slice Std.U64)
+  := do
+  parse.views.union_closure_loop imported closure 0#usize
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{closure}<'_0>}::call_once]:
+    Source: 'src/parse/views.rs', lines 185:65-185:87 -/
+def
+  parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
+  (c : parse.views.ModuleViews.add_module.closure)
+  (tupled_args : core.num.error.TryFromIntError) :
+  Result Str
+  := do
+  ok (toStr "too many modules")
+
+/-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{closure}<'_0>}]
+    Source: 'src/parse/views.rs', lines 185:65-185:87 -/
+@[reducible]
+def
+  parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
+  : core.ops.function.FnOnce parse.views.ModuleViews.add_module.closure
+  core.num.error.TryFromIntError Str := {
+  call_once :=
+    parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
+}
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module]: loop 0:
+    Source: 'src/parse/views.rs', lines 190:8-207:5 -/
+@[rust_loop]
+def parse.views.ModuleViews.add_module_loop
+  (imports : Slice Std.U32) (mv : parse.views.ModuleViews) (module : Std.U32)
+  (closure : alloc.vec.Vec Std.U64) (parents : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (_root_.Sum ((error_ast.Error error.Diagnostic) ×
+    parse.views.ModuleViews) (parse.views.ModuleViews × (alloc.vec.Vec Std.U64)
+    × (alloc.vec.Vec Std.U32)))
+  := do
+  let i1 := Slice.len imports
+  if i < i1
+  then
+    let «import» ← Slice.index_usize imports i
+    let o ←
+      storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        (core.borrow.Borrow.Blanket Std.U32) mv.modules «import»
+    match o with
+    | none =>
+      let a ← core.fmt.rt.Argument.new_display U32.Insts.CoreFmtDisplay module
+      let a1 ←
+        core.fmt.rt.Argument.new_display U32.Insts.CoreFmtDisplay «import»
+      let a2 ←
+        core.fmt.Arguments.new
+          (Array.make 51#usize [
+            7#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 32#u8,
+            192#u8, 16#u8, 32#u8, 105#u8, 109#u8, 112#u8, 111#u8, 114#u8,
+            116#u8, 115#u8, 32#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8,
+            101#u8, 32#u8, 192#u8, 22#u8, 44#u8, 32#u8, 119#u8, 104#u8, 105#u8,
+            99#u8, 104#u8, 32#u8, 105#u8, 115#u8, 32#u8, 110#u8, 111#u8,
+            116#u8, 32#u8, 101#u8, 110#u8, 116#u8, 101#u8, 114#u8, 101#u8,
+            100#u8, 0#u8
+            ]) (Array.make 2#usize [ a, a1 ])
+      let s ← alloc.fmt.format a2
+      let s1 ← core.hint.must_use s
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
+      ok (Sum.inl (e, mv))
+    | some o1 =>
+      let parents1 ← alloc.vec.Vec.push parents o1
+      let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut closure)
+      let i2 ← lift (UScalar.cast .Usize o1)
+      let v ← storage.Base.Insts.CoreOpsIndexIndexUsizeT.index mv.closures i2
+      let s1 := alloc.vec.Vec.deref v
+      let s2 ← parse.views.union_closure s s1
+      let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
+      let closure1 := deref_mut_back s2
+      parse.views.ModuleViews.add_module_loop imports mv module closure1
+        parents1 i3
+  else ok (Sum.inr (mv, closure, parents))
+partial_fixpoint
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module]:
+    Source: 'src/parse/views.rs', lines 181:4-207:5 -/
+def parse.views.ModuleViews.add_module
+  (self : parse.views.ModuleViews) (module : Std.U32) («name» : Str)
+  (imports : Slice Std.U32) :
+  Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
+    parse.views.ModuleViews)
+  := do
+  let b ←
+    storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket Std.U32) self.modules module
+  if b
+  then
+    let a ←
+      core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay
+        Str.Insts.CoreFmtDisplay) «name»
+    let a1 ←
+      core.fmt.Arguments.new
+        (Array.make 30#usize [
+          7#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 32#u8, 192#u8,
+          19#u8, 32#u8, 105#u8, 115#u8, 32#u8, 101#u8, 110#u8, 116#u8, 101#u8,
+          114#u8, 101#u8, 100#u8, 32#u8, 97#u8, 108#u8, 114#u8, 101#u8, 97#u8,
+          100#u8, 121#u8, 0#u8
+          ]) (Array.make 1#usize [ a ])
+    let s ← alloc.fmt.format a1
+    let s1 ← core.hint.must_use s
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
+    ok (core.result.Result.Err e, self)
+  else
+    let b1 ←
+      storage.Map.contains_key (alloc.sync.Arc.Insts.CoreHashHash
+        alloc.alloc.Global Str.Insts.CoreHashHash)
+        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+        Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
+        Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str)
+        self.ordinals_by_name «name»
+    if b1
+    then
+      let a ←
+        core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay
+          Str.Insts.CoreFmtDisplay) «name»
+      let a1 ←
+        core.fmt.Arguments.new
+          (Array.make 30#usize [
+            7#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 32#u8,
+            192#u8, 19#u8, 32#u8, 105#u8, 115#u8, 32#u8, 101#u8, 110#u8,
+            116#u8, 101#u8, 114#u8, 101#u8, 100#u8, 32#u8, 97#u8, 108#u8,
+            114#u8, 101#u8, 97#u8, 100#u8, 121#u8, 0#u8
+            ]) (Array.make 1#usize [ a ])
+      let s ← alloc.fmt.format a1
+      let s1 ← core.hint.must_use s
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
+      ok (core.result.Result.Err e, self)
+    else
+      let i ← storage.Base.impl.len self.closures
+      let r ← core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from i
+      let r1 ←
+        core.result.Result.map_err
+          parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
+          r ()
+      match r1 with
+      | core.result.Result.Ok val =>
+        let i1 ← lift (UScalar.cast .Usize val)
+        let i2 ← i1 / 64#usize
+        let i3 ← lift (Std.Usize.wrapping_add i2 1#usize)
+        let closure ← alloc.vec.from_elem core.clone.CloneU64 0#u64 i3
+        let i4 ← val % 64#u32
+        let i5 ← lift (Std.U64.wrapping_shl 1#u64 i4)
+        let i6 ← lift (UScalar.cast .Usize val)
+        let i7 ← i6 / 64#usize
+        let (i8, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U64) closure i7
+        let i9 ← lift (i8 ||| i5)
+        let i10 := Slice.len imports
+        let parents := alloc.vec.Vec.with_capacity Std.U32 i10
+        let closure1 := index_mut_back i9
+        let s : _root_.Sum ((error_ast.Error error.Diagnostic) ×
+          parse.views.ModuleViews) (parse.views.ModuleViews × (alloc.vec.Vec
+          Std.U64) × (alloc.vec.Vec Std.U32)) ←
+          parse.views.ModuleViews.add_module_loop imports self module closure1
+            parents 0#usize
+        match s with
+        | Sum.inl p => let (e, mv) := p
+                       ok (core.result.Result.Err e, mv)
+        | Sum.inr t =>
+          let (mv, closure2, parents1) := t
+          let b2 ← storage.Base.push mv.closures closure2
+          let o ←
+            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+              (core.borrow.Borrow.Blanket Std.U32) mv.native_modules module
+          let o1 ←
+            core.option.OptionShared0T.cloned (core.clone.CloneArc Str) o
+          let b3 ← storage.Base.push mv.identities o1
+          let m ←
+            storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+              mv.modules module val
+          let name1 ←
+            alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from «name»
+          let a ← lift (alloc.sync.Arc.clone name1)
+          let m1 ←
+            storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash
+              alloc.alloc.Global Str.Insts.CoreHashHash)
+              (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global
+              Str.Insts.CoreCmpEq)
+              alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+              (core.clone.CloneArc Str) mv.ordinals_by_name a val
+          let b4 ← storage.Base.push mv.names name1
+          let b5 ← storage.Base.push mv.parents parents1
+          ok (core.result.Result.Ok val,
+            {
+              mv
+                with
+                modules := m,
+                ordinals_by_name := m1,
+                names := b4,
+                parents := b5,
+                closures := b2,
+                identities := b3
+            })
+      | core.result.Result.Err e =>
+        let e1 ←
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+        ok (core.result.Result.Err e1, self)
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view]:
+    Source: 'src/parse/views.rs', lines 639:4-673:5 -/
+def parse.views.Input.enter_module_view
+  (self : parse.Input) (module : Std.U32) («name» : Str)
+  (imports : Slice Std.U32) (partial_axioms : Slice (Std.U32 × Std.U32)) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let b := core.option.Option.is_none self.transaction
+  if b
+  then
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+        "entering a module requires an active checkpoint")
+    ok (core.result.Result.Err e, self)
+  else
+    let b1 := core.option.Option.is_some self.views.current
+    if b1
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "a module is entered already")
+      ok (core.result.Result.Err e, self)
+    else
+      let b2 ← core.slice.Slice.is_empty partial_axioms
+      let s : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+        error.Diagnostic)) × _) ←
+        if b2
+        then ok (Sum.inl ())
+        else
+          do
+          let b3 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.jobs
+          if b3
+          then
+            let b4 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.pending
+            if b4
+            then ok (Sum.inl ())
+            else
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                  (toStr
+                  "masking partial axioms requires the earlier checks to be finished")
+              ok (Sum.inr (core.result.Result.Err e, self))
+          else
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                (toStr
+                "masking partial axioms requires the earlier checks to be finished")
+            ok (Sum.inr (core.result.Result.Err e, self))
+      match s with
+      | Sum.inl _ =>
+        let o ← parse.views.Input.native_module_name self module
+        let b3 ←
+          core.option.Option.is_some_and
+            parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool
+            o «name»
+        if b3
+        then
+          let e ←
+            core.convert.IntoFrom.into
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+              "module name differs from its registered artifact identity")
+          ok (core.result.Result.Err e, self)
+        else
+          let (r, mv) ←
+            parse.views.ModuleViews.add_module self.views module «name» imports
+          match r with
+          | core.result.Result.Ok val =>
+            let (r1, mv1, e) ←
+              parse.views.ModuleViews.select_partial_axioms
+                { mv with current := (some val) } self.env partial_axioms
+            let (selected, c) ←
+              core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
+                r1 (self.t, e, mv1)
+            match selected with
+            | core.result.Result.Ok _ =>
+              let (_, _, mv2) := c
+              let i ← lift (UScalar.cast .Usize val)
+              let o1 ←
+                storage.Base.Insts.CoreOpsIndexIndexUsizeT.index mv2.identities
+                  i
+              let b4 := core.option.Option.is_some o1
+              let v ←
+                if b4
+                then
+                  alloc.vec.Vec.extend_from_slice core.clone.CloneU32
+                    mv2.direct_imports imports
+                else ok mv2.direct_imports
+              let b5 ←
+                parse.views.Input.has_partial_axioms
+                  {
+                    self
+                      with
+                      env := e, views := { mv2 with direct_imports := v }
+                  }
+              if b5
+              then
+                let self1 ←
+                  parse.transaction.Input.clear_checking_stores_for_mask
+                    {
+                      self
+                        with
+                        env := e, views := { mv2 with direct_imports := v }
+                    }
+                let self2 ← parse.Input.clear_dependencies self1
+                ok (core.result.Result.Ok (), self2)
+              else
+                let self1 ←
+                  parse.Input.clear_dependencies
+                    {
+                      self
+                        with
+                        env := e, views := { mv2 with direct_imports := v }
+                    }
+                ok (core.result.Result.Ok (), self1)
+            | core.result.Result.Err _ =>
+              let (_, _, mv2) := c
+              let (mv3, e1) ←
+                parse.views.ModuleViews.restore_partial_definitions mv2 e
+              let mv4 ←
+                parse.views.ModuleViews.remove_last_module
+                  { mv3 with current := none } module
+              ok (selected, { self with env := e1, views := mv4 })
+          | core.result.Result.Err e =>
+            ok (core.result.Result.Err e, { self with views := mv })
+      | Sum.inr p => ok p
+
+/-- [leap_kernel::parse::{impl core::default::Default for leap_kernel::parse::IndexUndo}::default]:
+    Source: 'src/parse.rs', lines 21:9-21:16
+    Visibility: public -/
+def parse.IndexUndo.Insts.CoreDefaultDefault.default
+  : Result parse.IndexUndo := do
+  let v ← alloc.vec.Vec.Insts.CoreDefaultDefault.default (Std.Usize × Std.U32)
+  let v1 ←
+    alloc.vec.Vec.Insts.CoreDefaultDefault.default (ingest.Index × (Option
+      Std.U32))
+  let v2 ←
+    alloc.vec.Vec.Insts.CoreDefaultDefault.default (Std.Usize × Std.Usize ×
+      Std.Usize)
+  ok
+    {
+      dense := (core.default.DefaultUsize.default),
+      replacements := v,
+      sparse := v1,
+      checkpoints := v2
+    }
+
+/-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::begin]:
+    Source: 'src/parse.rs', lines 67:4-74:5 -/
+def parse.IndexMap.begin (self : parse.IndexMap) : Result parse.IndexMap := do
+  match self.undo with
+  | none =>
+    let i := alloc.vec.Vec.len self.dense
+    let iu ← parse.IndexUndo.Insts.CoreDefaultDefault.default
+    ok { self with undo := (some { iu with dense := i }) }
+  | some undo =>
+    let i := alloc.vec.Vec.len undo.replacements
+    let i1 := alloc.vec.Vec.len undo.sparse
+    let v ← alloc.vec.Vec.push undo.checkpoints (undo.dense, i, i1)
+    let i2 := alloc.vec.Vec.len self.dense
+    ok { self with undo := (some { undo with dense := i2, checkpoints := v }) }
+
+/-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::begin]:
+    Source: 'src/storage.rs', lines 637:4-643:5 -/
+def storage.Map.begin
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (self : storage.Map K V) :
+  Result (storage.Map K V)
+  := do
+  match self.undo with
+  | none =>
+    ok
+      {
+        self
+          with
+          undo :=
+            (some
+              {
+                len := self.len,
+                entries := (alloc.vec.Vec.new (K × (Option V) × Bool)),
+                checkpoints := (alloc.vec.Vec.new (Std.Usize × Std.Usize))
+              })
+      }
+  | some undo =>
+    let i := alloc.vec.Vec.len undo.entries
+    let v ← alloc.vec.Vec.push undo.checkpoints (self.len, i)
+    ok { self with undo := (some { undo with checkpoints := v }) }
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{impl core::ops::function::FnOnce<(), leap_kernel::storage::packed::OwnerUndo> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{closure}}::call_once]:
+    Source: 'src/storage/packed.rs', lines 152:48-155:9 -/
+def
+  storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo.call_once
+  (c : storage.packed.OwnerMap.begin.closure) (_ : Unit) :
+  Result storage.packed.OwnerUndo
+  := do
+  ok
+    {
+      entries := (alloc.vec.Vec.new (Std.U32 × (Option (Std.U32 × Std.U32)))),
+      checkpoints := (alloc.vec.Vec.new (Std.Usize × Std.Usize))
+    }
+
+/-- Trait implementation: [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{impl core::ops::function::FnOnce<(), leap_kernel::storage::packed::OwnerUndo> for leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{closure}}]
+    Source: 'src/storage/packed.rs', lines 152:48-155:9 -/
+@[reducible]
+def
+  storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo
+  : core.ops.function.FnOnce storage.packed.OwnerMap.begin.closure Unit
+  storage.packed.OwnerUndo := {
+  call_once :=
+    storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo.call_once
+}
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin]:
+    Source: 'src/storage/packed.rs', lines 150:4-157:5 -/
+def storage.packed.OwnerMap.begin
+  (self : storage.packed.OwnerMap) : Result storage.packed.OwnerMap := do
+  let (undo, get_or_insert_with_back) ←
+    core.option.Option.get_or_insert_with
+      storage.packed.OwnerMap.begin.closure.Insts.CoreOpsFunctionFnOnceTupleOwnerUndo
+      self.undo ()
+  let i := alloc.vec.Vec.len undo.entries
+  let v ← alloc.vec.Vec.push undo.checkpoints (i, self.len)
+  let o := get_or_insert_with_back { undo with checkpoints := v }
+  ok { self with undo := o }
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::begin]:
+    Source: 'src/parse/views.rs', lines 117:4-132:5 -/
+def parse.views.ModuleViews.begin
+  (self : parse.views.ModuleViews) :
+  Result (parse.views.ViewsMark × parse.views.ModuleViews)
+  := do
+  let m ←
+    storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.modules
+  let m1 ←
+    storage.Map.begin (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
+      Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
+      alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      self.ordinals_by_name
+  let m2 ←
+    storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.artifacts
+  let om ← storage.packed.OwnerMap.begin self.owners
+  let m3 ←
+    storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.copies
+  let m4 ←
+    storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.copy_of
+  let i ← storage.Base.impl.len self.closures
+  let i1 ← storage.Base.impl.len self.repeated
+  let i2 := alloc.vec.Vec.len self.installed_blocks
+  ok
+    ({
+       closures := i,
+       base := self.base,
+       repeated := i1,
+       current := self.current,
+       next_row := self.next_row,
+       blocks := i2
+     },
+    {
+      self
+        with
+        modules := m,
+        ordinals_by_name := m1,
+        owners := om,
+        artifacts := m2,
+        copies := m3,
+        copy_of := m4
+    })
+
+/-- [leap_kernel::env::{leap_kernel::env::Environment}::begin_transaction]:
+    Source: 'src/env.rs', lines 231:4-244:5 -/
+def env.Environment.begin_transaction
+  (self : env.Environment) :
+  Result ((core.result.Result Std.Usize (error_ast.Error error.Diagnostic)) ×
+    env.Environment)
+  := do
+  let b ← env.MapLedger.held self.decls_ledger
+  if b
+  then
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+        "checkpoint requires exclusive environment maps")
+    ok (core.result.Result.Err e, { self with checking_cache := none })
+  else
+    let b1 ← env.MapLedger.held self.names_ledger
+    if b1
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "checkpoint requires exclusive environment maps")
+      ok (core.result.Result.Err e, { self with checking_cache := none })
+    else
+      let (b2, a) ← verified_arena.Arena.freeze self.names
+      massert b2
+      let (b3, a1) ← verified_arena.Arena.freeze self.name_keys
+      massert b3
+      let (m, arc_exclusive_mut_back) ←
+        verified_exclusive.arc_exclusive_mut self.decls
+      let m1 ←
+        storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash m
+      let (m2, arc_exclusive_mut_back1) ←
+        verified_exclusive.arc_exclusive_mut self.name_map
+      let m3 ←
+        storage.Map.begin (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
+          Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
+          alloc.alloc.Global Str.Insts.CoreCmpEq)
+          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash m2
+      let m4 ←
+        storage.Map.begin env.NameKey.Insts.CoreHashHash
+          env.NameKey.Insts.CoreCmpEq
+          env.NameKey.Insts.Leap_kernelStorageStableHash self.name_intern
+      let i ← verified_arena.Arena.len a
+      let a2 := arc_exclusive_mut_back m1
+      let a3 := arc_exclusive_mut_back1 m3
+      ok (core.result.Result.Ok i,
+        {
+          self
+            with
+            decls := a2,
+            names := a,
+            name_map := a3,
+            name_keys := a1,
+            name_intern := m4,
+            checking_cache := none
+        })
+
+/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::checkpoint_after_flush]:
+    Source: 'src/parse/transaction.rs', lines 500:4-520:5 -/
+def parse.transaction.Input.checkpoint_after_flush
+  (self : parse.Input) (owner : Option Std.U64) :
+  Result ((core.result.Result parse.transaction.Checkpoint (error_ast.Error
+    error.Diagnostic)) × parse.Input)
+  := do
+  let r ←
+    core.option.Option.ok_or owner (toStr "checkpoint identities exhausted")
+  match r with
+  | core.result.Result.Ok val =>
+    let t ← term.Terms.freeze self.t
+    let (r1, e) ← env.Environment.begin_transaction self.env
+    match r1 with
+    | core.result.Result.Ok val1 =>
+      let im ← parse.IndexMap.begin self.names
+      let im1 ← parse.IndexMap.begin self.levels
+      let im2 ← parse.IndexMap.begin self.exprs
+      let (views, mv) ← parse.views.ModuleViews.begin self.views
+      let (parent, o) ← core.option.Option.replace self.transaction val
+      let p ← term.Terms.checkpoint t
+      let i ←
+        node_memo.NodeMemo.impl.len core.marker.CopyBool
+          Bool.Insts.CoreDefaultDefault self.dependencies
+      let i1 := alloc.vec.Vec.len self.dependency_undo
+      ok (core.result.Result.Ok
+        {
+          owner := val,
+          parent,
+          terms := p,
+          names := val1,
+          dependencies := i,
+          dependency_undo := i1,
+          count := self.count,
+          string_package := self.string_package,
+          views
+        },
+        {
+          self
+            with
+            t,
+            env := e,
+            names := im,
+            levels := im1,
+            exprs := im2,
+            transaction := o,
+            views := mv
+        })
+    | core.result.Result.Err e1 =>
+      ok (core.result.Result.Err e1, { self with t, env := e })
+  | core.result.Result.Err e =>
+    let e1 ← error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+    ok (core.result.Result.Err e1, self)
+
+/-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::checkpoint]:
+    Source: 'src/parse/transaction.rs', lines 495:4-498:5
+    Visibility: public -/
+def parse.transaction.Input.checkpoint
+  (self : parse.Input) :
+  Result ((core.result.Result parse.transaction.Checkpoint (error_ast.Error
+    error.Diagnostic)) × parse.Input)
+  := do
+  let (r, self1) ← parse.Input.flush self
+  match r with
+  | core.result.Result.Ok _ =>
+    let a ← parse.transaction.CHECKPOINTS
+    let o ← parse.transaction.next_checkpoint a
+    parse.transaction.Input.checkpoint_after_flush self1 o
+  | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
+
+/-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::open_module_artifact]:
+    Source: 'src/artifact/mod.rs', lines 198:4-231:5 -/
+def parse.artifact.Input.open_module_artifact
+  (self : parse.Input) (module : parse.artifact.Module)
+  (imports : parse.artifact.ResolvedImports) :
+  Result ((core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error
+    error.Diagnostic)) × parse.Input)
+  := do
+  let r ← parse.transaction.Input.transaction_ready self
+  match r with
+  | core.result.Result.Ok _ =>
+    let b ← parse.views.Input.in_module self
+    if b
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "kernel artifact entry requires no active module")
+      ok (core.result.Result.Err e, self)
+    else
+      let o ← parse.views.Input.native_module_name self module.index
+      let b1 ←
+        core.cmp.PartialEq.ne.trait_default
+          (core.option.Option.Insts.CoreCmpPartialEqOption
+          (core.cmp.PartialEqShared Str.Insts.CoreCmpPartialEqStr)) o (some
+          module.name)
+      if b1
+      then
+        let e ←
+          core.convert.IntoFrom.into
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+            "kernel artifact entry requires its registered module name")
+        ok (core.result.Result.Err e, self)
+      else
+        let b2 ← parse.views.Input.has_unowned_declarations self
+        if b2
+        then
+          let e ←
+            core.convert.IntoFrom.into
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+              "kernel artifact input contains unowned declarations; import a bootstrap section first")
+          ok (core.result.Result.Err e, self)
+        else
+          let (r1, self1) ← parse.transaction.Input.checkpoint self
+          match r1 with
+          | core.result.Result.Ok val =>
+            let (r2, self2) ← parse.transaction.Input.checkpoint self1
+            match r2 with
+            | core.result.Result.Ok checkpoint =>
+              let s := alloc.vec.Vec.deref imports.direct
+              let (r3, self3) ←
+                parse.views.Input.enter_module_view self2 module.index
+                  module.name s module.partial_axioms
+              match r3 with
+              | core.result.Result.Ok _ =>
+                ok (core.result.Result.Ok
+                  {
+                    module := checkpoint,
+                    publication := val,
+                    toolchain := module.toolchain
+                  }, self3)
+              | core.result.Result.Err error1 =>
+                let (r4, self4) ←
+                  parse.artifact.Input.rollback_module_artifact self3
+                    {
+                      module := checkpoint,
+                      publication := val,
+                      toolchain := module.toolchain
+                    }
+                match r4 with
+                | core.result.Result.Ok _ =>
+                  ok (core.result.Result.Err error1, self4)
+                | core.result.Result.Err e =>
+                  ok (core.result.Result.Err e, self4)
+            | core.result.Result.Err error1 =>
+              let (r3, self3) ← parse.transaction.Input.rollback self2 val
+              match r3 with
+              | core.result.Result.Ok _ =>
+                ok (core.result.Result.Err error1, self3)
+              | core.result.Result.Err e =>
+                ok (core.result.Result.Err e, self3)
+          | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
+  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+
+/-- [leap_kernel::parse::artifact::manifest::read]: loop 0:
+    Source: 'src/artifact/manifest.rs', lines 82:4-90:1 -/
+@[rust_loop]
+def parse.artifact.manifest.read_loop
+  (direct : Slice (alloc.sync.Arc parse.artifact.Installed))
+  (reader : parse.artifact.wire.Reader) (i : Std.U32)
+  (a : Array Std.U8 32#usize) (provenance : parse.artifact.manifest.Provenance)
+  (i1 : Std.Usize) (s : Slice Std.U8) (s1 : Slice Std.U8) (i2 : Std.U32)
+  (s2 : Slice Std.U8) (s3 : Slice Std.U8) (s4 : Slice Std.U8)
+  (s5 : Slice Std.U8) (s6 : Slice Std.U8) :
+  Result (_root_.Sum ((core.result.Result parse.artifact.manifest.Provenance
+    (error_ast.Error error.Diagnostic)) × parse.artifact.wire.Reader)
+    (parse.artifact.manifest.Provenance × parse.artifact.wire.Reader))
+  := do
+  let i3 := Slice.len direct
+  if i1 < i3
+  then
+    let a1 ← Slice.index_usize direct i1
+    let «import» ← lift (alloc.sync.Arc.as_ref a1)
+    let (r, reader1) ← parse.artifact.wire.Reader.text reader
+    match r with
+    | core.result.Result.Ok val =>
+      let s7 ← lift (alloc.sync.Arc.as_ref «import».name)
+      let b ←
+        core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr val s7
+      let s8 : _root_.Sum _ (_root_.Sum _ ((core.result.Result
+        parse.artifact.manifest.Provenance (error_ast.Error error.Diagnostic))
+        × _)) ←
+        if b
+        then ok (Sum.inl reader1)
+        else
+          do
+          let (r1, reader2) ← parse.artifact.wire.Reader.bytes reader1 32#usize
+          match r1 with
+          | core.result.Result.Ok val1 =>
+            let s9 ← lift (Array.to_slice «import».hash)
+            let b1 ←
+              core.cmp.impls.PartialEqShared.ne
+                (Slice.Insts.CoreCmpPartialEqSlice core.cmp.PartialEqU8) val1
+                s9
+            if b1
+            then ok (Sum.inl reader2)
+            else
+              let i4 ← lift (Std.Usize.wrapping_add i1 1#usize)
+              ok (Sum.inr (Sum.inl (reader2, i, a, provenance, i4, s, s1, i2,
+                s2, s3, s4, s5, s6)))
+          | core.result.Result.Err e =>
+            ok (Sum.inr (Sum.inr (core.result.Result.Err e, reader2)))
+      let s9 : _root_.Sum ((core.result.Result
+        parse.artifact.manifest.Provenance (error_ast.Error error.Diagnostic))
+        × parse.artifact.wire.Reader) _ ←
+        match s8 with
+        | Sum.inl reader2 =>
+          do
+          let e ←
+            core.convert.IntoFrom.into
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+              "kernel artifact direct import identity or order mismatch")
+          ok (Sum.inl (core.result.Result.Err e, reader2))
+        | Sum.inr s10 =>
+          match s10 with
+          | Sum.inl t => ok (Sum.inr t)
+          | Sum.inr p => ok (Sum.inl p)
+      match s9 with
+      | Sum.inl p => ok (Sum.inl p)
+      | Sum.inr t =>
+        let (r1, i4, a2, p, i5, s10, s11, i6, s12, s13, s14, s15, s16) := t
+        parse.artifact.manifest.read_loop direct r1 i4 a2 p i5 s10 s11 i6 s12
+          s13 s14 s15 s16
+    | core.result.Result.Err e =>
+      ok (Sum.inl (core.result.Result.Err e, reader1))
+  else ok (Sum.inr (provenance, reader))
+partial_fixpoint
+
+/-- [leap_kernel::parse::artifact::manifest::read]:
+    Source: 'src/artifact/manifest.rs', lines 58:0-90:1 -/
+def parse.artifact.manifest.read
+  (reader : parse.artifact.wire.Reader) (module : parse.artifact.Module)
+  (direct : Slice (alloc.sync.Arc parse.artifact.Installed)) :
+  Result ((core.result.Result parse.artifact.manifest.Provenance
+    (error_ast.Error error.Diagnostic)) × parse.artifact.wire.Reader)
+  := do
+  let i := Slice.len parse.artifact.wire.MAGIC
+  let (r, reader1) ← parse.artifact.wire.Reader.bytes reader i
+  match r with
+  | core.result.Result.Ok val =>
+    let b ←
+      core.cmp.impls.PartialEqShared.ne (Slice.Insts.CoreCmpPartialEqSlice
+        core.cmp.PartialEqU8) val parse.artifact.wire.MAGIC
+    if b
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "unrecognized kernel artifact version")
+      ok (core.result.Result.Err e, reader1)
+    else
+      let (r1, reader2) ← parse.artifact.wire.Reader.u32 reader1
+      match r1 with
+      | core.result.Result.Ok val1 =>
+        if val1 != parse.artifact.wire.VERSION
+        then
+          let e ←
+            core.convert.IntoFrom.into
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+              "unrecognized kernel artifact version")
+          ok (core.result.Result.Err e, reader2)
+        else
+          let (r2, reader3) ← parse.artifact.wire.Reader.bytes reader2 32#usize
+          match r2 with
+          | core.result.Result.Ok val2 =>
+            let s ← lift (Array.to_slice module.toolchain)
+            let b1 ←
+              core.cmp.impls.PartialEqShared.ne
+                (Slice.Insts.CoreCmpPartialEqSlice core.cmp.PartialEqU8) val2 s
+            if b1
+            then
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                  (toStr "kernel artifact toolchain mismatch")
+              ok (core.result.Result.Err e, reader3)
+            else
+              let (r3, reader4) ← parse.artifact.wire.Reader.byte reader3
+              match r3 with
+              | core.result.Result.Ok val3 =>
+                let s1 : _root_.Sum (_ × parse.artifact.manifest.Provenance)
+                  ((core.result.Result parse.artifact.manifest.Provenance
+                  (error_ast.Error error.Diagnostic)) × _) ←
+                  match val3 with
+                  | 0#uscalar =>
+                    ok (Sum.inl (reader4,
+                      parse.artifact.manifest.Provenance.Source))
+                  | 1#uscalar =>
+                    ok (Sum.inl (reader4,
+                      parse.artifact.manifest.Provenance.StandIn))
+                  | 2#uscalar =>
+                    ok (Sum.inl (reader4,
+                      parse.artifact.manifest.Provenance.StockBootstrap))
+                  | _ =>
+                    do
+                    let e ←
+                      core.convert.IntoFrom.into
+                        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                        (toStr "invalid kernel artifact provenance")
+                    ok (Sum.inr (core.result.Result.Err e, reader4))
+                match s1 with
+                | Sum.inl p =>
+                  let (reader5, provenance) := p
+                  let (r4, reader6) ← parse.artifact.wire.Reader.text reader5
+                  match r4 with
+                  | core.result.Result.Ok val4 =>
+                    let b2 ←
+                      core.cmp.impls.PartialEqShared.ne
+                        Str.Insts.CoreCmpPartialEqStr val4 module.name
+                    if b2
+                    then
+                      let e ←
+                        core.convert.IntoFrom.into
+                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                          (toStr "kernel artifact module name mismatch")
+                      ok (core.result.Result.Err e, reader6)
+                    else
+                      let (r5, reader7) ←
+                        parse.artifact.wire.Reader.count reader6 36#usize
+                      match r5 with
+                      | core.result.Result.Ok val5 =>
+                        let i1 := Slice.len direct
+                        if val5 != i1
+                        then
+                          let e ←
+                            core.convert.IntoFrom.into
+                              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                              (toStr
+                              "kernel artifact direct import count mismatch")
+                          ok (core.result.Result.Err e, reader7)
+                        else
+                          let s2 : _root_.Sum ((core.result.Result
+                            parse.artifact.manifest.Provenance (error_ast.Error
+                            error.Diagnostic)) × parse.artifact.wire.Reader)
+                            (parse.artifact.manifest.Provenance ×
+                            parse.artifact.wire.Reader) ←
+                            parse.artifact.manifest.read_loop direct reader7
+                              module.index module.toolchain provenance 0#usize
+                              parse.artifact.wire.MAGIC
+                              parse.artifact.wire.MAGIC
+                              parse.artifact.wire.VERSION reader1.remaining
+                              reader2.remaining reader3.remaining
+                              reader5.remaining reader6.remaining
+                          match s2 with
+                          | Sum.inl p1 => ok p1
+                          | Sum.inr p1 =>
+                            let (p2, r6) := p1
+                            ok (core.result.Result.Ok p2, r6)
+                      | core.result.Result.Err e =>
+                        ok (core.result.Result.Err e, reader7)
+                  | core.result.Result.Err e =>
+                    ok (core.result.Result.Err e, reader6)
+                | Sum.inr p => ok p
+              | core.result.Result.Err e =>
+                ok (core.result.Result.Err e, reader4)
+          | core.result.Result.Err e => ok (core.result.Result.Err e, reader3)
+      | core.result.Result.Err e => ok (core.result.Result.Err e, reader2)
+  | core.result.Result.Err e => ok (core.result.Result.Err e, reader1)
+
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::import_hashed_artifact]:
     Source: 'src/artifact/mod.rs', lines 309:4-349:5 -/
 def parse.artifact.Input.import_hashed_artifact
@@ -96957,6 +96906,114 @@ def parse.artifact.Input.import_hashed_artifact
         | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
       | core.result.Result.Err _ => ok (r1, self)
     | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+
+/-- [leap_kernel::parse::artifact::io::{leap_kernel::parse::Input}::import_module_artifact]:
+    Source: 'src/artifact/io.rs', lines 34:4-41:5
+    Visibility: public -/
+def parse.artifact.io.Input.import_module_artifact
+  (self : parse.Input) (module : parse.artifact.Module) (bytes : Slice Std.U8)
+  (expected_hash : Array Std.U8 32#usize) :
+  Result ((core.result.Result parse.artifact.manifest.Provenance
+    (error_ast.Error error.Diagnostic)) × parse.Input)
+  := do
+  parse.artifact.Input.import_hashed_artifact
+    parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher self
+    module bytes expected_hash ()
+
+/-- [leap_kernel::parse::artifact::manifest::{impl core::clone::Clone for leap_kernel::parse::artifact::manifest::Import}::clone]:
+    Source: 'src/artifact/manifest.rs', lines 10:9-10:14
+    Visibility: public -/
+def parse.artifact.manifest.Import.Insts.CoreCloneClone.clone
+  (self : parse.artifact.manifest.Import) :
+  Result parse.artifact.manifest.Import
+  := do
+  ok self
+
+/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::clone::Clone for leap_kernel::parse::artifact::manifest::Import}]
+    Source: 'src/artifact/manifest.rs', lines 10:9-10:14 -/
+@[reducible]
+def parse.artifact.manifest.Import.Insts.CoreCloneClone : core.clone.Clone
+  parse.artifact.manifest.Import := {
+  clone := parse.artifact.manifest.Import.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::marker::Copy for leap_kernel::parse::artifact::manifest::Import}]
+    Source: 'src/artifact/manifest.rs', lines 10:16-10:20 -/
+@[reducible]
+def parse.artifact.manifest.Import.Insts.CoreMarkerCopy : core.marker.Copy
+  parse.artifact.manifest.Import := {
+  cloneInst := parse.artifact.manifest.Import.Insts.CoreCloneClone
+}
+
+/-- [leap_kernel::parse::artifact::manifest::{impl core::clone::Clone for leap_kernel::parse::artifact::manifest::Provenance}::clone]:
+    Source: 'src/artifact/manifest.rs', lines 17:9-17:14
+    Visibility: public -/
+def parse.artifact.manifest.Provenance.Insts.CoreCloneClone.clone
+  (self : parse.artifact.manifest.Provenance) :
+  Result parse.artifact.manifest.Provenance
+  := do
+  ok self
+
+/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::clone::Clone for leap_kernel::parse::artifact::manifest::Provenance}]
+    Source: 'src/artifact/manifest.rs', lines 17:9-17:14 -/
+@[reducible]
+def parse.artifact.manifest.Provenance.Insts.CoreCloneClone : core.clone.Clone
+  parse.artifact.manifest.Provenance := {
+  clone := parse.artifact.manifest.Provenance.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::marker::Copy for leap_kernel::parse::artifact::manifest::Provenance}]
+    Source: 'src/artifact/manifest.rs', lines 17:16-17:20 -/
+@[reducible]
+def parse.artifact.manifest.Provenance.Insts.CoreMarkerCopy : core.marker.Copy
+  parse.artifact.manifest.Provenance := {
+  cloneInst := parse.artifact.manifest.Provenance.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::cmp::PartialEq<leap_kernel::parse::artifact::manifest::Provenance> for leap_kernel::parse::artifact::manifest::Provenance}]
+    Source: 'src/artifact/manifest.rs', lines 17:26-17:35 -/
+@[reducible]
+impl_def parse.artifact.manifest.Provenance.Insts.CoreCmpPartialEqProvenance :
+  core.cmp.PartialEq parse.artifact.manifest.Provenance
+  parse.artifact.manifest.Provenance := {
+  eq := parse.artifact.manifest.Provenance.Insts.CoreCmpPartialEqProvenance.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    parse.artifact.manifest.Provenance.Insts.CoreCmpPartialEqProvenance
+}
+
+/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::cmp::Eq for leap_kernel::parse::artifact::manifest::Provenance}]
+    Source: 'src/artifact/manifest.rs', lines 17:22-17:24 -/
+@[reducible]
+def parse.artifact.manifest.Provenance.Insts.CoreCmpEq : core.cmp.Eq
+  parse.artifact.manifest.Provenance := {
+  partialEqInst :=
+    parse.artifact.manifest.Provenance.Insts.CoreCmpPartialEqProvenance
+}
+
+/-- Trait implementation: [leap_kernel::parse::artifact::manifest::{impl core::marker::StructuralPartialEq for leap_kernel::parse::artifact::manifest::Provenance}]
+    Source: 'src/artifact/manifest.rs', lines 17:26-17:35 -/
+@[reducible]
+def parse.artifact.manifest.Provenance.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq parse.artifact.manifest.Provenance := {
+}
+
+/-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::begin_module_artifact]:
+    Source: 'src/artifact/mod.rs', lines 192:4-196:5
+    Visibility: public -/
+def parse.artifact.Input.begin_module_artifact
+  (self : parse.Input) (module : parse.artifact.Module) :
+  Result ((core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error
+    error.Diagnostic)) × parse.Input)
+  := do
+  let r ← parse.Input.ensure_publishes self
+  match r with
+  | core.result.Result.Ok _ =>
+    let r1 ← parse.artifact.Module.resolve_imports module self
+    match r1 with
+    | core.result.Result.Ok val =>
+      parse.artifact.Input.open_module_artifact self module val
+    | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
 
 /-- [leap_kernel::parse::artifact::wire::{impl core::clone::Clone for leap_kernel::parse::artifact::wire::Row}::clone]:
     Source: 'src/artifact/wire.rs', lines 7:9-7:14
@@ -111644,6 +111701,845 @@ def scope_store.Shape.Insts.CoreMarkerCopy : core.marker.Copy scope_store.Shape
 def small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32 : core.ops.deref.Deref
   small_args.Arguments (Slice Std.U32) := {
   deref := small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::pages::{impl leap_kernel::snapshot::pages::Footprint for leap_kernel::expr_ast::Node}]
+    Source: 'src/snapshot/pages.rs', lines 22:0-33:1 -/
+@[reducible]
+def expr_ast.Node.Insts.Leap_kernelSnapshotPagesFootprint :
+  snapshot.pages.Footprint expr_ast.Node := {
+}
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::expr_ast::Node> for leap_kernel::snapshot::decode::Nodes}::decoded_bytes]:
+    Source: 'src/snapshot/decode.rs', lines 14:12-16:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def snapshot.decode.Nodes.Insts.Leap_kernelStorageDecoderNode.decoded_bytes
+  (page : Slice expr_ast.Node) : Result Std.Usize := do
+  snapshot.pages.decoded_bytes
+    expr_ast.Node.Insts.Leap_kernelSnapshotPagesFootprint page
+
+/-- [leap_kernel::snapshot::decode::NODE_ESC_BIT]
+    Source: 'src/snapshot/decode.rs', lines 46:0-46:45 -/
+@[global_simps, irreducible]
+def snapshot.decode.NODE_ESC_BIT : Result Std.U32 := 1#u32 <<< 31#i32
+
+/-- [leap_kernel::snapshot::decode::words]:
+    Source: 'src/snapshot/decode.rs', lines 43:0-45:1 -/
+def snapshot.decode.words
+  (image : flat.Image) (offset : Std.U32) (len : Std.U32) :
+  Result (Slice Std.U32)
+  := do
+  let s ← flat.Image.u32s image flat.WORDS
+  let i ← lift (UScalar.cast .Usize offset)
+  let i1 ← lift (UScalar.cast .Usize offset)
+  let i2 ← lift (UScalar.cast .Usize len)
+  let i3 ← lift (Std.Usize.wrapping_add i1 i2)
+  core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
+    Std.U32) s { start := i, «end» := i3 }
+
+/-- [leap_kernel::snapshot::decode::bytes]:
+    Source: 'src/snapshot/decode.rs', lines 36:0-42:1 -/
+def snapshot.decode.bytes
+  (image : flat.Image) (lo : Std.U32) (hi : Std.U32) (len : Std.U32) :
+  Result (Slice Std.U8)
+  := do
+  let i ← lift (UScalar.cast .U64 lo)
+  let i1 ← lift (UScalar.cast .U64 hi)
+  let i2 ← lift (Std.UScalar.wrapping_shl_IScalar i1 32#i32)
+  let i3 ← lift (i ||| i2)
+  let r ← Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from i3
+  let offset ←
+    core.result.Result.expect core.num.error.TryFromIntError.Insts.CoreFmtDebug
+      r (toStr "byte offset overflow")
+  let s ← flat.Image.bytes image
+  let i4 ← lift (UScalar.cast .Usize len)
+  let o ← lift (Usize.checked_add offset i4)
+  let i5 ← core.option.Option.expect o (toStr "byte range overflow")
+  core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
+    Std.U8) s { start := offset, «end» := i5 }
+
+/-- [leap_kernel::snapshot::decode::record]:
+    Source: 'src/snapshot/decode.rs', lines 32:0-35:1 -/
+def snapshot.decode.record
+  (image : flat.Image) («section» : Std.Usize) (width : Std.Usize)
+  (i : Std.Usize) :
+  Result (Slice Std.U32)
+  := do
+  let o ← lift (Usize.checked_mul i width)
+  let start ← core.option.Option.expect o (toStr "record offset overflow")
+  let s ← flat.Image.u32s image «section»
+  let i1 ← lift (Std.Usize.wrapping_add start width)
+  core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
+    Std.U32) s { start, «end» := i1 }
+
+/-- [leap_kernel::snapshot::decode::decode_node]:
+    Source: 'src/snapshot/decode.rs', lines 51:0-76:1 -/
+def snapshot.decode.decode_node
+  (image : flat.Image) (i : Std.Usize) : Result expr_ast.Node := do
+  let r ← snapshot.decode.record image flat.NODES 3#usize i
+  let i1 ← Slice.index_usize r 0#usize
+  let i2 ← snapshot.decode.NODE_ESC_BIT
+  let i3 ← lift (i1 &&& i2)
+  let (tag, a, b, c) ←
+    if i3 = 0#u32
+    then
+      do
+      let i4 ← Slice.index_usize r 1#usize
+      let i5 ← Slice.index_usize r 2#usize
+      ok (i1, i4, i5, 0#u32)
+    else
+      do
+      let left_val ← Slice.index_usize r 2#usize
+      if left_val = 0#u32
+      then
+        let i4 ← Slice.index_usize r 1#usize
+        let i5 ← lift (UScalar.cast .Usize i4)
+        let e ← snapshot.decode.record image flat.NODES_ESC 3#usize i5
+        let i6 ← lift (~~~ i2)
+        let i7 ← lift (i1 &&& i6)
+        let i8 ← Slice.index_usize e 0#usize
+        let i9 ← Slice.index_usize e 1#usize
+        let i10 ← Slice.index_usize e 2#usize
+        ok (i7, i8, i9, i10)
+      else
+        let _ ←
+          core.fmt.Arguments.from_str (toStr
+            "invalid escaped base node padding")
+        fail panic
+  match tag with
+  | 0#uscalar => ok (expr_ast.Node.Bound a)
+  | 1#uscalar => ok (expr_ast.Node.Free a)
+  | 2#uscalar => ok (expr_ast.Node.Sort a)
+  | 3#uscalar =>
+    let s ← snapshot.decode.words image b c
+    let ua ← term.universe_args s
+    ok (expr_ast.Node.Const a ua)
+  | 4#uscalar => ok (expr_ast.Node.App a b)
+  | 5#uscalar => ok (expr_ast.Node.Lam a b)
+  | 6#uscalar => ok (expr_ast.Node.Pi a b)
+  | 7#uscalar => ok (expr_ast.Node.Let a b c)
+  | 8#uscalar => ok (expr_ast.Node.Proj a b c)
+  | 9#uscalar =>
+    let s ← snapshot.decode.bytes image a b c
+    let bu ← num_bigint.biguint.BigUint.from_bytes_le s
+    let a1 ← lift (alloc.sync.Arc.new bu)
+    ok (expr_ast.Node.Nat a1)
+  | 10#uscalar =>
+    let s ← snapshot.decode.bytes image a b c
+    let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 s
+    let r1 ← alloc.string.String.from_utf8 v
+    let s1 ←
+      core.result.Result.expect alloc.string.FromUtf8Error.Insts.CoreFmtDebug
+        r1 (toStr "base literal UTF-8")
+    let a1 ← lift (alloc.sync.Arc.new s1)
+    ok (expr_ast.Node.Str a1)
+  | _ => fail panic
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::expr_ast::Node> for leap_kernel::snapshot::decode::Nodes}::decode]:
+    Source: 'src/snapshot/decode.rs', lines 11:12-13:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def snapshot.decode.Nodes.Insts.Leap_kernelStorageDecoderNode.decode
+  (image : flat.Image) (i : Std.Usize) : Result expr_ast.Node := do
+  snapshot.decode.decode_node image i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::expr_ast::Node> for leap_kernel::snapshot::decode::Nodes}]
+    Source: 'src/snapshot/decode.rs', lines 10:8-17:9; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.Nodes.Insts.Leap_kernelStorageDecoderNode : storage.Decoder
+  snapshot.decode.Nodes expr_ast.Node := {
+  decode := snapshot.decode.Nodes.Insts.Leap_kernelStorageDecoderNode.decode
+  decoded_bytes :=
+    snapshot.decode.Nodes.Insts.Leap_kernelStorageDecoderNode.decoded_bytes
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::pages::{impl leap_kernel::snapshot::pages::Footprint for leap_kernel::scope_backend::Meta}]
+    Source: 'src/snapshot/pages.rs', lines 19:0-19:26 -/
+@[reducible]
+def scope_backend.Meta.Insts.Leap_kernelSnapshotPagesFootprint :
+  snapshot.pages.Footprint scope_backend.Meta := {
+}
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::scope_backend::Meta> for leap_kernel::snapshot::decode::Metas}::decoded_bytes]:
+    Source: 'src/snapshot/decode.rs', lines 14:12-16:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def snapshot.decode.Metas.Insts.Leap_kernelStorageDecoderMeta.decoded_bytes
+  (page : Slice scope_backend.Meta) : Result Std.Usize := do
+  snapshot.pages.decoded_bytes
+    scope_backend.Meta.Insts.Leap_kernelSnapshotPagesFootprint page
+
+/-- [leap_kernel::snapshot::decode::META_MASK_BITS]
+    Source: 'src/snapshot/decode.rs', lines 49:0-49:53 -/
+@[global_simps, irreducible]
+def snapshot.decode.META_MASK_BITS : Result Std.U32 := do
+  let i ← 1#u32 <<< 30#i32
+  i - 1#u32
+
+/-- [leap_kernel::snapshot::decode::META_POLY_BIT]
+    Source: 'src/snapshot/decode.rs', lines 48:0-48:46 -/
+@[global_simps, irreducible]
+def snapshot.decode.META_POLY_BIT : Result Std.U32 := 1#u32 <<< 30#i32
+
+/-- [leap_kernel::snapshot::decode::META_ESC_BIT]
+    Source: 'src/snapshot/decode.rs', lines 47:0-47:45 -/
+@[global_simps, irreducible]
+def snapshot.decode.META_ESC_BIT : Result Std.U32 := 1#u32 <<< 31#i32
+
+/-- [leap_kernel::snapshot::decode::decode_meta]:
+    Source: 'src/snapshot/decode.rs', lines 77:0-90:1 -/
+def snapshot.decode.decode_meta
+  (image : flat.Image) (i : Std.Usize) : Result scope_backend.Meta := do
+  let s ← flat.Image.u32s image flat.META
+  let w ← Slice.index_usize s i
+  let i1 ← snapshot.decode.META_ESC_BIT
+  let i2 ← lift (w &&& i1)
+  if i2 = 0#u32
+  then
+    let i3 ← snapshot.decode.META_MASK_BITS
+    let i4 ← lift (w &&& i3)
+    let mask ← lift (UScalar.cast .U64 i4)
+    let i5 ← lift (core.num.U64.leading_zeros mask)
+    let i6 ← lift (Std.U32.wrapping_sub 64#u32 i5)
+    let loose ← lift (UScalar.cast .U64 i6)
+    let i7 ← snapshot.decode.META_POLY_BIT
+    let i8 ← lift (w &&& i7)
+    scope_backend.Meta.new loose mask 0#u32 (i8 != 0#u32)
+  else
+    let i3 ← lift (~~~ i1)
+    let i4 ← lift (w &&& i3)
+    let idx ← lift (UScalar.cast .Usize i4)
+    let o ← lift (Usize.checked_mul idx 3#usize)
+    let start ←
+      core.option.Option.expect o (toStr "meta escape offset overflow")
+    let s1 ← flat.Image.u64s image flat.META_ESC
+    let i5 ← lift (Std.Usize.wrapping_add start 3#usize)
+    let m ←
+      core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
+        Std.U64) s1 { start, «end» := i5 }
+    let i6 ← Slice.index_usize m 2#usize
+    let i7 ← lift (Std.UScalar.wrapping_shr_IScalar i6 33#i32)
+    massert (i7 = 0#u64)
+    let i8 ← Slice.index_usize m 0#usize
+    let i9 ← Slice.index_usize m 1#usize
+    let i10 ← lift (UScalar.cast .U32 i6)
+    let i11 ← lift (Std.UScalar.wrapping_shr_IScalar i6 32#i32)
+    scope_backend.Meta.new i8 i9 i10 (i11 != 0#u64)
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::scope_backend::Meta> for leap_kernel::snapshot::decode::Metas}::decode]:
+    Source: 'src/snapshot/decode.rs', lines 11:12-13:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def snapshot.decode.Metas.Insts.Leap_kernelStorageDecoderMeta.decode
+  (image : flat.Image) (i : Std.Usize) : Result scope_backend.Meta := do
+  snapshot.decode.decode_meta image i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::scope_backend::Meta> for leap_kernel::snapshot::decode::Metas}]
+    Source: 'src/snapshot/decode.rs', lines 10:8-17:9; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.Metas.Insts.Leap_kernelStorageDecoderMeta : storage.Decoder
+  snapshot.decode.Metas scope_backend.Meta := {
+  decode := snapshot.decode.Metas.Insts.Leap_kernelStorageDecoderMeta.decode
+  decoded_bytes :=
+    snapshot.decode.Metas.Insts.Leap_kernelStorageDecoderMeta.decoded_bytes
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::pages::{impl leap_kernel::snapshot::pages::Footprint for leap_kernel::level_ast::Univ}]
+    Source: 'src/snapshot/pages.rs', lines 20:0-20:26 -/
+@[reducible]
+def level_ast.Univ.Insts.Leap_kernelSnapshotPagesFootprint :
+  snapshot.pages.Footprint level_ast.Univ := {
+}
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::level_ast::Univ> for leap_kernel::snapshot::decode::Levels}::decoded_bytes]:
+    Source: 'src/snapshot/decode.rs', lines 14:12-16:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def snapshot.decode.Levels.Insts.Leap_kernelStorageDecoderUniv.decoded_bytes
+  (page : Slice level_ast.Univ) : Result Std.Usize := do
+  snapshot.pages.decoded_bytes
+    level_ast.Univ.Insts.Leap_kernelSnapshotPagesFootprint page
+
+/-- [leap_kernel::snapshot::decode::decode_level]:
+    Source: 'src/snapshot/decode.rs', lines 91:0-101:1 -/
+def snapshot.decode.decode_level
+  (image : flat.Image) (i : Std.Usize) : Result level_ast.Univ := do
+  let r ← snapshot.decode.record image flat.LEVELS 3#usize i
+  let i1 ← Slice.index_usize r 0#usize
+  match i1 with
+  | 0#uscalar => ok level_ast.Univ.Zero
+  | 1#uscalar =>
+    let i2 ← Slice.index_usize r 1#usize
+    ok (level_ast.Univ.Param i2)
+  | 2#uscalar =>
+    let i2 ← Slice.index_usize r 1#usize
+    ok (level_ast.Univ.Succ i2)
+  | 3#uscalar =>
+    let i2 ← Slice.index_usize r 1#usize
+    let i3 ← Slice.index_usize r 2#usize
+    ok (level_ast.Univ.Max i2 i3)
+  | 4#uscalar =>
+    let i2 ← Slice.index_usize r 1#usize
+    let i3 ← Slice.index_usize r 2#usize
+    ok (level_ast.Univ.IMax i2 i3)
+  | _ => fail panic
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::level_ast::Univ> for leap_kernel::snapshot::decode::Levels}::decode]:
+    Source: 'src/snapshot/decode.rs', lines 11:12-13:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def snapshot.decode.Levels.Insts.Leap_kernelStorageDecoderUniv.decode
+  (image : flat.Image) (i : Std.Usize) : Result level_ast.Univ := do
+  snapshot.decode.decode_level image i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::level_ast::Univ> for leap_kernel::snapshot::decode::Levels}]
+    Source: 'src/snapshot/decode.rs', lines 10:8-17:9; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.Levels.Insts.Leap_kernelStorageDecoderUniv :
+  storage.Decoder snapshot.decode.Levels level_ast.Univ := {
+  decode := snapshot.decode.Levels.Insts.Leap_kernelStorageDecoderUniv.decode
+  decoded_bytes :=
+    snapshot.decode.Levels.Insts.Leap_kernelStorageDecoderUniv.decoded_bytes
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::pages::{impl leap_kernel::snapshot::pages::Footprint for (T, u32)}]
+    Source: 'src/snapshot/pages.rs', lines 51:0-55:1 -/
+@[reducible]
+def PairTU32.Insts.Leap_kernelSnapshotPagesFootprint {T : Type _}
+  (FootprintInst : snapshot.pages.Footprint T) : snapshot.pages.Footprint (T ×
+  Std.U32) := {
+}
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(leap_kernel::level_ast::Univ, u32)> for leap_kernel::snapshot::decode::LevelEntries}::decoded_bytes]:
+    Source: 'src/snapshot/decode.rs', lines 14:12-16:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.LevelEntries.Insts.Leap_kernelStorageDecoderPairUnivU32.decoded_bytes
+  (page : Slice (level_ast.Univ × Std.U32)) : Result Std.Usize := do
+  snapshot.pages.decoded_bytes
+    (PairTU32.Insts.Leap_kernelSnapshotPagesFootprint
+    level_ast.Univ.Insts.Leap_kernelSnapshotPagesFootprint) page
+
+/-- [leap_kernel::snapshot::decode::decode_level_entry]:
+    Source: 'src/snapshot/decode.rs', lines 102:0-104:1 -/
+def snapshot.decode.decode_level_entry
+  (image : flat.Image) (i : Std.Usize) :
+  Result (level_ast.Univ × Std.U32)
+  := do
+  let u ← snapshot.decode.decode_level image i
+  let i1 ← lift (UScalar.cast .U32 i)
+  ok (u, i1)
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(leap_kernel::level_ast::Univ, u32)> for leap_kernel::snapshot::decode::LevelEntries}::decode]:
+    Source: 'src/snapshot/decode.rs', lines 11:12-13:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.LevelEntries.Insts.Leap_kernelStorageDecoderPairUnivU32.decode
+  (image : flat.Image) (i : Std.Usize) :
+  Result (level_ast.Univ × Std.U32)
+  := do
+  snapshot.decode.decode_level_entry image i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(leap_kernel::level_ast::Univ, u32)> for leap_kernel::snapshot::decode::LevelEntries}]
+    Source: 'src/snapshot/decode.rs', lines 10:8-17:9; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.LevelEntries.Insts.Leap_kernelStorageDecoderPairUnivU32 :
+  storage.Decoder snapshot.decode.LevelEntries (level_ast.Univ × Std.U32) := {
+  decode :=
+    snapshot.decode.LevelEntries.Insts.Leap_kernelStorageDecoderPairUnivU32.decode
+  decoded_bytes :=
+    snapshot.decode.LevelEntries.Insts.Leap_kernelStorageDecoderPairUnivU32.decoded_bytes
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::pages::{impl leap_kernel::snapshot::pages::Footprint for alloc::sync::Arc<str>}]
+    Source: 'src/snapshot/pages.rs', lines 35:0-39:1 -/
+@[reducible]
+def alloc.sync.ArcStr.Insts.Leap_kernelSnapshotPagesFootprint :
+  snapshot.pages.Footprint (alloc.sync.Arc Str) := {
+}
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<alloc::sync::Arc<str>> for leap_kernel::snapshot::decode::Displays}::decoded_bytes]:
+    Source: 'src/snapshot/decode.rs', lines 14:12-16:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.Displays.Insts.Leap_kernelStorageDecoderArcStr.decoded_bytes
+  (page : Slice (alloc.sync.Arc Str)) : Result Std.Usize := do
+  snapshot.pages.decoded_bytes
+    alloc.sync.ArcStr.Insts.Leap_kernelSnapshotPagesFootprint page
+
+/-- [leap_kernel::snapshot::decode::decode_display]:
+    Source: 'src/snapshot/decode.rs', lines 122:0-127:1 -/
+def snapshot.decode.decode_display
+  (image : flat.Image) (i : Std.Usize) : Result (alloc.sync.Arc Str) := do
+  let r ← snapshot.decode.record image flat.NAMES 8#usize i
+  let i1 ← Slice.index_usize r 5#usize
+  let i2 ← Slice.index_usize r 6#usize
+  let i3 ← Slice.index_usize r 7#usize
+  let s ← snapshot.decode.bytes image i1 i2 i3
+  let r1 ← core.str.converts.from_utf8 s
+  let s1 ←
+    core.result.Result.expect core.str.error.Utf8Error.Insts.CoreFmtDebug r1
+      (toStr "base display UTF-8")
+  core.convert.IntoFrom.into alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str
+    s1
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<alloc::sync::Arc<str>> for leap_kernel::snapshot::decode::Displays}::decode]:
+    Source: 'src/snapshot/decode.rs', lines 11:12-13:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def snapshot.decode.Displays.Insts.Leap_kernelStorageDecoderArcStr.decode
+  (image : flat.Image) (i : Std.Usize) : Result (alloc.sync.Arc Str) := do
+  snapshot.decode.decode_display image i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<alloc::sync::Arc<str>> for leap_kernel::snapshot::decode::Displays}]
+    Source: 'src/snapshot/decode.rs', lines 10:8-17:9; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.Displays.Insts.Leap_kernelStorageDecoderArcStr :
+  storage.Decoder snapshot.decode.Displays (alloc.sync.Arc Str) := {
+  decode :=
+    snapshot.decode.Displays.Insts.Leap_kernelStorageDecoderArcStr.decode
+  decoded_bytes :=
+    snapshot.decode.Displays.Insts.Leap_kernelStorageDecoderArcStr.decoded_bytes
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::pages::{impl leap_kernel::snapshot::pages::Footprint for leap_kernel::env::NameKey}]
+    Source: 'src/snapshot/pages.rs', lines 41:0-49:1 -/
+@[reducible]
+def env.NameKey.Insts.Leap_kernelSnapshotPagesFootprint :
+  snapshot.pages.Footprint env.NameKey := {
+}
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::env::NameKey> for leap_kernel::snapshot::decode::NameKeys}::decoded_bytes]:
+    Source: 'src/snapshot/decode.rs', lines 14:12-16:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.NameKeys.Insts.Leap_kernelStorageDecoderNameKey.decoded_bytes
+  (page : Slice env.NameKey) : Result Std.Usize := do
+  snapshot.pages.decoded_bytes
+    env.NameKey.Insts.Leap_kernelSnapshotPagesFootprint page
+
+/-- [leap_kernel::snapshot::decode::decode_name]:
+    Source: 'src/snapshot/decode.rs', lines 105:0-118:1 -/
+def snapshot.decode.decode_name
+  (image : flat.Image) (i : Std.Usize) : Result env.NameKey := do
+  let r ← snapshot.decode.record image flat.NAMES 8#usize i
+  let i1 ← Slice.index_usize r 0#usize
+  match i1 with
+  | 0#uscalar => ok env.NameKey.Root
+  | 1#uscalar =>
+    let i2 ← Slice.index_usize r 1#usize
+    let i3 ← Slice.index_usize r 2#usize
+    let i4 ← Slice.index_usize r 3#usize
+    let i5 ← Slice.index_usize r 4#usize
+    let s ← snapshot.decode.bytes image i3 i4 i5
+    let r1 ← core.str.converts.from_utf8 s
+    let s1 ←
+      core.result.Result.expect core.str.error.Utf8Error.Insts.CoreFmtDebug r1
+        (toStr "base name UTF-8")
+    let a ←
+      core.convert.IntoFrom.into
+        alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str s1
+    ok (env.NameKey.Str i2 a)
+  | 2#uscalar =>
+    let i2 ← Slice.index_usize r 1#usize
+    let i3 ← Slice.index_usize r 2#usize
+    let i4 ← Slice.index_usize r 3#usize
+    let i5 ← Slice.index_usize r 4#usize
+    let s ← snapshot.decode.bytes image i3 i4 i5
+    let bu ← num_bigint.biguint.BigUint.from_bytes_le s
+    ok (env.NameKey.Num i2 bu)
+  | _ => fail panic
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::env::NameKey> for leap_kernel::snapshot::decode::NameKeys}::decode]:
+    Source: 'src/snapshot/decode.rs', lines 11:12-13:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def snapshot.decode.NameKeys.Insts.Leap_kernelStorageDecoderNameKey.decode
+  (image : flat.Image) (i : Std.Usize) : Result env.NameKey := do
+  snapshot.decode.decode_name image i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<leap_kernel::env::NameKey> for leap_kernel::snapshot::decode::NameKeys}]
+    Source: 'src/snapshot/decode.rs', lines 10:8-17:9; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.NameKeys.Insts.Leap_kernelStorageDecoderNameKey :
+  storage.Decoder snapshot.decode.NameKeys env.NameKey := {
+  decode :=
+    snapshot.decode.NameKeys.Insts.Leap_kernelStorageDecoderNameKey.decode
+  decoded_bytes :=
+    snapshot.decode.NameKeys.Insts.Leap_kernelStorageDecoderNameKey.decoded_bytes
+}
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(alloc::sync::Arc<str>, u32)> for leap_kernel::snapshot::decode::DisplayEntries}::decoded_bytes]:
+    Source: 'src/snapshot/decode.rs', lines 14:12-16:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.DisplayEntries.Insts.Leap_kernelStorageDecoderPairArcStrU32.decoded_bytes
+  (page : Slice ((alloc.sync.Arc Str) × Std.U32)) : Result Std.Usize := do
+  snapshot.pages.decoded_bytes
+    (PairTU32.Insts.Leap_kernelSnapshotPagesFootprint
+    alloc.sync.ArcStr.Insts.Leap_kernelSnapshotPagesFootprint) page
+
+/-- [leap_kernel::snapshot::decode::decode_display_entry]:
+    Source: 'src/snapshot/decode.rs', lines 128:0-130:1 -/
+def snapshot.decode.decode_display_entry
+  (image : flat.Image) (i : Std.Usize) :
+  Result ((alloc.sync.Arc Str) × Std.U32)
+  := do
+  let a ← snapshot.decode.decode_display image i
+  let i1 ← lift (UScalar.cast .U32 i)
+  ok (a, i1)
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(alloc::sync::Arc<str>, u32)> for leap_kernel::snapshot::decode::DisplayEntries}::decode]:
+    Source: 'src/snapshot/decode.rs', lines 11:12-13:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.DisplayEntries.Insts.Leap_kernelStorageDecoderPairArcStrU32.decode
+  (image : flat.Image) (i : Std.Usize) :
+  Result ((alloc.sync.Arc Str) × Std.U32)
+  := do
+  snapshot.decode.decode_display_entry image i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(alloc::sync::Arc<str>, u32)> for leap_kernel::snapshot::decode::DisplayEntries}]
+    Source: 'src/snapshot/decode.rs', lines 10:8-17:9; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.DisplayEntries.Insts.Leap_kernelStorageDecoderPairArcStrU32
+  : storage.Decoder snapshot.decode.DisplayEntries ((alloc.sync.Arc Str) ×
+  Std.U32) := {
+  decode :=
+    snapshot.decode.DisplayEntries.Insts.Leap_kernelStorageDecoderPairArcStrU32.decode
+  decoded_bytes :=
+    snapshot.decode.DisplayEntries.Insts.Leap_kernelStorageDecoderPairArcStrU32.decoded_bytes
+}
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(leap_kernel::env::NameKey, u32)> for leap_kernel::snapshot::decode::NameEntries}::decoded_bytes]:
+    Source: 'src/snapshot/decode.rs', lines 14:12-16:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.NameEntries.Insts.Leap_kernelStorageDecoderPairNameKeyU32.decoded_bytes
+  (page : Slice (env.NameKey × Std.U32)) : Result Std.Usize := do
+  snapshot.pages.decoded_bytes
+    (PairTU32.Insts.Leap_kernelSnapshotPagesFootprint
+    env.NameKey.Insts.Leap_kernelSnapshotPagesFootprint) page
+
+/-- [leap_kernel::snapshot::decode::decode_name_entry]:
+    Source: 'src/snapshot/decode.rs', lines 119:0-121:1 -/
+def snapshot.decode.decode_name_entry
+  (image : flat.Image) (i : Std.Usize) : Result (env.NameKey × Std.U32) := do
+  let nk ← snapshot.decode.decode_name image i
+  let i1 ← lift (UScalar.cast .U32 i)
+  ok (nk, i1)
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(leap_kernel::env::NameKey, u32)> for leap_kernel::snapshot::decode::NameEntries}::decode]:
+    Source: 'src/snapshot/decode.rs', lines 11:12-13:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.NameEntries.Insts.Leap_kernelStorageDecoderPairNameKeyU32.decode
+  (image : flat.Image) (i : Std.Usize) : Result (env.NameKey × Std.U32) := do
+  snapshot.decode.decode_name_entry image i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(leap_kernel::env::NameKey, u32)> for leap_kernel::snapshot::decode::NameEntries}]
+    Source: 'src/snapshot/decode.rs', lines 10:8-17:9; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.NameEntries.Insts.Leap_kernelStorageDecoderPairNameKeyU32 :
+  storage.Decoder snapshot.decode.NameEntries (env.NameKey × Std.U32) := {
+  decode :=
+    snapshot.decode.NameEntries.Insts.Leap_kernelStorageDecoderPairNameKeyU32.decode
+  decoded_bytes :=
+    snapshot.decode.NameEntries.Insts.Leap_kernelStorageDecoderPairNameKeyU32.decoded_bytes
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::pages::{impl leap_kernel::snapshot::pages::Footprint for (u32, alloc::sync::Arc<leap_kernel::env::Decl>)}]
+    Source: 'src/snapshot/pages.rs', lines 57:0-77:1 -/
+@[reducible]
+def PairU32ArcDecl.Insts.Leap_kernelSnapshotPagesFootprint :
+  snapshot.pages.Footprint (Std.U32 × (alloc.sync.Arc env.Decl)) := {
+}
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(u32, alloc::sync::Arc<leap_kernel::env::Decl>)> for leap_kernel::snapshot::decode::DeclEntries}::decoded_bytes]:
+    Source: 'src/snapshot/decode.rs', lines 14:12-16:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl.decoded_bytes
+  (page : Slice (Std.U32 × (alloc.sync.Arc env.Decl))) : Result Std.Usize := do
+  snapshot.pages.decoded_bytes
+    PairU32ArcDecl.Insts.Leap_kernelSnapshotPagesFootprint page
+
+/-- [leap_kernel::snapshot::decode::decode_decl_entry::{impl core::ops::function::FnMut<(u128, &'_0 u32), u128> for leap_kernel::snapshot::decode::decode_decl_entry::{closure}<'_0>}::call_mut]:
+    Source: 'src/snapshot/decode.rs', lines 199:59-199:86 -/
+def
+  snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnMutPairU128Shared0U32U128.call_mut
+  (c : snapshot.decode.decode_decl_entry.closure)
+  (tupled_args : (Std.U128 × Std.U32)) :
+  Result (Std.U128 × snapshot.decode.decode_decl_entry.closure)
+  := do
+  let (f, w) := tupled_args
+  let i ← lift (Std.UScalar.wrapping_shl_IScalar f 32#i32)
+  let i1 ← lift (UScalar.cast .U128 w)
+  let i2 ← lift (i ||| i1)
+  ok (i2, ())
+
+/-- [leap_kernel::snapshot::decode::decode_decl_entry::{impl core::ops::function::FnOnce<(u128, &'_0 u32), u128> for leap_kernel::snapshot::decode::decode_decl_entry::{closure}<'_0>}::call_once]:
+    Source: 'src/snapshot/decode.rs', lines 199:59-199:86 -/
+def
+  snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnOncePairU128Shared0U32U128.call_once
+  (c : snapshot.decode.decode_decl_entry.closure) (p : (Std.U128 × Std.U32)) :
+  Result Std.U128
+  := do
+  let (i, _) ←
+    snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnMutPairU128Shared0U32U128.call_mut
+      () p
+  ok i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::decode_decl_entry::{impl core::ops::function::FnOnce<(u128, &'_0 u32), u128> for leap_kernel::snapshot::decode::decode_decl_entry::{closure}<'_0>}]
+    Source: 'src/snapshot/decode.rs', lines 199:59-199:86 -/
+@[reducible]
+def
+  snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnOncePairU128Shared0U32U128
+  : core.ops.function.FnOnce snapshot.decode.decode_decl_entry.closure
+  (Std.U128 × Std.U32) Std.U128 := {
+  call_once :=
+    snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnOncePairU128Shared0U32U128.call_once
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::decode_decl_entry::{impl core::ops::function::FnMut<(u128, &'_0 u32), u128> for leap_kernel::snapshot::decode::decode_decl_entry::{closure}<'_0>}]
+    Source: 'src/snapshot/decode.rs', lines 199:59-199:86 -/
+@[reducible]
+def
+  snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnMutPairU128Shared0U32U128
+  : core.ops.function.FnMut snapshot.decode.decode_decl_entry.closure (Std.U128
+  × Std.U32) Std.U128 := {
+  FnOnceInst :=
+    snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnOncePairU128Shared0U32U128
+  call_mut :=
+    snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnMutPairU128Shared0U32U128.call_mut
+}
+
+/-- [leap_kernel::snapshot::decode::decode_decl_entry]: loop 0:
+    Source: 'src/snapshot/decode.rs', lines 164:12-176:13 -/
+@[rust_loop]
+def snapshot.decode.decode_decl_entry_loop
+  (iter : core.slice.iter.ChunksExact Std.U32) (image : flat.Image)
+  (i : Std.Usize) (r : Slice Std.U32) (p : Slice Std.U32)
+  (rules : alloc.vec.Vec env.Rule) (s : Slice Std.U32) (s1 : Str)
+  (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U32) (i4 : Std.U32) (i5 : Std.U32)
+  (i6 : Std.U32) (i7 : Std.U32) (i8 : Std.Usize) :
+  Result (alloc.vec.Vec env.Rule)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorChunksExact.next iter
+  match o with
+  | none => ok rules
+  | some rule =>
+    let i9 ← Slice.index_usize rule 0#usize
+    let i10 ← Slice.index_usize rule 1#usize
+    let i11 ← lift (UScalar.cast .Usize i10)
+    let i12 ← Slice.index_usize rule 2#usize
+    let rules1 ←
+      alloc.vec.Vec.push rules ({ ctor := i9, nfields := i11, rhs := i12 } :
+        env.Rule)
+    snapshot.decode.decode_decl_entry_loop iter1 image i r p rules1 s s1 i1 i2
+      i3 i4 i5 i6 i7 i8
+partial_fixpoint
+
+/-- [leap_kernel::snapshot::decode::decode_decl_entry]:
+    Source: 'src/snapshot/decode.rs', lines 131:0-226:1 -/
+def snapshot.decode.decode_decl_entry
+  (image : flat.Image) (i : Std.Usize) :
+  Result (Std.U32 × (alloc.sync.Arc env.Decl))
+  := do
+  let r ← snapshot.decode.record image flat.DECLS 8#usize i
+  let i1 ← Slice.index_usize r 6#usize
+  let i2 ← Slice.index_usize r 7#usize
+  let p ← snapshot.decode.words image i1 i2
+  let i3 ← Slice.index_usize r 4#usize
+  let kind ←
+    match i3 with
+    | 0#uscalar => ok env.Kind.Axiom
+    | 1#uscalar =>
+      do
+      let i4 ← Slice.index_usize p 0#usize
+      let i5 ← Slice.index_usize p 1#usize
+      match i5 with
+      | 0#uscalar => ok (env.Kind.Definition i4 env.Hints.Opaque)
+      | 1#uscalar => ok (env.Kind.Definition i4 env.Hints.Abbrev)
+      | 2#uscalar =>
+        let i6 ← Slice.index_usize p 2#usize
+        ok (env.Kind.Definition i4 (env.Hints.Regular i6))
+      | _ => fail panic
+    | 2#uscalar => ok env.Kind.Opaque
+    | 3#uscalar =>
+      do
+      let i4 ← Slice.index_usize p 0#usize
+      let i5 ← lift (UScalar.cast .Usize i4)
+      let i6 ← Slice.index_usize p 1#usize
+      let i7 ← lift (UScalar.cast .Usize i6)
+      let i8 ← Slice.index_usize p 2#usize
+      let i9 ← Slice.index_usize p 7#usize
+      let i10 ← Slice.index_usize p 8#usize
+      let i11 ← lift (UScalar.cast .Usize i10)
+      let i12 ← Slice.index_usize p 3#usize
+      let i13 ← Slice.index_usize p 4#usize
+      let s ← snapshot.decode.words image i12 i13
+      let v ← alloc.slice.Slice.to_vec core.clone.CloneU32 s
+      let i14 ← Slice.index_usize p 5#usize
+      let i15 ← Slice.index_usize p 6#usize
+      let s1 ← snapshot.decode.words image i14 i15
+      let v1 ← alloc.slice.Slice.to_vec core.clone.CloneU32 s1
+      let i16 ← Slice.index_usize p 9#usize
+      let i17 ← Slice.index_usize p 10#usize
+      ok (env.Kind.Inductive i5 i7 v (i8 != 0#u32) (i9 != 0#u32) i11 v1 i16
+        i17)
+    | 4#uscalar =>
+      do
+      let i4 ← Slice.index_usize p 0#usize
+      let i5 ← Slice.index_usize p 1#usize
+      let i6 ← lift (UScalar.cast .Usize i5)
+      let i7 ← Slice.index_usize p 2#usize
+      let i8 ← lift (UScalar.cast .Usize i7)
+      ok (env.Kind.Constructor i4 i6 i8)
+    | 5#uscalar =>
+      do
+      let i4 ← Slice.index_usize p 7#usize
+      let i5 ← lift (UScalar.cast .Usize i4)
+      let rules := alloc.vec.Vec.with_capacity env.Rule i5
+      let i6 ← Slice.index_usize p 6#usize
+      let o ← lift (U32.checked_mul i4 3#u32)
+      let i7 ← core.option.Option.expect o (toStr "rule count overflow")
+      let s ← snapshot.decode.words image i6 i7
+      let iter ← core.slice.Slice.chunks_exact s 3#usize
+      let rules1 ←
+        snapshot.decode.decode_decl_entry_loop iter image i r p rules s (toStr
+          "rule count overflow") i4 i6 i4 i3 i3 i1 i2 flat.DECLS
+      let i8 ← Slice.index_usize p 0#usize
+      let i9 ← lift (UScalar.cast .Usize i8)
+      let i10 ← Slice.index_usize p 1#usize
+      let i11 ← lift (UScalar.cast .Usize i10)
+      let i12 ← Slice.index_usize p 2#usize
+      let i13 ← lift (UScalar.cast .Usize i12)
+      let i14 ← Slice.index_usize p 3#usize
+      let i15 ← lift (UScalar.cast .Usize i14)
+      let i16 ← Slice.index_usize p 4#usize
+      let i17 ← Slice.index_usize p 5#usize
+      ok (env.Kind.Recursor i9 i11 i13 i15 rules1 (i16 != 0#u32) i17)
+    | 6#uscalar =>
+      do
+      let i4 ← Slice.index_usize p 0#usize
+      let i5 ← Slice.index_usize p 1#usize
+      let i6 ← Slice.index_usize p 2#usize
+      let s ← snapshot.decode.bytes image i4 i5 i6
+      let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 s
+      let r1 ← alloc.string.String.from_utf8 v
+      let s1 ←
+        core.result.Result.expect alloc.string.FromUtf8Error.Insts.CoreFmtDebug
+          r1 (toStr "base quotient UTF-8")
+      ok (env.Kind.Quot s1)
+    | _ => fail panic
+  let «prefix» ←
+    match i3 with
+    | 0#uscalar => ok 0#usize
+    | 2#uscalar => ok 0#usize
+    | 1#uscalar => ok 3#usize
+    | 4#uscalar => ok 3#usize
+    | 6#uscalar => ok 3#usize
+    | 3#uscalar => ok 11#usize
+    | 5#uscalar => ok 8#usize
+    | _ => fail panic
+  let identity ←
+    core.slice.index.Slice.index
+      (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U32) p
+      { start := «prefix» }
+  let i4 ← Slice.index_usize identity 0#usize
+  let identity1 ←
+    match i4 with
+    | 0#uscalar => ok none
+    | 1#uscalar =>
+      do
+      let i5 ← Slice.index_usize identity 1#usize
+      let a ←
+        lift (alloc.sync.Arc.new (env.Identity.Body i5 (decide (i4 = 2#u32))))
+      ok (some a)
+    | 2#uscalar =>
+      do
+      let i5 ← Slice.index_usize identity 1#usize
+      let a ←
+        lift (alloc.sync.Arc.new (env.Identity.Body i5 (decide (i4 = 2#u32))))
+      ok (some a)
+    | 5#uscalar =>
+      do
+      let s ←
+        core.slice.index.Slice.index
+          (core.slice.index.SliceIndexRangeUsizeSlice Std.U32) identity
+          { start := 1#usize, «end» := 5#usize }
+      let i5 ← core.slice.Slice.iter s
+      let i6 ←
+        core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold
+          snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnMutPairU128Shared0U32U128
+          i5 0#u128 ()
+      let a ← lift (alloc.sync.Arc.new (env.Identity.Theorem i6))
+      ok (some a)
+    | 3#uscalar =>
+      do
+      let i5 ← Slice.index_usize identity 1#usize
+      let i6 ← lift (UScalar.cast .Usize i5)
+      let i7 ← Slice.index_usize identity 2#usize
+      let i8 ← lift (UScalar.cast .Usize i7)
+      let i9 ← Slice.index_usize identity 3#usize
+      let i10 ← lift (UScalar.cast .Usize i9)
+      let i11 ← Slice.index_usize identity 4#usize
+      let i12 ← Slice.index_usize identity 5#usize
+      let i13 ← Slice.index_usize identity 6#usize
+      let i14 ← Slice.index_usize identity 7#usize
+      let s ← snapshot.decode.words image i13 i14
+      let v ← alloc.slice.Slice.to_vec core.clone.CloneU32 s
+      let i15 ← Slice.index_usize identity 8#usize
+      let i16 ← Slice.index_usize identity 9#usize
+      let s1 ← snapshot.decode.words image i15 i16
+      let v1 ← alloc.slice.Slice.to_vec core.clone.CloneU32 s1
+      let i17 ← Slice.index_usize identity 10#usize
+      let a ←
+        lift (alloc.sync.Arc.new (env.Identity.Inductive i6 i8 v v1 i10 (i11 !=
+          0#u32) (i12 != 0#u32) (i17 != 0#u32)))
+      ok (some a)
+    | 4#uscalar =>
+      do
+      let i5 ← Slice.index_usize identity 1#usize
+      let i6 ← Slice.index_usize identity 2#usize
+      let i7 ← lift (UScalar.cast .Usize i6)
+      let i8 ← Slice.index_usize identity 3#usize
+      let i9 ← lift (UScalar.cast .Usize i8)
+      let i10 ← Slice.index_usize identity 4#usize
+      let a ←
+        lift (alloc.sync.Arc.new (env.Identity.Constructor i5 i7 i9 (i10 !=
+          0#u32)))
+      ok (some a)
+    | _ => fail panic
+  let i5 ← Slice.index_usize r 5#usize
+  let i6 ← lift (~~~ 3#u32)
+  let i7 ← lift (i5 &&& i6)
+  massert (i7 = 0#u32)
+  let i8 ← Slice.index_usize r 0#usize
+  let i9 ← Slice.index_usize r 1#usize
+  let i10 ← Slice.index_usize r 2#usize
+  let s ← snapshot.decode.words image i9 i10
+  let v ← alloc.slice.Slice.to_vec core.clone.CloneU32 s
+  let i11 ← Slice.index_usize r 3#usize
+  let i12 ← lift (i5 &&& 1#u32)
+  let i13 ← lift (i5 &&& 2#u32)
+  let a ←
+    lift (alloc.sync.Arc.new
+      ({
+         «name» := i8,
+         params := v,
+         ty := i11,
+         kind,
+         unsafe_ := (i12 != 0#u32),
+         «partial» := (i13 != 0#u32),
+         identity := identity1
+       } : env.Decl))
+  ok (i8, a)
+
+/-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(u32, alloc::sync::Arc<leap_kernel::env::Decl>)> for leap_kernel::snapshot::decode::DeclEntries}::decode]:
+    Source: 'src/snapshot/decode.rs', lines 11:12-13:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+def
+  snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl.decode
+  (image : flat.Image) (i : Std.Usize) :
+  Result (Std.U32 × (alloc.sync.Arc env.Decl))
+  := do
+  snapshot.decode.decode_decl_entry image i
+
+/-- Trait implementation: [leap_kernel::snapshot::decode::{impl leap_kernel::storage::Decoder<(u32, alloc::sync::Arc<leap_kernel::env::Decl>)> for leap_kernel::snapshot::decode::DeclEntries}]
+    Source: 'src/snapshot/decode.rs', lines 10:8-17:9; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl :
+  storage.Decoder snapshot.decode.DeclEntries (Std.U32 × (alloc.sync.Arc
+  env.Decl)) := {
+  decode :=
+    snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl.decode
+  decoded_bytes :=
+    snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl.decoded_bytes
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::{impl core::ops::drop::Drop for leap_kernel::snapshot::Staged<'_0>}]
+    Source: 'src/snapshot.rs', lines 139:0-145:1 -/
+@[reducible]
+def snapshot.Staged.Insts.CoreOpsDropDrop : core.ops.drop.Drop snapshot.Staged
+  := {
+  drop := snapshot.Staged.Insts.CoreOpsDropDrop.drop
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Base<T>}]
