@@ -162,6 +162,152 @@ def {label} : host_impl% signature sourceCall for {source} := by
 """.rstrip())
 
 
+def counted_worker_loop(label, source, args, changing):
+    """Both loops visit each usize position below the fixed upper bound."""
+    inputs = " ".join(args)
+    carried = " ".join(changing)
+    print(f"""
+def {label} (checkOne : host_impl% signature sourceCall for parse.check_one) :
+    host_impl% signature sourceCall for {source} := by
+  intro {inputs}
+  generalize he : stop.val - pos.val = remaining
+  induction remaining using Nat.strongRecOn generalizing pos {carried} with
+  | ind remaining ih =>
+    rw [{source}]
+    split
+    · rename_i hlt
+      change pos.val < stop.val at hlt
+      have inc := Leap.Refinement.Models.usize_wrapping_succ_val pos hlt (by scalar_tac)
+      have lt : stop.val - (pos.wrapping_add 1#usize).val < remaining := by omega
+      have recur := fun {carried} =>
+        ih _ lt {carried} (pos.wrapping_add 1#usize) rfl
+      simp only [lift, bind_ok]
+      derive_host_body [parse.check_one := checkOne, {source} := recur]
+    · exact .lift _
+""".rstrip())
+
+
+def worker_round(bodies):
+    loop = "parse.worker_loop_loop"
+    _, body = bodies[loop].split(":= do\n", 1)
+    body = body.removesuffix("\npartial_fixpoint")
+    call = r"parse\.worker_loop_loop RangesInst jobs order (\w+) (\w+) env1 (\w+)\s+base (\{[^}]+\}) (\w+)"
+    body, hits = re.subn(call, r"ok (Sum.inr (\1, \2, \3, \4, \5))", body)
+    if hits != 1:
+        raise ValueError(f"{loop}: expected one tail call")
+    body, outs = re.subn(r"ok (\(terms1?, store1?, [^\n]+\))", r"ok (Sum.inl \1)", body)
+    if outs != 2:
+        raise ValueError(f"{loop}: expected two exits")
+    print("""
+abbrev Coverage := alloc.vec.Vec (Usize × Usize)
+abbrev RangeState (R : Type) := R × term.Terms × nbe.Store × parse.Progress × Coverage
+abbrev RangeResult (R : Type) := term.Terms × nbe.Store ×
+  core.result.Result Unit (Usize × error_ast.Error error.Diagnostic) × R × parse.Progress × Coverage
+
+def rangeRound {R : Type} (RangesInst : parse.Ranges R) (jobs : Slice parse.Job)
+    (order : Slice Usize) (env1 : env.Environment) (base : Usize × Usize) (state : RangeState R) :
+    Result (Sum (RangeResult R) (RangeState R)) := do
+  let (ranges, terms, store, progress, covered) := state""")
+    print(body)
+    print("""
+theorem rangeRound_returns {R : Type} (inst : parse.Ranges R) (jobs : Slice parse.Job)
+    (order : Slice Usize) (env : env.Environment) (base : Usize × Usize) :
+    ∀ ranges terms store progress covered out,
+      parse.worker_loop_loop inst jobs order ranges terms env store base progress covered = ok out →
+      repeatSource (rangeRound inst jobs order env base) (ranges, terms, store, progress, covered) = ok out := by
+  partial_induct parse.worker_loop_loop
+  intro loop ih ranges terms store progress covered out h
+  obtain ⟨⟨range, next⟩, got, h⟩ := bind_eq_ok h
+  rw [repeatSource, rangeRound]
+  simp only [uncurry_apply_pair, got, bind_ok]
+  cases range with
+  | none => simpa only [uncurry_apply_pair, bind_ok] using h
+  | some pair =>
+    obtain ⟨lo, hi⟩ := pair
+    obtain ⟨idx, index, h⟩ := bind_eq_ok h
+    obtain ⟨⟨⟨t, st, verdict⟩, cov, budget⟩, run, h⟩ := bind_eq_ok h
+    obtain ⟨b, check, h⟩ := bind_eq_ok h
+    simp only [index, run, check, bind_ok, uncurry_apply_pair]
+    cases b with
+    | true => simpa only [↓reduceIte, bind_ok] using h
+    | false => simpa only [Bool.false_eq_true, ↓reduceIte, bind_ok] using ih _ _ _ _ _ _ h
+
+theorem rangeRound_recovers {R : Type} (inst : parse.Ranges R) (jobs : Slice parse.Job)
+    (order : Slice Usize) (env : env.Environment) (base : Usize × Usize) :
+    ∀ (state : RangeState R) out,
+      repeatSource (rangeRound inst jobs order env base) state = ok out →
+      parse.worker_loop_loop inst jobs order state.1 state.2.1 env state.2.2.1 base
+        state.2.2.2.1 state.2.2.2.2 = ok out := by
+  partial_induct repeatSource
+  intro loop ih state out h
+  obtain ⟨ranges, terms, store, progress, covered⟩ := state
+  obtain ⟨action, taken, h⟩ := bind_eq_ok h
+  unfold rangeRound at taken
+  obtain ⟨⟨range, next⟩, got, taken⟩ := bind_eq_ok taken
+  rw [parse.worker_loop_loop]
+  simp only [got, bind_ok, uncurry_apply_pair]
+  cases range with
+  | none => cases Result.ok_injective taken; exact h
+  | some pair =>
+    obtain ⟨lo, hi⟩ := pair
+    obtain ⟨idx, index, taken⟩ := bind_eq_ok taken
+    obtain ⟨⟨⟨t, st, verdict⟩, cov, budget⟩, run, taken⟩ := bind_eq_ok taken
+    obtain ⟨b, check, taken⟩ := bind_eq_ok taken
+    simp only [index, run, check, bind_ok, uncurry_apply_pair]
+    cases b with
+    | true => cases Result.ok_injective taken; exact h
+    | false =>
+      cases Result.ok_injective taken
+      exact ih _ _ h
+""".rstrip())
+
+    print("""
+def rangeLoopBody {R : Type} (inst : parse.Ranges R)
+    (round : host_impl% signature sourceCall for (rangeRound inst)) :
+    host_impl% signature sourceCall for (parse.worker_loop_loop inst) := by
+  intro jobs order ranges terms env store base progress covered
+  let body := round jobs order env base
+  let state : RangeState R := (ranges, terms, store, progress, covered)
+  let core := repeatCore (fun st => (body st).core) state
+  have fact := repeat_factors (fun st => (body st).factors) state
+  refine ⟨core, ⟨fun out h => fact.replay out (rangeRound_returns inst jobs order env base _ _ _ _ _ _ h), ?_⟩⟩
+  intro q out rest h
+  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
+  exact ⟨used, consumed, fun m => rangeRound_recovers inst jobs order env base state out (recover m)⟩
+""".rstrip())
+    for i, inst in enumerate(concrete_arguments(bodies, "parse.worker_entry")):
+        name = inst.split(".")[1]
+        if name not in ("Shared", "Cursor"):
+            raise ValueError(f"unhandled worker range dictionary {inst}")
+        rules = ["parse.check_positions := positionsBody (positionsLoop checkOne)"]
+        if name == "Shared":
+            rules.append(f"{inst}.next_range := fun s => "
+                         "(⟨(nextRange s).core, nextRange_factors s⟩ : Implementation sourceCall _)")
+        print(f"""
+def {name.lower()}Round (checkOne : host_impl% signature sourceCall for parse.check_one) :
+    host_impl% signature sourceCall for (rangeRound {inst}) := by
+  intro jobs order env base state
+  obtain ⟨ranges, t, store, progress, covered⟩ := state
+  unfold rangeRound
+  dsimp only [uncurry_apply_pair, {inst}]
+  derive_host_body [{", ".join(rules)}]
+""".rstrip())
+        impl = f"rangeLoopBody {inst} ({name.lower()}Round checkOne)"
+        callbacks = callback_instances("parse.catch_worker", "parse.worker_entry", bodies["parse.worker_entry"], bodies)
+        dictionary = callbacks[i][1].removeprefix("(").split()[0]
+        for src, label, parent in [("parse.worker_loop", "WorkerLoop", "parse.worker_loop_loop"),
+                                  ("parse.worker_run", "WorkerRun", "parse.worker_loop"),
+                                  (dictionary + ".call_once", "CatchClosure", "parse.worker_run")]:
+            label = name.lower() + label
+            print(f"""
+def {label} (checkOne : host_impl% signature sourceCall for parse.check_one) :
+    host_impl% signature sourceCall for ({src} {inst}) := by
+  intros; unfold {src}
+  derive_host_body [{parent} := {impl}]
+""".rstrip())
+            impl = label + " checkOne"
+
+
 def main():
     check_inputs()
     bodies = declarations()
@@ -202,12 +348,13 @@ def main():
 module
 
 public import Kernel
-public import LeapRefinement.Host.Recorded
+public import LeapRefinement.Host.Repeat
+public import LeapRefinement.Models.Host
 public meta import LeapRefinement.Host.Derive
 
 @[expose] public section
 noncomputable section
-open Aeneas Aeneas.Std Result Kernel
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 namespace Leap.Host.Generated
 
 structure Instruction where
@@ -356,6 +503,35 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
                          ("batchReceives", "parse.Input.settle_batch_loop")]:
         tag, = [t for t, target, c in sites if c == source and target == "parse.checkers.Handle.wait"]
         receive_loop(name, source, tag)
+
+    counted_worker_loop("positionsLoop", "parse.check_positions_loop",
+                        "jobs order t env store covered base budget stop pos".split(),
+                        "t store covered budget".split())
+    counted_worker_loop("recheckLoop", "parse.recheck_run_loop",
+                        "state t store batch stop base progress pos".split(),
+                        "t store batch progress".split())
+    pointwise_body("recheckRun", "parse.recheck_run", [
+        ("parse.recheck_run_loop", "loop"),
+    ])
+    [(kind, recheck_inst)] = callback_instances("parse.catch_worker", "parse.Input.recheck",
+                                                bodies["parse.Input.recheck"], bodies)
+    if kind != "catch":
+        raise ValueError("unexpected recheck callback")
+    pointwise_body("recheckCatchClosure", recheck_inst + ".call_once", [
+        ("parse.recheck_run", "recheck"),
+    ])
+    pointwise_body("checkDeclarationBody", "check.check_declaration", [
+        ("check.check_declaration_loop", "attempts"),
+    ])
+    pointwise_body("validatedBody", "parse.check_validated", [
+        ("parse.validate_worker_signature", "validate"), ("check.check_declaration", "declaration"),
+    ])
+    pointwise_body("checkJobBody", "parse.check_job", [("parse.check_validated", "validated")])
+    pointwise_body("checkOneBody", "parse.check_one", [("parse.check_job", "job")])
+    pointwise_body("positionsBody", "parse.check_positions", [
+        ("parse.check_positions_loop", "positions"),
+    ])
+    worker_round(bodies)
 
     for target, leaf in [("parse.Input.recheck", "recheckBody"), ("parse.worker_entry", "workerBody")]:
         tag, = [t for t, seam, c in sites if c == target and seam == "parse.catch_worker"]
