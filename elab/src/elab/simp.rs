@@ -762,7 +762,10 @@ impl<C: Core> Elab<C> {
                     let tag = self.m.n(tag);
                     let m = caught.message().clone();
                     let message = crate::md!["Tactic `simp` failed with a nested error:\n", MsgData::Captured(m)];
-                    self.throw_msg(MsgData::Tagged(tag, Box::new(message)))
+                    // `throwNestedTacticEx`: the nested limit's kind tags the message, which keeps the exception a
+                    // runtime one (`Exception.isRuntime` strips nested tags).
+                    let nested = self.msg(MsgData::Tagged(tag, Box::new(message)));
+                    Err(crate::meta::Runtime::limit(caught.kind(), nested).raise())
                 }
             },
             r => r,
