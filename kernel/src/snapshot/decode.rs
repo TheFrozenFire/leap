@@ -88,7 +88,7 @@ pub(super) fn decode_meta(image: &Image, i: usize) -> Meta {
         Meta::new(m[0], m[1], m[2] as u32, m[2] >> 32 != 0)
     }
 }
-fn decode_level(image: &Image, i: usize) -> Univ {
+pub(super) fn decode_level(image: &Image, i: usize) -> Univ {
     let r = record(image, LEVELS, 3, i);
     match r[0] {
         0 => Univ::Zero,
@@ -99,10 +99,10 @@ fn decode_level(image: &Image, i: usize) -> Univ {
         _ => panic!("invalid base level tag"),
     }
 }
-fn decode_level_entry(image: &Image, i: usize) -> (Univ, u32) {
+pub(super) fn decode_level_entry(image: &Image, i: usize) -> (Univ, u32) {
     (decode_level(image, i), i as u32)
 }
-fn decode_name(image: &Image, i: usize) -> NameKey {
+pub(super) fn decode_name(image: &Image, i: usize) -> NameKey {
     let r = record(image, NAMES, 8, i);
     match r[0] {
         0 => NameKey::Root,
@@ -116,19 +116,19 @@ fn decode_name(image: &Image, i: usize) -> NameKey {
         _ => panic!("invalid base name tag"),
     }
 }
-fn decode_name_entry(image: &Image, i: usize) -> (NameKey, u32) {
+pub(super) fn decode_name_entry(image: &Image, i: usize) -> (NameKey, u32) {
     (decode_name(image, i), i as u32)
 }
-fn decode_display(image: &Image, i: usize) -> Arc<str> {
+pub(super) fn decode_display(image: &Image, i: usize) -> Arc<str> {
     let r = record(image, NAMES, 8, i);
     std::str::from_utf8(bytes(image, r[5], r[6], r[7]))
         .expect("base display UTF-8")
         .into()
 }
-fn decode_display_entry(image: &Image, i: usize) -> (Arc<str>, u32) {
+pub(super) fn decode_display_entry(image: &Image, i: usize) -> (Arc<str>, u32) {
     (decode_display(image, i), i as u32)
 }
-fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
+pub(super) fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
     let r = record(image, DECLS, 8, i);
     let p = words(image, r[6], r[7]);
     let kind = match r[4] {
