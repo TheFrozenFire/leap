@@ -265,4 +265,41 @@ theorem phase_selected {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Ch
   · exact .inl hGl
   · exact .inr hGl
 
+/-- A stage's fresh checker over the store `package_store` selected from the previous checker's store,
+at grown terms: its engine satisfies `Inv` and `OuterOK` in a world extending the previous checker's. -/
+theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker} {G : Ghost} {Δ : Ctx}
+    {t' : term.Terms} {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp taken : parse.Input}
+    {params : alloc.vec.Vec U32} {unsafe_ : Bool}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
+    (hE' : EnvOK t' ev' ctx' rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
+    (hxN : ArenaExtends ck.en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends ck.en.t.u.levels t'.u.levels)
+    (hnames : ArenaExtends ck.en.env.names ev'.names)
+    (hkn : nbe.Known.new ev' ctx' = ok ck.en.known) (hKO : KnownOK ev' ctx' ck.en.known)
+    (hauth : ∀ n, NativeMatch ck.en.t ck.en.env ck.en.context n → NativeMatch t' ev' ctx' n)
+    (hck : inp.checks = ck.en.s) (hsel : parse.Input.package_store inp ctx' = ok (s', taken))
+    (native : NativeOK (engineWorld ck2.en) ⟨s', ev'⟩)
+    (nativeOld : synthetic.Context.impl.known ctx' = ok ck.en.s.verdict_known →
+      NativeOK (engineWorld ck2.en) ⟨ck.en.s, ev'⟩)
+    (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
+    (h : check.Checker.with_safety t' ev' ctx' s' params unsafe_ = ok ck2) :
+    ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
+      WorldExtends (engineWorld ck.en) (engineWorld ck2.en) ∧ StoreInv (engineWorld ck2.en) G' ck2.en.s ev' ∧
+      ck2.en.t = t' ∧ ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = ck.en.known ∧
+      ck2.en.locals.val = [] ∧ ck2.en.«meta».val = [] ∧ Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧
+      Δ'.partial_ = false ∧ ck2.gadgets = none := by
+  obtain ⟨ht, hev, hctx, hknew, -, -, -, -⟩ := checker_with_safety_fields h
+  have hkn' : ck2.en.known = ck.en.known := Result.ok_injective (hknew.symm.trans hkn)
+  have hW : WorldOf t' ev' ctx' ck.en.known (engineWorld ck2.en) := fun en ht' hev' hc' hk' =>
+    engineWorld_congr (ht'.trans ht.symm) (hev'.trans hev.symm) (hc'.trans hctx.symm) (hk'.trans hkn'.symm)
+  have hX : WorldExtends (engineWorld ck.en) (engineWorld ck2.en) :=
+    engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) ho.env.table
+      (by rw [hev]; exact hE'.table) hsub ho.env.namesWF (by rw [hev]; exact hE'.namesWF) (by rw [hev]; exact hnames)
+      hkn' (fun n ha => by rw [ht, hev, hctx]; exact hauth n ha)
+  obtain ⟨G', hst, -⟩ :=
+    stage_store_inv (ev := ev') hX (StoreInv.env_grow hinv.toStoreInv ho.env hE' hsub) hck hsel native nativeOld
+  obtain ⟨G'', Δ', hinv2, ho2, -, hst2, ht2, hev2, hctx2, hkn2, hl, hm, hpar, huns, hpart, hgad⟩ :=
+    checker_with_safety_ok (rows := rows') h hok hlw hinst hE' hkn hKO hW hNat hst
+  exact ⟨G'', Δ', hinv2, ho2, hX, hst2, ht2, hev2, hctx2, hkn2, hl, hm, hpar, huns, hpart, hgad⟩
+
 end Layered.Check
