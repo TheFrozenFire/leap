@@ -334,8 +334,9 @@ theorem stage_store_inv_reset {W' : World} {s s' : nbe.Store} {ev : env.Environm
 
 /-- A stage's continuing checker over the store `package_store` selected at a context of a new generation:
 its engine satisfies `Inv` and `OuterOK` in its own world, at the context's known record, under the initial
-ghost, with no relation to the previous checker's world. The initial ghost has no local entries, so neither
-the invariant nor the certificates the stage's checks then produce say anything about the reopened locals. -/
+ghost, with no relation to the previous checker's world. No reopened local is materialized at entry; the
+stage's run materializes a local on first use by evaluating its source type in the stage's own store and
+world, which is all the invariant asks of a local (`OpenLocalsOK`). -/
 theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker}
     {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp taken : parse.Input}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool} {kn' : nbe.Known} {g : U64}
