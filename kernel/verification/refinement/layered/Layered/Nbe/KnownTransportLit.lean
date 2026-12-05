@@ -69,6 +69,11 @@ theorem IsRoot.lit {σ : CEnv} {ps : List Std.U32} {us : List Lvl} (h : σ.IsRoo
   cases σ with
   | mk s cs => have : cs = [] := h.1; subst this; exact trivial
 
+theorem NatCtor.lit (hg : g.nat = false) {k : Nat} {c : CVal} (h : NatCtor W k c) : LitVal W g c := by
+  cases k with
+  | zero => obtain ⟨z, -, hz⟩ := h; exact Named.lit hz
+  | succ k => obtain ⟨s, -, cls, -, rfl⟩ := h; exact ⟨trivial, hg, trivial⟩
+
 theorem LitCtx.code {Δ : Ctx} (hΔ : LitCtx W g Δ) {lid : Nat} {l : LocalCode} (hl : Δ.locals lid = some l) :
     LitVal W g (l.code lid) :=
   ⟨⟨(hΔ lid l hl).1, (hΔ lid l hl).2⟩, trivial⟩
@@ -299,6 +304,139 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     obtain ⟨o1, d1⟩ := ih1 hΔ ⟨IsRoot.lit h5, (hWorld _ _ h1).2.1 _ _ h2⟩
     obtain ⟨o2, d2⟩ := ih2 hΔ ⟨o1, hin.2⟩
     exact ⟨o2, .stepDelta h1 h2 h3 h4 h5 d1 d2⟩
+  case stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ h15 _ _ ih5 ih6 ih7 ih8 ih14 ih16 ih17 =>
+    intro hΔ hin
+    obtain ⟨o5, d5⟩ := ih5 hΔ (hin.2.get h4)
+    obtain ⟨o6, d6⟩ := ih6 hΔ o5
+    obtain ⟨o7, d7⟩ := ih7 hΔ o6
+    obtain ⟨o8, d8⟩ := ih8 hΔ o7
+    obtain ⟨-, d14⟩ := ih14 hΔ ⟨hin.2.take _, o8⟩
+    obtain ⟨o16, d16⟩ := ih16 hΔ ⟨IsRoot.lit h15,
+      (hWorld _ _ h1).2.2 _ _ _ _ _ _ _ h2 _ (List.mem_of_find?_eq_some h9)⟩
+    obtain ⟨o17, d17⟩ := ih17 hΔ ⟨o16, ((hin.2.take _).append (o8.2.drop _)).append (hin.2.drop _)⟩
+    exact ⟨o17, .stepIota h1 h2 h3 h4 d5 d6 d7 d8 h9 h10 h11 h12 h13 d14 h15 d16 d17⟩
+  case stepQuot h1 h2 h3 _ _ h6 _ _ h9 ih4 ih5 ih7 ih8 =>
+    intro hΔ hin
+    obtain ⟨o4, d4⟩ := ih4 hΔ (hin.2.get h3)
+    obtain ⟨-, d5⟩ := ih5 hΔ ⟨hin.2.take _, o4⟩
+    obtain ⟨o7, d7⟩ := ih7 hΔ ⟨hin.2.get h6, o4.2.2.2.1⟩
+    obtain ⟨o8, d8⟩ := ih8 hΔ ⟨o7, hin.2.drop _⟩
+    exact ⟨o8, .stepQuot h1 h2 h3 d4 d5 h6 d7 d8 h9⟩
+  case iotaPlain => intro _ hin; exact ⟨hin, .iotaPlain⟩
+  case iotaKLike _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ hin
+    exact ⟨o, .iotaKLike d⟩
+  case etaSame => intro _ hin; exact ⟨hin, .etaSame⟩
+  case etaExpand h1 _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ hin
+    exact ⟨o, .etaExpand h1 d⟩
+  case litSame => intro _ hin; exact ⟨hin, .litSame⟩
+  case litNat h1 => intro _ hin; exact ⟨NatCtor.lit hin h1, .litNat (NatCtor.known hZ hS h1)⟩
+  case litStr _ _ ih1 ih2 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    exact ⟨o2, .litStr d1 d2⟩
+  case checkK => intro _ _; exact ⟨trivial, .checkK⟩
+  case checkPositive _ _ _ h4 h5 h6 h7 _ h9 _ ih1 ih2 ih3 ih8 ih10 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    obtain ⟨-, d3⟩ := ih3 hΔ o2
+    obtain ⟨o8, d8⟩ := ih8 hΔ o1
+    obtain ⟨-, d10⟩ := ih10 hΔ ⟨hin.2.2.take _, o8.2.take _⟩
+    exact ⟨trivial, .checkPositive d1 d2 d3 h4 h5 h6 h7 d8 h9 d10⟩
+  case checkFamily _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    obtain ⟨-, d3⟩ := ih3 hΔ o2
+    obtain ⟨o4, d4⟩ := ih4 hΔ hin.2
+    obtain ⟨-, d5⟩ := ih5 hΔ ⟨o4, o1⟩
+    exact ⟨trivial, .checkFamily d1 d2 d3 d4 d5⟩
+  case quotPositive h1 h2 h3 _ ih =>
+    intro hΔ hin
+    obtain ⟨-, d⟩ := ih hΔ ⟨⟨hin.2.2.1, hin.2.2.2.1, trivial⟩, ⟨hin.1.get h2, hin.1.get h3, trivial⟩⟩
+    exact ⟨trivial, .quotPositive h1 h2 h3 d⟩
+  case quotFamily _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
+    obtain ⟨-, d3⟩ := ih3 hΔ ⟨o2, o1⟩
+    exact ⟨trivial, .quotFamily d1 d2 d3⟩
+  case kCtor _ _ h3 h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih9 ih10 ih11 ih12 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨Named.lit h8, o2.2.take _⟩
+    obtain ⟨o10, d10⟩ := ih10 hΔ o9
+    exact ⟨o9, .kCtor d1 d2 h3 h4 h5 h6 h7 h8 d9 d10 (fun hd => (ih11 hd hΔ ⟨o10, o2⟩).2)
+      (fun hd => (ih12 hd hΔ ⟨o2, o10⟩).2)⟩
+  case structEta h1 h2 _ _ _ h6 h7 h8 h9 h10 h11 h12 h13 _ _ ih3 ih4 ih5 ih14 ih15 =>
+    intro hΔ hin
+    obtain ⟨o3, d3⟩ := ih3 hΔ hin
+    obtain ⟨o4, d4⟩ := ih4 hΔ o3
+    obtain ⟨-, d5⟩ := ih5 hΔ ⟨o4, o4.2⟩
+    obtain ⟨o14, d14⟩ := ih14 hΔ ⟨Named.lit h13, o4.2.take _⟩
+    obtain ⟨o15, d15⟩ := ih15 hΔ ⟨hin, o14⟩
+    exact ⟨o15, .structEta h1 h2 d3 d4 d5 h6 h7 h8 h9 h10 h11 h12 h13 d14 d15⟩
+  case etaNotProp _ ih =>
+    intro hΔ hin
+    obtain ⟨-, d⟩ := ih hΔ hin.1
+    exact ⟨trivial, .etaNotProp d⟩
+  case etaProofOnly _ _ ih1 ih2 =>
+    intro hΔ hin
+    obtain ⟨-, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨-, d2⟩ := ih2 hΔ hin.2
+    exact ⟨trivial, .etaProofOnly d1 d2⟩
+  case etaFieldsDone => intro _ hin; exact ⟨hin.2, .etaFieldsDone⟩
+  case etaFieldsNext h1 _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.2, o1⟩
+    obtain ⟨o3, d3⟩ := ih3 hΔ ⟨hin.1, o2⟩
+    exact ⟨o3, .etaFieldsNext h1 d1 d2 d3⟩
+  case proofOnly h1 h2 h3 h4 _ _ _ ih5 ih6 ih7 =>
+    intro hΔ hin
+    obtain ⟨o5, d5⟩ := ih5 hΔ trivial
+    obtain ⟨o6, d6⟩ := ih6 hΔ ⟨o5, hin.take _⟩
+    obtain ⟨-, d7⟩ := ih7 hΔ o6
+    exact ⟨trivial, .proofOnly h1 h2 h3 h4 d5 d6 d7⟩
+  case fieldsEnd _ h2 ih =>
+    intro hΔ hin
+    obtain ⟨-, d⟩ := ih hΔ hin
+    exact ⟨trivial, .fieldsEnd d h2⟩
+  case fieldsStep _ h2 _ _ h5 h6 _ _ ih1 ih3 ih4 ih7 ih8 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o3, d3⟩ := ih3 hΔ o1
+    obtain ⟨-, d4⟩ := ih4 hΔ o3
+    obtain ⟨o7, d7⟩ := ih7 hΔ ⟨o1, by simp only [CVal.rigidVar, LitVal, LitHead, LitSpine]; exact ⟨o3, trivial⟩⟩
+    obtain ⟨-, d8⟩ := ih8 hΔ o7
+    exact ⟨trivial, .fieldsStep d1 h2 d3 d4 h5 h6 d7 d8⟩
+  case instManyNil => intro _ hin; exact ⟨hin.1, .instManyNil⟩
+  case instManyCons _ h2 _ _ ih1 ih3 ih4 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o3, d3⟩ := ih3 hΔ ⟨o1, hin.2.1⟩
+    obtain ⟨o4, d4⟩ := ih4 hΔ ⟨o3, hin.2.2⟩
+    exact ⟨o4, .instManyCons d1 h2 d3 d4⟩
+  case majorPremise _ _ _ h4 _ ih1 ih2 ih3 ih5 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ trivial
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨o1, hin⟩
+    obtain ⟨o3, d3⟩ := ih3 hΔ o2
+    obtain ⟨o5, d5⟩ := ih5 hΔ o3
+    exact ⟨o5, .majorPremise d1 d2 d3 h4 d5⟩
+  case sameFamily _ _ h3 _ ih1 ih2 ih4 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
+    obtain ⟨-, d4⟩ := ih4 hΔ ⟨o1.2, o2.2⟩
+    exact ⟨trivial, .sameFamily d1 d2 h3 d4⟩
+  case convArgsNil => intro _ _; exact ⟨trivial, .convArgsNil⟩
   all_goals sorry
 
 end Layered.Nbe
