@@ -182,7 +182,7 @@ pub(super) fn restore_artifact_from(
             structural_names.push((i as u32, name));
         }
     }
-    let mapped = crate::env::MappedModule::deferred(artifact.path.clone(), const_off, const_len, artifact.hash);
+    let mapped = crate::env::MappedModule::deferred(artifact.path.clone(), const_off, const_len);
     let mapped_mod = meta.env.add_mapped_module(mapped);
     for (wf_idx, name) in wf_names {
         meta.env.push_lazy_wf(name, mapped_mod, wf_idx, index);

@@ -140,12 +140,20 @@ type Replace<'f, C> = dyn FnMut(&mut Rt<H<C>>, E, u32) -> R<Option<Obj<lean::Exp
 /// `replace`: the term with `f`'s replacements, `f` seeing each subterm and its binder depth.
 fn replace<C: Core>(rt: &mut Rt<H<C>>, e: E, f: &mut Replace<C>) -> R<Obj<lean::Expr>> {
     let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
-    go(rt, e, 0, f, &mut cache)
+    go(rt, e, 0, f, &mut cache, true)
 }
 
-fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>) -> R<Obj<lean::Expr>> {
+/// [`replace`] for an `f` whose replacements do not depend on the binder depth: a shared subterm is visited once
+/// wherever it occurs, as Lean's `instantiateMVars` caches by the term alone.
+fn replace_at_any_depth<C: Core>(rt: &mut Rt<H<C>>, e: E, f: &mut Replace<C>) -> R<Obj<lean::Expr>> {
+    let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
+    go(rt, e, 0, f, &mut cache, false)
+}
+
+fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>, by_depth: bool) -> R<Obj<lean::Expr>> {
     let shared = e.is_shared();
-    if shared && let Some(r) = cache.get(&(e.addr(), off)) {
+    let key = (e.addr(), if by_depth { off } else { 0 });
+    if shared && let Some(r) = cache.get(&key) {
         return Ok(r.clone());
     }
     let r = match f(rt, e, off)? {
@@ -153,15 +161,15 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mu
         None => match e.view(rt)? {
             ExprView::App(v) => {
                 let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-                let a = go(rt, x, off, f, cache)?;
-                let b = go(rt, y, off, f, cache)?;
+                let a = go(rt, x, off, f, cache, by_depth)?;
+                let b = go(rt, y, off, f, cache, by_depth)?;
                 if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
                 else { mk_app(rt, a, b)? }
             }
             ExprView::Lam(v) => {
                 let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                let ty = go(rt, x, off, f, cache)?;
-                let b = go(rt, y, off + 1, f, cache)?;
+                let ty = go(rt, x, off, f, cache, by_depth)?;
+                let b = go(rt, y, off + 1, f, cache, by_depth)?;
                 if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
                 else {
                     let n = v.binder_name(rt)?.to_owned();
@@ -171,8 +179,8 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mu
             }
             ExprView::ForallE(v) => {
                 let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                let ty = go(rt, x, off, f, cache)?;
-                let b = go(rt, y, off + 1, f, cache)?;
+                let ty = go(rt, x, off, f, cache, by_depth)?;
+                let b = go(rt, y, off + 1, f, cache, by_depth)?;
                 if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
                 else {
                     let n = v.binder_name(rt)?.to_owned();
@@ -182,9 +190,9 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mu
             }
             ExprView::LetE(v) => {
                 let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-                let ty = go(rt, x, off, f, cache)?;
-                let val = go(rt, y, off, f, cache)?;
-                let b = go(rt, z, off + 1, f, cache)?;
+                let ty = go(rt, x, off, f, cache, by_depth)?;
+                let val = go(rt, y, off, f, cache, by_depth)?;
+                let b = go(rt, z, off + 1, f, cache, by_depth)?;
                 if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
                 else {
                     let n = v.decl_name(rt)?.to_owned();
@@ -194,13 +202,13 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mu
             }
             ExprView::Mdata(v) => {
                 let old = v.expr(rt)?;
-                let x = go(rt, old, off, f, cache)?;
+                let x = go(rt, old, off, f, cache, by_depth)?;
                 if x.borrow().same(old) { drop(x); e.to_owned() }
                 else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
             }
             ExprView::Proj(v) => {
                 let old = v.struct_(rt)?;
-                let x = go(rt, old, off, f, cache)?;
+                let x = go(rt, old, off, f, cache, by_depth)?;
                 if x.borrow().same(old) { drop(x); e.to_owned() }
                 else { let s = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, s, i, x)? }
             }
@@ -208,7 +216,7 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mu
         },
     };
     if shared {
-        cache.insert((e.addr(), off), r.clone());
+        cache.insert(key, r.clone());
     }
     Ok(r)
 }
@@ -698,7 +706,7 @@ fn spine<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<(E<'a>, Vec<E<'a>>)> {
 
 /// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine.
 pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>> {
-    replace(rt, e, &mut |rt, m, _| {
+    replace_at_any_depth(rt, e, &mut |rt, m, _| {
         if (expr_flags(rt, m)? >> 41) & 3 == 0 {
             return keep(m);
         }
@@ -844,13 +852,31 @@ pub(super) fn instantiate_frozen_mvars<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lea
 
 pub(super) use levels::instantiate_frozen_level;
 
+/// What one instantiation has made of the terms it instantiated (Lean's `instantiateMVars` cache): by each term's
+/// address, the term itself (held, so that the address stays its own) and its instantiation; and of each delayed
+/// assignment's pending metavariable, by the assignment's. An assigned metavariable's value, the arguments it is applied
+/// to and a delayed assignment's pending value are instantiated once however often they occur.
+#[derive(Default)]
+struct Instantiated {
+    terms: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    pending: FxHashMap<usize, (Obj<lean::DelayedMetavarAssignment>, Obj<lean::Expr>)>,
+}
+
 fn instantiate_assignments<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
+    instantiate_assignments_in::<C, FROZEN>(rt, mctx, e, &mut Instantiated::default())
+}
+
+fn instantiate_assignments_in<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E, done: &mut Instantiated) -> R<Obj<lean::Expr>> {
+    if let Some((_, r)) = done.terms.get(&e.addr()) {
+        return Ok(r.clone());
+    }
     let instantiated;
+    let given = e;
     let e = if FROZEN { e } else {
         instantiated = instantiate_mvars(rt, e)?;
         instantiated.borrow()
     };
-    replace(rt, e, &mut |rt, m, _| {
+    let r = replace_at_any_depth(rt, e, &mut |rt, m, _| {
         let flags = expr_flags(rt, m)?;
         let expr_mvars = flags & (1 << 41) != 0;
         let level_mvars = FROZEN && flags & (1 << 42) != 0;
@@ -889,8 +915,8 @@ fn instantiate_assignments<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx:
         let ExprView::Mvar(v) = h.view(rt)? else { return Ok(None) };
         let name = v.mvar_id(rt)?;
         if let Some(value) = super::phm::id_value(mctx.e_assignment(), name) {
-            let value = instantiate_assignments::<C, FROZEN>(rt, mctx, value)?;
-            let args = args.iter().map(|&a| instantiate_assignments::<C, FROZEN>(rt, mctx, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
+            let value = instantiate_assignments_in::<C, FROZEN>(rt, mctx, value, done)?;
+            let args = args.iter().map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
             let args: Vec<E> = args.iter().map(Obj::borrow).collect();
             return beta(rt, value.borrow(), &args).map(Some);
         }
@@ -900,10 +926,19 @@ fn instantiate_assignments<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx:
         if args.len() < n {
             return Ok(None);
         }
-        let pending = mk_mvar(pending.to_owned());
-        let value = instantiate_assignments::<C, FROZEN>(rt, mctx, pending.borrow());
-        drop(pending);
-        let value = value?;
+        let value = match done.pending.get(&a.addr()) {
+            Some((_, value)) => value.clone(),
+            None => {
+                let pending = mk_mvar(pending.to_owned());
+                let value = instantiate_assignments_in::<C, FROZEN>(rt, mctx, pending.borrow(), done);
+                drop(pending);
+                let value = value?;
+                done.pending.insert(a.addr(), (a.to_owned(), value.clone()));
+                value
+            }
+        };
+        // Whether the pending value is substituted, and for how many of the occurrence's arguments, is the
+        // occurrence's.
         if has_mvar(rt, value.borrow())? {
             return Ok(None);
         }
@@ -912,11 +947,13 @@ fn instantiate_assignments<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx:
         drop(xs);
         drop(value);
         let body = body?;
-        let args = args.iter().map(|&a| instantiate_assignments::<C, FROZEN>(rt, mctx, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
+        let args = args.iter().map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
         let args: Vec<E> = args.iter().map(Obj::borrow).collect();
         let r = instantiate(rt, body.borrow(), 0, &args[..n], true)?;
         apply(rt, r, &args[n..]).map(Some)
-    })
+    })?;
+    done.terms.insert(given.addr(), (given.to_owned(), r.clone()));
+    Ok(r)
 }
 
 /// `f args` with the leading lambdas of `f` applied (Lean's `betaRev`).

@@ -546,7 +546,7 @@ impl Input {
     }
 
     /// Resolve an installed declaration to the same identity throughout its lifetime.
-    pub fn declaration_identity(&self, name: Name) -> Option<DeclarationIdentity<'_>> {
+    pub(crate) fn declaration_identity(&self, name: Name) -> Option<DeclarationIdentity<'_>> {
         if let Some((module, row)) = self.views.owners.declaration_row(name) {
             let module = ModuleIdentity::Native(self.views.identities[module as usize].as_deref()?);
             return Some(DeclarationIdentity { module, row });
@@ -567,7 +567,8 @@ impl Input {
 
     /// Enter the named dependencies' modules once, before any other: each entry imports modules entered
     /// before it. Base declarations stay visible everywhere unless [`Input::base_owner`] gives them a module.
-    pub fn base_modules(&mut self, modules: &[(String, Vec<u32>)]) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn base_modules(&mut self, modules: &[(String, Vec<u32>)]) -> Result<()> {
         self.transaction_ready()?;
         if self.views.closures.len() != 0 {
             return Err("base modules must be entered first".into());
@@ -590,7 +591,8 @@ impl Input {
     }
     /// The base declaration `n` belongs to base module `module`: only modules importing it see `n`. Give it before
     /// declaring a copy of `n`; giving it again does nothing.
-    pub fn base_owner(&mut self, n: Name, module: u32) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn base_owner(&mut self, n: Name, module: u32) -> Result<()> {
         self.transaction_ready()?;
         let o = match self.views.modules.get(&module) {
             Some(&o) if (o as usize) < self.views.base => o,
@@ -611,7 +613,8 @@ impl Input {
     /// modules entered and committed before. It requires an active checkpoint; the view lasts until that checkpoint
     /// closes, whose commit keeps the module importable and whose rollback forgets it. Two visible copies of a name,
     /// neither subsuming the other, are an import clash.
-    pub fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
         self.transaction_ready()?;
         if self.root {
             return Err("an import root's input enters its view with enter_root_view".into());
@@ -920,6 +923,75 @@ impl Input {
     }
     pub(super) fn artifact_has_copy_component(&self, name: Name) -> bool {
         has_copy_component(&self.env, name)
+    }
+    /// The installed quotient primitive of kind `kind`, display name `display`, whose `Quot` is `quot`
+    /// ([`crate::quotient::family`]): the declaration at `display` or one of its copies.
+    pub(crate) fn quotient_member(&self, quot: Name, kind: &str, display: Name) -> Option<Name> {
+        match self.views.copies.get(&display) {
+            Some(copies) => self.quotient_member_among(copies.as_slice(), quot, kind),
+            None => self.quotient_member_among(&[display], quot, kind),
+        }
+    }
+    /// The quotient primitive of kind `kind` among the declarations `candidates` whose `Quot` is `quot`.
+    fn quotient_member_among(&self, candidates: &[Name], quot: Name, kind: &str) -> Option<Name> {
+        let mut i = 0;
+        while i < candidates.len() {
+            if let Some(d) = self.env.decls().get(&candidates[i])
+                && matches!(&d.kind, Kind::Quot(k) if k == kind)
+                && crate::quotient::family(self, d) == Some(quot)
+            {
+                return Some(candidates[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+    /// The quotient-member rule for a quotient primitive of kind `kind` other than `type`, display name `display`,
+    /// about to be installed in the current module over `Quot` declaration `quot`: a `Quot` has at most one primitive
+    /// of each kind, declared in the module that declared the `Quot`, or outside any module for a `Quot` outside any
+    /// module.
+    pub(crate) fn check_quotient_member(&self, quot: Name, kind: &str, display: Name) -> Result<()> {
+        if self.views.owners.owner(quot) != self.views.current {
+            return Err("quotient primitive outside the module of its Quot".into());
+        }
+        if self.quotient_member(quot, kind, display).is_some() {
+            return Err("second quotient primitive of its kind for one Quot".into());
+        }
+        Ok(())
+    }
+    /// The quotient-member rule over every installed quotient primitive, for an input entered from an image: each
+    /// primitive other than a `Quot` names one `Quot`, is the only one of its kind for that `Quot`, and has its owner.
+    pub(crate) fn check_quotient_members(&self) -> Result<()> {
+        for (kind, text) in [("ctor", "Quot.mk"), ("lift", "Quot.lift"), ("ind", "Quot.ind")] {
+            let Some(&display) = self.env.name_map().get(text) else { continue };
+            match self.views.copies.get(&display) {
+                Some(copies) => self.check_quotient_bucket(copies.as_slice(), kind)?,
+                None => self.check_quotient_bucket(&[display], kind)?,
+            }
+        }
+        Ok(())
+    }
+    /// [`Input::check_quotient_members`] for the primitives of kind `kind` among the declarations `candidates`, those
+    /// of one display name.
+    fn check_quotient_bucket(&self, candidates: &[Name], kind: &str) -> Result<()> {
+        let mut families: Vec<Name> = Vec::new();
+        let mut i = 0;
+        while i < candidates.len() {
+            if let Some(d) = self.env.decls().get(&candidates[i])
+                && matches!(&d.kind, Kind::Quot(k) if k == kind)
+            {
+                let quot = crate::quotient::family(self, d).ok_or("quotient primitive names no single Quot")?;
+                if self.views.owners.owner(candidates[i]) != self.views.owners.owner(quot) {
+                    return Err("quotient primitive outside the module of its Quot".into());
+                }
+                if families.contains(&quot) {
+                    return Err("second quotient primitive of its kind for one Quot".into());
+                }
+                families.push(quot);
+            }
+            i += 1;
+        }
+        Ok(())
     }
     pub(super) fn register_artifact_declaration(&mut self, name: Name, display: Name) {
         self.views.register(name, display, &self.env);
