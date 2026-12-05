@@ -558,3 +558,10 @@ fn declining_term_elaborator_restores_pending_work() {
         ("CompPoly", include_str!("../fixtures/term_elab_decline_consumer.lean")),
     ]);
 }
+
+/// The syntax the `have`, `let` and `suffices` tactics elaborate has the positions of the quotations that make it: an
+/// error about a placeholder left in a `have`'s value is reported at the tactic.
+#[test]
+fn refine_lift_syntax_has_its_reference_positions() {
+    check_project(&[("CompPoly", include_str!("../fixtures/tactic_refine_lift_positions.lean"))]);
+}

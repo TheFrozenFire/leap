@@ -4317,7 +4317,8 @@ mod tests {
             let mut checker = crate::check::Checker::new(
                 std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
             );
-            assert!(!checker.defeq(literal, expansion).unwrap());
+            let error = checker.defeq(literal, expansion).unwrap_err();
+            assert_eq!(error.to_string(), "string literal requires the canonical String package");
         }
     }
 
