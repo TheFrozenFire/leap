@@ -47,6 +47,40 @@ def Cut.toModuleCut : Cut H → ModuleCut H
 def ModuleCut.imported (pred : ModuleCut H) (blocks : List (ReplayBlock H)) : ModuleCut H :=
   blocks.foldl (fun cut block => cut.push (.replay block)) pred
 
+/-- An acquisition remembers both the caller's byte argument and its receiver directory. -/
+structure Acquisition (H : Type) where
+  epoch : Nat
+  event : Nat
+  moduleIndex : Nat
+  sectionId : SectionId
+  bytes : WireBytes
+  returnedTag : Provenance
+  blocks : List (ReplayBlock H)
+
+inductive ModuleHistory (H : Type) where
+  | fresh (epoch : Nat)
+  | submitted (pred : ModuleHistory H) (q : RecordView H)
+  | imported (pred : ModuleHistory H) (a : Acquisition H)
+
+def ModuleHistory.cut : ModuleHistory H → ModuleCut H
+  | .fresh e => .fresh e
+  | .submitted h q => h.cut.push (.submitted q)
+  | .imported h a => h.cut.imported a.blocks
+
+/-- An empty replay leaves the logical cut alone but still adds its acquisition to history. -/
+theorem ModuleHistory.cut_imported_empty (h : ModuleHistory H) (a : Acquisition H)
+    (empty : a.blocks = []) : (h.imported a).cut = h.cut := by
+  simp [ModuleHistory.cut, ModuleCut.imported, empty]
+
+def ModuleHistory.acquisitions : ModuleHistory H → List (Acquisition H)
+  | .fresh _ => []
+  | .submitted h _ => h.acquisitions
+  | .imported h a => h.acquisitions ++ [a]
+
+theorem ModuleHistory.acquisition_at_import (h : ModuleHistory H) (a : Acquisition H) :
+    (h.imported a).acquisitions.getLast? = some a := by
+  simp [ModuleHistory.acquisitions]
+
 noncomputable def ReplayRow.placed (index : H → Nat) (r : ReplayRow H) : Option (PlacedRow H) :=
   (decodeName index r.cells r.key).map fun key =>
     ⟨key, r.atReceiver, r.installed, r.cells, decide r.installed.Safe⟩

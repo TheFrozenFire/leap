@@ -341,7 +341,7 @@ theorem literal_dependencies_in_imports {inp : parse.Input} {names : Slice Str} 
     spelling_in_imports hRows hCurrent hOwned found
   exact ⟨key, d, owner, index, found, hRow, hOwner, hIncluded⟩
 
-private noncomputable abbrev moduleMapGet {α : Type} (m : storage.Map U32 α) (key : U32) :
+noncomputable abbrev moduleMapGet {α : Type} (m : storage.Map U32 α) (key : U32) :
     Result (Option α) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
     U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash

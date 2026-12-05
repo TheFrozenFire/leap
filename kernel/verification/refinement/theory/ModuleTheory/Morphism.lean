@@ -1,6 +1,7 @@
 module
 
 public import SessionTheory.Ledger
+public import SessionTheory.ArmKinds
 public import SessionTheory.Prefixes
 public import ModuleTheory.HeadTransport
 public import ModuleTheory.ReplayDelta
@@ -240,5 +241,161 @@ theorem ext_composite {Wh₀ Wh₁ Ws₀ Ws₁ Wt₀ Wt₁ : TWorld} {φs φt ψ
           hPlaced.trans (congrArg (fun ren => ren.apply ηh) nextRen).symm
         refine .inr ⟨s₁.ρ.apply ηh, relocated, fun η₀ hOld => earlier ⟨n₀.ρ.apply η₀, ?_⟩⟩
         rw [relocated, hOld, square]
+
+theorem ext_empty {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ) :
+    ExtAt m (exts := .refl) [] Wt .refl m := by
+  refine ⟨fun _ => rfl, bindingsExtend_refl Wt, ?_, ?_⟩
+  · intro sig η
+    exact .inl ⟨η, rfl⟩
+  · intro ι η d h
+    exact ⟨d, h, (indBlockDecor_map_refl d).symm⟩
+
+/-- Adding a role of an existing head preserves the source morphism. -/
+def WMor.bindRole {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    (o : Placement) (rc : RoleCoord (ζ := Ws.ζ))
+    (freshS : ∀ p, Ws.coord p ≠ some rc)
+    (freshT : ∀ p, Wt.coord p ≠ some (roleCoordMapHead m.ρ rc))
+    (publicS : rc.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws.pre.sigs).position)
+    (publicT : (roleCoordMapHead m.ρ rc).entryIndex ≠
+      ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Wt.pre.sigs).position)
+    (vacantT : Wt.coord (φ o) = none) :
+    WMor (Ws.bindRole o rc freshS publicS)
+      (Wt.bindRole (φ o) (roleCoordMapHead m.ρ rc) freshT publicT) φ where
+  ρ := m.ρ
+  env := m.env
+  inj := m.inj
+  seed := m.seed
+  coord p c h := by
+    change (if p = o then some rc else Ws.coord p) = some c at h
+    change (if φ p = φ o then some (roleCoordMapHead m.ρ rc) else Wt.coord (φ p)) =
+      some (roleCoordMapHead m.ρ c)
+    by_cases same : p = o
+    · obtain rfl := same
+      simp only [↓reduceIte] at h
+      cases h
+      simp
+    · rw [ite_eq_right same] at h
+      have prior := m.coord p c h
+      have separated : φ p ≠ φ o := by
+        intro eq
+        rw [eq, vacantT] at prior
+        cases prior
+      rw [ite_eq_right separated, prior]
+  decor η := m.decor η
+
+theorem ext_bindRole {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    (o : Placement) (rc : RoleCoord (ζ := Ws.ζ))
+    (freshS : ∀ p, Ws.coord p ≠ some rc)
+    (freshT : ∀ p, Wt.coord p ≠ some (roleCoordMapHead m.ρ rc))
+    (publicS : rc.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws.pre.sigs).position)
+    (publicT : (roleCoordMapHead m.ρ rc).entryIndex ≠
+      ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Wt.pre.sigs).position)
+    (vacantT : Wt.coord (φ o) = none) :
+    ExtAt m (Ws₁ := Ws.bindRole o rc freshS publicS) .refl ([(o, rc)])
+      (Wt.bindRole (φ o) (roleCoordMapHead m.ρ rc) freshT publicT) .refl
+      (m.bindRole o rc freshS freshT publicS publicT vacantT) := by
+  refine ⟨fun _ => rfl, bindRole_extends _ _ _ _ _ vacantT, ?_, ?_⟩
+  · intro sig η
+    exact .inl ⟨η, rfl⟩
+  · intro ι η d h
+    exact ⟨d, h, (indBlockDecor_map_refl d).symm⟩
+
+private theorem liftSelf_step {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) (sig : Sig) :
+    (r.liftSelf sig).comp (Sigs.Prefix.step (sig := sig) .refl).toHeadRen =
+      (Sigs.Prefix.step (sig := sig) .refl).toHeadRen.comp r := by
+  ext _ _
+  rfl
+
+private theorem headPosition_new {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) {sig sig' : Sig}
+    (η : Head (ζ₁.snoc sig) sig') (new : η.position = ζ₁.length) :
+    ((r.liftSelf sig).apply η).position = ζ₂.length := by
+  cases η with
+  | here => rfl
+  | there η => exact (Nat.ne_of_lt (headPositionLt η) new).elim
+
+private theorem roleIndex_new {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) {sig : Sig}
+    (role : RoleCoord (ζ := ζ₁.snoc sig)) (new : role.entryIndex = ζ₁.length) :
+    (roleCoordMapHead (r.liftSelf sig) role).entryIndex = ζ₂.length := by
+  cases role with
+  | const _ _ η | ind η _ | ctor η _ _ | recr η _ | quotTy η | quotMk η | quotLift η | quotInd η =>
+    exact headPosition_new r η new
+
+private theorem roleMap_step {ζ₁ ζ₂ : Sigs} (r : HeadRen ζ₁ ζ₂) (sig : Sig)
+    (role : RoleCoord (ζ := ζ₁)) :
+    roleCoordMapHead (r.liftSelf sig) (role.map (Sigs.Prefix.step .refl)) =
+      (roleCoordMapHead r role).map (Sigs.Prefix.step .refl) := by
+  rw [← roleCoordMapHead_prefix, ← roleCoordMapHead_prefix,
+    roleCoordMapHead_comp, roleCoordMapHead_comp, liftSelf_step]
+
+/-- A new entry with a single role is carried to the mapped entry and role. -/
+theorem ext_snoc_one {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    {sig : Sig} (entry : Entry Ws.ζ sig) (o : Placement) (rc : RoleCoord (ζ := Ws.ζ.snoc sig))
+    (new : rc.entryIndex = Ws.ζ.length)
+    (vacantT : Wt.coord (φ o) = none) (wf : EnvWF Wt.E) (entryWF : EntryWF Ws.E entry) :
+    ∃ Wt₁, Ext m (Ws₁ := Ws.snoc entry o rc new) (Env.Prefix.step .refl) ([(o, rc)]) Wt₁ ∧ EnvWF Wt₁.E := by
+  let entry' := entryMapHead m.ρ entry
+  let rc' := roleCoordMapHead (m.ρ.liftSelf sig) rc
+  let rcNew := roleIndex_new m.ρ rc new
+  let Ws₁ := Ws.snoc entry o rc new
+  let Wt₁ := Wt.snoc entry' (φ o) rc' rcNew
+  let stepT : Wt.E.as ⟶ Wt₁.E.as := .step .refl
+  let m₁ : WMor Ws₁ Wt₁ φ := {
+    ρ := m.ρ.liftSelf sig
+    env := EnvMap.snoc m.env rfl
+    inj := HeadRen.Injective.liftSelf m.inj sig
+    seed := congrArg Head.there m.seed
+    coord := by
+      intro p role h
+      by_cases same : p = o
+      · obtain rfl := same
+        simp only [Ws₁, TWorld.snoc, ↓reduceIte] at h
+        cases Option.some.inj h
+        simp [Wt₁, TWorld.snoc, rc']
+        rfl
+      · have old : (Ws.coord p).map (RoleCoord.map (Sigs.Prefix.step .refl)) = some role := by
+          simpa only [Ws₁, TWorld.snoc, ite_eq_right same] using h
+        obtain ⟨prior, hPrior, rfl⟩ := Option.map_eq_some_iff.mp old
+        have mapped := m.coord p prior hPrior
+        have separated : φ p ≠ φ o := by
+          intro eq
+          rw [eq, vacantT] at mapped
+          cases mapped
+        change (if φ p = φ o then some rc' else (Wt.coord (φ p)).map
+          (RoleCoord.map (Sigs.Prefix.step .refl))) = _
+        rw [ite_eq_right separated, mapped, Option.map_some]
+        exact congrArg some (roleMap_step m.ρ sig prior).symm
+    decor := by
+      intro ι η
+      cases η with
+      | here => rfl
+      | there η =>
+        change Wt₁.indDecor (.there (m.ρ.apply η)) = _
+        rw [TWorld.snoc_indDecor_there, m.decor, TWorld.snoc_indDecor_there]
+        cases hd : Ws.indDecor η with
+        | none => rfl
+        | some d =>
+          simp only [← indBlockDecorMapHead_prefix, Option.map_some]
+          apply congrArg some
+          rw [indBlockDecorMapHead_comp]
+          cases d with
+          | mk perm fields onlyProp =>
+            simp only [indBlockDecorMapHead]
+            congr 1
+            funext s c
+            exact (congrArg (fun r => (fields s c).mapHead r) (liftSelf_step m.ρ sig).symm).trans
+              (Ctx.mapHead_comp (m.ρ.liftSelf sig) (Sigs.Prefix.step .refl).toHeadRen (fields s c)).symm
+  }
+  refine ⟨Wt₁, ⟨stepT, m₁, fun _ => rfl, ?_, ?_, ?_⟩, ?_⟩
+  · exact snoc_extends Wt entry' (φ o) rc' rcNew vacantT
+  · intro sig η
+    cases η with
+    | here => exact .inr ⟨.here, rfl, fun _ h => by cases h⟩
+    | there η => exact .inl ⟨η, rfl⟩
+  · intro ι η d h
+    change Wt₁.indDecor (.there η) = some d at h
+    rw [TWorld.snoc_indDecor_there] at h
+    obtain ⟨prior, hPrior, hMap⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨prior, hPrior, hMap.symm⟩
+  · exact wf.snoc (entryWF_mapHead m.env entryWF)
 
 end Leap.ModuleTheory

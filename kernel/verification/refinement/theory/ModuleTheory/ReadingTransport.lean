@@ -223,6 +223,67 @@ structure TreeBindingsPlaced (a : Cells Nat) (ρ : Reloc) (root : Nat)
   support : ∀ {i cell}, Below a.node NodeView.children root i → a.node i = some cell →
     SupportPlaced B₁ B₂ r (NodeView.spellings cell)
 
+private theorem propProjTelescopeOK_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+    (seed : r.apply (Head.here.map pre₁.sigs) = Head.here.map pre₂.sigs)
+    {ι : IndSig} {η : Head ζ₁ (.inductive ι)} {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
+    {hi : IsEmpty (Fin (ι.nindices s))} {ls : Fin ι.nlevels → Level ℓ}
+    {d : IndBlockDecor E₁ η} {field : Nat}
+    (proj : Leap.SessionTheory.PropProjTelescopeOK E₁ (pre := pre₁) η s c hi ls d field) :
+    Leap.SessionTheory.PropProjTelescopeOK E₂ (pre := pre₂) (r.apply η) s c hi ls
+      (indBlockDecorMapHead r d) field := by
+  intro j hj hArity used
+  obtain ⟨k, hk, hjk, useField⟩ := used
+  have source : Leap.SessionTheory.SrcFieldUsed d s c j := by
+    refine ⟨k, hk, hjk, ?_⟩
+    simp only [indBlockDecorMapHead, ctx_entry_mapHead, expr_mentions_mapHead] at useField
+    exact useField
+  obtain ⟨v, hProj⟩ := proj j hj hArity source
+  refine ⟨v, ?_⟩
+  rw [← seed]
+  exact genericProjOK_mapHead hE hProj
+
+/-- The companion projection certificates follow the same cells and declaration placements. -/
+theorem projTeleOK_placed {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+    {a b : Cells Nat} {ρ : Reloc} {root : Nat}
+    {B₁ : BindingTable Nat E₁ pre₁} {B₂ : BindingTable Nat E₂ pre₂}
+    (placed : TreePlaced a b ρ root) (bindings : TreeBindingsPlaced a ρ root B₁ B₂ r)
+    {n e : Nat} {t : Expr ζ₁ ℓ n}
+    (h : Leap.SessionTheory.ProjTeleOK id E₁ B₁ a.node e t)
+    (below : Below a.node NodeView.children root e) :
+    Leap.SessionTheory.ProjTeleOK id E₂ B₂ b.node (ρ.node e) (t.mapHead r) := by
+  induction h with
+  | bound hn => exact .bound (placed.node below hn)
+  | free hn => exact .free (placed.node below hn)
+  | sort hn => exact .sort (placed.node below hn)
+  | const hn => exact .const (placed.node below hn)
+  | natLit hn => exact .natLit (placed.node below hn)
+  | strLit hn => exact .strLit (placed.node below hn)
+  | app hn _ _ ihf iha =>
+    exact .app (placed.node below hn)
+      (ihf (.child below hn (by simp [NodeView.children])))
+      (iha (.child below hn (by simp [NodeView.children])))
+  | lam hn _ _ iht ihb =>
+    exact .lam (placed.node below hn)
+      (iht (.child below hn (by simp [NodeView.children])))
+      (ihb (.child below hn (by simp [NodeView.children])))
+  | pi hn _ _ iht ihb =>
+    exact .pi (placed.node below hn)
+      (iht (.child below hn (by simp [NodeView.children])))
+      (ihb (.child below hn (by simp [NodeView.children])))
+  | letE hn _ _ _ iht ihv ihb =>
+    exact .letE (placed.node below hn)
+      (iht (.child below hn (by simp [NodeView.children])))
+      (ihv (.child below hn (by simp [NodeView.children])))
+      (ihb (.child below hn (by simp [NodeView.children])))
+  | @proj ι η ℓ n e owner idx subj tSubj occ s c hi ls l psRaw fieldIdx d
+      hn hres hc hd hUnique hlt hfi _ hProj ih =>
+    obtain ⟨_, hres', hc'⟩ := bindings.decl below hn _ (by simp [NodeView.declarations]) _ _ hres hc
+    have hCert := propProjTelescopeOK_mapHead hE bindings.seed hProj
+    have hTerm := canonicalProjTerm_mapHead hE η (Head.here.map pre₁.sigs) hi ls l psRaw fieldIdx tSubj
+    rw [hTerm, bindings.seed]
+    exact .proj (placed.node below hn) hres' hc' (bindings.decor η d hd) hUnique hlt hfi
+      (ih (.child below hn (by simp [NodeView.children]))) hCert
+
 def arityExpr {ζ : Sigs} {u v n : Nat} (h : u = v) (e : Expr ζ u n) : Expr ζ v n :=
   h ▸ e
 
