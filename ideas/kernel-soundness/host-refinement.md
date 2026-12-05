@@ -2,7 +2,7 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-05 — These signatures cover the host execution graph and the session worker amendment, extraction and executable inventories, checkpoint identity, delivered worker outcomes, native arithmetic and its verifier frame, and the two returning witnesses. The reference extraction is Rust `574a24aeff` at proof image `c3abae55a7`. The mutable cancellation poll is at Rust `1d988be105` (`CancelToken::poll`, `limits.rs:45`, called once, by `Budget::beat` at `:116`), and the image regenerated at that revision supplies the affected equations. The operational interpreter and its two adequacy theorems follow the consuming equations and witnesses.
+2026-12-05 — These signatures cover the host execution graph and the session worker amendment, extraction and executable inventories, checkpoint identity, delivered worker outcomes, native arithmetic and its verifier frame, and the two returning witnesses. The reference extraction is Rust `574a24aeff` at proof image `c3abae55a7`. The mutable cancellation poll is at Rust `1d988be105` (`CancelToken::poll`, `limits.rs:45`, called once, by `Budget::beat` at `:116`). The implementation pin for the affected equations is the production image regenerated and stamped at that revision. The operational interpreter and its two adequacy theorems follow the consuming equations and witnesses.
 
 Use the [host interface](host-interface.md) with the Rust bodies at `574a24aeff`. The construction below supplies host and extraction inputs to the signed [session refinement](session-refinement.md) and [module refinement](module-refinement.md). The [native refinement](host-native-refinement.md) supplies the verifier frame and concrete transcripts. Give each deployed instance its own generated-image and executable stamps. References to a private intermediate image identify a proof to transport, with its source and target definitions compared before reuse.
 
@@ -62,7 +62,7 @@ Each primitive gets an entry in the deployed correspondence record indexed by ex
 
 | Field in Statement.lean | Lean construction at this stamp |
 | --- | --- |
-| `kernelImage` | Instantiate the declared concrete build using the exact stamp equality of Calls.lean. Repeat this equality at the image of Rust `1d988be105`, which has the mutable poll. |
+| `kernelImage` | Instantiate the declared concrete build using the exact stamp equality of Calls.lean. Repeat this equality at the production image stamped at Rust `1d988be105`, which has the mutable poll. |
 | `nonZeroUsizeLaws` | In `KernelModel/StdExtra.lean`, unfold MIN and NonZero.get, case on the only usize constructor and use its positive subtype field. Package both projections in the instance. |
 | `hashMapLaws` | `Models/Host.lean` supplies `hashMap_{default,get,insert,remove,contains_key}_spec`, `eqSpec_of_partialEq` and the borrowed lookup theorem. Instantiate the lawful comparator, specialize the blanket borrow, then apply FiniteMap.lookup/put/erase equations of `KernelModel/Collections.lean`. Reduce clear to empty entries and transport its size proof. Assemble the field with the stated total hasher hypothesis. |
 | `hashSetLaws` | Use `hashSet_{default,insert,remove,contains}_spec` and the same finite-map lookup equations for its unit payload. Recover the changed bit by the membership at entry. |
