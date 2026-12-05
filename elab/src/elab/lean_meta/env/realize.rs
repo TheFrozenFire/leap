@@ -879,7 +879,7 @@ lean_rt::prim! {
     /// `areRealizationsEnabledForConst (env : @&) (c : @&)`.
     pub(super) fn enabled[C: Core](rt: H<C>, env: Ref, name: Ref) -> u8 {
         let (env, name) = (env.raw(), name.raw());
-        if with_environment(rt, crate::elab::lean_meta::boundary::lent(env), |rt| lean_module_idx(rt, name))?.is_some() { return Ok(1); }
+        if with_environment(rt, crate::elab::lean_meta::boundary::lent(env), |rt| lean_module_idx(rt, crate::elab::lean_meta::boundary::lent(name)))?.is_some() { return Ok(1); }
         let out = context_lookup(rt, unsafe { ctor_get(env, 6) }, name)?;
         let enabled = !is_scalar(out);
         dec(out);
@@ -930,7 +930,7 @@ pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     if is_scalar(map) || unsafe { tag(map) != EXTERNAL || external_kind(map) != K_MODULES } {
         return rt.fallback(a);
     }
-    with_scope(rt, modules_scope(crate::elab::lean_meta::boundary::lent(map)), |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
+    with_scope(rt, modules_scope(crate::elab::lean_meta::boundary::lent(map)), |rt| Ok(lean_module_idx(rt, crate::elab::lean_meta::boundary::lent(name))?.is_some() as u64))
 }
 
 /// The `const2ModIdx` of context `id`'s module (borrowed from the context), materialized in that context.
@@ -961,7 +961,7 @@ fn declared_realizes<C: Core>(rt: &mut Rt<H<C>>, name: O) -> bool {
 /// (borrowed) when `env`'s context map lacks it (owned), else none: the declaration's frozen environment and options,
 /// and its memo, which every later `realizeValue` for `name` shares.
 fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O) -> R<Option<O>> {
-    if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(None); }
+    if with_environment(rt, env, |rt| lean_module_idx(rt, crate::elab::lean_meta::boundary::lent(name)))?.is_some() { return Ok(None); }
     let map = unsafe { env.field(6).raw() };
     let out = context_lookup(rt, map, name)?;
     let present = !is_scalar(out);

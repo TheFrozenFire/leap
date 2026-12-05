@@ -3959,7 +3959,7 @@ lean_rt::prim! {
         if !engine_environment(env) {
             return rt.fallback_fn((env, name));
         }
-        realize::with_environment(rt, env, |rt| Ok(lean_module_idx(rt, name.raw())?.is_some() as u8))
+        realize::with_environment(rt, env, |rt| Ok(lean_module_idx(rt, name)?.is_some() as u8))
     }
 }
 lean_rt::prim! {
@@ -4056,14 +4056,14 @@ lean_rt::prim! {
         let id = realize::scope(env);
         if id != 0 && rt.host.exts.realizations.active() != id && realize::context_module(rt, id) == rt.elab().module {
             check_env(env)?;
-            if let Some(k) = lean_module_idx(rt, decl_name.raw())? {
+            if let Some(k) = lean_module_idx(rt, decl_name)? {
                 return Ok(unsafe { Obj::from_raw(some(bx(k))) });
             }
         }
         realize::with_environment(rt, env, |rt| {
             let _meter = super::meters::enter(super::meters::Kind::Environment);
             check_env(env)?;
-            Ok(unsafe { Obj::from_raw(match lean_module_idx(rt, decl_name.raw())? {
+            Ok(unsafe { Obj::from_raw(match lean_module_idx(rt, decl_name)? {
                 Some(k) => some(bx(k)),
                 None => bx(0),
             }) })
@@ -4082,9 +4082,9 @@ struct ModuleIdxMemo {
     answers: FxHashMap<u32, Option<usize>>,
 }
 
-fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
+fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> R<Option<usize>> {
     let module = rt.elab().module;
-    let c = native_name(&mut rt.host, n);
+    let c = super::syntax::native_name_ref(&mut rt.host, n);
     let exts = &mut rt.host.exts;
     if exts.module_idx_memo.as_ref().is_none_or(|m| m.module != module || m.owners_revision != exts.owners_revision
         || !crate::shared::Shared::ptr_eq(&m.project, &exts.project))
@@ -4098,7 +4098,7 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     Ok(r)
 }
 
-fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<Option<usize>> {
+fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name) -> R<Option<usize>> {
     imported(rt, module)?;
     // A constant: the position of the first of the module's imports, in its import order, that holds it
     // (`finalizeImport`'s `const2ModIdx.insertIfNew` over the imports' constants), which for a constant several
@@ -4122,7 +4122,7 @@ fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<O
 /// whose IR declares a function a compiler made); none when no import has `f`.
 pub(crate) fn ir_definer<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name) -> R<Option<Name>> {
     let n = lean_name(&mut rt.host, f);
-    let Some(p) = module_idx_of(rt, module, n, f)? else { return Ok(None) };
+    let Some(p) = module_idx_of(rt, module, crate::elab::lean_meta::boundary::lent(n), f)? else { return Ok(None) };
     Ok(rt.host.exts.headers[&module.0].by_native_module.iter().find_map(|(&m, &k)| (k == p).then_some(m)))
 }
 
@@ -4176,11 +4176,11 @@ fn has_ambiguous_dotted_component(names: &crate::name::Names, mut n: Name) -> bo
 
 /// The position among module `module`'s imports of the first build module whose IR declares `n` (a Lean name,
 /// borrowed).
-fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usize> {
+fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>) -> Option<usize> {
     if rt.host.exts.ir_owners.is_empty() && !rt.host.exts.has_unresolved_ir_unknown() {
         return None;
     }
-    let key = ir_name_key_str(&lean_rt::name::name_string(n));
+    let key = ir_name_key_str(&name_text(n));
     if rt.host.exts.ir_owners.get(key).is_none() && rt.host.exts.has_unresolved_ir_unknown() {
         ensure_ir_for_name(rt, n, key, Some(module));
     }
@@ -4197,7 +4197,7 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
         return None;
     }
     candidates.sort_unstable_by_key(|&(_, idx)| idx);
-    let native_n = super::syntax::native_name(&mut rt.host, n);
+    let native_n = super::syntax::native_name_ref(&mut rt.host, n);
     let ambiguous = has_ambiguous_dotted_component(&rt.elab().m.st_ref().names, native_n);
     for (id, idx) in candidates {
         if ambiguous {
@@ -4384,9 +4384,9 @@ pub(super) fn module_data_is_module<C: Core>(rt: &mut Rt<H<C>>, o: O) -> u64 {
 /// The image whose IR declares `n` (a Lean name, borrowed), an auxiliary declaration of the compiler, when it is not
 /// a build module: the first in the images' order, as the runtime's directory of imported functions keeps a name's
 /// first declaration. The directory and the declaration's address answer it, so that no image's IR is read for it.
-fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
-    if let Some(&i) = rt.host.exts.extra_owners.get(&NameKey(n)) { return Some(i); }
-    let id = rt.find(n)? as usize;
+fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<usize> {
+    if let Some(&i) = rt.host.exts.extra_owners.get(&NameKey::of(n)) { return Some(i); }
+    let id = rt.find_name(n.downcast::<lean::Name>().ok()?)? as usize;
     let fun = &rt.fns[id];
     let (name, declaration) = (fun.name, fun.head.as_ref()?.source() as usize);
     if rt.host.exts.ir_regions.is_empty() {
@@ -4398,9 +4398,9 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     }
     let regions = &rt.host.exts.ir_regions;
     let &(_, end, i) = regions.get(regions.partition_point(|r| r.0 <= declaration).checked_sub(1)?)?;
-    if declaration >= end || super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules()[i].name)) { return None; }
+    if declaration >= end || super::is_build_module(&rt.host.im.module_name(i).to_string()) { return None; }
     // The function's name is the image's, persistent: the record outlives the borrowed `n`.
-    rt.host.exts.extra_owners.insert(NameKey(name.raw()), i);
+    rt.host.exts.extra_owners.insert(NameKey::of(name), i);
     Some(i)
 }
 
@@ -4421,7 +4421,7 @@ fn image_extra_names<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> Vec<O> {
 fn auxiliary_ir_names<C: Core>(rt: &mut Rt<H<C>>, decls: O) -> Vec<O> {
     (0..unsafe { array_size(decls) }).map(|k| unsafe { ctor_get(array_get(decls, k), 0) })
         .filter(|&n| {
-            super::syntax::known_native_name(&mut rt.host, n).is_none_or(|native| rt.elab().m.env().index_of(native).is_none())
+            super::syntax::known_native_name(&mut rt.host, super::boundary::lent(n)).is_none_or(|native| rt.elab().m.env().index_of(native).is_none())
         })
         .collect()
 }
@@ -6320,10 +6320,10 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, ext: Ref<'_>, memo: &mut 
 }
 
 /// Scan a mapped module's `Lean.IR.declMapExt` array for the IR declaration named `n`, caching the result on hit.
-fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: O) -> Option<O> {
+fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) -> Option<O> {
     let ext_id = rt.host.exts.ext_names.get("Lean.IR.declMapExt")?;
     let decls = rt.host.exts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
-    let target = NameKey(n);
+    let target = NameKey::of(n);
     for k in 0..unsafe { array_size(decls) } {
         let d = unsafe { array_get(decls, k) };
         let decl_name = unsafe { ctor_get(d, 0) };
@@ -6342,12 +6342,12 @@ pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<O> {
     }
     let key = ir_name_key_str(&lean_rt::name::name_string(n));
     if rt.host.exts.ir_owners.get(key).is_none() && rt.host.exts.has_unresolved_ir_unknown() {
-        ensure_ir_for_name(rt, n, key, None);
+        ensure_ir_for_name(rt, crate::elab::lean_meta::boundary::lent(n), key, None);
     }
     let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
     for id in owner_ids {
         ensure_module_ir_by_id(rt, id);
-        if let Some(d) = find_ir_decl_in_module(rt, id, n) {
+        if let Some(d) = find_ir_decl_in_module(rt, id, crate::elab::lean_meta::boundary::lent(n)) {
             return Some(d);
         }
     }
@@ -6688,11 +6688,11 @@ fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
 }
 
 /// Fallback for legacy artifacts without `ModuleData.ir_decls`: map pending unknown modules until `key` is found.
-fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: O, key: u128, only_module: Option<Name>) {
+fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>, key: u128, only_module: Option<Name>) {
     if !rt.host.exts.has_unresolved_ir_unknown() { return; }
     // Try walking prefixes of `n` (e.g., `Foo.bar._boxed` -> `Foo.bar`) to find its owning built module in O(1).
     let mut cur = n;
-    while !is_scalar(cur) {
+    while !cur.is_scalar() {
         if let Some(native) = super::syntax::known_native_name(&mut rt.host, cur) {
             if let Some(owner_mod) = rt.elab().m.module_of(native) {
                 let owner_name = rt.elab().m.st_ref().names.display(owner_mod);
@@ -6707,7 +6707,7 @@ fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: O, key: u128, only_module: 
                 }
             }
         }
-        cur = unsafe { ctor_get(cur, 0) };
+        cur = cur.field(0);
     }
     // Fallback: map remaining unknown pending IR modules (scoped to `only_module`'s imports when known).
     let to_load: Vec<ModuleId> = match only_module.and_then(|m| rt.host.exts.headers.get(&m.0)) {
@@ -7361,19 +7361,16 @@ fn may_have_local_ext_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, version: u
     Ok(false)
 }
 
-fn state_from_array<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, exts: O) -> R<State> {
-    if !is_scalar(exts) && unsafe { tag(exts) } == EXTERNAL {
-        match unsafe { external_kind(exts) } {
-            // The IR states of the environment's context, by its module (`frozen_kernel`).
-            K_IR_EXTS => {
-                let module = realize::context_module(rt, unsafe { external_data(exts) });
-                return Ok(State::retain(ir_state(rt, module, ext)?));
-            }
-            K_SERVER_EXTS => return server_state(rt, ext, unsafe { external_data(exts) }),
-            _ => {}
+fn state_from_array<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, exts: Ref<'_>) -> R<State> {
+    match exts.external_word() {
+        // The IR states of the environment's context, by its module (`frozen_kernel`).
+        Some((K_IR_EXTS, id)) => {
+            let module = realize::context_module(rt, id);
+            Ok(State::retain(ir_state(rt, module, ext)?))
         }
+        Some((K_SERVER_EXTS, data)) => server_state(rt, ext, data),
+        _ => state(rt, ext, exts_version(exts)?),
     }
-    state(rt, ext, exts_version(super::boundary::lent(exts))?)
 }
 
 /// Environments created by Lean code store their own extension states in Lean arrays.
@@ -7385,11 +7382,10 @@ lean_rt::prim! {
     /// `getStateImpl (σ) (inst : @& Inhabited σ) (ext : @&) (exts : @&)`.
     fn get_state_impl[C: Core](rt: H<C>, _sigma: Erased, inst: Ref, ext: Ref, exts: Ref) -> Obj {
         if lean_states(exts) {
-            return owned(rt.fallback(&[bx(0) as u64, inst.raw() as u64, ext.raw() as u64, exts.raw() as u64]));
+            return rt.fallback_fn((Erased, inst, ext, exts));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
-        let state = state_from_array(rt, ext, exts.raw())?;
-        Ok(unsafe { Obj::from_raw(state.into_object()) })
+        Ok(state_from_array(rt, ext, exts)?.into_obj())
     }
 }
 
@@ -7443,22 +7439,19 @@ fn get_state_unsafe_in<C: Core>(
     rt: &mut Rt<H<C>>, has_sigma: bool, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj,
 ) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let (ext_raw, env_raw, mode_raw) = (ext.raw(), env.borrow().raw(), async_mode.raw());
     // Lean's lookup of an `async` extension's state for a declaration ends at the environment's own states unless an
     // asynchronous constant of its collection reports states of its own: none of those the engine makes does.
     let reported = !async_mode.is_scalar() && !async_consts::reports_no_states(env.borrow());
     if reported || lean_states(env_exts(env.borrow())?) {
-        let decl_raw = async_decl.borrow().raw();
-        let inst_raw = inst.raw();
         return if has_sigma {
-            owned(rt.fallback(&[bx(0) as u64, inst_raw as u64, ext_raw as u64, env_raw as u64, mode_raw as u64, decl_raw as u64]))
+            rt.fallback_fn((Erased, inst, ext, env, async_mode, async_decl))
         } else {
-            owned(rt.fallback(&[inst_raw as u64, ext_raw as u64, env_raw as u64, mode_raw as u64, decl_raw as u64]))
+            rt.fallback_fn((inst, ext, env, async_mode, async_decl))
         };
     }
     let checked = async_mode.is_scalar() && async_mode.unbox() == 0;
     let v = if checked { exts_version(checked_exts(rt, env.borrow())?.borrow())? } else { exts_version(env_exts(env.borrow())?)? };
-    let s = env_state(rt, crate::elab::lean_meta::boundary::lent(ext_raw), v, env.borrow())?;
+    let s = env_state(rt, ext, v, env.borrow())?;
     Ok(s.into_obj())
 }
 
@@ -7639,49 +7632,39 @@ lean_rt::prim! {
     }
 }
 
-/// `PersistentEnvExtension.getState._redArg (inst) (ext : @&) (env) (asyncMode : @&) (asyncDecl)` (all borrowed):
-/// the persistent state's payload, at this environment version.
-fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64; 5]) -> R<u64> {
+/// `PersistentEnvExtension.getState._redArg`'s state of the persistent extension `ext` in `env` read in `async_mode`
+/// (all borrowed; `async_mode` a scalar): the persistent state's payload, at this environment version.
+fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, async_mode: Ref<'_>) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let ext = unsafe { ctor_get(a[1] as O, 0) };
-    let checked = unbx(a[3] as O) == 0;
-    let env = super::boundary::lent(a[2] as O);
+    let checked = async_mode.unbox() == 0;
     let v = if checked { exts_version(checked_exts(rt, env)?.borrow())? } else { exts_version(env_exts(env)?)? };
-    let s = env_state(rt, crate::elab::lean_meta::boundary::lent(ext), v, env)?;
-    let value = unsafe { ctor_get(s.0, 1) };
-    inc(value);
-    Ok(value as u64)
-}
-
-/// `SimplePersistentEnvExtension.getState._redArg`, as [`persistent_state_in`] takes its arguments: the state.
-fn simple_state_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64; 5]) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let pair = persistent_state_in(rt, a)? as O;
-    let value = unsafe { ctor_get(pair, 1) };
-    inc(value);
-    dec(pair);
-    Ok(value as u64)
+    let s = env_state(rt, ext.field(0), v, env)?;
+    Ok(s.ref_handle().field(1).to_owned())
 }
 
 lean_rt::prim! {
     fn persistent_state[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
-        let args = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64,
-            async_mode.raw() as u64, async_decl.borrow().raw() as u64];
         if !async_mode.is_scalar() || lean_states(env_exts(env.borrow())?) {
-            return owned(rt.fallback(&args));
+            return rt.fallback_fn((inst, ext, env, async_mode, async_decl));
         }
-        owned(persistent_state_in(rt, &args))
+        persistent_state_in(rt, ext, env.borrow(), async_mode)
     }
 }
 
+/// `SimplePersistentEnvExtension.getState`'s state of `ext` in `env` read in `async_mode` (all borrowed; `async_mode` a
+/// scalar), when the engine's states hold it.
+pub(super) fn simple_state_of<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, async_mode: Ref<'_>) -> R<Obj> {
+    let pair = persistent_state_in(rt, ext, env, async_mode)?;
+    Ok(pair.borrow().field(1).to_owned())
+}
+
 lean_rt::prim! {
+    /// `SimplePersistentEnvExtension.getState._redArg`: the state.
     fn simple_state[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
-        let args = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64,
-            async_mode.raw() as u64, async_decl.borrow().raw() as u64];
         if !async_mode.is_scalar() || lean_states(env_exts(env.borrow())?) {
-            return owned(rt.fallback(&args));
+            return rt.fallback_fn((inst, ext, env, async_mode, async_decl));
         }
-        owned(simple_state_in(rt, &args))
+        simple_state_of(rt, ext, env.borrow(), async_mode)
     }
 }
 
@@ -7696,8 +7679,8 @@ enum Lookup { Imported(Option<Constant>), Local, Lean }
 fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, name: Ref<'_>, level: u64, keys: DeclarationKeys) -> R<Lookup> {
     if !engine_environment(env) { return Ok(Lookup::Lean); }
     check_env(env)?;
-    let Some(i) = lean_module_idx(rt, name.raw())? else { return Ok(Lookup::Local); };
-    let exts = if level == 0 { env_exts(env)?.raw() } else { env.field(1).raw() };
+    let Some(i) = lean_module_idx(rt, name)? else { return Ok(Lookup::Local); };
+    let exts = if level == 0 { env_exts(env)? } else { env.field(1) };
     let s = state_from_array(rt, ext.field(0), exts)?;
     let modules = s.ref_handle().field(0);
     if i >= modules.array_size() { return Ok(Lookup::Lean); }
@@ -7737,8 +7720,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, nam
 /// `PersistentEnvExtension.getState` reads it, when the engine's states hold it; `None` leaves the read to Lean.
 fn local_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Ref<'_>, async_mode: Ref<'_>) -> R<Option<State>> {
     if !async_mode.is_scalar() || lean_states(env_exts(env)?) { return Ok(None); }
-    let args = [bx(0) as u64, ext.raw() as u64, env.raw() as u64, async_mode.raw() as u64, bx(0) as u64];
-    Ok(Some(State(persistent_state_in(rt, &args)? as O)))
+    Ok(Some(State::from(persistent_state_in(rt, ext, env, async_mode)?)))
 }
 
 /// The value of `key` (borrowed) in a `NameMap` or `NameSet` (borrowed): the size-balanced tree `(size, key, value,

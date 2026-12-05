@@ -51,7 +51,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     // Imported entries belong to the base of the environment and are ready even when its checked
     // branch has work pending.
     let imported_entry = |rt: &mut Rt<H<C>>| -> R<u64> {
-        if let Some(module) = lean_module_idx(rt, name)? {
+        if let Some(module) = lean_module_idx(rt, crate::elab::lean_meta::boundary::lent(name))? {
             let current = rt.elab().module;
             let found = if let Some((ir_arr, exp_arr)) = single_module_imported_entries(rt, current, env_ext, module)? {
                 ir_arr

@@ -54,7 +54,8 @@ fn class_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, map: usize, f: impl 
         p
     };
     let mode = unsafe { ctor_get(ctor_get(p, 0), 2) };
-    let s = State(super::simple_state_in(rt, &[bx(0) as u64, p as u64, env as u64, mode as u64, bx(0) as u64])? as O);
+    let lent = crate::elab::lean_meta::boundary::lent;
+    let s = State::from(super::simple_state_of(rt, lent(p), lent(env), lent(mode))?);
     let value = unsafe { lookup(ctor_get(s.0, map), name) };
     Ok(f(value))
 }
