@@ -38,6 +38,7 @@ public import SessionTheory.Inductive.Certified
 public import SessionTheory.Inductive.SubmittedAt
 public import SessionTheory.Inductive.GeneratedAt
 public import SessionTheory.Inductive.StepC
+public import SessionTheory.Inductive.TreeReads
 public import SessionTheory.Inductive.BlockSyntax
 public import SessionTheory.Inductive.Tables
 public import SessionTheory.Inductive.Checked
