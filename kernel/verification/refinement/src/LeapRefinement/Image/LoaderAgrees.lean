@@ -1309,6 +1309,69 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       rfl
     simp only [d4, ↓reduceIte, Bool.false_eq_true, bind_ok]
     rw [bne_val, hi8, hz, hval3, not_not] at d4
+    -- the section's end
+    have hadd := U64.checked_add_bv_spec val3 prod
+    rcases ha : val3.checked_add prod with _ | sm
+    · rw [ha] at hadd
+      simp only [ha, core.option.Option.ok_or_none, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      have hc : checkedU64 (w3 + w2 * w1) = none := checkedU64_ge (by rw [← hval3, ← hprod]; omega)
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hc, except_error_bind]
+      rfl
+    rw [ha] at hadd
+    obtain ⟨-, hsmv, -⟩ := hadd
+    rw [hval3, hprod] at hsmv
+    simp only [ha, core.option.Option.ok_or_some, bind_ok]
+    have hcs1 : checkedU64 (w3 + w2 * w1) = some (w3 + w2 * w1) := checkedU64_lt (by
+      rw [← hsmv]; have := sm.hBounds; simpa [UScalarTy.U64_numBits_eq] using this)
+    have h7 : (7#u64 : U64).val = 7 := by scalar_tac
+    have hadd7 := U64.checked_add_bv_spec sm 7#u64
+    rcases hb : sm.checked_add 7#u64 with _ | pad
+    · rw [hb] at hadd7
+      simp only [hb, core.option.Option.ok_or_none, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      have hc : checkedU64 (w3 + w2 * w1 + 7) = none := checkedU64_ge (by rw [← hsmv, ← h7]; omega)
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hc, except_error_bind]
+      rfl
+    rw [hb] at hadd7
+    obtain ⟨-, hpadv, -⟩ := hadd7
+    rw [hsmv, h7] at hpadv
+    simp only [hb, core.option.Option.ok_or_some, bind_ok]
+    have hcs2 : checkedU64 (w3 + w2 * w1 + 7) = some (w3 + w2 * w1 + 7) := checkedU64_lt (by
+      rw [← hpadv]; have := pad.hBounds; simpa [UScalarTy.U64_numBits_eq] using this)
+    have hend : (pad &&& ~~~7#u64).val = alignDown8 (w3 + w2 * w1 + 7) := by rw [and_not7_val, hpadv]
+    have hmax : (IScalar.hcast .U64 core.num.Isize.MAX).val = Isize.max.toNat := by
+      rw [IScalar.hcast_val_eq]
+      simp [core.num.Isize.MAX, Isize.max, Isize.numBits, w64, UScalarTy.U64_numBits_eq]
+    by_cases e1 : pad &&& ~~~7#u64 > file_len
+    · simp only [e1, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [gt_iff_lt, UScalar.lt_equiv, hend, hfl] at e1
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, true_or, except_error_bind]
+      rfl
+    simp only [e1, ↓reduceIte]
+    rw [gt_iff_lt, UScalar.lt_equiv, hend, hfl] at e1
+    by_cases e2 : prod > IScalar.hcast .U64 core.num.Isize.MAX
+    · simp only [e2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [gt_iff_lt, UScalar.lt_equiv, hmax, hprod] at e2
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, hfi, e2, or_true, except_error_bind]
+      rfl
+    simp only [e2, ↓reduceIte]
+    rw [gt_iff_lt, UScalar.lt_equiv, hmax, hprod] at e2
+    -- the section's count
+    step as ⟨r7, hr7⟩
+    split at hr7
+    swap
+    · rename_i hcnt
+      subst hr7
+      simp only [core.result.Result.map_err_err,
+        Kernel.flat.read_directory.closure_1.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorRejection,
+        Kernel.flat.read_directory.closure_1.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorRejection.call_once,
+        bind_ok, bind_tc_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [hval2] at hcnt
+      have hgt : f.usizeMax < w2 := by rw [hfu]; omega
+      simp only [except_ok_bind, ne_eq, not_true_eq_false, ↓reduceIte, Nat.reduceAdd, not_false_eq_true, hl0, hl1, hl2, hl3, hcm, iff_true_intro d1, iff_true_intro d2, iff_true_intro d3, iff_true_intro d4, or_self, or_false, false_or, hcs1, hcs2, gt_iff_lt, e1, hfi, e2, hgt, except_error_bind]
+      rfl
+    rename_i hcnt
+    obtain ⟨val7, rfl, hval7⟩ := hr7
+    simp only [core.result.Result.map_err_ok, bind_ok, bind_tc_ok]
     done
 
 theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
