@@ -26,8 +26,8 @@ elab "#audit_library_axioms" : command => do
   let mut count : Nat := 0
   for (name, ci) in env.constants.toList do
     let mod := modNameOf env name
-    unless [`Kernel, `KernelModel, `SessionTheory, `LeapRefinement, `Layered].contains mod.getRoot do continue
-    if ci.isAxiom && [`SessionTheory, `LeapRefinement, `Layered].contains mod.getRoot then
+    unless [`Kernel, `KernelModel, `SessionTheory, `ImageTheory, `LeapRefinement, `Layered].contains mod.getRoot do continue
+    if ci.isAxiom && [`SessionTheory, `ImageTheory, `LeapRefinement, `Layered].contains mod.getRoot then
       throwError "axiom introduced in proof module {mod}: {name}"
     if ci.isTheorem then
       liftCoreM (checkTheoremAxioms name)
