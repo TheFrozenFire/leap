@@ -451,4 +451,105 @@ theorem ModuleRegistration.includes_parents {before after : parse.views.ModuleVi
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hParent
     exact ⟨p, hp, (includes_iff_closureHas (parent_closure_at registration.orderedImports p hp)).mp included⟩
 
+private theorem includes_lookup {views : parse.views.ModuleViews} {cur owner : U32}
+    (included : parse.views.ModuleViews.includes views cur owner = ok true) :
+    ∃ bits, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+      (UScalar.cast .Usize cur) = ok bits := by
+  unfold parse.views.ModuleViews.includes at included
+  simp only [lift, bind_ok] at included
+  obtain ⟨bits, read, _⟩ := bind_eq_ok included
+  exact ⟨bits, read⟩
+
+/-- Each registered ordinal has its closure word vector. Successful inclusion links only
+to the same ordinal or to an earlier one, and inclusion is transitive. -/
+structure ClosureOrder (views : parse.views.ModuleViews) : Prop where
+  length : BaseLenWF views.closures
+  stored : ∀ cur : U32, cur.val < views.closures.len.val →
+    ∃ bits, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+      (UScalar.cast .Usize cur) = ok bits
+  earlier : ∀ {cur owner}, parse.views.ModuleViews.includes views cur owner = ok true →
+    owner.val ≤ cur.val
+  transitive : ∀ {cur dep owner}, parse.views.ModuleViews.includes views cur dep = ok true →
+    parse.views.ModuleViews.includes views dep owner = ok true →
+    parse.views.ModuleViews.includes views cur owner = ok true
+
+theorem ClosureOrder.empty {views : parse.views.ModuleViews}
+    (wf : BaseLenWF views.closures) (empty : views.closures.len.val = 0) : ClosureOrder views := by
+  have absent (cur owner : U32) (h : parse.views.ModuleViews.includes views cur owner = ok true) :
+      False := by
+    obtain ⟨_, stored⟩ := includes_lookup h
+    have bound := base_index_lt wf stored
+    rw [empty] at bound
+    exact Nat.not_lt_zero _ bound
+  exact ⟨wf, fun i h => by omega, fun h => (absent _ _ h).elim, fun h _ => (absent _ _ h).elim⟩
+
+/-- Registration extends the ordered dependency relation with the new module's
+actual parent closure union. -/
+theorem ModuleRegistration.closureOrder {before after : parse.views.ModuleViews}
+    {moduleIndex ordinal : U32} {moduleName : Str} {imports : Slice U32}
+    (register : ModuleRegistration before after moduleIndex moduleName imports ordinal)
+    (prior : ClosureOrder before) : ClosureOrder after := by
+  obtain ⟨growth, newStored⟩ := base_push_extends_and_index prior.length register.closureAppend
+  have newLength := base_push_len_succ register.closureAppend
+  have newAtEnd := register.ordinalAtEnd
+  have oldIncludes (cur owner : U32) (bound : cur.val < before.closures.len.val) :
+      parse.views.ModuleViews.includes after cur owner = ok true ↔
+      parse.views.ModuleViews.includes before cur owner = ok true := by
+    obtain ⟨_, stored⟩ := prior.stored cur bound
+    rw [includes_iff_closureHas (growth.index stored), includes_iff_closureHas stored]
+  have atBound {cur owner : U32}
+      (included : parse.views.ModuleViews.includes after cur owner = ok true) :
+      cur.val < after.closures.len.val := by
+    obtain ⟨_, stored⟩ := includes_lookup included
+    have cast : (UScalar.cast .Usize cur).val = cur.val := by scalar_tac
+    simpa only [cast] using base_index_lt growth.2.1 stored
+  have parentBound (p : U32) (member : p ∈ register.parents.val) :
+      p.val < before.closures.len.val := by
+    rw [register.orderedParents] at member
+    obtain ⟨record, hRecord, rfl⟩ := List.mem_map.mp member
+    have cast : (UScalar.cast .Usize record.1).val = record.1.val := by scalar_tac
+    simpa only [cast] using
+      base_index_lt prior.length (parent_closure_at register.orderedImports record hRecord)
+  have below {cur owner : U32}
+      (included : parse.views.ModuleViews.includes after cur owner = ok true) :
+      owner.val ≤ cur.val := by
+    by_cases atNew : cur = ordinal
+    · subst cur
+      rcases (register.includes_parents prior.length).mp included with rfl | ⟨p, hp, inc⟩
+      · exact Nat.le_refl _
+      · have := prior.earlier inc
+        have := parentBound p hp
+        omega
+    · have hBound := atBound included
+      have hDiff : cur.val ≠ ordinal.val := fun same => atNew (UScalar.eq_of_val_eq same)
+      exact prior.earlier ((oldIncludes cur owner (by omega)).mp included)
+  refine ⟨growth.2.1, ?_, below, ?_⟩
+  · intro cur bound
+    by_cases atNew : cur = ordinal
+    · subst cur
+      have cast : UScalar.cast .Usize ordinal = before.closures.len := by
+        apply UScalar.eq_of_val_eq
+        have v : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
+        exact v.trans newAtEnd
+      exact ⟨register.closure, cast ▸ newStored⟩
+    · have hDiff : cur.val ≠ ordinal.val := fun same => atNew (UScalar.eq_of_val_eq same)
+      obtain ⟨bits, old⟩ := prior.stored cur (by omega)
+      exact ⟨bits, growth.index old⟩
+  · intro cur dep owner curDep depOwner
+    by_cases atNew : cur = ordinal
+    · subst cur
+      rw [register.includes_parents prior.length] at curDep ⊢
+      rcases curDep with rfl | ⟨parent, hParent, hDep⟩
+      · exact (register.includes_parents prior.length).mp depOwner
+      · have hLead := prior.earlier hDep
+        have hBound := parentBound parent hParent
+        have hOld := (oldIncludes dep owner (by omega)).mp depOwner
+        exact .inr ⟨parent, hParent, prior.transitive hDep hOld⟩
+    · have hBound := atBound curDep
+      have hDiff : cur.val ≠ ordinal.val := fun same => atNew (UScalar.eq_of_val_eq same)
+      have curBound : cur.val < before.closures.len.val := by omega
+      have depBound := Nat.lt_of_le_of_lt (below curDep) curBound
+      exact (oldIncludes cur owner curBound).mpr (prior.transitive
+        ((oldIncludes cur dep curBound).mp curDep) ((oldIncludes dep owner depBound).mp depOwner))
+
 end Layered.Check

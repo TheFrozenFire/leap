@@ -107,4 +107,107 @@ theorem base_push_extends_and_index {T : Type} {b b' : storage.Base T} {x : T}
       rw [hidxVal, hwf0.2, Nat.add_sub_cancel_left, hv1Val]; simp
     simp only [bind_ok, Slice.getElem?_Usize_eq, Slice.from_val, hget, core.option.Option.expect, ofOption]
 
+private theorem vecGet {T : Type} (v : alloc.vec.Vec T) (i : Usize) :
+    core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) v.deref i =
+      ok v.val[i.val]? := by
+  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+    alloc.vec.Vec.deref
+  simp
+
+private theorem prefix_get_some {T : Type} {xs ys : List T} {i : Nat} {x : T}
+    (hPrefix : xs <+: ys) (selected : xs[i]? = some x) : ys[i]? = some x := by
+  obtain ⟨suffix, rfl⟩ := hPrefix
+  rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp selected).1]
+  exact selected
+
+/-- Extending an owned vector or packed tail keeps every existing successful lookup. -/
+theorem BaseExtends.get_some {T : Type} {before after : storage.Base T}
+    (growth : BaseExtends before after) {i : Usize} {x : T}
+    (found : storage.Base.get before i = ok (some x)) :
+    storage.Base.get after i = ok (some x) := by
+  obtain ⟨beforeWF, afterWF, _, extension⟩ := growth
+  unfold storage.Base.get at found ⊢
+  simp only [vecGet, bind_ok] at found ⊢
+  cases hb : before.flat <;> cases ha : after.flat <;>
+    simp only [hb, ha] at extension
+  · cases prior : before.values.val[i.val]? with
+    | none => simp [prior, hb, core.option.Option.is_none] at found
+    | some priorValue =>
+      rw [prior] at found
+      rw [prefix_get_some extension prior]
+      exact found
+  · rename_i base base'
+    obtain ⟨hSealed, hPrefix, hPages, hChunks, tail⟩ := extension
+    have emptyBefore := (show before.values.val = [] ∧ _ by simpa [BaseLenWF, hb] using beforeWF).1
+    have emptyAfter := (show after.values.val = [] ∧ _ by simpa [BaseLenWF, ha] using afterWF).1
+    simp only [emptyBefore, emptyAfter, List.getElem?_nil, hb, core.option.Option.is_none,
+      Option.isNone, Bool.false_eq_true, ↓reduceIte] at found ⊢
+    unfold storage.Base.get_packed at found ⊢
+    simp only [hb, ha, core.option.Option.as_ref, bind_ok, hSealed, hPrefix, hPages, hChunks] at found ⊢
+    split at found
+    · rename_i inTail
+      simp only [inTail, ↓reduceIte, lift, bind_ok, vecGet]
+      simp only [lift, bind_ok, vecGet] at found
+      rw [prefix_get_some tail (Result.ok_injective found)]
+    · rename_i inPrefix
+      simpa only [inPrefix, ↓reduceIte] using found
+
+theorem BaseExtends.index {T : Type} {before after : storage.Base T}
+    (growth : BaseExtends before after) {i : Usize} {x : T}
+    (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before i = ok x) :
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after i = ok x := by
+  unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at found ⊢
+  obtain ⟨entry, get, found⟩ := bind_eq_ok found
+  cases entry with
+  | none => simp [core.option.Option.expect, ofOption] at found
+  | some entry => rw [growth.get_some get, bind_ok, found]
+
+theorem base_push_len_succ {T : Type} {before after : storage.Base T} {x : T}
+    (pushed : storage.Base.push before x = ok after) :
+    after.len.val = before.len.val + 1 := by
+  unfold storage.Base.push at pushed
+  simp only [lift, bind_ok] at pushed
+  obtain ⟨size, added, pushed⟩ := bind_eq_ok pushed
+  split at pushed <;>
+    obtain ⟨_, _, pushed⟩ := bind_eq_ok pushed <;>
+    cases Result.ok_injective pushed <;>
+    exact uscalar_checked_add_expect_val added
+
+theorem base_index_lt {T : Type} {b : storage.Base T} {i : Usize} {x : T}
+    (wf : BaseLenWF b) (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b i = ok x) :
+    i.val < b.len.val := by
+  unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at found
+  obtain ⟨entry, get, found⟩ := bind_eq_ok found
+  cases entry with
+  | none => simp [core.option.Option.expect, ofOption] at found
+  | some entry =>
+    unfold storage.Base.get at get
+    simp only [vecGet, bind_ok] at get
+    cases flat : b.flat with
+    | none =>
+      have len : b.len.val = b.values.val.length := by simpa [BaseLenWF, flat] using wf
+      cases h : b.values.val[i.val]? with
+      | none => simp [flat, h, core.option.Option.is_none] at get
+      | some v => exact len ▸ (List.getElem?_eq_some_iff.mp h).1
+    | some tail =>
+      obtain ⟨empty, len⟩ : b.values.val = [] ∧
+          b.len.val = tail.sealed_len.val + tail.tail.val.length := by
+        simpa [BaseLenWF, flat] using wf
+      simp only [empty, List.getElem?_nil, flat, core.option.Option.is_none, Option.isNone,
+        Bool.false_eq_true, ↓reduceIte] at get
+      unfold storage.Base.get_packed at get
+      simp only [flat, core.option.Option.as_ref, bind_ok] at get
+      split at get
+      · rename_i hTail
+        simp only [lift, bind_ok, vecGet] at get
+        have offset := uscalar_wrapping_sub_val i tail.sealed_len hTail
+        have bound := (List.getElem?_eq_some_iff.mp (Result.ok_injective get)).1
+        change (i.wrapping_sub tail.sealed_len).val = i.val - tail.sealed_len.val at offset
+        rw [offset] at bound
+        have ge : tail.sealed_len.val ≤ i.val := by scalar_tac
+        omega
+      · rename_i hPrefix
+        have lt : i.val < tail.sealed_len.val := by scalar_tac
+        omega
+
 end Layered.Check
