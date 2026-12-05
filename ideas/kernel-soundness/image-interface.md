@@ -2,7 +2,7 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-05 — These signatures cover startup images, trusted export streams, frozen inputs and thaws. The physical result compares lazy lookups with an independent structural reader. Publication of the staged content uses the named staging ownership premise. Each selected file source has a covering placement into one receiver world, and a thaw retains its producer’s seed, ledger and placements. The snapshot API pin is `574a24aeff` and the quotient-member checks are at `91a4b979de`.
+2026-12-05 — These signatures cover startup images, trusted export streams, frozen inputs and thaws. The physical result compares lazy lookups with an independent structural reader. Publication of the staged content uses the named staging ownership premise. Each selected file source has a covering placement into one receiver world, and a thaw retains its producer’s seed, ledger and placements. The snapshot API pin is `574a24aeff` and the quotient-member checks are at `f10ee9d692`.
 
 2026-12-05 — Amended: the two base constructors of `ModuleCut` carry their rows. This is a representation change; no theorem changes meaning.
 

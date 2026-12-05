@@ -927,11 +927,13 @@ impl Input {
     /// The installed quotient primitive of kind `kind`, display name `display`, whose `Quot` is `quot`
     /// ([`crate::quotient::family`]): the declaration at `display` or one of its copies.
     pub(crate) fn quotient_member(&self, quot: Name, kind: &str, display: Name) -> Option<Name> {
-        let only = [display];
-        let candidates: &[Name] = match self.views.copies.get(&display) {
-            Some(copies) => copies,
-            None => &only,
-        };
+        match self.views.copies.get(&display) {
+            Some(copies) => self.quotient_member_among(copies.as_slice(), quot, kind),
+            None => self.quotient_member_among(&[display], quot, kind),
+        }
+    }
+    /// The quotient primitive of kind `kind` among the declarations `candidates` whose `Quot` is `quot`.
+    fn quotient_member_among(&self, candidates: &[Name], quot: Name, kind: &str) -> Option<Name> {
         let mut i = 0;
         while i < candidates.len() {
             if let Some(d) = self.env.decls().get(&candidates[i])
@@ -962,28 +964,32 @@ impl Input {
     pub(crate) fn check_quotient_members(&self) -> Result<()> {
         for (kind, text) in [("ctor", "Quot.mk"), ("lift", "Quot.lift"), ("ind", "Quot.ind")] {
             let Some(&display) = self.env.name_map().get(text) else { continue };
-            let only = [display];
-            let candidates: &[Name] = match self.views.copies.get(&display) {
-                Some(copies) => copies,
-                None => &only,
-            };
-            let mut families: Vec<Name> = Vec::new();
-            let mut i = 0;
-            while i < candidates.len() {
-                if let Some(d) = self.env.decls().get(&candidates[i])
-                    && matches!(&d.kind, Kind::Quot(k) if k == kind)
-                {
-                    let quot = crate::quotient::family(self, d).ok_or("quotient primitive names no single Quot")?;
-                    if self.views.owners.owner(candidates[i]) != self.views.owners.owner(quot) {
-                        return Err("quotient primitive outside the module of its Quot".into());
-                    }
-                    if families.contains(&quot) {
-                        return Err("second quotient primitive of its kind for one Quot".into());
-                    }
-                    families.push(quot);
-                }
-                i += 1;
+            match self.views.copies.get(&display) {
+                Some(copies) => self.check_quotient_bucket(copies.as_slice(), kind)?,
+                None => self.check_quotient_bucket(&[display], kind)?,
             }
+        }
+        Ok(())
+    }
+    /// [`Input::check_quotient_members`] for the primitives of kind `kind` among the declarations `candidates`, those
+    /// of one display name.
+    fn check_quotient_bucket(&self, candidates: &[Name], kind: &str) -> Result<()> {
+        let mut families: Vec<Name> = Vec::new();
+        let mut i = 0;
+        while i < candidates.len() {
+            if let Some(d) = self.env.decls().get(&candidates[i])
+                && matches!(&d.kind, Kind::Quot(k) if k == kind)
+            {
+                let quot = crate::quotient::family(self, d).ok_or("quotient primitive names no single Quot")?;
+                if self.views.owners.owner(candidates[i]) != self.views.owners.owner(quot) {
+                    return Err("quotient primitive outside the module of its Quot".into());
+                }
+                if families.contains(&quot) {
+                    return Err("second quotient primitive of its kind for one Quot".into());
+                }
+                families.push(quot);
+            }
+            i += 1;
         }
         Ok(())
     }
