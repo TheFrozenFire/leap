@@ -22,14 +22,14 @@ struct View {
     /// The materialized collection of a view with a base (owned), or null, with the revision of the native constant
     /// index it was made at; a view without one shares its constants object's (`Constants::async_consts`).
     materialized: std::cell::Cell<(usize, O)>,
-    retired: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
+    retired: std::rc::Rc<std::cell::RefCell<Vec<State>>>,
 }
 
 unsafe fn drop_view(data: usize) {
     let view = unsafe { Box::from_raw(data as *mut View) };
     let mut retired = view.retired.borrow_mut();
     for o in [view.consts, view.base, view.materialized.get().1] {
-        if !o.is_null() { retired.push(o); }
+        if !o.is_null() { retired.push(State(o)); }
     }
 }
 
@@ -112,7 +112,7 @@ pub(in crate::elab::lean_meta) fn view_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i
     })?;
     if let Some(made) = made {
         let (_, old) = cell.replace(made);
-        if !old.is_null() { view.retired.borrow_mut().push(old); }
+        if !old.is_null() { view.retired.borrow_mut().push(State(old)); }
     }
     Ok(unsafe { ctor_get(cell.get().1, i) })
 }

@@ -463,3 +463,5 @@ Lean.Elab.PartialFixpoint.eqnInfoExt as partial_fixpoint_eqn_info_ext
 Lean.attributeExtension as attribute_extension
 Lean.Name.instBEq as name_inst_beq
 Lean.instHashableName as inst_hashable_name
+Lean.Meta.auxLemmasExt as aux_lemmas_ext
+Leap.cachedAuxLemma as cached_aux_lemma
