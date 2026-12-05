@@ -789,15 +789,17 @@ def ctorHeadSpec {ι : IndSig} (E : Env ζ) (η : Head ζ (.inductive ι))
     body := .ctor η s c ls ps fds recFds
     ret := .ind η s ls ps fun i => ((E.get η).block.ctors s c).targetIndex ls ps fds i }
 
-theorem ctorHeadSpec_wf {ι : IndSig} {η : Head ζ (.inductive ι)}
+/-- A constructor head over fields `fields'` is well-typed when the permutation's renaming is a
+well-typed substitution from the canonical field telescope into `fields'`. -/
+theorem ctorHeadSpec_wf_of_subst {ι : IndSig} {η : Head ζ (.inductive ι)}
     {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {ls : Fin ι.nlevels → Level ℓ}
     {p : Perm ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields)}
     {fields' : Ctx ζ ℓ ι.nparams (ι.nparams + ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields))}
     (hE : EnvWF E)
     (hfields' : E[(E.get η).block.params{ls} ++ fields'] ⊢ ok)
-    (hmatch : p.TeleMatch
-      ((((E.get η).block.ctors s c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))
-      fields') :
+    (hσ : E[(E.get η).block.params{ls} ++ fields'] ⊢ p.toSubst ⊣
+      (E.get η).block.params{ls} ++
+        ((((E.get η).block.ctors s c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))) :
     let H := ctorHeadSpec E η s c ls p fields'
     E[H.tele] ⊢ ok ∧ E[H.tele] ⊢ H.body : H.ret := by
   refine ⟨hfields', ?_⟩
@@ -811,10 +813,7 @@ theorem ctorHeadSpec_wf {ι : IndSig} {η : Head ζ (.inductive ι)}
     (((E.get η).block.ctors s c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..)
   have hcanonWF : E[(E.get η).block.params{ls} ++ canonFields] ⊢ ok :=
     ((hB.fieldTele s c hΓp hvarp).castEnd (Nat.add_assoc ..)).appendCtxWF hΓp
-  -- First type the canonical `.ctor` in `params ++ canonFields`, then substitute by `p.toSubst`!
-  have hσ : E[(E.get η).block.params{ls} ++ fields'] ⊢ p.toSubst ⊣
-      (E.get η).block.params{ls} ++ canonFields :=
-    p.toSubst_wf hfields' hmatch
+  -- First type the canonical `.ctor` in `params ++ canonFields`, then substitute by `p.toSubst`.
   have hcanonBody : E[(E.get η).block.params{ls} ++ canonFields] ⊢
       .ctor η s c ls
         (fun q => .var ⟨q.val, by omega⟩)
@@ -914,6 +913,19 @@ theorem ctorHeadSpec_wf {ι : IndSig} {η : Head ζ (.inductive ι)}
       · funext q; simp [q.isLt]
       · funext f; simp [show ¬ (ι.nparams + f.val < ι.nparams) by omega, Nat.add_sub_cancel_left]; rfl
   rwa [hpermCtor, hpermRet] at hsub
+
+theorem ctorHeadSpec_wf {ι : IndSig} {η : Head ζ (.inductive ι)}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {ls : Fin ι.nlevels → Level ℓ}
+    {p : Perm ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields)}
+    {fields' : Ctx ζ ℓ ι.nparams (ι.nparams + ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields))}
+    (hE : EnvWF E)
+    (hfields' : E[(E.get η).block.params{ls} ++ fields'] ⊢ ok)
+    (hmatch : p.TeleMatch
+      ((((E.get η).block.ctors s c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))
+      fields') :
+    let H := ctorHeadSpec E η s c ls p fields'
+    E[H.tele] ⊢ ok ∧ E[H.tele] ⊢ H.body : H.ret :=
+  ctorHeadSpec_wf_of_subst hE hfields' (p.toSubst_wf hfields' hmatch)
 
 /-- Head specification for a canonical-order recursor `I.rec.{l, ls}` (primary OR aux sort `s`,
 arbitrary `nnested`). Supports non-identity constructor field orders via `wrapCase` when
