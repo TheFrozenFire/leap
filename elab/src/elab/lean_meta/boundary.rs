@@ -3709,13 +3709,6 @@ mod expression_tests {
     use lean_rt::interp::Own;
     use lean_rt::typed::arg;
 
-    /// `getProjectionFnInfo?` on the words `[env, projName]` (borrowed).
-    fn projection_info_words<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-        // SAFETY: the query's arguments, borrowed for the call.
-        let (env, name) = unsafe { (Ref::from_raw(a[0] as O), Ref::from_raw(a[1] as O).cast::<lean::Name>()) };
-        projection_info_of(rt, env.to_owned(), name.to_owned()).map(|o| o.into_raw() as u64)
-    }
-
     /// `findImpl?` (`findExtImpl?` when `ext`) on the words `[p, e]`.
     fn search<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], ext: bool) -> R<u64> {
         let (p, e) = unsafe { (Ref::from_raw(a[0] as O), Ref::from_raw(a[1] as O).cast()) };
@@ -3787,9 +3780,7 @@ mod expression_tests {
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let ctx_init = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
-            let ctx_init: lean_rt::typed::Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(ctx_init);
-            let context = rt.call_fn(ctx_init, ()).unwrap();
+            let context = lean_rt::calls::meta_context_default(rt).unwrap();
             let reference = testing::meta_state(rt, &[]);
             let prop = elab.m.st.prop();
             let bound = elab.m.st.bvar(0);
@@ -3992,10 +3983,8 @@ mod expression_tests {
             }
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let ctx_init = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
-            let ctx_init: lean_rt::typed::Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(ctx_init);
             let lctx = state::lean_lctx(rt, elab.m.lctx()).unwrap();
-            let mut context = rt.call_fn(ctx_init, ()).unwrap().into_mut();
+            let mut context = lean_rt::calls::meta_context_default(rt).unwrap().into_mut();
             context.set_lctx(lctx.clone());
             let context = context.into_obj();
             // Lean's own code throughout: the getter and its reduced-arity variant it calls.
@@ -4032,53 +4021,43 @@ mod expression_tests {
     fn system_check_matches_lean_at_heartbeat_boundaries_and_cancellation() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
+            use super::super::metam::testing;
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
-            let f = rt.find_str("Lean.Core.checkSystem").expect("Lean.Core.checkSystem");
-            let token_new = super::super::fun(rt, "IO.CancelToken.new");
-            let token_set = super::super::fun(rt, "IO.CancelToken.set");
-            let module = lean_rt::obj::mk_string("transform");
-            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
+            let module = Obj::<lean_rt::view::Str>::string_of("transform");
+            let base = testing::core_context(rt, 0);
+            let core_state = testing::core_state(rt, Obj::scalar(0));
             let saved_beats = lean_rt::obj::heartbeats();
-            unsafe {
-                let cold = alloc_ctor(0, 12, 0);
-                for i in 0..12 { ctor_set(cold, i, bx(0)); }
-                ctor_set(cold, 2, options);
-                let ctx = alloc_ctor(0, 3, 2);
-                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
-                let args = [module as u64, ctx as u64, bx(0) as u64, 0];
-                for cancel in 0..3 {
-                    let tk = rt.call(token_new, &[0]).unwrap() as O;
-                    let token = tk;
-                    if cancel == 2 {
-                        let out = rt.call_borrowing(token_set, &[token as u64, 0]).unwrap() as O;
-                        dec(out);
-                    }
-                    let value = if cancel == 0 { bx(0) } else {
-                        let some = alloc_ctor(1, 1, 0);
-                        inc(token); ctor_set(some, 0, token); some
-                    };
-                    ctor_set(cold, 10, value);
-                    for (init, max, now) in [(0, 0, 1000), (0, 100, 99), (0, 100, 100), (0, 100, 101), (100, 100, 200), (100, 100, 201), (1000, 1, 1)] {
-                        ctor_set(cold, 6, bx(init)); ctor_set(cold, 7, bx(max));
-                        lean_rt::obj::set_heartbeats(now);
-                        inc(module);
-                        let expected = rt.call_ir(f, &args).unwrap() as O;
-                        lean_rt::obj::set_heartbeats(now);
-                        let references = ref_count(ctx);
-                        // SAFETY: `checkSystem`'s arguments, borrowed for the call.
-                        let actual = unsafe { check_system_of(rt, Ref::from_raw(module).cast(), Ref::from_raw(ctx).cast(), Ref::from_raw(bx(0)).cast()) }.unwrap().into_raw();
-                        assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
-                        if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
-                        else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }
-                        dec(actual);
-                        assert_eq!(ref_count(ctx), references, "checkSystem retained its caller's context");
-                        dec(expected);
-                    }
-                    ctor_set(cold, 10, bx(0)); dec(value); dec(tk);
+            for cancel in 0..3 {
+                let token = lean_rt::calls::cancel_token_new(rt, Erased).unwrap();
+                if cancel == 2 {
+                    lean_rt::calls::cancel_token_set(rt, token.borrow(), Erased).unwrap();
                 }
-                dec(ctx); dec(module);
+                let tk = if cancel == 0 { Obj::none() } else { Obj::some(token.clone()) };
+                for (init, max, now) in [(0, 0, 1000), (0, 100, 99), (0, 100, 100), (0, 100, 101), (100, 100, 200), (100, 100, 201), (1000, 1, 1)] {
+                    let mut ctx = base.clone().into_mut();
+                    ctx.update_to_cold(|cold| {
+                        let mut cold = cold.into_mut();
+                        cold.set_init_heartbeats(Obj::<Nat>::small(init));
+                        cold.set_max_heartbeats(Obj::<Nat>::small(max));
+                        cold.set_cancel_tk(tk.clone());
+                        cold.into_obj()
+                    });
+                    let ctx = ctx.into_obj();
+                    lean_rt::obj::set_heartbeats(now);
+                    let expected = rt.call_ir_sig::<lean_rt::overrides::CoreCheckSystem>((module.clone(), ctx.borrow(), core_state.borrow(), Erased)).unwrap();
+                    lean_rt::obj::set_heartbeats(now);
+                    let exclusive = ctx.is_exclusive();
+                    let actual = check_system_of(rt, module.borrow(), ctx.borrow(), core_state.borrow()).unwrap();
+                    assert_eq!(ctx.is_exclusive(), exclusive, "checkSystem retained its caller's context");
+                    let at = format!("cancel {cancel}, init {init}, max {max}, now {now}");
+                    match (expected.into_result(), actual.into_result()) {
+                        (Ok(e), Ok(a)) => assert_eq!(e.borrow().addr(), a.borrow().addr(), "{at}"),
+                        (Err(e), Err(a)) => assert_eq!(e.borrow().tag(), a.borrow().tag(), "{at}"),
+                        _ => panic!("checkSystem's outcome differs: {at}"),
+                    }
+                }
             }
             lean_rt::obj::set_heartbeats(saved_beats);
         }).unwrap().join().unwrap();
@@ -4089,51 +4068,37 @@ mod expression_tests {
     fn transparency_hierarchy_equals_lean_across_local_reducibility_changes() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
+            use super::super::metam::testing;
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let n = rt.elab().n("Reducibility.fixture");
-            let name = super::super::syntax::lean_name(&mut rt.host, n);
+            let name = super::super::syntax::lean_name_owned(&mut rt.host, n);
             let prop = rt.elab().m.st().prop();
-            let ty = expr(&mut rt.host, prop).into_raw();
-            let mk = |fields: &[O], scalar| unsafe {
-                let o = alloc_ctor(0, fields.len(), scalar);
-                for (i, &a) in fields.iter().enumerate() { ctor_set(o, i, a); }
-                o
-            };
-            let cv = mk(&[name, bx(0), ty], 0);
-            let ax = mk(&[cv], 1);
-            unsafe { *ctor_scalar(ax, 1, 0) = 0; }
-            let info = mk(&[ax], 0);
-            let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
-            let env = env_root.0;
-            let cfg = mk(&[], 16);
-            let f_name = lean_rt::images::mk_name("Lean.Meta.canUnfoldDefault");
-            let f = rt.find(f_name).unwrap();
-            dec(f_name);
+            let ty = lean_expr(&mut rt.host, prop);
+            let cv = Obj::<lean::ConstantVal>::new(name.clone(), Obj::list_of(std::iter::empty()), ty);
+            let info = Obj::<lean::ConstantInfo>::axiom_info(Obj::<lean::AxiomVal>::new(cv, false));
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+            let core_ctx = testing::core_context(rt, 0);
+            let f = super::super::fun(rt, "Lean.Meta.canUnfoldDefault");
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
             rt.fns[f as usize].host = false;
-            let set = rt.find_str("_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore").unwrap();
             for status in [crate::info::Red::Reducible, crate::info::Red::Semireducible, crate::info::Red::Irreducible,
                 crate::info::Red::ImplicitReducible, crate::info::Red::InstanceReducible] {
-                let env = rt.call_borrowing(set, &[env as u64, name as u64, status as u64, 1, bx(0) as u64]).unwrap() as O;
-                let state = unsafe { alloc_cell(REF, mk(&[env], 0), bx(0)) };
-                for mode in 0..6 {
-                    unsafe { *ctor_scalar(cfg, 0, 9) = mode; }
-                    let args = [cfg as u64, info as u64, bx(0) as u64, state as u64, bx(0) as u64];
-                    let expected = rt.call_borrowing(f, &args).unwrap() as O;
-                    let actual = unsafe { can_unfold_default_of(rt, Ref::from_raw(cfg).cast(), Ref::from_raw(info).cast(), Ref::from_raw(state).cast()) }.unwrap().into_raw();
-                    unsafe {
-                        assert_eq!(tag(actual), tag(expected));
-                        assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0), "{status:?}, mode {mode}");
-                    }
-                    dec(actual); dec(expected);
+                let env = lean_rt::calls::set_reducibility_status_core(rt, env.clone(), name.clone(), status as u8, 1, Obj::<lean::Name>::anonymous_impl()).unwrap();
+                let state = testing::core_state(rt, env);
+                for mode in 0..6u8 {
+                    let mut cfg = Obj::ctor(0, [], 16);
+                    cfg.set_scalar_field::<u8>(0, 9, mode);
+                    let cfg = cfg.borrow().downcast::<lean::MetaConfig>().expect("a Meta.Config").to_owned();
+                    let expected = rt.call_ir_sig::<lean_rt::overrides::MetaCanUnfoldDefault>((cfg.borrow(), info.borrow(), core_ctx.borrow(), state.borrow(), Erased)).unwrap();
+                    let actual = can_unfold_default_of(rt, cfg.borrow(), info.borrow(), state.borrow()).unwrap();
+                    let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("canUnfoldDefault threw") };
+                    assert_eq!(actual.borrow().unbox(), expected.borrow().unbox(), "{status:?}, mode {mode}");
                 }
-                dec(state);
             }
-            dec(info); dec(cfg);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -4148,28 +4113,18 @@ mod expression_tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
-            let env = env_root.0;
-            let projection = lean_rt::images::mk_name("ProjectionQuery.field");
-            let ctor = lean_rt::images::mk_name("ProjectionQuery.mk");
-            let add = super::super::fun(rt, "Lean.addProjectionFnInfo");
-            let f = super::super::fun(rt, "Lean.Environment.getProjectionFnInfo?");
-            let extended = rt.call_borrowing(add, &[env as u64, projection as u64, ctor as u64, bx(2) as u64, bx(1) as u64, 1]).unwrap() as O;
-            for source in [env, env, extended, extended, env, extended] {
-                let a = [source as u64, projection as u64];
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-                rt.fns[f as usize].host = false;
-                let expected = rt.call_borrowing(f, &a).unwrap() as O;
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(projection_info_words, Own::Borrow);
-                rt.fns[f as usize].host = true;
-                let actual = rt.call_borrowing(f, &a).unwrap() as O;
-                assert_eq!(is_scalar(expected), is_scalar(actual));
-                assert_eq!(is_scalar(actual), source == env);
-                if !is_scalar(expected) { unsafe { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); } }
-                dec(expected); dec(actual);
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+            let dotted = |c: &str| lean_rt::name::mk_str(Obj::<lean::Name>::of_str("ProjectionQuery"), c);
+            let (projection, ctor) = (dotted("field"), dotted("mk"));
+            let extended = lean_rt::calls::add_projection_fn_info(rt, env.clone(), projection.clone(), ctor, Obj::<Nat>::small(2), Obj::<Nat>::small(1), true).unwrap();
+            for source in [&env, &env, &extended, &extended, &env, &extended] {
+                let expected = rt.call_ir_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>((source.clone(), projection.clone())).unwrap();
+                let actual = projection_info_of(rt, source.clone(), projection.clone()).unwrap();
+                let (expected, actual) = (expected.borrow().get().map(|i| i.addr()), actual.borrow().get().map(|i| i.addr()));
+                assert_eq!(expected, actual);
+                assert_eq!(actual.is_none(), source.borrow().addr() == env.borrow().addr());
             }
             rt.host.reducibility.clear();
-            dec(extended); dec(env); dec(projection); dec(ctor);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -4185,13 +4140,12 @@ mod expression_tests {
             let prop = elab.m.st().prop();
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let f: lean_rt::typed::Fun<(Obj<lean::Expr>, Ref<'_, Array<lean::Expr>>), Obj<lean::Expr>> = rt.typed_fn(rt.find(lean_rt::images::mk_name("Lean.mkAppN")).unwrap());
             let head = lean_expr(&mut rt.host, prop);
             for n in 0..=3 {
                 let args = Obj::array_of(std::iter::repeat_n(head.clone(), n));
                 let mut expected_head = head.clone();
                 for _ in 0..3 {
-                    let expected = rt.call_fn_ir(f, (expected_head.clone(), args.borrow())).unwrap();
+                    let expected = rt.call_ir_sig::<lean_rt::overrides::MkAppN>((expected_head.clone(), args.borrow())).unwrap();
                     let actual = mk_app_n_of(rt, expected_head, args.borrow()).unwrap();
                     assert!(terms::eq(rt, expected.borrow(), actual.borrow(), true).unwrap());
                     assert_eq!(handles::expr_data(rt, expected.borrow().erase()).unwrap(), handles::expr_data(rt, actual.borrow().erase()).unwrap());
