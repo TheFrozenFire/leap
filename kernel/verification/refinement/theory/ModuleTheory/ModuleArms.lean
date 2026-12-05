@@ -178,9 +178,9 @@ theorem home_snoc_const (inv : Inv fullInd C O Base D)
 theorem CutWF.submittedParts {h : ModuleCut Nat} {q : RecordView Nat}
     (wf : CutWF id C (h.push (.submitted q))) :
     CutRowsWF id C (h.push (.submitted q)) ∧ CellsLe q.before q.after ∧ ModuleRecordShape id q ∧
-      QuotRowsSafe (q.placed id) := by
+      QuotRowsSafe (q.placed id) ∧ QuotCapturesMatch C (q.placed id) := by
   cases wf with
-  | submitted _ rows _ _ cellsLe _ shape _ quotSafe => exact ⟨rows, cellsLe, shape, quotSafe⟩
+  | submitted _ rows _ _ cellsLe _ shape qmatch quotSafe => exact ⟨rows, cellsLe, shape, quotSafe, qmatch⟩
 
 /-- The home arm of a safe axiom (T16 at captures). -/
 theorem home_axiom (inv : Inv fullInd C O Base D)
@@ -196,7 +196,7 @@ theorem home_axiom (inv : Inv fullInd C O Base D)
       none false)
     (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
-  obtain ⟨rows, cellsLe, shape, -⟩ := wf.submittedParts
+  obtain ⟨rows, cellsLe, shape, -, -⟩ := wf.submittedParts
   have hs : SingleRowShape id q sig (· = .axiomRow) := by
     simp only [ModuleRecordShape, RecordShape, hsafe, hsub] at shape; exact shape
   obtain ⟨r, nm, -, hrn, hrp, hrt, -, hrk, -, hplaced⟩ := single_row id cellsLe hs
@@ -266,7 +266,7 @@ theorem home_def (inv : Inv fullInd C O Base D)
       dsub.sig (some dsub.value) false)
     (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
-  obtain ⟨rows, cellsLe, shape, -⟩ := wf.submittedParts
+  obtain ⟨rows, cellsLe, shape, -, -⟩ := wf.submittedParts
   have hs : SingleRowShape id q dsub.sig (fun k => ∃ hints, k = .definition dsub.value hints) := by
     simp only [ModuleRecordShape, RecordShape, hsafe, hsub] at shape; exact shape
   obtain ⟨r, nm, -, hrn, hrp, hrt, -, ⟨hints, hrk⟩, -, hplaced⟩ := single_row id cellsLe hs
@@ -345,7 +345,7 @@ theorem home_opaque (inv : Inv fullInd C O Base D)
       sig (some v) isThm)
     (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
-  obtain ⟨rows, cellsLe, -, -⟩ := wf.submittedParts
+  obtain ⟨rows, cellsLe, -, -, -⟩ := wf.submittedParts
   obtain ⟨r, nm, -, hrn, hrp, hrt, -, hrk, -, hplaced⟩ := single_row id cellsLe hshape
   obtain ⟨⟨-, wf₀, cat₀, -⟩, sem₀⟩ := inv.«ok» h hh
   obtain ⟨nd, A, u, read, proj, thm, body⟩ := ev.2.2 (D.world h hh) wf₀ cat₀ sem₀
@@ -415,7 +415,7 @@ theorem home_flagged (inv : Inv fullInd C O Base D)
     (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
   subst home₀
-  obtain ⟨rows, -, shape, quotSafe⟩ := wf.submittedParts
+  obtain ⟨rows, -, shape, quotSafe, -⟩ := wf.submittedParts
   obtain ⟨⟨-, wf₀, cat₀, ledger₀⟩, sem₀⟩ := inv.«ok» _ hh
   let W₀ := D.world _ hh
   have hB := bindingsExtend_refl W₀
