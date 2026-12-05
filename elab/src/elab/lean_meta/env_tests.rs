@@ -764,9 +764,9 @@ fn constants_extra_overlay_is_persistent_and_retires_on_drop() {
     assert_eq!(extra_constant(c2.ref_handle(), Name(20)).map(|s| s.0), Some(v2));
     assert!(exts.retired_objects.borrow().is_empty());
     drop(c2);
-    assert_eq!(exts.retired_objects.borrow().as_slice(), &[v2]);
+    assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.0).collect::<Vec<_>>(), [v2]);
     drop(c1);
-    assert_eq!(exts.retired_objects.borrow().as_slice(), &[v2, v1]);
+    assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.0).collect::<Vec<_>>(), [v2, v1]);
     drop(base);
     drop(exts);
 }

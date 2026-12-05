@@ -722,11 +722,11 @@ impl FindMemo {
     }
 }
 
-struct ExtraConst(O, std::rc::Rc<std::cell::RefCell<Vec<O>>>);
+struct ExtraConst(O, std::rc::Rc<std::cell::RefCell<Vec<State>>>);
 
 impl Drop for ExtraConst {
     fn drop(&mut self) {
-        self.1.borrow_mut().push(self.0);
+        self.1.borrow_mut().push(State(self.0));
     }
 }
 
@@ -3470,7 +3470,7 @@ fn module_constant_map_in<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>) -> R<O> {
     let revision = rt.elab().m.env().revision();
     let (made_at, existing) = constants.materialized.get();
     if !existing.is_null() && made_at == revision { return Ok(existing); }
-    if !existing.is_null() { constants.retired.borrow_mut().push(existing); }
+    if !existing.is_null() { constants.retired.borrow_mut().push(State(existing)); }
     let epoch = constants.epoch_scope;
     // Captured readers can carry distinct bindings at the same epoch.
     let cacheable = constants.bindings.ptr_eq(&rt.host.exts.added_at);
@@ -4793,7 +4793,7 @@ fn changed_extensions_with<C: Core>(
     let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect();
     if idxs.is_empty() { return Ok(Vec::new()); }
     let r = lean_rt::calls::pexts_ref(rt)?;
-    let pexts = super::boundary::io_ref::<Any>(r.borrow()).get_owned();
+    let pexts = r.borrow().get_owned().erase();
     let mut out = Vec::new();
     for k in 0..pexts.borrow().array_size() {
         let p = pexts.borrow().array_get(k);
@@ -4876,7 +4876,7 @@ impl<C: Core> crate::elab::Elab<C> {
             let n = super::syntax::lean_name_owned(&mut rt.host, name);
             let ps: Vec<_> = lparams.iter().map(|&p| super::syntax::lean_name_owned(&mut rt.host, p)).collect();
             let ps = Obj::<lean_rt::view::List<lean::Name>>::list_of(ps.into_iter());
-            let ty = expr(&mut rt.host, ty);
+            let ty = super::handles::term(&mut rt.host, ty);
             let env1 = lean_rt::calls::add_cached_aux_lemma(rt, env.into_obj(), n, ps, ty, private, defeq)?;
             carry(rt, env1.borrow(), &[idx])
         })();
@@ -4894,7 +4894,7 @@ impl<C: Core> crate::elab::Elab<C> {
             let module = rt.elab().module;
             let env = environment(rt, module)?;
             let Some(state) = built_state(rt, ext.borrow().erase(), env.ref_handle())? else { return Ok(None) };
-            let ty = expr(&mut rt.host, ty);
+            let ty = super::handles::term(&mut rt.host, ty);
             let state = state.ref_handle().downcast().map_err(Trap)?;
             let name = lean_rt::calls::cached_aux_lemma(rt, state, ty, private, defeq)?;
             let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
@@ -5247,7 +5247,7 @@ fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, module: &str, since: 
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
 pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &super::Logged, entries: super::frame::Owned) -> R<()> {
-    let lasting = State::from(realize::owned(rt, entries.ref_handle())?);
+    let lasting = State::from(realize::owned(rt, super::boundary::lent(entries.0))?);
     assert!(record.lean_entries.set(lasting).is_ok(), "a journal entry owns one Lean payload");
     Ok(())
 }
@@ -5442,7 +5442,7 @@ fn helper<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: &[O]) -> R<O> {
 fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
     if rt.host.exts.scoped_descrs.is_none() {
         let r = lean_rt::calls::scoped_exts_ref(rt)?;
-        let registered = super::boundary::io_ref::<Any>(r.borrow()).get_owned();
+        let registered = r.borrow().get_owned().erase();
         let mut descrs = FxHashMap::default();
         for k in 0..registered.borrow().array_size() {
             let scoped = registered.borrow().array_get(k);
@@ -5893,7 +5893,7 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State) -> R<State> {
         return Ok(s);
     }
     let r = lean_rt::calls::scoped_exts_ref(rt)?;
-    let exts = super::boundary::io_ref::<Any>(r.borrow()).get_owned();
+    let exts = r.borrow().get_owned().erase();
     let Some(ext) = (0..exts.borrow().array_size()).map(|k| exts.borrow().array_get(k))
         .find(|e| ext_idx(e.field(1).field(0)) == i) else { return Ok(s) };
     let ext = ext.downcast::<lean::ScopedEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
@@ -5965,7 +5965,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let env_root = environment(rt, module)?;
     let env = env_root.ref_handle();
     let r = lean_rt::calls::pexts_ref(rt)?;
-    let pexts = super::boundary::io_ref::<Any>(r.borrow()).get_owned();
+    let pexts = r.borrow().get_owned().erase();
     let extra_uses = super::extra_mod_uses_name(rt)?;
     let mut levels: [Vec<(String, Obj)>; 3] = Default::default();
     let mut cold_levels: [Vec<(String, Obj)>; 3] = Default::default();
@@ -6989,7 +6989,7 @@ pub(super) fn io_error_trap_obj<C: Core, T>(rt: &mut Rt<H<C>>, e: Obj, what: &st
 /// The persistent extension (`PersistentEnvExtension`, borrowed) whose environment extension has index `i`.
 fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
     let r = lean_rt::calls::pexts_ref(rt)?;
-    let pexts = super::boundary::io_ref::<Any>(r.borrow()).get_owned();
+    let pexts = r.borrow().get_owned().erase();
     Ok(rt.host.exts.persistent_descriptor(pexts.borrow(), i))
 }
 
@@ -8169,7 +8169,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
 /// The names of the registered persistent extensions by extension index.
 pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, String>> {
     let r = lean_rt::calls::pexts_ref(rt)?;
-    let exts = super::boundary::io_ref::<Any>(r.borrow()).get_owned();
+    let exts = r.borrow().get_owned().erase();
     let exts = exts.borrow();
     Ok((0..exts.array_size()).map(|k| {
         let p = exts.array_get(k);
@@ -8180,7 +8180,7 @@ pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, 
 /// How many persistent extensions are registered (`persistentEnvExtensionsRef`).
 fn registered_extensions<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
     let r = lean_rt::calls::pexts_ref(rt)?;
-    Ok(super::boundary::io_ref::<Any>(r.borrow()).get_owned().borrow().array_size())
+    Ok(r.borrow().get_owned().erase().borrow().array_size())
 }
 
 lean_rt::prim! {
@@ -9180,13 +9180,13 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: Ref<'_>, opts: Ref<'_>
     let importing = lean_rt::calls::importing_ref(rt)?;
     let run_initializers = lean_rt::calls::run_initializers_ref(rt)?;
     // Both are `IO.Ref Bool`.
-    let enabled = super::boundary::io_ref::<Any>(run_initializers.borrow()).get_owned().borrow().unbox() != 0;
+    let enabled = run_initializers.borrow().get_owned().erase().borrow().unbox() != 0;
     if load_exts && !enabled {
         return fail("`enableInitializersExecution` must be run before calling `importModules (loadExts := true)`".into());
     }
     // `IO.Ref.set`: the value taken, then the new one put.
-    let set = |rt: &mut Rt<H<C>>, r: &Obj, v: bool| {
-        super::boundary::io_ref::<Any>(r.borrow()).swap(rt, Obj::scalar(v as usize)).map(drop)
+    let set = |rt: &mut Rt<H<C>>, r: &Obj<lean_rt::view::StRef<Any>>, v: bool| {
+        r.borrow().swap(rt, Obj::scalar(v as usize)).map(drop)
     };
     set(rt, &importing, true)?;
     let result = import_root_of(rt, (list, level, trust_level, load_exts), opts);
