@@ -54,9 +54,8 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::snapshot::decode
     leap_kernel::snapshot::thaw
     leap_kernel::storage::packed::HashSlots
-    "leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}::_"
     leap_kernel::storage::packed::DenseIndex
-    "leap_kernel::storage::packed::{leap_kernel::storage::packed::DenseIndex}::_"
+    leap_kernel::storage::packed::_::new
   )
   opaque=(
     leap_kernel::main
