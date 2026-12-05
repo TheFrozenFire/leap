@@ -29,3 +29,4 @@ public import SessionTheory.ArmQuot
 public import SessionTheory.Arms
 public import SessionTheory.Inversion
 public import SessionTheory.Inductive.Evidence
+public import SessionTheory.Inductive.Syntax
