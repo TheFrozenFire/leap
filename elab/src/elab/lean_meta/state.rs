@@ -306,7 +306,7 @@ struct DeclarationIndices {
     by_id: Rc<RefCell<Vec<usize>>>,
     /// An isolated context's indices (`isolate`): it reads its caller's `by_id` and numbers the declarations that has
     /// no index here, so that the caller's numbering stays as if the isolated context had not run.
-    own: Option<Rc<RefCell<rustc_hash::FxHashMap<u32, usize>>>>,
+    own: Option<Rc<RefCell<OwnIndices>>>,
     /// Every native ID below has an index.
     reserved: usize,
     /// One past the largest index seen or reserved in the running task.
@@ -315,15 +315,50 @@ struct DeclarationIndices {
 
 const NO_INDEX: usize = usize::MAX;
 
+/// An isolated context's own indices, layered on those of the isolated context it runs in (`parent`, read and not
+/// copied: the parent is suspended while it runs): dense from `base`, its caller's `reserved` when it was isolated,
+/// where it numbers the declarations its caller has not, and the few below that it sets itself. A context is isolated
+/// for each message (a trace's every node), so making one costs no copy of its caller's numbering.
+#[derive(Default)]
+struct OwnIndices {
+    parent: Option<Rc<RefCell<OwnIndices>>>,
+    base: usize,
+    dense: Vec<usize>,
+    below: rustc_hash::FxHashMap<u32, usize>,
+}
+
+impl OwnIndices {
+    fn get(&self, id: u32) -> Option<usize> {
+        let index = match (id as usize).checked_sub(self.base) {
+            Some(k) => self.dense.get(k).copied(),
+            None => self.below.get(&id).copied(),
+        };
+        match index.filter(|&index| index != NO_INDEX) {
+            Some(index) => Some(index),
+            None => self.parent.as_ref().and_then(|parent| parent.borrow().get(id)),
+        }
+    }
+
+    fn insert(&mut self, id: u32, index: usize) {
+        match (id as usize).checked_sub(self.base) {
+            Some(k) => {
+                if self.dense.len() <= k { self.dense.resize(k + 1, NO_INDEX); }
+                self.dense[k] = index;
+            }
+            None => { self.below.insert(id, index); }
+        }
+    }
+}
+
 impl DeclarationIndices {
     fn get(&self, id: u32) -> Option<usize> {
-        if let Some(own) = &self.own && let Some(&index) = own.borrow().get(&id) { return Some(index); }
+        if let Some(own) = &self.own && let Some(index) = own.borrow().get(id) { return Some(index); }
         self.by_id.borrow().get(id as usize).copied().filter(|&index| index != NO_INDEX)
     }
 
     /// The indices of an isolated context run in this one: this one's, which it reads, and its own past them.
     fn isolated(&self) -> Self {
-        let own = self.own.as_ref().map_or_else(Default::default, |own| own.borrow().clone());
+        let own = OwnIndices { parent: self.own.clone(), base: self.reserved, ..Default::default() };
         DeclarationIndices { by_id: self.by_id.clone(), own: Some(Rc::new(RefCell::new(own))), reserved: self.reserved, next: self.next }
     }
 
@@ -354,7 +389,7 @@ impl DeclarationIndices {
                 let by_id = self.by_id.borrow();
                 let mut own = own.borrow_mut();
                 for id in from..count {
-                    if by_id.get(id).is_some_and(|&index| index != NO_INDEX) || own.contains_key(&(id as u32)) { continue; }
+                    if by_id.get(id).is_some_and(|&index| index != NO_INDEX) || own.get(id as u32).is_some() { continue; }
                     let index = number(&mut counter, self.next, id);
                     own.insert(id as u32, index);
                 }
