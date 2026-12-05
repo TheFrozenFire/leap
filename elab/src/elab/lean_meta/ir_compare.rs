@@ -1,6 +1,15 @@
 //! Module IR equality, with a bijection after valid folds of stock's duplicate helpers.
 use lean_rt::{name::NameKey, obj::*};
 use rustc_hash::{FxHashMap, FxHashSet};
+use super::env::{environment, ensure_module_cold_entries_by_id, ensure_module_entries_by_id, ensure_module_ir_by_id, est_value_obj, helper_obj, lookup_entry_part};
+use super::lend::Lend;
+use super::syntax::{lean_name, native_name};
+use crate::core::Core;
+use crate::name::Name;
+use lean_rt::images::Images;
+use lean_rt::interp::Rt;
+
+type H<C> = super::MetaHost<C>;
 
 mod name_constants;
 use name_constants::Constants;
@@ -622,6 +631,286 @@ fn match_module(
         let b = decl_name(stock.decls[b]);
         (a != b).then_some((a, b))
     }).collect())
+}
+
+/// The module's full difference from the toolchain IR. A successful rename has no
+/// differences and records the function pairs, from stock's names to ours.
+#[derive(Default, serde::Serialize)]
+pub struct IrDifference {
+    pub missing: Vec<String>,
+    pub extra: Vec<String>,
+    pub differ: Vec<String>,
+    pub extensions: Vec<String>,
+    pub renamed: Vec<(String, String)>,
+    /// Canonical code for the first five differing functions.
+    pub shown: Vec<(String, String, String)>,
+}
+
+impl IrDifference {
+    pub fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.extra.is_empty() && self.differ.is_empty() && self.extensions.is_empty()
+    }
+}
+
+pub fn ir_difference<C: Core>(
+    rt: &mut Rt<H<C>>, module: &str, known: &[(Name, Name)],
+) -> Result<IrDifference, String> {
+    use lean_rt::name::{NameKey, name_string};
+    let id = rt.host.exts.module_names.ids.get(module).copied()
+        .ok_or_else(|| format!("no IR entries of {module}"))?;
+    ensure_module_ir_by_id(rt, id);
+    let mut ours: FxHashMap<String, Ref<'static>> = rt.host.exts.module_ir_entries.get(&id)
+        .ok_or_else(|| format!("no IR entries of {module}"))?
+        .iter()
+        .map(|&(ext_id, arr)| (rt.host.exts.ext_names.name(ext_id).to_owned(), arr))
+        .collect();
+    let olean = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
+        .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
+    let stock_ir = rt.host.im.find_ir(module).map_err(|e| format!("{e}"))?;
+    let stock_root = stock_ir.as_ref().map_or(olean[2].root(), |ir| ir.root());
+    let mut stock = Images::index_entries(stock_root.field(lean_rt::region::module_data::ENTRIES));
+    const INIT: &str = "Lean.regularInitAttr";
+    const BUILTIN_INIT: &str = "Lean.builtinInitAttr";
+    const EXPORT: &str = "Lean.exportAttr";
+    const EXTERN: &str = "Lean.externAttr";
+    // Some code-generation metadata is in the private module data, not in the .ir entries.
+    if let Some(id) = rt.host.exts.module_names.ids.get(module).copied() {
+        ensure_module_entries_by_id(rt, id);
+    }
+    if stock_ir.is_some() {
+        let private = Images::index_entries(olean[2].root().field(lean_rt::region::module_data::ENTRIES));
+        for attr in [BUILTIN_INIT, EXPORT, EXTERN] {
+            if let Some(&a) = private.get(attr) { stock.insert(attr.to_owned(), a); }
+            if let Some(ext_id) = rt.host.exts.ext_names.get(attr)
+                && let Some(a) = rt.host.exts.module_names.ids.get(module)
+                    .and_then(|id| rt.host.exts.module_entries.get(id))
+                    .and_then(|p| lookup_entry_part(&p[2], ext_id))
+            {
+                ours.insert(attr.to_owned(), a);
+            }
+        }
+    } else if let Some(id) = rt.host.exts.module_names.ids.get(module).copied() {
+        ensure_module_cold_entries_by_id(rt, id);
+        // Legacy module: `Section::Ir` holds `Lean.IR.declMapExt`, while other private entries live in `Section::Entries`/`Section::ColdEntries`.
+        if let Some(private) = rt.host.exts.module_entries.get(&id).map(|p| &p[2]) {
+            for &(ext_id, a) in private.iter() {
+                ours.entry(rt.host.exts.ext_names.name(ext_id).to_owned()).or_insert(a);
+            }
+        }
+        if let Some(private) = rt.host.exts.module_cold_entries.get(&id).map(|p| &p[2]) {
+            for &(ext_id, a) in private.iter() {
+                ours.entry(rt.host.exts.ext_names.name(ext_id).to_owned()).or_insert(a);
+            }
+        }
+    }
+    let entries = |m: &FxHashMap<String, Ref<'static>>, k: &str| -> Vec<O> {
+        m.get(k).map_or(Vec::new(), |&a| (0..a.array_size()).map(|i| a.array_get(i).raw()).collect())
+    };
+    let ir = "Lean.IR.declMapExt";
+    let [left, right] = [&ours, &stock].map(|m| entries(m, ir));
+    let names: FxHashMap<_, _> = right.iter().map(|&d| (decl_name(d), d)).collect();
+    let ours_names: FxHashSet<_> = left.iter().map(|&d| decl_name(d)).collect();
+    let mut out = IrDifference::default();
+    let canon = rt.find_str("Leap.canonIRDecl").expect("Leap.canonIRDecl");
+    let canonical = |rt: &mut Rt<H<C>>, o| -> Result<Obj, String> {
+        inc(o);
+        rt.call(canon, &[o as u64]).map(|v| unsafe { Obj::from_raw(v as O) })
+            .map_err(|lean_rt::interp::Trap(t)| t)
+    };
+    for &d in &left {
+        let n = decl_name(d);
+        let Some(&e) = names.get(&n) else {
+            out.extra.push(name_string(n.0));
+            continue;
+        };
+        if same(d, e) { continue; }
+        let a = canonical(rt, d)?;
+        let b = canonical(rt, e)?;
+        if same(a.borrow().raw(), b.borrow().raw()) { continue; }
+        let name = name_string(n.0);
+        if out.shown.len() < 5 {
+            let f = rt.find_str("Lean.IR.declToString").expect("Lean.IR.declToString");
+            let mut show = |o: Obj| -> Result<String, String> {
+                let s = rt.call(f, &[o.into_raw() as u64]).map_err(|lean_rt::interp::Trap(t)| t)? as O;
+                let text = unsafe { str_ref(s) }.to_owned();
+                dec(s);
+                Ok(text)
+            };
+            out.shown.push((name.clone(), show(a)?, show(b)?));
+        }
+        out.differ.push(name);
+    }
+    out.missing = right.iter().map(|&d| decl_name(d)).filter(|n| !ours_names.contains(n)).map(|n| name_string(n.0)).collect();
+
+    let mut exts: Vec<_> = ours.keys().chain(stock.keys()).filter(|k| k.as_str() != ir).collect();
+    exts.sort();
+    exts.dedup();
+    let mut metadata = Vec::new();
+    let mut fixed_difference = false;
+    for ext in exts {
+        let a = entries(&ours, ext);
+        let b = entries(&stock, ext);
+        let by_name = matches!(ext.as_str(), INIT | BUILTIN_INIT | EXPORT | EXTERN);
+        let equal = a.len() == b.len() && a.iter().zip(&b).all(|(&x, &y)| same(x, y));
+        if by_name {
+            if !equal { out.extensions.push(ext.clone()); }
+            fixed_difference |= a.len() != b.len();
+            metadata.push((ext.as_str(), a, b));
+            continue;
+        }
+        if equal { continue; }
+        if matches!(ext.as_str(), "Lean.Compiler.LCNF.baseExt" | "Lean.Compiler.LCNF.monoExt" | "Lean.Compiler.LCNF.impureSigExt")
+            && a.len() == b.len()
+        {
+            let mod_name = rt.elab().module;
+            let env = environment(rt, mod_name).map_err(|lean_rt::interp::Trap(t)| t)?;
+            let f = rt.find_str("Leap.sameLCNFEntries").expect("Leap.sameLCNFEntries");
+            let name = rt.elab().n(ext);
+            let n = super::syntax::lean_name_owned(&mut rt.host, name).erase();
+            let (left, right) = (ours[ext].to_owned(), stock[ext].to_owned());
+            let value = helper_obj(rt, f, [env.into_obj(), n, left, right, Obj::scalar(0)]).map_err(|lean_rt::interp::Trap(t)| t)?;
+            let same = est_value_obj(rt, value, "LCNF comparison").map_err(|lean_rt::interp::Trap(t)| t)?;
+            if same.borrow().unbox() != 0 { continue; }
+        }
+        out.extensions.push(ext.clone());
+        fixed_difference = true;
+    }
+    if out.is_empty() || fixed_difference {
+        return Ok(out);
+    }
+
+    let make_symbols = |rt: &mut Rt<H<C>>, decls| Symbols::new(decls, |key| {
+        let n = native_name(&mut rt.host, key.0);
+        let names = &rt.elab().m.st_ref().names;
+        crate::build::equiv::auxiliary(names, n)
+    });
+    let [left, right] = [left, right].map(|ds| make_symbols(rt, ds));
+    let mut roots = Vec::new();
+    for (_, a, b) in metadata.iter().filter(|(ext, _, _)| matches!(*ext, INIT | BUILTIN_INIT)) {
+        for (&a, &b) in a.iter().zip(b) {
+            same_init(a, b, |a, b| { roots.push((a, b)); true });
+        }
+    }
+    let mut mappings: FxHashMap<_, _> = known.iter().map(|&(a, b)| {
+        (NameKey(lean_name(&mut rt.host, a)), NameKey(lean_name(&mut rt.host, b)))
+    }).collect();
+    // Imported renames and declaration-derived roots must be injective. Local IR copies are checked
+    // from their code and use sites below.
+    let mut unique = FxHashSet::default();
+    let shared: FxHashSet<_> = mappings.values().copied().filter(|n| !unique.insert(*n)).collect();
+    mappings.retain(|_, ours| !shared.contains(ours));
+    for (&stock, &ours) in &mappings {
+        if left.find(ours).is_some() && right.find(stock).is_some() {
+            roots.push((ours, stock));
+        }
+    }
+    let global = |a, b| same_import(a, b, &mappings);
+    let mut left_code: Vec<Option<Obj>> = (0..left.decls.len()).map(|_| None).collect();
+    let mut right_code: Vec<Option<Obj>> = (0..right.decls.len()).map(|_| None).collect();
+    let mut error = None;
+    let compatible_metadata = |name: &dyn Fn(NameKey, NameKey) -> bool| metadata.iter().all(|(ext, a, b)| {
+        if matches!(*ext, INIT | BUILTIN_INIT) {
+            a.iter().zip(b).all(|(&x, &y)| same_init(x, y, name))
+        } else {
+            a.iter().all(|&x| b.iter().any(|&y| unsafe {
+                name(NameKey(ctor_get(x, 0)), NameKey(ctor_get(y, 0)))
+                    && same(ctor_get(x, 1), ctor_get(y, 1))
+            }))
+        }
+    });
+    let pairs = bijection(&left, &right, |side, i| {
+        let (cache, source) = match side {
+            Side::Ours => (&mut left_code[i], left.decls[i]),
+            Side::Stock => (&mut right_code[i], right.decls[i]),
+        };
+        if cache.is_none() {
+            match canonical(rt, source) {
+                Ok(d) => *cache = Some(d),
+                Err(e) => error = Some(e),
+            }
+        }
+        cache.as_ref().map_or(source, |d| d.borrow().raw())
+    }, &global, &roots, &compatible_metadata);
+    if let Some(error) = error { return Err(error); }
+    let pairs = if pairs.is_none() && stock_ir.is_some() {
+        let array = |o| (0..unsafe { array_size(o) }).map(move |i| unsafe { array_get(o, i) });
+        let mut protected = [Vec::new(), Vec::new()];
+        // The olean's IR entries include the compiler's public signatures, even
+        // when the corresponding bodies live in the separate IR image.
+        for level in &olean {
+            if let Some(ds) = Images::entries(level.root, ir) {
+                protected[1].extend(array(ds).map(decl_name));
+            }
+            let consts = unsafe { ctor_get(level.root, lean_rt::region::module_data::CONST_NAMES) };
+            protected[1].extend(array(consts).map(NameKey));
+        }
+        if let Some(id) = rt.host.exts.module_names.ids.get(module).copied() {
+            ensure_module_entries_by_id(rt, id);
+            if let Some(ext_id) = rt.host.exts.ext_names.get(ir)
+                && let Some(levels) = rt.host.exts.module_entries.get(&id)
+            {
+                for level in levels {
+                    if let Some(ds) = lookup_entry_part(level, ext_id) {
+                        protected[0].extend(array(ds.raw()).map(decl_name));
+                    }
+                }
+            }
+        }
+        let current = rt.elab().module;
+        let names = rt.elab().m.module_constants(current, true);
+        protected[0].extend(names.into_iter().map(|n| NameKey(lean_name(&mut rt.host, n))));
+        for (ext, ours, stock) in &metadata {
+            for (out, entries) in protected.iter_mut().zip([ours, stock]) {
+                for &entry in entries {
+                    out.push(NameKey(unsafe { ctor_get(entry, 0) }));
+                    if matches!(*ext, INIT | BUILTIN_INIT) {
+                        out.push(NameKey(unsafe { ctor_get(entry, 1) }));
+                    }
+                }
+            }
+        }
+        let [ours, stock] = protected;
+        let allowed = [closure_candidates(&left.decls, ours), closure_candidates(&right.decls, stock)];
+        let [ours_count, stock_count] = allowed.each_ref().map(|a| unsafe { array_size(a.borrow().raw()) });
+        if ours_count.min(stock_count) > 0 && left.decls.len() - ours_count == right.decls.len() - stock_count {
+            let canon = rt.find_str("Leap.canonIRClosures").expect("Leap.canonIRClosures");
+            let canonical = |rt: &mut Rt<H<C>>, symbols: &Symbols, allowed: &Obj| {
+                let decls = Obj::array(symbols.decls.iter().map(|&d| {
+                    inc(d);
+                    unsafe { Obj::from_raw(d) }
+                }));
+                rt.call_borrowing(canon, &[decls.borrow().raw() as u64, allowed.borrow().raw() as u64])
+                    .map(|v| unsafe { Obj::from_raw(v as O) }).map_err(|lean_rt::interp::Trap(t)| t)
+            };
+            let a = canonical(rt, &left, &allowed[0])?;
+            let b = canonical(rt, &right, &allowed[1])?;
+            let eligible = allowed.each_ref().map(|names| {
+                array(names.borrow().raw()).map(NameKey).collect::<Vec<_>>()
+            });
+            let code = |side, i| unsafe {
+                array_get(match side { Side::Ours => a.borrow().raw(), Side::Stock => b.borrow().raw() }, i)
+            };
+            let finish = |name: &dyn Fn(NameKey, NameKey) -> bool| {
+                compatible_metadata(name) && eligible[0].iter().all(|&x| eligible[1].iter().any(|&y| name(x, y)))
+                    && eligible[1].iter().all(|&y| eligible[0].iter().any(|&x| name(x, y)))
+            };
+            if left.decls.len() == right.decls.len() {
+                bijection(&left, &right, code, &global, &roots, finish)
+            } else {
+                fold_duplicates(&left, &right, code, &global, &roots, finish, [&eligible[0], &eligible[1]])
+            }
+        } else {
+            None
+        }
+    } else {
+        pairs
+    };
+    if let Some(pairs) = pairs {
+        let mut renamed: Vec<_> = pairs.into_iter().map(|(a, b)| (name_string(b.0), name_string(a.0))).collect();
+        renamed.sort();
+        return Ok(IrDifference { renamed, ..IrDifference::default() });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -102,18 +102,18 @@ impl OLeanLevel {
 
 /// An interned module name shared by import views and layer edges.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-struct ModuleId(u32);
+pub(super) struct ModuleId(u32);
 
 #[derive(Default)]
-struct ModuleNames {
-    ids: FxHashMap<std::rc::Rc<str>, ModuleId>,
+pub(super) struct ModuleNames {
+    pub(super) ids: FxHashMap<std::rc::Rc<str>, ModuleId>,
     names: Vec<std::rc::Rc<str>>,
     images: Vec<Option<usize>>,
 }
 
 /// Interned persistent extension names for compact per-module entry tables (`Exts::module_entries`).
 #[derive(Default)]
-struct ExtNames {
+pub(super) struct ExtNames {
     ids: FxHashMap<Box<str>, u16>,
     names: Vec<Box<str>>,
 }
@@ -131,18 +131,18 @@ impl ExtNames {
     }
 
     #[inline]
-    fn get(&self, name: &str) -> Option<u16> {
+    pub(super) fn get(&self, name: &str) -> Option<u16> {
         self.ids.get(name).copied()
     }
 
     #[inline]
-    fn name(&self, id: u16) -> &str {
+    pub(super) fn name(&self, id: u16) -> &str {
         &self.names[id as usize]
     }
 }
 
 /// Sorted `(ext_id, entries_array)` slice for one olean level of a build module.
-type ModuleEntryPart = Box<[(u16, Ref<'static>)]>;
+pub(super) type ModuleEntryPart = Box<[(u16, Ref<'static>)]>;
 
 const IR_OWNER_MULTI_TAG: u32 = 1 << 31;
 
@@ -307,7 +307,7 @@ struct StoredPendingIr {
 }
 
 #[inline]
-fn lookup_entry_part(part: &[(u16, Ref<'static>)], id: u16) -> Option<Ref<'static>> {
+pub(super) fn lookup_entry_part(part: &[(u16, Ref<'static>)], id: u16) -> Option<Ref<'static>> {
     part.binary_search_by_key(&id, |&(k, _)| k).ok().map(|i| part[i].1)
 }
 
@@ -934,7 +934,7 @@ pub struct Exts {
     /// The axiom forms the public environment has of constants without an exposed value, by constant name.
     public_axioms: FxHashMap<u32, State>,
     module_indices: FxHashMap<String, usize>,
-    module_names: ModuleNames,
+    pub(super) module_names: ModuleNames,
     imports: ImportLayers,
     import_plan: lifetimes::ImportPlan,
     pub(super) imported_paths: Option<super::simp::trie::ImportedPaths>,
@@ -1020,17 +1020,17 @@ pub struct Exts {
     /// environment goes back to.
     forwarded: Vec<Forwarded>,
     /// Interned extension names used as keys in `module_entries`.
-    ext_names: ExtNames,
+    pub(super) ext_names: ExtNames,
     /// The entries a build module exports at each olean level, or the entries of a stand-in's olean parts.
-    module_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
+    pub(super) module_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
     /// Unmapped `Section::Entries` descriptors for installed build modules, read-only in forked lanes.
     pending_module_entries: crate::shared::LaneMap<ModuleId, PendingModuleEntries>,
     /// Cold compiler/LSP entries a build module exports at each olean level (`Section::ColdEntries`).
-    module_cold_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
+    pub(super) module_cold_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
     /// Unmapped `Section::ColdEntries` descriptors for installed build modules, read-only in forked lanes.
     pending_module_cold_entries: crate::shared::LaneMap<ModuleId, StoredPendingIr>,
     /// The entries each build module's `.ir` holds, compacted by interned extension id; frozen read-only in forked lanes.
-    module_ir_entries: crate::shared::LaneMap<ModuleId, ModuleEntryPart>,
+    pub(super) module_ir_entries: crate::shared::LaneMap<ModuleId, ModuleEntryPart>,
     /// Unmapped `Section::Ir` descriptors for installed build modules, read-only in forked lanes.
     pending_module_ir: crate::shared::LaneMap<ModuleId, StoredPendingIr>,
     /// Unmapped build modules whose artifact did not record `ir_decls` (legacy fallback scan set).
@@ -5422,7 +5422,7 @@ pub(in crate::elab::lean_meta) fn import_work<C: Core, T>(rt: &mut Rt<H<C>>, wor
 }
 
 /// Call a polymorphic Lean helper on `values`, its last parameters: erased type parameters precede them.
-fn helper_obj<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: impl IntoIterator<Item = Obj>) -> R<Obj> {
+pub(super) fn helper_obj<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: impl IntoIterator<Item = Obj>) -> R<Obj> {
     rt.call_objs(f, values.into_iter().collect())
 }
 
@@ -6250,287 +6250,6 @@ pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'stat
     None
 }
 
-/// The module's full difference from the toolchain IR. A successful rename has no
-/// differences and records the function pairs, from stock's names to ours.
-#[derive(Default, serde::Serialize)]
-pub struct IrDifference {
-    pub missing: Vec<String>,
-    pub extra: Vec<String>,
-    pub differ: Vec<String>,
-    pub extensions: Vec<String>,
-    pub renamed: Vec<(String, String)>,
-    /// Canonical code for the first five differing functions.
-    pub shown: Vec<(String, String, String)>,
-}
-
-impl IrDifference {
-    pub fn is_empty(&self) -> bool {
-        self.missing.is_empty() && self.extra.is_empty() && self.differ.is_empty() && self.extensions.is_empty()
-    }
-}
-
-pub fn ir_difference<C: Core>(
-    rt: &mut Rt<H<C>>, module: &str, known: &[(Name, Name)],
-) -> Result<IrDifference, String> {
-    use super::ir_compare::{self as cmp, Symbols, decl_name};
-    use lean_rt::name::{NameKey, name_string};
-    let id = rt.host.exts.module_names.ids.get(module).copied()
-        .ok_or_else(|| format!("no IR entries of {module}"))?;
-    ensure_module_ir_by_id(rt, id);
-    let mut ours: FxHashMap<String, Ref<'static>> = rt.host.exts.module_ir_entries.get(&id)
-        .ok_or_else(|| format!("no IR entries of {module}"))?
-        .iter()
-        .map(|&(ext_id, arr)| (rt.host.exts.ext_names.name(ext_id).to_owned(), arr))
-        .collect();
-    let olean = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
-        .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
-    let stock_ir = rt.host.im.find_ir(module).map_err(|e| format!("{e}"))?;
-    let stock_root = stock_ir.as_ref().map_or(olean[2].root(), |ir| ir.root());
-    let mut stock = Images::index_entries(stock_root.field(lean_rt::region::module_data::ENTRIES));
-    const INIT: &str = "Lean.regularInitAttr";
-    const BUILTIN_INIT: &str = "Lean.builtinInitAttr";
-    const EXPORT: &str = "Lean.exportAttr";
-    const EXTERN: &str = "Lean.externAttr";
-    // Some code-generation metadata is in the private module data, not in the .ir entries.
-    if let Some(id) = rt.host.exts.module_names.ids.get(module).copied() {
-        ensure_module_entries_by_id(rt, id);
-    }
-    if stock_ir.is_some() {
-        let private = Images::index_entries(olean[2].root().field(lean_rt::region::module_data::ENTRIES));
-        for attr in [BUILTIN_INIT, EXPORT, EXTERN] {
-            if let Some(&a) = private.get(attr) { stock.insert(attr.to_owned(), a); }
-            if let Some(ext_id) = rt.host.exts.ext_names.get(attr)
-                && let Some(a) = rt.host.exts.module_names.ids.get(module)
-                    .and_then(|id| rt.host.exts.module_entries.get(id))
-                    .and_then(|p| lookup_entry_part(&p[2], ext_id))
-            {
-                ours.insert(attr.to_owned(), a);
-            }
-        }
-    } else if let Some(id) = rt.host.exts.module_names.ids.get(module).copied() {
-        ensure_module_cold_entries_by_id(rt, id);
-        // Legacy module: `Section::Ir` holds `Lean.IR.declMapExt`, while other private entries live in `Section::Entries`/`Section::ColdEntries`.
-        if let Some(private) = rt.host.exts.module_entries.get(&id).map(|p| &p[2]) {
-            for &(ext_id, a) in private.iter() {
-                ours.entry(rt.host.exts.ext_names.name(ext_id).to_owned()).or_insert(a);
-            }
-        }
-        if let Some(private) = rt.host.exts.module_cold_entries.get(&id).map(|p| &p[2]) {
-            for &(ext_id, a) in private.iter() {
-                ours.entry(rt.host.exts.ext_names.name(ext_id).to_owned()).or_insert(a);
-            }
-        }
-    }
-    let entries = |m: &FxHashMap<String, Ref<'static>>, k: &str| -> Vec<O> {
-        m.get(k).map_or(Vec::new(), |&a| (0..a.array_size()).map(|i| a.array_get(i).raw()).collect())
-    };
-    let ir = "Lean.IR.declMapExt";
-    let [left, right] = [&ours, &stock].map(|m| entries(m, ir));
-    let names: FxHashMap<_, _> = right.iter().map(|&d| (decl_name(d), d)).collect();
-    let ours_names: FxHashSet<_> = left.iter().map(|&d| decl_name(d)).collect();
-    let mut out = IrDifference::default();
-    let canon = rt.find_str("Leap.canonIRDecl").expect("Leap.canonIRDecl");
-    let canonical = |rt: &mut Rt<H<C>>, o| -> Result<Obj, String> {
-        inc(o);
-        rt.call(canon, &[o as u64]).map(|v| unsafe { Obj::from_raw(v as O) })
-            .map_err(|lean_rt::interp::Trap(t)| t)
-    };
-    for &d in &left {
-        let n = decl_name(d);
-        let Some(&e) = names.get(&n) else {
-            out.extra.push(name_string(n.0));
-            continue;
-        };
-        if cmp::same(d, e) { continue; }
-        let a = canonical(rt, d)?;
-        let b = canonical(rt, e)?;
-        if cmp::same(a.borrow().raw(), b.borrow().raw()) { continue; }
-        let name = name_string(n.0);
-        if out.shown.len() < 5 {
-            let f = rt.find_str("Lean.IR.declToString").expect("Lean.IR.declToString");
-            let mut show = |o: Obj| -> Result<String, String> {
-                let s = rt.call(f, &[o.into_raw() as u64]).map_err(|lean_rt::interp::Trap(t)| t)? as O;
-                let text = unsafe { str_ref(s) }.to_owned();
-                dec(s);
-                Ok(text)
-            };
-            out.shown.push((name.clone(), show(a)?, show(b)?));
-        }
-        out.differ.push(name);
-    }
-    out.missing = right.iter().map(|&d| decl_name(d)).filter(|n| !ours_names.contains(n)).map(|n| name_string(n.0)).collect();
-
-    let mut exts: Vec<_> = ours.keys().chain(stock.keys()).filter(|k| k.as_str() != ir).collect();
-    exts.sort();
-    exts.dedup();
-    let mut metadata = Vec::new();
-    let mut fixed_difference = false;
-    for ext in exts {
-        let a = entries(&ours, ext);
-        let b = entries(&stock, ext);
-        let by_name = matches!(ext.as_str(), INIT | BUILTIN_INIT | EXPORT | EXTERN);
-        let equal = a.len() == b.len() && a.iter().zip(&b).all(|(&x, &y)| cmp::same(x, y));
-        if by_name {
-            if !equal { out.extensions.push(ext.clone()); }
-            fixed_difference |= a.len() != b.len();
-            metadata.push((ext.as_str(), a, b));
-            continue;
-        }
-        if equal { continue; }
-        if matches!(ext.as_str(), "Lean.Compiler.LCNF.baseExt" | "Lean.Compiler.LCNF.monoExt" | "Lean.Compiler.LCNF.impureSigExt")
-            && a.len() == b.len()
-        {
-            let mod_name = rt.elab().module;
-            let env = environment(rt, mod_name).map_err(|lean_rt::interp::Trap(t)| t)?;
-            let f = rt.find_str("Leap.sameLCNFEntries").expect("Leap.sameLCNFEntries");
-            let name = rt.elab().n(ext);
-            let n = super::syntax::lean_name_owned(&mut rt.host, name).erase();
-            let (left, right) = (ours[ext].to_owned(), stock[ext].to_owned());
-            let value = helper_obj(rt, f, [env.into_obj(), n, left, right, Obj::scalar(0)]).map_err(|lean_rt::interp::Trap(t)| t)?;
-            let same = est_value_obj(rt, value, "LCNF comparison").map_err(|lean_rt::interp::Trap(t)| t)?;
-            if same.borrow().unbox() != 0 { continue; }
-        }
-        out.extensions.push(ext.clone());
-        fixed_difference = true;
-    }
-    if out.is_empty() || fixed_difference {
-        return Ok(out);
-    }
-
-    let make_symbols = |rt: &mut Rt<H<C>>, decls| Symbols::new(decls, |key| {
-        let n = native_name(&mut rt.host, key.0);
-        let names = &rt.elab().m.st_ref().names;
-        crate::build::equiv::auxiliary(names, n)
-    });
-    let [left, right] = [left, right].map(|ds| make_symbols(rt, ds));
-    let mut roots = Vec::new();
-    for (_, a, b) in metadata.iter().filter(|(ext, _, _)| matches!(*ext, INIT | BUILTIN_INIT)) {
-        for (&a, &b) in a.iter().zip(b) {
-            cmp::same_init(a, b, |a, b| { roots.push((a, b)); true });
-        }
-    }
-    let mut mappings: FxHashMap<_, _> = known.iter().map(|&(a, b)| {
-        (NameKey(lean_name(&mut rt.host, a)), NameKey(lean_name(&mut rt.host, b)))
-    }).collect();
-    // Imported renames and declaration-derived roots must be injective. Local IR copies are checked
-    // from their code and use sites below.
-    let mut unique = FxHashSet::default();
-    let shared: FxHashSet<_> = mappings.values().copied().filter(|n| !unique.insert(*n)).collect();
-    mappings.retain(|_, ours| !shared.contains(ours));
-    for (&stock, &ours) in &mappings {
-        if left.find(ours).is_some() && right.find(stock).is_some() {
-            roots.push((ours, stock));
-        }
-    }
-    let global = |a, b| cmp::same_import(a, b, &mappings);
-    let mut left_code: Vec<Option<Obj>> = (0..left.decls.len()).map(|_| None).collect();
-    let mut right_code: Vec<Option<Obj>> = (0..right.decls.len()).map(|_| None).collect();
-    let mut error = None;
-    let compatible_metadata = |name: &dyn Fn(NameKey, NameKey) -> bool| metadata.iter().all(|(ext, a, b)| {
-        if matches!(*ext, INIT | BUILTIN_INIT) {
-            a.iter().zip(b).all(|(&x, &y)| cmp::same_init(x, y, name))
-        } else {
-            a.iter().all(|&x| b.iter().any(|&y| unsafe {
-                name(NameKey(ctor_get(x, 0)), NameKey(ctor_get(y, 0)))
-                    && cmp::same(ctor_get(x, 1), ctor_get(y, 1))
-            }))
-        }
-    });
-    let pairs = cmp::bijection(&left, &right, |side, i| {
-        let (cache, source) = match side {
-            cmp::Side::Ours => (&mut left_code[i], left.decls[i]),
-            cmp::Side::Stock => (&mut right_code[i], right.decls[i]),
-        };
-        if cache.is_none() {
-            match canonical(rt, source) {
-                Ok(d) => *cache = Some(d),
-                Err(e) => error = Some(e),
-            }
-        }
-        cache.as_ref().map_or(source, |d| d.borrow().raw())
-    }, &global, &roots, &compatible_metadata);
-    if let Some(error) = error { return Err(error); }
-    let pairs = if pairs.is_none() && stock_ir.is_some() {
-        let array = |o| (0..unsafe { array_size(o) }).map(move |i| unsafe { array_get(o, i) });
-        let mut protected = [Vec::new(), Vec::new()];
-        // The olean's IR entries include the compiler's public signatures, even
-        // when the corresponding bodies live in the separate IR image.
-        for level in &olean {
-            if let Some(ds) = Images::entries(level.root, ir) {
-                protected[1].extend(array(ds).map(decl_name));
-            }
-            let consts = unsafe { ctor_get(level.root, lean_rt::region::module_data::CONST_NAMES) };
-            protected[1].extend(array(consts).map(NameKey));
-        }
-        if let Some(id) = rt.host.exts.module_names.ids.get(module).copied() {
-            ensure_module_entries_by_id(rt, id);
-            if let Some(ext_id) = rt.host.exts.ext_names.get(ir)
-                && let Some(levels) = rt.host.exts.module_entries.get(&id)
-            {
-                for level in levels {
-                    if let Some(ds) = lookup_entry_part(level, ext_id) {
-                        protected[0].extend(array(ds.raw()).map(decl_name));
-                    }
-                }
-            }
-        }
-        let current = rt.elab().module;
-        let names = rt.elab().m.module_constants(current, true);
-        protected[0].extend(names.into_iter().map(|n| NameKey(lean_name(&mut rt.host, n))));
-        for (ext, ours, stock) in &metadata {
-            for (out, entries) in protected.iter_mut().zip([ours, stock]) {
-                for &entry in entries {
-                    out.push(NameKey(unsafe { ctor_get(entry, 0) }));
-                    if matches!(*ext, INIT | BUILTIN_INIT) {
-                        out.push(NameKey(unsafe { ctor_get(entry, 1) }));
-                    }
-                }
-            }
-        }
-        let [ours, stock] = protected;
-        let allowed = [cmp::closure_candidates(&left.decls, ours), cmp::closure_candidates(&right.decls, stock)];
-        let [ours_count, stock_count] = allowed.each_ref().map(|a| unsafe { array_size(a.borrow().raw()) });
-        if ours_count.min(stock_count) > 0 && left.decls.len() - ours_count == right.decls.len() - stock_count {
-            let canon = rt.find_str("Leap.canonIRClosures").expect("Leap.canonIRClosures");
-            let canonical = |rt: &mut Rt<H<C>>, symbols: &Symbols, allowed: &Obj| {
-                let decls = Obj::array(symbols.decls.iter().map(|&d| {
-                    inc(d);
-                    unsafe { Obj::from_raw(d) }
-                }));
-                rt.call_borrowing(canon, &[decls.borrow().raw() as u64, allowed.borrow().raw() as u64])
-                    .map(|v| unsafe { Obj::from_raw(v as O) }).map_err(|lean_rt::interp::Trap(t)| t)
-            };
-            let a = canonical(rt, &left, &allowed[0])?;
-            let b = canonical(rt, &right, &allowed[1])?;
-            let eligible = allowed.each_ref().map(|names| {
-                array(names.borrow().raw()).map(NameKey).collect::<Vec<_>>()
-            });
-            let code = |side, i| unsafe {
-                array_get(match side { cmp::Side::Ours => a.borrow().raw(), cmp::Side::Stock => b.borrow().raw() }, i)
-            };
-            let finish = |name: &dyn Fn(NameKey, NameKey) -> bool| {
-                compatible_metadata(name) && eligible[0].iter().all(|&x| eligible[1].iter().any(|&y| name(x, y)))
-                    && eligible[1].iter().all(|&y| eligible[0].iter().any(|&x| name(x, y)))
-            };
-            if left.decls.len() == right.decls.len() {
-                cmp::bijection(&left, &right, code, &global, &roots, finish)
-            } else {
-                cmp::fold_duplicates(&left, &right, code, &global, &roots, finish, [&eligible[0], &eligible[1]])
-            }
-        } else {
-            None
-        }
-    } else {
-        pairs
-    };
-    if let Some(pairs) = pairs {
-        let mut renamed: Vec<_> = pairs.into_iter().map(|(a, b)| (name_string(b.0), name_string(a.0))).collect();
-        renamed.sort();
-        return Ok(IrDifference { renamed, ..IrDifference::default() });
-    }
-    Ok(out)
-}
-
 /// The build's modules among those module `module`'s environment imports.
 pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>> {
     let builds: Vec<Name> = imported(rt, module)?.srcs.iter().filter_map(|(s, _)| match s { Src::Build(n) => Some(*n), Src::Image(_) => None }).collect();
@@ -6560,7 +6279,7 @@ fn index_ir_decls_owners<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, part: &[(u16,
 }
 
 /// Map module `id`'s deferred `Section::Ir` if it has not been mapped yet, without mutating inherited zygote maps.
-fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
+pub(super) fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     if rt.host.exts.module_ir_entries.get(&id).is_some() {
         return;
     }
@@ -6660,7 +6379,7 @@ fn compact_module_entries_parts(ext_names: &mut ExtNames, root: Ref<'static>) ->
 }
 
 /// Map module `id`'s deferred `Section::Entries` if it has not been mapped yet, without mutating inherited zygote maps.
-fn ensure_module_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
+pub(super) fn ensure_module_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     if rt.host.exts.module_entries.get(&id).is_some() {
         return;
     }
@@ -6676,7 +6395,7 @@ fn ensure_module_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
 }
 
 /// Map module `id`'s deferred `Section::ColdEntries` if it has not been mapped yet, without mutating inherited zygote maps.
-fn ensure_module_cold_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
+pub(super) fn ensure_module_cold_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     if rt.host.exts.module_cold_entries.get(&id).is_some() {
         return;
     }
