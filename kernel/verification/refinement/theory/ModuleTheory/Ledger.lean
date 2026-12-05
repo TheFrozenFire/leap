@@ -68,6 +68,39 @@ theorem mem_axiomsOf {intro : ModuleCut Nat} {site : ReadSite Nat} {rows : List 
   · rintro ⟨r, hr, hs, hk, rfl⟩
     exact ⟨r, hr, by simp [hs, hk]⟩
 
+theorem filterMap_occ_sublist {f : PlacedRow Nat → Option ModuleAxiom}
+    (hf : ∀ r a, f r = some a → a.occ = r.occ) (rs : List (PlacedRow Nat)) :
+    ((rs.filterMap f).map (·.occ)).Sublist (rs.map (·.occ)) := by
+  induction rs with
+  | nil => simp
+  | cons r rs ih =>
+    rw [List.filterMap_cons]
+    cases hr : f r with
+    | none => exact ih.cons _
+    | some a =>
+      rw [List.map_cons, List.map_cons, hf r a hr]
+      exact ih.cons₂ _
+
+/-- The occurrences of a cut's safe axioms are a sublist of its row occurrences. -/
+theorem safeAxioms_occ_sublist (C : CaptureData Nat) :
+    ∀ h : ModuleCut Nat, ((h.safeAxioms C).map (·.occ)).Sublist ((h.rows id).map (·.occ))
+  | .fresh _ => by simp [ModuleCut.safeAxioms, ModuleCut.rows]
+  | .fileBase _ _ rs | .thawBase _ _ _ _ rs => by
+    refine filterMap_occ_sublist (fun r a hra => ?_) rs
+    split at hra
+    · split at hra
+      · cases hra; rfl
+      · cases hra
+    · cases hra
+  | .push h x => by
+    simp only [ModuleCut.safeAxioms, ModuleCut.rows, List.map_append]
+    refine (safeAxioms_occ_sublist C h).append (filterMap_occ_sublist (fun r a hra => ?_) _)
+    split at hra
+    · split at hra
+      · cases hra; rfl
+      · cases hra
+    · cases hra
+
 /-- Each retained safe axiom accounts for its head and its written type at the
 introducing capture, and every axiom head has such an occurrence. -/
 noncomputable def LedgerM (C : CaptureData Nat) (D : TDiagramM) (h : ModuleCut Nat) (hh : D.inDom h) : Prop :=
