@@ -1703,10 +1703,18 @@ pub struct Info {
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
-    /// The discrimination tree of every unscoped instance loaded, each inserted once; a view sees those
-    /// `inst_view` holds. Saved flat to `inst.bin` and mapped read-only on load.
+    /// The discrimination tree of the current view's unscoped instances: the snapshot's mapped `inst_base` with the
+    /// loaded modules' instances the view sees inserted ([`Info::apply_view_source`]), so that a lookup walks no
+    /// branch of a module the view does not import. `inst_view` filters at the leaves what the base holds.
     #[serde(skip)]
     pub inst_trie: crate::meta::discr::InstTrie,
+    /// The snapshot's unscoped instances, mapped from `inst.bin`: every view's trie starts from it.
+    #[serde(skip)]
+    inst_base: crate::meta::discr::InstTrie,
+    /// The keys of the unscoped instances loaded or made after the snapshot, which the views that see their modules
+    /// insert, by index.
+    #[serde(skip)]
+    loaded_inst_keys: std::collections::BTreeMap<u32, Box<[crate::meta::discr::Key]>>,
     /// The instances the current view sees.
     #[serde(skip)]
     pub(crate) inst_view: InstanceView,
@@ -1854,7 +1862,11 @@ impl Info {
     /// table holds its names and the fingerprint of the types it is written as.
     pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         SimpSets::save(&self.simp_data, &dir.join("simp.bin"), stamp)?;
-        self.inst_trie.save(&dir.join("inst.bin"), stamp, SCHEMA)?;
+        let mut instances = self.inst_base.base_only();
+        for (&i, keys) in &self.loaded_inst_keys {
+            instances.insert(keys, i);
+        }
+        instances.save(&dir.join("inst.bin"), stamp, SCHEMA)?;
         crate::env::replace_with(&dir.join("elab.bin"), |file| {
             use std::io::Write;
             let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
@@ -1874,7 +1886,8 @@ impl Info {
         assert_eq!(schema, SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
         let mut info: Info = bincode::deserialize(&data[16..]).expect("elaboration data");
         info.simp_sets = SimpSets::map(&dir.join("simp.bin"), stamp).into();
-        info.inst_trie = crate::meta::discr::InstTrie::map(&dir.join("inst.bin"), stamp, SCHEMA);
+        info.inst_base = crate::meta::discr::InstTrie::map(&dir.join("inst.bin"), stamp, SCHEMA);
+        info.inst_trie = info.inst_base.clone();
         info
     }
     pub fn red(&self, n: Name) -> Red {
@@ -1901,6 +1914,8 @@ struct View {
     namespaces: crate::name::NameSet,
     eqns: SharedMap<Name, Vec<Name>>,
     scoped_instances: SharedMap<Name, im::Vector<u32>>,
+    /// The overlay of the view's instance trie: the loaded instances it sees (`Info::inst_trie`, without the base).
+    inst_trie: crate::meta::discr::InstTrie,
 }
 
 /// Increasing indices, as runs of consecutive ones: a module's entries are loaded together.
@@ -2155,17 +2170,6 @@ impl Info {
         Ok(flushed)
     }
 
-    /// Number of in-memory overlay nodes accumulated in `inst_trie` (not yet flushed to a mapped `inst.bin`).
-    pub fn added_inst_trie_nodes(&self) -> usize {
-        self.inst_trie.added_node_count()
-    }
-
-    /// Flush accumulated `inst_trie` overlay merged with its mapped base into a new flat file at `path`,
-    /// map it as the new base, and clear the overlay. Returns the number of flushed overlay nodes.
-    pub fn restage_inst(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
-        self.inst_trie.restage(path)
-    }
-
     /// The structure census's entries modules added, and the bytes of one.
     pub fn census_added(&self) -> (usize, usize) { (self.added.len(), std::mem::size_of::<(u32, Added)>()) }
 
@@ -2197,6 +2201,7 @@ impl Info {
             namespaces: self.namespaces.clone(),
             eqns: self.eqns.clone(),
             scoped_instances: self.scoped_instances.clone(),
+            inst_trie: self.inst_trie.clone(),
         }
     }
     fn restore_view(&mut self, view: &View) {
@@ -2214,6 +2219,8 @@ impl Info {
         self.namespaces = view.namespaces.clone();
         self.eqns = view.eqns.clone();
         self.scoped_instances = view.scoped_instances.clone();
+        self.inst_trie = view.inst_trie.clone();
+        self.inst_trie.rebase(&self.inst_base);
     }
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
     /// distinguish a module still being elaborated from its completed import state.
@@ -2480,6 +2487,9 @@ impl Info {
         for i in instances.iter() {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
+            if e.scope.is_none() && let Some(keys) = self.loaded_inst_keys.get(&(i as u32)) {
+                self.inst_trie.insert(keys, i as u32);
+            }
             self.register_instance_in_view(i as u32);
         }
     }

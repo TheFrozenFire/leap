@@ -87,6 +87,12 @@ impl Info {
             }
         }
         self.set_instance_view(names, &sees);
+        self.inst_trie = self.inst_base.base_only();
+        for (&i, keys) in &self.loaded_inst_keys {
+            if self.inst_view.contains(i) && self.instances[i as usize].scope.is_none() {
+                self.inst_trie.insert(keys, i);
+            }
+        }
         self.scoped_instances.clear();
         for index in 0..self.instances.len() {
             if self.instance_visible(index as u32) {
@@ -334,7 +340,12 @@ impl Info {
                 let idx = self.instances.len() as u32;
                 let keys = keys(names, &mut self.big_lits, ks);
                 let store_keys = e.scope.is_some() || store_unscoped_keys;
-                if e.scope.is_none() { self.inst_trie.insert(&keys, idx); }
+                if e.scope.is_none() {
+                    // The views that see the module insert it (`apply_view_source`); a live module's, the current view
+                    // at once.
+                    if store_unscoped_keys { self.inst_trie.insert(&keys, idx); }
+                    self.loaded_inst_keys.insert(idx, keys.clone().into_boxed_slice());
+                }
                 self.instances.push(e);
                 self.instance_records += 1;
                 if store_keys {
@@ -1119,6 +1130,8 @@ impl Clone for Info {
             namespace_indexed: self.namespace_indexed,
             source_order: self.source_order.clone(),
             inst_trie: self.inst_trie.clone(),
+            inst_base: self.inst_base.clone(),
+            loaded_inst_keys: self.loaded_inst_keys.clone(),
             inst_view: self.inst_view.clone(),
             inst_private: self.inst_private.clone(),
             scoped_instances: self.scoped_instances.clone(),
