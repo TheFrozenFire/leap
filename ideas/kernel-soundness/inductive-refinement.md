@@ -1,5 +1,9 @@
 # Refinement of a typed inductive declaration
 
+**Signed by the Astra reviewer and the Fable reviewer.**
+
+2026-12-05 — The signatures cover both arms from one block evidence with the certified step, discovery guards on resolved primary and private roles, the nested level copy that rebuilds every level path through a substituted parameter with Lean 4.35's constructors, rule typing at the public redex type in both arms, source-anchored IH trees compared up to pointwise universe levels, and head exposure by β, ζ and δ. Rust references are at `574a24aeff`. The nested level copy is specified here and is an implementation dependency: its two binds take their pin when the kernel change lands, and the bind at `574a24aeff` is not certified.
+
 The target is `BlockCalls fullInd b A` in [the session refinement](session-refinement.md#dependencies-and-composition). Its call is a fresh, returned `Declaration::Inductive` after the identical-redeclaration check. The call at inductive.rs:556 selects `BlockRecords::Generated`. The export path, including its supplied recursor and nested-count checks, belongs to the export milestone. The observations are the declaration map delta, the submitted signatures in the entry arenas, and the installed declarations in the return arenas. The proof has to work with jobs already queued, an outstanding dispatched batch, and any depth of live checkpoints. Rust references are to `kernel/src` at `574a24aeff`. The stage contexts and package store use the signed session frame. The two nested level copies require the operation specified in the inductive interface at the implementation pin.
 
 ## Physical frame on both verdicts

@@ -1,6 +1,10 @@
 # Inductive declaration arm, theory side
 
-**Draft by the Fable reviewer for joint review with the Astra reviewer. Unsigned; no proof work is authorized from it.** It is proved against `inductive-interface.md` and the session interface, and delivers `BlockArm index fullInd h q` (session interface, section 2.2), for both values of `fullInd`, for a safe block record `q` after a cut `h`. Metalean sources are `kernel/verification/metalean/Metalean` and refinement sources `kernel/verification/refinement`, both at `835d327e5a`; MT is `Metalean/Typing`, FR and MO as in the session theory plan. Rust references are to `kernel/src` at `574a24aeff`; a bare `:n` continues the file last named.
+**Signed by the Astra reviewer and the Fable reviewer.**
+
+2026-12-05 — The signatures cover both arms from one block evidence with the certified step, discovery guards on resolved primary and private roles, the nested level copy that rebuilds every level path through a substituted parameter with Lean 4.35's constructors, rule typing at the public redex type in both arms, source-anchored IH trees compared up to pointwise universe levels, and head exposure by β, ζ and δ. Rust references are at `574a24aeff`. The nested level copy is specified here and is an implementation dependency: its two binds take their pin when the kernel change lands, and the bind at `574a24aeff` is not certified.
+
+It is proved against `inductive-interface.md` and the session interface, and delivers `BlockArm index fullInd h q` (session interface, section 2.2), for both values of `fullInd`, for a safe block record `q` after a cut `h`. Metalean sources are `kernel/verification/metalean/Metalean` and refinement sources `kernel/verification/refinement`, both at `835d327e5a`; MT is `Metalean/Typing`, FR and MO as in the session theory plan. Rust references are to `kernel/src` at `574a24aeff`; a bare `:n` continues the file last named.
 
 ## Scope
 
@@ -281,7 +285,7 @@ For an auxiliary member `publicRule_iota_sound_aux` (IB:9631-9700) has the first
 
 The oriented-rule clause (`OrientedRuleRhs` with its IH witnesses) is syntactic: it is the equality of the installed tree with `GenerateViews`' output, with the IH domain and index trees bound to the source presentation by `TreesAtLevelsEq` (inductive interface). The typed clauses are insensitive to that comparison:
 
-**G5 (levels compared by evaluation).** Two trees related by `TreesAtLevelsEq` have the same readings: they differ only at universe trees with equal evaluations at every valuation of the rule's parameters, the reading of a universe tree is its class in the `Level` quotient, and classes with equal evaluations are equal (`Level.ext`, `Metalean/Level/Quot/Basic.lean:47`). So G1 to G4, proved for the trees the generator builds from the source presentation, hold for the installed trees.
+**G5 (levels compared by evaluation).** Two trees related by `TreesAtLevelsEq` have the same readings: they differ only at universe trees that both decode over the rule's ordered universe parameters and have equal evaluations at every valuation of them, the reading of a universe tree is its class in the `Level` quotient, and classes with equal evaluations are equal (`Level.ext`, `Metalean/Level/Quot/Basic.lean:47`). So G1 to G4, proved for the trees the generator builds from the source presentation, hold for the installed trees.
 
 ## 10. Stage metatheory through slots
 
@@ -389,7 +393,7 @@ structure EntryEv (fe : FormerEv E₀ ℓ₀ k) (a : Fin r) where
   level_eq : (E₀.get η).block.level{us} = fe.level
 ```
 
-`occ_typed` is the one full inference of the entry's own saved application (`check_occurrences`, `kernel/src/inductive.rs:2359-2380`, one `infer` per element of the mapping, and every sibling of an allocated group has its own element, :2554-2571): the container constant's reading is its head term, applied to the parameter readings. Derived, not given: `d_typed : ∀ q, X₀[fe.params↑] ⊢ d q : (X₀.get (η.map _)).block.paramType us d q`. From `occ_typed` by `app_inv` along the spine (5.1), the head term's type being `(indHeadSpec …).type`, the Π over the container's argument telescope at `us` (typed by `indDF` at the older head and the container block's well-formedness, mapped along the prefix); Π-injectivity in the well-formed `X₀` matches each argument's type with the telescope entry at the earlier arguments, which is `paramType us d q` (`PiApps.teleFin`).
+`occ_typed` is the one full inference of the entry's own saved application (`check_occurrences`, `kernel/src/inductive.rs:2359-2380`, one `infer` per element of the mapping, and every sibling of an allocated group has its own element: the sibling loop at :2529-2541, the insertion at :2587-2590): the container constant's reading is its head term, applied to the parameter readings. Derived, not given: `d_typed : ∀ q, X₀[fe.params↑] ⊢ d q : (X₀.get (η.map _)).block.paramType us d q`. From `occ_typed` by `app_inv` along the spine (5.1), the head term's type being `(indHeadSpec …).type`, the Π over the container's argument telescope at `us` (typed by `indDF` at the older head and the container block's well-formedness, mapped along the prefix); Π-injectivity in the well-formed `X₀` matches each argument's type with the telescope entry at the earlier arguments, which is `paramType us d q` (`PiApps.teleFin`).
 
 ```lean
 /-- The exit of one written field in the prefix context `Γ`. -/
