@@ -1,6 +1,7 @@
 module
 
 public import SessionTheory.Inductive.FamAx
+public import SessionTheory.Rows
 
 @[expose] public section
 
@@ -133,5 +134,78 @@ structure PubCtorEv (fe : FormerEv E₀ ℓ₀ (p + r)) (s : Fin p) where
   uW : Fin nf → Level ℓ₀
   W_typed : ∀ g : Fin nf, fe.pubEnv[fe.paramsUp p ++ teleTake Wu g g.isLt.le] ⊢ teleAt W g : .sort (uW g)
   ann_conv : ∀ g : Fin nf, fe.pubEnv[fe.paramsUp p ++ teleTake Wu g g.isLt.le] ⊢ teleAt W g ≡ teleAt Wu g : .sort (uW g)
+
+
+/-- The thinning of a field's support: parameters stay, the `i`-th support variable goes to its field. -/
+def supportThin {np g : Nat} (L : List (Fin g)) (a : Nat) (ha : a ≤ L.length) : Fin (np + a) → Fin (np + g) :=
+  fun v => if h : v.val < np then ⟨v.val, by omega⟩ else
+    ⟨np + (L[v.val - np]'(by have := v.isLt; omega)).val, by
+      have := (L[v.val - np]'(by have := v.isLt; omega)).isLt; omega⟩
+
+/-- A constructor of a qualifying primary member: result level zero, one constructor, no indices. -/
+def Qualifies (fe : FormerEv E₀ ℓ₀ (p + r)) (nctors : Fin p → Nat) (s : Fin p) : Prop :=
+  fe.level = .zero ∧ nctors s = 1 ∧ fe.nidx (Fin.castAdd r s) = 0
+
+/-- Per written field `g` of a qualifying constructor: its expanded and public written domains in
+their own support `L g`, renaming to the full entries. -/
+structure SupportEv (fe : FormerEv E₀ ℓ₀ (p + r)) {s : Fin p} (c : CtorEv fe (Fin.castAdd r s))
+    (pc : PubCtorEv fe s) (hnf : pc.nf = c.nf) (L : (g : Fin c.nf) → List (Fin g.val)) (g : Fin c.nf) where
+  dom : Expr (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + (L g).length)
+  domW : Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ (fe.np + (L g).length)
+  uW : Level ℓ₀
+  dom_ren : dom.subst (Ren.toSubst (supportThin (L g) (L g).length (Nat.le_refl _))) = c.Φw g
+  domW_ren : domW.subst (Ren.toSubst (supportThin (L g) (L g).length (Nat.le_refl _))) =
+    teleAt pc.W ⟨g.val, by rw [hnf]; exact g.isLt⟩
+
+
+/-- The relative telescope with entry `f i` at position `i`. -/
+def teleOfFn {ζ : Sigs} {ℓ a : Nat} : (n : Nat) → ((i : Fin n) → Expr ζ ℓ (a + i)) → Ctx ζ ℓ a (a + n)
+  | 0, _ => .nil
+  | n + 1, f => .snoc (teleOfFn n fun i => f i.castSucc) (f (Fin.last n))
+
+/-- An exit renamed along a variable map `ρ`, componentwise: the ordinary presentation, or the
+argument telescope, target and indices with `ρ` extended by the identity on the arguments. -/
+def ExitRenames (fe : FormerEv E₀ ℓ₀ (p + r)) {g g' : Nat} {Γ : Ctx (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ 0 (fe.np + g)}
+    {Γ' : Ctx (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ 0 (fe.np + g')} {dom : Expr (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + g)}
+    {dom' : Expr (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + g')} {u : Level ℓ₀}
+    (ρ : Fin (fe.np + g) → Fin (fe.np + g')) :
+    ExitEv fe Γ dom u → ExitEv fe Γ' dom' u → Prop
+  | .ordinary O _, .ordinary O' _ => O.subst (Ren.toSubst ρ) = O'
+  | .recursive arity Δ t κ _ _, .recursive arity' Δ' t' κ' _ _ =>
+    arity = arity' ∧ ∃ ht : t = t', HEq (Ctx.substN (Ren.toSubst ρ) arity Δ) Δ' ∧
+      ∀ i, HEq ((κ i).subst ((Ren.toSubst ρ).liftN arity)) (κ' (ht ▸ i))
+  | _, _ => False
+
+
+section Supported
+
+variable (fe : FormerEv E₀ ℓ₀ (p + r)) {s : Fin p} {c : CtorEv fe (Fin.castAdd r s)} {pc : PubCtorEv fe s}
+  {hnf : pc.nf = c.nf} {L : (g : Fin c.nf) → List (Fin g.val)}
+
+/-- A support member as a field of the constructor. -/
+def supportField (g : Fin c.nf) (x : Fin g.val) : Fin c.nf := ⟨x.val, Nat.lt_trans x.isLt g.isLt⟩
+
+variable (sv : ∀ g, SupportEv fe c pc hnf L g)
+  (inc : (g : Fin c.nf) → (i : Fin (L g).length) →
+    Fin (fe.np + (L (supportField fe g ((L g).get i))).length) → Fin (fe.np + i))
+
+/-- The expanded support telescope of `g`: each support member's own domain included into the
+members before it. -/
+def supportTele (g : Fin c.nf) : Ctx (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ fe.np (fe.np + (L g).length) :=
+  teleOfFn (L g).length fun i => (sv (supportField fe g ((L g).get i))).dom.subst (Ren.toSubst (inc g i))
+
+/-- The public support telescope of `g`. -/
+def supportTeleW (g : Fin c.nf) : Ctx (famAxSigs ζ₀ ℓ₀ p) ℓ₀ fe.np (fe.np + (L g).length) :=
+  teleOfFn (L g).length fun i => (sv (supportField fe g ((L g).get i))).domW.subst (Ren.toSubst (inc g i))
+
+/-- The typings of a field's support items over the support telescopes, and its exit there renaming to
+the full exit. -/
+structure SupportTyped (g : Fin c.nf) where
+  dom_typed : fe.expEnv[fe.paramsUp (p + r) ++ supportTele fe sv inc g] ⊢ (sv g).dom : .sort (c.u g)
+  domW_typed : fe.pubEnv[fe.paramsUp p ++ supportTeleW fe sv inc g] ⊢ (sv g).domW : .sort (sv g).uW
+  exit : ExitEv fe (fe.paramsUp (p + r) ++ supportTele fe sv inc g) (sv g).dom (c.u g)
+  exit_ren : ExitRenames fe (supportThin (L g) (L g).length (Nat.le_refl _)) exit (c.exit g)
+
+end Supported
 
 end Leap.SessionTheory
