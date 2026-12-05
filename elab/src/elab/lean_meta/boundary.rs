@@ -3797,9 +3797,10 @@ mod expression_tests {
                 let ctx = ctx.into_obj();
                 macro_rules! check {
                     ($sig:ty, $mode:literal) => {
+                        let ir = rt.ir_fn::<$sig>().unwrap();
                         for term in [prop, identity, beta] {
                             let term = lean_expr(&mut rt.host, term);
-                            let expected = rt.call_ir_sig::<$sig>((term.clone(), ctx.borrow(), reference.borrow(), core_ctx.borrow(), core_state.borrow(), Erased)).unwrap();
+                            let expected = rt.call_ir_sig(ir, (term.clone(), ctx.borrow(), reference.borrow(), core_ctx.borrow(), core_state.borrow(), Erased)).unwrap();
                             let actual = whnf_fixed_of::<Native, $mode>(rt, term.borrow(), MetaRefs::of(&ctx, &reference, &core_ctx, &core_state)).unwrap();
                             let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("whnf threw") };
                             assert!(terms::eq(rt, expected.borrow(), actual.borrow(), false).unwrap());
@@ -3997,6 +3998,7 @@ mod expression_tests {
             let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
             let core_state = testing::core_state(rt, env);
             let meta_state = testing::meta_state(rt, &[]);
+            let ir = rt.ir_fn::<lean_rt::overrides::FVarIdGetType>().unwrap();
             for e in locals {
                 let e = lean_expr(&mut rt.host, e);
                 let ExprView::Fvar(var) = e.borrow().view(rt).unwrap() else { unreachable!("the local") };
@@ -4007,7 +4009,7 @@ mod expression_tests {
                     lean::LocalDeclView::Ldecl(d) => d.fvar_id(),
                 };
                 assert_eq!(decl_id.addr(), id.addr());
-                let expected = rt.call_ir_sig::<lean_rt::overrides::FVarIdGetType>((id.to_owned(), context.borrow(), meta_state.borrow(), core_ctx.borrow(), core_state.borrow(), Erased)).unwrap();
+                let expected = rt.call_ir_sig(ir, (id.to_owned(), context.borrow(), meta_state.borrow(), core_ctx.borrow(), core_state.borrow(), Erased)).unwrap();
                 let actual = fvar_type_of(rt, id, context.borrow(), core_ctx.borrow(), core_state.borrow()).unwrap();
                 let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("FVarId.getType threw") };
                 assert!(terms::eq(rt, expected.borrow(), actual.borrow(), false).unwrap());
@@ -4028,6 +4030,7 @@ mod expression_tests {
             let module = Obj::<lean_rt::view::Str>::string_of("transform");
             let base = testing::core_context(rt, 0);
             let core_state = testing::core_state(rt, Obj::scalar(0));
+            let ir = rt.ir_fn::<lean_rt::overrides::CoreCheckSystem>().unwrap();
             let saved_beats = lean_rt::obj::heartbeats();
             for cancel in 0..3 {
                 let token = lean_rt::calls::cancel_token_new(rt, Erased).unwrap();
@@ -4046,7 +4049,7 @@ mod expression_tests {
                     });
                     let ctx = ctx.into_obj();
                     lean_rt::obj::set_heartbeats(now);
-                    let expected = rt.call_ir_sig::<lean_rt::overrides::CoreCheckSystem>((module.clone(), ctx.borrow(), core_state.borrow(), Erased)).unwrap();
+                    let expected = rt.call_ir_sig(ir, (module.clone(), ctx.borrow(), core_state.borrow(), Erased)).unwrap();
                     lean_rt::obj::set_heartbeats(now);
                     let exclusive = ctx.is_exclusive();
                     let actual = check_system_of(rt, module.borrow(), ctx.borrow(), core_state.borrow()).unwrap();
@@ -4085,15 +4088,16 @@ mod expression_tests {
             let f = super::super::fun(rt, "Lean.Meta.canUnfoldDefault");
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
             rt.fns[f as usize].host = false;
+            let ir = rt.ir_fn::<lean_rt::overrides::MetaCanUnfoldDefault>().unwrap();
             for status in [crate::info::Red::Reducible, crate::info::Red::Semireducible, crate::info::Red::Irreducible,
                 crate::info::Red::ImplicitReducible, crate::info::Red::InstanceReducible] {
                 let env = lean_rt::calls::set_reducibility_status_core(rt, env.clone(), name.clone(), status as u8, 1, Obj::<lean::Name>::anonymous_impl()).unwrap();
                 let state = testing::core_state(rt, env);
                 for mode in 0..6u8 {
-                    let mut cfg = Obj::ctor(0, [], 16);
+                    let mut cfg = Obj::ctor(0, [], 32);
                     cfg.set_scalar_field::<u8>(0, 9, mode);
                     let cfg = cfg.borrow().downcast::<lean::MetaConfig>().expect("a Meta.Config").to_owned();
-                    let expected = rt.call_ir_sig::<lean_rt::overrides::MetaCanUnfoldDefault>((cfg.borrow(), info.borrow(), core_ctx.borrow(), state.borrow(), Erased)).unwrap();
+                    let expected = rt.call_ir_sig(ir, (cfg.borrow(), info.borrow(), core_ctx.borrow(), state.borrow(), Erased)).unwrap();
                     let actual = can_unfold_default_of(rt, cfg.borrow(), info.borrow(), state.borrow()).unwrap();
                     let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("canUnfoldDefault threw") };
                     assert_eq!(actual.borrow().unbox(), expected.borrow().unbox(), "{status:?}, mode {mode}");
@@ -4117,9 +4121,11 @@ mod expression_tests {
             let dotted = |c: &str| lean_rt::name::mk_str(Obj::<lean::Name>::of_str("ProjectionQuery"), c);
             let (projection, ctor) = (dotted("field"), dotted("mk"));
             let extended = lean_rt::calls::add_projection_fn_info(rt, env.clone(), projection.clone(), ctor, Obj::<Nat>::small(2), Obj::<Nat>::small(1), true).unwrap();
+            let ir = rt.ir_fn::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>().unwrap();
             for source in [&env, &env, &extended, &extended, &env, &extended] {
-                let expected = rt.call_ir_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>((source.clone(), projection.clone())).unwrap();
-                let actual = projection_info_of(rt, source.clone(), projection.clone()).unwrap();
+                let expected = rt.call_ir_sig(ir, (source.clone(), projection.clone())).unwrap();
+                // Through the runtime's dispatch, which runs the native replacement as Lean code calls it.
+                let actual = lean_rt::calls::get_projection_fn_info(rt, source.clone(), projection.clone()).unwrap();
                 let (expected, actual) = (expected.borrow().get().map(|i| i.addr()), actual.borrow().get().map(|i| i.addr()));
                 assert_eq!(expected, actual);
                 assert_eq!(actual.is_none(), source.borrow().addr() == env.borrow().addr());
@@ -4140,12 +4146,13 @@ mod expression_tests {
             let prop = elab.m.st().prop();
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
+            let ir = rt.ir_fn::<lean_rt::overrides::MkAppN>().unwrap();
             let head = lean_expr(&mut rt.host, prop);
             for n in 0..=3 {
                 let args = Obj::array_of(std::iter::repeat_n(head.clone(), n));
                 let mut expected_head = head.clone();
                 for _ in 0..3 {
-                    let expected = rt.call_ir_sig::<lean_rt::overrides::MkAppN>((expected_head.clone(), args.borrow())).unwrap();
+                    let expected = rt.call_ir_sig(ir, (expected_head.clone(), args.borrow())).unwrap();
                     let actual = mk_app_n_of(rt, expected_head, args.borrow()).unwrap();
                     assert!(terms::eq(rt, expected.borrow(), actual.borrow(), true).unwrap());
                     assert_eq!(handles::expr_data(rt, expected.borrow().erase()).unwrap(), handles::expr_data(rt, actual.borrow().erase()).unwrap());
