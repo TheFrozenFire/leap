@@ -1974,7 +1974,44 @@ theorem fromLEBytes_toNat : ∀ l : List (BitVec 8), (BitVec.fromLEBytes l).toNa
     have h2 : leValue l < 2 ^ (8 * l.length) * 256 := by omega
     have h3 : leValue l <<< 8 < 2 ^ (8 * l.length) * 256 := by rw [Nat.shiftLeft_eq]; omega
     rw [Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2, Nat.mod_eq_of_lt h3, or_shl_add _ _ _ (by omega)]
-    show _ = b.toNat + 256 * leValue l
+    change _ = b.toNat + 256 * leValue l
     omega
+
+theorem mapM_some_map {α β : Type} (f : α → Option β) (g : α → β) :
+    ∀ l : List α, (∀ x ∈ l, f x = some (g x)) → l.mapM f = some (l.map g)
+  | [], _ => rfl
+  | x :: l, h => by
+    rw [List.mapM_cons, h x (by simp), mapM_some_map f g l (fun y hy => h y (by simp [hy]))]
+    rfl
+
+/-- `u32::from_le_bytes`: the little-endian number of the four bytes. -/
+theorem from_le_bytes_u32_val (a : Std.Array U8 4#usize) :
+    (core.num.U32.from_le_bytes a).val = leValue (a.val.map U8.bv) := by
+  simp only [core.num.U32.from_le_bytes, UScalar.val, BitVec.toNat_cast, fromLEBytes_toNat]
+
+/-- The `u32` words of a byte list whose length is a multiple of four. -/
+theorem decode_u32 (bs : List U8) (h : bs.length % 4 = 0) (hmax : bs.length / 4 ≤ Usize.max) :
+    ∃ ws : Slice U32, KernelModel.FlatCast.decode core.num.U32.from_le_bytes bs = some ws ∧
+      ws.val.length = bs.length / 4 ∧
+      ∀ j < bs.length / 4, (ws.val[j]!).val = leValue (((bs.drop (j * 4)).take 4).map U8.bv) := by
+  have h4 : (4#usize : Usize).val = 4 := by scalar_tac
+  unfold KernelModel.FlatCast.decode
+  simp only [h4, h, ne_eq, not_true_eq_false, or_false, OfNat.ofNat_ne_zero, ↓reduceIte]
+  let g : Nat → U32 := fun i =>
+    if hl : (List.take 4 (List.drop (i * 4) bs)).length = 4 then
+      core.num.U32.from_le_bytes (Std.Array.from (List.take 4 (List.drop (i * 4) bs)) (by rw [hl]; rfl))
+    else 0#u32
+  have hlen : ∀ i ∈ List.range (bs.length / 4), (List.take 4 (List.drop (i * 4) bs)).length = 4 := by
+    intro i hi
+    simp only [List.mem_range] at hi
+    simp only [List.length_take, List.length_drop]
+    omega
+  rw [mapM_some_map _ g _ (fun i hi => by simp only [g, hlen i hi, _root_.dite_true])]
+  have hb : (List.map g (List.range (bs.length / 4))).length ≤ Usize.max := by simpa using hmax
+  refine ⟨Slice.from _ hb, ?_, by simp, fun j hj => ?_⟩
+  · simp [KernelModel.FlatCast.bounded]; exact hmax
+  · have hl := hlen j (List.mem_range.mpr hj)
+    simp only [Slice.from_val, List.getElem!_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hj,
+      Option.map_some, Option.getD_some, g, hl, _root_.dite_true, from_le_bytes_u32_val, Std.Array.from_val]
 
 end Leap.Image
