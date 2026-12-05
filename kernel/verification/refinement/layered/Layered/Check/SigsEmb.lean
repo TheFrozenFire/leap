@@ -1,6 +1,5 @@
 import Metalean.Typing.Env.Defs
 import Metalean.Typing.Map
-import LeapRefinement.EndStatement.Syntax
 
 /-!
 # General Environment Homomorphisms (`EnvMap`), Order-Preserving Embeddings (`SigsEmb` / `EnvSub`),
@@ -383,6 +382,19 @@ theorem snoc {sig : Sig} {e₁ : Entry ζ₁ sig} {e₂ : Entry ζ₂ sig} {r : 
     simp only [HeadRen.liftSelf_here, Env.get, he, entry_map_eq_mapHead, entryMapHead_comp, hcomm]
   | there η₀ =>
     simp only [HeadRen.liftSelf_there, Env.get, entry_map_eq_mapHead, h η₀, entryMapHead_comp, hcomm]
+
+theorem snoc_left {sig : Sig} {e : Entry ζ₁ sig} {r : HeadRen ζ₁ ζ₂}
+    (h : EnvMap E₁ E₂ r) (η : Head ζ₂ sig) (he : E₂.get η = entryMapHead r e) :
+    EnvMap (E₁.snoc e) E₂ (r.install η) := by
+  have hcomp : (r.install η).comp (Sigs.Prefix.step (sig := sig) .refl).toHeadRen = r := by
+    ext
+    rfl
+  intro s q
+  cases q with
+  | here =>
+    simpa only [HeadRen.install_here, Env.get, entry_map_eq_mapHead, entryMapHead_comp, hcomp] using he
+  | there q =>
+    simpa only [HeadRen.install_there, Env.get, entry_map_eq_mapHead, entryMapHead_comp, hcomp] using h q
 
 theorem get_constType {kind : ConstKind} {nlevels : Nat} {r : HeadRen ζ₁ ζ₂}
     (h : EnvMap E₁ E₂ r) (η : Head ζ₁ (.const kind nlevels)) :
@@ -1646,6 +1658,13 @@ theorem typeEqR_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r) (hK 
     obtain ⟨u, h⟩ := h
     exact .single ⟨u, by simpa using defeqR_mapHead hE hK h⟩
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+
+theorem substWFR_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+    (hK : MapsToHeadRen K₁ r K₂) {Δ : Ctx ζ₁ ℓ 0 m} {σ : Subst ζ₁ ℓ n m}
+    (h : SubstWFR E₁ K₁ Γ Δ σ) :
+    SubstWFR E₂ K₂ (Γ.mapHead r) (Δ.mapHead r) (fun v => (σ v).mapHead r) := by
+  intro v
+  simpa only [Expr.mapHead_subst, ctx_get_mapHead] using defeqR_mapHead hE hK (h v)
 
 theorem typeEq_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r) {t₁ t₂ : Expr ζ₁ ℓ n} :
     E₁[Γ] ⊢ t₁ ≡ t₂ typ →

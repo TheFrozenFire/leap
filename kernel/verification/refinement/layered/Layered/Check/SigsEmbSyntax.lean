@@ -1,4 +1,5 @@
 import Layered.Check.SigsEmb
+import LeapRefinement.EndStatement.Syntax
 
 /-!
 # End-Statement Syntax & `ExprDenotes` Transport along Arbitrary `EnvMap`
@@ -572,6 +573,30 @@ theorem headSpec_term_mapHead (r : HeadRen ζ₁ ζ₂) (H₁ : HeadSpec ζ₁ �
   subst ha
   simp only [HeadSpec.term, ctx_lam_mapHead, ht, hb, Tele.castEnd, cast_eq]
 
+theorem headSpec_type_mapHead (r : HeadRen ζ₁ ζ₂) (H₁ : HeadSpec ζ₁ ℓ) (H₂ : HeadSpec ζ₂ ℓ)
+    (ha : H₁.arity = H₂.arity)
+    (ht : H₁.tele.mapHead r = H₂.tele.castEnd ha.symm)
+    (hr : H₁.ret.mapHead r = cast (by rw [ha]) H₂.ret) :
+    H₁.type.mapHead r = H₂.type := by
+  cases H₁ with | mk a₁ t₁ b₁ r₁ =>
+  cases H₂ with | mk a₂ t₂ b₂ r₂ =>
+  dsimp only at ha ht hr
+  subst ha
+  simp only [HeadSpec.type, ctx_pi_mapHead, ht, hr, Tele.castEnd, cast_eq]
+
+theorem ctorHeadSpec_type_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+    (η : Head ζ₁ (.inductive ι)) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+    (ls : Fin ι.nlevels → Level ℓ)
+    (p : Perm ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields))
+    (fields : Ctx ζ₁ ℓ ι.nparams (ι.nparams + ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields))) :
+    (ctorHeadSpec E₁ η s c ls p fields).type.mapHead r =
+      (ctorHeadSpec E₂ (r.apply η) s c ls p (fields.mapHead r)).type := by
+  apply headSpec_type_mapHead r _ _ rfl
+  · simp only [ctorHeadSpec, Ctx.mapHead_append, Ctx.mapHead_instL, hE.get_block η,
+      inductiveMapHead, Tele.castEnd]
+  · simp only [ctorHeadSpec, Expr.mapHead, hE.get_block η, inductiveMapHead,
+      ctor_targetIndex_mapHead, cast_eq]
+
 private theorem allIhType_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) {n : Nat}
     (ls : Fin ι.nlevels → Level ℓ)
@@ -694,6 +719,75 @@ theorem auxMotiveBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E�
   simp only [Env.auxMotiveBinders, ctx_ofTypes_mapHead, env_allMotiveType_mapHead hE]
   rfl
 
+theorem env_primaryCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+    (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) :
+    (E₁.primaryCaseBinders η ls).mapHead r = E₂.primaryCaseBinders (r.apply η) ls := by
+  simp only [Env.primaryCaseBinders, ctx_ofTypes_mapHead]
+  congr 1
+  funext i
+  rw [env_allCaseFnType_mapHead hE]
+  congr 1
+  funext t
+  cases t <;> rfl
+
+theorem env_auxCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+    (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) :
+    (E₁.auxCaseBinders η ls).mapHead r = E₂.auxCaseBinders (r.apply η) ls := by
+  simp only [Env.auxCaseBinders, ctx_ofTypes_mapHead]
+  congr 1
+  funext i
+  rw [env_allCaseFnType_mapHead hE]
+  congr 1
+  funext t
+  cases t <;> rfl
+
+theorem posRuleRedexCtx_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+    (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
+    (posRuleRedexCtx E₁ η ls l t c).mapHead r = posRuleRedexCtx E₂ (r.apply η) ls l t c := by
+  simp only [posRuleRedexCtx, Ctx.mapHead_append, Ctx.mapHead_instL, ctx_castEnd_mapHead,
+    env_allFieldTele_mapHead hE, hE.get_block η, inductiveMapHead, primaryMotiveBinders_mapHead hE,
+    auxMotiveBinders_mapHead hE, env_primaryCaseBinders_mapHead hE, env_auxCaseBinders_mapHead hE,
+    Expr.mapHead]
+
+private theorem posRuleAuxCtorApp_mapHead {r : HeadRen ζ₁ ζ₂}
+    (I₁ : Inductive ζ₁ ι) (I₂ : Inductive ζ₂ ι) (hI : I₂ = inductiveMapHead r I₁)
+    (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ)
+    (a : Fin ι.nnested) (c : Fin (ι.allNctors (.inr a))) {n : Nat}
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
+    (fds : Fin (ι.allCtorNfields (.inr a) c) → Expr ζ₁ ℓ n)
+    (recFds : Fin (ι.allCtorNrecFields (.inr a) c) → Expr ζ₁ ℓ n) :
+    let aux₁ := I₁.auxSorts a
+    let aux₂ := I₂.auxSorts a
+    (Expr.ctor aux₁.head aux₁.sort (c.cast aux₁.nctors_eq.symm)
+      (I₁.auxLevels a ls) (I₁.auxParams η a ls ps)
+      (fun f => fds (f.cast (aux₁.ctorArity_eq c).1))
+      (fun f => recFds (f.cast (aux₁.ctorArity_eq c).2))).mapHead r =
+    Expr.ctor aux₂.head aux₂.sort (c.cast aux₂.nctors_eq.symm)
+      (I₂.auxLevels a ls) (I₂.auxParams (r.apply η) a ls fun p => (ps p).mapHead r)
+      (fun f => (fds (f.cast (aux₂.ctorArity_eq c).1)).mapHead r)
+      (fun f => (recFds (f.cast (aux₂.ctorArity_eq c).2)).mapHead r) := by
+  subst I₂
+  simp only [Expr.mapHead, inductiveMapHead, auxSortMapHead]
+  congr 1
+  funext q
+  exact inductive_auxParams_mapHead I₁ r η a ls ps q
+
+theorem posRuleRedexPiType_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+    (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
+    (posRuleRedexPiType E₁ η ls l t c).mapHead r = posRuleRedexPiType E₂ (r.apply η) ls l t c := by
+  unfold posRuleRedexPiType
+  rw [ctx_pi_mapHead, posRuleRedexCtx_mapHead hE]
+  congr 1
+  cases t with
+  | inl s =>
+    simp only [Expr.mapHead, expr_apps_mapHead, env_allTargetIndex_mapHead hE]
+  | inr a =>
+    simp only [Expr.mapHead, expr_apps_mapHead, env_allTargetIndex_mapHead hE]
+    congr 1
+    exact posRuleAuxCtorApp_mapHead _ _ (hE.get_block η) η ls a c _ _ _
+
 theorem publicPrimaryCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) (d : IndBlockDecor E₁ η) :
     (publicPrimaryCaseBinders E₁ η ls d).mapHead r =
@@ -726,6 +820,16 @@ theorem publicRecrTele_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ 
     env_allIndexTele_mapHead hE, hE.get_block η, inductiveMapHead, inductive_sortType_mapHead]
   congr 1
   congr 1; funext _; simp
+
+theorem recrHeadSpecWithPerm_type_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+    (η : Head ζ₁ (.inductive ι)) (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (d : IndBlockDecor E₁ η) :
+    (recrHeadSpecWithPerm E₁ η s ls l d).type.mapHead r =
+      (recrHeadSpecWithPerm E₂ (r.apply η) s ls l (indBlockDecorMapHead r d)).type := by
+  apply headSpec_type_mapHead r _ _ rfl
+  · simpa only [recrHeadSpecWithPerm, Tele.castEnd] using publicRecrTele_mapHead hE η s ls l d
+  · simp only [recrHeadSpecWithPerm, cast_eq, IndSig.recrBody, inductive_motiveResult_mapHead,
+      Expr.mapHead]
 
 theorem denoteCoord_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     {B₁ : BindingTable E₁ pre₁} {B₂ : BindingTable E₂ pre₂} {φ : U32 → U32}
