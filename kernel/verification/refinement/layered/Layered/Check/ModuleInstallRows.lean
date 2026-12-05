@@ -339,6 +339,208 @@ theorem select_partial_axioms_frame (arc : ArcGetMutLaw)
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   exact select_partial_axioms_frame_loop arc prior _ _ _ _ _ _ call rows (by simp [empty, PartialMaskFrame])
 
+private theorem add_module_loop_views {imports : Slice U32} {views : parse.views.ModuleViews}
+    {module : U32} :
+    ∀ closure parents i result,
+      parse.views.ModuleViews.add_module_loop imports views module closure parents i = ok (.inr result) →
+      result.1 = views := by
+  partial_induct parse.views.ModuleViews.add_module_loop
+  intro loop ih closure parents i result call
+  dsimp only at call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨owner, _, call⟩ := bind_eq_ok call
+    cases owner with
+    | none =>
+      dsimp only at call
+      iterate 6 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+    | some _ =>
+      dsimp only at call
+      simp only [lift, bind_ok] at call
+      iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      exact ih _ _ _ _ call
+  · exact (congrArg Prod.fst (Sum.inr.inj (Result.ok_injective call))).symm
+
+private theorem add_module_keeps_mask {before after : parse.views.ModuleViews}
+    {module owner : U32} {text : Str} {imports : Slice U32}
+    (call : before.add_module module text imports = ok (.Ok owner, after)) :
+    after.partial_definitions = before.partial_definitions := by
+  unfold parse.views.ModuleViews.add_module at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+    · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨status, _, call⟩ := bind_eq_ok call
+      cases status with
+      | Err _ =>
+        dsimp only at call
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+      | Ok _ =>
+        dsimp only at call
+        simp only [lift, bind_ok] at call
+        iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
+        obtain ⟨finished, loop, call⟩ := bind_eq_ok call
+        cases finished with
+        | inl pair =>
+          rcases pair with ⟨_, _⟩
+          cases Result.ok_injective call
+        | inr triple =>
+          obtain ⟨views, _, _⟩ := triple
+          have kept := add_module_loop_views _ _ _ _ loop
+          dsimp only at call
+          iterate 9 obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          simpa only [] using congrArg parse.views.ModuleViews.partial_definitions kept
+
+private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
+    {terms : term.Terms} {environment : env.Environment} :
+    ∀ localMap i ranks result,
+      views.select_all_loop terms environment localMap i ranks = ok result →
+      match result with
+      | .inl (_, after) => after = views
+      | .inr (after, _) => after = views := by
+  partial_induct parse.views.ModuleViews.select_all_loop
+  intro loop ih localMap i ranks result call
+  dsimp only at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨status, _⟩, _, call⟩ := bind_eq_ok call
+    cases status with
+    | Err _ => cases Result.ok_injective call; rfl
+    | Ok _ =>
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      simp only [lift, bind_ok] at call
+      exact ih _ _ _ _ call
+  · cases Result.ok_injective call; rfl
+
+private theorem select_all_keeps_mask {views after : parse.views.ModuleViews}
+    {terms : term.Terms} {environment : env.Environment}
+    (call : views.select_all terms environment = ok (.Ok (), after)) :
+    after.partial_definitions = views.partial_definitions := by
+  unfold parse.views.ModuleViews.select_all at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨result, loop, call⟩ := bind_eq_ok call
+  have kept := select_all_loop_keeps_views _ _ _ _ loop
+  cases result with
+  | inl output =>
+    rcases output with ⟨_, _⟩
+    cases Result.ok_injective call
+    simpa only [] using congrArg parse.views.ModuleViews.partial_definitions kept
+  | inr output =>
+    rcases output with ⟨_, _⟩
+    dsimp only at call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · simp only [lift, bind_ok] at call
+      cases Result.ok_injective call
+      simpa only [] using congrArg parse.views.ModuleViews.partial_definitions kept
+    · cases Result.ok_injective call
+      simpa only [] using congrArg parse.views.ModuleViews.partial_definitions kept
+
+/-- Opening a module carries the actual selected mask through route selection
+and dependency reset. -/
+theorem enter_module_mask_frame (arc : ArcGetMutLaw)
+    {before after : parse.Input} {module : U32} {text : Str}
+    {imports : Slice U32} {axioms : Slice (U32 × U32)} {prior : U32 → Option env.Decl}
+    (rows : EnvRows before.env prior) (empty : before.views.partial_definitions.val = [])
+    (call : parse.views.Input.enter_module_view before module text imports axioms = ok (.Ok (), after)) :
+    ∃ effective, EnvRows after.env effective ∧ PartialMaskFrame prior effective after.views.partial_definitions.val := by
+  unfold parse.views.Input.enter_module_view at call
+  dsimp only at call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  · split at call
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+    · obtain ⟨noMasks, _, call⟩ := bind_eq_ok call
+      obtain ⟨ready, checked, call⟩ := bind_eq_ok call
+      cases ready with
+      | inr pair =>
+        obtain ⟨ret, receiver⟩ := pair
+        have refused : ∃ e, ret = .Err e := by
+          cases noMasks with
+          | true => exact nomatch Result.ok_injective checked
+          | false =>
+            obtain ⟨_, _, checked⟩ := bind_eq_ok checked
+            split at checked
+            · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
+              split at checked
+              · exact nomatch Result.ok_injective checked
+              · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
+                cases Sum.inr.inj (Result.ok_injective checked)
+                exact ⟨_, rfl⟩
+            · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
+              cases Sum.inr.inj (Result.ok_injective checked)
+              exact ⟨_, rfl⟩
+        obtain ⟨_, rfl⟩ := refused
+        cases Result.ok_injective call
+      | inl _ =>
+        dsimp only at call
+        iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+        split at call
+        · obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+        · obtain ⟨⟨added, views⟩, addedAt, call⟩ := bind_eq_ok call
+          cases added with
+          | Err _ => cases Result.ok_injective call
+          | Ok owner =>
+            obtain ⟨⟨masked, maskedViews, environment⟩, maskAt, call⟩ := bind_eq_ok call
+            obtain ⟨selection, selectionAt, call⟩ := bind_eq_ok call
+            unfold core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1 at selectionAt
+            cases masked with
+            | Err error =>
+              dsimp only at selectionAt
+              simp only [bind_ok] at selectionAt
+              have same : selection = (.Err error, before.t, environment, maskedViews) :=
+                (Result.ok_injective selectionAt).symm
+              subst selection
+              iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+              cases Result.ok_injective call
+            | Ok _ =>
+              obtain ⟨dispatch, dispatched, selectionAt⟩ := bind_eq_ok selectionAt
+              obtain ⟨callback, routed, dispatched⟩ := bind_eq_ok dispatched
+              unfold parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at routed
+              obtain ⟨⟨selected, selectedViews⟩, routedAt, routed⟩ := bind_eq_ok routed
+              have callbackEq : callback = (selected, before.t, environment, selectedViews) :=
+                (Result.ok_injective routed).symm
+              subst callback
+              have dispatchEq : dispatch = (selected, false, selectedViews) :=
+                (Result.ok_injective dispatched).symm
+              subst dispatch
+              have selectionEq : selection = (selected, before.t, environment, selectedViews) :=
+                (Result.ok_injective selectionAt).symm
+              subst selection
+              cases selected with
+              | Err _ =>
+                iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+                cases Result.ok_injective call
+              | Ok _ =>
+                simp only [lift, bind_ok] at call
+                have kept := select_all_keeps_mask routedAt
+                obtain ⟨effective, effectiveRows, frame⟩ :=
+                  select_partial_axioms_frame arc rows (by simpa only [add_module_keeps_mask addedAt] using empty) maskAt
+                iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+                split at call
+                · unfold parse.transaction.Input.clear_checking_stores_for_mask parse.Input.clear_dependencies at call
+                  simp only [Aeneas.Std.bind_assoc, bind_ok] at call
+                  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+                  cases Result.ok_injective call
+                  exact ⟨effective, effectiveRows, by simpa only [kept] using frame⟩
+                · unfold parse.Input.clear_dependencies at call
+                  simp only [Aeneas.Std.bind_assoc, bind_ok] at call
+                  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+                  cases Result.ok_injective call
+                  exact ⟨effective, effectiveRows, by simpa only [kept] using frame⟩
+
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}
     (envRows : EnvRows before rows)
