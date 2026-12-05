@@ -581,7 +581,7 @@ pub fn add_native_diagnostics<H: Host>(rt: &mut Rt<H>, s: Obj<MetaState>, events
 
 /// `Leap.appendNativeMetaTraces : Lean.Core.State → Array Lean.TraceElem → Lean.Core.State`
 #[inline(always)]
-pub fn append_native_meta_traces<H: Host>(rt: &mut Rt<H>, state: Obj<CoreState>, entries: Ref<'_, Array<Any>>) -> R<Obj<CoreState>> {
+pub fn append_native_meta_traces<H: Host>(rt: &mut Rt<H>, state: Obj<CoreState>, entries: Ref<'_, Array<TraceElem>>) -> R<Obj<CoreState>> {
     rt.call_stub(95, (state, entries, ))
 }
 
@@ -1163,13 +1163,13 @@ pub fn native_kernel_message<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, env: Ob
 
 /// `Leap.structureTrace : Leap.FrameSpec → Lean.Name → Array Leap.StructureTracePart → Option Leap.NativeTraceNode → IO (Leap.Out Lean.TraceElem)`
 #[inline(always)]
-pub fn structure_trace<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cls: Obj<Name>, parts: Obj<Array<Any>>, node: Obj<Opt<Any>>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+pub fn structure_trace<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cls: Obj<Name>, parts: Obj<Array<LeapStructureTracePart>>, node: Obj<Opt<LeapNativeTraceNode>>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<TraceElem>>>> {
     rt.call_stub(192, (s, cls, parts, node, field4, ))
 }
 
 /// `Leap.flushNativeTraces : Leap.FrameSpec → Array Lean.TraceElem → IO (Leap.Out Unit)`
 #[inline(always)]
-pub fn flush_native_traces<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, entries: Obj<Array<Any>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+pub fn flush_native_traces<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, entries: Obj<Array<TraceElem>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
     rt.call_stub(193, (s, entries, field2, ))
 }
 
@@ -1367,13 +1367,13 @@ pub fn finish_frontend_profile<H: Host>(rt: &mut Rt<H>, name: Obj<Str>, final_op
 
 /// `Leap.appendNativeCommandTraces : Lean.Elab.Command.State → Array Lean.TraceElem → Lean.Elab.Command.State`
 #[inline(always)]
-pub fn append_native_command_traces<H: Host>(rt: &mut Rt<H>, state: Obj<CommandState>, entries: Ref<'_, Array<Any>>) -> R<Obj<CommandState>> {
+pub fn append_native_command_traces<H: Host>(rt: &mut Rt<H>, state: Obj<CommandState>, entries: Ref<'_, Array<TraceElem>>) -> R<Obj<CommandState>> {
     rt.call_stub(226, (state, entries, ))
 }
 
 /// `Leap.nativeMetaTrace : Lean.Syntax → Lean.Name → Lean.MessageData → Nat → Nat → Nat → Bool → Array Lean.TraceElem → Lean.TraceElem`
 #[inline(always)]
-pub fn native_meta_trace<H: Host>(rt: &mut Rt<H>, ref_: Obj<Syntax>, cls: Obj<Name>, msg: Obj<MessageData>, outcome: Ref<'_, Nat>, start: Obj<Nat>, stop: Obj<Nat>, heartbeats: bool, children: Obj<Array<Any>>) -> R<Obj<Any>> {
+pub fn native_meta_trace<H: Host>(rt: &mut Rt<H>, ref_: Obj<Syntax>, cls: Obj<Name>, msg: Obj<MessageData>, outcome: Ref<'_, Nat>, start: Obj<Nat>, stop: Obj<Nat>, heartbeats: bool, children: Obj<Array<TraceElem>>) -> R<Obj<TraceElem>> {
     rt.call_stub(227, (ref_, cls, msg, outcome, start, stop, heartbeats, children, ))
 }
 
@@ -2529,34 +2529,130 @@ pub fn key_to_string<H: Host>(rt: &mut Rt<H>, field0: Obj<DiscrKey>) -> R<Obj<St
     rt.call_stub(419, (field0, ))
 }
 
+/// `Leap.simpStateWith : Lean.Meta.Simp.State → Array Lean.Meta.Origin → Array (Prod Lean.Meta.Origin Nat) → Array (Prod Lean.Meta.Origin Nat) → Array (Prod Lean.Name Nat) → Array (Prod Lean.Meta.Origin (Prod (Array Lean.Meta.DiscrTree.Key) Lean.Expr)) → Nat → Lean.Meta.Simp.State`
+#[inline(always)]
+pub fn simp_state_with<H: Host>(rt: &mut Rt<H>, s: Obj<MetaSimpState>, used: Ref<'_, Array<SimpOrigin>>, used_counts: Ref<'_, Array<Prod<SimpOrigin, Nat>>>, tried_counts: Ref<'_, Array<Prod<SimpOrigin, Nat>>>, congr_counts: Ref<'_, Array<Prod<Name, Nat>>>, bad_keys: Ref<'_, Array<Prod<SimpOrigin, Prod<Array<DiscrKey>, Expr>>>>, steps: Obj<Nat>) -> R<Obj<MetaSimpState>> {
+    rt.call_stub(420, (s, used, used_counts, tried_counts, congr_counts, bad_keys, steps, ))
+}
+
+/// `Leap.simpUsedCount : Lean.Meta.Simp.State → Nat`
+#[inline(always)]
+pub fn simp_used_count<H: Host>(rt: &mut Rt<H>, s: Ref<'_, MetaSimpState>) -> R<Obj<Nat>> {
+    rt.call_stub(421, (s, ))
+}
+
+/// `Leap.simpUsedSince : Lean.Meta.Simp.State → Nat → Array Lean.Meta.Origin`
+#[inline(always)]
+pub fn simp_used_since<H: Host>(rt: &mut Rt<H>, s: Ref<'_, MetaSimpState>, n: Obj<Nat>) -> R<Obj<Array<SimpOrigin>>> {
+    rt.call_stub(422, (s, n, ))
+}
+
+/// `Leap.simpExtensionName? : Lean.Name → IO (Option Lean.Name)`
+#[inline(always)]
+pub fn simp_extension_name<H: Host>(rt: &mut Rt<H>, n: Ref<'_, Name>, field1: Erased) -> R<Obj<EstOut<Any, Any, Opt<Name>>>> {
+    rt.call_stub(423, (n, field1, ))
+}
+
+/// `Leap.simpCongrEntries : Lean.Meta.SimpCongrTheorems → Array (Prod Lean.Name (List Lean.Meta.SimpCongrTheorem))`
+#[inline(always)]
+pub fn simp_congr_entries<H: Host>(rt: &mut Rt<H>, theorems: Ref<'_, SMap<Name, List<MetaSimpCongrTheorem>>>) -> R<Obj<Array<Prod<Name, List<MetaSimpCongrTheorem>>>>> {
+    rt.call_stub(424, (theorems, ))
+}
+
+/// `Leap.simpCongrTheoremsIn : Lean.Environment → Lean.Meta.SimpCongrTheorems`
+#[inline(always)]
+pub fn simp_congr_theorems_in<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<SMap<Name, List<MetaSimpCongrTheorem>>>> {
+    rt.call_stub(425, (env, ))
+}
+
+/// `Lean.Meta.simpExtensionMapRef : IO.Ref Lean.Meta.SimpExtensionMap`
+#[inline(always)]
+pub fn simp_extension_map_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<StRef<HashMapRaw<Name, ScopedEnvExtension<MetaSimpEntry, MetaSimpEntry, MetaSimpTheorems>>>>> {
+    rt.call_stub(426, ())
+}
+
+/// `Lean.Meta.Simp.simprocExtensionMapRef : IO.Ref Lean.Meta.Simp.SimprocExtensionMap`
+#[inline(always)]
+pub fn simproc_extension_map_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<StRef<HashMapRaw<Name, ScopedEnvExtension<MetaSimpSimprocOLeanEntry, MetaSimpSimprocEntry, MetaSimpSimprocs>>>>> {
+    rt.call_stub(427, ())
+}
+
 /// `Leap.importOptions : String → IO Leap.LakeSetup`
 #[inline(always)]
 pub fn import_options<H: Host>(rt: &mut Rt<H>, json: Obj<Str>, field1: Erased) -> R<Obj<EstOut<Any, Any, LeapLakeSetup>>> {
-    rt.call_stub(420, (json, field1, ))
+    rt.call_stub(428, (json, field1, ))
 }
 
 /// `Leap.installModulePackage : Lean.Environment → Leap.LakeSetup → Lean.Environment`
 #[inline(always)]
 pub fn install_module_package<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, setup: Obj<LeapLakeSetup>) -> R<Obj<Any>> {
-    rt.call_stub(421, (env, setup, ))
+    rt.call_stub(429, (env, setup, ))
 }
 
 /// `Leap.moduleOptions : Lean.Environment → Leap.LakeSetup → IO (Array (Prod String String))`
 #[inline(always)]
 pub fn module_options<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, setup: Ref<'_, LeapLakeSetup>, field2: Erased) -> R<Obj<EstOut<Any, Any, Array<Prod<Str, Str>>>>> {
-    rt.call_stub(422, (env, setup, field2, ))
+    rt.call_stub(430, (env, setup, field2, ))
 }
 
 /// `IO.userError : String → IO.Error`
 #[inline(always)]
 pub fn io_user_error<H: Host>(rt: &mut Rt<H>, s: Obj<Str>) -> R<Obj<Any>> {
-    rt.call_stub(423, (s, ))
+    rt.call_stub(431, (s, ))
 }
 
 /// `Leap.FrameSpec.coreContext : Leap.FrameSpec → IO Lean.Core.Context`
 #[inline(always)]
 pub fn frame_spec_core_context<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, field1: Erased) -> R<Obj<EstOut<Any, Any, CoreContext>>> {
-    rt.call_stub(424, (s, field1, ))
+    rt.call_stub(432, (s, field1, ))
+}
+
+/// `Leap.instanceViewChange : Lean.Environment → Lean.Environment → Option Leap.InstanceViewChange`
+#[inline(always)]
+pub fn instance_view_change<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>) -> R<Obj<Opt<LeapInstanceViewChange>>> {
+    rt.call_stub(433, (field0, env, ))
+}
+
+/// `Leap.instanceScopeChanges : Lean.Environment → Lean.Environment → Array (Prod Nat Leap.InstanceViewChange)`
+#[inline(always)]
+pub fn instance_scope_changes<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>) -> R<Obj<Array<Prod<Nat, LeapInstanceViewChange>>>> {
+    rt.call_stub(434, (field0, env, ))
+}
+
+/// `Leap.envOverlay : Lean.Environment → Lean.Environment → Array Lean.Name → Array Leap.RecordEntry → Array Leap.RecordEntry → Bool → Array Nat → IO (Array String)`
+#[inline(always)]
+pub fn env_overlay<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>, changed: Ref<'_, Array<Name>>, recent: Obj<Array<Any>>, held: Obj<Array<Any>>, is_file_build: bool, compare: Ref<'_, Array<Nat>>, field7: Erased) -> R<Obj<EstOut<Any, Any, Array<Str>>>> {
+    rt.call_stub(435, (field0, env, changed, recent, held, is_file_build, compare, field7, ))
+}
+
+/// `Leap.reducibilityScopeChanges : Lean.Environment → Lean.Environment → Array (Prod Lean.Name Lean.ReducibilityStatus)`
+#[inline(always)]
+pub fn reducibility_scope_changes<H: Host>(rt: &mut Rt<H>, base: Obj<Any>, caller: Obj<Any>) -> R<Obj<Array<Prod<Name, ReducibilityStatus>>>> {
+    rt.call_stub(436, (base, caller, ))
+}
+
+/// `Leap.localSimpRecords : Lean.Environment → Lean.Environment → Array Nat → IO (Array String)`
+#[inline(always)]
+pub fn local_simp_records<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>, compare: Ref<'_, Array<Nat>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Str>>>> {
+    rt.call_stub(437, (field0, env, compare, field3, ))
+}
+
+/// `Leap.simpSets : IO (Array (Prod Lean.Name Lean.Meta.SimpExtension))`
+#[inline(always)]
+pub fn simp_sets<H: Host>(rt: &mut Rt<H>, field0: Erased) -> R<Obj<EstOut<Any, Any, Array<Prod<Name, ScopedEnvExtension<MetaSimpEntry, MetaSimpEntry, MetaSimpTheorems>>>>>> {
+    rt.call_stub(438, (field0, ))
+}
+
+/// `Leap.unificationHintOverlay : Lean.Environment → Lean.Environment → Option Leap.UnificationHintView`
+#[inline(always)]
+pub fn unification_hint_overlay<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>) -> R<Obj<Opt<Prod<Array<Prod<Name, Array<Str>>>, Array<Name>>>>> {
+    rt.call_stub(439, (field0, env, ))
+}
+
+/// `Leap.unificationHintScopeViews : Lean.Environment → Lean.Environment → Array (Prod Nat Leap.UnificationHintView)`
+#[inline(always)]
+pub fn unification_hint_scope_views<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, env: Obj<Any>) -> R<Obj<Array<Prod<Nat, Prod<Array<Prod<Name, Array<Str>>>, Array<Name>>>>>> {
+    rt.call_stub(440, (field0, env, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -2656,7 +2752,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.pushCoreInfoTrees", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Array<InfoTree>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<InfoTree>> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
     ("Leap.setCommandInfoTrees", Sig { params: &[<Obj<CommandState> as Param>::PASS, <Ref<'static, Array<InfoTree>> as Param>::PASS], result: <Obj<CommandState> as Param>::PASS }),
     ("Leap.addNativeDiagnostics", Sig { params: &[<Obj<MetaState> as Param>::PASS, <Ref<'static, LeapNativeDiagnostics> as Param>::PASS], result: <Obj<MetaState> as Param>::PASS }),
-    ("Leap.appendNativeMetaTraces", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.appendNativeMetaTraces", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Array<TraceElem>> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
     ("Leap.advanceNGen", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
     ("Leap.addZetaDeltaFVarIds", Sig { params: &[<Obj<MetaState> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<MetaState> as Param>::PASS }),
     ("Leap.freshBinderName", Sig { params: &[<Obj<CoreContext> as Param>::PASS, <Obj<CoreState> as Param>::PASS], result: <Obj<Prod<Name, CoreState>> as Param>::PASS }),
@@ -2753,8 +2849,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.checkTermDeprecation", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Opt<Prod<Nat, Opt<Nat>>>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
     ("Leap.reportNativeDiagnostics", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<LeapNativeDiagnostics> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
     ("Leap.nativeKernelMessage", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Array<Expr>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
-    ("Leap.structureTrace", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Obj<Opt<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
-    ("Leap.flushNativeTraces", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.structureTrace", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<LeapStructureTracePart>> as Param>::PASS, <Obj<Opt<LeapNativeTraceNode>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<TraceElem>>> as Param>::PASS }),
+    ("Leap.flushNativeTraces", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Array<TraceElem>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
     ("Leap.matchingReflLemmas", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Name>>>> as Param>::PASS }),
     ("Leap.deprecatedArgsOf", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Name>>>>>> as Param>::PASS }),
     ("Leap.deprecatedSyntaxEntries", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Str>>>>>> as Param>::PASS }),
@@ -2787,8 +2883,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.diagnosticGoalsMessage", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Str>>> as Param>::PASS }),
     ("Leap.beginFrontendProfile", Sig { params: &[<Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.finishFrontendProfile", Sig { params: &[<Obj<Str> as Param>::PASS, <Ref<'static, Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
-    ("Leap.appendNativeCommandTraces", Sig { params: &[<Obj<CommandState> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<CommandState> as Param>::PASS }),
-    ("Leap.nativeMetaTrace", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<MessageData> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS, <Obj<Array<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.appendNativeCommandTraces", Sig { params: &[<Obj<CommandState> as Param>::PASS, <Ref<'static, Array<TraceElem>> as Param>::PASS], result: <Obj<CommandState> as Param>::PASS }),
+    ("Leap.nativeMetaTrace", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<MessageData> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS, <Obj<Array<TraceElem>> as Param>::PASS], result: <Obj<TraceElem> as Param>::PASS }),
     ("Leap.nativeTraceEnabled", Sig { params: &[<Ref<'static, Options> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.kernelException", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS, <Obj<Str> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.kernelError", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2981,9 +3077,25 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.addLocalExtEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
     ("Leap.addLocalReducibilityEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
     ("Leap.keyToString", Sig { params: &[<Obj<DiscrKey> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
+    ("Leap.simpStateWith", Sig { params: &[<Obj<MetaSimpState> as Param>::PASS, <Ref<'static, Array<SimpOrigin>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<Name, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Prod<Array<DiscrKey>, Expr>>>> as Param>::PASS, <Obj<Nat> as Param>::PASS], result: <Obj<MetaSimpState> as Param>::PASS }),
+    ("Leap.simpUsedCount", Sig { params: &[<Ref<'static, MetaSimpState> as Param>::PASS], result: <Obj<Nat> as Param>::PASS }),
+    ("Leap.simpUsedSince", Sig { params: &[<Ref<'static, MetaSimpState> as Param>::PASS, <Obj<Nat> as Param>::PASS], result: <Obj<Array<SimpOrigin>> as Param>::PASS }),
+    ("Leap.simpExtensionName?", Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Name>>> as Param>::PASS }),
+    ("Leap.simpCongrEntries", Sig { params: &[<Ref<'static, SMap<Name, List<MetaSimpCongrTheorem>>> as Param>::PASS], result: <Obj<Array<Prod<Name, List<MetaSimpCongrTheorem>>>> as Param>::PASS }),
+    ("Leap.simpCongrTheoremsIn", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<SMap<Name, List<MetaSimpCongrTheorem>>> as Param>::PASS }),
+    ("Lean.Meta.simpExtensionMapRef", Sig { params: &[], result: <Obj<StRef<HashMapRaw<Name, ScopedEnvExtension<MetaSimpEntry, MetaSimpEntry, MetaSimpTheorems>>>> as Param>::PASS }),
+    ("Lean.Meta.Simp.simprocExtensionMapRef", Sig { params: &[], result: <Obj<StRef<HashMapRaw<Name, ScopedEnvExtension<MetaSimpSimprocOLeanEntry, MetaSimpSimprocEntry, MetaSimpSimprocs>>>> as Param>::PASS }),
     ("Leap.importOptions", Sig { params: &[<Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, LeapLakeSetup>> as Param>::PASS }),
     ("Leap.installModulePackage", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<LeapLakeSetup> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.moduleOptions", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, LeapLakeSetup> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Str, Str>>>> as Param>::PASS }),
     ("IO.userError", Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.FrameSpec.coreContext", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, CoreContext>> as Param>::PASS }),
+    ("Leap.instanceViewChange", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Opt<LeapInstanceViewChange>> as Param>::PASS }),
+    ("Leap.instanceScopeChanges", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Nat, LeapInstanceViewChange>>> as Param>::PASS }),
+    ("Leap.envOverlay", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Str>>> as Param>::PASS }),
+    ("Leap.reducibilityScopeChanges", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, ReducibilityStatus>>> as Param>::PASS }),
+    ("Leap.localSimpRecords", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Str>>> as Param>::PASS }),
+    ("Leap.simpSets", Sig { params: &[<Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, ScopedEnvExtension<MetaSimpEntry, MetaSimpEntry, MetaSimpTheorems>>>>> as Param>::PASS }),
+    ("Leap.unificationHintOverlay", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Opt<Prod<Array<Prod<Name, Array<Str>>>, Array<Name>>>> as Param>::PASS }),
+    ("Leap.unificationHintScopeViews", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Nat, Prod<Array<Prod<Name, Array<Str>>>, Array<Name>>>>> as Param>::PASS }),
 ];

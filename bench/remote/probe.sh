@@ -64,8 +64,14 @@ build() {
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 # The measured build, where validate-part.sh runs the elaborator (target/release), as validation's part VMs have it.
-cd "$1/elab" && cargo build --profile measure -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh target/measure/leap-elab; } &&
-  mkdir -p target/release && cp -a target/measure/leap-elab target/measure/native target/release/
+# Each step says when it fails, with its status: a probe whose build failed is a commit the bisection cannot judge.
+step() { "$@" || { s=$?; echo "probe build: \`$*\` failed with status $s"; exit 1; }; }
+cd "$1/elab" || { echo "probe build: no tree at $1/elab"; exit 1; }
+step cargo build --profile measure -q
+(cd lean-meta && step lake build -q) || exit 1
+[ ! -e native.sh ] || step ./native.sh target/measure/leap-elab
+step mkdir -p target/release
+step cp -a target/measure/leap-elab target/measure/native target/release/
 EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3
