@@ -905,9 +905,13 @@ fn a_redeclared_universe_name_keeps_its_engine_metavariable() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        // A base that declares something: Lean going back to it is a restore, not a branch made from nothing.
+        let root = elab.m.new_mvar(ty, MKind::Natural);
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let base = initial(rt, &[]).unwrap();
+        let base = initial(rt, &[root]).unwrap();
         let name = lean_rt::images::mk_name("lean.lmvar");
         mark_persistent(name);
         let declared = add_level_decl(base.clone(), name, 0, 0);
