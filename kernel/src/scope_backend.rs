@@ -525,7 +525,7 @@ impl Storage {
     }
     #[cfg(test)]
     /// A private fork of a private fork: a member of its family.
-    pub(crate) fn fork(&self) -> Self {
+    pub fn fork(&self) -> Self {
         Self {
             nodes: self.nodes.fork(),
             meta: self.meta.fork(),
