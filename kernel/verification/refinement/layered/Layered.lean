@@ -117,6 +117,9 @@ import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.DerivesSound
 import Layered.Nbe.Sound.NatOpEquations
 import Layered.Nbe.Sound.WorldAgreesWitness
+import Layered.Nbe.LitModes
+import Layered.Nbe.KnownTransport
+import Layered.Nbe.KnownTransportLit
 import Layered.Terms.Import
 import ReleaseAudit.Claims
 import ReleaseAudit.Coverage
