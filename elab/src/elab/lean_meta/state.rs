@@ -508,8 +508,7 @@ impl<C: Core> Sync<C> {
     fn release_above(&mut self, n: usize) {
         self.scanned_revision = None;
         for v in self.versions.drain(n..) {
-            // An empty context is no state to go back to (`sync_go`).
-            if v.obj.as_ref().is_some_and(|o| held(o.borrow().raw()) && !is_empty(o.borrow())) {
+            if v.obj.as_ref().is_some_and(|o| held(o.borrow().raw())) {
                 let other = self.held.insert(v.raw() as usize, v);
                 debug_assert!(other.is_none(), "a context is one version");
             } else {
@@ -1687,7 +1686,6 @@ struct Added<'m> {
     lassigns: Vec<Change<'m, lean::Level>>,
 }
 
-/// What `m` adds to the version context `base`, when `m` extends it: it has every entry `base` has.
 /// Whether context `m` is a context made from nothing: its counters at zero and its maps empty. Every declaration
 /// counts, so a context with a nonzero counter is decided at once, without reading its maps.
 fn is_empty(m: Ref<'_, lean::MetavarContext>) -> bool {
@@ -1700,6 +1698,7 @@ fn is_empty(m: Ref<'_, lean::MetavarContext>) -> bool {
         && none(m.decls()) && none(m.e_assignment()) && none(m.d_assignment()) && none(m.l_decls()) && none(m.l_assignment())
 }
 
+/// What `m` adds to the version context `base`, when `m` extends it: it has every entry `base` has.
 fn extension<'m>(base: Ref<'_, lean::MetavarContext>, m: Ref<'m, lean::MetavarContext>) -> Option<Added<'m>> {
     let mut a = Added { decls: Vec::new(), assigns: Vec::new(), delayed: Vec::new(), ldecls: Vec::new(), lassigns: Vec::new() };
     let mut removed = false;
@@ -1793,13 +1792,10 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         drop(record_base(rt)?);
     }
     let top = rt.host.sync.versions.len() - 1;
-    // Lean's empty context is one shared object that every independent `MetaM` run starts from: its address names no
-    // state Lean went back to, and it is always a branch made from nothing.
-    let empty = is_empty(mc);
-    if !empty && rt.host.sync.versions[top].raw() == m {
+    if rt.host.sync.versions[top].raw() == m {
         return Ok(());
     }
-    if !empty && let Some(i) = rt.host.sync.versions.iter().rposition(|v| v.obj.as_ref().is_some_and(|o| o.borrow().raw() == m)) {
+    if let Some(i) = rt.host.sync.versions.iter().rposition(|v| v.obj.as_ref().is_some_and(|o| o.borrow().raw() == m)) {
         if rt.trace_frames {
             eprintln!("[sync] restore version {i} of {top}");
         }
@@ -1807,14 +1803,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         with_postponed(rt, |rt| restore_version(rt, i));
         return Ok(());
     }
-    // An earlier branch made from nothing still on the path stands for this one: what was synchronized after it leaves
-    // the path, as a restore releases it (the contexts Lean still holds stay restorable), and the engine keeps its state.
-    if empty && let Some(k) = rt.host.sync.versions.iter().skip(1).rposition(|v| v.obj.as_ref().is_some_and(|o| is_empty(o.borrow()))) {
-        rt.host.sync.release_above(k + 2);
-        set_depth(rt, meta_depth(mc.depth())? as usize);
-        return Ok(());
-    }
-    if !empty && let Some(v) = rt.host.sync.held.remove(&(m as usize)) {
+    if let Some(v) = rt.host.sync.held.remove(&(m as usize)) {
         if rt.trace_frames {
             eprintln!("[sync] restore a held version ({} others held)", rt.host.sync.held.len());
         }
@@ -1822,9 +1811,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         with_postponed(rt, |rt| restore_held(rt, v));
         return Ok(());
     }
-    // An empty context extends only the frame's empty base: one comparison, not a scan of the path.
-    let based = if empty { extension(rt.host.sync.versions[0].context(), mc).map(|a| (0, a)) } else { base_of(rt, mc, top) };
-    let Some((i, added)) = based else {
+    let Some((i, added)) = base_of(rt, mc, top) else {
         return trap("a metavariable context that extends none synchronized before");
     };
     let Added { decls, ldecls, assigns, delayed, lassigns } = added;

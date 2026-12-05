@@ -854,9 +854,9 @@ fn isolated_indices_leave_the_callers_numbering() {
 }
 
 /// Lean's empty context is one shared object that every independent `MetaM` run starts from (a reserved name's
-/// realization, run again for a memoized one). Synchronized again after Lean went back to an earlier context, it is a
-/// branch made from nothing, not the version it was before; and a later context of Lean's continues from the version
-/// it extends, which keeps its metavariables as they were there, never from an empty one.
+/// realization, run again for a memoized one), so an empty version can be on the path when Lean goes on with a context
+/// of an earlier lineage. Every context extends the empty one: the later context continues from the version it extends,
+/// which keeps its metavariables as they were there, never from the empty one.
 #[test]
 #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
 fn the_shared_empty_context_is_a_branch_made_from_nothing() {
@@ -881,7 +881,6 @@ fn the_shared_empty_context_is_a_branch_made_from_nothing() {
         sync_to(rt, empty.borrow()).unwrap();
         sync_to(rt, assigned.borrow()).unwrap();
         sync_to(rt, empty.borrow()).unwrap();
-        assert_eq!(elab.m.assignment(id), Some(prop), "a branch made from nothing keeps the engine's state");
         let name = mvar_name(&mut rt.host, id);
         let later = add_decl(rt, base.clone(), other, 1).unwrap();
         sync_to(rt, later.borrow()).unwrap();
