@@ -290,6 +290,32 @@ private theorem TermRowsRead.declarations_unchanged {imports input reader rows n
   | nil => rfl
   | cons _ _ _ _ _ _ ih => exact ih
 
+/-- Access to a qualified declaration operand uses the registry entry named
+by the actual sparse slot, and that entry's own packed member address. -/
+theorem ReaderBinds.dependency_member_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    {rows : parse.artifact.arena.Rows} {ref : parse.artifact.wire.Row} {key : U32}
+    (imported : ref.slot ≠ parse.artifact.wire.SELF_SLOT)
+    (resolved : parse.artifact.arena.resolve ref rows call.replay.imported.deref .Declarations = ok (.Ok key)) :
+    ∃ (refs : List SparseRef) (dep : SparseRef) (address : Array U8 32#usize × U32),
+      reads (readVec 36 readDependency) (remainingBytes call.payload) (refs.map Prod.fst)
+        (remainingBytes call.replay.refsTail) ∧
+      refs[ref.slot.val]? = some dep ∧ SparseRefAt call.opened arg.index arg.toolchain dep ∧
+      (alloc.sync.Arc.deref dep.2.2).rows.get .Declarations (UScalar.cast .Usize ref.index) = ok (some key) ∧
+      (alloc.sync.Arc.deref dep.2.2).rows.address (UScalar.cast .Usize ref.index) = ok (some address) := by
+  rcases resolve_fields resolved with localRead | sparse
+  · exact (imported localRead.1).elim
+  · obtain ⟨_, installed, installedAt, keyAt⟩ := sparse
+    obtain ⟨refs, read, refsAt, _, registry⟩ := read_references_fields call.replay.readRefs
+    simp only [alloc.vec.Vec.deref, Slice.from_val, call.replay.importedRows, refsAt,
+      List.map_map, List.getElem?_map] at installedAt
+    obtain ⟨dep, depAt, same⟩ := Option.map_eq_some_iff.mp installedAt
+    subst installed
+    obtain ⟨addr, addrAt⟩ := packed_address_of_declaration keyAt
+    exact ⟨refs, dep, addr, read, depAt, registry dep (List.mem_of_getElem? depAt), keyAt, addrAt⟩
+
 /-- The section part of a qualified address is built from the producing or
 acquiring module's actual name, toolchain and section digest. -/
 def physicalSectionId (arg : parse.artifact.Module) (hash : Array U8 32#usize) : Option SectionId :=
@@ -377,33 +403,6 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
   have packed := call.publish.packed_member_at (index := index) key addressAt
   exact ⟨localDirectoryMember.fields fields memberAt, key, display, generated, arity, block, addressAt,
     ⟨row, fetched, equality⟩, index, rfl, packed.1, packed.2.1⟩
-
-private theorem readMany_append_of_reads {α : Type} {parse : Leap.EndStatement.ModuleWire.Field α}
-    {m n : Nat} {xs ys : List α} {before middle tail : WireBytes}
-    (first : reads (readMany m parse) before xs middle)
-    (rest : reads (readMany n parse) middle ys tail) :
-    reads (readMany (m + n) parse) before (xs ++ ys) tail := by
-  induction m generalizing before xs with
-  | zero =>
-    simp only [reads, readMany, Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at first
-    obtain ⟨rfl, rfl⟩ := first
-    simpa using rest
-  | succ m ih =>
-    simp only [reads, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at first
-    cases take : parse before with
-    | none => simp [take] at first
-    | some element =>
-      rcases element with ⟨value, next⟩
-      cases decoded : readMany m parse next with
-      | none => simp [take, decoded] at first
-      | some content =>
-        rcases content with ⟨values, after⟩
-        simp only [take, decoded, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at first
-        obtain ⟨rfl, rfl⟩ := first
-        have following := ih (before := next) decoded
-        simp only [reads] at following
-        simp only [reads, Nat.succ_add, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
-          List.cons_append, take, following, Option.bind_some]
 
 theorem DeclarationReads.decoded {block input group start index reader declarations tail}
     (trace : DeclarationReads block input group start index reader declarations tail) :
