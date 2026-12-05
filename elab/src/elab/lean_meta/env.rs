@@ -461,6 +461,8 @@ impl std::borrow::Borrow<O> for State {
 impl State {
     pub(super) fn ref_handle(&self) -> Ref<'_> { unsafe { Ref::from_raw(self.0) } }
     pub(super) fn retain(o: O) -> Self { inc(o); Self(o) }
+    /// Another reference to `o`.
+    pub(super) fn of(o: Ref<'_>) -> Self { Self(o.to_owned().into_raw()) }
     pub(super) fn reference_value(reference: O) -> Self { Self(unsafe { read_ref(reference, false) }) }
     /// Pass a retained object with the ownership declared by the interpreted function.
     pub(super) fn argument<C: Core>(&self, rt: &Rt<H<C>>, f: u32, index: usize) -> u64 {
@@ -6184,28 +6186,30 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = State::reference_value(r);
     let extra_uses = super::extra_mod_uses_name(rt)?;
-    let mut levels = [Vec::new(), Vec::new(), Vec::new()];
-    let mut cold_levels = [Vec::new(), Vec::new(), Vec::new()];
-    let mut legacy_ir: Vec<(String, O)> = Vec::new();
+    let mut levels: [Vec<(String, Obj)>; 3] = Default::default();
+    let mut cold_levels: [Vec<(String, Obj)>; 3] = Default::default();
+    let mut legacy_ir: Vec<(String, Obj)> = Vec::new();
     let current = rt.elab().m.st_ref().names.display(module).to_string();
     // Decode each native record once. Records for a given extension keep their insertion order.
     let mut by_extension: FxHashMap<String, Vec<State>> = FxHashMap::default();
     for rec in super::records_of(&current, 0) {
         let entries = State(record_entries(rt, env, &rec)?);
-        for j in 0..unsafe { array_size(entries.0) } {
-            let pair = unsafe { array_get(entries.0, j) };
-            let name = lean_rt::name::name_string(unsafe { ctor_get(pair, 0) });
-            by_extension.entry(name).or_default().push(State::retain(unsafe { ctor_get(pair, 1) }));
+        let entries = entries.ref_handle();
+        for j in 0..entries.array_size() {
+            let pair = entries.array_get(j);
+            let name = lean_rt::name::name_string(pair.field(0).raw());
+            by_extension.entry(name).or_default().push(State::of(pair.field(1)));
         }
     }
-    for k in 0..unsafe { array_size(pexts.0) } {
-        let p = unsafe { array_get(pexts.0, k) };
-        let ext_name = unsafe { ctor_get(p, 1) };
-        let name = lean_rt::name::name_string(ext_name);
+    let pexts = pexts.ref_handle();
+    for k in 0..pexts.array_size() {
+        let p = pexts.array_get(k);
+        let ext_name = p.field(1);
+        let name = lean_rt::name::name_string(ext_name.raw());
         // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
         // an extension and activating namespaces never populate this list.
-        let ext = unsafe { ctor_get(p, 0) };
-        let i = ext_idx(ext);
+        let ext = p.field(0);
+        let i = ext_idx(ext.raw());
         if !rt.host.exts.carried.contains(&i) && !by_extension.contains_key(&name) && scoped_descr(rt, i)?.is_some() {
             continue;
         }
@@ -6213,75 +6217,55 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             // Lean's specialization cache exports only its list of local entries, which starts empty.
             // Leave the imported map unbuilt when the current environment has no local state.
             let exts = env_exts(env)?;
-            if !lean_states(exts) && !may_have_local_ext_state(rt, ext, exts_version(exts)?)? {
+            if !lean_states(exts) && !may_have_local_ext_state(rt, ext.raw(), exts_version(exts)?)? {
                 continue;
             }
         }
-        let parts = if name == EXPORTED_AXIOMS {
-            let es = exported_axioms(rt, env, p, consts, is_module)?;
-            inc(es);
-            inc(es);
-            [es, es, es]
+        // The entries exported at each level: an array each, owned.
+        let parts: [Obj; 3] = if name == EXPORTED_AXIOMS {
+            let es = State(exported_axioms(rt, env, p.raw(), consts, is_module)?).into_obj();
+            [es.clone(), es.clone(), es]
         } else if extra_uses != name && decoded(rt, &name)? {
             let entries = by_extension.remove(&name).unwrap_or_default().into_iter().map(State::into_object).collect::<Vec<_>>();
-            let entries = lean_rt::prims::array::mk_array(&entries);
+            let entries = State(lean_rt::prims::array::mk_array(&entries));
             let g = rt.find_str("Leap.recordsExportUnsafe").expect("Leap.recordsExportUnsafe");
-            let out = rt.call_borrowing(g, &[env as u64, p as u64, entries as u64, bx(0) as u64]);
-            dec(entries);
-            let out = est_value(rt, out? as O, "a module's export of its records' entries")?;
-            let parts = unsafe { [ctor_get(out, 0), ctor_get(out, 1), ctor_get(out, 2)] };
-            for &es in &parts { inc(es); }
-            dec(out);
-            parts
+            let out = rt.call_borrowing(g, &[env as u64, p.raw() as u64, entries.0 as u64, bx(0) as u64]);
+            drop(entries);
+            let out = State(est_value(rt, out? as O, "a module's export of its records' entries")?);
+            let out = out.ref_handle();
+            [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
         } else {
             // A persistent extension can export entries even when the module has not modified it.
             inc(env);
-            inc(p);
-            let out = helper(rt, f, &[env, p])?;
-            let parts = unsafe { [ctor_get(out, 0), ctor_get(out, 1), ctor_get(out, 2)] };
-            for &es in &parts { inc(es); }
-            dec(out);
-            parts
+            let out = State(helper(rt, f, &[env, p.to_owned().into_raw()])?);
+            let out = out.ref_handle();
+            [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
         };
         if !is_module && name == "Lean.IR.declMapExt" {
-            let [p0, p1, p2] = parts;
-            dec(p0);
-            dec(p1);
-            if unsafe { array_size(p2) } > 0 {
-                inc(ext_name);
-                legacy_ir.push((name, mk(0, &[ext_name, p2], 0)));
-            } else {
-                dec(p2);
+            let [_, _, ir] = parts;
+            if ir.borrow().array_size() > 0 {
+                legacy_ir.push((name, Obj::ctor(0, [ext_name.to_owned(), ir], 0)));
             }
             continue;
         }
         let dst = if is_cold_entry_ext(&name) { &mut cold_levels } else { &mut levels };
         for (level, es) in dst.iter_mut().zip(parts) {
-            if unsafe { array_size(es) } > 0 {
-                inc(ext_name);
-                level.push((name.clone(), mk(0, &[ext_name, es], 0)));
-            } else {
-                dec(es);
+            if es.borrow().array_size() > 0 {
+                level.push((name.clone(), Obj::ctor(0, [ext_name.to_owned(), es], 0)));
             }
         }
     }
     // By extension name: the registry's order is the process's, which in a lane is the history of the zygote it forked
     // from (the modules it installed before), so that a module's entries would depend on the build it is part of.
     // Importers find an extension's entries by its name.
-    let build_parts = |lvls: [Vec<(String, O)>; 3]| {
-        let [mut exported, mut server, private] = lvls.map(|mut l| {
-            l.sort_by(|a, b| a.0.cmp(&b.0));
-            lean_rt::prims::array::mk_array(&l.into_iter().map(|(_, pair)| pair).collect::<Vec<_>>())
-        });
-        if !is_module {
-            dec(exported);
-            dec(server);
-            inc(private);
-            inc(private);
-            exported = private;
-            server = private;
-        }
-        mk(0, &[exported, server, private], 0)
+    let sorted = |mut l: Vec<(String, Obj)>| {
+        l.sort_by(|a, b| a.0.cmp(&b.0));
+        Obj::<lean_rt::view::Array<Any>>::array_of(l.into_iter().map(|(_, pair)| pair)).erase()
+    };
+    let build_parts = |lvls: [Vec<(String, Obj)>; 3]| {
+        let [exported, server, private] = lvls.map(sorted);
+        let (exported, server) = if is_module { (exported, server) } else { (private.clone(), private.clone()) };
+        Obj::ctor(0, [exported, server, private], 0).into_raw()
     };
     let entries_root = build_parts(levels);
     let mut cold_exts: Vec<String> = cold_levels.iter().flatten().map(|(n, _)| n.clone()).collect();
@@ -6293,8 +6277,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let ir = if is_module {
         rt.call(rt.host.fns.export_ir_entries, &[env_root.argument(rt, rt.host.fns.export_ir_entries, 0)])? as O
     } else {
-        legacy_ir.sort_by(|a, b| a.0.cmp(&b.0));
-        lean_rt::prims::array::mk_array(&legacy_ir.into_iter().map(|(_, pair)| pair).collect::<Vec<_>>())
+        sorted(legacy_ir).into_raw()
     };
     Ok((entries_root, cold_root, cold_exts, ir))
 }
