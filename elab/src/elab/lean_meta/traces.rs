@@ -4,6 +4,7 @@ use super::*;
 use crate::expr::{BI, Expr};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use lean_rt::views as lean;
 
 pub(super) fn begin_profile<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<()> {
     // SAFETY: the header's `Options`, owned.
@@ -349,7 +350,7 @@ impl<C: Core> Elab<C> {
             let node = node.map_or_else(Obj::none, |n| {
                 let value = n.value.map_or_else(Obj::none, |e| Obj::some(boundary::lean_expr(&mut rt.host, e)));
                 let (start, stop) = (Obj::<lean_rt::view::Nat>::of_u64(n.start), Obj::<lean_rt::view::Nat>::of_u64(n.stop));
-                Obj::some(Obj::<lean::LeapNativeTraceNode>::new(value, start, stop, Obj::array_of(n.children.into_iter()), n.failed))
+                Obj::some(Obj::<lean::LeapNativeTraceNode>::new(n.failed, value, start, stop, Obj::array_of(n.children.into_iter())))
             });
             lean_rt::calls::structure_trace(rt, spec, name, parts, node, lean_rt::typed::Erased)
         }).and_then(|value| {

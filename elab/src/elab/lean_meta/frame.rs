@@ -292,7 +292,6 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
 /// keeps its `MessageData` and its reference as thrown, an internal exception its identity.
 pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::meta::Ex> {
     use crate::meta::Ex;
-    let ex = ex.downcast::<lean::Exception>().map_err(lean_rt::interp::Trap)?;
     let out = calls::exception_info(rt, ex.to_owned(), Erased)?;
     let info = super::io_value(rt, out, "an exception")?;
     let Some(k) = info.borrow().fst().small() else { return lean_rt::interp::trap("exception kind out of range") };
@@ -300,9 +299,9 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
     Ok(match k {
         // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
         0 | 8 => {
-            let lean::ExceptionView::Error(error) = ex.view() else { return lean_rt::interp::trap("an error exception expected") };
-            let reference = syntax::of_lean(&mut rt.host, error.ref_().erase())?;
-            let data = super::StructuredMessage::thrown(rt, error.msg())?;
+            let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
+            let data = ex.field(1).downcast::<lean::MessageData>().map_err(lean_rt::interp::Trap)?;
+            let data = super::StructuredMessage::thrown(rt, data)?;
             Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
         }
         1 => Ex::Postpone,

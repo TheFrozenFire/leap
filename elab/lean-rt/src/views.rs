@@ -13336,7 +13336,7 @@ pub struct FrameOut<T0>(PhantomData<fn() -> (T0, )>);
 impl<T0: Shape> Shape for FrameOut<T0> {
     fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 10, size } if size >= 88 => { todo.push::<Except<Exception, T0>>(o, 0); todo.push::<Any>(o, 1); todo.push::<MetavarContext>(o, 2); todo.push::<Nat>(o, 3); todo.push::<List<Name>>(o, 4); todo.push::<Array<PendingOut>>(o, 5); todo.push::<Array<InfoTree>>(o, 6); todo.push::<Array<PostponedEntry>>(o, 7); todo.push::<Opt<LeapNativeDiagnostics>>(o, 8); todo.push::<Array<TraceElem>>(o, 9); Ok(()) }
+            Ctor::Heap { tag: 0, objs: 10, size } if size >= 88 => { todo.push::<Except<Any, T0>>(o, 0); todo.push::<Any>(o, 1); todo.push::<MetavarContext>(o, 2); todo.push::<Nat>(o, 3); todo.push::<List<Name>>(o, 4); todo.push::<Array<PendingOut>>(o, 5); todo.push::<Array<InfoTree>>(o, 6); todo.push::<Array<PostponedEntry>>(o, 7); todo.push::<Opt<LeapNativeDiagnostics>>(o, 8); todo.push::<Array<TraceElem>>(o, 9); Ok(()) }
             c => Err(format!("a Leap.Out: {c}")),
         }
     }
@@ -13345,7 +13345,7 @@ impl<T0: Shape> Shape for FrameOut<T0> {
 impl<'a, T0> Ref<'a, FrameOut<T0>> {
     /// `result : Except Lean.Exception α`
     #[inline(always)]
-    pub fn result(self) -> Ref<'a, Except<Exception, T0>> { unsafe { self.obj_field(0, 10, 0) } }
+    pub fn result(self) -> Ref<'a, Except<Any, T0>> { unsafe { self.obj_field(0, 10, 0) } }
     /// `env : Lean.Environment`
     #[inline(always)]
     pub fn env(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 10, 1) } }
@@ -13377,7 +13377,7 @@ impl<'a, T0> Ref<'a, FrameOut<T0>> {
 
 impl<T0> Obj<FrameOut<T0>> {
     /// `Leap.Out.mk`
-    pub fn new(result: Obj<Except<Exception, T0>>, env: Obj<Any>, mctx: Obj<MetavarContext>, next_macro_scope: Obj<Nat>, level_names: Obj<List<Name>>, pending: Obj<Array<PendingOut>>, info_trees: Obj<Array<InfoTree>>, postponed: Obj<Array<PostponedEntry>>, diagnostics: Obj<Opt<LeapNativeDiagnostics>>, traces: Obj<Array<TraceElem>>) -> Self {
+    pub fn new(result: Obj<Except<Any, T0>>, env: Obj<Any>, mctx: Obj<MetavarContext>, next_macro_scope: Obj<Nat>, level_names: Obj<List<Name>>, pending: Obj<Array<PendingOut>>, info_trees: Obj<Array<InfoTree>>, postponed: Obj<Array<PostponedEntry>>, diagnostics: Obj<Opt<LeapNativeDiagnostics>>, traces: Obj<Array<TraceElem>>) -> Self {
         let mut o = Obj::ctor::<10>(0, [result.erase(), env.erase(), mctx.erase(), next_macro_scope.erase(), level_names.erase(), pending.erase(), info_trees.erase(), postponed.erase(), diagnostics.erase(), traces.erase()], 0);
         unsafe { o.cast() }
     }
@@ -13394,15 +13394,15 @@ impl<T0> FrameOutMut<T0> {
     pub fn into_obj(self) -> Obj<FrameOut<T0>> { self.0 }
     /// `result : Except Lean.Exception α`, replaced by `v`: the old value.
     #[inline(always)]
-    pub fn replace_result(&mut self, v: Obj<Except<Exception, T0>>) -> Obj<Except<Exception, T0>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    pub fn replace_result(&mut self, v: Obj<Except<Any, T0>>) -> Obj<Except<Any, T0>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
     /// `result : Except Lean.Exception α`, given to `f`, which gives the new value.
     #[inline(always)]
-    pub fn update_result(&mut self, f: impl FnOnce(Obj<Except<Exception, T0>>) -> Obj<Except<Exception, T0>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    pub fn update_result(&mut self, f: impl FnOnce(Obj<Except<Any, T0>>) -> Obj<Except<Any, T0>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
     /// `result : Except Lean.Exception α`, given to `f`, which gives the new value or an error, which drops the whole value.
     #[inline(always)]
-    pub fn try_update_result<E>(mut self, f: impl FnOnce(Obj<Except<Exception, T0>>) -> Result<Obj<Except<Exception, T0>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_result<E>(mut self, f: impl FnOnce(Obj<Except<Any, T0>>) -> Result<Obj<Except<Any, T0>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
     #[inline(always)]
-    pub fn set_result(&mut self, v: Obj<Except<Exception, T0>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    pub fn set_result(&mut self, v: Obj<Except<Any, T0>>) { unsafe { self.0.set_field(0, v.erase()) } }
     /// `env : Lean.Environment`, replaced by `v`: the old value.
     #[inline(always)]
     pub fn replace_env(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
@@ -25222,182 +25222,6 @@ impl Obj<LeapLakeSetup> {
     pub fn into_mut(self) -> LeapLakeSetupMut { LeapLakeSetupMut(self.unshared_obj()) }
 }
 
-/// `Lean.Exception`
-pub enum Exception {}
-
-impl Shape for Exception {
-    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
-        match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<Syntax>(o, 0); todo.push::<MessageData>(o, 1); Ok(()) }
-            Ctor::Heap { tag: 1, objs: 2, size } if size >= 24 => { todo.push::<Nat>(o, 0); todo.push::<KVMap>(o, 1); Ok(()) }
-            c => Err(format!("a Lean.Exception: {c}")),
-        }
-    }
-}
-
-/// A `Lean.Exception` by its constructor.
-pub enum ExceptionView<'a> {
-    Error(ExceptionError<'a>),
-    Internal(ExceptionInternal<'a>),
-}
-
-impl<'a> Clone for ExceptionView<'a> {
-    #[inline(always)]
-    fn clone(&self) -> Self { *self }
-}
-
-impl<'a> Copy for ExceptionView<'a> {}
-
-/// A `Lean.Exception.error`.
-pub struct ExceptionError<'a>(Ref<'a, Exception>);
-
-impl<'a> Clone for ExceptionError<'a> {
-    #[inline(always)]
-    fn clone(&self) -> Self { *self }
-}
-
-impl<'a> Copy for ExceptionError<'a> {}
-
-impl<'a> ExceptionError<'a> {
-    #[inline(always)]
-    pub fn this(self) -> Ref<'a, Exception> { self.0 }
-    /// `ref_ : Lean.Syntax`
-    #[inline(always)]
-    pub fn ref_(self) -> Ref<'a, Syntax> { unsafe { self.0.obj_field(0, 2, 0) } }
-    /// `msg : Lean.MessageData`
-    #[inline(always)]
-    pub fn msg(self) -> Ref<'a, MessageData> { unsafe { self.0.obj_field(0, 2, 1) } }
-}
-
-/// A `Lean.Exception.internal`.
-pub struct ExceptionInternal<'a>(Ref<'a, Exception>);
-
-impl<'a> Clone for ExceptionInternal<'a> {
-    #[inline(always)]
-    fn clone(&self) -> Self { *self }
-}
-
-impl<'a> Copy for ExceptionInternal<'a> {}
-
-impl<'a> ExceptionInternal<'a> {
-    #[inline(always)]
-    pub fn this(self) -> Ref<'a, Exception> { self.0 }
-    /// `id : Lean.InternalExceptionId`
-    #[inline(always)]
-    pub fn id(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(1, 2, 0) } }
-    /// `extra : optParam Lean.KVMap { }`
-    #[inline(always)]
-    pub fn extra(self) -> Ref<'a, KVMap> { unsafe { self.0.obj_field(1, 2, 1) } }
-}
-
-impl<'a> Ref<'a, Exception> {
-    /// The value by its constructor.
-    #[inline(always)]
-    pub fn view(self) -> ExceptionView<'a> {
-        match self.obj_tag() {
-            0 => ExceptionView::Error(ExceptionError(self)),
-            1 => ExceptionView::Internal(ExceptionInternal(self)),
-            t => unreachable!("a Lean.Exception of constructor index {t}"),
-        }
-    }
-}
-
-impl Obj<Exception> {
-    /// `Lean.Exception.error`
-    pub fn error(ref_: Obj<Syntax>, msg: Obj<MessageData>) -> Self {
-        let mut o = Obj::ctor::<2>(0, [ref_.erase(), msg.erase()], 0);
-        unsafe { o.cast() }
-    }
-    /// `Lean.Exception.internal`
-    pub fn internal(id: Obj<Nat>, extra: Obj<KVMap>) -> Self {
-        let mut o = Obj::ctor::<2>(1, [id.erase(), extra.erase()], 0);
-        unsafe { o.cast() }
-    }
-}
-
-/// A `Lean.Exception`, owned and exclusive, by its constructor.
-pub enum ExceptionMut {
-    Error(ExceptionErrorMut),
-    Internal(ExceptionInternalMut),
-}
-
-/// A `Lean.Exception.error`, owned and exclusive: its fields are replaced, updated and set in place.
-pub struct ExceptionErrorMut(Obj<Exception>);
-
-impl ExceptionErrorMut {
-    /// The value, borrowed.
-    #[inline(always)]
-    pub fn get(&self) -> Ref<'_, Exception> { self.0.borrow() }
-    #[inline(always)]
-    pub fn into_obj(self) -> Obj<Exception> { self.0 }
-    /// `ref_ : Lean.Syntax`, replaced by `v`: the old value.
-    #[inline(always)]
-    pub fn replace_ref(&mut self, v: Obj<Syntax>) -> Obj<Syntax> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
-    /// `ref_ : Lean.Syntax`, given to `f`, which gives the new value.
-    #[inline(always)]
-    pub fn update_ref(&mut self, f: impl FnOnce(Obj<Syntax>) -> Obj<Syntax>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
-    /// `ref_ : Lean.Syntax`, given to `f`, which gives the new value or an error, which drops the whole value.
-    #[inline(always)]
-    pub fn try_update_ref<E>(mut self, f: impl FnOnce(Obj<Syntax>) -> Result<Obj<Syntax>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
-    #[inline(always)]
-    pub fn set_ref(&mut self, v: Obj<Syntax>) { unsafe { self.0.set_field(0, v.erase()) } }
-    /// `msg : Lean.MessageData`, replaced by `v`: the old value.
-    #[inline(always)]
-    pub fn replace_msg(&mut self, v: Obj<MessageData>) -> Obj<MessageData> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
-    /// `msg : Lean.MessageData`, given to `f`, which gives the new value.
-    #[inline(always)]
-    pub fn update_msg(&mut self, f: impl FnOnce(Obj<MessageData>) -> Obj<MessageData>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
-    /// `msg : Lean.MessageData`, given to `f`, which gives the new value or an error, which drops the whole value.
-    #[inline(always)]
-    pub fn try_update_msg<E>(mut self, f: impl FnOnce(Obj<MessageData>) -> Result<Obj<MessageData>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
-    #[inline(always)]
-    pub fn set_msg(&mut self, v: Obj<MessageData>) { unsafe { self.0.set_field(1, v.erase()) } }
-}
-
-/// A `Lean.Exception.internal`, owned and exclusive: its fields are replaced, updated and set in place.
-pub struct ExceptionInternalMut(Obj<Exception>);
-
-impl ExceptionInternalMut {
-    /// The value, borrowed.
-    #[inline(always)]
-    pub fn get(&self) -> Ref<'_, Exception> { self.0.borrow() }
-    #[inline(always)]
-    pub fn into_obj(self) -> Obj<Exception> { self.0 }
-    /// `id : Lean.InternalExceptionId`, replaced by `v`: the old value.
-    #[inline(always)]
-    pub fn replace_id(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
-    /// `id : Lean.InternalExceptionId`, given to `f`, which gives the new value.
-    #[inline(always)]
-    pub fn update_id(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
-    /// `id : Lean.InternalExceptionId`, given to `f`, which gives the new value or an error, which drops the whole value.
-    #[inline(always)]
-    pub fn try_update_id<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
-    #[inline(always)]
-    pub fn set_id(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
-    /// `extra : optParam Lean.KVMap { }`, replaced by `v`: the old value.
-    #[inline(always)]
-    pub fn replace_extra(&mut self, v: Obj<KVMap>) -> Obj<KVMap> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
-    /// `extra : optParam Lean.KVMap { }`, given to `f`, which gives the new value.
-    #[inline(always)]
-    pub fn update_extra(&mut self, f: impl FnOnce(Obj<KVMap>) -> Obj<KVMap>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
-    /// `extra : optParam Lean.KVMap { }`, given to `f`, which gives the new value or an error, which drops the whole value.
-    #[inline(always)]
-    pub fn try_update_extra<E>(mut self, f: impl FnOnce(Obj<KVMap>) -> Result<Obj<KVMap>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
-    #[inline(always)]
-    pub fn set_extra(&mut self, v: Obj<KVMap>) { unsafe { self.0.set_field(1, v.erase()) } }
-}
-
-impl Obj<Exception> {
-    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
-    pub fn into_mut(self) -> ExceptionMut {
-        match self.borrow().obj_tag() {
-            0 => ExceptionMut::Error(ExceptionErrorMut(self.unshared_obj())),
-            1 => ExceptionMut::Internal(ExceptionInternalMut(self.unshared_obj())),
-            t => unreachable!("a Lean.Exception of constructor index {t}"),
-        }
-    }
-}
-
 /// `Lean.TraceElem`
 pub enum TraceElem {}
 
@@ -25924,7 +25748,7 @@ impl Shape for LeapStructureTracePart {
             Ctor::Heap { tag: 12, objs: 1, size } if size >= 16 => { todo.push::<Array<Prod<Name, LeapTraceField>>>(o, 0); Ok(()) }
             Ctor::Heap { tag: 13, objs: 1, size } if size >= 16 => { todo.push::<Array<Prod<Name, Expr>>>(o, 0); Ok(()) }
             Ctor::Heap { tag: 14, objs: 2, size } if size >= 24 => { todo.push::<Expr>(o, 0); todo.push::<Array<Name>>(o, 1); Ok(()) }
-            Ctor::Heap { tag: 15, objs: 1, size } if size >= 16 => { todo.push::<Exception>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 15, objs: 1, size } if size >= 16 => { todo.push::<Any>(o, 0); Ok(()) }
             Ctor::Heap { tag: 16, objs: 1, size } if size >= 16 => { todo.push::<Array<Syntax>>(o, 0); Ok(()) }
             Ctor::Heap { tag: 17, objs: 1, size } if size >= 16 => { todo.push::<Expr>(o, 0); Ok(()) }
             c => Err(format!("a Leap.StructureTracePart: {c}")),
@@ -25945,7 +25769,7 @@ pub enum LeapStructureTracePartView<'a> {
     Expr(LeapStructureTracePartExpr<'a>),
     Nest(LeapStructureTracePartNest<'a>),
     InlineTrailing(LeapStructureTracePartInlineTrailing<'a>),
-    View(LeapStructureTracePartView<'a>),
+    StructView(LeapStructureTracePartStructView<'a>),
     Expanded(LeapStructureTracePartExpanded<'a>),
     Values(LeapStructureTracePartValues<'a>),
     DefaultVal(LeapStructureTracePartDefaultVal<'a>),
@@ -26159,17 +25983,17 @@ impl<'a> LeapStructureTracePartInlineTrailing<'a> {
     pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(10, 1, 0) } }
 }
 
-/// A `Leap.StructureTracePart.view`.
-pub struct LeapStructureTracePartView<'a>(Ref<'a, LeapStructureTracePart>);
+/// A `Leap.StructureTracePart.structView`.
+pub struct LeapStructureTracePartStructView<'a>(Ref<'a, LeapStructureTracePart>);
 
-impl<'a> Clone for LeapStructureTracePartView<'a> {
+impl<'a> Clone for LeapStructureTracePartStructView<'a> {
     #[inline(always)]
     fn clone(&self) -> Self { *self }
 }
 
-impl<'a> Copy for LeapStructureTracePartView<'a> {}
+impl<'a> Copy for LeapStructureTracePartStructView<'a> {}
 
-impl<'a> LeapStructureTracePartView<'a> {
+impl<'a> LeapStructureTracePartStructView<'a> {
     #[inline(always)]
     pub fn this(self) -> Ref<'a, LeapStructureTracePart> { self.0 }
     /// `stx : Lean.Syntax`
@@ -26252,7 +26076,7 @@ impl<'a> LeapStructureTracePartException<'a> {
     pub fn this(self) -> Ref<'a, LeapStructureTracePart> { self.0 }
     /// `ex : Lean.Exception`
     #[inline(always)]
-    pub fn ex(self) -> Ref<'a, Exception> { unsafe { self.0.obj_field(15, 1, 0) } }
+    pub fn ex(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(15, 1, 0) } }
 }
 
 /// A `Leap.StructureTracePart.stxs`.
@@ -26307,7 +26131,7 @@ impl<'a> Ref<'a, LeapStructureTracePart> {
             8 => LeapStructureTracePartView::Expr(LeapStructureTracePartExpr(self)),
             9 => LeapStructureTracePartView::Nest(LeapStructureTracePartNest(self)),
             10 => LeapStructureTracePartView::InlineTrailing(LeapStructureTracePartInlineTrailing(self)),
-            11 => LeapStructureTracePartView::View(LeapStructureTracePartView(self)),
+            11 => LeapStructureTracePartView::StructView(LeapStructureTracePartStructView(self)),
             12 => LeapStructureTracePartView::Expanded(LeapStructureTracePartExpanded(self)),
             13 => LeapStructureTracePartView::Values(LeapStructureTracePartValues(self)),
             14 => LeapStructureTracePartView::DefaultVal(LeapStructureTracePartDefaultVal(self)),
@@ -26376,8 +26200,8 @@ impl Obj<LeapStructureTracePart> {
         let mut o = Obj::ctor::<1>(10, [e.erase()], 0);
         unsafe { o.cast() }
     }
-    /// `Leap.StructureTracePart.view`
-    pub fn view_(stx: Obj<Syntax>, sources: Obj<Array<Expr>>) -> Self {
+    /// `Leap.StructureTracePart.structView`
+    pub fn struct_view(stx: Obj<Syntax>, sources: Obj<Array<Expr>>) -> Self {
         let mut o = Obj::ctor::<2>(11, [stx.erase(), sources.erase()], 0);
         unsafe { o.cast() }
     }
@@ -26397,7 +26221,7 @@ impl Obj<LeapStructureTracePart> {
         unsafe { o.cast() }
     }
     /// `Leap.StructureTracePart.exception`
-    pub fn exception(ex: Obj<Exception>) -> Self {
+    pub fn exception(ex: Obj<Any>) -> Self {
         let mut o = Obj::ctor::<1>(15, [ex.erase()], 0);
         unsafe { o.cast() }
     }
@@ -26426,7 +26250,7 @@ pub enum LeapStructureTracePartMut {
     Expr(LeapStructureTracePartExprMut),
     Nest(LeapStructureTracePartNestMut),
     InlineTrailing(LeapStructureTracePartInlineTrailingMut),
-    View(LeapStructureTracePartViewMut),
+    StructView(LeapStructureTracePartStructViewMut),
     Expanded(LeapStructureTracePartExpandedMut),
     Values(LeapStructureTracePartValuesMut),
     DefaultVal(LeapStructureTracePartDefaultValMut),
@@ -26668,10 +26492,10 @@ impl LeapStructureTracePartInlineTrailingMut {
     pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
 }
 
-/// A `Leap.StructureTracePart.view`, owned and exclusive: its fields are replaced, updated and set in place.
-pub struct LeapStructureTracePartViewMut(Obj<LeapStructureTracePart>);
+/// A `Leap.StructureTracePart.structView`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapStructureTracePartStructViewMut(Obj<LeapStructureTracePart>);
 
-impl LeapStructureTracePartViewMut {
+impl LeapStructureTracePartStructViewMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, LeapStructureTracePart> { self.0.borrow() }
@@ -26789,15 +26613,15 @@ impl LeapStructureTracePartExceptionMut {
     pub fn into_obj(self) -> Obj<LeapStructureTracePart> { self.0 }
     /// `ex : Lean.Exception`, replaced by `v`: the old value.
     #[inline(always)]
-    pub fn replace_ex(&mut self, v: Obj<Exception>) -> Obj<Exception> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    pub fn replace_ex(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
     /// `ex : Lean.Exception`, given to `f`, which gives the new value.
     #[inline(always)]
-    pub fn update_ex(&mut self, f: impl FnOnce(Obj<Exception>) -> Obj<Exception>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    pub fn update_ex(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
     /// `ex : Lean.Exception`, given to `f`, which gives the new value or an error, which drops the whole value.
     #[inline(always)]
-    pub fn try_update_ex<E>(mut self, f: impl FnOnce(Obj<Exception>) -> Result<Obj<Exception>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_ex<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
     #[inline(always)]
-    pub fn set_ex(&mut self, v: Obj<Exception>) { unsafe { self.0.set_field(0, v.erase()) } }
+    pub fn set_ex(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
 }
 
 /// A `Leap.StructureTracePart.stxs`, owned and exclusive: its fields are replaced, updated and set in place.
@@ -26859,7 +26683,7 @@ impl Obj<LeapStructureTracePart> {
             8 => LeapStructureTracePartMut::Expr(LeapStructureTracePartExprMut(self.unshared_obj())),
             9 => LeapStructureTracePartMut::Nest(LeapStructureTracePartNestMut(self.unshared_obj())),
             10 => LeapStructureTracePartMut::InlineTrailing(LeapStructureTracePartInlineTrailingMut(self.unshared_obj())),
-            11 => LeapStructureTracePartMut::View(LeapStructureTracePartViewMut(self.unshared_obj())),
+            11 => LeapStructureTracePartMut::StructView(LeapStructureTracePartStructViewMut(self.unshared_obj())),
             12 => LeapStructureTracePartMut::Expanded(LeapStructureTracePartExpandedMut(self.unshared_obj())),
             13 => LeapStructureTracePartMut::Values(LeapStructureTracePartValuesMut(self.unshared_obj())),
             14 => LeapStructureTracePartMut::DefaultVal(LeapStructureTracePartDefaultValMut(self.unshared_obj())),
@@ -27434,8 +27258,6 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Elab.InfoState.mk", cidx: 0, size: 3, usize: 0, ssize: 1 },
     Layout { name: "Lean.Option.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Leap.LakeSetup.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
-    Layout { name: "Lean.Exception.error", cidx: 0, size: 2, usize: 0, ssize: 0 },
-    Layout { name: "Lean.Exception.internal", cidx: 1, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.TraceElem.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.Command.Structure.StructFieldDefault.optParam", cidx: 0, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.Command.Structure.StructFieldDefault.autoParam", cidx: 1, size: 1, usize: 0, ssize: 0 },
@@ -27454,7 +27276,7 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Leap.StructureTracePart.expr", cidx: 8, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.nest", cidx: 9, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.inlineTrailing", cidx: 10, size: 1, usize: 0, ssize: 0 },
-    Layout { name: "Leap.StructureTracePart.view", cidx: 11, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Leap.StructureTracePart.structView", cidx: 11, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.expanded", cidx: 12, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.values", cidx: 13, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.defaultVal", cidx: 14, size: 2, usize: 0, ssize: 0 },

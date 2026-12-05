@@ -1198,7 +1198,7 @@ struct TacticOut {
 /// An internal Lean exception whose payload is carried back to an enclosing Lean handler.
 #[derive(Clone)]
 pub struct InternalException {
-    value: Obj<lean_rt::views::Exception>,
+    value: Obj,
     pub(crate) name: String,
 }
 

@@ -162,7 +162,7 @@ fn decode_records<C: Core>(rt: &mut Rt<H<C>>, records: Ref<'_, Array<Str>>, f: &
 fn simp_set_indices<C: Core>(rt: &mut Rt<H<C>>) -> R<Vec<usize>> {
     let sets = calls::simp_sets(rt, Erased)?;
     let sets = super::io_value(rt, sets, "Leap.simpSets")?;
-    sets.borrow().iter().map(|set| set.snd().ext().to_env_extension().idx().to_machine().ok_or_else(|| Trap("extension index out of range".into()))).collect()
+    sets.borrow().iter().map(|set| Ok(set.snd().ext().to_env_extension().field(0).unbox())).collect()
 }
 
 /// Take up the local simp entries Lean code added in `env` beyond `env0` (both borrowed; `Leap.localSimpRecords`): the

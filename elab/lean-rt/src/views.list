@@ -168,7 +168,6 @@ Lean.Elab.InfoTree as InfoTree
 Lean.Elab.InfoState as InfoState
 Lean.Option as LeanOption
 Leap.LakeSetup
-Lean.Exception
 Lean.TraceElem
 Lean.Elab.Command.Structure.StructFieldDefault as StructFieldDefault
 Leap.TraceField
