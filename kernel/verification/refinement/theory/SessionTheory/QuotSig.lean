@@ -414,7 +414,7 @@ theorem mkArgs_typed {E : Env ζ} (η : Head ζ .quot) (pu : Level ℓ) {n : Nat
   | ⟨1, _⟩ =>
     have hv := hΓ.var ⟨1, by omega⟩
     rw [h1] at hv
-    convert hv using 2
+    convert hv using 2 <;> rfl
   | ⟨2, _⟩ =>
     have hv := hΓ.var k
     rw [hk] at hv

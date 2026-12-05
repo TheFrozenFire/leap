@@ -92,7 +92,7 @@ theorem arm_axiom {fullInd : Bool} {D : TDiagram H} {h : Cut H} {q : RecordView 
   · intro nl' η
     cases η with
     | here =>
-      refine .inr ⟨⟨occ, h, row, q.after⟩, ?_, rfl, by simp [TWorld.snoc]⟩
+      refine .inr ⟨⟨occ, h, row, q.after⟩, ?_, rfl, by simp [occ, TWorld.snoc]⟩
       rw [newAxioms_single index hplaced hsafe]
       exact List.mem_singleton.mpr rfl
     | there η₀ => exact .inl ⟨η₀, rfl⟩
