@@ -17,7 +17,7 @@ repo=$(cd "$here/../../.." && pwd)
 refinement="$here/../refinement"
 gen_dir="$refinement/generated/Kernel"
 
-commit=1d988be105822da7e1cda92e28e1d33d00f58ad9
+commit=3de74e29405f660a5e37de38938d4336686ab645
 mode=whole
 apply_probe_patches=0
 setup_only=0
@@ -164,3 +164,7 @@ for name in ("TypesExternal.lean", "FunsExternal.lean"):
     n = len(re.findall(r"(?m)^axiom\b", (g / name).read_text()))
     print(f"external_axioms {name} {n}")
 PY
+
+if [[ "$mode" == whole && "$apply_probe_patches" -eq 0 ]]; then
+  python3 "$refinement/scripts/check_loader_values.py"
+fi

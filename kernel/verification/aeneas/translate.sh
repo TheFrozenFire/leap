@@ -47,11 +47,14 @@ fi
 
 start_from=()
 include=()
+artifact_exclusion=leap_kernel::parse::artifact::io
 if [[ "$mode" == "whole" ]]; then
   # Extract the mutable owner overlay and checkpoint journal. Mapped reads use
   # the packed-storage interfaces, including the immutable owner base's get.
+  artifact_exclusion=leap_kernel::parse::artifact::io::bootstrap
   packed=leap_kernel::storage::packed
   include=(
+    leap_kernel::snapshot::decode
     "$packed::OwnerMap" "$packed::OwnerUndo" "$packed::NO_DECLARATION_ROW"
     "$packed::_::lookup_entry" "$packed::_::owner" "$packed::_::declaration_row"
     "$packed::_::contains_key" "$packed::_::len" "$packed::_::insert"
@@ -77,13 +80,24 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::limits::_::never
     leap_kernel::limits::_::poll
     "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
-    leap_kernel::snapshot
+    leap_kernel::parse::artifact::io::section_hash
+    leap_kernel::snapshot::_
     leap_kernel::snapshot::create
     leap_kernel::snapshot::write
     leap_kernel::snapshot::load
-    leap_kernel::flat
+    leap_kernel::flat::Mapped
+    "leap_kernel::flat::{core::clone::Clone<leap_kernel::flat::Mapped>}::_"
+    leap_kernel::flat::observe
+    leap_kernel::flat::mapped_bytes
+    leap_kernel::flat::bad
+    leap_kernel::flat::identity
+    leap_kernel::flat::fingerprint
+    leap_kernel::flat::_::into_io
+    leap_kernel::flat::writer
+    leap_kernel::flat::_::load
     leap_kernel::storage::producer
     leap_kernel::storage::packed
+    leap_kernel::storage::page_cache
   )
 elif [[ "$mode" == "run3" ]]; then
   opaque=(
@@ -101,6 +115,7 @@ elif [[ "$mode" == "run3" ]]; then
     leap_kernel::flat
     leap_kernel::storage::producer
     leap_kernel::storage::packed
+    leap_kernel::storage::page_cache
     leap_kernel::parse::_::ensure_quiescent
     leap_kernel::parse::transaction::_::owns_checkpoint
   )
@@ -141,7 +156,7 @@ fi
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
   --rustc-arg=-Cdebug-assertions=no --rustc-arg=-Coverflow-checks=no \
-  --exclude=leap_kernel::parse::artifact::io \
+  "--exclude=$artifact_exclusion" \
   --exclude=leap_kernel::parse::views::bootstrap \
   --exclude=leap_kernel::parse::trusted \
   "${start_from[@]}" \

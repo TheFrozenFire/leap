@@ -9,7 +9,7 @@ public import KernelModel.BigUint
 public import KernelModel.Std
 public import KernelModel.Collections
 public import KernelModel.HashExternal
-public import KernelModel.StdExtra
+public import KernelModel.FlatCast
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -356,10 +356,10 @@ axiom
     parse.Input.settle_batch.closure → Result ((core.result.Result T0
     (error_ast.Error error.Diagnostic)) × parse.Input.settle_batch.closure)
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::get]:
-    Source: 'src/storage/packed.rs', lines 55:4-59:5 -/
-axiom storage.packed.Pages.get
-  {T : Type _} : storage.packed.Pages T → Std.Usize → Result T
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::get]:
+    Source: 'src/storage/page_cache.rs', lines 51:4-53:5 -/
+axiom storage.page_cache.Pages.get
+  {T : Type _} : storage.page_cache.Pages T → Std.Usize → Result T
 
 /-- [alloc::sync::{alloc::sync::Arc<T>}::get_mut]:
     Source: '/rustc/library/alloc/src/sync.rs', lines 2791:4-2791:53
@@ -374,17 +374,6 @@ axiom alloc.sync.Arc.get_mut
     Source: 'src/storage/packed.rs', lines 126:4-128:5 -/
 axiom storage.packed.HashSlots.as_slice
   : storage.packed.HashSlots → Result (Slice Std.U64)
-
-/-- [leap_kernel::flat::{leap_kernel::flat::Image}::u32s]:
-    Source: 'src/flat.rs', lines 88:4-90:5
-    Visibility: public -/
-axiom flat.Image.u32s : flat.Image → Std.Usize → Result (Slice Std.U32)
-
-/-- [leap_kernel::flat::HINT_TABLE] -/
-def flat.HINT_TABLE : Result Std.Usize := ok 9#usize
-
-/-- [leap_kernel::flat::HINTS] -/
-def flat.HINTS : Result Std.Usize := ok 8#usize
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::capacity]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1444:4-1444:41
@@ -946,31 +935,16 @@ axiom parse.transaction.CHECKPOINTS
   Result (core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8
     Std.U64))
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::trim]:
-    Source: 'src/storage/packed.rs', lines 83:4-109:5 -/
-axiom storage.packed.Pages.trim
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::trim]:
+    Source: 'src/storage/page_cache.rs', lines 80:4-84:5 -/
+axiom storage.page_cache.Pages.trim
   {T : Type _} :
-  storage.packed.Pages T → Std.Usize → Result (storage.packed.Pages T)
+  storage.page_cache.Pages T → Std.Usize → Result (storage.page_cache.Pages T)
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::bytes]:
-    Source: 'src/storage/packed.rs', lines 79:4-81:5 -/
-axiom storage.packed.Pages.bytes
-  {T : Type _} : storage.packed.Pages T → Result Std.Usize
-
-/-- [leap_kernel::flat::NODES]
-    Source: 'src/flat.rs', lines 9:0-9:27
-    Visibility: public -/
-axiom flat.NODES : Result Std.Usize
-
-/-- [leap_kernel::flat::NAMES]
-    Source: 'src/flat.rs', lines 12:0-12:27
-    Visibility: public -/
-axiom flat.NAMES : Result Std.Usize
-
-/-- [leap_kernel::flat::{leap_kernel::flat::Image}::records]:
-    Source: 'src/flat.rs', lines 117:4-119:5
-    Visibility: public -/
-axiom flat.Image.records : flat.Image → Std.Usize → Result Std.Usize
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::bytes]:
+    Source: 'src/storage/page_cache.rs', lines 62:4-64:5 -/
+axiom storage.page_cache.Pages.bytes
+  {T : Type _} : storage.page_cache.Pages T → Result Std.Usize
 
 /-- [leap_kernel::ingest::lines]:
     Source: 'src/ingest.rs', lines 363:0-397:1
@@ -1036,21 +1010,21 @@ axiom storage.producer.Map.iter
   storage.Map K V → Result (alloc.vec.into_iter.IntoIter (K × V))
 
 
-axiom storage.packed.Pages.is_shared
-  {T : Type _} : storage.packed.Pages T → Result Bool
+axiom storage.page_cache.Pages.is_shared
+  {T : Type _} : storage.page_cache.Pages T → Result Bool
 
-axiom storage.packed.Pages.share
-  {T : Type _} : storage.packed.Pages T → Result (storage.packed.Pages T)
+axiom storage.page_cache.Pages.share
+  {T : Type _} : storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::packed::Pages<T>,), leap_kernel::storage::packed::Pages<T>> for for<'_0_1> leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::share<'_0_1, T>}::call_once]:
-    Source: 'src/storage/packed.rs', lines 61:4-63:5 -/
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::page_cache::Pages<T>,), leap_kernel::storage::page_cache::Pages<T>> for for<'_0_1> leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::share<'_0_1, T>}::call_once]:
+    Source: 'src/storage/page_cache.rs', lines 66:4-68:5 -/
 axiom
-  storage.packed.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
+  storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
   {T : Type _} :
-  Unit → storage.packed.Pages T → Result (storage.packed.Pages T)
+  Unit → storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
 
-axiom storage.packed.Pages.renewed
-  {T : Type _} : storage.packed.Pages T → Result (storage.packed.Pages T)
+axiom storage.page_cache.Pages.renewed
+  {T : Type _} : storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
 
 axiom storage.packed.HashSlots.Insts.CoreCloneClone.clone
   : storage.packed.HashSlots → Result storage.packed.HashSlots
@@ -1058,3 +1032,278 @@ axiom storage.packed.HashSlots.Insts.CoreCloneClone.clone
 
 axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
+
+/-- One recorded observation of the backing's bytes and eight-byte start alignment. -/
+axiom flat.observe : flat.Mapped → Result ((Slice Std.U8) × Bool)
+
+def flat.Mapped.Insts.CoreCloneClone.clone (backing : flat.Mapped) : Result flat.Mapped :=
+  ok backing
+
+/-- Stable backing supplies the bytes of the same recorded slice through every clone. -/
+noncomputable def flat.mapped_bytes (backing : flat.Mapped) : Result (Slice Std.U8) := do
+  let (bytes, _) ← flat.observe backing
+  ok bytes
+
+axiom flat.identity : std.path.Path → Result (core.result.Result (Std.U64 × Std.U64) core.io.error.Error)
+
+/-- The ABI emitted by the stamped kernel's build script. -/
+def flat.fingerprint : Result Std.U64 := ok 0xfdb0168502754e2b#u64
+
+axiom flat.invalidDataError : Str → core.io.error.Error
+
+noncomputable def flat.bad (message : Str) : Result core.io.error.Error :=
+  ok (flat.invalidDataError message)
+
+axiom flat.unexpectedEofError : core.io.error.Error
+
+noncomputable def flat.Rejection.into_io : Kernel.flat.Rejection → Result core.io.error.Error
+  | .Eof => ok flat.unexpectedEofError
+  | .Format => flat.bad (toStr "unsupported kernel base format")
+  | .HashOrAbi => flat.bad (toStr "kernel base hash or ABI mismatch")
+  | .Identity => flat.bad (toStr "kernel base export identity mismatch")
+  | .DeclarationCount => flat.bad (toStr "declaration count too large")
+  | .Size => flat.bad (toStr "kernel base size mismatch")
+  | .SectionSize => flat.bad (toStr "section size overflow")
+  | .Directory => flat.bad (toStr "invalid section directory")
+  | .SectionOffset => flat.bad (toStr "section offset overflow")
+  | .SectionBounds => flat.bad (toStr "section exceeds file bounds")
+  | .SectionCount => flat.bad (toStr "section count too large")
+  | .Counts => flat.bad (toStr "inconsistent kernel base counts")
+  | .HintIndex => flat.bad (toStr "inconsistent kernel base hint index")
+  | .TableCapacity => flat.bad (toStr "invalid base table capacity")
+
+noncomputable def bytemuck.cast_slice {A B : Type _} (_ : bytemuck.no_uninit.NoUninit A)
+    (_ : bytemuck.anybitpattern.AnyBitPattern B) (s : Slice A) : Result (Slice B) :=
+  KernelModel.FlatCast.castSection s
+
+axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.fold
+  {T : Type _} {Acc : Type _} {Fold : Type _} {N : Std.Usize}
+  (opsfunctionFnMutFoldPairAccInst : core.ops.function.FnMut Fold (Acc × T)
+  Acc) :
+  core.array.iter.IntoIter T N → Acc → Fold → Result Acc
+
+axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.fold
+  {A : Type _} {B : Type _} {Acc : Type _} {F : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
+  Clause0_Item) (traitsiteratorIteratorInst1 :
+  core.iter.traits.iterator.Iterator B Clause0_Item)
+  (opsfunctionFnMutFPairAccInst : core.ops.function.FnMut F (Acc ×
+  Clause0_Item) Acc) :
+  core.iter.adapters.chain.Chain A B → Acc → F → Result Acc
+
+axiom
+  core.iter.adapters.enumerate.Enumerate.Insts.CoreIterTraitsIteratorIteratorPairUsizeClause0_Item.fold
+  {I : Type _} {Acc : Type _} {Fold : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutFoldPairAccPairUsizeClause0_ItemAccInst :
+  core.ops.function.FnMut Fold (Acc × (Std.Usize × Clause0_Item)) Acc) :
+  core.iter.adapters.enumerate.Enumerate I → Acc → Fold → Result Acc
+
+axiom
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.fold
+  {I : Type _} {P : Type _} {Acc : Type _} {Fold : Type _} {Clause0_Item :
+  Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool) (opsfunctionFnMutFoldPairAccInst
+  : core.ops.function.FnMut Fold (Acc × Clause0_Item) Acc) :
+  core.iter.adapters.filter.Filter I P → Acc → Fold → Result Acc
+
+axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.fold
+  {B : Type _} {I : Type _} {F : Type _} {Acc : Type _} {G : Type _}
+  {Clause0_Item : Type _} (traitsiteratorIteratorInst :
+  core.iter.traits.iterator.Iterator I Clause0_Item)
+  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
+  Clause0_Item B) (opsfunctionFnMutGPairAccInst : core.ops.function.FnMut G
+  (Acc × B) Acc) :
+  core.iter.adapters.map.Map I F → Acc → G → Result Acc
+
+axiom core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.fold
+  {I : Type _} {Acc : Type _} {F : Type _} {Clause0_Clause0_Item : Type _}
+  (traitsdouble_endedDoubleEndedIteratorInst :
+  core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
+  (opsfunctionFnMutFPairAccInst : core.ops.function.FnMut F (Acc ×
+  Clause0_Clause0_Item) Acc) :
+  core.iter.adapters.rev.Rev I → Acc → F → Result Acc
+
+axiom
+  core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.fold
+  {I : Type _} {P : Type _} {AAA : Type _} {FFF : Type _} {Clause0_Item :
+  Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool) (opsfunctionFnMutFFFPairAAAInst
+  : core.ops.function.FnMut FFF (AAA × Clause0_Item) AAA) :
+  core.iter.adapters.take_while.TakeWhile I P → AAA → FFF → Result AAA
+
+axiom core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.fold
+  {A : Type _} {B : Type _} {Acc : Type _} {F : Type _} {Clause0_Item : Type _}
+  {Clause1_Item : Type _} (traitsiteratorIteratorInst :
+  core.iter.traits.iterator.Iterator A Clause0_Item)
+  (traitsiteratorIteratorInst1 : core.iter.traits.iterator.Iterator B
+  Clause1_Item) (opsfunctionFnMutFPairAccPairAccInst : core.ops.function.FnMut
+  F (Acc × (Clause0_Item × Clause1_Item)) Acc) :
+  core.iter.adapters.zip.Zip A B → Acc → F → Result Acc
+
+axiom core.iter.traits.iterator.Iterator.fold.default
+  {Self : Type _} {B : Type _} {F : Type _} {Clause0_Item : Type _}
+  (IteratorInst : core.iter.traits.iterator.Iterator Self Clause0_Item)
+  (opsfunctionFnMutFPairBInst : core.ops.function.FnMut F (B × Clause0_Item) B)
+  :
+  Self → B → F → Result B
+
+axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.fold
+  {T : Type _} {A : Type _} {B : Type _} {F : Type _}
+  (coreopsfunctionFnMutFPairBInst : core.ops.function.FnMut F (B × T) B) :
+  alloc.vec.drain.Drain T A → B → F → Result B
+
+axiom alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.fold
+  {T : Type _} {A : Type _} {B : Type _} {F : Type _}
+  (coreopsfunctionFnMutFPairBInst : core.ops.function.FnMut F (B × T) B) :
+  alloc.vec.into_iter.IntoIter T → B → F → Result B
+
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.fold
+  {K : Type _} {V : Type _} {B : Type _} {F : Type _}
+  (coreopsfunctionFnMutFPairBPairSharedAKSharedAVBInst :
+  core.ops.function.FnMut F (B × (K × V)) B) :
+  std.collections.hash.map.Iter K V → B → F → Result B
+
+axiom alloc.string.FromUtf8Error.Insts.CoreFmtDebug.fmt
+  :
+  alloc.string.FromUtf8Error → core.fmt.Formatter → Result ((core.result.Result
+    Unit core.fmt.Error) × core.fmt.Formatter)
+
+/-- The BLAKE3 digest of these bytes at the artifact format boundary. -/
+axiom parse.artifact.io.blake3Digest : Slice Std.U8 → Array Std.U8 32#usize
+
+noncomputable def parse.artifact.io.section_hash (bytes : Slice Std.U8) : Result (Array Std.U8 32#usize) :=
+  ok (parse.artifact.io.blake3Digest bytes)
+
+axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.fold
+  {B : Type _} {F : Type _} (coreopsfunctionFnMutFPairBValueBInst :
+  core.ops.function.FnMut F (B × json.Value) B) :
+  json.Elements → B → F → Result B
+
+axiom snapshot.pages.decoded_bytes
+  {T : Type _} (FootprintInst : snapshot.pages.Footprint T) :
+  Slice T → Result Std.Usize
+
+axiom snapshot.KEPT_BASES : Result Std.Usize
+
+axiom snapshot.path : std.path.Path → Result std.path.PathBuf
+
+axiom snapshot.prune_bases
+  : std.path.Path → Result (core.result.Result Unit core.io.error.Error)
+
+axiom snapshot.create
+  :
+  std.path.Path → Result (core.result.Result std.path.PathBuf
+    core.io.error.Error)
+
+axiom snapshot.write
+  :
+  parse.Input → std.path.Path → Result (core.result.Result Unit
+    core.io.error.Error)
+
+axiom snapshot.write_image
+  {T0 : Type _} {T1 : Type _}
+  (coreopsfunctionFnOnceT0TupleBufWriterFileResultBufWriterFileErrorInst :
+  core.ops.function.FnOnce T0 (alloc.io.buffered.bufwriter.BufWriter
+  std.fs.File) (core.result.Result (alloc.io.buffered.bufwriter.BufWriter
+  std.fs.File) core.io.error.Error))
+  (coreopsfunctionFnOnceT1TupleResultTupleErrorInst : core.ops.function.FnOnce
+  T1 Unit (core.result.Result Unit core.io.error.Error)) :
+  std.path.Path → T0 → T1 → Result (core.result.Result Unit
+    core.io.error.Error)
+
+axiom snapshot.Staged.Insts.CoreOpsDropDrop.drop
+  : snapshot.Staged → Result snapshot.Staged
+
+axiom snapshot.load_mapped
+  :
+  std.path.Path → alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn
+    (Slice Std.U8))) → core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner → Result (core.result.Result
+    parse.Input core.io.error.Error)
+
+axiom snapshot.from_export_image
+  :
+  alloc.sync.Arc flat.Image → core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner → Result (core.result.Result
+    parse.Input core.io.error.Error)
+
+axiom snapshot.BOOTSTRAP_SOURCE : Result (Std.U64 × Std.U64)
+
+axiom snapshot.write_bootstrap
+  :
+  parse.Input → std.path.Path → Slice (Std.U32 × (Array Std.U8 32#usize)) →
+    Array Std.U8 32#usize → Result (core.result.Result Unit
+    core.io.error.Error)
+
+axiom snapshot.load_bootstrap_mapped
+  :
+  alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8))) →
+    Slice (Std.U32 × (Array Std.U8 32#usize)) → Array Std.U8 32#usize →
+    core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner →
+    Result (core.result.Result parse.Input core.io.error.Error)
+
+axiom snapshot.load_bootstrap_mapped_root
+  :
+  alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8))) →
+    Slice (Std.U32 × (Array Std.U8 32#usize)) → Array Std.U8 32#usize →
+    core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner →
+    Result (core.result.Result parse.Input core.io.error.Error)
+
+axiom snapshot.freeze
+  :
+  parse.Input → Result (core.result.Result (alloc.sync.Arc snapshot.Frozen)
+    (core.io.error.Error × parse.Input))
+
+axiom snapshot.freeze_within
+  :
+  parse.Input → Std.Usize → Result (core.result.Result (alloc.sync.Arc
+    snapshot.Frozen) (core.io.error.Error × parse.Input))
+
+axiom snapshot.thaw
+  :
+  alloc.sync.Arc snapshot.Frozen → core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner → Result parse.Input
+
+axiom snapshot.from_image
+  :
+  alloc.sync.Arc flat.Image → core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner → Result (core.result.Result
+    parse.Input core.io.error.Error)
+
+axiom snapshot.base
+  {T : Type _} {D : Type _} (storageDecoderInst : storage.Decoder D T) :
+  alloc.sync.Arc flat.Image → Std.Usize → Result (storage.Base T)
+
+axiom snapshot.narrow : Std.Usize → Result Std.U32
+
+axiom snapshot.shared_base_image
+  : parse.Input → Result (Option (alloc.sync.Arc flat.Image))
+
+axiom snapshot.encode_decl_record
+  :
+  Std.U32 → env.Decl → snapshot.Pools → Result ((Array Std.U32 8#usize) ×
+    snapshot.Pools)
+
+axiom snapshot.hashes_from_base_table
+  : Slice Std.U64 → Std.Usize → Std.Usize → Result (alloc.vec.Vec Std.U32)
+
+axiom snapshot.old_hint_key
+  : Std.U32 → Std.U32 → Std.U32 → Std.U32 → Std.U32 → Result (Option Std.U32)
+
+axiom snapshot.stream_hint_table
+  {W : Type _} {T1 : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W)
+  (coreopsfunctionFnMutT1TupleU32U32Inst : core.ops.function.FnMut T1 Std.U32
+  Std.U32) :
+  flat.writer.Writer W → Std.U32 → T1 → Result ((core.result.Result Std.U32
+    core.io.error.Error) × (flat.writer.Writer W))
+
+axiom snapshot.encode
+  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
+  (coreioseekSeekInst : core.io.seek.Seek W) :
+  parse.Input → Slice Std.U8 → (Std.U64 × Std.U64) → W → Result
+    (core.result.Result W core.io.error.Error)

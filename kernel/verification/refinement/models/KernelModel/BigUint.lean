@@ -560,3 +560,6 @@ end num_bigint.biguint.BigUint
 @[rust_fun "num_bigint::biguint::{core::clone::Clone<num_bigint::biguint::BigUint>}::clone_from"]
 def num_bigint.biguint.BigUint.Insts.CoreCloneClone.clone_from (_ src : num_bigint.biguint.BigUint) :
     Result num_bigint.biguint.BigUint := .ok src
+
+def num_bigint.biguint.BigUint.from_bytes_le (bytes : Slice U8) : Result num_bigint.biguint.BigUint :=
+  ok ⟨bytes.val.foldr (fun b n => b.val + 256 * n) 0⟩
