@@ -3145,7 +3145,7 @@ mod tests {
         assert_eq!(first_difference(&st, lam, annotated), None);
         assert_eq!(first_difference(&st, annotated, lam), None);
         let persisted = st.persist(annotated).unwrap();
-        assert_ne!(persisted, annotated);
+        assert_eq!(persisted, annotated, "a closed term is made persisted");
         assert_eq!(first_difference(&st, persisted, lam), None);
         let small = st.mk(E::Nat(5));
         let big = st.ex.bignats.intern(num_bigint::BigUint::from(5u32));
