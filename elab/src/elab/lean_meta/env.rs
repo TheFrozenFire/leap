@@ -1316,16 +1316,10 @@ impl Exts {
     }
 }
 
+/// A constructor of tag `tag` with the fields `fields` (owned) and `scalars` bytes of scalars.
 pub(super) fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
-    unsafe {
-        let o = alloc_ctor(tag, fields.len(), scalars);
-        for (i, f) in fields.iter().enumerate() {
-            ctor_set(o, i, *f);
-        }
-        o
-    }
-}
-fn opaque(what: usize) -> Ref<'static> {
+    Obj::ctor_of(tag, fields.iter().map(|&f| State(f).into_obj()), scalars).into_raw()
+}fn opaque(what: usize) -> Ref<'static> {
     Obj::external_word(K_OPAQUE, what).persist()
 }
 
@@ -1928,10 +1922,10 @@ impl ImportState {
                 rt.host.exts.scoped_imports.get_mut(&index).expect("scoped imports").published_layer = Some(layer);
             }
         }
-        Ok(State(match entries {
-            Some(entries) => mk(0, &[entries.into_object(), published], 0),
-            None => published,
-        }))
+        Ok(match entries {
+            Some(entries) => State::from(Obj::ctor(0, [entries.into_obj(), State(published).into_obj()], 0)),
+            None => State(published),
+        })
     }
 }
 
@@ -2036,10 +2030,10 @@ lean_rt::prim! {
             check_env(env)?;
             let module = rt.elab().module;
             let name = super::syntax::native_name_ref(&mut rt.host, module_name);
-            Ok(unsafe { Obj::from_raw(match imported(rt, module)?.by_native_module.get(&name) {
-                Some(&k) => some(bx(k)),
-                None => bx(0),
-            }) })
+            Ok(match imported(rt, module)?.by_native_module.get(&name) {
+                Some(&k) => some_obj(Obj::scalar(k)),
+                None => Obj::scalar(0),
+            })
         })
     }
 }
@@ -3260,7 +3254,7 @@ fn env_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, v: usize, env: Ref<'_>) -
 }
 
 pub(super) fn some(o: O) -> O {
-    mk(1, &[o], 0)
+    some_obj(State(o).into_obj()).into_raw()
 }
 
 /// `some o`.
@@ -3811,44 +3805,45 @@ fn constant_kind(kind: &Kind) -> usize {
 lean_rt::prim! {
     /// `getOriginalConstKind?`: source imports retain their original declarations in the engine, even when their
     /// visible form is an axiom. Other declarations use Lean's extension lookup and asynchronous-kind query.
-    fn original_kind[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
+    fn original_kind[C: Core](rt: H<C>, env: Obj, name: Obj<lean::Name>) -> Obj {
         if !engine_environment(env.borrow()) {
             return rt.fallback_fn((env, name));
         }
-        let e = env.borrow().raw();
-        owned(realize::with_environment(rt, super::boundary::lent(e), |rt| original_kind_active(rt, env, name)))
+        let scope = env.clone();
+        realize::with_environment(rt, scope.borrow(), |rt| original_kind_active(rt, env, name))
     }
 }
 
-fn original_kind_active<C: Core>(rt: &mut Rt<H<C>>, env_arg: Obj, name: Obj) -> R<u64> {
-    let env = env_arg.borrow().raw();
-    check_env(super::boundary::lent(env))?;
+fn original_kind_active<C: Core>(rt: &mut Rt<H<C>>, env_arg: Obj, name: Obj<lean::Name>) -> R<Obj> {
+    let env = env_arg.borrow();
+    check_env(env)?;
     let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
-    let consts = env_constants(super::boundary::lent(env));
-    if let Some(visible) = retired_constant(rt, consts, n, exporting(super::boundary::lent(env))) {
+    let consts = env_constants(env);
+    if let Some(visible) = retired_constant(rt, consts, n, exporting(env)) {
         let original = visible.and_then(|_| retired_constant(rt, consts, n, false).flatten());
-        return Ok(original.map_or(bx(0), |c| some(bx(info_kind(c.ref_handle())))) as u64);
+        return Ok(original.map_or(Obj::scalar(0), |c| some_obj(Obj::scalar(info_kind(c.ref_handle())))));
     }
-    if hidden(rt, super::boundary::lent(env), n) {
-        return Ok(bx(0) as u64);
+    if hidden(rt, env, n) {
+        return Ok(Obj::scalar(0));
     }
     let m = &rt.elab().m;
-    let Some(visible) = m.find(n) else { return Ok(bx(0) as u64) };
+    let Some(visible) = m.find(n) else { return Ok(Obj::scalar(0)) };
     let visible_kind = constant_kind(&visible.kind);
     // A current auxiliary can shadow the hidden stock target; its kind comes only from the auxiliary.
     if m.is_hidden(n) {
-        return Ok(some(bx(visible_kind)) as u64);
+        return Ok(some_obj(Obj::scalar(visible_kind)));
     }
     if matches!(visible.kind, Kind::Axiom)
         && let Some(original) = m.env().get(m.st_ref(), n)
     {
         let kind = constant_kind(&original.kind);
         if kind != visible_kind {
-            return Ok(some(bx(kind)) as u64);
+            return Ok(some_obj(Obj::scalar(kind)));
         }
     }
     // Lean's own query, which consumes both arguments.
-    rt.call_ir(rt.host.fns.original_kind, &[env_arg.into_raw() as u64, name.into_raw() as u64])
+    let ir: lean_rt::typed::Fun<(Obj, Obj<lean::Name>), Obj> = rt.typed_fn(rt.host.fns.original_kind);
+    rt.call_fn_ir(ir, (env_arg, name))
 }
 #[inline]
 fn arg_obj(x: u64) -> O { x as O }
@@ -3890,9 +3885,7 @@ fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
     Ok(match constants_find(rt, super::boundary::lent(consts), crate::elab::lean_meta::boundary::lent(key))? {
-        Some(c) => {
-            some(c.into_object()) as u64
-        }
+        Some(c) => some_obj(c.into_obj()).into_raw() as u64,
         None => bx(0) as u64,
     })
 }
