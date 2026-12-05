@@ -427,6 +427,108 @@ theorem index_lit_matches (s : Slice U32) (k : Usize) (n : Nat) (hn : k.val = n)
     Matches (Slice.index_usize s k) (idx (s.val.map (·.val)) n) (fun x m => x.val = m) := by
   subst hn; exact index_matches s _ rfl k
 
+/-- A recursor rule from its three words. -/
+def ruleOf (c : List U32) : Kernel.env.Rule :=
+  { ctor := c[0]!, nfields := UScalar.cast .Usize c[1]!, rhs := c[2]! }
+
+/-- The exact chunks of three of a list of `3 * n` elements. -/
+theorem chunks3 {α : Type} : ∀ (n : Nat) (l : List α), l.length = 3 * n →
+    List.toChunksExact 3 (by decide) l = ((List.range n).map (fun k => l.slice (3 * k) (3 * k + 3)), [])
+  | 0, l, h => by
+    rw [List.toChunksExact, dif_pos (by omega)]
+    have : l = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst this; rfl
+  | n + 1, l, h => by
+    rw [List.toChunksExact, dif_neg (by omega)]
+    rw [chunks3 n (l.drop 3) (by simp; omega)]
+    simp only [List.range_succ_eq_map, List.map_cons, List.map_map, Prod.mk.injEq, and_true]
+    congr 1
+    apply List.map_congr_left
+    intro a _
+    simp only [Function.comp_apply, List.slice, List.drop_drop]
+    congr 1 <;> first | omega | (congr 1; omega)
+
+/-- The rule loop of `decode_decl_entry` pushes one rule per chunk. -/
+theorem decl_loop (image : Kernel.flat.Image) (i : Usize) (r p s : Slice U32) (s1 : Str)
+    (i1 i2 i3 i4 i5 i6 i7 : U32) (i8 : Usize) :
+    ∀ (cs : List (Slice U32)) (rem : Slice U32) (rules : alloc.vec.Vec Kernel.env.Rule),
+      (∀ c ∈ cs, c.val.length = 3) → rules.val.length + cs.length ≤ Usize.max →
+      ∃ v, Kernel.snapshot.decode.decode_decl_entry_loop { chunks := cs, remainder := rem } image i r
+          p rules s s1 i1 i2 i3 i4 i5 i6 i7 i8 = Result.ok v ∧
+        v.val = rules.val ++ (cs.map (·.val)).map ruleOf
+  | [], rem, rules, _, _ => by
+    refine ⟨rules, ?_, by simp⟩
+    rw [Kernel.snapshot.decode.decode_decl_entry_loop]
+    simp only [core.slice.iter.IteratorChunksExact.next, bind_tc_ok, Std.bind_ok, uncurry_apply_pair]
+  | c :: cs, rem, rules, hc, hlen => by
+    have h3 := hc c (by simp)
+    obtain ⟨v1, hv1, hv1v⟩ := spec_eq_ok (alloc.vec.Vec.push_spec rules
+      ({ ctor := c.val[0]'(by omega), nfields := UScalar.cast .Usize (c.val[1]'(by omega)),
+         rhs := c.val[2]'(by omega) } : Kernel.env.Rule)
+      (by simp at hlen; omega))
+    obtain ⟨v, hv, hvv⟩ := decl_loop image i r p s s1 i1 i2 i3 i4 i5 i6 i7 i8 cs rem v1
+      (fun c' hc' => hc c' (by simp [hc'])) (by rw [hv1v]; simp at hlen ⊢; omega)
+    refine ⟨v, ?_, ?_⟩
+    · rw [Kernel.snapshot.decode.decode_decl_entry_loop]
+      simp (config := {decide := true}) only [core.slice.iter.IteratorChunksExact.next, bind_tc_ok,
+        Std.bind_ok, uncurry_apply_pair, index_usize_eq, h3, usize_lit_val, lift, _root_.dite_true]
+      rw [hv1, Std.bind_ok]
+      exact hv
+    · rw [hvv, hv1v]
+      simp [ruleOf, List.getElem!_eq_getElem?_getD,
+        List.getElem?_eq_getElem (show 0 < c.val.length by omega),
+        List.getElem?_eq_getElem (show 1 < c.val.length by omega),
+        List.getElem?_eq_getElem (show 2 < c.val.length by omega)]
+
+theorem decl_loop_eq (image : Kernel.flat.Image) (i : Usize) (r p s : Slice U32) (s1 : Str)
+    (i1 i2 i3 i4 i5 i6 i7 : U32) (i8 : Usize) (cs : List (Slice U32)) (rem : Slice U32)
+    (rules : alloc.vec.Vec Kernel.env.Rule) (hc : ∀ c ∈ cs, c.val.length = 3)
+    (hlen : rules.val.length + cs.length ≤ Usize.max) :
+    Kernel.snapshot.decode.decode_decl_entry_loop { chunks := cs, remainder := rem } image i r p rules s
+        s1 i1 i2 i3 i4 i5 i6 i7 i8 =
+      Result.ok (alloc.vec.Vec.from (rules.val ++ (cs.map (·.val)).map ruleOf) (by simp; omega)) := by
+  obtain ⟨v, hv, hvv⟩ := decl_loop image i r p s s1 i1 i2 i3 i4 i5 i6 i7 i8 cs rem rules hc hlen
+  rw [hv]
+  congr 1
+  obtain ⟨sl⟩ := v
+  have hsl : sl.val = rules.val ++ (cs.map (·.val)).map ruleOf := hvv
+  have e : ∀ (a b : List Kernel.env.Rule) (ha : a.length ≤ Usize.max) (hb : b.length ≤ Usize.max),
+      a = b → Slice.from a ha = Slice.from b hb := by
+    intro a b ha hb h; subst h; rfl
+  show (⟨sl⟩ : alloc.vec.Vec Kernel.env.Rule) = ⟨Slice.from _ _⟩
+  congr 1
+  exact (Slice.val_from sl sl.property).symm.trans (e _ _ _ _ hsl)
+
+/-- `chunks_exact(3)` of `3 * n` words. -/
+theorem chunks_exact3 (sw : Slice U32) (n : Nat) (hlen : sw.val.length = 3 * n) :
+    ∃ cs rem, core.slice.Slice.chunks_exact sw 3#usize = Result.ok { chunks := cs, remainder := rem } ∧
+      cs.map (·.val) = (List.range n).map (fun k => sw.val.slice (3 * k) (3 * k + 3)) := by
+  unfold core.slice.Slice.chunks_exact
+  rw [dif_pos (by rw [usize_lit_val]; decide)]
+  refine ⟨_, _, rfl, ?_⟩
+  have key : ∀ (L : List (List U32)) (f : {x // x ∈ L} → Slice U32), (∀ x, (f x).val = x.1) →
+      (L.attach.map f).map (·.val) = L := by
+    intro L f hf
+    rw [List.map_map]
+    conv => rhs; rw [← List.attach_map_subtype_val L]
+    congr 1
+    funext x
+    exact hf x
+  rw [key _ _ (fun x => by obtain ⟨x, hx⟩ := x; exact Slice.from_val _ _)]
+  show (List.toChunksExact 3 (by decide) sw.val).1 = _
+  rw [chunks3 n sw.val hlen]
+
+theorem usize_max_64 (w64 : System.Platform.numBits = 64) : Usize.max = 2 ^ 64 - 1 := by
+  have hs := usize_size_64 w64
+  have : UScalar.size .Usize = Usize.max + 1 := by
+    simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have hpos : 0 < 2 ^ Usize.numBits := by positivity
+    omega
+  omega
+
+theorem u32max_eq : U32.max = 2 ^ 32 - 1 := by
+  simp [U32.max, U32.numBits]
+
 /-- The kind payload of a declaration record: the reading's `decodeKind` as a kernel kind. -/
 theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : Directory}
     {image : alloc.sync.Arc Kernel.flat.Image} (hL : Loaded all d image) (i : Usize)
@@ -581,7 +683,90 @@ theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
     apply Matches.bind (index_lit_matches p 2#usize 2 rfl)
     intro c _ _ hc; subst hc
     exact Matches.pure (by simp [kindK, u32_val_some, usize_cast_some w64])
-  · sorry
+  · -- recursor
+    simp only [uscalar_mk_val, show (5#32 : BitVec 32).toNat = 5 from rfl, lift, Std.bind_ok]
+    apply Matches.bind (index_lit_matches p 7#usize 7 rfl); intro n _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 6#usize 6 rfl); intro off _ _ h; subst h
+    have hmul := U32.checked_mul_bv_spec n 3#u32
+    have h3 : (3#u32 : U32).val = 3 := rfl
+    rcases hm : n.checked_mul 3#u32 with _ | m
+    · rw [hm, u32max_eq, h3] at hmul
+      simp only [core.option.Option.expect, ofOption, Std.bind_fail]
+      rw [if_pos (by omega)]
+      exact Matches.fail
+    rw [hm] at hmul
+    obtain ⟨-, hmv, -⟩ := hmul
+    rw [h3] at hmv
+    have hmb : m.val < 2 ^ 32 := by have := m.hBounds; simpa [UScalarTy.numBits] using this
+    simp only [core.option.Option.expect, ofOption, Std.bind_ok]
+    rw [if_neg (by omega), ← hmv]
+    apply Matches.bind (words_matches w64 hL off m); intro sw ws hws hsw; subst hsw
+    have hswl : sw.val.length = 3 * n.val := by
+      have := mapM_option_length _ _ _ (by
+        unfold poolWords u32Slice at hws
+        split at hws
+        · exact hws
+        · cases hws)
+      simp at this; omega
+    obtain ⟨cs, rem, hcs, hcsv⟩ := chunks_exact3 sw n.val hswl
+    rw [hcs, Std.bind_ok]
+    have hall : ∀ c ∈ cs, c.val.length = 3 := by
+      intro c hc
+      have : c.val ∈ cs.map (·.val) := List.mem_map_of_mem hc
+      rw [hcsv, List.mem_map] at this
+      obtain ⟨k, hk, hck⟩ := this
+      rw [List.mem_range] at hk
+      rw [← hck]; simp [List.slice]; omega
+    have hcsl : cs.length = n.val := by
+      have := congrArg List.length hcsv; simpa using this
+    have hnb : n.val < 2 ^ 32 := by have := n.hBounds; simpa [UScalarTy.numBits] using this
+    rw [decl_loop_eq image i r p sw _ n off n _ _ i1 i2 _ cs rem _ hall ?_, Std.bind_ok]
+    swap
+    · simp [alloc.vec.Vec.with_capacity, hcsl, usize_max_64 w64]; omega
+    rw [mapM_some_map _ (fun k => (⟨(sw.val[3 * k]!).val, (sw.val[3 * k + 1]!).val,
+        (sw.val[3 * k + 2]!).val⟩ : SessionTheory.RuleView Nat)) _ (fun k hk => by
+      rw [List.mem_range] at hk
+      simp only [idx_map_eq, dif_pos (show 3 * k < sw.val.length by omega),
+        dif_pos (show 3 * k + 1 < sw.val.length by omega),
+        dif_pos (show 3 * k + 2 < sw.val.length by omega)]
+      simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (show 3 * k < sw.val.length by omega),
+        List.getElem?_eq_getElem (show 3 * k + 1 < sw.val.length by omega),
+        List.getElem?_eq_getElem (show 3 * k + 2 < sw.val.length by omega)])]
+    apply Matches.bind (index_lit_matches p 0#usize 0 rfl); intro a0 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 1#usize 1 rfl); intro a1 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 2#usize 2 rfl); intro a2 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 3#usize 3 rfl); intro a3 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 4#usize 4 rfl); intro a4 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 5#usize 5 rfl); intro a5 _ _ h; subst h
+    apply Matches.pure
+    have hrule : ∀ k ∈ List.range n.val, ruleOf (sw.val.slice (3 * k) (3 * k + 3)) =
+        { ctor := sw.val[3 * k]!, nfields := UScalar.cast .Usize sw.val[3 * k + 1]!,
+          rhs := sw.val[3 * k + 2]! } := by
+      intro k hk
+      rw [List.mem_range] at hk
+      simp only [ruleOf, List.getElem!_eq_getElem?_getD, slice_getElem? _ _ _ _ (show 0 < 3 * k + 3 - 3 * k by omega),
+        slice_getElem? _ _ _ _ (show 1 < 3 * k + 3 - 3 * k by omega),
+        slice_getElem? _ _ _ _ (show 2 < 3 * k + 3 - 3 * k by omega), Nat.add_zero]
+    have hL : (alloc.vec.Vec.with_capacity Kernel.env.Rule (UScalar.cast .Usize n)).val ++
+        (cs.map (·.val)).map ruleOf = (List.range n.val).map (fun k =>
+          ({ ctor := sw.val[3 * k]!, nfields := UScalar.cast .Usize sw.val[3 * k + 1]!,
+             rhs := sw.val[3 * k + 2]! } : Kernel.env.Rule)) := by
+      rw [hcsv]
+      simp only [alloc.vec.Vec.with_capacity, List.map_map]
+      rw [show (alloc.vec.Vec.new Kernel.env.Rule).val = [] from rfl, List.nil_append]
+      exact List.map_congr_left hrule
+    have hvec : ∀ (a b : List Kernel.env.Rule) (ha : a.length ≤ Usize.max) (hb : b.length ≤ Usize.max),
+        a = b → alloc.vec.Vec.from a ha = alloc.vec.Vec.from b hb := by
+      intro a b ha hb h; subst h; rfl
+    rw [hvec _ _ _ (by simp; rw [usize_max_64 w64]; omega) hL]
+    simp [kindK, u32_val_some, usize_cast_some w64, bne_zero, vec?, List.mapM_map]
+    rw [mapM_some_map _ (fun k => (⟨(sw.val[3 * k]?).getD default,
+        UScalar.cast .Usize ((sw.val[3 * k + 1]?).getD default),
+        (sw.val[3 * k + 2]?).getD default⟩ : Kernel.env.Rule)) _
+      (fun k _ => by simp [u32_val_some, usize_cast_some w64])]
+    simp only [Option.bind_some]
+    rw [dif_pos (by simp; rw [usize_max_64 w64]; omega)]
+    rfl
   · sorry
   · rename_i h0 h1 h2 h3 h4 h5 h6
     have hv : 7 ≤ i3.val := by
