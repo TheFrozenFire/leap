@@ -5,7 +5,7 @@ import Layered.Check.Iter
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.Refinement.Models (vec_push_val)
+open Leap.Refinement.Models (vec_push_val slice_index_val usize_wrapping_succ_val)
 
 namespace Layered.Check
 
@@ -104,5 +104,98 @@ theorem declaration_inductive_role_order {block : declaration.InductiveBlock}
     exact (ih.append_left (ctorNames t)).trans (by
       simp only [← List.append_assoc]
       exact (List.perm_append_comm).append_right _)
+
+/-- The primary recursor keys are generated from the actual former keys in
+order. Each allocation uses the environment returned by the preceding one. -/
+inductive PrimaryRecursorNames : List U32 → parse.Input → List U32 → parse.Input → Prop where
+  | nil {input} : PrimaryRecursorNames [] input [] input
+  | cons {parents input generated after parent key env'}
+      (allocated : env.Environment.str_name input.env parent (toStr "rec") = ok (key, env'))
+      (rest : PrimaryRecursorNames parents { input with env := env' } generated after) :
+      PrimaryRecursorNames (parent :: parents) input (key :: generated) after
+
+theorem register_primary_recursors (types : Slice U32) :
+    ∀ (input : parse.Input) (prior : alloc.vec.Vec U32) (i : Usize)
+      (after : parse.Input) (out : alloc.vec.Vec U32) (endIdx : Usize),
+      parse.views.Input.register_installed_loop0 types input prior i = ok (after, out, endIdx) →
+      ∃ generated, out.val = prior.val ++ generated ∧ endIdx.val = max i.val types.val.length ∧
+        PrimaryRecursorNames (types.val.drop i.val) input generated after := by
+  partial_induct parse.views.Input.register_installed_loop0
+  intro loop ih input prior i after out endIdx call
+  dsimp only at call
+  by_cases more : i < Slice.len types
+  · simp only [more, ↓reduceIte] at call
+    obtain ⟨parent, lookedUp, call⟩ := bind_eq_ok call
+    obtain ⟨⟨key, env'⟩, named, call⟩ := bind_eq_ok call
+    obtain ⟨tail, pushed, call⟩ := bind_eq_ok call
+    simp only [lift, bind_ok] at call
+    let next := i.wrapping_add 1#usize
+    obtain ⟨bound, parentAt⟩ := slice_index_val lookedUp
+    have advance : next.val = i.val + 1 := usize_wrapping_succ_val i bound (by scalar_tac)
+    obtain ⟨keys, outKeys, endAt, rest⟩ := ih _ tail next after out endIdx call
+    refine ⟨key :: keys, ?_, ?_, ?_⟩
+    · simp only [outKeys, vec_push_val pushed, List.append_assoc, List.singleton_append]
+    · rw [endAt, advance]
+      omega
+    · rw [List.drop_eq_getElem_cons bound, ← parentAt, ← advance]
+      exact .cons named rest
+  · simp only [more, ↓reduceIte] at call
+    cases Result.ok_injective call
+    have tested : ¬ i.val < (Slice.len types).val := more
+    have done : types.val.length ≤ i.val := by simpa only [Slice.len_val, Nat.not_lt] using tested
+    rw [List.drop_eq_nil_of_le done, Nat.max_eq_left done]
+    exact ⟨[], by simp, rfl, .nil⟩
+
+/-- Auxiliary recursor registration appends the first former's generated
+children in their actual suffix order. -/
+inductive AuxiliaryRecursorNames (parent : U32) :
+    Nat → parse.Input → List U32 → parse.Input → Prop where
+  | nil {k input} : AuxiliaryRecursorNames parent k input [] input
+  | cons {k input generated after initial suffix text key env'} {digits : U64}
+      (seed : alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "rec_") = ok initial)
+      (num : digits.val = k + 1)
+      (decimal : env.push_decimal initial digits = ok suffix)
+      (deref : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref suffix = ok text)
+      (allocated : env.Environment.str_name input.env parent text = ok (key, env'))
+      (rest : AuxiliaryRecursorNames parent (k + 1) { input with env := env' } generated after) :
+      AuxiliaryRecursorNames parent k input (key :: generated) after
+
+theorem register_auxiliary_recursors (first parent : U32) (firstCount nested : Usize) :
+    ∀ (input : parse.Input) (prior : alloc.vec.Vec U32) (k : Usize)
+      (after : parse.Input) (out : alloc.vec.Vec U32),
+      parse.views.Input.register_installed_loop1 input prior firstCount first parent nested k = ok (after, out) →
+      ∃ generated, out.val = prior.val ++ generated ∧ generated.length = nested.val - k.val ∧
+        AuxiliaryRecursorNames parent k.val input generated after := by
+  partial_induct parse.views.Input.register_installed_loop1
+  intro loop ih input prior k after out call
+  dsimp only at call
+  by_cases more : k < nested
+  · simp only [more, ↓reduceIte, lift, bind_ok] at call
+    obtain ⟨initial, seed, call⟩ := bind_eq_ok call
+    obtain ⟨suffix, decimal, call⟩ := bind_eq_ok call
+    obtain ⟨text, deref, call⟩ := bind_eq_ok call
+    obtain ⟨⟨key, env'⟩, named, call⟩ := bind_eq_ok call
+    obtain ⟨tail, pushed, call⟩ := bind_eq_ok call
+    let next := k.wrapping_add 1#usize
+    have increment : next.val = k.val + 1 := usize_wrapping_succ_val k (show k.val < nested.val from more)
+      (by scalar_tac)
+    have digits : (UScalar.cast .U64 next).val = next.val := by
+      rw [UScalar.cast_val_eq]
+      apply Nat.mod_eq_of_lt
+      have bound := next.hBounds
+      simp only [UScalarTy.numBits] at bound ⊢
+      rcases System.Platform.numBits_eq with bits | bits <;> rw [bits] at bound <;> omega
+    obtain ⟨keys, outKeys, size, rest⟩ := ih _ tail next after out call
+    refine ⟨key :: keys, ?_, ?_, .cons seed (digits.trans increment) decimal deref named ?_⟩
+    · simp only [outKeys, vec_push_val pushed, List.append_assoc, List.singleton_append]
+    · simp only [List.length_cons, size, increment]
+      have := show k.val < nested.val from more
+      omega
+    · rw [← increment]
+      exact rest
+  · simp only [more, ↓reduceIte] at call
+    cases Result.ok_injective call
+    have done : nested.val ≤ k.val := Nat.le_of_not_gt more
+    exact ⟨[], by simp, by simp only [List.length_nil, Nat.sub_eq_zero_of_le done], .nil⟩
 
 end Layered.Check
