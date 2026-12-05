@@ -346,37 +346,37 @@ fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Ref<Nat>
     }
 }
 
-fn is_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Bool>> {
+fn is_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Any>> {
     let quick = meta_call!(rt, calls::is_prop_quick, ctx, e.clone())?;
     let Some(answer) = quick.borrow().ok() else { return Ok(quick.rethrow()); };
     match answer.view() {
-        LBoolView::False => return Ok(io_ok(Obj::bool_of(false))),
-        LBoolView::True => return Ok(io_ok(Obj::bool_of(true))),
+        LBoolView::False => return Ok(io_ok(Obj::bool_of(false).erase())),
+        LBoolView::True => return Ok(io_ok(Obj::bool_of(true).erase())),
         LBoolView::Undef => {}
     }
     let ty = meta_call!(owned rt, calls::infer_type, ctx, e)?;
     let Some(value) = ty.borrow().ok() else { return Ok(ty.rethrow()); };
     let normalized = meta_call!(rt, calls::whnf_d, ctx, value.to_owned())?;
     let Some(value) = normalized.borrow().ok() else { return Ok(normalized.rethrow()); };
-    if !matches!(value.view(rt)?, ExprView::Sort(_)) { return Ok(io_ok(Obj::bool_of(false))); }
+    if !matches!(value.view(rt)?, ExprView::Sort(_)) { return Ok(io_ok(Obj::bool_of(false).erase())); }
     let answer = meta_call!(rt, calls::is_arrow_prop, ctx, value.to_owned(), Obj::small(0))?;
     let Some(value) = answer.borrow().ok() else { return Ok(answer.rethrow()); };
-    Ok(io_ok(Obj::bool_of(matches!(value.view(), LBoolView::True))))
+    Ok(io_ok(Obj::bool_of(matches!(value.view(), LBoolView::True)).erase()))
 }
 
-fn is_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Bool>> {
+fn is_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Any>> {
     let quick = meta_call!(rt, calls::is_proof_quick, ctx, e.clone())?;
     let Some(answer) = quick.borrow().ok() else { return Ok(quick.rethrow()); };
     match answer.view() {
-        LBoolView::False => return Ok(io_ok(Obj::bool_of(false))),
-        LBoolView::True => return Ok(io_ok(Obj::bool_of(true))),
+        LBoolView::False => return Ok(io_ok(Obj::bool_of(false).erase())),
+        LBoolView::True => return Ok(io_ok(Obj::bool_of(true).erase())),
         LBoolView::Undef => {}
     }
     let ty = meta_call!(owned rt, calls::infer_type, ctx, e)?;
     let Some(value) = ty.borrow().ok() else { return Ok(ty.rethrow()); };
     let prop = meta_call!(rt, calls::is_prop, ctx, value.to_owned())?;
     let Some(answer) = prop.borrow().ok() else { return Ok(prop.rethrow()); };
-    Ok(io_ok(Obj::bool_of(answer.obj_tag() != 0)))
+    Ok(io_ok(Obj::bool_of(answer.obj_tag() != 0).erase()))
 }
 
 fn result_type<C: Core>(rt: &mut Rt<H<C>>, ty: E, ctx: MetaArgs<'_>) -> R<Io<lean::QuickResult>> {
@@ -470,26 +470,26 @@ fn grind_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>
 }
 
 lean_rt::prim! {
-    fn matcher_app[C: Core](rt: H<C>, env: Obj, e: Ref<lean::Expr>) -> Obj<Opt<lean::MatcherInfo>> {
+    fn matcher_app[C: Core](rt: H<C>) for lean_rt::overrides::IsMatcherAppCoreOpt => (env, e) -> Obj<Opt<lean::MatcherInfo>> {
         Ok(matcher(rt, env, e)?.unwrap_or_else(Obj::none))
     }
 }
 
 lean_rt::prim! {
-    fn is_matcher_app[C: Core](rt: H<C>, env: Obj, e: Ref<lean::Expr>) -> bool {
+    fn is_matcher_app[C: Core](rt: H<C>) for lean_rt::overrides::IsMatcherAppCore => (env, e) -> bool {
         Ok(matcher(rt, env, e)?.is_some())
     }
 }
 
 lean_rt::prim! {
-    fn lit_to_ctor[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<lean::Expr> {
+    fn lit_to_ctor[C: Core](rt: H<C>) for lean_rt::overrides::LitToCtor => (e, mctx, ms, cctx, cs, w) -> Io<lean::Expr> {
         if expr_flags(rt, e.borrow())? & (3 << 41) == 0 && !literal_head(rt, e.borrow())? { return Ok(io_ok(e)); }
         rt.fallback_fn((e, mctx, ms, cctx, cs, w))
     }
 }
 
 lean_rt::prim! {
-    fn constructor_app[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Opt<CtorApp>> {
+    fn constructor_app[C: Core](rt: H<C>) for lean_rt::overrides::ConstructorAppOpt => (e, mctx, ms, cctx, cs, w) -> Io<Opt<CtorApp>> {
         let converted = calls::lit_to_ctor(rt, e, mctx, ms, cctx, cs, w)?;
         let Some(value) = converted.borrow().ok() else { return Ok(converted.rethrow()); };
         constructor_result(rt, value, cs)
@@ -497,116 +497,118 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    fn offset[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Offset> {
+    fn offset[C: Core](rt: H<C>) for lean_rt::overrides::IsOffsetOpt => (e, mctx, ms, cctx, cs, w) -> Io<Offset> {
         if offset_head(rt, e.borrow())? { rt.fallback_fn((e, mctx, ms, cctx, cs, w)) }
         else { Ok(io_ok(Obj::none())) }
     }
 }
 
 lean_rt::prim! {
-    fn constructor_args_prime[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Opt<CtorApp>> {
+    fn constructor_args_prime[C: Core](rt: H<C>) for lean_rt::overrides::ConstructorAppPrimeOpt => (e, mctx, ms, cctx, cs, w) -> Io<Opt<CtorApp>> {
         constructor_prime(rt, e, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn constructor_info_prime[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Opt<lean::ConstructorVal>> {
+    fn constructor_info_prime[C: Core](rt: H<C>) for lean_rt::overrides::IsConstructorAppPrimeOpt => (e, mctx, ms, cctx, cs, w) -> Io<Opt<lean::ConstructorVal>> {
         constructor_prime(rt, e, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn constructor_core[C: Core](rt: H<C>, e: Ref<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Opt<lean::ConstructorVal>> {
+    fn constructor_core[C: Core](rt: H<C>) for lean_rt::overrides::IsConstructorAppCoreOpt => (e, mctx, ms, cctx, cs, w) -> Io<Opt<lean::ConstructorVal>> {
         constructor_result(rt, e, cs)
     }
 }
 
 lean_rt::prim! {
-    fn constructor_reduced[C: Core](rt: H<C>, e: Ref<lean::Expr>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Opt<lean::ConstructorVal>> {
+    fn constructor_reduced[C: Core](rt: H<C>) for lean_rt::overrides::IsConstructorAppCoreOptRedArg => (e, cs, w) -> Io<Opt<lean::ConstructorVal>> {
+        // The `_redArg` variant's state reference, whose LCNF type is erased.
+        let cs = cs.downcast::<lean_rt::view::StRef<lean::CoreState>>().map_err(lean_rt::interp::Trap)?;
         constructor_result(rt, e, cs)
     }
 }
 
 lean_rt::prim! {
-    fn is_prop_entry[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Bool> {
+    fn is_prop_entry[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsProp => (e, mctx, ms, cctx, cs, w) -> Io<Any> {
         is_prop(rt, e, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn is_proof_entry[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Bool> {
+    fn is_proof_entry[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsProof => (e, mctx, ms, cctx, cs, w) -> Io<Any> {
         is_proof(rt, e, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn prop_quick[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<lean::LBool> {
+    fn prop_quick[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsPropQuick => (e, mctx, ms, cctx, cs, w) -> Io<lean::LBool> {
         quick::<C, false>(rt, e, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn proof_quick[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<lean::LBool> {
+    fn proof_quick[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsProofQuick => (e, mctx, ms, cctx, cs, w) -> Io<lean::LBool> {
         quick::<C, true>(rt, e, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn prop_quick_app[C: Core](rt: H<C>, e: Obj<lean::Expr>, n: Obj<Nat>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<lean::LBool> {
+    fn prop_quick_app[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsPropQuickApp => (e, n, mctx, ms, cctx, cs, w) -> Io<lean::LBool> {
         quick_app::<C, false>(rt, e, n, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn proof_quick_app[C: Core](rt: H<C>, e: Obj<lean::Expr>, n: Obj<Nat>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<lean::LBool> {
+    fn proof_quick_app[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsProofQuickApp => (e, n, mctx, ms, cctx, cs, w) -> Io<lean::LBool> {
         quick_app::<C, true>(rt, e, n, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn arrow_prop_entry[C: Core](rt: H<C>, e: Obj<lean::Expr>, n: Obj<Nat>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<lean::LBool> {
+    fn arrow_prop_entry[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsArrowProp => (e, n, mctx, ms, cctx, cs, w) -> Io<lean::LBool> {
         arrow_prop(rt, e, n, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn arrow_proposition_entry[C: Core](rt: H<C>, e: Obj<lean::Expr>, n: Ref<Nat>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<lean::LBool> {
+    fn arrow_proposition_entry[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsArrowProposition => (e, n, mctx, ms, cctx, cs, w) -> Io<lean::LBool> {
         arrow_proposition(rt, e, n, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn grind_quick_entry[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<lean::QuickResult> {
+    fn grind_quick_entry[C: Core](rt: H<C>) for lean_rt::overrides::GrindIsProofOrDecidableQuick => (e, mctx, ms, cctx, cs, w) -> Io<lean::QuickResult> {
         grind_quick(rt, e.borrow(), MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
-    fn grind_proof_entry[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<lean::ProofOrDecidableResult> {
+    fn grind_proof_entry[C: Core](rt: H<C>) for lean_rt::overrides::GrindIsProofOrDecidable => (e, mctx, ms, cctx, cs, w) -> Io<lean::ProofOrDecidableResult> {
         grind_proof(rt, e, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed("Lean.Meta.isMatcherAppCore?", matcher_app::<C>());
-    rt.over_typed("Lean.Meta.isMatcherAppCore", is_matcher_app::<C>());
-    rt.over_typed("Lean.Meta.litToCtor", lit_to_ctor::<C>());
-    rt.over_typed("Lean.Meta.constructorApp?", constructor_app::<C>());
-    rt.over_typed("Lean.Meta.isOffset?", offset::<C>());
-    rt.over_typed("Lean.Meta.constructorApp'?", constructor_args_prime::<C>());
-    rt.over_typed("Lean.Meta.isConstructorApp'?", constructor_info_prime::<C>());
-    rt.over_typed("Lean.Meta.isConstructorAppCore?", constructor_core::<C>());
-    rt.over_typed("Lean.Meta.isConstructorAppCore?._redArg", constructor_reduced::<C>());
-    rt.over_typed("Lean.Meta.isProp", is_prop_entry::<C>());
-    rt.over_typed("Lean.Meta.isProof", is_proof_entry::<C>());
-    rt.over_typed("Lean.Meta.isPropQuick", prop_quick::<C>());
-    rt.over_typed("Lean.Meta.isProofQuick", proof_quick::<C>());
-    rt.over_typed(&format!("{INFER}.isPropQuickApp"), prop_quick_app::<C>());
-    rt.over_typed(&format!("{INFER}.isProofQuickApp"), proof_quick_app::<C>());
-    rt.over_typed(&format!("{INFER}.isArrowProp"), arrow_prop_entry::<C>());
-    rt.over_typed(&format!("{INFER}.isArrowProposition"), arrow_proposition_entry::<C>());
-    rt.over_typed(&format!("{GRIND}.isProofOrDecidableQuick"), grind_quick_entry::<C>());
-    rt.over_typed(&format!("{GRIND}.isProofOrDecidable"), grind_proof_entry::<C>());
+    rt.over_sig::<lean_rt::overrides::IsMatcherAppCoreOpt>(matcher_app::<C>);
+    rt.over_sig::<lean_rt::overrides::IsMatcherAppCore>(is_matcher_app::<C>);
+    rt.over_sig::<lean_rt::overrides::LitToCtor>(lit_to_ctor::<C>);
+    rt.over_sig::<lean_rt::overrides::ConstructorAppOpt>(constructor_app::<C>);
+    rt.over_sig::<lean_rt::overrides::IsOffsetOpt>(offset::<C>);
+    rt.over_sig::<lean_rt::overrides::ConstructorAppPrimeOpt>(constructor_args_prime::<C>);
+    rt.over_sig::<lean_rt::overrides::IsConstructorAppPrimeOpt>(constructor_info_prime::<C>);
+    rt.over_sig::<lean_rt::overrides::IsConstructorAppCoreOpt>(constructor_core::<C>);
+    rt.over_sig::<lean_rt::overrides::IsConstructorAppCoreOptRedArg>(constructor_reduced::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaIsProp>(is_prop_entry::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaIsProof>(is_proof_entry::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaIsPropQuick>(prop_quick::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaIsProofQuick>(proof_quick::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaIsPropQuickApp>(prop_quick_app::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaIsProofQuickApp>(proof_quick_app::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaIsArrowProp>(arrow_prop_entry::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaIsArrowProposition>(arrow_proposition_entry::<C>);
+    rt.over_sig::<lean_rt::overrides::GrindIsProofOrDecidableQuick>(grind_quick_entry::<C>);
+    rt.over_sig::<lean_rt::overrides::GrindIsProofOrDecidable>(grind_proof_entry::<C>);
 }
 
 
