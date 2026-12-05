@@ -2093,9 +2093,154 @@ theorem sep_B5_phantomAndFifoDiscovery :
     obtain ⟨out, hrun⟩ := hrun
     exact ⟨out, _, hrun, rfl⟩
 
+section RunFunctional
+
+open Leap.SessionTheory
+
+variable {Hd Pl : Type} {containers : Hd → Option (ContainerAt Hd Pl)} {primary : List Hd} {privAt : Nat → Hd}
+  {litSupport : Bool → Hd → Prop} {np : Nat} {lsB : List RawUniv}
+
+/-- A hit is an application. -/
+theorem _root_.Leap.SessionTheory.ContainerHit.isApp {reg : List (AuxEntryAt Hd Pl)} {e : DExpr Hd} {hd : Hd} {ls : List RawUniv}
+    {args : List (DExpr Hd)} {ci : ContainerAt Hd Pl}
+    (h : ContainerHit containers primary privAt litSupport reg e hd ls args ci) : ∃ f a, e = .app f a := by
+  obtain ⟨hs, -, -, -, d, hd, -⟩ := h
+  cases e with
+  | app f a => exact ⟨f, a, rfl⟩
+  | _ => simp [DExpr.spine] at hs <;> (obtain ⟨-, -, rfl⟩ := hs; simp at hd)
+
+/-- A hit determines its head, levels, arguments and container. -/
+theorem _root_.Leap.SessionTheory.ContainerHit.functional {reg reg' : List (AuxEntryAt Hd Pl)} {e : DExpr Hd} {hd hd' : Hd}
+    {ls ls' : List RawUniv} {args args' : List (DExpr Hd)} {ci ci' : ContainerAt Hd Pl}
+    (h : ContainerHit containers primary privAt litSupport reg e hd ls args ci)
+    (h' : ContainerHit containers primary privAt litSupport reg' e hd' ls' args' ci') :
+    hd = hd' ∧ ls = ls' ∧ args = args' ∧ ci = ci' := by
+  obtain ⟨hs, hc, -⟩ := h
+  obtain ⟨hs', hc', -⟩ := h'
+  rw [hs] at hs'
+  simp only [Prod.mk.injEq, DExpr.const.injEq] at hs'
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hs'
+  rw [hc] at hc'; cases hc'
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+private theorem forall₂_functional {α β : Type} {R : α → β → Prop} (hR : ∀ a b b', R a b → R a b' → b = b')
+    {xs : List α} {bs bs' : List β} (h : List.Forall₂ R xs bs) (h' : List.Forall₂ R xs bs') : bs = bs' := by
+  induction h generalizing bs' with
+  | nil => cases h'; rfl
+  | cons hab _ ih => cases h' with | cons hab' ht' => rw [hR _ _ _ hab hab', ih ht']
+
+private theorem auxEntry_ext {x y : AuxEntryAt Hd Pl} (hk : x.key = y.key)
+    (hb : x.specializedCtorBodies = y.specializedCtorBodies) : x = y := by
+  cases x; cases y; simp_all
+
+/-- The siblings allocated at a key are determined. -/
+theorem _root_.Leap.SessionTheory.SiblingsAt.functional {ls : List RawUniv} {ci : ContainerAt Hd Pl} {absDs : List (DExpr Hd)}
+    {es es' : List (AuxEntryAt Hd Pl)} (h : SiblingsAt ls ci absDs es) (h' : SiblingsAt ls ci absDs es') :
+    es = es' := by
+  obtain ⟨_, _, hne, hall⟩ := h
+  obtain ⟨_, _, hne', hall'⟩ := h'
+  apply List.ext_getElem (hne.trans hne'.symm)
+  intro j h1 h2
+  obtain ⟨hk, hf⟩ := hall ⟨j, by omega⟩
+  obtain ⟨hk', hf'⟩ := hall' ⟨j, by omega⟩
+  refine auxEntry_ext (hk.trans hk'.symm) (forall₂_functional ?_ hf hf')
+  rintro c b b' ⟨p, q, hp, hq, rfl⟩ ⟨p', q', hp', hq', rfl⟩
+  rw [hp] at hp'; cases hp'
+  rw [hq] at hq'; cases hq'
+  rfl
+
+/-- Replacement on a tree determines the run state it ends in. -/
+theorem _root_.Leap.SessionTheory.ReplaceBodyAt.state_functional {cb : Nat} {e o o' : DExpr Hd} {σ τ τ' : RunState Hd Pl}
+    (h : ReplaceBodyAt containers primary privAt litSupport np lsB cb e σ o τ)
+    (h' : ReplaceBodyAt containers primary privAt litSupport np lsB cb e σ o' τ') : τ = τ' := by
+  induction h generalizing o' τ' with
+  | existing hh habs a hk =>
+    cases h' with
+    | existing => rfl
+    | allocate hh' habs' hfresh _ _ =>
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := ContainerHit.functional hh hh'
+      rw [habs] at habs'; cases habs'
+      exact absurd hk (hfresh _ (List.getElem_mem _))
+    | app hmiss => exact absurd ⟨_, _, _, _, hh⟩ hmiss
+    | leaf hl => obtain ⟨_, _, rfl⟩ := ContainerHit.isApp hh; simp at hl
+    | _ => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh; cases he
+  | allocate hh habs hfresh hsib _ =>
+    cases h' with
+    | existing hh' habs' a hk =>
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := ContainerHit.functional hh hh'
+      rw [habs] at habs'; cases habs'
+      exact absurd hk (hfresh _ (List.getElem_mem _))
+    | allocate hh' habs' _ hsib' _ =>
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := ContainerHit.functional hh hh'
+      rw [habs] at habs'; cases habs'
+      rw [hsib.functional hsib']
+    | app hmiss => exact absurd ⟨_, _, _, _, hh⟩ hmiss
+    | leaf hl => obtain ⟨_, _, rfl⟩ := ContainerHit.isApp hh; simp at hl
+    | _ => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh; cases he
+  | app hmiss _ _ ih1 ih2 =>
+    cases h' with
+    | existing hh' => exact absurd ⟨_, _, _, _, hh'⟩ hmiss
+    | allocate hh' => exact absurd ⟨_, _, _, _, hh'⟩ hmiss
+    | app _ h1' h2' => obtain rfl := ih1 h1'; exact ih2 h2'
+    | leaf hl => simp at hl
+  | pi _ _ ih1 ih2 =>
+    cases h' with
+    | existing hh' => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh'; cases he
+    | allocate hh' => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh'; cases he
+    | pi h1' h2' => obtain rfl := ih1 h1'; exact ih2 h2'
+    | leaf hl => simp at hl
+  | lam _ _ ih1 ih2 =>
+    cases h' with
+    | existing hh' => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh'; cases he
+    | allocate hh' => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh'; cases he
+    | lam h1' h2' => obtain rfl := ih1 h1'; exact ih2 h2'
+    | leaf hl => simp at hl
+  | letE _ _ _ ih1 ih2 ih3 =>
+    cases h' with
+    | existing hh' => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh'; cases he
+    | allocate hh' => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh'; cases he
+    | letE h1' h2' h3' => obtain rfl := ih1 h1'; obtain rfl := ih2 h2'; exact ih3 h3'
+    | leaf hl => simp at hl
+  | proj _ ih =>
+    cases h' with
+    | existing hh' => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh'; cases he
+    | allocate hh' => obtain ⟨_, _, he⟩ := ContainerHit.isApp hh'; cases he
+    | proj h1' => exact ih h1'
+    | leaf hl => simp at hl
+  | leaf hl =>
+    cases h' with
+    | existing hh' => obtain ⟨_, _, rfl⟩ := ContainerHit.isApp hh'; simp at hl
+    | allocate hh' => obtain ⟨_, _, rfl⟩ := ContainerHit.isApp hh'; simp at hl
+    | leaf => rfl
+    | _ => simp at hl
+
+/-- Replacement over constructor bodies determines the run state it ends in. -/
+theorem _root_.Leap.SessionTheory.ReplaceCtorsAt.state_functional {cs outs outs' : List (DExpr Hd)} {σ τ τ' : RunState Hd Pl}
+    (h : ReplaceCtorsAt containers primary privAt litSupport np lsB cs σ outs τ)
+    (h' : ReplaceCtorsAt containers primary privAt litSupport np lsB cs σ outs' τ') : τ = τ' := by
+  induction h generalizing outs' τ' with
+  | nil => cases h'; rfl
+  | cons hb _ ih => cases h' with | cons hb' hcs' => obtain rfl := hb.state_functional hb'; exact ih hcs'
+
+/-- The run determines its final registry. -/
+theorem _root_.Leap.SessionTheory.ReplaceQueueAt.reg_functional {reg regF regF' : List (AuxEntryAt Hd Pl)} {q outss outss' : List (List (DExpr Hd))}
+    (h : ReplaceQueueAt containers primary privAt litSupport np lsB reg q outss regF)
+    (h' : ReplaceQueueAt containers primary privAt litSupport np lsB reg q outss' regF') : regF = regF' := by
+  induction h generalizing outss' regF' with
+  | done => cases h'; rfl
+  | step hc _ ih =>
+    cases h' with
+    | step hc' hq' =>
+      have he := hc.state_functional hc'
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact ih hq'
+
+end RunFunctional
+
 /-- The separating cases of the nested level copy and of the private roles, on the discovery run
 (after the kernel's `nested_copies_instantiate_levels_as_stock_does`): each run ends with the stated
-registry, whose keys carry the copied levels.
+registry, whose keys carry the copied levels, and every run ends with exactly that registry's keys.
 1. Nonzero maximum specialization: `D.{u,v} α := PC.{max u v} α` and `T | mk : D.{1,2} T → PC.{2} T → T`.
    The copy rebuilds `max 1 2` as `2`, so `PC.{2} T` is one family: two auxiliary families.
 2. A parameter-free raw maximum beside a substituted level: `D.{u} α := PC2.{max 0 0, u} α` and
@@ -2165,23 +2310,33 @@ theorem sep_B5_nestedCopyAndPrivateRoles :
     let Tu : SessionTheory.DExpr SessionTheory.SessionHead := .const (N `T) ([.param `u])
     let run (lsB : List RawUniv) := SessionTheory.ReplaceQueueAt containers ([N `T]) SessionTheory.SessionHead.priv
       SessionTheory.sessionLitSupport 0 lsB List.nil
+    let q1 : List (List (SessionTheory.DExpr SessionTheory.SessionHead)) :=
+      [[.pi (.app (.const (N `D) ([one, two])) T) (.pi (.app (.const (N `PC) ([two])) T) T)]]
+    let q2 : List (List (SessionTheory.DExpr SessionTheory.SessionHead)) :=
+      [[.pi (.app (.const (N `D2) ([.zero])) T) (.pi (.app (.const (N `PC2) ([.max .zero .zero, .zero])) T) T)]]
+    let q3 : List (List (SessionTheory.DExpr SessionTheory.SessionHead)) :=
+      [[.pi (.app (.const (N `D1) ([.param `u])) Tu) (.pi (.app (.const (N `PC) ([.param `u])) Tu) Tu)]]
+    let q4 : List (List (SessionTheory.DExpr SessionTheory.SessionHead)) :=
+      [[.pi (.app (.const (N `W) List.nil) T) (.pi (.app (.const (N `W) List.nil) (.const (N `_aux_0) List.nil)) T)]]
     -- (1) nonzero maximum specialization:
-    (∃ outss reg, run List.nil ([[.pi (.app (.const (N `D) ([one, two])) T) (.pi (.app (.const (N `PC) ([two])) T) T)]])
-        outss reg ∧ reg.map (·.key.containerOcc) = [occD, occPC] ∧ reg.map (·.key.rawLevels) = [[one, two], [two]]) ∧
+    ((∃ outss reg, run List.nil q1 outss reg ∧
+        reg.map (·.key.containerOcc) = [occD, occPC] ∧ reg.map (·.key.rawLevels) = [[one, two], [two]]) ∧
+      ∀ outss reg, run List.nil q1 outss reg → reg.map (·.key) = [⟨occD, 0, [one, two], [T]⟩, ⟨occPC, 0, [two], [T]⟩]) ∧
     -- (2) a raw parameter-free maximum beside a substituted level:
-    (∃ outss reg, run List.nil ([[.pi (.app (.const (N `D2) ([.zero])) T)
-          (.pi (.app (.const (N `PC2) ([.max .zero .zero, .zero])) T) T)]]) outss reg ∧
+    ((∃ outss reg, run List.nil q2 outss reg ∧
         reg.map (·.key.containerOcc) = [occD2, occPC2] ∧
         reg.map (·.key.rawLevels) = [[.zero], [.max .zero .zero, .zero]]) ∧
+      ∀ outss reg, run List.nil q2 outss reg →
+        reg.map (·.key) = [⟨occD2, 0, [.zero], [T]⟩, ⟨occPC2, 0, [.max .zero .zero, .zero], [T]⟩]) ∧
     -- (3) same-name substitution under a maximum:
-    (∃ outss reg, run ([.param `u]) ([[.pi (.app (.const (N `D1) ([.param `u])) Tu)
-          (.pi (.app (.const (N `PC) ([.param `u])) Tu) Tu)]]) outss reg ∧
+    ((∃ outss reg, run ([.param `u]) q3 outss reg ∧
         reg.map (·.key.containerOcc) = [occD1, occPC] ∧ reg.map (·.key.rawLevels) = [[.param `u], [.param `u]]) ∧
+      ∀ outss reg, run ([.param `u]) q3 outss reg →
+        reg.map (·.key) = [⟨occD1, 0, [.param `u], [Tu]⟩, ⟨occPC, 0, [.param `u], [Tu]⟩]) ∧
     -- (4) a public `_aux_0` is not the private family of ordinal 0:
-    (∃ outss reg, run List.nil ([[.pi (.app (.const (N `W) List.nil) T)
-          (.pi (.app (.const (N `W) List.nil) (.const (N `_aux_0) List.nil)) T)]]) outss reg ∧
-        reg.map (·.key.containerOcc) = [occW]) := by
-  intro N occPC occD occPC2 occD2 occD1 occW one two ciPC ciD ciPC2 ciD2 ciD1 ciW containers T Tu run
+    ((∃ outss reg, run List.nil q4 outss reg ∧ reg.map (·.key.containerOcc) = [occW]) ∧
+      ∀ outss reg, run List.nil q4 outss reg → reg.map (·.key) = [⟨occW, 0, List.nil, [T]⟩]) := by
+  intro N occPC occD occPC2 occD2 occD1 occW one two ciPC ciD ciPC2 ciD2 ciD1 ciW containers T Tu run q1 q2 q3 q4
   have hit : ∀ {σ : List (SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence)} {e hd ls args ci} (d : SessionTheory.DExpr SessionTheory.SessionHead),
       e.spine = (.const hd ls, args) → containers hd = some ci → ls.length = ci.nlevels → ci.nparams ≤ args.length →
       d ∈ args.take ci.nparams →
@@ -2225,7 +2380,7 @@ theorem sep_B5_nestedCopyAndPrivateRoles :
       exact .step (.cons (.pi (.leaf trivial) (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
         ⟨1, by simp⟩ rfl)) .nil) .done⟩
     obtain ⟨outss, hrun⟩ := hrun
-    exact ⟨outss, _, hrun, rfl, rfl⟩
+    exact ⟨⟨outss, _, hrun, rfl, rfl⟩, fun _ _ h' => by rw [← SessionTheory.ReplaceQueueAt.reg_functional hrun h']; rfl⟩
   case c2 =>
     let eD2 : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
       { key := ⟨occD2, 0, [.zero], [T]⟩,
@@ -2258,7 +2413,7 @@ theorem sep_B5_nestedCopyAndPrivateRoles :
       exact .step (.cons (.pi (.leaf trivial) (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
         ⟨1, by simp⟩ rfl)) .nil) .done⟩
     obtain ⟨outss, hrun⟩ := hrun
-    exact ⟨outss, _, hrun, rfl, rfl⟩
+    exact ⟨⟨outss, _, hrun, rfl, rfl⟩, fun _ _ h' => by rw [← SessionTheory.ReplaceQueueAt.reg_functional hrun h']; rfl⟩
   case c3 =>
     let eD1 : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
       { key := ⟨occD1, 0, [.param `u], [Tu]⟩,
@@ -2289,7 +2444,7 @@ theorem sep_B5_nestedCopyAndPrivateRoles :
       exact .step (.cons (.pi (.leaf trivial) (.existing (hit Tu rfl rfl rfl (by decide) (by simp) (mT _)) rfl
         ⟨1, by simp⟩ rfl)) .nil) .done⟩
     obtain ⟨outss, hrun⟩ := hrun
-    exact ⟨outss, _, hrun, rfl, rfl⟩
+    exact ⟨⟨outss, _, hrun, rfl, rfl⟩, fun _ _ h' => by rw [← SessionTheory.ReplaceQueueAt.reg_functional hrun h']; rfl⟩
   case c4 =>
     let eW : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence :=
       { key := ⟨occW, 0, List.nil, [T]⟩, specializedCtorBodies := [.pi T (.app (.const (N `W) List.nil) T)] }
@@ -2312,7 +2467,7 @@ theorem sep_B5_nestedCopyAndPrivateRoles :
       exact .step (.cons (.pi (.leaf trivial) (.existing (hit T rfl rfl rfl (by decide) (by simp) (mT _)) rfl
         ⟨0, by simp⟩ rfl)) .nil) .done⟩
     obtain ⟨outss, hrun⟩ := hrun
-    exact ⟨outss, _, hrun, rfl⟩
+    exact ⟨⟨outss, _, hrun, rfl⟩, fun _ _ h' => by rw [← SessionTheory.ReplaceQueueAt.reg_functional hrun h']; rfl⟩
 
 /-- Minimal 1-index, 1-constructor, 1-recursive-field inductive signature used to test
 pre-conversion structural equality of middle index arguments in `OrientedRuleRhs`. -/
