@@ -95,7 +95,7 @@ private theorem search_bytes (xs : List Str) (key : Str) (fuel lo hi : Nat) :
           Str.Insts.CoreCmpOrd.cmp, bind_ok]
         cases StdModel.cmpByteList v.val key.val <;> first | rfl | apply ih
 
-private theorem spelling_position {text : Str} (member : SpellingText text) :
+theorem spelling_position {text : Str} (member : SpellingText text) :
     ∃ i : Usize, synthetic.position text = ok (some i) ∧ synthetic.SPELLINGS.val[i.val]? = some text := by
   obtain ⟨j, hj⟩ := member
   have bound : j < 25 := by
