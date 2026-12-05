@@ -306,6 +306,42 @@ theorem reader_digest_fields {r r' : parse.artifact.wire.Reader} {field : Slice 
   have count : (32#usize).val = 32 := rfl
   simp [reads, readDigest, remainingBytes, fits, hField, hRest, count, List.map_take, List.map_drop]
 
+theorem reader_dependency_fields {r middle tail : parse.artifact.wire.Reader}
+    {field : Str} {hash : Slice U8}
+    (hName : parse.artifact.wire.Reader.text r = ok (.Ok field, middle))
+    (hHash : parse.artifact.wire.Reader.bytes middle 32#usize = ok (.Ok hash, tail)) :
+    ∃ moduleName digest, Leap.EndStatement.strToUTF8? field = some moduleName ∧
+      digest.toArray = (hash.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
+      reads readDependency (remainingBytes r) (moduleName, digest) (remainingBytes tail) := by
+  obtain ⟨moduleName, hText, hReadText⟩ := reader_text_fields hName
+  obtain ⟨digest, hDigest, hReadDigest⟩ := reader_digest_fields hHash
+  refine ⟨moduleName, digest, hText, hDigest, ?_⟩
+  change readText (remainingBytes r) = some (moduleName, remainingBytes middle) at hReadText
+  change readDigest (remainingBytes middle) = some (digest, remainingBytes tail) at hReadDigest
+  simp only [reads, readDependency, Bind.bind, StateT.bind, hReadText, Option.bind_some, hReadDigest]
+  rfl
+
+theorem slice_u8_ne_false {a b : Slice U8}
+    (h : core.cmp.impls.PartialEqShared.ne (Slice.Insts.CoreCmpPartialEqSlice core.cmp.PartialEqU8)
+      a b = ok false) : a = b := by
+  simp only [core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default] at h
+  obtain ⟨answer, hAnswer, h⟩ := bind_eq_ok h
+  have yes : answer = true := by simpa using Result.ok_injective h
+  subst answer
+  have compared := core.slice.cmp.PartialEqSlice.eq_homo_spec core.cmp.PartialEqU8 a b (by
+    intro x y
+    by_cases same : x = y <;> simp [same])
+  change core.slice.cmp.PartialEqSlice.eq core.cmp.PartialEqU8 a b = ok true at hAnswer
+  rw [hAnswer] at compared
+  exact ((WP.spec_ok true).mp compared).mp rfl
+
+theorem str_ne_false {a b : Str}
+    (h : core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr a b = ok false) :
+    a = b := by
+  by_contra different
+  simp [core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default,
+    Str.Insts.CoreCmpPartialEqStr.eq, different] at h
+
 theorem reader_row_fields {r r' : parse.artifact.wire.Reader} {v : parse.artifact.wire.Row}
     (h : parse.artifact.wire.Reader.row r = ok (.Ok v, r')) :
     reads readRawRow (remainingBytes r) (v.slot.val, v.index.val) (remainingBytes r') := by
