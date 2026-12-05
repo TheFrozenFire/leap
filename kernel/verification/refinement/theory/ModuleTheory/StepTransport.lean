@@ -190,4 +190,23 @@ theorem const_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat} {Ws�
       rw [← hrc]
       exact hmapped
 
+/-- X2 for a flagged step: the receiver keeps its world. -/
+theorem flagged_transported {Ws₀ Ws₁ Wt₀ : TWorld} {φ : Placement → Placement} (m : WMor Ws₀ Wt₀ φ)
+    (wf : EnvWF Wt₀.E) (src : StepFlagged Ws₀ Ws₁)
+    {exts : Ws₀.E.as ⟶ Ws₁.E.as} {addeds : List (Placement × RoleCoord (ζ := Ws₁.ζ))}
+    (hb : BindingsExtendT Ws₀ Ws₁ exts addeds)
+    (reflect : ∀ {ι} (η : Head Ws₀.ζ (.inductive ι)) d₁, Ws₁.indDecor (η.map exts.sigs) = some d₁ →
+      ∃ d₀, Ws₀.indDecor η = some d₀ ∧ d₁ = d₀.map exts) :
+    ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧ StepFlagged Wt₀ Wt₁ := by
+  obtain ⟨hζ, hE, ext, -, hb'⟩ := src
+  have same := bindings_members hb hb'
+  have empty : addeds = [] := List.eq_nil_iff_forall_not_mem.mpr fun p hp => by
+    have := (same p).mp hp
+    cases this
+  subst empty
+  obtain ⟨hW, hext⟩ := refl_normal hζ hE hb reflect
+  subst hW
+  rw [show exts = Env.Prefix.refl from eq_of_heq hext]
+  exact ⟨Wt₀, ⟨.refl, m, ext_empty m⟩, wf, rfl, HEq.rfl, .refl, HEq.rfl, bindingsExtend_refl Wt₀⟩
+
 end Leap.ModuleTheory
