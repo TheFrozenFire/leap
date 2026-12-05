@@ -102,6 +102,26 @@ def OriginEmbedding (index : H → Nat) (O : Origins H) (s t : ModuleCut H)
     (φ : Placement → Placement) : Prop :=
   ∀ o ∈ (s.rows index).map (·.occ), φ o ∈ (t.rows index).map (·.occ) ∧ O.org (φ o) = O.org o
 
+theorem OriginEmbedding.of_origins (index : H → Nat) {O : Origins H} {s t : ModuleCut H}
+    (covered : ∀ o ∈ (s.rows index).map (·.occ),
+      ∃ o' ∈ (t.rows index).map (·.occ), O.org o' = O.org o) :
+    ∃ φ, OriginEmbedding index O s t φ := by
+  classical
+  let φ (o : Placement) := if ho : o ∈ (s.rows index).map (·.occ) then
+    Classical.choose (covered o ho) else o
+  refine ⟨φ, ?_⟩
+  intro o ho
+  simpa only [φ, dite_eq_left ho] using Classical.choose_spec (covered o ho)
+
+theorem OriginEmbedding.comp (index : H → Nat) {O : Origins H} {s t u : ModuleCut H}
+    {φ ψ : Placement → Placement}
+    (g : OriginEmbedding index O t u ψ) (f : OriginEmbedding index O s t φ) :
+    OriginEmbedding index O s u (ψ ∘ φ) := by
+  intro o ho
+  obtain ⟨ht, htOrg⟩ := f o ho
+  obtain ⟨hu, huOrg⟩ := g (φ o) ht
+  exact ⟨hu, huOrg.trans htOrg⟩
+
 theorem OriginEmbedding.unique (index : H → Nat) {O : Origins H} {s t : ModuleCut H}
     (ht : OrgInj index O t) {φ ψ : Placement → Placement}
     (hφ : OriginEmbedding index O s t φ) (hψ : OriginEmbedding index O s t ψ) :

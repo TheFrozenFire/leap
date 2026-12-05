@@ -1,6 +1,7 @@
 module
 
-public import SessionTheory.Interface
+public import SessionTheory.Ledger
+public import SessionTheory.Prefixes
 public import ModuleTheory.HeadTransport
 public import ModuleTheory.ReplayDelta
 
@@ -112,6 +113,52 @@ theorem wmor_unique {Ws Wt : TWorld} {φ : Placement → Placement} (m m' : WMor
       rw [RolesBound, ite_eq_right h] at hRoles
       obtain ⟨_, h⟩ := hRoles.2.1 ⟨0, formers η h⟩
       exact eq_of_heq (RoleCoord.ind.inj (mapped h)).2.1
+
+/-- A prefix carries the earlier world when decorations also reflect along the prefix. -/
+def WMor.ofPrefix {W₀ W₁ : TWorld} {ext : W₀.E.as ⟶ W₁.E.as}
+    {added : List (Placement × RoleCoord (ζ := W₁.ζ))}
+    (hExtend : BindingsExtendT W₀ W₁ ext added)
+    (reflect : ∀ {ι} (η : Head W₀.ζ (.inductive ι)) d₁,
+      W₁.indDecor (η.map ext.sigs) = some d₁ →
+        ∃ d₀, W₀.indDecor η = some d₀ ∧ d₁ = d₀.map ext) :
+    WMor W₀ W₁ id where
+  ρ := ext.sigs.toHeadRen
+  env := EnvMap.ofPrefix ext
+  inj := HeadRen.Injective.ofPrefix ext.sigs
+  seed := by
+    change ((Head.here : Head punitSigs (.inductive PUnit.sig)).map W₀.pre.sigs).map ext.sigs =
+      (Head.here : Head punitSigs (.inductive PUnit.sig)).map W₁.pre.sigs
+    apply eq_of_heq (headPositionInj ?_).2
+    rw [head_position_map, head_position_map, head_position_map]
+  coord o rc h := by
+    simpa only [id_eq, roleCoordMapHead_prefix] using hExtend.2.2.2.1 o rc h
+  decor η := by
+    change W₁.indDecor (η.map ext.sigs) = _
+    cases hd : W₀.indDecor η with
+    | some d =>
+      change W₁.indDecor (η.map ext.sigs) = some (indBlockDecorMapHead ext.sigs.toHeadRen d)
+      rw [indBlockDecorMapHead_prefix ext d]
+      exact hExtend.2.2.2.2.2.2 η d hd
+    | none =>
+      cases ht : W₁.indDecor (η.map ext.sigs) with
+      | none => rfl
+      | some d =>
+        obtain ⟨_, h, _⟩ := reflect η d ht
+        rw [hd] at h
+        cases h
+
+/-- At a fixed prefix, the coordinates determine the set of newly bound pairs. -/
+theorem bindingsExtend_mem_iff {W₀ W₁ : TWorld} {ext : W₀.E.as ⟶ W₁.E.as}
+    {added : List (Placement × RoleCoord (ζ := W₁.ζ))}
+    (hExtend : BindingsExtendT W₀ W₁ ext added) {o : Placement} {rc : RoleCoord (ζ := W₁.ζ)} :
+    (o, rc) ∈ added ↔ W₀.coord o = none ∧ W₁.coord o = some rc := by
+  constructor
+  · exact hExtend.2.2.2.2.2.1 (o, rc)
+  · rintro ⟨old, new⟩
+    rcases hExtend.2.2.2.2.1 o rc new with ⟨_, prior, _⟩ | fresh
+    · rw [old] at prior
+      cases prior
+    · exact fresh
 
 def ExtAt {Ws₀ Ws₁ Wt₀ : TWorld} {φ : Placement → Placement} (m : WMor Ws₀ Wt₀ φ)
     (exts : Ws₀.E.as ⟶ Ws₁.E.as) (added : List (Placement × RoleCoord (ζ := Ws₁.ζ)))

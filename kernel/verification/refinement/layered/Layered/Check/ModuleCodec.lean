@@ -124,6 +124,79 @@ theorem reader_u32_fields {r r' : parse.artifact.wire.Reader} {word : U32}
     unfold reads readU32
     simp [hTake, items, word_value, Array.make_val]
 
+theorem reader_byte_fields {r r' : parse.artifact.wire.Reader} {byte : U8}
+    (h : parse.artifact.wire.Reader.byte r = ok (.Ok byte, r')) :
+    reads readByte (remainingBytes r) (UInt8.ofNat byte.val) (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.byte at h
+  obtain ⟨⟨result, tail⟩, hBytes, h⟩ := bind_eq_ok h
+  cases result with
+  | Err _ => cases Result.ok_injective h
+  | Ok field =>
+    obtain ⟨first, hFirst, h⟩ := bind_eq_ok h
+    obtain ⟨hByte, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases core.result.Result.Ok.inj hByte
+    obtain ⟨_, hField, hRest⟩ := bytes_split hBytes
+    have hHead : field.val = [byte] := by
+      have hLen : field.val.length ≤ 1 := by
+        rw [hField, List.length_take]
+        exact Nat.min_le_left _ _
+      have hFirstAndRest := slice_drop_head hFirst
+      change field.val = byte :: field.val.drop 1 at hFirstAndRest
+      simpa only [List.drop_eq_nil_of_le hLen] using hFirstAndRest
+    change field.val = r.remaining.val.take 1 at hField
+    change tail.remaining.val = r.remaining.val.drop 1 at hRest
+    have hAll := List.take_append_drop 1 r.remaining.val
+    rw [← hField, ← hRest] at hAll
+    change readByte (List.map (fun b : U8 => UInt8.ofNat b.val) r.remaining.val) = _
+    rw [← hAll, hHead]
+    rfl
+
+theorem reader_count_fields {r r' : parse.artifact.wire.Reader} {width count : Usize}
+    (positive : 0 < width.val)
+    (h : parse.artifact.wire.Reader.count r width = ok (.Ok count, r')) :
+    reads (readCount width.val) (remainingBytes r) count.val (remainingBytes r') := by
+  unfold parse.artifact.wire.Reader.count at h
+  obtain ⟨⟨result, tail⟩, hWord, h⟩ := bind_eq_ok h
+  cases result with
+  | Err _ => cases Result.ok_injective h
+  | Ok word =>
+    simp only [lift, bind_ok] at h
+    obtain ⟨limit, hLimit, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+    · rename_i hBound
+      obtain ⟨hCount, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have hCast := core.result.Result.Ok.inj hCount
+      have hVal : count.val = word.val := by rw [← hCast]; scalar_tac
+      obtain ⟨quotient, hQuotient, hQuotientVal⟩ :=
+        UScalar.div_spec (Slice.len tail.remaining) (y := width) (by scalar_tac)
+      have hLimitVal : limit.val = tail.remaining.val.length / width.val := by
+        cases Result.ok_injective (hQuotient.symm.trans hLimit)
+        simpa only [Slice.len_val] using hQuotientVal
+      rw [hCast] at hBound
+      have bound : word.val ≤ (remainingBytes tail).length / width.val := by
+        rw [← hVal, remainingBytes, List.length_map, ← hLimitVal]
+        exact Nat.le_of_not_gt (fun h => hBound (show limit < count from h))
+      have hRead := reader_u32_fields hWord
+      change readU32 (remainingBytes r) = some (word.val, remainingBytes tail) at hRead
+      simp [reads, readCount, hRead, positive, bound, hVal]
+
+theorem reader_end_fields {r : parse.artifact.wire.Reader}
+    (h : parse.artifact.wire.Reader.end r = ok (.Ok ())) :
+    remainingBytes r = [] := by
+  unfold parse.artifact.wire.Reader.end at h
+  obtain ⟨empty, hEmpty, h⟩ := bind_eq_ok h
+  cases empty with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+  | true =>
+    have hLength : r.remaining.val.length = 0 := by
+      simpa [core.slice.Slice.is_empty, Slice.len] using hEmpty
+    simp [remainingBytes, List.length_eq_zero_iff.mp hLength]
+
 theorem reader_row_fields {r r' : parse.artifact.wire.Reader} {v : parse.artifact.wire.Row}
     (h : parse.artifact.wire.Reader.row r = ok (.Ok v, r')) :
     reads readRawRow (remainingBytes r) (v.slot.val, v.index.val) (remainingBytes r') := by
