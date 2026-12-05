@@ -24,7 +24,8 @@
 # one whose worktree cannot be checked out at exactly that commit with `checkout-failed`, and the run itself checks that
 # the VM's tree is at it (exit 97 otherwise). A tip leaves the queue only once its verdict is recorded (drain).
 # Each tip's end is an event in the audit owner's thread (remote/kernel-audit/owner, a T3 thread id), and a failure
-# also in the infra thread's (remote/kernel-audit/infra), which routes it to the worker whose commit caused it.
+# also in the infra thread's (remote/kernel-audit/infra), which routes it to the worker whose commit caused it, unless
+# its failing Lake targets are those of the last failed audit before it (failing_targets): already routed.
 # OUT's build outputs (OUT/build) go after 7 days, but the last 10 tips' (prune, in drain).
 set -uo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
@@ -97,13 +98,24 @@ index() {
     > "$results/index.tsv.tmp" && mv "$results/index.tsv.tmp" "$results/index.tsv"
 }
 
+# failing_targets SHA: the Lake targets SHA's audit build logged failures for (build/lake.log's list), sorted.
+failing_targets() {
+  awk '/^Some required targets logged failures:/ {f = 1; next} f && /^- / {print $2; next} {f = 0}' \
+    "$results/$1/build/lake.log" 2> /dev/null | sort
+}
+
 record() {
   local sha=$1 exit=$2 json
   index "$sha" "$exit" || return 1
   json=$(cat "$results/$sha/meta.json") || return 1
   ln -sfn "$sha" "$results/latest"
   event "$(cat "$A/owner")" "kernel-audit-${sha:0:12}" "$json"
-  [ "$exit" = 0 ] || [ "$exit" = no-runner ] || event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
+  local last targets
+  last=$(awk -F'\t' -v sha="$sha" '$1 != sha && $3 == "1" {p = $1} END {print p}' "$results/index.tsv")
+  targets=$(failing_targets "$sha")
+  [ "$exit" = 0 ] || [ "$exit" = no-runner ] ||
+    { [ "$exit" = 1 ] && [ -n "$targets" ] && [ -n "$last" ] && [ "$targets" = "$(failing_targets "$last")" ]; } ||
+    event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
 }
 
 # rediff PREV OUT SHA: OUT's contracts.diff and premises.diff against PREV's inventories (none for an empty PREV), as
