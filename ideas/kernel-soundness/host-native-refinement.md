@@ -2,7 +2,7 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-05 — These signatures cover the host execution graph and the session worker amendment, extraction and executable inventories, checkpoint identity, delivered worker outcomes, native arithmetic and its verifier frame, and the two returning witnesses. The reference extraction is Rust `574a24aeff` at proof image `c3abae55a7`. The mutable cancellation poll and its regenerated image supply the implementation pin for the affected equations. The operational interpreter and its two adequacy theorems follow the consuming equations and witnesses.
+2026-12-05 — These signatures cover the host execution graph and the session worker amendment, extraction and executable inventories, checkpoint identity, delivered worker outcomes, native arithmetic and its verifier frame, and the two returning witnesses. The reference extraction is Rust `574a24aeff` at proof image `c3abae55a7`. The mutable cancellation poll is at Rust `1d988be105` (`CancelToken::poll`, `limits.rs:45`, called once, by `Budget::beat` at `:116`), and the image regenerated at that revision supplies the affected equations. The operational interpreter and its two adequacy theorems follow the consuming equations and witnesses.
 
 2026-12-05 — The engine invariant of the verifier (V1) takes the known record of its context and `KnownResolutions` as premises, as the signed telescopes of `NativeMatch.run` and `VerifierFrame` supply them.
 

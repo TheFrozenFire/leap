@@ -2,7 +2,7 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-05 — These signatures cover the host execution graph and the session worker amendment, extraction and executable inventories, checkpoint identity, delivered worker outcomes, native arithmetic and its verifier frame, and the two returning witnesses. The reference extraction is Rust `574a24aeff` at proof image `c3abae55a7`. The mutable cancellation poll and its regenerated image supply the implementation pin for the affected equations. The operational interpreter and its two adequacy theorems follow the consuming equations and witnesses.
+2026-12-05 — These signatures cover the host execution graph and the session worker amendment, extraction and executable inventories, checkpoint identity, delivered worker outcomes, native arithmetic and its verifier frame, and the two returning witnesses. The reference extraction is Rust `574a24aeff` at proof image `c3abae55a7`. The mutable cancellation poll is at Rust `1d988be105` (`CancelToken::poll`, `limits.rs:45`, called once, by `Budget::beat` at `:116`), and the image regenerated at that revision supplies the affected equations. The operational interpreter and its two adequacy theorems follow the consuming equations and witnesses.
 
 Use the [host interface](host-interface.md) with the Rust bodies at `574a24aeff`. The construction below supplies host and extraction inputs to the signed [session refinement](session-refinement.md) and [module refinement](module-refinement.md). The [native refinement](host-native-refinement.md) supplies the verifier frame and concrete transcripts. Give each deployed instance its own generated-image and executable stamps. References to a private intermediate image identify a proof to transport, with its source and target definitions compared before reuse.
 
@@ -62,7 +62,7 @@ Each primitive gets an entry in the deployed correspondence record indexed by ex
 
 | Field in Statement.lean | Lean construction at this stamp |
 | --- | --- |
-| `kernelImage` | Instantiate the declared concrete build using the exact stamp equality of Calls.lean. Repeat this equality after the mutable-poll extraction. |
+| `kernelImage` | Instantiate the declared concrete build using the exact stamp equality of Calls.lean. Repeat this equality at the image of Rust `1d988be105`, which has the mutable poll. |
 | `nonZeroUsizeLaws` | In `KernelModel/StdExtra.lean`, unfold MIN and NonZero.get, case on the only usize constructor and use its positive subtype field. Package both projections in the instance. |
 | `hashMapLaws` | `Models/Host.lean` supplies `hashMap_{default,get,insert,remove,contains_key}_spec`, `eqSpec_of_partialEq` and the borrowed lookup theorem. Instantiate the lawful comparator, specialize the blanket borrow, then apply FiniteMap.lookup/put/erase equations of `KernelModel/Collections.lean`. Reduce clear to empty entries and transport its size proof. Assemble the field with the stated total hasher hypothesis. |
 | `hashSetLaws` | Use `hashSet_{default,insert,remove,contains}_spec` and the same finite-map lookup equations for its unit payload. Recover the changed bit by the membership at entry. |
@@ -120,7 +120,7 @@ The table below is indexed by the exact declarations of `generated/Kernel/FunsEx
 | `core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.get_unchecked` | yes | StdExtra: UTF-8 byte-range projection with caller-proved bounds and boundaries. For a mutable borrow also prove slice writeback. |
 | `parse.checkers.Handle.wait` | yes | Wait core on the unique receive endpoint and matching delivery. |
 | `alloc.fmt.format` | yes | StdExtra: interpret the concrete formatter/ToString dictionaries, recursive arguments, buffer writes and failure against their Rust format. |
-| `limits.CancelToken.is_cancelled` | yes | Replace by mutable poll at the new pin; per-attempt poll stream, stable location, actual atomic history. |
+| `limits.CancelToken.is_cancelled` | yes | At Rust `1d988be105` the linked `limits.CancelToken.poll : CancelToken → Result (Bool × CancelToken)` stands in its place, called once, by `Budget.beat`, which stores the returned token on every branch; per-attempt poll stream, stable location, actual atomic history. |
 | `limits.CancelToken.never` | yes | Linked PollToken.never and poll_never. |
 | `core.ops.range.RangeFromUsize.Insts.CoreSliceIndexSliceIndexStrStr.get_unchecked_mut` | yes | StdExtra: UTF-8 byte-range projection with caller-proved bounds and boundaries. For a mutable borrow also prove slice writeback. |
 | `core.ops.range.RangeFromUsize.Insts.CoreSliceIndexSliceIndexStrStr.get_unchecked` | yes | StdExtra: UTF-8 byte-range projection with caller-proved bounds and boundaries. For a mutable borrow also prove slice writeback. |
