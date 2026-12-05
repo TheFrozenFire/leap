@@ -8,6 +8,13 @@ const EPOCH_MASK: usize = (1 << SCOPE_BITS) - 1;
 pub(super) const FROZEN: usize = 1 << 63;
 const BOOTSTRAP_CONTEXT: usize = ESCAPED_CONTEXT - 1;
 
+/// A kept query's answer ([`Scopes::keep_query`]): a word, or a Lean object it holds.
+#[derive(Clone)]
+pub(super) enum Kept {
+    Word(u64),
+    Object(State),
+}
+
 #[derive(Default)]
 pub(super) struct Scopes {
     contexts: Vec<Weak<Context>>,
@@ -33,7 +40,7 @@ pub(super) struct Scopes {
     /// Answers of the read-only extension queries in frozen contexts (`env::kept_query`), by context, environment
     /// epoch, frozen extension versions, exporting view, query, extension, name and the query's other input: the
     /// answer, and whether it is a Lean object (retained).
-    queries: FxHashMap<QueryKey, (u64, bool)>,
+    queries: FxHashMap<QueryKey, Kept>,
 }
 
 pub(super) type QueryKey = (usize, usize, usize, usize, bool, u8, usize, u32, u64);
@@ -366,11 +373,7 @@ impl Scopes {
             let any_expired = !expired.is_empty();
             for &id in &expired {
                 self.lookups.retain(|k, _| k.0 != id);
-                self.queries.retain(|k, &mut (v, object)| {
-                    if k.0 != id { return true; }
-                    if object { dec(v as O); }
-                    false
-                });
+                self.queries.retain(|k, _| k.0 != id);
             }
             for id in expired {
                 debug_assert_eq!(self.contexts[id - 1].strong_count(), 0);
@@ -395,14 +398,12 @@ impl Scopes {
         self.lookups.insert(key, value);
     }
     /// The answer of a query `kept_query` answered in a frozen context, if it did (an object borrowed).
-    pub(super) fn query(&self, key: QueryKey) -> Option<u64> {
-        self.queries.get(&key).map(|&(v, _)| v)
+    pub(super) fn query(&self, key: QueryKey) -> Option<Kept> {
+        self.queries.get(&key).cloned()
     }
-    /// Keep a frozen context's query answer (`value` retained when it is a Lean object).
-    pub(super) fn keep_query(&mut self, key: QueryKey, value: u64, object: bool) {
-        let object = object && !is_scalar(value as O);
-        if object { inc(value as O); }
-        if let Some((old, true)) = self.queries.insert(key, (value, object)) { dec(old as O); }
+    /// Keep a frozen context's query answer.
+    pub(super) fn keep_query(&mut self, key: QueryKey, answer: Kept) {
+        self.queries.insert(key, answer);
     }
     pub(super) fn root(&self, id: usize) -> Root {
         Root { id, context: Some(self.context(id)), retired: self.retired.clone() }

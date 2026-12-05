@@ -3,8 +3,9 @@ use super::*;
 
 struct Index {
     /// Held so that its address stays the cache's key.
-    _array: State,
-    names: FxHashMap<NameKey, O>,
+    array: State,
+    /// Each name's entry, by its position in the array.
+    names: FxHashMap<NameKey, usize>,
 }
 
 /// Imported entry arrays are immutable. Retaining them also makes their addresses stable cache keys.
@@ -12,86 +13,87 @@ struct Index {
 pub(super) struct Entries(FxHashMap<(usize, bool), Index>);
 
 impl Entries {
-    fn find(&mut self, array: Ref<'_>, name: O, signature: bool) -> Option<O> {
+    fn find(&mut self, array: Ref<'_>, name: Ref<'_>, signature: bool) -> Option<Obj> {
         if array.array_size() == 0 { return None; }
         let index = self.0.entry((array.addr(), signature)).or_insert_with(|| {
             let mut names = FxHashMap::default();
             for i in 0..array.array_size() {
                 let entry = array.array_get(i);
                 let sig = if signature { entry } else { entry.field(0) };
-                names.insert(NameKey::of(sig.field(0)), entry.raw());
+                names.insert(NameKey::of(sig.field(0)), i);
             }
-            Index { _array: State::of(array), names }
+            Index { array: State::of(array), names }
         });
-        index.names.get(&NameKey(name)).copied()
+        let &i = index.names.get(&NameKey::of(name))?;
+        Some(index.array.ref_handle().array_get(i).to_owned())
     }
 }
 
-fn module_entry<C: Core>(rt: &mut Rt<H<C>>, state: O, module: usize, name: O, sig: bool) -> Option<O> {
-    let modules = unsafe { ctor_get(state, 0) };
-    if module >= unsafe { array_size(modules) } { return None; }
-    rt.host.exts.compiler_entries.find(crate::elab::lean_meta::boundary::lent(modules).array_get(module), name, sig)
+fn module_entry<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_>, module: usize, name: Ref<'_>, sig: bool) -> Option<Obj> {
+    let modules = state.field(0);
+    if module >= modules.array_size() { return None; }
+    rt.host.exts.compiler_entries.find(modules.array_get(module), name, sig)
 }
 
 fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let _meter = super::super::meters::enter(super::super::meters::Kind::Environment);
-    let original = a;
-    let a = &a[a.len() - 3..];
-    let (env, ext, name) = (a[0] as O, a[1] as O, a[2] as O);
-    if !engine_environment(crate::elab::lean_meta::boundary::lent(env)) { return rt.fallback(original); }
-    check_env(crate::elab::lean_meta::boundary::lent(env))?;
+    let n = a.len();
+    let (Some(env), Some(ext), Some(name)) = (rt.object_arg(a, n - 3), rt.object_arg(a, n - 2), rt.object_arg(a, n - 1)) else {
+        return rt.fallback(a);
+    };
+    if !engine_environment(env) { return rt.fallback(a); }
+    check_env(env)?;
     let kind = 5 + sig as u8;
-    let env_ext = unsafe { ctor_get(ext, 0) };
+    let env_ext = ext.field(0);
     // Imported entries belong to the base of the environment and are ready even when its checked
     // branch has work pending.
-    let imported_entry = |rt: &mut Rt<H<C>>| -> R<u64> {
-        if let Some(module) = lean_module_idx(rt, crate::elab::lean_meta::boundary::lent(name))? {
+    let imported_entry = |rt: &mut Rt<H<C>>| -> R<Obj> {
+        if let Some(module) = lean_module_idx(rt, name)? {
             let current = rt.elab().module;
             let found = if let Some((ir_arr, exp_arr)) = single_module_imported_entries(rt, current, env_ext, module)? {
                 ir_arr
                     .and_then(|arr| rt.host.exts.compiler_entries.find(arr, name, sig))
                     .or_else(|| exp_arr.and_then(|arr| rt.host.exts.compiler_entries.find(arr, name, sig)))
             } else {
-                let ir = ir_state(rt, current, crate::elab::lean_meta::boundary::lent(env_ext))?;
-                match module_entry(rt, ir, module, name, sig) {
+                let ir = ir_state(rt, current, env_ext)?;
+                match module_entry(rt, ir.ref_handle(), module, name, sig) {
                     Some(entry) => Some(entry),
                     None => {
-                        let exported = exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env))?)?;
-                        let imported = state(rt, crate::elab::lean_meta::boundary::lent(env_ext), exported)?;
-                        module_entry(rt, imported.0, module, name, sig)
+                        let exported = exts_version(env_exts(env)?)?;
+                        let imported = state(rt, env_ext, exported)?;
+                        module_entry(rt, imported.ref_handle(), module, name, sig)
                     }
                 }
             };
             if let Some(entry) = found {
-                inc(entry);
-                return Ok(some(entry) as u64);
+                return Ok(some_obj(entry));
             }
         }
-        Ok(bx(0) as u64)
+        Ok(Obj::scalar(0))
     };
-    let imported = kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, crate::elab::lean_meta::boundary::lent(ext), crate::elab::lean_meta::boundary::lent(name), 0, 0, true, |rt| imported_entry(rt).map(Some), imported_entry)?;
-    if !is_scalar(imported as O) { return Ok(imported); }
+    let imported: Obj = kept_query(rt, env, kind, ext, name, 0, 0, |rt| imported_entry(rt).map(Some), imported_entry)?;
+    if !imported.borrow().is_scalar() { return Ok(imported.into_raw() as u64); }
 
-    let mode = unsafe { ctor_get(env_ext, 2) };
-    if !is_scalar(mode) { return realize::with_environment(rt, crate::elab::lean_meta::boundary::lent(env), |rt| rt.fallback(original)); }
-    let sync = unbx(mode) == 0;
-    let checked = if sync { exts_version(checked_exts(rt, crate::elab::lean_meta::boundary::lent(env))?.borrow())? } else { 0 };
-    kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, crate::elab::lean_meta::boundary::lent(ext), crate::elab::lean_meta::boundary::lent(name), 1, checked, true, |_| Ok(None), |rt| {
-        let version = if sync { checked } else { exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env))?)? };
-        if !may_have_local_ext_state(rt, crate::elab::lean_meta::boundary::lent(env_ext), version)? {
-            return Ok(bx(0) as u64);
+    let mode = env_ext.field(2);
+    if !mode.is_scalar() { return realize::with_environment(rt, env, |rt| rt.fallback(a)); }
+    let sync = mode.unbox() == 0;
+    let checked = if sync { exts_version(checked_exts(rt, env)?.borrow())? } else { 0 };
+    let local: Obj = kept_query(rt, env, kind, ext, name, 1, checked, |_| Ok(None), |rt| {
+        let version = if sync { checked } else { exts_version(env_exts(env)?)? };
+        if !may_have_local_ext_state(rt, env_ext, version)? {
+            return Ok(Obj::scalar(0));
         }
-        let state = state(rt, crate::elab::lean_meta::boundary::lent(env_ext), version)?;
-        let local = unsafe { ctor_get(state.0, 1) };
-        let name = unsafe { Ref::from_raw(name) };
-        let entry = super::super::phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(local).cast() }, lean_rt::name::name_hash(name), |other| {
+        let state = state(rt, env_ext, version)?;
+        let local = state.ref_handle().field(1).downcast().map_err(Trap)?;
+        let entry = super::super::phm::phm_find::<Any, Any, _>(local, lean_rt::name::name_hash(name), |other| {
             Ok::<_, lean_rt::interp::Trap>(lean_rt::name::name_eq(name, other))
         })?;
         Ok(match entry {
-            Some((_, value)) => some(value.to_owned().into_raw()),
-            None => bx(0),
-        } as u64)
-    })
+            Some((_, value)) => some_obj(value.to_owned()),
+            None => Obj::scalar(0),
+        })
+    })?;
+    Ok(local.into_raw() as u64)
 }
 
 #[cfg(test)]
@@ -223,7 +225,8 @@ mod tests {
                 let init = super::super::super::fun(rt, &format!("Lean.Compiler.LCNF.{ext_name}"));
                 let ext = rt.call(init, &[]).unwrap() as O;
                 let envext = unsafe { ctor_get(ext, 0) };
-                let ir = { let module = rt.elab().module; ir_state(rt, module, crate::elab::lean_meta::boundary::lent(envext)).unwrap() };
+                let ir_root = { let module = rt.elab().module; ir_state(rt, module, crate::elab::lean_meta::boundary::lent(envext)).unwrap() };
+                let ir = ir_root.0;
                 let exported = state(rt, crate::elab::lean_meta::boundary::lent(envext), exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
                 let mut names = Vec::new();
                 for s in [ir, exported.0] {

@@ -487,6 +487,13 @@ impl<H: Host> crate::interp::Rt<H> {
         self.fallback_given(words.as_ref()).map(result)
     }
 
+    /// [`Rt::fallback`] on `args` lent, the running function's arguments the caller keeps: a parameter its declaration
+    /// takes owned gets a reference of its own.
+    pub fn fallback_lent<A: Args, T: Param>(&mut self, args: A) -> crate::interp::R<T> {
+        let words = args.words();
+        self.fallback(words.as_ref()).map(result)
+    }
+
     /// The closure `f` applied to `args`, all given.
     pub fn apply_obj<T: Param>(&mut self, f: Obj, args: impl IntoIterator<Item = Obj>) -> crate::interp::R<T> {
         let args: smallvec::SmallVec<[O; 4]> = args.into_iter().map(Obj::into_raw).collect();
