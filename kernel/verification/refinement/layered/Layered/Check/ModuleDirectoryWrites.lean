@@ -285,7 +285,7 @@ theorem write_block_members {input : parse.Input} {names : Slice U32}
     cases Result.ok_injective returned
     exact ⟨header, earlier, empty, by simpa only [memberWritesResult, show (0#usize).val = 0 from rfl, List.drop_zero] using members⟩
 
-private theorem writer_flag_bytes {before after : parse.artifact.wire.Writer} {flag : Bool}
+theorem writer_flag_bytes {before after : parse.artifact.wire.Writer} {flag : Bool}
     (written : before.flag flag = ok after) :
     writerBytes after = writerBytes before ++ [if flag then 1 else 0] := by
   cases flag

@@ -299,4 +299,49 @@ theorem packed_decl_of_row {out : storage.packed.MappedArtifactRows} {i : Usize}
     · rename_i invalid
       exact (invalid ((congrArg List.length digestAt).trans digest.property)).elim
 
+private theorem displays_at {input : parse.Input} {keys displays : List U32}
+    (ordered : List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = ok display)
+      keys displays)
+    {i : Nat} {key : U32} (keyAt : keys[i]? = some key) :
+    ∃ display, displays[i]? = some display ∧ parse.views.Input.committed_display_name input key = ok display := by
+  induction ordered generalizing i with
+  | nil => simp at keyAt
+  | cons displayAt _ ih =>
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at keyAt
+      cases keyAt
+      exact ⟨_, rfl, displayAt⟩
+    | succ i => exact ih keyAt
+
+/-- The entry packed for publication retains the same key and supplied member
+address at each flattened declaration index. Its display comes from the
+committed input at that key. -/
+theorem RegistryBinds.packed_member_at {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {hash : Array U8 32#usize} {imports : parse.artifact.ResolvedImports} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (binds : RegistryBinds before after cp arg tag hash imports rows addresses)
+    {index : Usize} {key : U32} {address : Array U8 32#usize × U32}
+    (keyAt : rows.declarations.val[index.val]? = some key)
+    (addressAt : addresses.val[index.val]? = some address) :
+    binds.packed.get .Declarations index = ok (some key) ∧
+    binds.packed.address index = ok (some address) ∧
+    ∃ display, parse.views.Input.committed_display_name before key = ok display ∧
+      ∃ raw, binds.packed.row binds.packed.declarations 44 index = ok (some raw) ∧
+        readWord (raw.drop 4) = display := by
+  obtain ⟨displays, _, _, _, ordered, _, _, _, packed⟩ := installed_rows_pack binds.pack
+  obtain ⟨display, displayAt, committed⟩ := displays_at ordered keyAt
+  have entryAt : ((rows.declarations.val.zip displays.val).zip addresses.val)[index.val]? =
+      some ((key, display), address) :=
+    List.getElem?_zip_eq_some.mpr ⟨List.getElem?_zip_eq_some.mpr ⟨keyAt, displayAt⟩, addressAt⟩
+  obtain ⟨bound, entry⟩ := List.getElem?_eq_some_iff.mp entryAt
+  have read := (packed_rows packed).2.2.2.2.2.2 index (by
+    simpa only [alloc.vec.Vec.deref, Slice.from_val] using bound)
+  have read : binds.packed.row binds.packed.declarations 44 index =
+      ok (some (packedDeclaration ((key, display), address))) := by
+    simpa only [alloc.vec.Vec.deref, Slice.from_val, entry] using read
+  have recovered := packed_decl_of_row read
+  exact ⟨recovered.1, recovered.2.1, display, committed, _, read, recovered.2.2⟩
+
 end Layered.Check.ModuleCodec

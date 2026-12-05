@@ -240,6 +240,37 @@ theorem BlockAddressOrder.length_eq {blocks : List (alloc.vec.Vec U32)} {written
   | nil => rfl
   | cons size _ _ ih => simp only [List.length_append, List.flatMap_cons, size, ih]
 
+/-- The writer's flattened declaration index identifies its source block and
+member, together with the corresponding supplied address. -/
+theorem BlockAddressOrder.member_at {blocks : List (alloc.vec.Vec U32)} {written : List BlockAddress}
+    (order : BlockAddressOrder blocks written) {i : Nat} {key : U32}
+    (keyAt : (blocks.flatMap (fun block => block.val))[i]? = some key) :
+    ∃ (blockIndex memberIndex : Nat) (members : alloc.vec.Vec U32) (address : BlockAddress),
+      blocks[blockIndex]? = some members ∧ members.val[memberIndex]? = some key ∧
+      i = ((blocks.take blockIndex).map (fun b => b.val.length)).sum + memberIndex ∧
+      written[i]? = some address ∧ address.2.val = memberIndex := by
+  induction order generalizing i with
+  | nil => simp at keyAt
+  | @cons block blocks digest members tail count ordinals rest ih =>
+    simp only [List.flatMap_cons] at keyAt
+    by_cases inBlock : i < block.val.length
+    · rw [List.getElem?_append_left inBlock] at keyAt
+      have inside : i < members.length := count.symm ▸ inBlock
+      let address := members[i]
+      have hit : members[i]? = some address := List.getElem?_eq_getElem inside
+      obtain ⟨_, ordinal⟩ := ordinals i address hit
+      refine ⟨0, i, block, address, rfl, keyAt, by simp, ?_, by simpa using ordinal⟩
+      rwa [List.getElem?_append_left inside]
+    · have passed : block.val.length ≤ i := Nat.le_of_not_gt inBlock
+      rw [List.getElem?_append_right passed] at keyAt
+      obtain ⟨blockIndex, memberIndex, memberRows, address, foundBlock, foundMember, flat, foundAddress, ordinal⟩ :=
+        ih keyAt
+      refine ⟨blockIndex + 1, memberIndex, memberRows, address, foundBlock, foundMember, ?_, ?_, ordinal⟩
+      · simp only [List.take_succ_cons, List.map_cons, List.sum_cons]
+        omega
+      · rw [List.getElem?_append_right (by omega), count]
+        exact foundAddress
+
 theorem BlockWrites.address_order {H : Type} {inst : parse.artifact.SectionHasher H}
     {input : parse.Input} {module : parse.artifact.Module} {hasher : H}
     {encoder final : parse.artifact.arena.Encoder} {directory payload outputDirectory outputPayload}
@@ -585,6 +616,19 @@ theorem WriterBinds.section_assembly {H : Type} {inst : parse.artifact.SectionHa
     simp only [alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append] at final
     simpa only [final, alloc.vec.Vec.deref, Slice.from_val] using addressOrder
   exact ⟨by simpa only [alloc.vec.Vec.deref, Slice.from_val] using rowOrder, order, assembly⟩
+
+theorem WriterBinds.member_at {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    {i : Nat} {key : U32} (keyAt : call.rows.declarations.val[i]? = some key) :
+    ∃ (blockIndex memberIndex : Nat) (members : alloc.vec.Vec U32) (address : BlockAddress),
+      call.blocks.val[blockIndex]? = some members ∧ members.val[memberIndex]? = some key ∧
+      i = ((call.blocks.val.take blockIndex).map (fun b => b.val.length)).sum + memberIndex ∧
+      call.addresses.val[i]? = some address ∧ address.2.val = memberIndex := by
+  obtain ⟨keys, order, _⟩ := call.section_assembly
+  rw [keys] at keyAt
+  exact order.member_at keyAt
 
 /-- The declaration directory uses precisely the submitted member handles. -/
 theorem encode_declaration_order {H : Type} {inst : parse.artifact.SectionHasher H}
