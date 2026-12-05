@@ -13,3 +13,4 @@ public import ImageTheory.OtherNodes
 public import ImageTheory.Seeds
 public import ImageTheory.Thaw
 public import ImageTheory.Virtual
+public import ImageTheory.VirtualStep

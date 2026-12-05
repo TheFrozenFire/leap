@@ -87,40 +87,58 @@ theorem _root_.Leap.ModuleTheory.ModuleCut.IsPrefix.of_push {a t : ModuleCut Nat
   | refl => exact .push x (.refl a)
   | push y _ ih => exact .push y ih
 
-/-- B1, the chain: from an invariant diagram holding the source presentation `σ`, given for every
-push of the chain (a prefix of `σ` and of the virtual cut `v`), at every invariant diagram extending
-the starting one that holds the source push and the virtual predecessor, the extension by the next
-virtual item, the diagram extends with the invariant along the whole virtual chain. -/
+/-- The identification of items by their origins that coherence reads beside the invariant: an item
+of the diagram whose row shares an origin with a row of a home item in the diagram has that home's
+origin record. -/
+def SameOrigin (D : TDiagramM) (O : Origins Nat) : Prop :=
+  ∀ (a : ModuleCut Nat) (x : ModuleItem Nat), D.inDom (a.push x) → ∀ κ, D.inDom (O.home₁ κ) →
+    ∀ r ∈ x.rows id, ∀ r' ∈ (O.homeItem κ).rows id, O.org r.occ = O.org r'.occ → O.orgRec x = κ
+
+/-- A fresh cut adds no item and no home. -/
+theorem sameOrigin_extend_fresh {D : TDiagramM} {O : Origins Nat} (so : SameOrigin D O) (e : Nat) :
+    SameOrigin (D.extend (.fresh e) freshT (closes_fresh D e)) O := by
+  intro a x ha κ hκ
+  have ha' : D.inDom (a.push x) := ha.resolve_right nofun
+  have hκ' : D.inDom (O.home₁ κ) := hκ.resolve_right (by unfold Origins.home₁; exact nofun)
+  exact so a x ha' κ hκ'
+
+/-- B1, the chain: from an invariant diagram with its origin identification holding the source
+presentation `σ`, given for every push of the chain (a prefix of `σ` and of the virtual cut `v`), at
+every such diagram extending the starting one that holds the source push and the virtual
+predecessor, the extension by the next virtual item keeping both, the diagram extends with the
+invariant and the origin identification along the whole virtual chain. -/
 theorem virtual_extends {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
     (mono : ∀ D, BaseMono Base D) {enc : Cells Nat → Cells Nat} {place : Placement → Placement}
     {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) {D₀ : TDiagramM}
-    (inv₀ : Inv fullInd C O Base D₀) (hσ : D₀.inDom σ)
+    (inv₀ : Inv fullInd C O Base D₀) (so₀ : SameOrigin D₀ O) (hσ : D₀.inDom σ)
     (step : ∀ (D : TDiagramM) (σ₀ v₀ : ModuleCut Nat) (x y : ModuleItem Nat),
       VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
-      (v₀.push y).IsPrefix v → D₀.Le D → Inv fullInd C O Base D → D.inDom (σ₀.push x) →
-      ∀ hv : D.inDom v₀, ¬ D.inDom (v₀.push y) →
-      ∃ W, Inv fullInd C O Base (D.extend (v₀.push y) W (TDiagramM.closes_push hv))) :
-    ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom v := by
+      (v₀.push y).IsPrefix v → D₀.Le D → Inv fullInd C O Base D → SameOrigin D O →
+      D.inDom (σ₀.push x) → ∀ hv : D.inDom v₀, ¬ D.inDom (v₀.push y) →
+      ∃ W, Inv fullInd C O Base (D.extend (v₀.push y) W (TDiagramM.closes_push hv)) ∧
+        SameOrigin (D.extend (v₀.push y) W (TDiagramM.closes_push hv)) O) :
+    ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ SameOrigin D' O ∧ D'.inDom v := by
   have next : ∀ {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat},
       VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v →
-      (∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom v₀) →
-      ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom (v₀.push y) := by
-    intro σ₀ v₀ x y hstep pσ pv ⟨D₁, le₁, inv₁, hv₁⟩
+      (∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ SameOrigin D' O ∧ D'.inDom v₀) →
+      ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ SameOrigin D' O ∧ D'.inDom (v₀.push y) := by
+    intro σ₀ v₀ x y hstep pσ pv ⟨D₁, le₁, inv₁, so₁, hv₁⟩
     by_cases hd : D₁.inDom (v₀.push y)
-    · exact ⟨D₁, le₁, inv₁, hd⟩
-    · obtain ⟨W, inv₂⟩ := step D₁ σ₀ v₀ x y hstep pσ pv le₁ inv₁
+    · exact ⟨D₁, le₁, inv₁, so₁, hd⟩
+    · obtain ⟨W, inv₂, so₂⟩ := step D₁ σ₀ v₀ x y hstep pσ pv le₁ inv₁ so₁
         (TDiagramM.Le.inDom le₁ (pσ.inDom hσ)) hv₁ hd
-      exact ⟨_, le₁.trans (D₁.extend_le _ _ _), inv₂, .inr rfl⟩
+      exact ⟨_, le₁.trans (D₁.extend_le _ _ _), inv₂, so₂, .inr rfl⟩
   have aux : ∀ {σ' v' : ModuleCut Nat}, VirtualOf id C enc place σ' v' → σ'.IsPrefix σ →
-      v'.IsPrefix v → ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom v' := by
+      v'.IsPrefix v → ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ SameOrigin D' O ∧ D'.inDom v' := by
     intro σ' v' hv'
     induction hv' with
     | root e vid =>
       intro _ _
       by_cases hd : D₀.inDom (.fresh vid)
-      · exact ⟨D₀, TDiagramM.Le.refl D₀, inv₀, hd⟩
-      · exact ⟨_, D₀.extend_le _ _ _, inv_extend_fresh inv₀ (mono D₀) hd, .inr rfl⟩
+      · exact ⟨D₀, TDiagramM.Le.refl D₀, inv₀, so₀, hd⟩
+      · exact ⟨_, D₀.extend_le _ _ _, inv_extend_fresh inv₀ (mono D₀) hd, sameOrigin_extend_fresh so₀ vid,
+          .inr rfl⟩
     | submitted hpred a b c d e ih =>
       intro pσ pv; exact next (.submitted hpred a b c d e) pσ pv (ih pσ.of_push pv.of_push)
     | placed hpred a b c d e ih =>
