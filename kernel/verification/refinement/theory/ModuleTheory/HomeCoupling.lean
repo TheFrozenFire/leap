@@ -44,6 +44,114 @@ theorem old_row {h : ModuleCut Nat} {x : ModuleItem Nat} {W : TWorld} (cat : Cat
     List.inj_on_of_nodup_map rows.1 (List.mem_append_left _ hr') hr ho
   exact same ▸ hr'
 
+/-- The submitted site and root of each installed field a safe constant or quotient row of a
+home submission reads. The row's tree at that field is the submitted one: `RecordShape` makes the
+row's type the signature's type and a definition row's value the submitted value. A block's rows
+take their installed readings from the block's own evidence. -/
+def submittedField (q : RecordView Nat) : RowReadSite Nat → Option (ReadSite Nat × Nat)
+  | .signature =>
+    match q.submitted with
+    | .axiomRow sig _ | .theoremRow sig _ | .opaqueRow sig _ _ | .quotient sig _ =>
+      some (.submittedSignature 0, sig.ty)
+    | .definition d _ => some (.submittedSignature 0, d.sig.ty)
+    | _ => none
+  | .value =>
+    match q.submitted with
+    | .definition d _ => some (.submittedValue 0, d.value)
+    | _ => none
+  | _ => none
+
+/-- An installed field of a row at home reads as its submission: the installed capture's cells
+carry the submitted tree, and every operand and spelling of that tree the submitted capture at the
+predecessor resolves, the installed capture at the extended cut resolves to the same occurrence. -/
+def InstalledAsSubmitted (C : CaptureData Nat) (h : ModuleCut Nat) (x : ModuleItem Nat) (o : Placement)
+    (submitted : ReadSite Nat) (installed : RowReadSite Nat) (root : Nat) : Prop :=
+  TreePlaced (C.capture o submitted).cells (C.capture o (.installed installed)).cells Reloc.id root ∧
+  TreeRefsPlaced _root_.id Reloc.id (capAt id C h o submitted)
+    (capAt id C (h.push x) o (.installed installed)) root
+
+/-- Premise H: every installed field of a safe constant or quotient submission at home reads as
+its submission. -/
+def HomeInstalled (C : CaptureData Nat) (h : ModuleCut Nat) (q : RecordView Nat) : Prop :=
+  ∀ site submitted root, submittedField q site = some (submitted, root) →
+    InstalledAsSubmitted C h (.submitted q) ⟨q.epoch, q.eventIdx, 0⟩ submitted site root
+
+/-- (iii-home): every site demanded at the extended cut has a site demanded at `h` with the same
+reserved supports, misses included, or is reserved directly in `W₁`. -/
+def HomeReservedAt (C : CaptureData Nat) (h : ModuleCut Nat) (x : ModuleItem Nat) (W₀ W₁ : TWorld) :
+    Prop :=
+  ∀ o site, Demanded id C (h.push x) o site →
+    (∃ o₀ site₀, Demanded id C h o₀ site₀ ∧ ∀ k ∈ reservedNames,
+      (TWorld.chkAt W₁ (capAt id C (h.push x) o site)).support k =
+        (TWorld.chkAt W₀ (capAt id C h o₀ site₀)).support k) ∨
+    Reserved W₁ (TWorld.chkAt W₁ (capAt id C (h.push x) o site))
+
+/-- The capture hypotheses of a submission at home: (H) for a safe record, and (iii-home) at every
+world its step relates to the predecessor's. -/
+structure HomeCaptures (fullInd : Bool) (C : CaptureData Nat) (D : TDiagramM) (h : ModuleCut Nat)
+    (q : RecordView Nat) (hh : D.inDom h) : Prop where
+  installed : q.submittedSafe = true → HomeInstalled C h q
+  reserved : ∀ (W₁ : TWorld) (ext : (D.world h hh).E.as ⟶ W₁.E.as)
+    (added : List (Placement × RoleCoord (ζ := W₁.ζ))),
+    BindingsExtendT (D.world h hh) W₁ ext added → StepM fullInd C h q (D.world h hh) W₁ →
+    HomeReservedAt C h (.submitted q) (D.world h hh) W₁
+
+/-- A public reading at the source capture is a checker reading at the target capture: the
+target resolves the placed operands to placements with the mapped coordinates. -/
+theorem TreeRefsPlaced.pubChk {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    {ρ : Reloc} {source target : Capture Nat} {root : Nat} (h : TreeRefsPlaced φ ρ source target root) :
+    TreeBindingsPlaced source.cells ρ root (TWorld.pubAt Ws source) (TWorld.chkAt Wt target) m.ρ where
+  seed := m.seed
+  decor := fun η d hd => by
+    change Wt.indDecor (m.ρ.apply η) = _
+    rw [m.decor η, show Ws.indDecor η = some d from hd]
+    rfl
+  decl := by
+    intro i cell below atCell n hn o rc read role
+    have targetRole := m.coord _ _ role
+    exact ⟨φ o, onCoordinates_eq_some.mpr ⟨h.resolve ⟨i, cell, below, atCell, hn⟩ read,
+      by simp [targetRole]⟩, targetRole⟩
+  support := by
+    intro i cell below atCell s hs o rc read role
+    have targetRole := m.coord _ _ role
+    exact ⟨φ o, onCoordinates_eq_some.mpr ⟨h.support ⟨i, cell, below, atCell, hs⟩ read,
+      by simp [targetRole]⟩, targetRole⟩
+
+theorem denotes_reloc_id {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable Nat E pre}
+    {nodes : Nat → Option (NodeView Nat)} {levels : Nat → Option (LevelView Nat)}
+    {ps : List Nat} {nd : ps.Nodup} {root : Nat} {e : Expr ζ ps.length 0} :
+    ∀ (ps' : List Nat) (_ : ps' = ps) (hm : ps'.Nodup) (hl : ps.length = ps'.length),
+      ExprDenotes id E .all B nodes levels ps' hm (arityTele hl .nil) (fun _ => none) root
+        (arityExpr hl e) →
+      ExprDenotes id E .all B nodes levels ps nd .nil (fun _ => none) root e := by
+  intro ps' hps
+  subst hps
+  intro hm hl h
+  exact h
+
+/-- An installed field that reads as its submission: the submitted reading in the predecessor
+world is the checker reading of the installed capture in the extended world. -/
+theorem installed_reads {W₀ W₁ : TWorld} {ext : W₀.E.as ⟶ W₁.E.as}
+    {added : List (Placement × RoleCoord (ζ := W₁.ζ))} (hb : BindingsExtendT W₀ W₁ ext added)
+    (reflect : ∀ {ι} (η : Head W₀.ζ (.inductive ι)) d₁, W₁.indDecor (η.map ext.sigs) = some d₁ →
+      ∃ d₀, W₀.indDecor η = some d₀ ∧ d₁ = d₀.map ext)
+    {source target : Capture Nat} {root : Nat}
+    (tree : TreePlaced source.cells target.cells Reloc.id root)
+    (refs : TreeRefsPlaced _root_.id Reloc.id source target root)
+    {ps : List Nat} {nd : ps.Nodup} {e T : Expr W₀.ζ ps.length 0}
+    (read : ClosedReadAt id W₀ source ps nd root e T)
+    (proj : ProjTeleOK id W₀.E (TWorld.chkAt W₀ source) source.cells.node root e) :
+    ExprDenotes id W₁.E .all (TWorld.chkAt W₁ target) target.cells.node target.cells.level ps nd .nil
+      (fun _ => none) root (e.map ext.sigs) ∧
+    ProjTeleOK id W₁.E (TWorld.chkAt W₁ target) target.cells.node root (e.map ext.sigs) := by
+  let keep := WMor.ofPrefix hb reflect
+  have hm : (ps.map Reloc.id.name).Nodup := by simpa [Reloc.id] using nd
+  have d := reads_placed keep.env (MapsToHeadRen.all_right .all keep.ρ) tree (refs.pubChk keep) hm
+    read.1 .root
+  have p := projTeleOK_placed keep.env tree (refs.chk keep) proj .root
+  rw [Expr.map_eq_mapHead]
+  exact ⟨denotes_reloc_id _ (by simp [Reloc.id]) hm _ d, p⟩
+
 /-- The coupling of the cut extended by an item at home. -/
 theorem coupling_home {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat} (hh : D.inDom h)
     (fresh : ¬ D.inDom (h.push x)) {W₁ : TWorld} {ext : (D.world h hh).E.as ⟶ W₁.E.as}
@@ -65,11 +173,7 @@ theorem coupling_home {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat} (
     (newGroups : QuotGroups (x.quotCaptures C) W₁)
     (newKinds : ∀ p ∈ added, ∀ k (ηQ : Head W₁.ζ .quot), p.2 = quotRole k ηQ →
       ∃ c ∈ x.quotCaptures C, c.row = p.1 ∧ c.kind = k)
-    (reservedSites : ∀ o site, Demanded id C (h.push x) o site →
-      (Demanded id C h o site ∧ ∀ k ∈ reservedNames,
-        (TWorld.chkAt W₁ (capAt id C (h.push x) o site)).support k =
-          (TWorld.chkAt (D.world h hh) (capAt id C h o site)).support k) ∨
-      Reserved W₁ (TWorld.chkAt W₁ (capAt id C (h.push x) o site)))
+    (reservedSites : HomeReservedAt C h x (D.world h hh) W₁)
     (newProp : ∀ {ι} (η : Head W₁.ζ (.inductive ι)) d, W₁.indDecor η = some d →
       (∀ η₀ : Head (D.world h hh).ζ (.inductive ι), η ≠ η₀.map ext.sigs) →
       PropProjMotiveOKMapStable W₁.E W₁.pre η d)
@@ -141,9 +245,9 @@ theorem coupling_home {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat} (
       exact ⟨q, List.mem_append_right _ hq, row, kind⟩
   · -- reserved primitives
     intro o site hd
-    rcases reservedSites o site hd with ⟨hd₀, hsup⟩ | direct
+    rcases reservedSites o site hd with ⟨o₀, site₀, hd₀, hsup⟩ | direct
     · exact reserved_map keep (fun k hk => by rw [hsup k hk, Option.map_id]; rfl)
-        (sem₀.reserved o site hd₀)
+        (sem₀.reserved o₀ site₀ hd₀)
     · exact direct
   · -- projection motives
     intro ι η d hd
