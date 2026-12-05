@@ -480,7 +480,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let diagnostics = m.cctx.diag();
     let outer_diagnostics = std::mem::replace(&mut engine.opts_mut().diagnostics, diagnostics);
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
-    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(m.cctx.raw()));
+    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(m.cctx));
     Ok(EnteredMeta { m, config: Some(config), pending, reduction,
         outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
 }
@@ -1155,7 +1155,7 @@ fn is_level_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, u: Ref<'_, lean::Level>, v: Re
 /// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
 fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: Ref<'_, lean::CoreContext>, action: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let opts = core.to_cold().options().to_owned();
-    super::options::with_native(rt, opts.into_raw(), |rt| {
+    super::options::with_native(rt, opts, |rt| {
         let result = action(rt);
         emit_meta_traces(rt, core)?;
         result
@@ -2173,11 +2173,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
-    let outer_options = super::env::State(super::options::caller(rt)?.into_raw());
+    let outer_options = super::options::caller(rt)?;
     if let Err(e) = super::scopes::set_native(rt, state.borrow().scopes())? {
         return Ok(Err(e));
     }
-    let opts = super::env::State(command_options(rt, csref)?.into_raw());
+    let opts = command_options(rt, csref)?;
     let consts0 = rt.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.elab().effects.parser.len();

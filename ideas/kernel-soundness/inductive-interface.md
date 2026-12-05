@@ -2,7 +2,7 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-05 — The signatures cover both arms from one block evidence with the certified step, discovery guards on resolved primary and private roles, the nested level copy that rebuilds every level path through a substituted parameter with Lean 4.35's constructors, rule typing at the public redex type in both arms, source-anchored IH trees compared up to pointwise universe levels, and head exposure by β, ζ and δ. Rust references are at `574a24aeff`. The nested level copy is specified here and is an implementation dependency: its two binds take their pin when the kernel change lands, and the bind at `574a24aeff` is not certified.
+2026-12-05 — The signatures cover both arms from one block evidence with the certified step, discovery guards on resolved primary and private roles, the nested level copy that rebuilds every level path through a substituted parameter with Lean 4.35's constructors, rule typing at the public redex type in both arms, source-anchored IH trees compared up to pointwise universe levels, and head exposure by β, ζ and δ. Discovery is one typed run over declaration heads, in which a private family is the head of its allocation ordinal and the guard reads literal supports; submission and the source presentation share it. Rust references are at `574a24aeff`. The nested level copy is specified here and is an implementation dependency: its two binds take their pin when the kernel change lands, and the bind at `574a24aeff` is not certified.
 
 The inputs are a predecessor `Cut H` and a fresh `RecordView H` whose submitted value is an inductive block. The input cells for the original family and constructor signatures are `q.before`. The output cells for installed family, constructor and recursor declarations are `q.after`. Each prior container is read in its own placement and its own cells. The names, cells, tables, reading judgments, diagram and `BlockArm` are those of [the session interface](session-interface.md). This interface concerns a single successful, safe declaration. The frame for a refusal or a flagged declaration is in [the refinement](inductive-refinement.md). Rust references are to `kernel/src` at `574a24aeff`. The two nested-copy binds require the specialization contract below at the implementation pin.
 
@@ -23,7 +23,7 @@ The data for one constructor determine the order of its induction hypotheses: fi
 
 ## Head exposure and field order
 
-The registry is a `List DiscoverAuxEntry` in the pure copy of the signed discovery relation. Its public key is the existing `AuxSpecKey` with `containerOcc : Placement`, `containerSort : Nat`, `rawLevels : List RawUniv` and `abstractedParams : List RawExpr`. Each entry also supplies `specializedCtorBodies : List RawExpr`. A key describes the public occurrence. `PriorContainerCatalogue` is the pure copy of E/Realizes.lean:907ff in the session interface: for every successful old-container lookup it ties the resolved primary sort, sibling placements, universe names and ordered stored constructor roots to their role coordinates and decoding in their own row cells; a missing entry excludes any such resolved inductive coordinate. Internal term trees used to check fields also have free variables and therefore need the open syntax below.
+The registry is a `List (AuxEntryAt SessionHead)` of the typed discovery run of the session interface. Its key `AuxKeyAt` has `containerOcc : Placement`, `containerSort : Nat`, `rawLevels : List RawUniv` and `abstractedParams : List (DExpr SessionHead)`. Each entry also supplies `specializedCtorBodies : List (DExpr SessionHead)`. A key describes the public occurrence. `ContainerCatalogueAt` at the session's readings is the ordered typed counterpart of the catalogue of E/Realizes.lean:907ff: for every head that is a container it ties the placement the head resolves to, its primary sort, sibling placements, universe names and ordered stored constructor roots to their role coordinates and decoding in their own row cells, the `k`-th constructor key of a former row resolving to the row whose coordinate is that former's `k`-th constructor; a head that is not a container resolves to no inductive coordinate. Internal term trees used to check fields also have free variables and therefore need the open syntax below.
 
 ```lean
 inductive BlockRaw (H : Type) where
@@ -40,9 +40,9 @@ inductive BlockRaw (H : Type) where
   | strLit (text : String)
 
 abbrev OpenBinder (H : Type) := H × BlockRaw H
-abbrev Member (p : Nat) (r : List DiscoverAuxEntry) := Fin p ⊕ Fin r.length
+abbrev Member (p : Nat) (r : List (AuxEntryAt SessionHead)) := Fin p ⊕ Fin r.length
 
-inductive FieldExit (H : Type) (p : Nat) (r : List DiscoverAuxEntry) where
+inductive FieldExit (H : Type) (p : Nat) (r : List (AuxEntryAt SessionHead)) where
   | ordinary
   | recursive (target : Member p r) (indices : List (BlockRaw H))
 ```
@@ -143,40 +143,49 @@ def SpecializeMember [DecidableEq H] (P : List (OpenBinder H)) (psC us : List H)
 
 Here `stored` is the stored type of the member or of its constructor at the predecessor placement. Read it with that row's cells. `ds` are the registry key's parameter trees opened at the free IDs of `P`; their order is the container's parameter order. Substitute levels **before** introducing `ds`, which already use the outer block's universes. `CopyContainerLevels` is the graph of the nested-copy operation and carries its substitution law in `Metalean.Level`. Use the formula once for the former and once for each constructor with its own stored type and universe parameter list. A successful `check_formers_and_domains` returns the typed type and the index telescope in the predecessor for **every** expanded former, including these auxiliary formers. Its specialized constructor body is the input to replacement. The old constructor's written field ordinal is preserved: consume the literal container parameter prefix, follow the remaining literal field Πs, and identify the final family-application spine. Universe and parameter substitution preserve those Π constructors and the constant at the head of the result. Replacement recurses into each Π domain and body while preserving each outer Π. This gives the written field bijection on each auxiliary member; the predecessor decoration separately gives its positional bijection.
 
-Enrich the pure FIFO expression step with the rewritten output tree. Call the graph `ReplaceBody containers P blockLevels cb e r₀ queue₀ out r₁ queue₁`. The two registry/queue pairs are the input and output states of `DiscoverExprStep`. Opening the primary constructor's parameter prefix at `P` supplies `e` with `cb = 0`. Open the same prefix on a specialized auxiliary constructor when its FIFO work item is visited. A family occurrence or private head in `out` uses its declared slot or abstract member index. Compare the latter with concrete nodes through an injective map from the registry indices to the fresh private slots. The graph has these equations.
+The FIFO expression step carries the rewritten output tree. Call the graph `ReplaceBodyAt containers primary privAt litSupport np lsB cb e σ out τ`, with `σ`, `τ` the registry and queue before and after. Opening the primary constructor's parameter prefix at `P` supplies `e` with `cb = 0`. Open the same prefix on a specialized auxiliary constructor when its FIFO work item is visited. A family occurrence or private head in `out` uses its declared slot or abstract member index. Compare the latter with concrete nodes through an injective map from the registry indices to the fresh private slots. The graph has these equations.
 
 - On a hit decompose the spine into the container constant, its parameter prefix `ds` and its remaining arguments `as`. Use the existing registry entry for that public member, or allocate all siblings contiguously and select its member ordinal. Return `apps (apps (privateFamily a blockLevels) (P.map (fun b => free b.1))) as`, with the same trailing argument trees. A hit stops this traversal at the whole spine. The queued work consists of the siblings' specialized constructor bodies, in order.
-- On a miss, visit application children left to right, binder domain then body, or let type, value then body; increment the local depth only in the binder body. At a projection visit its subject and copy the owner and field. Other leaves copy through. Each successor traversal receives the registry and queue returned by the preceding child. Rebuild the node from the returned children. Prove by induction that forgetting `out` recovers the approved discovery relation on its public input.
+- On a miss, visit application children left to right, binder domain then body, or let type, value then body; increment the local depth only in the binder body. At a projection visit its subject and copy the owner and field. Other leaves copy through. Each successor traversal receives the registry and queue returned by the preceding child. Rebuild the node from the returned children. There is one relation: discovery is this run, and its outputs are part of it.
 - For each complete constructor return `bindRaw false P out` as its expanded type, paired with the original submitted type or its named `SpecializeMember` source. Preserve the ordinal even for constructors with zero fields. Shared parameter annotations on this reclosure come from the first former. The submitted constructor's own parameter domains have a separate conversion at the shared locals. In the zero-auxiliary branch generation uses the original constructors, so this conversion is required even if replacement found no hits.
 
-Write `D cb e σ τ` for the chosen version of `DiscoverExprStep containers primaryNames np cb e σ.1 σ.2 τ.1 τ.2`, with `σ, τ : List DiscoverAuxEntry × List DiscoverWorkItem`. Use the following indexed enrichment of its constructors. Fix an injective `priv : Nat → Lean.Name` on allocated ordinals, disjoint there from all source and visible predecessor names, and the block universe trees `lsB`. The output syntax uses those names. Define `hit cb a tail := (List.ofFn (fun j : Fin np => RawExpr.bound (cb + (np - 1 - j.val))) ++ tail).foldl .app (.const (priv a) lsB)`. Here cb counts binders below the outer parameter prefix in the **closed** body. Opening the prefix sends those bound occurrences to the free IDs of P as in the hit equation above.
+The states are `σ, τ : List (AuxEntryAt Hd) × List (List (DExpr Hd))`, the heads of the primary families are `primary`, the head of the private family of allocation ordinal `a` is `privAt a`, and `lsB` are the block universe trees. In the session `Hd` is `SessionHead`, `primary` is the decoded primary names as `.name`, and `privAt` is `.priv`; the actual fresh spelling `priv a` of a private family is injective on allocated ordinals, is no primary name and names no row of the predecessor, and a name slot of the block's arena reads as `.priv a` exactly when its name is `priv a` for an allocated `a` (`sessionPrivHead`), which is how the expanded roots and the restoration maps are decoded. Define `privApp cb a tail := (List.ofFn (fun j : Fin np => DExpr.bound (cb + (np - 1 - j.val))) ++ tail).foldl .app (.const (privAt a) lsB)`. Here cb counts binders below the outer parameter prefix in the **closed** body. Opening the prefix sends those bound occurrences to the free IDs of P as in the hit equation above.
 
 ```lean
-inductive ReplaceBody : Nat → RawExpr → State → RawExpr → State → Prop where
-  | existing : ExistingPrem cb e σ headLevels args ci ds →
-      (a : Fin σ.1.length) → σ.1[a].key = ⟨ci.occ, ci.sortIdx, headLevels, ds⟩ →
-      ReplaceBody cb e σ (hit cb a.val (args.drop ci.nparams)) σ
-  | allocate : AllocPrem cb e σ headLevels args ci ds entries →
-      ci.sortIdx < entries.length →
-      ReplaceBody cb e σ (hit cb (σ.1.length + ci.sortIdx) (args.drop ci.nparams))
-        (σ.1 ++ entries, σ.2 ++ entries.map (·.specializedCtorBodies))
-  | app : MissAppPrem cb f a σ → ReplaceBody cb f σ f' τ → ReplaceBody cb a τ a' υ →
-      ReplaceBody cb (.app f a) σ (.app f' a') υ
-  | pi : ReplaceBody cb A σ A' τ → ReplaceBody (cb+1) B τ B' υ →
-      ReplaceBody cb (.pi A B) σ (.pi A' B') υ
-  | lam : ReplaceBody cb A σ A' τ → ReplaceBody (cb+1) B τ B' υ →
-      ReplaceBody cb (.lam A B) σ (.lam A' B') υ
-  | letE : ReplaceBody cb A σ A' τ → ReplaceBody cb v τ v' υ → ReplaceBody (cb+1) B υ B' ω →
-      ReplaceBody cb (.letE A v B) σ (.letE A' v' B') ω
-  | proj : ReplaceBody cb x σ x' τ → ReplaceBody cb (.proj n i x) σ (.proj n i x') τ
-  | leaf : LeafPrem e → ReplaceBody cb e σ e σ
+def ContainerHit (reg : List (AuxEntryAt Hd)) (e : DExpr Hd) (hd : Hd) (ls : List RawUniv)
+    (args : List (DExpr Hd)) (ci : ContainerAt Hd) : Prop :=
+  e.spine = (.const hd ls, args) ∧ containers hd = some ci ∧ ls.length = ci.nlevels ∧
+    ci.nparams ≤ args.length ∧
+    ∃ d ∈ args.take ci.nparams,
+      d.Mentions (fun x => x ∈ primary ∨ ∃ a, a < reg.length ∧ privAt a = x) litSupport
 
-theorem ReplaceBody.forget : ReplaceBody cb e σ out τ → D cb e σ τ
+inductive ReplaceBodyAt : Nat → DExpr Hd → RunState Hd → DExpr Hd → RunState Hd → Prop where
+  | existing : ContainerHit σ.1 e hd ls args ci →
+      (args.take ci.nparams).mapM (DExpr.abstractParam np cb 0) = some absDs →
+      (a : Fin σ.1.length) → σ.1[a].key = ⟨ci.occ, ci.sortIdx, ls, absDs⟩ →
+      ReplaceBodyAt cb e σ (privApp cb a.val (args.drop ci.nparams)) σ
+  | allocate : ContainerHit σ.1 e hd ls args ci →
+      (args.take ci.nparams).mapM (DExpr.abstractParam np cb 0) = some absDs →
+      (∀ ent ∈ σ.1, ent.key ≠ ⟨ci.occ, ci.sortIdx, ls, absDs⟩) →
+      SiblingsAt ls ci absDs entries → ci.sortIdx < entries.length →
+      ReplaceBodyAt cb e σ (privApp cb (σ.1.length + ci.sortIdx) (args.drop ci.nparams))
+        (σ.1 ++ entries, σ.2 ++ entries.map (·.specializedCtorBodies))
+  | app : (¬ ∃ hd ls args ci, ContainerHit σ.1 (.app f a) hd ls args ci) →
+      ReplaceBodyAt cb f σ f' τ → ReplaceBodyAt cb a τ a' υ →
+      ReplaceBodyAt cb (.app f a) σ (.app f' a') υ
+  | pi : ReplaceBodyAt cb A σ A' τ → ReplaceBodyAt (cb+1) B τ B' υ →
+      ReplaceBodyAt cb (.pi A B) σ (.pi A' B') υ
+  | lam : ReplaceBodyAt cb A σ A' τ → ReplaceBodyAt (cb+1) B τ B' υ →
+      ReplaceBodyAt cb (.lam A B) σ (.lam A' B') υ
+  | letE : ReplaceBodyAt cb A σ A' τ → ReplaceBodyAt cb v τ v' υ → ReplaceBodyAt (cb+1) B υ B' ω →
+      ReplaceBodyAt cb (.letE A v B) σ (.letE A' v' B') ω
+  | proj : ReplaceBodyAt cb x σ x' τ → ReplaceBodyAt cb (.proj n i x) σ (.proj n i x') τ
+  | leaf : (e is a bound index, a sort, a literal or a constant) → ReplaceBodyAt cb e σ e σ
 ```
 
-`ExistingPrem` is the conjunction of the first six premises of `D.hitExisting` up through successful parameter abstraction, existentially binding the head name. `AllocPrem` is the conjunction of every premise of `D.hitAlloc`, retaining the newly specialized arrays, with that same head name existentially bound. `MissAppPrem` and `LeafPrem` are the first premises of `D.missApp` and `D.missLeaf`. These premises use the same public occurrence guard and copy equation as D. Successful abstraction means that no variable bound below the outer parameter prefix escapes into a parameter argument: under d binders internal to that argument it has no bound index in [d, d+cb). After opening P the argument has no loose bound index, exactly the zero short-bound test at inductive.rs:2516–2518. Both sides of `forget` use the occurrence guards on primary and allocated private roles. In `existing` use the selected entry as the membership witness. In `allocate` retain the whole new group. In each miss case use the corresponding D constructor on the induction hypotheses in order. Extend to constructors by the nil/cons constructors of `DiscoverCtorsStep` with an output list of equal length, and to queue runs by `DiscoverQueueRun.step` with one such list per popped item. The result retains an output at every primary and auxiliary constructor ordinal. Uniqueness of the selected existing ordinal uses unique full specialization keys in the reachable registry, established on allocation from the fresh-key test, the simultaneous sibling group and the predecessor's distinct sibling coordinates.
+`ContainerHit` is the guard: the head is a container at its full level arity with at least its parameters, and one of those parameter arguments mentions a primary head or the head of an already allocated private family. `Mentions` holds at a constant or a projection owner that is such a head, and at a natural-number or string literal when the guard's observation `litSupport` of that literal's supporting spellings gives such a head; this is `has_occ` with `literal_has_occ` (inductive.rs:38–83, called at :2515). The same guard decides a hit and, negated, a miss at an application. `SiblingsAt` allocates every sibling of the container contiguously: sibling `j` has the key of its own placement and sort at the same levels and parameter trees, and each of its constructor bodies is the stored constructor with its container parameters peeled, the nested level copy applied, and then the parameter trees substituted. Successful abstraction means that no variable bound below the outer parameter prefix escapes into a parameter argument: under d binders internal to that argument it has no bound index in [d, d+cb). After opening P the argument has no loose bound index, exactly the zero short-bound test at inductive.rs:2516–2518. In `existing` the selected entry is the membership witness. In `allocate` the whole new group is retained. `ReplaceCtorsAt` extends the step to the constructors of one work item with an output list of equal length, and `ReplaceQueueAt` to the FIFO run with one such list per popped item, ending at an empty queue. The result retains an output at every primary and auxiliary constructor ordinal. Uniqueness of the selected existing ordinal uses unique full specialization keys in the reachable registry, established on allocation from the fresh-key test, the simultaneous sibling group and the predecessor's distinct sibling coordinates.
 
-For comparing a restored constructor *body* with the source, the induction on `ReplaceBody` substitutes each private family's public template at the restored parameter arguments and reapplies the trailing spine. At a hit the block parameters are precisely the locals in `P`; the template substitution recovers `ds`. At a miss use the induction on the children and commutation of substitution with binder opening. This comparison concerns bodies below the shared parameter prefix. For generated recursor types and rules use the actual `restore_binders` equation: open exactly the first `P.length` Πs or λs, restore the body, and close with the recorded parameter domains. A private constructor uses its own old constructor name and the *container's* universe vector; a private recursor uses its numbered public name and the *recursor's* supplied universe vector.
+For comparing a restored constructor *body* with the source, the induction on `ReplaceBodyAt` substitutes each private family's public template at the restored parameter arguments and reapplies the trailing spine. At a hit the block parameters are precisely the locals in `P`; the template substitution recovers `ds`. At a miss use the induction on the children and commutation of substitution with binder opening. This comparison concerns bodies below the shared parameter prefix. For generated recursor types and rules use the actual `restore_binders` equation: open exactly the first `P.length` Πs or λs, restore the body, and close with the recorded parameter domains. A private constructor uses its own old constructor name and the *container's* universe vector; a private recursor uses its numbered public name and the *recursor's* supplied universe vector.
 
 ## Inference at a stage
 
@@ -396,7 +405,8 @@ structure BlockEvidence (index : H → Nat) (h : Cut H) (q : RecordView H) where
 
 structure CheckedBlock (index : H → Nat) (h : Cut H) (q : RecordView H)
     (W : TWorld) (syntax : BlockSyntax index h q np types) where
-  catalogue : PriorContainerCatalogue h (W.pub index h q.before) q.before syntax.containers
+  catalogue : ContainerCatalogueAt index (W.pub index h q.before) (sessionHdAt index h) (rowsAt index h)
+    (sessionRowKey index h) (fun r => sessionHead index r.cells) syntax.containers
   fe : FormerEv W.E ℓ k
   np_eq : fe.np = np
   entry : (a : Fin r) → EntryEv fe a
@@ -420,7 +430,7 @@ The full and positional arms use the same `BlockEvidence`. The positional projec
 | `BlockSyntax` field | Type or defining relation |
 |---|---|
 | `universes, blockLevels, recUniverses, recLevels, elim, onlyProp, kFlag` | Ordered name/level vectors, elimination handle and booleans. The header’s ps is syntax.universes and the former checker has ck.en.params.val = syntax.universes by the clone and with_safety equations in generate_inner. This identifies the universe index of FormerEv with ℓ. Universes are the common signature vector, distinct by structural name; each parameter level reads that name. `recUniverses` is the block vector with its fresh elimination name prefixed exactly for unrestricted elimination. `elim` is zero or this first parameter. `kFlag` is the test of one expanded sort, result level zero, one constructor and zero fields. |
-| `containers, registry, queueRun` | Prior catalogue by public name, ordered entries, and the enriched FIFO derivation above. At its input reg = [] and each seed work item is the list of the member’s submitted constructor bodies after peeling exactly np literal Πs. Its final queue is empty. Keep the concrete injective private slot/name assignment, the specialization of each container former and constructor, and the saved public parameter-prefix application at each allocated entry. |
+| `containers, registry, outss, queueRun` | Prior catalogue by head, ordered entries, the expanded bodies and the FIFO derivation above, `ReplaceQueueAt containers (primaryNames.map .name) SessionHead.priv sessionLitSupport np lsB [] seeds outss registry`. At its input reg = [] and each seed work item is the list of the member’s submitted constructor bodies after peeling exactly np literal Πs, decoded by structural names. Its final queue is empty. Keep the concrete injective private slot/name assignment `priv` with its freshness, the specialization of each container former and constructor, and the saved public parameter-prefix application at each allocated entry. |
 | `former, pubRoot, expandedRoot, P, fields, ret, walks` | Located former types for all k members; public and expanded constructor roots in family-major order. Each expanded constructor is its FIFO output reclosed at P, or the original root on empty registry. Open its literal telescope as in `check_ctor`; store each field’s ID, written domain and unannotation, and the terminal member spine at the shared levels and parameter variables. `walks j c g` carries a `FieldWalk` at that opened domain, a valid exit and its binder freshness. Its recursive shape is the closure of the terminal spine over parameters, preceding fields and argument binders. Every result index avoids the active members and all recursive fields. |
 | `genP, genSorts, generated, restored, installed` | Generator locals and per-member `GenSort`s in expanded order. Reopening the stored shape at genP and the preceding generated fields gives exactly the selected field target, argument domains and indices. The family telescope opens at genP by the successful former WHNF steps, the fields by literal Π opening and unannotation. `generated = GenerateViews …`, the successful restoration yields `restored`, and `InstalledPackage q restored` holds. |
 | `header, metadata, reserved` | Names in q.rows are the ordered formers, constructors and restored recursors. The prefix rows have the submitted name, universe list and type handle, the exact former or constructor kind from `install_inductive_metadata` and `declare_constructors`, and false safety and partial bits. For every primary record store its ordered constructor-name list, parent, index arity, common parameter count, mutual list, result and index level handles, recursive and reflexive bits, and registry length. A false recursive bit implies empty registry and no recursive exit. At a reserved spelling record the exact kind and signature comparisons specified in “Constructor support and reserved names”. |

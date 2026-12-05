@@ -343,6 +343,9 @@ printf '%s' "${claims:+$claims$'\n'}" | vm_ssh "$id" "cat > $J/claims"
 if [ -n "${REMOTE_VM:-}" ]; then
   { printf '%s\n' "$top"; printf '%s' "${claims:+$claims$'\n'}"; [ -z "${REMOTE_SHARED_WRITER:-}" ] || echo /home/agent/code/leap-scratch; } |
     vm_ssh "$id" "cat > $J/keep"
+else
+  # A pool VM's job keeps its scratch to itself (wrap.sh): the pool's VMs serve every worker in turn.
+  vm_ssh "$id" "touch $J/pool"
 fi
 # The directories the job reads besides its checkout and the shared data (REMOTE_INPUT, separated by colons: a
 # dependency set another job made, a guard's references), each at the same path on the VM; their files keep their
@@ -375,9 +378,54 @@ if [ -e $J/serial ]; then
     echo "remote-run: the other job ended; starting" >> $J/err; }
 fi
 touch $J/marker
+# On a pool VM the job's TMPDIR is a directory of its own, removed when the job ends, and so is what it wrote at /tmp's
+# top level all the same (a script naming /tmp/NAME), unless another slot's job runs (it may be that job's) or a process
+# still uses it: scratch does not pile up on VMs that every worker's jobs take in turn.
+if [ -e $J/pool ]; then
+  rm -rf $J/tmp
+  mkdir -p $J/tmp
+  export TMPDIR=$J/tmp
+fi
 oom=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)
 /usr/bin/time -o $J/peak -f %M bash $J/job.sh >> $J/out 2>> $J/err < /dev/null 8>&-
 status=$?
+if [ -e $J/pool ]; then
+  rm -rf $J/tmp
+  python3 - $J <<'TMP'
+import os, shutil, sys
+j = os.path.realpath(sys.argv[1])
+slots = '/home/agent/.remote-jobs'
+for s in os.listdir(slots):
+    c = os.path.realpath(os.path.join(slots, s, 'current'))
+    if c != j and os.path.exists(os.path.join(c, 'marker')) and not os.path.exists(os.path.join(c, 'status')):
+        sys.exit(0)
+since = os.stat(os.path.join(j, 'marker')).st_mtime
+uid = os.getuid()
+held = set()
+for pid in filter(str.isdigit, os.listdir('/proc')):
+    try:
+        links = ['cwd'] + ['fd/' + fd for fd in os.listdir(f'/proc/{pid}/fd')]
+    except OSError:
+        continue
+    for link in links:
+        try:
+            held.add(os.readlink(f'/proc/{pid}/{link}'))
+        except OSError:
+            pass
+for name in os.listdir('/tmp'):
+    p = os.path.join('/tmp', name)
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        continue
+    if st.st_uid != uid or st.st_mtime < since or any(h == p or h.startswith(p + '/') for h in held):
+        continue
+    if os.path.isdir(p) and not os.path.islink(p):
+        shutil.rmtree(p, ignore_errors=True)
+    else:
+        os.unlink(p)
+TMP
+fi
 [ "$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)" = "$oom" ] || touch $J/oom
 skip=()
 # Only a running job's claims: a finished one (its status written) has its outputs complete, and its claims would hide
