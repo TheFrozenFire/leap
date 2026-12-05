@@ -119,6 +119,7 @@ partial def tyMarker (known : Known) (params : Std.HashMap FVarId String) (ty : 
     | ``Prod, #[a, b] => return s!"Prod<{← tyMarker known params a}, {← tyMarker known params b}>"
     | ``Nat, _ => return "Nat"
     | ``String, _ => return "Str"
+    | ``ByteArray, _ => return "crate::containers::ByteArray"
     | _, _ =>
       if let some t ← hasTrivialImpureStructure? n then
         let .ctorInfo ci ← getConstInfo t.ctorName | return "Any"

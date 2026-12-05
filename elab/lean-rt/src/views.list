@@ -182,3 +182,4 @@ Leap.TraceField
 Leap.StructureTracePart
 Leap.NativeTraceNode
 Leap.InstanceViewChange
+Lean.Data.Trie as DataTrie

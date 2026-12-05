@@ -1716,3 +1716,61 @@ impl Signature for SimpPreDefaultBoxed {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), ) }
 }
 
+/// `Lean.Data.Trie.find? : {α : Type} → Lean.Data.Trie α → String → Option α`
+pub enum TrieFind {}
+
+impl ParamAt<1> for TrieFind { type T = DataTrie<Any>; }
+impl ParamAt<2> for TrieFind { type T = Str; }
+impl Signature for TrieFind {
+    const NAME: &'static str = "Lean.Data.Trie.find?";
+    const SIG: &'static Sig = &Sig { params: &[<Erased as Param>::PASS, <Ref<'static, DataTrie<Any>> as Param>::PASS, <Ref<'static, Str> as Param>::PASS], result: <Obj<Opt<Any>> as Give>::PASS };
+    type Params<'a> = (Erased, Ref<'a, DataTrie<Any>>, Ref<'a, Str>, );
+    type Result = Obj<Opt<Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
+/// `Lean.Data.Trie.find?._redArg`, of `Lean.Data.Trie.find? : {α : Type} → Lean.Data.Trie α → String → Option α`
+pub enum TrieFindRedArg {}
+
+impl ParamAt<0> for TrieFindRedArg { type T = DataTrie<Any>; }
+impl ParamAt<1> for TrieFindRedArg { type T = Str; }
+impl Signature for TrieFindRedArg {
+    const NAME: &'static str = "Lean.Data.Trie.find?._redArg";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, DataTrie<Any>> as Param>::PASS, <Ref<'static, Str> as Param>::PASS], result: <Obj<Opt<Any>> as Give>::PASS };
+    type Params<'a> = (Ref<'a, DataTrie<Any>>, Ref<'a, Str>, );
+    type Result = Obj<Opt<Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Data.Trie.upsert : {α : Type} → Lean.Data.Trie α → String → (Option α → α) → Lean.Data.Trie α`
+pub enum TrieUpsert {}
+
+impl ParamAt<1> for TrieUpsert { type T = DataTrie<Any>; }
+impl ParamAt<2> for TrieUpsert { type T = Str; }
+impl ParamAt<3> for TrieUpsert { type T = Any; }
+impl Signature for TrieUpsert {
+    const NAME: &'static str = "Lean.Data.Trie.upsert";
+    const SIG: &'static Sig = &Sig { params: &[<Erased as Param>::PASS, <Obj<DataTrie<Any>> as Param>::PASS, <Ref<'static, Str> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<DataTrie<Any>> as Give>::PASS };
+    type Params<'a> = (Erased, Obj<DataTrie<Any>>, Ref<'a, Str>, Obj<Any>, );
+    type Result = Obj<DataTrie<Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
+/// `Lean.Data.Trie.upsert._redArg`, of `Lean.Data.Trie.upsert : {α : Type} → Lean.Data.Trie α → String → (Option α → α) → Lean.Data.Trie α`
+pub enum TrieUpsertRedArg {}
+
+impl ParamAt<0> for TrieUpsertRedArg { type T = DataTrie<Any>; }
+impl ParamAt<1> for TrieUpsertRedArg { type T = Str; }
+impl ParamAt<2> for TrieUpsertRedArg { type T = Any; }
+impl Signature for TrieUpsertRedArg {
+    const NAME: &'static str = "Lean.Data.Trie.upsert._redArg";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<DataTrie<Any>> as Param>::PASS, <Ref<'static, Str> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<DataTrie<Any>> as Give>::PASS };
+    type Params<'a> = (Obj<DataTrie<Any>>, Ref<'a, Str>, Obj<Any>, );
+    type Result = Obj<DataTrie<Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
