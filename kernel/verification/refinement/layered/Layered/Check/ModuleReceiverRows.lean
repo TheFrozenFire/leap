@@ -1,0 +1,299 @@
+import Layered.Check.ModuleReturns
+import Layered.Check.ModuleLocalPlacement
+import Layered.Session.Views
+import ModuleTheory.Cuts
+
+/-! # Local blocks and rows of a returned acquisition -/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Kernel
+open Leap.EndStatement ModuleWire Leap.SessionTheory Leap.ModuleTheory
+open Layered.Session Layered.Terms
+
+namespace Layered.Check.ModuleCodec
+
+private def keyIndex : KeyView U32 → KeyView Nat
+  | .root => .root
+  | .str p s => .str p.val s
+  | .num p n => .num p.val n
+
+private def levelIndex : LevelView U32 → LevelView Nat
+  | .zero => .zero
+  | .param n => .param n.val
+  | .succ u => .succ u.val
+  | .max u v => .max u.val v.val
+  | .imax u v => .imax u.val v.val
+
+private def nodeIndex : NodeView U32 → NodeView Nat
+  | .bound b => .bound b
+  | .free f => .free f.val
+  | .sort u => .sort u.val
+  | .const n us => .const n.val (us.map UScalar.val)
+  | .app f a => .app f.val a.val
+  | .lam d b => .lam d.val b.val
+  | .pi d b => .pi d.val b.val
+  | .letE d v b => .letE d.val v.val b.val
+  | .proj n i x => .proj n.val i x.val
+  | .natLit n => .natLit n
+  | .strLit s => .strLit s
+
+private def kindIndex : KindView U32 → KindView Nat
+  | .axiomRow => .axiomRow
+  | .definition v h => .definition v.val h
+  | .opaqueRow => .opaqueRow
+  | .former np ni cs rec refl nested all result idx =>
+    .former np ni (cs.map UScalar.val) rec refl nested (all.map UScalar.val) result.val idx.val
+  | .ctor p np nf => .ctor p.val np nf
+  | .recursor np ni nm nn rules flag parent =>
+    .recursor np ni nm nn (rules.map fun r => ⟨r.ctor.val, r.nfields, r.rhs.val⟩) flag parent.val
+  | .quotient tag => .quotient tag
+
+private def identityIndex : IdentityView U32 → IdentityView Nat
+  | .body v theoremTag => .body v.val theoremTag
+  | .theoremHash hash => .theoremHash hash
+  | .former np ni cs all nested rec refl unsafeFlag =>
+    .former np ni (cs.map UScalar.val) (all.map UScalar.val) nested rec refl unsafeFlag
+  | .ctor owner np nf unsafeFlag => .ctor owner.val np nf unsafeFlag
+
+/-- Row handles are their physical word values. -/
+def artifactRow (d : env.Decl) : RowView Nat :=
+  let v := rowV d
+  ⟨⟨v.name.val, v.params.map UScalar.val, v.ty.val⟩, kindIndex v.kind,
+    v.unsafeFlag, v.partialFlag, v.identity.map identityIndex⟩
+
+/-- The captured receiver arena in the same slot representation as the module theory. -/
+noncomputable def artifactCells (input : parse.Input) : Cells Nat where
+  nameCount := arenaLen input.env.name_keys
+  levelCount := arenaLen input.t.u.levels
+  nodeCount := arenaLen input.t.scope.nodes
+  key i := ((arenaCell input.env.name_keys i).bind keyV).map keyIndex
+  level i := (arenaCell input.t.u.levels i).map (levelIndex ∘ levelV)
+  node i := (arenaCell input.t.scope.nodes i).map (nodeIndex ∘ nodeV)
+
+private def artifactGroup : parse.artifact.decls.Group → Fin 5
+  | .Single => 0
+  | .Inductive => 1
+  | .Unsafe => 2
+  | .Partial => 3
+  | .BootstrapInductive => 4
+
+private def replayMember (cells : Cells Nat) (sectionId : SectionId) (epoch event blockIndex start : Nat)
+    (member : DirectoryMemberRead) (row : env.Decl) : ReplayRow Nat :=
+  let i := start + member.member.val
+  { address := ⟨sectionId, .decl, i⟩
+    blockIndex := blockIndex
+    memberIndex := member.member.val
+    addressMember := ⟨digestAtReturn member.digest, member.member.val.toUInt32⟩
+    atReceiver := ⟨epoch, event, i⟩
+    display := member.display.val
+    key := member.key.val
+    installed := artifactRow row
+    cells := cells }
+
+private def replayBlock (cells : Cells Nat) (sectionId : SectionId) (epoch event start : Nat)
+    (block : DirectoryBlockRead) (rows : List env.Decl) : ReplayBlock Nat :=
+  let i := block.ordinal.val - 1
+  { epoch := epoch
+    importEvent := event
+    sectionId := sectionId
+    blockIndex := i
+    groupTag := artifactGroup block.group
+    rows := List.zipWith (replayMember cells sectionId epoch event i start) block.placed rows }
+
+def replayBlocks (cells : Cells Nat) (sectionId : SectionId) (epoch event : Nat) :
+    Nat → List (DirectoryBlockRead × List env.Decl) → List (ReplayBlock Nat)
+  | _, [] => []
+  | start, (block, rows) :: rest =>
+    replayBlock cells sectionId epoch event start block rows ::
+      replayBlocks cells sectionId epoch event (start + block.size.val) rest
+
+/-- Pair the independently parsed directory and the actual declaration reads
+at their block boundaries, keeping the declaration key at every position. -/
+theorem directory_payload_align {layout : List DirectoryBlockRead} {rows : List (List env.Decl)}
+    (placed : DirectoryMembersAligned layout)
+    (sizes : rows.map List.length = layout.map (fun b => b.size.val))
+    (keys : rows.flatten.map (·.name) = layout.flatMap (fun b => b.placed.map (·.key))) :
+    List.Forall₂ (fun d members => members.map (·.name) = d.placed.map (·.key)) layout rows := by
+  induction layout generalizing rows with
+  | nil =>
+    cases rows with
+    | nil => exact .nil
+    | cons hd rest => simp at sizes
+  | cons d tail ih =>
+    cases rows with
+    | nil => simp at sizes
+    | cons head rest =>
+      obtain ⟨count, lengths⟩ := List.cons.inj sizes
+      have m := congrArg List.length (placed d (List.mem_cons_self ..)).2.1
+      simp only [List.length_map, List.length_range'] at m
+      have len : (head.map (·.name)).length = (d.placed.map (·.key)).length := by simp [count, m]
+      simp only [List.flatten_cons, List.map_append, List.flatMap_cons] at keys
+      have headKeys := congrArg (List.take (head.map (·.name)).length) keys
+      have same : head.map (·.name) = d.placed.map (·.key) := by
+        rwa [List.take_left, len, List.take_left] at headKeys
+      rw [same, List.append_cancel_left_eq] at keys
+      exact .cons same (ih (fun b mem => placed b (List.mem_cons_of_mem _ mem)) lengths keys)
+
+private theorem replay_blocks_lengths {cells : Cells Nat} {sectionId : SectionId} {epoch event : Nat}
+    {layout : List DirectoryBlockRead} {rows : List (List env.Decl)}
+    (paired : List.Forall₂ (fun d members => members.map (·.name) = d.placed.map (·.key)) layout rows)
+    (aligned : DirectoryMembersAligned layout) (start : Nat) :
+    (replayBlocks cells sectionId epoch event start (layout.zip rows)).map (fun b => b.rows.length) =
+      layout.map (·.size.val) := by
+  induction paired generalizing start with
+  | nil => rfl
+  | @cons d members ds rs same _ ih =>
+    have lengthEq := congrArg List.length same
+    have lengthAt := congrArg List.length (aligned d (List.mem_cons_self ..)).2.1
+    simp only [List.length_map, List.length_range'] at lengthEq lengthAt
+    simp only [List.zip_cons_cons, replayBlocks, List.map_cons, replayBlock, List.length_zipWith]
+    rw [lengthEq, Nat.min_self, lengthAt, ih (fun b mem => aligned b (List.mem_cons_of_mem _ mem))]
+
+private theorem replay_blocks_member {cells : Cells Nat} {sectionId : SectionId}
+    {epoch event : Nat} {layout : List DirectoryBlockRead} {rows : List (List env.Decl)}
+    (paired : List.Forall₂ (fun d members => members.map (·.name) = d.placed.map (·.key)) layout rows)
+    (aligned : DirectoryMembersAligned layout) (start : Nat)
+    {i : Nat} {ordinal : U32} {member : DirectoryMemberRead}
+    (found : (directoryMembers layout)[i]? = some (ordinal, member)) :
+    ∃ row ∈ (replayBlocks cells sectionId epoch event start (layout.zip rows)).flatMap (·.rows),
+      row.address = ⟨sectionId, .decl, start + i⟩ ∧
+      row.atReceiver = ⟨epoch, event, start + i⟩ ∧
+      row.memberIndex = member.member.val ∧ row.key = member.key.val ∧ row.display = member.display.val ∧
+      row.installed.name = member.key.val := by
+  induction paired generalizing start i with
+  | nil => simp [directoryMembers] at found
+  | @cons d members ds rs same _ ih =>
+    have lined := aligned d (List.mem_cons_self ..)
+    have lengthEq := congrArg List.length same
+    have lengthAt := congrArg List.length lined.2.1
+    simp only [List.length_map, List.length_range'] at lengthEq lengthAt
+    change ((d.placed.map (fun p => (d.ordinal, p))) ++ directoryMembers ds)[i]? = some (ordinal, member) at found
+    by_cases inBlock : i < d.placed.length
+    · have inner : i < members.length := by simpa only [lengthEq] using inBlock
+      rw [List.getElem?_append_left (by simpa only [List.length_map] using inBlock),
+        List.getElem?_map, List.getElem?_eq_getElem inBlock, Option.map_some] at found
+      have slot := (Prod.mk.inj (Option.some.inj found)).2
+      have ord := congrArg (fun xs : List Nat => xs[i]?) lined.2.1
+      have slotIndex : member.member.val = i := by
+        rw [List.getElem?_map, List.getElem?_eq_getElem inBlock, Option.map_some, slot] at ord
+        have fits : i < (List.range' 0 d.size.val).length := by simpa only [List.length_range', ← lengthAt] using inBlock
+        rw [List.getElem?_eq_getElem fits, List.getElem_range', Nat.zero_add, Nat.one_mul] at ord
+        exact Option.some.inj ord
+      have nameAt := congrArg (fun xs : List U32 => xs[i]?) same
+      rw [List.getElem?_map, List.getElem?_map, List.getElem?_eq_getElem inner,
+        List.getElem?_eq_getElem inBlock, Option.map_some, Option.map_some, slot] at nameAt
+      let row := replayMember cells sectionId epoch event (d.ordinal.val - 1) start member members[i]
+      have present : row ∈ (replayBlock cells sectionId epoch event start d members).rows := by
+        have bound : i < (List.zipWith (replayMember cells sectionId epoch event (d.ordinal.val - 1) start)
+            d.placed members).length := by simp only [List.length_zipWith, Nat.lt_min]; exact ⟨inBlock, inner⟩
+        have selected := List.getElem_mem (h := bound)
+        simpa only [replayBlock, List.getElem_zipWith, slot, row] using selected
+      refine ⟨row, ?_, ?_, ?_, rfl, rfl, rfl, congrArg UScalar.val (Option.some.inj nameAt)⟩
+      · exact List.mem_flatMap.mpr ⟨replayBlock cells sectionId epoch event start d members, by simp [replayBlocks], present⟩
+      · simp [row, replayMember, slotIndex]
+      · simp [row, replayMember, slotIndex]
+    · rw [List.getElem?_append_right (by simpa only [List.length_map] using Nat.le_of_not_gt inBlock),
+        List.length_map] at found
+      obtain ⟨row, inside, address, occurrence, fields⟩ :=
+        ih (fun b mem => aligned b (List.mem_cons_of_mem _ mem)) (start + d.size.val) found
+      have offset : start + d.size.val + (i - d.placed.length) = start + i := by omega
+      exact ⟨row, by simp only [List.zip_cons_cons, replayBlocks, List.flatMap_cons, List.mem_append]; exact .inr inside,
+        by rwa [offset] at address, by rwa [offset] at occurrence, fields⟩
+
+/-- Every local replay row comes from the same directory reservation and
+payload read, and the set of installed rows is the actual returned map delta. -/
+structure ReceiverLocalAt {LaterOp : Type → Type} {b : BuildIdentity}
+    (I : ArtifactInterpretation b) {p : EndPrefix LaterOp} (a : Acq p) (epoch : Nat) where
+  before : parse.Input
+  after : parse.Input
+  module : parse.artifact.Module
+  fits : a.value.bytes.length ≤ Usize.max
+  tag : parse.artifact.manifest.Provenance
+  source : a.before = some before
+  returned : a.after = some after
+  argument : a.value.arg.AtABI module
+  provenance : a.value.tag = provenanceAtReturn tag
+  bind : ReaderBinds I.dictionary I.hasher before after module (abiBytes a.value.bytes fits)
+    (abiDigest a.value.expected) tag
+  records : SectionRecords
+  decoded : decodeSection a.value.bytes = some records
+  sectionId : SectionId
+  identity : physicalSectionId module (abiDigest a.value.expected) = some sectionId
+  layout : List DirectoryBlockRead
+  directory : records.directory = layout.map DirectoryBlockRead.record
+  aligned : DirectoryMembersAligned layout
+  declarations : List (List env.Decl)
+  registered : List.Forall₂ (fun d members => members.map (·.name) = d.placed.map (·.key)) layout declarations
+  reads : PayloadBlocksRead bind.replay.imported.deref bind.replay.needs.deref bind.rows bind.replay.directory
+    0#usize 0#usize bind.replay.afterTerms bind.replay.termsTail declarations bind.replayed bind.replay.finalTail
+  blocks : List (ReplayBlock Nat)
+  localBlocks : blocks = replayBlocks (artifactCells bind.replayed) sectionId epoch a.event.val 0 (layout.zip declarations)
+  blockSizes : blocks.map (fun b => b.rows.length) = records.directory.map (fun b => b.members.length)
+  prior : U32 → Option env.Decl
+  preRows : EnvRows before.env prior
+  delta : EnvRows after.env (installedByKey declarations.flatten prior)
+  registry : InstalledTablesAt after module.index bind.rows bind.addresses
+
+/-- The locally placed row at an address has that address's actual reserved
+key, display and member ordinal. -/
+theorem ReceiverLocalAt.member_at {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p} {epoch : Nat}
+    (localAt : ReceiverLocalAt I a epoch) {address : RowAddress} {ordinal : U32} {member : DirectoryMemberRead}
+    (found : localDirectoryMember localAt.sectionId localAt.layout address = some (ordinal, member)) :
+    ∃ row ∈ localAt.blocks.flatMap (·.rows),
+      row.address = address ∧ row.atReceiver = ⟨epoch, a.event.val, address.index⟩ ∧
+      row.memberIndex = member.member.val ∧ row.key = member.key.val ∧ row.display = member.display.val ∧
+      row.installed.name = member.key.val := by
+  unfold localDirectoryMember at found
+  split at found
+  · rename_i selected
+    have identified : RowAddress.mk localAt.sectionId .decl address.index = address := by
+      cases address
+      cases selected with
+      | intro h₁ h₂ =>
+        dsimp only at h₁ h₂
+        subst_vars
+        rfl
+    rw [localAt.localBlocks]
+    simpa only [Nat.zero_add, identified] using
+      replay_blocks_member (cells := artifactCells localAt.bind.replayed) (sectionId := localAt.sectionId)
+        (epoch := epoch) (event := a.event.val) localAt.registered localAt.aligned 0 found
+  · cases found
+
+/-- Assemble the local part of a receiver witness from the actual successful
+import, using a single payload trace for the rows and their directory. -/
+theorem receiver_local_at_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p) (epoch : Nat)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (reachable : ∀ before, a.before = some before →
+      (∃ prior, EnvRows before.env prior) ∧ before.views.partial_definitions.val = []) :
+    Nonempty (ReceiverLocalAt I a epoch) := by
+  obtain ⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, ⟨call⟩⟩ :=
+    reader_binds_at_return run a
+  obtain ⟨⟨prior, table⟩, unmasked⟩ := reachable before atPre
+  obtain ⟨sectionId, layout, declarations, sectionAt, parsed, aligned, trace, names, sizes, layoutKeys, _, _⟩ :=
+    call.reserved_payload_keys
+  obtain ⟨installed, packed⟩ := call.commit_payload_rows arc mapErr mapErrOk table unmasked trace names
+  obtain ⟨records, decoded, _, _, _, _, _, _, _, _, observed, directory, _, _, _, _, readAt⟩ :=
+    call.decoded_section
+  have equal : observed.map DirectoryBlockRead.record = layout.map DirectoryBlockRead.record :=
+    (Prod.mk.inj (Option.some.inj (readAt.symm.trans parsed))).1
+  have directory := directory.trans equal
+  have alignedPayload := directory_payload_align aligned sizes (names.trans layoutKeys)
+  let blocks := replayBlocks (artifactCells call.replayed) sectionId epoch a.event.val 0 (layout.zip declarations)
+  refine ⟨⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, call, records,
+    by simpa only [abiBytes_roundtrip] using decoded, sectionId, sectionAt, layout, directory, aligned,
+    declarations, alignedPayload, trace, blocks, rfl, ?_, prior, table, installed, packed⟩⟩
+  rw [directory]
+  have sizesAt := replay_blocks_lengths (cells := artifactCells call.replayed) (sectionId := sectionId)
+    (epoch := epoch) (event := a.event.val) alignedPayload aligned 0
+  rw [List.map_map]
+  apply sizesAt.trans
+  apply List.map_congr_left
+  intro block found
+  exact (aligned block found).1.symm
+
+end Layered.Check.ModuleCodec

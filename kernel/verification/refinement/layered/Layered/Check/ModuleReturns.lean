@@ -307,7 +307,7 @@ theorem reader_binds_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   obtain ⟨before, after, module, fits, tag, pre, post, argAt, read, tagAt⟩ := a.import_at run
   exact ⟨before, after, module, fits, tag, pre, post, argAt, tagAt, reader_binds read⟩
 
-private theorem abiBytes_roundtrip (bytes : WireBytes) (fits : bytes.length ≤ Usize.max) :
+theorem abiBytes_roundtrip (bytes : WireBytes) (fits : bytes.length ≤ Usize.max) :
     (abiBytes bytes fits).val.map (fun b => UInt8.ofNat b.val) = bytes := by
   rw [abiBytes, abiSlice, Slice.from_val, List.map_map]
   conv_rhs => rw [← List.map_id bytes]
