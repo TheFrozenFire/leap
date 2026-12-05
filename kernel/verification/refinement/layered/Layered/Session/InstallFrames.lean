@@ -4,7 +4,7 @@ import Layered.Check.InstallFrame
 /-!
 # The root flag and fingerprint caches across declaration checking
 
-The checking passes inside `install` (dependency marking, string literal support, universe scope, uninterpreted expressions, the context capture) never write the root flag or the fingerprint caches; only `fingerprint_of` writes the caches.
+The checking passes inside `install` (dependency marking, string literal support, universe scope, uninterpreted expressions, the context capture) never write the root flag or the fingerprint caches; only `fingerprint_of` writes the caches, and keeps them valid. Each pass therefore carries the physical core (`CoreStep`).
 -/
 
 set_option autoImplicit false
@@ -134,5 +134,64 @@ theorem input_context_rootFp {inp out : parse.Input} {ctx : synthetic.Context}
     (h : parse.views.Input.context inp = Result.ok (ctx, out)) : RootFp out inp := by
   obtain ⟨shape, -⟩ := input_context_progress h
   exact ⟨by rw [shape], by rw [shape]⟩
+
+/-! ### The core across a checking pass -/
+
+/-- Every core of `a` carries over to `b` with the same rows and frames. -/
+structure CoreStep (b a : parse.Input) : Prop where
+  step : ∀ (rows : U32 → Option env.Decl) (k : Nat), InputCore a rows k → InputCore b rows k
+
+theorem CoreStep.refl (a : parse.Input) : CoreStep a a := ⟨fun _ _ h => h⟩
+
+theorem CoreStep.trans {a b c : parse.Input} (h₁ : CoreStep c b) (h₂ : CoreStep b a) : CoreStep c a :=
+  ⟨fun rows k h => h₁.step rows k (h₂.step rows k h)⟩
+
+/-- A pass that keeps the terms, environment, views, root flag and caches keeps the core. -/
+theorem CoreStep.of_frames {a b : parse.Input} (hi : InputInstallCoreEq b a) (hr : RootFp b a) : CoreStep b a := by
+  obtain ⟨ht, he, -, -, -, -, -, -, -, -, hv, -⟩ := hi
+  exact ⟨fun _ _ hc => hc.congr he ht hv hr.1 hr.2⟩
+
+theorem check_dependencies_coreStep {self self' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : CoreStep self' self :=
+  .of_frames (check_dependencies_install_core h) (check_dependencies_rootFp h)
+
+theorem check_dependencies_for_coreStep {self self' : parse.Input} {e job_idx : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_dependencies_for self e job_idx = Result.ok (r, self')) : CoreStep self' self :=
+  .of_frames (check_dependencies_for_install_core h) (check_dependencies_for_rootFp h)
+
+theorem check_uninterpreted_expr_coreStep {self self' : parse.Input}
+    {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_uninterpreted_expr self root params scope rejects_unsafe = Result.ok (r, self')) :
+    CoreStep self' self :=
+  .of_frames (check_uninterpreted_expr_install_core h) (check_uninterpreted_expr_rootFp h)
+
+theorem check_universe_scope_coreStep {self self' : parse.Input}
+    {root : U32} {params : Slice U32} {nm : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_universe_scope self root params nm = Result.ok (r, self')) : CoreStep self' self :=
+  .of_frames (check_universe_scope_install_core h) (check_universe_scope_rootFp h)
+
+/-- Computing a fingerprint writes only the caches, which stay valid. -/
+theorem fingerprint_of_coreStep {self self' : parse.Input} {e : U32}
+    {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
+    (h : declaration.identical.fingerprint_of self e = Result.ok (r, self')) : CoreStep self' self := by
+  obtain ⟨hshape, hvalid⟩ := fingerprint_of_valid h
+  refine ⟨fun rows k hc => ?_⟩
+  have hfp := (hvalid hc.fingerprints).1
+  have he : self'.env = self.env := by rw [hshape]
+  have ht : self'.t = self.t := by rw [hshape]
+  have hv : self'.views = self.views := by rw [hshape]
+  have hr : self'.root = self.root := by rw [hshape]
+  have hu : InputUnpacked self' := by
+    have h7 := hc.unpacked
+    unfold InputUnpacked at h7 ⊢
+    rw [he, ht]
+    exact h7
+  obtain ⟨h1, h2, h3, h4, h5, h6, -, hvi, -⟩ := hc
+  exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [ht]; exact h4,
+    by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi.congr hv hr, hfp⟩
 
 end Layered.Session
