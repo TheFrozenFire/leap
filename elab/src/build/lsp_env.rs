@@ -84,6 +84,18 @@ pub(crate) enum ElaborateOutcome {
     FatalHeader,
 }
 
+/// `LEAP_LOG_STARTUP`: the wall time of an LSP startup phase on stderr.
+pub(crate) fn lsp_phase(name: &str) {
+    use std::sync::Mutex;
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    if std::env::var_os("LEAP_LOG_STARTUP").is_none() { return; }
+    let now = std::time::Instant::now();
+    let mut last = LAST.lock().unwrap();
+    let ms = last.map_or(0, |l| now.duration_since(l).as_millis());
+    *last = Some(now);
+    eprintln!("lsp phase {name}: {ms} ms");
+}
+
 /// Snapshot captured at a command boundary (index 0 = post-header, index i+1 = after command i).
 struct CommandSnapshot {
     /// Byte offset where the command ended (including trailing whitespace: `fe.file.pos`).
@@ -463,6 +475,7 @@ impl LspSession {
         let (is_module, direct_imports) = plan::parse_imports(text)?;
         let header_key = ParsedHeaderKey::from_imports(is_module, &direct_imports);
 
+        lsp_phase("open: begin");
         let full_set = DependencySet::load(&config.set_dir);
         let (base, extra) = partition_dependency_set(full_set, &config.module_name, &direct_imports)
             .map_err(|missing| {
@@ -489,6 +502,7 @@ impl LspSession {
             })
             .collect();
 
+        lsp_phase("open: dependency set partition");
         let layout = build_session_layout(
             &base,
             &extra,
@@ -522,6 +536,7 @@ impl LspSession {
         let cache_source = crate::elab::lean_meta::cache_dir();
         let snap = deps_dir.join("snap");
         let deps_lease = deps_snapshot_with_progress(&base, &snap, &cache_source, on_progress);
+        lsp_phase("open: dependency snapshot");
         let base_key = base.key();
         let partial_axioms = bincode::deserialize(
             &std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
@@ -567,6 +582,7 @@ impl LspSession {
             .unwrap_or_else(crate::cli::toolchain_set);
         let server_set_dir = crate::cli::lsp_server_set_with_progress(&toolchain_base, on_progress);
         let server_set = DependencySet::load(&server_set_dir);
+        lsp_phase("open: server program set");
         if let Some(srv_mod) = server_set.modules.iter().find(|m| m.header.module == "LeapServer") {
             let a = srv_mod.open();
             let srv_data: super::deps::SetModuleData = crate::json::from_slice_deep(
@@ -592,6 +608,7 @@ impl LspSession {
         lean_meta::set_build_imports(&roots, startup, &layout.names[layout.deps..], images, false);
 
         let mut m = crate::load_with_artifacts(snap.to_str().expect("UTF-8 snap path"), &base.dir.join("artifacts"));
+        lsp_phase("open: load snapshot");
         let set_renames: FxHashMap<u32, Vec<(Name, Name)>> =
             super::deps::renames(&set_data, &mut m.st.names)
                 .into_iter()
@@ -649,6 +666,7 @@ impl LspSession {
             crate::parse::cache::save(&base_parser_cache, &m.st, first_base_parser_name, ps)
         });
 
+        lsp_phase("open: parser caches");
         let mut e = crate::elab::Elab::new(m);
         for data in &set_data {
             e.restore_recursion(&data.recursion);
@@ -696,6 +714,7 @@ impl LspSession {
         );
         lean_meta::plan_imports(&cx.e, order.iter().map(|&k| k as u32));
 
+        lsp_phase("open: elab setup");
         let kernel_lease = kernel_worker
             .is_ok()
             .then(|| prepare_dependencies(&mut cx, &base, &cache_source));
@@ -718,6 +737,7 @@ impl LspSession {
             }
         }
 
+        lsp_phase("open: kernel dependencies");
         // Restore strict transitive root-package imports (if any) from `set_dir/artifacts`.
         for (idx, dep_mod) in extra.iter().enumerate() {
             let k = layout.deps + idx;
@@ -733,6 +753,7 @@ impl LspSession {
             cx.e.reset();
         }
 
+        lsp_phase("open: workspace imports");
         // Enter the target module `M`.
         let target_k = layout.names.len() - 1;
         let file_canon = config
@@ -792,6 +813,7 @@ impl LspSession {
             config.silent_diagnostic_support,
         ));
 
+        lsp_phase("open: begin module and header");
         let init_params_obj = cx.e.lean_meta_lsp_parse_init_params(&config.init_params_json).ok();
         let lean_file_map = cx.e.lean_meta_lsp_mk_file_map(text).ok();
         let header_stx = header.to_syntax();
@@ -814,6 +836,7 @@ impl LspSession {
             })
             .unwrap_or_default();
 
+        lsp_phase("open: header snapshot");
         let aliases = cx.ps.alias_info.clone();
         let snap0 = CommandSnapshot {
             raw_end: header_end,
@@ -1383,8 +1406,12 @@ impl LspSession {
     }
 
     pub(crate) fn handle_lean_request(&mut self, fn_name: &str, params_json: &str) -> Result<String, String> {
+        lsp_phase("request: begin");
         let (doc, init) = self.ensure_document()?;
-        self.cx.e.lean_meta_lsp_request(fn_name, doc.borrow(), init.borrow(), params_json)
+        lsp_phase("request: document");
+        let out = self.cx.e.lean_meta_lsp_request(fn_name, doc.borrow(), init.borrow(), params_json);
+        lsp_phase(fn_name);
+        out
     }
 
     pub(crate) fn collect_module_refs(&mut self) -> Result<String, String> {
