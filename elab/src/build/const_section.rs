@@ -13,6 +13,9 @@ use bytemuck::{Pod, Zeroable};
 use num_bigint::{BigInt, BigUint, Sign};
 use rustc_hash::FxHashMap;
 
+/// The type, or value, of a constant [`ConstSection::decode_const_shell`] decoded: no term.
+pub(crate) const UNDECODED_TYPE: Expr = Expr(u32::MAX);
+
 pub(crate) const MAGIC: &[u8; 8] = b"leapcst\0";
 const VERSION: u32 = 1;
 const HEADER_LEN: usize = 128;
@@ -1117,10 +1120,25 @@ impl<'a> ConstSection<'a> {
     /// Decode constant `idx`. When `lazy_module` is `Some(mod_idx)`, a theorem's proof value is NOT decoded and is
     /// returned as `LazyExpr::lazy(mod_idx, proof_node_id)`.
     pub(crate) fn decode_const(&self, idx: usize, lazy_module: Option<u32>, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Const {
+        self.decode_const_with(idx, lazy_module, true, None, sink, memo)
+    }
+
+    /// [`ConstSection::decode_const`] with a definition's or opaque's value left to its node, which it gives, and, unless
+    /// `typed`, the type not decoded either: such a type or value is [`UNDECODED_TYPE`], which no reader may use (a
+    /// lazy value root stands for the value).
+    pub(crate) fn decode_const_shell(&self, idx: usize, lazy_module: Option<u32>, typed: bool, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> (Const, Option<u32>) {
+        let mut value = None;
+        let c = self.decode_const_with(idx, lazy_module, typed, Some(&mut value), sink, memo);
+        (c, value)
+    }
+
+    /// `typed`: the type is decoded; `value_node`: a definition's or opaque's value is not decoded, its node given there.
+    fn decode_const_with(&self, idx: usize, lazy_module: Option<u32>, typed: bool, mut value_node: Option<&mut Option<u32>>,
+                         sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Const {
         let RecordHead { name, mut lparams, ty, flags, rest: mut c } = self.record_head(idx);
         let name = self.decode_decl_name(name, sink, memo);
         let lparams: Vec<Name> = lparams.u32s().into_iter().map(|id| self.decode_name(id, sink, memo)).collect();
-        let ty = self.decode_expr(ty, sink, memo);
+        let ty = if typed { self.decode_expr(ty, sink, memo) } else { UNDECODED_TYPE };
         let kind_tag = flags & 0xff;
         let unsafe_ = (flags & (1 << 8)) != 0;
         let read_block = |ids: Vec<u32>, sink: &mut dyn FnMut(u32) -> Name| -> Block {
@@ -1131,7 +1149,11 @@ impl<'a> ConstSection<'a> {
             1 => {
                 let partial = (flags & (1 << 9)) != 0;
                 let hkind = (flags >> 10) & 3;
-                let value = self.decode_expr(c.u32(), sink, memo);
+                let node = c.u32();
+                let value = match value_node.as_deref_mut() {
+                    Some(slot) => { *slot = Some(node); UNDECODED_TYPE }
+                    None => self.decode_expr(node, sink, memo),
+                };
                 let hints = match hkind {
                     0 => Hints::Opaque,
                     1 => Hints::Abbrev,
@@ -1152,7 +1174,11 @@ impl<'a> ConstSection<'a> {
                 Kind::Thm { value, all }
             }
             3 => {
-                let value = self.decode_expr(c.u32(), sink, memo);
+                let node = c.u32();
+                let value = match value_node.as_deref_mut() {
+                    Some(slot) => { *slot = Some(node); UNDECODED_TYPE }
+                    None => self.decode_expr(node, sink, memo),
+                };
                 let all_ids = c.u32s();
                 let all = read_block(all_ids, &mut |id| self.decode_name(id, sink, memo));
                 Kind::Opaque { value, all }
@@ -1407,5 +1433,70 @@ mod tests {
             assert_eq!(sec.kind_tag(i), sec.decode_const(i, Some(0), &mut sink, &mut memo).kind.tag(), "record {i}");
         }
         assert_eq!(sec.const_count(), consts.len());
+    }
+
+    /// A constant's record decoded with its type and its definition's or opaque's value left to its node (the shell an
+    /// imported `ConstantInfo` is built from without a mapped signature) is the record the full decode gives: the same
+    /// name (a private one included), universe parameters and type, through the same sink and memo, and the value's
+    /// node decodes to the full decode's value.
+    #[test]
+    fn a_typed_shell_is_the_full_decode_with_the_value_deferred() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let u = st.names.of("u");
+        let nat = st.names.of("Nat");
+        let nat_e = st.cnst(nat, &[]);
+        let succ = st.names.of("Nat.succ");
+        let succ_e = st.cnst(succ, &[]);
+        let value = st.app(succ_e, nat_e);
+        let private = {
+            let p = st.names.of("_private.M");
+            let p = st.names.num(p, 0);
+            st.names.str(p, "d")
+        };
+        let t = st.names.of("M.T");
+        let mk = st.names.of("M.T.mk");
+        let t_e = st.cnst(t, &[]);
+        let n = |st: &mut Store, s: &str| st.names.of(s);
+        let consts = [
+            Const { name: n(&mut st, "M.a"), lparams: vec![u], ty: prop, kind: Kind::Axiom, unsafe_: false },
+            Const { name: n(&mut st, "M.d"), lparams: vec![u], ty: nat_e,
+                kind: Kind::Def { value, hints: Hints::Regular(3), all: Block::Alone, partial: false }, unsafe_: false },
+            Const { name: private, lparams: vec![], ty: nat_e,
+                kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: true }, unsafe_: false },
+            Const { name: n(&mut st, "M.t"), lparams: vec![], ty: prop,
+                kind: Kind::Thm { value: LazyExpr::ready(value), all: Block::Alone }, unsafe_: false },
+            Const { name: n(&mut st, "M.o"), lparams: vec![], ty: nat_e, kind: Kind::Opaque { value, all: Block::Alone }, unsafe_: true },
+            Const { name: t, lparams: vec![], ty: prop, kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![t], ctors: vec![mk],
+                is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false },
+            Const { name: mk, lparams: vec![], ty: t_e, kind: Kind::Ctor { induct: t, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false },
+            Const { name: n(&mut st, "M.T.rec"), lparams: vec![u], ty: prop, kind: Kind::Rec { all: vec![t], nparams: 0, nindices: 0,
+                nmotives: 1, nminors: 1, rules: vec![RecRule { ctor: mk, nfields: 0, rhs: value }], k: false }, unsafe_: false },
+        ];
+        let bytes = write(&st, &consts.iter().collect::<Vec<_>>(), &Env::new(Vec::new()));
+        let sec = ConstSection::parse(&bytes).unwrap();
+        let st2 = Store::empty();
+        let mut memo = DecodeMemo::default();
+        for i in 0..sec.const_count() {
+            let mut sink = SharedStoreSink { st: &st2 };
+            let full = sec.decode_const(i, Some(0), &mut sink, &mut memo);
+            let (shell, node) = sec.decode_const_shell(i, Some(0), true, &mut sink, &mut memo);
+            assert_eq!((shell.name, &shell.lparams, shell.ty, shell.unsafe_), (full.name, &full.lparams, full.ty, full.unsafe_), "record {i}");
+            match (&full.kind, &shell.kind) {
+                (Kind::Def { value, hints, partial, .. }, Kind::Def { value: deferred, hints: h, partial: p, .. }) => {
+                    assert_eq!((*deferred, format!("{h:?}"), p), (UNDECODED_TYPE, format!("{hints:?}"), partial), "record {i}");
+                    assert_eq!(sec.decode_expr(node.expect("a value node"), &mut sink, &mut memo), *value, "record {i}");
+                }
+                (Kind::Opaque { value, .. }, Kind::Opaque { value: deferred, .. }) => {
+                    assert_eq!(*deferred, UNDECODED_TYPE, "record {i}");
+                    assert_eq!(sec.decode_expr(node.expect("a value node"), &mut sink, &mut memo), *value, "record {i}");
+                }
+                (full_kind, shell_kind) => {
+                    assert_eq!(node, None, "record {i}");
+                    assert_eq!(format!("{shell_kind:?}"), format!("{full_kind:?}"), "record {i}");
+                }
+            }
+        }
+        assert_eq!(st2.names.display(sec.decode_const(2, Some(0), &mut SharedStoreSink { st: &st2 }, &mut memo).name), "_private.M.0.d");
     }
 }
