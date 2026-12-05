@@ -545,8 +545,7 @@ fn write_hints_extending<W: Write + Seek>(
         while ni_end < new_entries.len() && new_entries[ni_end].0 == nk {
             ni_end += 1;
         }
-        let bucket = write_hint_bucket(out, input, old_bucket, &new_entries[ni..ni_end])?;
-        written_hints = written_hints.checked_add(bucket).expect("hint index exhausted");
+        written_hints = write_hint_bucket(out, input, old_bucket, &new_entries[ni..ni_end], written_hints)?;
         ni = ni_end;
     }
     assert_eq!(ni, new_entries.len(), "a hinted node's key beyond the index");
@@ -568,27 +567,28 @@ fn write_hints_extending<W: Write + Seek>(
 }
 
 /// One key's hints: the base's `old_bucket` (pairs of hash low word and node) merged with the input's own `new`
-/// entries in hint order. Returns the number of hints written.
+/// entries in hint order. Returns `written`, the hints written before this key, with this key's added.
 fn write_hint_bucket<W: Write + Seek>(
     out: &mut flat::Writer<W>,
     input: &Input,
     old_bucket: &[u32],
     new: &[(u32, u64, u32)],
+    mut written: u32,
 ) -> io::Result<u32> {
     if new.is_empty() {
         if !old_bucket.is_empty() {
             out.u32s(HINTS, old_bucket)?;
+            written = written.checked_add((old_bucket.len() / 2) as u32).expect("hint index exhausted");
         }
-        return Ok((old_bucket.len() / 2) as u32);
+        return Ok(written);
     }
     if old_bucket.is_empty() {
         for &(_, hash, id) in new {
             out.u32s(HINTS, &[hash as u32, id])?;
         }
-        return Ok(new.len() as u32);
+        return Ok(written.checked_add(new.len() as u32).expect("hint index exhausted"));
     }
     let old_pairs = old_bucket.len() / 2;
-    let mut written = 0u32;
     let (mut oi, mut nj) = (0usize, 0usize);
     while oi < old_pairs && nj < new.len() {
         let (old_low, old_id) = (old_bucket[oi * 2], old_bucket[oi * 2 + 1]);
