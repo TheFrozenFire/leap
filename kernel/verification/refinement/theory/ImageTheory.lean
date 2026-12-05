@@ -4,6 +4,7 @@ public import ImageTheory.BaseReady
 public import ImageTheory.Chain
 public import ImageTheory.Coherence
 public import ImageTheory.Companion
+public import ImageTheory.Compose
 public import ImageTheory.CutExt
 public import ImageTheory.ImageBase
 public import ImageTheory.Inverse

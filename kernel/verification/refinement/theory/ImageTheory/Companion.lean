@@ -4,16 +4,18 @@ public import ImageTheory.Chain
 public import ModuleTheory.Replay
 
 /-!
-# The companion witness of a virtual push (B1)
+# The selected evidence of a virtual push (B1)
 
-`ItemReads` and `RecordReads` state, at the level of cuts and capture data, what a placement of an
-item reads: the item placement with one relocation per source row, the placed rows, installed
-references, quotient captures and axiom reads, and for a retained record its placed counterpart. The
-same relations describe a source push's reads from its origin's home (`SourceReads`, recorded by the
-selected history, the identity at a home item) and a virtual push's reads from its source push
-(`Companion`, supplied by the encoding). Composed through the intermediate row and record, they give
-the virtual push's reads from the home, from which, with the facts of the diagram, R and B1d take
-their transport hypotheses.
+`ItemReads` states, at the level of cuts and capture data, what a placement of an item reads: the
+item placement with one relocation per source row, the placed rows, installed references, quotient
+captures and axiom reads. The same relation describes a source push's reads from its origin's home
+(`SourceAt`, recorded by the selected history, absent at a home item) and a virtual push's reads from
+its source push (`Companion`, supplied by the encoding). For a push that consumes a record, the
+selection fixes one retained record of the home with the home's certified step and its counterparts
+in the source and virtual pushes (`RecordChain`), each leg a `RecordLeg` with one keep flag and the
+home's quotient operands carried through. Composed through the intermediate row and record, these
+give the virtual push's reads from the home, from which, with the facts of the diagram, R and B1d
+take their transport hypotheses.
 -/
 
 @[expose] public section
@@ -44,14 +46,15 @@ structure ItemReads (C : CaptureData Nat) (O : Origins Nat) (φ : Placement → 
       (TreeDeclOperand (C.capture r₀.occ (axiomSite x₀)).cells r₀.row.ty)
       (TreeSpelling (C.capture r₀.occ (axiomSite x₀)).cells r₀.row.ty)
 
-/-- The placed counterpart in `x` pushed on `s` of a retained record `q` at `occ` of an item pushed
-on `s₀`, over `φ`: the same keep flag and safety, the placed declaration of a safe record (a flagged
-record's only in that it is not a safe mutual definition), and the placed signature, kept value and
-quotient prerequisites of a safe record. -/
-def RecordReads (C : CaptureData Nat) (φ : Placement → Placement) (s₀ : ModuleCut Nat)
-    (s : ModuleCut Nat) (x : ModuleItem Nat)
-    (q : RecordView Nat) (occ : Nat → Placement) (sites : RecordSites) (keep : Bool) : Prop :=
-  ∃ q' occ' sites' ρ, RetainedAt x q' occ' sites' keep ∧ q'.submittedSafe = q.submittedSafe ∧
+/-- One leg of a record chain: the record `q'` at `occ'`, read on `s`, is the placed counterpart over
+`φ` and `ρ` of the record `q` at `occ`, read on `s₀`, under the keep flag `keep`: the same safety, the
+placed declaration of a safe record (a flagged record's only in that it is not a safe mutual
+definition), the placed signature and kept value of a safe record, and for a safe quotient the
+placed prerequisites and the operands `ops` of `q`'s signature site resolving to their placements. -/
+def RecordLeg (C : CaptureData Nat) (φ : Placement → Placement) (ρ : Reloc) (s₀ s : ModuleCut Nat)
+    (keep : Bool) (ops : QuotOperands) (q : RecordView Nat) (occ : Nat → Placement) (sites : RecordSites)
+    (q' : RecordView Nat) (occ' : Nat → Placement) (sites' : RecordSites) : Prop :=
+  q'.submittedSafe = q.submittedSafe ∧
     (q.submittedSafe = true → DeclPlaced ρ keep q.submitted q'.submitted) ∧
     (q.submittedSafe = false → ∀ ds, q'.submitted ≠ .mutualDefs ds .safe) ∧
     occ' 0 = φ (occ 0) ∧
@@ -63,35 +66,62 @@ def RecordReads (C : CaptureData Nat) (φ : Placement → Placement) (s₀ : Mod
       TreePlaced (capAt id C s₀ (occ 0) sites.value).cells (capAt id C s (occ' 0) sites'.value).cells ρ v ∧
       TreeRefsPlaced φ ρ (capAt id C s₀ (occ 0) sites.value) (capAt id C s (occ' 0) sites'.value) v) ∧
     (q.submittedSafe = true → ∀ sig k, q.submitted = .quotient sig k →
-      CapturePlaced C φ (occ 0) (occ' 0) ∧ ∃ ops : QuotOperands,
-        ops.Bind (capAt id C s₀ (occ 0) sites.sig) (C.quotient (occ 0)) ∧
-        ∀ n ∈ ops.handles, ∀ p, resolveAt (capAt id C s₀ (occ 0) sites.sig) n = some p →
-          resolveAt (capAt id C s (occ' 0) sites'.sig) (ρ.decl n) = some (φ p))
+      CapturePlaced C φ (occ 0) (occ' 0) ∧
+      ∀ n ∈ ops.handles, ∀ p, resolveAt (capAt id C s₀ (occ 0) sites.sig) n = some p →
+        resolveAt (capAt id C s (occ' 0) sites'.sig) (ρ.decl n) = some (φ p))
 
-/-- The selected history's reads of a source push `σ₀.push x` from its origin's home: the push is the
-home item at its home, or the history placed it from the home with item reads and, for the retained
-record the home's step certifies, its placed counterpart. -/
-inductive SourceReads (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
-    (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) : Type
-  | home : σ₀ = O.home₀ (O.orgRec x) → x = O.homeItem (O.orgRec x) → SourceReads fullInd C O D σ₀ x
+/-- How the selected history placed a source push `σ₀.push x`: it is the home item at its home, or
+the history placed it from the home over `φ` with item reads. -/
+inductive SourceAt (C : CaptureData Nat) (O : Origins Nat) (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) : Type
+  | home : σ₀ = O.home₀ (O.orgRec x) → x = O.homeItem (O.orgRec x) → SourceAt C O σ₀ x
   | placed (φ : Placement → Placement) :
       OriginEmbedding id O (O.home₁ (O.orgRec x)) (σ₀.push x) φ →
-      ItemReads C O φ (O.home₀ (O.orgRec x)) (O.homeItem (O.orgRec x)) σ₀ x →
-      (∀ (h₀ : D.inDom (O.home₀ (O.orgRec x))) (h₁ : D.inDom (O.home₁ (O.orgRec x))),
-        ∃ q occ sites keep, RetainedAt (O.homeItem (O.orgRec x)) q occ sites keep ∧
-          StepRecordAt fullInd C (O.home₀ (O.orgRec x)) (O.home₁ (O.orgRec x)) q occ sites keep
-            (D.world _ h₀) (D.world _ h₁) ∧
-          RecordReads C φ (O.home₀ (O.orgRec x)) σ₀ x q occ sites keep) →
-      SourceReads fullInd C O D σ₀ x
+      ItemReads C O φ (O.home₀ (O.orgRec x)) (O.homeItem (O.orgRec x)) σ₀ x → SourceAt C O σ₀ x
 
 /-- The encoding's companion of a virtual push `v₀.push y` relocating the source push `σ₀.push x`
-under `place`: the same origin record, the item reads, the parameters of the new rows, and for every
-retained record of `x` its placed counterpart in `y`. -/
+under `place`: the same origin record, the item reads and the parameters of the new rows. -/
 structure Companion (C : CaptureData Nat) (O : Origins Nat) (place : Placement → Placement)
     (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat) where
   origin : O.orgRec y = O.orgRec x
   reads : ItemReads C O place σ₀ x v₀ y
   params : ∀ r ∈ y.rows id, r.row.params.Nodup
-  record : ∀ q occ sites keep, RetainedAt x q occ sites keep → RecordReads C place σ₀ v₀ y q occ sites keep
+
+/-- A retained record of the home item of `κ` with the home's certified step at the diagram's home
+worlds, and for a safe quotient the operands of its signature site bound to its captured
+prerequisites. -/
+def HomeRecord (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM) (κ : O.OrgRec)
+    (h₀ : D.inDom (O.home₀ κ)) (h₁ : D.inDom (O.home₁ κ)) (q : RecordView Nat) (occ : Nat → Placement)
+    (sites : RecordSites) (keep : Bool) (ops : QuotOperands) : Prop :=
+  RetainedAt (O.homeItem κ) q occ sites keep ∧
+    StepRecordAt fullInd C (O.home₀ κ) (O.home₁ κ) q occ sites keep (D.world _ h₀) (D.world _ h₁) ∧
+    (q.submittedSafe = true → ∀ sig k, q.submitted = .quotient sig k →
+      ops.Bind (capAt id C (O.home₀ κ) (occ 0) sites.sig) (C.quotient (occ 0)))
+
+/-- The selected record chain of a virtual push that consumes a record: one retained record of the
+home with its certified step, and its counterparts in the source push (absent at a home item) and the
+virtual push, with one keep flag and the home's quotient operands carried through. -/
+def RecordChain (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
+    (place : Placement → Placement) {σ₀ : ModuleCut Nat} {x : ModuleItem Nat} (src : SourceAt C O σ₀ x)
+    (v₀ : ModuleCut Nat) (y : ModuleItem Nat) : Prop :=
+  ∀ (h₀ : D.inDom (O.home₀ (O.orgRec x))) (h₁ : D.inDom (O.home₁ (O.orgRec x))),
+    ∃ q occ sites keep ops, HomeRecord fullInd C O D (O.orgRec x) h₀ h₁ q occ sites keep ops ∧
+      match src with
+      | .home .. => ∃ qy occy sitesy ρy, RetainedAt y qy occy sitesy keep ∧
+          RecordLeg C place ρy (O.home₀ (O.orgRec x)) v₀ keep ops q occ sites qy occy sitesy
+      | .placed φ _ _ => ∃ qx occx sitesx ρx, RetainedAt x qx occx sitesx keep ∧
+          RecordLeg C φ ρx (O.home₀ (O.orgRec x)) σ₀ keep ops q occ sites qx occx sitesx ∧
+          ∃ qy occy sitesy ρy, RetainedAt y qy occy sitesy keep ∧
+            RecordLeg C place ρy σ₀ v₀ keep (ops.reloc ρx) qx occx sitesx qy occy sitesy
+
+/-- The selected evidence of a virtual push `v₀.push y` relocating `σ₀.push x` under `place`: the
+certified classification of the home, how the history placed the source push, the encoding's
+companion, and, when the virtual push consumes a record, the record chain. -/
+structure PushEvidence (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
+    (place : Placement → Placement) (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat)
+    (y : ModuleItem Nat) where
+  certified : ∀ b', O.homeItem (O.orgRec x) = .replay b' → C.qualifiedReplay b' = true
+  source : SourceAt C O σ₀ x
+  companion : Companion C O place σ₀ x v₀ y
+  record : (∀ b, y = .replay b → C.qualifiedReplay b = true) → RecordChain fullInd C O D place source v₀ y
 
 end Leap.ImageTheory
