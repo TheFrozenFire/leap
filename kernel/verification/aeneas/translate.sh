@@ -70,8 +70,10 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::snapshot::create
     leap_kernel::snapshot::write
     leap_kernel::snapshot::load
+    leap_kernel::flat::Mapped
+    "leap_kernel::flat::{core::clone::Clone<leap_kernel::flat::Mapped>}::_"
     leap_kernel::flat::observe
-    leap_kernel::flat::backing_bytes
+    leap_kernel::flat::mapped_bytes
     leap_kernel::flat::bad
     leap_kernel::flat::identity
     leap_kernel::flat::fingerprint

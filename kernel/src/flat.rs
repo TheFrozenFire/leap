@@ -32,6 +32,9 @@ const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 /// The bytes of a loaded base: a file mapping supplied by the caller, or a
 /// heap copy of the file. Its start is 8-byte aligned.
 pub(crate) type Backing = Arc<dyn AsRef<[u8]> + Send + Sync>;
+/// A loaded base's backing as its sections hold it, read only through `observe` and `mapped_bytes`.
+#[derive(Clone)]
+pub(crate) struct Mapped(Backing);
 
 #[derive(Clone)]
 pub(crate) enum Data {
@@ -39,7 +42,7 @@ pub(crate) enum Data {
     U64(Arc<Vec<u64>>),
     Bytes(Arc<Vec<u8>>),
     /// A section of a loaded base, as a byte range of its backing.
-    Loaded(Backing, std::ops::Range<usize>),
+    Loaded(Mapped, std::ops::Range<usize>),
 }
 impl Data {
     pub(crate) fn bytes(&self) -> &[u8] {
@@ -47,18 +50,18 @@ impl Data {
             Self::U32(v) => bytemuck::cast_slice(v.as_slice()),
             Self::U64(v) => bytemuck::cast_slice(v.as_slice()),
             Self::Bytes(v) => v,
-            Self::Loaded(backing, range) => &backing_bytes(backing)[range.clone()],
+            Self::Loaded(mapped, range) => &mapped_bytes(mapped)[range.clone()],
         }
     }
 }
-/// The bytes of `backing` and whether they start 8-byte aligned, from one reading of it.
-fn observe(backing: &Backing) -> (&[u8], bool) {
-    let all: &[u8] = (**backing).as_ref();
+/// The bytes of `mapped` and whether they start 8-byte aligned, from one reading of it.
+fn observe(mapped: &Mapped) -> (&[u8], bool) {
+    let all: &[u8] = (*mapped.0).as_ref();
     (all, all.as_ptr() as usize % 8 == 0)
 }
-/// The bytes of `backing`.
-fn backing_bytes(backing: &Backing) -> &[u8] {
-    (**backing).as_ref()
+/// The bytes of `mapped`.
+fn mapped_bytes(mapped: &Mapped) -> &[u8] {
+    (*mapped.0).as_ref()
 }
 /// A file's bytes in 8-byte aligned heap storage.
 #[cfg(test)]
@@ -296,16 +299,20 @@ impl Image {
     /// Validate a base's envelope and section directory. Its sections are
     /// ranges of `backing`, which must start 8-byte aligned and must not change.
     pub(crate) fn load(backing: Backing, source: (u64, u64)) -> io::Result<Arc<Self>> {
+        Self::from_mapped(Mapped(backing), source)
+    }
+    /// `load`'s checks and assembly over the backing as the sections hold it.
+    fn from_mapped(mapped: Mapped, source: (u64, u64)) -> io::Result<Arc<Self>> {
         if !cfg!(target_endian = "little") {
             return Err(bad("flat bases require a little-endian host"));
         }
-        let (all, aligned) = observe(&backing);
+        let (all, aligned) = observe(&mapped);
         if !aligned {
             return Err(bad("kernel base backing is not 8-byte aligned"));
         }
         let layout = read_directory(all, source, fingerprint()).map_err(Rejection::into_io)?;
         let ranges = layout.starts.into_iter().zip(layout.ends).map(|(start, end)| start..end);
-        let sections = ranges.map(|range| Data::Loaded(backing.clone(), range)).collect();
+        let sections = ranges.map(|range| Data::Loaded(mapped.clone(), range)).collect();
         Ok(Arc::new(Self { count: layout.count, sections }))
     }
 }
