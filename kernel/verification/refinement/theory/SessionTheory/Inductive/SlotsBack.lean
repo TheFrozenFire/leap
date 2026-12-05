@@ -317,10 +317,10 @@ theorem slotSpec_ctor_body_subst (c : Fin (ι.nctors s)) (ps : Fin ι.nparams �
   · funext q
     exact Fin.append_left ps _ q
   · funext f
-    simp only [Expr.subst, Perm.id]
+    simp only [Perm.id]
     exact (Fin.append_right ps _ (Fin.castAdd _ f)).trans (Fin.append_left fds recFds f)
   · funext r
-    simp only [Expr.subst, Perm.id]
+    simp only [Perm.id]
     exact (Fin.append_right ps _ (Fin.natAdd _ r)).trans (Fin.append_right fds recFds r)
 
 theorem slotSpec_recr_body_subst (t : ι.SortIdx) (l : Level ℓ) (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
