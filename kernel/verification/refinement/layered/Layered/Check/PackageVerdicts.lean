@@ -238,6 +238,25 @@ theorem StoreInvAt.recorded {inp recorded : parse.Input} {kn : nbe.Known}
   exact ⟨G, hs.transport (hnat := guard) (by cases hs.clearable; constructor <;> assumption)
     (fun _ _ p => p) rfl rfl (fun _ _ p => p) hs.cache.scopes hs.scopesValid hs.scopesBound hs.lastScopeValid⟩
 
+/-- A reset starts fresh value storage and copies both fields identifying the native receipts. -/
+theorem reset_keeping_verdicts_spec {before after : nbe.Store}
+    (hs : nbe.Store.reset_keeping_verdicts before = ok after) :
+    (∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
+      after = { fresh with native := before.native, verdict_known := before.verdict_known }) ∧
+    (∀ W ev, NativeOK W ⟨after, ev⟩ → StoreInv W Ghost.init after ev) := by
+  unfold nbe.Store.reset_keeping_verdicts at hs
+  obtain ⟨⟨old, replacement⟩, htake, hs⟩ := bind_eq_ok hs
+  unfold core.mem.take at htake
+  obtain ⟨_, _, htake⟩ := bind_eq_ok htake
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
+  obtain ⟨fresh, hf, hs⟩ := bind_eq_ok hs
+  cases Result.ok_injective hs
+  refine ⟨⟨fresh, hf, rfl⟩, ?_⟩
+  intro W ev hn
+  have hs0 := (store_default_inv (W := W) (env := ev) hf).1
+  exact hs0.transport (hnat := hn) (by cases hs0.clearable; constructor <;> assumption)
+    (fun _ _ h => h) rfl rfl (fun _ _ h => h) hs0.cache.scopes hs0.scopesValid hs0.scopesBound hs0.lastScopeValid
+
 /-- Finishing a package clears value storage while preserving the map, its key,
 and the receipts for that key. -/
 theorem finish_package_ok {inp inp' : parse.Input}
@@ -272,18 +291,8 @@ theorem finish_package_ok {inp inp' : parse.Input}
     have hinj := Result.ok_injective h
     simp only [Prod.mk.injEq] at hinj
     obtain ⟨_, rfl⟩ := hinj
-    unfold nbe.Store.reset_keeping_verdicts at hs
-    obtain ⟨⟨old, replacement⟩, htake, hs⟩ := bind_eq_ok hs
-    unfold core.mem.take at htake
-    obtain ⟨_, _, htake⟩ := bind_eq_ok htake
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
-    obtain ⟨fresh, hf, hs⟩ := bind_eq_ok hs
-    cases Result.ok_injective hs
-    refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, id⟩
-    intro W ev hn
-    have hs0 := (store_default_inv (W := W) (env := ev) hf).1
-    exact hs0.transport (hnat := hn) (by cases hs0.clearable; constructor <;> assumption)
-      (fun _ _ h => h) rfl rfl (fun _ _ h => h) hs0.cache.scopes hs0.scopesValid hs0.scopesBound hs0.lastScopeValid
+    obtain ⟨⟨fresh, hf, rfl⟩, guarded⟩ := reset_keeping_verdicts_spec hs
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, guarded, id⟩
 
 #print axioms record_package_verdicts_frame
 #print axioms finish_package_ok

@@ -1,5 +1,6 @@
 import Layered.Check.RecursorDeclarations
 import Layered.Check.EnvOps
+import Layered.Check.PackageVerdicts
 
 /-!
 # Generating a Block (`inductive.rs`: `generate_inner`)
@@ -1403,7 +1404,9 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
     (hrows : ∀ d ∈ recs.val, RowOK t inp.env d) :
     inp'.t = inp.t ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
-      nbe.Store.Insts.CoreDefaultDefault.default = ok inp'.checks ∧
+      (∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
+        inp'.checks = { fresh with native := inp.checks.native, verdict_known := inp.checks.verdict_known }) ∧
+      (∀ W ev, NativeOK W ⟨inp'.checks, ev⟩ → StoreInv W Ghost.init inp'.checks ev) ∧
       EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
       inp' = { inp with env := inp'.env, checks := inp'.checks } := by
   unfold inductive.install_rules at h
@@ -1414,7 +1417,10 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hres, hn, hm, hk, hi, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
-  exact ⟨by rw [hres], hn, hm, hk, hi, hst, by simpa [sliceRest] using hE2, by rw [hres]⟩
+  have hchecks : inp1.checks = inp.checks := by rw [hres]
+  rw [hchecks] at hst
+  obtain ⟨fields, guarded⟩ := reset_keeping_verdicts_spec hst
+  exact ⟨by rw [hres], hn, hm, hk, hi, fields, guarded, by simpa [sliceRest] using hE2, by rw [hres]⟩
 
 theorem declare_loop_frame :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)

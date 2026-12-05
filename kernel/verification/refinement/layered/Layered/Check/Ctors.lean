@@ -1221,7 +1221,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
             ⟨τ, u, hR1.mono hqR.wx hqR.ghost.locals, hR2.mono hqR.wx hqR.ghost.locals⟩, by rw [← hxs]; exact hrunF,
             fun y hy => (CtorTele.rf_sub htele y hy).resolve_left (by simp), htele, hbF, idx, indices, ind, _, rfl, hind, hname, hhead, hlen, hpar, hidxs, ⟨ns, hns, ?_⟩, hindep, hge,
             hcnt, hctor⟩
-          rw [hqR.env, hqR.context, hq1.env, hq1.context] at havoid
+          rw [hqR.env, hq1.env] at havoid
           exact havoid
 
 /-! ### The constructors of a block -/
