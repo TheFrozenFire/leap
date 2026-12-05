@@ -10,19 +10,25 @@ namespace Leap.ModuleTheory
 
 open CategoryTheory Metalean Metalean.Checker.Value Leap.EndStatement Leap.SessionTheory
 
-/-- The routed quotient prerequisites are the actual handles returned at this site. -/
+/-- The handles the routed quotient prerequisites returned at this site: `Eq` always, `Quot` for
+a member and `Quot.mk` for an eliminator. The constructor of `Eq` is the first constructor slot of
+the routed `Eq`, which `eqRole` fixes; it is not looked up. -/
 structure QuotOperands where
   eqFormer : Nat
-  eqCtor : Nat
   family : Option Nat
   mkHandle : Option Nat
 
+/-- Each returned handle resolves at the capture to its captured occurrence. -/
 def QuotOperands.Bind (ops : QuotOperands) (c : Capture Nat) (q : QuotCapture) : Prop :=
-  resolveAt c ops.eqFormer = some q.eqFormer ∧ resolveAt c ops.eqCtor = some q.eqCtor ∧
+  resolveAt c ops.eqFormer = some q.eqFormer ∧
   (ops.family = none ∧ q.family = none ∨
     ∃ n p, ops.family = some n ∧ q.family = some p ∧ resolveAt c n = some p) ∧
   (ops.mkHandle = none ∧ q.mkRow = none ∨
     ∃ n p, ops.mkHandle = some n ∧ q.mkRow = some p ∧ resolveAt c n = some p)
+
+/-- The prerequisite edges a site records. -/
+def QuotOperands.handles (ops : QuotOperands) : List Nat :=
+  ops.eqFormer :: (ops.family.toList ++ ops.mkHandle.toList)
 
 /-- A quotient type binds a new head over the captured canonical Eq. -/
 noncomputable def StepQuotTypeAt (C : CaptureData Nat) (h : ModuleCut Nat)

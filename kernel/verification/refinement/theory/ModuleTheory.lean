@@ -16,6 +16,7 @@ public import ModuleTheory.FieldTransport
 public import ModuleTheory.Glue
 public import ModuleTheory.GroupExtension
 public import ModuleTheory.HeadTransport
+public import ModuleTheory.HomeArms
 public import ModuleTheory.HomeCoupling
 public import ModuleTheory.HomeQuotient
 public import ModuleTheory.InductiveDenotes
@@ -23,10 +24,12 @@ public import ModuleTheory.Invariant
 public import ModuleTheory.ItemPlacement
 public import ModuleTheory.Ledger
 public import ModuleTheory.ModuleArms
+public import ModuleTheory.ModuleTheorem
 public import ModuleTheory.Monotone
 public import ModuleTheory.Morphism
 public import ModuleTheory.Placement
 public import ModuleTheory.PresentationTransport
+public import ModuleTheory.Queries
 public import ModuleTheory.Quotients
 public import ModuleTheory.QuotientStep
 public import ModuleTheory.QuotTransport
