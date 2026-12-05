@@ -15,7 +15,7 @@ noncomputable def addedRole {ζ : Sigs}
   open Classical in
   if existsRole : ∃ rc, (o, rc) ∈ added then some (Classical.choose existsRole) else none
 
-private theorem addedRole_spec {ζ : Sigs} {added : List (Placement × RoleCoord (ζ := ζ))}
+theorem addedRole_spec {ζ : Sigs} {added : List (Placement × RoleCoord (ζ := ζ))}
     (functional : ∀ {o r s}, (o, r) ∈ added → (o, s) ∈ added → r = s)
     {o : Placement} {rc : RoleCoord (ζ := ζ)} :
     addedRole added o = some rc ↔ (o, rc) ∈ added := by
@@ -32,7 +32,7 @@ private theorem addedRole_spec {ζ : Sigs} {added : List (Placement × RoleCoord
     simp only [reduceCtorEq, false_iff]
     exact fun h => absent ⟨rc, h⟩
 
-private theorem addedRole_none {ζ : Sigs} {added : List (Placement × RoleCoord (ζ := ζ))}
+theorem addedRole_none {ζ : Sigs} {added : List (Placement × RoleCoord (ζ := ζ))}
     {o : Placement} (vacant : ∀ rc, (o, rc) ∉ added) : addedRole added o = none := by
   unfold addedRole
   split
