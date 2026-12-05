@@ -279,13 +279,14 @@ def RestoreMapsOK [DecidableEq H] (C : Cells H) (h : Cut H) (P : List (OpenBinde
     pr.occ = (registry[a]).key.containerOcc ∧ nameAt named (registry[a]).key.containerOcc = some cname ∧
     (∃ np' ni rec refl nst all res il, pr.row.kind = .former np' ni ctors rec refl nst all res il) ∧
     ∀ k : Fin ctors.length, ∃ cn n t ch, NameDenotes index pr.cells.key (ctors[k]) cn ∧
-      decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧ template n = some t ∧
+      cname.isPrefixOf cn ∧ decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧
+      template n = some t ∧
       OpenDecodes index C ps 0 t
         ((registry[a]).key.abstractedParams.foldl .app (.const cn (registry[a]).key.rawLevels)) ∧
       ctorLabel n = some ch ∧ decodeName index C ch = some cn) ∧
   (∀ n t, template n = some t → (∃ a, n = privFam a) ∨
     ∃ a : Fin registry.length, ∃ cname cn ch, nameAt named (registry[a]).key.containerOcc = some cname ∧
-      decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧
+      cname.isPrefixOf cn ∧ decodeName index C n = some (cn.replacePrefix cname (priv a.val)) ∧
       ctorLabel n = some ch ∧ decodeName index C ch = some cn ∧
       OpenDecodes index C ps 0 t
         ((registry[a]).key.abstractedParams.foldl .app (.const cn (registry[a]).key.rawLevels))) ∧
@@ -326,6 +327,12 @@ def FieldExit.targetNum {p : Nat} {r : List DiscoverAuxEntry} : FieldExit H p r 
   | .ordinary => none
   | .recursive (.inl s) _ => some s.val
   | .recursive (.inr a) _ => some (p + a.val)
+
+/-- The family slot of expanded member `t`: the submitted former name of a primary member, the
+private family slot of an auxiliary one. -/
+def memberSlot {r : Nat} (types : List (SubmittedFormer H)) (privFam : Fin r → H) (t : Nat) : Option H :=
+  if ht : t < types.length then some (types[t]).sig.name
+  else if ha : t - types.length < r then some (privFam ⟨t - types.length, ha⟩) else none
 
 /-- The syntax of a checked inductive block. -/
 structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) (types : List (SubmittedFormer H))
@@ -382,6 +389,14 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
     FieldWalkAt index h q.after unary binary active (fun t => active[t]?.getD .anonymous) blockLevels P arity
       (((fields j c).take g.val).map Prod.fst) (recIdsBefore (fields j c) (exits j c) g.val)
       ((fields j c)[g]).2 (args j c g) (tails j c g) (exits j c g)
+  /-- Each terminal spine is the member's family at the shared levels applied to the parameters and
+  its full index arity, every index avoiding the active members and all recursive fields. -/
+  ret_spine : ∀ j c,
+    let active := primaryNames ++ List.ofFn (fun a : Fin registry.length => priv a.val)
+    ∃ n idx, memberSlot types privFam j.val = some n ∧
+      spine (ret j c) = (.const n blockLevels, vars P ++ idx) ∧ idx.length = arity j.val ∧
+      ∀ i ∈ idx, blockMentions (decodeName index q.after) active natLiteralNames stringLiteralNames i = false ∧
+        ∀ y ∈ recIdsBefore (fields j c) (exits j c) (fields j c).length, freeIn y i = false
   /-- The installed metadata of the primary formers. -/
   recursive : Bool
   reflexive : Bool
@@ -399,8 +414,7 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   genSorts : Fin (memberCount types registry) → GenSort H (memberCount types registry)
   genSortsOK : ∀ j,
     let active := primaryNames ++ List.ofFn (fun a : Fin registry.length => priv a.val)
-    let slot := fun t : Nat => if ht : t < types.length then some (types[t]).sig.name
-      else if ha : t - types.length < registry.length then some (privFam ⟨t - types.length, ha⟩) else none
+    let slot := memberSlot types privFam
     GenSortOf index q.after (priorRow index h q.before) genP (former j).2.1 (active[j.val]?.getD .anonymous)
         (genSorts j) ∧
       (genSorts j).ctors.length = ctorsOf outss j.val ∧

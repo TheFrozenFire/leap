@@ -187,7 +187,7 @@ def EntryReadings (syn : BlockSyntax index h q np types) (W : TWorld)
     (entry : (a : Fin syn.registry.length) → EntryEv fe a) : Prop :=
   let A := fun s : Fin types.length => fe.A (Fin.castAdd syn.registry.length s)
   let V := axWorld W A (primaryPlacements syn) types.length (Nat.le_refl _)
-  let B := axiomTable index W h q.before A (primaryPlacements syn)
+  let B := axiomTable index W h q.after A (primaryPlacements syn)
   ∀ a, ∃ t n us args, syn.template (syn.privFam a) = some t ∧ spine t = (.const n us, args) ∧
     W.coord (syn.registry[a]).key.containerOcc = some (.ind (entry a).η (entry a).sort) ∧
     (∃ hus : us.length = (entry a).J.nlevels, ∀ i : Fin (entry a).J.nlevels,
@@ -248,7 +248,7 @@ def SupportReadings (syn : BlockSyntax index h q np types) (W : TWorld)
     Prop :=
   let A := fun s : Fin types.length => fe.A (Fin.castAdd syn.registry.length s)
   let V₀ := axWorld W A (primaryPlacements syn) types.length (Nat.le_refl _)
-  let B₀ := axiomTable index W h q.before A (primaryPlacements syn)
+  let B₀ := axiomTable index W h q.after A (primaryPlacements syn)
   let V := axWorld W fe.A (memberPlacements syn) (types.length + syn.registry.length) (Nat.le_refl _)
   let B := axiomTable index W h q.after fe.A (memberPlacements syn)
   ∀ s c hq g,
@@ -262,7 +262,7 @@ def SupportReadings (syn : BlockSyntax index h q np types) (W : TWorld)
         (localMap (syn.P.map Prod.fst ++ expIds) (fe.np + L.length)) dom X ∧ HEq X (support s c hq g).dom) ∧
     ∃ x dom Γ X, (syn.pubFields s c)[g.val]? = some (x, dom) ∧
       HEq Γ (fe.paramsUp types.length ++ supportTeleW fe (support s c hq) (inc s c hq) g) ∧
-      TreeReads (index := index) V₀.1.E B₀ q.before syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+      TreeReads (index := index) V₀.1.E B₀ q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
         (localMap (syn.P.map Prod.fst ++ pubIds) (fe.np + L.length)) dom X ∧ HEq X (support s c hq g).domW
 
 /-- The checked evidence of a block over a predecessor world: former, entry and constructor evidence
