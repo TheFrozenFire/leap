@@ -1,5 +1,6 @@
 import Layered.Check.DeclareFrames
 import Layered.Check.InductiveObligations
+import Layered.Check.M1Coupling
 
 /-!
 # The M1 entry steps
@@ -528,144 +529,6 @@ theorem inductive_declare_entry_sound
 
 /-! ### 5. End-to-End M1 Entry-Point Stream Soundness, Classical Model & Consistency -/
 
-/-- Logical target data paired with a Rust `parse.Input` across an M1 entry-point trace.
-Carries ONLY the logical data (`g`, `K`, `ζ`, `E`, `pre`, `B`, `ps`, `hnodup`, `unsafe_`,
-`partial_`) — NO `EnvWF`, NO `WorldAgreesC`, NO `DeclStreamStep`, and NO `M1InputCoupled`.
-Every `EnvWF`, `WorldAgreesC`, `DeclStreamStep`, and `M1InputCoupled` witness is constructed
-genuinely from `parse.Input.new` and §2–§4 by `M1EntryStep.toDeclStep` and
-`M1EntryTrace.toDeclStream`. -/
-structure M1Target where
-  g : GenContextC
-  K : U32 → Prop
-  ζ : Sigs
-  E : Env ζ
-  pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as
-  B : BindingTable E pre
-  ps : List U32
-  hnodup : ps.Nodup
-  unsafe_ : Bool
-  partial_ : Bool
-
-/-- Materialize the `LogicalWorld` of `T` against `inp`'s live node/level arenas and a derived
-`EnvWF T.E`. -/
-noncomputable abbrev M1Target.toLogicalWorld (T : M1Target) (inp : parse.Input) (hE : EnvWF T.E) : LogicalWorld :=
-  LogicalWorld.mk T.ζ T.E hE T.pre T.B
-    (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels) T.ps T.hnodup T.unsafe_ T.partial_
-
-/-- Materialize the `CheckedWorld` of `T` pinned directly to `inp.context` (`inp.context.known`)
-and a derived `EnvWF T.E`. -/
-noncomputable abbrev M1Target.toCheckedWorld (T : M1Target) (inp : parse.Input) (hE : EnvWF T.E) :
-    CheckedWorld :=
-  ⟨staticWorld inp.t inp.env inp.context inp.context.known, T.g, T.K, T.toLogicalWorld inp hE⟩
-
-/-- Initial logical target matching `parse.Input.new` above `punitEnv`. -/
-def M1Target.init (K₀ : U32 → Prop) : M1Target where
-  g := emptyGen
-  K := K₀
-  ζ := Metalean.Checker.Value.punitSigs
-  E := Metalean.Checker.Value.punitEnv
-  pre := Env.Prefix.refl
-  B := emptyBinding
-  ps := []
-  hnodup := .nil
-  unsafe_ := false
-  partial_ := false
-
-/-- **Genuine M1 Input-to-Metalean Coupling (`B4` + settled coverage closed):**
-pins `inp` directly to its OWN dead context `inp.context` (no existential `ctx`), carries all
-physical kernel invariants (`StoreOK`, `LevelArenaWF`, `InstOK`, `NameTablesOK`,
-`EnvOK inp.t inp.env inp.context rows`, `KnownOK`, `views.current = none`, empty `views.local`,
-`transaction_failed = false`, `pending_batch = none`, `StorePoolEntryOK` on `inp.stores`, fresh
-`StoreInv` on `inp.checks`, queued-job invariants with generation uniqueness), AND guarantees
-**settled safe declaration coverage**: every safe declaration in `rows` is either already resolved
-in `T.B.resolve` or still queued in `inp.jobs.val` awaiting `flush`. -/
-def M1InputCoupled (inp : parse.Input) (T : M1Target) : Prop :=
-  ∃ rows : U32 → Option env.Decl,
-    StoreOK inp.t.u.levels inp.t.scope ∧
-    LevelArenaWF inp.t.u.levels ∧
-    InstOK inp.t ∧
-    NameTablesOK inp.env ∧
-    EnvOK inp.t inp.env inp.context rows ∧
-    inp.context.live = false ∧
-    inp.context.generation.val ≤ inp.generations.val ∧
-    KnownOK inp.env inp.context inp.context.known ∧
-    inp.views.current = none ∧
-    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize ∧
-    inp.transaction_failed = false ∧
-    inp.pending_batch = none ∧
-    (∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) ∧
-    ((∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
-      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native) ∧
-    (∀ job ∈ inp.jobs.val,
-      job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
-      rows job.decl.name = some job.decl ∧
-      job.context.live = false ∧
-      job.context.generation.val ≤ inp.generations.val ∧
-      (job.context.generation = inp.context.generation → job.context = inp.context) ∧
-      KnownOK inp.env job.context job.context.known ∧
-      EnvOK inp.t inp.env job.context rows) ∧
-    (∀ j1 ∈ inp.jobs.val, ∀ j2 ∈ inp.jobs.val,
-      j1.context.generation = j2.context.generation → j1.context = j2.context) ∧
-    (∀ n d, rows n = some d → d.unsafe_ = false → d.«partial» = false →
-      (∃ occ, T.B.resolve n = some occ) ∨ (∃ job ∈ inp.jobs.val, job.decl.name = n))
-
-/-- `M1InputCoupled` with the name tables a flush keeps once the ingest tables are released. -/
-def M1InputCoupledF (inp : parse.Input) (T : M1Target) : Prop :=
-  ∃ rows : U32 → Option env.Decl,
-    StoreOK inp.t.u.levels inp.t.scope ∧
-    LevelArenaWF inp.t.u.levels ∧
-    InstOK inp.t ∧
-    FlushNameTablesOK inp.env ∧
-    EnvOK inp.t inp.env inp.context rows ∧
-    inp.context.live = false ∧
-    inp.context.generation.val ≤ inp.generations.val ∧
-    KnownOK inp.env inp.context inp.context.known ∧
-    inp.views.current = none ∧
-    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize ∧
-    inp.transaction_failed = false ∧
-    inp.pending_batch = none ∧
-    (∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) ∧
-    ((∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
-      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native) ∧
-    (∀ job ∈ inp.jobs.val,
-      job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
-      rows job.decl.name = some job.decl ∧
-      job.context.live = false ∧
-      job.context.generation.val ≤ inp.generations.val ∧
-      (job.context.generation = inp.context.generation → job.context = inp.context) ∧
-      KnownOK inp.env job.context job.context.known ∧
-      EnvOK inp.t inp.env job.context rows) ∧
-    (∀ j1 ∈ inp.jobs.val, ∀ j2 ∈ inp.jobs.val,
-      j1.context.generation = j2.context.generation → j1.context = j2.context) ∧
-    (∀ n d, rows n = some d → d.unsafe_ = false → d.«partial» = false →
-      (∃ occ, T.B.resolve n = some occ) ∨ (∃ job ∈ inp.jobs.val, job.decl.name = n))
-
-theorem M1InputCoupled.toF {inp : parse.Input} {T : M1Target} (h : M1InputCoupled inp T) : M1InputCoupledF inp T := by
-  obtain ⟨rows, h1, h2, h3, hnt, h5⟩ := h
-  exact ⟨rows, h1, h2, h3, hnt.flush, h5⟩
-
-theorem M1InputCoupledF.toFull {inp inp' : parse.Input} {T : M1Target} (h : M1InputCoupledF inp' T)
-    (hnt : NameTablesOK inp.env) (hi : inp'.env.name_intern = inp.env.name_intern)
-    (hk : ∀ k, arenaCell inp'.env.name_keys k = arenaCell inp.env.name_keys k) : M1InputCoupled inp' T := by
-  obtain ⟨rows, h1, h2, h3, hntF, h5⟩ := h
-  exact ⟨rows, h1, h2, h3, NameTablesOK.of_flush hntF hnt hi hk, h5⟩
-
-/-- **Settled safe declaration coverage:** whenever `M1InputCoupled inp T` holds and `inp.jobs.val = []`
-(e.g. immediately after `flush`), EVERY safe declaration stored in `inp.env` resolves in `T.B.resolve`. -/
-theorem M1InputCoupled.settled_coverage {inp : parse.Input} {T : M1Target}
-    (hC : M1InputCoupled inp T) (hEmpty : inp.jobs.val = [])
-    {n : U32} {d : env.Decl}
-    (hGet : env.Environment.get inp.env n = Result.ok (.Ok d))
-    (hUns : d.unsafe_ = false) (hPart : d.«partial» = false) :
-    ∃ occ, T.B.resolve n = some occ := by
-  obtain ⟨rows, _, _, _, _, hE, _, _, _, _, _, _, _, _, _, _, _, hCov⟩ := hC
-  have hrow : rows n = some d := (env_get_rows hE.table n d).mp hGet
-  rcases hCov n d hrow hUns hPart with hRes | ⟨job, hmem, _⟩
-  · exact hRes
-  · rw [hEmpty] at hmem; cases hmem
-
 private def declStreamStep_comp {S₀ S₁ S₂ : CheckedWorld}
     (s₁ : DeclStreamStep S₀ S₁) (s₂ : DeclStreamStep S₁ S₂) :
     DeclStreamStep S₀ S₂ where
@@ -987,48 +850,6 @@ theorem storePool_extend_rows
       · rw [hjctx] at hjeq ⊢; exact (hcctx' hjeq.symm).symm
     exact Or.inr ⟨ctx, G, hsgen, hclive, Nat.le_trans hcgen hGenLe, hcctx', hcjb',
       hckn', hcE', hcinv', hcloc⟩
-
-theorem staticWorld_decl_eq_rows {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    (hE : EnvOK t ev ctx rows) (n : U32) :
-    (staticWorld t ev ctx kn).decl n = (rows n).map declInfo := by
-  have hSide : ∀ d,
-      (do
-        let r ← env.Environment.get ev n
-        match r with
-        | core.result.Result.Ok val => Result.ok (core.result.Result.Ok (E := nbe.Failure) val)
-        | core.result.Result.Err e => do
-          let e1 ← nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.«from» e
-          Result.ok (core.result.Result.Err (T := env.Decl) e1)) = Result.ok (.Ok d) ↔
-      rows n = some d := by
-    intro d
-    constructor
-    · intro h
-      obtain ⟨r, hget, h⟩ := bind_eq_ok h
-      cases r with
-      | Ok v =>
-        have hv := core.result.Result.Ok.inj (Result.ok_injective h)
-        subst hv; exact (env_get_rows hE.table n v).mp hget
-      | Err _ =>
-        obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h
-    · intro hrn; rw [(env_get_rows hE.table n d).mpr hrn, bind_ok]
-  dsimp only [staticWorld]
-  cases hr : rows n with
-  | none =>
-    split
-    · rename_i hex
-      have := (hSide hex.choose).mp hex.choose_spec
-      rw [hr] at this; cases this
-    · rfl
-  | some d =>
-    split
-    · rename_i hex
-      have hch := (hSide hex.choose).mp hex.choose_spec
-      rw [hr] at hch
-      rw [Option.some.inj hch]
-      rfl
-    · rename_i hneg
-      exact (hneg ⟨d, (hSide d).mpr hr⟩).elim
 
 theorem staticWorld_levels_eval {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} (l : U32) (v : Lvl)
