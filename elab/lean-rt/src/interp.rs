@@ -1123,12 +1123,13 @@ impl<H: Host> Rt<H> {
     }
 
     /// Replace the function `name` and each of its specializations by a primitive, before the IR is added. The
-    /// primitive sees the arguments of whichever variant was called (its declaration's parameters) and runs that
-    /// variant's IR through [`Rt::fallback`] for the arguments it does not serve.
-    pub fn over_specialized(&mut self, name: &str, f: Prim<H>) {
+    /// primitive sees the arguments of whichever variant was called (its declaration's parameters), taking them as
+    /// `own` says, and runs that variant's IR for the arguments it does not serve: through [`Rt::fallback`] with
+    /// [`Own::Borrow`], through [`Rt::fallback_given`] with [`Own::Decl`].
+    pub fn over_specialized(&mut self, name: &str, f: Prim<H>, own: Own) {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
         self.register_suffixes(name);
-        self.specialized.insert(name, f, Own::Borrow);
+        self.specialized.insert(name, f, own);
     }
 
     /// The names registered as primitives and overrides ([`Rt::prim`], [`Rt::over`], [`Rt::over_typed`],
@@ -1174,6 +1175,23 @@ impl<H: Host> Rt<H> {
     fn relevant_args(&self, f: u32, args: &[u64]) -> Vec<u64> {
         let h = self.fns[f as usize].head.as_ref().expect("a declared signature");
         h.params.iter().zip(args).filter_map(|(p, &a)| (p.ty != Ty::Erased).then_some(a)).collect()
+    }
+
+    /// Release the arguments `args` of the running function that its declaration takes owned: what a primitive of
+    /// [`Own::Decl`] does with those it neither keeps nor passes on.
+    pub fn release_given(&self, args: &[u64]) {
+        self.release_owned(self.current(), args);
+    }
+
+    /// Release the arguments `args` of function `f` that its declaration takes owned.
+    fn release_owned(&self, f: u32, args: &[u64]) {
+        if let Some(h) = &self.fns[f as usize].head {
+            for (p, &a) in h.params.iter().zip(args) {
+                if !p.borrow && p.ty.is_obj() {
+                    dec(a as O);
+                }
+            }
+        }
     }
 
     /// Run the original Lean implementation on the borrowed arguments received by an override.
@@ -1785,12 +1803,8 @@ impl<H: Host> Rt<H> {
                             if let Some(&a) = args.get(i) { dec(a as O); }
                             owned &= owned - 1;
                         }
-                    } else if let Some(h) = &self.fns[f as usize].head {
-                        for (p, &a) in h.params.iter().zip(args) {
-                            if !p.borrow && p.ty.is_obj() {
-                                dec(a as O);
-                            }
-                        }
+                    } else {
+                        self.release_owned(f, args);
                     }
                 }
                 let r = result?;
@@ -3519,8 +3533,8 @@ mod tests {
         fn exact(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { Ok(3) }
         let mut rt = Rt::new(TestHost);
         rt.over("λ.17.with.dots", exact, Own::Borrow);
-        rt.over_specialized("Map.contains", outer);
-        rt.over_specialized("Map.contains._at_.Env.realizeValue", inner);
+        rt.over_specialized("Map.contains", outer, Own::Borrow);
+        rt.over_specialized("Map.contains._at_.Env.realizeValue", inner, Own::Borrow);
         rt.over("Map.contains._at_.Env.realizeValue.spec_0", exact, Own::Borrow);
         let (of, anonymous) = (Obj::<crate::views::Name>::of_str, Obj::<crate::views::Name>::anonymous_impl);
         let numeric = mk_str(mk_num(mk_str(anonymous(), "λ"), 17), "with.dots");
@@ -3667,7 +3681,7 @@ mod tests {
         fn native(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { Ok(0) }
         let mut rt = Rt::new(TestHost);
         rt.over("Map.contains", native, Own::Borrow);
-        rt.over_specialized("Map.contains._at_.Env.realizeValue", native);
+        rt.over_specialized("Map.contains._at_.Env.realizeValue", native, Own::Borrow);
         for name in ["Map.contains", "Map.contains._at_.Env.realizeValue.spec_0",
             "Map.contains._at_.Env.realizeValue.spec_0._redArg",
             "Map.contains._at_.Env.realizeValue._at_.Meta.funInfo.spec_1.spec_2"] {
