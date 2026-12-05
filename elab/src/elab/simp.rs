@@ -4999,6 +4999,8 @@ impl<C: Core> Elab<C> {
                 if crate::stack::exceeded() {
                     return Err(ex);
                 }
+                // `tryCatchRuntimeEx`: a runtime limit is the loop's sign too; an interrupt goes on.
+                let ex = ex.catch_runtime()?.report().raise();
                 let used = ctx.stats.used.to_array();
                 self.warn_simp_loop(&thm.origin, &used, forced, &ex)?;
             }
