@@ -263,7 +263,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
   -- the block checks
   obtain ⟨hcI, hcC, hcR⟩ := check_block_closed_ok hokR hcl
   rw [vec_deref_val] at hcI hcC
-  obtain ⟨he1, ht1, hc1, hd1⟩ := check_block_literals_input hlit
+  obtain ⟨he1, ht1, hc1, hd1, -⟩ := check_block_literals_input hlit
   obtain ⟨hnd, htk, hused⟩ := reserve_names_sound hres
   rw [hsl, vec_deref_val, vec_deref_val] at hnd htk hused
   rw [he1, he] at htk

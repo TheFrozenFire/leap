@@ -192,12 +192,18 @@ theorem DepFields.trans {a b c : parse.Input} (h1 : DepFields a b) (h2 : DepFiel
 
 /-- An input step keeps the environment, the terms, the checking store and the dependency fields. -/
 def InputFrame (i i' : parse.Input) : Prop :=
-  i'.env = i.env ∧ i'.t = i.t ∧ i'.checks = i.checks ∧ DepFields i' i
+  i'.env = i.env ∧ i'.t = i.t ∧ i'.checks = i.checks ∧ DepFields i' i ∧
+    (i'.context = i.context ∧ i'.context_source = i.context_source ∧ i'.context_reset = i.context_reset ∧
+      i'.generations = i.generations ∧ i'.base_verdicts = i.base_verdicts)
 
-theorem InputFrame.refl (i : parse.Input) : InputFrame i i := ⟨rfl, rfl, rfl, DepFields.refl i⟩
+theorem InputFrame.refl (i : parse.Input) : InputFrame i i :=
+  ⟨rfl, rfl, rfl, DepFields.refl i, rfl, rfl, rfl, rfl, rfl⟩
 
-theorem InputFrame.trans {a b c : parse.Input} (h1 : InputFrame a b) (h2 : InputFrame b c) : InputFrame a c :=
-  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.trans h1.2.2.2⟩
+theorem InputFrame.trans {a b c : parse.Input} (h1 : InputFrame a b) (h2 : InputFrame b c) : InputFrame a c := by
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := h2
+  exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, b6.trans a6, b7.trans a7, b8.trans a8,
+    b9.trans a9⟩
 
 theorem string_literal_support_input {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
