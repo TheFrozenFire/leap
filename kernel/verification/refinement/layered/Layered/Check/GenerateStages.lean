@@ -85,7 +85,9 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
-      EnvOK ck1.en.t inp1.env synthetic.Context.LIVE (ds.foldl (fun r d => Function.update r d.name (some d)) rows) := by
+      EnvOK ck1.en.t inp1.env synthetic.Context.LIVE (ds.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
+      ck1.en.s.generation = s.generation ∧ ck1.en.s.native = ck.en.s.native ∧
+      ck1.en.s.verdict_known = ck.en.s.verdict_known ∧ ArenaExtends t.u.levels ck1.en.t.u.levels := by
   have hEL := hEI
   replace hEI : EnvOK inp.t inp.env ctx rows := envCtx _ _ hEL
   -- the universe parameters
@@ -167,7 +169,9 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   rw [htaken] at hn1 hm1 hk1 hi1
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hpar0, huns0,
     hpart0, hxN1, hxL1, hres, hlv, hlvC, hall, fun S hfr hN => ?_, hgI1, ⟨pqs, hrun, hTP⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
-    by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2⟩
+    by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2,
+    hq1.generation.trans (checker_with_safety_generation hws), hq1.native, hq1.verdictKnown,
+    by have := hq1.xL; rw [htc] at this; exact this⟩
   · -- the input's world, read at the checker over the instantiated universe parameters
     have hEM : EnvOK ({ ck.en with t := inp.t } : nbe.Engine).t ({ ck.en with t := inp.t } : nbe.Engine).env
         ctx rows := by
@@ -207,6 +211,21 @@ theorem _root_.Layered.Nbe.Physical.StoreInv.mono_world_with_native {W W' : Worl
     h0.mono_world_of_native hX (fun _ _ hm => by simp [hent] at hm)
   exact h1.transport (by cases h1.clearable; constructor <;> assumption) (fun _ _ h => h) rfl rfl (fun _ _ h => h)
     h1.cache.scopes h1.scopesValid h1.scopesBound h1.lastScopeValid (hnat := hn)
+
+/-- The store `package_store` selects carries the context's generation. -/
+theorem package_store_generation {inp taken : parse.Input} {ctx : synthetic.Context} {s : nbe.Store}
+    (h : parse.Input.package_store inp ctx = ok (s, taken)) : s.generation = some ctx.generation := by
+  obtain ⟨_, selected, -, -, hfc, hst⟩ := package_store_fields h
+  rw [hst]
+  have := for_context_generation hfc
+  exact this
+
+/-- A store tagged with one context's generation is retained for another only at the same generation. -/
+theorem retained_generation {g : Option U64} {a b : U64} (hg : g = some a) (h : g = none ∨ g = some b) : a = b := by
+  subst hg
+  rcases h with h | h
+  · cases h
+  · exact Option.some.inj h
 
 /-- The store `package_store` selects for a stage from the previous checker's store `s`: at a retained
 generation it keeps the ghost and the local context, at a new generation it starts from the initial
@@ -334,7 +353,9 @@ theorem stage_store_inv_reset {W' : World} {s s' : nbe.Store} {ev : env.Environm
 
 /-- A stage's continuing checker over the store `package_store` selected at a context of a new generation:
 its engine satisfies `Inv` and `OuterOK` in its own world, at the context's known record, under the initial
-ghost, with no relation to the previous checker's world. -/
+ghost, with no relation to the previous checker's world. No reopened local is materialized at entry; the
+stage's run materializes a local on first use by evaluating its source type in the stage's own store and
+world, which is all the invariant asks of a local (`OpenLocalsOK`). -/
 theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker}
     {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp taken : parse.Input}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool} {kn' : nbe.Known} {g : U64}

@@ -1,3 +1,4 @@
+import Layered.Check.RecordedStore
 import Layered.Check.CheckBlockBasics
 import Layered.Check.HolderTransport
 
@@ -500,6 +501,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
       U32.Insts.Leap_kernelStorageStableHash input.views.local = ok 0#usize)
     (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
+    (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
     ∃ recorded : parse.Input, parse.Input.record_package_verdicts input = ok recorded ∧
@@ -535,8 +537,6 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
       (nst1.mapping.val = [] → nested = 0#usize ∧
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
-        ∀ G, StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G input3.checks
-            input3.env →
           inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
           ArenaExtends input3.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
           StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
@@ -599,14 +599,22 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
     rw [show input3.base_verdicts = input.base_verdicts by rw [hout3, hbv1, hrb], ht3]
     exact HolderOK.grow base (fun i x hx => by rw [hn]; exact hx) (fun i x hx => by rw [hl]; exact hx) hkeys3
       (IndexExtends.of_extends hnx3) hrows3
+  obtain ⟨hliveR, hER, hvR, G0, hst0⟩ := record_package_store_inv (rows := rows) vf hokI hlwI hinstI hEI cached
+    hclosed unpacked idle localLen guard checks base hr
+  have hctx3 : input3.context = recorded.context := by rw [hout3]; exact hcx1
+  have hxk3' : ArenaExtends input.env.name_keys input3.env.name_keys := by rw [← hre, ← he1]; exact hxk3
+  have hst3 : StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G0 input3.checks
+      input3.env := by
+    rw [ht3, hc3, hctx3]
+    exact storeInv_static_grow hliveR hER (hER.nonlive_grow hliveR hE3 hnx3) hnx3 hxk3' (fun _ _ h => h) hvR hst0
   obtain ⟨nst, nst1, inp1', inp2, hnew, hrc, hflat⟩ := generate_nested_flat hgn
   refine ⟨recorded, hr, input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result,
     index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hcache3, hrst3,
     hsrc3, hflat3', hcur3, hloc3, hhold3, hbase3, fun hmap => ?_, htail⟩
   obtain ⟨hnn, hgi⟩ := hflat hmap
-  refine ⟨hnn, hgi, fun G hst => ?_⟩
-  exact hNP rows input3 inp1' inp2 _ _ nst nst1 G (by rw [ht3]; exact hokR) (by rw [ht3]; exact hlwR)
-    (by rw [ht3]; exact hiR) (by rw [ht3]; exact hE3) hflat3' hcur3 hloc3 hcache3 hrst3 hsrc3 hhold3 hbase3 hst
+  refine ⟨hnn, hgi, ?_⟩
+  exact hNP rows input3 inp1' inp2 _ _ nst nst1 G0 (by rw [ht3]; exact hokR) (by rw [ht3]; exact hlwR)
+    (by rw [ht3]; exact hiR) (by rw [ht3]; exact hE3) hflat3' hcur3 hloc3 hcache3 hrst3 hsrc3 hhold3 hbase3 hst3
     hnew hrc hmap
 #print axioms check_block_generated_ok
 
