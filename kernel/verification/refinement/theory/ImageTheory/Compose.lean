@@ -84,4 +84,46 @@ theorem _root_.Leap.ModuleTheory.LevelsPlaced.trans {a b c : Cells Nat} {ρ σ :
   rw [LevelView.reloc_comp]
   exact q _ _ (LevelsPlaced.below p hv) (p v lv hv hlv)
 
+theorem _root_.Leap.ModuleTheory.RuleView.reloc_comp (σ ρ : Reloc) (rule : RuleView Nat) :
+    RuleView.reloc (σ.comp ρ) rule = RuleView.reloc σ (RuleView.reloc ρ rule) := rfl
+
+theorem _root_.Leap.ModuleTheory.KindView.reloc_comp (σ ρ : Reloc) (k : KindView Nat) :
+    KindView.reloc (σ.comp ρ) k = KindView.reloc σ (KindView.reloc ρ k) := by
+  cases k <;> simp [KindView.reloc, Reloc.comp, List.map_map, RuleView.reloc] <;> rfl
+
+theorem _root_.Leap.ModuleTheory.IdentityView.reloc_comp (σ ρ : Reloc) (i : IdentityView Nat) :
+    IdentityView.reloc (σ.comp ρ) i = IdentityView.reloc σ (IdentityView.reloc ρ i) := by
+  cases i <;> simp [IdentityView.reloc, Reloc.comp, List.map_map]
+
+/-- The term roots of a placed row are the placed term roots of its source. -/
+theorem _root_.Leap.ModuleTheory.RowPlaced.termRoots {a b : Cells Nat} {ρ : Reloc} {s t : RowView Nat}
+    (p : RowPlaced a b ρ s t) : RowView.termRoots t = (RowView.termRoots s).map ρ.node := by
+  unfold RowView.termRoots
+  rw [p.ty, p.kind, p.identity]
+  rcases s with ⟨_, kind, _, _, identity⟩
+  cases kind <;> rcases identity with _ | ⟨_ | _ | _ | _⟩ <;>
+    simp [KindView.reloc, IdentityView.reloc, RuleView.reloc, List.map_map, Function.comp_def]
+
+/-- The level roots of a placed row are the placed level roots of its source. -/
+theorem _root_.Leap.ModuleTheory.RowPlaced.levelRoots {a b : Cells Nat} {ρ : Reloc} {s t : RowView Nat}
+    (p : RowPlaced a b ρ s t) : RowView.levelRoots t = (RowView.levelRoots s).map ρ.level := by
+  unfold RowView.levelRoots
+  rw [p.kind]
+  cases s.kind <;> simp [KindView.reloc]
+
+theorem _root_.Leap.ModuleTheory.RowPlaced.trans {a b c : Cells Nat} {ρ σ : Reloc} {s t u : RowView Nat}
+    (p : RowPlaced a b ρ s t) (q : RowPlaced b c σ t u) : RowPlaced a c (σ.comp ρ) s u where
+  name := by rw [q.name, p.name]; rfl
+  params := by rw [q.params, p.params, List.map_map]; rfl
+  ty := by rw [q.ty, p.ty]; rfl
+  kind := by rw [q.kind, p.kind, KindView.reloc_comp]
+  unsafeFlag := q.unsafeFlag.trans p.unsafeFlag
+  partialFlag := q.partialFlag.trans p.partialFlag
+  identity := by
+    rw [q.identity, p.identity, Option.map_map]
+    congr 1; funext i; exact (IdentityView.reloc_comp σ ρ i).symm
+  trees root h := (p.trees root h).trans (q.trees _ (by rw [p.termRoots]; exact List.mem_map_of_mem h))
+  levels root h := LevelsPlaced.trans (p.levels root h)
+    (q.levels _ (by rw [p.levelRoots]; exact List.mem_map_of_mem h))
+
 end Leap.ImageTheory
