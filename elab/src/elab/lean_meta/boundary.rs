@@ -720,11 +720,15 @@ pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
 
 /// The `IO` error result of Lean's `throwError msg`.
 pub(super) fn meta_result<C: Core, T>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj<IoResult<T>>> {
+    Ok(Obj::<IoResult<T>>::error(error_exception(rt, msg)?))
+}
+
+/// Lean's error `Exception` with text `msg`.
+fn error_exception<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj> {
     if rt.trace_frames {
         eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
-    let e = lean_rt::calls::mk_error(rt, Obj::string_of(msg))?;
-    Ok(Obj::<IoResult<T>>::error(e))
+    lean_rt::calls::mk_error(rt, Obj::string_of(msg))
 }
 
 fn engine_err<C: Core, T, U>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<Obj<IoResult<U>>>> {
@@ -1929,8 +1933,7 @@ pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::me
         let message = observed_structure(rt, msg)?.ok_or_else(|| lean_rt::interp::Trap(super::messages::error_text(rt, msg).to_owned()))?;
         data.push(message.data(rt)?);
     }
-    let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
-    let mut args = vec![State(lean_rt::prims::array::mk_array(&data))];
+    let mut args = vec![State(Obj::array_of(data.into_iter()).into_raw())];
     meta_action(rt, "Leap.throwAppAmbiguity", &mut args)
 }
 
@@ -1955,7 +1958,7 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
     use crate::meta::SuggestionReplacement;
     let k = match observed_structure(rt, message)? {
         Some(data) => {
-            let data = data.data(rt)?;
+            let data = State(data.data(rt)?.into_raw());
             meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
         }
         None => {
@@ -2011,7 +2014,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
             None => Obj::scalar(0),
         }))], 0),
         MsgData::Captured(msg) => match observed_structure(rt, msg)? {
-            Some(data) => Obj::ctor(16, [data.data(rt)?.into_obj()], 0),
+            Some(data) => Obj::ctor(16, [data.data(rt)?.erase()], 0),
             None => Obj::ctor(0, [Obj::string(super::messages::error_text(rt, msg))], 0),
         },
         MsgData::Syntax(stx) => Obj::ctor(17, [super::syntax::to_lean_owned(&mut rt.host, stx).erase()], 0),
@@ -2042,15 +2045,21 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
     Ok(super::env::State(super::closure_of(f, arity, args).into_raw()))
 }
 
-/// An exception crosses the boundary with the message data and source reference it acquired when raised.
+/// [`ex_result`] as the word an IR function returns.
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     ex_result::<C, Any>(rt, e).map(|r| r.into_raw() as u64)
 }
 
-/// The `IO` error result of the engine's exception `e`.
+/// The `IO` error result of the engine's exception `e`: an exception crosses the boundary with the message data and
+/// source reference it acquired when raised.
 pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
+    Ok(Obj::<IoResult<T>>::error(exception(rt, e)?))
+}
+
+/// Lean's `Exception` for the engine's exception `e`.
+pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj> {
     use crate::meta::Ex;
-    let ex: Obj = match e {
+    Ok(match e {
         Ex::Error(msg) if msg.runtime_limit().is_some() => {
             // Lean's `throwMaxRecDepthAt` and `throwMaxHeartbeat`: the message tagged with the limit, which
             // `Exception.isRuntime` reads, so that only `tryCatchRuntimeEx` catches the exception.
@@ -2067,7 +2076,7 @@ pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<
             None => {
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
-                let Some(reference) = msg.reference().cloned() else { return meta_result(rt, &text) };
+                let Some(reference) = msg.reference().cloned() else { return error_exception(rt, &text) };
                 let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
             }
@@ -2076,7 +2085,7 @@ pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<
                 data.bind(rt, &reference)?;
                 let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 // `Exception.error ref msg`.
-                Obj::ctor(0, [reference.erase(), data.data(rt)?.into_obj()], 0)
+                Obj::ctor(0, [reference.erase(), data.data(rt)?.erase()], 0)
             }
         },
         Ex::AutoBound(n) => {
@@ -2088,10 +2097,9 @@ pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<
         Ex::AbortTerm => lean_rt::calls::mk_abort_term_exception(rt, Obj::scalar(0))?,
         Ex::Abort => lean_rt::calls::mk_abort_command_exception(rt, Obj::scalar(0))?,
         Ex::AbortTactic => lean_rt::calls::mk_abort_tactic_exception(rt, Obj::scalar(0))?,
-        Ex::Internal(ex) => ex.value.into_obj(),
+        Ex::Internal(ex) => ex.value,
         Ex::UnsupportedSyntax => lean_rt::calls::mk_unsupported_syntax_exception(rt, Obj::scalar(0))?,
-    };
-    Ok(Obj::<IoResult<T>>::error(ex))
+    })
 }
 
 
@@ -2599,7 +2607,7 @@ fn log_unassigned_using_error_infos_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<
         let pending = pending.iter().map(|n| super::registry::mvar_of(rt, n, false)).collect::<R<Vec<_>>>()?;
         let extra = match extra.get() {
             None => None,
-            Some(m) => Some(super::registry::lean_message(rt, m.erase())?),
+            Some(m) => Some(super::registry::lean_message(rt, m)?),
         };
         Ok(rt.elab().log_unassigned_using_error_infos(&pending, extra))
     })?;

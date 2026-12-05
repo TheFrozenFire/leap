@@ -269,6 +269,9 @@ repeat_build() {
     mv "$first" "$out/files/$project"
     mv "$out/files-repeat/$project.tmp" "$first"
   fi
+  # The VM's copy is the repeat's: gone, so that a later part's fetch_results on this VM does not copy it back over the
+  # build kept here.
+  vm_ssh "$id" "rm -rf $out/files/$project" || true
   echo "files-$project again on $id (its peak memory was above its last runs' median by more than the limit): peaks $(jq -r '.peakCgroup' "$first/memory.json") bytes set aside, $(jq -r '.peakCgroup' "$out/files/$project/memory.json") kept" >> "$out/timing.txt"
 }
 

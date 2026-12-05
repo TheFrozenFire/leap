@@ -300,7 +300,8 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
         // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
         0 | 8 => {
             let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
-            let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
+            let data = ex.field(1).downcast::<lean::MessageData>().map_err(lean_rt::interp::Trap)?;
+            let data = super::StructuredMessage::thrown(rt, data)?;
             Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
         }
         1 => Ex::Postpone,
@@ -310,7 +311,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
         6 => Ex::AbortTactic,
         7 => Ex::AbortTerm,
         _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
-            None => Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() }),
+            None => Ex::Internal(super::InternalException { value: super::env::retain_value(rt, ex)?, name: text() }),
             Some(n) => Ex::AutoBound(syntax::native_name_ref(&mut rt.host, n)),
         },
     })

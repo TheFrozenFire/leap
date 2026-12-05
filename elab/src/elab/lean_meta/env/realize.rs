@@ -302,22 +302,24 @@ pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, 
 
 /// `o` (borrowed) made lasting with its immutable compound values published, so that later values sharing them
 /// convert only what they add.
-pub(in crate::elab::lean_meta) fn published<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {
+pub(in crate::elab::lean_meta) fn published<C: Core, T>(rt: &mut Rt<H<C>>, o: Ref<'_, T>) -> R<Obj<T>> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_published(rt, unsafe { Ref::from_raw(o) });
+    let r = objects.copy_published(rt, o.erase());
     rt.host.exts.realizations.objects = objects;
-    r.map(Obj::into_raw)
+    // SAFETY: `o`'s published copy, of `o`'s type.
+    r.map(|copy| unsafe { copy.cast() })
 }
 
 /// State `o` (owned) that replaces one of extension version `v`'s: lasting when the declaration made the version's
 /// states lasting (`own_extension_version`).
 pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: O) -> R<O> {
     if !rt.host.exts.realizations.objects.owned_versions.contains_key(&v) { return Ok(o); }
-    let lasting = published(rt, o);
-    dec(o);
+    let o = State(o);
+    let lasting = published(rt, o.ref_handle());
+    drop(o);
     let lasting = lasting?;
-    rt.host.exts.realizations.objects.owned_states.insert(lasting as usize);
-    Ok(lasting)
+    rt.host.exts.realizations.objects.owned_states.insert(lasting.borrow().addr());
+    Ok(lasting.into_raw())
 }
 
 /// Make a borrowed value lasting, preserving immutable or persistent objects and copying shared mutable objects.
