@@ -4,6 +4,7 @@ import Layered.Check.EntryPointsSoundness
 import Layered.Check.M2EnvJournaled
 import Layered.Check.NdjsonCouple
 import Layered.Check.MapSpec
+import Layered.Check.PagesUnpacked
 
 /-!
 # M4 Part I (Step 2): View-Parameterized Coupling (`M4InputCoupled`) and Entry-Point Framing
@@ -127,40 +128,6 @@ theorem map_default_flat_none {K V : Type} {m : storage.Map K V}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   rfl
-
-theorem map_insert_flat {K V : Type}
-    {hH : core.hash.Hash K} {hE : core.cmp.Eq K} {hSH : storage.StableHash K}
-    {hC : core.clone.Clone K} {m m' : storage.Map K V} {k : K} {v : V}
-    (h : storage.Map.insert hH hE hSH hC m k v = Result.ok m') :
-    m'.flat = m.flat := by
-  unfold storage.Map.insert at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases s with
-  | inr m1 =>
-    cases Result.ok_injective h
-    cases h1 : core.option.Option.is_none m.flat <;>
-      cases h2 : core.option.Option.is_none m.undo <;>
-      simp only [h1, h2, Bool.false_eq_true, ↓reduceIte] at hs
-    · cases Result.ok_injective hs
-    · cases Result.ok_injective hs
-    · cases Result.ok_injective hs
-    · obtain ⟨⟨_, _⟩, _, hs⟩ := bind_eq_ok hs
-      cases Sum.inr.inj (Result.ok_injective hs)
-      rfl
-  | inl _ =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨u, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-    cases u with
-    | none => cases Result.ok_injective h; rfl
-    | some _ =>
-      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      rfl
 
 private theorem lawfulEq_U32 : LawfulEq core.cmp.EqU32 := fun a b => by
   simp [core.cmp.impls.PartialEqU32.eq, liftFun2]
@@ -564,11 +531,6 @@ noncomputable abbrev M4Target.toCheckedWorld (T : M4Target) (inp : parse.Input) 
   T.base.toCheckedWorld inp hE
 
 /-! #### Structural Fingerprint Specifications (`ConstantFp`, `NameFp`, `LevelFp`, `ExprFp`) -/
-
-/-- Pure lookup in a `U32 → U128` `FxHashMap`. -/
-def fxGetU32 (m : std.collections.hash.map.HashMap U32 U128 rustc_hash.FxBuildHasher alloc.alloc.Global)
-    (k : U32) : Option U128 :=
-  (m.contents.entries.find? (fun p => decide (p.1 = k))).map Prod.snd
 
 /-- Exact structural fingerprint of a constant's `declaration_identity`
 (`declaration/identical.rs:201-215`). -/
@@ -3607,24 +3569,6 @@ theorem ArenaPagesAgree.index_eq {T : Type} {a a' : verified_arena.Arena T}
   have htl : a'.tail = a.tail := by rw [h.1]
   rw [htl, h.2.get_with_tail_eq i _]
 
-private theorem arc_pages_mut_agree {C Record : Type}
-    (inst : storage.PageCache C Record) (hArc : ArcGetMutLaw)
-    {x : alloc.sync.Arc C} {o : Option (storage.packed.Pages Record)}
-    {back : Option (storage.packed.Pages Record) → alloc.sync.Arc C}
-    (h : alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut inst x = Result.ok (o, back)) :
-    (o = none ∧ back none = x) ∨
-    (∃ back0 : Option (storage.packed.Pages Record) → C,
-      inst.pages_mut x = Result.ok (o, back0) ∧ ∀ o', back o' = back0 o') := by
-  unfold alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut at h
-  obtain ⟨⟨o0, gm⟩, hgm, h⟩ := bind_eq_ok h
-  rcases hArc x o0 gm hgm with ⟨rfl, hback⟩ | ⟨rfl, hback⟩
-  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact .inl ⟨rfl, hback⟩
-  · simp only [Aeneas.Std.uncurry_apply_pair] at h
-    obtain ⟨⟨o1, b1⟩, hpm, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact .inr ⟨b1, hpm, fun o' => hback (b1 o')⟩
-
 private theorem base_pages_mut_agree {T : Type} (hTrim : PagesTrimLaw)
     {b : storage.Base T} {o : Option (storage.packed.Pages T)}
     {back : Option (storage.packed.Pages T) → storage.Base T}
@@ -3691,73 +3635,6 @@ private theorem map_pages_mut_agree {K V : Type} (hArc : ArcGetMutLaw) (hTrim : 
         dsimp only
         rw [hback]
         exact .inr ⟨fl, { fl with entries := pm (some p') }, hf, rfl, rfl, rfl, hTr p' budget htr⟩
-
-private theorem visit_of_pages_mut_agree {C Record : Type}
-    (inst : storage.PageCache C Record)
-    {Rel : C → C → Prop} (hRefl : ∀ x, Rel x x)
-    {b b' : parse.pages.Budget} {x x' : C}
-    (hMut : ∀ o back, inst.pages_mut x = Result.ok (o, back) →
-      (o = none → back none = x) ∧
-      (∀ p, o = some p → back (some p) = x ∧
-        ∀ p' budget, storage.packed.Pages.trim p budget = Result.ok p' →
-          Rel x (back (some p'))))
-    (h : parse.pages.Budget.visit inst b x = Result.ok (b', x')) :
-    Rel x x' := by
-  unfold parse.pages.Budget.visit at h
-  obtain ⟨⟨o, pb⟩, hpm, h⟩ := bind_eq_ok h
-  obtain ⟨hNone, hSome⟩ := hMut o pb hpm
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  have hsRel : (∀ c1, s = Sum.inl c1 → Rel x c1) ∧ (∀ b1 c1, s = Sum.inr (b1, c1) → Rel x c1) := by
-    cases o with
-    | none =>
-      cases Result.ok_injective hs
-      exact ⟨(fun _ he => by cases Sum.inl.inj he; rw [hNone rfl]; exact hRefl x),
-        fun _ _ he => by cases he⟩
-    | some p =>
-      obtain ⟨hId, hTr⟩ := hSome p rfl
-      obtain ⟨bsh, _, hs⟩ := bind_eq_ok hs
-      cases bsh with
-      | true =>
-        cases Result.ok_injective hs
-        exact ⟨(fun _ he => by cases Sum.inl.inj he; rw [hId]; exact hRefl x),
-          fun _ _ he => by cases he⟩
-      | false =>
-        obtain ⟨bytes, _, hs⟩ := bind_eq_ok hs
-        cases hk : b.keep with
-        | none =>
-          rw [hk] at hs
-          obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-          cases Result.ok_injective hs
-          exact ⟨(fun _ he => by cases he), fun _ _ he => by
-            obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inr.inj he); rw [hId]; exact hRefl x⟩
-        | some keep =>
-          rw [hk] at hs
-          iterate 6 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-          obtain ⟨p', htr, hs⟩ := bind_eq_ok hs
-          cases Result.ok_injective hs
-          exact ⟨(fun _ he => by cases he), fun _ _ he => by
-            obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inr.inj he); exact hTr p' _ htr⟩
-  cases s with
-  | inr p =>
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact hsRel.2 p.1 p.2 rfl
-  | inl c1 =>
-    have hc1 := hsRel.1 c1 rfl
-    dsimp only at h
-    by_cases hkb : core.option.Option.is_none b.keep = true
-    · simp only [hkb] at h
-      obtain ⟨o1, _, h⟩ := bind_eq_ok h
-      cases o1 with
-      | none =>
-        have h2 := (Prod.mk.inj (Result.ok_injective h)).2
-        exact h2 ▸ hc1
-      | some _ =>
-        iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
-        have h2 := (Prod.mk.inj (Result.ok_injective h)).2
-        exact h2 ▸ hc1
-    · simp only [hkb] at h
-      have h2 := (Prod.mk.inj (Result.ok_injective h)).2
-      exact h2 ▸ hc1
 
 private theorem visit_arena_mapped {T : Type} (hArc : ArcGetMutLaw) (hTrim : PagesTrimLaw)
     {b b' : parse.pages.Budget} {a a' : verified_arena.Arena T}
@@ -3956,20 +3833,6 @@ theorem trim_decoded_pages_mapped (hArc : ArcGetMutLaw) (hTrim : PagesTrimLaw)
   · cases Result.ok_injective h3
     exact hi1
 
-/-- Predicate stating that an input's trimmed arenas and maps have no packed flat backing
-(`flat = none`), i.e., in-memory storage (where `trim_decoded_pages` is a literal no-op needing
-zero `PagesTrimLaw`). -/
-def InputUnpacked (inp : parse.Input) : Prop :=
-  inp.t.scope.nodes.base.flat = none ∧
-  inp.t.scope.meta.base.flat = none ∧
-  inp.t.u.levels.base.flat = none ∧
-  inp.t.u.map.base.flat = none ∧
-  inp.env.names.base.flat = none ∧
-  inp.env.name_keys.base.flat = none ∧
-  inp.env.name_map.flat = none ∧
-  inp.env.name_intern.flat = none ∧
-  inp.env.decls.flat = none
-
 private theorem base_pages_agree_unpacked {T : Type} {b b' : storage.Base T}
     (hf : b.flat = none) (h : BasePagesAgree b b') : b' = b := by
   rcases h with rfl | ⟨_, _, hfl, _, _, _, _⟩
@@ -3986,96 +3849,6 @@ private theorem arena_pages_agree_unpacked {T : Type} {a a' : verified_arena.Are
     (hf : a.base.flat = none) (h : ArenaPagesAgree a a') : a' = a := by
   have hb := base_pages_agree_unpacked hf h.2
   rw [h.1, hb]
-
-/-- `parse.pages.trim_decoded_pages` is the literal identity on any unpacked (`flat = none`) input
-using ONLY `ArcGetMutLaw` (zero `PagesTrimLaw` needed). -/
-theorem trim_decoded_pages_unpacked (hArc : ArcGetMutLaw)
-    {inp inp' : parse.Input} (hu : InputUnpacked inp)
-    (h : parse.pages.trim_decoded_pages inp = Result.ok inp') :
-    inp' = inp := by
-  -- Use `visit_input_mapped` with a vacuous `PagesTrimLaw`? No: on unpacked bases `Pages.trim` is
-  -- never reached, so prove directly by `BasePagesAgree` on `flat = none` without `PagesTrimLaw`.
-  have hVisit : ∀ {b b' : parse.pages.Budget} {i i' : parse.Input}, InputUnpacked i →
-      parse.pages.Budget.visit_input b i = Result.ok (b', i') → i' = i := by
-    intro b b' i i' hu0 hv
-    have hNoneVisit : ∀ {C R : Type} (inst : storage.PageCache C R) {bb bb' : parse.pages.Budget}
-        {x x' : C}, (∀ o pb, inst.pages_mut x = Result.ok (o, pb) → o = none ∧ pb none = x) →
-        parse.pages.Budget.visit inst bb x = Result.ok (bb', x') → x' = x := by
-      intro C R inst bb bb' x x' hN hv0
-      exact visit_of_pages_mut_agree (Rel := fun a b => b = a) inst (fun _ => rfl)
-        (fun o pb hpm => ⟨fun _ => (hN o pb hpm).2, fun _ hp => by rw [(hN o pb hpm).1] at hp; cases hp⟩) hv0
-    have hArcNone : ∀ {C R : Type} (inst : storage.PageCache C R) {x : alloc.sync.Arc C}
-        (hpm0 : inst.pages_mut x = Result.ok (none, fun _ => x)) o pb,
-        alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut inst x = Result.ok (o, pb) →
-        o = none ∧ pb none = x := fun {C R} inst {x} hpm0 o pb hpm => by
-      rcases arc_pages_mut_agree inst hArc hpm with ⟨rfl, hb⟩ | ⟨b1, hpm1, hb⟩
-      · exact ⟨rfl, hb⟩
-      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hpm0.symm.trans hpm1))
-        exact ⟨rfl, hb none⟩
-    have hBaseN : ∀ {T : Type} {x : storage.Base T}, x.flat = none →
-        storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut x = Result.ok (none, fun _ => x) :=
-      fun {T} {x} hf => by unfold storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut; rw [hf]
-    have hMapN : ∀ {K V : Type} {x : storage.Map K V}, x.flat = none →
-        storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut x = Result.ok (none, fun _ => x) :=
-      fun {K V} {x} hf => by unfold storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut; rw [hf]
-    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hu0
-    unfold parse.pages.Budget.visit_input at hv
-    obtain ⟨⟨b1, a⟩, ha, hv⟩ := bind_eq_ok hv
-    obtain ⟨⟨b2, a1⟩, ha1, hv⟩ := bind_eq_ok hv
-    obtain ⟨⟨b3, a2⟩, ha2, hv⟩ := bind_eq_ok hv
-    obtain ⟨⟨b4, it⟩, hit, hv⟩ := bind_eq_ok hv
-    obtain ⟨⟨e, b5⟩, he, hv⟩ := bind_eq_ok hv
-    have hAr : ∀ {T : Type} {bb bb' : parse.pages.Budget} {x x' : verified_arena.Arena T},
-        x.base.flat = none →
-        parse.pages.Budget.visit (verified_arena.Arena.Insts.Leap_kernelStoragePageCache T) bb x = Result.ok (bb', x') →
-        x' = x := fun hf h0 => hNoneVisit _ (fun o pb hpm => by
-          unfold verified_arena.Arena.Insts.Leap_kernelStoragePageCache at hpm; dsimp only at hpm
-          unfold verified_arena.Arena.Insts.Leap_kernelStoragePageCache.pages_mut at hpm
-          obtain ⟨⟨o0, pb0⟩, hpm0, hpm⟩ := bind_eq_ok hpm
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpm)
-          obtain ⟨rfl, hb⟩ := hArcNone _ (hBaseN hf) o0 pb0 hpm0
-          exact ⟨rfl, by simp [hb]⟩) h0
-    have ea := hAr h1 ha
-    have ea1 := hAr h2 ha1
-    have ea2 := hAr h3 ha2
-    have eit : it = i.t.u.map := hNoneVisit _ (fun o pb hpm => by
-      unfold verified_interner.Interner.Insts.Leap_kernelStoragePageCachePair at hpm; dsimp only at hpm
-      unfold verified_interner.Interner.Insts.Leap_kernelStoragePageCachePair.pages_mut at hpm
-      obtain ⟨⟨o0, pb0⟩, hpm0, hpm⟩ := bind_eq_ok hpm
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpm)
-      obtain ⟨rfl, hb⟩ := hArcNone _ (hMapN h4) o0 pb0 hpm0
-      exact ⟨rfl, by simp [hb]⟩) hit
-    have ee : e = i.env := by
-      unfold env.Environment.trim_pass at he
-      obtain ⟨⟨_, x1⟩, hx1, he⟩ := bind_eq_ok he
-      obtain ⟨⟨_, x2⟩, hx2, he⟩ := bind_eq_ok he
-      obtain ⟨⟨_, x3⟩, hx3, he⟩ := bind_eq_ok he
-      obtain ⟨⟨_, x4⟩, hx4, he⟩ := bind_eq_ok he
-      obtain ⟨⟨_, x5⟩, hx5, he⟩ := bind_eq_ok he
-      have ex1 := hAr h5 hx1
-      have ex2 := hAr h6 hx2
-      have ex3 : x3 = i.env.name_map := hNoneVisit _ (fun o pb hpm => hArcNone _ (hMapN h7) o pb hpm) hx3
-      have ex4 : x4 = i.env.name_intern := hNoneVisit _ (fun o pb hpm => by
-        unfold storage.Map.Insts.Leap_kernelStoragePageCachePair at hpm; dsimp only at hpm
-        rw [hMapN h8] at hpm; obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpm); exact ⟨rfl, rfl⟩) hx4
-      have ex5 : x5 = i.env.decls := hNoneVisit _ (fun o pb hpm => hArcNone _ (hMapN h9) o pb hpm) hx5
-      cases (Prod.mk.inj (Result.ok_injective he)).1
-      subst ex1 ex2 ex3 ex4 ex5; rfl
-    cases (Prod.mk.inj (Result.ok_injective hv)).2
-    subst ea ea1 ea2 eit ee; rfl
-  unfold parse.pages.trim_decoded_pages at h
-  obtain ⟨lim, _, h1⟩ := bind_eq_ok h
-  unfold parse.pages.trim at h1
-  obtain ⟨b0, _, h2⟩ := bind_eq_ok h1
-  obtain ⟨⟨b1, i1⟩, hv1, h3⟩ := bind_eq_ok h2
-  have hi1 := hVisit hu hv1
-  subst hi1
-  simp only [Aeneas.Std.uncurry_apply_pair, lift, bind_ok] at h3
-  split at h3
-  · obtain ⟨⟨_, i2⟩, hv2, h4⟩ := bind_eq_ok h3
-    cases Result.ok_injective h4
-    exact hVisit hu hv2
-  · exact (Result.ok_injective h3).symm
 
 /-- **Mapped-Base Headline Theorem (`parse.Input.release_checking_memory`):**
 works for BOTH mapped (bootstrap/flat-backed) and unpacked inputs under `ArcGetMutLaw` and
