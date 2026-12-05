@@ -139,6 +139,43 @@ noncomputable def dropEnd (h : WorkerHeap p) (kind : MessageKind) (role : EndRol
   let out ← h'.replace (fifo kind channel) c'
   return (toDrop, out)
 
+/-- The receiver moves out of the owned mutex on either poison verdict of into_inner. -/
+noncomputable def takeHandle (h : WorkerHeap p) (handle : ResourceId p .mutex) :
+    Option (ResourceId p .endpoint × WorkerHeap p) := do
+  let (m, rest) ← h.remove ⟨.mutex, handle, .handle⟩
+  guard m.holder.isNone
+  return (m.value, rest)
+
+theorem takeHandle_cells {h rest : WorkerHeap p} {handle rx}
+    (take : h.takeHandle handle = some (rx, rest)) :
+    ∃ m : Mutex p (ResourceId p .endpoint),
+      h.read ⟨.mutex, handle, .handle⟩ = some m ∧ m.holder = none ∧ rx = m.value ∧
+      rest.read ⟨.mutex, handle, .handle⟩ = none ∧
+      rest.read (endpoint .result .receiver rx) = h.read (endpoint .result .receiver rx) := by
+  unfold takeHandle at take
+  obtain ⟨⟨m, rest'⟩, removed, take⟩ := Option.bind_eq_some_iff.mp take
+  cases held : m.holder with
+  | some holder => simp [held] at take
+  | none =>
+    simp [held] at take
+    obtain ⟨rfl, rfl⟩ := take
+    obtain ⟨was, gone, other⟩ := Heap.remove_cells removed
+    exact ⟨m, was, held, rfl, gone, other _ (.inl (by intro eq; cases eq))⟩
+
+/-- A returning receive identifies the live endpoint, its concrete FIFO and the send being read. -/
+theorem receive_cells {h rest : WorkerHeap p} {kind rx message}
+    (recv : h.receive kind rx = some (message, rest)) :
+    ∃ id c out, h.read (endpoint kind .receiver rx) = some id ∧
+      h.read (fifo kind id) = some c ∧ c.receive rx = some (message, out) ∧
+      rest.read (fifo kind id) = some out := by
+  unfold receive at recv
+  obtain ⟨id, endpointAt, recv⟩ := Option.bind_eq_some_iff.mp recv
+  obtain ⟨c, channelAt, recv⟩ := Option.bind_eq_some_iff.mp recv
+  obtain ⟨⟨msg, out⟩, received, recv⟩ := Option.bind_eq_some_iff.mp recv
+  obtain ⟨h', wrote, recv⟩ := Option.bind_eq_some_iff.mp recv
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj recv)
+  exact ⟨id, c, out, endpointAt, channelAt, received, Heap.read_after_replace wrote⟩
+
 theorem createChannel_fresh (h : WorkerHeap p) (kind : MessageKind) (fresh : h.Fresh) :
     (createChannel h kind).2.2.2.Fresh :=
   Heap.allocate_fresh (Heap.allocate_fresh (Heap.allocate_fresh fresh _ _ _) _ _ _) _ _ _

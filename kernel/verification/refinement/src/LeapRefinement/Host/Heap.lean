@@ -128,6 +128,23 @@ theorem replace_fresh {h updated : Heap p s} {key : CellKey p s} {v : s.Value ke
       simp [read, empty] at found
     · exact .inl eq
 
+theorem remove_cells {h updated : Heap p s} {key : CellKey p s} {old : s.Value key.tag}
+    (step : h.remove key = some (old, updated)) :
+    h.read key = some old ∧ updated.read key = none ∧
+    ∀ other : CellKey p s, key.kind ≠ other.kind ∨ key.id.serial ≠ other.id.serial →
+      updated.read other = h.read other := by
+  classical
+  unfold remove at step
+  cases found : h.read key with
+  | none => simp [found] at step
+  | some previous =>
+    simp [found] at step
+    obtain ⟨rfl, rfl⟩ := step
+    refine ⟨rfl, by simp [read, setEntry], ?_⟩
+    intro other away
+    unfold read
+    rw [setEntry_away _ _ _ _ _ _ away]
+
 theorem remove_fresh {h updated : Heap p s} {key : CellKey p s} {old : s.Value key.tag}
     (fresh : h.Fresh) (step : h.remove key = some (old, updated)) : updated.Fresh := by
   classical
