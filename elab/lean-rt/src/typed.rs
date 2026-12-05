@@ -505,6 +505,8 @@ macro_rules! prim {
         $(#[$m])*
         $vis fn $name<$($gen)*>() -> $crate::typed::Typed<$host> {
             #[allow(unused_variables, unused_mut, unused_assignments)]
+            // The arguments arrive as words of the types the signature gives.
+            #[allow(unsafe_code)]
             let raw: $crate::interp::Prim<$host> = |__rt: &mut $crate::interp::Rt<$host>, __args: &[u64]| -> $crate::interp::R<u64> {
                 let mut __i = 0usize;
                 $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
@@ -525,6 +527,8 @@ macro_rules! prim {
             #[allow(unused_variables)]
             #[inline(always)]
             fn typed<H: $crate::interp::Host>($rt: &mut $crate::interp::Rt<H> $(, $p: $t)*) -> $crate::interp::R<$ret> $body
+            // The arguments arrive as words of the types the signature gives.
+            #[allow(unsafe_code)]
             fn raw<H: $crate::interp::Host>(__rt: &mut $crate::interp::Rt<H>, __args: &[u64]) -> $crate::interp::R<u64> {
                 let mut __i = 0usize;
                 $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
