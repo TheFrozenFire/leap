@@ -10,7 +10,7 @@ arguments of the actual call of `check_formers_and_domains`.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Layered.Check
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Layered.Check
 
 namespace Layered.Session
 
@@ -195,5 +195,181 @@ theorem SiteReached.of_nested {input out : parse.Input} {inds : Slice inductive.
     | Ok v3 =>
     refine SiteReached.liftR_bind hset (SiteReached.liftR_bind hrn ?_)
     exact (SiteReached.of_saved hsaved).bind _
+
+/-- A successful `check_block` on generated records reached its former check. -/
+theorem SiteReached.of_check_block {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
+    {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
+    (run : inductive.check_block input inds ctors header .Generated = .ok (.Ok (), out)) :
+    SiteReached (checkBlockCut input inds ctors header) := by
+  unfold inductive.check_block at run
+  obtain ⟨input1, hrec, run⟩ := bind_eq_ok run
+  obtain ⟨r, hclosed, run⟩ := bind_eq_ok run
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨⟨r1, input2⟩, hlit, run⟩ := bind_eq_ok run
+  cases r1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨s4, hs4, run⟩ := bind_eq_ok run
+  obtain ⟨s7, hs7, hs4⟩ := bind_eq_ok hs4
+  obtain ⟨r2, hres, hs4⟩ := bind_eq_ok hs4
+  cases r2 with
+  | Err _ =>
+    cases Result.ok_injective hs4
+    cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok used =>
+  cases Result.ok_injective hs4
+  dsimp only at run
+  obtain ⟨i, hi, run⟩ := bind_eq_ok run
+  obtain ⟨r3, hmeta, run⟩ := bind_eq_ok run
+  cases r3 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨r4, hcp, run⟩ := bind_eq_ok run
+  cases r4 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨r5, hrej, run⟩ := bind_eq_ok run
+  cases r5 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨⟨recnames, input4⟩, hrn, run⟩ := bind_eq_ok run
+  obtain ⟨r6, hcrn, run⟩ := bind_eq_ok run
+  cases r6 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨⟨r7, input5⟩, hgn, run⟩ := bind_eq_ok run
+  cases r7 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok val =>
+  unfold checkBlockCut
+  refine SiteReached.liftR_bind hrec (SiteReached.liftR_bind hclosed ?_)
+  dsimp only
+  refine SiteReached.liftR_bind hlit ?_
+  dsimp only
+  refine SiteReached.liftR_bind hs7 (SiteReached.liftR_bind hres ?_)
+  dsimp only
+  refine SiteReached.liftR_bind hi (SiteReached.liftR_bind hmeta ?_)
+  dsimp only
+  refine SiteReached.liftR_bind hcp ?_
+  dsimp only
+  refine SiteReached.liftR_bind hrej ?_
+  dsimp only
+  refine SiteReached.liftR_bind hrn (SiteReached.liftR_bind hcrn ?_)
+  dsimp only
+  exact (SiteReached.of_nested hgn).bind _
+
+/-- The constructor loop of `add_typed` stops early only with a refusal. -/
+theorem add_typed_loop0_loop0_stop :
+    ∀ iter input i names inds ctors iter1 i1 b nm res,
+      inductive.add_typed_loop0_loop0 iter input i names inds ctors iter1 i1 b nm = .ok res →
+      ∀ r, res = Sum.inr r → ∃ e, r = .Err e := by
+  partial_induct inductive.add_typed_loop0_loop0
+  intro loop ih iter input i names inds ctors iter1 i1 b nm res run r hr
+  subst hr
+  obtain ⟨⟨o, iter2⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none => cases Result.ok_injective run
+  | some p =>
+  obtain ⟨index, c⟩ := p
+  obtain ⟨r0, _, run⟩ := bind_eq_ok run
+  obtain ⟨r1, _, run⟩ := bind_eq_ok run
+  obtain ⟨s0, hs, run⟩ := bind_eq_ok run
+  cases s0 with
+  | inl r2 =>
+    cases Result.ok_injective run
+    cases r1 with
+    | Ok val =>
+      obtain ⟨r3, _, hs⟩ := bind_eq_ok hs
+      cases r3 with
+      | Ok val1 =>
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+      | Err e => cases Result.ok_injective hs; exact ⟨e, rfl⟩
+    | Err e =>
+      obtain ⟨e1, _, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs; exact ⟨e1, rfl⟩
+  | inr t =>
+    exact ih _ _ _ _ _ _ _ _ _ _ _ run r rfl
+
+/-- A successful loop of `add_typed` reached the former check. -/
+theorem SiteReached.of_add_typed_loop (input : parse.Input) (i : U32) (names : alloc.vec.Vec U32) :
+    ∀ iter inds ctors res, inductive.add_typed_loop0 iter input i names inds ctors = .ok res →
+      res.1 = .Ok () → SiteReached (addTypedLoopCut iter input i names inds ctors) := by
+  partial_induct inductive.add_typed_loop0
+  intro loop ih iter inds ctors res run hres
+  obtain ⟨⟨o, iter1⟩, hnext, run⟩ := bind_eq_ok run
+  rw [addTypedLoopCut]
+  refine SiteReached.liftR_bind hnext ?_
+  dsimp only
+  cases o with
+  | none =>
+    dsimp only at run ⊢
+    obtain ⟨⟨r, input1⟩, hbh, run⟩ := bind_eq_ok run
+    cases r with
+    | Err _ => cases Result.ok_injective run; cases hres
+    | Ok val =>
+    obtain ⟨r1, hoc, run⟩ := bind_eq_ok run
+    cases r1 with
+    | Err _ => cases Result.ok_injective run; cases hres
+    | Ok val1 =>
+    refine SiteReached.liftR_bind hbh ?_
+    dsimp only
+    refine SiteReached.liftR_bind hoc ?_
+    dsimp only
+    obtain ⟨r, out⟩ := res
+    simp only at hres
+    subst hres
+    exact SiteReached.of_check_block run
+  | some i1 =>
+    dsimp only at run ⊢
+    obtain ⟨i2, hi2, run⟩ := bind_eq_ok run
+    obtain ⟨m, hm, run⟩ := bind_eq_ok run
+    obtain ⟨cn, hcn, run⟩ := bind_eq_ok run
+    obtain ⟨r, hdecl, run⟩ := bind_eq_ok run
+    cases r with
+    | Err _ => cases Result.ok_injective run; cases hres
+    | Ok val =>
+    obtain ⟨i3, hi3, run⟩ := bind_eq_ok run
+    obtain ⟨i4, hi4, run⟩ := bind_eq_ok run
+    obtain ⟨v, hv, run⟩ := bind_eq_ok run
+    obtain ⟨inds1, hpush, run⟩ := bind_eq_ok run
+    obtain ⟨ii, hii, run⟩ := bind_eq_ok run
+    obtain ⟨iter2, hen, run⟩ := bind_eq_ok run
+    obtain ⟨s1, hloop, run⟩ := bind_eq_ok run
+    refine SiteReached.liftR_bind hi2 (SiteReached.liftR_bind hm (SiteReached.liftR_bind hcn
+      (SiteReached.liftR_bind hdecl ?_)))
+    dsimp only
+    refine SiteReached.liftR_bind hi3 (SiteReached.liftR_bind hi4 (SiteReached.liftR_bind hv
+      (SiteReached.liftR_bind hpush (SiteReached.liftR_bind hii (SiteReached.liftR_bind hen
+      (SiteReached.liftR_bind hloop ?_))))))
+    cases s1 with
+    | inl v1 => exact ih _ _ _ _ run hres
+    | inr r1 =>
+      obtain ⟨e, rfl⟩ := add_typed_loop0_loop0_stop _ _ _ _ _ _ _ _ _ _ _ hloop r1 rfl
+      cases Result.ok_injective run; cases hres
+
+/-- A successful `add_typed` reached its former check. -/
+theorem SiteReached.of_add_typed {input temp : parse.Input} {block : declaration.InductiveBlock}
+    (run : inductive.add_typed input block = .ok (.Ok (), temp)) : SiteReached (formerSite input block) := by
+  unfold inductive.add_typed at run
+  obtain ⟨i, hi, run⟩ := bind_eq_ok run
+  obtain ⟨m, hm, run⟩ := bind_eq_ok run
+  obtain ⟨names, hn, run⟩ := bind_eq_ok run
+  obtain ⟨iter, hit, run⟩ := bind_eq_ok run
+  unfold formerSite
+  exact SiteReached.liftR_bind hi (SiteReached.liftR_bind hm (SiteReached.liftR_bind hn
+    (SiteReached.liftR_bind hit (SiteReached.of_add_typed_loop _ _ _ _ _ _ _ run rfl))))
+
+/-- A successful block entry reached its former check. -/
+theorem BlockEntry.siteReached {fullInd : Bool} {b : BuildIdentity} {A : Call → Prop} (e : BlockEntry fullInd b A)
+    (success : e.res = .Ok ()) : SiteReached (formerSite e.inp e.blk) := by
+  obtain ⟨temp, h⟩ := e.inner
+  rw [success] at h
+  exact SiteReached.of_add_typed h
 
 end Layered.Session
