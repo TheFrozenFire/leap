@@ -173,7 +173,7 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
         return ("I", "in-house-pool-catch")
 
     # Host / atomic / TLS cancellation & checkpoint counter primitives.
-    if name.startswith("limits.CancelToken") or name in (
+    if name in (
         "limits.NEVER",
         "limits.DECLARING",
         "limits.with_limits",

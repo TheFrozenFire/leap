@@ -1397,7 +1397,7 @@ initialized store under `Limits.none` returns `Err (.Invalid diag)` with
 and `given` decodes in `t'` to `Sort (Succ Zero)` (`Sort 1`).
 
 Model requirements for discharging this concrete witness on the pinned image:
-1. `limits.CancelToken.is_cancelled` returns `Result.ok false` on `limits.NEVER`.
+1. The linked `limits.CancelToken.poll` on `KernelModel.PollToken.never` returns `Result.ok (false, .never)`.
 2. `error.ErrorDiagnostic.attach` preserves `diag.exception` (returning `Result.ok` through
    `alloc.fmt.format` / `Display::fmt`).
 3. Concrete `Table` / `HashMap` lookup and insertion (`U32.Insts.CoreHashHash.hash`, `FxHasher`)

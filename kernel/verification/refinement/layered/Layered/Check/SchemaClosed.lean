@@ -78,4 +78,26 @@ theorem schemaCert_closed {W : World} {g : GenContextC} {T : LocalTable} {Δ : L
     rw [Expr.subst_id, Expr.subst_id] at eq
     exact ⟨lv, p, a, b, hp, ha, hb, typed, eq.1, uniq⟩
 
+/-- Typing and conversion at any three supplied readings, including the canonical schema builders. -/
+theorem schemaCert_at_readings {W : World} {g : GenContextC} {T : LocalTable} {Δ : Layered.Nbe.Ctx}
+    {pi l r : U32} {L : LogicalWorld} (cert : SchemaCert W T Δ pi l r)
+    (empty : ∀ lid, T Δ.context lid = none) (safe : Δ.unsafe_ = false)
+    (params : L.ps = Δ.params) (lsafe : L.unsafe_ = false)
+    (agrees : WorldAgreesC W g (fun c => CTermNames W.node pi c ∨
+      CTermNames W.node l c ∨ CTermNames W.node r c) L)
+    {p a b : Expr L.ζ L.ps.length 0}
+    (tp : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) pi p)
+    (tl : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) l a)
+    (tr : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) r b) :
+    (∃ u, L.E[.nil] ⊢ p : .sort u) ∧ (L.E[.nil] ⊢ a ≡ b : p) := by
+  obtain ⟨u, p', a', b', _, ha, hb, _, eq, types⟩ :=
+    schemaCert_closed cert empty safe params lsafe agrees
+  have move {h : U32} {x y ty : Expr L.ζ L.ps.length 0} (hx : Reads L h x) (hy : Reads L h y)
+      (typed : L.E[.nil] ⊢ x : ty) : L.E[.nil] ⊢ x ≡ y : ty := by
+    have same := exprDenotes_unique_defeq (L := L) (Γ := .nil) (Ξ := .nil) (sub := Subst.id)
+      .nil CtxEquiv.nil (fun v => v.elim0) hx hy (by rwa [Expr.subst_id])
+    simpa only [Expr.subst_id] using same
+  have sort := types p tp
+  exact ⟨⟨u, sort.right⟩, Defeq.defeqDF sort (((move ha tl eq.left).symm.trans eq).trans (move hb tr eq.right))⟩
+
 end Layered.Check
