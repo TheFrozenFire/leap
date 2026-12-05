@@ -67,9 +67,10 @@ def unwindBranch (h : Ident) (m : Expr) : TacticM Unit := do
 
 open Lean Elab Tactic Meta in
 /-- The function a lemma's last hypothesis `f .. = ok ..` is about. -/
-def unwindLemmaHead (n : Name) : TacticM (Option Name) := do
-  let c ← realizeGlobalConstNoOverloadCore n
-  let ty := (← getConstInfo c).type
+def unwindLemmaHead (n : Name) : TacticM (Option Name) := withMainContext do
+  let ty ← match (← getLCtx).findFromUserName? n with
+    | some ld => instantiateMVars ld.type
+    | none => pure (← getConstInfo (← realizeGlobalConstNoOverloadCore n)).type
   forallTelescopeReducing ty fun xs _ => do
     let some x := xs.back? | return none
     let some (_, l, _) := (← instantiateMVars (← inferType x)).eq? | return none

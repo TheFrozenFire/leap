@@ -218,7 +218,7 @@ theorem subst_many_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e r : U32} {va
       rw [hmeta] at hk
       simp at hk)
   exact ⟨⟨hinv', ho', .refl _, .refl _ _, hx, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl,
-    ⟨[], by simp⟩, rfl, hX, rfl⟩, hr⟩
+    ⟨[], by simp⟩, rfl, hX, rfl, rfl, rfl, rfl⟩, hr⟩
 
 include hF in
 /-- `Checker::bind` as a checker step, while the checker has locals. -/
@@ -243,7 +243,7 @@ theorem checker_bind_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {vars 
       rw [hmeta] at hk
       simp at hk)
   exact ⟨⟨hinv', ho', .refl _, .refl _ _, hx, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl,
-    ⟨[], by simp⟩, rfl, hX, rfl⟩, hmeta, hr⟩
+    ⟨[], by simp⟩, rfl, hX, rfl, rfl, rfl, rfl⟩, hmeta, hr⟩
 
 theorem checker_bind_gadgets {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
     (h : check.Checker.bind ck vars body lambda = ok (r, ck')) : ck'.gadgets = ck.gadgets := by

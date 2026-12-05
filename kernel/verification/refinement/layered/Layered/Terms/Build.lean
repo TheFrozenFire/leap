@@ -360,6 +360,11 @@ def RawOfNode (nodes : Nat → Option expr_ast.Node) (l : expr_ast.Node) (ra : R
   | .Nat k => ra = .natLit k.val
   | .Str t => ra = .strLit t
 
+/-- A term with a raw reading has a node. -/
+theorem rawTermDenotes_cell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm}
+    (h : RawTermDenotes nodes e r) : ∃ x, nodes e.val = some x := by
+  cases h <;> exact ⟨_, by assumption⟩
+
 theorem raw_inv {nodes : Nat → Option expr_ast.Node} {a : U32} {l : expr_ast.Node} {ra : RawTerm}
     (hl : nodes a.val = some l) (h : RawTermDenotes nodes a ra) : RawOfNode nodes l ra := by
   cases h with

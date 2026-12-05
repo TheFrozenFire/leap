@@ -20,22 +20,35 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-/-- The nested pass of `generate_nested` on a block it finds nested occurrences in
-(`inductive.rs:2120-2170`, `2886-2905`): on a safe block whose formers and constructors are closed and
-whose recursor names cover its types, `Nested::new` opens the block's parameters in a checker over the
-input, `replace_ctors` rebuilds the constructors' types around auxiliary types, `set_nested_count` records
-their count and `Nested::recursor_names` names the auxiliary recursors. Only the terms, which grow and keep
-their invariants, the checking store, which keeps the store invariant, and the name tables, which stay
-consistent and keep the known constants and the rows, change. The auxiliary block is one `generate_inner`
-admits over the result, its recursor names and the names it renames them to are unreserved interned names,
-and its parameters and container applications are scoped as `NestedRestoreOK` states. -/
+/-- The nested pass of `generate_nested` on a block it finds nested occurrences in, from a clean idle input
+at its captured context (`inductive.rs:2132-2168`, `2171-2187`, `2310-2343`, `2410-2425`): `Nested::new`
+opens the block's parameters in a checker at the input's captured context, `replace_ctors` rebuilds the
+constructors' types around auxiliary types, `set_nested_count` records their count and
+`Nested::recursor_names` names the auxiliary recursors. Every capture on the path returns the cached
+context unchanged (`parse/views.rs:805-820`). The environment changes by name interning only: `name`,
+`replace_prefix` and `append_after` in `auxiliary_name` (`inductive.rs:2649-2661`), `replace_prefix` in
+`add_auxiliary_ctor` (`inductive.rs:2665-2705`) and the two `str_name` calls of `recursor_names`
+(`inductive.rs:2326-2343`). So only the terms, which grow and keep their invariants, the checking store,
+whose verdict map keeps its receipts and whose values keep the store invariant at the captured context,
+and the name tables, which stay consistent, keep the known constants and the rows and are journaled,
+change. The auxiliary block is one `generate_inner` admits over the result, its recursor names and the
+names it renames them to are unreserved interned names, and its parameters and container applications are
+scoped as `NestedRestoreOK` states. -/
 def NestedPrefixFrame : Prop :=
   ∀ (rows : U32 → Option env.Decl) (inp inp1 inp2 inpR : parse.Input) (inds : Slice inductive.Ind)
     (ctors : Slice inductive.Ctor) (recnames : Slice U32) (nst nst1 nst2 : inductive.Nested) (nested : Usize)
-    (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32)) (kn : nbe.Known),
+    (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32)) (G : Ghost),
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
-    EnvOK inp.t inp.env synthetic.Context.LIVE rows → nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok kn →
-    StoreInvAt inp.t inp.env kn inp.checks → NameTablesOK inp.env →
+    EnvOK inp.t inp.env synthetic.Context.LIVE rows →
+    inp.env.name_map.flat = none → inp.views.current = none →
+    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize →
+    CachedContextOK inp → inp.context_reset = false →
+    inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
+    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
+    StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
+    NameTablesOK inp.env →
     (∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) →
     (∀ c ∈ ctors.val, DeclFacts inp.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
     (∀ i ∈ inds.val, i.d.unsafe_ = false) → (∀ c ∈ ctors.val, c.d.unsafe_ = false) →
@@ -44,9 +57,20 @@ def NestedPrefixFrame : Prop :=
     inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) → nst1.mapping.val ≠ [] →
     inductive.Nested.set_nested_count nst1 nested = Result.ok nst2 →
     inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), inpR) →
+    inpR = { inp with t := inpR.t, checks := inpR.checks, env := inpR.env } ∧
+    inpR.views = inp.views ∧ inpR.context_reset = false ∧
+    inpR.context_source = (inpR.env.synthetic_installs, inpR.views.current, inpR.views.generation) ∧
     TermsGrow inp.t inpR.t ∧ ArenaExtends inp.env.names inpR.env.names ∧
-    EnvOK inpR.t inpR.env synthetic.Context.LIVE rows ∧ nbe.Known.new inpR.env synthetic.Context.LIVE = Result.ok kn ∧
-    StoreInvAt inpR.t inpR.env kn inpR.checks ∧ NameTablesOK inpR.env ∧
+    EnvOK inpR.t inpR.env synthetic.Context.LIVE rows ∧
+    nbe.Known.new inpR.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE ∧
+    inpR.env.decls = inp.env.decls ∧ inpR.env.synthetic_installs = inp.env.synthetic_installs ∧
+    inpR.env.name_map.flat = none ∧ NameTablesOK inpR.env ∧
+    NamesGrow inp.env inpR.env ∧ NamesKeep inp.env inpR.env ∧ ArenaExtends inp.env.name_keys inpR.env.name_keys ∧
+    (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inpR.env snaps) ∧
+    CachedContextOK inpR ∧
+    HolderOK inpR.t inpR.env inpR.checks.verdict_known inpR.checks.native ∧
+    HolderOK inpR.t inpR.env inpR.base_verdicts.1 inpR.base_verdicts.2 ∧
+    (∃ G', StoreInv (staticWorld inpR.t inpR.env inp.context inp.context.known) G' inpR.checks inpR.env) ∧
     (∀ i ∈ nst2.inds.val, i.d.ty.val < arenaLen inpR.t.scope.nodes ∧ DeclFacts inpR.t inpR.env i.d) ∧
     (∀ c ∈ nst2.ctors.val, c.d.ty.val < arenaLen inpR.t.scope.nodes ∧
       (DeclFacts inpR.t inpR.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = false) ∧

@@ -3,6 +3,8 @@ import Layered.Check.GenerateInnerBasics
 import Layered.Check.InductiveClosed
 import Layered.Check.ReserveNames
 import Layered.Check.Uniform
+import Layered.Check.EnvTransaction
+import Layered.Check.SpellTrack
 
 /-!
 # Inductive Block Frames
@@ -480,6 +482,48 @@ def NestedPassFrame : Prop :=
       HolderOK inp2.t inp.env inp2.checks.verdict_known inp2.checks.native ∧
       ∃ G', StoreInv (staticWorld inp2.t inp.env inp.context inp.context.known) G' inp2.checks inp.env
 
+/-- The refusals of the nested pass at its two calls, from the same clean idle input as `NestedPassFrame`:
+`Nested::new` returning a Rust error (`inductive.rs:2132-2168`, which puts the checker's parts back before
+the error), and `replace_ctors` returning one after a successful `Nested::new` (`inductive.rs:2171-2187`).
+Every capture on the path returns the cached context unchanged (`parse/views.rs:805-820`). The entry store
+invariant at the captured context starts the engines whose postconditions hold for every returned result,
+an error included; their runs keep the verdict map, so the holder grows along the terms and names. On the
+first refusal only the terms and the checking store change. On the second the name tables may also have
+grown: four interning sites run before later fallible steps, the `name`, `replace_prefix` and `append_after`
+calls of `auxiliary_name` (`inductive.rs:2649-2661`) and the `replace_prefix` call of `add_auxiliary_ctor`
+(`inductive.rs:2665-2705`). No declaration is written, the synthetic install counter stays, the name tables
+stay consistent, and the journal is kept. `NamesGrow` gives, for each lookup, the old answer or a fresh
+index; equality for a particular old lookup needs its own argument. `NamesKeep` speaks of the old arena
+cells. No value invariant is stated at exit: `finish_package` resets the values on both verdicts. Not
+covered: a refusal of `group_order`, the nested success route, and refusals inside `generate`. -/
+def NestedPassRefusalFrame : Prop :=
+  ∀ (rows : U32 → Option env.Decl) (inp inp1 inp2 : parse.Input) (inds : Slice inductive.Ind)
+    (ctors : Slice inductive.Ctor) (nst nst1 : inductive.Nested) (G : Ghost) (e : error_ast.Error error.Diagnostic),
+    StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
+    EnvOK inp.t inp.env synthetic.Context.LIVE rows →
+    inp.env.name_map.flat = none → inp.views.current = none →
+    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize →
+    CachedContextOK inp → inp.context_reset = false →
+    inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
+    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
+    StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
+    (inductive.Nested.new inp inds ctors = ok (.Err e, inp1) →
+      inp1 = { inp with t := inp1.t, checks := inp1.checks } ∧
+        ArenaExtends inp.t.scope.nodes inp1.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp1.t.u.levels ∧
+        StoreOK inp1.t.u.levels inp1.t.scope ∧ LevelArenaWF inp1.t.u.levels ∧ InstOK inp1.t ∧
+        HolderOK inp1.t inp.env inp1.checks.verdict_known inp1.checks.native) ∧
+    (NameTablesOK inp.env → inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
+      inductive.Nested.replace_ctors nst inp1 = ok (.Err e, nst1, inp2) →
+      inp2 = { inp with t := inp2.t, checks := inp2.checks, env := inp2.env } ∧
+        ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
+        StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
+        inp2.env.decls = inp.env.decls ∧ inp2.env.synthetic_installs = inp.env.synthetic_installs ∧
+        NamesGrow inp.env inp2.env ∧ NamesKeep inp.env inp2.env ∧ ArenaExtends inp.env.name_keys inp2.env.name_keys ∧
+        NameTablesOK inp2.env ∧ (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp2.env snaps) ∧
+        HolderOK inp2.t inp2.env inp2.checks.verdict_known inp2.checks.native)
+
 #print axioms generate_nested_flat
 
 /-- `inductive::reserved_recursor_names` interns the structural names `X.rec` over environments whose
@@ -722,12 +766,6 @@ theorem reserved_recursor_names_loop_tables :
       rcases hrn with hrn | rfl
       · exact (hgood rn hrn).mono hnt.1 hnt'.1 (hkeep hnt.1).2
       · exact rec_name_unreserved hnt' hcell
-
-/-- At a captured (non-live) context a resolution reads only the context's slots, not the environment. -/
-theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context} (hl : ctx.live = false)
-    (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
-  unfold synthetic.resolve
-  simp only [hl, Bool.false_eq_true, ↓reduceIte]
 
 /-- Interning the recursor names keeps a clean context cache: the cached context resolves as before, the
 synthetic install counter and the views stay, and no spelling text changes its spelling. -/
