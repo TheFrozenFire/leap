@@ -46,7 +46,7 @@ def RowView.reloc (ρ : Reloc) (d : RowView Nat) : RowView Nat where
 theorem RowPlaced.eq {a b : Cells Nat} {ρ : Reloc} {d d' : RowView Nat} (row : RowPlaced a b ρ d d') :
     d' = RowView.reloc ρ d := by
   obtain ⟨⟨name, params, ty⟩, kind, unsafeFlag, partialFlag, identity⟩ := d'
-  obtain ⟨hname, hparams, hty, hkind, hunsafe, hpartial, hidentity, -⟩ := row
+  obtain ⟨hname, hparams, hty, hkind, hunsafe, hpartial, hidentity, -, -⟩ := row
   dsimp only at hname hparams hty hkind hunsafe hpartial hidentity
   subst hname hparams hty hkind hunsafe hpartial hidentity
   rfl
@@ -558,6 +558,15 @@ variable {L₁ L₂ : LogicalWorld Nat} {r : HeadRen L₁.ζ L₂.ζ}
   {f₁ : RowReadSite Nat → RowFieldWorld L₁} {f₂ : RowReadSite Nat → RowFieldWorld L₂}
   {a b : Cells Nat} {ρ : Reloc}
 
+/-- The declaration operands of a row's kind: a former's constructors, a constructor's or recursor's
+parent, and a recursor's rule constructors. -/
+def RowView.kindDecls (d : RowView Nat) : List Nat :=
+  match d.kind with
+  | .former _ _ ctors .. => ctors
+  | .ctor parent .. => [parent]
+  | .recursor _ _ _ _ rules _ parent => parent :: rules.map (·.ctor)
+  | _ => []
+
 /-- How the source's and target's read sites are related: the cells of every site are the
 two rows' cells, every tree a site reads is placed with its bindings, every declaration operand of
 the kind resolves to a placement with the mapped coordinate, the logical tables' coordinates and
@@ -569,15 +578,12 @@ structure SitesPlaced (r : HeadRen L₁.ζ L₂.ζ) (f₁ : RowReadSite Nat → 
   tgtCells : ∀ site, (f₂ site).nodes = b.node ∧ (f₂ site).levels = b.level
   trees : ∀ site, ∀ root ∈ RowView.termRoots d, TreePlaced a b ρ root ∧
     TreeBindingsPlaced a ρ root (f₁ site).table (f₂ (RowReadSite.reloc ρ site)).table r
-  operands : ∀ site n p rc, (f₁ site).table.resolve n = some p → L₁.B.coord p = some rc →
+  operands : ∀ site, ∀ n ∈ RowView.kindDecls d, ∀ p rc, (f₁ site).table.resolve n = some p →
+    L₁.B.coord p = some rc →
     ∃ p', (f₂ (RowReadSite.reloc ρ site)).table.resolve (ρ.decl n) = some p' ∧
       L₂.B.coord p' = some (roleCoordMapHead r rc)
   decor : ∀ {ι} (η : Head L₁.ζ (.inductive ι)),
     L₂.B.indDecor (r.apply η) = (L₁.B.indDecor η).map (indBlockDecorMapHead r)
-  formerLevel : ∀ (res : Nat), (∃ np ni ctors rec refl nst all idx,
-      d.kind = .former np ni ctors rec refl nst all res idx) →
-    ∀ v lv, Below a.level LevelView.children res v → a.level v = some lv →
-      b.level (ρ.level v) = some (LevelView.reloc ρ lv)
 
 /-- N4: the reading of a row moves to the placed row. -/
 theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o' : Placement}
@@ -644,7 +650,8 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
     · intro j hj
       have hj₀ : j < ctors₀.length := by simpa using hj
       obtain ⟨occC, hresC, hcoC⟩ := hctors j hj₀
-      obtain ⟨p', hres', hco'⟩ := sites.operands (.formerCtor j) _ occC _ hresC hcoC
+      obtain ⟨p', hres', hco'⟩ := sites.operands (.formerCtor j) _
+        (by simp [RowView.kindDecls, hk₀]) occC _ hresC hcoC
       refine ⟨p', ?_, hco'⟩
       rw [List.getElem_map]
       exact hres'
@@ -661,7 +668,7 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
       simpa [hblk, inductiveMapHead, ctorMapHead, ctor_ordinaryTele_mapHead, Ctx.mapHead_append] using hty_r'
     · rw [(sites.tgtCells .formerLevel).2]
       rw [(sites.srcCells .formerLevel).2] at hraw
-      exact rawUnivEval_placed (sites.formerLevel res₀ ⟨np, ni, ctors₀, rec, refl, nst, all₀, idx₀, hk₀⟩) hraw
+      exact rawUnivEval_placed (row.levels res₀ (by simp [RowView.levelRoots, hk₀])) hraw
     · have hlvl : (L₂.E.get (r.apply η)).block.level = (L₁.E.get η).block.level := by
         rw [hblk]; rfl
       intro ν φ hφ
@@ -676,7 +683,8 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
     obtain ⟨ind₀, rfl, hk₀⟩ := reloc_ctor hk
     obtain ⟨ι, η, sSort, c, occInd, rfl, hresInd, hcoInd, hnp, hnf, hprop⟩ := hctor ind₀ np nf hk₀
     have hblk := hE.get_block η
-    obtain ⟨p', hres', hco'⟩ := sites.operands .owner _ occInd _ hresInd hcoInd
+    obtain ⟨p', hres', hco'⟩ := sites.operands .owner _
+      (by simp [RowView.kindDecls, hk₀]) occInd _ hresInd hcoInd
     refine ⟨ι, r.apply η, sSort, c, p', rfl, hres', hco', hnp, hnf, ?_⟩
     intro hl0 huniq hi dec₂ hdec₂
     rw [sites.decor η] at hdec₂
@@ -713,7 +721,8 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
       cases sSort with
       | inl s => exact ⟨_, hcoInd⟩
       | inr a => exact ⟨_, hcoInd⟩
-    obtain ⟨pInd, hresInd', hcoInd'⟩ := sites.operands .owner ind₀ occInd rcInd hresInd hrcInd
+    obtain ⟨pInd, hresInd', hcoInd'⟩ := sites.operands .owner ind₀
+      (by simp [RowView.kindDecls, hk₀]) occInd rcInd hresInd hrcInd
     refine ⟨ι, r.apply η, sSort, indBlockDecorMapHead r dec, pInd, hlen.symm.trans hpsLen, rfl, hdec',
       hresInd', ?_, hnp, hni, hnm, hnmin, by simpa [hblk, inductiveMapHead] using hkProp, ?_⟩
     · cases sSort with
@@ -759,7 +768,10 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
         | inl s => exact ⟨_, hcoC⟩
         | inr a => exact ⟨_, hcoC.1⟩
       obtain ⟨rc₀, hrc₀⟩ := hcoMain
-      obtain ⟨p', hres', hco'⟩ := sites.operands (.ruleCtor rule₀) rule₀.ctor occC rc₀ hresC hrc₀
+      have hdecl : rule₀.ctor ∈ RowView.kindDecls d := by
+        simp only [RowView.kindDecls, hk₀]
+        exact List.mem_cons_of_mem _ (List.mem_map_of_mem (f := fun rule => rule.ctor) hrule₀)
+      obtain ⟨p', hres', hco'⟩ := sites.operands (.ruleCtor rule₀) rule₀.ctor hdecl occC rc₀ hresC hrc₀
       refine ⟨c, p', arityExpr hlen (rhs₀.mapHead r), hnf, hres', ?_, ?_, ?_, ?_, ?_⟩
       · cases sSort with
         | inl s =>
