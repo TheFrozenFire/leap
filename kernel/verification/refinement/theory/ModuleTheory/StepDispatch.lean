@@ -34,7 +34,8 @@ theorem stepRecord_transported (m : WMor Ws₀ Wt₀ φ) (wf : EnvWF Wt₀.E) (w
     (hb : BindingsExtendT Ws₀ Ws₁ exts addeds)
     (reflect : ∀ {ι} (η : Head Ws₀.ζ (.inductive ι)) d₁, Ws₁.indDecor (η.map exts.sigs) = some d₁ →
       ∃ d₀, Ws₀.indDecor η = some d₀ ∧ d₁ = d₀.map exts)
-    (vacant : Wt₀.coord (φ (occ 0)) = none)
+    (vacant : q.submittedSafe = true → ∀ sig, DeclView.sig? q.submitted = some sig →
+      Wt₀.coord (φ (occ 0)) = none)
     (sigPlaced : q.submittedSafe = true → ∀ sig, DeclView.sig? q.submitted = some sig → (sig.params.map ρ.name).Nodup ∧
       TreePlaced (capAt id C s₀ (occ 0) sites.sig).cells (capAt id C t₀ (occ' 0) sites'.sig).cells ρ sig.ty ∧
       TreeRefsPlaced φ ρ (capAt id C s₀ (occ 0) sites.sig) (capAt id C t₀ (occ' 0) sites'.sig) sig.ty)
@@ -89,7 +90,7 @@ theorem stepRecord_transported (m : WMor Ws₀ Wt₀ φ) (wf : EnvWF Wt₀.E) (w
           (value.map ρ.node) isThm kind Wt₀ Wt₁ := by
     intro sig value isThm kind hsig hval step
     obtain ⟨nd', tree, refs⟩ := sigPlaced sig hsig
-    exact const_transported m wf wf₁ catT₀ step hb reflect vacant nd' tree refs
+    exact const_transported m wf wf₁ catT₀ step hb reflect (vacant hs sig hsig) nd' tree refs
       (fun v hv => valPlaced v (hval v hv))
   revert decl src sigPlaced valPlaced quotPlaced block constCase
   cases hsub : q.submitted with
@@ -132,8 +133,10 @@ theorem stepRecord_transported (m : WMor Ws₀ Wt₀ φ) (wf : EnvWF Wt₀.E) (w
       (obtain ⟨nd', tree, refs⟩ := sigPlaced sig rfl
        obtain ⟨cap, opsRefs⟩ := quotPlaced sig _ rfl
        first
-         | exact quotType_transported m wf wf₁ catT₀ src hb reflect vacant nd' tree refs cap opsRefs
-         | exact quotMember_transported m wf src hb reflect vacant (vacantRole sig _ rfl hsub) nd' tree refs
+         | exact quotType_transported m wf wf₁ catT₀ src hb reflect (vacant hs sig (by simp [hsub, DeclView.sig?]))
+             nd' tree refs cap opsRefs
+         | exact quotMember_transported m wf src hb reflect (vacant hs sig (by simp [hsub, DeclView.sig?]))
+             (vacantRole sig _ rfl hsub) nd' tree refs
              cap opsRefs)
   | mutualDefs defs sft =>
     cases sft <;> intro src _ decl _ _ _ _ <;>

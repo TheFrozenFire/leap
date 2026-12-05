@@ -279,7 +279,8 @@ structure TransportReady (D : TDiagramM) (C : CaptureData Nat) (O : Origins Nat)
 
 /-- The home item's certified step on a retained record of it, and the placed counterpart of that
 record: its occurrences and sites, its retained fields (a flagged record's only in that it is not
-a safe mutual definition), the placed signature, kept value and quotient prerequisites of a safe
+a safe mutual definition), for a safe single declaration the vacancy of its placed occurrence in
+the receiver's predecessor, the placed signature, kept value and quotient prerequisites of a safe
 record, and the supplier of the block's transported step. The caller chooses the retained record
 whose step is the home's. -/
 def RecordTargetPlaced (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
@@ -292,7 +293,9 @@ def RecordTargetPlaced (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) 
       ∃ q' occ' sites' ρ, RetainedAt y q' occ' sites' keep ∧ q'.submittedSafe = q.submittedSafe ∧
         (q.submittedSafe = true → DeclPlaced ρ keep q.submitted q'.submitted) ∧
         (q.submittedSafe = false → ∀ ds, q'.submitted ≠ .mutualDefs ds .safe) ∧
-        occ' 0 = φ (occ 0) ∧ (D.world t₀ ht₀).coord (φ (occ 0)) = none ∧
+        occ' 0 = φ (occ 0) ∧
+        (q.submittedSafe = true → ∀ sig, DeclView.sig? q.submitted = some sig →
+          (D.world t₀ ht₀).coord (φ (occ 0)) = none) ∧
         (q.submittedSafe = true → ∀ sig, DeclView.sig? q.submitted = some sig → (sig.params.map ρ.name).Nodup ∧
           TreePlaced (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig).cells
             (capAt id C t₀ (occ' 0) sites'.sig).cells ρ sig.ty ∧

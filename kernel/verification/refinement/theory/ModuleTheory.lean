@@ -13,6 +13,7 @@ public import ModuleTheory.Diagram
 public import ModuleTheory.Discovery
 public import ModuleTheory.Extension
 public import ModuleTheory.FieldTransport
+public import ModuleTheory.FirstRow
 public import ModuleTheory.Glue
 public import ModuleTheory.GroupExtension
 public import ModuleTheory.HeadTransport
