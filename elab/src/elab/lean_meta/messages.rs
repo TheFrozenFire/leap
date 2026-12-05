@@ -1052,9 +1052,9 @@ pub(super) fn error_text<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, msg: &'a crate::
 
 /// What `ex` says, for a failure that is not an elaboration error (a diagnostic's renderer that threw, a trace).
 pub(super) fn ex_text<C: Core>(rt: &mut Rt<MetaHost<C>>, ex: &crate::meta::Ex) -> String {
-    match ex {
-        crate::meta::Ex::Error(msg) => error_text(rt, msg).to_owned(),
-        ex => format!("{ex:?}"),
+    match ex.message() {
+        Some(msg) => error_text(rt, msg).to_owned(),
+        None => format!("{ex:?}"),
     }
 }
 
@@ -1116,7 +1116,7 @@ mod tests {
                 MsgData::Text("invalid projection".into()), MsgData::Indent(proj),
                 MsgData::Text("\nfrom type".into()), MsgData::Indent(ty),
             ]);
-            let Ex::Error(actual) = el.m.infer(proj).unwrap_err() else { panic!("expected projection error") };
+            let Ok(actual) = el.m.infer(proj).unwrap_err().into_error() else { panic!("expected projection error") };
             {
                 let data = actual.structure().expect("structured projection error");
                 let message = data.0.borrow();
@@ -1244,7 +1244,7 @@ mod tests {
             assert!(!rt.elab().has_errors().unwrap());
             rt.elab().restore_elab(&checkpoint);
             assert_eq!(current(rt).unwrap().0, before.0);
-            rt.elab().log_exception(&err).unwrap();
+            rt.elab().log_exception(err).unwrap();
             let after = current(rt).unwrap();
             leave(rt, saved).unwrap();
             assert_eq!(caller.get(rt).unwrap().0, after.0);

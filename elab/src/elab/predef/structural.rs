@@ -341,10 +341,13 @@ impl<C: Core> Elab<C> {
                     let result = me.structural_arg(measure).and_then(|idx| me.rec_arg_info(fn_name, perm, &args, idx));
                     match result {
                         Ok(info) => Ok((vec![info], Vec::new())),
-                        Err(Ex::Error(message)) => me.throw_msg(crate::md!(
-                            "cannot use specified measure for structural recursion:",
-                            MsgData::indent_d(MsgData::Captured(message))
-                        )),
+                        Err(ex) if ex.is_error() => {
+                            let Ok(message) = ex.into_error() else { unreachable!("an error") };
+                            me.throw_msg(crate::md!(
+                                "cannot use specified measure for structural recursion:",
+                                MsgData::indent_d(MsgData::Captured(message))
+                            ))
+                        }
                         Err(ex) => Err(ex),
                     }
                 });
@@ -355,7 +358,8 @@ impl<C: Core> Elab<C> {
                 let state = self.m.save();
                 match self.rec_arg_info(fn_name, perm, &args, idx) {
                     Ok(info) => infos.push(info),
-                    Err(Ex::Error(message)) => {
+                    Err(ex) if ex.is_error() => {
+                        let Ok(message) = ex.into_error() else { unreachable!("an error") };
                         self.m.restore(state);
                         let param = self.pretty_rec_param(arg, idx);
                         report.push(crate::md!("Not considering parameter ", param, " of ", MsgData::Name(fn_name),
@@ -562,7 +566,8 @@ impl<C: Core> Elab<C> {
                 };
                 match result {
                     Ok(r) => return Ok(r),
-                    Err(Ex::Error(message)) => {
+                    Err(ex) if ex.is_error() => {
+                        let Ok(message) = ex.into_error() else { unreachable!("an error") };
                         self.restore_elab(&saved);
                         self.m.set_lctx(lctx);
                         let params = self.pretty_rec_params(&xs, &values, &comb);

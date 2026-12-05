@@ -1045,7 +1045,10 @@ impl<C: Core> Elab<C> {
             Some(report) => self.kernel_refusal_exception(report)?,
             None => ex,
         };
-        let (Ok(_), Ex::Error(kernel)) = (reduced, &kernel) else { return Err(kernel) };
+        if reduced.is_err() || !kernel.is_error() {
+            return Err(kernel);
+        }
+        let Ok(kernel) = kernel.into_error() else { unreachable!("an error") };
         let decidable = self.m.n("Decidable");
         self.throw_msg(crate::md![
             "Tactic `decide` failed. The elaborator is able to reduce the `", MsgData::ConstName(decidable),

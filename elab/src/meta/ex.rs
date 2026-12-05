@@ -268,11 +268,31 @@ impl Ex {
             Repr::Caught(_) => None,
         }
     }
+    /// The message of an error or of a runtime limit, to change.
+    pub(crate) fn message_mut(&mut self) -> Option<&mut ErrMsg> {
+        match &mut self.0 {
+            Repr::Caught(Caught::Error(msg)) => Some(msg),
+            Repr::Runtime(Runtime { parts: Some(RuntimeParts::Limit(_, msg)) }) => Some(msg),
+            _ => None,
+        }
+    }
     /// The message of a catchable error.
     pub fn error_msg(&self) -> Option<&ErrMsg> {
         match &self.0 {
             Repr::Caught(Caught::Error(msg)) => Some(msg),
             _ => None,
+        }
+    }
+    /// The message of an error, or of a runtime limit consumed as a report of it ([`Runtime::report`]); or the
+    /// exception.
+    pub fn report_message(self) -> Result<ErrMsg, Ex> {
+        match self.0 {
+            Repr::Caught(Caught::Error(msg)) => Ok(msg),
+            Repr::Runtime(r) if r.kind() != RuntimeLimit::Interrupt => match r.report() {
+                Caught::Error(msg) => Ok(msg),
+                _ => unreachable!("a limit's report is its error"),
+            },
+            repr => Err(Ex(repr)),
         }
     }
     /// The message of a catchable error, or the exception.
@@ -290,6 +310,13 @@ impl Ex {
     pub fn is_abort_tactic(&self) -> bool { matches!(self.0, Repr::Caught(Caught::AbortTactic)) }
     pub fn is_unsupported_syntax(&self) -> bool { matches!(self.0, Repr::Caught(Caught::UnsupportedSyntax)) }
     pub fn is_auto_bound(&self) -> bool { matches!(self.0, Repr::Caught(Caught::AutoBound(_))) }
+    /// The identifier of an auto-bound exception.
+    pub fn auto_bound_name(&self) -> Option<crate::name::Name> {
+        match &self.0 {
+            Repr::Caught(Caught::AutoBound(n)) => Some(*n),
+            _ => None,
+        }
+    }
     pub fn is_interrupt(&self) -> bool { self.runtime_kind() == Some(RuntimeLimit::Interrupt) }
     pub fn is_internal(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Internal(_))) }
 

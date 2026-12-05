@@ -738,23 +738,26 @@ impl<C: Core> Elab<C> {
         }
         // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
         match result {
-            Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => {
-                self.report_simp_diag(&ctx.stats.diag)?;
-                match &ex {
-                    Ex::Error(m) if ex.is_runtime() => {
-                        use crate::meta::msg_data::MsgData;
-                        let tag = if self.error_text(m).contains(crate::meta::MAX_REC_DEPTH_MESSAGE) {
-                            "nested.runtime.maxRecDepth"
-                        } else {
-                            "nested.runtime.maxHeartbeats"
-                        };
-                        let tag = self.m.n(tag);
-                        let message = crate::md!["Tactic `simp` failed with a nested error:\n", MsgData::Captured(m.clone())];
-                        self.throw_msg(MsgData::Tagged(tag, Box::new(message)))
-                    }
-                    _ => Err(ex),
+            Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => match ex.into_caught() {
+                Ok(caught) => {
+                    self.report_simp_diag(&ctx.stats.diag)?;
+                    Err(caught.into())
                 }
-            }
+                Err(runtime) => {
+                    use crate::meta::{msg_data::MsgData, RuntimeLimit};
+                    let caught = runtime.catch_runtime();
+                    self.report_simp_diag(&ctx.stats.diag)?;
+                    let tag = match caught.kind() {
+                        RuntimeLimit::RecDepth => "nested.runtime.maxRecDepth",
+                        RuntimeLimit::Heartbeats => "nested.runtime.maxHeartbeats",
+                        RuntimeLimit::Interrupt => return Err(caught.rethrow()),
+                    };
+                    let tag = self.m.n(tag);
+                    let m = caught.message().expect("a limit's message").clone();
+                    let message = crate::md!["Tactic `simp` failed with a nested error:\n", MsgData::Captured(m)];
+                    self.throw_msg(MsgData::Tagged(tag, Box::new(message)))
+                }
+            },
             r => r,
         }
     }
@@ -4940,10 +4943,7 @@ impl<C: Core> Elab<C> {
         probe.disch = None;
         let lctx = self.m.lctx();
         let result = run(self, ctx);
-        let forced = match &result {
-            Err(Ex::Error(msg)) => msg.formatted().is_some_and(|m| m.contains("maximum recursion depth")),
-            _ => false,
-        };
+        let forced = result.as_ref().err().is_some_and(|ex| ex.runtime_kind() == Some(crate::meta::RuntimeLimit::RecDepth));
         if crate::stack::exceeded() || (!forced && (result.is_err() || !self.simp_loop_linter_enabled()?)) {
             return result;
         }
@@ -5033,7 +5033,7 @@ impl<C: Core> Elab<C> {
         let (target, lctx) = (goal.ty, goal.lctx);
         match run(self) {
             Err(ex) if ex.is_error() => {
-                let Ex::Error(msg) = ex else { unreachable!() };
+                let Ok(msg) = ex.into_error() else { unreachable!("an error") };
                 let outer = self.m.lctx();
                 self.m.set_lctx(lctx);
                 let msg = self.with_rewrite_diagnostic(msg, "Leap.withInstancesNote", &[target]);

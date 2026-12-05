@@ -1131,12 +1131,12 @@ mod tests {
         assert!(result.arg(0).struct_eq(&result.arg(1)));
         let disagree = Syntax::with_info(Node::Node(el.k.choice, vec![a.clone(), b.clone()]), span);
         let ex = el.expand_nested_actions(&disagree).unwrap_err();
-        assert!(matches!(ex, Ex::Error(msg) if msg.native_text().contains("inconsistent syntax variants")));
+        assert!(ex.error_msg().is_some_and(|msg| msg.native_text().contains("inconsistent syntax variants")));
 
         let forbidden = Syntax::node(el.k.fun_, vec![a.clone()]);
         let choices = Syntax::with_info(Node::Node(el.k.choice, vec![a, b, forbidden]), span);
         let ex = el.expand_nested_actions(&choices).unwrap_err();
-        assert!(matches!(ex, Ex::Error(msg) if msg.native_text().contains("over a binder")));
+        assert!(ex.error_msg().is_some_and(|msg| msg.native_text().contains("over a binder")));
     }
 
     #[test]
@@ -1195,7 +1195,7 @@ mod tests {
         };
         let dec = DoCont { name: el.m.n("__r"), ty: prop, k: Rc::new(move |_, _| Ok(escaped)), dup: false };
         let result = el.with_duplicable_cont(&ctx, dec, &ControlInfo::pure(), Rc::new(move |_, _, _| Ok(prop)));
-        assert!(matches!(result, Err(Ex::Error(msg)) if msg.native_text().contains("Failed to assign join point RHS")));
+        assert!(result.as_ref().err().and_then(Ex::error_msg).is_some_and(|msg| msg.native_text().contains("Failed to assign join point RHS")));
         assert_eq!(el.m.lctx(), lctx);
     }
 

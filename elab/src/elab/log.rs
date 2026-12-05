@@ -159,7 +159,7 @@ impl<C: Core> Elab<C> {
         let outer = reference.head_pos().map(|_| self.replace_ref(reference.clone()));
         let mut result = f(self);
         if let Err(error) = self.retain_meta_traces().and_then(|()| self.log_refused_exponents()) { result = Err(error); }
-        if let Err(Ex::Error(msg)) = &mut result {
+        if let Err(ex) = &mut result && let Some(msg) = ex.message_mut() {
             msg.set_ref(&self.reference);
             if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }
         }
@@ -242,13 +242,24 @@ impl<C: Core> Elab<C> {
         self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 
-    pub(crate) fn log_exception(&mut self, ex: Ex) -> R<()> {
-        let caught = match ex.into_caught() {
-            Ok(caught) => caught,
-            // An interrupt goes on.
-            Err(runtime) if runtime.kind() == crate::meta::RuntimeLimit::Interrupt => return Err(runtime.into()),
-            Err(runtime) => runtime.report(),
-        };
+    /// Lean's `logException` of what a `try … catch` caught: a runtime exception goes on.
+    pub(crate) fn log_exception(mut self, ex: Ex) -> R<()> {
+        let caught = ex.into_caught()?;
+        self.log_caught(caught)
+    }
+
+    /// Lean's `logException` at a command's end (`elabCommand`'s `withLogging`), which a runtime limit reaches: it is
+    /// logged as its error. An interrupt goes on.
+    pub(crate) fn log_command_exception(&mut self, ex: Ex) -> R<()> {
+        match ex.into_caught() {
+            Ok(caught) => self.log_caught(caught),
+            Err(runtime) if runtime.kind() == crate::meta::RuntimeLimit::Interrupt => Err(runtime.into()),
+            Err(runtime) => self.log_caught(runtime.report()),
+        }
+    }
+
+    /// Lean's `logException` of a catchable exception.
+    pub(crate) fn log_caught(&mut self, caught: Caught) -> R<()> {
         let msg: MessageData = match caught {
             Caught::Abort | Caught::AbortTerm | Caught::AbortTactic => return Ok(()),
             Caught::Error(msg) => match self.add_macro_stack::<()>(Err(Ex::error(msg))).map_err(Ex::into_caught) {
@@ -528,8 +539,8 @@ mod tests {
         assert_eq!(el.command_logged_errors(), ["discard"]);
         el.take_module_messages();
         el.restore_elab(&good);
-        el.log_exception(&Ex::abort()).unwrap();
-        el.log_exception(&Ex::abort_tactic()).unwrap();
+        el.log_exception(Ex::abort()).unwrap();
+        el.log_exception(Ex::abort_tactic()).unwrap();
         assert_eq!(el.take_module_messages(), ["1:0: info: first", "1:0: warning: keep"]);
     }
 

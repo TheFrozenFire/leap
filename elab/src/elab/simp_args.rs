@@ -115,7 +115,7 @@ impl<C: Core> Elab<C> {
                         if !me.tactic_recover {
                             return Err(ex);
                         }
-                        me.log_exception(&ex)?;
+                        me.log_exception(ex)?;
                         Ok(SimpArgResult::None)
                     }
                 }

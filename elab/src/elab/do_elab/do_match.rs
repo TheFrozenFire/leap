@@ -248,7 +248,7 @@ impl<C: Core> Elab<C> {
             let lhss = self.instantiate_alt_lhss(lhss)?;
             Ok((discrs, mt, lhss, rhss))
         })();
-        if matches!(r, Err(Ex::Postpone)) {
+        if r.as_ref().is_err_and(Ex::is_postpone) {
             self.restore_elab(&saved);
             self.info.trees.truncate(trees);
             self.info.assignment = holes;

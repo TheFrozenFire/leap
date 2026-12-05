@@ -405,7 +405,7 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 Err(ex) if ex.is_error() => {
-                    let Ex::Error(cause) = ex else { unreachable!() };
+                    let Ok(cause) = ex.into_error() else { unreachable!("an error") };
                     let reference = self.get_ref().clone();
                     let message = self.msg(crate::md![
                         "Failed to realize constant ", MsgData::Name(n), ":", MsgData::indent_d(MsgData::Captured(cause)),

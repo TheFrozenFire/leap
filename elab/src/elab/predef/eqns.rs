@@ -266,7 +266,8 @@ impl<C: Core> Elab<C> {
         match f(self) {
             // Lean's `tryCatch` lets runtime exceptions (heartbeats, `maxRecDepth`) through.
             Err(e) if e.is_runtime() => Err(e),
-            Err(crate::meta::Ex::Error(e)) => {
+            Err(ex) if ex.is_error() => {
+                let Ok(e) = ex.into_error() else { unreachable!("an error") };
                 let reference = e.reference().cloned();
                 let mut m = self.msg(MsgData::Compose(vec![prefix, MsgData::indent_d(MsgData::Captured(e))]));
                 if let Some(r) = reference {

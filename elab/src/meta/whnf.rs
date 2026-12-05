@@ -2068,7 +2068,7 @@ mod tests {
 
         assert_eq!(m.whnf(function).unwrap(), function);
         assert_eq!(m.unfold_definition_any(application).unwrap(), None);
-        let Err(Ex::Error(error)) = m.whnf(application) else {
+        let Some(Ok(error)) = m.whnf(application).err().map(Ex::into_error) else {
             panic!("whnf should reject an application of an unknown constant");
         };
         assert!(matches!(error.deferred(), Some(Msg::Throw { lean: LeanThrow::UnknownConstant(n), .. }) if *n == name));

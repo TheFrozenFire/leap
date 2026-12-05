@@ -570,7 +570,7 @@ impl<C: Core> Elab<C> {
     fn with_command_logging(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         let r = crate::meta::raise_pending(f(self));
         match r {
-            Err(ex) if !crate::stack::exceeded() => self.log_exception(ex),
+            Err(ex) if !crate::stack::exceeded() => self.log_command_exception(ex),
             r => r,
         }
     }
@@ -857,7 +857,7 @@ impl<C: Core> Elab<C> {
         });
         if result.is_err() {
             let proof_started = self.proof_branch_starts.remove(&name).is_some();
-            if proof_started && matches!(result, Err(Ex::Abort)) {
+            if proof_started && result.as_ref().is_err_and(Ex::is_abort) {
                 // The theorem's header is registered on the main branch before its proof runs in a snapshot.
                 self.add_builtin_declaration_ranges(name, source);
             }
@@ -2184,7 +2184,7 @@ impl<C: Core> Elab<C> {
         for inst in attrs.iter().filter(|a| a.atom_val().is_none()) {
             match self.with_ref(inst, |me| me.elab_attr_instance(inst)) {
                 Ok(instance) => instances.push(instance),
-                Err(ex) => self.log_exception(&ex)?,
+                Err(ex) => self.log_exception(ex)?,
             }
         }
         Ok(instances)
@@ -2393,7 +2393,7 @@ impl<C: Core> Elab<C> {
         self.with_exporting(public, |me| me.with_ref(&inst.arg(1), |me| {
             match me.apply_attr_core(decl, inst) {
                 Ok(()) => Ok(()),
-                Err(ex) => me.log_exception(&ex),
+                Err(ex) => me.log_exception(ex),
             }
         }))
     }

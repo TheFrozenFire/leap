@@ -1722,7 +1722,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: "declined: recursion depth".into() });
                 }
                 let x = lean_exception(e, x);
-                if let Err(x) = e.with_ref(&top_ref, |e| e.log_exception(x)) {
+                if let Err(x) = e.with_ref(&top_ref, |e| e.log_command_exception(x)) {
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, x) });
                 }
             }

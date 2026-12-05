@@ -96,14 +96,6 @@ pub struct SimpCx<'a, C: Core> {
     pub methods: &'a dyn SymMethods<C>,
 }
 
-/// Whether `e` is one of Lean's runtime exceptions (recursion depth, heartbeats), which `try … catch` lets through.
-pub fn is_runtime(e: &Ex) -> bool {
-    match e {
-        Ex::Error(m) => m.formatted().is_some_and(|m| m.contains("maximum recursion depth") || m.contains("heartbeats")),
-        _ => true,
-    }
-}
-
 impl<C: Core> Elab<C> {
     /// Lean's `SimpM.run'`: `f` in a fresh simplification of `methods` and `cfg`.
     pub(in crate::elab) fn sym_simp_run<T>(&mut self, sym: &mut SymState, methods: &dyn SymMethods<C>, cfg: SimpConfig, f: impl FnOnce(&mut Self, &mut SimpCx<'_, C>) -> R<T>) -> R<T> {
@@ -227,7 +219,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `Simproc.tryCatch`: an error other than a runtime one is no change.
     pub(in crate::elab) fn sym_try_catch(&mut self, r: R<SymRes>) -> R<SymRes> {
         match r {
-            Err(e) if !is_runtime(&e) => Ok(SymRes::RFL),
+            Err(e) if e.is_error() => Ok(SymRes::RFL),
             r => r,
         }
     }

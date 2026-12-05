@@ -2227,11 +2227,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
                     el.command_exporting = outer;
                     el.set_exporting(exporting);
                     if let Err(ex) = r? {
-                        if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
+                        if ex.is_error() && let Some(report) = el.m.take_kernel_report() {
                             return Ok(Some(report));
                         }
                         match entry {
-                            CommandEntry::Command => el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?,
+                            CommandEntry::Command => el.with_ref(&stx.to_syntax(), |el| el.log_command_exception(ex))?,
                             CommandEntry::Declaration => return Err(ex),
                         }
                     }

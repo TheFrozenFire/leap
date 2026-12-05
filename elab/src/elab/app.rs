@@ -1073,7 +1073,7 @@ impl<C: Core> Elab<C> {
                     target = value;
                 } else {
                     for previous in errors {
-                        self.log_exception(&previous)?;
+                        self.log_exception(previous)?;
                     }
                     return Err(error);
                 }

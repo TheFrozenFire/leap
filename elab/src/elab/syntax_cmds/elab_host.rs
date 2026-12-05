@@ -75,9 +75,9 @@ impl<C: Core> Host for ElabHost<'_, C> {
                 Rc::make_mut(&mut self.view.scope).kinds.insert(*k);
             }
         }
-        self.e.apply_out(std::mem::take(out)).and_then(|()| self.e.finish_command()).map_err(|e| match e {
-            crate::meta::Ex::Error(m) => super::Error { at: None, message: m },
-            _ => "syntax command elaboration postponed or out of fuel".into(),
+        self.e.apply_out(std::mem::take(out)).and_then(|()| self.e.finish_command()).map_err(|e| match e.report_message() {
+            Ok(m) => super::Error { at: None, message: m },
+            Err(_) => "syntax command elaboration postponed or out of fuel".into(),
         })
     }
     fn namespace(&self) -> Name {
@@ -182,8 +182,10 @@ impl<C: Core> Elab<C> {
         })();
         let mut x = match r {
             Ok(x) => self.m.instantiate_mvars(x),
-            Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {}", self.error_text(&m)).into()),
-            Err(_) => return Err("elaboration: postponed or out of fuel".into()),
+            Err(e) => return Err(match e.report_message() {
+                Ok(m) => format!("elaboration: {}", self.error_text(&m)),
+                Err(_) => "elaboration: postponed or out of fuel".into(),
+            }.into()),
         };
         let (mut lparams, mut ty, mut aux_before, mut custom_hints) = (Vec::new(), ty, None, None);
         let mut groups = Vec::new();
@@ -208,8 +210,10 @@ impl<C: Core> Elab<C> {
             };
             let elab = match self.let_rec_closure(vec![main]) {
                 Ok(elab) => elab,
-                Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {}", self.error_text(&m)).into()),
-                Err(_) => return Err("elaboration: postponed or out of fuel".into()),
+                Err(e) => return Err(match e.report_message() {
+                    Ok(m) => format!("elaboration: {}", self.error_text(&m)),
+                    Err(_) => "elaboration: postponed or out of fuel".into(),
+                }.into()),
             };
             lparams = elab.lparams;
             ty = elab.ty;

@@ -467,7 +467,7 @@ impl<C: Core> Elab<C> {
             let components = self.field_components(&lval)?;
             if let Err(ex) = self.expand_struct_field(target, field, &components, &mut fields, &mut lifted) {
                 if !self.err_to_sorry { return Err(ex); }
-                self.log_exception(&ex)?;
+                self.log_exception(ex)?;
             }
         }
         Ok((fields, lifted))

@@ -1123,12 +1123,12 @@ impl LspSession {
                 } else {
                     r
                 };
-                if let Err(x) = r.or_else(|x| {
-                    if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) {
+                if let Err(x) = r.or_else(|x| match x.into_caught() {
+                    Err(interrupt) if interrupt.kind() == crate::meta::RuntimeLimit::Interrupt => {
+                        interrupt.catch_runtime();
                         Ok(())
-                    } else {
-                        Err(x)
                     }
+                    x => Err(crate::meta::Ex::from(x)),
                 }) {
                     if crate::stack::take_exceeded() {
                         extra_diags.push(fatal_header_diagnostic(
@@ -1138,7 +1138,7 @@ impl LspSession {
                         ));
                     } else {
                         let x = lean_exception(&mut self.cx.e, x);
-                        let _ = self.cx.e.with_ref(&top_ref, |e| e.log_exception(&x));
+                        let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
                     }
                 }
                 let last_handler = todo.is_empty() && self.cx.e.effects.commands.is_empty();
@@ -1147,7 +1147,7 @@ impl LspSession {
                     match self.cx.e.lean_meta_frontend_linters_with_trees(&top_ref) {
                         Ok(trees) => cmd_info_trees = trees,
                         Err(x) => {
-                            let _ = self.cx.e.with_ref(&top_ref, |e| e.log_exception(&x));
+                            let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
                         }
                     }
                     let (elab_msgs, _) = self.cx.e.take_command_messages();

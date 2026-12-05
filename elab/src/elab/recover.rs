@@ -31,7 +31,7 @@ impl<C: Core> Elab<C> {
     /// logged and the term is a `sorry`.
     pub(crate) fn recover_elab_fn(&mut self, r: R<Expr>, expected: Option<Expr>) -> R<Expr> {
         match r {
-            Err(ex @ (Ex::Error(_) | Ex::AbortTerm)) if self.err_to_sorry && !ex.is_runtime() => self.exception_to_sorry(&ex, expected),
+            Err(ex) if (ex.is_error() || ex.is_abort_term()) && self.err_to_sorry => self.exception_to_sorry(&ex, expected),
             r => r,
         }
     }
@@ -122,7 +122,7 @@ impl<C: Core> Elab<C> {
             }
             // `tryCatchRuntimeEx`; the native stack guard's failure is not Lean's.
             Err(ex) if self.tactic_recover && !crate::stack::exceeded() => {
-                self.log_exception(&ex)?;
+                self.log_exception(ex)?;
                 self.admit_goal(g, true)?;
                 goals.remove(0);
                 Ok(())

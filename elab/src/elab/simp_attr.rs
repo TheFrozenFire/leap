@@ -389,12 +389,12 @@ impl<C: Core> Elab<C> {
         } else {
             let public = !self.m.st_ref().names.is_private(decl);
             if let Err(ex) = self.with_exporting(public, |me| me.validate_defeq_attr(decl)) {
-                let Ex::Error(message) = ex else { return Err(ex) };
+                let message = ex.into_error()?;
                 let message = self.msg(crate::md![
                     "Theorem ", MsgData::Name(decl), " has a `rfl`-proof but could not be validated as a definitional equality:",
                     MsgData::indent_d(MsgData::Captured(message)),
                 ]);
-                self.log_exception(&Ex::error(message))?;
+                self.log_exception(Ex::error(message))?;
             }
         }
         self.tag_backward_defeq(decl);

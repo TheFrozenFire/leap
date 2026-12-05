@@ -433,7 +433,8 @@ impl<C: Core> Elab<C> {
     pub(crate) fn add_macro_stack<T>(&mut self, r: R<T>) -> R<T> {
         use crate::meta::msg_data::MsgData;
         match r {
-            Err(Ex::Error(e)) if self.m.opts().pp_macro_stack && !e.has_macro_stack() && !self.term_reader.expansions.is_empty() => {
+            Err(ex) if self.m.opts().pp_macro_stack && ex.error_msg().is_some_and(|e| !e.has_macro_stack()) && !self.term_reader.expansions.is_empty() => {
+                let Ok(e) = ex.into_error() else { unreachable!("an error") };
                 let reference = e.reference().cloned();
                 let stack: Vec<(Syntax, Syntax)> = self.term_reader.expansions.iter().rev().cloned().collect();
                 let indent = |m: MsgData| MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, m])));

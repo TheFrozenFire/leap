@@ -925,25 +925,39 @@ impl Meta {
         let synth_init = self.hb.synth_init.replace(now);
         let timeout = self.hb.timeout.take();
         let r = self.tc_main(ty);
-        // A runtime error is reported as Lean's `throwError`, an ordinary error: an enclosing search rethrows it as it
-        // is, and the spent budget it reported is no longer pending.
-        let runtime = |me: &Self, m: &super::ErrMsg| {
-            !m.native_text().starts_with("failed to synthesize")
-                && (me.hb.timeout.is_some() || m.native_text().contains("maximum recursion depth"))
-        };
+        // A runtime error (`tryCatchRuntimeEx`) is reported as Lean's `throwError`, an ordinary error: an enclosing
+        // search rethrows it as it is, and the spent budget it reported is no longer pending. So is an error a spent
+        // budget ended, which a step that cannot fail (`whnf`) met first.
         let r = match r {
-            // `throwError "failed to synthesize{indentExpr type}\n{ex.toMessageData}{useDiagnosticMsg}"`.
-            Err(Ex::Error(m)) if runtime(self, &m) => {
-                let tail = format!("\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.", m.native_text());
-                self.hb.timeout = None;
-                Err(Ex::error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)])))
-            }
+            Err(ex) => match ex.into_caught() {
+                Err(runtime) => {
+                    let caught = runtime.catch_runtime();
+                    match caught.message() {
+                        Some(m) => {
+                            let text = m.native_text().to_owned();
+                            Err(self.failed_to_synthesize(ty, &text))
+                        }
+                        None => Err(caught.rethrow()),
+                    }
+                }
+                Ok(super::Caught::Error(m)) if self.hb.timeout.is_some() && !m.native_text().starts_with("failed to synthesize") => {
+                    Err(self.failed_to_synthesize(ty, m.native_text()))
+                }
+                Ok(caught) => Err(caught.into()),
+            },
             r => r,
         };
         self.hb.core_init = core_init;
         self.hb.synth_init = synth_init;
         self.hb.timeout = self.hb.timeout.or(timeout);
         r
+    }
+
+    /// `throwError "failed to synthesize{indentExpr type}\n{ex.toMessageData}{useDiagnosticMsg}"`.
+    fn failed_to_synthesize(&mut self, ty: Expr, text: &str) -> Ex {
+        let tail = format!("\n{text}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.");
+        self.hb.timeout = None;
+        Ex::error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)]))
     }
 
     fn tc_main(&mut self, ty: Expr) -> R<Option<Cached>> {

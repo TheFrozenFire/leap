@@ -174,8 +174,9 @@ impl<C: Core> Elab<C> {
             Ok(name)
         });
         match result {
-            Err(Ex::Error(e)) => {
+            Err(ex) if ex.is_error() => {
                 use crate::meta::msg_data::MsgData;
+                let Ok(e) = ex.into_error() else { unreachable!("an error") };
                 self.throw_msg(crate::md![
                     "Failed to generate an `ext` theorem for `", MsgData::ConstName(structure), "`: ", MsgData::Captured(e),
                 ])
@@ -225,8 +226,9 @@ impl<C: Core> Elab<C> {
         let r = self.ext_iff_decl(&c, name);
         self.m.set_lctx(lctx);
         let (ty, value) = match r {
-            Err(Ex::Error(e)) => {
+            Err(ex) if ex.is_error() => {
                 use crate::meta::msg_data::MsgData;
+                let Ok(e) = ex.into_error() else { unreachable!("an error") };
                 return self.throw_msg(crate::md![
                     "Failed to generate an `ext_iff` theorem from `", MsgData::ConstName(ext), "`: ", MsgData::Captured(e),
                     MsgData::Hint("Try `@[ext (iff := false)]` to prevent generating an `ext_iff` theorem.".into()),

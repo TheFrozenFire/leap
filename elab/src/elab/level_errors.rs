@@ -142,7 +142,7 @@ impl<C: Core> Elab<C> {
         self.collect_level_mvars(value, &mut pending, &mut Default::default());
         if !self.log_unassigned_levels(&pending)? && !self.has_errors()? {
             if let Err(error) = self.check_level_mvars(value, LeanThrow::DeclarationValueLevel(name), None) {
-                self.log_exception(&error)?;
+                self.log_exception(error)?;
             }
         }
         Ok(self.m.st().replace(value, &mut |st, e, _| {

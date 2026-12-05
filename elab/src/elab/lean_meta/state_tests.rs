@@ -506,7 +506,7 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
         assert_eq!(elab.m.fdecl(x).home, crate::meta::UNDECLARED);
         // Looking its declaration up is Lean's error, under Lean's display of the variable.
         match elab.m.infer(e) {
-            Err(crate::meta::Ex::Error(msg)) => assert_eq!(msg.native_text(), "unknown free variable `_fvar.4242`"),
+            Err(ex) if ex.is_error() => assert_eq!(ex.error_msg().unwrap().native_text(), "unknown free variable `_fvar.4242`"),
             r => panic!("{r:?}"),
         }
         // It is Lean's variable back: its ID names it.

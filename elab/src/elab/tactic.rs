@@ -165,7 +165,7 @@ impl<C: Core> Elab<C> {
                 if !self.err_to_sorry {
                     return Err(ex);
                 }
-                self.log_exception(&ex)?;
+                self.log_exception(ex)?;
                 let g = self.m.st().mvar(goal);
                 let g = self.m.instantiate_mvars(g);
                 for m in self.m.get_mvars(g) {
@@ -1037,7 +1037,7 @@ impl<C: Core> Elab<C> {
             match self.eval_tactic(t, &mut gs) {
                 Ok(()) => out.extend(gs),
                 Err(ex) if self.tactic_recover && !ex.is_runtime() => {
-                    self.log_exception(&ex)?;
+                    self.log_exception(ex)?;
                     let messages = self.messages.clone();
                     self.restore_elab(&saved);
                     self.messages = messages;
