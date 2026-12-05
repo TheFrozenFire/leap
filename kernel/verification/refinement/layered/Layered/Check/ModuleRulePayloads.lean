@@ -255,18 +255,30 @@ theorem write_rule_loop_no_early_success {encoder output : Encoder} {writer tail
     False :=
   write_rule_loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call
 
+/-- Each wire rule records the constructor and RHS references returned by
+the successive encoder calls on the corresponding physical rule. -/
+inductive RuleOperandsWritten : Encoder → List env.Rule → List RuleRec → Encoder → Prop
+  | nil {encoder} : RuleOperandsWritten encoder [] [] encoder
+  | cons {encoder afterCtor afterRhs final rule rules ctorRef rhsRef records}
+      (ctor : encoder.declaration rule.ctor = ok (.Ok ctorRef, afterCtor))
+      (rhs : afterCtor.term rule.rhs = ok (.Ok rhsRef, afterRhs))
+      (rest : RuleOperandsWritten afterRhs rules records final) :
+      RuleOperandsWritten encoder (rule :: rules)
+        (⟨wireRow ctorRef, rule.nfields.val, wireRow rhsRef⟩ :: records) final
+
 /-- The suffix emitted by the rule writer is accepted by the independent parser
 in storage order and leaves the following bytes untouched. -/
 theorem RuleWrites.decoded {encoder writer rules final output}
     (trace : RuleWrites encoder writer rules final output) :
     ∃ (records : List RuleRec) (emitted : WireBytes),
       writerBytes output = writerBytes writer ++ emitted ∧ emitted.length = 20 * rules.length ∧
+      RuleOperandsWritten encoder rules records final ∧
       ∀ suffix, reads (readMany rules.length readRule) (emitted ++ suffix) records suffix := by
   induction trace with
-  | nil => exact ⟨[], [], by simp, rfl, fun _ => rfl⟩
+  | nil => exact ⟨[], [], by simp, rfl, .nil, fun _ => rfl⟩
   | @cons encoder writer afterCtor ctorEnd fieldEnd nextEncoder nextWriter final output
-      rule rules ctorRef rhsRef _ ctorAt fieldsAt _ rhsAt _ ih =>
-    obtain ⟨records, suffixBytes, written, restSize, parseRest⟩ := ih
+      rule rules ctorRef rhsRef ctorCall ctorAt fieldsAt rhsCall rhsAt _ ih =>
+    obtain ⟨records, suffixBytes, written, restSize, operands, parseRest⟩ := ih
     obtain ⟨fieldWord, narrowed, fieldAt⟩ := written_count_word fieldsAt
     let ctorBytes := (writerBytes ctorEnd).drop (writerBytes writer).length
     let fieldBytes := (writerBytes fieldEnd).drop (writerBytes ctorEnd).length
@@ -278,7 +290,7 @@ theorem RuleWrites.decoded {encoder writer rules final output}
     have rhsPrefix : writerBytes nextWriter = writerBytes fieldEnd ++ rhsBytes := by
       simp only [rhsBytes, writerBytes, write_row_bytes rhsAt, List.map_append, List.drop_left]
     refine ⟨⟨wireRow ctorRef, rule.nfields.val, wireRow rhsRef⟩ :: records,
-      ctorBytes ++ (fieldBytes ++ (rhsBytes ++ suffixBytes)), ?_, ?_, ?_⟩
+      ctorBytes ++ (fieldBytes ++ (rhsBytes ++ suffixBytes)), ?_, ?_, .cons ctorCall rhsCall operands, ?_⟩
     · simp only [written, rhsPrefix, fieldPrefix, ctorPrefix, List.append_assoc]
     · have ctorSize : ctorBytes.length = 8 := by simp [ctorBytes, writerBytes, write_row_bytes ctorAt]
       have fieldsSize : fieldBytes.length = 4 := by simp [fieldBytes, writerBytes, write_u32_bytes fieldAt]
