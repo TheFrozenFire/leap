@@ -38,7 +38,9 @@ theorem verifier_engine_inv {t : term.Terms} {ev : env.Environment} {ctx : synth
     (resolutions : KnownResolutions ev ctx kn)
     (call : nbe.Engine.without_native t ev ctx hb depth = ok en₀) :
     ∃ G Δ, Inv (natFree (engineWorld en₀)) G Δ en₀ ∧ Δ.params = [] ∧
-      Δ.unsafe_ = false ∧ Δ.partial_ = false ∧ Δ.locals = (fun _ => none) := by
+      Δ.unsafe_ = false ∧ Δ.partial_ = false ∧ Δ.locals = (fun _ => none) ∧
+      StoreInv (natFree (engineWorld en₀)) G en₀.s ev ∧ FrameCurrent Δ G.locals ∧
+      Δ.depth = 0 ∧ Δ.context = 0 ∧ Δ.scope = en₀.scope.val ∧ en₀.d = 0#u32 := by
   unfold nbe.Engine.without_native at call
   obtain ⟨s, defaultStore, call⟩ := bind_eq_ok call
   obtain ⟨en, created, call⟩ := bind_eq_ok call
@@ -50,9 +52,9 @@ theorem verifier_engine_inv {t : term.Terms} {ev : env.Environment} {ctx : synth
     engineWorld_matches_with_authorization (ht ▸ store) (ht ▸ levels)
       (fun k x h => by simp [nodes] at h) (fun k x h => by simp [metas] at h)
       (ht ▸ he ▸ hc ▸ envOK) (he ▸ hc ▸ sameKnown ▸ resolutions.knownOK) _ (fun _ h => False.elim h)
-  obtain ⟨G, Δ, inv, _, _, _, _, params, _, safe, total, locals, _⟩ :=
+  obtain ⟨G, Δ, inv, sinv, frame, zeroDepth, zeroContext, params, scope, safe, total, locals, zeroD⟩ :=
     engine_new_default_inv defaultStore created w
-  refine ⟨G, Δ, ?_, params, safe, total, locals⟩
+  refine ⟨G, Δ, ?_, params, safe, total, locals, sinv, frame, zeroDepth, zeroContext, scope, zeroD⟩
   exact { inv with
     world := inv.world.of_same_static rfl rfl rfl rfl rfl rfl
     frame := { inv.frame with }
