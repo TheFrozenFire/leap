@@ -1,5 +1,6 @@
 import Layered.Builtins.Validate
 import Layered.Check.AddTyped
+import Layered.Check.AddTypedFlat
 import Layered.Check.ArenaShrink
 import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.CheckBlockBasics
@@ -101,6 +102,7 @@ import Layered.Check.ReserveNames
 import Layered.Check.RewindWorld
 import Layered.Check.RigidTele
 import Layered.Check.Scoping
+import Layered.Check.SpellingReset
 import SessionTheory.SigsEmb
 import Layered.Check.SigsEmbSyntax
 import Layered.Check.Stage1Bridge
