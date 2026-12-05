@@ -462,6 +462,23 @@ impl<'a, T> Ref<'a, StRef<T>> {
         crate::prims::sys::swap_ref(rt, cell, value.erase()).map(|v| unsafe { v.cast() })
     }
 
+    /// Move the value out of a local cell the host keeps its own state in, give it to `f`, and put back what `f` gives
+    /// as it is: unlike `ST.Ref.set`, without converting it for a cell of another native context, the value being the
+    /// host's (a Core state its frames thread through). The cell is empty while `f` runs, which reads no Lean state
+    /// through it; an error of `f` leaves it empty.
+    pub fn update_in_place<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
+        let cell = self.raw();
+        // SAFETY: a local cell's value, moved out.
+        let value = unsafe {
+            assert!(!is_scalar(cell) && tag(cell) == REF && !shared_ref(cell), "a local cell");
+            Obj::from_raw(std::mem::replace(&mut *cell_val(cell), std::ptr::null_mut())).cast()
+        };
+        let (value, result) = f(rt, value)?;
+        // SAFETY: the value put back in the cell emptied above.
+        unsafe { *cell_val(cell) = value.into_raw() };
+        Ok(result)
+    }
+
     /// Move the value out of this cell, update it without running Lean code, and put it back through
     /// `ST.Ref.set`. The cell is empty while `f` runs; it can read no runtime state.
     pub fn modify<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(Obj<T>) -> (Obj<T>, U)) -> R<U> {
