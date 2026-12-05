@@ -99,30 +99,12 @@ theorem nodeLevelsOK_mono {P Q : U32 → Prop} (hPQ : ∀ l, P l → Q l) {nd : 
   | Const _ us => exact fun l hl => hPQ l (h l hl)
   | _ => trivial
 
-/-- The level builder keeps the physical core of an input when its handles are live. -/
-theorem InputCore.level (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+/-- The term-level level builder keeps the physical core of an input when its handles are live. -/
+theorem InputCore.termsLevel (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {lv : level_ast.Univ} {idx : U32} (hc : InputCore inp rows k)
     (hlive : UnivHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels) lv)
-    (h : parse.Input.level inp lv = Result.ok (idx, inp')) : InputCore inp' rows k := by
-  have hStep : term.Terms.level inp.t lv = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
-    unfold parse.Input.level at h
-    cases lv with
-    | Zero =>
-      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-    | Param nm =>
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-    | Succ _ | Max _ _ | IMax _ _ =>
-      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-  obtain ⟨hl, hinp'⟩ := hStep
+    (hl : term.Terms.level inp.t lv = Result.ok (idx, inp'.t)) (hinp' : inp' = { inp with t := inp'.t }) :
+    InputCore inp' rows k := by
   obtain ⟨ht', hok', hlw', hinst', hxL, -⟩ := terms_level_ok hc.store hc.levels hc.inst hl
   have hu : term.Universes.level inp.t.u lv = Result.ok (idx, inp'.t.u) := by
     unfold term.Terms.level at hl
@@ -171,6 +153,32 @@ theorem InputCore.level (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U
             · subst hx; exact univ_live_children hlive c hcm }
       views := hc.views.congr hv hr
       fingerprints := hc.fingerprints.mono hcl hf }
+
+/-- The level builder keeps the physical core of an input when its handles are live. -/
+theorem InputCore.level (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+    {lv : level_ast.Univ} {idx : U32} (hc : InputCore inp rows k)
+    (hlive : UnivHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels) lv)
+    (h : parse.Input.level inp lv = Result.ok (idx, inp')) : InputCore inp' rows k := by
+  have hStep : term.Terms.level inp.t lv = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
+    unfold parse.Input.level at h
+    cases lv with
+    | Zero =>
+      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨ht', rfl⟩
+    | Param nm =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨ht', rfl⟩
+    | Succ _ | Max _ _ | IMax _ _ =>
+      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨ht', rfl⟩
+  obtain ⟨hl, hinp'⟩ := hStep
+  exact hc.termsLevel hArc hlive hl hinp'
 
 /-- Structurally equal nodes have the same references. -/
 theorem nodeSame_refs {a b : expr_ast.Node} (h : NodeSame a b) :
@@ -222,29 +230,12 @@ theorem rawOfNode_live {t : term.Terms} (hok : StoreOK t.u.levels t.scope) {nc l
     obtain ⟨rx, hx⟩ := hd x hl.2
     exact ⟨_, rx, rfl, hx⟩
 
-/-- The node builder keeps the physical core of an input when its handles are live. -/
-theorem InputCore.node {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+/-- The term-level node builder keeps the physical core of an input when its handles are live. -/
+theorem InputCore.termsNode {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {nd : expr_ast.Node} {idx : U32} (hc : InputCore inp rows k)
     (hlive : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels) (arenaLen inp.t.scope.nodes) nd)
-    (h : parse.Input.node inp nd = Result.ok (idx, inp')) : InputCore inp' rows k := by
-  have hStep : term.Terms.node inp.t nd = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
-    unfold parse.Input.node at h
-    cases nd with
-    | Const _ _ | Proj _ _ _ =>
-      simp only [bind_ok] at h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-    | Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Nat _ | Str _ =>
-      obtain ⟨s, hs, h⟩ := bind_eq_ok h
-      obtain ⟨⟨i', t'⟩, ht', hs⟩ := bind_eq_ok hs
-      cases Result.ok_injective hs
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-  obtain ⟨hn, hinp'⟩ := hStep
+    (hn : term.Terms.node inp.t nd = Result.ok (idx, inp'.t)) (hinp' : inp' = { inp with t := inp'.t }) :
+    InputCore inp' rows k := by
   obtain ⟨raw, hraw⟩ := rawOfNode_live hc.store hlive
   obtain ⟨hok', hxN, huEq, -⟩ := terms_node_store_ok hc.store hraw hn
   obtain ⟨-, -, -, ⟨old, hold, hsame⟩, hxM, hnew⟩ := terms_node_spec hc.store.terms.wf hn
@@ -306,5 +297,30 @@ theorem InputCore.node {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
           univOrder := fun l u' hl => hc.refs.univOrder l u' (by rw [← huEq]; exact hl) }
       views := hc.views.congr hv hr
       fingerprints := hc.fingerprints.mono hcl hf }
+
+/-- The node builder keeps the physical core of an input when its handles are live. -/
+theorem InputCore.node {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+    {nd : expr_ast.Node} {idx : U32} (hc : InputCore inp rows k)
+    (hlive : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels) (arenaLen inp.t.scope.nodes) nd)
+    (h : parse.Input.node inp nd = Result.ok (idx, inp')) : InputCore inp' rows k := by
+  have hStep : term.Terms.node inp.t nd = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
+    unfold parse.Input.node at h
+    cases nd with
+    | Const _ _ | Proj _ _ _ =>
+      simp only [bind_ok] at h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨ht', rfl⟩
+    | Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Nat _ | Str _ =>
+      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      obtain ⟨⟨i', t'⟩, ht', hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨ht', rfl⟩
+  obtain ⟨hn, hinp'⟩ := hStep
+  exact hc.termsNode hlive hn hinp'
 
 end Layered.Session
