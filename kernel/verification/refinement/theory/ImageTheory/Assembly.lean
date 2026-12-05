@@ -88,7 +88,7 @@ theorem select_virtual {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} 
     (ht₀ : D.inDom v₀) (hx : D.inDom (σ₀.push x))
     (ev : PushEvidence fullInd C O D place σ₀ x v₀ y)
     (oeV : OriginEmbedding id O (σ₀.push x) (v₀.push y) place)
-    (wfH : CutWF id C (O.home₁ (O.orgRec y))) :
+    (wfH : CutWF C (O.home₁ (O.orgRec y))) :
     Nonempty (VirtualSelection fullInd C O D v₀ y ht₀) := by
   have origin := ev.companion.origin
   have certified := ev.certified
@@ -97,7 +97,7 @@ theorem select_virtual {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} 
   obtain ⟨h₀x, h₁x, -⟩ := hc.home σ₀ x hx
   have h₀ : D.inDom (O.home₀ (O.orgRec y)) := by rw [origin]; exact h₀x
   have h₁ : D.inDom (O.home₁ (O.orgRec y)) := by rw [origin]; exact h₁x
-  have wfH' : CutWF id C ((O.home₀ (O.orgRec y)).push (O.homeItem (O.orgRec y))) := wfH
+  have wfH' : CutWF C ((O.home₀ (O.orgRec y)).push (O.homeItem (O.orgRec y))) := wfH
   have oe₀ : OriginEmbedding id O (O.home₀ (O.orgRec y)) v₀ φ :=
     embed_pred embed reads.place.backward (inv.orgInj _ h₁) wfH'.rowsWF.1
   obtain ⟨m⟩ := coherence_image inv hc _ _ le_rfl h₀ v₀ ht₀ φ oe₀
@@ -151,18 +151,18 @@ hypotheses of R and, on the record-consuming route, the record target of B1d. -/
 theorem transport_virtual {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
     {D : TDiagramM} (inv : Inv fullInd C O Base D) {v₀ : ModuleCut Nat} {y : ModuleItem Nat}
     {ht₀ : D.inDom v₀} (s : VirtualSelection fullInd C O D v₀ y ht₀)
-    (wfH : CutWF id C (O.home₁ (O.orgRec y))) (wfT : CutWF id C (v₀.push y))
+    (wfH : CutWF C (O.home₁ (O.orgRec y))) (wfT : CutWF C (v₀.push y))
     (quotUnique : QuotUniqueAt id C (v₀.push y))
     (reserved : ReservedBridge s) (block : BlockBridge s) :
     ∃ ready : TransportReady D C O v₀ y ht₀,
       (∀ b, y = .replay b → C.qualifiedReplay b = true) →
         RecordTargetPlaced fullInd C O D y ht₀ ready.h₀ ready.h₁ ready.m := by
-  have wfH' : CutWF id C ((O.home₀ (O.orgRec y)).push (O.homeItem (O.orgRec y))) := wfH
+  have wfH' : CutWF C ((O.home₀ (O.orgRec y)).push (O.homeItem (O.orgRec y))) := wfH
   have catT₀ : CatOKM v₀ (D.world v₀ ht₀) := (inv.«ok» v₀ ht₀).1.2.2.1
   refine ⟨⟨s.h₀, s.h₁, s.certified, s.φ, s.m, s.embed, s.reads.place, wfH'.rowsWF, wfT.rowsWF,
     wfH'.quotMatch, quotUnique, wfT.quotMatch,
     fun q occ sites keep hret sig k hs hq => memberRow_of_wf wfH' hret hs hq, s.reads.capPlaced,
-    fun r hr => wfH'.cells r (List.mem_append_right _ hr), wfT.cells, s.params, s.reads.reloc,
+    fun r hr => wfH'.cellsAgree r (List.mem_append_right _ hr), wfT.cellsAgree, s.params, s.reads.reloc,
     s.reads.rel, s.reads.refs, s.reads.axiomSites, reserved⟩, fun c => ?_⟩
   let r := s.record c
   obtain ⟨hret, step, bind⟩ := r.home

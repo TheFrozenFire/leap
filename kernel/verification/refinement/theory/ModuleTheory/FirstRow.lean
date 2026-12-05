@@ -39,13 +39,13 @@ theorem filterMap_full {α β : Type} {f : α → Option β} :
 
 /-- A well-formed cut's last item keeps the cut's placements and keys unique. -/
 theorem CutWF.rowsWF {C : CaptureData Nat} {h : ModuleCut Nat} {x : ModuleItem Nat}
-    (wf : CutWF id C (h.push x)) : CutRowsWF id C (h.push x) := by
+    (wf : CutWF C (h.push x)) : CutRowsWF id C (h.push x) := by
   cases wf <;> assumption
 
 /-- A single-row record retained at a well-formed item: the item's row at the record's first
 occurrence is that row. -/
 theorem rowAtFirst {C : CaptureData Nat} {h : ModuleCut Nat} {x : ModuleItem Nat}
-    (wf : CutWF id C (h.push x)) {q : RecordView Nat} {occ : Nat → Placement} {sites : RecordSites}
+    (wf : CutWF C (h.push x)) {q : RecordView Nat} {occ : Nat → Placement} {sites : RecordSites}
     {keep : Bool} (ret : RetainedAt x q occ sites keep) {n : Nat} {r : RowView Nat}
     (hrows : q.rows = [(n, r)]) : ∃ r₀ ∈ x.rows id, r₀.occ = occ 0 ∧ r₀.row = r := by
   have submittedRow : ∀ {q : RecordView Nat}, q.rows = [(n, r)] → (q.placed id).length = q.rows.length →
@@ -120,7 +120,7 @@ theorem single_of_retainedDecl {q : RecordView Nat} {keep : Bool} (hd : Retained
 /-- The row at the first occurrence of a safe single-declaration record retained at a well-formed
 item. -/
 theorem firstRow_of_wf {C : CaptureData Nat} {h : ModuleCut Nat} {x : ModuleItem Nat}
-    (wf : CutWF id C (h.push x)) {q : RecordView Nat} {occ : Nat → Placement} {sites : RecordSites}
+    (wf : CutWF C (h.push x)) {q : RecordView Nat} {occ : Nat → Placement} {sites : RecordSites}
     {keep : Bool} (ret : RetainedAt x q occ sites keep) (hs : q.submittedSafe = true)
     {sig : SignatureView Nat} (hsig : DeclView.sig? q.submitted = some sig) :
     ∃ r₀ ∈ x.rows id, r₀.occ = occ 0 := by
@@ -144,7 +144,7 @@ theorem firstRow_of_wf {C : CaptureData Nat} {h : ModuleCut Nat} {x : ModuleItem
 /-- The member row of a safe quotient record retained at a well-formed item: the item's row at the
 record's first occurrence, of quotient kind. -/
 theorem memberRow_of_wf {C : CaptureData Nat} {h : ModuleCut Nat} {x : ModuleItem Nat}
-    (wf : CutWF id C (h.push x)) {q : RecordView Nat} {occ : Nat → Placement} {sites : RecordSites}
+    (wf : CutWF C (h.push x)) {q : RecordView Nat} {occ : Nat → Placement} {sites : RecordSites}
     {keep : Bool} (ret : RetainedAt x q occ sites keep) (hs : q.submittedSafe = true)
     {sig : SignatureView Nat} {k : Metalean.Export.QuotKind} (hq : q.submitted = .quotient sig k) :
     ∃ r₀ ∈ x.rows id, r₀.occ = occ 0 ∧ ∃ tag, r₀.row.kind = .quotient tag := by

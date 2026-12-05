@@ -28,13 +28,13 @@ public import ModuleTheory.ModuleArms
 public import ModuleTheory.ModuleTheorem
 public import ModuleTheory.Monotone
 public import ModuleTheory.Morphism
+public import ModuleTheory.PlacedCells
 public import ModuleTheory.Placement
 public import ModuleTheory.PresentationTransport
 public import ModuleTheory.Queries
 public import ModuleTheory.Quotients
 public import ModuleTheory.QuotientStep
 public import ModuleTheory.QuotTransport
-public import ModuleTheory.ReadCongr
 public import ModuleTheory.ReadingCoherence
 public import ModuleTheory.ReadingTransport
 public import ModuleTheory.References

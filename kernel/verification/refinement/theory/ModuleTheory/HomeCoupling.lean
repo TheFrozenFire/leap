@@ -162,7 +162,7 @@ theorem coupling_home {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat} (
       ∃ d₀, (D.world h hh).indDecor η = some d₀ ∧ d₁ = d₀.map ext)
     (wf₀ : EnvWF (D.world h hh).E) (cat₀ : CatOKM h (D.world h hh))
     (sem₀ : CutSemM id C h (D.world h hh)) (ledger₀ : LedgerM C D h hh)
-    (rows : CutRowsWF id C (h.push x)) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (rows : CutRowsWF id C (h.push x)) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
     (coverage : ∀ o, (∃ p ∈ added, p.1 = o) ↔ o ∈ ((x.rows id).filter (·.safeRecord)).map (·.occ))
     (roles : ∀ sig (η : Head W₁.ζ sig),
       (∃ η₀ : Head (D.world h hh).ζ sig, η = η₀.map ext.sigs) ∨ RolesBound W₁ sig η)

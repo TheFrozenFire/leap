@@ -42,15 +42,15 @@ theorem KindView.reloc_eq_axiomRow {ρ : Reloc} {k : KindView Nat} (h : KindView
 file's `R`, the presentation's and the terminal cut's safe axioms are paired at placed occurrences,
 each pair read at its introducers as placed. -/
 theorem virtual_ledger {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat → Cells Nat}
-    {place : Placement → Placement} {R : Reloc} {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v)
+    {place : Placement → Placement} {R : Reloc} {σ v : ModuleCut Nat} (hv : VirtualOf C enc place σ v)
     (reads : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat),
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      VirtualOf C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v → ItemReads C O place σ₀ x v₀ y)
     (relocR : ∀ σ₀ x v₀ y h p q, ∀ r ∈ x.rows id, (reads σ₀ x v₀ y h p q).reloc r = R) :
     (∀ a ∈ σ.safeAxioms C, ∃ a' ∈ v.safeAxioms C, a'.occ = place a.occ ∧ AxiomReadsPlaced C place R a a') ∧
     (∀ a' ∈ v.safeAxioms C, ∃ a ∈ σ.safeAxioms C, a'.occ = place a.occ ∧ AxiomReadsPlaced C place R a a') := by
   have push : ∀ {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat}
-      (hstep : VirtualOf id C enc place (σ₀.push x) (v₀.push y)) (pσ : (σ₀.push x).IsPrefix σ)
+      (hstep : VirtualOf C enc place (σ₀.push x) (v₀.push y)) (pσ : (σ₀.push x).IsPrefix σ)
       (pv : (v₀.push y).IsPrefix v),
       ((∀ a ∈ σ₀.safeAxioms C, ∃ a' ∈ v₀.safeAxioms C, a'.occ = place a.occ ∧
           AxiomReadsPlaced C place R a a') ∧
@@ -93,7 +93,7 @@ theorem virtual_ledger {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat 
         have hs : r.safeRecord = true := by rw [← hsafe, hs']
         exact ⟨_, List.mem_append_right _ (mem_axiomsOf.mpr ⟨r, hr, hs, hk, rfl⟩), hocc,
           pair r hr hs hk r' hr' hocc⟩
-  have aux : ∀ {σ' v'}, VirtualOf id C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
+  have aux : ∀ {σ' v'}, VirtualOf C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
       (∀ a ∈ σ'.safeAxioms C, ∃ a' ∈ v'.safeAxioms C, a'.occ = place a.occ ∧
           AxiomReadsPlaced C place R a a') ∧
         (∀ a' ∈ v'.safeAxioms C, ∃ a ∈ σ'.safeAxioms C, a'.occ = place a.occ ∧

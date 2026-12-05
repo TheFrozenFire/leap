@@ -244,8 +244,8 @@ structure TransportReady (D : TDiagramM) (C : CaptureData Nat) (O : Origins Nat)
     ∃ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, r₀.occ = occ 0 ∧ ∃ tag, r₀.row.kind = .quotient tag
   capPlaced : ∀ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, ∀ tag,
     r₀.row.kind = .quotient tag → CapturePlaced C φ r₀.occ (φ r₀.occ)
-  cellsS : ∀ r ∈ (O.homeItem (O.orgRec y)).rows id, InstalledCellsMatch C r
-  cellsT : ∀ r ∈ (t₀.push y).rows id, InstalledCellsMatch C r
+  cellsS : ∀ r ∈ (O.homeItem (O.orgRec y)).rows id, InstalledCellsAgree C r
+  cellsT : ∀ r ∈ (t₀.push y).rows id, InstalledCellsAgree C r
   params : ∀ r ∈ y.rows id, r.row.params.Nodup
   reloc : PlacedRow Nat → Reloc
   rel : ∀ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, ∀ r ∈ y.rows id,

@@ -26,28 +26,28 @@ def _root_.Leap.ModuleTheory.WMor.toReseed {Ws W : TWorld} {φ : Placement → P
 
 /-- The prefixes of a virtual chain, one push at a time, from the two fresh roots to its ends. -/
 theorem VirtualOf.prefixes {C : CaptureData Nat} {enc : Cells Nat → Cells Nat}
-    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) :
+    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf C enc place σ v) :
     ∃ (k : Nat) (src tgt : Fin (k + 1) → ModuleCut Nat) (si ti : Fin k → ModuleItem Nat),
       src 0 = σ.root ∧ (∃ vid, tgt 0 = .fresh vid) ∧
       (∀ j : Fin k, src j.succ = (src j.castSucc).push (si j)) ∧
       (∀ j : Fin k, tgt j.succ = (tgt j.castSucc).push (ti j)) ∧
-      (∀ j, VirtualOf id C enc place (src j) (tgt j)) ∧
+      (∀ j, VirtualOf C enc place (src j) (tgt j)) ∧
       (∀ j, (src j).IsPrefix σ) ∧ (∀ j, (tgt j).IsPrefix v) ∧
       src (Fin.last k) = σ ∧ tgt (Fin.last k) = v := by
   have step : ∀ {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat},
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) →
+      VirtualOf C enc place (σ₀.push x) (v₀.push y) →
       (∃ (k : Nat) (src tgt : Fin (k + 1) → ModuleCut Nat) (si ti : Fin k → ModuleItem Nat),
         src 0 = σ₀.root ∧ (∃ vid, tgt 0 = .fresh vid) ∧
         (∀ j : Fin k, src j.succ = (src j.castSucc).push (si j)) ∧
         (∀ j : Fin k, tgt j.succ = (tgt j.castSucc).push (ti j)) ∧
-        (∀ j, VirtualOf id C enc place (src j) (tgt j)) ∧
+        (∀ j, VirtualOf C enc place (src j) (tgt j)) ∧
         (∀ j, (src j).IsPrefix σ₀) ∧ (∀ j, (tgt j).IsPrefix v₀) ∧
         src (Fin.last k) = σ₀ ∧ tgt (Fin.last k) = v₀) →
       ∃ (k : Nat) (src tgt : Fin (k + 1) → ModuleCut Nat) (si ti : Fin k → ModuleItem Nat),
         src 0 = (σ₀.push x).root ∧ (∃ vid, tgt 0 = .fresh vid) ∧
         (∀ j : Fin k, src j.succ = (src j.castSucc).push (si j)) ∧
         (∀ j : Fin k, tgt j.succ = (tgt j.castSucc).push (ti j)) ∧
-        (∀ j, VirtualOf id C enc place (src j) (tgt j)) ∧
+        (∀ j, VirtualOf C enc place (src j) (tgt j)) ∧
         (∀ j, (src j).IsPrefix (σ₀.push x)) ∧ (∀ j, (tgt j).IsPrefix (v₀.push y)) ∧
         src (Fin.last k) = σ₀.push x ∧ tgt (Fin.last k) = v₀.push y := by
     intro σ₀ v₀ x y hpush ⟨k, src, tgt, si, ti, h0, ⟨vid, t0⟩, sp, tp, virt, ps, pt, sl, tl⟩
@@ -101,9 +101,9 @@ the morphisms and the steps are read in the diagram as it stands. -/
 theorem representativeChain_of_diagram {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat}
     {sel : ImageSelection} {D : TDiagramM} (inv : Inv fullInd C O (ImageBase C O sel) D)
     (so : SameOrigin D O) {enc : Cells Nat → Cells Nat} {place : Placement → Placement}
-    {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) (hσ : D.inDom σ) (hvD : D.inDom v)
+    {σ v : ModuleCut Nat} (hv : VirtualOf C enc place σ v) (hσ : D.inDom σ) (hvD : D.inDom v)
     (companion : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat),
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      VirtualOf C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v → Companion C O place σ₀ x v₀ y) :
     ∃ m : WMor (D.world σ hσ) (D.world v hvD) place, RepresentativeChain C D enc place σ v m.ρ := by
   obtain ⟨k, src, tgt, si, ti, h0, t0, sp, tp, virt, ps, pt, sl, tl⟩ := hv.prefixes
@@ -132,12 +132,12 @@ theorem representativeChain_of_diagram {fullInd : Bool} {C : CaptureData Nat} {O
 /-- Along a virtual chain whose pushes are placed item by item, every row of the virtual cut stands
 at the placement of a source row with the same safety. -/
 theorem virtual_backward {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat → Cells Nat}
-    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v)
+    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf C enc place σ v)
     (placed : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat),
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      VirtualOf C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v → ItemPlaced O place x y) :
     ∀ r' ∈ v.rows id, ∃ r ∈ σ.rows id, r'.occ = place r.occ ∧ r'.safeRecord = r.safeRecord := by
-  have aux : ∀ {σ' v'}, VirtualOf id C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
+  have aux : ∀ {σ' v'}, VirtualOf C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
       ∀ r' ∈ v'.rows id, ∃ r ∈ σ'.rows id, r'.occ = place r.occ ∧ r'.safeRecord = r.safeRecord := by
     intro σ' v' hv'
     have push : ∀ {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat},

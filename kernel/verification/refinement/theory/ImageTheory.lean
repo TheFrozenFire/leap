@@ -2,6 +2,7 @@ module
 
 public import ImageTheory.Assembly
 public import ImageTheory.BaseReady
+public import ImageTheory.CellAgreement
 public import ImageTheory.Chain
 public import ImageTheory.ChainLedger
 public import ImageTheory.Coherence

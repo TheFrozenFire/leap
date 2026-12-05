@@ -107,7 +107,7 @@ theorem home_snoc_const (inv : Inv fullInd C O Base D)
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (rows : CutRowsWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (rows : CutRowsWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
     {kind : ConstKind} {nl : Nat} (entry : Entry (D.world h hh).ζ (.const kind nl))
     (entryWF : EntryWF (D.world h hh).E entry) {r : RowView Nat} {nm : Lean.Name}
     (hplaced : q.placed id = [⟨nm, ⟨q.epoch, q.eventIdx, 0⟩, r, q.after, q.submittedSafe⟩])
@@ -176,7 +176,7 @@ theorem home_snoc_const (inv : Inv fullInd C O Base D)
   exact ⟨W₁, home_extend inv baseMono hh atHome fresh hB reflect wf₁ step orgInj₁ coupled former₁⟩
 
 theorem CutWF.submittedParts {h : ModuleCut Nat} {q : RecordView Nat}
-    (wf : CutWF id C (h.push (.submitted q))) :
+    (wf : CutWF C (h.push (.submitted q))) :
     CutRowsWF id C (h.push (.submitted q)) ∧ CellsLe q.before q.after ∧ ModuleRecordShape id q ∧
       QuotRowsSafe (q.placed id) ∧ QuotCapturesMatch C (q.placed id) := by
   cases wf with
@@ -190,7 +190,7 @@ theorem home_axiom (inv : Inv fullInd C O Base D)
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (wf : CutWF C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
     {sig : SignatureView Nat} (hsafe : q.submittedSafe = true) (hsub : q.submitted = .axiomRow sig false)
     (ev : ConstEvidenceAt C h ⟨q.epoch, q.eventIdx, 0⟩ (.submittedSignature 0) (.submittedValue 0) sig
       none false)
@@ -259,7 +259,7 @@ theorem home_def (inv : Inv fullInd C O Base D)
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (wf : CutWF C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
     {dsub : SubmittedDef Nat} (hsafe : q.submittedSafe = true)
     (hsub : q.submitted = .definition dsub .safe)
     (ev : ConstEvidenceAt C h ⟨q.epoch, q.eventIdx, 0⟩ (.submittedSignature 0) (.submittedValue 0)
@@ -335,7 +335,7 @@ theorem home_opaque (inv : Inv fullInd C O Base D)
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (wf : CutWF C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
     {sig : SignatureView Nat} {v : Nat} {isThm : Bool} (hsafe : q.submittedSafe = true)
     (hshape : SingleRowShape id q sig (· = .opaqueRow))
     (hdisp : ∀ W₀ W₁, StepConstAt C h ⟨q.epoch, q.eventIdx, 0⟩ (.submittedSignature 0)
@@ -410,7 +410,7 @@ theorem home_flagged (inv : Inv fullInd C O Base D)
     (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
-    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (wf : CutWF C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r)
     (hflag : q.submittedSafe = false)
     (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by

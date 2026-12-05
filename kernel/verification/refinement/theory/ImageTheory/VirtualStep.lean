@@ -26,7 +26,7 @@ theorem _root_.Leap.ModuleTheory.ModuleCut.IsPrefix.trans {a b c : ModuleCut Nat
   | push x _ ih => exact .push x ih
 
 theorem _root_.Leap.ModuleTheory.CutWF.of_prefix {C : CaptureData Nat} {a t : ModuleCut Nat}
-    (p : a.IsPrefix t) (wf : CutWF id C t) : CutWF id C a := by
+    (p : a.IsPrefix t) (wf : CutWF C t) : CutWF C a := by
   induction p with
   | refl => exact wf
   | push x _ ih => exact ih (by cases wf <;> assumption)
@@ -71,11 +71,11 @@ theorem SourceAt.homeRow {C : CaptureData Nat} {O : Origins Nat} {σ₀ : Module
 /-- Along a virtual chain whose pushes are placed item by item, the source embeds into the virtual
 cut over the chain's placement. -/
 theorem virtual_embedding {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat → Cells Nat}
-    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v)
-    (placed : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf C enc place σ v)
+    (placed : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v → ItemPlaced O place x y) :
     OriginEmbedding id O σ v place := by
-  have aux : ∀ {σ' v'}, VirtualOf id C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
+  have aux : ∀ {σ' v'}, VirtualOf C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
       OriginEmbedding id O σ' v' place := by
     intro σ' v' hv'
     induction hv' with
@@ -139,7 +139,7 @@ theorem sameOrigin_extend_push {C : CaptureData Nat} {O : Origins Nat} {D : TDia
 /-- A virtual cut's pushed item is never a submission. -/
 theorem VirtualOf.not_submitted {C : CaptureData Nat} {enc : Cells Nat → Cells Nat}
     {place : Placement → Placement} {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat}
-    (hv : VirtualOf id C enc place (σ₀.push x) (v₀.push y)) : ∀ q, y ≠ .submitted q := by
+    (hv : VirtualOf C enc place (σ₀.push x) (v₀.push y)) : ∀ q, y ≠ .submitted q := by
   intro q hq
   subst hq
   cases hv
@@ -153,25 +153,25 @@ selection, the diagram extends with the invariant and the origin identification 
 theorem virtual_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel : ImageSelection}
     (mono : ∀ D, BaseMono (ImageBase C O sel) D) {enc : Cells Nat → Cells Nat}
     (encMono : ∀ a b, CellsLe a b → CellsLe (enc a) (enc b)) {place : Placement → Placement}
-    {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) (wfσ : CutWF id C σ) {D₀ : TDiagramM}
+    {σ v : ModuleCut Nat} (hv : VirtualOf C enc place σ v) (wfσ : CutWF C σ) {D₀ : TDiagramM}
     (inv₀ : Inv fullInd C O (ImageBase C O sel) D₀) (so₀ : SameOrigin D₀ O) (hσ : D₀.inDom σ)
-    (source : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+    (source : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
       (v₀.push y).IsPrefix v → SourceAt C O σ₀ x)
-    (companion : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf id C enc place (σ₀.push x) (v₀.push y) →
+    (companion : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf C enc place (σ₀.push x) (v₀.push y) →
       (σ₀.push x).IsPrefix σ → (v₀.push y).IsPrefix v → Companion C O place σ₀ x v₀ y)
-    (certified : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf id C enc place (σ₀.push x) (v₀.push y) →
+    (certified : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf C enc place (σ₀.push x) (v₀.push y) →
       (σ₀.push x).IsPrefix σ → (v₀.push y).IsPrefix v →
       ∀ b', O.homeItem (O.orgRec x) = .replay b' → C.qualifiedReplay b' = true)
-    (record : ∀ (D : TDiagramM) (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat) (hstep : VirtualOf id C enc place (σ₀.push x) (v₀.push y))
+    (record : ∀ (D : TDiagramM) (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat) (hstep : VirtualOf C enc place (σ₀.push x) (v₀.push y))
       (pσ : (σ₀.push x).IsPrefix σ) (pv : (v₀.push y).IsPrefix v), D₀.Le D →
       Inv fullInd C O (ImageBase C O sel) D → SameOrigin D O → D.inDom (σ₀.push x) → D.inDom v₀ →
       ¬ D.inDom (v₀.push y) → (∀ b, y = .replay b → C.qualifiedReplay b = true) →
       RecordChain fullInd C O D place (source σ₀ x v₀ y hstep pσ pv) v₀ y)
-    (wfHome : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf id C enc place (σ₀.push x) (v₀.push y) →
-      (σ₀.push x).IsPrefix σ → (v₀.push y).IsPrefix v → CutWF id C (O.home₁ (O.orgRec y)))
-    (quotUnique : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf id C enc place (σ₀.push x) (v₀.push y) →
+    (wfHome : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf C enc place (σ₀.push x) (v₀.push y) →
+      (σ₀.push x).IsPrefix σ → (v₀.push y).IsPrefix v → CutWF C (O.home₁ (O.orgRec y)))
+    (quotUnique : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf C enc place (σ₀.push x) (v₀.push y) →
       (σ₀.push x).IsPrefix σ → (v₀.push y).IsPrefix v → QuotUniqueAt id C (v₀.push y))
-    (bridges : ∀ (D : TDiagramM) (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf id C enc place (σ₀.push x) (v₀.push y) →
+    (bridges : ∀ (D : TDiagramM) (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf C enc place (σ₀.push x) (v₀.push y) →
       (σ₀.push x).IsPrefix σ → (v₀.push y).IsPrefix v → D₀.Le D →
       Inv fullInd C O (ImageBase C O sel) D → SameOrigin D O → D.inDom (σ₀.push x) →
       ∀ (ht₀ : D.inDom v₀), ¬ D.inDom (v₀.push y) →
@@ -187,10 +187,10 @@ theorem virtual_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {
   have oeV : OriginEmbedding id O (σ₀.push x) (v₀.push y) place :=
     virtual_embedding hstep fun σ₁ x₁ v₁ y₁ h p₁ q₁ =>
       (companion σ₁ x₁ v₁ y₁ h (p₁.trans pσ) (q₁.trans pv)).reads.place
-  have wfT : CutWF id C (v₀.push y) := cutWF_virtual id C enc encMono hstep (wfσ.of_prefix pσ)
+  have wfT : CutWF C (v₀.push y) := cutWF_virtual C enc encMono hstep (wfσ.of_prefix pσ)
   have orgInj₁ : OrgInj id O (v₀.push y) := by
     refine orgInj_of_cover (inv.orgInj _ hσx) oeV fun r' hr' => ?_
-    obtain ⟨r, hr, hocc, -⟩ := VirtualOf.cells id C enc hstep r' hr'
+    obtain ⟨r, hr, hocc, -⟩ := VirtualOf.cells C enc hstep r' hr'
     exact ⟨r, hr, hocc⟩
   have wfH := wfHome σ₀ x v₀ y hstep pσ pv
   obtain ⟨s⟩ := select_virtual inv hc hv₀ hσx ev oeV wfH
