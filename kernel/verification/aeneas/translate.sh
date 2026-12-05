@@ -55,6 +55,7 @@ if [[ "$mode" == "whole" ]]; then
   packed=leap_kernel::storage::packed
   include=(
     leap_kernel::snapshot::decode
+    leap_kernel::snapshot::encode
     leap_kernel::snapshot::thaw
     "$packed::HashSlots" "$packed::DenseIndex" "$packed::_::new" "$packed::_::as_slice"
     "$packed::{impl core::clone::Clone for $packed::HashSlots}"
@@ -98,7 +99,6 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::flat::identity
     leap_kernel::flat::fingerprint
     leap_kernel::flat::_::into_io
-    leap_kernel::flat::writer
     leap_kernel::flat::_::load
     leap_kernel::storage::producer
     leap_kernel::storage::packed
