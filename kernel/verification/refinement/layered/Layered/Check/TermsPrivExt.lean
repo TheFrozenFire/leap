@@ -134,10 +134,40 @@ theorem terms_succ_priv_ext {t₀ t₁ t₂ : term.Terms} {a r : U32}
   unfold term.Terms.succ term.Universes.succ at h
   exact terms_level_priv_ext hExt h
 
-private theorem storage_free_variable_base_priv {s s' : scope_backend.Storage} {var : U32}
+private structure ArenaGrowth {α : Type} (a b : verified_arena.Arena α) : Prop where
+  base : b.base = a.base
+  privacy : b.private = a.private
+  tail : a.tail.val <+: b.tail.val
+
+private theorem ArenaGrowth.refl {α : Type} (a : verified_arena.Arena α) : ArenaGrowth a a :=
+  ⟨rfl, rfl, ⟨[], List.append_nil _⟩⟩
+
+private theorem ArenaGrowth.trans {α : Type} {a b c : verified_arena.Arena α}
+    (h : ArenaGrowth a b) (k : ArenaGrowth b c) : ArenaGrowth a c :=
+  ⟨k.base.trans h.base, k.privacy.trans h.privacy, h.tail.trans k.tail⟩
+
+private theorem arena_push_growth {α : Type} {a b : verified_arena.Arena α} {x : α}
+    (h : verified_arena.Arena.push a x = ok b) : ArenaGrowth a b := by
+  unfold verified_arena.Arena.push at h
+  obtain ⟨_, pushed, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨rfl, rfl, [x], (Leap.Refinement.Models.vec_push_val pushed).symm⟩
+
+private theorem ArenaGrowth.cells {α : Type} {a b : verified_arena.Arena α}
+    (h : ArenaGrowth a b) (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b) : ArenaExtends a b := by
+  intro i x cell
+  obtain ⟨suffix, hs⟩ := h.tail
+  rw [arenaCell_eq_append wa] at cell
+  have bound := (List.getElem?_eq_some_iff.mp cell).1
+  rw [arenaCell_eq_append wb, h.base, ← hs, ← List.append_assoc, List.getElem?_append_left bound]
+  exact cell
+
+private abbrev StorageGrowth (s t : scope_backend.Storage) : Prop :=
+  ArenaGrowth s.nodes t.nodes ∧ ArenaGrowth s.«meta» t.«meta»
+
+private theorem storage_free_variable_growth {s s' : scope_backend.Storage} {var : U32}
     {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :
-    s'.nodes.base = s.nodes.base ∧ s'.«meta».base = s.«meta».base ∧
-    s'.nodes.private = s.nodes.private ∧ s'.«meta».private = s.«meta».private := by
+    StorageGrowth s s' := by
   unfold scope_backend.Storage.free_variable at h
   obtain ⟨o0, _, h⟩ := bind_eq_ok h
   obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
@@ -175,35 +205,34 @@ private theorem storage_free_variable_base_priv {s s' : scope_backend.Storage} {
   | inl _ =>
     obtain ⟨o1, _, h⟩ := bind_eq_ok h
     cases o1 with
-    | none => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+    | none => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
     | some val =>
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨o2, _, h⟩ := bind_eq_ok h
       cases o2 with
-      | none => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+      | none => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
       | some val1 =>
         obtain ⟨a, ha, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have h1 := arena_push_base_priv ha
-        have h2 := arena_push_base_priv ha1
-        exact ⟨h1.1, h2.1, h1.2, h2.2⟩
+        have h1 := arena_push_growth ha
+        have h2 := arena_push_growth ha1
+        exact ⟨h1, h2⟩
   | inr p =>
     have hp := hs0Eq p rfl
     cases Result.ok_injective h
     dsimp only at hp
-    rw [hp]; exact ⟨rfl, rfl, rfl, rfl⟩
+    rw [hp]; exact ⟨.refl _, .refl _⟩
 
-private theorem storage_node_base_priv {s s' : scope_backend.Storage} {nd : expr_ast.Node}
+private theorem storage_node_growth {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
     (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
-    s'.nodes.base = s.nodes.base ∧ s'.«meta».base = s.«meta».base ∧
-    s'.nodes.private = s.nodes.private ∧ s'.«meta».private = s.«meta».private := by
+    StorageGrowth s s' := by
   unfold scope_backend.Storage.node at h
   cases nd with
-  | Free var => exact storage_free_variable_base_priv h
+  | Free var => exact storage_free_variable_growth h
   | _ =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨b, _, h⟩ := bind_eq_ok h
@@ -223,34 +252,33 @@ private theorem storage_node_base_priv {s s' : scope_backend.Storage} {nd : expr
       | inl _ =>
         obtain ⟨o1, _, h⟩ := bind_eq_ok h
         cases o1 with
-        | none => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+        | none => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
         | some val =>
           obtain ⟨o2, _, h⟩ := bind_eq_ok h
           cases o2 with
-          | none => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+          | none => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
           | some val1 =>
             obtain ⟨a, ha, h⟩ := bind_eq_ok h
             obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-            have h1 := arena_push_base_priv ha
-            have h2 := arena_push_base_priv ha1
+            have h1 := arena_push_growth ha
+            have h2 := arena_push_growth ha1
             split at h
             · obtain ⟨_, _, h⟩ := bind_eq_ok h
               obtain ⟨_, _, h⟩ := bind_eq_ok h
               cases Result.ok_injective h
-              exact ⟨h1.1, h2.1, h1.2, h2.2⟩
+              exact ⟨h1, h2⟩
             · cases Result.ok_injective h
-              exact ⟨h1.1, h2.1, h1.2, h2.2⟩
+              exact ⟨h1, h2⟩
       | inr p =>
         have hp := hs0Eq p rfl
         cases Result.ok_injective h
         dsimp only at hp
-        rw [hp]; exact ⟨rfl, rfl, rfl, rfl⟩
-    · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+        rw [hp]; exact ⟨.refl _, .refl _⟩
+    · cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
 
-private theorem terms_node_base_priv {t t' : term.Terms} {nd : expr_ast.Node} {i : U32}
+private theorem terms_node_growth {t t' : term.Terms} {nd : expr_ast.Node} {i : U32}
     (h : term.Terms.node t nd = Result.ok (i, t')) :
-    t'.scope.nodes.base = t.scope.nodes.base ∧ t'.scope.«meta».base = t.scope.«meta».base ∧
-    t'.scope.nodes.private = t.scope.nodes.private ∧ t'.scope.«meta».private = t.scope.«meta».private := by
+    StorageGrowth t.scope t'.scope := by
   unfold term.Terms.node at h
   obtain ⟨⟨o, s⟩, hc, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -260,8 +288,8 @@ private theorem terms_node_base_priv {t t' : term.Terms} {nd : expr_ast.Node} {i
   obtain ⟨b, _, hc⟩ := bind_eq_ok hc
   split at hc
   · obtain ⟨_, _, hc⟩ := bind_eq_ok hc
-    exact storage_node_base_priv hc
-  · cases Result.ok_injective hc; exact ⟨rfl, rfl, rfl, rfl⟩
+    exact storage_node_growth hc
+  · cases Result.ok_injective hc; exact ⟨.refl _, .refl _⟩
 
 theorem terms_node_priv_ext {t₀ t₁ t₂ : term.Terms} {nd : expr_ast.Node} {r : RawTerm} {i : U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.node t₁ nd = Result.ok (i, t₂))
@@ -269,9 +297,9 @@ theorem terms_node_priv_ext {t₀ t₁ t₂ : term.Terms} {nd : expr_ast.Node} {
     TermsPrivExt t₀ t₂ ∧ i.val < arenaLen t₂.scope.nodes := by
   obtain ⟨hok2, hxN, hu2, hraw⟩ := terms_node_store_ok hExt.1 hr h
   have hsc := terms_node_scope h
-  have hbp := terms_node_base_priv h
+  have hbp := terms_node_growth h
   refine ⟨hExt.trans ⟨hok2, by rw [hu2]; exact hExt.2.1, hExt.2.2.1.scope_grow hsc hxN,
-    hbp.1, hbp.2.1, by rw [hu2], hbp.2.2.1, hbp.2.2.2, by rw [hu2],
+    hbp.1.base, hbp.2.base, by rw [hu2], hbp.1.privacy, hbp.2.privacy, by rw [hu2],
     hxN, by rw [hu2]; exact ArenaExtends.refl _⟩,
     rawTermDenotes_lt hok2.terms.nodesWF hraw⟩
 
@@ -332,13 +360,10 @@ theorem terms_constant_priv_ext {t₀ t₁ t₂ : term.Terms} {n r : U32} {us : 
   obtain ⟨ua, _, h⟩ := bind_eq_ok h
   exact terms_node_priv_ext hExt h (r := .const n (UniverseArgs.toList ua)) rfl
 
-private theorem abstract_range_go_base_priv (p : U32 × U32) :
+private theorem abstract_range_go_growth (p : U32 × U32) :
     ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
       term.Terms.abstract_range.go t e p depth cache = Result.ok out →
-      out.2.1.scope.nodes.base = t.scope.nodes.base ∧
-      out.2.1.scope.«meta».base = t.scope.«meta».base ∧
-      out.2.1.scope.nodes.private = t.scope.nodes.private ∧
-      out.2.1.scope.«meta».private = t.scope.«meta».private := by
+      StorageGrowth t.scope out.2.1.scope := by
   partial_induct term.Terms.abstract_range.go
   intro go ih t e depth cache out h
   obtain ⟨lo, hi⟩ := p
@@ -348,10 +373,10 @@ private theorem abstract_range_go_base_priv (p : U32 × U32) :
   simp only [lift, bind_ok] at h
   obtain ⟨m, _, h⟩ := bind_eq_ok h
   split at h
-  · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+  · cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
   · obtain ⟨o, _, h⟩ := bind_eq_ok h
     cases o with
-    | some _ => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+    | some _ => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
     | none =>
       obtain ⟨n, _, h⟩ := bind_eq_ok h
       obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
@@ -365,8 +390,8 @@ private theorem abstract_range_go_base_priv (p : U32 × U32) :
           obtain ⟨⟨_, _⟩, hnode, h⟩ := bind_eq_ok h
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          exact terms_node_base_priv hnode
-        · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+          exact terms_node_growth hnode
+        · cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
       | App a b =>
         obtain ⟨⟨_, t1, c1⟩, h1, h⟩ := bind_eq_ok h
         obtain ⟨⟨_, t2, c2⟩, h2, h⟩ := bind_eq_ok h
@@ -375,9 +400,8 @@ private theorem abstract_range_go_base_priv (p : U32 × U32) :
         cases Result.ok_injective h
         have b1 := ih _ _ _ _ _ h1
         have b2 := ih _ _ _ _ _ h2
-        have b3 := terms_node_base_priv hnode
-        exact ⟨b3.1.trans (b2.1.trans b1.1), b3.2.1.trans (b2.2.1.trans b1.2.1),
-          b3.2.2.1.trans (b2.2.2.1.trans b1.2.2.1), b3.2.2.2.trans (b2.2.2.2.trans b1.2.2.2)⟩
+        have b3 := terms_node_growth hnode
+        exact ⟨(b1.1.trans b2.1).trans b3.1, (b1.2.trans b2.2).trans b3.2⟩
       | Lam a b =>
         obtain ⟨⟨_, t1, c1⟩, h1, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -387,9 +411,8 @@ private theorem abstract_range_go_base_priv (p : U32 × U32) :
         cases Result.ok_injective h
         have b1 := ih _ _ _ _ _ h1
         have b2 := ih _ _ _ _ _ h2
-        have b3 := terms_node_base_priv hnode
-        exact ⟨b3.1.trans (b2.1.trans b1.1), b3.2.1.trans (b2.2.1.trans b1.2.1),
-          b3.2.2.1.trans (b2.2.2.1.trans b1.2.2.1), b3.2.2.2.trans (b2.2.2.2.trans b1.2.2.2)⟩
+        have b3 := terms_node_growth hnode
+        exact ⟨(b1.1.trans b2.1).trans b3.1, (b1.2.trans b2.2).trans b3.2⟩
       | Pi a b =>
         obtain ⟨⟨_, t1, c1⟩, h1, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -399,9 +422,8 @@ private theorem abstract_range_go_base_priv (p : U32 × U32) :
         cases Result.ok_injective h
         have b1 := ih _ _ _ _ _ h1
         have b2 := ih _ _ _ _ _ h2
-        have b3 := terms_node_base_priv hnode
-        exact ⟨b3.1.trans (b2.1.trans b1.1), b3.2.1.trans (b2.2.1.trans b1.2.1),
-          b3.2.2.1.trans (b2.2.2.1.trans b1.2.2.1), b3.2.2.2.trans (b2.2.2.2.trans b1.2.2.2)⟩
+        have b3 := terms_node_growth hnode
+        exact ⟨(b1.1.trans b2.1).trans b3.1, (b1.2.trans b2.2).trans b3.2⟩
       | Let a v b =>
         obtain ⟨⟨_, t1, c1⟩, h1, h⟩ := bind_eq_ok h
         obtain ⟨⟨_, t2, c2⟩, h2, h⟩ := bind_eq_ok h
@@ -413,20 +435,25 @@ private theorem abstract_range_go_base_priv (p : U32 × U32) :
         have b1 := ih _ _ _ _ _ h1
         have b2 := ih _ _ _ _ _ h2
         have b3 := ih _ _ _ _ _ h3
-        have b4 := terms_node_base_priv hnode
-        exact ⟨b4.1.trans (b3.1.trans (b2.1.trans b1.1)),
-          b4.2.1.trans (b3.2.1.trans (b2.2.1.trans b1.2.1)),
-          b4.2.2.1.trans (b3.2.2.1.trans (b2.2.2.1.trans b1.2.2.1)),
-          b4.2.2.2.trans (b3.2.2.2.trans (b2.2.2.2.trans b1.2.2.2))⟩
+        have b4 := terms_node_growth hnode
+        exact ⟨((b1.1.trans b2.1).trans b3.1).trans b4.1, ((b1.2.trans b2.2).trans b3.2).trans b4.2⟩
       | Proj _ _ a =>
         obtain ⟨⟨_, t1, c1⟩, h1, h⟩ := bind_eq_ok h
         obtain ⟨⟨_, t2⟩, hnode, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         have b1 := ih _ _ _ _ _ h1
-        have b2 := terms_node_base_priv hnode
-        exact ⟨b2.1.trans b1.1, b2.2.1.trans b1.2.1, b2.2.2.1.trans b1.2.2.1, b2.2.2.2.trans b1.2.2.2⟩
-      | _ => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+        have b2 := terms_node_growth hnode
+        exact ⟨b1.1.trans b2.1, b1.2.trans b2.2⟩
+      | _ => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
+
+private theorem terms_abstract_range_growth {t₁ t₂ : term.Terms} {e lo hi r : U32}
+    (h : term.Terms.abstract_range t₁ e lo hi = Result.ok (r, t₂)) : StorageGrowth t₁.scope t₂.scope := by
+  unfold term.Terms.abstract_range at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _, _⟩, hgo, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact abstract_range_go_growth _ _ _ _ _ _ hgo
 
 theorem terms_abstract_range_priv_ext {t₀ t₁ t₂ : term.Terms} {e lo hi r : U32}
     (hExt : TermsPrivExt t₀ t₁) (he : e.val < arenaLen t₁.scope.nodes)
@@ -434,62 +461,53 @@ theorem terms_abstract_range_priv_ext {t₀ t₁ t₂ : term.Terms} {e lo hi r :
     TermsPrivExt t₀ t₂ ∧ r.val < arenaLen t₂.scope.nodes := by
   obtain ⟨hok2, hxN, hu2, hraw⟩ := abstract_range_ok hExt.1 h
   have hsc := abstract_range_scope h
-  have hbp : t₂.scope.nodes.base = t₁.scope.nodes.base ∧ t₂.scope.«meta».base = t₁.scope.«meta».base ∧
-      t₂.scope.nodes.private = t₁.scope.nodes.private ∧ t₂.scope.«meta».private = t₁.scope.«meta».private := by
-    unfold term.Terms.abstract_range at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _, _⟩, hgo, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact abstract_range_go_base_priv _ _ _ _ _ _ hgo
+  have hbp := terms_abstract_range_growth h
   obtain ⟨raw, hraw0⟩ := hExt.1.terms.decodes e he
   exact ⟨hExt.trans ⟨hok2, by rw [hu2]; exact hExt.2.1, hExt.2.2.1.scope_grow hsc hxN,
-    hbp.1, hbp.2.1, by rw [hu2], hbp.2.2.1, hbp.2.2.2, by rw [hu2],
+    hbp.1.base, hbp.2.base, by rw [hu2], hbp.1.privacy, hbp.2.privacy, by rw [hu2],
     hxN, by rw [hu2]; exact ArenaExtends.refl _⟩,
     rawTermDenotes_lt hok2.terms.nodesWF (hraw raw hraw0)⟩
 
-private theorem storage_intern_base_priv {s s' : scope_backend.Storage} {sh : scope_store.Shape}
+private theorem storage_intern_growth {s s' : scope_backend.Storage} {sh : scope_store.Shape}
     {o : Option U32}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = Result.ok (o, s')) :
-    s'.nodes.base = s.nodes.base ∧ s'.«meta».base = s.«meta».base ∧
-    s'.nodes.private = s.nodes.private ∧ s'.«meta».private = s.«meta».private := by
+    StorageGrowth s s' := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at h
   cases sh with
   | Rigid key =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨o0, _, h⟩ := bind_eq_ok h
     cases o0 with
-    | none => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+    | none => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
     | some _ =>
       obtain ⟨b, _, h⟩ := bind_eq_ok h
-      split at h <;> (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩)
+      split at h <;> (cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩)
   | _ =>
     obtain ⟨o0, _, h⟩ := bind_eq_ok h
     cases o0 with
-    | none => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
-    | some val => exact storage_node_base_priv h
+    | none => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
+    | some val => exact storage_node_growth h
 
-private theorem close_atom_base_priv (target : U32) :
+private theorem close_atom_growth (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (res : Option U32 × scope_backend.Storage),
       verified_scope_engine.close_atom
         scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = Result.ok res →
-      res.2.nodes.base = s.nodes.base ∧ res.2.«meta».base = s.«meta».base ∧
-      res.2.nodes.private = s.nodes.private ∧ res.2.«meta».private = s.«meta».private := by
+      StorageGrowth s res.2 := by
   partial_induct verified_scope_engine.close_atom
   intro go ih s e depth res h
   obtain ⟨b, _, h⟩ := bind_eq_ok h
   cases b with
-  | false => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+  | false => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
   | true =>
     simp only [↓reduceIte] at h
     obtain ⟨o, _, h⟩ := bind_eq_ok h
     cases o with
-    | some _ => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+    | some _ => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
     | none =>
       obtain ⟨nd, _, h⟩ := bind_eq_ok h
       obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
       have hsmBP : ∀ s1 sh1, sm = Sum.inl (s1, sh1) →
-          s1.nodes.base = s.nodes.base ∧ s1.«meta».base = s.«meta».base ∧
-          s1.nodes.private = s.nodes.private ∧ s1.«meta».private = s.«meta».private := by
+          StorageGrowth s s1 := by
         intro s1 sh1 hEq
         cases nd with
         | Bound _ => rw [hEq] at hsm; cases Result.ok_injective hsm
@@ -497,7 +515,7 @@ private theorem close_atom_base_priv (target : U32) :
           by_cases hne : (tok != target) = true
           · simp only [hne] at hsm; rw [hEq] at hsm; cases Result.ok_injective hsm
           · simp only [hne] at hsm; rw [hEq] at hsm
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective hsm)); exact ⟨rfl, rfl, rfl, rfl⟩
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective hsm)); exact ⟨.refl _, .refl _⟩
         | App a b1 =>
           obtain ⟨⟨o1, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
           cases o1 with
@@ -509,7 +527,7 @@ private theorem close_atom_base_priv (target : U32) :
             | some _ =>
               rw [hEq] at hsm; obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective hsm))
               have b1p := ih _ _ _ _ h1; have b2p := ih _ _ _ _ h2
-              exact ⟨b2p.1.trans b1p.1, b2p.2.1.trans b1p.2.1, b2p.2.2.1.trans b1p.2.2.1, b2p.2.2.2.trans b1p.2.2.2⟩
+              exact ⟨b1p.1.trans b2p.1, b1p.2.trans b2p.2⟩
         | Bind _ a b1 =>
           obtain ⟨o1, _, hsm⟩ := bind_eq_ok hsm
           cases o1 with
@@ -525,7 +543,7 @@ private theorem close_atom_base_priv (target : U32) :
               | some _ =>
                 rw [hEq] at hsm; obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective hsm))
                 have b1p := ih _ _ _ _ h1; have b2p := ih _ _ _ _ h2
-                exact ⟨b2p.1.trans b1p.1, b2p.2.1.trans b1p.2.1, b2p.2.2.1.trans b1p.2.2.1, b2p.2.2.2.trans b1p.2.2.2⟩
+                exact ⟨b1p.1.trans b2p.1, b1p.2.trans b2p.2⟩
         | Let a v b1 =>
           obtain ⟨o1, _, hsm⟩ := bind_eq_ok hsm
           cases o1 with
@@ -545,8 +563,7 @@ private theorem close_atom_base_priv (target : U32) :
                 | some _ =>
                   rw [hEq] at hsm; obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective hsm))
                   have b1p := ih _ _ _ _ h1; have b2p := ih _ _ _ _ h2; have b3p := ih _ _ _ _ h3
-                  exact ⟨b3p.1.trans (b2p.1.trans b1p.1), b3p.2.1.trans (b2p.2.1.trans b1p.2.1),
-                    b3p.2.2.1.trans (b2p.2.2.1.trans b1p.2.2.1), b3p.2.2.2.trans (b2p.2.2.2.trans b1p.2.2.2)⟩
+                  exact ⟨(b1p.1.trans b2p.1).trans b3p.1, (b1p.2.trans b2p.2).trans b3p.2⟩
         | Proj _ _ a =>
           obtain ⟨⟨o1, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
           cases o1 with
@@ -555,14 +572,13 @@ private theorem close_atom_base_priv (target : U32) :
             rw [hEq] at hsm; obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective hsm))
             exact ih _ _ _ _ h1
       have hsmBPR : ∀ p, sm = Sum.inr p →
-          p.2.nodes.base = s.nodes.base ∧ p.2.«meta».base = s.«meta».base ∧
-          p.2.nodes.private = s.nodes.private ∧ p.2.«meta».private = s.«meta».private := by
+          StorageGrowth s p.2 := by
         intro p hEq
         cases nd with
-        | Bound _ => rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm); exact ⟨rfl, rfl, rfl, rfl⟩
+        | Bound _ => rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm); exact ⟨.refl _, .refl _⟩
         | Rigid tok =>
           by_cases hne : (tok != target) = true
-          · simp only [hne] at hsm; rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm); exact ⟨rfl, rfl, rfl, rfl⟩
+          · simp only [hne] at hsm; rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm); exact ⟨.refl _, .refl _⟩
           · simp only [hne] at hsm; rw [hEq] at hsm; cases Result.ok_injective hsm
         | App a b1 =>
           obtain ⟨⟨o1, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
@@ -574,12 +590,12 @@ private theorem close_atom_base_priv (target : U32) :
             | none =>
               rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm)
               have b1p := ih _ _ _ _ h1; have b2p := ih _ _ _ _ h2
-              exact ⟨b2p.1.trans b1p.1, b2p.2.1.trans b1p.2.1, b2p.2.2.1.trans b1p.2.2.1, b2p.2.2.2.trans b1p.2.2.2⟩
+              exact ⟨b1p.1.trans b2p.1, b1p.2.trans b2p.2⟩
             | some _ => rw [hEq] at hsm; cases Result.ok_injective hsm
         | Bind _ a b1 =>
           obtain ⟨o1, _, hsm⟩ := bind_eq_ok hsm
           cases o1 with
-          | none => rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm); exact ⟨rfl, rfl, rfl, rfl⟩
+          | none => rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm); exact ⟨.refl _, .refl _⟩
           | some _ =>
             obtain ⟨⟨o2, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
             cases o2 with
@@ -590,12 +606,12 @@ private theorem close_atom_base_priv (target : U32) :
               | none =>
                 rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm)
                 have b1p := ih _ _ _ _ h1; have b2p := ih _ _ _ _ h2
-                exact ⟨b2p.1.trans b1p.1, b2p.2.1.trans b1p.2.1, b2p.2.2.1.trans b1p.2.2.1, b2p.2.2.2.trans b1p.2.2.2⟩
+                exact ⟨b1p.1.trans b2p.1, b1p.2.trans b2p.2⟩
               | some _ => rw [hEq] at hsm; cases Result.ok_injective hsm
         | Let a v b1 =>
           obtain ⟨o1, _, hsm⟩ := bind_eq_ok hsm
           cases o1 with
-          | none => rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm); exact ⟨rfl, rfl, rfl, rfl⟩
+          | none => rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm); exact ⟨.refl _, .refl _⟩
           | some _ =>
             obtain ⟨⟨o2, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
             cases o2 with
@@ -606,15 +622,14 @@ private theorem close_atom_base_priv (target : U32) :
               | none =>
                 rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm)
                 have b1p := ih _ _ _ _ h1; have b2p := ih _ _ _ _ h2
-                exact ⟨b2p.1.trans b1p.1, b2p.2.1.trans b1p.2.1, b2p.2.2.1.trans b1p.2.2.1, b2p.2.2.2.trans b1p.2.2.2⟩
+                exact ⟨b1p.1.trans b2p.1, b1p.2.trans b2p.2⟩
               | some _ =>
                 obtain ⟨⟨o4, st3⟩, h3, hsm⟩ := bind_eq_ok hsm
                 cases o4 with
                 | none =>
                   rw [hEq] at hsm; cases Sum.inr.inj (Result.ok_injective hsm)
                   have b1p := ih _ _ _ _ h1; have b2p := ih _ _ _ _ h2; have b3p := ih _ _ _ _ h3
-                  exact ⟨b3p.1.trans (b2p.1.trans b1p.1), b3p.2.1.trans (b2p.2.1.trans b1p.2.1),
-                    b3p.2.2.1.trans (b2p.2.2.1.trans b1p.2.2.1), b3p.2.2.2.trans (b2p.2.2.2.trans b1p.2.2.2)⟩
+                  exact ⟨(b1p.1.trans b2p.1).trans b3p.1, (b1p.2.trans b2p.2).trans b3p.2⟩
                 | some _ => rw [hEq] at hsm; cases Result.ok_injective hsm
         | Proj _ _ a =>
           obtain ⟨⟨o1, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
@@ -626,22 +641,42 @@ private theorem close_atom_base_priv (target : U32) :
         obtain ⟨st1, sh1⟩ := p
         have bp1 := hsmBP st1 sh1 rfl
         obtain ⟨⟨o1, st2⟩, hint, h⟩ := bind_eq_ok h
-        have bp2 := storage_intern_base_priv hint
+        have bp2 := storage_intern_growth hint
         cases o1 with
         | none =>
           cases Result.ok_injective h
-          exact ⟨bp2.1.trans bp1.1, bp2.2.1.trans bp1.2.1, bp2.2.2.1.trans bp1.2.2.1, bp2.2.2.2.trans bp1.2.2.2⟩
+          exact ⟨bp1.1.trans bp2.1, bp1.2.trans bp2.2⟩
         | some _ =>
           obtain ⟨st3, hsave, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
           unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at hsave
           obtain ⟨_, _, hsave⟩ := bind_eq_ok hsave
           cases Result.ok_injective hsave
-          exact ⟨bp2.1.trans bp1.1, bp2.2.1.trans bp1.2.1, bp2.2.2.1.trans bp1.2.2.1, bp2.2.2.2.trans bp1.2.2.2⟩
+          exact ⟨bp1.1.trans bp2.1, bp1.2.trans bp2.2⟩
       | inr p =>
         have hp := hsmBPR p rfl
         cases Result.ok_injective h
         exact hp
+
+private theorem terms_abstract_free_growth {t₁ t₂ : term.Terms} {e var depth r : U32}
+    (h : term.Terms.abstract_free t₁ e var depth = Result.ok (r, t₂)) : StorageGrowth t₁.scope t₂.scope := by
+  unfold term.Terms.abstract_free at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+  cases Result.ok_injective hs
+  simp only [lift, bind_ok] at h
+  obtain ⟨m, _, h⟩ := bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩
+  · unfold term.scope_adapter.close at h
+    obtain ⟨⟨target, t1'⟩, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o, s'⟩, hcl, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have bp1 := terms_node_growth hnode
+    unfold scope_backend.Storage.close at hcl
+    have bp2 := close_atom_growth target _ _ _ _ hcl
+    exact ⟨bp1.1.trans bp2.1, bp1.2.trans bp2.2⟩
 
 theorem terms_abstract_free_priv_ext {t₀ t₁ t₂ : term.Terms} {e var depth r : U32}
     (hExt : TermsPrivExt t₀ t₁) (he : e.val < arenaLen t₁.scope.nodes)
@@ -649,29 +684,26 @@ theorem terms_abstract_free_priv_ext {t₀ t₁ t₂ : term.Terms} {e var depth 
     TermsPrivExt t₀ t₂ ∧ r.val < arenaLen t₂.scope.nodes := by
   obtain ⟨hok2, hxN, hu2, hraw⟩ := abstract_free_ok hExt.1 h
   have hsc := abstract_free_scope h
-  have hbp : t₂.scope.nodes.base = t₁.scope.nodes.base ∧ t₂.scope.«meta».base = t₁.scope.«meta».base ∧
-      t₂.scope.nodes.private = t₁.scope.nodes.private ∧ t₂.scope.«meta».private = t₁.scope.«meta».private := by
-    unfold term.Terms.abstract_free at h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
-    cases Result.ok_injective hs
-    simp only [lift, bind_ok] at h
-    obtain ⟨m, _, h⟩ := bind_eq_ok h
-    split at h
-    · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
-    · unfold term.scope_adapter.close at h
-      obtain ⟨⟨target, t1'⟩, hnode, h⟩ := bind_eq_ok h
-      obtain ⟨⟨o, s'⟩, hcl, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      have bp1 := terms_node_base_priv hnode
-      unfold scope_backend.Storage.close at hcl
-      have bp2 := close_atom_base_priv target _ _ _ _ hcl
-      exact ⟨bp2.1.trans bp1.1, bp2.2.1.trans bp1.2.1, bp2.2.2.1.trans bp1.2.2.1, bp2.2.2.2.trans bp1.2.2.2⟩
+  have hbp := terms_abstract_free_growth h
   obtain ⟨raw, hraw0⟩ := hExt.1.terms.decodes e he
   exact ⟨hExt.trans ⟨hok2, by rw [hu2]; exact hExt.2.1, hExt.2.2.1.scope_grow hsc hxN,
-    hbp.1, hbp.2.1, by rw [hu2], hbp.2.2.1, hbp.2.2.2, by rw [hu2],
+    hbp.1.base, hbp.2.base, by rw [hu2], hbp.1.privacy, hbp.2.privacy, by rw [hu2],
     hxN, by rw [hu2]; exact ArenaExtends.refl _⟩,
     rawTermDenotes_lt hok2.terms.nodesWF (hraw raw hraw0)⟩
+
+theorem terms_node_meta_ext {a b : term.Terms} {nd : expr_ast.Node} {i : U32}
+    (wa : InMemoryArenaWF a.scope.«meta») (wb : InMemoryArenaWF b.scope.«meta»)
+    (call : term.Terms.node a nd = ok (i, b)) : ArenaExtends a.scope.«meta» b.scope.«meta» :=
+  (terms_node_growth call).2.cells wa wb
+
+theorem terms_abstract_free_meta_ext {a b : term.Terms} {e var depth : U32} {i : U32}
+    (wa : InMemoryArenaWF a.scope.«meta») (wb : InMemoryArenaWF b.scope.«meta»)
+    (call : term.Terms.abstract_free a e var depth = ok (i, b)) : ArenaExtends a.scope.«meta» b.scope.«meta» :=
+  (terms_abstract_free_growth call).2.cells wa wb
+
+theorem terms_abstract_range_meta_ext {a b : term.Terms} {e lo hi : U32} {i : U32}
+    (wa : InMemoryArenaWF a.scope.«meta») (wb : InMemoryArenaWF b.scope.«meta»)
+    (call : term.Terms.abstract_range a e lo hi = ok (i, b)) : ArenaExtends a.scope.«meta» b.scope.«meta» :=
+  (terms_abstract_range_growth call).2.cells wa wb
 
 end Layered.Check

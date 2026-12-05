@@ -20,7 +20,8 @@ private theorem nodes_mono {t u : term.Terms} (wf : StoreOK t.u.levels t.scope) 
 private theorem verifier_binder {v w : native.Verifier} {p dom b i : U32}
     (call : native.Verifier.pi v p dom b = ok (i, w) ∨ native.Verifier.lam v p dom b = ok (i, w))
     (base : TermsPrivExt v.en.t v.en.t) (hd : InNodes v.en.t dom) (hb : InNodes v.en.t b) :
-    w = { v with en := { v.en with t := w.en.t } } ∧ TermsPrivExt v.en.t w.en.t ∧ InNodes w.en.t i := by
+    w = { v with en := { v.en with t := w.en.t } } ∧ TermsPrivExt v.en.t w.en.t ∧ InNodes w.en.t i ∧
+      ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta» := by
   obtain ⟨d, rd⟩ := base.1.terms.decodes dom hd
   rcases call with h | h <;> simp only [native.Verifier.pi, native.Verifier.lam] at h
   all_goals
@@ -29,16 +30,19 @@ private theorem verifier_binder {v w : native.Verifier} {p dom b i : U32}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective rest)
     obtain ⟨ext, bound⟩ := terms_abstract_free_priv_ext base hb ab
     obtain ⟨e, re⟩ := ext.1.terms.decodes body bound
-    refine ⟨rfl, ?_⟩
-  · exact terms_node_priv_ext (r := .pi d e) ext node ⟨d, e, rfl, rd.mono ext.nodesExt, re⟩
-  · exact terms_node_priv_ext (r := .lam d e) ext node ⟨d, e, rfl, rd.mono ext.nodesExt, re⟩
+    have abMeta := terms_abstract_free_meta_ext base.1.terms.metasWF ext.1.terms.metasWF ab
+  · obtain ⟨growth, bodyBound⟩ := terms_node_priv_ext (r := .pi d e) ext node ⟨d, e, rfl, rd.mono ext.nodesExt, re⟩
+    exact ⟨rfl, growth, bodyBound, abMeta.trans (terms_node_meta_ext ext.1.terms.metasWF growth.1.terms.metasWF node)⟩
+  · obtain ⟨growth, bodyBound⟩ := terms_node_priv_ext (r := .lam d e) ext node ⟨d, e, rfl, rd.mono ext.nodesExt, re⟩
+    exact ⟨rfl, growth, bodyBound, abMeta.trans (terms_node_meta_ext ext.1.terms.metasWF growth.1.terms.metasWF node)⟩
 
 private theorem holds_loop_frame (ctx : Slice (U32 × U32)) :
     ∀ v pi l r i (out : native.Verifier × U32 × U32 × U32),
     native.Verifier.holds_loop ctx v pi l r i = ok out →
     TermsPrivExt v.en.t v.en.t → InNodes v.en.t pi → InNodes v.en.t l → InNodes v.en.t r →
     (∀ pair ∈ ctx.val, InNodes v.en.t pair.2) →
-    out.1 = { v with en := { v.en with t := out.1.en.t } } ∧ TermsPrivExt v.en.t out.1.en.t := by
+    out.1 = { v with en := { v.en with t := out.1.en.t } } ∧ TermsPrivExt v.en.t out.1.en.t ∧
+    ArenaExtends v.en.t.scope.«meta» out.1.en.t.scope.«meta» := by
   partial_induct native.Verifier.holds_loop
   intro rec ih v pi l r i out call base hp hl hr doms
   dsimp only at call
@@ -50,19 +54,19 @@ private theorem holds_loop_frame (ctx : Slice (U32 × U32)) :
     obtain ⟨⟨r', c⟩, buildR, call⟩ := bind_eq_ok call
     have mem : (p, dom) ∈ ctx.val := List.mem_of_getElem? (slice_index_val index)
     have hd := doms _ mem
-    obtain ⟨fa, ea, hp'⟩ := verifier_binder (.inl buildPi) base hd hp
-    obtain ⟨fb, eb, hl'⟩ := verifier_binder (.inr buildL) (TermsPrivExt.of_base ea.1 ea.2.1 ea.2.2.1)
+    obtain ⟨fa, ea, hp', ma⟩ := verifier_binder (.inl buildPi) base hd hp
+    obtain ⟨fb, eb, hl', mb⟩ := verifier_binder (.inr buildL) (TermsPrivExt.of_base ea.1 ea.2.1 ea.2.2.1)
       (nodes_mono base.1 ea hd) (nodes_mono base.1 ea hl)
     have ab := ea.trans eb
-    obtain ⟨fc, ec, hr'⟩ := verifier_binder (.inr buildR) (TermsPrivExt.of_base eb.1 eb.2.1 eb.2.2.1)
+    obtain ⟨fc, ec, hr', mc⟩ := verifier_binder (.inr buildR) (TermsPrivExt.of_base eb.1 eb.2.1 eb.2.2.1)
       (nodes_mono base.1 ab hd) (nodes_mono base.1 ab hr)
     have abc := ab.trans ec
-    obtain ⟨tail, ext⟩ := ih c pi' l' r' i' out call (TermsPrivExt.of_base ec.1 ec.2.1 ec.2.2.1)
+    obtain ⟨tail, ext, md⟩ := ih c pi' l' r' i' out call (TermsPrivExt.of_base ec.1 ec.2.1 ec.2.2.1)
       (nodes_mono ea.1 (eb.trans ec) hp') (nodes_mono eb.1 ec hl') hr'
       (fun arg h => nodes_mono base.1 abc (doms arg h))
-    exact ⟨by conv_lhs => rw [tail, fc, fb, fa], abc.trans ext⟩
+    exact ⟨by conv_lhs => rw [tail, fc, fb, fa], abc.trans ext, ((ma.trans mb).trans mc).trans md⟩
   · cases Result.ok_injective call
-    exact ⟨rfl, base⟩
+    exact ⟨rfl, base, .refl _⟩
 
 /-- Physical state shared by consecutive schemas in one verifier engine. -/
 structure VerifierState (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
@@ -114,11 +118,12 @@ theorem holds_verifier_state {v out : native.Verifier} {ctx : Slice (U32 × U32)
     (domains : ∀ pair ∈ ctx.val, pair.2.val < arenaLen v.en.t.scope.nodes)
     (call : native.Verifier.holds v ctx ty lhs rhs = ok (some (), out)) :
     ∃ built pi l r G', native.Verifier.holds_loop ctx v ty lhs rhs (Slice.len ctx) = ok (built, pi, l, r) ∧
-      out.en.t = built.en.t ∧ TermsPrivExt v.en.t out.en.t ∧ VerifierState rows G' Δ out.en ∧
+      out.en.t = built.en.t ∧ TermsPrivExt v.en.t out.en.t ∧
+      ArenaExtends v.en.t.scope.«meta» out.en.t.scope.«meta» ∧ VerifierState rows G' Δ out.en ∧
       WorldExtends (natFree (engineWorld v.en)) (natFree (engineWorld out.en)) ∧
       SchemaCert (natFree (engineWorld out.en)) G'.locals Δ pi l r := by
   obtain ⟨built, pi, l, r, wrap, checks⟩ := holds_certificate call
-  obtain ⟨same, ext⟩ := holds_loop_frame ctx v ty lhs rhs _ (built, pi, l, r) wrap
+  obtain ⟨same, ext, metaGrowth⟩ := holds_loop_frame ctx v ty lhs rhs _ (built, pi, l, r) wrap
     (TermsPrivExt.of_base state.store state.levels state.inst) ht hl hr domains
   change built = { v with en := { v.en with t := built.en.t } } at same
   have enEq : built.en = { v.en with t := built.en.t } := congrArg native.Verifier.en same
@@ -133,7 +138,7 @@ theorem holds_verifier_state {v out : native.Verifier} {ctx : Slice (U32 × U32)
     conv in built.en.env => rw [enEq]
     conv in built.en.context => rw [enEq]
     exact state.envOK.grow ext.nodesExt state.levels.mem ext.2.1.mem ext.levelsExt
-  refine ⟨built, pi, l, r, G', wrap, post.sameT, post.sameT.symm ▸ ext, ?_, worldEq.symm ▸ grow,
+  refine ⟨built, pi, l, r, G', wrap, post.sameT, post.sameT.symm ▸ ext, post.sameT.symm ▸ metaGrowth, ?_, worldEq.symm ▸ grow,
     worldEq.symm ▸ cert⟩
   exact {
     inv := worldEq.symm ▸ post.inv
