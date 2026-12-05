@@ -7,6 +7,7 @@ public import ImageTheory.Coherence
 public import ImageTheory.Companion
 public import ImageTheory.Compose
 public import ImageTheory.CutExt
+public import ImageTheory.FileBuild
 public import ImageTheory.ImageBase
 public import ImageTheory.Inverse
 public import ImageTheory.OtherNodes
