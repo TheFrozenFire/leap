@@ -148,7 +148,7 @@ fn same_syntax(a: &Syntax, b: &Syntax) -> bool {
 /// The macro stack of a new interpreted frame, owned by the caller.
 pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Obj<List<lean::ElabMacroStackElem>> {
     let reader = rt.elab().term_reader.clone();
-    let source = rt.host.source as usize;
+    let source = rt.host.source.borrow().addr();
     let memo = &mut rt.host.macro_stacks;
     let same_base = match (&memo.base, &reader.macros) {
         (Some(a), Some(b)) => Rc::ptr_eq(a, b),

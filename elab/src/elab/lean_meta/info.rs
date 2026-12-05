@@ -446,21 +446,21 @@ impl Conv {
         if let Some(o) = self.stxs.get(&key) {
             return o.clone().into_raw();
         }
-        let inp = rt.host.source;
+        let inp = rt.host.source.clone();
         let o = unsafe {
             match &*s.0 {
                 Node::Missing => bx(0),
                 Node::Node(k, args) => {
                     let xs: Vec<O> = args.iter().map(|a| self.syntax(rt, a)).collect();
                     let o = alloc_ctor(1, 3, 0);
-                    ctor_set(o, 0, parser::encode_info(inp, s.1));
+                    ctor_set(o, 0, parser::encode_info(inp.borrow(), s.1).into_raw());
                     ctor_set(o, 1, syntax::lean_name(&mut rt.host, *k));
                     ctor_set(o, 2, lean_rt::prims::array::mk_array(&xs));
                     o
                 }
                 Node::Atom(v) => {
                     let o = alloc_ctor(2, 2, 0);
-                    ctor_set(o, 0, parser::encode_info(inp, s.1));
+                    ctor_set(o, 0, parser::encode_info(inp.borrow(), s.1).into_raw());
                     ctor_set(o, 1, mk_string(v));
                     o
                 }
@@ -470,10 +470,10 @@ impl Conv {
                         _ => (0, 0),
                     };
                     let o = alloc_ctor(3, 4, 0);
-                    ctor_set(o, 0, parser::encode_info(inp, s.1));
-                    ctor_set(o, 1, parser::substring(inp, a, b));
+                    ctor_set(o, 0, parser::encode_info(inp.borrow(), s.1).into_raw());
+                    ctor_set(o, 1, parser::substring(inp.borrow(), a, b).into_raw());
                     ctor_set(o, 2, syntax::lean_name(&mut rt.host, *n));
-                    ctor_set(o, 3, parser::encode_preresolved(&mut rt.host, pre));
+                    ctor_set(o, 3, parser::encode_preresolved(&mut rt.host, pre).into_raw());
                     o
                 }
             }
