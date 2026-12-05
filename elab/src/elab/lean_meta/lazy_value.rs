@@ -8,7 +8,7 @@
 //!   own `Expr` of the value, built once with Lean's constructors and persistent, kept by the root.
 //! A fold that never reads a value decodes none.
 #![forbid(unsafe_code)]
-use super::env::H;
+type H<C> = super::MetaHost<C>;
 use super::*;
 use crate::expr::Expr;
 use lean_rt::containers::{External, ExternalKind, StandIn};
