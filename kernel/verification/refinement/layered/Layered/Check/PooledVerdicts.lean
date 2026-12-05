@@ -168,15 +168,18 @@ theorem query_loop_entry_verdicts {inp out : parse.Input} {params q n answer}
           exact ⟨flushed, ready, known, hm, store, hf, ⟨mid, ha, hb⟩, hk, hp, hs, run,
             fun base pool => (query_store_verdicts base pool hk hp hs).2.1⟩
 
-/-- A worker selects its store using the context captured at dispatch. -/
-theorem worker_for_context_verdicts {t ev gen names ctx} {s out : nbe.Store}
-    (hc : synthetic.Context.new gen names = ok ctx) (owner : HolderOK t ev s.verdict_known s.native)
+/-- The selected map is valid in a captured context whose physical key agrees with its resolutions. -/
+theorem for_context_verdicts {t ev ctx} {s out : nbe.Store}
+    (res : KnownResolutions ev ctx ctx.known) (owner : HolderOK t ev s.verdict_known s.native)
     (hs : nbe.Store.for_context s ctx = ok out) :
-    VerdictsOK t ev ctx out.native ∧ HolderOK t ev out.verdict_known out.native := by
+    out.verdict_known = ctx.known ∧ VerdictsOK t ev ctx out.native ∧
+      HolderOK t ev out.verdict_known out.native := by
   obtain ⟨k, _, vs, hk, _, _, kept, cleared, rfl⟩ := store_for_context_spec hs
-  have res := knownResolutions_of_captured_key (ev := ev) hc hk
-  suffices valid : VerdictsOK t ev ctx vs from ⟨valid, valid.holder res⟩
-  by_cases eq : s.verdict_known = k
+  unfold synthetic.Context.impl.known at hk
+  obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  cases Result.ok_injective hk
+  suffices valid : VerdictsOK t ev ctx vs from ⟨rfl, valid, valid.holder res⟩
+  by_cases eq : s.verdict_known = ctx.known
   · rw [kept eq]
     exact owner ctx (eq ▸ res.headsAt)
   · have clear := KernelModel.map_clear_spec s.native
@@ -184,6 +187,13 @@ theorem worker_for_context_verdicts {t ev gen names ctx} {s out : nbe.Store}
     intro m hm
     rw [clear] at hm
     cases hm
+
+/-- A worker selects its store using the context captured at dispatch. -/
+theorem worker_for_context_verdicts {t ev gen names ctx} {s out : nbe.Store}
+    (hc : synthetic.Context.new gen names = ok ctx) (owner : HolderOK t ev s.verdict_known s.native)
+    (hs : nbe.Store.for_context s ctx = ok out) :
+    VerdictsOK t ev ctx out.native ∧ HolderOK t ev out.verdict_known out.native :=
+  (for_context_verdicts (knownResolutions_of_context_new hc) owner hs).2
 
 /-- Popping a store transfers its holder evidence. An empty pool seeds from the base key and map. -/
 theorem pooled_store_holder {inp rest : parse.Input} {s : nbe.Store}
