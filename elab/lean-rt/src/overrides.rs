@@ -1774,3 +1774,165 @@ impl Signature for TrieUpsertRedArg {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
 
+/// `Leap.commitMessages : Lean.MessageLog → Lean.MessageLog → BaseIO Unit`
+pub enum LeapCommitMessages {}
+
+impl ParamAt<0> for LeapCommitMessages { type T = MessageLog; }
+impl ParamAt<1> for LeapCommitMessages { type T = MessageLog; }
+impl Signature for LeapCommitMessages {
+    const NAME: &'static str = "Leap.commitMessages";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<MessageLog> as Param>::PASS, <Obj<MessageLog> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Give>::PASS };
+    type Params<'a> = (Obj<MessageLog>, Obj<MessageLog>, Erased, );
+    type Result = Obj<Any>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
+/// `Leap.commitSnapshotTasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO Unit`
+pub enum LeapCommitSnapshotTasks {}
+
+impl ParamAt<0> for LeapCommitSnapshotTasks { type T = Array<Any>; }
+impl ParamAt<1> for LeapCommitSnapshotTasks { type T = Array<Any>; }
+impl Signature for LeapCommitSnapshotTasks {
+    const NAME: &'static str = "Leap.commitSnapshotTasks";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Give>::PASS };
+    type Params<'a> = (Obj<Array<Any>>, Obj<Array<Any>>, Erased, );
+    type Result = Obj<Any>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
+/// `Leap.freezeExpr : Lean.Expr → Lean.Expr`
+pub enum LeapFreezeExpr {}
+
+impl ParamAt<0> for LeapFreezeExpr { type T = Expr; }
+impl Signature for LeapFreezeExpr {
+    const NAME: &'static str = "Leap.freezeExpr";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Leap.instantiateInContext : Lean.MetavarContext → Lean.Expr → Lean.Expr`
+pub enum LeapInstantiateInContext {}
+
+impl ParamAt<0> for LeapInstantiateInContext { type T = MetavarContext; }
+impl ParamAt<1> for LeapInstantiateInContext { type T = Expr; }
+impl Signature for LeapInstantiateInContext {
+    const NAME: &'static str = "Leap.instantiateInContext";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetavarContext> as Param>::PASS, <Ref<'static, Expr> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, MetavarContext>, Ref<'a, Expr>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Leap.freezeFVarId : Lean.FVarId → Lean.FVarId`
+pub enum LeapFreezeFVarId {}
+
+impl ParamAt<0> for LeapFreezeFVarId { type T = Name; }
+impl Signature for LeapFreezeFVarId {
+    const NAME: &'static str = "Leap.freezeFVarId";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS], result: <Obj<Name> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Name>, );
+    type Result = Obj<Name>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Leap.freezeMVarId : Lean.MVarId → Lean.MVarId`
+pub enum LeapFreezeMVarId {}
+
+impl ParamAt<0> for LeapFreezeMVarId { type T = Name; }
+impl Signature for LeapFreezeMVarId {
+    const NAME: &'static str = "Leap.freezeMVarId";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Name> as Param>::PASS], result: <Obj<Name> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Name>, );
+    type Result = Obj<Name>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Leap.frozenMCtx : Lean.MetavarContext → Lean.MetavarContext`
+pub enum LeapFrozenMCtx {}
+
+impl ParamAt<0> for LeapFrozenMCtx { type T = MetavarContext; }
+impl Signature for LeapFrozenMCtx {
+    const NAME: &'static str = "Leap.frozenMCtx";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetavarContext> as Param>::PASS], result: <Obj<MetavarContext> as Give>::PASS };
+    type Params<'a> = (Ref<'a, MetavarContext>, );
+    type Result = Obj<MetavarContext>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Leap.freezeLCtx : Lean.LocalContext → Lean.LocalContext`
+pub enum LeapFreezeLCtx {}
+
+impl ParamAt<0> for LeapFreezeLCtx { type T = LocalContext; }
+impl Signature for LeapFreezeLCtx {
+    const NAME: &'static str = "Leap.freezeLCtx";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, LocalContext> as Param>::PASS], result: <Obj<LocalContext> as Give>::PASS };
+    type Params<'a> = (Ref<'a, LocalContext>, );
+    type Result = Obj<LocalContext>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Leap.nativeParserFn : Nat → Lean.Parser.ParserContext → Lean.Parser.ParserState → Lean.Parser.ParserState`
+pub enum LeapNativeParserFn {}
+
+impl ParamAt<0> for LeapNativeParserFn { type T = Nat; }
+impl ParamAt<1> for LeapNativeParserFn { type T = Any; }
+impl ParamAt<2> for LeapNativeParserFn { type T = Any; }
+impl Signature for LeapNativeParserFn {
+    const NAME: &'static str = "Leap.nativeParserFn";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS], result: <Obj<Any> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Nat>, Ref<'a, Any>, Ref<'a, Any>, );
+    type Result = Obj<Any>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
+/// `Lean.getOptionDecl : Lean.Name → IO Lean.OptionDecl`
+pub enum GetOptionDecl {}
+
+impl ParamAt<0> for GetOptionDecl { type T = Name; }
+impl Signature for GetOptionDecl {
+    const NAME: &'static str = "Lean.getOptionDecl";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<Name>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Options.getBool : Lean.Options → Lean.Name → optParam Bool Bool.false → Bool`
+pub enum OptionsGetBool {}
+
+impl ParamAt<0> for OptionsGetBool { type T = Options; }
+impl ParamAt<1> for OptionsGetBool { type T = Name; }
+impl Signature for OptionsGetBool {
+    const NAME: &'static str = "Lean.Options.getBool";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Options> as Param>::PASS, <Ref<'static, Name> as Param>::PASS, <bool as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, Options>, Ref<'a, Name>, bool, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
+/// `Lean.FileMap.ofString : String → Lean.FileMap`
+pub enum FileMapOfString {}
+
+impl ParamAt<0> for FileMapOfString { type T = Str; }
+impl Signature for FileMapOfString {
+    const NAME: &'static str = "Lean.FileMap.ofString";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<FileMap> as Give>::PASS };
+    type Params<'a> = (Obj<Str>, );
+    type Result = Obj<FileMap>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
