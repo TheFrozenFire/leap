@@ -1034,26 +1034,28 @@ fn lean_records(arr: &Obj<NewRecords>) -> Vec<LeanRecord> {
 /// module's from now on, before the work's own, as Lean's environment has them before the entries the work adds. They
 /// are in a layer of their own at a new constants epoch of the caller's environment (`layers::leave_into`), which
 /// they leave with when Lean code goes back to an earlier environment; its frame's take-up finds them logged.
-pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref: O) -> lean_rt::interp::R<()> {
+pub(super) fn take_up_before_native<C: Core, S: env::EnvState>(rt: &mut Rt<MetaHost<C>>, state: Ref<'_, lean_rt::view::StRef<S>>) -> lean_rt::interp::R<()> {
     if !file_build() || !rt.host.realizing.is_empty() { return Ok(()); }
-    let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
-    if !env::engine_environment(boundary::lent(env)) { return Ok(()); }
+    let env = S::env_of(state.get_owned().borrow()).to_owned();
+    let env = env.borrow();
+    if !env::engine_environment(env) { return Ok(()); }
     let module = rt.elab().module;
     let env0 = env::environment(rt, module)?;
-    if env == env0.0 { return Ok(()); }
+    if env.same(env0.ref_handle()) { return Ok(()); }
     let mut taken = Vec::new();
-    for c in env::changed_extensions(rt, env0.ref_handle(), boundary::lent(env))? {
+    for c in env::changed_extensions(rt, env0.ref_handle(), env)? {
         if record_extension(rt, &c.0)? || KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str()) { taken.push(c); }
     }
     if taken.is_empty() { return Ok(()); }
-    let versions = env::synced_versions(rt, boundary::lent(env))?;
-    let out = new_records(rt, &env0, boundary::lent(env), &taken)?;
+    let versions = env::synced_versions(rt, env)?;
+    let out = new_records(rt, &env0, env, &taken)?;
     if out.borrow().is_empty() { return Ok(()); }
     let layer = layers::enter(rt);
     let taken_up = rt.elab().take_records(lean_records(&out));
     env::hold_logged(rt, &versions);
-    layers::leave_into(rt, layer, boundary::lent_cell(state_ref));
-    taken_up.map_err(|x| Trap(format!("meta layer: Lean code's records before native work: {x:?}")))
+    let left = layers::leave_into(rt, layer, state);
+    taken_up.map_err(|x| Trap(format!("meta layer: Lean code's records before native work: {x:?}")))?;
+    left
 }
 
 /// What a Lean command run gives (`Leap.runCommand`): `none` when its elaborator rejects the syntax, else the
@@ -4337,7 +4339,7 @@ impl<C: Core> Elab<C> {
         if made.is_empty() { return; }
         let Some(mut meta) = Meta::enter(self) else { return };
         if let Some(state) = meta.rt.host.core_state.get() {
-            env::added_constants(&mut meta.rt, made, boundary::lent_cell(state));
+            env::added_constants(&mut meta.rt, made, boundary::lent_cell(state)).expect("the running Core state takes the realization's constants");
         }
     }
 
@@ -4346,7 +4348,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn replay_realization_of(&mut self, n: crate::name::Name) {
         let Some(made) = self.realization_of(n) else { return };
         let Some(mut meta) = Meta::enter(self) else { return };
-        env::replayed_natively(&mut meta.rt, &made);
+        env::replayed_natively(&mut meta.rt, &made).expect("the running Core state takes the replayed constants");
     }
 
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
@@ -5639,7 +5641,7 @@ impl<C: Core> Elab<C> {
             return;
         }
         if let Some(state) = rt.host.core_state.get() {
-            env::added_constants(rt, &[n], boundary::lent_cell(state));
+            env::added_constants(rt, &[n], boundary::lent_cell(state)).expect("the running Core state takes the constant");
         }
     }
 

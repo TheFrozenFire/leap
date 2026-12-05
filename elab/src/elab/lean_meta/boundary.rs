@@ -636,7 +636,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     // The names Lean's implementation would have drawn during the call.
     let (mark, cs_ref, scope, outer_depth) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
     if let Some(records) = old.records {
-        super::layers::leave_into(rt, records, super::boundary::lent_cell(cs_ref))?;
+        super::layers::leave_into(rt, records, super::boundary::lent_cell::<lean::CoreState>(cs_ref))?;
     }
     rt.elab().m.replace_recursion_depth(outer_depth);
     super::messages::leave(rt, scope)?;
@@ -2165,7 +2165,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
 /// Its info trees and parser entries are the caller's.
 fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cctx: Ref<'_, lean::CommandContext>, csref: Ref<'_, StRef<lean::CommandState>>, stx: &crate::parse::stx::Stx, entry: CommandEntry) -> R<crate::meta::R<Option<crate::kernel::report::Report>>> {
     let s_ref = csref.raw();
-    super::take_up_before_native(rt, s_ref)?;
+    super::take_up_before_native(rt, lent_cell::<lean::CommandState>(s_ref))?;
     let state = csref.get_owned();
     let env = state.borrow().env().raw();
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
@@ -3326,7 +3326,7 @@ pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef
     let outer = rt.host.core_state.replace(Some(state));
     let r = f(rt);
     if let Some(records) = records {
-        super::layers::leave_into(rt, records, super::boundary::lent_cell(state))?;
+        super::layers::leave_into(rt, records, super::boundary::lent_cell::<lean::CoreState>(state))?;
     }
     rt.host.core_state.set(outer);
     super::leave_caller(rt, view);
