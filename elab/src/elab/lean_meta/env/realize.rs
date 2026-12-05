@@ -29,7 +29,7 @@ pub(super) struct Scopes {
     /// Constant lookups answered in frozen contexts (`lookup_constant`), by context, environment epoch, exporting
     /// view and name: the constant (retained) or none. A context does not change once frozen; its answers go when its
     /// slot expires.
-    lookups: FxHashMap<(usize, usize, bool, u32), Option<O>>,
+    lookups: FxHashMap<(usize, usize, bool, u32), Option<State>>,
     /// Answers of the read-only extension queries in frozen contexts (`env::kept_query`), by context, environment
     /// epoch, frozen extension versions, exporting view, query, extension, name and the query's other input: the
     /// answer, and whether it is a Lean object (retained).
@@ -154,7 +154,7 @@ pub(super) struct View {
     forwarded_prefix: Option<usize>,
     forwarded_exts: Option<State>,
     added_at: BoundConstants,
-    consts: FxHashMap<u32, (super::ConstVersion, O)>,
+    consts: FxHashMap<u32, (super::ConstVersion, State)>,
     dependency_layer: usize,
     layers_ready: bool,
     main_module: Option<ModuleId>,
@@ -191,16 +191,10 @@ impl Clone for View {
             applied: self.applied.clone(), found: self.found.clone(), checked_env: self.checked_env.clone(),
             record_layers: self.record_layers.clone(), layered_bases: self.layered_bases.clone(),
         };
-        for &(_, s) in out.consts.values() { inc(s); }
         out
     }
 }
 
-impl Drop for View {
-    fn drop(&mut self) {
-        for &(_, s) in self.consts.values() { dec(s); }
-    }
-}
 
 impl View {
     fn take(exts: &mut Exts) -> Self {
@@ -371,11 +365,7 @@ impl Scopes {
             let expired = std::mem::take(&mut *self.expired.borrow_mut());
             let any_expired = !expired.is_empty();
             for &id in &expired {
-                self.lookups.retain(|k, v| {
-                    if k.0 != id { return true; }
-                    if let Some(o) = *v { dec(o); }
-                    false
-                });
+                self.lookups.retain(|k, _| k.0 != id);
                 self.queries.retain(|k, &mut (v, object)| {
                     if k.0 != id { return true; }
                     if object { dec(v as O); }
@@ -397,13 +387,12 @@ impl Scopes {
         collected
     }
     /// The answer of a lookup `lookup_constant` made in a frozen context, if it made it (the constant borrowed).
-    pub(super) fn lookup(&self, key: (usize, usize, bool, u32)) -> Option<Option<O>> {
-        self.lookups.get(&key).copied()
+    pub(super) fn lookup(&self, key: (usize, usize, bool, u32)) -> Option<Option<State>> {
+        self.lookups.get(&key).cloned()
     }
     /// Keep a frozen context's lookup answer (`value` retained).
-    pub(super) fn keep_lookup(&mut self, key: (usize, usize, bool, u32), value: Option<O>) {
-        if let Some(o) = value { inc(o); }
-        if let Some(Some(old)) = self.lookups.insert(key, value) { dec(old); }
+    pub(super) fn keep_lookup(&mut self, key: (usize, usize, bool, u32), value: Option<State>) {
+        self.lookups.insert(key, value);
     }
     /// The answer of a query `kept_query` answered in a frozen context, if it did (an object borrowed).
     pub(super) fn query(&self, key: QueryKey) -> Option<u64> {
@@ -1109,9 +1098,9 @@ mod tests {
         for _ in 0..7 { exts.enter_constants_epoch(Name(2), exts.newest_epoch(), &[]); }
         exts.added_at.insert(10, Binding::new(Name(2), 3, None), 7);
         exts.envs.insert(1, State(bx(11)));
-        exts.consts.insert(2, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, bx(12)));
+        exts.consts.insert(2, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, State(bx(12))));
         let found = lean_rt::name::mk_name_str(bx(0), "found");
-        exts.found.insert(found);
+        exts.found.insert(crate::elab::lean_meta::boundary::lent(found));
         let checked = State(mk_string("checked environment"));
         exts.checked_env = Some(CheckedEnvironment { object: checked.clone(), scope: 0, exporting: false });
         let dependency = exts.intern_module("Dependency");
@@ -1124,8 +1113,8 @@ mod tests {
         assert!(captured.found.is_empty());
         assert!(captured.checked_env.is_none());
         assert_eq!(exts.envs[&1].0, bx(11));
-        assert_eq!(exts.consts[&2].1, bx(12));
-        assert!(exts.found.contains(found));
+        assert_eq!(exts.consts[&2].1.0, bx(12));
+        assert!(exts.found.contains(crate::elab::lean_meta::boundary::lent(found)));
         dec(found);
         assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
         assert_eq!(unsafe { ref_count(checked.0) }, 2);
@@ -1260,23 +1249,23 @@ mod tests {
             assert_eq!(rt.host.exts.realizations.next_invocation, invocation);
             dec(ext);
             let auxiliary = lean_name(&mut rt.host, auxiliary);
-            let constant = lookup_constant(rt, crate::elab::lean_meta::boundary::lent(frozen), auxiliary).unwrap().unwrap();
-            assert_eq!(unsafe { tag(constant.0) }, 0);
+            let constant = lookup_constant(rt, crate::elab::lean_meta::boundary::lent(frozen), crate::elab::lean_meta::boundary::lent(auxiliary)).unwrap().unwrap();
+            assert_eq!(constant.ref_handle().obj_tag(), 0);
             // Ours and the frozen context's kept answer, which a second lookup returns.
-            assert_eq!(unsafe { ref_count(constant.0) }, 2);
-            let again = lookup_constant(rt, crate::elab::lean_meta::boundary::lent(frozen), auxiliary).unwrap().unwrap();
+            assert_eq!(unsafe { ref_count(constant.ref_handle().raw()) }, 2);
+            let again = lookup_constant(rt, crate::elab::lean_meta::boundary::lent(frozen), crate::elab::lean_meta::boundary::lent(auxiliary)).unwrap().unwrap();
             assert_eq!(again.0, constant.0);
             drop(again);
             let map = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
-            let from_map = constants_find(rt, crate::elab::lean_meta::boundary::lent(map), auxiliary).unwrap().unwrap();
-            assert_eq!(unsafe { tag(from_map.0) }, 0);
-            assert_eq!(unsafe { ref_count(from_map.0) }, 1);
+            let from_map = constants_find(rt, crate::elab::lean_meta::boundary::lent(map), crate::elab::lean_meta::boundary::lent(auxiliary)).unwrap().unwrap();
+            assert_eq!(from_map.ref_handle().obj_tag(), 0);
+            assert_eq!(unsafe { ref_count(from_map.ref_handle().raw()) }, 1);
             drop(constant);
             drop(from_map);
             let temporary = mk_string("isolated constant cache");
             inc(temporary);
             with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
-                assert!(rt.host.exts.consts.insert(u32::MAX, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, temporary)).is_none());
+                assert!(rt.host.exts.consts.insert(u32::MAX, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, State(temporary))).is_none());
                 Ok(())
             }).unwrap();
             assert_eq!(unsafe { ref_count(temporary) }, 1);

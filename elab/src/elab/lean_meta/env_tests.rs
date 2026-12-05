@@ -253,7 +253,7 @@ fn check_attribute_declarations() {
     assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
     let current = unsafe { ctor_get(*cell_val(state), 0) };
     let name = lean_name(&mut rt.host, theorem);
-    assert_eq!(environment_contains(rt, crate::elab::lean_meta::boundary::lent(current), name, false).unwrap(), 1);
+    assert_eq!(environment_contains(rt, crate::elab::lean_meta::boundary::lent(current), crate::elab::lean_meta::boundary::lent(name), false).unwrap(), 1);
     dec(state);
     dec(decl);
     rt.host.hs.end_declaration();
@@ -321,14 +321,13 @@ fn reset_releases_auxiliary_constant_objects_and_keeps_imported_constant_version
     let imported = mk_string("imported constant");
     let mut exts = Exts::default();
     inc(local);
-    exts.consts.insert(1, (ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, local));
-    exts.imported_consts.insert((2, false), imported);
+    exts.consts.insert(1, (ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, State(local)));
+    exts.imported_consts.insert((2, false), State(imported));
     exts.forget_terms();
     assert!(exts.consts.is_empty());
     assert_eq!(unsafe { ref_count(local) }, 1);
-    assert_eq!(exts.imported_consts[&(2, false)], imported);
+    assert_eq!(exts.imported_consts[&(2, false)].0, imported);
     dec(local);
-    dec(imported);
 }
 
 #[test]
@@ -757,11 +756,11 @@ fn constants_extra_overlay_is_persistent_and_retires_on_drop() {
     let mut map2 = map1;
     map2.insert(20, std::rc::Rc::new(ExtraConst(v2, exts.retired_objects.clone())));
     let c2 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map2)).into_raw());
-    assert_eq!(extra_constant(base.ref_handle(), Name(10)), None);
-    assert_eq!(extra_constant(c1.ref_handle(), Name(10)), Some(v1));
-    assert_eq!(extra_constant(c1.ref_handle(), Name(20)), None);
-    assert_eq!(extra_constant(c2.ref_handle(), Name(10)), Some(v1));
-    assert_eq!(extra_constant(c2.ref_handle(), Name(20)), Some(v2));
+    assert_eq!(extra_constant(base.ref_handle(), Name(10)).map(|s| s.0), None);
+    assert_eq!(extra_constant(c1.ref_handle(), Name(10)).map(|s| s.0), Some(v1));
+    assert_eq!(extra_constant(c1.ref_handle(), Name(20)).map(|s| s.0), None);
+    assert_eq!(extra_constant(c2.ref_handle(), Name(10)).map(|s| s.0), Some(v1));
+    assert_eq!(extra_constant(c2.ref_handle(), Name(20)).map(|s| s.0), Some(v2));
     assert!(exts.retired_objects.borrow().is_empty());
     drop(c2);
     assert_eq!(exts.retired_objects.borrow().as_slice(), &[v2]);

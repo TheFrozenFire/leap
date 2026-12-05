@@ -145,12 +145,9 @@ fn materialize<C: Core>(rt: &mut Rt<H<C>>, view: &View) -> R<O> {
     };
     let mut items = Vec::with_capacity(entries.len() - done);
     for (n, branch) in &entries[done..] {
-        let info = async_constant(rt, view.consts, *n, view.public).expect("a constant of the collection");
-        inc(info);
+        let info = async_constant(rt, view.consts, *n, view.public).expect("a constant of the collection").into_object();
         let branch: Vec<O> = branch.iter().map(|&b| {
-            let o = async_constant(rt, view.consts, b, view.public).expect("a constant of the branch");
-            inc(o);
-            o
+            async_constant(rt, view.consts, b, view.public).expect("a constant of the branch").into_object()
         }).collect();
         items.push(mk(0, &[info, lean_rt::prims::array::mk_array(&branch)], 0));
     }
@@ -170,7 +167,7 @@ fn key<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> (Name, Option<usize>) {
 }
 
 /// The constant `n` (borrowed) as an environment with constants `consts` at the given level sees it.
-fn async_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool) -> Option<O> {
+fn async_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool) -> Option<State> {
     if kernel_only_binding(rt, crate::elab::lean_meta::boundary::lent(consts), n) { return None; }
     if let Some(value) = retired_constant(rt, crate::elab::lean_meta::boundary::lent(consts), n, public) { return value; }
     if rt.host.exts.hidden_at(crate::elab::lean_meta::boundary::lent(consts), n) { return None; }

@@ -75,14 +75,14 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
         }
         Ok(bx(0) as u64)
     };
-    let imported = kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, crate::elab::lean_meta::boundary::lent(ext), name, 0, 0, true, |rt| imported_entry(rt).map(Some), imported_entry)?;
+    let imported = kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, crate::elab::lean_meta::boundary::lent(ext), crate::elab::lean_meta::boundary::lent(name), 0, 0, true, |rt| imported_entry(rt).map(Some), imported_entry)?;
     if !is_scalar(imported as O) { return Ok(imported); }
 
     let mode = unsafe { ctor_get(env_ext, 2) };
     if !is_scalar(mode) { return realize::with_environment(rt, crate::elab::lean_meta::boundary::lent(env), |rt| rt.fallback(original)); }
     let sync = unbx(mode) == 0;
     let checked = if sync { exts_version(checked_exts(rt, crate::elab::lean_meta::boundary::lent(env))?.borrow())? } else { 0 };
-    kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, crate::elab::lean_meta::boundary::lent(ext), name, 1, checked, true, |_| Ok(None), |rt| {
+    kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, crate::elab::lean_meta::boundary::lent(ext), crate::elab::lean_meta::boundary::lent(name), 1, checked, true, |_| Ok(None), |rt| {
         let version = if sync { checked } else { exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env))?)? };
         if !may_have_local_ext_state(rt, crate::elab::lean_meta::boundary::lent(env_ext), version)? {
             return Ok(bx(0) as u64);

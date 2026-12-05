@@ -1606,6 +1606,18 @@ impl<'a> Ref<'a> {
         // SAFETY: an external object's kind and data words.
         self.is_external().then(|| unsafe { (external_kind(self.0), external_data(self.0)) })
     }
+    /// Field `i` an `EXTERNAL_FIELDS` external object records (`set_external_field`): `None` for another object or a
+    /// field it has not recorded.
+    #[inline(always)]
+    pub fn external_field(self, i: usize) -> Option<Ref<'a>> {
+        if !self.is_external() || i >= crate::native::EXTERNAL_FIELD_COUNT { return None; }
+        // SAFETY: an external's header, and an `EXTERNAL_FIELDS` one's recorded field slots, which hold objects it keeps.
+        unsafe {
+            if (*self.0).other != crate::native::EXTERNAL_FIELDS { return None; }
+            let v = *((self.0 as *const u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *const O);
+            (!v.is_null()).then_some(Ref(v, std::marker::PhantomData))
+        }
+    }
     /// The result of a task, `None` while it is pending: a completed task keeps its result as long as it lives.
     #[inline(always)]
     #[track_caller]

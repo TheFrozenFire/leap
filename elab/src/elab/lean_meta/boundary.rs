@@ -1061,7 +1061,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
     let declared = match e.view(rt)? {
         ExprView::Const(v) => {
             let name = v.decl_name(rt)?;
-            let bound = { let core = m.csref.get_owned(); super::env::has_current_type_binding(rt, core.borrow().env(), name.raw()) };
+            let bound = { let core = m.csref.get_owned(); super::env::has_current_type_binding(rt, core.borrow().env(), name.erase()) };
             if !bound {
                 let levels = v.us(rt)?;
                 return infer_const_type_of(rt, name, levels, m);
@@ -1105,7 +1105,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
 /// many as its parameters (`getConstVal`, `throwIncorrectNumberOfLevels`).
 fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us: Ref<'_, List<lean::Level>>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     // The state is read, not held: `coreTypeInst` writes its cache, which would copy it whole while a copy is alive.
-    let found = { let core = m.csref.get_owned(); super::env::find_const_val_in(rt, core.borrow().env(), name.raw())? };
+    let found = { let core = m.csref.get_owned(); super::env::find_const_val_in(rt, core.borrow().env(), name.erase())?.into_raw() };
     // SAFETY: `find_const_val_in` gives an `Option ConstantVal`, owned.
     let found: Obj<Opt<lean::ConstantVal>> = unsafe { Obj::from_raw(found).cast() };
     let Some(cv) = found.borrow().get() else {

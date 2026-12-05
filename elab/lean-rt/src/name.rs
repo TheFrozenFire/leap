@@ -299,8 +299,9 @@ impl PartialEq for NameKey {
 }
 impl Eq for NameKey {}
 impl NameKey {
-    /// The key of the name `n`, its lifetime erased: whoever keeps the key (a map's owner) keeps `n` alive.
-    pub fn of(n: Ref<'_, Name>) -> NameKey {
+    /// The key of the name `n` (at its view's type or erased), its lifetime erased: whoever keeps the key (a map's
+    /// owner) keeps `n` alive.
+    pub fn of<T>(n: Ref<'_, T>) -> NameKey {
         NameKey(n.raw())
     }
 }
