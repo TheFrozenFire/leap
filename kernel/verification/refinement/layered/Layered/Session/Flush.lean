@@ -1,10 +1,11 @@
 import Layered.Session.Transactions
+import Layered.Session.Import
 import Layered.Check.FlushFrames
 
 /-!
 # The physical core across a flush
 
-A flush settles the pending batch, dispatches the queued jobs and settles them again. Settling and dispatching retire, freeze and fork the term arenas without changing a cell, check against a snapshot of the environment that is retired with the batch, and write only the terms, the environment's snapshot leases, the queues, the store pool and the poison bit: the views, the root flag and the fingerprint caches are untouched. The verdict's diagnostic is then imported into the settled terms.
+A flush settles the pending batch, dispatches the queued jobs and settles them again. Settling and dispatching retire, freeze and fork the term arenas without changing a cell, check against a snapshot of the environment that is retired with the batch, and write only the terms, the environment's snapshot leases, the queues, the store pool and the poison bit: the views, the root flag and the fingerprint caches are untouched. The verdict's diagnostic is then imported into the settled terms, which keeps the core as well.
 -/
 
 set_option autoImplicit false
@@ -477,30 +478,49 @@ theorem finish_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
   exact ⟨by change self1.env = _; rw [heq], by change self1.views = _; rw [heq], by change self1.root = _; rw [heq],
     by change self1.fingerprints = _; rw [heq]⟩
 
-/-- The core after a `finish` whose verdict is `Ok`. -/
-theorem InputCore.finish_ok (hArc : ArcGetMutLaw)
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    {a out : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
-    (h : parse.Input.finish a = Result.ok (.Ok (), out)) : InputCore out rows k := by
+/-- The core after every returned `finish`, given the two equations of the settlement's `map_err` specialization: an `Ok` verdict keeps the terms, an `Err` verdict imports its diagnostic. -/
+theorem InputCore.finish (hArc : ArcGetMutLaw)
+    (hOk : ∀ (x : Unit) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
+    (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    {a out : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
+    (h : parse.Input.finish a = Result.ok (r, out)) : InputCore out rows k := by
   obtain ⟨mid, verdict, hf, -, hme, he, hv, hr, hfp⟩ :=
     finish_pre hArc hc.store hc.levels hc.inst hc.keys.tables.flush h
-  exact (hc.settle hf).congr he (hMapErrOk _ _ _ hme).2 hv hr hfp
+  have hm := hc.settle hf
+  cases verdict with
+  | Ok x =>
+    rw [hOk] at hme
+    exact hm.congr he (Prod.mk.inj (Result.ok_injective hme)).2.symm hv hr hfp
+  | Err e =>
+    rw [hErr] at hme
+    obtain ⟨⟨e', t'⟩, himp, hme⟩ := bind_eq_ok hme
+    have ht : out.t = t' := (Prod.mk.inj (Result.ok_injective hme)).2.symm
+    exact (hm.importDiag hArc himp).1.congr he ht hv hr hfp
 
-/-- The core after a `submit` whose verdict is `Ok`. -/
-theorem InputCore.submit_ok (hArc : ArcGetMutLaw)
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    {a out : parse.Input} {sb : Usize} {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
-    (h : parse.Input.submit a sb = Result.ok (.Ok (), out)) : InputCore out rows k := by
+/-- The core after every returned `submit`. -/
+theorem InputCore.submit (hArc : ArcGetMutLaw)
+    (hOk : ∀ (x : Unit) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
+    (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    {a out : parse.Input} {sb : Usize} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
+    (h : parse.Input.submit a sb = Result.ok (r, out)) : InputCore out rows k := by
   unfold parse.Input.submit at h
-  obtain ⟨⟨r, self1⟩, hfin, h⟩ := bind_eq_ok h
-  cases r with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨⟨r0, self1⟩, hfin, h⟩ := bind_eq_ok h
+  have h1 := hc.finish hArc hOk hErr hfin
+  cases r0 with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact h1
   | Ok _ =>
-    have h1 := hc.finish_ok hArc hMapErrOk hfin
     obtain ⟨b, _, h⟩ := bind_eq_ok h
     split at h
     · cases (Prod.mk.inj (Result.ok_injective h)).2
@@ -513,14 +533,50 @@ theorem InputCore.submit_ok (hArc : ArcGetMutLaw)
       exact ((h1.congr (inp' := { self1 with transaction_failed := true }) rfl rfl rfl rfl rfl).settle hf).congr
         rfl rfl rfl rfl rfl
 
-/-- The core after a flush whose verdict is `Ok`. -/
-theorem InputCore.flush_ok (hArc : ArcGetMutLaw)
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    {a out : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
-    (h : parse.Input.flush a = Result.ok (.Ok (), out)) : InputCore out rows k := by
-  obtain ⟨-, sb, -, mid, hsub, hfin⟩ := flush_success_binds h
-  exact (hc.submit_ok hArc hMapErrOk hsub).finish_ok hArc hMapErrOk hfin
+/-- The core after every returned flush. -/
+theorem InputCore.flush (hArc : ArcGetMutLaw)
+    (hOk : ∀ (x : Unit) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
+    (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    {a out : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
+    (h : parse.Input.flush a = Result.ok (r, out)) : InputCore out rows k := by
+  unfold parse.Input.flush at h
+  obtain ⟨rdy, _, h⟩ := bind_eq_ok h
+  cases rdy with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact hc
+  | Ok _ =>
+    obtain ⟨sb, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r1, self1⟩, hsub, h⟩ := bind_eq_ok h
+    have h1 := hc.submit hArc hOk hErr hsub
+    obtain ⟨⟨r2, c⟩, hthen, h⟩ := bind_eq_ok h
+    have h2 : InputCore c rows k := by
+      unfold core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure at hthen
+      obtain ⟨⟨r3, b, back⟩, hm, hthen⟩ := bind_eq_ok hthen
+      have hback : back = c := by
+        cases b <;> exact (Prod.mk.inj (Result.ok_injective hthen)).2
+      subst hback
+      split at hm
+      · obtain ⟨⟨r4, c4⟩, hcall, hm⟩ := bind_eq_ok hm
+        cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
+        unfold parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hcall
+        obtain ⟨⟨r5, i5⟩, hfin, hcall⟩ := bind_eq_ok hcall
+        cases (Prod.mk.inj (Result.ok_injective hcall)).2
+        exact h1.finish hArc hOk hErr hfin
+      · cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
+        exact h1
+    obtain ⟨result, _, h⟩ := bind_eq_ok h
+    unfold parse.transaction.Input.transaction_result at h
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    split at h
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact h2.congr rfl rfl rfl rfl rfl
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact h2
 
 end Layered.Session
