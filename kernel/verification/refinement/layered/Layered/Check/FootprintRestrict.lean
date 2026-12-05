@@ -2304,222 +2304,6 @@ private theorem reservedBuiltins_old_only_mask {S₁ S₂ : RawState} {Keep : Oc
   · simp only [maskWorld, hDropEq, ite_eq_right hsd] at hd2 ⊢
     exact reservedBuiltins_old_only hMono sp hNotNew n d hg2 hd2 hs
 
-private theorem denoteCoord_map_env_inv {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁}
-    {pre₀ : punitEnv.as ⟶ E₀.as} {pre₁ : punitEnv.as ⟶ E₁.as}
-    {B₀ : BindingTable E₀ pre₀} {B₁ : BindingTable E₁ pre₁}
-    (stepPre : E₀.as ⟶ E₁.as) (hext : BindingTableExtends B₀ B₁ stepPre)
-    (hdecInj : ∀ {ι : IndSig} (η : Head ζ₀ (.inductive ι)) (dec₁ : IndBlockDecor E₁ (η.map stepPre.sigs)),
-      B₁.indDecor (η.map stepPre.sigs) = some dec₁ →
-      ∃ dec₀ : IndBlockDecor E₀ η, B₀.indDecor η = some dec₀ ∧ dec₁ = dec₀.map stepPre)
-    {ℓ : Nat} {rc₀ : RoleCoord (ζ := ζ₀)} {us : List (Level ℓ)} {t₁ : Expr ζ₁ ℓ 0}
-    (h : denoteCoord E₁ B₁ (rc₀.map stepPre.sigs) us = some t₁) :
-    ∃ t₀ : Expr ζ₀ ℓ 0, denoteCoord E₀ B₀ rc₀ us = some t₀ ∧ t₁ = t₀.map stepPre.sigs := by
-  have hFinish : ∀ {t₀ : Expr ζ₀ ℓ 0}, denoteCoord E₀ B₀ rc₀ us = some t₀ →
-      ∃ t₀' : Expr ζ₀ ℓ 0, denoteCoord E₀ B₀ rc₀ us = some t₀' ∧ t₁ = t₀'.map stepPre.sigs := by
-    intro t₀ ht₀
-    have h1 := denoteCoord_map_env hext ht₀
-    rw [h1] at h; cases h
-    exact ⟨t₀, ht₀, rfl⟩
-  cases rc₀ with
-  | const k nl η =>
-    simp only [denoteCoord, RoleCoord.map, Option.map_eq_some_iff] at h
-    obtain ⟨ls, hls, _⟩ := h
-    exact hFinish (t₀ := .const η ls) (by simp [denoteCoord, hls])
-  | ind η s =>
-    simp only [denoteCoord, RoleCoord.map, Option.map_eq_some_iff] at h
-    obtain ⟨ls, hls, _⟩ := h
-    exact hFinish (t₀ := (indHeadSpec E₀ η s ls).term) (by simp [denoteCoord, hls])
-  | ctor η s c =>
-    simp only [denoteCoord, RoleCoord.map, Bind.bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨dec₁, hdec₁, ls, hls, _⟩ := h
-    obtain ⟨dec₀, hdec₀, _⟩ := hdecInj η dec₁ hdec₁
-    exact hFinish (t₀ := (ctorHeadSpec E₀ η s c ls (dec₀.ctorPerm (.inl s) c) (dec₀.srcFields (.inl s) c){ls}).term)
-      (by simp [denoteCoord, hdec₀, hls])
-  | recr η s =>
-    simp only [denoteCoord, RoleCoord.map, Bind.bind, Option.bind_eq_some_iff] at h
-    obtain ⟨dec₁, hdec₁, hrest⟩ := h
-    obtain ⟨dec₀, hdec₀, rfl⟩ := hdecInj η dec₁ hdec₁
-    change (if dec₀.onlyProp = true then _ else _) = _ at hrest
-    split at hrest
-    · next hop =>
-      simp only [Option.bind_eq_some_iff] at hrest
-      obtain ⟨ls, hls, _⟩ := hrest
-      exact hFinish (t₀ := (recrHeadSpecWithPerm E₀ η s ls .zero dec₀).term)
-        (by simp [denoteCoord, hdec₀, hop, hls])
-    · next hop =>
-      cases us with
-      | nil => cases hrest
-      | cons l rest =>
-        simp only [Option.bind_eq_some_iff] at hrest
-        obtain ⟨ls, hls, _⟩ := hrest
-        exact hFinish (t₀ := (recrHeadSpecWithPerm E₀ η s ls l dec₀).term)
-          (by simp [denoteCoord, hdec₀, hop, hls])
-  | quotTy η =>
-    simp only [denoteCoord, RoleCoord.map, Option.map_eq_some_iff] at h
-    obtain ⟨H, hH, _⟩ := h
-    cases us with
-    | nil => cases hH
-    | cons u rest =>
-      cases rest with
-      | cons _ _ => cases hH
-      | nil =>
-        obtain ⟨H₀, hH₀⟩ : ∃ H₀, quotHeadSpec E₀ η .type (List.cons u List.nil) = some H₀ := ⟨_, rfl⟩
-        exact hFinish (t₀ := H₀.term) (by simp [denoteCoord, hH₀])
-  | quotMk η =>
-    simp only [denoteCoord, RoleCoord.map, Option.map_eq_some_iff] at h
-    obtain ⟨H, hH, _⟩ := h
-    cases us with
-    | nil => cases hH
-    | cons u rest =>
-      cases rest with
-      | cons _ _ => cases hH
-      | nil =>
-        obtain ⟨H₀, hH₀⟩ : ∃ H₀, quotHeadSpec E₀ η .mk (List.cons u List.nil) = some H₀ := ⟨_, rfl⟩
-        exact hFinish (t₀ := H₀.term) (by simp [denoteCoord, hH₀])
-  | quotLift η =>
-    simp only [denoteCoord, RoleCoord.map, Option.map_eq_some_iff] at h
-    obtain ⟨H, hH, _⟩ := h
-    cases us with
-    | nil => cases hH
-    | cons u rest =>
-      cases rest with
-      | nil => cases hH
-      | cons v rest2 =>
-        cases rest2 with
-        | cons _ _ => cases hH
-        | nil =>
-          obtain ⟨H₀, hH₀⟩ : ∃ H₀, quotHeadSpec E₀ η .lift (List.cons u (List.cons v List.nil)) = some H₀ := ⟨_, rfl⟩
-          exact hFinish (t₀ := H₀.term) (by simp [denoteCoord, hH₀])
-  | quotInd η =>
-    simp only [denoteCoord, RoleCoord.map, Option.map_eq_some_iff] at h
-    obtain ⟨H, hH, _⟩ := h
-    cases us with
-    | nil => cases hH
-    | cons u rest =>
-      cases rest with
-      | cons _ _ => cases hH
-      | nil =>
-        obtain ⟨H₀, hH₀⟩ : ∃ H₀, quotHeadSpec E₀ η .ind (List.cons u List.nil) = some H₀ := ⟨_, rfl⟩
-        exact hFinish (t₀ := H₀.term) (by simp [denoteCoord, hH₀])
-
-private theorem litC_stringOfList_old {ζ : Sigs} {sig : Sig} {E : Env ζ}
-    {pre : punitEnv.as ⟶ E.as} (B : BindingTable E pre) (e : Entry ζ sig)
-    (g₀ g₁ : GenContextC) (W₀ W₁ : World)
-    (nNew : U32) (occNew : Occurrence) (rcNew : RoleCoord (ζ := ζ.snoc sig))
-    (hrcIdx : rcNew.entryIndex = ζ.length) (hFreshOcc : B.coord occNew = none)
-    (hFreshRes : B.resolve nNew = none)
-    (hFreshOccRes : ∀ m, B.resolve m ≠ some occNew)
-    (hSupEq : B.support = supportOf g₀ W₀ B.resolve)
-    (hNotStr : g₁.resolve `String.ofList ≠ some nNew)
-    (hWBack : ∀ n d, W₁.decl n = some d → n ≠ nNew → W₀.decl n = some d)
-    (hgMono : ∀ sp n, g₀.resolve sp = some n → g₁.resolve sp = some n)
-    (hgNewNone : ∀ sp n, g₁.resolve sp = some n → g₀.resolve sp = none → W₀.decl n = none)
-    (hWMono : ∀ n d, W₀.decl n = some d → W₁.decl n = some d) :
-    let B₁ := extendBindingSnocSingle B e g₁ W₁ nNew occNew rcNew hrcIdx
-    ∀ ofL : Expr (ζ.snoc sig) 0 0,
-      litC (E.snoc e) B₁ `String.ofList List.nil = some ofL →
-      ∃ ofL₀ : Expr ζ 0 0, litC E B `String.ofList List.nil = some ofL₀ ∧
-        ofL = ofL₀.map (.step .refl) := by
-  intro B₁ ofL hofL
-  simp only [litC, Bind.bind, Option.bind_eq_some_iff] at hofL
-  obtain ⟨rc₁, ⟨occ, hsup, hco⟩, hden⟩ := hofL
-  change supportOf g₁ W₁ (fun n => if n = nNew then some occNew else B.resolve n) `String.ofList =
-    some occ at hsup
-  cases hg1 : g₁.resolve `String.ofList with
-  | none => simp [supportOf, hg1] at hsup
-  | some n =>
-    have hne : n ≠ nNew := fun h => hNotStr (h ▸ hg1)
-    cases hd1 : W₁.decl n with
-    | none => simp [supportOf, hg1, hd1] at hsup
-    | some d =>
-      simp only [supportOf, hg1, hd1] at hsup
-      by_cases hs : d.unsafe_ = false ∧ d.partial_ = false
-      · simp only [ite_eq_left hs, ite_eq_right hne] at hsup
-        have hd0 : W₀.decl n = some d := hWBack n d hd1 hne
-        have hg0 : g₀.resolve `String.ofList = some n := by
-          cases hg : g₀.resolve `String.ofList with
-          | none =>
-            have hnone := hgNewNone `String.ofList n hg1 hg
-            rw [hnone] at hd0; cases hd0
-          | some m =>
-            have hm := hgMono `String.ofList m hg
-            rw [hg1] at hm; cases hm; rfl
-        have hsup0 : B.support `String.ofList = some occ := by
-          rw [hSupEq]; simp [supportOf, hg0, hd0, hs, hsup]
-        have hneOcc : occ ≠ occNew := fun h => hFreshOccRes n (h ▸ hsup)
-        change (if occ = occNew then some rcNew else (B.coord occ).map (RoleCoord.map (.step .refl))) =
-          some rc₁ at hco
-        simp only [ite_eq_right hneOcc, Option.map_eq_some_iff] at hco
-        obtain ⟨rc₀, hco₀, rfl⟩ := hco
-        have hext := bindingTableExtends_snocSingle B e g₀ g₁ W₀ W₁ nNew occNew rcNew
-          hrcIdx hFreshOcc hFreshRes hSupEq hgMono hWMono
-        have hdecInj : ∀ {ι : IndSig} (η : Head ζ (.inductive ι))
-            (dec₁ : IndBlockDecor (E.snoc e) (η.map (.step .refl))),
-            B₁.indDecor (η.map (.step .refl)) = some dec₁ →
-            ∃ dec₀ : IndBlockDecor E η, B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl) := by
-          intro ι η dec₁ h
-          change (B.indDecor η).map (IndBlockDecor.map (E₁ := E) (E₂ := E.snoc e) (.step .refl)) =
-            some dec₁ at h
-          cases h0 : B.indDecor η with
-          | none => rw [h0] at h; cases h
-          | some dec₀ => rw [h0] at h; cases h; exact ⟨dec₀, rfl, rfl⟩
-        obtain ⟨ofL₀, hden₀, rfl⟩ := denoteCoord_map_env_inv (.step .refl) hext hdecInj hden
-        exact ⟨ofL₀, by simp [litC, hsup0, hco₀, hden₀], rfl⟩
-      · simp only [ite_eq_right hs] at hsup; cases hsup
-
-private theorem litC_stringOfList_old_roleOnly {ζ : Sigs} {E : Env ζ}
-    {pre : punitEnv.as ⟶ E.as} (B : BindingTable E pre)
-    (g₀ g₁ : GenContextC) (W₀ W₁ : World)
-    (nNew : U32) (occNew : Occurrence) (rcNew : RoleCoord (ζ := ζ))
-    (hFreshRc : ∀ o, B.coord o ≠ some rcNew)
-    (hSeedPriv : rcNew.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map pre.sigs).position)
-    (hFreshOccRes : ∀ m, B.resolve m ≠ some occNew)
-    (hSupEq : B.support = supportOf g₀ W₀ B.resolve)
-    (hNotStr : g₁.resolve `String.ofList ≠ some nNew)
-    (hWBack : ∀ n d, W₁.decl n = some d → n ≠ nNew → W₀.decl n = some d)
-    (hgMono : ∀ sp n, g₀.resolve sp = some n → g₁.resolve sp = some n)
-    (hgNewNone : ∀ sp n, g₁.resolve sp = some n → g₀.resolve sp = none → W₀.decl n = none) :
-    let B₁ := extendBindingRoleOnly B g₁ W₁ nNew occNew rcNew hFreshRc hSeedPriv
-    ∀ ofL : Expr ζ 0 0,
-      litC E B₁ `String.ofList List.nil = some ofL →
-      ∃ ofL₀ : Expr ζ 0 0, litC E B `String.ofList List.nil = some ofL₀ ∧
-        ofL = ofL₀.map .refl := by
-  intro B₁ ofL hofL
-  simp only [litC, Bind.bind, Option.bind_eq_some_iff] at hofL
-  obtain ⟨rc₁, ⟨occ, hsup, hco⟩, hden⟩ := hofL
-  change supportOf g₁ W₁ (fun n => if n = nNew then some occNew else B.resolve n) `String.ofList =
-    some occ at hsup
-  cases hg1 : g₁.resolve `String.ofList with
-  | none => simp [supportOf, hg1] at hsup
-  | some n =>
-    have hne : n ≠ nNew := fun h => hNotStr (h ▸ hg1)
-    cases hd1 : W₁.decl n with
-    | none => simp [supportOf, hg1, hd1] at hsup
-    | some d =>
-      simp only [supportOf, hg1, hd1] at hsup
-      by_cases hs : d.unsafe_ = false ∧ d.partial_ = false
-      · simp only [ite_eq_left hs, ite_eq_right hne] at hsup
-        have hd0 : W₀.decl n = some d := hWBack n d hd1 hne
-        have hg0 : g₀.resolve `String.ofList = some n := by
-          cases hg : g₀.resolve `String.ofList with
-          | none =>
-            have hnone := hgNewNone `String.ofList n hg1 hg
-            rw [hnone] at hd0; cases hd0
-          | some m =>
-            have hm := hgMono `String.ofList m hg
-            rw [hg1] at hm; cases hm; rfl
-        have hsup0 : B.support `String.ofList = some occ := by
-          rw [hSupEq]; simp [supportOf, hg0, hd0, hs, hsup]
-        have hneOcc : occ ≠ occNew := fun h => hFreshOccRes n (h ▸ hsup)
-        change (if occ = occNew then some rcNew else B.coord occ) = some rc₁ at hco
-        simp only [ite_eq_right hneOcc] at hco
-        have hden₀ : denoteCoord E B rc₁ List.nil = some ofL := by
-          simpa [B₁, extendBindingRoleOnly, denoteCoord] using hden
-        exact ⟨ofL, by simp [litC, hsup0, hco, hden₀],
-          ((Expr.functor 0 0).map_id_apply ζ ofL).symm⟩
-      · simp only [ite_eq_right hs] at hsup; cases hsup
-
 /-- Closed-declaration `Derives` → Metalean typing helper (wrapping `declCertificate_metalean_sound`
 directly on `NoLocals Δ` without needing `ScopeFrame`). -/
 private theorem closedDerives_metalean_sound {W : World} {g : GenContextC}
@@ -3466,90 +3250,6 @@ theorem exprDenotes_const_nil_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as �
     rw [hUs] at hus; cases hus
     exact ⟨_, _, _, hres, hco, hden, rfl⟩
   | _ => simp_all
-
-/-- Pure syntactic derivation of the `String.ofList : A → String` reserved-builtin obligation in
-any logical world `L₀` (full or masked) where `dNew.ty` denotes `ty₀`. -/
-private theorem strOfList_of_syntax {S₁ S₂ : RawState}
-    {W₁_cur W₂_cur : World} {L₀ : LogicalWorld}
-    {nNew : U32} {dNew : DeclInfo} {occNew : Occurrence}
-    {hndNew : dNew.params.Nodup} {hSafe : dNew.Safe}
-    {ty₀ v₀ : Expr L₀.ζ dNew.params.length 0} {lu : Level dNew.params.length}
-    (hL₀ : WorldAgreesC W₁_cur S₁.g (fun _ => True) L₀)
-    (hLnd : L₀.nodes = S₁.nodes)
-    (hSupEq : L₀.B.support = supportOf S₁.g W₁_cur L₀.B.resolve)
-    (hDeclNew : W₂_cur.decl nNew = some dNew)
-    (hWMono : ∀ n d, W₁_cur.decl n = some d → W₂_cur.decl n = some d)
-    (hFreshRes : L₀.B.resolve nNew = none)
-    (hFreshOcc : L₀.B.coord occNew = none)
-    (hMono : RawStepMono S₁ S₂ (· = nNew))
-    (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀)
-    (htyTy : L₀.E[.nil] ⊢ ty₀ : .sort lu)
-    (hvTy : L₀.E[.nil] ⊢ v₀ : ty₀)
-    (hStr : S₂.g.resolve `String.ofList = some nNew →
-      ∃ (nStr : U32) (dStr : DeclInfo) (dom cod : U32) (us : expr_ast.universe_args.UniverseArgs),
-        S₁.W.decl nStr = some dStr ∧ dStr.Safe ∧ dStr.params = List.nil ∧ dNew.params = List.nil ∧
-        S₂.g.resolve `String = some nStr ∧
-        S₁.nodes dNew.ty.val = some (.Pi dom cod) ∧
-        S₁.nodes cod.val = some (.Const nStr us) ∧
-        UniverseArgs.toList us = List.nil) :
-    S₂.g.resolve `String.ofList = some nNew →
-    let E₁ := L₀.E.snoc (.def ty₀ v₀)
-    let B₁ := extendBindingSnocSingle L₀.B (.def ty₀ v₀) S₂.g W₂_cur nNew occNew
-      (.const .def dNew.params.length .here) rfl
-    ∀ ofL : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0,
-      litC E₁ B₁ `String.ofList List.nil = some ofL →
-      ∃ strT A : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0,
-        litC E₁ B₁ `String List.nil = some strT ∧ (E₁[.nil] ⊢ ofL : .forallE A strT.wk) := by
-  intro hgStr
-  obtain ⟨nStr, dStr, dom, cod, us, _, _, _, hParams, hgString, hPi, hConst, hUs⟩ := hStr hgStr
-  generalize hps : dNew.params = ps at hndNew ty₀ v₀ lu htyD htyTy hvTy hParams
-  subst hParams
-  dsimp only [List.length_nil] at ty₀ v₀ lu htyD htyTy hvTy ⊢
-  let E₁ := L₀.E.snoc (.def ty₀ v₀)
-  let B₁ := extendBindingSnocSingle L₀.B (.def ty₀ v₀) S₂.g W₂_cur nNew occNew (.const .def 0 .here) rfl
-  intro ofL hofL
-  have hext := bindingTableExtends_snocSingle L₀.B (.def ty₀ v₀) S₁.g S₂.g W₁_cur W₂_cur
-    nNew occNew (.const .def 0 .here) rfl hFreshOcc hFreshRes hSupEq
-    hMono.2.2.2.2.2.2.2.2.2.1 hWMono
-  have hSupOfL : B₁.support `String.ofList = some occNew := by
-    change supportOf S₂.g W₂_cur (fun n => if n = nNew then some occNew else L₀.B.resolve n) `String.ofList = some occNew
-    simp [supportOf, hgStr, hDeclNew, hSafe.1, hSafe.2]
-  have hCoOfL : B₁.coord occNew = some (.const .def 0 .here) := by
-    change (if occNew = occNew then _ else _) = _; simp
-  have hOfLEq : ofL = .const .here Fin.elim0 := by
-    change litC E₁ B₁ `String.ofList List.nil = some ofL at hofL
-    simp only [litC, Bind.bind, hSupOfL, hCoOfL, Option.bind_some, denoteCoord, Option.map_eq_some_iff] at hofL
-    obtain ⟨ls, _, rfl⟩ := hofL
-    congr 1; funext v; exact v.elim0
-  subst hOfLEq
-  obtain ⟨A₀, B₀, rfl, _, hCod⟩ := exprDenotes_pi_inv (hLnd ▸ hPi) htyD
-  obtain ⟨occStr, rcStr, tStr₀, hResStr, hCoStr, hDenStr, rfl⟩ := exprDenotes_const_nil_inv (hLnd ▸ hConst) hUs hCod
-  obtain ⟨dStr₁, hdStr₁, hStrSafe⟩ := hL₀.resolveSafe nStr occStr hResStr
-  have hdStr₂ := hWMono nStr dStr₁ hdStr₁
-  have hResStr₁ : B₁.resolve nStr = some occStr := hext.resolve_mono nStr occStr hResStr
-  have hCoStr₁ : B₁.coord occStr = some (rcStr.map (.step .refl)) := hext.coord_mono occStr rcStr hCoStr
-  have hDenStr₁ : denoteCoord E₁ B₁ (rcStr.map (.step .refl)) List.nil = some (Expr.map (.step .refl) tStr₀) :=
-    denoteCoord_map_env hext hDenStr
-  have hSupStr₁ : B₁.support `String = some occStr := by
-    change supportOf S₂.g W₂_cur B₁.resolve `String = some occStr
-    simp [supportOf, hgString, hdStr₂, hStrSafe.1, hStrSafe.2, hResStr₁]
-  have hLitStr : litC E₁ B₁ `String List.nil = some (Expr.map (.step .refl) tStr₀) := by
-    simp only [litC, Bind.bind, hSupStr₁, hCoStr₁, Option.bind_some]
-    exact hDenStr₁
-  refine ⟨Expr.map (.step .refl) tStr₀, Expr.map (.step .refl) A₀, hLitStr, ?_⟩
-  have hEqFin : (Fin.elim0 : Param 0 → Level 0) = Level.param := funext fun i => i.elim0
-  have hConstTy : E₁[.nil] ⊢ (.const .here Fin.elim0 : Expr _ 0 0) :
-      Expr.wkClosed (((E₁.get (.here : Head _ (.const .def 0))).constType){Fin.elim0}) :=
-    DefeqR.constDF (K := .all) (Γ := .nil) (η := .here) (ls := Fin.elim0) (l := lu) (by
-      change E₁[.nil] ⊢ ((Expr.map (.step .refl) (.forallE A₀ tStr₀.wk)){Fin.elim0}) : .sort lu
-      rw [hEqFin, Expr.instL_param]
-      exact htyTy.map (.step .refl))
-  have hInstId : Expr.wkClosed (((E₁.get (.here : Head _ (.const .def 0))).constType){(Fin.elim0 : Param 0 → Level 0)}) =
-      .forallE (Expr.map (.step .refl) A₀) (Expr.map (.step .refl) tStr₀).wk := by
-    change (Expr.map (.step .refl) (.forallE A₀ tStr₀.wk)){Fin.elim0} = _
-    rw [hEqFin, Expr.instL_param]
-    simp only [Expr.map, Expr.map_wk]
-  rwa [hInstId] at hConstTy
 
 private theorem nativeResult_lift_from_mask {W : World} {S_drop : U32 → Bool}
     {op : nbe.NatOp} {x y : Nat} {r : CVal}
@@ -4685,12 +4385,7 @@ private theorem agrees_snocAxiom_world {S₁ S₂ : RawState}
     ⟨fun n d hg hd hs => hResOldSp `Nat n d hg hd hs hNotRes.1,
      fun n d hg hd hs => hResOldSp `Nat.zero n d hg hd hs hNotRes.2.1,
      fun n d hg hd hs => hResOldSp `Nat.succ n d hg hd hs hNotRes.2.2.1,
-     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2.1,
-     fun ofL hofL => .inl (litC_stringOfList_old L₀.B (.axiom ty₀) S₁.g S₂.g W₁_cur W₂_cur
-       nNew occNew (.const .axiom dNew.params.length .here) rfl hFreshOcc hFreshRes hFreshOccRes
-       hSupEq hNotRes.2.2.2.2 hWBack hMono.2.2.2.2.2.2.2.2.2.1
-       (fun sp n hg2 hg1 => hW1Sub n (hMono.2.2.2.2.2.2.2.2.2.2.1 sp n hg2 hg1))
-       hWMono ofL hofL)⟩
+     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2.1⟩
     (fun cname op x y r occ rc hcls hop hauth hnr hres hco => by
       have hne : cname ≠ nNew := by
         intro hEq; subst hEq
@@ -4798,12 +4493,7 @@ private theorem agrees_snocOpaque_world {S₁ S₂ : RawState}
     ⟨fun n d hg hd hs => hResOldSp `Nat n d hg hd hs hNotRes.1,
      fun n d hg hd hs => hResOldSp `Nat.zero n d hg hd hs hNotRes.2.1,
      fun n d hg hd hs => hResOldSp `Nat.succ n d hg hd hs hNotRes.2.2.1,
-     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2.1,
-     fun ofL hofL => .inl (litC_stringOfList_old L₀.B (.opaque ty₀) S₁.g S₂.g W₁_cur W₂_cur
-       nNew occNew (.const .opaque dNew.params.length .here) rfl hFreshOcc hFreshRes hFreshOccRes
-       hSupEq hNotRes.2.2.2.2 hWBack hMono.2.2.2.2.2.2.2.2.2.1
-       (fun sp n hg2 hg1 => hW1Sub n (hMono.2.2.2.2.2.2.2.2.2.2.1 sp n hg2 hg1))
-       hWMono ofL hofL)⟩
+     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2.1⟩
     (fun cname op x y r occ rc hcls hop hauth hnr hres hco => by
       have hne : cname ≠ nNew := by
         intro hEq; subst hEq
@@ -4859,14 +4549,6 @@ private theorem agrees_snocDef_world {S₁ S₂ : RawState}
     (hvD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) val v₀)
     (hvP : ExprProjTeleOK L₀.E L₀.B L₀.nodes val v₀)
     (hvTy : L₀.E[.nil] ⊢ v₀ : ty₀)
-    (hStrNew : S₂.g.resolve `String.ofList = some nNew →
-      let E₁ := L₀.E.snoc (.def ty₀ v₀)
-      let B₁ := extendBindingSnocSingle L₀.B (.def ty₀ v₀) S₂.g W₂_cur nNew occNew
-        (.const .def dNew.params.length .here) rfl
-      ∀ ofL : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0,
-        litC E₁ B₁ `String.ofList List.nil = some ofL →
-        ∃ strT A : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0,
-          litC E₁ B₁ `String List.nil = some strT ∧ (E₁[.nil] ⊢ ofL : .forallE A strT.wk))
     (hNatNew : ∀ op x y r,
       W₂_cur.natOp nNew = some op → W₂_cur.authorized nNew → NativeResult W₂_cur op x y r →
       let E₁ := L₀.E.snoc (.def ty₀ v₀)
@@ -4933,15 +4615,7 @@ private theorem agrees_snocDef_world {S₁ S₂ : RawState}
     ⟨fun n d hg hd hs => hResOldSp `Nat n d hg hd hs hNotRes.1,
      fun n d hg hd hs => hResOldSp `Nat.zero n d hg hd hs hNotRes.2.1,
      fun n d hg hd hs => hResOldSp `Nat.succ n d hg hd hs hNotRes.2.2.1,
-     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2,
-     fun ofL hofL => by
-       by_cases hstr : S₂.g.resolve `String.ofList = some nNew
-       · exact .inr (hStrNew hstr ofL hofL)
-       · exact .inl (litC_stringOfList_old L₀.B (.def ty₀ v₀) S₁.g S₂.g W₁_cur W₂_cur
-           nNew occNew (.const .def dNew.params.length .here) rfl hFreshOcc hFreshRes hFreshOccRes
-           hSupEq hstr hWBack hMono.2.2.2.2.2.2.2.2.2.1
-           (fun sp n hg2 hg1 => hW1Sub n (hMono.2.2.2.2.2.2.2.2.2.2.1 sp n hg2 hg1))
-           hWMono ofL hofL)⟩
+     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2⟩
     (fun cname op x y r occ rc hcls hop hauth hnr hres hco => by
       by_cases hne : cname = nNew
       · subst hne
@@ -5055,11 +4729,7 @@ private theorem agrees_snocQuotTy_world {S₁ S₂ : RawState}
     ⟨fun n d hg hd hs => hResOldSp `Nat n d hg hd hs hNotRes.1,
      fun n d hg hd hs => hResOldSp `Nat.zero n d hg hd hs hNotRes.2.1,
      fun n d hg hd hs => hResOldSp `Nat.succ n d hg hd hs hNotRes.2.2.1,
-     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2.1,
-     litC_stringOfList_old L₀.B (.quot ηeq) S₁.g S₂.g W₁_cur W₂_cur
-       nNew occNew (.quotTy .here) rfl hFreshOcc hFreshRes hFreshOccRes
-       hSupEq hNotRes.2.2.2.2 hWBack hMono.2.2.2.2.2.2.2.2.2.1
-       (fun sp n hg2 hg1 => hW1Sub n (hMono.2.2.2.2.2.2.2.2.2.2.1 sp n hg2 hg1)) hWMono⟩
+     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2.1⟩
     (fun cname op x y r occ rc hcls hop hauth hnr hres hco => by
       have hne : cname ≠ nNew := by
         intro hEq; subst hEq
@@ -5169,11 +4839,7 @@ private theorem agrees_snocQuotRole_world {S₁ S₂ : RawState}
     ⟨fun n d hg hd hs => hResOldSp `Nat n d hg hd hs hNotRes.1,
      fun n d hg hd hs => hResOldSp `Nat.zero n d hg hd hs hNotRes.2.1,
      fun n d hg hd hs => hResOldSp `Nat.succ n d hg hd hs hNotRes.2.2.1,
-     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2.1,
-     litC_stringOfList_old_roleOnly L₀.B S₁.g S₂.g W₁_cur W₂_cur nNew occNew rcNew
-       hFreshRc hSeedPriv hFreshOccRes hSupEq hNotRes.2.2.2.2 hWBack
-       hMono.2.2.2.2.2.2.2.2.2.1
-       (fun sp n hg2 hg1 => hW1Sub n (hMono.2.2.2.2.2.2.2.2.2.2.1 sp n hg2 hg1))⟩
+     fun n d hg hd hs => hResOldSp `Bool n d hg hd hs hNotRes.2.2.2.1⟩
     (fun cname op x y r occ rc hcls hop hauth hnr hres hco => by
       have hne : cname ≠ nNew := by
         intro hEq; subst hEq
@@ -6564,10 +6230,6 @@ noncomputable def footprint_structural_restriction
       have hext := bindingTableExtends_snocSingle R.B (.def ty₀ v₀) S₁.g S₂.g S₁.W S₂.W
         nNew occNew (.const .def dNew.params.length .here) rfl hFreshOcc hFreshRes R.hSupportEq
         hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
-      have hStrFull := strOfList_of_syntax (L₀ := L₀) (W₁_cur := S₁.W) (W₂_cur := S₂.W)
-        (hndNew := hndNew) (hSafe := hSafe)
-        R.hAgrees rfl R.hSupportEq hDeclNew hMono.1 hFreshRes hFreshOcc hMono
-        hSpec.1 hSpec.2.2.1 hVSpec.2.2.1 hStrOfList
       have hAgNoAuth := agrees_snocDef_world (L₀ := L₀) (W₁_cur := S₁.W) (W₂_cur := S₂.W.withoutAuth nNew)
         (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
@@ -6578,7 +6240,7 @@ noncomputable def footprint_structural_restriction
         hNotRes4
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
         hSpec.1 hSpec.2.1 hSpec.2.2.1 hVSpec.1 hVSpec.2.1 hVSpec.2.2.1
-        hStrFull (fun _ _ _ _ _ hauth _ => (hauth.1 rfl).elim)
+        (fun _ _ _ _ _ hauth _ => (hauth.1 rfl).elim)
       have hNatFull := nativeSound_of_derives_conv (S_drop₂ := fun _ => false) (W₁_cur := S₁.W) (L₀ := L₀)
         (hndNew := hndNew)
         R.hAgrees rfl R.hSupportEq rfl
@@ -6595,7 +6257,7 @@ noncomputable def footprint_structural_restriction
         hNotRes4
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
         hSpec.1 hSpec.2.1 hSpec.2.2.1 hVSpec.1 hVSpec.2.1 hVSpec.2.2.1
-        hStrFull (fun op x y r hop hauth hnr => by
+        (fun op x y r hop hauth hnr => by
           have h := hNatFull op x y r (by rw [maskWorld_false]; exact hop)
             (by rw [maskWorld_false]; exact hauth) (by rw [maskWorld_false]; exact hnr)
           rwa [maskWorld_false] at h)
@@ -6643,16 +6305,6 @@ noncomputable def footprint_structural_restriction
         (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)) (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep))
         nNew occNew (.const .def dNew.params.length .here) rfl hFreshOcc' hFreshRes' R.hSupportEq'
         hMono.2.2.2.2.2.2.2.2.2.1 (mask_single_wMono hMono)
-      have hStrRest := strOfList_of_syntax (L₀ := L₀')
-        (W₁_cur := maskWorld S₁.W (dropOfKeep S₁.resOcc Keep))
-        (W₂_cur := maskWorld S₂.W (dropOfKeep S₂.resOcc Keep))
-        (hndNew := hndNew) (hSafe := hSafe)
-        R.hAgrees' rfl R.hSupportEq' hDeclNew' (mask_single_wMono hMono) hFreshRes' hFreshOcc' hMono
-        hSpec'.1 hSpec'.2.2.1 hVSpec'.2.2.1 hStrOfList
-      have hStrFull := strOfList_of_syntax (L₀ := L₀) (W₁_cur := S₁.W) (W₂_cur := S₂.W)
-        (hndNew := hndNew) (hSafe := hSafe)
-        R.hAgrees rfl R.hSupportEq hDeclNew hMono.1 hFreshRes hFreshOcc hMono
-        htyD htyTy hvTy hStrOfList
       have hNatOpNoAuthRest : ∀ n d, (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)).decl n = some d →
           ((maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)).withoutAuth nNew).natOp n =
             (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)).natOp n ∧
@@ -6674,7 +6326,7 @@ noncomputable def footprint_structural_restriction
         hNotRes4
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only_mask hMono hOldRes sp (fun m hm => hm ▸ hnot) n d hg hd hs)
         hSpec'.1 hSpec'.2.1 hSpec'.2.2.1 hVSpec'.1 hVSpec'.2.1 hVSpec'.2.2.1
-        hStrRest (fun _ _ _ _ _ hauth _ => (hauth.1 rfl).elim)
+        (fun _ _ _ _ _ hauth _ => (hauth.1 rfl).elim)
       have hNatRest := nativeSound_of_derives_conv (S_drop₂ := dropOfKeep S₂.resOcc Keep)
         (W₁_cur := maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)) (L₀ := L₀')
         (hndNew := hndNew)
@@ -6691,7 +6343,7 @@ noncomputable def footprint_structural_restriction
         hNotRes4
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only_mask hMono hOldRes sp (fun m hm => hm ▸ hnot) n d hg hd hs)
         hSpec'.1 hSpec'.2.1 hSpec'.2.2.1 hVSpec'.1 hVSpec'.2.1 hVSpec'.2.2.1
-        hStrRest hNatRest
+        hNatRest
       have hAgNoAuth := agrees_snocDef_world (L₀ := L₀) (W₁_cur := S₁.W) (W₂_cur := S₂.W.withoutAuth nNew)
         (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
@@ -6702,7 +6354,7 @@ noncomputable def footprint_structural_restriction
         hNotRes4
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
         htyD htyP htyTy hvD hvP hvTy
-        hStrFull (fun _ _ _ _ _ hauth _ => (hauth.1 rfl).elim)
+        (fun _ _ _ _ _ hauth _ => (hauth.1 rfl).elim)
       have hNatFull := nativeSound_of_derives_conv (S_drop₂ := fun _ => false) (W₁_cur := S₁.W) (L₀ := L₀)
         (hndNew := hndNew)
         R.hAgrees rfl R.hSupportEq rfl
@@ -6719,7 +6371,7 @@ noncomputable def footprint_structural_restriction
         hNotRes4
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
         htyD htyP htyTy hvD hvP hvTy
-        hStrFull (fun op x y r hop hauth hnr => by
+        (fun op x y r hop hauth hnr => by
           have h := hNatFull op x y r (by rw [maskWorld_false]; exact hop)
             (by rw [maskWorld_false]; exact hauth) (by rw [maskWorld_false]; exact hnr)
           rwa [maskWorld_false] at h)

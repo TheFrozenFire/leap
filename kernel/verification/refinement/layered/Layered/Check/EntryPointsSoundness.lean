@@ -9171,7 +9171,7 @@ noncomputable def FlushBatchAdmit.run {inp' : parse.Input} {gOf : synthetic.Cont
               · exact .inr hNew)
             hResolveSafe hResolvesFoot hSpellings hKnown
             (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
-            hReservedStep hNatStep (hPropProj hE₁) }
+            ⟨hReservedStep.1, hReservedStep.2.1, hReservedStep.2.2.1, hReservedStep.2.2.2.1⟩ hNatStep (hPropProj hE₁) }
     refine ⟨hE₁, declStreamStep_comp stM hStep,
       forallEnv_comp_local hSuppM (.step .refl hAxOK),
       fun n occ h => hext.resolve_mono n occ (hResMonoM n occ h),
@@ -9232,7 +9232,7 @@ noncomputable def FlushBatchAdmit.run {inp' : parse.Input} {gOf : synthetic.Cont
               · exact .inr hNew)
             hResolveSafe hResolvesFoot hSpellings hKnown
             (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
-            hReservedStep hNatStep (hPropProj hE₁) }
+            ⟨hReservedStep.1, hReservedStep.2.1, hReservedStep.2.2.1, hReservedStep.2.2.2.1⟩ hNatStep (hPropProj hE₁) }
     refine ⟨hE₁, declStreamStep_comp stM hStep,
       forallEnv_comp_local hSuppM (.step .refl trivial),
       fun n occ h => hext.resolve_mono n occ (hResMonoM n occ h),
@@ -9293,7 +9293,7 @@ noncomputable def FlushBatchAdmit.run {inp' : parse.Input} {gOf : synthetic.Cont
               · exact .inr hNew)
             hResolveSafe hResolvesFoot hSpellings hKnown
             (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
-            hReservedStep hNatStep (hPropProj hE₁) }
+            ⟨hReservedStep.1, hReservedStep.2.1, hReservedStep.2.2.1, hReservedStep.2.2.2.1⟩ hNatStep (hPropProj hE₁) }
     refine ⟨hE₁, declStreamStep_comp stM hStep,
       forallEnv_comp_local hSuppM (.step .refl trivial),
       fun n occ h => hext.resolve_mono n occ (hResMonoM n occ h),
@@ -10397,7 +10397,7 @@ theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : Stri
             exact .inr ⟨rfl, hdEq, rfl⟩)
         hResolveSafe hResolvesFoot hSpellings hKnown
         (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
-        hReservedStep hNatStep
+        ⟨hReservedStep.1, hReservedStep.2.1, hReservedStep.2.2.1, hReservedStep.2.2.2.1⟩ hNatStep
         (fun ls hlen => hHeadTy ls hlen)
         (hPropProj hE₁)
     have hxNm : ArenaExtends inp.env.names inp'.env.names := by
@@ -10672,7 +10672,7 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
             exact .inr ⟨rfl, hdEq, rfl⟩)
         hResolveSafe hResolvesFoot hSpellings hKnown
         (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
-        hReservedStep hNatStep
+        ⟨hReservedStep.1, hReservedStep.2.1, hReservedStep.2.2.1, hReservedStep.2.2.2.1⟩ hNatStep
         (fun ls hlen qk hqk => hHeadTy ls hlen qk hqk)
     have hxNm : ArenaExtends inp.env.names inp'.env.names := by
       rw [hN3]; exact (hNK3 hE.namesWF).2
