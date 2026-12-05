@@ -1430,6 +1430,8 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
             let prefix = base.as_ref().map_or(0, |(_, n, _)| *n);
             eprintln!("  kernel.image: replaying {}/{} modules (prefix {prefix})", placed.len() - prefix, placed.len());
         }
+        // Return freed startup allocations before the replay worker starts using memory.
+        crate::elab::return_freed_memory();
         let mut kernel = crate::kernel::worker::BuildKernel::start()
             .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
         kernel.write_bootstrap_image(
