@@ -176,4 +176,62 @@ theorem thaw_extends {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {s
   inv_extend_base inv (imageBase_mono C O sel D) (h := .thawBase e t f i rs) trivial fresh
     (thaw_world inv fresh hw hrows axioms unique hcov)
 
+/-- The ledger of a cut whose world is another's reseeded, with the same safe axioms. -/
+theorem ledgerM_of_reseed {C : CaptureData Nat} {D : TDiagramM} {h h' : ModuleCut Nat}
+    {hh : D.inDom h} {hh' : D.inDom h'} (world : D.world h hh = (D.world h' hh').reseed)
+    (axioms : ∀ a, a ∈ h.safeAxioms C ↔ a ∈ h'.safeAxioms C) (l : LedgerM C D h' hh') :
+    LedgerM C D h hh := by
+  unfold LedgerM at l ⊢
+  rw [world]
+  exact ⟨fun a ha => l.1 a ((axioms a).mp ha), fun nl η => by
+    obtain ⟨a, ha, hl, hco⟩ := l.2 nl η
+    exact ⟨a, (axioms a).mpr ha, hl, hco⟩⟩
+
+/-- B0 for the module coupling. -/
+theorem cutSemM_reseed (C : CaptureData Nat) (h : ModuleCut Nat) (W : TWorld) :
+    CutSemM id C h W → CutSemM id C h W.reseed :=
+  fun S => ⟨S.rows, S.ctorKind, S.quotGroups, S.quotKind,
+    fun o site hd => (reserved_reseed W _).mpr (S.reserved o site hd), S.propProj⟩
+
+/-- B1, the base at the end of the chain: a file base whose rows are those of the representative's
+terminal virtual cut, at that cut's reseeded world, is ready, given its placements, its ledger tie,
+its quotient uniqueness (B6) and the cover of its demands beyond installed fields. -/
+theorem file_world {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {sel : ImageSelection}
+    {D : TDiagramM} (inv : Inv fullInd C O (ImageBase C O sel) D)
+    {e a : Nat} {rs : List (PlacedRow Nat)} (fresh : ¬ D.inDom (.fileBase e a rs))
+    (hv : D.inDom (sel.terminal (.fileBase e a rs)))
+    (rows : RowsAgree id (sel.terminal (.fileBase e a rs)) (.fileBase e a rs))
+    (nodes : sel.nodes (.fileBase e a rs) ≠ [])
+    (placed : ∀ hS ∈ sel.nodes (.fileBase e a rs), ∃ hhS : D.inDom hS,
+      Nonempty (FilePlacement C O D hS (.fileBase e a rs) (D.world hS hhS) (D.world _ hv).reseed))
+    (axioms : ∀ x, x ∈ (ModuleCut.fileBase e a rs).safeAxioms C ↔
+      x ∈ (sel.terminal (.fileBase e a rs)).safeAxioms C)
+    (unique : QuotUniqueAt id C (.fileBase e a rs))
+    (hcov : ∀ o site, NotInstalled site → C.entryDemand (.fileBase e a rs) o site →
+      C.entryDemand (sel.terminal (.fileBase e a rs)) o site ∨
+        Reserved (D.world _ hv) (TWorld.chkAt (D.world _ hv) (capAt id C (.fileBase e a rs) o site))) :
+    BaseReady C O (ImageBase C O sel)
+      (D.extend (.fileBase e a rs) (D.world _ hv).reseed (closes_base D (h := .fileBase e a rs) trivial))
+      (.fileBase e a rs) (.inr rfl) := by
+  let h : ModuleCut Nat := .fileBase e a rs
+  let v := sel.terminal h
+  let D' := D.extend h (D.world v hv).reseed (closes_base D (h := h) trivial)
+  have hle : D.Le D' := D.extend_le _ _ _
+  have hW : D'.world h (.inr rfl) = (D.world v hv).reseed := extend_world_new fresh _
+  have hv' : D'.inDom v := hle.inDom hv
+  have hWv : D'.world v hv' = D.world v hv := hle.world hv hv'
+  obtain ⟨⟨-, wf, cat, ledger⟩, sem⟩ := inv.«ok» v hv
+  refine ⟨⟨nodes, fun hS mem => ?_, hv', ?_, axioms⟩, ?_, ?_, ?_, ?_, unique, ?_, ?_⟩
+  · obtain ⟨hhS, ⟨p⟩⟩ := placed hS mem
+    refine ⟨hle.inDom hhS, ⟨?_⟩⟩
+    rw [hle.world hhS, hW]
+    exact { p with chain := p.chain.mono hle }
+  · rw [hW, hWv]
+  · rw [hW]; exact wf
+  · rw [hW]; exact (catOKM_reseed _ _).mp ((catOKM_ext rows _).mp cat)
+  · exact ledgerM_of_reseed (hW.trans (by rw [hWv])) axioms (LedgerM.mono hle hv hv' ledger)
+  · rw [hW]; exact cutSemM_reseed C h _ (cutSemM_transfer id C rows hcov sem)
+  · exact (orgInj_ext id O rows).mp (inv.orgInj v hv)
+  · rw [hW]; exact fun η => inv.former v hv η
+
 end Leap.ImageTheory
