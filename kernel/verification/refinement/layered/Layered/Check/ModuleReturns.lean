@@ -101,7 +101,8 @@ theorem receiver_decodes_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     change UInt8.ofNat byte.toNat = byte
     exact UInt8.ofNat_toNat
   have provenance : provenanceView tag = a.value.tag := tagAt.symm
-  simpa only [bytesAt, provenance] using call.decoded_section
+  obtain ⟨records, decoded, tagRead, _⟩ := call.decoded_section
+  exact ⟨records, by simpa only [bytesAt] using decoded, tagRead.trans provenance⟩
 
 /-- The public writer's digest is the digest of the bytes it returned. -/
 theorem writer_hash_at_return {LaterOp : Type → Type} {b : BuildIdentity}
