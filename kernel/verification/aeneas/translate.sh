@@ -48,7 +48,9 @@ if [[ -n "$pinned_rev" && "$pinned_rev" != "$aeneas_rev"* ]]; then
 fi
 
 start_from=()
+transparent=(core::result::_::and_then)
 if [[ "$mode" == "whole" ]]; then
+  transparent+=(leap_kernel::snapshot::decode)
   opaque=(
     leap_kernel::main
     leap_kernel::ingest::lines
@@ -146,7 +148,7 @@ cd "$kernel"
   --exclude=leap_kernel::parse::trusted \
   "${start_from[@]}" \
   "${opaque[@]/#/--opaque=}" \
-  --include=core::result::_::and_then --dest-file "$llbc"
+  "${transparent[@]/#/--include=}" --dest-file "$llbc"
 
 # Aeneas translates function bodies sequentially: in parallel the translation takes several times longer
 # and uses significantly more memory (~6 GB RSS single-process).
