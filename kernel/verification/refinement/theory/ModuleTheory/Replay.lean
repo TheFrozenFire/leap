@@ -113,4 +113,75 @@ theorem inv_extend (inv : Inv fullInd C O Base D)
       rw [extend_world_old h₀, extend_world_old h₁, t₀W, newW]
       exact ⟨m, exts, addeds, embed, homeB, extt, m₁, step⟩
 
+/-! ### The certified step of a home -/
+
+section HomeStep
+
+variable {h t : ModuleCut Nat} {q : RecordView Nat} {occ : Nat → Placement} {sites : RecordSites}
+  {W₀ W₁ : TWorld}
+
+/-- A certified step with its body read is certified without it. -/
+theorem StepRecordAt.erase (keep : Bool) (step : StepRecordAt fullInd C h t q occ sites true W₀ W₁) :
+    StepRecordAt fullInd C h t q occ sites keep W₀ W₁ := by
+  cases keep
+  · unfold StepRecordAt at step ⊢
+    revert step
+    cases q.submittedSafe <;> cases q.submitted with
+    | theoremRow sig v => intro step; first | exact step | exact StepConstAt.erase_opaque step
+    | opaqueRow sig v u => cases u <;> intro step <;> first | exact step | exact StepConstAt.erase_opaque step
+    | axiomRow sig u => cases u <;> exact id
+    | definition d sft => cases sft <;> exact id
+    | block params types => exact id
+    | quotient sig k => cases k <;> exact id
+    | mutualDefs defs sft => cases sft <;> exact id
+  · exact step
+
+/-- A submission's certified step is its retained step. -/
+theorem StepM.toStepR {q : RecordView Nat} (step : StepM fullInd C h q W₀ W₁) :
+    StepR fullInd C h (.submitted q) W₀ W₁ :=
+  ⟨q, _, .submitted, keepsBody q, ⟨rfl, rfl, rfl, rfl⟩, StepRecordAt.erase _ step⟩
+
+/-- Every certified step extends its predecessor's bindings. -/
+theorem StepRecordAt.bindings {keep : Bool} (step : StepRecordAt fullInd C h t q occ sites keep W₀ W₁) :
+    ∃ (ext : W₀.E.as ⟶ W₁.E.as) (l : List (Placement × RoleCoord (ζ := W₁.ζ))),
+      BindingsExtendT W₀ W₁ ext l := by
+  unfold StepRecordAt at step
+  revert step
+  cases q.submittedSafe <;> cases q.submitted with
+  | axiomRow sig u =>
+    cases u <;> intro step <;> first
+      | exact step.elim
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | definition d sft =>
+    cases sft <;> intro step <;> first
+      | exact step.elim
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | theoremRow sig v =>
+    intro step; first
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | opaqueRow sig v u =>
+    cases u <;> intro step <;> first
+      | exact step.elim
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | block params types =>
+    intro step; first
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, ext, _, _, hb, _⟩ := step; exact ⟨ext, _, hb⟩)
+  | quotient sig k =>
+    cases k <;> intro step <;> first
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step
+         exact ⟨ext, _, hb⟩)
+      | (obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ext, hb⟩ := step; exact ⟨ext, _, hb⟩)
+  | mutualDefs defs sft =>
+    cases sft <;> intro step <;> first
+      | exact step.elim
+      | (obtain ⟨_, _, ext, _, hb⟩ := step; exact ⟨ext, _, hb⟩)
+
+end HomeStep
+
 end Leap.ModuleTheory
