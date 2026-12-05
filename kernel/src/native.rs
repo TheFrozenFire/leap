@@ -20,7 +20,7 @@ use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
-pub use crate::verified_shift::shift_right;
+pub(crate) use crate::verified_shift::shift_right;
 
 /// The heartbeats the schemas of one operation may take. Lean 4.35's take a small fraction; the bound makes a
 /// verdict on any definition a function of the definition alone.

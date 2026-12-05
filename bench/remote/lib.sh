@@ -626,10 +626,13 @@ part_lanes() { case $1 in files-* | full-pss-*) echo "$FULL_LANES" ;; *) echo 1 
 # pool ROLE: the VMs of ROLE, one per line.
 pool() { awk -v r="$1" '{for (i = 2; i <= NF; i++) if ($i == r) {print $1; next}}' "$R/pool.tsv"; }
 
-# homes ROLE: the VMs of ROLE, each after the number of keys that have it as their home, fewest first.
+# homes ROLE: the VMs of ROLE, those whose own role (pool.tsv's first) it is before those that also serve it, each after
+# the number of keys that have it as their home, fewest first.
 homes() {
   local id
-  for id in $(pool "$1"); do echo "$(grep -lx "$id" "$R"/affinity/* 2>/dev/null | wc -l) $id"; done | sort -n -s -k1,1 | cut -d' ' -f2
+  for id in $(pool "$1"); do
+    echo "$(awk -v id="$id" -v r="$1" '$1 == id {print ($2 == r ? 0 : 1); exit}' "$R/pool.tsv") $(grep -lx "$id" "$R"/affinity/* 2>/dev/null | wc -l) $id"
+  done | sort -n -s -k1,2 | cut -d' ' -f3
 }
 
 # priority_waiting ROLE: whether a live priority lease waits for a VM of ROLE (markers of exited ones are removed).
@@ -777,6 +780,16 @@ lease() {
     writer=$R/priority/writer-$role.$$
     touch "$writer"
   fi
+  # An ordinary lease of a worker or worker-xl VM waits in order (lease-order.py): jobs whose script's last runs took
+  # under an hour first, then those of the threads holding the fewest of the role's VMs, then the longest waiting. It
+  # leaves a free VM to a lease ahead of it for at most a minute (one that cannot use it, its checkout leased there,
+  # does not hold it back), and the hour's wait that makes any lease a priority one bounds a long job's wait.
+  local waiter= yielding= ahead=
+  if [ -z "$mark" ] && [ -z "$writer" ] && [[ $role == worker || $role == worker-xl ]]; then
+    mkdir -p "$R/waiters"
+    waiter=$R/waiters/$role.$$
+    echo "$(date +%s) ${REMOTE_JOB:-} $([ -z "${REMOTE_JOB:-}" ] || python3 -B "$REMOTE_DIR/expected-run.py" "$REMOTE_JOB")" > "$waiter"
+  fi
   local held_until
   while :; do
     # A role held to save spend ($R/held/ROLE: the epoch until which its leases wait; the infra agent writes it).
@@ -791,6 +804,8 @@ lease() {
       mkdir -p "$R/priority"
       mark=$R/priority/$role.$$
       touch "$mark"
+      rm -f ${waiter:+"$waiter"}
+      waiter=
     fi
     if [ -z "$mark" ] && priority_waiting "$role"; then
       lease_wait "a $role VM" "priority jobs get the role's next free VM first: $(priority_commands "$role")" $(pool "$role")
@@ -819,6 +834,7 @@ lease() {
     # A VM stopped while idle comes after the running ones: it is resumed only when they are all leased.
     ids="$(for id in $ids; do [ -e "$R/stopped/$id" ] || echo "$id"; done) $(for id in $ids; do [ ! -e "$R/stopped/$id" ] || echo "$id"; done)"
     local slot lock
+    ahead=
     for id in $ids; do
       if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
         continue
@@ -854,8 +870,15 @@ lease() {
         if flock -n "$LEASE_FD"; then
           # A VM taken out of the pool between reading the pool and taking its lock is not leased.
           if pool "$role" | grep -qx "$id"; then
+            if [ -n "$waiter" ] && ! ahead=$(python3 -B "$REMOTE_DIR/lease-order.py" "$R" "$role" $$) &&
+              [ $((SECONDS - ${yielding:=$SECONDS})) -lt 60 ]; then
+              exec {LEASE_FD}>&-
+              lease_key_release
+              break 2
+            fi
+            ahead=
             LEASED=$id LEASE_SLOT=$slot
-            rm -f ${mark:+"$mark"} ${writer:+"$writer"}
+            rm -f ${mark:+"$mark"} ${writer:+"$writer"} ${waiter:+"$waiter"}
             is_host "$id" || lease_log lease "$id" "$slot" "$role" "$key"
             [ -z "${REMOTE_JOB:-}" ] || rm -f "$REMOTE_JOB/waiting"
             [ -z "$waited" ] || say "waited $((SECONDS - since)) s for a $role VM"
@@ -866,7 +889,12 @@ lease() {
       done
       lease_key_release
     done
-    lease_wait "a $role VM" "all are leased" $(pool "$role")
+    if [ -n "$ahead" ]; then
+      lease_wait "a $role VM" "a job ahead in the role's order goes first: $ahead" $(pool "$role")
+    else
+      yielding=
+      lease_wait "a $role VM" "all are leased" $(pool "$role")
+    fi
     sleep 10
   done
 }
