@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Image.LoaderAgrees
+public import LeapRefinement.Image.Catalogue
 
 /-!
 # The extracted record decoders agree with the reading
@@ -18,7 +19,7 @@ open Aeneas Aeneas.Std Result
 
 /-- A specified computation returns its witness. -/
 theorem spec_eq_ok {α : Type} {m : Result α} {p : α → Prop} (h : m ⦃ x => p x ⦄) :
-    ∃ x, m = ok x ∧ p x := by
+    ∃ x, m = Result.ok x ∧ p x := by
   cases m using Result.cases with
   | ret a => exact ⟨a, rfl, (WP.spec_ok a).mp h⟩
   | vis i k => exact ((WP.spec_vis i k).mp h).elim
@@ -27,28 +28,28 @@ theorem spec_eq_ok {α : Type} {m : Result α} {p : α → Prop} (h : m ⦃ x =>
 /-- An extracted computation agrees with a reading: it returns exactly when the reading is `some`,
 and the two values are related by `R`. -/
 def Matches {α β : Type} (r : Result α) (o : Option β) (R : α → β → Prop) : Prop :=
-  (∀ x, r = ok x → ∃ y, o = some y ∧ R x y) ∧ (∀ y, o = some y → ∃ x, r = ok x ∧ R x y)
+  (∀ x, r = Result.ok x → ∃ y, o = some y ∧ R x y) ∧ (∀ y, o = some y → ∃ x, r = Result.ok x ∧ R x y)
 
 namespace Matches
 
 theorem bind {α β γ δ : Type} {r : Result α} {o : Option β} {R : α → β → Prop}
     {f : α → Result γ} {g : β → Option δ} {S : γ → δ → Prop} (h : Matches r o R)
-    (hf : ∀ x y, R x y → Matches (f x) (g y) S) :
-    Matches (Std.bind r f) (o.bind g) S := by
+    (hf : ∀ x y, o = some y → R x y → Matches (f x) (g y) S) :
+    Matches (do let x ← r; f x) (do let y ← o; g y) S := by
   constructor
   · intro z hz
     obtain ⟨x, hx, hfx⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hz
     obtain ⟨y, hy, hxy⟩ := h.1 x hx
-    obtain ⟨w, hw, hzw⟩ := (hf x y hxy).1 z hfx
+    obtain ⟨w, hw, hzw⟩ := (hf x y hy hxy).1 z hfx
     exact ⟨w, by rw [hy]; exact hw, hzw⟩
   · intro w hw
     obtain ⟨y, hy, hgy⟩ := Option.bind_eq_some_iff.mp hw
     obtain ⟨x, hx, hxy⟩ := h.2 y hy
-    obtain ⟨z, hz, hzw⟩ := (hf x y hxy).2 w hgy
+    obtain ⟨z, hz, hzw⟩ := (hf x y hy hxy).2 w hgy
     exact ⟨z, by rw [hx, Std.bind_ok]; exact hz, hzw⟩
 
 theorem pure {α β : Type} {x : α} {y : β} {R : α → β → Prop} (h : R x y) :
-    Matches (ok x) (some y) R :=
+    Matches (Result.ok x) (some y) R :=
   ⟨fun _ hx => ⟨y, rfl, by cases Result.ok_injective hx; exact h⟩,
     fun _ hy => ⟨x, rfl, by cases Option.some.inj hy; exact h⟩⟩
 
@@ -57,7 +58,7 @@ theorem fail {α β : Type} {e : Error} {R : α → β → Prop} : Matches (Resu
 
 /-- Agreement from a total specification under a condition both sides imply when they return. -/
 theorem of_spec {α β : Type} {r : Result α} {o : Option β} {R : α → β → Prop} (P : Prop)
-    (hspec : P → r ⦃ x => ∃ y, o = some y ∧ R x y ⦄) (hr : ∀ x, r = ok x → P)
+    (hspec : P → r ⦃ x => ∃ y, o = some y ∧ R x y ⦄) (hr : ∀ x, r = Result.ok x → P)
     (ho : ∀ y, o = some y → P) : Matches r o R := by
   constructor
   · intro x hx
@@ -71,12 +72,15 @@ theorem of_spec {α β : Type} {r : Result α} {o : Option β} {R : α → β �
     cases Option.some.inj hy'
     exact ⟨x, hx, hxy⟩
 
+theorem congr_o {α β : Type} {r : Result α} {o o' : Option β} {R : α → β → Prop}
+    (h : o = o') (hm : Matches r o' R) : Matches r o R := h ▸ hm
+
 end Matches
 
 /-- An image `from_mapped` returned on a backing observed as `all`, with the directory `d` the
 reading loads from it. -/
 def Loaded (all : Slice U8) (d : Directory) (img : alloc.sync.Arc Kernel.flat.Image) : Prop :=
-  ∃ (mapped : _root_.flat.Mapped) (f : ImageFormat), _root_.flat.observe mapped = ok (all, true) ∧
+  ∃ (mapped : _root_.flat.Mapped) (f : ImageFormat), _root_.flat.observe mapped = Result.ok (all, true) ∧
     loadDirectory f (bytesOf all) = .ok d ∧ ImageOf mapped (.Ok img) (.ok d)
 
 theorem section_aligned (d : Directory) (id : Nat) (h : widths.getD (id - 1) 0 % 4 = 0) :
@@ -303,5 +307,287 @@ theorem bytes_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d :
     simp only [UScalar.le_equiv, hoff, hz, hsbl, hsbl'] at hc
     rw [if_neg (by omega)]
     exact Matches.fail
+
+theorem mapM_option_length {α β : Type} (f : α → Option β) :
+    ∀ (l : List α) (r : List β), l.mapM f = some r → r.length = l.length
+  | [], r, h => by simp at h; subst h; rfl
+  | x :: l, r, h => by
+    rw [List.mapM_cons] at h
+    obtain ⟨y, -, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨ys, hys, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    simp [mapM_option_length f l ys hys]
+
+theorem record_length {b : ByteArray} {d : Directory} {id width i : Nat} {l : List Nat}
+    (h : record b d id width i = some l) : l.length = width := by
+  unfold record u32Slice at h
+  split at h
+  · simpa using mapM_option_length _ _ _ h
+  · cases h
+
+theorem index_matches (s : Slice U32) (l : List Nat) (hl : s.val.map (·.val) = l) (k : Usize) :
+    Matches (Slice.index_usize s k) (idx l k.val) (fun x n => x.val = n) := by
+  unfold Slice.index_usize idx
+  subst hl
+  rw [List.getElem?_map, Slice.getElem?_Usize_eq]
+  cases s.val[k.val]? with
+  | none => exact Matches.fail
+  | some x => exact Matches.pure rfl
+
+theorem index_usize_eq {α : Type} (s : Slice α) (k : Usize) :
+    Slice.index_usize s k =
+      if h : k.val < s.val.length then Result.ok (s.val[k.val]) else Result.fail .arrayOutOfBounds := by
+  unfold Slice.index_usize
+  rw [Slice.getElem?_Usize_eq]
+  by_cases hk : k.val < s.val.length
+  · rw [dif_pos hk, List.getElem?_eq_getElem hk]
+  · rw [dif_neg hk, List.getElem?_eq_none (by omega)]
+
+theorem idx_map_eq (s : Slice U32) (k : Nat) :
+    idx (s.val.map (·.val)) k = if h : k < s.val.length then some (s.val[k]).val else none := by
+  unfold idx
+  rw [List.getElem?_map]
+  split
+  · rename_i h; rw [List.getElem?_eq_getElem h]; rfl
+  · rename_i h; rw [List.getElem?_eq_none (by omega)]; rfl
+
+theorem usize_lit_val (n : Nat) (h : n ≤ UScalar.cMax UScalarTy.Usize) : (Usize.ofNat n h).val = n := by
+  first
+  | rfl
+  | simp [Usize.ofNat]
+  | exact Usize.ofNatCore_val_eq _
+
+theorem u32_val_some (x : U32) : u32? x.val = some x := by
+  have hx : x.val < 2 ^ 32 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
+  unfold u32?
+  rw [dif_pos hx]
+  exact congrArg some (UScalar.eq_of_val_eq (by simp))
+
+theorem usize_cast_some (w64 : System.Platform.numBits = 64) (x : U32) :
+    usize? x.val = some (UScalar.cast .Usize x) := by
+  have hx : x.val < 2 ^ 32 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
+  have hb : x.val < 2 ^ UScalarTy.Usize.numBits := by simp only [UScalarTy.numBits, w64]; omega
+  unfold usize?
+  rw [dif_pos hb]
+  exact congrArg some (UScalar.eq_of_val_eq (by simp [u32_usize_cast_val w64 x]))
+
+theorem bne_zero (x : U32) : (x != 0#u32) = decide (x.val ≠ 0) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [bne_val, decide_eq_true_iff]
+  simp
+
+theorem uscalar_mk_val {ty : UScalarTy} (b : BitVec ty.numBits) : (UScalar.mk b).val = b.toNat := rfl
+
+theorem mapM_u32 : ∀ l : List U32, (l.map (·.val)).mapM u32? = some l
+  | [] => rfl
+  | x :: l => by simp [List.mapM_cons, u32_val_some, mapM_u32 l]
+
+/-- `<[u32]>::to_vec`: the reading's `u32Vec?` of the words. -/
+theorem to_vec_u32 (s : Slice U32) :
+    ∃ v, alloc.slice.Slice.to_vec core.clone.CloneU32 s = Result.ok v ∧
+      u32Vec? (s.val.map (·.val)) = some v := by
+  obtain ⟨v, hv, hs⟩ := spec_eq_ok (alloc.slice.Slice.to_vec_spec core.clone.CloneU32 s (fun _ _ => rfl))
+  refine ⟨v, hv, ?_⟩
+  subst hs
+  unfold u32Vec?
+  rw [mapM_u32]
+  show vec? v.slice.val = some v
+  unfold vec?
+  rw [dif_pos (by have := v.slice.property; simpa using this)]
+  cases v
+  simp [alloc.vec.Vec.from, Slice.val_from]
+
+theorem index_lit_matches (s : Slice U32) (k : Usize) (n : Nat) (hn : k.val = n) :
+    Matches (Slice.index_usize s k) (idx (s.val.map (·.val)) n) (fun x m => x.val = m) := by
+  subst hn; exact index_matches s _ rfl k
+
+/-- The kind payload of a declaration record: the reading's `decodeKind` as a kernel kind. -/
+theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : Directory}
+    {image : alloc.sync.Arc Kernel.flat.Image} (hL : Loaded all d image) (i : Usize)
+    (r p : Slice U32) (i1 i2 i3 : U32) :
+    Matches (open Kernel in
+      match i3 with
+      | 0#uscalar => Result.ok env.Kind.Axiom
+      | 1#uscalar =>
+        do
+        let i4 ← Slice.index_usize p 0#usize
+        let i5 ← Slice.index_usize p 1#usize
+        match i5 with
+        | 0#uscalar => Result.ok (env.Kind.Definition i4 env.Hints.Opaque)
+        | 1#uscalar => Result.ok (env.Kind.Definition i4 env.Hints.Abbrev)
+        | 2#uscalar =>
+          let i6 ← Slice.index_usize p 2#usize
+          Result.ok (env.Kind.Definition i4 (env.Hints.Regular i6))
+        | _ => Result.fail Error.panic
+      | 2#uscalar => Result.ok env.Kind.Opaque
+      | 3#uscalar =>
+        do
+        let i4 ← Slice.index_usize p 0#usize
+        let i5 ← lift (UScalar.cast .Usize i4)
+        let i6 ← Slice.index_usize p 1#usize
+        let i7 ← lift (UScalar.cast .Usize i6)
+        let i8 ← Slice.index_usize p 2#usize
+        let i9 ← Slice.index_usize p 7#usize
+        let i10 ← Slice.index_usize p 8#usize
+        let i11 ← lift (UScalar.cast .Usize i10)
+        let i12 ← Slice.index_usize p 3#usize
+        let i13 ← Slice.index_usize p 4#usize
+        let s ← snapshot.decode.words image i12 i13
+        let v ← alloc.slice.Slice.to_vec core.clone.CloneU32 s
+        let i14 ← Slice.index_usize p 5#usize
+        let i15 ← Slice.index_usize p 6#usize
+        let s1 ← snapshot.decode.words image i14 i15
+        let v1 ← alloc.slice.Slice.to_vec core.clone.CloneU32 s1
+        let i16 ← Slice.index_usize p 9#usize
+        let i17 ← Slice.index_usize p 10#usize
+        Result.ok (env.Kind.Inductive i5 i7 v (i8 != 0#u32) (i9 != 0#u32) i11 v1 i16
+          i17)
+      | 4#uscalar =>
+        do
+        let i4 ← Slice.index_usize p 0#usize
+        let i5 ← Slice.index_usize p 1#usize
+        let i6 ← lift (UScalar.cast .Usize i5)
+        let i7 ← Slice.index_usize p 2#usize
+        let i8 ← lift (UScalar.cast .Usize i7)
+        Result.ok (env.Kind.Constructor i4 i6 i8)
+      | 5#uscalar =>
+        do
+        let i4 ← Slice.index_usize p 7#usize
+        let i5 ← lift (UScalar.cast .Usize i4)
+        let rules := alloc.vec.Vec.with_capacity env.Rule i5
+        let i6 ← Slice.index_usize p 6#usize
+        let o ← lift (U32.checked_mul i4 3#u32)
+        let i7 ← core.option.Option.expect o (toStr "rule count overflow")
+        let s ← snapshot.decode.words image i6 i7
+        let iter ← core.slice.Slice.chunks_exact s 3#usize
+        let rules1 ←
+          snapshot.decode.decode_decl_entry_loop iter image i r p rules s (toStr
+            "rule count overflow") i4 i6 i4 i3 i3 i1 i2 flat.DECLS
+        let i8 ← Slice.index_usize p 0#usize
+        let i9 ← lift (UScalar.cast .Usize i8)
+        let i10 ← Slice.index_usize p 1#usize
+        let i11 ← lift (UScalar.cast .Usize i10)
+        let i12 ← Slice.index_usize p 2#usize
+        let i13 ← lift (UScalar.cast .Usize i12)
+        let i14 ← Slice.index_usize p 3#usize
+        let i15 ← lift (UScalar.cast .Usize i14)
+        let i16 ← Slice.index_usize p 4#usize
+        let i17 ← Slice.index_usize p 5#usize
+        Result.ok (env.Kind.Recursor i9 i11 i13 i15 rules1 (i16 != 0#u32) i17)
+      | 6#uscalar =>
+        do
+        let i4 ← Slice.index_usize p 0#usize
+        let i5 ← Slice.index_usize p 1#usize
+        let i6 ← Slice.index_usize p 2#usize
+        let s ← snapshot.decode.bytes image i4 i5 i6
+        let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 s
+        let r1 ← alloc.string.String.from_utf8 v
+        let s1 ←
+          core.result.Result.expect alloc.string.FromUtf8Error.Insts.CoreFmtDebug
+            r1 (toStr "base quotient UTF-8")
+        Result.ok (env.Kind.Quot s1)
+      | _ => Result.fail Error.panic)
+      (decodeKind (bytesOf all) d i3.val (p.val.map (·.val))) (fun k kv => kindK kv = some k) := by
+  unfold decodeKind
+  split
+  · exact Matches.pure rfl
+  · -- definition
+    simp only [uscalar_mk_val, show (1#32 : BitVec 32).toNat = 1 from rfl]
+    refine Matches.congr_o (o' := do
+        let l0 ← idx (p.val.map (·.val)) 0
+        let l1 ← idx (p.val.map (·.val)) 1
+        match l1 with
+        | 0 => pure (.definition l0 .opaque)
+        | 1 => pure (.definition l0 .abbrev)
+        | 2 => do let l2 ← idx (p.val.map (·.val)) 2; pure (.definition l0 (.regular l2))
+        | _ => none) ?_ ?_
+    · generalize idx (p.val.map (·.val)) 0 = o0
+      generalize idx (p.val.map (·.val)) 1 = o1
+      generalize idx (p.val.map (·.val)) 2 = o2
+      rcases o0 with _ | a <;> rcases o1 with _ | (_ | _ | _ | b) <;> rcases o2 with _ | c <;> rfl
+    apply Matches.bind (index_lit_matches p 0#usize 0 rfl)
+    intro a _ _ ha; subst ha
+    apply Matches.bind (index_lit_matches p 1#usize 1 rfl)
+    intro b _ _ hb; subst hb
+    split
+    · exact Matches.pure (by simp [kindK, hintsK, u32_val_some])
+    · exact Matches.pure (by simp [kindK, hintsK, u32_val_some])
+    · apply Matches.bind (index_lit_matches p 2#usize 2 rfl)
+      intro c _ _ hc; subst hc
+      exact Matches.pure (by simp [kindK, hintsK, u32_val_some])
+    · rename_i h0 h1 h2
+      have hv : 3 ≤ b.val := by
+        by_contra hc
+        have : b.val = 0 ∨ b.val = 1 ∨ b.val = 2 := by omega
+        rcases this with h | h | h
+        · exact h0 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+        · exact h1 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+        · exact h2 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+      split <;> first | omega | exact Matches.fail
+  · exact Matches.pure rfl
+  · -- inductive former
+    simp only [uscalar_mk_val, show (3#32 : BitVec 32).toNat = 3 from rfl, lift, Std.bind_ok]
+    apply Matches.bind (index_lit_matches p 0#usize 0 rfl); intro a0 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 1#usize 1 rfl); intro a1 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 2#usize 2 rfl); intro a2 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 7#usize 7 rfl); intro a7 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 8#usize 8 rfl); intro a8 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 3#usize 3 rfl); intro a3 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 4#usize 4 rfl); intro a4 _ _ h; subst h
+    apply Matches.bind (words_matches w64 hL a3 a4); intro s1 _ _ h; subst h
+    obtain ⟨v1, hv1, hk1⟩ := to_vec_u32 s1
+    simp only [hv1, Std.bind_ok]
+    apply Matches.bind (index_lit_matches p 5#usize 5 rfl); intro a5 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 6#usize 6 rfl); intro a6 _ _ h; subst h
+    apply Matches.bind (words_matches w64 hL a5 a6); intro s2 _ _ h; subst h
+    obtain ⟨v2, hv2, hk2⟩ := to_vec_u32 s2
+    simp only [hv2, Std.bind_ok]
+    apply Matches.bind (index_lit_matches p 9#usize 9 rfl); intro a9 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 10#usize 10 rfl); intro a10 _ _ h; subst h
+    exact Matches.pure (by
+      simp [kindK, u32_val_some, usize_cast_some w64, bne_zero, hk1, hk2])
+  · -- constructor
+    simp only [lift, Std.bind_ok]
+    apply Matches.bind (index_lit_matches p 0#usize 0 rfl)
+    intro a _ _ ha; subst ha
+    apply Matches.bind (index_lit_matches p 1#usize 1 rfl)
+    intro b _ _ hb; subst hb
+    apply Matches.bind (index_lit_matches p 2#usize 2 rfl)
+    intro c _ _ hc; subst hc
+    exact Matches.pure (by simp [kindK, u32_val_some, usize_cast_some w64])
+  · sorry
+  · sorry
+  · rename_i h0 h1 h2 h3 h4 h5 h6
+    have hv : 7 ≤ i3.val := by
+      by_contra hc
+      have : i3.val = 0 ∨ i3.val = 1 ∨ i3.val = 2 ∨ i3.val = 3 ∨ i3.val = 4 ∨ i3.val = 5 ∨
+        i3.val = 6 := by omega
+      rcases this with h | h | h | h | h | h | h
+      · exact h0 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+      · exact h1 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+      · exact h2 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+      · exact h3 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+      · exact h4 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+      · exact h5 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+      · exact h6 (UScalar.eq_of_val_eq (by rw [h]; rfl))
+    split <;> first | omega | exact Matches.fail
+
+/-- `decode_decl_entry`: the reading's `decodeDecl` as a kernel declaration. -/
+theorem decl_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : Directory}
+    {img : alloc.sync.Arc Kernel.flat.Image} (hL : Loaded all d img) (i : Usize) :
+    Matches (Kernel.snapshot.decode.decode_decl_entry img i)
+      (do let kr ← decodeDecl (bytesOf all) d i.val; let dk ← declK kr.2; pure (kr.1, dk))
+      (fun x y => x.1.val = y.1 ∧ x.2 = y.2) := by
+  have hDw : (d.hi Kernel.flat.DECLS.val - d.lo Kernel.flat.DECLS.val) % 4 = 0 := by
+    rw [DECLS_val]; exact section_aligned d DECLS (by decide)
+  unfold Kernel.snapshot.decode.decode_decl_entry decodeDecl
+  simp only [bind_assoc]
+  have hrm := record_matches w64 hL Kernel.flat.DECLS (by rw [DECLS_val]; decide)
+    (by rw [DECLS_val]; decide) hDw 8#usize i
+  rw [DECLS_val, show (8#usize : Usize).val = 8 from rfl] at hrm
+  apply Matches.bind hrm
+  intro r l hrec hrl
+  have hl8 : l.length = 8 := record_length hrec
+  sorry
 
 end Leap.Image
