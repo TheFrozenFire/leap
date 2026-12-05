@@ -371,11 +371,6 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, l
 }
 
 /// [`commit_command_aux`] for a Lean call's Core context and state reference as the interpreter passes them.
-pub(super) fn commit_command_aux_words<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_ref: O) -> R<crate::meta::R<()>> {
-    // SAFETY: a Lean call's `Core.Context` and `ST.Ref Core.State` arguments, borrowed for the call.
-    let (ctx, state) = unsafe { (Ref::from_raw(core_ctx).cast(), Ref::from_raw(core_ref).cast()) };
-    commit_command_aux(rt, ctx, state)
-}
 
 /// `Meta.Context`'s fields, which the tests build by hand.
 #[cfg(test)]
@@ -391,11 +386,6 @@ pub(super) fn enter<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<Entere
     enter_in_view(rt, m, exported)
 }
 
-/// [`enter`] from a raw primitive's words `[ctx, sref, cctx, csref]`, borrowed for the call.
-pub(super) fn enter_words<'a, C: Core>(rt: &mut Rt<H<C>>, a: &'a [u64]) -> R<EnteredMeta<'a>> {
-    // SAFETY: the words are a `MetaM` call's references, which its caller lends for the call.
-    enter(rt, unsafe { MetaRefs::of_words(a) })
-}
 
 /// Set the engine up for a call of the native elaborator from Lean code (Meta context, Meta state, Core context and
 /// Core state references, all borrowed): metavariable context, local context, and every Meta setting of the caller's
@@ -1422,13 +1412,6 @@ impl<'a> MetaRefs<'a> {
         cctx: &'a Obj<lean::CoreContext>, csref: &'a Obj<lean_rt::view::StRef<lean::CoreState>>) -> Self {
         MetaRefs { ctx: ctx.borrow(), sref: sref.borrow(), cctx: cctx.borrow(), csref: csref.borrow() }
     }
-    /// Those of a raw primitive's words `[ctx, sref, cctx, csref]`.
-    ///
-    /// # Safety
-    /// The words are a `MetaM` call's references, alive for `'a`.
-    pub(super) unsafe fn of_words(a: &'a [u64]) -> Self {
-        unsafe { MetaRefs { ctx: Ref::from_raw(a[0] as O).cast(), sref: Ref::from_raw(a[1] as O).cast(), cctx: Ref::from_raw(a[2] as O).cast(), csref: Ref::from_raw(a[3] as O).cast() } }
-    }
     /// Whether the caller's environment is one the engine elaborates in; Lean's code runs for the others.
     pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
         elaborates_in(rt, self.csref)
@@ -1501,9 +1484,6 @@ fn mk_app_n_of<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, args: Ref<'_, Arr
 
 pub(super) const MAX_BVAR_RANGE: u32 = (1 << 20) - 1;
 
-pub(super) fn objs(arr: O) -> Vec<O> {
-    (0..unsafe { array_size(arr) }).map(|i| unsafe { array_get(arr, i) }).collect()
-}
 /// The Lean value of store term `e`.
 pub(super) fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
     // SAFETY: `handles::expr` gives an `Expr`.
