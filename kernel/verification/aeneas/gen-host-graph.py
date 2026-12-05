@@ -187,6 +187,107 @@ def {label} (checkOne : host_impl% signature sourceCall for parse.check_one) :
 """.rstrip())
 
 
+def retry_loop(bodies, query):
+    """Factor a complete pass, including the verifier call and its writeback on retry."""
+    if query:
+        stem = "query"
+        loop = "parse.query.Input.query_loop"
+        state = "parse.Input × nbe.Store"
+        result = "core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input"
+        fixed = "(params : alloc.vec.Vec U32) (query : parse.query.Query) (n : Usize)"
+        args = "params query n"
+        mutable = "self"
+        def source(first, store):
+            return f"{loop} {first} params query n {store}"
+        split = ["⟨t, takenTerms⟩", "v", "ck", "e", "⟨r, ck1⟩", "wanted", "⟨t1, store1⟩"]
+        end = "ok (r, { self with t := t1 })"
+        next_state = "({ self with t := t2 }, store2)"
+        rules = [("parse.query.answer", "answer"), ("native.authorized", "authorize")]
+        intros = "self params query n store"
+    else:
+        stem = "declaration"
+        loop = "check.check_declaration_loop"
+        state = "term.Terms × nbe.Store"
+        result = "term.Terms × nbe.Store × core.result.Result Unit (error_ast.Error error.Diagnostic)"
+        fixed = "(env1 : env.Environment) (context : synthetic.Context) (d : env.Decl) (value : Option U32) (thm : Bool) (limits1 : limits.Limits)"
+        args = "env1 context d value thm limits1"
+        mutable = "t"
+        def source(first, store):
+            return f"{loop} {first} env1 context {store} d value thm limits1"
+        split = ["frozen", "b", "b1", "v", "en", "en1", "i", "en2", "budget", "⟨r, en3⟩", "r1", "wanted", "⟨t1, store1⟩"]
+        end = "ok (t1, store1, r1)"
+        next_state = "(t2, store2)"
+        rules = [("limits.Budget.from", "budget"), ("check.check_typed", "checkTyped"), ("native.authorized", "authorize")]
+        intros = "t env1 context store d value thm limits1"
+    _, body = bodies[loop].split(":= do\n", 1)
+    body = body.removesuffix("\npartial_fixpoint").replace("«theorem»", "thm")
+    if body.count(end) != 1 or body.count(loop) != 1:
+        raise ValueError(f"{loop}: unexpected return or retry")
+    body = body.replace(end, "ok (Sum.inl " + end[3:] + ")")
+    body = re.sub(re.escape(loop) + r"[^\n]*(?:\n      limits1)?$", f"ok (Sum.inr {next_state})", body)
+    prefix = f"{stem}Pass {args}"
+    def take(h, indent):
+        for i, pattern in enumerate(split):
+            print(f"{indent}obtain ⟨{pattern}, h{i}, {h}⟩ := bind_eq_ok {h}")
+    hnames = ", ".join(f"h{i}" for i in range(len(split)))
+    print(f"""
+def {stem}Pass {fixed} (state : {state}) : Result (Sum ({result}) ({state})) := do
+  let ({mutable}, store) := state
+{body}
+
+theorem {stem}Pass_returns {fixed} : ∀ {mutable} store out,
+    {source(mutable, "store")} = ok out →
+    repeatSource ({prefix}) ({mutable}, store) = ok out := by
+  partial_induct {loop}
+  intro loop ih {mutable} store out call""")
+    take("call", "  ")
+    print(f"""  rw [repeatSource, {stem}Pass]
+  simp only [uncurry_apply_pair, {hnames}, bind_ok]
+  cases wanted with
+  | none => simpa only [uncurry_apply_pair, bind_ok] using call
+  | some op =>
+    obtain ⟨⟨hm, back⟩, readMap, call⟩ := bind_eq_ok call
+    obtain ⟨⟨answer, resumed, updated⟩, verified, call⟩ := bind_eq_ok call
+    simpa only [readMap, verified, uncurry_apply_pair, bind_ok] using ih _ _ _ call
+
+theorem {stem}Pass_recovers {fixed} : ∀ (state : {state}) out,
+    repeatSource ({prefix}) state = ok out →
+    {source("state.1", "state.2")} = ok out := by
+  partial_induct repeatSource
+  intro loop ih state out call
+  obtain ⟨{mutable}, store⟩ := state
+  obtain ⟨action, taken, call⟩ := bind_eq_ok call
+  unfold {stem}Pass at taken""")
+    take("taken", "  ")
+    print(f"""  rw [{loop}]
+  simp only [uncurry_apply_pair, {hnames}, bind_ok]
+  cases wanted with
+  | none => cases Result.ok_injective taken; exact call
+  | some op =>
+    obtain ⟨⟨hm, back⟩, readMap, taken⟩ := bind_eq_ok taken
+    obtain ⟨⟨answer, resumed, updated⟩, verified, taken⟩ := bind_eq_ok taken
+    cases Result.ok_injective taken
+    simp only [readMap, verified, uncurry_apply_pair, bind_ok]
+    exact ih _ _ call
+""".rstrip())
+    print(f"\ndef {stem}Attempts")
+    for decl, label in rules:
+        print(f"    ({label} : host_impl% signature sourceCall for {decl})")
+    print(f"""    : host_impl% signature sourceCall for {loop} := by
+  intro {intros}
+  have round (st : {state}) : Implementation (σ := signature) sourceCall (({prefix}) st) := by
+    obtain ⟨{mutable}, store⟩ := st
+    unfold {stem}Pass
+    dsimp only [uncurry_apply_pair]
+    derive_host_body [{", ".join(f"{decl} := {label}" for decl, label in rules)}]
+  have fact := repeat_factors (fun st => (round st).factors) ({mutable}, store)
+  refine ⟨_, ⟨fun out h => fact.replay out ({stem}Pass_returns {args} _ _ _ h), ?_⟩⟩
+  intro q out rest h
+  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
+  exact ⟨used, consumed, fun m => {stem}Pass_recovers {args} ({mutable}, store) out (recover m)⟩
+""".rstrip())
+
+
 def worker_round(bodies):
     loop = "parse.worker_loop_loop"
     _, body = bodies[loop].split(":= do\n", 1)
@@ -343,6 +444,17 @@ def main():
         names = [f"a{i}" for i in range(len(parameters))]
         pattern = ("(" + ", ".join(names) + ")" if len(names) > 1 else names[0] if names else "()")
         calls.append(f"  | .{tag}, {pattern} => " + " ".join([target, *names]))
+
+    # A pass records the token consumed by this invocation of Budget::from.
+    # The source projection uses the captured token in the stamped budget.
+    budget_callers = [name for name, body in bodies.items()
+                      for _ in re.finditer(r"(?<![.\w])limits\.Budget\.from(?![.\w])", body.partition(":=")[2])]
+    if budget_callers != ["check.check_declaration_loop"]:
+        raise ValueError(f"unaccounted Budget::from sites: {budget_callers}")
+    ctors.append("  | pass_check_check_declaration_loop")
+    args.append("  | .pass_check_check_declaration_loop => limits.CancelToken")
+    replies.append("  | .pass_check_check_declaration_loop => limits.CancelToken")
+    calls.append("  | .pass_check_check_declaration_loop, token => ok token")
 
     print("""-- Generated by kernel/verification/aeneas/gen-host-graph.py.
 module
@@ -520,6 +632,8 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
     pointwise_body("recheckCatchClosure", recheck_inst + ".call_once", [
         ("parse.recheck_run", "recheck"),
     ])
+    retry_loop(bodies, query=False)
+    retry_loop(bodies, query=True)
     pointwise_body("checkDeclarationBody", "check.check_declaration", [
         ("check.check_declaration_loop", "attempts"),
     ])
@@ -528,10 +642,40 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
     ])
     pointwise_body("checkJobBody", "parse.check_job", [("parse.check_validated", "validated")])
     pointwise_body("checkOneBody", "parse.check_one", [("parse.check_job", "job")])
+    print("""
+/-- Budget creation at the actual attempt; all other budget fields come from the captured limits. -/
+def passBudget (lim : limits.Limits) :
+    Implementation (σ := signature) sourceCall (limits.Budget.from lim) := by
+  let pass := (Implementation.read (σ := signature) (call := sourceCall) .pass_check_check_declaration_loop lim.cancel).bind
+    (fun token => .lift (limits.Budget.from { lim with cancel := token }))
+  have source : (sourceCall .pass_check_check_declaration_loop lim.cancel >>= fun token =>
+      limits.Budget.from { lim with cancel := token }) = limits.Budget.from lim := by
+    exact bind_ok lim.cancel (fun (t : limits.CancelToken) => limits.Budget.from { lim with cancel := t })
+  exact source ▸ pass
+
+def checkOneCore :=
+  checkOneBody (checkJobBody (validatedBody
+    (fun t env ctx d => .lift (parse.validate_worker_signature t env ctx d))
+    (checkDeclarationBody (declarationAttempts passBudget
+      (fun en d value thm => .lift (check.check_typed en d value thm))
+      (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))))))
+
+def queryLoopCore := queryAttempts
+  (fun ck query n => .lift (parse.query.answer ck query n))
+  (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))
+""".rstrip())
     pointwise_body("positionsBody", "parse.check_positions", [
         ("parse.check_positions_loop", "positions"),
     ])
     worker_round(bodies)
+
+    print("""
+def sharedWorkerCallback := sharedCatchClosure checkOneCore
+
+def cursorWorkerCallback := cursorCatchClosure checkOneCore
+
+def recheckCallback := recheckCatchClosure (recheckRun (recheckLoop checkOneCore))
+""".rstrip())
 
     for target, leaf in [("parse.Input.recheck", "recheckBody"), ("parse.worker_entry", "workerBody")]:
         tag, = [t for t, seam, c in sites if c == target and seam == "parse.catch_worker"]
@@ -667,6 +811,7 @@ theorem checkpointCore_factors (i : parse.Input) :
 """.rstrip())
     print("\ndef installCore := installBody submitCore")
     direct = {
+        "parse.query.Input.query_loop": "queryLoopCore",
         "parse.Input.install": "installCore",
         "parse.Input.finish": "finishCore",
         "parse.Input.flush": "flushCore",

@@ -2308,16 +2308,31 @@ def storage.packed.OwnerMap.owner.closure := Unit
 @[reducible]
 def parse.views.ModuleViews.includes.closure := Std.U32
 
-/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{closure}]
-    Source: 'src/check.rs', lines 345:45-351:9 -/
-def check.Checker.infer_sort.closure := nbe.Engine × Std.U32
-
 /-- [leap_kernel::storage::Entry]
     Source: 'src/storage.rs', lines 423:0-426:1 -/
 @[discriminant isize]
 inductive storage.Entry (K : Type _) (V : Type _) where
 | Occupied : V → storage.Entry K V
 | Vacant : storage.VacantEntry K V → storage.Entry K V
+
+/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::infer_sort::{closure}]
+    Source: 'src/check.rs', lines 345:45-351:9 -/
+def check.Checker.infer_sort.closure := nbe.Engine × Std.U32
+
+/-- [leap_kernel::quotient::single_constant::{closure#1}]
+    Source: 'src/quotient.rs', lines 142:41-142:51 -/
+@[reducible]
+def quotient.single_constant.closure_1 (T0 : Type _) := Std.U32
+
+/-- [leap_kernel::quotient::single_constant::{closure}]
+    Source: 'src/quotient.rs', lines 141:57-141:76 -/
+@[reducible]
+def quotient.single_constant.closure (T0 : Type _) := T0
+
+/-- [leap_kernel::quotient::family::{closure}]
+    Source: 'src/quotient.rs', lines 124:33-124:78 -/
+@[reducible]
+def quotient.family.closure := Unit
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{closure}]
     Source: 'src/parse/views.rs', lines 834:61-834:89 -/
@@ -3228,8 +3243,13 @@ def parse.artifact.decls.BlockReader.declaration.closure_1 := Unit
 @[reducible]
 def parse.artifact.decls.BlockReader.declaration.closure := Unit
 
+/-- [leap_kernel::quotient::single_inductive::{closure}]
+    Source: 'src/quotient.rs', lines 128:31-128:70 -/
+@[reducible]
+def quotient.single_inductive.closure := Unit
+
 /-- [leap_kernel::parse::artifact::decls::InductiveMember]
-    Source: 'src/artifact/decls.rs', lines 746:0-750:1 -/
+    Source: 'src/artifact/decls.rs', lines 749:0-753:1 -/
 @[discriminant isize]
 inductive parse.artifact.decls.InductiveMember where
 | Former : Std.Usize → parse.artifact.decls.InductiveMember
@@ -3343,7 +3363,7 @@ def parse.Input.in_root_view.closure := parse.Input
 def parse.views.Input.current_module_is.closure := parse.Input × Std.U32
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{closure}]
-    Source: 'src/parse/views.rs', lines 970:42-970:99 -/
+    Source: 'src/parse/views.rs', lines 1039:42-1039:99 -/
 @[reducible]
 def parse.views.Input.register_installed.closure :=
   storage.Base (Option (alloc.sync.Arc Str))

@@ -39,6 +39,7 @@ inductive Site where
   | catchWorker_parse_Input_recheck_0
   | catchWorker_parse_worker_entry_0
   | catchWorker_parse_worker_entry_1
+  | pass_check_check_declaration_loop
 
 def Arg : Site → Type
   | .declaring_parse_Input_install => Unit
@@ -52,6 +53,7 @@ def Arg : Site → Type
   | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Arg
   | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Arg
   | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Arg
+  | .pass_check_check_declaration_loop => limits.CancelToken
 
 def Reply : Site → Type
   | .declaring_parse_Input_install => limits.Limits
@@ -65,6 +67,7 @@ def Reply : Site → Type
   | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Reply
   | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Reply
   | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Reply
+  | .pass_check_check_declaration_loop => limits.CancelToken
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
@@ -80,6 +83,7 @@ def sourceCall : (k : Site) → Arg k → Result (Reply k)
   | .catchWorker_parse_Input_recheck_0, a => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).call a
   | .catchWorker_parse_worker_entry_0, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).call a
   | .catchWorker_parse_worker_entry_1, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).call a
+  | .pass_check_check_declaration_loop, token => ok token
 
 def nextRange
   (self : parse.Shared) :
@@ -280,6 +284,188 @@ def recheckCatchClosure
   intros; unfold parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore.call_once
   derive_host_body [parse.recheck_run := recheck]
 
+def declarationPass (env1 : env.Environment) (context : synthetic.Context) (d : env.Decl) (value : Option U32) (thm : Bool) (limits1 : limits.Limits) (state : term.Terms × nbe.Store) : Result (Sum (term.Terms × nbe.Store × core.result.Result Unit (error_ast.Error error.Diagnostic)) (term.Terms × nbe.Store)) := do
+  let (t, store) := state
+  let frozen ← term.Terms.frozen t
+  let b ← term.Frozen.impl.nodes frozen
+  let b1 ← term.Frozen.impl.meta frozen
+  let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
+  let en ←
+    nbe.Engine.new t (some b) (some b1) env1 context store v d.unsafe_
+      d.partial
+  let en1 ← nbe.Engine.native_on_demand en
+  let i ← limits.Limits.impl.max_rec_depth limits1
+  let en2 ← nbe.Engine.limit_recursion en1 i
+  let b2 ← limits.Budget.from limits1
+  let (r, en3) ← check.check_typed { en2 with budget := b2 } d value thm
+  let r1 ← limits.Budget.finish en3.budget r
+  let wanted ← nbe.Engine.impl.wanted en3
+  let (t1, store1) ← nbe.Engine.into_parts en3
+  match wanted with
+  | none => ok (Sum.inl (t1, store1, r1))
+  | some op =>
+    let (hm, verdicts_back) ← nbe.Store.verdicts store1
+    let (_, t2, hm1) ← native.authorized t1 env1 context hm op
+    let store2 := verdicts_back hm1
+    ok (Sum.inr (t2, store2))
+
+theorem declarationPass_returns (env1 : env.Environment) (context : synthetic.Context) (d : env.Decl) (value : Option U32) (thm : Bool) (limits1 : limits.Limits) : ∀ t store out,
+    check.check_declaration_loop t env1 context store d value thm limits1 = ok out →
+    repeatSource (declarationPass env1 context d value thm limits1) (t, store) = ok out := by
+  partial_induct check.check_declaration_loop
+  intro loop ih t store out call
+  obtain ⟨frozen, h0, call⟩ := bind_eq_ok call
+  obtain ⟨b, h1, call⟩ := bind_eq_ok call
+  obtain ⟨b1, h2, call⟩ := bind_eq_ok call
+  obtain ⟨v, h3, call⟩ := bind_eq_ok call
+  obtain ⟨en, h4, call⟩ := bind_eq_ok call
+  obtain ⟨en1, h5, call⟩ := bind_eq_ok call
+  obtain ⟨i, h6, call⟩ := bind_eq_ok call
+  obtain ⟨en2, h7, call⟩ := bind_eq_ok call
+  obtain ⟨budget, h8, call⟩ := bind_eq_ok call
+  obtain ⟨⟨r, en3⟩, h9, call⟩ := bind_eq_ok call
+  obtain ⟨r1, h10, call⟩ := bind_eq_ok call
+  obtain ⟨wanted, h11, call⟩ := bind_eq_ok call
+  obtain ⟨⟨t1, store1⟩, h12, call⟩ := bind_eq_ok call
+  rw [repeatSource, declarationPass]
+  simp only [uncurry_apply_pair, h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, bind_ok]
+  cases wanted with
+  | none => simpa only [uncurry_apply_pair, bind_ok] using call
+  | some op =>
+    obtain ⟨⟨hm, back⟩, readMap, call⟩ := bind_eq_ok call
+    obtain ⟨⟨answer, resumed, updated⟩, verified, call⟩ := bind_eq_ok call
+    simpa only [readMap, verified, uncurry_apply_pair, bind_ok] using ih _ _ _ call
+
+theorem declarationPass_recovers (env1 : env.Environment) (context : synthetic.Context) (d : env.Decl) (value : Option U32) (thm : Bool) (limits1 : limits.Limits) : ∀ (state : term.Terms × nbe.Store) out,
+    repeatSource (declarationPass env1 context d value thm limits1) state = ok out →
+    check.check_declaration_loop state.1 env1 context state.2 d value thm limits1 = ok out := by
+  partial_induct repeatSource
+  intro loop ih state out call
+  obtain ⟨t, store⟩ := state
+  obtain ⟨action, taken, call⟩ := bind_eq_ok call
+  unfold declarationPass at taken
+  obtain ⟨frozen, h0, taken⟩ := bind_eq_ok taken
+  obtain ⟨b, h1, taken⟩ := bind_eq_ok taken
+  obtain ⟨b1, h2, taken⟩ := bind_eq_ok taken
+  obtain ⟨v, h3, taken⟩ := bind_eq_ok taken
+  obtain ⟨en, h4, taken⟩ := bind_eq_ok taken
+  obtain ⟨en1, h5, taken⟩ := bind_eq_ok taken
+  obtain ⟨i, h6, taken⟩ := bind_eq_ok taken
+  obtain ⟨en2, h7, taken⟩ := bind_eq_ok taken
+  obtain ⟨budget, h8, taken⟩ := bind_eq_ok taken
+  obtain ⟨⟨r, en3⟩, h9, taken⟩ := bind_eq_ok taken
+  obtain ⟨r1, h10, taken⟩ := bind_eq_ok taken
+  obtain ⟨wanted, h11, taken⟩ := bind_eq_ok taken
+  obtain ⟨⟨t1, store1⟩, h12, taken⟩ := bind_eq_ok taken
+  rw [check.check_declaration_loop]
+  simp only [uncurry_apply_pair, h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, bind_ok]
+  cases wanted with
+  | none => cases Result.ok_injective taken; exact call
+  | some op =>
+    obtain ⟨⟨hm, back⟩, readMap, taken⟩ := bind_eq_ok taken
+    obtain ⟨⟨answer, resumed, updated⟩, verified, taken⟩ := bind_eq_ok taken
+    cases Result.ok_injective taken
+    simp only [readMap, verified, uncurry_apply_pair, bind_ok]
+    exact ih _ _ call
+
+def declarationAttempts
+    (budget : host_impl% signature sourceCall for limits.Budget.from)
+    (checkTyped : host_impl% signature sourceCall for check.check_typed)
+    (authorize : host_impl% signature sourceCall for native.authorized)
+    : host_impl% signature sourceCall for check.check_declaration_loop := by
+  intro t env1 context store d value thm limits1
+  have round (st : term.Terms × nbe.Store) : Implementation (σ := signature) sourceCall ((declarationPass env1 context d value thm limits1) st) := by
+    obtain ⟨t, store⟩ := st
+    unfold declarationPass
+    dsimp only [uncurry_apply_pair]
+    derive_host_body [limits.Budget.from := budget, check.check_typed := checkTyped, native.authorized := authorize]
+  have fact := repeat_factors (fun st => (round st).factors) (t, store)
+  refine ⟨_, ⟨fun out h => fact.replay out (declarationPass_returns env1 context d value thm limits1 _ _ _ h), ?_⟩⟩
+  intro q out rest h
+  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
+  exact ⟨used, consumed, fun m => declarationPass_recovers env1 context d value thm limits1 (t, store) out (recover m)⟩
+
+def queryPass (params : alloc.vec.Vec U32) (query : parse.query.Query) (n : Usize) (state : parse.Input × nbe.Store) : Result (Sum (core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) (parse.Input × nbe.Store)) := do
+  let (self, store) := state
+  let (t, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault self.t
+  let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 params
+  let ck ← check.Checker.new t self.env synthetic.Context.LIVE store v
+  let e ← nbe.Engine.native_on_demand ck.en
+  let (r, ck1) ← parse.query.answer { ck with en := e } query n
+  let wanted ← nbe.Engine.impl.wanted ck1.en
+  let (t1, store1) ← check.Checker.into_parts ck1
+  match wanted with
+  | none => ok (Sum.inl (r, { self with t := t1 }))
+  | some op =>
+    let (hm, verdicts_back) ← nbe.Store.verdicts store1
+    let (_, t2, hm1) ←
+      native.authorized t1 self.env synthetic.Context.LIVE hm op
+    let store2 := verdicts_back hm1
+    ok (Sum.inr ({ self with t := t2 }, store2))
+
+theorem queryPass_returns (params : alloc.vec.Vec U32) (query : parse.query.Query) (n : Usize) : ∀ self store out,
+    parse.query.Input.query_loop self params query n store = ok out →
+    repeatSource (queryPass params query n) (self, store) = ok out := by
+  partial_induct parse.query.Input.query_loop
+  intro loop ih self store out call
+  obtain ⟨⟨t, takenTerms⟩, h0, call⟩ := bind_eq_ok call
+  obtain ⟨v, h1, call⟩ := bind_eq_ok call
+  obtain ⟨ck, h2, call⟩ := bind_eq_ok call
+  obtain ⟨e, h3, call⟩ := bind_eq_ok call
+  obtain ⟨⟨r, ck1⟩, h4, call⟩ := bind_eq_ok call
+  obtain ⟨wanted, h5, call⟩ := bind_eq_ok call
+  obtain ⟨⟨t1, store1⟩, h6, call⟩ := bind_eq_ok call
+  rw [repeatSource, queryPass]
+  simp only [uncurry_apply_pair, h0, h1, h2, h3, h4, h5, h6, bind_ok]
+  cases wanted with
+  | none => simpa only [uncurry_apply_pair, bind_ok] using call
+  | some op =>
+    obtain ⟨⟨hm, back⟩, readMap, call⟩ := bind_eq_ok call
+    obtain ⟨⟨answer, resumed, updated⟩, verified, call⟩ := bind_eq_ok call
+    simpa only [readMap, verified, uncurry_apply_pair, bind_ok] using ih _ _ _ call
+
+theorem queryPass_recovers (params : alloc.vec.Vec U32) (query : parse.query.Query) (n : Usize) : ∀ (state : parse.Input × nbe.Store) out,
+    repeatSource (queryPass params query n) state = ok out →
+    parse.query.Input.query_loop state.1 params query n state.2 = ok out := by
+  partial_induct repeatSource
+  intro loop ih state out call
+  obtain ⟨self, store⟩ := state
+  obtain ⟨action, taken, call⟩ := bind_eq_ok call
+  unfold queryPass at taken
+  obtain ⟨⟨t, takenTerms⟩, h0, taken⟩ := bind_eq_ok taken
+  obtain ⟨v, h1, taken⟩ := bind_eq_ok taken
+  obtain ⟨ck, h2, taken⟩ := bind_eq_ok taken
+  obtain ⟨e, h3, taken⟩ := bind_eq_ok taken
+  obtain ⟨⟨r, ck1⟩, h4, taken⟩ := bind_eq_ok taken
+  obtain ⟨wanted, h5, taken⟩ := bind_eq_ok taken
+  obtain ⟨⟨t1, store1⟩, h6, taken⟩ := bind_eq_ok taken
+  rw [parse.query.Input.query_loop]
+  simp only [uncurry_apply_pair, h0, h1, h2, h3, h4, h5, h6, bind_ok]
+  cases wanted with
+  | none => cases Result.ok_injective taken; exact call
+  | some op =>
+    obtain ⟨⟨hm, back⟩, readMap, taken⟩ := bind_eq_ok taken
+    obtain ⟨⟨answer, resumed, updated⟩, verified, taken⟩ := bind_eq_ok taken
+    cases Result.ok_injective taken
+    simp only [readMap, verified, uncurry_apply_pair, bind_ok]
+    exact ih _ _ call
+
+def queryAttempts
+    (answer : host_impl% signature sourceCall for parse.query.answer)
+    (authorize : host_impl% signature sourceCall for native.authorized)
+    : host_impl% signature sourceCall for parse.query.Input.query_loop := by
+  intro self params query n store
+  have round (st : parse.Input × nbe.Store) : Implementation (σ := signature) sourceCall ((queryPass params query n) st) := by
+    obtain ⟨self, store⟩ := st
+    unfold queryPass
+    dsimp only [uncurry_apply_pair]
+    derive_host_body [parse.query.answer := answer, native.authorized := authorize]
+  have fact := repeat_factors (fun st => (round st).factors) (self, store)
+  refine ⟨_, ⟨fun out h => fact.replay out (queryPass_returns params query n _ _ _ h), ?_⟩⟩
+  intro q out rest h
+  obtain ⟨used, consumed, recover⟩ := fact.recover q out rest h
+  exact ⟨used, consumed, fun m => queryPass_recovers params query n (self, store) out (recover m)⟩
+
 def checkDeclarationBody
     (attempts : host_impl% signature sourceCall for check.check_declaration_loop)
     : host_impl% signature sourceCall for check.check_declaration := by
@@ -305,6 +491,27 @@ def checkOneBody
     : host_impl% signature sourceCall for parse.check_one := by
   intros; unfold parse.check_one
   derive_host_body [parse.check_job := job]
+
+/-- Budget creation at the actual attempt; all other budget fields come from the captured limits. -/
+def passBudget (lim : limits.Limits) :
+    Implementation (σ := signature) sourceCall (limits.Budget.from lim) := by
+  let pass := (Implementation.read (σ := signature) (call := sourceCall) .pass_check_check_declaration_loop lim.cancel).bind
+    (fun token => .lift (limits.Budget.from { lim with cancel := token }))
+  have source : (sourceCall .pass_check_check_declaration_loop lim.cancel >>= fun token =>
+      limits.Budget.from { lim with cancel := token }) = limits.Budget.from lim := by
+    exact bind_ok lim.cancel (fun (t : limits.CancelToken) => limits.Budget.from { lim with cancel := t })
+  exact source ▸ pass
+
+def checkOneCore :=
+  checkOneBody (checkJobBody (validatedBody
+    (fun t env ctx d => .lift (parse.validate_worker_signature t env ctx d))
+    (checkDeclarationBody (declarationAttempts passBudget
+      (fun en d value thm => .lift (check.check_typed en d value thm))
+      (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))))))
+
+def queryLoopCore := queryAttempts
+  (fun ck query n => .lift (parse.query.answer ck query n))
+  (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))
 
 def positionsBody
     (positions : host_impl% signature sourceCall for parse.check_positions_loop)
@@ -446,6 +653,12 @@ def cursorCatchClosure (checkOne : host_impl% signature sourceCall for parse.che
     host_impl% signature sourceCall for (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once parse.Cursor.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once
   derive_host_body [parse.worker_run := cursorWorkerRun checkOne]
+
+def sharedWorkerCallback := sharedCatchClosure checkOneCore
+
+def cursorWorkerCallback := cursorCatchClosure checkOneCore
+
+def recheckCallback := recheckCatchClosure (recheckRun (recheckLoop checkOneCore))
 
 def recheckBody : host_impl% signature sourceCall for parse.Input.recheck := by
   intros; unfold parse.Input.recheck
@@ -664,7 +877,8 @@ def declareCore
 def queryCore
     : host_impl% signature sourceCall for parse.query.Input.query := by
   intros; unfold parse.query.Input.query
-  derive_host_body [parse.Input.flush := flushCore]
+  derive_host_body [parse.query.Input.query_loop := queryLoopCore,
+    parse.Input.flush := flushCore]
 
 def inferCore
     : host_impl% signature sourceCall for parse.query.Input.infer_under := by
