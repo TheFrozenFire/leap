@@ -1117,9 +1117,9 @@ pub enum NativeSimpStep {}
 
 impl Signature for NativeSimpStep {
     const NAME: &'static str = "Leap.nativeSimpStep";
-    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaSimpContext> as Param>::PASS, <Ref<'static, StRef<MetaSimpState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaSimpContext> as Param>::PASS, <Ref<'static, StRef<MetaSimpState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, MetaSimpStep>> as Give>::PASS };
     type Params<'a> = (Ref<'a, Nat>, Obj<Expr>, Ref<'a, Any>, Ref<'a, MetaSimpContext>, Ref<'a, StRef<MetaSimpState>>, Ref<'a, MetaContext>, Ref<'a, StRef<MetaState>>, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
-    type Result = Obj<EstOut<Any, Any, Any>>;
+    type Result = Obj<EstOut<Any, Any, MetaSimpStep>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), args.get(6), args.get(7), args.get(8), args.get(9), ) }
 }
