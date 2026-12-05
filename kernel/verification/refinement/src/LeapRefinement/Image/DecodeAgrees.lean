@@ -8,7 +8,12 @@ public import LeapRefinement.Image.Catalogue
 
 Over an image `from_mapped` returned on an observed backing (`Loaded`), each decoder of
 `snapshot/decode.rs` as extracted `Matches` its reading in `Records.lean`: it returns exactly when
-the reading is `some`, and then the two values correspond.
+the reading is `some`, and then the two values correspond. The pool readers are `words_matches`,
+`bytes_matches` and `record_matches`; a declaration record is `decl_matches`: `decode_decl_entry`
+returns exactly when `decodeDecl` reads a row that `declK` turns into a kernel declaration, and
+returns that key and declaration. Its kind payload (`kind_matches`) covers the recursor's rule loop
+over `chunks_exact(3)`, and the quotient tag's `String::from_utf8` accepts exactly what Lean's
+`String.fromUTF8?` accepts (`utf8_matches`, by `utf8Error_of_fromUTF8`).
 -/
 
 @[expose] public section
@@ -529,6 +534,138 @@ theorem usize_max_64 (w64 : System.Platform.numBits = 64) : Usize.max = 2 ^ 64 -
 theorem u32max_eq : U32.max = 2 ^ 32 - 1 := by
   simp [U32.max, U32.numBits]
 
+theorem u8_ofNat_eq {a : U8} {x : Nat} (hx : x < 256) (h : UInt8.ofNat a.val = UInt8.ofNat x) :
+    a.val = x := by
+  have ha : a.val < 256 := by have := a.hBounds; simpa [UScalarTy.numBits] using this
+  have := congrArg UInt8.toNat h
+  simp only [UInt8.toNat_ofNat'] at this
+  omega
+
+/-- The extracted UTF-8 check consumes one encoded character. -/
+theorem utf8Error_char (c : Char) (l1 l2 : List U8)
+    (h : l1.map (fun b => UInt8.ofNat b.val) = String.utf8EncodeChar c) (off : Nat) :
+    StdModel.utf8Error (l1 ++ l2) off = StdModel.utf8Error l2 (off + l1.length) := by
+  have hv : c.val.toNat < 0xd800 ∨ (0xdfff < c.val.toNat ∧ c.val.toNat < 0x110000) := c.valid
+  unfold String.utf8EncodeChar at h
+  dsimp only at h
+  split at h
+  · rcases l1 with _ | ⟨a, _ | ⟨x, rest⟩⟩ <;>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true, reduceCtorEq, and_false] at h
+    have ha := u8_ofNat_eq (by omega) h
+    rw [List.cons_append, List.nil_append, StdModel.utf8Error.eq_def]
+    try simp only
+    rw [if_pos (by omega)]
+    rfl
+  split at h
+  · rcases l1 with _ | ⟨a, _ | ⟨b, _ | ⟨x, rest⟩⟩⟩ <;>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true, reduceCtorEq, and_false] at h
+    obtain ⟨h1, h2⟩ := h
+    have ha := u8_ofNat_eq (by omega) h1
+    have hb := u8_ofNat_eq (by omega) h2
+    rw [List.cons_append, List.cons_append, List.nil_append, StdModel.utf8Error.eq_def]
+    try simp only
+    rw [if_neg (by omega), if_pos (by omega)]
+    try simp only
+    rw [if_pos (by omega)]
+    rfl
+  split at h
+  · rcases l1 with _ | ⟨a, _ | ⟨b, _ | ⟨e, _ | ⟨x, rest⟩⟩⟩⟩ <;>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true, reduceCtorEq, and_false] at h
+    obtain ⟨h1, h2, h3⟩ := h
+    have ha := u8_ofNat_eq (by omega) h1
+    have hb := u8_ofNat_eq (by omega) h2
+    have he := u8_ofNat_eq (by omega) h3
+    rw [List.cons_append, List.cons_append, List.cons_append, List.nil_append,
+      StdModel.utf8Error.eq_def]
+    try simp only
+    rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    try simp only
+    rw [if_pos (by split_ifs <;> omega)]
+    try simp only
+    rw [if_pos (by omega)]
+    rfl
+  · rcases l1 with _ | ⟨a, _ | ⟨b, _ | ⟨e, _ | ⟨f, _ | ⟨x, rest⟩⟩⟩⟩⟩ <;>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true, reduceCtorEq, and_false] at h
+    obtain ⟨h1, h2, h3, h4⟩ := h
+    have ha := u8_ofNat_eq (by omega) h1
+    have hb := u8_ofNat_eq (by omega) h2
+    have he := u8_ofNat_eq (by omega) h3
+    have hf := u8_ofNat_eq (by omega) h4
+    rw [List.cons_append, List.cons_append, List.cons_append, List.cons_append, List.nil_append,
+      StdModel.utf8Error.eq_def]
+    try simp only
+    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    try simp only
+    rw [if_pos (by split_ifs <;> omega)]
+    try simp only
+    rw [if_pos (by omega)]
+    try simp only
+    rw [if_pos (by omega)]
+    rfl
+
+theorem utf8Error_of_encode : ∀ (m : List Char) (l : List U8) (off : Nat),
+    l.map (fun b => UInt8.ofNat b.val) = m.flatMap String.utf8EncodeChar →
+      StdModel.utf8Error l off = none
+  | [], l, off, h => by
+    have : l = [] := by simpa using h
+    subst this; rfl
+  | c :: m, l, off, h => by
+    rw [List.flatMap_cons] at h
+    have hk := congrArg (List.take (String.utf8EncodeChar c).length) h
+    have hd := congrArg (List.drop (String.utf8EncodeChar c).length) h
+    rw [List.take_left, ← List.map_take] at hk
+    rw [List.drop_left, ← List.map_drop] at hd
+    rw [← List.take_append_drop (String.utf8EncodeChar c).length l, utf8Error_char c _ _ hk]
+    exact utf8Error_of_encode m _ _ hd
+
+/-- Lean's UTF-8 reading accepts only what the extracted check accepts. -/
+theorem utf8Error_of_fromUTF8 (l : List U8) {t : String}
+    (h : String.fromUTF8? (ByteArray.mk (l.map (fun b => UInt8.ofNat b.val)).toArray) = some t)
+    (off : Nat) : StdModel.utf8Error l off = none := by
+  unfold String.fromUTF8? at h
+  split at h
+  · rename_i hv
+    obtain ⟨m, hm⟩ := hv
+    apply utf8Error_of_encode m l off
+    have := congrArg (fun b : ByteArray => b.data.toList) hm
+    simpa [List.utf8Encode] using this
+  · cases h
+
+/-- `String::from_utf8(bytes.to_vec()).expect(..)`: the reading's `utf8`. -/
+theorem utf8_matches {γ δ : Type} (s : Slice U8) (msg : Str) {f : String → Result γ}
+    {g : String → Option δ} {S : γ → δ → Prop} (hfg : ∀ t, Matches (f t) (g t) S) :
+    Matches (do
+        let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 s
+        let r1 ← alloc.string.String.from_utf8 v
+        let s1 ← core.result.Result.expect Kernel.alloc.string.FromUtf8Error.Insts.CoreFmtDebug r1 msg
+        f s1)
+      (do let t ← utf8 (s.val.map (fun x => UInt8.ofNat x.val)); g t) S := by
+  obtain ⟨v, hv, hs⟩ := spec_eq_ok (alloc.slice.Slice.to_vec_spec core.clone.CloneU8 s (fun _ _ => rfl))
+  subst hs
+  rw [hv, Std.bind_ok]
+  unfold alloc.string.String.from_utf8 core.str.converts.from_utf8
+  simp only [Std.bind_ok]
+  have hd : (alloc.vec.Vec.deref v).val = v.slice.val := by simp [alloc.vec.Vec.deref, Slice.from_val]; rfl
+  unfold utf8
+  cases he : StdModel.utf8Error (alloc.vec.Vec.deref v).val 0 with
+  | none =>
+    simp only [StdModel.stringOfStr, hd]
+    cases hu : String.fromUTF8? (ByteArray.mk (v.slice.val.map (fun b => UInt8.ofNat b.val)).toArray) with
+    | none =>
+      simp only [Std.bind_fail]
+      exact Matches.fail
+    | some t =>
+      simp only [Std.bind_ok, core.result.Result.expect]
+      exact hfg t
+  | some e =>
+    simp only [Std.bind_ok, core.result.Result.expect, Std.bind_fail]
+    cases hu : String.fromUTF8? (ByteArray.mk (v.slice.val.map (fun b => UInt8.ofNat b.val)).toArray) with
+    | none => exact Matches.fail
+    | some t =>
+      rw [hd] at he
+      rw [utf8Error_of_fromUTF8 _ hu 0] at he
+      cases he
+
 /-- The kind payload of a declaration record: the reading's `decodeKind` as a kernel kind. -/
 theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : Directory}
     {image : alloc.sync.Arc Kernel.flat.Image} (hL : Loaded all d image) (i : Usize)
@@ -767,7 +904,13 @@ theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
     simp only [Option.bind_some]
     rw [dif_pos (by simp; rw [usize_max_64 w64]; omega)]
     rfl
-  · sorry
+  · -- quotient
+    simp only [uscalar_mk_val, show (6#32 : BitVec 32).toNat = 6 from rfl]
+    apply Matches.bind (index_lit_matches p 0#usize 0 rfl); intro a0 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 1#usize 1 rfl); intro a1 _ _ h; subst h
+    apply Matches.bind (index_lit_matches p 2#usize 2 rfl); intro a2 _ _ h; subst h
+    apply Matches.bind (bytes_matches w64 hL a0 a1 a2); intro sb _ _ h; subst h
+    exact utf8_matches sb _ (fun t => Matches.pure rfl)
   · rename_i h0 h1 h2 h3 h4 h5 h6
     have hv : 7 ≤ i3.val := by
       by_contra hc
