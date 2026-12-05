@@ -1,5 +1,6 @@
 import Layered.Check.ModuleWriterAssembly
-import Layered.Check.ModuleReader
+import Layered.Check.ModuleDirectory
+import Layered.Check.ModuleManifest
 
 /-! # Declaration members emitted by the section writer -/
 
@@ -328,13 +329,14 @@ theorem MemberWrites.decoded {input earlier index encoder directory payload memb
     (writes : MemberWrites input earlier index encoder directory payload members final outDir outPayload) :
     ∃ bytes fields,
       writerBytes outDir = writerBytes directory ++ bytes ∧
+      members.length * 13 ≤ bytes.length ∧ fields.length = members.length ∧
       ∀ suffix, reads (readMany members.length readDirMember) (bytes ++ suffix) fields suffix := by
   induction writes with
-  | nil => exact ⟨[], [], by simp, fun _ => rfl⟩
+  | nil => exact ⟨[], [], by simp, by simp, rfl, fun _ => rfl⟩
   | @cons earlier index encoder directory payload nextEncoder nextDirectory nextPayload final outDir outPayload
       member members row display named reference displayEnd parent parentEnd prior nextEarlier
       _ _ _ _ displayAt _ parentAt arityAt _ _ _ ih =>
-    obtain ⟨rest, fields, outBytes, parsedRest⟩ := ih
+    obtain ⟨rest, fields, outBytes, lower, count, parsedRest⟩ := ih
     obtain ⟨parentBytes, parentOutput, parsedParent⟩ := parentAt.decoded
     obtain ⟨arity, ordinal, arityWord⟩ := written_count_word arityAt
     let rowBytes := ((core.num.U32.to_le_bytes reference.slot).val ++
@@ -345,9 +347,19 @@ theorem MemberWrites.decoded {input earlier index encoder directory payload memb
     have arityOutput : writerBytes nextDirectory = writerBytes parentEnd ++ arityBytes := by
       simp only [writerBytes, write_u32_bytes arityWord, List.map_append, arityBytes]
     refine ⟨rowBytes ++ parentBytes ++ arityBytes ++ rest,
-      ⟨wireRow reference, parent.map UScalar.val, arity.val⟩ :: fields, ?_, ?_⟩
+      ⟨wireRow reference, parent.map UScalar.val, arity.val⟩ :: fields, ?_, ?_, by simp [count], ?_⟩
     · rw [outBytes, arityOutput, parentOutput, displayOutput]
       simp only [List.append_assoc]
+    · have parentWidth : 1 ≤ parentBytes.length := by
+        cases parentBytes with
+        | nil =>
+          have bad := parsedParent []
+          simp [reads, readFlag, readByte, Bind.bind, StateT.bind] at bad
+        | cons => simp
+      have rowWidth : rowBytes.length = 8 := by simp [rowBytes]
+      have arityWidth : arityBytes.length = 4 := by simp [arityBytes]
+      simp only [List.length_append, List.length_cons, rowWidth, arityWidth]
+      omega
     · intro suffix
       have displayRead := readRow_of_raw (writer_row_fields displayAt
         (parentBytes ++ (arityBytes ++ (rest ++ suffix))))
@@ -386,5 +398,206 @@ theorem MemberWrites.decoded {input earlier index encoder directory payload memb
       simp only [reads] at memberRead
       simp only [reads, List.length_cons, readMany, List.append_assoc, Bind.bind, StateT.bind, memberRead,
         remaining, Option.bind_some, Pure.pure, StateT.pure]
+
+
+private def groupWireTag : parse.artifact.decls.Group → UInt8
+  | .Single => 0
+  | .Inductive => 1
+  | .Unsafe => 2
+  | .Partial => 3
+  | .BootstrapInductive => 4
+
+private theorem group_wire_tag_eq (g : parse.artifact.decls.Group) :
+    UInt8.ofNat (IScalar.hcast .U8 g.read_discriminant).val = groupWireTag g := by
+  cases g <;> simp [IScalar.hcast_val_eq, parse.artifact.decls.Group.read_discriminant,
+    groupWireTag, UScalarTy.numBits]
+
+private theorem group_byte_reads {group : parse.artifact.decls.Group} {tag : U8}
+    (exactTag : IScalar.hcast .U8 (parse.artifact.decls.Group.read_discriminant group) = tag)
+    (tail : WireBytes) : reads readGroup (UInt8.ofNat tag.val :: tail) (groupView group) tail := by
+  rw [← exactTag, group_wire_tag_eq]
+  cases group <;> rfl
+
+/-- The two directory guards that use the catalogue's block boundaries and provenance. -/
+def DirectoryGuards (tag : Provenance) (members : Slice U32)
+    (start finish : parse.artifact.wire.Writer) : Prop :=
+  ∀ group,
+    (writerBytes finish)[(writerBytes start).length]? = some (groupWireTag group) →
+    (groupView group = .single → members.val.length = 1) ∧
+    (groupView group = .bootstrapInductive → tag = .stockBootstrap)
+
+/-- A block directory uses the actual count and digest of the producing call. -/
+theorem write_block_directory_decoded {input : parse.Input} {names : Slice U32} {address : Array U8 32#usize}
+    {encoder final : parse.artifact.arena.Encoder} {directory payload outDir outPayload : parse.artifact.wire.Writer}
+    {tag : Provenance}
+    (written : parse.artifact.decls.write_block input names address encoder directory payload =
+      ok (.Ok (), final, outDir, outPayload))
+    (allowed : DirectoryGuards tag names directory outDir) :
+    ∃ bytes block, writerBytes outDir = writerBytes directory ++ bytes ∧
+      names.val.length = block.members.length ∧ 37 ≤ bytes.length ∧
+      block.digest.toArray = (address.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
+      ∀ suffix, reads (readDirBlock tag) (bytes ++ suffix) block suffix := by
+  obtain ⟨first, _, _, group, tagByte, tagEnd, countEnd, header, earlier,
+    selected, _, exactTag, wroteTag, counted, headerAt, _, result, ran, returned⟩ := write_block_header written
+  obtain ⟨count, narrowed, countAt⟩ := written_count_word counted
+  have countValue : count.val = names.val.length := by
+    simpa only [Slice.len_val] using index32_value narrowed
+  have nonempty : 0 < names.val.length := by
+    have := (slice_index_val selected).1
+    simpa only [Slice.len_val, show (0#usize).val = 0 from rfl] using this
+  have m := write_block_loop_members names input encoder {bytes := header} payload
+    _ group earlier 0#usize first encoder.input result ran
+  cases result with
+  | inl stopped =>
+    cases Result.ok_injective returned
+    exact m.elim
+  | inr out =>
+    obtain ⟨enc, dir, pay⟩ := out
+    cases Result.ok_injective returned
+    simp only [memberWritesResult, show (0#usize).val = 0 from rfl, List.drop_zero] at m
+    obtain ⟨rest, members, appended, memberBytes, memberCount, membersAt⟩ := m.decoded
+    let countBytes := (core.num.U32.to_le_bytes count).val.map (fun b => UInt8.ofNat b.val)
+    let digestBytes := address.val.map (fun b => UInt8.ofNat b.val)
+    have digestLength : digestBytes.length = 32 := by simp [digestBytes]
+    let digest : Digest := ⟨digestBytes.toArray, by simpa using digestLength⟩
+    have countLength : countBytes.length = 4 := by simp [countBytes]
+    have countOutput : writerBytes countEnd = writerBytes tagEnd ++ countBytes := by
+      simp only [writerBytes, write_u32_bytes countAt, List.map_append, countBytes]
+    let emitted := UInt8.ofNat tagByte.val :: (countBytes ++ digestBytes ++ rest)
+    have output : writerBytes dir = writerBytes directory ++ emitted := by
+      rw [appended]
+      change (header.val.map (fun b => UInt8.ofNat b.val)) ++ rest = _
+      rw [headerAt, List.map_append]
+      change (writerBytes countEnd ++ digestBytes) ++ rest = _
+      rw [countOutput]
+      simp [emitted, writerBytes, write_byte_bytes wroteTag, List.append_assoc]
+    have admissible := allowed group (by
+      rw [output, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+      change some (UInt8.ofNat tagByte.val) = some (groupWireTag group)
+      rw [← exactTag, group_wire_tag_eq])
+    obtain ⟨single, bootstrap⟩ := admissible
+    refine ⟨emitted, ⟨groupView group, digest, members⟩, output, memberCount.symm, ?_, rfl, ?_⟩
+    · simp [emitted, countLength, digestLength]
+      omega
+    · intro suffix
+      simp only [emitted, List.cons_append, List.append_assoc]
+      have groupRead := group_byte_reads exactTag (countBytes ++ (digestBytes ++ (rest ++ suffix)))
+      have word := writer_u32_fields countAt (digestBytes ++ (rest ++ suffix))
+      simp only [countOutput, List.drop_left] at word
+      have countRead : reads (readCount 13) (countBytes ++ (digestBytes ++ (rest ++ suffix)))
+          names.val.length (digestBytes ++ (rest ++ suffix)) := by
+        have fits : names.val.length ≤ (digestBytes ++ (rest ++ suffix)).length / 13 := by
+          apply (Nat.le_div_iff_mul_le (by decide : 0 < 13)).2
+          simp only [List.length_append]
+          omega
+        simp [reads, readCount, reads] at word ⊢
+        simp [word, countValue, guard, show names.val.length ≤
+          (digestBytes.length + (rest.length + suffix.length)) / 13 by simpa using fits]
+      have digestRead : reads readDigest (digestBytes ++ (rest ++ suffix)) digest (rest ++ suffix) := by
+        have bound : 32 ≤ (digestBytes ++ (rest ++ suffix)).length := by simp [digestLength]
+        simp only [reads, readDigest, bound, ↓reduceDIte]
+        have take : (digestBytes ++ (rest ++ suffix)).take 32 = digestBytes := by
+          rw [← digestLength, List.take_left]
+        have drop : (digestBytes ++ (rest ++ suffix)).drop 32 = rest ++ suffix := by
+          rw [← digestLength, List.drop_left]
+        simp [drop, digest, take]
+      have memberRead := membersAt suffix
+      simp only [reads] at groupRead countRead digestRead memberRead
+      have one : (guard (groupView group = .single → names.val.length = 1) : Leap.EndStatement.ModuleWire.Field Unit) = pure () :=
+        ite_eq_left single
+      have boot : (guard (groupView group = .bootstrapInductive → tag = .stockBootstrap) : Leap.EndStatement.ModuleWire.Field Unit) =
+          pure () := ite_eq_left bootstrap
+      have positive : (guard (0 < names.val.length) : Leap.EndStatement.ModuleWire.Field Unit) = pure () := ite_eq_left nonempty
+      simp only [reads, readDirBlock, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
+        groupRead, countRead, Option.bind_some]
+      rw [one, boot, positive]
+      simp only [Pure.pure, StateT.pure, Option.bind_some, digestRead, memberRead]
+
+
+/-- The block part of a directory contains one parsed group per emitted block. -/
+theorem BlockWrites.directory_decoded {H : Type} {inst : parse.artifact.SectionHasher H}
+    {input : parse.Input} {arg : parse.artifact.Module} {hasher : H}
+    {encoder final : parse.artifact.arena.Encoder} {directory payload outDir outPayload : parse.artifact.wire.Writer}
+    {known : AddressMap} {addresses outputAddresses : alloc.vec.Vec BlockAddress}
+    {blocks : List (alloc.vec.Vec U32)} {tag : Provenance}
+    (writes : BlockWrites inst input arg hasher encoder directory payload known addresses
+      blocks final outDir outPayload outputAddresses)
+    (guards : ∀ members ∈ blocks, ∀ digest e e' d p d' p',
+      parse.artifact.decls.write_block input (alloc.vec.Vec.deref members) digest e d p =
+        ok (.Ok (), e', d', p') → DirectoryGuards tag members.deref d d') :
+    ∃ (bytes : WireBytes) (fields : List DirBlock),
+      writerBytes outDir = writerBytes directory ++ bytes ∧
+      fields.map (fun b => b.members.length) = blocks.map (fun b => b.val.length) ∧
+      37 * blocks.length ≤ bytes.length ∧
+      ∀ tail, reads (readMany blocks.length (readDirBlock tag)) (bytes ++ tail) fields tail := by
+  induction writes with
+  | nil => exact ⟨[], [], by simp, rfl, by simp, fun _ => rfl⟩
+  | @cons encoder directory payload known addresses head rest digest nextKnown nextAddresses
+      nextEncoder nextDir nextPayload final outDir outPayload outAddresses _ written _ _ ih =>
+    obtain ⟨headBytes, block, headOut, size, headWidth, _, headRead⟩ :=
+      write_block_directory_decoded written (guards head (by simp) _ _ _ _ _ _ _ written)
+    obtain ⟨restBytes, fields, out, lengths, restWidth, restRead⟩ :=
+      ih (fun members present => guards members (List.mem_cons_of_mem _ present))
+    refine ⟨headBytes ++ restBytes, block :: fields, by rw [out, headOut, List.append_assoc], ?_, ?_, ?_⟩
+    · simp only [List.map_cons, lengths]
+      exact congrArg (· :: rest.map (fun b => b.val.length))
+        (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using size.symm)
+    · simp only [List.length_append, List.length_cons]
+      omega
+    · intro tail
+      have first := headRead (restBytes ++ tail)
+      have next := restRead tail
+      simp only [reads] at first next
+      simp only [reads, List.length_cons, readMany, List.append_assoc,
+        Bind.bind, StateT.bind, Pure.pure, StateT.pure, first, next, Option.bind_some]
+
+/-- Independently decode the counted directory of the actual writer, with
+each member count supplied by the same ordered block vector as its payload. -/
+theorem WriterBinds.directory_decoded {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (guards : ∀ members ∈ call.blocks.val, ∀ digest e e' d p d' p',
+      parse.artifact.decls.write_block call.closed (alloc.vec.Vec.deref members) digest e d p =
+        ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d') :
+    ∃ (pre directory post : WireBytes) (fields : List DirBlock),
+      product.bytes.val.map (fun b => UInt8.ofNat b.val) = pre ++ directory ++ post ∧
+      fields.map (fun b => b.members.length) = call.blocks.val.map (fun b => b.val.length) ∧
+      ∀ tail, reads (readVec 37 (readDirBlock (provenanceView tag))) (directory ++ tail) fields tail := by
+  obtain ⟨_, _, assembly⟩ := call.section_assembly
+  obtain ⟨_, _, encoder, header, start, directory, payload, _, _, _, empty, count, writes, _, buffers⟩ := assembly
+  have emptyBuffer : writerBytes header = [] := by
+    unfold parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default at empty
+    simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at empty
+    rw [← Result.ok_injective empty]
+    rfl
+  obtain ⟨content, fields, emitted, lengths, width, parsed⟩ :=
+    writes.directory_decoded (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
+  simp only [alloc.vec.Vec.deref, Slice.from_val] at lengths width parsed
+  obtain ⟨word, narrowed, countAt⟩ := written_count_word count
+  have countValue : word.val = call.blocks.val.length := by
+    simpa only [Slice.len_val, Slice.length, alloc.vec.Vec.deref, Slice.from_val] using index32_value narrowed
+  let countBytes := (core.num.U32.to_le_bytes word).val.map (fun b => UInt8.ofNat b.val)
+  have countPrefix : writerBytes start = writerBytes header ++ countBytes := by
+    simp only [writerBytes, write_u32_bytes countAt, List.map_append, countBytes]
+  have directoryBytes : writerBytes directory = countBytes ++ content := by
+    rw [emitted, countPrefix, emptyBuffer, List.nil_append]
+  obtain ⟨manifest, names, levels, terms, _, _, _, _, sectionBytes, _⟩ := buffers.buffers
+  let pre := manifest.bytes.val ++ (core.num.U32.to_le_bytes names).val ++ encoder.names.bytes.val ++
+    (core.num.U32.to_le_bytes levels).val ++ encoder.levels.bytes.val
+  let post := (core.num.U32.to_le_bytes terms).val ++ encoder.terms.bytes.val ++ payload.bytes.val
+  refine ⟨pre.map (fun b => UInt8.ofNat b.val), writerBytes directory, post.map (fun b => UInt8.ofNat b.val),
+    fields, ?_, lengths, ?_⟩
+  · rw [sectionBytes]
+    simp only [pre, post, writerBytes, List.map_append, List.append_assoc]
+  · intro tail
+    have readCountWord := writer_u32_fields countAt (content ++ tail)
+    simp only [countPrefix, List.drop_left, reads] at readCountWord
+    have readFields := parsed tail
+    simp only [reads] at readFields
+    have fits : call.blocks.val.length ≤ (content.length + tail.length) / 37 :=
+      (Nat.le_div_iff_mul_le (by decide : 0 < 37)).2 (by omega)
+    simp [reads, readVec, readCount, Bind.bind, StateT.bind, List.append_assoc, directoryBytes,
+      readCountWord, countValue, fits, guard, readFields]
 
 end Layered.Check.ModuleCodec
