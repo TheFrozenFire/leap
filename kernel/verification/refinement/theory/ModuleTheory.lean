@@ -24,6 +24,7 @@ public import ModuleTheory.Invariant
 public import ModuleTheory.ItemPlacement
 public import ModuleTheory.Ledger
 public import ModuleTheory.ModuleArms
+public import ModuleTheory.ModuleTheorem
 public import ModuleTheory.Monotone
 public import ModuleTheory.Morphism
 public import ModuleTheory.Placement
