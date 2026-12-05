@@ -8,18 +8,18 @@ namespace Layered.Check
 
 /-- An inductive stage can update terms, declarations, the store, and the context cache. -/
 structure PackageProgress (a b : parse.Input) : Prop where
-  fields : b = {a with
+  fields : b = { a with
     env := b.env
     t := b.t
     checks := b.checks
     context := b.context
     context_source := b.context_source
     context_reset := b.context_reset
-    generations := b.generations}
+    generations := b.generations }
   generations : a.generations.val ≤ b.generations.val
   context : b.context = a.context ∨ a.generations.val < b.context.generation.val
 
-private theorem fixed_fields {a b : parse.Input} (h : b = {a with t := b.t, env := b.env, checks := b.checks}) :
+private theorem fixed_fields {a b : parse.Input} (h : b = { a with t := b.t, env := b.env, checks := b.checks }) :
     PackageProgress a b := by rw [h]; exact ⟨rfl, Nat.le_refl _, .inl rfl⟩
 
 private theorem PackageProgress.trans {a b c} (ab : PackageProgress a b) (bc : PackageProgress b c) :
@@ -132,33 +132,123 @@ private theorem installed_progress_loop :
       exact fixed_fields rfl
     exact step.trans (ih _ _ _ h)
 
-theorem generate_inner_progress {inp out : parse.Input} {inds ctors names ds recFlag refFlag u ls}
-    (h : inductive.generate_inner inp inds ctors names = ok (.Ok (ds, recFlag, refFlag, u, ls), out)) :
+private theorem selection_progress {inp captured taken ctx store}
+    (cap : parse.views.Input.context inp = ok (ctx, captured))
+    (sel : parse.Input.package_store captured ctx = ok (store, taken)) :
+    PackageProgress inp taken :=
+  PackageCapture.progress ⟨ctx, captured, store, taken, cap, sel⟩
+
+private theorem install_progress {inp recs out} (install : inductive.install_rules inp recs = ok out) :
     PackageProgress inp out := by
-  obtain ⟨t, _, _, _, _, _, _, _, _, _, _, _, _, _, _, p1, _, end1, b2, p2, _, end2, b3, p3, _, end3, t4, e4,
-    p4, _, end4, _, depInput, _, _, declared, checked, _, _, _, _, _, _, formers, _, _, ctorsEq, _, _, _, _, _, _,
-    capture, _, _, _, decl, rules, install⟩ := generate_inner_calls h
-  have first := (fixed_fields (a := inp) (b := {inp with t}) rfl).trans p1.progress
-  have second := (first.trans (fixed_fields (a := p1.taken) (b := {p1.taken with t := end1.en.t, checks := end1.en.s}) rfl)).trans (former_progress formers)
-  unfold inductive.declare_constructors at ctorsEq
-  obtain ⟨_, _, ctorsEq⟩ := bind_eq_ok ctorsEq
-  have third := (((second.trans p2.progress).trans (fixed_fields (a := p2.taken)
-    (b := {p2.taken with t := end2.en.t, checks := end2.en.s}) rfl)).trans (ctor_progress_loop _ _ _ _ ctorsEq)).trans p3.progress
-  have fourth := (third.trans (fixed_fields (a := p3.taken)
-    (b := {p3.taken with t := t4, env := e4, checks := end3.en.s}) rfl)).trans p4.progress
-  have captured := (fourth.trans (fixed_fields (a := p4.taken)
-    (b := {p4.taken with t := end4.en.t, checks := end4.en.s}) rfl)).trans (capture_progress capture)
-  unfold inductive.declare at decl
-  obtain ⟨_, _, decl⟩ := bind_eq_ok decl
-  have beforeRules := captured.trans (declare_progress_loop _ _ _ decl)
-  have frame := check_computation_rules_frame rules
-  have afterRules := beforeRules.trans (c := checked) ⟨by rw [frame.fields], frame.generations, frame.reuseOrFresh⟩
   unfold inductive.install_rules at install
   obtain ⟨_, _, install⟩ := bind_eq_ok install
   obtain ⟨_, installed, install⟩ := bind_eq_ok install
   obtain ⟨_, _, install⟩ := bind_eq_ok install
   cases Result.ok_injective install
-  exact (afterRules.trans (installed_progress_loop _ _ _ installed)).trans (fixed_fields rfl)
+  exact (installed_progress_loop _ _ _ installed).trans (fixed_fields rfl)
+
+/-- Each returning stage exposes the complete input frame, including an early Rust error. -/
+theorem generate_inner_progress {inp out : parse.Input} {inds ctors names verdict}
+    (run : inductive.generate_inner inp inds ctors names = ok (verdict, out)) : PackageProgress inp out := by
+  unfold inductive.generate_inner at run
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
+    core.iter.traits.iterator.Iterator.map.default, check.Checker.into_parts, nbe.Engine.into_parts] at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨i, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, t⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, _⟩, cap1, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, input1⟩, sel1, run⟩ := bind_eq_ok run
+  have p1 := (fixed_fields (a := inp) (b := { inp with t }) rfl).trans (selection_progress cap1 sel1)
+  obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r1, ck1, _⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  have e1 := p1.trans (fixed_fields (b := { input1 with t := ck1.en.t, checks := ck1.en.s }) rfl)
+  cases r1 with
+  | Err _ => simpa only [(Prod.mk.inj (Result.ok_injective run)).2] using e1
+  | Ok v =>
+  obtain ⟨_, _⟩ := v
+  dsimp only at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨d2, _⟩, decl2, run⟩ := bind_eq_ok run
+  have f := e1.trans (former_progress decl2)
+  cases d2 with
+  | Err _ => simpa only [(Prod.mk.inj (Result.ok_injective run)).2] using f
+  | Ok _ =>
+  obtain ⟨⟨_, _⟩, cap2, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, input2⟩, sel2, run⟩ := bind_eq_ok run
+  have p2 := f.trans (selection_progress cap2 sel2)
+  obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r2, ck2⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  have e2 := p2.trans (fixed_fields (b := { input2 with t := ck2.en.t, checks := ck2.en.s }) rfl)
+  cases r2 with
+  | Err _ => simpa only [(Prod.mk.inj (Result.ok_injective run)).2] using e2
+  | Ok v =>
+  obtain ⟨_, _⟩ := v
+  dsimp only at run
+  obtain ⟨⟨d3, _⟩, decl3, run⟩ := bind_eq_ok run
+  unfold inductive.declare_constructors at decl3
+  obtain ⟨_, _, decl3⟩ := bind_eq_ok decl3
+  have c := e2.trans (ctor_progress_loop _ _ _ _ decl3)
+  cases d3 with
+  | Err _ => simpa only [(Prod.mk.inj (Result.ok_injective run)).2] using c
+  | Ok _ =>
+  obtain ⟨⟨_, _⟩, cap3, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, input3⟩, sel3, run⟩ := bind_eq_ok run
+  have p3 := c.trans (selection_progress cap3 sel3)
+  obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r3, _⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨ck3, _⟩, _, run⟩ := bind_eq_ok run
+  cases r3 with
+  | Err _ =>
+    rw [← (Prod.mk.inj (Result.ok_injective run)).2]
+    exact p3.trans (fixed_fields rfl)
+  | Ok _ =>
+  obtain ⟨⟨_, _, _, _⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, _⟩, cap4, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, input4⟩, sel4, run⟩ := bind_eq_ok run
+  have p4 := (p3.trans (fixed_fields rfl)).trans (selection_progress cap4 sel4)
+  obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r4, ck4⟩, _, run⟩ := bind_eq_ok run
+  have e4 := p4.trans (fixed_fields (b := { input4 with t := ck4.en.t, checks := ck4.en.s }) rfl)
+  cases r4 with
+  | Err _ => simpa only [(Prod.mk.inj (Result.ok_injective run)).2] using e4
+  | Ok _ =>
+  obtain ⟨⟨_, _⟩, cap5, run⟩ := bind_eq_ok run
+  have deps := e4.trans (capture_progress cap5)
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨dr, _, run⟩ := bind_eq_ok run
+  cases dr with
+  | Err _ => simpa only [(Prod.mk.inj (Result.ok_injective run)).2] using deps
+  | Ok _ =>
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨rr, _⟩, decl, run⟩ := bind_eq_ok run
+  unfold inductive.declare at decl
+  obtain ⟨_, _, decl⟩ := bind_eq_ok decl
+  have rows := deps.trans (declare_progress_loop _ _ _ decl)
+  cases rr with
+  | Err _ => simpa only [(Prod.mk.inj (Result.ok_injective run)).2] using rows
+  | Ok _ =>
+  obtain ⟨⟨cr, _⟩, rules, run⟩ := bind_eq_ok run
+  have frame := check_computation_rules_frame rules
+  have checked := rows.trans ⟨by rw [frame.fields], frame.generations, frame.reuseOrFresh⟩
+  cases cr with
+  | Err _ => simpa only [(Prod.mk.inj (Result.ok_injective run)).2] using checked
+  | Ok _ =>
+  obtain ⟨_, install, run⟩ := bind_eq_ok run
+  rw [← (Prod.mk.inj (Result.ok_injective run)).2]
+  exact checked.trans (install_progress install)
 
 #print axioms generate_inner_progress
 end Layered.Check
