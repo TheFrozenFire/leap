@@ -14,7 +14,7 @@ evidence of §12 with their dimensions tied to the block syntax, and the elimina
 
 namespace Leap.SessionTheory
 
-open Metalean Leap.EndStatement
+open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
 
 set_option autoImplicit false
 
@@ -77,5 +77,38 @@ def RootReadings (syn : BlockSyntax index h q np types) (W : TWorld)
    ∀ j c, ∃ X, ExprDenotes index V.1.E .all (axiomTable index W h q.after fe.A (memberPlacements syn))
       q.after.node q.after.level syn.universes syn.universes_nodup .nil (fun _ => none)
       (syn.expandedRoot j c).1 X ∧ HEq X (ctor j c).ty)
+
+
+/-- An open tree reads as `X` through some handle that decodes to it. -/
+def TreeReads {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as} (B : BindingTable H E pre) (C : Cells H)
+    (ps : List H) (hnd : ps.Nodup) {n m : Nat} (Ξ : LocalTele ζ ps.length n m) (φ : H → Option (Var n))
+    (t : BlockRaw H) (X : Expr ζ ps.length n) : Prop :=
+  ∃ e, TreeAt index C e t ∧ ExprDenotes index E .all B C.node C.level ps hnd Ξ φ e X
+
+/-- The free map of the opened locals `xs`: the `i`-th local is variable `i`. -/
+def localMap (xs : List H) (n : Nat) : H → Option (Var n) :=
+  fun x => match xs.idxOf? x with
+    | some i => if h : i < n then some ⟨i, h⟩ else none
+    | none => none
+
+/-- The readings of each expanded constructor's fields in the expanded family-axiom world: written
+domains as `Φw`, unannotated domains as the telescope `Φ`, and return indices as `is`, each over the
+parameters and the preceding fields. -/
+def FieldReadings (syn : BlockSyntax index h q np types) (W : TWorld)
+    (fe : FormerEv W.E syn.universes.length (types.length + syn.registry.length))
+    (ctor : (j : Fin (memberCount types syn.registry)) → Fin (ctorsOf syn.outss j.val) → CtorEv fe j)
+    (dims : ∀ j c, (ctor j c).nf = (syn.fields j c).length) : Prop :=
+  let V := axWorld W fe.A (memberPlacements syn) (types.length + syn.registry.length) (Nat.le_refl _)
+  let B := axiomTable index W h q.after fe.A (memberPlacements syn)
+  ∀ j c (g : Fin (syn.fields j c).length),
+    let gc : Fin (ctor j c).nf := ⟨g.val, by rw [dims]; exact g.isLt⟩
+    let xs := syn.P.map Prod.fst ++ ((syn.fields j c).take g.val).map Prod.fst
+    (∃ Γ X, HEq Γ (fe.paramsUp (types.length + syn.registry.length) ++ teleTake (ctor j c).Φ gc gc.isLt.le) ∧
+      TreeReads (index := index) V.1.E B q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+        (localMap xs (fe.np + g.val)) ((syn.fields j c)[g]).2 X ∧ HEq X ((ctor j c).Φw gc)) ∧
+    (∃ (hu : g.val < (syn.unannotated j c).length), ∃ Γ X,
+      HEq Γ (fe.paramsUp (types.length + syn.registry.length) ++ teleTake (ctor j c).Φ gc gc.isLt.le) ∧
+      TreeReads (index := index) V.1.E B q.after syn.universes syn.universes_nodup (LocalTele.ofCtx Γ)
+        (localMap xs (fe.np + g.val)) ((syn.unannotated j c)[g.val]) X ∧ HEq X (teleAt (ctor j c).Φ gc))
 
 end Leap.SessionTheory
