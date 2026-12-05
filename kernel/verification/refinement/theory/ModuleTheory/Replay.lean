@@ -378,8 +378,11 @@ theorem placed_step (inv : Inv fullInd C O Base D)
           TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value)
             (capAt id C t₀ (occ' 0) sites'.value) v) ∧
         (∀ sig k, q.submitted = .quotient sig k → CapturePlaced C φ (occ 0) (occ' 0) ∧
-          ∀ n p, resolveAt (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) n = some p →
-            resolveAt (capAt id C t₀ (occ' 0) sites'.sig) (ρ.decl n) = some (φ p)) ∧
+          ∀ ops : QuotOperands,
+            ops.Bind (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) (C.quotient (occ 0)) →
+            ∀ n ∈ ops.handles, ∀ p,
+              resolveAt (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) n = some p →
+              resolveAt (capAt id C t₀ (occ' 0) sites'.sig) (ρ.decl n) = some (φ p)) ∧
         ∀ (exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as)
           (addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))),
           BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds →

@@ -42,21 +42,23 @@ theorem quotSpec_arity {ζ : Sigs} {E : Env ζ} {η : Head ζ .quot} {k : KQuotK
 
 /-- The quotient prerequisites of a placed site: each handle relocated. -/
 def QuotOperands.reloc (ρ : Reloc) (ops : QuotOperands) : QuotOperands :=
-  ⟨ρ.decl ops.eqFormer, ρ.decl ops.eqCtor, ops.family.map ρ.decl, ops.mkHandle.map ρ.decl⟩
+  ⟨ρ.decl ops.eqFormer, ops.family.map ρ.decl, ops.mkHandle.map ρ.decl⟩
 
+/-- The recorded prerequisite edges of a site, each placed, bind the placed capture. -/
 theorem QuotOperands.bind_placed {φ : Placement → Placement} {ρ : Reloc} {c c' : Capture Nat}
-    (refs : ∀ n p, resolveAt c n = some p → resolveAt c' (ρ.decl n) = some (φ p))
-    {ops : QuotOperands} {q : QuotCapture} (h : ops.Bind c q) : (ops.reloc ρ).Bind c' (q.map φ) := by
-  obtain ⟨hf, hc, hfam, hmk⟩ := h
-  refine ⟨refs _ _ hf, refs _ _ hc, ?_, ?_⟩
+    {ops : QuotOperands}
+    (refs : ∀ n ∈ ops.handles, ∀ p, resolveAt c n = some p → resolveAt c' (ρ.decl n) = some (φ p))
+    {q : QuotCapture} (h : ops.Bind c q) : (ops.reloc ρ).Bind c' (q.map φ) := by
+  obtain ⟨hf, hfam, hmk⟩ := h
+  refine ⟨refs _ (List.mem_cons_self ..) _ hf, ?_, ?_⟩
   · rcases hfam with ⟨h₁, h₂⟩ | ⟨n, p, h₁, h₂, h₃⟩
     · exact .inl ⟨by simp [QuotOperands.reloc, h₁], by simp [QuotCapture.map, h₂]⟩
     · exact .inr ⟨ρ.decl n, φ p, by simp [QuotOperands.reloc, h₁], by simp [QuotCapture.map, h₂],
-        refs _ _ h₃⟩
+        refs _ (by simp [QuotOperands.handles, h₁]) _ h₃⟩
   · rcases hmk with ⟨h₁, h₂⟩ | ⟨n, p, h₁, h₂, h₃⟩
     · exact .inl ⟨by simp [QuotOperands.reloc, h₁], by simp [QuotCapture.map, h₂]⟩
     · exact .inr ⟨ρ.decl n, φ p, by simp [QuotOperands.reloc, h₁], by simp [QuotCapture.map, h₂],
-        refs _ _ h₃⟩
+        refs _ (by simp [QuotOperands.handles, h₁]) _ h₃⟩
 
 theorem eqRole_map {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ) {q : QuotCapture}
     {η : Head Ws.ζ (.inductive Eq.sig)} (h : eqRole q Ws η) : eqRole (q.map φ) Wt (m.ρ.apply η) := by
@@ -84,8 +86,9 @@ theorem quotMember_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat}
     (tree : TreePlaced (capAt id C s₀ o sigS).cells (capAt id C t₀ (φ o) sigT).cells ρ sig.ty)
     (refs : TreeRefsPlaced φ ρ (capAt id C s₀ o sigS) (capAt id C t₀ (φ o) sigT) sig.ty)
     (capPlaced : CapturePlaced C φ o (φ o))
-    (opsRefs : ∀ n p, resolveAt (capAt id C s₀ o sigS) n = some p →
-      resolveAt (capAt id C t₀ (φ o) sigT) (ρ.decl n) = some (φ p)) :
+    (opsRefs : ∀ ops : QuotOperands, ops.Bind (capAt id C s₀ o sigS) (C.quotient o) →
+      ∀ n ∈ ops.handles, ∀ p, resolveAt (capAt id C s₀ o sigS) n = some p →
+        resolveAt (capAt id C t₀ (φ o) sigT) (ρ.decl n) = some (φ p)) :
     ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
       StepQuotMemberAt C t₀ (φ o) sigT (SignatureView.reloc ρ sig) kind Wt₀ Wt₁ := by
   obtain ⟨_, ηQ, family, A, u, Hspec, ops, hrow, hkind, hne, hbind, hfam, hcoord, heq, hif, hspec,
@@ -107,7 +110,7 @@ theorem quotMember_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat}
     m.coord _ _ hcoord, ?_, ?_, hH₂, ?_, conv₂, hζt, hEt, extt, ?_⟩
   · rw [hq']; simp [QuotCapture.map, hrow]
   · rw [hq']; simp [QuotCapture.map, hkind]
-  · rw [hq']; exact QuotOperands.bind_placed opsRefs hbind
+  · rw [hq']; exact QuotOperands.bind_placed (opsRefs ops hbind) hbind
   · rw [hq']; simp [QuotCapture.map, hfam]
   · rw [hq', EnvMap.get_eqHead m.env ηQ]; exact eqRole_map m heq
   · rw [hq']
@@ -191,8 +194,9 @@ theorem quotType_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat} {
     (tree : TreePlaced (capAt id C s₀ o sigS).cells (capAt id C t₀ (φ o) sigT).cells ρ sig.ty)
     (refs : TreeRefsPlaced φ ρ (capAt id C s₀ o sigS) (capAt id C t₀ (φ o) sigT) sig.ty)
     (capPlaced : CapturePlaced C φ o (φ o))
-    (opsRefs : ∀ n p, resolveAt (capAt id C s₀ o sigS) n = some p →
-      resolveAt (capAt id C t₀ (φ o) sigT) (ρ.decl n) = some (φ p)) :
+    (opsRefs : ∀ ops : QuotOperands, ops.Bind (capAt id C s₀ o sigS) (C.quotient o) →
+      ∀ n ∈ ops.handles, ∀ p, resolveAt (capAt id C s₀ o sigS) n = some p →
+        resolveAt (capAt id C t₀ (φ o) sigT) (ρ.decl n) = some (φ p)) :
     ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
       StepQuotTypeAt C t₀ (φ o) sigT (SignatureView.reloc ρ sig) Wt₀ Wt₁ := by
   obtain ⟨_, ηEq, A, u, Hspec, ops, hrow, hkind, hfam, hmk, hbind, heq, hread, hspec, hζ, hE, hconv,
@@ -233,7 +237,7 @@ theorem quotType_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat} {
   · rw [hq']; simp [QuotCapture.map, hkind]
   · rw [hq']; simp [QuotCapture.map, hfam]
   · rw [hq']; simp [QuotCapture.map, hmk]
-  · rw [hq']; exact QuotOperands.bind_placed opsRefs hbind
+  · rw [hq']; exact QuotOperands.bind_placed (opsRefs ops hbind) hbind
   · rw [hq']; exact eqRole_map m heq
   · have := ClosedReadAt.placed m wf tree refs nd' hread
     dsimp only at this
