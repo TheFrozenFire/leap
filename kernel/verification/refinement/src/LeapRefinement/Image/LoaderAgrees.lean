@@ -661,6 +661,8 @@ theorem shl_one_31_val : ((1#usize).wrapping_shl_IScalar 31#i32).val = 2 ^ 31 :=
   change ((1#usize : Usize).bv <<< 31).toNat = 2 ^ 31
   rw [BitVec.toNat_shiftLeft, h1, Nat.shiftLeft_eq, Nat.one_mul, Nat.mod_eq_of_lt (by omega)]
 
+theorem u32max_val : core.num.U32.MAX.val = 2 ^ 32 - 1 := by simp [core.num.U32.MAX, U32.rMax]
+
 theorem u32max_usize_val : (UScalar.cast .Usize core.num.U32.MAX).val = 2 ^ 32 - 1 := by
   have := usize_size_ge
   rw [UScalar.cast_val_eq]
@@ -676,6 +678,48 @@ theorem tailOf_counts {b : ByteArray} {count : Nat} {cs offs : List Nat} {last :
   simp only
   rw [if_pos h]
   rfl
+
+/-- The checks after the counts, once they pass. -/
+def hintsTail (b : ByteArray) (d : Directory) : Except LoadError Directory :=
+  if d.countOf HINT_TABLE ≠ hintKeys (d.countOf NODES) (d.countOf NAMES) + 1 then .error .hints
+  else if leNat b ((d.rangeOf HINT_TABLE).2 - 4) 4 ≠ some (d.countOf HINTS) then .error .hints
+  else if ¬ capacityOK (d.countOf LEVEL_TABLE) (d.countOf LEVELS) ∨
+      ¬ capacityOK (d.countOf NAME_TABLE) (d.countOf NAMES) ∨
+      ¬ capacityOK (d.countOf DISPLAY_TABLE) (d.countOf NAMES) then .error .capacity
+  else .ok d
+
+theorem tailOf_pass {b : ByteArray} {count : Nat} {cs offs : List Nat} {last : Nat}
+    (h : ¬ (last ≠ b.size ∨ ¬ countsOK (Directory.countOf ⟨count, cs, offs⟩) (2 ^ 32 - 1) = true)) :
+    tailOf b count cs offs last = hintsTail b ⟨count, cs, offs⟩ := by
+  unfold tailOf hintsTail
+  simp only
+  rw [if_neg h]
+  split_ifs <;> rfl
+
+theorem hintsTail_keys {b : ByteArray} {d : Directory}
+    (h : d.countOf HINT_TABLE ≠ hintKeys (d.countOf NODES) (d.countOf NAMES) + 1) :
+    hintsTail b d = .error .hints := by
+  unfold hintsTail; rw [if_pos h]
+
+theorem hintsTail_keys_pass {b : ByteArray} {d : Directory}
+    (h : ¬ d.countOf HINT_TABLE ≠ hintKeys (d.countOf NODES) (d.countOf NAMES) + 1) :
+    hintsTail b d =
+      if leNat b ((d.rangeOf HINT_TABLE).2 - 4) 4 ≠ some (d.countOf HINTS) then .error .hints
+      else if ¬ capacityOK (d.countOf LEVEL_TABLE) (d.countOf LEVELS) ∨
+          ¬ capacityOK (d.countOf NAME_TABLE) (d.countOf NAMES) ∨
+          ¬ capacityOK (d.countOf DISPLAY_TABLE) (d.countOf NAMES) then .error .capacity
+      else .ok d := by
+  unfold hintsTail; rw [if_neg h]
+
+set_option hygiene false in
+/-- The hint key check, read as arithmetic on the counts, with the context's `hsz`, `h1` and `w64`. -/
+macro "hint_arith" : tactic => `(tactic| (
+  simp only [ne_eq, Directory.countOf, hintKeys, HINT_TABLE, NODES, NAMES, List.getD_eq_getElem?_getD,
+    Nat.reduceSub] at *
+  simp only [bne_val, Usize.wrapping_add_val_eq, UScalar.cast_val_eq, UScalarTy.U32_numBits_eq,
+    UScalar.lt_equiv, UScalar.le_equiv, gt_iff_lt, ge_iff_le, u32max_val] at *
+  simp only [hsz, h1, UScalarTy.numBits, w64] at *
+  omega))
 
 /-- The interpreter's count check, read as arithmetic on the counts. -/
 macro "counts_arith" : tactic => `(tactic| (
@@ -702,6 +746,10 @@ theorem keys_eq (w64 : System.Platform.numBits = 64) (a b : U32) :
   have : UScalar.size .U32 = 2 ^ 32 := by rw [UScalar.size_def]; rfl
   simp only [UScalar.size_def, UScalarTy.numBits, w64] at *
   omega
+
+theorem slice_getElem? {α : Type} (l : List α) (a b k : Nat) (hk : k < b - a) :
+    (List.slice a b l)[k]? = l[a + k]? := by
+  simp [List.slice, List.getElem?_take, List.getElem?_drop, hk]
 
 /-- What the directory loop returns, a rejection or the layout, is what the reading gives. -/
 def SumAgrees : (core.result.Result Kernel.flat.Layout Kernel.flat.Rejection ⊕ Kernel.flat.Layout) →
@@ -841,6 +889,117 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
     simp only [c12, ↓reduceIte, Bool.false_eq_true]
+    have hz : (0#usize : Usize).val = 0 := by scalar_tac
+    have hcok : ¬ (endv.val ≠ (bytesOf all).size ∨
+        ¬ countsOK (Directory.countOf ⟨count.val, cs, offs⟩) (2 ^ 32 - 1) = true) := by
+      counts_arith
+    rw [tailOf_pass hcok]
+    -- the hint index's key count
+    obtain ⟨hk1, hk2⟩ := keys_eq w64 (UScalar.cast .U32 counts.val[0]!) (UScalar.cast .U32 counts.val[5]!)
+    rw [hk1]
+    simp only [bind_ok]
+    have hsz := usize_size_64 w64
+    have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+    by_cases d1 : (counts.val[10]! != (Usize.wrapping_add (Usize.wrapping_add
+        (UScalar.cast .Usize (UScalar.cast .U32 counts.val[0]!))
+        (UScalar.cast .Usize (UScalar.cast .U32 counts.val[5]!))) 1#usize).wrapping_add 1#usize) = true
+    · simp only [d1, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [hintsTail_keys]
+      · rfl
+      · hint_arith
+    simp only [d1, ↓reduceIte, Bool.false_eq_true]
+    have hkok : ¬ (⟨count.val, cs, offs⟩ : Directory).countOf HINT_TABLE ≠
+        hintKeys ((⟨count.val, cs, offs⟩ : Directory).countOf NODES)
+          ((⟨count.val, cs, offs⟩ : Directory).countOf NAMES) + 1 := by
+      hint_arith
+    rw [hintsTail_keys_pass hkok]
+    -- the hint directory's last offset
+    obtain ⟨-, -, he10, hb10⟩ := hinv 10 (by omega)
+    have hw10 : widths[10]! = 4 := rfl
+    rw [hw10] at he10 hb10
+    have hk10 : 2 ≤ cs[10]! := by
+      simp only [ne_eq, not_not, Directory.countOf, hintKeys, HINT_TABLE, NODES, NAMES,
+        List.getD_eq_getElem?_getD, Nat.reduceSub] at hkok
+      rw [List.getElem!_eq_getElem?_getD]
+      change 2 ≤ cs[10]?.getD 0
+      omega
+    have hsize := bytesOf_size all
+    have h4 : (4#usize : Usize).val = 4 := by scalar_tac
+    have he4 : 4 ≤ (ends.val[10]!).val := by omega
+    have hlt : (ends.val[10]!).val < 2 ^ 64 := by
+      have := (ends.val[10]!).hBounds
+      simpa [UScalarTy.numBits, w64] using this
+    have hsub : ((ends.val[10]!).wrapping_sub 4#usize).val = (ends.val[10]!).val - 4 := by
+      rw [Usize.wrapping_sub_val_eq, h4, hsz,
+        show (ends.val[10]!).val + (2 ^ 64 - 4) = 2 ^ 64 + ((ends.val[10]!).val - 4) by omega,
+        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+    have hrange : (ends.val[10]!).wrapping_sub 4#usize ≤ ends.val[10]! ∧ ends.val[10]! ≤ all.length := by
+      simp only [UScalar.le_equiv, hsub]
+      exact ⟨by omega, by change _ ≤ all.val.length; omega⟩
+    simp only [core.slice.index.Slice.index, core.slice.index.SliceIndexRangeUsizeSlice]
+    have hR1 : ((ends.val[10]!).wrapping_sub 4#usize).val ≤ (ends.val[10]!).val := by rw [hsub]; omega
+    have hR2 : (ends.val[10]!).val ≤ all.length := by change _ ≤ all.val.length; omega
+    step with core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec as ⟨last, hlast, hlastlen⟩
+    rw [hsub] at hlast hlastlen
+    step as ⟨i53, h53⟩
+    step as ⟨i55, h55⟩
+    step as ⟨i59, h59⟩
+    step as ⟨i63, h63⟩
+    have hR2' : (ends.val[10]!).val ≤ all.val.length := hR2
+    have g : ∀ k (hk : k < 4), last.val[k]? = all.val[(ends.val[10]!).val - 4 + k]? := by
+      intro k hk; rw [hlast, slice_getElem? _ _ _ _ (by omega)]
+    have byte : ∀ (k : Nat) (hk : k < 4) (x : U8), (∃ h, x = last.val[k]'h) →
+        x = all.val[(ends.val[10]!).val - 4 + k]'(by omega) := by
+      rintro k hk x ⟨h, rfl⟩
+      have := g k hk
+      rw [List.getElem?_eq_getElem h, List.getElem?_eq_getElem (by omega)] at this
+      exact Option.some.inj this
+    have e53 := byte 0 (by decide) i53 ⟨_, h53⟩
+    have e55 := byte 1 (by decide) i55 ⟨_, h55⟩
+    have e59 := byte 2 (by decide) i59 ⟨_, h59⟩
+    have e63 := byte 3 (by decide) i63 ⟨_, h63⟩
+    have hsum := le4_val i53 i55 i59 i63
+    have hXv : (UScalar.cast .Usize (((UScalar.cast .U32 i53 |||
+        Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 i55) 8#i32) |||
+        Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 i59) 16#i32) |||
+        Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 i63) 24#i32)).val =
+        i53.val + 256 * (i55.val + 256 * (i59.val + 256 * i63.val)) := by
+      rw [UScalar.cast_val_eq, hsum]
+      have b0 := i53.hBounds; have b1 := i55.hBounds; have b2 := i59.hBounds; have b3 := i63.hBounds
+      have hw : 2 ^ UScalarTy.Usize.numBits = 2 ^ 64 := by simp [UScalarTy.numBits, w64]
+      simp only [UScalarTy.numBits, Nat.reducePow] at b0 b1 b2 b3
+      rw [hw]
+      apply Nat.mod_eq_of_lt; omega
+    have hrng : ((⟨count.val, cs, offs⟩ : Directory).rangeOf HINT_TABLE).2 = (ends.val[10]!).val := by
+      rw [he10]
+      simp [Directory.rangeOf, Directory.countOf, HINT_TABLE, List.getD_eq_getElem?_getD,
+        List.getElem!_eq_getElem?_getD, widths]
+    have hleN := leNat4_bytesOf all ((ends.val[10]!).val - 4)
+    rw [dif_pos (by omega)] at hleN
+    simp only [Nat.add_zero] at e53
+    simp only [← e53, ← e55, ← e59, ← e63] at hleN
+    by_cases d2 : ((UScalar.cast .Usize (((UScalar.cast .U32 i53 |||
+        Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 i55) 8#i32) |||
+        Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 i59) 16#i32) |||
+        Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 i63) 24#i32)) != counts.val[9]!) = true
+    · simp only [d2, ↓reduceIte, bind_ok, WP.spec_ok, SumAgrees, Agrees]
+      rw [if_pos]
+      · rfl
+      · rw [hrng, hleN]
+        rw [bne_val, hXv] at d2
+        simp only [ne_eq, Option.some.injEq, Directory.countOf, HINTS, List.getD_eq_getElem?_getD,
+          Nat.reduceSub]
+        omega
+    simp only [d2, ↓reduceIte, Bool.false_eq_true]
+    have hnot : ¬ (leNat (bytesOf all) (((⟨count.val, cs, offs⟩ : Directory).rangeOf HINT_TABLE).2 - 4) 4 ≠
+        some ((⟨count.val, cs, offs⟩ : Directory).countOf HINTS)) := by
+      rw [hrng, hleN]
+      rw [bne_val, hXv, not_not] at d2
+      simp only [ne_eq, Option.some.injEq, Directory.countOf, HINTS, List.getD_eq_getElem?_getD,
+        Nat.reduceSub, not_not]
+      omega
+    rw [if_neg hnot]
+    done
     done
   | succ n ih => sorry
 
