@@ -4,6 +4,7 @@ public import Kernel
 public import LeapRefinement.Image.Directory
 public import LeapRefinement.Image.DirectoryLaid
 public import LeapRefinement.Image.Records
+public import LeapRefinement.Image.PageCache
 public import LeapRefinement.Fixpoint
 import all Aeneas.Std.Alloc.Vec.IntoIter
 
@@ -2249,6 +2250,56 @@ theorem denseIndex_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
   apply cast_u32_spec all d DECL_INDEX hle ?_ s (by rw [hs, ← hr.1, ← hr.2])
   simp [Directory.hi, Directory.lo, Directory.rangeOf, widths, DECL_INDEX]
 
+/-- `snapshot::decode::record` of an image `from_mapped` returned, in range: the reading's record. -/
+theorem record_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
+    (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
+    (h17 : id.val ≤ sectionCount) (hw : (d.hi id.val - d.lo id.val) % 4 = 0) (width i : Usize)
+    (hin : i.val * width.val + width.val ≤ (d.hi id.val - d.lo id.val) / 4) :
+    Kernel.snapshot.decode.record img id width i ⦃ s =>
+      record (bytesOf all) d id.val width.val i.val = some (s.val.map (·.val)) ⦄ := by
+  unfold Kernel.snapshot.decode.record
+  have hle := rangeOf_le hd h1 h17
+  rw [bytesOf_size] at hle
+  change d.hi id.val ≤ _ at hle
+  have hlen := Slice.length_ineq all
+  have hmax : i.val * width.val + width.val ≤ Usize.max := by
+    have : (d.hi id.val - d.lo id.val) / 4 ≤ all.val.length := by omega
+    omega
+  have hmul := Usize.checked_mul_bv_spec i width
+  rcases hm : i.checked_mul width with _ | z
+  · rw [hm] at hmul; omega
+  rw [hm] at hmul
+  obtain ⟨-, hz, -⟩ := hmul
+  simp only [lift, Std.bind_ok, core.option.Option.expect, ofOption]
+  apply WP.spec_bind (u32s_spec mapped all hobs hd himg id h1 h17 hw)
+  intro ws ⟨hwl, hwv⟩
+  have hadd : (z.wrapping_add width).val = i.val * width.val + width.val := by
+    have hm : UScalar.size .Usize = Usize.max + 1 := by
+      simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+      have hpos : 0 < 2 ^ Usize.numBits := by positivity
+      omega
+    rw [Usize.wrapping_add_val_eq, hz, Nat.mod_eq_of_lt (by omega)]
+  simp only [Std.bind_ok, core.slice.index.Slice.index, core.slice.index.SliceIndexRangeUsizeSlice]
+  apply WP.spec_mono (core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec _ _ ?_ ?_)
+  · rintro s1 ⟨hs1, -⟩
+    have hs : s1.val = (List.range width.val).map (fun k => ws.val[i.val * width.val + k]!) := by
+      apply List.ext_getElem?
+      intro k
+      rw [hs1, hadd, hz]
+      by_cases hk : k < width.val
+      · rw [slice_getElem? _ _ _ _ (by omega), List.getElem?_map, List.getElem?_range hk]
+        simp [List.getElem!_eq_getElem?_getD,
+          List.getElem?_eq_getElem (show i.val * width.val + k < ws.val.length by omega)]
+      · rw [List.getElem?_eq_none (by simp [List.slice]; omega),
+          List.getElem?_eq_none (by simp; omega)]
+    rw [hs, List.map_map]
+    unfold record u32Slice
+    exact mapM_some_map _ _ _ (fun k hk => by rw [List.mem_range] at hk; exact hwv _ (by omega))
+  · simp only [UScalar.le_equiv, hadd, hz]; omega
+  · rw [hadd]; have : ws.length = ws.val.length := rfl; omega
+
 /-! ### The input a loaded image gives -/
 
 /-- A returned `from_image` input's declaration map: the dense map over the `DECLS` base that
@@ -2348,5 +2399,24 @@ theorem from_image_decls {img : alloc.sync.Arc Kernel.flat.Image}
   have ha1 : a1 = decls := (Result.ok_injective ea1).symm
   subst ha1
   exact e_decls
+
+/-- The page cache of a returned `from_image` input's declarations: the cache `Pages.new` built
+over the `DECLS` records with the stamped `DeclEntries` decoder, behind the `Base` of its map. -/
+theorem from_image_decl_pages {img : alloc.sync.Arc Kernel.flat.Image}
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {input : Kernel.parse.Input}
+    (h : Kernel.snapshot.thaw.from_image img threads = ok (.Ok input)) :
+    ∃ n pages b di, Kernel.flat.Image.records img Kernel.flat.DECLS = ok n ∧
+      _root_.storage.page_cache.Pages.new
+        Kernel.snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl
+        img n = ok pages ∧
+      Kernel.storage.Base.from_packed n pages = ok b ∧
+      Kernel.storage.packed.DenseIndex.new img Kernel.flat.DECL_INDEX = ok di ∧
+      Kernel.storage.Map.from_mapped_dense Kernel.U32.Insts.CoreHashHash core.cmp.EqU32
+        Kernel.U32.Insts.Leap_kernelStorageStableHash b di = ok input.env.decls := by
+  obtain ⟨n, b, di, hn, hb, hdi, hm⟩ := from_image_decls h
+  unfold Kernel.snapshot.thaw.base at hb
+  obtain ⟨pages, hp, hb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hb
+  exact ⟨n, pages, b, di, hn, hp, hb, hdi, hm⟩
 
 end Leap.Image
