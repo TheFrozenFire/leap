@@ -4654,7 +4654,10 @@ pub(crate) fn resolve_lsp_document_with_progress(
         .map(module_of)
         .filter(|m| !m.is_empty());
     crate::build::lsp_env::lsp_phase("setup: toolchain and workspace");
-    let plan = match try_workspace_plan_with_progress(&ws, &[], on_progress) {
+    // Experiment: the open file's own closure first.
+    let targeted_first = std::env::var_os("LEAP_LSP_TARGETED_PLAN").is_some().then(|| rel_mod.as_ref()).flatten()
+        .and_then(|m| try_workspace_plan_with_progress(&ws, std::slice::from_ref(m), on_progress).ok());
+    let plan = match targeted_first.map(Ok).unwrap_or_else(|| try_workspace_plan_with_progress(&ws, &[], on_progress)) {
         Ok(p) => {
             let file_canon = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
             let found = p.modules.iter().any(|m| {
