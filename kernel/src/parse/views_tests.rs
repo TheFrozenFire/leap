@@ -1395,3 +1395,71 @@ fn a_root_view_without_the_builtins_owner_resolves_none_of_its_spellings() {
         check_builtin_nat_jobs(root, jobs, vec![(context, sees)], &owned);
     }
 }
+
+/// `And : Prop → Prop → Prop` with `And.intro : ∀ a b, a → b → And a b`, declared in the current view.
+fn and_type(input: &mut Input) -> Result<Name> {
+    let display = input.env.name("And");
+    let intro = input.env.str_name(display, "intro");
+    let and = input.declaration_name(display);
+    let intro = input.declaration_name(intro);
+    let prop = input.t.node(Node::Sort(0));
+    let pp = input.t.node(Node::Pi(prop, prop));
+    let ty = input.t.node(Node::Pi(prop, pp));
+    let former = input.t.constant(and, &[]);
+    let (a, b) = (input.t.node(Node::Bound(3)), input.t.node(Node::Bound(2)));
+    let result = input.t.apps(former, &[a, b]);
+    let b1 = input.t.node(Node::Bound(1));
+    let hb = input.t.node(Node::Pi(b1, result));
+    let ha = input.t.node(Node::Pi(b1, hb));
+    let over_b = input.t.node(Node::Pi(prop, ha));
+    let ctor = input.t.node(Node::Pi(prop, over_b));
+    input.declare(Declaration::Inductive(InductiveBlock {
+        params: 2,
+        types: vec![Inductive {
+            signature: Signature { name: and, params: vec![], ty },
+            indices: 0,
+            constructors: vec![Constructor { signature: Signature { name: intro, params: vec![], ty: ctor }, fields: 2, unsafe_: false }],
+            unsafe_: false,
+        }],
+    }))?;
+    input.flush()?;
+    Ok(and)
+}
+
+/// An inductive type checked in a module whose view does not import an installed `And` is checked under the view's
+/// spellings: `And` is no engine-known name of its stages, though the environment names it, and the store of
+/// inductive checks carries the view's engine-known names. A block that declares `And` itself sees its own
+/// provisional row in its later stages.
+#[test]
+fn an_inductive_check_resolves_spellings_in_its_view() {
+    let mut input = prelude_owned_by_base_module_zero();
+    let mut and = 0;
+    module(&mut input, 2, &[0], |input| {
+        and = and_type(input)?;
+        assert_eq!(input.checks.verdict_known().and, Some(and), "a block sees its own provisional row");
+        Ok(())
+    })
+    .unwrap();
+    module(&mut input, 3, &[0], |input| {
+        assert_eq!(crate::nbe::Known::new(&input.env, &crate::synthetic::Context::LIVE).and, Some(and));
+        let t = input.env.name("T");
+        let mk = input.env.str_name(t, "mk");
+        let prop = input.t.node(Node::Sort(0));
+        let former = input.t.constant(t, &[]);
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: t, params: vec![], ty: prop },
+                indices: 0,
+                constructors: vec![Constructor { signature: Signature { name: mk, params: vec![], ty: former }, fields: 0, unsafe_: false }],
+                unsafe_: false,
+            }],
+        }))?;
+        input.flush()?;
+        let context = input.context();
+        assert_eq!(context.known().and, None);
+        assert_eq!(input.checks.verdict_known(), context.known());
+        Ok(())
+    })
+    .unwrap();
+}

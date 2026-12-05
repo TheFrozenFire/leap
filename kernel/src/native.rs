@@ -76,7 +76,7 @@ impl Op {
     }
 
     /// Every operation.
-    const ALL: [Op; 14] = [
+    pub(crate) const ALL: [Op; 14] = [
         Op::Add,
         Op::Sub,
         Op::Mul,
@@ -94,7 +94,7 @@ impl Op {
     ];
 
     /// The spelling of the declaration this operation is.
-    fn spelling(self) -> &'static str {
+    pub(crate) fn spelling(self) -> &'static str {
         match self {
             Op::Add => "Nat.add",
             Op::Sub => "Nat.sub",
@@ -146,17 +146,12 @@ pub(crate) fn authorized(
     verdict
 }
 
-/// Record in `verdicts` the verdict of each operation `env` declares under its spelling that has none yet: for the
-/// checks of inductive types and quotients, whose engines use only recorded verdicts (`nbe::Native::Recorded`).
-pub(crate) fn record(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut FxHashMap<Name, bool>) {
+/// Record in `verdicts` the verdict of each of `operations` that has none yet, checked in `context`: for the checks
+/// of inductive types, whose engines use only recorded verdicts (`nbe::Native::Recorded`), and for a frozen base.
+pub(crate) fn record(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut FxHashMap<Name, bool>, operations: &[Name]) {
     let mut i = 0;
-    while i < Op::ALL.len() {
-        let op = Op::ALL[i];
-        if let Some(&n) = env.name_map().get(op.spelling())
-            && env.contains_decl(n)
-        {
-            authorized(t, env, context, verdicts, n);
-        }
+    while i < operations.len() {
+        authorized(t, env, context, verdicts, operations[i]);
         i += 1;
     }
 }
@@ -2170,10 +2165,11 @@ mod tests {
     #[test]
     fn a_spelling_named_before_its_declaration_gets_no_early_verdict() {
         let mut input = init();
-        input.record_check_verdicts();
+        let context = input.context();
+        let store = input.package_store(&context);
         for op in OPERATIONS {
             let n = input.env.name_map()[format!("Nat.{op}").as_str()];
-            assert_eq!(input.checks.recorded_verdicts().get(&n), Some(&true), "Nat.{op}");
+            assert_eq!(store.recorded_verdicts().get(&n), Some(&true), "Nat.{op}");
         }
     }
 

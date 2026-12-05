@@ -716,6 +716,8 @@ impl Environment {
     pub(crate) fn restore_decls(&mut self, saved: SavedDecls) {
         let SavedDecls { map, label } = saved;
         self.checking_cache = None;
+        // The restored map may lack a declaration a spelling resolved to: the spellings resolve anew.
+        self.synthetic_installs += 1;
         self.decls = map;
         self.decls_ledger.label = label;
         self.decls_ledger.release(label);
