@@ -1,6 +1,8 @@
 import Layered.Check.HasOcc
 import Layered.Check.RigidTele
 import Layered.Nbe.LitRaw
+import Layered.Check.EnvInvariant
+import Layered.Check.Iter
 
 /-!
 # Literal occurrences of a block's names
@@ -12,7 +14,8 @@ rule out a literal occurrence in a field of an accepted constructor.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel Leap.Refinement.Terms
+open Aeneas Aeneas.Std Kernel Leap.Refinement.Terms Leap.Refinement.Fixpoint
+open Leap.EndStatement (arenaCell)
 open Layered.Terms Layered.Nbe
 
 namespace Layered.Check
@@ -153,5 +156,125 @@ theorem Occ.const_of_piPeel {names : List U32} {natOcc strOcc : Prop} {rc ra rb 
   · exact absurd (RawHasLit.of_piPeel hPeel (RawHasLit.substBlock (hargs _) l)) (hnat ho)
   · exact absurd (RawHasLit.of_piPeel hPeel (RawHasLit.substBlock (hargs _) l)) (hstr ho)
   · exact o
+
+
+/-! ### The literal check reads the lookups of the literal names -/
+
+/-- The literal check finds an occurrence exactly when a remaining literal name resolves to one of `names`. -/
+theorem literal_has_occ_loop_spec (names : Slice U32) (ev : env.Environment) :
+    ∀ (iter : core.slice.iter.Iter Str) (b : Bool), inductive.literal_has_occ_loop names iter ev = Result.ok b →
+      (b = true ↔ ∃ t ∈ sliceRest iter, ∃ n, nameGet ev t = Result.ok (some n) ∧ n ∈ names.val) := by
+  partial_induct inductive.literal_has_occ_loop
+  intro loop ih iter b h
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+  cases o with
+  | none =>
+    cases Result.ok_injective h1
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons x xs => rw [hr] at ho; simp at ho
+    simp [hnil]
+  | some t =>
+    have hcons : sliceRest iter = t :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho; simp at ho
+      | cons x xs => rw [hr] at ho hrest; simp at ho hrest; subst ho; rw [hrest]
+    rw [hcons]
+    simp only [env.Environment.impl.name_map, bind_ok] at h1
+    obtain ⟨o1, hres, h2⟩ := bind_eq_ok h1
+    have hres' : nameGet ev t = Result.ok o1 := hres
+    cases o1 with
+    | none =>
+      rw [ih iter1 b h2]
+      constructor
+      · rintro ⟨t', ht', n, hn, hmem⟩
+        exact ⟨t', List.mem_cons_of_mem _ ht', n, hn, hmem⟩
+      · rintro ⟨t', ht', n, hn, hmem⟩
+        rcases List.mem_cons.mp ht' with rfl | ht'
+        · cases Result.ok_injective (hn.symm.trans hres')
+        · exact ⟨t', ht', n, hn, hmem⟩
+    | some n =>
+      dsimp only at h2
+      rw [Leap.Refinement.Levels.slice_contains_u32_spec, bind_ok] at h2
+      by_cases hn : n ∈ names.val
+      · simp only [hn, decide_true, ↓reduceIte] at h2
+        cases Result.ok_injective h2
+        exact ⟨fun _ => ⟨t, List.mem_cons_self .., n, hres', hn⟩, fun _ => rfl⟩
+      · simp only [hn, decide_false, Bool.false_eq_true, ↓reduceIte] at h2
+        rw [ih iter1 b h2]
+        constructor
+        · rintro ⟨t', ht', n', hn', hmem⟩
+          exact ⟨t', List.mem_cons_of_mem _ ht', n', hn', hmem⟩
+        · rintro ⟨t', ht', n', hn', hmem⟩
+          rcases List.mem_cons.mp ht' with rfl | ht'
+          · cases Result.ok_injective (hn'.symm.trans hres'); exact absurd hmem hn
+          · exact ⟨t', ht', n', hn', hmem⟩
+
+/-- Two environments that resolve the literal names alike give the literal check the same answer. -/
+theorem literal_has_occ_texts {ev ev' : env.Environment} {lits : Slice Str} {names : Slice U32} {b b' : Bool}
+    (h : ∀ t ∈ lits.val, nameGet ev' t = nameGet ev t)
+    (h1 : inductive.literal_has_occ ev lits names = Result.ok b)
+    (h2 : inductive.literal_has_occ ev' lits names = Result.ok b') : b' = b := by
+  unfold inductive.literal_has_occ SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h1 h2
+  simp only [bind_ok] at h1 h2
+  have s1 := literal_has_occ_loop_spec names ev _ b h1
+  have s2 := literal_has_occ_loop_spec names ev' _ b' h2
+  simp only [sliceRest, List.drop_zero] at s1 s2
+  have hiff : b' = true ↔ b = true := by
+    rw [s2, s1]
+    constructor
+    · rintro ⟨t, ht, n, hn, hm⟩; exact ⟨t, ht, n, by rw [← h t ht]; exact hn, hm⟩
+    · rintro ⟨t, ht, n, hn, hm⟩; exact ⟨t, ht, n, by rw [h t ht]; exact hn, hm⟩
+  cases b <;> cases b' <;> simp_all
+
+theorem nat_literal_names_known : ∀ t ∈ (Array.to_slice term.NAT_LITERAL_NAMES).val, ∃ K ∈ knownTexts, t = toStr K := by
+  intro t ht
+  simp [term.NAT_LITERAL_NAMES, Array.to_slice, Array.make] at ht
+  rcases ht with rfl | rfl | rfl <;> exact ⟨_, by simp [knownTexts], rfl⟩
+
+theorem string_literal_names_known :
+    ∀ t ∈ (Array.to_slice term.STRING_LITERAL_NAMES).val, ∃ K ∈ knownTexts, t = toStr K := by
+  intro t ht
+  simp [term.STRING_LITERAL_NAMES, Array.to_slice, Array.make] at ht
+  rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    exact ⟨_, by simp [knownTexts], rfl⟩
+
+/-- A constructor type that `inductive::uniform` accepted over the block's names `names` in an environment `ev`
+has no literal whose occurrence flag holds in any environment `ev'` resolving the known names alike, read over
+any extension of its node arena. -/
+theorem uniform_lit_raw {t t' : term.Terms} {ev ev' : env.Environment} {names : alloc.vec.Vec U32}
+    {levels : List U32} {np : Nat} {ty : U32}
+    (hU : ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) ty raw →
+      Uniform names.val levels np
+        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) = Result.ok false)
+        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
+          Result.ok false) 0 raw)
+    (hcl : TermClosed t ty) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (htexts : ∀ K ∈ knownTexts, nameGet ev' (toStr K) = nameGet ev (toStr K)) :
+    ∀ rc, RawTermDenotes (arenaCell t'.scope.nodes) ty rc → ∀ nm : alloc.vec.Vec U32, nm.val = names.val →
+      (inductive.literal_has_occ ev' (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref nm) =
+          Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
+        (inductive.literal_has_occ ev' (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref nm) =
+          Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc) := by
+  intro rc hrc nm hnm
+  have hnmEq : nm = names := by apply alloc.vec.Vec.ext; exact hnm
+  subst hnmEq
+  obtain ⟨raw, hraw, -⟩ := hcl
+  have hrc' : rc = raw := RawTermDenotes.functional hrc (RawTermDenotes.mono hx hraw)
+  subst hrc'
+  have hu := hU rc hraw
+  have hlits : ∀ lits : Slice Str, (∀ t ∈ lits.val, ∃ K ∈ knownTexts, t = toStr K) →
+      ∀ t ∈ lits.val, nameGet ev' t = nameGet ev t := fun lits hl t ht => by
+    obtain ⟨K, hK, rfl⟩ := hl t ht
+    exact htexts K hK
+  refine ⟨fun hocc hl => ?_, fun hocc hl => ?_⟩
+  · rcases Uniform.hasLit hu hl with ⟨-, hok⟩ | ⟨hs, -⟩
+    · exact absurd (literal_has_occ_texts (hlits _ nat_literal_names_known) hok hocc) (by decide)
+    · cases hs
+  · rcases Uniform.hasLit hu hl with ⟨hs, -⟩ | ⟨-, hok⟩
+    · cases hs
+    · exact absurd (literal_has_occ_texts (hlits _ string_literal_names_known) hok hocc) (by decide)
 
 end Layered.Check
