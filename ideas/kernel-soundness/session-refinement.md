@@ -837,19 +837,15 @@ A pending batch also retains the pool entries that were *left* on the owner at d
 
 The theorem uses the actual checked image. The query-root guard before the retry loop, the engine’s schema-only string typing, the worker’s signature validation/rewind, the stateful Nat verifier, the B5 owner map and the checkpoint-after-flush seam must each occur in its transitive extraction. The concrete `mapErrDiag` link must prove both displayed equations in “Returned worker diagnostics”, including propagation of Aeneas failure/divergence. These are dependencies on definitions and theorems imported from the image. No additional universal host law for `map_err` or map cloning is needed. When the old native initializer is excluded, check the absence of that exact external site and its initializer from the image and the closure under audit. The §5 links for other live sites remain subject to their own checks.
 
-**Worker and allocator inputs from milestone 4.** For the two concurrent operations use the following returned-call types from Statement:1102–1114. The extraction and host proof instantiates them at the actual run/wait and panic-catching sites.
+**Worker and allocator inputs from milestone 4.** Use the [recorded host graph](host-interface.md#the-resource-log) at the actual run, wait and catch sites. A successful wait consumes the matching delivery. The usable callback evidence is its executed segment on the same log that witnesses reachability. With the typed record projections defined in the host interface, the two implications are
 
 ```lean
-def ReturnedWorkers : Prop :=
-  (∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-    (f : F) (h : _root_.parse.checkers.Handle T) (res : T),
-    _root_.parse.checkers.run inst f = Result.ok (.Ok h) →
-    _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-    ∃ b, inst.call_once f () = Result.ok (res, b)) ∧
-  (∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
-    (s : S) (o o' : O) (f : F) (r : R),
-    _root_.parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
-    inst.call_once f (s, o) = Result.ok (r, o'))
+def ReturnedWorkersAt (b : BuildIdentity) : Prop :=
+  (∀ log, ValidLog b log → ∀ run wait, MatchingSuccess log run wait →
+    ∃ ticket reusable, Delivered log wait.handle ticket ∧
+      CallOnceAt log ticket run.closure () (wait.value, reusable)) ∧
+  (∀ log, ValidLog b log → ∀ ticket f s o r o', CaughtOK log ticket f s o r o' →
+    CallOnceAt log ticket f (s,o) (r,o'))
 
 def OwnersAt (st : HostState) : Prop :=
   ∀ iid tid inp cp, st.inputs iid = some inp → st.tokens tid = some cp →
@@ -858,6 +854,8 @@ def OwnersAt (st : HostState) : Prop :=
 def ReturnedOwners (b : BuildIdentity) (A : Call → Prop) : Prop :=
   UsesTransactions A → ∀ p ev, Reachable b A (p ++ [ev]) → OwnersAt ev.pre
 ```
+
+2026-12-05 — The host refinement uses `ReturnedWorkersAt b` and threads the runtime through `ExecTo.snoc` for worker, block and transaction calls. Both witnesses select ordinary returning executions of this graph.
 
 Derive `ReturnedOwners` from the process-wide draw correspondence. Maintain an association from each successful checkpoint event’s ghost owner to the actual `u64` it drew, injective across inputs. Relate a live token to its creating event’s raw checkpoint, including parent, via the allocation update. Relate each input’s active ghost stack through the association to its raw transaction and saved parent chain. Initial stacks are empty. A successful draw followed by returned checkpoint extends one stack and relates the new token. An exhausted draw returns no token; a successful draw followed by a later refusal burns that value and leaves the ghost success counter in place. Dropping inputs or tokens restricts possession without permitting owner reuse. On a correct commit pop the stack and retain the borrowed token; on rollback pop only on success and consume the passed token on either verdict. An unrelated input keeps its stack even if its token was the one consumed. The allocator correspondence must cover every draw at this process, including successful draws never materialized as tokens. This proof never identifies the event number with a raw counter value. Apply the result after the host’s between-boundary drops. A prefix relation that models the atomic draw as a repeatable, stateless optional constant cannot supply this theorem; milestone 4 must link the actual seam to the stateful host graph.
 
@@ -981,7 +979,7 @@ def SessionCall (c : Call) : Prop :=
 
 theorem session_returns {b : BuildIdentity} {A : Call → Prop} (fullInd : Bool)
     (calls : ∀ c, A c → SessionCall c) (host : ExtractionAndHostPremises b)
-    (workers : ReturnedWorkers) (owners : ReturnedOwners b A)
+    (workers : ReturnedWorkersAt b) (owners : ReturnedOwners b A)
     (vf : VerifierFrame) (native : NativeChecks) (blocks : BlockCalls fullInd b A) :
     SessionReturns fullInd b A
 ```
