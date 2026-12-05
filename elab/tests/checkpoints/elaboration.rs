@@ -578,3 +578,15 @@ fn cdot_expansion_nodes_are_synthetic() {
 fn simp_state_carries_its_cache() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_state_cache.lean"))]);
 }
+
+/// `instantiateMVars` visits a shared subterm once at whatever binder depths it occurs.
+#[test]
+fn instantiate_visits_shared_subterms_once() {
+    check_project(&[("CompPoly", include_str!("../fixtures/instantiate_shared_subterms.lean"))]);
+}
+
+/// The engine's `maxRecDepth` error reaches Lean code as Lean's runtime exception: a plain `catch` lets it through.
+#[test]
+fn engine_rec_depth_is_a_runtime_exception() {
+    check_project(&[("CompPoly", include_str!("../fixtures/runtime_limit_exceptions.lean"))]);
+}

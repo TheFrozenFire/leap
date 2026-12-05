@@ -480,7 +480,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let diagnostics = m.cctx.diag();
     let outer_diagnostics = std::mem::replace(&mut engine.opts_mut().diagnostics, diagnostics);
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
-    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(m.cctx.raw()));
+    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(m.cctx));
     Ok(EnteredMeta { m, config: Some(config), pending, reduction,
         outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
 }
@@ -782,7 +782,7 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
     };
     if rt.elab().m.take_rec_depth_exceeded() {
         leave(rt, old, &[])?;
-        return ex_result(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+        return ex_result(rt, crate::meta::Ex::Error(crate::meta::ErrMsg::runtime(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE.into())));
     }
     leave(rt, old, &[r])?;
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
@@ -1155,7 +1155,7 @@ fn is_level_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, u: Ref<'_, lean::Level>, v: Re
 /// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
 fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: Ref<'_, lean::CoreContext>, action: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let opts = core.to_cold().options().to_owned();
-    super::options::with_native(rt, opts.into_raw(), |rt| {
+    super::options::with_native(rt, opts, |rt| {
         let result = action(rt);
         emit_meta_traces(rt, core)?;
         result
@@ -2051,6 +2051,18 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
 pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
     use crate::meta::Ex;
     let ex: Obj = match e {
+        Ex::Error(msg) if msg.runtime_limit().is_some() => {
+            // Lean's `throwMaxRecDepthAt` and `throwMaxHeartbeat`: the message tagged with the limit, which
+            // `Exception.isRuntime` reads, so that only `tryCatchRuntimeEx` catches the exception.
+            let limit = msg.runtime_limit().expect("a runtime limit");
+            let text = super::messages::error_text(rt, &msg).to_owned();
+            let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
+            let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
+            // `MessageData.ofFormat (.text text)`.
+            let data = lean_rt::calls::instance_note_of_string(rt, Obj::string_of(&text))?;
+            let data = Obj::<lean::MessageData>::tagged(Obj::<lean::Name>::of_str(limit.tag()), data);
+            Obj::ctor(0, [reference.erase(), data.erase()], 0)
+        }
         Ex::Error(msg) => match observed_structure(rt, &msg)? {
             None => {
                 // A plain error at the reference it has.
@@ -2173,11 +2185,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
-    let outer_options = super::env::State(super::options::caller(rt)?.into_raw());
+    let outer_options = super::options::caller(rt)?;
     if let Err(e) = super::scopes::set_native(rt, state.borrow().scopes())? {
         return Ok(Err(e));
     }
-    let opts = super::env::State(command_options(rt, csref)?.into_raw());
+    let opts = command_options(rt, csref)?;
     let consts0 = rt.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.elab().effects.parser.len();

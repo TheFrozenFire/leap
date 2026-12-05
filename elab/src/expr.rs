@@ -812,6 +812,8 @@ pub struct Exprs {
     /// Whether a closed node (no free variable or metavariable, all its parts lasting) is made in the persistent
     /// segment ([`Exprs::persist_closed`]).
     closed_persisted: bool,
+    /// The closed nodes made in the persistent segment since the checkpoint ([`Exprs::made_len`]).
+    closed_made: usize,
 }
 
 impl Exprs {
@@ -851,6 +853,7 @@ impl Exprs {
             base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0, 0),
             closed_persisted: false,
+            closed_made: 0,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
@@ -1011,6 +1014,11 @@ impl Exprs {
     pub fn local_len(&self) -> usize {
         self.nodes.len()
     }
+    /// The nodes made since the store began that `rewind` has not forgotten: the local ones and the closed ones made in
+    /// the persistent segment since the checkpoint. The engine's heartbeats count them.
+    pub fn made_len(&self) -> usize {
+        self.nodes.len() + self.closed_made
+    }
     pub fn is_base(&self, e: Expr) -> bool {
         e.0 < self.base_len
     }
@@ -1166,10 +1174,11 @@ impl Exprs {
             Ok(idx) => return Expr(self.base_len + idx),
             Err(slot) => slot,
         };
+        crate::units::unit(crate::units::Path::Store);
         if self.closed_persisted && self.is_closed(lv, &n) {
+            self.closed_made += 1;
             return self.intern_persisted(lv, n).expect("persistent expr segment full");
         }
-        crate::units::unit(crate::units::Path::Store);
         let properties = self.compute_properties(lv, &n);
         let idx = self.nodes.len() as u32;
         self.nodes.push(StoredNode::pack(self.cache_spine(n)));
@@ -1391,10 +1400,12 @@ impl Exprs {
         (self.base_len + self.checkpoint.0 as u32, self.checkpoint.1 as u32, self.checkpoint.2 as u32)
     }
     pub fn set_checkpoint(&mut self) {
+        self.closed_made = 0;
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
     }
     /// Forget the terms made since the checkpoint.
     pub fn rewind(&mut self) {
+        self.closed_made = 0;
         let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
         self.properties.truncate(n);
