@@ -1,8 +1,4 @@
-import Layered.Check.GenerateInner
-import Layered.Check.FreshEngine
-import Layered.Check.InternName
-import Layered.Check.RecursorClosed
-import Layered.Check.FreshUniverse
+import Layered.Check.GenerateInnerBasics
 
 /-!
 # `generate_inner` End to End
@@ -21,45 +17,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 namespace Layered.Check
 
 variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
-
-theorem vec_deref_val {α : Type} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
-  simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
-
-/-- A row of a `foldl` of updates is a row of the start or the update of one of the list's members. -/
-theorem foldl_update_some {α : Type} (g : α → U32) (f : α → env.Decl) {n : U32} {d : env.Decl} :
-    ∀ (l : List α) (r : U32 → Option env.Decl),
-      l.foldl (fun (r : U32 → Option env.Decl) (x : α) => Function.update r (g x) (some (f x))) r n = some d →
-      r n = some d ∨ ∃ x ∈ l, g x = n ∧ d = f x
-  | [], _, h => .inl h
-  | x :: l, r, h => by
-    rw [List.foldl_cons] at h
-    rcases foldl_update_some g f l _ h with h1 | ⟨y, hy, hgy, rfl⟩
-    · by_cases hn : n = g x
-      · subst hn
-        simp only [Function.update_self, Option.some.injEq] at h1
-        exact .inr ⟨x, List.mem_cons_self, rfl, h1.symm⟩
-      · rw [Function.update_of_ne hn] at h1
-        exact .inl h1
-    · exact .inr ⟨y, List.mem_cons_of_mem _ hy, hgy, rfl⟩
-
-theorem forall₂_exists_left {α β : Type} {R : α → β → Prop} :
-    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ b ∈ l2, ∃ a ∈ l1, R a b
-  | _, _, .nil, _, h => by cases h
-  | _, _, .cons hr t, b, h => by
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨_, List.mem_cons_self, hr⟩
-    · obtain ⟨a, ha, hab⟩ := forall₂_exists_left t b h
-      exact ⟨a, List.mem_cons_of_mem _ ha, hab⟩
-
-theorem vec_insert_zero {α : Type} {v v' : alloc.vec.Vec α} {x : α}
-    (h : alloc.vec.Vec.insert v 0#usize x = ok v') : v'.val = x :: v.val := by
-  unfold alloc.vec.Vec.insert at h
-  split at h
-  · split at h
-    · cases Result.ok_injective h
-      simp [alloc.vec.Vec.from, alloc.vec.Vec.val]
-    · simp at h
-  · simp at h
 
 include hF in
 /-- The first phase of `generate_inner` (`inductive.rs:997-1020`): over the input with its universe
@@ -526,87 +483,6 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
   exact ⟨G7, Δ7, hinv7, ho7, hX7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7⟩
 
 #print axioms generate_phase4
-
-/-- A checker made by `Checker::with_safety` holds no gadgets yet. -/
-theorem with_safety_gadgets {t : term.Terms} {e : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
-    {ps : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
-    (h : check.Checker.with_safety t e ctx st ps unsafe_ = ok ck) : ck.gadgets = none := by
-  unfold check.Checker.with_safety at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
-/-- A checker holding no gadgets keeps the gadget invariant over any rows. -/
-theorem gadgetsInv_none {t : term.Terms} {rows : U32 → Option env.Decl} : GadgetsInv t rows none :=
-  fun _ h => by cases h
-
-/-- The known constants of an environment depend only on its name map. -/
-theorem known_new_name_map {ev ev' : env.Environment} (h : ev'.name_map = ev.name_map) (ctx : synthetic.Context) :
-    nbe.Known.new ev' ctx = nbe.Known.new ev ctx := by
-  have hc : ∀ text, synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev' text =
-      synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev text := fun text => by
-    unfold synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call env.Environment.impl.name_map
-    rw [h]
-  unfold nbe.Known.new synthetic.known nbe.Known.resolved
-  simp only [hc]
-
-/-- `inductive::check_computation_rules` (`inductive.rs:1742-1747`) changes only the term store and the
-checking store, growing the term store and keeping its invariants. -/
-def ComputationRulesFrame : Prop :=
-  ∀ (inp inp' : parse.Input) (recs : Slice env.Decl),
-    inductive.check_computation_rules inp recs = ok (.Ok (), inp') →
-    StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
-    inp' = { inp with t := inp'.t, checks := inp'.checks } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
-      LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
-      ArenaExtends inp.t.u.levels inp'.t.u.levels
-
-/-- An admissible row stays admissible over a larger term store and an environment with the same names. -/
-theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : RowOK t ev d)
-    (hn : ArenaExtends t.scope.nodes t'.scope.nodes) (hlw : InMemoryArenaWF t.u.levels)
-    (hlw' : InMemoryArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) (hnm : ev'.names = ev.names) :
-    RowOK t' ev' d := by
-  obtain ⟨⟨r1, hr1, h1⟩, h2, h3, h4, h5, h6, h7, h8⟩ := h
-  refine ⟨⟨r1, hr1.mono hn, h1⟩, fun val hints hk => ?_, fun np ni nm nmin rules k ind r hk hm => ?_,
-    fun np ni ctors rec refl nst all res idx hk =>
-      Nat.lt_of_lt_of_le (h4 np ni ctors rec refl nst all res idx hk) (arenaLen_le_of_extends hlw hlw' hl),
-    h5, by rw [hnm]; exact h6, by rw [hnm]; exact h7, h8⟩
-  · obtain ⟨r, hr, h0⟩ := h2 val hints hk
-    exact ⟨r, hr.mono hn, h0⟩
-  · obtain ⟨r', hr, h0⟩ := h3 np ni nm nmin rules k ind r hk hm
-    exact ⟨r', hr.mono hn, h0⟩
-
-theorem foldl_update_not_mem {n : U32} :
-    ∀ (ds : List env.Decl) (r : U32 → Option env.Decl), n ∉ ds.map (·.name) →
-      ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r n = r n
-  | [], _, _ => rfl
-  | d :: ds, r, hn => by
-    simp only [List.map_cons, List.mem_cons, not_or] at hn
-    rw [List.foldl_cons, foldl_update_not_mem ds _ hn.2, Function.update_of_ne hn.1]
-
-theorem foldl_update_congr :
-    ∀ (ds : List env.Decl) (r r' : U32 → Option env.Decl), (∀ n, n ∉ ds.map (·.name) → r n = r' n) →
-      ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r =
-        ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r'
-  | [], _, _, h => funext fun n => h n List.not_mem_nil
-  | d :: ds, r, r', h => by
-    rw [List.foldl_cons, List.foldl_cons]
-    refine foldl_update_congr ds _ _ fun n hn => ?_
-    by_cases hd : n = d.name
-    · subst hd; simp only [Function.update_self]
-    · rw [Function.update_of_ne hd, Function.update_of_ne hd]
-      exact h n (by simp only [List.map_cons, List.mem_cons, not_or]; exact ⟨hd, hn⟩)
-
-theorem clearRules_name (d : env.Decl) : (clearRules d).name = d.name := by
-  unfold clearRules; split <;> rfl
-
-/-- Installing the full rows over their rule-free ones leaves the full rows. -/
-theorem foldl_update_clearRules (ds : List env.Decl) (r : U32 → Option env.Decl) :
-    ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
-        ((ds.map clearRules).foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r) =
-      ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r :=
-  foldl_update_congr ds _ _ fun n hn => foldl_update_not_mem _ r (by
-    rw [List.map_map]; simpa only [Function.comp_def, clearRules_name] using hn)
 
 /-- The last phase of `generate_inner` (`inductive.rs:1061-1072`): the generated recursors are declared
 without their rules, the computation rules are checked, and the rules are installed, resetting the
