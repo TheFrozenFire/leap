@@ -11,6 +11,16 @@ tree=$(git rev-parse --show-toplevel)
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 dest=$s/memory-census/ab-$p-$(git -C "$tree" rev-parse --short=9 HEAD); mkdir -p "$dest"
+source "$tree/bench/lean-version.sh"
+# use TREE: the Lean toolchain's leap set (~/.cache/leap/toolchains/LEAN_ELAN) linked to TREE's published artifact
+# toolchain set (deps/leap/NAME, NAME leapmeta-key.py's dir of TREE's HEAD), which its builds read.
+use() {
+  local name; name=$(cd "$1" && python3 -B bench/remote/leapmeta-key.py dir HEAD)
+  [[ $name =~ ^[0-9a-f]{64}$ ]] && [ -s "$s/deps/leap/$name/format" ] ||
+    { echo "ab.sh: no published artifact toolchain set for $1 ($s/deps/leap/$name)" >&2; exit 1; }
+  mkdir -p "$HOME/.cache/leap/toolchains"
+  ln -sfn "$s/deps/leap/$name" "$HOME/.cache/leap/toolchains/$LEAN_ELAN"
+}
 # build TREE: TREE's measured binary building P into $work/b, in place of the calling (sub)shell.
 build() {
   LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$1/elab/lean-meta/.lake/build/lib/lean" LEAP_BUILD_LANES=8 exec taskset -c 0-7 \
@@ -18,6 +28,7 @@ build() {
 }
 run() {
   local side=$1 t=$2
+  use "$t"
   rm -rf "$work/b"
   local start=$(date +%s%N)
   (build "$t") > "$work/$side.log" 2>&1 & local pid=$!
@@ -42,6 +53,7 @@ PY
 # sides share; a measured build after it does more work (span) and peaks higher. An unmeasured full build of each side
 # first leaves every measured build the same caches.
 for t in "$base" "$tree"; do
+  use "$t"
   rm -rf "$work/b"
   (build "$t") > "$work/warm.log" 2>&1 || { echo "ab.sh: the warm-up build of $t failed:" >&2; tail -n 20 "$work/warm.log" >&2; exit 1; }
 done
