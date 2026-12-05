@@ -50,7 +50,7 @@ elab/src/elab/lean_meta/boundary.rs	12	56
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	1	0
 elab/src/elab/lean_meta/do_handlers.rs	0	2
-elab/src/elab/lean_meta/env.rs	351	845
+elab/src/elab/lean_meta/env.rs	345	842
 elab/src/elab/lean_meta/env/async_consts.rs	12	15
 elab/src/elab/lean_meta/env/compiler.rs	33	96
 elab/src/elab/lean_meta/env/lifetimes.rs	13	18
@@ -65,7 +65,7 @@ elab/src/elab/lean_meta/grind/maps/tests.rs	15	52
 elab/src/elab/lean_meta/grind/nodes/tests.rs	1	16
 elab/src/elab/lean_meta/grind/tests.rs	8	90
 elab/src/elab/lean_meta/grind/timestamps/tests.rs	4	45
-elab/src/elab/lean_meta/handles.rs	115	185
+elab/src/elab/lean_meta/handles.rs	115	184
 elab/src/elab/lean_meta/handles/own.rs	32	97
 elab/src/elab/lean_meta/image_index.rs	6	1
 elab/src/elab/lean_meta/info.rs	28	82
