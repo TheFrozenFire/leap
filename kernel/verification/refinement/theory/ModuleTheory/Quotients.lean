@@ -128,6 +128,39 @@ theorem quotGroups_transported {Ws Wt₀ Wt₁ : TWorld} {φ : Placement → Pla
   · exact hOld q hq
   · exact quotGroups_map place newGroups q hq
 
+private theorem quotRole_preimage {ζ ζ' : Sigs} {r : HeadRen ζ ζ'}
+    {rc : RoleCoord (ζ := ζ)} {kind : KQuotKind} {η : Head ζ' .quot}
+    (mapped : roleCoordMapHead r rc = quotRole kind η) :
+    ∃ prior, rc = quotRole kind prior ∧ η = r.apply prior := by
+  cases kind <;> cases rc <;> simp_all [roleCoordMapHead, quotRole]
+
+/-- The placed extension accounts for each quotient coordinate by an old
+capture or the placed capture of a newly bound quotient row. -/
+theorem quotKind_transported {Ws₀ Ws₁ Wt₀ Wt₁ : TWorld} {φ : Placement → Placement}
+    {m : WMor Ws₀ Wt₀ φ} {m₁ : WMor Ws₁ Wt₁ φ}
+    {exts : Ws₀.E.as ⟶ Ws₁.E.as} {extt : Wt₀.E.as ⟶ Wt₁.E.as}
+    {added : List (Placement × RoleCoord (ζ := Ws₁.ζ))}
+    {old source target : List QuotCapture}
+    (step : ExtAt m exts added Wt₁ extt m₁) (sourceStep : BindingsExtendT Ws₀ Ws₁ exts added)
+    (oldKinds : quotKind old Wt₀) (sourceKinds : quotKind source Ws₁)
+    (kept : old ⊆ target)
+    (placed : ∀ q ∈ source, q.row ∈ added.map Prod.fst → q.map φ ∈ target) :
+    quotKind target Wt₁ := by
+  intro p k η atTarget
+  rcases step.2.1.2.2.2.2.1 p _ atTarget with ⟨rc, atOld, mapped⟩ | new
+  · rw [← roleCoordMapHead_prefix] at mapped
+    obtain ⟨η₀, rfl, _⟩ := quotRole_preimage mapped.symm
+    obtain ⟨q, hq, row, kind⟩ := oldKinds p k η₀ atOld
+    exact ⟨q, kept hq, row, kind⟩
+  · obtain ⟨⟨p₀, rc⟩, inAdded, eq⟩ := List.mem_map.mp new
+    obtain ⟨η₀, rfl, _⟩ := quotRole_preimage (congrArg Prod.snd eq)
+    have atSource := (bindingsExtend_mem_iff sourceStep).mp inAdded |>.2
+    obtain ⟨q, hq, row, kind⟩ := sourceKinds p₀ k η₀ atSource
+    refine ⟨q.map φ, placed q hq ?_, ?_, kind⟩
+    · rw [row]
+      exact List.mem_map_of_mem inAdded
+    · exact (congrArg φ row).trans (congrArg Prod.fst eq)
+
 theorem quotRole_entryIndex {ζ : Sigs} (k : KQuotKind) (h : Head ζ .quot) :
     (quotRole k h).entryIndex = h.position := by
   cases k <;> rfl
