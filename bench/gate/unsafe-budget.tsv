@@ -6,12 +6,12 @@ elab/lean-rt/src/images.rs	19	15
 elab/lean-rt/src/interp.rs	248	263
 elab/lean-rt/src/ir.rs	22	26
 elab/lean-rt/src/learned.rs	4	6
-elab/lean-rt/src/load.rs	5	2
+elab/lean-rt/src/load.rs	5	3
 elab/lean-rt/src/load/directory.rs	5	2
 elab/lean-rt/src/name.rs	25	10
 elab/lean-rt/src/native.rs	90	16
 elab/lean-rt/src/native/abi.rs	33	0
-elab/lean-rt/src/obj.rs	331	106
+elab/lean-rt/src/obj.rs	341	112
 elab/lean-rt/src/prepared.rs	2	1
 elab/lean-rt/src/prims/array.rs	1	1
 elab/lean-rt/src/prims/compacted.rs	6	11
