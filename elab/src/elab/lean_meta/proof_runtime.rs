@@ -163,7 +163,8 @@ mod tests {
                     // A frozen info tree's: a fresh root converted by `Conv::lean_expr`, Lean's own application of
                     // `Nat.succ` to `Nat.zero`.
                     let fresh = lazy_value::make(&mut layer.rt.host, (m, node), lazy_value::DEFINITION);
-                    let frozen = super::super::info::frozen_term(&mut layer.rt, fresh).unwrap();
+                    let fresh = fresh.borrow().downcast::<lean_rt::views::Expr>().unwrap().to_owned();
+                    let frozen = super::super::info::frozen_term(&mut layer.rt, fresh).unwrap().erase();
                     assert!(!frozen.borrow().is_external());
                     assert_eq!(frozen.borrow().tag() as usize, handles::tags::APP);
                     assert_eq!(handles::to_expr(&mut layer.rt.host, frozen.borrow().field(0)).unwrap(), f);
