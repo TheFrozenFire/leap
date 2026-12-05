@@ -38,6 +38,8 @@ baseline() {
     fi
     return 0
   fi
+  # A unit of an earlier launcher left failed would refuse the name.
+  systemctl --user reset-failed "$unit" 2> /dev/null || true
   systemd-run --user --unit="$unit" --collect -q -E PATH="$PATH" -E HOME="$HOME" -E REMOTE_TYPE=xlarge -p WorkingDirectory="$HOME/code/leap" \
     bash -c 'dir=$1 stale=$2; shift 2
       if "$@" > "$dir.log" 2>&1; then rm -f "$dir.failed" "$dir.failed.told"; else echo "$stale" > "$dir.failed"; rm -f "$dir.failed.told"; fi' \
