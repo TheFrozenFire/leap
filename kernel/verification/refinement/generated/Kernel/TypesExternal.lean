@@ -41,14 +41,9 @@ axiom core.cell.Cell (T : Type _) : Type
     Source: 'src/storage/packed.rs', lines 119:0-119:34 -/
 axiom storage.packed.HashSlots : Type
 
-/-- [leap_kernel::storage::packed::Pages]
-    Source: 'src/storage/packed.rs', lines 24:0-31:1 -/
-axiom storage.packed.Pages (T : Type _) : Type
-
-/-- [leap_kernel::flat::Image]
-    Source: 'src/flat.rs', lines 60:0-63:1
-    Visibility: public -/
-axiom flat.Image : Type
+/-- [leap_kernel::storage::page_cache::Pages]
+    Source: 'src/storage/page_cache.rs', lines 32:0-34:1 -/
+axiom storage.page_cache.Pages (T : Type _) : Type
 
 /-- [leap_kernel::limits::CancelToken]
     Source: 'src/limits.rs', lines 36:0-36:51 -/
@@ -114,3 +109,8 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
     Visibility: public -/
 @[rust_type "std::thread::local::LocalKey"]
 axiom std.thread.local.LocalKey (T : Type _) : Type
+
+/-- Identity of a shared image backing, retained with every loaded section. -/
+axiom flat.Mapped : Type
+
+axiom std.path.Path : Type
