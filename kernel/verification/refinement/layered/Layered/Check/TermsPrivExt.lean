@@ -696,6 +696,25 @@ theorem terms_node_meta_ext {a b : term.Terms} {nd : expr_ast.Node} {i : U32}
     (call : term.Terms.node a nd = ok (i, b)) : ArenaExtends a.scope.«meta» b.scope.«meta» :=
   (terms_node_growth call).2.cells wa wb
 
+private theorem apps_loop_meta_growth :
+    ∀ iter t f (out : U32 × term.Terms), term.Terms.apps_loop iter t f = ok out →
+      ArenaGrowth t.scope.«meta» out.2.scope.«meta» := by
+  partial_induct term.Terms.apps_loop
+  intro loop ih iter t f out call
+  obtain ⟨⟨arg, next⟩, _, call⟩ := bind_eq_ok call
+  cases arg with
+  | none => cases Result.ok_injective call; exact .refl _
+  | some a =>
+    obtain ⟨⟨i, t'⟩, node, call⟩ := bind_eq_ok call
+    exact (terms_node_growth (nd := .App f a) node).2.trans (ih next t' i out call)
+
+theorem terms_apps_meta_ext {a b : term.Terms} {f i : U32} {args : Slice U32}
+    (wa : InMemoryArenaWF a.scope.«meta») (wb : InMemoryArenaWF b.scope.«meta»)
+    (call : term.Terms.apps a f args = ok (i, b)) : ArenaExtends a.scope.«meta» b.scope.«meta» := by
+  unfold term.Terms.apps at call
+  obtain ⟨iter, _, call⟩ := bind_eq_ok call
+  exact (apps_loop_meta_growth iter a f (i, b) call).cells wa wb
+
 theorem terms_abstract_free_meta_ext {a b : term.Terms} {e var depth : U32} {i : U32}
     (wa : InMemoryArenaWF a.scope.«meta») (wb : InMemoryArenaWF b.scope.«meta»)
     (call : term.Terms.abstract_free a e var depth = ok (i, b)) : ArenaExtends a.scope.«meta» b.scope.«meta» :=
