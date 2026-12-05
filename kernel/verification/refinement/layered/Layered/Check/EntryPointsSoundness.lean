@@ -1,6 +1,7 @@
 import Layered.Check.DeclareFrames
 import Layered.Check.InductiveObligations
 import Layered.Check.M1Coupling
+import Layered.Check.RowNodesCongr
 
 /-!
 # The M1 entry steps
@@ -637,10 +638,9 @@ theorem worldAgreesC_congr_u32 {W : World} {g : GenContextC} {K : U32 → Prop}
       · intro ind np nf hk
         obtain ⟨ι, η, sSort, c, occInd, h1, h2, h3, h4, h5, hProp⟩ := hCtor ind np nf hk
         refine ⟨ι, η, sSort, c, occInd, h1, h2, h3, h4, h5, fun hlv hcu hi dec hdec => ?_⟩
-        obtain ⟨hEq, htyEq, hNoAv⟩ := hProp hlv hcu hi dec hdec
-        exact ⟨hEq, htyEq, fun f hf b hpb hused hav =>
-          hNoAv f hf b (piBodyAt_congr_u32 (fun e => (hN e).symm) hpb) hused
-            (nodesAvoids_congr_u32 (fun e => (hN e).symm) hav)⟩
+        obtain ⟨hEq, hW⟩ := hProp hlv hcu hi dec hdec
+        exact ⟨hEq, writtenCtorTele_of_nodes (fun h => by
+          simp only [Layered.Session.nodesV, Layered.Session.index, hN h]) hW⟩
       · intro np ni nm nmin rules k ind hk
         obtain ⟨ι, η, sSort, dec, occInd, hpsLen, h1, h2, h3, h4, h5, h6, h7, h8, h9, hRules⟩ :=
           hRec np ni nm nmin rules k ind hk
@@ -4408,12 +4408,6 @@ private theorem env_name_of_nameGet_some {ev ev' : env.Environment} {s : Str} {n
   have hEqO : o = some n0 := Result.ok_injective (ho.symm.trans hget)
   subst hEqO
   exact Prod.mk.inj (Result.ok_injective h).symm
-
-private theorem roleCoord_map_step_inj {ζ : Sigs} {σ : Sig} {rc1 rc2 : RoleCoord (ζ := ζ)}
-    (h : rc1.map (Sigs.Prefix.step (sig := σ) .refl) = rc2.map (Sigs.Prefix.step (sig := σ) .refl)) :
-    rc1 = rc2 := by
-  cases rc1 <;> cases rc2 <;> simp only [RoleCoord.map, Head.map] at h
-  all_goals (cases h; try rfl)
 
 /-- **Concrete quotient chaining theorem (H3 witness):**
 instantiates `M1EntryStep.declareQuotType` and compiles it through `M1EntryStep.toDeclStep` on an

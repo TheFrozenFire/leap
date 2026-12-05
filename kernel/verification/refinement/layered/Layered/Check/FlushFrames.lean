@@ -2205,7 +2205,7 @@ theorem staticWorld_congr_env_cells
     · rw [hIdxN] at ha1; rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs
     · rw [← hIdxN] at ha1; rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs
 
-private theorem storeInv_of_rows_extend {W : World} {G : Ghost} {s : nbe.Store}
+theorem storeInv_of_rows_extend {W : World} {G : Ghost} {s : nbe.Store}
     {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
     {rows rows' : U32 → Option env.Decl}
     (h : StoreInv W G s ev) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows')
