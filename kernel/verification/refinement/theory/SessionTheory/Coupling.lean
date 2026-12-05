@@ -24,7 +24,6 @@ theorem cutSem_step {W₀ W₁ : TWorld} {h : Cut H} {q : RecordView H} {ext : W
     {added : List (Placement × RoleCoord (ζ := W₁.ζ))}
     (hwf : CutWF index (h.snoc q)) (hE₀ : EnvWF W₀.E) (hE₁ : EnvWF W₁.E)
     (hcat : CatOK index h W₀) (hB : BindingsExtendT W₀ W₁ ext added) (hS : CutSem index h W₀)
-    (h0 : ∀ p ∈ added, ∃ r ∈ q.placed index, r.occ = p.1)
     (h1 : ∀ r ∈ q.placed index, r.safeRecord = true →
       RowReads index (W₁.logical index hE₁ (h.snoc q) r.cells List.nil .nil) r.row r.occ)
     (h2 : ∀ {ι} (η : Head W₀.ζ (.inductive ι)) d₁, W₁.indDecor (η.map ext.sigs) = some d₁ →
@@ -119,7 +118,7 @@ theorem quotEq_step {W₀ W₁ : TWorld} {h : Cut H} {q : RecordView H} {ext : W
   rename_i ι₀ η₀ s₀
   obtain ⟨rfl, hη, hs⟩ := by simpa using h₁
   obtain ⟨ηQ₀, rfl⟩ := hquot ηQ
-  have hEq := hS ηQ₀ c occ η₀ hs₀ (by rw [h₀]; congr 2; exact Fin.ext (by simpa using hs.symm))
+  have hEq := hS ηQ₀ c occ η₀ hs₀ (by rw [h₀]; congr 2; exact Fin.ext (by simp))
   rw [Env.get_map ext]
   cases hq : W₀.E.get ηQ₀
   simp only [hq, Entry.eqHead] at hEq

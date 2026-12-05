@@ -85,10 +85,10 @@ theorem snoc_extends (W₀ : TWorld) {sig : Sig} (entry : Entry W₀.ζ sig) (oc
       = some rc₁ at ho
     by_cases he : o = occ
     · subst he
-      rw [if_pos rfl] at ho
+      rw [ite_eq_left rfl] at ho
       obtain rfl := Option.some.inj ho
       exact .inr (List.mem_singleton.mpr rfl)
-    · rw [if_neg he] at ho
+    · rw [ite_eq_right he] at ho
       obtain ⟨rc₀, h₀, rfl⟩ := Option.map_eq_some_iff.mp ho
       exact .inl ⟨rc₀, h₀, rfl⟩
   · intro p hp
@@ -140,15 +140,15 @@ theorem bindRole_extends (W₀ : TWorld) (occ : Placement) (rc : RoleCoord (ζ :
   · intro o rc₀ ho
     have hne : o ≠ occ := by rintro rfl; rw [hocc] at ho; cases ho
     change (if o = occ then some rc else W₀.coord o) = some (rc₀.map Sigs.Prefix.refl)
-    rw [if_neg hne, ho, roleCoord_map_refl]
+    rw [ite_eq_right hne, ho, roleCoord_map_refl]
   · intro o rc₁ ho
     change (if o = occ then some rc else W₀.coord o) = some rc₁ at ho
     by_cases he : o = occ
     · subst he
-      rw [if_pos rfl] at ho
+      rw [ite_eq_left rfl] at ho
       obtain rfl := Option.some.inj ho
       exact .inr (List.mem_singleton.mpr rfl)
-    · rw [if_neg he] at ho
+    · rw [ite_eq_right he] at ho
       exact .inl ⟨rc₁, ho, (roleCoord_map_refl rc₁).symm⟩
   · intro p hp
     simp only [List.mem_singleton] at hp
