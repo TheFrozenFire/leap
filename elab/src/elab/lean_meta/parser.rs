@@ -32,18 +32,25 @@ pub trait NativeParsers<C: Core> {
     fn run(&mut self, e: &mut Elab<C>, id: u32, input: &str, file: &str, ctx: &Ctx, st: &mut St);
 }
 
+/// The native parsers a parsing call lends its Lean code, by lifetime.
+pub struct NativeFamily<C>(std::marker::PhantomData<C>);
+
+impl<C: Core + 'static> leap_sys::lent::Family for NativeFamily<C> {
+    type Value<'a> = dyn NativeParsers<C> + 'a;
+}
+
 /// The parsing calls in progress: their native parsers and the parser contexts token tables refer to.
-pub struct Parsing<C: Core> {
-    native: Vec<*mut dyn NativeParsers<C>>,
+pub struct Parsing<C: Core + 'static> {
+    native: Rc<leap_sys::lent::LentSlot<NativeFamily<C>>>,
     /// The token tries of the parsing calls in progress and their contexts.
     ctxs: Vec<(Obj, Ctx)>,
     tokens: Option<(TokenTable, Obj)>,
     aliases: Option<Obj<lean::TreeImpl<lean::Name, Any>>>,
 }
 
-impl<C: Core> Default for Parsing<C> {
+impl<C: Core + 'static> Default for Parsing<C> {
     fn default() -> Self {
-        Parsing { native: Vec::new(), ctxs: Vec::new(), tokens: None, aliases: None }
+        Parsing { native: Rc::default(), ctxs: Vec::new(), tokens: None, aliases: None }
     }
 }
 
@@ -165,16 +172,14 @@ pub fn run_parser_fn<C: Core>(e: &mut Elab<C>, h: u32, input: &str, file: &str, 
     let mut m = meta(e)?;
     let rt = &mut m.rt;
     let p = rt.host.lean_parsers[h as usize].clone();
-    // The callbacks run while `native` is borrowed here.
-    let native: *mut (dyn NativeParsers<C> + '_) = native;
-    rt.host.parsing.native.push(unsafe { std::mem::transmute::<*mut (dyn NativeParsers<C> + '_), *mut dyn NativeParsers<C>>(native) });
-    let r = tokens(rt, &ctx.scope.tokens).and_then(|tokens| {
+    // The native parsers are lent to the Lean code's callbacks (`native_parser_fn`) for the run.
+    let slot = rt.host.parsing.native.clone();
+    let r = slot.lend(native, || tokens(rt, &ctx.scope.tokens).and_then(|tokens| {
         rt.host.parsing.ctxs.push((tokens.clone(), ctx.clone()));
         let r = run_go(rt, p.borrow(), input, file, ctx, tokens, st);
         rt.host.parsing.ctxs.pop();
         r
-    });
-    rt.host.parsing.native.pop();
+    }));
     r.map_err(msg)
 }
 
@@ -264,9 +269,6 @@ fn decode_state<C: Core>(rt: &mut Rt<H<C>>, s: Ref<'_>, st: &mut St) -> R<()> {
 /// `nativeParserFn (id) (c) (s)`: run native parser `id` in the context Lean code gives, on its input.
 fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, id: Ref<'_, Nat>, c: Ref<'_>, s: Ref<'_>) -> R<Obj> {
     let id = small(id)?;
-    let Some(&native) = rt.host.parsing.native.last() else {
-        return trap("a native parser outside of a parsing call");
-    };
     let parts = lean_rt::calls::parser_context_parts(rt, c)?;
     let p = parts.borrow();
     let (input, file) = (p.fst().as_str().to_string(), p.snd().fst().as_str().to_string());
@@ -288,7 +290,10 @@ fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, id: Ref<'_, Nat>, c: Ref<'_>,
     decode_state(rt, s, &mut st)?;
     // The native parser runs in the elaborator this primitive lends: Lean parsers it runs in turn enter the layer
     // through the lend.
-    unsafe { (*native).run(rt.elab(), id, &input, &file, &ctx, &mut st) };
+    let slot = rt.host.parsing.native.clone();
+    if slot.with(|native| native.run(rt.elab(), id, &input, &file, &ctx, &mut st)).is_none() {
+        return trap("a native parser outside of a parsing call");
+    }
     let inp = Obj::<Str>::string_of(&input);
     encode_state(rt, inp.borrow(), &st)
 }
