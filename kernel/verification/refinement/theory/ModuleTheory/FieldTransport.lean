@@ -1,6 +1,7 @@
 module
 
 public import ModuleTheory.HeadTransport
+public import SessionTheory.Rows
 
 /-! # Transport of positional and written constructor field judgments -/
 
@@ -95,6 +96,60 @@ theorem typedFieldExchange_mapHead {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂
     simp only [← ctx_get_mapHead, Ctx.mapHead_append, hp, ctx_castEnd_mapHead,
       env_allFieldTele_mapHead he, hHere, Expr.mapHead, indBlockDecorMapHead,
       publicIhCoreIdx, publicIhOrder, Expr.mapHead_subst, mapFieldVariable, r] at field ⊢
+    exact field
+
+/-- A completed constructor's field exchange is preserved by a head renaming. -/
+theorem rowFieldExchange_mapHead {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    {r : HeadRen ζ₁ ζ₂} (he : EnvMap E₁ E₂ r) {ι : IndSig} {η : Head ζ₁ (.inductive ι)}
+    {d : IndBlockDecor E₁ η} {s : ι.SortIdx} {c : Fin (ι.allNctors s)}
+    (h : Leap.SessionTheory.RowFieldExchange E₁ η d s c) :
+    Leap.SessionTheory.RowFieldExchange E₂ (r.apply η) (indBlockDecorMapHead r d) s c := by
+  have hk : MapsToHeadRen .all r .all := MapsToHeadRen.all_right .all r
+  have hp : ((E₁.get η).block.params).mapHead r = (E₂.get (r.apply η)).block.params := by
+    rw [EnvMap.get_block he η]
+    rfl
+  unfold Leap.SessionTheory.RowFieldExchange Leap.SessionTheory.posFields at h ⊢
+  dsimp only at h ⊢
+  obtain ⟨pub, pos, toPub, toPos, invPub, invPos, types, indices, ihTypes, order⟩ := h
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, order⟩
+  · simpa only [Ctx.mapHead_append, hp, indBlockDecorMapHead] using ctxWFR_mapHead he hk pub
+  · simpa only [Ctx.mapHead_append, hp, ctx_castEnd_mapHead, env_allFieldTele_mapHead he,
+      Expr.mapHead] using ctxWFR_mapHead he hk pos
+  · simpa only [Ctx.mapHead_append, hp, ctx_castEnd_mapHead, env_allFieldTele_mapHead he,
+      Expr.mapHead, indBlockDecorMapHead, mapFieldVariable] using
+      substWFR_mapHead he hk toPub
+  · simpa only [Ctx.mapHead_append, hp, ctx_castEnd_mapHead, env_allFieldTele_mapHead he,
+      Expr.mapHead, indBlockDecorMapHead, mapFieldVariable] using
+      substWFR_mapHead he hk toPos
+  · intro v
+    simpa only [Expr.mapHead_subst, mapFieldVariable, Expr.mapHead, indBlockDecorMapHead] using
+      congrArg (Expr.mapHead r) (invPub v)
+  · intro v
+    simpa only [Expr.mapHead_subst, mapFieldVariable, Expr.mapHead, indBlockDecorMapHead] using
+      congrArg (Expr.mapHead r) (invPos v)
+  · intro f
+    constructor
+    · simpa only [← ctx_get_mapHead, Ctx.mapHead_append, hp, ctx_castEnd_mapHead,
+        env_allFieldTele_mapHead he, Expr.mapHead, indBlockDecorMapHead,
+        Expr.mapHead_subst, mapFieldVariable] using typeEqR_mapHead he hk (types f).1
+    · simpa only [← ctx_get_mapHead, Ctx.mapHead_append, hp, ctx_castEnd_mapHead,
+        env_allFieldTele_mapHead he, Expr.mapHead, indBlockDecorMapHead,
+        Expr.mapHead_subst, mapFieldVariable] using typeEqR_mapHead he hk (types f).2
+  · intro k
+    obtain ⟨⟨tPub, hPub⟩, ⟨tPos, hPos⟩⟩ := indices k
+    refine ⟨⟨tPub.mapHead r, ?_⟩, ⟨tPos.mapHead r, ?_⟩⟩
+    · simpa only [Ctx.mapHead_append, hp, indBlockDecorMapHead, Expr.mapHead_subst,
+        env_allTargetIndex_mapHead he, Expr.mapHead, mapFieldVariable] using
+        defeqR_mapHead he hk hPub
+    · simpa only [Ctx.mapHead_append, hp, ctx_castEnd_mapHead, env_allFieldTele_mapHead he,
+        Expr.mapHead_subst, env_allTargetIndex_mapHead he, Expr.mapHead,
+        indBlockDecorMapHead, mapFieldVariable] using
+        defeqR_mapHead he hk hPos
+  · intro q
+    have field := typeEqR_mapHead he hk (ihTypes q)
+    simp only [← ctx_get_mapHead, Ctx.mapHead_append, hp, ctx_castEnd_mapHead,
+      env_allFieldTele_mapHead he, Expr.mapHead, indBlockDecorMapHead,
+      publicIhCoreIdx, publicIhOrder, Expr.mapHead_subst, mapFieldVariable] at field ⊢
     exact field
 
 end Layered.Check

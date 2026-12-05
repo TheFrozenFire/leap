@@ -128,4 +128,31 @@ theorem quotGroups_transported {Ws Wt₀ Wt₁ : TWorld} {φ : Placement → Pla
   · exact hOld q hq
   · exact quotGroups_map place newGroups q hq
 
+theorem quotRole_entryIndex {ζ : Sigs} (k : KQuotKind) (h : Head ζ .quot) :
+    (quotRole k h).entryIndex = h.position := by
+  cases k <;> rfl
+
+theorem quotRole_public (W : TWorld) (k : KQuotKind) (η : Head W.ζ .quot) :
+    (quotRole k η).entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map W.pre.sigs).position := by
+  rw [quotRole_entryIndex]
+  intro equal
+  cases (headPositionInj equal).1
+
+/-- A quotient-member step extends the placed family by just the new member role. -/
+theorem ext_quot_member {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    (o : Placement) (k : KQuotKind) (η : Head Ws.ζ .quot)
+    (freshS : ∀ p, Ws.coord p ≠ some (quotRole k η))
+    (freshT : ∀ p, Wt.coord p ≠ some (quotRole k (m.ρ.apply η)))
+    (vacantT : Wt.coord (φ o) = none) (wf : EnvWF Wt.E) :
+    ∃ Wt₁, Ext m (Ws₁ := Ws.bindRole o (quotRole k η) freshS (quotRole_public Ws k η))
+      .refl ([(o, quotRole k η)]) Wt₁ ∧ EnvWF Wt₁.E := by
+  have mapped : ∀ p, Wt.coord p ≠ some (roleCoordMapHead m.ρ (quotRole k η)) := by
+    simpa only [quotRole_mapHead] using freshT
+  have publicMapped : (roleCoordMapHead m.ρ (quotRole k η)).entryIndex ≠
+      ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Wt.pre.sigs).position := by
+    simpa only [quotRole_mapHead] using quotRole_public Wt k (m.ρ.apply η)
+  let Wt₁ := Wt.bindRole (φ o) (roleCoordMapHead m.ρ (quotRole k η)) mapped publicMapped
+  exact ⟨Wt₁, ⟨.refl, _, ext_bindRole m o (quotRole k η) freshS mapped
+    (quotRole_public Ws k η) publicMapped vacantT⟩, wf⟩
+
 end Leap.ModuleTheory

@@ -62,7 +62,7 @@ private theorem headPositionLt {ζ : Sigs} {sig : Sig} (η : Head ζ sig) : η.p
   | here => simp [Head.position, Sigs.length]
   | there η ih => simp [Head.position, Sigs.length]; omega
 
-private theorem headPositionInj {ζ : Sigs} {s₁ s₂ : Sig} {η₁ : Head ζ s₁} {η₂ : Head ζ s₂}
+theorem headPositionInj {ζ : Sigs} {s₁ s₂ : Sig} {η₁ : Head ζ s₁} {η₂ : Head ζ s₂}
     (h : η₁.position = η₂.position) : s₁ = s₂ ∧ HEq η₁ η₂ := by
   induction η₁ with
   | here =>
