@@ -1,4 +1,5 @@
 import Layered.Check.NdjsonLines
+import Layered.Check.EntryPhysCore
 
 /-!
 # The Physical Tables Between Entry Points
@@ -130,15 +131,6 @@ theorem readReserve_frame (hArc : ArcGetMutLaw) {inp inp₁ : parse.Input} {size
     exact ⟨e, rfl, reserve_for_export_frame hArc he⟩
 
 #print axioms readReserve_frame
-
-/-- The tables an entry point keeps whatever the open mutual block: live ingest index maps, dependency recording
-off with an empty owner table, and a closed plain dependency table. -/
-def PhysCore (inp : parse.Input) : Prop :=
-  IngestTablesOK inp ∧ inp.recording_deps = false ∧ inp.dep_graph.owner.val = [] ∧ DepClosed inp
-
-/-- The tables between entry points: `PhysCore` with no open mutual block. -/
-def EntryPhys (inp : parse.Input) : Prop :=
-  PhysCore inp ∧ inp.clique = none
 
 /-- `flush` (`parse.rs:2079-2083`) succeeds by a successful `submit`, a successful `finish`, and no open mutual
 block. -/
