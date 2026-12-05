@@ -8858,31 +8858,39 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
     let mut aux = Vec::new();
     for x in decls {
         // A `mutualDefnDecl` lists `DefinitionVal`s, the others hold their value in field 0.
-        let (t, v) = unsafe { if tag(d) == 5 { (1, ctor_get(x, 0)) } else { (tag(d), ctor_get(d, 0)) } };
-        let is_lazy_thm = t == 2 && unsafe { !is_scalar(v) && tag(v) == EXTERNAL && external_kind(v) == K_THM_VAL };
-        let cv = if is_lazy_thm { thm_val_field(rt, v, 0)? } else { unsafe { ctor_get(v, 0) } };
-        let name = native_name(&mut rt.host, unsafe { ctor_get(cv, 0) });
-        let lparams = super::scopes::names_of(&mut rt.host, unsafe { Ref::from_raw(ctor_get(cv, 1)).cast() });
-        let ty = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(cv) }.field(2))?;
+        let (t, v) = if mutual { (1, x.field(0)) } else { (d.obj_tag(), d.field(0)) };
+        // An imported theorem read lazily (`K_THM_VAL`) has its fields through `thm_val_field`.
+        // SAFETY: an external object's kind word.
+        let lazy_thm = t == 2 && v.is_external() && unsafe { external_kind(v.raw()) } == K_THM_VAL;
+        // SAFETY: `thm_val_field`'s fields are persistent.
+        let thm_field = |rt: &mut Rt<H<C>>, i: usize| -> R<Ref<'static>> { Ok(unsafe { Ref::from_raw(thm_val_field(rt, v.raw(), i)?) }) };
+        let cv = if lazy_thm { thm_field(rt, 0)? } else { v.field(0) };
+        let name = native_name(&mut rt.host, cv.field(0).raw());
+        // SAFETY: a `ConstantVal`'s universe parameters, a `List Name`.
+        let lparams = super::scopes::names_of(&mut rt.host, unsafe { cv.field(1).cast() });
+        let ty = super::handles::to_expr(&mut rt.host, cv.field(2))?;
         // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
         let value = if t == 0 {
             ty
-        } else if is_lazy_thm {
-            let f = thm_val_field(rt, v, 1)?;
-            super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(f) })?
+        } else if lazy_thm {
+            let f = thm_field(rt, 1)?;
+            super::handles::to_expr(&mut rt.host, f)?
         } else {
             super::handles::to_expr(&mut rt.host, v.field(1))?
         };
         let mut unsafe_ = false;
         let mut partial = false;
         // `all`: field 3 of a `DefinitionVal`, field 2 of a `TheoremVal` or `OpaqueVal`.
-        let all = match t {
-            0 => crate::env::Block::Alone,
-            1 => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { Ref::from_raw(ctor_get(v, 3)).cast() })),
-            _ => {
-                let f = if is_lazy_thm { thm_val_field(rt, v, 2)? } else { unsafe { ctor_get(v, 2) } };
-                crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { Ref::from_raw(f).cast() }))
-            }
+        let all_field = match t {
+            0 => None,
+            1 => Some(v.field(3)),
+            _ if lazy_thm => Some(thm_field(rt, 2)?),
+            _ => Some(v.field(2)),
+        };
+        // SAFETY: a declaration value's `all`, a `List Name`.
+        let all = match all_field {
+            None => crate::env::Block::Alone,
+            Some(f) => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { f.cast() })),
         };
         let kind = match t {
             0 => {
