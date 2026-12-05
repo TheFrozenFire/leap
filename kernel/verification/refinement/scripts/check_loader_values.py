@@ -19,15 +19,15 @@ CASTS = {
 }
 
 
-def slice_term(words, scalar):
+def container_term(container, words, scalar):
     values = ", ".join(f"{n}#{scalar.lower()}" for n in words)
-    return f"(Slice.from [{values}] (by scalar_tac))"
+    return f"({container}.from [{values}] (by scalar_tac))"
 
 
 def compare_cast(src, dst, words, result):
     lemma = CASTS[src, dst]
-    source = slice_term(words, src)
-    target = "fail Error.panic" if result is None else f"ok {slice_term(result, dst)}"
+    source = container_term("Slice", words, src)
+    target = "fail Error.panic" if result is None else f"ok {container_term("Slice", result, dst)}"
     call = (f"bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket {src}.Insts.BytemuckPodPod) "
             f"(bytemuck.anybitpattern.AnyBitPattern.Blanket {dst}.Insts.BytemuckPodPod) {source}")
     lines = [f"example : {call} = {target} := by", "  unfold bytemuck.cast_slice", f"  rw [{lemma}]"]
@@ -37,6 +37,24 @@ def compare_cast(src, dst, words, result):
         codec = "decode, List.range_succ, List.mapM, List.mapM.loop" if src == "U8" else f"encode, core.num.{src}.to_le_bytes, BitVec.toLEBytes"
         lines.extend([f"  simp [{codec}, bounded, show {len(result)} ≤ Usize.max by scalar_tac]", "  all_goals rfl"])
     return "\n".join(lines)
+
+
+def compare_library(fields):
+    if fields[0] == "slice-array":
+        _, left, right, eq, ne = fields
+        source = container_term("Slice", json.loads(left), "U8")
+        array_values = json.loads(right)
+        array = container_term("Array", array_values, "U8")
+        count = len(array_values)
+        return [
+            f"#guard match (Slice.Insts.CoreCmpPartialEqArray.{name} (N := {count}#usize) "
+            f"core.cmp.PartialEqU8 {source} {array}).match with | .ok b => b == {expected} | _ => false"
+            for name, expected in (("eq", eq), ("ne", ne))
+        ]
+    _, start, end, new_start, new_end = fields
+    return [f"#guard match (core.ops.range.Range.Insts.CoreCloneClone.clone core.clone.CloneU32 "
+            f"⟨{int(start)}#u32, {int(end)}#u32⟩).match with "
+            f"| .ok r => r.start == {int(new_start)}#u32 && r.end == {int(new_end)}#u32 | _ => false"]
 
 
 def main():
@@ -56,6 +74,7 @@ def main():
         example = kernel / "examples/loader_values"
         shutil.copytree(kernel / "src", example)
         shutil.copyfile(LOADER / "values.rs", example / "main.rs")
+        shutil.copyfile(LOADER / "library.rs", example / "library.rs")
         with (example / "flat.rs").open("a") as source:
             source.write("\n" + (LOADER / "rejections.rs").read_text())
         # Cargo executes the stamped build.rs over the original src tree; the probe lives in examples.
@@ -80,6 +99,7 @@ def main():
                      f"example : flat.fingerprint = ok 0x{match[1]}#u64 := by rfl"]
         seen = []
         rejections = set()
+        library_cases = {"slice-array": 0, "range-clone": 0}
         for row in rows:
             if row.startswith("rejection\t"):
                 _, variant, kind, message = row.split("\t")
@@ -94,10 +114,17 @@ def main():
                 equations.append(f"example : flat.Rejection.into_io .{variant} = ok {error} := by rfl")
                 rejections.add(variant)
                 continue
-            src, dst, raw, observed = row.split("\t")
+            fields = row.split("\t")
+            if fields[0] in library_cases:
+                equations.extend(compare_library(fields))
+                library_cases[fields[0]] += 1
+                continue
+            src, dst, raw, observed = fields
             words, result = json.loads(raw), json.loads(observed)
             seen.append((src, dst, result is None))
             equations.append(compare_cast(src, dst, words, result))
+        if not all(library_cases.values()):
+            raise ValueError(f"missing library cases: {library_cases}")
         if "Eof" not in rejections:
             raise ValueError("missing EOF rejection")
         expected = [(a, b, False) for a, b in CASTS] + [("U8", "U32", True), ("U8", "U64", True)]
@@ -108,7 +135,9 @@ def main():
         subprocess.run(["lake", "env", "lean", str(file)], cwd=ROOT, check=True)
         for row in rows:
             print(f"checked\t{row}")
-        print(f"Checked loader fingerprint {match[1]} and {len(rejections)} rejection and {len(seen)} cast outcomes at {stamp['commit']}.")
+        print(f"Checked fingerprint {match[1]}, {len(rejections)} rejections, {len(seen)} casts, "
+              f"{2 * library_cases['slice-array']} slice/array comparisons and {library_cases['range-clone']} "
+              f"range clones at {stamp['commit']}.")
 
 
 if __name__ == "__main__":
