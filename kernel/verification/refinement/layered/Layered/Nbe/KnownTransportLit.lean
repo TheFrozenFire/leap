@@ -16,58 +16,58 @@ open Aeneas Aeneas.Std Kernel
 namespace Layered.Nbe
 
 section Helpers
-variable {W : World} {g : LitGate}
+variable {W : World} {g : LitGate} {F : Nat → Prop}
 
-theorem LitSpine.get {xs : List CVal} {i : Nat} {x : CVal} (h : LitSpine W g xs) (hx : xs[i]? = some x) :
-    LitVal W g x :=
+theorem LitSpine.get {xs : List CVal} {i : Nat} {x : CVal} (h : LitSpine W g F xs) (hx : xs[i]? = some x) :
+    LitVal W g F x :=
   litSpine_iff.mp h x (List.mem_of_getElem? hx)
 
-theorem LitSpine.append {xs ys : List CVal} (h1 : LitSpine W g xs) (h2 : LitSpine W g ys) :
-    LitSpine W g (xs ++ ys) :=
+theorem LitSpine.append {xs ys : List CVal} (h1 : LitSpine W g F xs) (h2 : LitSpine W g F ys) :
+    LitSpine W g F (xs ++ ys) :=
   litSpine_iff.mpr fun x hx => (List.mem_append.mp hx).elim (litSpine_iff.mp h1 x) (litSpine_iff.mp h2 x)
 
-theorem LitSpine.split_last {xs : List CVal} {a : CVal} (h : LitSpine W g (xs ++ [a])) :
-    LitSpine W g xs ∧ LitVal W g a :=
+theorem LitSpine.split_last {xs : List CVal} {a : CVal} (h : LitSpine W g F (xs ++ [a])) :
+    LitSpine W g F xs ∧ LitVal W g F a :=
   ⟨litSpine_iff.mpr fun x hx => litSpine_iff.mp h x (List.mem_append_left _ hx),
     litSpine_iff.mp h a (List.mem_append_right _ (List.mem_singleton_self a))⟩
 
-theorem LitSpine.take {xs : List CVal} (h : LitSpine W g xs) (n : Nat) : LitSpine W g (xs.take n) :=
+theorem LitSpine.take {xs : List CVal} (h : LitSpine W g F xs) (n : Nat) : LitSpine W g F (xs.take n) :=
   litSpine_iff.mpr fun x hx => litSpine_iff.mp h x (List.mem_of_mem_take hx)
 
-theorem LitSpine.drop {xs : List CVal} (h : LitSpine W g xs) (n : Nat) : LitSpine W g (xs.drop n) :=
+theorem LitSpine.drop {xs : List CVal} (h : LitSpine W g F xs) (n : Nat) : LitSpine W g F (xs.drop n) :=
   litSpine_iff.mpr fun x hx => litSpine_iff.mp h x (List.mem_of_mem_drop hx)
 
-theorem Named.lit {n : Std.U32} {us : List Lvl} {v : CVal} (h : W.Named n us v) : LitVal W g v := by
+theorem Named.lit {n : Std.U32} {us : List Lvl} {v : CVal} (h : W.Named n us v) : LitVal W g F v := by
   obtain ⟨c, -, rfl⟩ := h; exact ⟨trivial, trivial⟩
 
 theorem IsRoot.lit {σ : CEnv} {ps : List Std.U32} {us : List Lvl} {e : Std.U32} (h : σ.IsRoot ps us) :
-    LitEnvFor W g e σ :=
+    LitEnvFor W g F e σ :=
   litEnvFor_of_isRoot h
 
-theorem NatCtor.lit (hg : g.nat = false) {k : Nat} {c : CVal} (h : NatCtor W k c) : LitVal W g c := by
+theorem NatCtor.lit (hg : g.nat = false) {k : Nat} {c : CVal} (h : NatCtor W k c) : LitVal W g F c := by
   cases k with
   | zero => obtain ⟨z, -, hz⟩ := h; exact Named.lit hz
   | succ k => obtain ⟨s, -, cls, -, rfl⟩ := h; exact ⟨trivial, hg, trivial⟩
 
-theorem LitVal.rigidVar {d : CVal} (k : Nat) (h : LitVal W g d) : LitVal W g (CVal.rigidVar k d) := by
+theorem LitVal.rigidVar {d : CVal} (k : Nat) (h : LitVal W g F d) : LitVal W g F (CVal.rigidVar k d) := by
   simp only [CVal.rigidVar, LitVal, LitHead, LitSpine]; exact ⟨h, trivial⟩
 
-theorem NatPredV.lit {x px : CVal} (h : NatPredV W x px) (hx : LitVal W g x) : LitVal W g px := by
+theorem NatPredV.lit {x px : CVal} (h : NatPredV W x px) (hx : LitVal W g F x) : LitVal W g F px := by
   unfold NatPredV at h
   split at h
   · subst h; exact hx
   · obtain ⟨-, rfl⟩ := h; exact hx.2.1
   · exact h.elim
 
-def LitTagImp (W : World) (g : LitGate) : (k : TagKind) → k.Code → k.Code → Prop
-  | .val, c, c' => LitVal W g c → LitVal W g c'
-  | .head, c, c' => LitHead W g c → LitHead W g c'
-  | .spine, c, c' => LitSpine W g c → LitSpine W g c'
-  | .env, c, c' => ∀ e, (LitEnvFor W g e c → LitEnvFor W g e c') ∧ (LitEnvForBody W g e c → LitEnvForBody W g e c')
-  | .cells, c, c' => ∀ (P : Nat → Prop) k, LitCellsFor W g P k c → LitCellsFor W g P k c'
+def LitTagImp (W : World) (g : LitGate) (F : Nat → Prop) : (k : TagKind) → k.Code → k.Code → Prop
+  | .val, c, c' => LitVal W g F c → LitVal W g F c'
+  | .head, c, c' => LitHead W g F c → LitHead W g F c'
+  | .spine, c, c' => LitSpine W g F c → LitSpine W g F c'
+  | .env, c, c' => ∀ e, (LitEnvFor W g F e c → LitEnvFor W g F e c') ∧ (LitEnvForBody W g F e c → LitEnvForBody W g F e c')
+  | .cells, c, c' => ∀ (P : Nat → Prop) k, LitCellsFor W g F P k c → LitCellsFor W g F P k c'
 
 theorem litTag_tagRel {P : Std.U32 → nbe.Class → Prop} {k : TagKind} {c c' : k.Code}
-    (hr : TagRel P k c c') : LitTagImp W g k c c' := by
+    (hr : TagRel P k c c') : LitTagImp W g F k c c' := by
   induction hr with
   | neutral _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
   | lam _ ih => intro ⟨ha, hb, hc, hd⟩; exact ⟨ha, hb, ((ih _).1 hc), ((ih _).2 hd)⟩
@@ -76,25 +76,25 @@ theorem litTag_tagRel {P : Std.U32 → nbe.Class → Prop} {k : TagKind} {c c' :
   | sort | unused | const _ _ | nil => intro _; trivial
   | nat | str => intro h; exact h
   | rigid _ ih | proj _ ih => intro h; exact ih h
-  | loc _ ih => intro ⟨ha, hb⟩; exact ⟨ih ha, hb⟩
+  | loc _ ih => intro ⟨hf, ha, hb⟩; exact ⟨hf, ih ha, hb⟩
   | cons _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
   | env _ ih => intro e; exact ⟨fun h => ih _ _ h, fun h => ih _ _ h⟩
   | cellsNil => intro _ _ _; trivial
   | none _ ih => intro P k h; exact ih P (k + 1) h
   | some _ _ ih1 ih2 => intro P k ⟨ha, hb⟩; exact ⟨fun hp => ih1 (ha hp), ih2 P (k + 1) hb⟩
 
-theorem LitVal.snocApp {c a : CVal} (hc : LitVal W g c) (ha : LitVal W g a) : LitVal W g (c.snocApp a) := by
+theorem LitVal.snocApp {c a : CVal} (hc : LitVal W g F c) (ha : LitVal W g F a) : LitVal W g F (c.snocApp a) := by
   unfold CVal.snocApp
   cases c with
   | neutral h args => exact ⟨hc.1, hc.2.append ⟨ha, trivial⟩⟩
   | sort _ | nat _ | unused | str _ | lam _ _ _ | pi _ _ _ | lamType _ _ _ => exact hc
 
-theorem LitHead.bare {h : CHead} (hh : LitHead W g h) : LitVal W g h.bare := by
+theorem LitHead.bare {h : CHead} (hh : LitHead W g F h) : LitVal W g F h.bare := by
   unfold CHead.bare; exact ⟨hh, trivial⟩
 
-theorem LitCtx.code {Δ : Ctx} (hΔ : LitCtx W g Δ) {lid : Nat} {l : LocalCode} (hl : Δ.locals lid = some l) :
-    LitVal W g (l.code lid) :=
-  ⟨⟨(hΔ lid l hl).1, (hΔ lid l hl).2⟩, trivial⟩
+theorem LitCtx.code {Δ : Ctx} (hΔ : LitCtx W g F Δ) {lid : Nat} {l : LocalCode} (hl : Δ.locals lid = some l)
+    (hF : F l.index) : LitVal W g F (l.code lid) :=
+  ⟨⟨hF, (hΔ lid l hl hF).1, (hΔ lid l hl hF).2⟩, trivial⟩
 
 end Helpers
 
@@ -162,7 +162,7 @@ theorem NativeResult.known (ht : k'.bool_true = W.known.bool_true) (hf : k'.bool
 
 end Slots
 
-theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld : LitWorld W g)
+theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' : nbe.Known} (hWorld : LitWorld W g F)
     (hGate : g.nat = true → g.str = true)
     (hNat : g.nat = false → k'.nat = W.known.nat)
     (hStr : g.str = false → k'.string = W.known.string ∧ k'.string_of_list = W.known.string_of_list ∧
@@ -172,14 +172,14 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     (hT : k'.bool_true = W.known.bool_true) (hF : k'.bool_false = W.known.bool_false)
     (hNatCtors : g.nat = true → W.known.nat_zero = none ∧ W.known.nat_succ = none)
     {Δ : Ctx} {f : Form} (h : Derives W Δ f) :
-    LitCtx W g Δ → LitInputs W g f → LitOutputs W g f ∧ Derives { W with known := k' } Δ f := by
+    LitCtx W g F Δ → LitInputs W g F f → LitOutputs W g F f ∧ Derives { W with known := k' } Δ f := by
   have natOff : g.str = false → g.nat = false := fun hs => by
     cases hn : g.nat
     · rfl
     · exact absurd (hGate hn) (by rw [hs]; decide)
   induction h
   case bound h1 h2 => intro _ hin; exact ⟨litEnvFor_bound h1 h2 hin.1, .bound h1 h2⟩
-  case free h1 h2 h3 => intro hΔ _; exact ⟨hΔ.code h2, .free h1 h2 h3⟩
+  case free h1 h2 h3 => intro hΔ hin; exact ⟨hΔ.code h2 (h3 ▸ LitTerm.free h1 hin.2), .free h1 h2 h3⟩
   case sort h1 h2 h3 => intro _ _; subst h3; exact ⟨trivial, .sort h1 h2 rfl⟩
   case const h1 h2 h3 h4 => intro _ _; subst h4; exact ⟨⟨trivial, trivial⟩, .const h1 h2 h3 rfl⟩
   case nat h1 => intro _ hin; exact ⟨LitTerm.nat h1 hin.2, .nat h1⟩
@@ -301,7 +301,7 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     exact ⟨o2, .whnfStep d1 d2⟩
   case stepLocal _ _ h3 ih1 ih2 =>
     intro hΔ hin
-    obtain ⟨o1, d1⟩ := ih1 hΔ ⟨litEnvFor_empty _ _ _, (hΔ _ _ h3).2 _ rfl⟩
+    obtain ⟨o1, d1⟩ := ih1 hΔ ⟨litEnvFor_empty _ _ _ _, (hΔ _ _ h3 hin.1.1).2 _ rfl⟩
     obtain ⟨o2, d2⟩ := ih2 hΔ ⟨o1, hin.2⟩
     exact ⟨o2, .stepLocal d1 d2 h3⟩
   case stepProj _ _ _ ih1 ih2 ih3 =>
@@ -683,7 +683,7 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     obtain ⟨o, d⟩ := ih hΔ ⟨IsRoot.lit h3, (hWorld _ _ h1).1⟩
     exact ⟨o, .constType h1 h2 h3 d⟩
   case headRigid => intro _ hin; exact ⟨hin, .headRigid⟩
-  case headLoc => intro _ hin; exact ⟨hin.1, .headLoc⟩
+  case headLoc => intro _ hin; exact ⟨hin.2.1, .headLoc⟩
   case headConst h1 h2 h3 _ ih =>
     intro hΔ _
     obtain ⟨o, d⟩ := ih hΔ trivial
@@ -697,7 +697,7 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     intro hΔ hin
     obtain ⟨o, d⟩ := ih hΔ (litEnvFor_bound h1 h2 hin.1)
     exact ⟨o, .inferBound h1 h2 d⟩
-  case inferFree h1 h2 h3 => intro hΔ _; exact ⟨(hΔ _ _ h2).1, .inferFree h1 h2 h3⟩
+  case inferFree h1 h2 h3 => intro hΔ hin; exact ⟨(hΔ _ _ h2 (h3 ▸ LitTerm.free h1 hin.2)).1, .inferFree h1 h2 h3⟩
   case inferSort h1 h2 h3 =>
     intro _ _
     exact ⟨trivial, .inferSort h1 h2 fun hg => ⟨(h3 hg).1, fun hs => ((h3 hg).2 hs).known⟩⟩
