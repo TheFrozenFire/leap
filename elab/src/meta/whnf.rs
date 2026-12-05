@@ -1601,7 +1601,7 @@ impl Meta {
     /// The engine's work so far, in heartbeats: its charges and its new term nodes.
     #[inline]
     fn work(&self) -> u64 {
-        self.hb.work + self.st.ex.local_len() as u64
+        self.hb.work + self.st.ex.made_len() as u64
     }
     /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's allocations, its new term nodes and
     /// the charges for its steps.
@@ -1680,14 +1680,15 @@ impl Meta {
 
     /// Lean's timeout when a heartbeat budget is spent, or the native recursion limit.
     pub fn limit_error(&self, site: &str) -> super::Ex {
+        use super::{ErrMsg, RuntimeLimit};
         super::Ex::Error(match self.hb.timeout {
-            Some(super::Timeout::Synth) => super::timeout_message(self.opts.module_name_at_timeout.then_some("typeclass"),
-                "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats),
-            Some(super::Timeout::Core) => super::timeout_message(self.opts.module_name_at_timeout.then_some(site),
-                "maxHeartbeats", self.opts.max_heartbeats),
-            Some(super::Timeout::RecDepth) => super::MAX_REC_DEPTH_MESSAGE.into(),
-            None => format!("{site}: maximum recursion depth reached"),
-        }.into())
+            Some(super::Timeout::Synth) => ErrMsg::runtime(RuntimeLimit::Heartbeats, super::timeout_message(
+                self.opts.module_name_at_timeout.then_some("typeclass"), "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats)),
+            Some(super::Timeout::Core) => ErrMsg::runtime(RuntimeLimit::Heartbeats, super::timeout_message(
+                self.opts.module_name_at_timeout.then_some(site), "maxHeartbeats", self.opts.max_heartbeats)),
+            Some(super::Timeout::RecDepth) => ErrMsg::runtime(RuntimeLimit::RecDepth, super::MAX_REC_DEPTH_MESSAGE.into()),
+            None => format!("{site}: maximum recursion depth reached").into(),
+        })
     }
 }
 
@@ -1735,7 +1736,7 @@ mod tests {
         let original = m.st.app(f, literal);
         assert_eq!(m.whnf(original).unwrap(), literal);
         let persisted = m.st.persist(original).unwrap();
-        assert_ne!(original, persisted);
+        assert_eq!(original, persisted, "a closed term is made persisted");
         let reduced = m.whnf(persisted).unwrap();
         assert!(m.st.expr_equal(reduced, literal, true));
         assert_eq!(m.reduction_diagnostics.unfolded.get(&name), Some(&1));

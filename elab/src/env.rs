@@ -222,6 +222,15 @@ pub struct Store {
 }
 
 impl Store {
+    /// Mark the terms and levels made so far as lasting (the declarations' are made after, and `rewind` forgets
+    /// them), and make every closed term and level from now on in the persistent segment
+    /// ([`Exprs::persist_closed`], [`LevelStore::persist_closed`]).
+    pub fn set_checkpoint(&mut self) {
+        self.lv.checkpoint();
+        self.ex.set_checkpoint();
+        self.lv.persist_closed();
+        self.ex.persist_closed();
+    }
     /// The free variable `x` stands for (itself unless it is an alias).
     #[inline]
     pub fn fvar_root(&self, x: u32) -> u32 {

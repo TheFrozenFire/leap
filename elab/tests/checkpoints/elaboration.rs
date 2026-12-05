@@ -584,3 +584,9 @@ fn simp_state_carries_its_cache() {
 fn instantiate_visits_shared_subterms_once() {
     check_project(&[("CompPoly", include_str!("../fixtures/instantiate_shared_subterms.lean"))]);
 }
+
+/// The engine's `maxRecDepth` error reaches Lean code as Lean's runtime exception: a plain `catch` lets it through.
+#[test]
+fn engine_rec_depth_is_a_runtime_exception() {
+    check_project(&[("CompPoly", include_str!("../fixtures/runtime_limit_exceptions.lean"))]);
+}

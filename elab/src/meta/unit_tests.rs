@@ -298,3 +298,4 @@ fn a_declaration_does_not_count_its_own_persisted_terms_again() {
     assert_eq!(m.st.app(f, a), persisted);
     assert_eq!(m.st.ex.made_nodes(), made, "the declaration made it");
 }
+
