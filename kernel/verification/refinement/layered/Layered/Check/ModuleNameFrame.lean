@@ -1,0 +1,223 @@
+import Layered.Check.EnvName
+
+/-! # Declaration and saved-mask frames of artifact name relocation -/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+
+namespace Layered.Check.ModuleCodec
+
+def DeclarationFrame (before after : parse.Input) : Prop :=
+  after.env.decls = before.env.decls ∧
+  after.views.partial_definitions = before.views.partial_definitions
+
+theorem DeclarationFrame.trans {a b c : parse.Input}
+    (first : DeclarationFrame a b) (second : DeclarationFrame b c) : DeclarationFrame a c :=
+  ⟨second.1.trans first.1, second.2.trans first.2⟩
+
+theorem str_name_decl_frame {before after : env.Environment} {pre key : U32} {text : Str}
+    (call : env.Environment.str_name before pre text = ok (key, after)) :
+    after.decls = before.decls := by
+  unfold env.Environment.str_name at call
+  obtain ⟨_, _, interned⟩ := bind_eq_ok call
+  exact (Layered.Check.intern_name_kept interned).1
+
+theorem num_name_decl_frame {before after : env.Environment} {pre key : U32}
+    {num : num_bigint.biguint.BigUint}
+    (call : env.Environment.num_name before pre num = ok (key, after)) :
+    after.decls = before.decls := by
+  unfold env.Environment.num_name at call
+  exact (Layered.Check.intern_name_kept call).1
+
+private theorem relocate_prefix_frame {input : parse.Input} :
+    ∀ (key : U32) (out : Option U32 × parse.Input),
+      parse.views.Input.relocate_minted_prefix input key = ok out → DeclarationFrame input out.2 := by
+  partial_induct parse.views.Input.relocate_minted_prefix
+  intro loop ih key out call
+  dsimp only at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨nameKey, _, call⟩ := bind_eq_ok call
+  cases nameKey with
+  | Root => cases Result.ok_injective call; exact ⟨rfl, rfl⟩
+  | Str pre text | Num pre number =>
+    obtain ⟨slot, _, call⟩ := bind_eq_ok call
+    obtain ⟨branch, selected, call⟩ := bind_eq_ok call
+    cases branch with
+    | inr found =>
+      have frame : DeclarationFrame input found.2 := by
+        cases slot with
+        | none => exact nomatch Result.ok_injective selected
+        | some slot =>
+          obtain ⟨take, _, selected⟩ := bind_eq_ok selected
+          cases take with
+          | false => exact nomatch Result.ok_injective selected
+          | true =>
+            simp only [↓reduceIte, lift, bind_ok] at selected
+            obtain ⟨⟨_, _⟩, named, selected⟩ := bind_eq_ok selected
+            cases Sum.inr.inj (Result.ok_injective selected)
+            exact ⟨by first | exact str_name_decl_frame named | exact num_name_decl_frame named, rfl⟩
+      cases Result.ok_injective call
+      exact frame
+    | inl ignored =>
+      obtain ⟨⟨resolved, next⟩, stepped, call⟩ := bind_eq_ok call
+      have frame := ih pre (resolved, next) stepped
+      cases resolved with
+      | none => cases Result.ok_injective call; exact frame
+      | some found =>
+        try simp only [lift, bind_ok] at call
+        obtain ⟨⟨_, _⟩, named, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact frame.trans ⟨by first | exact str_name_decl_frame named | exact num_name_decl_frame named, rfl⟩
+
+private theorem minted_prefix_frame {input after : parse.Input} {key : U32} {result : Option U32}
+    (call : parse.views.Input.minted_prefix input key = ok (result, after)) :
+    DeclarationFrame input after := by
+  unfold parse.views.Input.minted_prefix at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call; exact ⟨rfl, rfl⟩
+  · exact relocate_prefix_frame _ _ call
+
+private theorem mint_copy_frame {marker : U32} :
+    ∀ (input : parse.Input) (ordinal : U32) (out : parse.Input × U32),
+      parse.views.Input.view_declaration_name_loop input marker ordinal = ok out →
+      DeclarationFrame input out.1 := by
+  partial_induct parse.views.Input.view_declaration_name_loop
+  intro loop ih input ordinal out call
+  dsimp only at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨copy, named⟩, nameAt, call⟩ := bind_eq_ok call
+  obtain ⟨taken, _, call⟩ := bind_eq_ok call
+  obtain ⟨branch, selected, call⟩ := bind_eq_ok call
+  cases branch with
+  | inl unchanged =>
+    have same : unchanged = input.views := by
+      cases taken with
+      | true => exact (Sum.inl.inj (Result.ok_injective selected)).symm
+      | false =>
+        obtain ⟨reserved, _, selected⟩ := bind_eq_ok selected
+        cases reserved with
+        | true => exact (Sum.inl.inj (Result.ok_injective selected)).symm
+        | false => exact nomatch Result.ok_injective selected
+    subst unchanged
+    simp only [lift, bind_ok] at call
+    exact (show DeclarationFrame input { input with env := named } from
+      ⟨num_name_decl_frame nameAt, rfl⟩).trans (ih _ _ _ call)
+  | inr found =>
+    have same : found = ({ input with env := named }, copy) := by
+      cases taken with
+      | true => exact nomatch Result.ok_injective selected
+      | false =>
+        obtain ⟨reserved, _, selected⟩ := bind_eq_ok selected
+        cases reserved with
+        | true => exact nomatch Result.ok_injective selected
+        | false => exact (Sum.inr.inj (Result.ok_injective selected)).symm
+    rw [same] at call
+    cases Result.ok_injective call
+    exact ⟨num_name_decl_frame nameAt, rfl⟩
+
+/-- Name relocation preserves the effective declaration map and the rows saved
+by the active partial-definition mask. -/
+theorem replay_name_frame {input output : parse.Input} {requested key : U32}
+    (call : parse.views.Input.replay_declaration_name input requested = ok (key, output)) :
+    DeclarationFrame input output := by
+  unfold parse.views.Input.replay_declaration_name parse.views.Input.view_declaration_name at call
+  dsimp only at call
+  split at call
+  · cases Result.ok_injective call; exact ⟨rfl, rfl⟩
+  · obtain ⟨slot, _, call⟩ := bind_eq_ok call
+    cases slot with
+    | some _ => cases Result.ok_injective call; exact ⟨rfl, rfl⟩
+    | none =>
+      obtain ⟨taken, _, call⟩ := bind_eq_ok call
+      obtain ⟨branch, selected, call⟩ := bind_eq_ok call
+      cases branch with
+      | inr found =>
+        have same : found.2 = input := by
+          cases taken with
+          | false => exact nomatch Result.ok_injective selected
+          | true =>
+            obtain ⟨visible, _, selected⟩ := bind_eq_ok selected
+            cases visible with
+            | false => exact nomatch Result.ok_injective selected
+            | true => exact (congrArg Prod.snd (Sum.inr.inj (Result.ok_injective selected))).symm
+        cases Result.ok_injective call
+        change output = input at same
+        subst output
+        exact ⟨rfl, rfl⟩
+      | inl _ =>
+        obtain ⟨hasCopy, _, call⟩ := bind_eq_ok call
+        obtain ⟨⟨named, relocated⟩, relocatedAt, call⟩ := bind_eq_ok call
+        have prefixFrame : DeclarationFrame input named := by
+          cases hasCopy with
+          | true => cases Result.ok_injective relocatedAt; exact ⟨rfl, rfl⟩
+          | false =>
+            obtain ⟨⟨_, next⟩, moved, returned⟩ := bind_eq_ok relocatedAt
+            cases Result.ok_injective returned
+            exact minted_prefix_frame moved
+        obtain ⟨⟨receiver, useExact⟩, receiverAt, call⟩ := bind_eq_ok call
+        have receiverEq : receiver = named := by
+          split at receiverAt
+          · obtain ⟨_, _, receiverAt⟩ := bind_eq_ok receiverAt
+            split at receiverAt
+            · exact (Prod.mk.inj (Result.ok_injective receiverAt)).1.symm
+            · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at receiverAt
+              exact (Prod.mk.inj (Result.ok_injective receiverAt)).1.symm
+          · exact (Prod.mk.inj (Result.ok_injective receiverAt)).1.symm
+        subst receiver
+        cases useExact with
+        | true => cases Result.ok_injective call; exact prefixFrame
+        | false =>
+          obtain ⟨branch, selected, call⟩ := bind_eq_ok call
+          have selectedFrame : match branch with
+              | .inl (next, _) => DeclarationFrame named next
+              | .inr (_, next) => DeclarationFrame named next := by
+            cases relocated with
+            | none => cases Result.ok_injective selected; exact ⟨rfl, rfl⟩
+            | some _ =>
+              obtain ⟨taken, _, selected⟩ := bind_eq_ok selected
+              obtain ⟨candidate, candidateAt, selected⟩ := bind_eq_ok selected
+              cases candidate with
+              | inl views =>
+                have same : views = named.views := by
+                  cases taken with
+                  | true => exact (Sum.inl.inj (Result.ok_injective candidateAt)).symm
+                  | false =>
+                    obtain ⟨_, _, candidateAt⟩ := bind_eq_ok candidateAt
+                    split at candidateAt
+                    · exact (Sum.inl.inj (Result.ok_injective candidateAt)).symm
+                    · iterate 3 obtain ⟨_, _, candidateAt⟩ := bind_eq_ok candidateAt
+                      exact nomatch Result.ok_injective candidateAt
+                cases Result.ok_injective selected
+                change DeclarationFrame named { named with views := views }
+                subst views
+                exact ⟨rfl, rfl⟩
+              | inr value =>
+                cases Result.ok_injective selected
+                cases taken with
+                | true => exact nomatch Result.ok_injective candidateAt
+                | false =>
+                  obtain ⟨_, _, candidateAt⟩ := bind_eq_ok candidateAt
+                  split at candidateAt
+                  · exact nomatch Result.ok_injective candidateAt
+                  · iterate 3 obtain ⟨_, _, candidateAt⟩ := bind_eq_ok candidateAt
+                    cases Sum.inr.inj (Result.ok_injective candidateAt)
+                    exact ⟨rfl, rfl⟩
+          cases branch with
+          | inr found =>
+            obtain ⟨_, _⟩ := found
+            cases Result.ok_injective call
+            exact prefixFrame.trans selectedFrame
+          | inl found =>
+            obtain ⟨next, _⟩ := found
+            simp only [lift, bind_ok] at call
+            obtain ⟨⟨_, interned⟩, nameAt, call⟩ := bind_eq_ok call
+            obtain ⟨⟨minted, _⟩, mintAt, call⟩ := bind_eq_ok call
+            iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+            cases Result.ok_injective call
+            have internFrame : DeclarationFrame next { next with env := interned } :=
+              ⟨str_name_decl_frame nameAt, rfl⟩
+            exact prefixFrame.trans (selectedFrame.trans (internFrame.trans (mint_copy_frame _ _ _ mintAt)))
+
+end Layered.Check.ModuleCodec

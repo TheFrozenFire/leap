@@ -121,7 +121,8 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
     (guards : ∀ members ∈ blocks.val, ∀ digest e e' d p d' p',
       parse.artifact.decls.write_block input (alloc.vec.Vec.deref members) digest e d p =
         ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d') :
-    ∃ records : SectionRecords, decodeSection (built.bytes.val.map (fun b => UInt8.ofNat b.val)) = some records := by
+    ∃ records : SectionRecords, decodeSection (built.bytes.val.map (fun b => UInt8.ofNat b.val)) = some records ∧
+      records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag := by
   obtain ⟨_, initial, encoder, header, directoryStart, directory, payload, _, _, started, empty,
     counted, writes, _, buffers⟩ := assembly
   have headerEmpty := writer_empty empty
@@ -142,7 +143,7 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   obtain ⟨names, readNames⟩ := nameOutput.counted nameBuffer namesAt
   obtain ⟨levels, readLevels⟩ := levelOutput.counted levelBuffer levelsAt
   obtain ⟨terms, readTerms⟩ := termOutput.counted termBuffer termsAt
-  obtain ⟨_, manifest, sparse, _, tagAt, _, _, _, ⟨manifestBytes, manifestOffset, manifestRead⟩,
+  obtain ⟨_, manifest, sparse, nameAt, tagAt, _, _, _, ⟨manifestBytes, manifestOffset, manifestRead⟩,
     ⟨sparseBytes, sparseOffset, sparseRead⟩⟩ :=
     write_manifest_decoded moduleName (importText _ _ _ manifestAt) manifestAt
   obtain ⟨directoryBytes, directoryAt, directoryRead⟩ := directoryOutput
@@ -174,7 +175,7 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   have payloadRecords := readPayloads []
   simp only [reads, List.append_nil, ← fieldCount] at payloadRecords
   simp only [reads] at first references nameRecords levelRecords directoryRecords termRecords
-  refine ⟨⟨{ manifest with sparse }, names, levels, fields, terms, pairs.map Prod.fst⟩, ?_⟩
+  refine ⟨⟨{ manifest with sparse }, names, levels, fields, terms, pairs.map Prod.fst⟩, ?_, nameAt, tagAt⟩
   change readVec 36 readDependency manifestTail = _ at references
   change readVec 1 readName sparseTail = _ at nameRecords
   change readVec 1 readLevel nameTail = _ at levelRecords

@@ -2,6 +2,7 @@ import Layered.Check.ModuleBinds
 import Layered.Check.ModuleTableDecode
 import Layered.Check.MapJournal
 import Layered.Check.EnvInsert
+import Layered.Check.ModuleNameFrame
 
 /-! # Directory block headers at their wire cursors -/
 
@@ -294,6 +295,36 @@ private theorem DirectoryMemberFields.declarations {rows : parse.artifact.arena.
 def DirectoryKeysFresh (reserved : ReservedKeys) (keys : List U32) : Prop :=
   keys.Nodup ∧ ∀ key ∈ keys, Layered.Check.setMem reserved key = false
 
+/-- Directory decoding reserves keys and interns names while retaining the
+effective declaration map and its saved masks. -/
+def DirectoryRowFrame (before after : parse.Input) (keys : List U32) : Prop :=
+  after.env.decls = before.env.decls ∧
+  after.views.partial_definitions = before.views.partial_definitions ∧
+  ∀ key ∈ keys, Leap.EndStatement.lookupDeclInMap before.env.decls key = ok none
+
+private theorem DirectoryRowFrame.append {before middle after : parse.Input} {left right : List U32}
+    (first : DirectoryRowFrame before middle left) (rest : DirectoryRowFrame middle after right) :
+    DirectoryRowFrame before after (left ++ right) := by
+  refine ⟨rest.1.trans first.1, rest.2.1.trans first.2.1, ?_⟩
+  intro key found
+  rcases List.mem_append.mp found with inLeft | inRight
+  · exact first.2.2 key inLeft
+  · simpa only [first.1] using rest.2.2 key inRight
+
+private theorem directory_key_absent {input : env.Environment} {key : U32}
+    {map : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    (mapAt : env.Environment.impl.decls input = ok map)
+    (absent : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) map key = ok false) :
+    Leap.EndStatement.lookupDeclInMap input.decls key = ok none := by
+  cases Result.ok_injective mapAt
+  unfold storage.Map.contains_key at absent
+  obtain ⟨row, lookup, verdict⟩ := bind_eq_ok absent
+  cases row with
+  | none => exact lookup
+  | some _ => cases Result.ok_injective verdict
+
 private theorem DirectoryKeysFresh.append {before after : ReservedKeys} {left right : List U32}
     (freshLeft : DirectoryKeysFresh before left) (freshRight : DirectoryKeysFresh after right)
     (inserted : ∀ key ∈ left, Layered.Check.setMem after key = true)
@@ -354,14 +385,14 @@ private theorem DirectoryKeysAdded.cons {before middle after : ReservedKeys} {ke
   · exact rest.2.2 k (head.2.1 k (by simp))
   · exact rest.2.1 k later
 
-private def directoryMemberResult (imported : Slice parse.artifact.InstalledRows)
+private def directoryMemberResult (imported : Slice parse.artifact.InstalledRows) (input : parse.Input)
     (reader : parse.artifact.wire.Reader)
     (prior : parse.artifact.decls.Directory) (rows : parse.artifact.arena.Rows)
     (reserved : ReservedKeys) (block : U32) (address : Array U8 32#usize) (first count : Nat) :
     DirectoryLoopReturn → Prop
   | .inl (.Err _, _, _, _, _, _) => True
   | .inl (.Ok (), _, _, _, _, _) => False
-  | .inr (directory, _, tail, installed, final) =>
+  | .inr (directory, output, tail, installed, final) =>
     ∃ (members : List DirMember) (placed : List DirectoryMemberRead),
       members.length = count ∧
       reads (readMany count readDirMember) (remainingBytes reader) members (remainingBytes tail) ∧
@@ -376,7 +407,8 @@ private def directoryMemberResult (imported : Slice parse.artifact.InstalledRows
       directory.groups.val = prior.groups.val ∧ directory.sizes.val = prior.sizes.val ∧
       placed.map (·.wire) = members ∧
       DirectoryKeysAdded reserved final (placed.map (·.key)) ∧
-      (∀ member ∈ placed, DirectoryMemberFields rows imported member) ∧ installed.names = rows.names
+      (∀ member ∈ placed, DirectoryMemberFields rows imported member) ∧ installed.names = rows.names ∧
+      DirectoryRowFrame input output (placed.map (·.key))
 
 open Lean Elab Tactic Meta in
 elab "directory_push_proof " vec:term " as " found:ident : tactic => withMainContext do
@@ -403,7 +435,8 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
     ∀ directory input reader rows reserved block provenance group size address start index g s s1 returned,
       parse.artifact.decls.Directory.read_block_loop imported directory input reader rows reserved
         block provenance group size address start index g s s1 = ok returned →
-      directoryMemberResult imported reader directory rows reserved block address index.val (size.val - index.val) returned := by
+      directoryMemberResult imported input reader directory rows reserved block address index.val
+        (size.val - index.val) returned := by
   intro directory input reader rows reserved block provenance group size address start index g s s1 returned
   generalize measured : size.val - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing directory input reader rows reserved block
@@ -428,6 +461,14 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
            cases resolved)
         | (directory_next_call call std.collections.hash.set.HashSet.insert
            obtain ⟨⟨freshKey, nextReserved⟩, reservationAt, call⟩ := bind_eq_ok call)
+        | (directory_next_call call env.Environment.str_name
+           obtain ⟨⟨actualKey, namedEnv⟩, generatedNameAt, call⟩ := bind_eq_ok call)
+        | (directory_next_call call parse.views.Input.replay_declaration_name
+           obtain ⟨⟨actualKey, namedInput⟩, replayNameAt, call⟩ := bind_eq_ok call)
+        | (directory_next_call call env.Environment.impl.decls
+           obtain ⟨declMap, readDeclMap, call⟩ := bind_eq_ok call)
+        | (directory_next_call call storage.Map.contains_key
+           obtain ⟨presentKey, lookupKey, call⟩ := bind_eq_ok call)
         | directory_advance call
       all_goals try (cases Result.ok_injective call; exact True.intro)
       all_goals
@@ -442,7 +483,7 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
           · cases following
           · trivial
         · obtain ⟨members, placed, len, rest, indices, digests, declarations, displays, generated,
-              arities, blocks, addresses, groups, sizes, wire, fresh, fields, namesKept⟩ := following
+              arities, blocks, addresses, groups, sizes, wire, fresh, fields, namesKept, frame⟩ := following
           have count : remaining = (size.val - next.val) + 1 := by omega
           directory_push_proof rows.declarations as pushKey
           rw [show freshKey = true from by assumption] at reservationAt
@@ -472,7 +513,7 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
             ⟨pushedValue pushKey, pushedValue pushDisplay, pushedValue pushGenerated,
              pushedValue pushArity, address, member, wireMember⟩
           refine ⟨wireMember :: members, head :: placed, by simp only [List.length_cons, len, count],
-            parsed, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, groups, sizes, by simp only [List.map_cons, head, wire], headFresh.cons fresh, ?_, namesKept⟩
+            parsed, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, groups, sizes, by simp only [List.map_cons, head, wire], headFresh.cons fresh, ?_, namesKept, ?_⟩
           · simp only [List.map_cons, head, index32_value atIndex, indices, advanced, count, List.range'_succ]
           · intro p contains
             rcases List.mem_cons.mp contains with rfl | old
@@ -501,12 +542,22 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
               dsimp only [head, wireMember, arityWord, readMemberWord, pushedValue]
               scalar_tac
             · exact DirectoryMemberFields.declarations.mp (fields p earlier)
+          · rw [show presentKey = false from Bool.eq_false_of_not_eq_true (by assumption)] at lookupKey
+            have vacant := directory_key_absent readDeclMap lookupKey
+            refine DirectoryRowFrame.append (left := [head.key]) ?_ frame
+            first
+            | have kept := str_name_decl_frame generatedNameAt
+              refine ⟨kept, rfl, ?_⟩
+              simpa only [List.mem_singleton, forall_eq, head, pushedValue, kept] using vacant
+            | have named := replay_name_frame replayNameAt
+              refine ⟨named.1, named.2, ?_⟩
+              simpa only [List.mem_singleton, forall_eq, head, pushedValue, named.1] using vacant
     · rename_i done
       cases Result.ok_injective call
       have count : remaining = 0 := by
         have bound : size.val ≤ index.val := Nat.le_of_not_gt done
         omega
-      refine ⟨[], [], count.symm, ?_, ?_, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl, ⟨⟨by simp, by simp⟩, by simp, fun _ old => old⟩, by simp, rfl⟩
+      refine ⟨[], [], count.symm, ?_, ?_, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl, ⟨⟨by simp, by simp⟩, by simp, fun _ old => old⟩, by simp, rfl, by simp [DirectoryRowFrame]⟩
       · rw [count]; rfl
       · rw [count]; rfl
 
@@ -544,7 +595,8 @@ theorem directory_block_placement {prior after : parse.artifact.decls.Directory}
       after.sizes.val = prior.sizes.val ++ [decoded.size] ∧
       decoded.placed.map (·.wire) = decoded.members ∧
       DirectoryKeysAdded reserved reserved' (decoded.placed.map (·.key)) ∧
-      (∀ member ∈ decoded.placed, DirectoryMemberFields rows imported member) ∧ rows'.names = rows.names := by
+      (∀ member ∈ decoded.placed, DirectoryMemberFields rows imported member) ∧ rows'.names = rows.names ∧
+      DirectoryRowFrame input input' (decoded.placed.map (·.key)) := by
   obtain ⟨group, size, digest, wireAddress, addressBytes, rGroup, rCount, rDigest, groups, sizes, result,
     groupField, sizeField, positive, single, bootstrap, digestField, digestBytes, addressAt, groupsAt, sizesAt, loop, returned⟩ :=
     directory_block_header call
@@ -559,7 +611,7 @@ theorem directory_block_placement {prior after : parse.artifact.decls.Directory}
     rcases completed with ⟨directory, out, cursor, table, seen⟩
     cases Result.ok_injective returned
     obtain ⟨members, placed, count, rest, indices, hashes, decls, displays, generated,
-      arities, blocks, addresses, groupsKept, sizesKept, wire, fresh, fields, namesKept⟩ := observed
+      arities, blocks, addresses, groupsKept, sizesKept, wire, fresh, fields, namesKept, frame⟩ := observed
     have lengthEq : members.length = size.val := by simpa using count
     have wireDigest : digest.toArray.toList =
         wireAddress.val.map (fun b => UInt8.ofNat b.val) := by
@@ -583,7 +635,7 @@ theorem directory_block_placement {prior after : parse.artifact.decls.Directory}
     simp only [reads, zero, Nat.sub_zero] at rest
     simp only [reads] at groupField sizeField digestField
     refine ⟨⟨block, group, size, digest, members, placed⟩, ?_, rfl, lengthEq, ?_, ?_, decls, displays, generated,
-      arities, blocks, addresses, ?_, ?_, wire, fresh, fields, namesKept⟩
+      arities, blocks, addresses, ?_, ?_, wire, fresh, fields, namesKept, frame⟩
     · simp [reads, readDirBlock, Bind.bind, StateT.bind, Pure.pure, StateT.pure, groupField, sizeField,
         guard, positive, ite_eq_left singleGuard, ite_eq_left bootstrapGuard, digestField, rest, DirectoryBlockRead.record]
     · simpa only [zero, Nat.sub_zero] using indices
@@ -633,13 +685,13 @@ def DirectoryMembersAligned (blocks : List DirectoryBlockRead) : Prop :=
     (∀ p ∈ b.placed, p.digest.val.map (fun w => UInt8.ofNat w.val) = b.digest.toArray.toList) ∧
     b.placed.map (·.wire) = b.members
 
-private def directoryReadLoopFields (provenance : parse.artifact.manifest.Provenance)
+private def directoryReadLoopFields (provenance : parse.artifact.manifest.Provenance) (input : parse.Input)
     (reader : parse.artifact.wire.Reader) (prior : parse.artifact.decls.Directory)
     (rows : parse.artifact.arena.Rows) (imported : Slice parse.artifact.InstalledRows)
     (reserved : ReservedKeys) (first count : Nat) : DirectoryReadLoopReturn → Prop
   | .inl (.Err _, _, _, _) => True
   | .inl (.Ok _, _, _, _) => False
-  | .inr (out, _, tail, result) =>
+  | .inr (out, output, tail, result) =>
     ∃ blocks : List DirectoryBlockRead,
       reads (readMany count (readDirBlock (provenanceView provenance))) (remainingBytes reader)
         (blocks.map DirectoryBlockRead.record) (remainingBytes tail) ∧
@@ -647,13 +699,15 @@ private def directoryReadLoopFields (provenance : parse.artifact.manifest.Proven
       DirectoryMembersAligned blocks ∧ DirectoryColumns prior out rows result blocks ∧
       DirectoryKeysFresh reserved (blocks.flatMap (fun b => b.placed.map (·.key))) ∧
       (∀ b ∈ blocks, ∀ member ∈ b.placed, DirectoryMemberFields rows imported member) ∧
-      result.names = rows.names
+      result.names = rows.names ∧
+      DirectoryRowFrame input output (blocks.flatMap (fun b => b.placed.map (·.key)))
 
 private theorem directory_blocks_read (imported : Slice parse.artifact.InstalledRows) :
     ∀ input reader rows provenance count directory reserved block returned,
       parse.artifact.decls.read_directory_loop imported input reader rows provenance count directory reserved
         block = ok returned →
-      directoryReadLoopFields provenance reader directory rows imported reserved block.val (count.val - block.val) returned := by
+      directoryReadLoopFields provenance input reader directory rows imported reserved block.val
+        (count.val - block.val) returned := by
   intro input reader rows provenance count directory reserved block returned
   generalize measured : count.val - block.val = remaining
   induction remaining using Nat.strong_induction_on generalizing input reader rows provenance count
@@ -694,15 +748,15 @@ private theorem directory_blocks_read (imported : Slice parse.artifact.Installed
             cases status <;> exact rest
           | inr complete =>
             rcases complete with ⟨out, input', tail, rows'⟩
-            obtain ⟨blocks, readRest, ordinals, aligned, columns, laterFresh, restFields, namesKept⟩ := rest
+            obtain ⟨blocks, readRest, ordinals, aligned, columns, laterFresh, restFields, namesKept, restFrame⟩ := rest
             obtain ⟨decoded, fields, blockAt, sizeAt, memberOrder, memberHashes, keyWrite, displayWrite,
-              genWrite, arityWrite, blockWrite, addressWrite, groupWrite, sizeWrite, wire, headFresh, ownFields, namesStep⟩ :=
+              genWrite, arityWrite, blockWrite, addressWrite, groupWrite, sizeWrite, wire, headFresh, ownFields, namesStep, headFrame⟩ :=
               directory_block_placement readBlock
             have ordinalAt : decoded.ordinal.val = block.val + 1 :=
               (congrArg UScalar.val blockAt).trans ((index32_value indexed).trans advanced)
             have len : remaining = (count.val - next.val) + 1 := by omega
             obtain ⟨groups, sizes, keys, displays, generations, arities, ords, addresses⟩ := columns
-            refine ⟨decoded :: blocks, ?_, ?_, ?_, ?_, ?_, ?_, namesKept.trans namesStep⟩
+            refine ⟨decoded :: blocks, ?_, ?_, ?_, ?_, ?_, ?_, namesKept.trans namesStep, headFrame.append restFrame⟩
             · simp only [reads] at fields readRest ⊢
               rw [len]
               simp [readMany, List.map_cons, Bind.bind, StateT.bind, Pure.pure, StateT.pure, fields, readRest]
@@ -730,7 +784,7 @@ private theorem directory_blocks_read (imported : Slice parse.artifact.Installed
       have empty : remaining = 0 := by
         have bound : count.val ≤ block.val := Nat.le_of_not_gt done
         omega
-      refine ⟨[], ?_, ?_, by simp [DirectoryMembersAligned], by simp [DirectoryColumns], by simp [DirectoryKeysFresh], by simp, rfl⟩
+      refine ⟨[], ?_, ?_, by simp [DirectoryMembersAligned], by simp [DirectoryColumns], by simp [DirectoryKeysFresh], by simp, rfl, by simp [DirectoryRowFrame]⟩
       · rw [empty]; rfl
       · rw [empty]; rfl
 
@@ -751,7 +805,8 @@ theorem directory_placement {r tail : parse.artifact.wire.Reader} {imported : Sl
       DirectoryMembersAligned blocks ∧
       DirectoryColumns emptyDirectory directory rows rows' blocks ∧
       (blocks.flatMap (fun b => b.placed.map (·.key))).Nodup ∧
-      (∀ b ∈ blocks, ∀ member ∈ b.placed, DirectoryMemberFields rows imported member) := by
+      (∀ b ∈ blocks, ∀ member ∈ b.placed, DirectoryMemberFields rows imported member) ∧
+      DirectoryRowFrame input output (blocks.flatMap (fun b => b.placed.map (·.key))) := by
   unfold parse.artifact.decls.read_directory at call
   obtain ⟨⟨status, afterCount⟩, countCall, call⟩ := bind_eq_ok call
   cases status with
@@ -767,14 +822,14 @@ theorem directory_placement {r tail : parse.artifact.wire.Reader} {imported : Sl
     | inr completed =>
       rcases completed with ⟨d, output', tail', rows''⟩
       cases Result.ok_injective call
-      obtain ⟨blocks, readBlocks, positions, aligned, columns, fresh, members, _⟩ := fields
+      obtain ⟨blocks, readBlocks, positions, aligned, columns, fresh, members, _, frame⟩ := fields
       have counted : readCount 37 (remainingBytes r) = some (count.val, remainingBytes afterCount) :=
         reader_count_fields (by decide : 0 < (37#usize).val) countCall
       have zero : (0#usize).val = 0 := rfl
       simp only [reads, zero, Nat.sub_zero] at readBlocks positions
       have len : blocks.length = count.val := by simpa using congrArg List.length positions
       exact ⟨blocks, by simp [reads, readVec, Bind.bind, StateT.bind, counted, readBlocks],
-        by simpa only [len] using positions, aligned, columns, fresh.1, members⟩
+        by simpa only [len] using positions, aligned, columns, fresh.1, members, frame⟩
 
 
 /-- The directory reserves keys in flattened order while retaining each member's
@@ -901,7 +956,7 @@ theorem ReaderBinds.directory_members {H : Type} {inst : parse.artifact.SectionH
       ∀ sectionId address ordinal member,
         localDirectoryMember sectionId blocks address = some (ordinal, member) →
         call.addresses.val[address.index]? = some (member.digest, member.member) := by
-  obtain ⟨blocks, read, ordinals, members, columns, fresh, fields⟩ := directory_placement call.replay.readDirectory
+  obtain ⟨blocks, read, ordinals, members, columns, fresh, fields, _⟩ := directory_placement call.replay.readDirectory
   refine ⟨blocks, read, ordinals, members, columns, fresh, fields, ?_⟩
   intro sectionId address ordinal member hit
   rw [call.replay.memberAddresses]

@@ -466,13 +466,14 @@ theorem ReaderBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag) :
-    ∃ records : SectionRecords, decodeSection (bytes.val.map fun b => UInt8.ofNat b.val) = some records := by
-  obtain ⟨manifest, names, levels, blocks, terms, _, _, _, preamble, counts, termsAt, _⟩ := call.term_prefix
+    ∃ records : SectionRecords, decodeSection (bytes.val.map fun b => UInt8.ofNat b.val) = some records ∧
+      records.manifest.tag = provenanceView tag := by
+  obtain ⟨manifest, names, levels, blocks, terms, _, _, tagAt, preamble, counts, termsAt, _⟩ := call.term_prefix
   obtain ⟨pairs, len, payloadAt⟩ := call.payload_decoded
   have payloadLen : (blocks.map (fun b => b.members.length)).sum = pairs.length :=
     (congrArg List.sum counts).trans len.symm
   let input := bytes.val.map (fun b => UInt8.ofNat b.val)
-  refine ⟨⟨manifest, names, levels, blocks, terms.map Prod.fst, pairs.map Prod.fst⟩, ?_⟩
+  refine ⟨⟨manifest, names, levels, blocks, terms.map Prod.fst, pairs.map Prod.fst⟩, ?_, tagAt⟩
   change decodeSection input = _
   change reads _ input _ _ at preamble
   simp only [reads, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at preamble

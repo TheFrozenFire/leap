@@ -1,6 +1,7 @@
 import LeapRefinement.EndStatement.ModuleGraph
 import Layered.Check.ModulePayloadReads
 import Layered.Check.ModuleSectionWrites
+import Layered.Session.Spelling
 
 /-! # Artifact bind and decoder witnesses at returned calls -/
 
@@ -25,6 +26,56 @@ theorem writer_binds_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     w.commit_at run
   exact ⟨before, after, pair, module, sec, pre, post, pairAt, argAt, guard, bytes, digest, writer_binds written⟩
 
+private theorem module_arg_name_decodes {arg : ModuleArg} {module : parse.artifact.Module}
+    (matched : arg.AtABI module) : strToUTF8? module.name = some arg.name := by
+  obtain ⟨_, _, _, rfl⟩ := matched
+  apply Layered.Session.strToUTF8_of_bytes
+  simp only [ModuleArg.abi, stringToStr, Layered.Session.bv, Layered.Session.sbv, Slice.from_val,
+    List.map_map, String.toUTF8_eq_toByteArray, Layered.Check.byteArray_toList]
+  exact List.map_congr_left (fun _ _ => rfl)
+
+/-- Local inputs to independent decoding of the emitted bytes. The sparse
+names are read from the exact list passed to the manifest writer. -/
+def WriterBinds.DecoderInputs {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product) : Prop :=
+  NameTextsDecode call.closed.env ∧
+  (∀ (start manifest : Writer) (sparse : Slice (alloc.sync.Arc parse.artifact.Installed)),
+    parse.artifact.manifest.write start arg.name arg.toolchain tag call.imports.modules.deref sparse =
+      .ok (.Ok (), manifest) →
+    ∀ entry ∈ call.imports.modules.deref.val ++ sparse.val, ∃ nameText,
+      strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some nameText) ∧
+  CanonicalQuotPayloads call.closed ∧
+  (∀ members ∈ call.blocks.val, ∀ digest e e' d p d' p',
+    parse.artifact.decls.write_block call.closed members.deref digest e d p =
+      .ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d')
+
+/-- Decode the exact successful product under the writer's local text and
+block conditions. The ABI module name supplies its own UTF-8 evidence. -/
+theorem writer_decodes_at_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
+    (inputs : ∀ {before after pair module sec},
+      w.before = some before → w.after = some after →
+      p[w.event].pre.pairs w.value.pair = some pair → w.value.arg.AtABI module →
+      w.value.bytes = bytesAtReturn sec.bytes → w.value.digest = digestAtReturn sec.hash →
+      ∀ call : WriterBinds I.dictionary I.hasher before after pair module (abiProvenance w.value.tag) sec,
+        call.DecoderInputs) :
+    ∃ records : SectionRecords, decodeSection w.value.bytes = some records ∧
+      records.manifest.name = w.value.arg.name ∧ records.manifest.tag = w.value.tag := by
+  obtain ⟨_, _, _, _, _, pre, post, pairAt, argAt, _, bytes, digest, ⟨call⟩⟩ :=
+    writer_binds_at_return run w
+  obtain ⟨_, _, assembly⟩ := call.section_assembly
+  obtain ⟨texts, imported, canonical, guards⟩ := inputs pre post pairAt argAt bytes digest call
+  have textAt : ∀ encoder : Encoder, encoder.input = call.closed → EncoderTextsDecode encoder := by
+    intro encoder inputAt
+    exact ⟨by rwa [inputAt], fun _ value _ _ read =>
+      ⟨alloc.sync.Arc.deref value, Layered.Session.strToUTF8_of_bytes (Layered.Session.bv_strOfString read)⟩⟩
+  obtain ⟨records, decoded, nameAt, tagAt⟩ := assembly.decoded textAt (module_arg_name_decodes argAt)
+    imported canonical (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
+  have tagEq : provenanceView (abiProvenance w.value.tag) = w.value.tag := by cases w.value.tag <;> rfl
+  exact ⟨records, bytes.symm ▸ decoded, nameAt, tagAt.trans tagEq⟩
+
 /-- The import witnesses use the bytes at the event and the actual mutable
 receiver returned after closing the two temporary marks. -/
 theorem reader_binds_at_return {LaterOp : Type → Type} {b : BuildIdentity}
@@ -39,8 +90,8 @@ theorem reader_binds_at_return {LaterOp : Type → Type} {b : BuildIdentity}
 
 theorem receiver_decodes_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p) :
-    ∃ records : SectionRecords, decodeSection a.value.bytes = some records := by
-  obtain ⟨_, _, _, fits, _, _, _, _, _, ⟨call⟩⟩ := reader_binds_at_return run a
+    ∃ records : SectionRecords, decodeSection a.value.bytes = some records ∧ records.manifest.tag = a.value.tag := by
+  obtain ⟨_, _, _, fits, tag, _, _, _, tagAt, ⟨call⟩⟩ := reader_binds_at_return run a
   have bytesAt : (abiBytes a.value.bytes fits).val.map (fun b => UInt8.ofNat b.val) =
       a.value.bytes := by
     rw [abiBytes, abiSlice, Slice.from_val, List.map_map]
@@ -49,6 +100,7 @@ theorem receiver_decodes_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     intro byte _
     change UInt8.ofNat byte.toNat = byte
     exact UInt8.ofNat_toNat
-  simpa only [bytesAt] using call.decoded_section
+  have provenance : provenanceView tag = a.value.tag := tagAt.symm
+  simpa only [bytesAt, provenance] using call.decoded_section
 
 end Layered.Check.ModuleCodec

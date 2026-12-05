@@ -486,4 +486,65 @@ theorem ReaderBinds.term_prefix {H : Type} {inst : parse.artifact.SectionHasher 
   obtain ⟨terms, base, start, read, handles, trace⟩ := read_terms_decoded call.replay.readTerms
   exact ⟨manifest, names, levels, directory, terms, base, start, prov, prefixRead, counts, read, handles, trace⟩
 
+private theorem ReadNameFields.decl_frame {rows imported input tag start appended id tail}
+    (fields : ReadNameFields rows imported input tag start appended id tail) :
+    DeclarationFrame input appended := by
+  cases fields with
+  | root => exact ⟨rfl, rfl⟩
+  | str _ _ _ intern => exact ⟨str_name_decl_frame intern, rfl⟩
+  | num _ _ _ intern => exact ⟨num_name_decl_frame intern, rfl⟩
+
+private theorem NameRowReads.decl_frame {imported input reader rows names out tail result}
+    (run : NameRowReads imported input reader rows names out tail result) :
+    DeclarationFrame input out ∧ result.declarations = rows.declarations := by
+  induction run with
+  | nil => exact ⟨⟨rfl, rfl⟩, rfl⟩
+  | cons _ fields _ _ ih => exact ⟨fields.decl_frame.trans ih.1, ih.2⟩
+
+private theorem LevelRowReads.decl_frame {imported input reader rows levels out tail result}
+    (run : LevelRowReads imported input reader rows levels out tail result) :
+    DeclarationFrame input out ∧ result.declarations = rows.declarations := by
+  induction run with
+  | nil => exact ⟨⟨rfl, rfl⟩, rfl⟩
+  | cons _ _ _ _ _ _ ih => exact ih
+
+private theorem TermRowsRead.decl_frame {imports input reader rows needs literals records
+    out tail outRows outNeeds outLiterals}
+    (run : TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals) :
+    DeclarationFrame input out ∧ outRows.declarations = rows.declarations := by
+  induction run with
+  | nil => exact ⟨⟨rfl, rfl⟩, rfl⟩
+  | cons _ _ _ _ _ _ ih => exact ih
+
+/-- At the first payload block, every reserved declaration key is absent from
+the opened receiver. Reading the syntax tables and directory preserves both
+the effective declaration table and the rows saved by its active mask. -/
+theorem ReplayBinds.payload_prefix_fresh {opened replayed : parse.Input}
+    {reader : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses) :
+    DirectoryRowFrame opened call.afterTerms rows.declarations.val ∧ rows.declarations.val.Nodup := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, _, levels⟩ := read_tables_rows call.readTables
+  obtain ⟨namesFrame, namesDecls⟩ := names.decl_frame
+  obtain ⟨levelsFrame, levelsDecls⟩ := levels.decl_frame
+  have tablesFrame := namesFrame.trans levelsFrame
+  have empty : call.tables.declarations.val = [] := by
+    rw [levelsDecls, namesDecls]
+    have initial := call.init
+    unfold parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default at initial
+    simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at initial
+    rw [← Result.ok_injective initial]
+    rfl
+  obtain ⟨blocks, _, _, _, columns, distinct, _, directoryFrame⟩ := directory_placement call.readDirectory
+  obtain ⟨_, _, declared, _, _, _, _, _⟩ := columns
+  obtain ⟨_, _, _, _, _, terms⟩ := read_terms_decoded call.readTerms
+  obtain ⟨termsFrame, termsDecls⟩ := terms.decl_frame
+  simp only [empty, List.nil_append] at declared
+  rw [termsDecls, declared]
+  refine ⟨⟨termsFrame.1.trans (directoryFrame.1.trans tablesFrame.1),
+    termsFrame.2.trans (directoryFrame.2.1.trans tablesFrame.2), ?_⟩, distinct⟩
+  intro key found
+  simpa only [tablesFrame.1] using directoryFrame.2.2 key found
+
 end Layered.Check.ModuleCodec

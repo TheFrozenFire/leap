@@ -1,6 +1,7 @@
 import Layered.Check.MapJournal
 import Layered.Check.EnvInsert
 import Layered.Check.ModulePublicationCursor
+import Layered.Check.ModuleTermReads
 import Layered.Check.InstallUninterpreted
 import Layered.Check.EnvTransaction
 
@@ -199,6 +200,145 @@ private theorem replace_saved_row (arc : ArcGetMutLaw)
       exact envRows.names key decl found
   all_goals cases absent
 
+/-- Masked keys retain their original rows in the restore vector and their
+effective rows cannot be selected as partial definitions again. -/
+def PartialMaskFrame (prior effective : U32 → Option env.Decl) (saved : List env.Decl) : Prop :=
+  (∀ row ∈ saved, prior row.name = some row ∧
+    ∃ masked, effective row.name = some masked ∧ masked.partial = false) ∧
+  (∀ key, (∀ row ∈ saved, row.name ≠ key) → effective key = prior key)
+
+theorem PartialMaskFrame.absent {prior effective : U32 → Option env.Decl} {saved : List env.Decl}
+    (frame : PartialMaskFrame prior effective saved) {key : U32} (missing : effective key = none) :
+    prior key = none := by
+  suffices unmasked : ∀ row ∈ saved, row.name ≠ key by rw [← frame.2 key unmasked]; exact missing
+  intro row found same
+  obtain ⟨_, masked, maskAt, _⟩ := frame.1 row found
+  rw [same, missing] at maskAt
+  cases maskAt
+
+private theorem PartialMaskFrame.push {prior effective : U32 → Option env.Decl}
+    {saved : List env.Decl} {row masked : env.Decl}
+    (frame : PartialMaskFrame prior effective saved)
+    (selected : effective row.name = some row) (partialAt : row.partial = true)
+    (same : masked.name = row.name) (closed : masked.partial = false) :
+    PartialMaskFrame prior (Function.update effective masked.name (some masked)) (saved ++ [row]) := by
+  have fresh : ∀ old ∈ saved, old.name ≠ row.name := by
+    intro old found duplicate
+    obtain ⟨_, priorMask, atOld, oldPartial⟩ := frame.1 old found
+    rw [duplicate, selected] at atOld
+    rw [← Option.some.inj atOld, partialAt] at oldPartial
+    contradiction
+  refine ⟨?_, ?_⟩
+  · intro old found
+    rcases List.mem_append.mp found with before | last
+    · obtain ⟨original, existing, current, flag⟩ := frame.1 old before
+      exact ⟨original, existing, by rwa [same, Function.update_of_ne (fresh old before)], flag⟩
+    · simp only [List.mem_singleton] at last
+      subst old
+      exact ⟨(frame.2 row.name fresh).symm.trans selected, masked, by simp only [same, Function.update_self], closed⟩
+  · intro key outside
+    have notNew := outside row (List.mem_append_right saved (by simp))
+    rw [same, Function.update_of_ne (Ne.symm notNew)]
+    exact frame.2 key (fun old found => outside old (List.mem_append_left [row] found))
+
+private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
+    (prior : U32 → Option env.Decl) {current : U32} {message : Str} :
+    ∀ iter views environment outViews outEnv effective,
+      parse.views.ModuleViews.select_partial_axioms_loop0 iter views environment current message =
+        ok (.Ok (), outViews, outEnv) →
+      EnvRows environment effective → PartialMaskFrame prior effective views.partial_definitions.val →
+      ∃ output, EnvRows outEnv output ∧ PartialMaskFrame prior output outViews.partial_definitions.val := by
+  partial_induct parse.views.ModuleViews.select_partial_axioms_loop0
+  intro loop ih iter views environment outViews outEnv effective call rows frame
+  dsimp only at call
+  obtain ⟨⟨operand, remaining⟩, _, call⟩ := bind_eq_ok call
+  cases operand with
+  | none => cases Result.ok_injective call; exact ⟨effective, rows, frame⟩
+  | some operand =>
+    obtain ⟨module, display⟩ := operand
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨owner, _, call⟩ := bind_eq_ok call
+    cases owner with
+    | Err _ =>
+      dsimp only at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+    | Ok owner =>
+      dsimp only at call
+      split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+      · obtain ⟨included, _, call⟩ := bind_eq_ok call
+        cases included with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+        | true =>
+          simp only [↓reduceIte] at call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨selected, _, call⟩ := bind_eq_ok call
+          cases selected with
+          | Err _ =>
+            dsimp only at call
+            obtain ⟨_, _, call⟩ := bind_eq_ok call
+            cases Result.ok_injective call
+          | Ok key =>
+            dsimp only at call
+            simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at call
+            change (do let d ← lookupDeclInMap environment.decls key; _) = _ at call
+            rw [rows.map key] at call
+            simp only [Bind.bind, bind_ok] at call
+            cases atKey : effective key with
+            | none =>
+              try rw [atKey] at call
+              obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
+              have rejected : verdict = .Err (toStr "partial axiom has no installed declaration") :=
+                (Result.ok_injective returned).symm
+              subst verdict
+              dsimp only at call
+              obtain ⟨_, _, call⟩ := bind_eq_ok call
+              cases Result.ok_injective call
+            | some row =>
+              try rw [atKey] at call
+              obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
+              have accepted : verdict = .Ok row := Result.ok_injective returned |>.symm
+              subst verdict
+              simp only [lift, alloc.sync.Arc.clone, bind_ok] at call
+              split at call
+              · rename_i partialAt
+                obtain ⟨params, _, call⟩ := bind_eq_ok call
+                obtain ⟨saved, pushed, call⟩ := bind_eq_ok call
+                obtain ⟨next, replaced, call⟩ := bind_eq_ok call
+                have atName := rows.names key row atKey
+                let masked : env.Decl := { row with
+                  «name» := key
+                  params := params
+                  kind := .Axiom
+                  unsafe_ := true
+                  «partial» := false
+                  identity := none }
+                have selectedAt : effective row.name = some row := by simpa only [atName] using atKey
+                have extended := frame.push (masked := masked) selectedAt partialAt atName.symm rfl
+                exact ih _ _ _ _ _ _ call (replace_saved_row arc rows replaced)
+                  (by simpa only [Leap.Refinement.Models.vec_push_val pushed, alloc.sync.Arc.new, masked] using extended)
+              · obtain ⟨_, _, call⟩ := bind_eq_ok call
+                cases Result.ok_injective call
+
+/-- Opening a mask changes a row in place only after reading an actual partial
+definition at its selected key. Each saved operand is its original row. -/
+theorem select_partial_axioms_frame (arc : ArcGetMutLaw)
+    {views outViews : parse.views.ModuleViews} {environment outEnv : env.Environment}
+    {axioms : Slice (U32 × U32)} {prior : U32 → Option env.Decl}
+    (rows : EnvRows environment prior) (empty : views.partial_definitions.val = [])
+    (call : views.select_partial_axioms environment axioms = ok (.Ok (), outViews, outEnv)) :
+    ∃ effective, EnvRows outEnv effective ∧ PartialMaskFrame prior effective outViews.partial_definitions.val := by
+  unfold parse.views.ModuleViews.select_partial_axioms at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  exact select_partial_axioms_frame_loop arc prior _ _ _ _ _ _ call rows (by simp [empty, PartialMaskFrame])
+
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}
     (envRows : EnvRows before rows)
@@ -267,5 +407,32 @@ theorem restore_installed_rows (arc : ArcGetMutLaw)
       exact original.symm.trans (congrArg prior keyAt)
   rw [mapEq] at readback
   exact readback
+
+/-- The directory freshness check runs against the opened, masked table.
+Transport its absence facts to the predecessor table before restoring the mask. -/
+theorem ReplayBinds.restore_rows {opened replayed : parse.Input}
+    {reader : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {views afterViews : parse.views.ModuleViews} {preEnv afterEnv : env.Environment}
+    {prior effective : U32 → Option env.Decl} {declarations : List env.Decl}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses) (arc : ArcGetMutLaw)
+    (openedRows : EnvRows opened.env effective)
+    (mask : PartialMaskFrame prior effective opened.views.partial_definitions.val)
+    (names : declarations.map (·.name) = rows.declarations.val)
+    (saved : views.partial_definitions.val = opened.views.partial_definitions.val)
+    (installed : EnvRows preEnv (installedByKey declarations effective))
+    (restored : parse.views.ModuleViews.restore_partial_definitions views preEnv = ok (afterViews, afterEnv)) :
+    EnvRows afterEnv (installedByKey declarations prior) := by
+  have fresh := call.payload_prefix_fresh.1.2.2
+  apply restore_installed_rows arc installed _ _ _ restored
+  · intro row present
+    have selected : row.name ∈ rows.declarations.val := names ▸ List.mem_map_of_mem present
+    exact mask.absent (Result.ok_injective ((openedRows.map row.name).symm.trans (fresh row.name selected)))
+  · intro row present
+    exact (mask.1 row (saved ▸ present)).1
+  · intro key outside
+    apply mask.2 key
+    simpa only [saved] using outside
 
 end Layered.Check.ModuleCodec
