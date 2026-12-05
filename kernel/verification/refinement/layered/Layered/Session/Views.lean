@@ -1,10 +1,11 @@
 import SessionTheory.Interface
 import Layered.Session.Core
+import Layered.Nbe.CellViews
 
 /-!
 # The concrete instance of the session interface
 
-The theory works over a slot type `H` with `index : H → Nat`; the kernel's instance takes `H := U32` and `index := U32.val`. Captured cells, rows, submitted declarations, records and history cuts project to their views constructor by constructor: big naturals and indices to their values, a constant's universe arguments flattened with `UniverseArgs.toList`, and a string key component to its decoded text, a key with an invalid component projecting to no key.
+Captured cells, rows, submitted declarations, records and history cuts project to their views constructor by constructor, over the cell views of `Layered.Nbe.CellViews`.
 -/
 
 set_option autoImplicit false
@@ -12,34 +13,6 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory
 
 namespace Layered.Session
-
-/-- The numeric index of a slot. -/
-def index (h : U32) : Nat := h.val
-
-def keyV : env.NameKey → Option (KeyView U32)
-  | .Root => some .root
-  | .Str p s => (strToUTF8? s).map (KeyView.str p)
-  | .Num p n => some (.num p n.val)
-
-def levelV : level_ast.Univ → LevelView U32
-  | .Zero => .zero
-  | .Param n => .param n
-  | .Succ u => .succ u
-  | .Max a b => .max a b
-  | .IMax a b => .imax a b
-
-def nodeV : expr_ast.Node → NodeView U32
-  | .Bound i => .bound i.val
-  | .Free f => .free f
-  | .«Sort» l => .sort l
-  | .Const n us => .const n (UniverseArgs.toList us)
-  | .App a b => .app a b
-  | .Lam a b => .lam a b
-  | .Pi a b => .pi a b
-  | .Let a b c => .letE a b c
-  | .Proj n i a => .proj n i.val a
-  | .Nat k => .natLit k.val
-  | .Str s => .strLit s
 
 /-- The cells of a capture. -/
 def av (a : CapturedArenas) : Cells U32 where
