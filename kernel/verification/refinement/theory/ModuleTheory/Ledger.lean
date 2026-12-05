@@ -18,18 +18,26 @@ structure ModuleAxiom where
   row : RowView Nat
   site : ReadSite Nat
 
+/-- The safe axioms among `rows`, introduced at `intro` and read at `site`. -/
+noncomputable def axiomsOf (intro : ModuleCut Nat) (site : ReadSite Nat) (rows : List (PlacedRow Nat)) :
+    List ModuleAxiom :=
+  rows.filterMap fun r =>
+    if r.safeRecord then
+      match r.row.kind with
+      | .axiomRow => some ⟨r.occ, intro, r.row, site⟩
+      | _ => none
+    else none
+
+/-- A base's axioms are introduced by the base itself, read at their installed signatures. -/
 noncomputable def ModuleCut.safeAxioms : ModuleCut Nat → List ModuleAxiom
   | .fresh _ => []
+  | h@(.fileBase _ _ rs) => axiomsOf h (.installed .signature) rs
+  | h@(.thawBase _ _ _ _ rs) => axiomsOf h (.installed .signature) rs
   | .push h x =>
     let site := match x with
-      | .submitted _ => ReadSite.submittedSignature 0
+      | .submitted _ | .placedSubmitted _ _ => ReadSite.submittedSignature 0
       | .replay _ => ReadSite.installed .signature
-    h.safeAxioms ++ (x.rows id).filterMap fun r =>
-      if r.safeRecord then
-        match r.row.kind with
-        | .axiomRow => some ⟨r.occ, h, r.row, site⟩
-        | _ => none
-      else none
+    h.safeAxioms ++ axiomsOf h site (x.rows id)
 
 /-- Each retained safe axiom accounts for its head and its written type at the
 introducing capture, and every axiom head has such an occurrence. -/
