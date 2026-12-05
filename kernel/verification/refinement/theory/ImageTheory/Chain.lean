@@ -81,37 +81,52 @@ theorem inv_extend_fresh {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat
   · intro u x hu
     exact HomeAt.mono hle (inv.home u x (hu.resolve_right notPush))
 
-/-- B1, the chain: given at every invariant diagram holding a virtual cut a supplier of the next
-virtual item's extension, the diagram extends with the invariant along the whole virtual chain. -/
+theorem _root_.Leap.ModuleTheory.ModuleCut.IsPrefix.of_push {a t : ModuleCut Nat} {x : ModuleItem Nat}
+    (p : (a.push x).IsPrefix t) : a.IsPrefix t := by
+  induction p with
+  | refl => exact .push x (.refl a)
+  | push y _ ih => exact .push y ih
+
+/-- B1, the chain: from an invariant diagram holding the source presentation `σ`, given for every
+push of the chain (a prefix of `σ` and of the virtual cut `v`), at every invariant diagram extending
+the starting one that holds the source push and the virtual predecessor, the extension by the next
+virtual item, the diagram extends with the invariant along the whole virtual chain. -/
 theorem virtual_extends {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
     (mono : ∀ D, BaseMono Base D) {enc : Cells Nat → Cells Nat} {place : Placement → Placement}
+    {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) {D₀ : TDiagramM}
+    (inv₀ : Inv fullInd C O Base D₀) (hσ : D₀.inDom σ)
     (step : ∀ (D : TDiagramM) (σ₀ v₀ : ModuleCut Nat) (x y : ModuleItem Nat),
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → Inv fullInd C O Base D →
+      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      (v₀.push y).IsPrefix v → D₀.Le D → Inv fullInd C O Base D → D.inDom (σ₀.push x) →
       ∀ hv : D.inDom v₀, ¬ D.inDom (v₀.push y) →
-      ∃ W, Inv fullInd C O Base (D.extend (v₀.push y) W (TDiagramM.closes_push hv)))
-    {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v) :
-    ∀ D : TDiagramM, Inv fullInd C O Base D →
-      ∃ D' : TDiagramM, D.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom v := by
+      ∃ W, Inv fullInd C O Base (D.extend (v₀.push y) W (TDiagramM.closes_push hv))) :
+    ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom v := by
   have next : ∀ {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat},
-      VirtualOf id C enc place (σ₀.push x) (v₀.push y) →
-      (∀ D : TDiagramM, Inv fullInd C O Base D →
-        ∃ D' : TDiagramM, D.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom v₀) →
-      ∀ D : TDiagramM, Inv fullInd C O Base D →
-        ∃ D' : TDiagramM, D.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom (v₀.push y) := by
-    intro σ₀ v₀ x y hstep ih D inv
-    obtain ⟨D₁, le₁, inv₁, hv₁⟩ := ih D inv
+      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      (v₀.push y).IsPrefix v →
+      (∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom v₀) →
+      ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom (v₀.push y) := by
+    intro σ₀ v₀ x y hstep pσ pv ⟨D₁, le₁, inv₁, hv₁⟩
     by_cases hd : D₁.inDom (v₀.push y)
     · exact ⟨D₁, le₁, inv₁, hd⟩
-    · obtain ⟨W, inv₂⟩ := step D₁ σ₀ v₀ x y hstep inv₁ hv₁ hd
+    · obtain ⟨W, inv₂⟩ := step D₁ σ₀ v₀ x y hstep pσ pv le₁ inv₁
+        (TDiagramM.Le.inDom le₁ (pσ.inDom hσ)) hv₁ hd
       exact ⟨_, le₁.trans (D₁.extend_le _ _ _), inv₂, .inr rfl⟩
-  induction hv with
-  | root e vid =>
-    intro D inv
-    by_cases hd : D.inDom (.fresh vid)
-    · exact ⟨D, TDiagramM.Le.refl D, inv, hd⟩
-    · exact ⟨_, D.extend_le _ _ _, inv_extend_fresh inv (mono D) hd, .inr rfl⟩
-  | submitted hpred a b c d e ih => exact next (.submitted hpred a b c d e) ih
-  | placed hpred a b c d e ih => exact next (.placed hpred a b c d e) ih
-  | replay hpred a b ih => exact next (.replay hpred a b) ih
+  have aux : ∀ {σ' v' : ModuleCut Nat}, VirtualOf id C enc place σ' v' → σ'.IsPrefix σ →
+      v'.IsPrefix v → ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O Base D' ∧ D'.inDom v' := by
+    intro σ' v' hv'
+    induction hv' with
+    | root e vid =>
+      intro _ _
+      by_cases hd : D₀.inDom (.fresh vid)
+      · exact ⟨D₀, TDiagramM.Le.refl D₀, inv₀, hd⟩
+      · exact ⟨_, D₀.extend_le _ _ _, inv_extend_fresh inv₀ (mono D₀) hd, .inr rfl⟩
+    | submitted hpred a b c d e ih =>
+      intro pσ pv; exact next (.submitted hpred a b c d e) pσ pv (ih pσ.of_push pv.of_push)
+    | placed hpred a b c d e ih =>
+      intro pσ pv; exact next (.placed hpred a b c d e) pσ pv (ih pσ.of_push pv.of_push)
+    | replay hpred a b ih =>
+      intro pσ pv; exact next (.replay hpred a b) pσ pv (ih pσ.of_push pv.of_push)
+  exact aux hv (.refl σ) (.refl v)
 
 end Leap.ImageTheory
