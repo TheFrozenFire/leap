@@ -9652,7 +9652,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let specialized: &[(&str, Prim<H<C>>)] =
         &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains), ("Lean.SMap.insert", smap_insert), ("Lean.SMap.insert'", smap_insert)];
     for (n, f) in specialized {
-        rt.over_specialized(n, *f);
+        rt.over_specialized(n, *f, Own::Borrow);
     }
     maps::register(rt);
 }
