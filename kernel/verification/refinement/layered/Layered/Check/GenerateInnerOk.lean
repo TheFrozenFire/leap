@@ -1,4 +1,5 @@
 import Layered.Check.GenerateStages
+import Layered.Check.StageObligations
 
 /-!
 # `generate_inner` End to End
@@ -82,7 +83,8 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
           rows1) ∧
       EnvOK ck3.en.t inp2.env synthetic.Context.LIVE (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
-          rows1) ∧ ck3.en.s.generation = s.generation := by
+          rows1) ∧ ck3.en.s.generation = s.generation ∧ ck3.en.s.native = ck2.en.s.native ∧
+      ck3.en.s.verdict_known = ck2.en.s.verdict_known := by
   have hk2 : ck2.en.known = kn2 := Result.ok_injective ((checker_continuing_fields hc2).2.2.2.symm.trans hkn)
   obtain ⟨G2, Δ2', hinv2, ho2, hloc2, ht2, hev2, hctx2, hm2, hpar2, huns2, hpart2⟩ :
       ∃ G2 Δ2', Inv (engineWorld ck2.en) G2 Δ2' ck2.en ∧ OuterOK rows1 ck2.en ∧ ck2.en.locals = ck1.en.locals ∧
@@ -124,7 +126,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
     hpar2, huns2, hpart2, hxN3, hxL3, ⟨added, by rw [hadd, hloc2]⟩,
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev2], by rw [hc, hctx2], hcert⟩,
     by rw [hinp2], hn2, hm2', hk2', hi2', hsub2, hE2, hEL2,
-    hq3.generation.trans (checker_continuing_generation hc2)⟩
+    hq3.generation.trans (checker_continuing_generation hc2), hq3.native, hq3.verdictKnown⟩
 
 #print axioms generate_phase2
 
@@ -163,7 +165,8 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
           RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ4 ck5.en rc params.val.length pqs)) ∧
-      ck5.en.s.generation = s.generation := by
+      ck5.en.s.generation = s.generation ∧ ck5.en.s.native = ck4.en.s.native ∧
+      ck5.en.s.verdict_known = ck4.en.s.verdict_known := by
   have hk4 : ck4.en.known = kn4 := Result.ok_injective ((checker_continuing_fields hc4).2.2.2.symm.trans hkn)
   obtain ⟨G4, Δ4, hinv4, ho4, hloc4, ht4, hev4, hctx4, hm4, hpar4, huns4, hpart4⟩ :
       ∃ G4 Δ4, Inv (engineWorld ck4.en) G4 Δ4 ck4.en ∧ OuterOK rows2 ck4.en ∧ ck4.en.locals = ck3.en.locals ∧
@@ -189,7 +192,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
     have := hq5.xL; rw [ht4] at this; exact this
   refine ⟨G5, Δ4, hq5.inv, hq5.outer, by rw [hq5.env, hev4], by rw [hq5.context, hctx4],
     by rw [hq5.known]; exact hk4, by rw [hq5.«meta»]; exact hm4, hpar4, huns4, hpart4, hxN, hxL,
-    fun hb0 => ?_, hq5.generation.trans (checker_continuing_generation hc4)⟩
+    fun hb0 => ?_, hq5.generation.trans (checker_continuing_generation hc4), hq5.native, hq5.verdictKnown⟩
   rcases hb hb0 with h | h | ⟨h1, c0, rc, hc0, hr, hf⟩
   · left; rw [ht4] at h; exact h
   · exact .inr (.inl h)
@@ -513,27 +516,6 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 
 #print axioms declOut_rowOK
 
-/-- The terms, environment and checks of a stage capture are those of its entry. -/
-theorem PackageCapture.fields {entry : parse.Input} (p : PackageCapture entry) :
-    p.taken.t = entry.t ∧ p.taken.env = entry.env ∧ p.captured.checks = entry.checks := by
-  obtain ⟨shape, -⟩ := input_context_progress p.capture
-  obtain ⟨_, _, _, htk, _⟩ := package_store_fields p.selectStore
-  rw [htk, shape]
-  exact ⟨rfl, rfl, rfl⟩
-
-/-- At a capture from an idle input with a clean cache, the live environment invariant holds at the
-captured context, over any terms. -/
-theorem PackageCapture.envCtx {entry : parse.Input} (p : PackageCapture entry) (cache : CachedContextOK entry)
-    (unpacked : entry.env.name_map.flat = none) (idle : entry.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash entry.views.local = ok 0#usize) :
-    ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
-      EnvOK t' p.taken.env synthetic.Context.LIVE rows' → EnvOK t' p.taken.env p.ctx rows' := by
-  intro t' rows' live
-  obtain ⟨-, he, -⟩ := p.fields
-  rw [he] at live ⊢
-  exact input_context_envOK live cache unpacked idle localLen p.capture
-
 include hF in
 /-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its
 run (`generate_inner_calls`). Each stage checker runs at its captured context and selected store; the
@@ -746,7 +728,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   -- phase 1
   obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hm1, hpar1, huns1, hpart1, hxN1, hxL1, hrl, hlv, hlvC,
     hall, hallC, hgI1, ⟨pqs, hrun, hTP⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1,
-    hE1, hgen1⟩ :=
+    hE1, hgen1, hnat1, hvk1, hxLt1⟩ :=
     generate_phase1 hF hokI hlwI hinstI hEI envCtx1 hK1 hKO1 hW1 hst1 hNat1 htys hctys hfs hi0 hpl hws native1
       hfd hrec hpe1 hdci
   -- phase 2
@@ -758,7 +740,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) := by
     rw [hpe2]; exact hE1
   obtain ⟨G3, Δ3, hinv3, ho3, hev3, hctx3, hk3, hm3, hpar3, huns3, hpart3, hxN3, hxL3, hloc3, hcerts, hinp2,
-    hn2, hmap2, hkeys2, hint2, hsub2, -, hE2, hgen3⟩ :=
+    hn2, hmap2, hkeys2, hint2, hsub2, -, hE2, hgen3, hnat3, hvk3⟩ :=
     generate_phase2 hF hinv1 ho1 hE1L (envCtx2 _ _ hE1L) hsub1
       (by rw [hpe2, hn1, hev1]; exact ArenaExtends.refl _) hK2 hKO2
       (fun hr => let ⟨e, a⟩ := hreuse2 (retained_generation
@@ -783,7 +765,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)) := by
     rw [hpe3]; exact hE2
-  obtain ⟨G5, Δ5, hinv5, ho5, hev5, hctx5, hk5, hm5, hpar5, huns5, hpart5, hxN5, hxL5, hb, hgen5⟩ :=
+  obtain ⟨G5, Δ5, hinv5, ho5, hev5, hctx5, hk5, hm5, hpar5, huns5, hpart5, hxN5, hxL5, hb, hgen5, hnat5, hvk5⟩ :=
     generate_phase3 hF hinv3 ho3 (envCtx3 _ _ hE2L) hsub2 (by rw [hpe3, hn2, hev3]; exact ArenaExtends.refl _)
       hK3 hKO3 (fun hr => let ⟨e, a⟩ := hreuse3 (retained_generation
         (hgen3.trans (package_store_generation p2.selectStore)) hr)

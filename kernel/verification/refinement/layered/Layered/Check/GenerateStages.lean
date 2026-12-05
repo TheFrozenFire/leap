@@ -86,7 +86,8 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
       EnvOK ck1.en.t inp1.env synthetic.Context.LIVE (ds.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
-      ck1.en.s.generation = s.generation := by
+      ck1.en.s.generation = s.generation ∧ ck1.en.s.native = ck.en.s.native ∧
+      ck1.en.s.verdict_known = ck.en.s.verdict_known ∧ ArenaExtends t.u.levels ck1.en.t.u.levels := by
   have hEL := hEI
   replace hEI : EnvOK inp.t inp.env ctx rows := envCtx _ _ hEL
   -- the universe parameters
@@ -169,7 +170,8 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hpar0, huns0,
     hpart0, hxN1, hxL1, hres, hlv, hlvC, hall, fun S hfr hN => ?_, hgI1, ⟨pqs, hrun, hTP⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
     by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2,
-    hq1.generation.trans (checker_with_safety_generation hws)⟩
+    hq1.generation.trans (checker_with_safety_generation hws), hq1.native, hq1.verdictKnown,
+    by have := hq1.xL; rw [htc] at this; exact this⟩
   · -- the input's world, read at the checker over the instantiated universe parameters
     have hEM : EnvOK ({ ck.en with t := inp.t } : nbe.Engine).t ({ ck.en with t := inp.t } : nbe.Engine).env
         ctx rows := by

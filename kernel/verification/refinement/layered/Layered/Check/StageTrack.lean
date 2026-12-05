@@ -226,7 +226,8 @@ text changes its slot, and the synthetic install counter and the name map's flat
 theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U32} (hnt : NameTablesOK ev)
     (h : inductive.fresh_universe ev ps = ok (n, ev')) :
     NameTablesOK ev' ∧ (∀ K ∈ spellingStrings, nameGet ev' (toStr K) = nameGet ev (toStr K)) ∧
-      ev'.synthetic_installs = ev.synthetic_installs ∧ ev'.name_map.flat = ev.name_map.flat := by
+      ev'.synthetic_installs = ev.synthetic_installs ∧ ev'.name_map.flat = ev.name_map.flat ∧
+      ArenaExtends ev.name_keys ev'.name_keys := by
   unfold inductive.fresh_universe at h
   obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
   have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0
@@ -257,7 +258,7 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
   cases o with
   | some n0 =>
     cases Result.ok_injective h
-    exact ⟨hnt, fun _ _ => rfl, rfl, rfl⟩
+    exact ⟨hnt, fun _ _ => rfl, rfl, rfl, ArenaExtends.refl _⟩
   | none =>
     obtain ⟨bytes, hbytes, h⟩ := bind_eq_ok h
     simp only [core.str.Str.as_bytes] at hbytes
@@ -265,7 +266,7 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
     have hpos : 0 < enc.val.length := List.length_pos_iff.mpr hne
     have hstr := (name_loop_plain enc enc ev 0#u32 0#usize 0#usize (n, ev') h rfl (fun x hx => (hb x hx).1)
       hpos).2 (Nat.zero_le _) rfl rfl
-    obtain ⟨hnt', hgets, -, -⟩ := str_name_tables hnt hstr
+    obtain ⟨hnt', hgets, -, hxk⟩ := str_name_tables hnt hstr
     unfold env.Environment.str_name at hstr
     obtain ⟨a, ha, hstr⟩ := bind_eq_ok hstr
     simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at ha
@@ -273,7 +274,7 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
     obtain ⟨-, -, hflat⟩ := intern_name_shape hnt hstr
     have hdisp : ∀ ev0 d, keyDisplay ev0 (.Str 0#u32 enc) = ok (some d) → d = enc :=
       fun _ _ hd => keyDisplay_root_plain hd hne h35 hb
-    refine ⟨hnt', fun K hK => ?_, intern_name_synthetic_installs hstr, hflat⟩
+    refine ⟨hnt', fun K hK => ?_, intern_name_synthetic_installs hstr, hflat, hxk⟩
     rcases hgets (toStr K) with h1 | ⟨d, hd, hq, -⟩
     · exact h1
     · rw [hdisp _ _ hd] at hq
@@ -283,7 +284,7 @@ theorem CacheTracked.fresh_universe {inp : parse.Input} {ev' : env.Environment} 
     (T : CacheTracked inp) (h : inductive.fresh_universe inp.env ps = ok (n, ev')) :
     CacheTracked { inp with env := ev' } := by
   obtain ⟨cap, T⟩ := T
-  obtain ⟨hnt', hsp, hinst, hflat⟩ := fresh_universe_spell T.tables h
+  obtain ⟨hnt', hsp, hinst, hflat, -⟩ := fresh_universe_spell T.tables h
   obtain ⟨hd, hcc⟩ := (fresh_universe_interns h).1
   obtain ⟨rows0, rows, N, hr0, hrw, S⟩ := T.track
   have hrw' : EnvRows ev' rows := hrw.kept ⟨hd, hcc⟩
@@ -568,5 +569,16 @@ theorem generate_inner_track {inp out : parse.Input} {inds : Slice inductive.Ind
   cases hrx : rows' x.name with
   | none => rw [hrx] at hpx; cases hpx
   | some y => exact ⟨y, rfl⟩
+
+theorem CacheTracked.idle {inp : parse.Input} (T : CacheTracked inp) : inp.views.current = none :=
+  T.elim fun _ T => by rw [T.views]; exact T.idle
+
+theorem CacheTracked.localLen {inp : parse.Input} (T : CacheTracked inp) :
+    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize :=
+  T.elim fun _ T => by rw [T.views]; exact T.localLen
+
+theorem CacheTracked.flat {inp : parse.Input} (T : CacheTracked inp) : inp.env.name_map.flat = none :=
+  T.elim fun _ T => T.flat
 
 end Layered.Check
