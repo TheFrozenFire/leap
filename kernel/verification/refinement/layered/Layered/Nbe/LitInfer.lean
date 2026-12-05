@@ -13,10 +13,12 @@ open Aeneas Aeneas.Std Kernel
 
 namespace Layered.Nbe
 
-/-- What a full inference of a term reaching a gated literal needs of the world. -/
+/-- What a full inference of a term reaching a gated literal needs of the world: a string literal is typed
+only under the string schema, which includes a resolved `Nat`. -/
 def InferFullLit (W : World) (g : LitGate) : Form → Prop
   | .infer .full _ e _ => TermHasLit W.node g e →
-      (g.nat = true ∧ ∃ n, W.ReservedSafe W.known.nat n) ∨ (g.str = true ∧ ∃ n, W.Known W.known.string n)
+      (g.nat = true ∧ ∃ n, W.ReservedSafe W.known.nat n) ∨
+        (g.str = true ∧ (∃ n, W.Known W.known.string n) ∧ ∃ m, W.known.nat = some m)
   | _ => True
 
 section
@@ -110,7 +112,9 @@ theorem Derives.inferFullLit {Δ : Ctx} {f : Form} (h : Derives W Δ f) : InferF
         | nat _ h' => rw [h1] at h'; cases h'
         | _ => simp_all
       · cases hs with
-        | stringFullSchema h1' _ _ => exact ⟨_, h1'⟩
+        | stringFullSchema h1' _ hsch =>
+          obtain ⟨-, _, _, _, _, _, _, _, nNat, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hnat, _⟩ := hsch
+          exact ⟨⟨_, h1'⟩, nNat, hnat⟩
     | io => trivial
   case appFullUses h1 _ _ _ _ _ _ _ _ _ ih2 _ _ ih6 _ _ _ _ =>
     intro ht
