@@ -9,7 +9,7 @@ public import KernelModel.BigUint
 public import KernelModel.Std
 public import KernelModel.Collections
 public import KernelModel.HashExternal
-public import KernelModel.StdExtra
+public import KernelModel.FlatCast
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -356,10 +356,10 @@ axiom
     parse.Input.settle_batch.closure → Result ((core.result.Result T0
     (error_ast.Error error.Diagnostic)) × parse.Input.settle_batch.closure)
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::get]:
-    Source: 'src/storage/packed.rs', lines 55:4-59:5 -/
-axiom storage.packed.Pages.get
-  {T : Type _} : storage.packed.Pages T → Std.Usize → Result T
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::get]:
+    Source: 'src/storage/page_cache.rs', lines 51:4-53:5 -/
+axiom storage.page_cache.Pages.get
+  {T : Type _} : storage.page_cache.Pages T → Std.Usize → Result T
 
 /-- [alloc::sync::{alloc::sync::Arc<T>}::get_mut]:
     Source: '/rustc/library/alloc/src/sync.rs', lines 2791:4-2791:53
@@ -374,17 +374,6 @@ axiom alloc.sync.Arc.get_mut
     Source: 'src/storage/packed.rs', lines 126:4-128:5 -/
 axiom storage.packed.HashSlots.as_slice
   : storage.packed.HashSlots → Result (Slice Std.U64)
-
-/-- [leap_kernel::flat::{leap_kernel::flat::Image}::u32s]:
-    Source: 'src/flat.rs', lines 88:4-90:5
-    Visibility: public -/
-axiom flat.Image.u32s : flat.Image → Std.Usize → Result (Slice Std.U32)
-
-/-- [leap_kernel::flat::HINT_TABLE] -/
-def flat.HINT_TABLE : Result Std.Usize := ok 9#usize
-
-/-- [leap_kernel::flat::HINTS] -/
-def flat.HINTS : Result Std.Usize := ok 8#usize
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::capacity]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1444:4-1444:41
@@ -946,31 +935,16 @@ axiom parse.transaction.CHECKPOINTS
   Result (core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8
     Std.U64))
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::trim]:
-    Source: 'src/storage/packed.rs', lines 83:4-109:5 -/
-axiom storage.packed.Pages.trim
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::trim]:
+    Source: 'src/storage/page_cache.rs', lines 80:4-84:5 -/
+axiom storage.page_cache.Pages.trim
   {T : Type _} :
-  storage.packed.Pages T → Std.Usize → Result (storage.packed.Pages T)
+  storage.page_cache.Pages T → Std.Usize → Result (storage.page_cache.Pages T)
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::bytes]:
-    Source: 'src/storage/packed.rs', lines 79:4-81:5 -/
-axiom storage.packed.Pages.bytes
-  {T : Type _} : storage.packed.Pages T → Result Std.Usize
-
-/-- [leap_kernel::flat::NODES]
-    Source: 'src/flat.rs', lines 9:0-9:27
-    Visibility: public -/
-axiom flat.NODES : Result Std.Usize
-
-/-- [leap_kernel::flat::NAMES]
-    Source: 'src/flat.rs', lines 12:0-12:27
-    Visibility: public -/
-axiom flat.NAMES : Result Std.Usize
-
-/-- [leap_kernel::flat::{leap_kernel::flat::Image}::records]:
-    Source: 'src/flat.rs', lines 117:4-119:5
-    Visibility: public -/
-axiom flat.Image.records : flat.Image → Std.Usize → Result Std.Usize
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::bytes]:
+    Source: 'src/storage/page_cache.rs', lines 62:4-64:5 -/
+axiom storage.page_cache.Pages.bytes
+  {T : Type _} : storage.page_cache.Pages T → Result Std.Usize
 
 /-- [leap_kernel::ingest::lines]:
     Source: 'src/ingest.rs', lines 363:0-397:1
@@ -1036,21 +1010,21 @@ axiom storage.producer.Map.iter
   storage.Map K V → Result (alloc.vec.into_iter.IntoIter (K × V))
 
 
-axiom storage.packed.Pages.is_shared
-  {T : Type _} : storage.packed.Pages T → Result Bool
+axiom storage.page_cache.Pages.is_shared
+  {T : Type _} : storage.page_cache.Pages T → Result Bool
 
-axiom storage.packed.Pages.share
-  {T : Type _} : storage.packed.Pages T → Result (storage.packed.Pages T)
+axiom storage.page_cache.Pages.share
+  {T : Type _} : storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::packed::Pages<T>,), leap_kernel::storage::packed::Pages<T>> for for<'_0_1> leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::share<'_0_1, T>}::call_once]:
-    Source: 'src/storage/packed.rs', lines 61:4-63:5 -/
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::page_cache::Pages<T>,), leap_kernel::storage::page_cache::Pages<T>> for for<'_0_1> leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::share<'_0_1, T>}::call_once]:
+    Source: 'src/storage/page_cache.rs', lines 66:4-68:5 -/
 axiom
-  storage.packed.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
+  storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
   {T : Type _} :
-  Unit → storage.packed.Pages T → Result (storage.packed.Pages T)
+  Unit → storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
 
-axiom storage.packed.Pages.renewed
-  {T : Type _} : storage.packed.Pages T → Result (storage.packed.Pages T)
+axiom storage.page_cache.Pages.renewed
+  {T : Type _} : storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
 
 axiom storage.packed.HashSlots.Insts.CoreCloneClone.clone
   : storage.packed.HashSlots → Result storage.packed.HashSlots
@@ -1058,3 +1032,46 @@ axiom storage.packed.HashSlots.Insts.CoreCloneClone.clone
 
 axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
+
+/-- One recorded observation of the backing's bytes and eight-byte start alignment. -/
+axiom flat.observe : flat.Mapped → Result ((Slice Std.U8) × Bool)
+
+def flat.Mapped.Insts.CoreCloneClone.clone (backing : flat.Mapped) : Result flat.Mapped :=
+  ok backing
+
+/-- Stable backing supplies the bytes of the same recorded slice through every clone. -/
+noncomputable def flat.mapped_bytes (backing : flat.Mapped) : Result (Slice Std.U8) := do
+  let (bytes, _) ← flat.observe backing
+  ok bytes
+
+axiom flat.identity : std.path.Path → Result (core.result.Result (Std.U64 × Std.U64) core.io.error.Error)
+
+/-- The ABI emitted by the stamped kernel's build script. -/
+def flat.fingerprint : Result Std.U64 := ok 0xe2346fa2450b3248#u64
+
+axiom flat.invalidDataError : Str → core.io.error.Error
+
+noncomputable def flat.bad (message : Str) : Result core.io.error.Error :=
+  ok (flat.invalidDataError message)
+
+axiom flat.unexpectedEofError : core.io.error.Error
+
+noncomputable def flat.Rejection.into_io : Kernel.flat.Rejection → Result core.io.error.Error
+  | .Eof => ok flat.unexpectedEofError
+  | .Format => flat.bad (toStr "unsupported kernel base format")
+  | .HashOrAbi => flat.bad (toStr "kernel base hash or ABI mismatch")
+  | .Identity => flat.bad (toStr "kernel base export identity mismatch")
+  | .DeclarationCount => flat.bad (toStr "declaration count too large")
+  | .Size => flat.bad (toStr "kernel base size mismatch")
+  | .SectionSize => flat.bad (toStr "section size overflow")
+  | .Directory => flat.bad (toStr "invalid section directory")
+  | .SectionOffset => flat.bad (toStr "section offset overflow")
+  | .SectionBounds => flat.bad (toStr "section exceeds file bounds")
+  | .SectionCount => flat.bad (toStr "section count too large")
+  | .Counts => flat.bad (toStr "inconsistent kernel base counts")
+  | .HintIndex => flat.bad (toStr "inconsistent kernel base hint index")
+  | .TableCapacity => flat.bad (toStr "invalid base table capacity")
+
+noncomputable def bytemuck.cast_slice {A B : Type _} (_ : bytemuck.no_uninit.NoUninit A)
+    (_ : bytemuck.anybitpattern.AnyBitPattern B) (s : Slice A) : Result (Slice B) :=
+  KernelModel.FlatCast.castSection s

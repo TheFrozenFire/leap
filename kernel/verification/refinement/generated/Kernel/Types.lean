@@ -66,43 +66,43 @@ structure core.hash.BuildHasher (Self : Type _) (Self_Hasher : Type _) where
 def core.marker.PhantomData (T : Type _) := Unit
 
 /-- [leap_kernel::storage::MapUndo]
-    Source: 'src/storage.rs', lines 347:0-351:1 -/
+    Source: 'src/storage.rs', lines 357:0-361:1 -/
 structure storage.MapUndo (K : Type _) (V : Type _) where
   len : Std.Usize
   entries : alloc.vec.Vec (K × (Option V) × Bool)
   checkpoints : alloc.vec.Vec (Std.Usize × Std.Usize)
 
 /-- [leap_kernel::storage::Lookup]
-    Source: 'src/storage.rs', lines 331:0-334:1 -/
+    Source: 'src/storage.rs', lines 341:0-344:1 -/
 @[discriminant isize]
 inductive storage.Lookup where
 | MappedHash : storage.packed.HashSlots → storage.Lookup
 | MappedDense : storage.packed.DenseIndex → storage.Lookup
 
 /-- [leap_kernel::storage::Chunk]
-    Source: 'src/storage.rs', lines 41:0-44:1 -/
+    Source: 'src/storage.rs', lines 51:0-54:1 -/
 structure storage.Chunk (T : Type _) where
   start : Std.Usize
   values : alloc.sync.Arc (alloc.vec.Vec T)
 
 /-- [leap_kernel::storage::Flat]
-    Source: 'src/storage.rs', lines 33:0-39:1 -/
+    Source: 'src/storage.rs', lines 43:0-49:1 -/
 structure storage.Flat (T : Type _) where
   prefix_len : Std.Usize
   chunks : alloc.vec.Vec (storage.Chunk T)
   sealed_len : Std.Usize
   tail : alloc.vec.Vec T
-  pages : Option (storage.packed.Pages T)
+  pages : Option (storage.page_cache.Pages T)
 
 /-- [leap_kernel::storage::Base]
-    Source: 'src/storage.rs', lines 26:0-30:1 -/
+    Source: 'src/storage.rs', lines 36:0-40:1 -/
 structure storage.Base (T : Type _) where
   values : alloc.vec.Vec T
   len : Std.Usize
   flat : Option (storage.Flat T)
 
 /-- [leap_kernel::storage::FlatMap]
-    Source: 'src/storage.rs', lines 335:0-338:1 -/
+    Source: 'src/storage.rs', lines 345:0-348:1 -/
 structure storage.FlatMap (K : Type _) (V : Type _) where
   entries : storage.Base (K × V)
   lookup : storage.Lookup
@@ -115,7 +115,7 @@ structure storage.FlatMap (K : Type _) (V : Type _) where
 def rustc_hash.FxBuildHasher := Unit
 
 /-- [leap_kernel::storage::Map]
-    Source: 'src/storage.rs', lines 339:0-345:1 -/
+    Source: 'src/storage.rs', lines 349:0-355:1 -/
 structure storage.Map (K : Type _) (V : Type _) where
   flat : Option (alloc.sync.Arc (storage.FlatMap K V))
   «local» : std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher
@@ -126,7 +126,7 @@ structure storage.Map (K : Type _) (V : Type _) where
   undo : Option (storage.MapUndo K V)
 
 /-- [leap_kernel::storage::VacantEntry]
-    Source: 'src/storage.rs', lines 427:0-430:1 -/
+    Source: 'src/storage.rs', lines 437:0-440:1 -/
 @[discriminant isize]
 inductive storage.VacantEntry (K : Type _) (V : Type _) where
 | Local :
@@ -176,6 +176,21 @@ structure term.Universes where
 structure verified_cache.Cache where
   data : std.collections.hash.map.HashMap Std.U128 Std.U32
     rustc_hash.FxBuildHasher alloc.alloc.Global
+
+/-- [leap_kernel::flat::Data]
+    Source: 'src/flat.rs', lines 40:0-46:1 -/
+@[discriminant isize]
+inductive flat.Data where
+| U32 : alloc.sync.Arc (alloc.vec.Vec Std.U32) → flat.Data
+| U64 : alloc.sync.Arc (alloc.vec.Vec Std.U64) → flat.Data
+| Bytes : alloc.sync.Arc (alloc.vec.Vec Std.U8) → flat.Data
+| Loaded : flat.Mapped → core.ops.range.Range Std.Usize → flat.Data
+
+/-- [leap_kernel::flat::Image]
+    Source: 'src/flat.rs', lines 75:0-78:1 -/
+structure flat.Image where
+  count : Std.Usize
+  sections : alloc.vec.Vec flat.Data
 
 /-- [leap_kernel::hint_index::HintIndex]
     Source: 'src/hint_index.rs', lines 54:0-58:1 -/
@@ -918,13 +933,13 @@ structure parse.IndexMap where
   undo : Option parse.IndexUndo
 
 /-- [leap_kernel::storage::packed::OwnerUndo]
-    Source: 'src/storage/packed.rs', lines 271:0-274:1 -/
+    Source: 'src/storage/packed.rs', lines 73:0-76:1 -/
 structure storage.packed.OwnerUndo where
   entries : alloc.vec.Vec (Std.U32 × (Option (Std.U32 × Std.U32)))
   checkpoints : alloc.vec.Vec (Std.Usize × Std.Usize)
 
 /-- [leap_kernel::storage::packed::OwnerMap]
-    Source: 'src/storage/packed.rs', lines 279:0-284:1 -/
+    Source: 'src/storage/packed.rs', lines 81:0-86:1 -/
 structure storage.packed.OwnerMap where
   base : Option (alloc.sync.Arc storage.packed.MappedOwnerBase)
   «local» : std.collections.hash.map.HashMap Std.U32 (Std.U32 × Std.U32)
@@ -1147,7 +1162,7 @@ structure core.ops.range.RangeBounds (Self : Type _) (T : Type _) where
   end_bound : Self → Result (core.ops.range.Bound T)
 
 /-- Trait declaration: [leap_kernel::storage::StableHash]
-    Source: 'src/storage.rs', lines 257:0-262:1 -/
+    Source: 'src/storage.rs', lines 267:0-272:1 -/
 structure storage.StableHash (Self : Type _) where
   stable_hash : Self → Result Std.U32
   dense_id : Self → Result (Option Std.Usize)
@@ -1158,12 +1173,12 @@ structure storage.StableHash (Self : Type _) where
 def parse.keep_earliest.closure := Std.Usize
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}]
-    Source: 'src/storage.rs', lines 599:46-599:61 -/
+    Source: 'src/storage.rs', lines 609:46-609:61 -/
 @[reducible]
 def storage.Map.insert.closure (K : Type _) (V : Type _) := K
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{closure}]
-    Source: 'src/storage.rs', lines 157:45-157:61 -/
+    Source: 'src/storage.rs', lines 167:45-167:61 -/
 @[reducible]
 def storage.Base.get_packed.closure (T : Type _) := Std.Usize
 
@@ -1331,6 +1346,42 @@ def hint_index.HintIndex.candidates.closure_1 := Slice Std.U32
     Source: 'src/hint_index.rs', lines 73:22-76:13 -/
 @[reducible]
 def hint_index.HintIndex.candidates.closure := hint_index.HintIndex
+
+/-- Trait declaration: [bytemuck::zeroable::Zeroable]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 25:0-25:32
+    Name pattern: [bytemuck::zeroable::Zeroable]
+    Visibility: public -/
+@[rust_trait "bytemuck::zeroable::Zeroable"]
+structure bytemuck.zeroable.Zeroable (Self : Type _) where
+
+/-- Trait declaration: [bytemuck::pod::Pod]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 37:0-37:47
+    Name pattern: [bytemuck::pod::Pod]
+    Visibility: public -/
+@[rust_trait "bytemuck::pod::Pod"
+  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
+structure bytemuck.pod.Pod (Self : Type _) where
+  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
+  coremarkerCopyInst : core.marker.Copy Self
+
+/-- Trait declaration: [bytemuck::no_uninit::NoUninit]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/no_uninit.rs', lines 70:0-70:49
+    Name pattern: [bytemuck::no_uninit::NoUninit]
+    Visibility: public -/
+@[rust_trait "bytemuck::no_uninit::NoUninit"
+  (parentClauses := ["coremarkerCopyInst"])]
+structure bytemuck.no_uninit.NoUninit (Self : Type _) where
+  coremarkerCopyInst : core.marker.Copy Self
+
+/-- Trait declaration: [bytemuck::anybitpattern::AnyBitPattern]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/anybitpattern.rs', lines 51:0-52:35
+    Name pattern: [bytemuck::anybitpattern::AnyBitPattern]
+    Visibility: public -/
+@[rust_trait "bytemuck::anybitpattern::AnyBitPattern"
+  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
+structure bytemuck.anybitpattern.AnyBitPattern (Self : Type _) where
+  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
+  coremarkerCopyInst : core.marker.Copy Self
 
 /-- [leap_kernel::hint_index::key::{closure}]
     Source: 'src/hint_index.rs', lines 20:16-20:49 -/
@@ -2299,7 +2350,7 @@ def parse.Input.settle_batch.closure_1 := Unit
 def std.sync.mpsc.RecvError := Unit
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::owner::{closure}]
-    Source: 'src/storage/packed.rs', lines 319:36-319:46 -/
+    Source: 'src/storage/packed.rs', lines 121:36-121:46 -/
 @[reducible]
 def storage.packed.OwnerMap.owner.closure := Unit
 
@@ -2309,7 +2360,7 @@ def storage.packed.OwnerMap.owner.closure := Unit
 def parse.views.ModuleViews.includes.closure := Std.U32
 
 /-- [leap_kernel::storage::Entry]
-    Source: 'src/storage.rs', lines 423:0-426:1 -/
+    Source: 'src/storage.rs', lines 433:0-436:1 -/
 @[discriminant isize]
 inductive storage.Entry (K : Type _) (V : Type _) where
 | Occupied : V → storage.Entry K V
@@ -2459,7 +2510,7 @@ structure parse.DeclarationIdentity where
   row : Std.U32
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::declaration_row::{closure}]
-    Source: 'src/storage/packed.rs', lines 324:41-324:93 -/
+    Source: 'src/storage/packed.rs', lines 126:41-126:93 -/
 @[reducible]
 def storage.packed.OwnerMap.declaration_row.closure := Unit
 
@@ -3364,7 +3415,7 @@ def parse.views.ModuleViews.add_module.closure := Unit
 def parse.Input.flush.closure_1 := parse.Input
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{closure}]
-    Source: 'src/storage/packed.rs', lines 350:48-353:9 -/
+    Source: 'src/storage/packed.rs', lines 152:48-155:9 -/
 @[reducible]
 def storage.packed.OwnerMap.begin.closure := Unit
 
@@ -3394,11 +3445,11 @@ def declaration.Input.root_declaration.closure := parse.Input
 def declaration.Input.declare.closure := env.Environment
 
 /-- Trait declaration: [leap_kernel::storage::PageCache]
-    Source: 'src/storage.rs', lines 376:0-380:1 -/
+    Source: 'src/storage.rs', lines 386:0-390:1 -/
 structure storage.PageCache (Self : Type _) (Self_Record : Type _) where
-  pages : Self → Result (Option (storage.packed.Pages Self_Record))
-  pages_mut : Self → Result ((Option (storage.packed.Pages Self_Record)) ×
-    (Option (storage.packed.Pages Self_Record) → Self))
+  pages : Self → Result (Option (storage.page_cache.Pages Self_Record))
+  pages_mut : Self → Result ((Option (storage.page_cache.Pages Self_Record)) ×
+    (Option (storage.page_cache.Pages Self_Record) → Self))
 
 /-- [leap_kernel::parse::pages::Budget]
     Source: 'src/parse/pages.rs', lines 15:0-19:1 -/
@@ -3408,18 +3459,64 @@ structure parse.pages.Budget where
   keep : Option Std.Usize
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::share::{closure}]
-    Source: 'src/storage.rs', lines 106:47-106:106 -/
+    Source: 'src/storage.rs', lines 116:47-116:106 -/
 @[reducible]
 def storage.Base.share.closure (T : Type _) := Unit
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::seal::{closure}]
-    Source: 'src/storage.rs', lines 74:48-80:9 -/
+    Source: 'src/storage.rs', lines 84:48-90:9 -/
 @[reducible]
 def storage.Base.seal.closure (T : Type _) := Unit
 
 /-- [leap_kernel::error::{leap_kernel::error::Storage}::show::{closure}]
     Source: 'src/error.rs', lines 437:18-437:45 -/
 def error.Storage.show.closure := error.Storage × Std.Usize
+
+/-- [leap_kernel::flat::Layout]
+    Source: 'src/flat.rs', lines 98:0-102:1 -/
+structure flat.Layout where
+  count : Std.Usize
+  starts : Array Std.Usize 17#usize
+  ends : Array Std.Usize 17#usize
+
+/-- [leap_kernel::flat::Rejection]
+    Source: 'src/flat.rs', lines 106:0-122:1 -/
+@[discriminant isize]
+inductive flat.Rejection where
+| Eof : flat.Rejection
+| Format : flat.Rejection
+| HashOrAbi : flat.Rejection
+| Identity : flat.Rejection
+| DeclarationCount : flat.Rejection
+| Size : flat.Rejection
+| SectionSize : flat.Rejection
+| Directory : flat.Rejection
+| SectionOffset : flat.Rejection
+| SectionBounds : flat.Rejection
+| SectionCount : flat.Rejection
+| Counts : flat.Rejection
+| HintIndex : flat.Rejection
+| TableCapacity : flat.Rejection
+
+/-- [leap_kernel::flat::read_directory::{closure#1}]
+    Source: 'src/flat.rs', lines 213:47-213:74 -/
+@[reducible]
+def flat.read_directory.closure_1 := Unit
+
+/-- [leap_kernel::flat::read_directory::{closure}]
+    Source: 'src/flat.rs', lines 190:62-190:93 -/
+@[reducible]
+def flat.read_directory.closure := Unit
+
+/-- [leap_kernel::flat::{leap_kernel::flat::Image}::from_mapped::{closure#1}]
+    Source: 'src/flat.rs', lines 315:34-315:77 -/
+@[reducible]
+def flat.Image.from_mapped.closure_1 := flat.Mapped
+
+/-- [leap_kernel::flat::{leap_kernel::flat::Image}::from_mapped::{closure}]
+    Source: 'src/flat.rs', lines 314:68-314:93 -/
+@[reducible]
+def flat.Image.from_mapped.closure := Unit
 
 /-- [leap_kernel::hint_index::build::{closure}]
     Source: 'src/hint_index.rs', lines 36:33-36:99 -/
@@ -3689,7 +3786,7 @@ inductive parse.Constant where
 | Theorem : parse.Constant
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}]
-    Source: 'src/storage.rs', lines 528:43-531:13 -/
+    Source: 'src/storage.rs', lines 538:43-541:13 -/
 @[reducible]
 def storage.Map.capacity.closure (K : Type _) (V : Type _) := Unit
 
@@ -3758,8 +3855,14 @@ def parse.Input.read_inner.closure.closure_1 (T0 : Type _) := Std.U64
 @[reducible]
 def parse.Input.read_inner.closure.closure (T0 : Type _) := Std.Usize
 
+/-- Trait declaration: [leap_kernel::storage::Decoder]
+    Source: 'src/storage.rs', lines 29:0-34:1 -/
+structure storage.Decoder (Self : Type _) (T : Type _) where
+  decode : flat.Image → Std.Usize → Result T
+  decoded_bytes : Slice T → Result Std.Usize
+
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}]
-    Source: 'src/storage.rs', lines 478:88-478:109 -/
+    Source: 'src/storage.rs', lines 488:88-488:109 -/
 @[reducible]
 def storage.Map.shared_page_bytes.closure (K : Type _) (V : Type _) := Unit
 

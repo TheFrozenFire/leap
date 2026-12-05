@@ -81,9 +81,19 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::snapshot::create
     leap_kernel::snapshot::write
     leap_kernel::snapshot::load
-    leap_kernel::flat
+    leap_kernel::flat::Mapped
+    "leap_kernel::flat::{core::clone::Clone<leap_kernel::flat::Mapped>}::_"
+    leap_kernel::flat::observe
+    leap_kernel::flat::mapped_bytes
+    leap_kernel::flat::bad
+    leap_kernel::flat::identity
+    leap_kernel::flat::fingerprint
+    leap_kernel::flat::_::into_io
+    leap_kernel::flat::writer
+    leap_kernel::flat::_::load
     leap_kernel::storage::producer
     leap_kernel::storage::packed
+    leap_kernel::storage::page_cache
   )
 elif [[ "$mode" == "run3" ]]; then
   opaque=(
@@ -101,6 +111,7 @@ elif [[ "$mode" == "run3" ]]; then
     leap_kernel::flat
     leap_kernel::storage::producer
     leap_kernel::storage::packed
+    leap_kernel::storage::page_cache
     leap_kernel::parse::_::ensure_quiescent
     leap_kernel::parse::transaction::_::owns_checkpoint
   )

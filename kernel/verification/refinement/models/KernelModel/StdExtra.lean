@@ -854,3 +854,17 @@ def alloc.vec.Vec.Insts.CoreCloneClone.clone_from {T A : Type _}
     (dst src : alloc.vec.Vec T) : Result (alloc.vec.Vec T) := do
   let ys ← StdModel.cloneIntoList inst dst.val src.val
   ok (.from ys.val (by rw [ys.property]; exact src.property))
+
+def Slice.Insts.CoreCmpPartialEqArray.eq {T U : Type _} {N : Usize} (eq : core.cmp.PartialEq T U)
+    (s : Slice T) (a : Array U N) : Result Bool :=
+  StdModel.sliceEq eq s (Array.to_slice a)
+
+def Slice.Insts.CoreCmpPartialEqArray.ne {T U : Type _} {N : Usize} (eq : core.cmp.PartialEq T U)
+    (s : Slice T) (a : Array U N) : Result Bool :=
+  Shared0Slice.Insts.CoreCmpPartialEqArray.ne eq s a
+
+def core.ops.range.Range.Insts.CoreCloneClone.clone {Idx : Type _} (clone : core.clone.Clone Idx)
+    (r : core.ops.range.Range Idx) : Result (core.ops.range.Range Idx) := do
+  let start ← clone.clone r.start
+  let stop ← clone.clone r.end
+  ok ⟨start, stop⟩
