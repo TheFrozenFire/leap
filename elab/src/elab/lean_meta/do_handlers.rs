@@ -266,8 +266,7 @@ fn decode_reader<C: Core>(rt: &mut Rt<MetaHost<C>>, reader: Ref) -> RuntimeResul
     let m = reader_expr(rt, mi.field(0))?;
     let u: Level = handles::to_level(&mut rt.host, mi.field(1))?;
     let v: Level = handles::to_level(&mut rt.host, mi.field(2))?;
-    let muts = boundary::objs(reader.field(1).raw()).iter().map(|&mv| {
-        let mv = unsafe { Ref::from_raw(mv) };
+    let muts = reader.field(1).downcast::<lean_rt::view::Array<lean_rt::obj::Any>>().map_err(Trap)?.iter().map(|mv| {
         let ident = syntax::of_lean(&mut rt.host, mv.field(0))?;
         let name = ident.ident_name().ok_or_else(|| Trap("do mutable binding is missing its identifier".into()))?;
         let base_id = mv.field(1);
