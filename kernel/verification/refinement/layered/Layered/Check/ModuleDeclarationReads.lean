@@ -5,6 +5,7 @@ import Layered.Check.ModuleDirectory
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.EndStatement.ModuleWire
 
 namespace Layered.Check.ModuleCodec
 
@@ -80,6 +81,95 @@ private theorem group_eq_single {g : parse.artifact.decls.Group}
     g = .Single := by
   have agrees := Result.ok_injective h
   cases g <;> simp [parse.artifact.decls.Group.read_discriminant] at agrees ⊢
+
+/-- The two flags, level-parameter vector and type reference at the start of
+each accepted declaration payload. -/
+def readPayloadHeader : Leap.EndStatement.ModuleWire.Field (Bool × Bool × List WireRow × WireRow) := do
+  pure (← readFlag, ← readFlag, ← readVec 8 readRow, ← readRow)
+
+set_option maxHeartbeats 600000 in
+theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
+    {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
+    {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl}
+    (call : block.declaration input reader group index = ok (.Ok row, tail)) :
+    ∃ (unsafeFlag partialFlag : Bool) (params : alloc.vec.Vec U32)
+      (operands : List (parse.artifact.wire.Row × U32)) (typeRef : parse.artifact.wire.Row)
+      (kindStart kindBody : parse.artifact.wire.Reader) (kindTag : U8) (allowOwnBlock : Bool) (ty : U32),
+      reads readPayloadHeader (remainingBytes reader)
+        (unsafeFlag, partialFlag, operands.map (wireRow ∘ Prod.fst), wireRow typeRef)
+        (remainingBytes kindStart) ∧
+      kindStart.byte = ok (.Ok kindTag, kindBody) ∧
+      (∀ op ∈ operands, PayloadNameAt block false op.1 op.2) ∧
+      params.val = operands.map Prod.snd ∧
+      block.term input typeRef allowOwnBlock = ok (.Ok ty) := by
+  unfold parse.artifact.decls.BlockReader.declaration at call
+  obtain ⟨⟨flag, afterUnsafe⟩, unsafeAt, call⟩ := bind_eq_ok call
+  cases flag with
+  | Err err => cases Result.ok_injective call
+  | Ok unsafeFlag =>
+    unpack_replay call
+    obtain ⟨⟨flag, afterPartial⟩, partialAt, call⟩ := bind_eq_ok call
+    cases flag with
+    | Err err => cases Result.ok_injective call
+    | Ok partialFlag =>
+      unpack_replay call
+      obtain ⟨safety, safetyAt, call⟩ := bind_eq_ok call
+      cases safety with
+      | inr stopped =>
+        cases Result.ok_injective call
+        reject_replay safetyAt
+      | inl namesStart =>
+        have same : namesStart = afterPartial := by
+          split at safetyAt
+          · split at safetyAt
+            · obtain ⟨_, _, safetyAt⟩ := bind_eq_ok safetyAt
+              cases Result.ok_injective safetyAt
+            · cases Result.ok_injective safetyAt
+              rfl
+          · cases Result.ok_injective safetyAt
+            rfl
+        subst namesStart
+        unpack_replay call
+        obtain ⟨⟨params, afterParams⟩, paramsAt, call⟩ := bind_eq_ok call
+        cases params with
+        | Err err => cases Result.ok_injective call
+        | Ok params =>
+          unpack_replay call
+          obtain ⟨arity, _, call⟩ := bind_eq_ok call
+          split at call
+          · reject_replay call
+          · obtain ⟨dup, _, call⟩ := bind_eq_ok call
+            split at call
+            · reject_replay call
+            · obtain ⟨⟨typeRef, kindStart⟩, typeAt, call⟩ := bind_eq_ok call
+              cases typeRef with
+              | Err err => cases Result.ok_injective call
+              | Ok typeRef =>
+                unpack_replay call
+                obtain ⟨⟨kindTag, kindBody⟩, kindAt, call⟩ := bind_eq_ok call
+                cases kindTag with
+                | Err err => cases Result.ok_injective call
+                | Ok kindTag =>
+                  unpack_replay call
+                  obtain ⟨generated, _, call⟩ := bind_eq_ok call
+                  split at call
+                  · reject_replay call
+                  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+                    obtain ⟨_, _, call⟩ := bind_eq_ok call
+                    obtain ⟨allowOwnBlock, _, call⟩ := bind_eq_ok call
+                    obtain ⟨ty, tyAt, call⟩ := bind_eq_ok call
+                    cases ty with
+                    | Err err => cases Result.ok_injective call
+                    | Ok ty =>
+                      obtain ⟨operands, paramsWire, paramReads, handles⟩ := read_payload_names paramsAt
+                      have unsafeWire := reader_flag_fields unsafeAt
+                      have partialWire := reader_flag_fields partialAt
+                      have typeWire := readRow_of_raw (reader_row_fields typeAt)
+                      simp only [reads] at unsafeWire partialWire paramsWire typeWire
+                      refine ⟨unsafeFlag, partialFlag, params, operands, typeRef, kindStart, kindBody,
+                        kindTag, allowOwnBlock, ty, ?_, kindAt, paramReads, handles, tyAt⟩
+                      simp [reads, readPayloadHeader, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
+                        unsafeWire, partialWire, paramsWire, typeWire]
 
 set_option maxHeartbeats 600000 in
 -- The extracted declaration reader puts its early returns in nested result sums.
