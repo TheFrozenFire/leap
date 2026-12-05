@@ -64,36 +64,14 @@ abbrev inputNewSrcLevels : Nat → Option level_ast.Univ :=
 
 /-- Reusable abbreviation for the `Prop`-projection motive obligation carried by `WorldAgreesC`. -/
 def PropProjMotiveOK (L : LogicalWorld) : Prop :=
-  ∀ {ι : IndSig} (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
-    (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
-    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-    (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
-    (L.E.get η).block.level = .zero →
-    (∀ c' : Fin (ι.nctors sSort), c' = c) →
-    match fieldIdx with
-    | .inl f =>
-      (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-        (((L.E.get η).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-        Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs) sSort c hi ls
-          ((((L.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-      L.E[(L.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-        Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs) sSort c hi ls Subst.id (.inl f) :
-        .sort ((((L.E.get η).block.ctors sSort c).ordinary f).level{ls})
-    | .inr r =>
-      (∀ (j : Fin (ι.ctors sSort c).nfields),
-        (Metalean.Checker.Value.recFieldBaseType L.E η sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-        Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs) sSort c hi ls
-          ((((L.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-      ∃ u_r : Level ℓ,
-        L.E[(L.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-          Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs) sSort c hi ls Subst.id (.inr r) :
-          .sort u_r
+  ∀ {ι : IndSig} (η : Head L.ζ (.inductive ι)) (dec : IndBlockDecor L.E η),
+    L.B.indDecor η = some dec → Leap.SessionTheory.PropProjMotiveOKForDecor L.E L.pre η dec
 
 /-- `PUnit` has universe level `Level.param 0 ≠ .zero`, so `PropProjMotiveOK (initLogicalWorld srcLevels)`
 holds vacuously for every initial source-level arena `srcLevels`. -/
 theorem propProjMotiveOK_init (srcLevels : Nat → Option level_ast.Univ) :
     PropProjMotiveOK (initLogicalWorld srcLevels) := by
-  intro ι η sSort c hi ℓ ls fieldIdx hlv0 _
+  intro ι η dec _ sSort c hi ℓ ls g hlv0 _
   cases η with
   | here =>
     exfalso
@@ -686,7 +664,10 @@ theorem quot_decl_step_member_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC
       · exact .inl hOld
       · exact .inr hNew)
     hResolveSafe hResolvesFoot hSpellings hKnown hNodesAgree hNodesAgreeInv
-    hCtorKind hSrcLevels hLevels ?_ ?_ hL₀.propProjMotiveOK
+    hCtorKind hSrcLevels hLevels ?_ ?_ (fun ηi dec₁ hd => by
+      obtain ⟨dec₀, hd₀, rfl⟩ := hdecInj ηi dec₁ hd
+      rw [Leap.SessionTheory.indBlockDecor_map_refl]
+      exact hL₀.propProjMotiveOK ηi dec₀ hd₀)
   · exact reservedBuiltins_lift_step (L₁ := L₁) hL₀ .refl hext
       (fun n d hg hd hs => let h := hReservedStep.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
       (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)

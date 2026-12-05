@@ -388,32 +388,10 @@ end MapHeadWorld
 
 section PropProjStable
 
-/-- Single-head `Prop`-projection motive obligation in `E` at head `η`. -/
+/-- Single-head `Prop`-projection motive obligation in `E` at head `η`, at every decoration of it. -/
 def PropProjMotiveOKForHead {ζ : Sigs} (E : Env ζ) (pre : punitEnv.as ⟶ E.as)
     {ι : IndSig} (η : Head ζ (.inductive ι)) : Prop :=
-  ∀ (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
-    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-    (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
-    (E.get η).block.level = .zero →
-    (∀ c' : Fin (ι.nctors sSort), c' = c) →
-    match fieldIdx with
-    | .inl f =>
-      (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-        (((E.get η).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-        GenericProjOK E η (Head.here.map pre.sigs) sSort c hi ls
-          ((((E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-      E[(E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-        canonicalProjMotive E η (Head.here.map pre.sigs) sSort c hi ls Subst.id (.inl f) :
-        .sort ((((E.get η).block.ctors sSort c).ordinary f).level{ls})
-    | .inr r =>
-      (∀ (j : Fin (ι.ctors sSort c).nfields),
-        (recFieldBaseType E η sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-        GenericProjOK E η (Head.here.map pre.sigs) sSort c hi ls
-          ((((E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-      ∃ u_r : Level ℓ,
-        E[(E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-          canonicalProjMotive E η (Head.here.map pre.sigs) sSort c hi ls Subst.id (.inr r) :
-          .sort u_r
+  ∀ dec : IndBlockDecor E η, Leap.SessionTheory.PropProjMotiveOKForDecor E pre η dec
 
 /-- Map-stable single-head `Prop`-projection motive obligation: holds for every `EnvWF` target
 `E₁` receiving an `EnvMap` preserving the private `punitEnv` head. -/
@@ -430,11 +408,11 @@ def PropProjMotiveOKStable {ζ : Sigs} (E : Env ζ) (pre : punitEnv.as ⟶ E.as)
 
 theorem PropProjMotiveOKStable.to_propProjMotiveOK {L : LogicalWorld}
     (h : PropProjMotiveOKStable L.E L.pre) : PropProjMotiveOK L := by
-  intro ι η sSort c hi ℓ ls fieldIdx hlv huniq
-  exact h η L.hE L.pre HeadRen.id EnvMap.id rfl sSort c hi ls fieldIdx hlv huniq
+  intro ι η dec _
+  exact h η L.hE L.pre HeadRen.id EnvMap.id rfl dec
 
 theorem propProjMotiveOKStable_punit : PropProjMotiveOKStable punitEnv .refl := by
-  intro ι η ζ₁ E₁ _ pre₁ r hM _ sSort c hi ℓ ls fieldIdx hlv _
+  intro ι η ζ₁ E₁ _ pre₁ r hM _ dec sSort c hi ℓ ls g hlv _
   cases η with
   | here =>
     exfalso
@@ -510,7 +488,7 @@ theorem propProjMotiveOKMapStable_here_mapHead {ζ' ζ : Sigs} {ι₀ : IndSig}
 theorem propProjMotiveOKMapStable_of_level_ne_zero {ζ : Sigs} {ι₀ : IndSig} {E : Env ζ}
     {pre : punitEnv.as ⟶ E.as} (I : Inductive ζ ι₀) (hne : I.level ≠ .zero) :
     PropProjMotiveOKMapStable (E.snoc (.inductive I)) pre.step .here := by
-  intro ζ₁ E₁ _ pre₁ r hM _ sSort c hi ℓ ls fieldIdx hlv _
+  intro ζ₁ E₁ _ pre₁ r hM _ dec sSort c hi ℓ ls g hlv _
   exfalso
   have hblk := hM.get_block .here
   have hlvEq : (E₁.get (r.apply .here)).block.level = I.level := by
@@ -524,7 +502,7 @@ theorem propProjMotiveOKMapStable_of_not_single_unindexed {ζ : Sigs} {ι₀ : I
     (hNo : ∀ (sSort : Fin ι₀.nsorts) (c : Fin (ι₀.nctors sSort)),
       IsEmpty (Fin (ι₀.nindices sSort)) → (∀ c' : Fin (ι₀.nctors sSort), c' = c) → False) :
     PropProjMotiveOKMapStable (E.snoc (.inductive I)) pre.step .here := by
-  intro _ _ _ _ _ _ _ sSort c hi _ _ _ _ huniq
+  intro _ _ _ _ _ _ _ _ sSort c hi _ _ _ _ huniq
   exact (hNo sSort c hi huniq).elim
 
 end PropProjStable
