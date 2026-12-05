@@ -4,6 +4,7 @@ public import ModuleTheory.ReadingTransport
 public import ModuleTheory.Placement
 public import ModuleTheory.FieldTransport
 public import ModuleTheory.RowClauses
+public import ModuleTheory.Coupling
 public import SessionTheory.Rows
 
 /-!
@@ -574,11 +575,13 @@ decorations follow the head map. -/
 structure SitesPlaced (r : HeadRen L₁.ζ L₂.ζ) (f₁ : RowReadSite Nat → RowFieldWorld L₁)
     (f₂ : RowReadSite Nat → RowFieldWorld L₂) (a b : Cells Nat) (ρ : Reloc) (d : RowView Nat) :
     Prop where
-  srcCells : ∀ site, (f₁ site).nodes = a.node ∧ (f₁ site).levels = a.level
-  tgtCells : ∀ site, (f₂ site).nodes = b.node ∧ (f₂ site).levels = b.level
-  trees : ∀ site, ∀ root ∈ RowView.termRoots d, TreePlaced a b ρ root ∧
+  srcCells : ∀ site, RowReadSite.InRow d site → (f₁ site).nodes = a.node ∧ (f₁ site).levels = a.level
+  tgtCells : ∀ site, RowReadSite.InRow d site →
+    (f₂ (RowReadSite.reloc ρ site)).nodes = b.node ∧ (f₂ (RowReadSite.reloc ρ site)).levels = b.level
+  trees : ∀ site, RowReadSite.InRow d site → ∀ root ∈ RowView.termRoots d, TreePlaced a b ρ root ∧
     TreeBindingsPlaced a ρ root (f₁ site).table (f₂ (RowReadSite.reloc ρ site)).table r
-  operands : ∀ site, ∀ n ∈ RowView.kindDecls d, ∀ p rc, (f₁ site).table.resolve n = some p →
+  operands : ∀ site, RowReadSite.InRow d site → ∀ n ∈ RowView.kindDecls d, ∀ p rc,
+    (f₁ site).table.resolve n = some p →
     L₁.B.coord p = some rc →
     ∃ p', (f₂ (RowReadSite.reloc ρ site)).table.resolve (ρ.decl n) = some p' ∧
       L₂.B.coord p' = some (roleCoordMapHead r rc)
@@ -594,18 +597,18 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
   rw [row.eq] at hm ⊢
   obtain ⟨rc, hnd, ty₀, u, hco, htyD, htyP, htyTy, hden, hdef, hind, hctor, hrec, hquot⟩ := reads
   have hlen : d.params.length = (d.params.map ρ.name).length := (List.length_map _).symm
-  obtain ⟨sigPlaced, sigBindings⟩ := sites.trees .signature d.ty (List.mem_cons_self ..)
+  obtain ⟨sigPlaced, sigBindings⟩ := sites.trees .signature trivial d.ty (List.mem_cons_self ..)
   have sigRead := reads_placed hE (MapsToHeadRen.all_right .all r) sigPlaced sigBindings hm
-    (by rw [(sites.srcCells .signature).1, (sites.srcCells .signature).2] at htyD; exact htyD) .root
+    (by rw [(sites.srcCells .signature trivial).1, (sites.srcCells .signature trivial).2] at htyD; exact htyD) .root
   dsimp only [localTeleMapHead] at sigRead
   rw [arityTele_nil] at sigRead
   refine ⟨roleCoordMapHead r rc, hm, arityExpr hlen (ty₀.mapHead r), arityLevel hlen u,
     atRow rc hco, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [(sites.tgtCells .signature).1, (sites.tgtCells .signature).2]
+  · rw [(show (f₂ .signature).nodes = b.node from (sites.tgtCells .signature trivial).1), (show (f₂ .signature).levels = b.level from (sites.tgtCells .signature trivial).2)]
     exact sigRead
-  · rw [(sites.tgtCells .signature).1]
+  · rw [(show (f₂ .signature).nodes = b.node from (sites.tgtCells .signature trivial).1)]
     apply projTeleOK_arity
-    rw [(sites.srcCells .signature).1] at htyP
+    rw [(sites.srcCells .signature trivial).1] at htyP
     exact projTeleOK_placed hE sigPlaced sigBindings htyP .root
   · exact typed_arity hlen (by simpa [Expr.mapHead] using defeq_mapHead hE htyTy)
   · intro ℓ ls hlen'
@@ -618,17 +621,18 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
     obtain ⟨v, rfl, hk₀⟩ := reloc_definition hk
     obtain ⟨v₀, hvD, hvP, hvTy, hunf⟩ := hdef v hints hk₀ hu hp
     have hvRoot : v ∈ RowView.termRoots d := by simp [RowView.termRoots, hk₀]
-    obtain ⟨valPlaced, valBindings⟩ := sites.trees .value v hvRoot
+    have inValue : RowReadSite.InRow d .value := by simp [RowReadSite.InRow, hk₀]
+    obtain ⟨valPlaced, valBindings⟩ := sites.trees .value inValue v hvRoot
     have valRead := reads_placed hE (MapsToHeadRen.all_right .all r) valPlaced valBindings hm
-      (by rw [(sites.srcCells .value).1, (sites.srcCells .value).2] at hvD; exact hvD) .root
+      (by rw [(sites.srcCells .value inValue).1, (sites.srcCells .value inValue).2] at hvD; exact hvD) .root
     dsimp only [localTeleMapHead] at valRead
     rw [arityTele_nil] at valRead
     refine ⟨arityExpr hlen (v₀.mapHead r), ?_, ?_, typedAt_arity hlen (defeq_mapHead hE hvTy), ?_⟩
-    · rw [(sites.tgtCells .value).1, (sites.tgtCells .value).2]
+    · rw [(show (f₂ .value).nodes = b.node from (sites.tgtCells .value inValue).1), (show (f₂ .value).levels = b.level from (sites.tgtCells .value inValue).2)]
       exact valRead
-    · rw [(sites.tgtCells .value).1]
+    · rw [(show (f₂ .value).nodes = b.node from (sites.tgtCells .value inValue).1)]
       apply projTeleOK_arity
-      rw [(sites.srcCells .value).1] at hvP
+      rw [(sites.srcCells .value inValue).1] at hvP
       exact projTeleOK_placed hE valPlaced valBindings hvP .root
     · intro ℓ ls hlen' t lsFun hdt
       obtain ⟨t₀, hdt₀, -⟩ := hden ls (hlen'.trans hlen.symm)
@@ -650,8 +654,8 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
     · intro j hj
       have hj₀ : j < ctors₀.length := by simpa using hj
       obtain ⟨occC, hresC, hcoC⟩ := hctors j hj₀
-      obtain ⟨p', hres', hco'⟩ := sites.operands (.formerCtor j) _
-        (by simp [RowView.kindDecls, hk₀]) occC _ hresC hcoC
+      obtain ⟨p', hres', hco'⟩ := sites.operands (.formerCtor j)
+        (by simp [RowReadSite.InRow, hk₀, hj₀]) _ (by simp [RowView.kindDecls, hk₀]) occC _ hresC hcoC
       refine ⟨p', ?_, hco'⟩
       rw [List.getElem_map]
       exact hres'
@@ -666,8 +670,8 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
       refine ⟨u_r, ?_, by simpa [hblk, inductiveMapHead] using hle_r⟩
       rw [recFieldBaseType_mapHead (hE := hE)] at hty_r'
       simpa [hblk, inductiveMapHead, ctorMapHead, ctor_ordinaryTele_mapHead, Ctx.mapHead_append] using hty_r'
-    · rw [(sites.tgtCells .formerLevel).2]
-      rw [(sites.srcCells .formerLevel).2] at hraw
+    · rw [(show (f₂ .formerLevel).levels = b.level from (sites.tgtCells .formerLevel (by simp [RowReadSite.InRow, hk₀])).2)]
+      rw [(sites.srcCells .formerLevel (by simp [RowReadSite.InRow, hk₀])).2] at hraw
       exact rawUnivEval_placed (row.levels res₀ (by simp [RowView.levelRoots, hk₀])) hraw
     · have hlvl : (L₂.E.get (r.apply η)).block.level = (L₁.E.get η).block.level := by
         rw [hblk]; rfl
@@ -683,8 +687,8 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
     obtain ⟨ind₀, rfl, hk₀⟩ := reloc_ctor hk
     obtain ⟨ι, η, sSort, c, occInd, rfl, hresInd, hcoInd, hnp, hnf, hprop⟩ := hctor ind₀ np nf hk₀
     have hblk := hE.get_block η
-    obtain ⟨p', hres', hco'⟩ := sites.operands .owner _
-      (by simp [RowView.kindDecls, hk₀]) occInd _ hresInd hcoInd
+    obtain ⟨p', hres', hco'⟩ := sites.operands .owner
+      (by simp [RowReadSite.InRow, hk₀]) _ (by simp [RowView.kindDecls, hk₀]) occInd _ hresInd hcoInd
     refine ⟨ι, r.apply η, sSort, c, p', rfl, hres', hco', hnp, hnf, ?_⟩
     intro hl0 huniq hi dec₂ hdec₂
     rw [sites.decor η] at hdec₂
@@ -692,14 +696,14 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
     obtain ⟨hEq, hwct⟩ := hprop (by simpa [hblk, inductiveMapHead] using hl0) huniq hi dec₁ hdec₁
     refine ⟨hEq.trans hlen, ?_⟩
     have htyD' := htyD
-    rw [(sites.srcCells .signature).1, (sites.srcCells .signature).2] at htyD'
+    rw [(sites.srcCells .signature trivial).1, (sites.srcCells .signature trivial).2] at htyD'
     have total := exprDenotes_total htyD'
     have hwct₁ := writtenCtorTele_mapHead id hE (B₂ := (f₂ .signature).table) hwct
-    rw [(sites.srcCells .signature).1] at hwct₁
+    rw [(sites.srcCells .signature trivial).1] at hwct₁
     have hwct₂ := writtenCtorTele_nodes (n₂ := b.node) (t₂ := ρ.node d.ty)
       (fun f => rawUses_placed sigPlaced total .root) (fun g j => rawSupport_placed sigPlaced total .root)
       hwct₁
-    rw [(sites.tgtCells .signature).1]
+    rw [(show (f₂ .signature).nodes = b.node from (sites.tgtCells .signature trivial).1)]
     have key : ∀ (n m : Nat) (h' : ι.nlevels = n) (hl : n = m) (e : Expr L₁.ζ n 0),
         WrittenCtorTele id L₂.E (r.apply η) (f₂ .signature).table b.node (ρ.node d.ty) sSort c hi
           (indBlockDecorMapHead r dec₁) ((h' ▸ e : Expr L₁.ζ ι.nlevels 0).mapHead r) →
@@ -721,8 +725,8 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
       cases sSort with
       | inl s => exact ⟨_, hcoInd⟩
       | inr a => exact ⟨_, hcoInd⟩
-    obtain ⟨pInd, hresInd', hcoInd'⟩ := sites.operands .owner ind₀
-      (by simp [RowView.kindDecls, hk₀]) occInd rcInd hresInd hrcInd
+    obtain ⟨pInd, hresInd', hcoInd'⟩ := sites.operands .owner
+      (by simp [RowReadSite.InRow, hk₀]) ind₀ (by simp [RowView.kindDecls, hk₀]) occInd rcInd hresInd hrcInd
     refine ⟨ι, r.apply η, sSort, indBlockDecorMapHead r dec, pInd, hlen.symm.trans hpsLen, rfl, hdec',
       hresInd', ?_, hnp, hni, hnm, hnmin, by simpa [hblk, inductiveMapHead] using hkProp, ?_⟩
     · cases sSort with
@@ -743,9 +747,11 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
         simp only [RowView.termRoots, hk₀]
         exact List.mem_cons_of_mem _ (List.mem_append_left _
           (List.mem_map_of_mem (f := fun rule => rule.rhs) hrule₀))
-      obtain ⟨rhsPlaced, rhsBindings⟩ := sites.trees (.ruleRhs rule₀) rule₀.rhs hrhsRoot
+      have inRhs : RowReadSite.InRow d (.ruleRhs rule₀) := by simp [RowReadSite.InRow, hk₀, hrule₀]
+      have inCtor : RowReadSite.InRow d (.ruleCtor rule₀) := by simp [RowReadSite.InRow, hk₀, hrule₀]
+      obtain ⟨rhsPlaced, rhsBindings⟩ := sites.trees (.ruleRhs rule₀) inRhs rule₀.rhs hrhsRoot
       have rhsRead := reads_placed hE (MapsToHeadRen.all_right .all r) rhsPlaced rhsBindings hm
-        (by rw [(sites.srcCells (.ruleRhs rule₀)).1, (sites.srcCells (.ruleRhs rule₀)).2] at hrhsD
+        (by rw [(sites.srcCells (.ruleRhs rule₀) inRhs).1, (sites.srcCells (.ruleRhs rule₀) inRhs).2] at hrhsD
             exact hrhsD) .root
       dsimp only [localTeleMapHead] at rhsRead
       rw [arityTele_nil] at rhsRead
@@ -771,7 +777,7 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
       have hdecl : rule₀.ctor ∈ RowView.kindDecls d := by
         simp only [RowView.kindDecls, hk₀]
         exact List.mem_cons_of_mem _ (List.mem_map_of_mem (f := fun rule => rule.ctor) hrule₀)
-      obtain ⟨p', hres', hco'⟩ := sites.operands (.ruleCtor rule₀) rule₀.ctor hdecl occC rc₀ hresC hrc₀
+      obtain ⟨p', hres', hco'⟩ := sites.operands (.ruleCtor rule₀) inCtor rule₀.ctor hdecl occC rc₀ hresC hrc₀
       refine ⟨c, p', arityExpr hlen (rhs₀.mapHead r), hnf, hres', ?_, ?_, ?_, ?_, ?_⟩
       · cases sSort with
         | inl s =>
@@ -824,12 +830,12 @@ theorem rowReads_placed (hE : EnvMap L₁.E L₂.E r) {d d' : RowView Nat} {o o'
             exact inductive_auxParams_mapHead ((L₁.E.get η).block) r η a Level.param .var q
           exact hAuxLift (L₂.E.get (r.apply η)).block hblk
       · dsimp only
-        rw [(sites.tgtCells _).1, (sites.tgtCells _).2]
+        rw [(show (f₂ (.ruleRhs (RuleView.reloc ρ rule₀))).nodes = b.node from (sites.tgtCells _ inRhs).1), (show (f₂ (.ruleRhs (RuleView.reloc ρ rule₀))).levels = b.level from (sites.tgtCells _ inRhs).2)]
         exact rhsRead
       · dsimp only
-        rw [(sites.tgtCells _).1]
+        rw [(show (f₂ (.ruleRhs (RuleView.reloc ρ rule₀))).nodes = b.node from (sites.tgtCells _ inRhs).1)]
         apply projTeleOK_arity
-        rw [(sites.srcCells (.ruleRhs rule₀)).1] at hrhsP
+        rw [(sites.srcCells (.ruleRhs rule₀) inRhs).1] at hrhsP
         exact projTeleOK_placed hE rhsPlaced rhsBindings hrhsP .root
       · have hty' := defeq_mapHead hE hrhsTy
         rw [publicRuleRedexPiType_mapHead hE] at hty'
