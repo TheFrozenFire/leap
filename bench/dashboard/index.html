@@ -480,19 +480,23 @@ function render() {
 
   // The memory milestone.
   const msg = document.getElementById('milestone-grid'); msg.replaceChildren();
-  let c = card(msg, 'Leap ÷ stock, cold build of all of Mathlib', 'The milestone (WORKER-RULES): the build cgroup\'s peak anonymous memory, leap\'s over stock\'s on the same VM type, with the process tree\'s total Pss at that peak and the wall time beside it; below 1 is leaner or faster, on a log scale. Every cold all-Mathlib run of main so far, at the Mathlib pin of the projects, against the median of stock\'s runs of the same shape: solid, Mathlib built as a fresh project\'s dependency, as users build it (the headline); dashed, Mathlib built as the workspace. The marker shows how a run was made, the tooltip what set it apart.', true);
+  let c = card(msg, 'Leap ÷ stock, cold build of all of Mathlib', 'The milestone (WORKER-RULES): the build cgroup\'s peak anonymous memory, leap\'s over stock\'s on the same VM type, with the process tree\'s total Pss at that peak and the wall time beside it; below 1 is leaner or faster, on a log scale. Every cold all-Mathlib run of main so far, at the Mathlib pin of the projects, against the median of stock\'s runs of the same shape: solid, Mathlib built as a fresh project\'s dependency, as users build it (the headline); dashed, Mathlib built as the workspace; dotted, the dependency lane\'s daily build of all of Mathlib\'s modules over a dependency set (peak RAM and Pss only), against stock\'s workspace runs. The marker shows how a run was made, the tooltip what set it apart.', true);
   const MS = [{ key: 'uanon', name: 'peak RAM (cgroup anon)', color: '--s1' }, { key: 'upss', name: 'total Pss at the peak', color: '--s2' },
     { key: 'uwall', name: 'wall time', color: '--s3' },
     { key: 'anon', name: 'peak RAM, as the workspace', color: '--s1', dash: '5 4' }, { key: 'pss', name: 'Pss, as the workspace', color: '--s2', dash: '5 4' },
-    { key: 'wall', name: 'wall, as the workspace', color: '--s3', dash: '5 4' }];
+    { key: 'wall', name: 'wall, as the workspace', color: '--s3', dash: '5 4' },
+    { key: 'danon', name: 'peak RAM, dependency lane', color: '--s1', dash: '1 3' }, { key: 'dpss', name: 'Pss, dependency lane', color: '--s2', dash: '1 3' }];
   const METHODS = { milestone: ['dot', 'the milestone\'s run (fresh VM, cold 8 lanes on 8 cores)'], harness: ['ring', 'a worker\'s cold 8-lane run of main (A/B base or census)'],
-    probe: ['triangle', 'main with a diagnostic probe or perf sampling'] };
+    probe: ['triangle', 'main with a diagnostic probe or perf sampling'],
+    deps: ['square', 'the dependency lane\'s all-of-Mathlib part (dependencies.py over a dependency set, daily), against stock\'s Mathlib as the workspace'] };
+  // Each shape's series: as a project's dependency, as the workspace, and the dependency lane's (its wall is another pipeline's).
+  const MS_KEYS = { user: ['uanon', 'upss', 'uwall'], root: ['anon', 'pss', 'wall'], deps: ['danon', 'dpss'] };
   const gibOf = b => fmt(b / 2 ** 30, 2) + ' GiB';
   lineChart(c, S.msAll.map(p => ({ ...p,
-    values: p.shape === 'user' ? { uanon: p.anon, upss: p.pss, uwall: p.wall } : { anon: p.anon, pss: p.pss, wall: p.wall },
+    values: Object.fromEntries(MS_KEYS[p.shape].map((k, i) => [k, [p.anon, p.pss, p.wall][i]])),
     title: `${fmtTime(p.t)} · main ${(p.r.main || p.r.revision).slice(0, 9)}`,
     detail: [p.r.note || METHODS[p.method][1], p.r.revision !== p.r.main ? `built from ${p.r.revision.slice(0, 9)}` : ''].filter(Boolean).join('; '),
-    note: Object.fromEntries((p.shape === 'user' ? ['uanon', 'upss', 'uwall'] : ['anon', 'pss', 'wall']).map((k, i) => [k, [
+    note: Object.fromEntries(MS_KEYS[p.shape].map((k, i) => [k, [
       `${gibOf(p.r.leap.peakCgroup)} vs ${gibOf(p.r.stock.peakCgroup)}`, p.pss != null ? `${gibOf(p.r.leap.peakPss)} vs ${gibOf(p.r.stock.peakPss)}` : '',
       `${fmt(p.r.leap.wallSeconds)} s vs ${fmt(p.r.stock.wallSeconds)} s`][i]])) })),
     MS, { value: times, log: true, height: 280, end: r => r.method === 'milestone' || r.shape === 'user', ref: { value: 1, label: 'stock' }, marks: Object.fromEntries(Object.entries(METHODS).map(([k, v]) => [k, v[0]])) });
@@ -605,15 +609,16 @@ function render() {
   const mem = document.getElementById('memory-grid'); mem.replaceChildren();
   // All of Mathlib (the milestone's cold 8-lane runs) beside each project's full build (per validation), leap's over
   // stock's on one scale for both measures, by commit time.
-  c = card(mem, 'Peak memory, leap ÷ stock', 'Cold builds on the same machine as stock\'s: all of Mathlib (every cold 8-lane run of main, as in the milestone\'s chart: as a fresh project\'s dependency, and dashed as the workspace) and each project\'s full build in validation. Left the build cgroup\'s peak anonymous memory, right the process tree\'s total Pss at the peak; one scale and one time axis for both, below 1 is leaner.', true);
+  c = card(mem, 'Peak memory, leap ÷ stock', 'Cold builds on the same machine as stock\'s: all of Mathlib (every cold 8-lane run of main, as in the milestone\'s chart: as a fresh project\'s dependency, dashed as the workspace, dotted the dependency lane\'s daily build) and each project\'s full build in validation. Left the build cgroup\'s peak anonymous memory, right the process tree\'s total Pss at the peak; one scale and one time axis for both, below 1 is leaner.', true);
   const memoryGrid = el('div', { class: 'grid' }, c);
   const gib = v => v ? `${fmt(v, 2)} GiB` : '–';
   const MEM = [{ key: 'mathlib', name: 'All of Mathlib, as a dependency', color: '--s4' },
-    { key: 'mathlibRoot', name: 'All of Mathlib, as the workspace', color: '--s4', dash: '5 4' }, ...PS];
+    { key: 'mathlibRoot', name: 'All of Mathlib, as the workspace', color: '--s4', dash: '5 4' },
+    { key: 'mathlibDeps', name: 'All of Mathlib, dependency lane', color: '--s4', dash: '1 3' }, ...PS];
   const memRows = measure => {
     const rows = S.msAll.filter(p => p[measure] != null).map(p => {
       const [leap, stock] = measure === 'anon' ? [p.r.leap.peakCgroup, p.r.stock.peakCgroup] : [p.r.leap.peakPss, p.r.stock.peakPss];
-      const key = p.shape === 'user' ? 'mathlib' : 'mathlibRoot';
+      const key = { user: 'mathlib', root: 'mathlibRoot', deps: 'mathlibDeps' }[p.shape];
       return { ...at({ ...p.r, time: p.r.commitTime || p.r.time }), method: p.method, shape: p.shape, values: { [key]: p[measure] },
         note: { [key]: `${gib(leap / 2 ** 30)} vs ${gib(stock / 2 ** 30)}` } };
     });
