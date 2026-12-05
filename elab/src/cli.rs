@@ -4330,14 +4330,17 @@ fn try_workspace_plan_with_progress(
         on_progress("Preparing workspace resolver (one-time)...");
     }
     let resolver = resolver(&ws.base, std::slice::from_ref(&on));
+    crate::build::lsp_env::lsp_phase("plan: resolver program set");
     let githash = resolver_githash(&resolver);
     let entry = ws
         .state
         .join("plans")
         .join(plan_cache::key(&resolver, &leap, &ws.dir, &ws.prefix, targets));
-    if let Some(plan) = plan_cache::lookup(&entry, &path) {
+    if let Some(plan) = plan_cache::lookup(&entry, path) {
+        crate::build::lsp_env::lsp_phase("plan: cache hit");
         return Ok(plan);
     }
+    crate::build::lsp_env::lsp_phase("plan: cache miss");
     on_progress("Resolving workspace...");
     let mut args = vec![
         String::from("plan"),
