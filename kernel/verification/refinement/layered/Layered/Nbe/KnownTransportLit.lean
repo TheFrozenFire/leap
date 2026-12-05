@@ -1,9 +1,12 @@
 import Layered.Nbe.KnownTransport
 import Layered.Nbe.LitModes
-import Aesop
 
 /-!
-# Literal-free derivations under a different `known` table (probe)
+# Literal-free derivations under a different `known` table
+
+A derivation whose inputs, frame and rows hold no literal of the gated kinds produces outputs with none, and
+holds unchanged in the world whose `known` table differs only in the gated slots: the slots read by the numeral
+and string rules. `Derives.lit_transport`.
 -/
 
 set_option autoImplicit false
@@ -11,39 +14,6 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Kernel
 
 namespace Layered.Nbe
-
-macro "lit_solve" : tactic => `(tactic| first
-  | assumption
-  | trivial
-  | (simp only [LitInputs, LitOutputs, LitVal, LitHead, LitSpine, LitEnv] at *
-     first
-       | assumption
-       | (aesop (config := { maxRuleApplications := 200, terminal := true })
-           (add safe LitEnv.push, safe LitEnv.restricts, safe litEnv_empty))))
-
-open Lean Elab Tactic Meta in
-/-- Apply every induction hypothesis whose context and literal inputs `lit_solve` proves, in order, keeping
-its outputs and derivation. -/
-elab "lit_saturate" : tactic => do
-  for _ in [0:3] do
-    let g ← getMainGoal
-    for decl in (← g.getDecl).lctx do
-      if decl.isImplementationDetail then continue
-      let ty ← instantiateMVars decl.type
-      let (_, _, body) ← forallMetaTelescopeReducing ty
-      let some (_, rhs) := body.and? | continue
-      unless rhs.isAppOf ``Derives do continue
-      let stx ← Term.exprToSyntax decl.toExpr
-      try
-        evalTactic (← `(tactic| obtain ⟨_, _⟩ := $stx (by assumption) (by lit_solve)))
-        evalTactic (← `(tactic| clear $(mkIdent decl.userName)))
-      catch _ => pure ()
-
-open Lean Elab Tactic Meta in
-elab "log_open" : tactic => do
-  for g' in ← getGoals do
-    logInfo m!"OPEN {(← g'.getTag).eraseMacroScopes}"
-
 
 section Helpers
 variable {W : World} {g : LitGate}
@@ -88,6 +58,35 @@ theorem NatPredV.lit {x px : CVal} (h : NatPredV W x px) (hx : LitVal W g x) : L
   · subst h; exact hx
   · obtain ⟨-, rfl⟩ := h; exact hx.2.1
   · exact h.elim
+
+def LitTag (W : World) (g : LitGate) : (k : TagKind) → k.Code → Prop
+  | .val => LitVal W g
+  | .head => LitHead W g
+  | .spine => LitSpine W g
+  | .env => LitEnv W g
+  | .cells => LitCells W g
+
+theorem litTag_tagRel {P : Std.U32 → nbe.Class → Prop} {k : TagKind} {c c' : k.Code}
+    (hr : TagRel P k c c') : LitTag W g k c → LitTag W g k c' := by
+  induction hr with
+  | neutral _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
+  | lam _ ih => intro ⟨ha, hb, hc⟩; exact ⟨ha, hb, ih hc⟩
+  | pi _ ih => intro ⟨ha, hb, hc⟩; exact ⟨ha, hb, ih hc⟩
+  | lamType _ _ ih1 ih2 => intro ⟨ha, hb, hc⟩; exact ⟨ih1 ha, hb, ih2 hc⟩
+  | sort | unused | const _ _ | nil | cellsNil => intro _; trivial
+  | nat | str => intro h; exact h
+  | rigid _ ih | proj _ ih | env _ ih | none _ ih => intro h; exact ih h
+  | loc _ ih => intro ⟨ha, hb⟩; exact ⟨ih ha, hb⟩
+  | cons _ _ ih1 ih2 | some _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
+
+theorem LitVal.snocApp {c a : CVal} (hc : LitVal W g c) (ha : LitVal W g a) : LitVal W g (c.snocApp a) := by
+  unfold CVal.snocApp
+  cases c with
+  | neutral h args => exact ⟨hc.1, hc.2.append ⟨ha, trivial⟩⟩
+  | sort _ | nat _ | unused | str _ | lam _ _ _ | pi _ _ _ | lamType _ _ _ => exact hc
+
+theorem LitHead.bare {h : CHead} (hh : LitHead W g h) : LitVal W g h.bare := by
+  unfold CHead.bare; exact ⟨hh, trivial⟩
 
 theorem LitCtx.code {Δ : Ctx} (hΔ : LitCtx W g Δ) {lid : Nat} {l : LocalCode} (hl : Δ.locals lid = some l) :
     LitVal W g (l.code lid) :=
@@ -140,20 +139,20 @@ theorem NativeResult.known (ht : k'.bool_true = W.known.bool_true) (hf : k'.bool
     NativeResult { W with known := k' } op x y r := by
   cases op
   case Beq =>
-    show if x == y then _ else _
+    change if x == y then _ else _
     have h' : if x == y then _ else _ := h
     by_cases hc : x == y
-    · rw [if_pos hc] at h' ⊢
+    · simp only [hc, ↓reduceIte] at h' ⊢
       obtain ⟨b, h1, h2⟩ := h'; exact ⟨b, ReservedSafe.known ht h1, h2⟩
-    · rw [if_neg hc] at h' ⊢
+    · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h' ⊢
       obtain ⟨b, h1, h2⟩ := h'; exact ⟨b, ReservedSafe.known hf h1, h2⟩
   case Ble =>
-    show if x ≤ y then _ else _
+    change if x ≤ y then _ else _
     have h' : if x ≤ y then _ else _ := h
     by_cases hc : x ≤ y
-    · rw [if_pos hc] at h' ⊢
+    · simp only [hc, ↓reduceIte] at h' ⊢
       obtain ⟨b, h1, h2⟩ := h'; exact ⟨b, ReservedSafe.known ht h1, h2⟩
-    · rw [if_neg hc] at h' ⊢
+    · simp only [hc, ↓reduceIte] at h' ⊢
       obtain ⟨b, h1, h2⟩ := h'; exact ⟨b, ReservedSafe.known hf h1, h2⟩
   all_goals exact h
 
@@ -275,7 +274,7 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     intro hΔ hin
     obtain ⟨-, d⟩ := ih hΔ hin
     refine ⟨?_, .asNatZero d (ReservedSafe.known hZ h2)⟩
-    show g.nat = false
+    change g.nat = false
     cases hn : g.nat
     · rfl
     · exact absurd ((hNatCtors hn).1 ▸ h2.1 : (none : Option Std.U32) = some _) (by simp)
@@ -284,7 +283,7 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     obtain ⟨o1, d1⟩ := ih1 hΔ hin
     obtain ⟨-, d3⟩ := ih3 hΔ o1.2.1
     refine ⟨?_, .asNatSucc d1 (ReservedSafe.known hS h2) d3⟩
-    show g.nat = false
+    change g.nat = false
     cases hn : g.nat
     · rfl
     · exact absurd ((hNatCtors hn).2 ▸ h2.1 : (none : Option Std.U32) = some _) (by simp)
@@ -700,6 +699,272 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {k' : nbe.Known} (hWorld
     intro hΔ _
     obtain ⟨o, d⟩ := ih hΔ trivial
     exact ⟨o, .inferConst h1 h2 h3 h4 (fun hg => ⟨(h5 hg).1, (h5 hg).2.1, fun hs j hj => ((h5 hg).2.2 hs j hj).known⟩) d⟩
-  all_goals sorry
+  case inferNat h1 h2 h3 =>
+    intro _ hin
+    exact ⟨Named.lit h3, .inferNat h1 (ReservedSafe.known (hNat (LitTerm.nat h1 hin.2)) h2) h3⟩
+  case inferStr h1 _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ (LitTerm.str h1 hin.2)
+    exact ⟨o, .inferStr h1 d⟩
+  case appIOUses h1 _ _ h4 _ _ ih2 ih3 ih5 ih6 =>
+    intro hΔ hin
+    obtain ⟨lf, la⟩ := LitTerm.app h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, lf⟩
+    obtain ⟨o3, d3⟩ := ih3 hΔ o2
+    obtain ⟨o5, d5⟩ := ih5 hΔ ⟨hin.1, la⟩
+    obtain ⟨o6, d6⟩ := ih6 hΔ ⟨o3, o5⟩
+    exact ⟨o6, .appIOUses h1 d2 d3 h4 d5 d6⟩
+  case appIOAvoids h1 _ _ h4 h5 _ ih2 ih3 ih6 =>
+    intro hΔ hin
+    obtain ⟨lf, -⟩ := LitTerm.app h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, lf⟩
+    obtain ⟨o3, d3⟩ := ih3 hΔ o2
+    obtain ⟨o6, d6⟩ := ih6 hΔ ⟨o3, trivial⟩
+    exact ⟨o6, .appIOAvoids h1 d2 d3 h4 h5.known d6⟩
+  case appFullUses h1 _ _ h4 _ _ _ _ _ _ ih2 ih3 ih5 ih6 ih7 ih8 ih9 ih10 =>
+    intro hΔ hin
+    obtain ⟨lf, la⟩ := LitTerm.app h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, lf⟩
+    obtain ⟨o3, d3⟩ := ih3 hΔ o2
+    obtain ⟨o5, d5⟩ := ih5 hΔ o3
+    obtain ⟨o6, d6⟩ := ih6 hΔ ⟨hin.1, la⟩
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1, la⟩
+    obtain ⟨o10, d10⟩ := ih10 hΔ ⟨o3, o9⟩
+    exact ⟨o10, .appFullUses h1 d2 d3 h4 d5 d6 (fun hd => (ih7 hd hΔ ⟨o5, o6⟩).2)
+      (fun hd => (ih8 hd hΔ ⟨o6, o5⟩).2) d9 d10⟩
+  case appFullAvoids h1 _ _ h4 _ _ _ _ h9 _ ih2 ih3 ih5 ih6 ih7 ih8 ih10 =>
+    intro hΔ hin
+    obtain ⟨lf, la⟩ := LitTerm.app h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, lf⟩
+    obtain ⟨o3, d3⟩ := ih3 hΔ o2
+    obtain ⟨o5, d5⟩ := ih5 hΔ o3
+    obtain ⟨o6, d6⟩ := ih6 hΔ ⟨hin.1, la⟩
+    obtain ⟨o10, d10⟩ := ih10 hΔ ⟨o3, trivial⟩
+    exact ⟨o10, .appFullAvoids h1 d2 d3 h4 d5 d6 (fun hd => (ih7 hd hΔ ⟨o5, o6⟩).2)
+      (fun hd => (ih8 hd hΔ ⟨o6, o5⟩).2) h9.known d10⟩
+  case appFullLamClosed h1 h2 _ _ _ h6 h7 _ _ _ _ h12 ih3 ih4 ih5 ih8 ih9 ih10 ih11 =>
+    intro hΔ hin
+    obtain ⟨lf, la⟩ := LitTerm.app h1 hin.2
+    obtain ⟨ldom, lbody⟩ := LitTerm.lam h2 lf
+    obtain ⟨o3, d3⟩ := ih3 hΔ ⟨hin.1, ldom⟩
+    obtain ⟨-, d4⟩ := ih4 hΔ o3
+    obtain ⟨o5, d5⟩ := ih5 hΔ ⟨hin.1, ldom⟩
+    obtain ⟨o8, d8⟩ := ih8 hΔ ⟨hin.1.push (o5.rigidVar _), lbody⟩
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1, la⟩
+    exact ⟨o8, .appFullLamClosed h1 h2 d3 d4 d5 h6 h7 d8 d9 (fun hd => (ih10 hd hΔ ⟨o5, o9⟩).2)
+      (fun hd => (ih11 hd hΔ ⟨o9, o5⟩).2) h12⟩
+  case inferAgree h1 h2 _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ ⟨hin.1.restricts h2, hin.2⟩
+    exact ⟨o, .inferAgree h1.known h2 d⟩
+  case lamIO h1 _ h3 h4 ih2 =>
+    intro hΔ hin
+    obtain ⟨ldom, lbody⟩ := LitTerm.lam h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, ldom⟩
+    exact ⟨⟨o2, lbody, hin.1.restricts h4⟩, .lamIO h1 d2 h3.known h4⟩
+  case lamFull h1 _ _ _ h5 h6 _ h8 h9 ih2 ih3 ih4 ih7 =>
+    intro hΔ hin
+    obtain ⟨ldom, lbody⟩ := LitTerm.lam h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, ldom⟩
+    obtain ⟨-, d3⟩ := ih3 hΔ o2
+    obtain ⟨o4, d4⟩ := ih4 hΔ ⟨hin.1, ldom⟩
+    obtain ⟨-, d7⟩ := ih7 hΔ ⟨hin.1.push (o4.rigidVar _), lbody⟩
+    exact ⟨⟨o4, lbody, hin.1.restricts h9⟩, .lamFull h1 d2 d3 d4 h5 h6 d7 h8.known h9⟩
+  case inferPi h1 _ _ _ h5 h6 _ _ ih2 ih3 ih4 ih7 ih8 =>
+    intro hΔ hin
+    obtain ⟨ldom, lbody⟩ := LitTerm.pi h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, ldom⟩
+    obtain ⟨-, d3⟩ := ih3 hΔ o2
+    obtain ⟨o4, d4⟩ := ih4 hΔ ⟨hin.1, ldom⟩
+    obtain ⟨o7, d7⟩ := ih7 hΔ ⟨hin.1.push (o4.rigidVar _), lbody⟩
+    obtain ⟨-, d8⟩ := ih8 hΔ o7
+    exact ⟨trivial, .inferPi h1 d2 d3 d4 h5 h6 d7 d8⟩
+  case letIO h1 _ _ ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨-, lv, lb⟩ := LitTerm.letE h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, lv⟩
+    obtain ⟨o3, d3⟩ := ih3 hΔ ⟨hin.1.push o2, lb⟩
+    exact ⟨o3, .letIO h1 d2 d3⟩
+  case letFull h1 _ _ _ _ _ _ _ _ ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+    intro hΔ hin
+    obtain ⟨lt, lv, lb⟩ := LitTerm.letE h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, lt⟩
+    obtain ⟨-, d3⟩ := ih3 hΔ o2
+    obtain ⟨o4, d4⟩ := ih4 hΔ ⟨hin.1, lv⟩
+    obtain ⟨o5, d5⟩ := ih5 hΔ ⟨hin.1, lt⟩
+    obtain ⟨o8, d8⟩ := ih8 hΔ ⟨hin.1, lv⟩
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1.push o8, lb⟩
+    exact ⟨o9, .letFull h1 d2 d3 d4 d5 (fun hd => (ih6 hd hΔ ⟨o5, o4⟩).2) (fun hd => (ih7 hd hΔ ⟨o4, o5⟩).2) d8 d9⟩
+  case inferProj h1 _ _ _ ih2 ih3 ih4 =>
+    intro hΔ hin
+    have ls := LitTerm.proj h1 hin.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, ls⟩
+    obtain ⟨o3, d3⟩ := ih3 hΔ ⟨hin.1, ls⟩
+    obtain ⟨o4, d4⟩ := ih4 hΔ ⟨o3, o2⟩
+    exact ⟨o4, .inferProj h1 d2 d3 d4⟩
+  case ioOfFull _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ hin
+    exact ⟨o, .ioOfFull d⟩
+  case vSortIO => intro _ _; exact ⟨trivial, .vSortIO⟩
+  case vSortFull h1 => intro _ _; exact ⟨trivial, .vSortFull h1⟩
+  case vNat h1 h2 => intro _ hin; exact ⟨Named.lit h2, .vNat (ReservedSafe.known (hNat hin) h1) h2⟩
+  case vStr _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ hin
+    exact ⟨o, .vStr d⟩
+  case vLamIO _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ hin
+    exact ⟨⟨o, hin.2.1, hin.2.2⟩, .vLamIO d⟩
+  case vLamFull _ _ _ h4 h5 _ ih1 ih2 ih3 ih6 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ ⟨hin.2.2, hin.1⟩
+    obtain ⟨-, d2⟩ := ih2 hΔ o1
+    obtain ⟨o3, d3⟩ := ih3 hΔ hin
+    obtain ⟨-, d6⟩ := ih6 hΔ ⟨hin.2.2.push (o3.rigidVar _), hin.2.1⟩
+    exact ⟨⟨o3, hin.2.1, hin.2.2⟩, .vLamFull d1 d2 d3 h4 h5 d6⟩
+  case vPiIO h1 _ ih =>
+    intro hΔ hin
+    exact ⟨trivial, .vPiIO h1 (ih hΔ hin).2⟩
+  case vPiFull _ _ _ h4 h5 _ _ ih1 ih2 ih3 ih6 ih7 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ ⟨hin.2.2, hin.1⟩
+    obtain ⟨-, d2⟩ := ih2 hΔ o1
+    obtain ⟨o3, d3⟩ := ih3 hΔ hin
+    obtain ⟨o6, d6⟩ := ih6 hΔ ⟨hin.2.2.push (o3.rigidVar _), hin.2.1⟩
+    obtain ⟨-, d7⟩ := ih7 hΔ o6
+    exact ⟨trivial, .vPiFull d1 d2 d3 h4 h5 d6 d7⟩
+  case vLamTypeFull _ _ h3 h4 _ _ _ ih1 ih2 ih5 ih6 ih7 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨-, d2⟩ := ih2 hΔ o1
+    obtain ⟨o5, d5⟩ := ih5 hΔ ⟨hin, hin.1.rigidVar _⟩
+    obtain ⟨o6, d6⟩ := ih6 hΔ o5
+    obtain ⟨-, d7⟩ := ih7 hΔ o6
+    exact ⟨trivial, .vLamTypeFull d1 d2 h3 h4 d5 d6 d7⟩
+  case vNeutral _ _ ih1 ih2 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1.bare, o1, hin.2⟩
+    exact ⟨o2, .vNeutral d1 d2⟩
+  case vtypeVariant h1 _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ (litTag_tagRel (k := .val) h1 hin)
+    exact ⟨o, .vtypeVariant h1 d⟩
+  case vtypeIOOfFull _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ hin
+    exact ⟨o, .vtypeIOOfFull d⟩
+  case spineNil => intro _ hin; exact ⟨hin.2.1, .spineNil⟩
+  case spineAppIO _ h2 _ _ ih1 ih3 ih4 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.2.1
+    obtain ⟨o3, d3⟩ := ih3 hΔ ⟨o1, hin.2.2.1⟩
+    obtain ⟨o4, d4⟩ := ih4 hΔ ⟨hin.1.snocApp hin.2.2.1, o3, hin.2.2.2⟩
+    exact ⟨o4, .spineAppIO d1 h2 d3 d4⟩
+  case spineAppFull _ h2 _ _ _ _ _ _ ih1 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.2.1
+    obtain ⟨o3, d3⟩ := ih3 hΔ o1
+    obtain ⟨o4, d4⟩ := ih4 hΔ hin.2.2.1
+    obtain ⟨o7, d7⟩ := ih7 hΔ ⟨o1, hin.2.2.1⟩
+    obtain ⟨o8, d8⟩ := ih8 hΔ ⟨hin.1.snocApp hin.2.2.1, o7, hin.2.2.2⟩
+    exact ⟨o8, .spineAppFull d1 h2 d3 d4 (fun hd => (ih5 hd hΔ ⟨o3, o4⟩).2) (fun hd => (ih6 hd hΔ ⟨o4, o3⟩).2)
+      d7 d8⟩
+  case instPi _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ ⟨hin.1.2.2.push hin.2, hin.1.2.1⟩
+    exact ⟨o, .instPi d⟩
+  case instLamType _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ ⟨hin.1.2.2.push hin.2, hin.1.2.1⟩
+    exact ⟨o, .instLamType d⟩
+  case levelSort _ ih => intro hΔ hin; exact ⟨trivial, .levelSort (ih hΔ hin).2⟩
+  case levelPi _ h2 _ _ h5 h6 _ _ ih1 ih3 ih4 ih7 ih8 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o3, d3⟩ := ih3 hΔ o1
+    obtain ⟨-, d4⟩ := ih4 hΔ o3
+    obtain ⟨o7, d7⟩ := ih7 hΔ ⟨o1, o3.rigidVar _⟩
+    exact ⟨trivial, .levelPi d1 h2 d3 d4 h5 h6 d7 (ih8 hΔ o7).2⟩
+  case levelNeutral _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    exact ⟨trivial, .levelNeutral d1 d2 (ih3 hΔ o2).2⟩
+  case propSort _ ih => intro hΔ hin; exact ⟨trivial, .propSort (ih hΔ hin).2⟩
+  case propPi _ h2 _ h4 h5 _ _ ih1 ih3 ih6 ih7 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o3, d3⟩ := ih3 hΔ o1
+    obtain ⟨o6, d6⟩ := ih6 hΔ ⟨o1, o3.rigidVar _⟩
+    exact ⟨trivial, .propPi d1 h2 d3 h4 h5 d6 (ih7 hΔ o6).2⟩
+  case propYes _ _ _ h4 ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    exact ⟨trivial, .propYes d1 d2 (ih3 hΔ o2).2 h4⟩
+  case propNo _ _ _ h4 ih1 ih2 ih3 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    exact ⟨trivial, .propNo d1 d2 (ih3 hΔ o2).2 h4⟩
+  case propGuardSkip => intro _ _; exact ⟨trivial, .propGuardSkip⟩
+  case propGuardCheck _ ih => intro hΔ hin; exact ⟨trivial, .propGuardCheck (ih hΔ hin).2⟩
+  case projPropIO => intro _ _; exact ⟨trivial, .projPropIO⟩
+  case projPropDeclared h1 => intro _ _; exact ⟨trivial, .projPropDeclared h1⟩
+  case projPropCheck h1 _ ih => intro hΔ hin; exact ⟨trivial, .projPropCheck h1 (ih hΔ hin).2⟩
+  case projType _ h2 h3 h4 h5 h6 _ _ _ _ _ h12 _ _ ih1 ih7 ih8 ih9 ih10 ih11 ih13 ih14 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.2
+    obtain ⟨-, d7⟩ := ih7 hΔ o1
+    obtain ⟨o8, d8⟩ := ih8 hΔ trivial
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨o8, o1.2.take _⟩
+    obtain ⟨o10, d10⟩ := ih10 hΔ ⟨hin.1, o9⟩
+    obtain ⟨o11, d11⟩ := ih11 hΔ o10
+    obtain ⟨o13, d13⟩ := ih13 hΔ o11
+    obtain ⟨-, d14⟩ := ih14 hΔ o13
+    exact ⟨o13, .projType d1 h2 h3 h4 h5 h6 d7 d8 d9 d10 d11 h12 d13 d14⟩
+  case projFieldsDone => intro _ hin; exact ⟨hin.2, .projFieldsDone⟩
+  case projFieldsUses h1 _ h3 _ _ _ _ _ ih2 ih4 ih5 ih6 ih7 ih8 =>
+    intro hΔ hin
+    obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
+    obtain ⟨o6, d6⟩ := ih6 hΔ hin.1
+    obtain ⟨o7, d7⟩ := ih7 hΔ ⟨o2, o6⟩
+    obtain ⟨o8, d8⟩ := ih8 hΔ ⟨hin.1, o7⟩
+    exact ⟨o8, .projFieldsUses h1 d2 h3 (fun hp => (ih4 hp hΔ o2).2)
+      (fun hp => (ih5 hp hΔ (ih4 hp hΔ o2).1).2) d6 d7 d8⟩
+  case projFieldsAvoids h1 _ h3 h4 _ _ ih2 ih5 ih6 =>
+    intro hΔ hin
+    obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
+    obtain ⟨o5, d5⟩ := ih5 hΔ ⟨o2, trivial⟩
+    obtain ⟨o6, d6⟩ := ih6 hΔ ⟨hin.1, o5⟩
+    exact ⟨o6, .projFieldsAvoids h1 d2 h3 h4.known d5 d6⟩
+  case checkValueBase _ _ _ _ ih1 ih2 ih3 ih4 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ ⟨hin.1, hin.2.2.1⟩
+    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin.1, hin.2.2.2⟩
+    exact ⟨trivial, .checkValueBase d1 d2 (fun hd => (ih3 hd hΔ ⟨o1, o2⟩).2) (fun hd => (ih4 hd hΔ ⟨o2, o1⟩).2)⟩
+  case checkValueLamSame h1 h2 _ h4 h5 _ ih3 ih6 =>
+    intro hΔ hin
+    obtain ⟨la, lbody⟩ := LitTerm.lam h1 hin.2.2.1
+    obtain ⟨-, ltb⟩ := LitTerm.pi h2 hin.2.2.2
+    obtain ⟨o3, d3⟩ := ih3 hΔ ⟨hin.1, la⟩
+    exact ⟨trivial, .checkValueLamSame h1 h2 d3 h4 h5
+      (ih6 hΔ ⟨hin.1.push (o3.rigidVar _), hin.1.push (o3.rigidVar _), lbody, ltb⟩).2⟩
+  case checkValueLamDiff h1 h2 h3 _ _ _ _ _ _ h10 h11 _ ih4 ih5 ih6 ih7 ih8 ih9 ih12 =>
+    intro hΔ hin
+    obtain ⟨la, lbody⟩ := LitTerm.lam h1 hin.2.2.1
+    obtain ⟨lb, ltb⟩ := LitTerm.pi h2 hin.2.2.2
+    obtain ⟨o4, d4⟩ := ih4 hΔ ⟨hin.1, la⟩
+    obtain ⟨-, d5⟩ := ih5 hΔ o4
+    obtain ⟨o6, d6⟩ := ih6 hΔ ⟨hin.1, la⟩
+    obtain ⟨o7, d7⟩ := ih7 hΔ ⟨hin.1, lb⟩
+    exact ⟨trivial, .checkValueLamDiff h1 h2 h3 d4 d5 d6 d7 (fun hd => (ih8 hd hΔ ⟨o6, o7⟩).2)
+      (fun hd => (ih9 hd hΔ ⟨o7, o6⟩).2) h10 h11
+      (ih12 hΔ ⟨hin.1.push (o6.rigidVar _), hin.1.push (o6.rigidVar _), lbody, ltb⟩).2⟩
+
+#print axioms Derives.lit_transport
 
 end Layered.Nbe
