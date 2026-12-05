@@ -25,3 +25,4 @@ public import SessionTheory.PropProj
 public import SessionTheory.ArmConst
 public import SessionTheory.ArmKinds
 public import SessionTheory.QuotSig
+public import SessionTheory.Inductive.Evidence
