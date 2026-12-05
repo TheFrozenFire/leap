@@ -1,7 +1,7 @@
 module
 
 public import ModuleTheory.Monotone
-public import ModuleTheory.StepTransport
+public import ModuleTheory.StepDispatch
 
 /-!
 # Adding a placed item to the diagram (R)
@@ -351,19 +351,12 @@ theorem placed_step (inv : Inv fullInd C O Base D)
             (capAt id C t₀ (occ' 0) sites'.value).cells ρ v ∧
           TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value)
             (capAt id C t₀ (occ' 0) sites'.value) v) ∧
+        (∀ sig k, q.submitted = .quotient sig k → CapturePlaced C φ (occ 0) (occ' 0) ∧
+          ∀ n p, resolveAt (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) n = some p →
+            resolveAt (capAt id C t₀ (occ' 0) sites'.sig) (ρ.decl n) = some (φ p)) ∧
         ∀ (exts : (D.world _ h₀).E.as ⟶ (D.world _ h₁).E.as)
           (addeds : List (Placement × RoleCoord (ζ := (D.world _ h₁).ζ))),
           BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds →
-          (∀ sig, q.submittedSafe = true → q.submitted = .quotient sig .type →
-            StepQuotTypeAt C (O.home₀ (O.orgRec y)) (occ 0) sites.sig sig (D.world _ h₀) (D.world _ h₁) →
-            ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
-              StepQuotTypeAt C t₀ (occ' 0) sites'.sig (SignatureView.reloc ρ sig) (D.world t₀ ht₀) Wt₁) ∧
-          (∀ sig k, q.submittedSafe = true → q.submitted = .quotient sig k → k ≠ .type →
-            StepQuotMemberAt C (O.home₀ (O.orgRec y)) (occ 0) sites.sig sig (Leap.SessionTheory.quotKind k)
-              (D.world _ h₀) (D.world _ h₁) →
-            ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
-              StepQuotMemberAt C t₀ (occ' 0) sites'.sig (SignatureView.reloc ρ sig)
-                (Leap.SessionTheory.quotKind k) (D.world t₀ ht₀) Wt₁) ∧
           (∀ params types, q.submittedSafe = true → q.submitted = .block params types →
             StepBlockC id fullInd (moduleBlockReads C (O.home₀ (O.orgRec y)) (O.home₁ (O.orgRec y)) occ
               q.before params types (D.world _ h₀) (D.world _ h₁)) q.before q.after q.rows params types →
@@ -397,11 +390,12 @@ theorem placed_step (inv : Inv fullInd C O Base D)
       (D.world _ h₁').indDecor (η.map exts.sigs) = some d₁ →
         ∃ d₀, (D.world _ h₀).indDecor η = some d₀ ∧ d₁ = d₀.map exts :=
     fun η d₁ h => inv.reflect (O.home₀ (O.orgRec y)) (O.homeItem (O.orgRec y)) h₁' exts η d₁ h
-  obtain ⟨q', occ', sites', ρ, hret', safe, decl, hocc, vacant, sigPlaced, valPlaced, suppliers⟩ :=
+  obtain ⟨q', occ', sites', ρ, hret', safe, decl, hocc, vacant, sigPlaced, valPlaced, quotPlaced, suppliers⟩ :=
     target q occ sites keep hret
-  obtain ⟨quotType, quotMember, block⟩ := suppliers exts addeds homeB
+  have block := suppliers exts addeds homeB
   obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf, stepT⟩ := stepRecord_transported m wfT₀ wfH₁ catT₀ safe decl hocc
-    step homeB reflect vacant sigPlaced valPlaced quotType quotMember block
+    step homeB reflect vacant sigPlaced valPlaced quotPlaced
+    (fun k ηQ family hf hc => vacantRole k ηQ family ⟨_, hf⟩ hc) block
   have coupled := coupling_transported place fresh homeB stepExt wfH₁ wfT₀ catH₀ catH₁ catT₀ semH₁ semT₀
     ledgerH₀ ledgerH₁ ledgerT₀ rowsS rowsT matchS capPlaced cellsS cellsT params reloc rel refs axiomSites
     (reservedSites exts addeds Wt₁ extt m₁ homeB stepExt)

@@ -26,6 +26,7 @@ public import ModuleTheory.Placement
 public import ModuleTheory.PresentationTransport
 public import ModuleTheory.Quotients
 public import ModuleTheory.QuotientStep
+public import ModuleTheory.QuotTransport
 public import ModuleTheory.ReadingCoherence
 public import ModuleTheory.ReadingTransport
 public import ModuleTheory.References
@@ -38,5 +39,6 @@ public import ModuleTheory.RulePlacement
 public import ModuleTheory.RuleTrees
 public import ModuleTheory.RuleWitnesses
 public import ModuleTheory.Seed
+public import ModuleTheory.StepDispatch
 public import ModuleTheory.StepTransport
 public import ModuleTheory.Transport
