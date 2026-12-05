@@ -163,6 +163,13 @@ private theorem ctxEquivAt_transport {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h
       simpa [Expr.subst_id] using DefeqR.substitution hsub h1
     exact ⟨h12_snoc, h21_snoc⟩
 
+theorem CtxEquivAt.refl {n : Nat} {Γ : Ctx ζ ℓ 0 n} (hΓ : E[Γ] ⊢[K] ok) : CtxEquivAt E K Γ Γ := by
+  induction Γ with
+  | nil => exact .nil
+  | snoc Γ t ih =>
+    obtain ⟨u, ht⟩ := hΓ.last
+    exact .snoc (ih hΓ.init) (.ofDefEq ht)
+
 theorem ctxEquivAt_toRight {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h : CtxEquivAt E K Γ₁ Γ₂)
     {e₁ e₂ t} (hd : E[Γ₁] ⊢[K] e₁ ≡ e₂ : t) : E[Γ₂] ⊢[K] e₁ ≡ e₂ : t :=
   (ctxEquivAt_transport h).1 hd
@@ -291,7 +298,195 @@ theorem exprDenotes_coherent_at {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : puni
     (h2 : ExprDenotes index (E₀.snoc (.inductive I)) K B nodes levels ps hnodup Ξ₂ φ e e₂)
     (hty : (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁.subst sub₁ : T) :
     (E₀.snoc (.inductive I))[Γ] ⊢[K] e₁.subst sub₁ ≡ e₂.subst sub₂ : T := by
-  sorry
+  have hQ := stage_quotRegular hK
+  induction h1 with
+  | bound hlt h =>
+    cases h2 with
+    | bound _ h' =>
+      rw [h] at h'; cases h'
+      rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
+      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · exact retype_at hE₀ hI hK hΓ hdv hty
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | free h hf =>
+    cases h2 with
+    | free h' hf' =>
+      rw [h] at h'; cases h'; rw [hf] at hf'; cases hf'
+      rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
+      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · exact retype_at hE₀ hI hK hΓ hdv hty
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | sort h hu =>
+    cases h2 with
+    | sort h' hu' =>
+      rw [h] at h'; cases h'
+      rw [univDenotes_unique index hu hu'] at hty ⊢
+      exact hty
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | const h hres hco hls hden =>
+    cases h2 with
+    | const h' hres' hco' hls' hden' =>
+      rw [h] at h'; cases h'
+      rw [hres] at hres'; cases hres'
+      rw [hco] at hco'; cases hco'
+      have hlsEq : ∀ {xs : List H} {l1 l2 : List (Level ps.length)},
+          List.Forall₂ (UnivDenotes index levels ps hnodup) xs l1 →
+          List.Forall₂ (UnivDenotes index levels ps hnodup) xs l2 → l1 = l2 := by
+        intro xs l1 l2 ha hb
+        induction ha generalizing l2 with
+        | nil => cases hb; rfl
+        | cons x _ ih =>
+          cases hb with | cons y hb' => exact congrArg₂ List.cons (univDenotes_unique index x y) (ih hb')
+      rw [hlsEq hls hls'] at hden
+      rw [hden] at hden'; cases hden'
+      simpa [Expr.wkClosed_subst] using hty
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | natLit h h1 =>
+    cases h2 with
+    | natLit h' h1' =>
+      rw [h] at h'; cases h'; rw [h1] at h1'; cases h1'
+      simpa [Expr.wkClosed_subst] using hty
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | strLit h h1 =>
+    cases h2 with
+    | strLit h' h1' =>
+      rw [h] at h'; cases h'; rw [h1] at h1'; cases h1'
+      simpa [Expr.wkClosed_subst] using hty
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | app h _ _ ihf iha =>
+    cases h2 with
+    | app h' hf2 ha2 =>
+      rw [h] at h'; cases h'
+      obtain ⟨D, B, hfTy, haTy, _⟩ := DefeqR.app_inv hty
+      have hfEq := ihf hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ hf2 hfTy
+      have haEq := iha hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ ha2 haTy
+      exact retype_at hE₀ hI hK hΓ (app_typed_congr_at hQ hfEq haEq) hty
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | @lam _ _ Ξ₁' _ _ _ _ t₁ b₁ h _ _ iht ihb =>
+    cases h2 with
+    | @lam _ _ _ _ _ _ _ t₂ b₂ h' ht2 hb2 =>
+      rw [h] at h'; cases h'
+      obtain ⟨B₀, hbTy, hEq⟩ := DefeqR.lam_inv hty hΓ
+      have ⟨_, hPiTy⟩ := hEq.right
+      have ⟨⟨uD, htSort⟩, ⟨uB, hBSort⟩⟩ := DefeqR.forallE_inv hPiTy
+      have htEq := iht hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ ht2 htSort
+      have ht₁Let : (E₀.snoc (.inductive I))[Γ] ⊢[K] t₁.subst sub₁ ≡ t₁.subst Ξ₁'.letSubst : .sort uD :=
+        subst_congr_or_eq_at hE₀ hI hK hΓ hsub₁ htSort
+      have ht₂Let : (E₀.snoc (.inductive I))[Γ] ⊢[K] t₂.subst sub₂ ≡ t₂.subst Ξ₂.letSubst : .sort uD :=
+        subst_congr_or_eq_at hE₀ hI hK hΓ hsub₂ htEq.right
+      have hΓ' : (E₀.snoc (.inductive I))[Γ.snoc (t₁.subst sub₁)] ⊢[K] ok := hΓ.snoc ⟨uD, htSort⟩
+      have hctx₁' : CtxEquivAt (E₀.snoc (.inductive I)) K (Ξ₁'.snocVar t₁).toCtx (Γ.snoc (t₁.subst sub₁)) :=
+        .snoc hctx₁ (.ofDefEq (ctxEquivAt_toLeft hctx₁ ht₁Let.symm))
+      have hctx₂' : CtxEquivAt (E₀.snoc (.inductive I)) K (Ξ₂.snocVar t₂).toCtx (Γ.snoc (t₁.subst sub₁)) :=
+        .snoc hctx₂ (.ofDefEq (ctxEquivAt_toLeft hctx₂ (ht₂Let.symm.trans htEq.symm)))
+      have hbEq := ihb hΓ' hctx₁' hctx₂' (substEquivAt_lift hsub₁) (substEquivAt_lift hsub₂)
+        (substEquivAt_lift hsub₁₂) hb2 hbTy
+      have hlamEq : (E₀.snoc (.inductive I))[Γ] ⊢[K] (Expr.lam t₁ b₁).subst sub₁ ≡ (Expr.lam t₂ b₂).subst sub₂ :
+          .forallE (t₁.subst sub₁) B₀ :=
+        DefeqR.lamDF htEq hBSort (DefeqR.snocConv htEq hBSort) hbEq (DefeqR.snocConv htEq hbEq)
+      exact hEq.symm.conv hlamEq
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | @pi _ _ Ξ₁' _ _ _ _ t₁ b₁ h _ _ iht ihb =>
+    cases h2 with
+    | @pi _ _ _ _ _ _ _ t₂ b₂ h' ht2 hb2 =>
+      rw [h] at h'; cases h'
+      have ⟨⟨uD, htSort⟩, ⟨uB, hbSort⟩⟩ := DefeqR.forallE_inv hty
+      have htEq := iht hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ ht2 htSort
+      have ht₁Let : (E₀.snoc (.inductive I))[Γ] ⊢[K] t₁.subst sub₁ ≡ t₁.subst Ξ₁'.letSubst : .sort uD :=
+        subst_congr_or_eq_at hE₀ hI hK hΓ hsub₁ htSort
+      have ht₂Let : (E₀.snoc (.inductive I))[Γ] ⊢[K] t₂.subst sub₂ ≡ t₂.subst Ξ₂.letSubst : .sort uD :=
+        subst_congr_or_eq_at hE₀ hI hK hΓ hsub₂ htEq.right
+      have hΓ' : (E₀.snoc (.inductive I))[Γ.snoc (t₁.subst sub₁)] ⊢[K] ok := hΓ.snoc ⟨uD, htSort⟩
+      have hctx₁' : CtxEquivAt (E₀.snoc (.inductive I)) K (Ξ₁'.snocVar t₁).toCtx (Γ.snoc (t₁.subst sub₁)) :=
+        .snoc hctx₁ (.ofDefEq (ctxEquivAt_toLeft hctx₁ ht₁Let.symm))
+      have hctx₂' : CtxEquivAt (E₀.snoc (.inductive I)) K (Ξ₂.snocVar t₂).toCtx (Γ.snoc (t₁.subst sub₁)) :=
+        .snoc hctx₂ (.ofDefEq (ctxEquivAt_toLeft hctx₂ (ht₂Let.symm.trans htEq.symm)))
+      have hbEq := ihb hΓ' hctx₁' hctx₂' (substEquivAt_lift hsub₁) (substEquivAt_lift hsub₂)
+        (substEquivAt_lift hsub₁₂) hb2 hbSort
+      have hpiEq : (E₀.snoc (.inductive I))[Γ] ⊢[K] (Expr.forallE t₁ b₁).subst sub₁ ≡
+          (Expr.forallE t₂ b₂).subst sub₂ : .sort (uD.imax uB) :=
+        DefeqR.forallEDF htEq hbEq (DefeqR.snocConv htEq hbEq)
+      exact retype_at hE₀ hI hK hΓ hpiEq hty
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | @letE _ _ Ξ₁' _ _ _ _ _ t₁ v₁ b₁ h _ _ _ iht ihv ihb =>
+    cases h2 with
+    | @letE _ _ _ _ _ _ _ _ t₂ v₂ b₂ h' ht2 hv2 hb2 =>
+      rw [h] at h'; cases h'
+      obtain ⟨r, ⟨uT, htSort⟩, hvTy, hbInst, hTEq⟩ := DefeqR.letE_inv hty hΓ
+      have htEq := iht hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ ht2 htSort
+      have hvEq := ihv hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ hv2 hvTy
+      have hv₁Let : (E₀.snoc (.inductive I))[Γ] ⊢[K] v₁.subst sub₁ ≡ v₁.subst Ξ₁'.letSubst : t₁.subst sub₁ :=
+        subst_congr_or_eq_at hE₀ hI hK hΓ hsub₁ hvTy
+      have hv₂Let : (E₀.snoc (.inductive I))[Γ] ⊢[K] v₂.subst sub₂ ≡ v₂.subst Ξ₂.letSubst : t₁.subst sub₁ :=
+        subst_congr_or_eq_at hE₀ hI hK hΓ hsub₂ hvEq.right
+      have hbSub₁ : (E₀.snoc (.inductive I))[Γ] ⊢[K] b₁.subst (sub₁.extend (v₁.subst sub₁)) : r := by
+        rw [← Expr.inst_subst_lift]; exact hbInst
+      have hbEq := ihb hΓ hctx₁ hctx₂
+        (substEquivAt_extend hsub₁ hv₁Let) (substEquivAt_extend hsub₂ hv₂Let)
+        (substEquivAt_extend hsub₁₂ hvEq) hb2 hbSub₁
+      have ⟨ur, hrSort⟩ := hbEq.regular hQ
+      have hz1 : (E₀.snoc (.inductive I))[Γ] ⊢[K] (Expr.letE t₁ v₁ b₁).subst sub₁ ≡
+          (b₁.subst sub₁.lift).inst (v₁.subst sub₁) : r :=
+        DefeqR.zeta htSort hvTy hrSort hbInst
+      have hbInst2 : (E₀.snoc (.inductive I))[Γ] ⊢[K] (b₂.subst sub₂.lift).inst (v₂.subst sub₂) : r := by
+        rw [Expr.inst_subst_lift]; exact hbEq.right
+      have hz2 : (E₀.snoc (.inductive I))[Γ] ⊢[K] (Expr.letE t₂ v₂ b₂).subst sub₂ ≡
+          (b₂.subst sub₂.lift).inst (v₂.subst sub₂) : r :=
+        DefeqR.zeta htEq.right (DefeqR.defeqDF htEq hvEq.right) hrSort hbInst2
+      have hbInstEq : (E₀.snoc (.inductive I))[Γ] ⊢[K] (b₁.subst sub₁.lift).inst (v₁.subst sub₁) ≡
+          (b₂.subst sub₂.lift).inst (v₂.subst sub₂) : r := by
+        rw [Expr.inst_subst_lift, Expr.inst_subst_lift]; exact hbEq
+      exact hTEq.symm.conv ((hz1.trans hbInstEq).trans hz2.symm)
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | @proj ι₁ η₀ _ _ _ _ _ _ _ _ s₁ occ₁ sSort₁ c₁ hi₁ ls₁ v₁ ps₁ fieldIdx₁ d₁
+      h hres₁ hco₁ hdec₁ hc₁ hlt₁ hfi₁ _ _ _ htp₁ _ ihs =>
+    cases h2 with
+    | @proj ι₂ η₂ _ _ _ _ _ _ _ _ s₂ occ₂ sSort₂ c₂ hi₂ ls₂ v₂ ps₂ fieldIdx₂ d₂
+        h' hres₂ hco₂ hdec₂ hc₂ hlt₂ hfi₂ hs₂Den hs₂Let _ htp₂ =>
+      rw [h] at h'; cases h'
+      rw [hres₁] at hres₂; cases hres₂
+      rw [hco₁] at hco₂; cases hco₂
+      rw [hdec₁] at hdec₂; cases hdec₂
+      have hcEq : c₂ = c₁ := hc₁ c₂
+      subst hcEq
+      have hfiEq : fieldIdx₁ = fieldIdx₂ := hfi₁.trans hfi₂.symm
+      subst hfiEq
+      have hhiEq : hi₁ = hi₂ := Subsingleton.elim hi₁ hi₂
+      subst hhiEq
+      rw [canonicalProjTerm_subst] at hty ⊢
+      rw [canonicalProjTerm_subst]
+      obtain ⟨hps₁_sub, hs₁_sub⟩ := canonicalProjTerm_typing_inv_at hE₀ hI hK hty
+      have hsEq := ihs hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ hs₂Den hs₁_sub
+      have hs₂Let_Γ := ctxEquivAt_toRight hctx₂ hs₂Let
+      have ⟨_, hind₂Sort⟩ := hs₂Let_Γ.regular hQ
+      obtain ⟨ps₂_0, _, hps₂_0, _, _⟩ := DefeqR.ind_inv hind₂Sort
+      have hB := inductiveWF_stage hE₀ hI hK (Head.there η₀)
+      have hps₂_eq := fun p => subst_congr_or_eq_at hE₀ hI hK hΓ (substEquivAt_symm hsub₂)
+        ((hB.paramType_congr p hps₂_0).conv (hps₂_0 p).right)
+      have hind₂Eq : (E₀.snoc (.inductive I))[Γ] ⊢[K]
+          .ind (Head.there η₀) sSort₁ ls₂ (fun p => (ps₂ p).subst Ξ₂.letSubst) hi₁.elim ≡
+          .ind (Head.there η₀) sSort₁ ls₂ (fun p => (ps₂ p).subst sub₂) hi₁.elim :
+          .sort ((E₀.snoc (.inductive I)).get (Head.there η₀)).block.level{ls₂} :=
+        DefeqR.indDF hps₂_eq (fun i => hi₁.elim i) hB.indDF_allow
+      have hs₂_sub := DefeqR.defeqDF hind₂Eq
+        (subst_congr_or_eq_at hE₀ hI hK hΓ (substEquivAt_symm hsub₂) hs₂Let_Γ).right
+      have hindTEq := uniqTy_at hE₀ hI hK hΓ hsEq.right hs₂_sub
+      obtain ⟨_, hindDefEq⟩ := TypeEqR.sort_uniq_at hE₀ hI hK hΓ hindTEq
+      have hindSort₁ : (E₀.snoc (.inductive I))[Γ] ⊢[K]
+          .ind (Head.there η₀) sSort₁ ls₁ (fun p => (ps₁ p).subst sub₁) hi₁.elim :
+          .sort ((E₀.snoc (.inductive I)).get (Head.there η₀)).block.level{ls₁} :=
+        DefeqR.indDF hps₁_sub (fun i => hi₁.elim i) hB.indDF_allow
+      have hindDefEq' := retype_at hE₀ hI hK hΓ hindDefEq hindSort₁
+      have hlev : ((E₀.snoc (.inductive I)).get (Head.there η₀)).block.level = (E₀.get η₀).block.level := by
+        rw [block_there]; rfl
+      rw [hlev] at hindDefEq'
+      obtain ⟨hlsEq, hpsEq⟩ := ind_inj_at hE₀ hI hK hΓ hindDefEq'
+      subst hlsEq
+      have hvEq : v₁ = v₂ :=
+        GenericProjOK.level_unique (EnvWF.snoc hE₀ (.inductive hI)) (hfi₁ ▸ htp₁.1) (hfi₂ ▸ htp₂.1)
+      subst hvEq
+      exact canonicalProjTerm_congr_at hE₀ hI hK hΓ (fun p => ⟨_, hpsEq p⟩) ⟨_, hsEq⟩ hty
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
 
 /-- The universal conjunct of `TypedReadC` at a stage rule set: a certified reading typed at `K` in a
 context well formed at `K` is a typed reading with certificates. -/
@@ -306,7 +501,8 @@ theorem typedReadC_of_exprDenotesC {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : p
     (hΞ : CtxWFR (E₀.snoc (.inductive I)) K Ξ.toCtx)
     (h : ExprDenotesC index E₀ pre₀ I K B nodes levels ps hnodup Ξ φ e r)
     (hty : (E₀.snoc (.inductive I))[Ξ.toCtx] ⊢[K] r.subst Ξ.letSubst : T) :
-    TypedReadC index E₀ pre₀ I K B nodes levels ps hnodup Ξ φ e r T := by
-  sorry
+    TypedReadC index E₀ pre₀ I K B nodes levels ps hnodup Ξ φ e r T :=
+  ⟨h, h.forget index, hty, fun _ hr' => exprDenotes_coherent_at index hE₀ hI hK hΞ (CtxEquivAt.refl hΞ)
+    (CtxEquivAt.refl hΞ) (fun _ => .inl rfl) (fun _ => .inl rfl) (fun _ => .inl rfl) h hr' hty⟩
 
 end Leap.SessionTheory
