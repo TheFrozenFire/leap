@@ -41,15 +41,6 @@ theorem InputCore.terms {inp : parse.Input} {rows : U32 → Option env.Decl} {k 
       unpacked := ⟨hok.terms.nodesWF.unpacked, hok.terms.metasWF.unpacked, hlw.mem.unpacked,
         by change t'.u.map.base.flat = none; rw [hmap]; exact hc.unpacked.2.2.2.1,
         u5, u6, u7, u8, u9⟩
-      refs :=
-        { nodeNames := fun e nd hn => hc.refs.nodeNames e nd (by rw [← hcN e]; exact hn)
-          nodeLevels := fun e nd hn => by
-            change NodeLevelsOK (fun l => l.val < arenaLen t'.u.levels) nd
-            rw [hlL]
-            exact hc.refs.nodeLevels e nd (by rw [← hcN e]; exact hn)
-          nodeOrder := fun e nd hn => hc.refs.nodeOrder e nd (by rw [← hcN e]; exact hn)
-          univNames := fun l p hl => hc.refs.univNames l p (by rw [← hcL l]; exact hl)
-          univOrder := fun l u hl => hc.refs.univOrder l u (by rw [← hcL l]; exact hl) }
       views := hc.views.congr rfl rfl
       fingerprints := hc.fingerprints.mono hcl rfl }
 

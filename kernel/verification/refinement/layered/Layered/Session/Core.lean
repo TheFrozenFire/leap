@@ -7,7 +7,7 @@ import LeapRefinement.EndStatement.Statement
 /-!
 # The physical core of a live input
 
-`InputCore inp rows k` is what every live input satisfies after every returned call, on either verdict and also on a failed input, with `k` open frames: its declaration rows, its name tables and keys, its term and level arenas with live references, idle module views and valid fingerprint caches.
+`InputCore inp rows k` is what every live input satisfies after every returned call, on either verdict and also on a failed input, with `k` open frames: its declaration rows, its name tables and keys, its well-formed term and level arenas, idle module views and valid fingerprint caches.
 -/
 
 set_option autoImplicit false
@@ -16,21 +16,6 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refineme
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 
 namespace Layered.Session
-
-/-- The universe cells a universe cell refers to. -/
-def univChildren : level_ast.Univ → List U32
-  | .Succ a => [a]
-  | .Max a b => [a, b]
-  | .IMax a b => [a, b]
-  | _ => []
-
-/-- Name and level references of term cells are live, and children precede parents. -/
-structure TermRefsLive (t : term.Terms) (ev : env.Environment) : Prop where
-  nodeNames : ∀ e nd, arenaCell t.scope.nodes e = some nd → ∀ n ∈ nodeConsts nd, n.val < arenaLen ev.name_keys
-  nodeLevels : ∀ e nd, arenaCell t.scope.nodes e = some nd → NodeLevelsOK (fun l => l.val < arenaLen t.u.levels) nd
-  nodeOrder : ∀ e nd, arenaCell t.scope.nodes e = some nd → ∀ c ∈ nodeChildren nd, c.val < e
-  univNames : ∀ l p, arenaCell t.u.levels l = some (.Param p) → p.val < arenaLen ev.name_keys
-  univOrder : ∀ l u, arenaCell t.u.levels l = some u → ∀ c ∈ univChildren u, c.val < l
 
 structure NameKeysOK (ev : env.Environment) : Prop where
   tables : NameTablesOK ev
@@ -176,7 +161,6 @@ structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Na
   levels : LevelArenaWF inp.t.u.levels
   inst : InstOK inp.t
   unpacked : InputUnpacked inp
-  refs : TermRefsLive inp.t inp.env
   views : ViewsIdle inp k
   fingerprints : FingerprintCacheOK inp
 
@@ -193,8 +177,8 @@ theorem InputCore.congr {inp inp' : parse.Input} {rows : U32 → Option env.Decl
     unfold InputUnpacked at h7 ⊢
     rw [he, ht]
     exact h7
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, h8, hvi, -⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, -, hvi, -⟩ := h
   exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [ht]; exact h4,
-    by rw [ht]; exact h5, by rw [ht]; exact h6, hu, by rw [he, ht]; exact h8, hvi.congr hv hr, hfp⟩
+    by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi.congr hv hr, hfp⟩
 
 end Layered.Session

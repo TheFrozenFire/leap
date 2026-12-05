@@ -314,20 +314,6 @@ theorem input_new_core (hArc : ArcGetMutLaw)
       inst := hinst
       unpacked := ⟨hok.terms.nodesWF.unpacked, hok.terms.metasWF.unpacked, hlw.mem.unpacked,
         terms_new_map_flat hArc ht, hnt.1.unpacked, hnt.2.1.unpacked, hnmF, hniF, hdF⟩
-      refs :=
-        { nodeNames := fun e nd h => by rw [hnd0] at h; cases h
-          nodeLevels := fun e nd h => by rw [hnd0] at h; cases h
-          nodeOrder := fun e nd h => by rw [hnd0] at h; cases h
-          univNames := fun l p h => by
-            rw [hlv0] at h
-            by_cases hl : l = 0 <;> simp [hl] at h
-          univOrder := fun l u h c hc => by
-            rw [hlv0] at h
-            by_cases hl : l = 0
-            · simp only [inputNewSrcLevels, hl, ↓reduceIte, Option.some.injEq] at h
-              subst h
-              simp [univChildren] at hc
-            · simp [inputNewSrcLevels, hl] at h }
       views :=
         { root := rfl
           current := hcur
