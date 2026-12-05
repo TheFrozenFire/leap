@@ -301,31 +301,29 @@ theorem stepRecord_transported (m : WMor Ws₀ Wt₀ φ) (wf : EnvWF Wt₀.E) (w
     obtain ⟨nd', tree, refs⟩ := sigPlaced sig hsig
     exact const_transported m wf wf₁ catT₀ step hb reflect vacant nd' tree refs
       (fun v hv => valPlaced v (hval v hv))
-  have hsig : ∀ sig, DeclView.sig? q.submitted = some sig → DeclView.sig? q.submitted = some sig :=
-    fun _ h => h
-  revert src hsig sigPlaced valPlaced quotType quotMember block constCase
+  revert src sigPlaced valPlaced quotType quotMember block constCase
   cases q.submittedSafe <;> cases q.submitted with
   | axiomRow sig u =>
-    cases u <;> intro src _ _ _ _ _ constCase _ <;>
+    cases u <;> intro src _ _ _ _ _ constCase <;>
       first
         | exact src.elim
         | exact flagged_transported m wf src hb reflect
         | exact constCase rfl (fun _ h => by cases h) src
   | definition d sft =>
-    cases sft <;> intro src _ _ _ _ _ constCase _ <;>
+    cases sft <;> intro src _ _ _ _ _ constCase <;>
       first
         | exact src.elim
         | exact flagged_transported m wf src hb reflect
         | exact constCase rfl (fun _ h => by cases h; rfl) src
   | theoremRow sig v =>
-    intro src _ _ _ _ _ constCase _
+    intro src _ _ _ _ _ constCase
     first
       | exact flagged_transported m wf src hb reflect
       | (cases keep
          · exact constCase rfl (fun _ h => by cases h) src
          · exact constCase rfl (fun _ h => by cases h; rfl) src)
   | opaqueRow sig v u =>
-    cases u <;> intro src _ _ _ _ _ constCase _ <;>
+    cases u <;> intro src _ _ _ _ _ constCase <;>
       first
         | exact src.elim
         | exact flagged_transported m wf src hb reflect
@@ -333,18 +331,18 @@ theorem stepRecord_transported (m : WMor Ws₀ Wt₀ φ) (wf : EnvWF Wt₀.E) (w
            · exact constCase rfl (fun _ h => by cases h) src
            · exact constCase rfl (fun _ h => by cases h; rfl) src)
   | block params types =>
-    intro src _ _ _ _ block _ _
+    intro src _ _ _ _ block _
     first
       | exact flagged_transported m wf src hb reflect
       | exact block params types rfl rfl src
   | quotient sig k =>
-    cases k <;> intro src _ _ quotType quotMember _ _ _ <;>
+    cases k <;> intro src _ _ quotType quotMember _ _ <;>
       first
         | exact flagged_transported m wf src hb reflect
         | exact quotType sig rfl rfl src
         | exact quotMember sig _ rfl rfl (by decide) src
   | mutualDefs defs sft =>
-    cases sft <;> intro src _ _ _ _ _ _ _ <;>
+    cases sft <;> intro src _ _ _ _ _ _ <;>
       first
         | exact src.elim
         | exact flagged_transported m wf src hb reflect
