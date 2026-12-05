@@ -119,14 +119,8 @@ theorem InputCore.intern {inp : parse.Input} {rows : U32 → Option env.Decl} {k
       unpacked := ⟨u1, u2, u3, u4, hkeys'.tables.1.unpacked, hkeys'.tables.2.1.unpacked,
         by rw [hfm]; exact hc.unpacked.2.2.2.2.2.2.1, by rw [hfi]; exact hc.unpacked.2.2.2.2.2.2.2.1,
         by rw [hkept.1]; exact u9⟩
-      refs :=
-        { nodeNames := fun e nd he m hm => hlen _ (hc.refs.nodeNames e nd he m hm)
-          nodeLevels := hc.refs.nodeLevels
-          nodeOrder := hc.refs.nodeOrder
-          univNames := fun l p hl => hlen _ (hc.refs.univNames l p hl)
-          univOrder := hc.refs.univOrder }
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprints.mono hcells rfl }
+      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys'.tables.2.1 }
 
 theorem InputCore.strName {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
     {part : Str} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)
