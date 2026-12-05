@@ -175,6 +175,125 @@ theorem write_payload_names {writer final : Writer} {encoder output : Encoder}
       simp [reads, readVec, readCount, Bind.bind, StateT.bind, List.append_assoc,
         prefixBytes, wordRead, restRead, enough, guard]
 
+private def FieldOutput {α : Type} (before after : Writer)
+    (field : Leap.EndStatement.ModuleWire.Field α) (value : α) : Prop :=
+  ∃ emitted : WireBytes, writerBytes after = writerBytes before ++ emitted ∧
+    ∀ suffix, reads field (emitted ++ suffix) value suffix
+
+private theorem FieldOutput.bind {α β : Type} {before middle after : Writer}
+    {field : Leap.EndStatement.ModuleWire.Field α} {more : α → Leap.EndStatement.ModuleWire.Field β}
+    {a : α} {b : β}
+    (first : FieldOutput before middle field a) (rest : FieldOutput middle after (more a) b) :
+    FieldOutput before after (field >>= more) b := by
+  obtain ⟨bytes, startBytes, parsed⟩ := first
+  obtain ⟨tail, appended, readRest⟩ := rest
+  refine ⟨bytes ++ tail, by rw [appended, startBytes, List.append_assoc], ?_⟩
+  intro suffix
+  have one := parsed (tail ++ suffix)
+  have two := readRest suffix
+  simp only [reads] at one two
+  simp only [reads, List.append_assoc, Bind.bind, StateT.bind, one, Option.bind_some, two]
+
+private theorem FieldOutput.pure {α : Type} {writer : Writer} (value : α) :
+    FieldOutput writer writer (pure value) value :=
+  ⟨[], by simp, fun _ => rfl⟩
+
+private theorem byte_output {before after : Writer} {b : U8} (call : before.byte b = ok after) :
+    FieldOutput before after readByte (UInt8.ofNat b.val) :=
+  ⟨[UInt8.ofNat b.val], by simp [writerBytes, write_byte_bytes call], fun _ => rfl⟩
+
+private theorem flag_output {before after : Writer} {b : Bool} (call : before.flag b = ok after) :
+    FieldOutput before after readFlag b := by
+  refine ⟨[if b then 1 else 0], writer_flag_bytes call, ?_⟩
+  cases b <;> intro suffix <;> rfl
+
+private theorem word_output {before after : Writer} {word : U32}
+    (call : before.u32 word = ok after) : FieldOutput before after readU32 word.val := by
+  let bytes := (writerBytes after).drop (writerBytes before).length
+  exact ⟨bytes, by simp only [bytes, writerBytes, write_u32_bytes call, List.map_append, List.drop_left],
+    writer_u32_fields call⟩
+
+private theorem count_output {before after : Writer} {count : Usize}
+    (call : before.count count = ok (.Ok (), after)) : FieldOutput before after readU32 count.val := by
+  obtain ⟨word, narrowed, written⟩ := written_count_word call
+  rw [← index32_value narrowed]
+  exact word_output written
+
+private theorem row_output {before after : Writer} {row : WireOperand}
+    (call : before.row row = ok after) : FieldOutput before after readRow (wireRow row) := by
+  let bytes := (writerBytes after).drop (writerBytes before).length
+  exact ⟨bytes, by simp only [bytes, writerBytes, write_row_bytes call, List.map_append, List.drop_left],
+    fun suffix => readRow_of_raw (writer_row_fields call suffix)⟩
+
+private theorem raw_output {before after : Writer} {data : Slice U8}
+    (call : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 before.bytes data = ok after.bytes) :
+    FieldOutput before after (takeBytes data.val.length) (data.val.map (fun b => UInt8.ofNat b.val)) := by
+  let bytes := data.val.map (fun b => UInt8.ofNat b.val)
+  refine ⟨bytes, by simp only [writerBytes, append_bytes call, List.map_append, bytes], ?_⟩
+  intro suffix
+  have width : bytes.length = data.val.length := by simp [bytes]
+  rw [← width]
+  simp [reads, takeBytes, List.length_append, bytes]
+
+private theorem name_output {before after : Writer} {input output : Encoder}
+    {keys : Slice U32} {declarations : Bool}
+    (call : parse.artifact.decls.write_names before keys input declarations = ok (.Ok (), after, output)) :
+    ∃ (records : List WireOperand), FieldOutput before after (readVec 8 readRow) (records.map wireRow) := by
+  obtain ⟨_, records, bytes, _, _, writerAt, parsed⟩ := write_payload_names call
+  exact ⟨records, bytes, writerAt, parsed⟩
+
+private theorem counted_output {α : Type} {before middle after : Writer}
+    {field : Nat → Leap.EndStatement.ModuleWire.Field α} {value : α} {minWidth : Nat}
+    {count : Usize} {emitted : WireBytes} (positive : 0 < minWidth)
+    (wroteCount : before.count count = ok (.Ok (), middle))
+    (enough : count.val * minWidth ≤ emitted.length)
+    (appended : writerBytes after = writerBytes middle ++ emitted)
+    (parsed : ∀ suffix, reads (field count.val) (emitted ++ suffix) value suffix) :
+    FieldOutput before after (readCount minWidth >>= field) value := by
+  obtain ⟨first, firstAt, firstRead⟩ := count_output wroteCount
+  refine ⟨first ++ emitted, by rw [appended, firstAt, List.append_assoc], ?_⟩
+  intro suffix
+  have countAt := firstRead (emitted ++ suffix)
+  have tailAt := parsed suffix
+  have room : count.val ≤ (emitted.length + suffix.length) / minWidth := by
+    exact (Nat.le_div_iff_mul_le positive).mpr (enough.trans (Nat.le_add_right _ _))
+  simp only [reads] at countAt tailAt
+  simp [reads, Bind.bind, StateT.bind, readCount, List.append_assoc, countAt, guard, positive, room, tailAt]
+
+private theorem text_output {before after : Writer} {source : Str} {text : String}
+    (call : before.blob source = ok (.Ok (), after))
+    (encoding : Leap.EndStatement.strToUTF8? source = some text) :
+    FieldOutput before after readText text := by
+  obtain ⟨counted, countAt, written⟩ := write_blob_fields call
+  let bytes := source.val.map (fun b => UInt8.ofNat b.val)
+  have appended : writerBytes after = writerBytes counted ++ bytes := by
+    simp only [writerBytes, written, List.map_append, bytes]
+  have width : (Slice.len source).val = bytes.length := by simp [bytes]
+  have sameBytes : source.val.toArray.map (fun b => b.val.toUInt8) = bytes.toArray := by
+    apply Array.ext'
+    simp [bytes]
+  have decoded : String.fromUTF8? ⟨bytes.toArray⟩ = some text := by
+    simpa only [Leap.EndStatement.strToUTF8?, sameBytes] using encoding
+  have parsed : ∀ suffix, reads (do
+      let bs ← takeBytes (Slice.len source).val
+      match String.fromUTF8? ⟨bs.toArray⟩ with
+      | some value => pure value
+      | none => failure) (bytes ++ suffix) text suffix := by
+    intro suffix
+    simp [reads, width, Bind.bind, StateT.bind, takeBytes, List.length_append, decoded,
+      Pure.pure, StateT.pure]
+  exact counted_output (field := fun n => do
+    let bs ← takeBytes n
+    match String.fromUTF8? ⟨bs.toArray⟩ with
+    | some value => pure value
+    | none => failure) (minWidth := 1) (by decide) countAt (by simp [width]) appended parsed
+
+def quotientText : QuotKind → String
+  | .type => "type"
+  | .ctor => "ctor"
+  | .lift => "lift"
+  | .ind => "ind"
+
 /-- A successful payload write emits both flags, the ordered parameter
 operands and the materialized type reference before its kind and identity. -/
 theorem write_declaration_header {encoder final : Encoder} {writer output : Writer} {row : env.Decl}
@@ -226,6 +345,330 @@ theorem write_declaration_header {encoder final : Encoder} {writer output : Writ
         cases unsafeValue : row.unsafe_ <;> cases partialValue : row.«partial» <;>
           simp [reads, readPayloadHeader, readFlag, readByte, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
             flags, unsafeValue, partialValue, List.append_assoc, paramsRead, tyRead, typeBytes]
+
+private theorem regular_hint_tail {before after : Writer} {priority : U32}
+    (call : before.u32 priority = ok after) (ref : WireOperand) :
+    FieldOutput before after
+      ((do
+        let n ← readU32
+        pure (DefHint.regular n)) >>= fun h => pure (KindRec.definition (wireRow ref) h))
+      (.definition (wireRow ref) (.regular priority.val)) := by
+  simp only [bind_assoc, pure_bind]
+  exact FieldOutput.bind (word_output call) (FieldOutput.pure _)
+
+local macro "write_payload_step " h:ident " as " prop:ident : tactic => `(tactic|
+  (obtain ⟨stepWriter, $prop:ident, $h:ident⟩ := bind_eq_ok $h:ident
+   open_name_write $h:ident))
+
+local macro "write_payload_count " h:ident " as " prop:ident : tactic => `(tactic|
+  (obtain ⟨⟨stepStatus, stepWriter⟩, $prop:ident, $h:ident⟩ := bind_eq_ok $h:ident
+   cases stepStatus
+   all_goals open_name_write $h:ident
+   all_goals try (solve | cases Result.ok_injective $h:ident)))
+
+local macro "write_payload_operand " h:ident " as " operand:ident ", " prop:ident : tactic => `(tactic|
+  (obtain ⟨⟨stepStatus, stepEncoder⟩, $prop:ident, $h:ident⟩ := bind_eq_ok $h:ident
+   cases stepStatus
+   all_goals open_name_write $h:ident
+   all_goals try (solve | cases Result.ok_injective $h:ident)
+   rename_i $operand:ident))
+
+local macro "write_payload_vector " h:ident " as " prop:ident : tactic => `(tactic|
+  (obtain ⟨⟨stepStatus, stepWriter, stepEncoder⟩, $prop:ident, $h:ident⟩ := bind_eq_ok $h:ident
+   cases stepStatus
+   all_goals open_name_write $h:ident
+   all_goals try (solve | cases Result.ok_injective $h:ident)))
+
+local macro "reject_payload_kind " h:ident : tactic => `(tactic|
+  (repeat' first
+    | solve | contradiction | cases Result.ok_injective $h:ident
+    | (directory_next_bind $h
+       obtain ⟨stepValue, stepAt, $h⟩ := bind_eq_ok $h)
+    | dsimp! only at $h:ident
+    | simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
+    | split at $h:ident))
+
+set_option maxHeartbeats 1800000 in
+-- The accepted result is nested through the writer's kind and identity dispatch.
+theorem write_declaration_payload_decoded {encoder final : Encoder} {writer output : Writer} {row : env.Decl}
+    (canonical : ∀ native text, row.kind = .Quot native →
+      alloc.string.String.as_str native = ok text →
+      ∃ q, Leap.EndStatement.strToUTF8? text = some (quotientText q))
+    (call : parse.artifact.decls.write_decl encoder writer row = ok (.Ok (), final, output)) :
+    ∃ (rec : PayloadRec) (emitted : WireBytes),
+      writerBytes output = writerBytes writer ++ emitted ∧
+      ∀ suffix, reads readPayload (emitted ++ suffix) rec suffix := by
+  unfold parse.artifact.decls.write_decl at call
+  write_payload_step call as unsafeAt
+  write_payload_step call as partialAt
+  write_payload_vector call as paramsAt
+  write_payload_operand call as typeRef, typeRefAt
+  obtain ⟨typeEnd, typeAt, call⟩ := bind_eq_ok call
+  obtain ⟨params, parameterOutput⟩ := name_output paramsAt
+  have header : FieldOutput writer typeEnd readPayloadHeader
+      (row.unsafe_, row.«partial», params.map wireRow, wireRow typeRef) := by
+    unfold readPayloadHeader
+    apply FieldOutput.bind (flag_output unsafeAt)
+    apply FieldOutput.bind (flag_output partialAt)
+    apply FieldOutput.bind parameterOutput
+    apply FieldOutput.bind (row_output typeAt)
+    exact FieldOutput.pure _
+  obtain ⟨encoded, kindAt, call⟩ := bind_eq_ok call
+  cases encoded with
+  | inr stopped =>
+    cases Result.ok_injective call
+    reject_payload_kind kindAt
+    all_goals try (solve | simp_all)
+    all_goals
+      cases Result.ok_injective kindAt
+      exact False.elim (write_rule_loop_no_early_success (by assumption))
+  | inl done =>
+    rcases done with ⟨input, start⟩
+    have kindOutput : ∃ rec, FieldOutput typeEnd start readKind rec := by
+      cases hkind : row.kind <;> rw [hkind] at kindAt
+      case Axiom =>
+        write_payload_step kindAt as tagAt
+        cases Result.ok_injective kindAt
+        refine ⟨.axiom, ?_⟩
+        unfold readKind
+        apply FieldOutput.bind (byte_output tagAt)
+        exact FieldOutput.pure _
+      case Definition value hints =>
+        write_payload_step kindAt as tagAt
+        write_payload_operand kindAt as ref, valueAt
+        write_payload_step kindAt as bodyAt
+        cases hints with
+        | Opaque =>
+          open_name_write kindAt
+          write_payload_step kindAt as hintAt
+          cases Result.ok_injective kindAt
+          refine ⟨.definition (wireRow ref) .opaque, ?_⟩
+          unfold readKind readHint
+          apply FieldOutput.bind (byte_output tagAt)
+          apply FieldOutput.bind (row_output bodyAt)
+          simp only [bind_assoc]
+          apply FieldOutput.bind (byte_output hintAt)
+          exact FieldOutput.pure _
+        | Abbrev =>
+          open_name_write kindAt
+          write_payload_step kindAt as hintAt
+          cases Result.ok_injective kindAt
+          refine ⟨.definition (wireRow ref) .abbrev, ?_⟩
+          unfold readKind readHint
+          apply FieldOutput.bind (byte_output tagAt)
+          apply FieldOutput.bind (row_output bodyAt)
+          simp only [bind_assoc]
+          apply FieldOutput.bind (byte_output hintAt)
+          exact FieldOutput.pure _
+        | Regular priority =>
+          open_name_write kindAt
+          write_payload_step kindAt as hintAt
+          write_payload_step kindAt as priorityAt
+          cases Result.ok_injective kindAt
+          refine ⟨.definition (wireRow ref) (.regular priority.val), ?_⟩
+          unfold readKind readHint
+          apply FieldOutput.bind (byte_output tagAt)
+          apply FieldOutput.bind (row_output bodyAt)
+          simp only [bind_assoc]
+          apply FieldOutput.bind (byte_output hintAt)
+          exact regular_hint_tail priorityAt ref
+      case Opaque =>
+        write_payload_step kindAt as tagAt
+        cases Result.ok_injective kindAt
+        refine ⟨.opaque, ?_⟩
+        unfold readKind
+        apply FieldOutput.bind (byte_output tagAt)
+        exact FieldOutput.pure _
+      case Inductive params indices ctors recursive reflexive nested all result index =>
+        write_payload_step kindAt as tagAt
+        write_payload_count kindAt as paramsAt
+        write_payload_count kindAt as indicesAt
+        write_payload_vector kindAt as ctorsAt
+        write_payload_step kindAt as recursiveAt
+        write_payload_step kindAt as reflexiveAt
+        write_payload_count kindAt as nestedAt
+        write_payload_vector kindAt as allAt
+        write_payload_operand kindAt as resultRef, resultValue
+        write_payload_step kindAt as resultAt
+        write_payload_operand kindAt as indexRef, indexValue
+        write_payload_step kindAt as indexAt
+        cases Result.ok_injective kindAt
+        obtain ⟨ctors, ctorWire⟩ := name_output ctorsAt
+        obtain ⟨all, allWire⟩ := name_output allAt
+        refine ⟨.inductive params.val indices.val (ctors.map wireRow) recursive reflexive nested.val
+          (all.map wireRow) (wireRow resultRef) (wireRow indexRef), ?_⟩
+        unfold readKind
+        apply FieldOutput.bind (byte_output tagAt)
+        apply FieldOutput.bind (count_output paramsAt)
+        apply FieldOutput.bind (count_output indicesAt)
+        apply FieldOutput.bind ctorWire
+        apply FieldOutput.bind (flag_output recursiveAt)
+        apply FieldOutput.bind (flag_output reflexiveAt)
+        apply FieldOutput.bind (count_output nestedAt)
+        apply FieldOutput.bind allWire
+        apply FieldOutput.bind (row_output resultAt)
+        apply FieldOutput.bind (row_output indexAt)
+        exact FieldOutput.pure _
+      case Constructor owner params fields =>
+        write_payload_step kindAt as tagAt
+        write_payload_operand kindAt as ownerRef, ownerValue
+        write_payload_step kindAt as ownerAt
+        write_payload_count kindAt as paramsAt
+        write_payload_count kindAt as fieldsAt
+        cases Result.ok_injective kindAt
+        refine ⟨.ctor (wireRow ownerRef) params.val fields.val, ?_⟩
+        unfold readKind
+        apply FieldOutput.bind (byte_output tagAt)
+        apply FieldOutput.bind (row_output ownerAt)
+        apply FieldOutput.bind (count_output paramsAt)
+        apply FieldOutput.bind (count_output fieldsAt)
+        exact FieldOutput.pure _
+      case Recursor params indices motives minors rules k owner =>
+        write_payload_step kindAt as tagAt
+        write_payload_count kindAt as paramsAt
+        write_payload_count kindAt as indicesAt
+        write_payload_count kindAt as motivesAt
+        write_payload_count kindAt as minorsAt
+        write_payload_step kindAt as kAt
+        write_payload_operand kindAt as ownerRef, ownerValue
+        write_payload_step kindAt as ownerAt
+        write_payload_count kindAt as countAt
+        obtain ⟨ret, loopAt, kindAt⟩ := bind_eq_ok kindAt
+        cases ret with
+        | inl stopped => cases Result.ok_injective kindAt
+        | inr completed =>
+          rcases completed with ⟨_, _⟩
+          cases Result.ok_injective kindAt
+          obtain ⟨rules, emitted, appended, len, parsed⟩ := (write_rule_payloads loopAt).decoded
+          simp only [show (0#usize).val = 0 from rfl, List.drop_zero] at len parsed
+          have ruleWire := counted_output (minWidth := 20) (field := fun n => readMany n readRule)
+            (by decide) countAt (by rw [len, alloc.vec.Vec.len_val, Nat.mul_comm]) appended (by
+              simpa only [alloc.vec.Vec.len_val] using parsed)
+          refine ⟨.recursor params.val indices.val motives.val minors.val k (wireRow ownerRef) rules, ?_⟩
+          unfold readKind
+          apply FieldOutput.bind (byte_output tagAt)
+          apply FieldOutput.bind (count_output paramsAt)
+          apply FieldOutput.bind (count_output indicesAt)
+          apply FieldOutput.bind (count_output motivesAt)
+          apply FieldOutput.bind (count_output minorsAt)
+          apply FieldOutput.bind (flag_output kAt)
+          apply FieldOutput.bind (row_output ownerAt)
+          apply FieldOutput.bind ruleWire
+          exact FieldOutput.pure _
+      case Quot native =>
+        write_payload_step kindAt as tagAt
+        obtain ⟨text, textAt, kindAt⟩ := bind_eq_ok kindAt
+        obtain ⟨bytes, bytesAt, kindAt⟩ := bind_eq_ok kindAt
+        write_payload_count kindAt as blobAt
+        cases Result.ok_injective kindAt
+        have same : bytes = text := by exact (Result.ok_injective bytesAt).symm
+        subst bytes
+        obtain ⟨q, encoded⟩ := canonical native text hkind textAt
+        have parsed := text_output blobAt encoded
+        refine ⟨.quotient q, ?_⟩
+        unfold readKind readQuotKind
+        apply FieldOutput.bind (byte_output tagAt)
+        simp only [bind_assoc]
+        apply FieldOutput.bind parsed
+        cases q <;> exact FieldOutput.pure _
+    open_name_write call
+    obtain ⟨id, identityAt, call⟩ := bind_eq_ok call
+    have outputAt : ∃ rec, FieldOutput start output readIdentity rec := by
+      cases id with
+      | none =>
+        open_name_write call
+        write_payload_step call as tagAt
+        cases Result.ok_injective call
+        refine ⟨.absent, ?_⟩
+        unfold readIdentity
+        apply FieldOutput.bind (byte_output tagAt)
+        exact FieldOutput.pure _
+      | some id =>
+        cases id with
+        | Body value theoremFlag =>
+          open_name_write call
+          split at call
+          · obtain ⟨_, _, call⟩ := bind_eq_ok call
+            cases Result.ok_injective call
+          · write_payload_step call as tagAt
+            write_payload_operand call as ref, refAt
+            write_payload_step call as rowAt
+            cases Result.ok_injective call
+            refine ⟨.opaqueBody (wireRow ref), ?_⟩
+            unfold readIdentity
+            apply FieldOutput.bind (byte_output tagAt)
+            apply FieldOutput.bind (row_output rowAt)
+            exact FieldOutput.pure _
+        | Theorem fingerprint =>
+          open_name_write call
+          write_payload_step call as tagAt
+          obtain ⟨bytes, appended, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          let data := Array.to_slice (core.num.U128.to_le_bytes fingerprint)
+          have raw := raw_output (after := ⟨bytes⟩) appended
+          have size : data.val.length = 16 := by simp [data, Array.to_slice, Slice.from_val]
+          change FieldOutput _ _ (takeBytes data.val.length) (data.val.map _) at raw
+          rw [size] at raw
+          refine ⟨.theoremFingerprint (leValue (data.val.map (fun b => UInt8.ofNat b.val))), ?_⟩
+          unfold readIdentity
+          apply FieldOutput.bind (byte_output tagAt)
+          apply FieldOutput.bind raw
+          exact FieldOutput.pure _
+        | Inductive params indices ctors all nested recursive reflexive unsafeFlag =>
+          open_name_write call
+          write_payload_step call as tagAt
+          write_payload_count call as paramsAt
+          write_payload_count call as indicesAt
+          write_payload_vector call as ctorsAt
+          write_payload_vector call as allAt
+          write_payload_count call as nestedAt
+          write_payload_step call as recursiveAt
+          write_payload_step call as reflexiveAt
+          write_payload_step call as unsafeFlagAt
+          cases Result.ok_injective call
+          obtain ⟨ctorRefs, ctorWire⟩ := name_output ctorsAt
+          obtain ⟨allRefs, allWire⟩ := name_output allAt
+          refine ⟨.former params.val indices.val (ctorRefs.map wireRow) (allRefs.map wireRow)
+            nested.val recursive reflexive unsafeFlag, ?_⟩
+          unfold readIdentity
+          apply FieldOutput.bind (byte_output tagAt)
+          apply FieldOutput.bind (count_output paramsAt)
+          apply FieldOutput.bind (count_output indicesAt)
+          apply FieldOutput.bind ctorWire
+          apply FieldOutput.bind allWire
+          apply FieldOutput.bind (count_output nestedAt)
+          apply FieldOutput.bind (flag_output recursiveAt)
+          apply FieldOutput.bind (flag_output reflexiveAt)
+          apply FieldOutput.bind (flag_output unsafeFlagAt)
+          exact FieldOutput.pure _
+        | Constructor owner params fields unsafeFlag =>
+          open_name_write call
+          write_payload_step call as tagAt
+          write_payload_operand call as ownerRef, ownerRefAt
+          write_payload_step call as ownerAt
+          write_payload_count call as paramsAt
+          write_payload_count call as fieldsAt
+          write_payload_step call as unsafeFlagAt
+          cases Result.ok_injective call
+          refine ⟨.ctor (wireRow ownerRef) params.val fields.val unsafeFlag, ?_⟩
+          unfold readIdentity
+          apply FieldOutput.bind (byte_output tagAt)
+          apply FieldOutput.bind (row_output ownerAt)
+          apply FieldOutput.bind (count_output paramsAt)
+          apply FieldOutput.bind (count_output fieldsAt)
+          apply FieldOutput.bind (flag_output unsafeFlagAt)
+          exact FieldOutput.pure _
+    obtain ⟨kind, kindBytes, kindAt, kindRead⟩ := kindOutput
+    obtain ⟨identity, idBytes, idAt, idRead⟩ := outputAt
+    obtain ⟨headBytes, headerAt, headerRead⟩ := header
+    refine ⟨⟨row.unsafe_, row.«partial», params.map wireRow, wireRow typeRef, kind, identity⟩,
+      headBytes ++ kindBytes ++ idBytes, ?_, ?_⟩
+    · rw [idAt, kindAt, headerAt]
+      simp only [List.append_assoc]
+    · intro suffix
+      simp only [List.append_assoc]
+      exact read_payload_of_fields (headerRead (kindBytes ++ (idBytes ++ suffix)))
+        (kindRead (idBytes ++ suffix)) (idRead suffix)
 
 theorem MemberWrites.payload_at {input earlier index encoder directory payload members final outDir outPayload}
     (writes : MemberWrites input earlier index encoder directory payload members final outDir outPayload)
@@ -292,5 +735,99 @@ theorem WriterBinds.payload_member_at {H : Type} {inst : parse.artifact.SectionH
   obtain ⟨packedKey, packedAddress, _⟩ := call.publish.packed_member_at keyAt addressAt
   exact ⟨blockIndex, memberIndex, members, addr, row, input, output, writer, tail, blockAt, memberAt,
     flattened, addressAt, ordinal, packedKey, packedAddress, found, text⟩
+
+/-- The quotient spelling of each declaration available to the writer is the
+one certified by its catalogue. -/
+def CanonicalQuotPayloads (input : parse.Input) : Prop :=
+  ∀ key row native text, env.Environment.get input.env key = ok (.Ok row) →
+    row.kind = .Quot native → alloc.string.String.as_str native = ok text →
+    ∃ q, Leap.EndStatement.strToUTF8? text = some (quotientText q)
+
+theorem MemberWrites.payload_decoded {input earlier index encoder directory payload members final outDir outPayload}
+    (writes : MemberWrites input earlier index encoder directory payload members final outDir outPayload)
+    (canonical : CanonicalQuotPayloads input) :
+    ∃ (records : List (PayloadRec × U32)) (emitted : WireBytes),
+      records.map Prod.snd = members ∧ writerBytes outPayload = writerBytes payload ++ emitted ∧
+      ∀ suffix, reads (readMany members.length readPayload) (emitted ++ suffix) (records.map Prod.fst) suffix := by
+  induction writes with
+  | nil => exact ⟨[], [], rfl, by simp, fun _ => rfl⟩
+  | @cons earlier index encoder directory payload nextEncoder nextDirectory nextPayload final outDir outPayload
+      member members row display named reference displayEnd parent parentEnd prior nextEarlier
+      fetched _ _ _ _ _ _ _ payloadAt _ _ ih =>
+    obtain ⟨record, emitted, appended, parsed⟩ :=
+      write_declaration_payload_decoded (fun k s => canonical member row k s fetched) payloadAt
+    obtain ⟨records, restBytes, members, restAt, restRead⟩ := ih
+    refine ⟨(record, member) :: records, emitted ++ restBytes,
+      by simp only [List.map_cons, members], by rw [restAt, appended, List.append_assoc], ?_⟩
+    intro suffix
+    have first := parsed (restBytes ++ suffix)
+    have rest := restRead suffix
+    simp only [reads] at first rest
+    simp only [reads, List.length_cons, readMany, List.map_cons, List.append_assoc,
+      Bind.bind, StateT.bind, Pure.pure, StateT.pure, first, rest, Option.bind_some]
+
+theorem BlockWrites.payload_decoded {H : Type} {inst : parse.artifact.SectionHasher H}
+    {input : parse.Input} {arg : parse.artifact.Module} {hasher : H}
+    {encoder final : Encoder} {directory payload outputDirectory outputPayload : Writer}
+    {known : AddressMap} {addresses outputAddresses : alloc.vec.Vec BlockAddress}
+    {blocks : List (alloc.vec.Vec U32)}
+    (writes : BlockWrites inst input arg hasher encoder directory payload known addresses
+      blocks final outputDirectory outputPayload outputAddresses)
+    (canonical : CanonicalQuotPayloads input) :
+    ∃ (records : List (PayloadRec × U32)) (emitted : WireBytes),
+      records.map Prod.snd = blocks.flatMap (fun b => b.val) ∧
+      writerBytes outputPayload = writerBytes payload ++ emitted ∧
+      ∀ suffix, reads (readMany (blocks.flatMap (fun b => b.val)).length readPayload)
+        (emitted ++ suffix) (records.map Prod.fst) suffix := by
+  induction writes with
+  | nil => exact ⟨[], [], rfl, by simp, fun _ => rfl⟩
+  | cons _ wrote _ _ ih =>
+    obtain ⟨_, _, _, members⟩ := write_block_members wrote
+    obtain ⟨first, emitted, keyOrder, out, read⟩ := members.payload_decoded canonical
+    obtain ⟨rest, tailBytes, restRows, restOut, restRead⟩ := ih
+    simp only [alloc.vec.Vec.deref, Slice.from_val] at keyOrder read
+    refine ⟨first ++ rest, emitted ++ tailBytes, ?_, by rw [restOut, out, List.append_assoc], ?_⟩
+    · simp only [List.map_append, keyOrder, restRows, List.flatMap_cons]
+    · intro suffix
+      simpa only [List.flatMap_cons, List.length_append, List.map_append, List.append_assoc] using
+        readMany_append_of_reads (read (tailBytes ++ suffix)) (restRead suffix)
+
+/-- The section's emitted payload suffix decodes in the order of the writer's
+committed declaration keys. -/
+theorem WriterBinds.payload_decoded {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (canonical : CanonicalQuotPayloads call.closed) :
+    ∃ (headerBytes payloadBytes : WireBytes) (records : List (PayloadRec × U32)),
+      product.bytes.val.map (fun b => UInt8.ofNat b.val) = headerBytes ++ payloadBytes ∧
+      records.map Prod.snd = call.rows.declarations.val ∧
+      reads (readMany records.length readPayload) payloadBytes (records.map Prod.fst) [] := by
+  obtain ⟨rowOrder, _, assembly⟩ := call.section_assembly
+  obtain ⟨_, _, encoder, initial, directoryStart, directory, payload, _, _, _, empty, _, writes, _, bytes⟩ := assembly
+  obtain ⟨records, emitted, members, appended, read⟩ := writes.payload_decoded canonical
+  obtain ⟨manifest, names, levels, terms, _, _, _, _, sectionBytes, _⟩ := bytes.buffers
+  have emptyBuffer : writerBytes initial = [] := by
+    unfold parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default at empty
+    simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at empty
+    rw [← Result.ok_injective empty]
+    rfl
+  have parsed := read []
+  simp only [alloc.vec.Vec.deref, Slice.from_val, List.append_nil] at members parsed
+  have recordCount : records.length = (call.blocks.val.flatMap (fun b => b.val)).length := by
+    simpa only [List.length_map] using congrArg List.length members
+  let pre := manifest.bytes.val ++ (core.num.U32.to_le_bytes names).val ++ encoder.names.bytes.val ++
+    (core.num.U32.to_le_bytes levels).val ++ encoder.levels.bytes.val ++ directory.bytes.val ++
+    (core.num.U32.to_le_bytes terms).val ++ encoder.terms.bytes.val
+  refine ⟨pre.map (fun b => UInt8.ofNat b.val), emitted, records, ?_, members.trans rowOrder.symm, ?_⟩
+  · rw [sectionBytes]
+    change (pre ++ payload.bytes.val).map _ = _
+    rw [List.map_append]
+    change _ = _ ++ emitted
+    rw [show payload.bytes.val.map (fun b => UInt8.ofNat b.val) = emitted from
+      by
+        change writerBytes payload = emitted
+        simpa only [emptyBuffer, List.nil_append] using appended]
+  · rwa [recordCount]
 
 end Layered.Check.ModuleCodec
