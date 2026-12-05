@@ -1108,6 +1108,18 @@ mod tests {
     }
 
     #[test]
+    fn loading_restores_every_free_variable_pair() {
+        let f = Fixture::new();
+        let mut original = fixture();
+        let free: Vec<_> = [5, 7, 9].into_iter().map(|v| (v, original.t.free_variable(v).unwrap())).collect();
+        write(&original, &f.0).unwrap();
+        let loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
+        for (v, node) in free {
+            assert_eq!(loaded.t.free_names.get(&(v, 0, 0)), Some(node));
+        }
+    }
+
+    #[test]
     fn colliding_term_hints_survive_fork_rewind_and_snapshot() {
         use crate::verified_node_eq::fingerprint;
 
