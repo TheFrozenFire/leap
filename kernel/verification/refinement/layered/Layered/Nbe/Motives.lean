@@ -912,34 +912,11 @@ structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L :
         ∃ bocc brc, L.B.resolve bname = some bocc ∧ L.B.coord bocc = some brc ∧
           denoteCoord L.E L.B brc List.nil = some r') ∧
       (L.E[.nil] ⊢ .app (.app h' a') b' ≡ r' : T)
-  /-- Pin-`9f5a5d8b4d` STOP-5 premise (`kernel/AGENTS.md:15`): for a `Prop`-level single-constructor
-  unindexed inductive, `canonicalProjMotive` is typed at the field's sort level once every
-  mentioned earlier ordinary field has `GenericProjOK`. Discharged globally by Metalean
-  strengthening or STOP-3 Option 1 at the next re-pin. -/
-  propProjMotiveOK : ∀ {ι : IndSig} (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
-    (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
-    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-    (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
-    (L.E.get η).block.level = .zero →
-    (∀ c' : Fin (ι.nctors sSort), c' = c) →
-    (match fieldIdx with
-     | .inl f =>
-       (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-         ((((L.E.get η).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
-         Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs) sSort c hi ls
-           (((L.E.get η).block.ctors sSort c).ordinary j).level{ls} (.inl j)) →
-       L.E[(L.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-         Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs) sSort c hi ls
-           Subst.id (.inl f) : .sort (((L.E.get η).block.ctors sSort c).ordinary f).level{ls}
-     | .inr r =>
-       (∀ (j : Fin (ι.ctors sSort c).nfields),
-         ((Metalean.Checker.Value.recFieldBaseType L.E η sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
-         Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs) sSort c hi ls
-           (((L.E.get η).block.ctors sSort c).ordinary j).level{ls} (.inl j)) →
-       ∃ u_r : Level ℓ,
-         L.E[(L.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-           Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs) sSort c hi ls
-             Subst.id (.inr r) : .sort u_r)
+  /-- The decorated projection-motive clause at every decorated head: for a `Prop`-level, index-free,
+  single-constructor member, the projection motive of each written field is typed at its positional
+  field's sort once every earlier written field that a later one mentions has `GenericProjOK`. -/
+  propProjMotiveOK : ∀ {ι : IndSig} (η : Head L.ζ (.inductive ι)) (dec : IndBlockDecor L.E η),
+    L.B.indDecor η = some dec → Leap.SessionTheory.PropProjMotiveOKForDecor L.E L.pre η dec
 
 /-! ### 4. Pure `Derives` Meta-Statements & Frame-Invariance Statements (Unproved Until Confirmed) -/
 

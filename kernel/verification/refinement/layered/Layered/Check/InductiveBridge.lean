@@ -8337,30 +8337,8 @@ theorem worldAgrees_extend_step {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K
           ∃ bocc brc, L₁.B.resolve bname = some bocc ∧ L₁.B.coord bocc = some brc ∧
             denoteCoord L₁.E L₁.B brc List.nil = some r') ∧
         (L₁.E[.nil] ⊢ .app (.app h' a') b' ≡ r' : T))
-    (hPropProj : ∀ {ι : IndSig} (η : Head L₁.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
-      (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
-      {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-      (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
-      (L₁.E.get η).block.level = .zero →
-      (∀ c' : Fin (ι.nctors sSort), c' = c) →
-      match fieldIdx with
-      | .inl f =>
-        (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-          (((L₁.E.get η).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          Metalean.Checker.Value.GenericProjOK L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls
-            ((((L₁.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-        L₁.E[(L₁.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-          Metalean.Checker.Value.canonicalProjMotive L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls Subst.id (.inl f) :
-          .sort ((((L₁.E.get η).block.ctors sSort c).ordinary f).level{ls})
-      | .inr r =>
-        (∀ (j : Fin (ι.ctors sSort c).nfields),
-          (Metalean.Checker.Value.recFieldBaseType L₁.E η sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          Metalean.Checker.Value.GenericProjOK L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls
-            ((((L₁.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-        ∃ u_r : Level ℓ,
-          L₁.E[(L₁.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-            Metalean.Checker.Value.canonicalProjMotive L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls Subst.id (.inr r) :
-            .sort u_r) :
+    (hPropProj : ∀ {ι : IndSig} (η : Head L₁.ζ (.inductive ι)) (dec : IndBlockDecor L₁.E η),
+      L₁.B.indDecor η = some dec → Leap.SessionTheory.PropProjMotiveOKForDecor L₁.E L₁.pre η dec) :
     WorldAgreesC W₁ g₁ K₁ L₁ where
   declSound := fun n d occ hd hres => by
     rcases hDeclNew n d occ hd hres with ⟨hd0, hres0⟩ | hnew
@@ -8407,15 +8385,17 @@ theorem ctorCoordKind_lift_step {W₀ W₁ : World} {g₀ : GenContextC} {K₀ :
       simp [RoleCoord.map] at hm
   · exact hnew
 
-/-- Lifts `WorldAgreesC.propProjMotiveOK` across a prefix step `stepPre : L₀.E.as ⟶ L₁.E.as`:
-any previously admitted inductive head `η = η₀.map stepPre.sigs` lifts via `Defeq.map stepPre` and
-`canonicalProjMotive_map`, leaving only `GenericProjOK` reflection for old heads and new heads via
-`hHeadSplit`. -/
+/-- Lifts `WorldAgreesC.propProjMotiveOK` across a prefix step `stepPre : L₀.E.as ⟶ L₁.E.as`: an old head
+keeps its mapped decoration, and its decorated clause maps along the step with `GenericProjOK` reflected back;
+new decorated heads are supplied by `hHeadSplit`. -/
 theorem propProjMotiveOK_lift_step {W₀ : World} {g₀ : GenContextC} {K₀ : U32 → Prop}
     {L₀ L₁ : LogicalWorld}
     (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀)
     (stepPre : L₀.E.as ⟶ L₁.E.as)
     (hext : BindingTableExtends L₀.B L₁.B stepPre)
+    (hdecInj : ∀ {ι : IndSig} (η : Head L₀.ζ (.inductive ι)) (dec₁ : IndBlockDecor L₁.E (η.map stepPre.sigs)),
+      L₁.B.indDecor (η.map stepPre.sigs) = some dec₁ →
+      ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map stepPre)
     (hReflect : ∀ {ι : IndSig} (η₀ : Head L₀.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
       (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
       {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (j : Fin (ι.ctors sSort c).nfields),
@@ -8423,58 +8403,17 @@ theorem propProjMotiveOK_lift_step {W₀ : World} {g₀ : GenContextC} {K₀ : U
         ((((L₁.E.get (η₀.map stepPre.sigs)).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
       GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
         ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j))
-    (hHeadSplit : ∀ {ι : IndSig} (η : Head L₁.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
-      (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
-      {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-      (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
-      (L₁.E.get η).block.level = .zero →
-      (∀ c' : Fin (ι.nctors sSort), c' = c) →
+    (hHeadSplit : ∀ {ι : IndSig} (η : Head L₁.ζ (.inductive ι)) (dec : IndBlockDecor L₁.E η),
+      L₁.B.indDecor η = some dec →
       (∃ η₀ : Head L₀.ζ (.inductive ι), η = η₀.map stepPre.sigs) ∨
-      match fieldIdx with
-      | .inl f =>
-        (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-          (((L₁.E.get η).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          GenericProjOK L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls
-            ((((L₁.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-        L₁.E[(L₁.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-          canonicalProjMotive L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls Subst.id (.inl f) :
-          .sort ((((L₁.E.get η).block.ctors sSort c).ordinary f).level{ls})
-      | .inr r =>
-        (∀ (j : Fin (ι.ctors sSort c).nfields),
-          (recFieldBaseType L₁.E η sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          GenericProjOK L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls
-            ((((L₁.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-        ∃ u_r : Level ℓ,
-          L₁.E[(L₁.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-            canonicalProjMotive L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls Subst.id (.inr r) :
-            .sort u_r) :
-    ∀ {ι : IndSig} (η : Head L₁.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
-      (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
-      {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-      (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
-      (L₁.E.get η).block.level = .zero →
-      (∀ c' : Fin (ι.nctors sSort), c' = c) →
-      match fieldIdx with
-      | .inl f =>
-        (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-          (((L₁.E.get η).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          GenericProjOK L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls
-            ((((L₁.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-        L₁.E[(L₁.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-          canonicalProjMotive L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls Subst.id (.inl f) :
-          .sort ((((L₁.E.get η).block.ctors sSort c).ordinary f).level{ls})
-      | .inr r =>
-        (∀ (j : Fin (ι.ctors sSort c).nfields),
-          (recFieldBaseType L₁.E η sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          GenericProjOK L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls
-            ((((L₁.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-        ∃ u_r : Level ℓ,
-          L₁.E[(L₁.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-            canonicalProjMotive L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls Subst.id (.inr r) :
-            .sort u_r := by
-  intro ι η sSort c hi ℓ ls fieldIdx hlv huniq
-  rcases hHeadSplit η sSort c hi ls fieldIdx hlv huniq with ⟨η₀, rfl⟩ | hnew
-  · have hblk : (L₁.E.get (η₀.map stepPre.sigs)).block = (L₀.E.get η₀).block.map stepPre.sigs := by
+      Leap.SessionTheory.PropProjMotiveOKForDecor L₁.E L₁.pre η dec) :
+    ∀ {ι : IndSig} (η : Head L₁.ζ (.inductive ι)) (dec : IndBlockDecor L₁.E η),
+      L₁.B.indDecor η = some dec → Leap.SessionTheory.PropProjMotiveOKForDecor L₁.E L₁.pre η dec := by
+  intro ι η dec hdec
+  rcases hHeadSplit η dec hdec with ⟨η₀, rfl⟩ | hnew
+  · obtain ⟨dec₀, hdec₀, rfl⟩ := hdecInj η₀ dec hdec
+    intro sSort c hi ℓ ls g hlv huniq
+    have hblk : (L₁.E.get (η₀.map stepPre.sigs)).block = (L₀.E.get η₀).block.map stepPre.sigs := by
       have := Env.get_map stepPre η₀
       cases he : L₀.E.get η₀; rw [he] at this; exact congrArg Entry.block this
     have hlv₀ : (L₀.E.get η₀).block.level = .zero := by
@@ -8496,24 +8435,33 @@ theorem propProjMotiveOK_lift_step {W₀ : World} {g₀ : GenContextC} {K₀ : U
       simp only [Metalean.Ctx.map, Tele.map, Ctx.map_instL, Inductive.map, Expr.map]
       congr 2
       funext v; exact hi.elim v
-    have hMotMap :
+    have hMotMap : ∀ fieldIdx,
         (canonicalProjMotive L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls Subst.id fieldIdx).map stepPre.sigs =
         canonicalProjMotive L₁.E (η₀.map stepPre.sigs) (Head.here.map L₁.pre.sigs) sSort c hi ls Subst.id fieldIdx := by
+      intro fieldIdx
       rw [canonicalProjMotive_map stepPre, hU]; rfl
-    cases fieldIdx with
+    have h0 := hL₀.propProjMotiveOK η₀ dec₀ hdec₀ sSort c hi ls g hlv₀ huniq
+    dsimp only at h0 ⊢
+    simp only [Leap.SessionTheory.decor_map_ctorPerm, Leap.SessionTheory.decor_map_srcFields] at h0 ⊢
+    -- earlier certificates in `L₁` reflect to `L₀`
+    have hearly : (∀ (j : Nat) (hjg : j < g.val) (f : Fin (ι.ctors sSort c).nfields),
+        Leap.EndStatement.splitFields ((dec₀.ctorPerm (.inl sSort) c).toMeta ⟨j, by omega⟩) = .inl f →
+        Leap.EndStatement.SrcFieldMentioned ((dec₀.srcFields (.inl sSort) c).map stepPre.sigs) j →
+        GenericProjOK L₁.E (η₀.map stepPre.sigs) (Head.here.map L₁.pre.sigs) sSort c hi ls
+          ((((L₁.E.get (η₀.map stepPre.sigs)).block.ctors sSort c).ordinary f).level{ls}) (.inl f)) →
+        (∀ (j : Nat) (hjg : j < g.val) (f : Fin (ι.ctors sSort c).nfields),
+        Leap.EndStatement.splitFields ((dec₀.ctorPerm (.inl sSort) c).toMeta ⟨j, by omega⟩) = .inl f →
+        Leap.EndStatement.SrcFieldMentioned (dec₀.srcFields (.inl sSort) c) j →
+        GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
+          ((((L₀.E.get η₀).block.ctors sSort c).ordinary f).level{ls}) (.inl f)) :=
+      fun h1 j hjg f hsplit hment =>
+        hReflect η₀ sSort c hi ls f (h1 j hjg f hsplit
+          ((Leap.SessionTheory.srcFieldMentioned_map_iff stepPre _ j).mpr hment))
+    generalize Leap.EndStatement.splitFields ((dec₀.ctorPerm (.inl sSort) c).toMeta g) = fi at h0 ⊢
+    cases fi with
     | inl f =>
       intro hprev
-      have hprev₀ : ∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-          (((L₀.E.get η₀).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
-            ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j) := by
-        intro j hj hment
-        have hment₁ : (((L₁.E.get (η₀.map stepPre.sigs)).block.ctors sSort c).ordinary f).type.mentions
-            ⟨ι.nparams + j.val, by omega⟩ = true := by
-          rw [hblk]; simpa [Inductive.map, Ctor.map, Field.map, Expr.mentions_map] using hment
-        exact hReflect η₀ sSort c hi ls j (hprev j hj hment₁)
-      have h0 := hL₀.propProjMotiveOK η₀ sSort c hi ls (.inl f) hlv₀ huniq hprev₀
-      have h1 := Defeq.map stepPre h0
+      have h1 := Defeq.map stepPre (h0 (hearly hprev))
       rw [hCtxMap, hMotMap] at h1
       have hlvf : (((L₁.E.get (η₀.map stepPre.sigs)).block.ctors sSort c).ordinary f).level =
           (((L₀.E.get η₀).block.ctors sSort c).ordinary f).level := by
@@ -8521,17 +8469,8 @@ theorem propProjMotiveOK_lift_step {W₀ : World} {g₀ : GenContextC} {K₀ : U
       simpa [Expr.map, hlvf] using h1
     | inr r =>
       intro hprev
-      have hprev₀ : ∀ (j : Fin (ι.ctors sSort c).nfields),
-          (recFieldBaseType L₀.E η₀ sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
-            ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j) := by
-        intro j hment
-        have hment₁ : (recFieldBaseType L₁.E (η₀.map stepPre.sigs) sSort c r).mentions
-            ⟨ι.nparams + j.val, by omega⟩ = true := by
-          rw [← recFieldBaseType_map stepPre, Expr.mentions_map]; exact hment
-        exact hReflect η₀ sSort c hi ls j (hprev j hment₁)
-      obtain ⟨u_r, h0⟩ := hL₀.propProjMotiveOK η₀ sSort c hi ls (.inr r) hlv₀ huniq hprev₀
-      have h1 := Defeq.map stepPre h0
+      obtain ⟨u_r, h0'⟩ := h0 (hearly hprev)
+      have h1 := Defeq.map stepPre h0'
       rw [hCtxMap, hMotMap] at h1
       exact ⟨u_r, by simpa [Expr.map] using h1⟩
   · exact hnew
@@ -8613,31 +8552,10 @@ theorem worldAgrees_extend_step_lifted {W₀ W₁ : World} {g₀ g₁ : GenConte
         ((((L₁.E.get (η₀.map stepPre.sigs)).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
       GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
         ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j))
-    (hPropSplit : ∀ {ι : IndSig} (η : Head L₁.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
-      (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
-      {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-      (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
-      (L₁.E.get η).block.level = .zero →
-      (∀ c' : Fin (ι.nctors sSort), c' = c) →
+    (hPropSplit : ∀ {ι : IndSig} (η : Head L₁.ζ (.inductive ι)) (dec : IndBlockDecor L₁.E η),
+      L₁.B.indDecor η = some dec →
       (∃ η₀ : Head L₀.ζ (.inductive ι), η = η₀.map stepPre.sigs) ∨
-      match fieldIdx with
-      | .inl f =>
-        (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
-          (((L₁.E.get η).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          GenericProjOK L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls
-            ((((L₁.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-        L₁.E[(L₁.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-          canonicalProjMotive L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls Subst.id (.inl f) :
-          .sort ((((L₁.E.get η).block.ctors sSort c).ordinary f).level{ls})
-      | .inr r =>
-        (∀ (j : Fin (ι.ctors sSort c).nfields),
-          (recFieldBaseType L₁.E η sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true →
-          GenericProjOK L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls
-            ((((L₁.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
-        ∃ u_r : Level ℓ,
-          L₁.E[(L₁.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
-            canonicalProjMotive L₁.E η (Head.here.map L₁.pre.sigs) sSort c hi ls Subst.id (.inr r) :
-            .sort u_r) :
+      Leap.SessionTheory.PropProjMotiveOKForDecor L₁.E L₁.pre η dec) :
     WorldAgreesC W₁ g₁ K₁ L₁ :=
   worldAgrees_extend_step hL₀ stepPre hext hnd hlev hdecInj hDeclNew hResolveSafe hResolvesFoot
     hSpellings hKnown hNodesAgree hNodesAgreeInv
@@ -8645,7 +8563,7 @@ theorem worldAgrees_extend_step_lifted {W₀ W₁ : World} {g₀ g₁ : GenConte
     hSrcLevels hLevels
     (reservedBuiltins_lift_step hL₀ stepPre hext hNatNew hNatZeroNew hNatSuccNew hBoolNew)
     (nativeSound_lift_step hL₀ stepPre hext hNativeSplit)
-    (propProjMotiveOK_lift_step hL₀ stepPre hext hReflect hPropSplit)
+    (propProjMotiveOK_lift_step hL₀ stepPre hext hdecInj hReflect hPropSplit)
 
 /-- `RowReadsAsC` for a newly admitted `Axiom` declaration at
 `E₁ = E₀.snoc (.axiom ty₀)`, `rc = .const .axiom d.params.length .here`. -/
