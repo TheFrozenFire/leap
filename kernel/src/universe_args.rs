@@ -25,7 +25,7 @@ verus! {
 }
 verified_impl! {
     [impl UniverseArgs] {
-        pub fn new(values:Vec<u32>) -> (result:Self)
+        pub(crate) fn new(values:Vec<u32>) -> (result:Self)
         [ensures result@==values@,]
         {if values.is_empty() {Self(None)} else {Self(Some(Arc::new(values)))}}
 
@@ -33,7 +33,7 @@ verified_impl! {
         [ensures result@==self@,]
         {match &self.0 {Some(values)=>values.as_slice(),None=>&[]}}
 
-        pub fn same(&self,other:&Self) -> (result:bool)
+        pub(crate) fn same(&self,other:&Self) -> (result:bool)
         [ensures result==(self@==other@),]
         {
             proof! {use_type_invariant(self);use_type_invariant(other);}
@@ -59,7 +59,7 @@ verified_impl! {
             }
         }
 
-        pub fn from_slice(values:&[u32]) -> (result:Self)
+        pub(crate) fn from_slice(values:&[u32]) -> (result:Self)
         [ensures result@==values@,]
         {
             let mut copied=Vec::new();let mut i=0usize;

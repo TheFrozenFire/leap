@@ -11,7 +11,7 @@ use vstd::arithmetic::div_mod::*;
 use vstd::prelude::*;
 
 verified_fn! {
-    pub fn shift_one(digits:&mut [u32]) -> (result:())
+    pub(crate) fn shift_one(digits:&mut [u32]) -> (result:())
     [ ensures final(digits).len()==old(digits).len(),
             forall |i:int| 0<=i<old(digits).len() ==> #[trigger] final(digits)@[i]==one(old(digits)@,i),
             digits_value(final(digits)@)==digits_value(old(digits)@)/2, ]
@@ -31,7 +31,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn shift_bits(digits:&mut [u32],bits:u32) -> (result:())
+    pub(crate) fn shift_bits(digits:&mut [u32],bits:u32) -> (result:())
     [ ensures final(digits).len()==old(digits).len(),
             digits_value(final(digits)@)==digits_value(old(digits)@)/p2(bits as nat), ]
     {
@@ -53,7 +53,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn as_usize(value:&BigUint) -> (result:Option<usize>)
+    pub(crate) fn as_usize(value:&BigUint) -> (result:Option<usize>)
     [ ensures match result {Some(n)=>number(*value)==n,None=>number(*value)>usize::MAX}, ]
     {
         let raw=value.to_u64()?;
@@ -62,7 +62,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn shift_right(value:BigUint,count:&BigUint) -> (result:BigUint)
+    pub(crate) fn shift_right(value:BigUint,count:&BigUint) -> (result:BigUint)
     [ ensures number(result)==number(value)/p2(number(*count)), ]
     {
         if count.to_u64()==Some(0) {

@@ -30,15 +30,15 @@ impl<T> Arena<T> {
     pub(crate) fn from_base(base: Base<T>) -> Self {
         Self { base: Arc::new(base), tail: Vec::new(), private: false, leases: 0 }
     }
-    pub fn allocation_counts(&self) -> (usize, usize) {
+    pub(crate) fn allocation_counts(&self) -> (usize, usize) {
         (self.base.capacity(), self.tail.capacity())
     }
     /// The length of the frozen prefix, shared with every fork.
-    pub fn base_len(&self) -> usize {
+    pub(crate) fn base_len(&self) -> usize {
         self.base.len()
     }
     /// The frozen prefix, shared with every fork.
-    pub fn base(&self) -> &Base<T> {
+    pub(crate) fn base(&self) -> &Base<T> {
         &self.base
     }
     /// The frozen prefix as the allocation a fork shares, for a read view of a private fork, a member of that fork's
@@ -66,7 +66,7 @@ impl<T> Arena<T> {
     /// subsequent pushes write directly into it and the first `freeze()` swaps
     /// the single allocation into `base` without copying or holding both.
     /// While forks are outstanding the base is not grown.
-    pub fn reserve(&mut self, n: usize) {
+    pub(crate) fn reserve(&mut self, n: usize) {
         if !self.private && self.tail.is_empty() {
             if self.base.is_empty() {
                 self.tail.reserve(n);
@@ -78,7 +78,7 @@ impl<T> Arena<T> {
 }
 
 verified_items! {
-    pub struct Arena<T> {
+    pub(crate) struct Arena<T> {
         base: Arc<Base<T>>,
         tail: Vec<T>,
         private: bool,
@@ -122,11 +122,11 @@ verified_impl! {
 
 verified_impl! {
     [impl<T> Arena<T>] {
-        pub fn len(&self) -> (result: usize)
+        pub(crate) fn len(&self) -> (result: usize)
         [ requires self.wf(), ensures result == self@.len(), ]
         { self.base.len() + self.tail.len() }
 
-        pub fn freeze(&mut self) -> (result:bool)
+        pub(crate) fn freeze(&mut self) -> (result:bool)
         [requires self.wf(),ensures final(self).wf(),final(self)@==old(self)@,result ==> final(self).frozen(),
             final(self).is_private() == old(self).is_private(), final(self).lease_count() == old(self).lease_count(),
             (!old(self).is_private() && old(self).lease_count() == 0) ==> result,]
@@ -139,7 +139,7 @@ verified_impl! {
             true
         }
 
-        pub fn push(&mut self, value: T) -> (result: ())
+        pub(crate) fn push(&mut self, value: T) -> (result: ())
         [ requires self.wf(), self@.len() < usize::MAX,
           ensures final(self).wf(), final(self)@ == old(self)@.push(value),
               final(self).is_private() == old(self).is_private(), final(self).lease_count() == old(self).lease_count(), ]
@@ -147,7 +147,7 @@ verified_impl! {
             self.tail.push(value);
         }
 
-        pub fn truncate(&mut self, n: usize) -> (result: bool)
+        pub(crate) fn truncate(&mut self, n: usize) -> (result: bool)
         [ requires self.wf(),
           ensures final(self).wf(),
               result ==> final(self)@ == old(self)@.take(
@@ -170,7 +170,7 @@ verified_impl! {
             }
         }
 
-        pub fn drain_from(&mut self, n: usize) -> (result: Option<Vec<T>>)
+        pub(crate) fn drain_from(&mut self, n: usize) -> (result: Option<Vec<T>>)
         [ requires self.wf(), n <= self@.len(),
           ensures final(self).wf(), match result {
               Some(removed) => final(self)@ == old(self)@.take(n as int)
@@ -190,15 +190,6 @@ verified_impl! {
                 if !base.can_rewind(n) { return None; }
                 Some(base.split_off(n))
             }
-        }
-
-        // A private fork of a private fork: a member of that fork's family.
-        pub fn fork(&self) -> (result: Self)
-        [ requires self.wf(), self.frozen(), self.is_private(),
-          ensures result.wf(), result@ == self@, result.is_private(), result.lease_count() == 0, result.frozen(), ]
-        {
-            assert!(self.tail.is_empty() && self.private);
-            Self { base: self.base.clone(), tail: Vec::new(), private: true, leases: 0 }
         }
 
         // A private fork of this owner's frozen arena, which the owner counts until `retire` takes its lease back.
@@ -226,7 +217,7 @@ verified_impl! {
             self.leases = self.leases - 1;
         }
 
-        pub fn get(&self, i: usize) -> (result: &T)
+        pub(crate) fn get(&self, i: usize) -> (result: &T)
         [ requires i < self@.len(),
           ensures *result == self@[i as int], ]
         {
@@ -236,7 +227,7 @@ verified_impl! {
             { if i < self.base.len() { &self.base[i] } else { &self.tail[i - self.base.len()] } }
         }
 
-        pub fn try_get(&self, i: usize) -> (result: Option<&T>)
+        pub(crate) fn try_get(&self, i: usize) -> (result: Option<&T>)
         [ ensures match result {
             Some(value) => i < self@.len() && *value == self@[i as int],
             None => i >= self@.len(),
@@ -283,5 +274,15 @@ verified_impl! {
         fn index(&self, i: usize) -> (result: &Self::Output)
         [ ensures *result == self@[i as int], ]
         { self.get(i) }
+    }
+}
+
+
+#[cfg(test)]
+impl<T> Arena<T> {
+    /// A private fork of a private fork: a member of that fork's family.
+    pub(crate) fn fork(&self) -> Self {
+        assert!(self.tail.is_empty() && self.private);
+        Self { base: self.base.clone(), tail: Vec::new(), private: true, leases: 0 }
     }
 }

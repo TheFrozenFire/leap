@@ -2,14 +2,11 @@
 use crate::term::Univ;
 use crate::term::{Level, Name, Terms};
 impl Terms {
-    pub fn level_le(&self, a: Level, b: Level) -> bool {
+    pub(crate) fn level_le(&self, a: Level, b: Level) -> bool {
         self.u.level_le(a, b)
     }
-    pub fn level_eq(&self, a: Level, b: Level) -> bool {
+    pub(crate) fn level_eq(&self, a: Level, b: Level) -> bool {
         self.u.level_eq(a, b)
-    }
-    pub fn level_allowed(&self, l: Level, params: &[Name]) -> bool {
-        self.u.level_allowed(l, params)
     }
 }
 #[cfg(test)]

@@ -5,7 +5,7 @@ use crate::{arena::Arena, level_ast::Univ};
 #[cfg(verus)]
 use vstd::prelude::*;
 verified_fn! {
-    pub fn allowed(source:&Arena<Univ>,index:u32,params:&[u32]) -> (result:bool)
+    pub(crate) fn allowed(source:&Arena<Univ>,index:u32,params:&[u32]) -> (result:bool)
     [ensures result==uses_only(source@,index as nat,params@),decreases index,]
     {
         let Some(level)=source.try_get(index as usize) else {return false;};

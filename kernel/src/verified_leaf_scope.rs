@@ -5,7 +5,7 @@ use crate::{factory_model::*, level_scope_model::uses_only};
 #[cfg(verus)]
 use vstd::prelude::*;
 verified_fn! {
-    pub fn levels_before(node: &Node, length: usize) -> (result: bool)
+    pub(crate) fn levels_before(node: &Node, length: usize) -> (result: bool)
     [ensures result == (match *node {
         Node::Sort(index) => index < length,
         Node::Const(_, indices) => forall |i: int| 0 <= i < indices@.len()
@@ -35,7 +35,7 @@ verified_fn! {
     }
 }
 verified_fn! {
-    pub fn parameters(node:&Node,source:&Arena<Univ>) -> (result:bool)
+    pub(crate) fn parameters(node:&Node,source:&Arena<Univ>) -> (result:bool)
     [ensures result==!leaf_scoped(*node,source@),]
     {
         let params:&[u32]=&[];

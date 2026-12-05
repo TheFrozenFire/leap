@@ -15,12 +15,12 @@ verus! {
     }
 }
 verified_fn! {
-    pub fn pack(a:u32,b:u32,c:u32) -> (result:u128)
+    pub(crate) fn pack(a:u32,b:u32,c:u32) -> (result:u128)
     [ensures result==encoded((a,b,c)),]
     {((a as u128)<<64) | ((b as u128)<<32) | c as u128}
 }
 verified_items! {
-    pub struct Cache {data:CacheMap}
+    pub(crate) struct Cache {data:CacheMap}
 }
 #[cfg(verus)]
 verus! {
@@ -38,10 +38,10 @@ verified_impl! {
 }
 verified_impl! {
     [impl Cache] {
-        pub fn len(&self) -> (result:usize)
+        pub(crate) fn len(&self) -> (result:usize)
         [ensures result==self@.len(),]
         {self.data.len()}
-        pub fn get(&self,key:&(u32,u32,u32)) -> (result:Option<u32>)
+        pub(crate) fn get(&self,key:&(u32,u32,u32)) -> (result:Option<u32>)
         [ensures match result {
             Some(value)=>self@.contains_key(encoded(*key)) && self@[encoded(*key)]==value,
             None=>!self@.contains_key(encoded(*key)),
@@ -50,17 +50,17 @@ verified_impl! {
             let packed=pack(key.0,key.1,key.2);
             match self.data.get(&packed) {Some(value)=>Some(*value),None=>None}
         }
-        pub fn insert(&mut self,key:(u32,u32,u32),value:u32) -> (_done:())
+        pub(crate) fn insert(&mut self,key:(u32,u32,u32),value:u32) -> (_done:())
         [ensures final(self)@==old(self)@.insert(encoded(key),value),]
         {
             let packed=pack(key.0,key.1,key.2);
             self.data.insert(packed,value);
         }
-        pub fn clear(&mut self) -> (_done:())
+        pub(crate) fn clear(&mut self) -> (_done:())
         [ensures final(self)@==Map::<u128,u32>::empty(),]
         {self.data.clear();}
         // Keep canonical nodes belonging to the retained arena prefix.
-        pub fn retain_below(&mut self,length:usize) -> (_done:())
+        pub(crate) fn retain_below(&mut self,length:usize) -> (_done:())
         []
         {
             let mut retained=CacheMap::default();
@@ -74,14 +74,14 @@ verified_impl! {
             }}
             self.data=retained;
         }
-        pub fn release(&mut self) -> (_done:())
+        pub(crate) fn release(&mut self) -> (_done:())
         [ensures final(self)@==Map::<u128,u32>::empty(),]
         {if self.data.capacity()<=16384 {self.data.clear();} else {self.data=CacheMap::default();}}
     }
 }
 verified_impl! {
     [impl Cache] {
-        pub fn fork(&self) -> (result:Self)
+        pub(crate) fn fork(&self) -> (result:Self)
         [ensures result@==self@,]
         {Self {data:self.data.clone()}}
     }

@@ -8,12 +8,12 @@ use crate::expr_ast::Node;
 #[cfg(verus)]
 use vstd::prelude::*;
 verified_fn! {
-    pub fn max_free(a:u32,b:u32) -> (result:u32)
+    pub(crate) fn max_free(a:u32,b:u32) -> (result:u32)
     [ensures result as nat==maximum(a as nat,b as nat),]
     {if a>=b {a} else {b}}
 }
 verified_fn! {
-    pub fn shape(node:&Node,key:u32) -> (result:crate::scope_store::Shape)
+    pub(crate) fn shape(node:&Node,key:u32) -> (result:crate::scope_store::Shape)
     [ensures crate::scope_store::cell(result)==cell(*node,key as nat),]
     {
         use crate::scope_store::Shape;

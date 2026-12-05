@@ -4,7 +4,7 @@ use vstd::prelude::*;
 verified_items! {
     const INLINE:usize=8;
     enum Repr {Inline([u32;INLINE],usize),Heap(Vec<u32>)}
-    pub struct Arguments {repr:Repr}
+    pub(crate) struct Arguments {repr:Repr}
 }
 #[cfg(verus)]
 verus! {
@@ -32,10 +32,10 @@ verified_fn! {
 }
 verified_impl! {
     [impl Arguments] {
-        pub fn new() -> (result:Self)
+        pub(crate) fn new() -> (result:Self)
         [ensures result@==Seq::<u32>::empty(),]
         {Self{repr:Repr::Inline([0;INLINE],0)}}
-        pub fn as_slice(&self) -> (result:&[u32])
+        pub(crate) fn as_slice(&self) -> (result:&[u32])
         [ensures result@==self@,]
         {match &self.repr {
             Repr::Inline(data,length)=>{let length=if *length<INLINE {*length} else {INLINE};&data[..length]},
@@ -47,7 +47,7 @@ verified_impl! {
             Repr::Inline(data,length)=>{let length=if *length<INLINE {*length} else {INLINE};&mut data[..length]},
             Repr::Heap(data)=>data.as_mut_slice(),
         }}
-        pub fn push(&mut self,value:u32) -> (_done:())
+        pub(crate) fn push(&mut self,value:u32) -> (_done:())
         [requires self@.len()<usize::MAX,ensures final(self)@==old(self)@.push(value),]
         {
             match &mut self.repr {
@@ -58,7 +58,7 @@ verified_impl! {
                 Repr::Heap(data)=>data.push(value),
             }
         }
-        pub fn reverse(&mut self) -> (_done:())
+        pub(crate) fn reverse(&mut self) -> (_done:())
         [ensures final(self)@==old(self)@.reverse(),]
         {self.as_mut_slice().reverse();}
     }

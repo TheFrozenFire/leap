@@ -10,15 +10,15 @@ use crate::normalization_model::*;
 use crate::verified_level as comparison;
 #[cfg(verus)]
 use vstd::prelude::*;
-pub type Mono = (Option<u32>, u32);
-pub type Choice = (u32, bool);
+pub(crate) type Mono = (Option<u32>, u32);
+pub(crate) type Choice = (u32, bool);
 verified_items! {
     #[derive(Clone,Copy)]
-    pub enum Classification {Positive,Zero,Variable(u32)}
+    pub(crate) enum Classification {Positive,Zero,Variable(u32)}
 }
 
 verified_fn! {
-    pub fn find_key(poly:&[Mono],key:Option<u32>) -> (result:Option<usize>)
+    pub(crate) fn find_key(poly:&[Mono],key:Option<u32>) -> (result:Option<usize>)
     [ ensures match result {None=>true,Some(index)=>index<poly.len() && poly@[index as int].0==key}, ]
     {
         let mut index=0usize;
@@ -32,7 +32,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn insert(poly:&mut Vec<Mono>,entry:Mono) -> (result:Option<()>)
+    pub(crate) fn insert(poly:&mut Vec<Mono>,entry:Mono) -> (result:Option<()>)
     [ ensures match result {
             None=>final(poly)@==old(poly)@,
             Some(())=> final(poly).len()>0 && final(poly).len()<=old(poly).len()+1
@@ -81,7 +81,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn lookup(choices:&[Choice],name:u32,start:usize) -> (result:Option<bool>)
+    pub(crate) fn lookup(choices:&[Choice],name:u32,start:usize) -> (result:Option<bool>)
     [ requires start<=choices.len(),
         ensures result==decision(choices@.skip(start as int),name),
         decreases choices.len()-start, ]
@@ -99,7 +99,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn merge(lhs:&mut Vec<Mono>,rhs:&[Mono]) -> (result:Option<()>)
+    pub(crate) fn merge(lhs:&mut Vec<Mono>,rhs:&[Mono]) -> (result:Option<()>)
     [ requires old(lhs).len()>0,
         ensures result.is_some() ==> final(lhs).len()>0
             && (forall |i:int| 0<=i<final(lhs).len() ==>
@@ -156,7 +156,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn increment(poly:&mut [Mono]) -> (result:Option<()>)
+    pub(crate) fn increment(poly:&mut [Mono]) -> (result:Option<()>)
     [ requires old(poly).len()>0,
         ensures result.is_some() ==> final(poly).len()==old(poly).len()
             && (forall |i:int| 0<=i<old(poly).len() ==> final(poly)@[i].0==old(poly)@[i].0
@@ -184,7 +184,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn classify(poly:&[Mono]) -> (result:Classification)
+    pub(crate) fn classify(poly:&[Mono]) -> (result:Classification)
     [ ensures match result {
             Classification::Positive=>forall |values:Valuation| #[trigger] value(poly@,values)>0,
             Classification::Zero=>forall |values:Valuation| #[trigger] value(poly@,values)==0,
@@ -227,7 +227,7 @@ verified_fn! {
 
 verified_fn! {
     #[cfg_attr(verus, verifier::rlimit(20))]
-pub fn normalize(source:&Arena<Univ>,id:u32,choices:&[Choice]) -> (result:Option<Result<Vec<Mono>,u32>>)
+pub(crate) fn normalize(source:&Arena<Univ>,id:u32,choices:&[Choice]) -> (result:Option<Result<Vec<Mono>,u32>>)
     [ ensures match result {
             None=>true,
             Some(Err(name))=>decision(choices@,name).is_none() && has_parameter(source@,name),
@@ -317,7 +317,7 @@ pub fn normalize(source:&Arena<Univ>,id:u32,choices:&[Choice]) -> (result:Option
 }
 
 verified_fn! {
-    pub fn extend(choices:&[Choice],name:u32,bit:bool) -> (result:Option<Vec<Choice>>)
+    pub(crate) fn extend(choices:&[Choice],name:u32,bit:bool) -> (result:Option<Vec<Choice>>)
     [ ensures match result {None=>true,Some(out)=>out@==choices@.push((name,bit))}, ]
     {
         if choices.len()==usize::MAX {return None;}
@@ -336,7 +336,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn compare(source:&Arena<Univ>,a:u32,b:u32,choices:&[Choice]) -> (result:bool)
+    pub(crate) fn compare(source:&Arena<Univ>,a:u32,b:u32,choices:&[Choice]) -> (result:bool)
     [ ensures result ==> ordered(source@,a,b,choices@),
         decreases unassigned(source@,choices@), ]
     {
@@ -370,7 +370,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn definitely_positive(source:&Arena<Univ>,id:u32) -> (result:bool)
+    pub(crate) fn definitely_positive(source:&Arena<Univ>,id:u32) -> (result:bool)
     [ ensures result ==> forall |values:Valuation| #[trigger] read(source@,id as nat,values)>0,
         decreases id, ]
     {
@@ -411,7 +411,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn less_or_equal(source:&Arena<Univ>,a:u32,b:u32) -> (result:bool)
+    pub(crate) fn less_or_equal(source:&Arena<Univ>,a:u32,b:u32) -> (result:bool)
     [ ensures result ==> forall |values:Valuation| #[trigger] read(source@,a as nat,values)<=read(source@,b as nat,values), ]
     {
         let choices=Vec::new();
@@ -430,7 +430,7 @@ verified_fn! {
 }
 
 verified_fn! {
-    pub fn equivalent(source:&Arena<Univ>,a:u32,b:u32) -> (result:bool)
+    pub(crate) fn equivalent(source:&Arena<Univ>,a:u32,b:u32) -> (result:bool)
     [ ensures result ==> forall |values:Valuation| #[trigger] read(source@,a as nat,values)==read(source@,b as nat,values), ]
     {
         less_or_equal(source,a,b) && less_or_equal(source,b,a)
