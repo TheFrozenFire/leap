@@ -84,6 +84,101 @@ theorem TreeRefsPlaced.chk {Ws Wt : TWorld} {φ : Placement → Placement} (m : 
     exact ⟨φ o, onCoordinates_eq_some.mpr ⟨h.support ⟨i, cell, below, atCell, hs⟩ readPublic,
       by simp [targetRole]⟩, targetRole⟩
 
+/-- A stage-F table can be built from unique recorded family tests and the
+fresh family placements. Inherited bindings keep their predecessor routes. -/
+theorem familyStageTableAt_exists {H : Type} {ζ : Sigs} {E : Env ζ}
+    {pre : punitEnv.as ⟶ E.as} (before : BindingTable H E pre)
+    {ι : IndSig} (I : Inductive ζ ι) (decor : IndBlockDecor (E.snoc (.inductive I)) .here)
+    (occ : Nat → Placement) (family : H → Fin ι.nsorts → Prop)
+    (spelling : Lean.Name → Fin ι.nsorts → Prop)
+    (occInj : Function.Injective fun s : Fin ι.nsorts => occ s.val)
+    (vacant : ∀ s : Fin ι.nsorts, before.coord (occ s.val) = none)
+    (familyUnique : ∀ slot s t, family slot s → family slot t → s = t)
+    (spellingUnique : ∀ name s t, spelling name s → spelling name t → s = t) :
+    ∃ B, FamilyStageTableAt before I decor occ family spelling B := by
+  classical
+  let step : E.as ⟶ (E.snoc (.inductive I)).as := .step .refl
+  let route {α : Type} (test : α → Fin ι.nsorts → Prop) (fallback : α → Option Placement) (x : α) :=
+    if h : ∃ s, test x s then some (occ h.choose.val) else fallback x
+  have routeSpec {α : Type} (test : α → Fin ι.nsorts → Prop) (fallback : α → Option Placement)
+      (exactly : ∀ x s t, test x s → test x t → s = t) (x : α) (o : Placement) :
+      route test fallback x = some o ↔ (∃ s, test x s ∧ o = occ s.val) ∨
+        ((¬ ∃ s, test x s) ∧ fallback x = some o) := by
+    unfold route
+    split
+    · rename_i selected
+      simp only [Option.some.injEq, selected, not_true_eq_false, false_and, or_false]
+      constructor
+      · intro same
+        exact ⟨selected.choose, selected.choose_spec, same.symm⟩
+      · rintro ⟨s, hit, rfl⟩
+        rw [exactly x _ s selected.choose_spec hit]
+    · rename_i miss
+      simp only [miss, not_false_eq_true, true_and]
+      exact ⟨fun h => .inr h, fun h => h.elim (fun ⟨s, hs, _⟩ => (miss ⟨s, hs⟩).elim) id⟩
+  let coord (o : Placement) : Option (RoleCoord (ζ := ζ.snoc (.inductive ι))) :=
+    if h : ∃ s : Fin ι.nsorts, o = occ s.val then some (.ind .here h.choose)
+    else (before.coord o).map (fun rc => rc.map step.sigs)
+  have coordSpec (o : Placement) (rc : RoleCoord (ζ := ζ.snoc (.inductive ι))) :
+      coord o = some rc ↔ (∃ s : Fin ι.nsorts, o = occ s.val ∧ rc = .ind .here s) ∨
+        (∃ rc₀, before.coord o = some rc₀ ∧ rc = rc₀.map step.sigs) := by
+    unfold coord
+    split
+    · rename_i selected
+      have empty : before.coord o = none := by rw [selected.choose_spec]; exact vacant selected.choose
+      simp only [Option.some.injEq, empty, reduceCtorEq, false_and, exists_false, or_false]
+      constructor
+      · intro same
+        exact ⟨selected.choose, selected.choose_spec, same.symm⟩
+      · rintro ⟨s, same, rfl⟩
+        rw [occInj (selected.choose_spec.symm.trans same)]
+    · rename_i miss
+      rw [Option.map_eq_some_iff]
+      constructor
+      · rintro ⟨prior, old, rfl⟩
+        exact .inr ⟨prior, old, rfl⟩
+      · rintro (⟨s, hs, _⟩ | ⟨prior, old, rfl⟩)
+        · exact (miss ⟨s, hs⟩).elim
+        · exact ⟨prior, old, rfl⟩
+  have seedPosition :
+      ((Head.here : Head punitSigs (.inductive PUnit.sig)).map
+        (Env.Prefix.trans pre step).sigs).position =
+      ((Head.here : Head punitSigs (.inductive PUnit.sig)).map pre.sigs).position := rfl
+  refine ⟨{ resolve := route family before.resolve
+            coord := coord
+            indDecor := fun η => match η with
+              | .here => some decor
+              | .there old => (before.indDecor old).map (IndBlockDecor.map step)
+            coordInj := ?_
+            seedPriv := ?_
+            support := fun k => if k ∈ fixedSpellings then route spelling before.support k else none },
+    rfl, fun _ => rfl, coordSpec, routeSpec _ _ familyUnique, ?_⟩
+  · intro o p rc ho hp
+    rcases (coordSpec o rc).mp ho with ⟨s, rfl, rfl⟩ | ⟨old, hOld, rfl⟩
+    · rcases (coordSpec p _).mp hp with ⟨t, rfl, same⟩ | ⟨prior, _, same⟩
+      · have : s = t := by simpa only [RoleCoord.ind.injEq, heq_eq_eq, true_and] using same
+        rw [this]
+      · have impossible := congrArg RoleCoord.entryIndex same
+        rw [roleCoord_entryIndex_map] at impossible
+        exact (Nat.ne_of_gt (roleCoord_entryIndex_lt prior) impossible).elim
+    · rcases (coordSpec p _).mp hp with ⟨t, _, same⟩ | ⟨prior, hPrior, same⟩
+      · have impossible := congrArg RoleCoord.entryIndex same
+        rw [roleCoord_entryIndex_map] at impossible
+        exact (Nat.ne_of_lt (roleCoord_entryIndex_lt old) impossible).elim
+      · cases roleCoord_map_step_inj same
+        exact before.coordInj _ _ _ hOld hPrior
+  · intro o rc seen
+    rw [seedPosition]
+    rcases (coordSpec o rc).mp seen with ⟨s, _, rfl⟩ | ⟨prior, read, rfl⟩
+    · exact Nat.ne_of_gt (head_position_lt _)
+    · rw [roleCoord_entryIndex_map]
+      exact before.seedPriv _ _ read
+  · intro k o
+    by_cases fixed : k ∈ fixedSpellings
+    · simp only [fixed, ite_true, true_and]
+      exact routeSpec _ _ spellingUnique _ _
+    · simp [fixed]
+
 /-- At stage F, family slots take priority and inherited slots follow the
 predecessor capture. The two tests agree on the tree's actual operands and
 literal spellings, including the misses that select the inherited binding. -/
