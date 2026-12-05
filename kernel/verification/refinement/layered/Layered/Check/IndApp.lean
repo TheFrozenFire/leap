@@ -151,7 +151,7 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
       intro x hx
       unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hany
       exact any_false (Q := fun x => inductive.has_occ ck.en.t ck.en.env x
-          (alloc.vec.Vec.deref names) = ok false) (p0 := (ck.en.t, ck.en.env, ck.en.context, names))
+          (alloc.vec.Vec.deref names) = ok false) (p0 := (ck.en.t, ck.en.env, names))
         slice_pops (fun x b p' hx => by
           simp only [inductive.ind_app.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut,
             Aeneas.Std.uncurry_apply_pair] at hx

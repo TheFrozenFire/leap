@@ -159,7 +159,7 @@ theorem engine_new_frozen_fields {t : term.Terms} {ev : env.Environment} {ctx : 
     nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode.call_once,
     nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta.call_once,
     storage.Base.contiguous, alloc.sync.Arc.deref, alloc.sync.Arc.clone] at hrest
-  iterate 3 obtain ⟨_, _, hrest⟩ := bind_eq_ok hrest
+  iterate 4 obtain ⟨_, _, hrest⟩ := bind_eq_ok hrest
   cases Result.ok_injective hrest
   exact ⟨rfl, rfl, rfl, hkn, by simp [alloc.vec.Vec.deref], by simp [alloc.vec.Vec.deref], rfl⟩
 
