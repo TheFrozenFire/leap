@@ -2513,6 +2513,17 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
     Some(EqnInfo { decl_names, non_rec, perms, types, fun_types, values, lparams })
 }
 
+/// The planned target and scoped layer through which a zygote folds the parser extension's imported state for its
+/// lanes ([`env::lifetimes::parser_prefix`]); `None` when the targets share no parser entries. Finding none leaves
+/// every lane its whole fold.
+pub fn parser_prefix(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Option<(u32, usize)> {
+    let mut meta = Meta::<crate::meta::Meta>::enter_alone()?;
+    env::lifetimes::parser_prefix(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
+        eprintln!("the lanes' parser prefix: {t}");
+        None
+    })
+}
+
 /// The file build's remaining readers of shared dependency import folds.
 pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
@@ -4757,6 +4768,16 @@ impl<C: Core> Elab<C> {
         let r = info::snapshot_command_context(&mut meta.rt).map_err(|Trap(t)| format!("command info context: {t}"));
         drop(meta);
         Some(r)
+    }
+
+    /// Fold the parser extension's imported state through `layer` in the zygote, in the view of the current module
+    /// ([`env::lifetimes::warm_parser_prefix`]). A warm-up that fails leaves the prefix to the lanes' own folds, which
+    /// meet its error where stock does.
+    pub(crate) fn lean_meta_warm_parser_prefix(&mut self, layer: usize) {
+        let Some(mut meta) = Meta::enter(self) else { return };
+        let r = env::lifetimes::warm_parser_prefix(&mut meta.rt, layer);
+        drop(meta);
+        if let Err(Trap(t)) = r { eprintln!("the lanes' parser prefix: {t}"); }
     }
 
     /// Lean's parser extension takes up the parser entries a command registered (each global, scoped or local), as
