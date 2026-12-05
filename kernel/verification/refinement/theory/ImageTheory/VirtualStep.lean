@@ -164,7 +164,8 @@ theorem virtual_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {
       ∀ b', O.homeItem (O.orgRec x) = .replay b' → C.qualifiedReplay b' = true)
     (record : ∀ (D : TDiagramM) (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat) (hstep : VirtualOf id C enc place (σ₀.push x) (v₀.push y))
       (pσ : (σ₀.push x).IsPrefix σ) (pv : (v₀.push y).IsPrefix v), D₀.Le D →
-      Inv fullInd C O (ImageBase C O sel) D → (∀ b, y = .replay b → C.qualifiedReplay b = true) →
+      Inv fullInd C O (ImageBase C O sel) D → SameOrigin D O → D.inDom (σ₀.push x) → D.inDom v₀ →
+      ¬ D.inDom (v₀.push y) → (∀ b, y = .replay b → C.qualifiedReplay b = true) →
       RecordChain fullInd C O D place (source σ₀ x v₀ y hstep pσ pv) v₀ y)
     (wfHome : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf id C enc place (σ₀.push x) (v₀.push y) →
       (σ₀.push x).IsPrefix σ → (v₀.push y).IsPrefix v → CutWF id C (O.home₁ (O.orgRec y)))
@@ -172,15 +173,16 @@ theorem virtual_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {
       (σ₀.push x).IsPrefix σ → (v₀.push y).IsPrefix v → QuotUniqueAt id C (v₀.push y))
     (bridges : ∀ (D : TDiagramM) (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat), VirtualOf id C enc place (σ₀.push x) (v₀.push y) →
       (σ₀.push x).IsPrefix σ → (v₀.push y).IsPrefix v → D₀.Le D →
-      Inv fullInd C O (ImageBase C O sel) D → ∀ (ht₀ : D.inDom v₀)
-      (s : VirtualSelection fullInd C O D v₀ y ht₀), ReservedBridge s ∧ BlockBridge s) :
+      Inv fullInd C O (ImageBase C O sel) D → SameOrigin D O → D.inDom (σ₀.push x) →
+      ∀ (ht₀ : D.inDom v₀), ¬ D.inDom (v₀.push y) →
+      ∀ s : VirtualSelection fullInd C O D v₀ y ht₀, ReservedBridge s ∧ BlockBridge s) :
     ∃ D' : TDiagramM, D₀.Le D' ∧ Inv fullInd C O (ImageBase C O sel) D' ∧ SameOrigin D' O ∧ D'.inDom v := by
   refine virtual_extends mono hv inv₀ so₀ hσ ?_
   intro D σ₀ v₀ x y hstep pσ pv le inv so hσx hv₀ fresh
   have comp := companion σ₀ x v₀ y hstep pσ pv
   let src := source σ₀ x v₀ y hstep pσ pv
   have ev : PushEvidence fullInd C O D place σ₀ x v₀ y :=
-    ⟨certified σ₀ x v₀ y hstep pσ pv, src, comp, record D σ₀ x v₀ y hstep pσ pv le inv⟩
+    ⟨certified σ₀ x v₀ y hstep pσ pv, src, comp, record D σ₀ x v₀ y hstep pσ pv le inv so hσx hv₀ fresh⟩
   have hc : Coherent D O := inv.coherent so
   have oeV : OriginEmbedding id O (σ₀.push x) (v₀.push y) place :=
     virtual_embedding hstep fun σ₁ x₁ v₁ y₁ h p₁ q₁ =>
@@ -192,7 +194,7 @@ theorem virtual_chain {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {
     exact ⟨r, hr, hocc⟩
   have wfH := wfHome σ₀ x v₀ y hstep pσ pv
   obtain ⟨s⟩ := select_virtual inv hc hv₀ hσx ev oeV wfH
-  obtain ⟨reserved, block⟩ := bridges D σ₀ x v₀ y hstep pσ pv le inv hv₀ s
+  obtain ⟨reserved, block⟩ := bridges D σ₀ x v₀ y hstep pσ pv le inv so hσx hv₀ fresh s
   obtain ⟨ready, target⟩ := transport_virtual inv s wfH wfT (quotUnique σ₀ x v₀ y hstep pσ pv) reserved block
   obtain ⟨h₀x, h₁x, -⟩ := inv.home σ₀ x hσx
   have keep : ∀ {W : TWorld}, SameOrigin (D.extend (v₀.push y) W (TDiagramM.closes_push hv₀)) O :=
