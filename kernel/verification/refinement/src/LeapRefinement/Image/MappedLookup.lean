@@ -77,7 +77,8 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {input : Kernel.parse.Input}
     (h : Kernel.snapshot.thaw.from_image img threads = Result.ok (.Ok input))
-    (hpages : ∀ n pages, PagesReturn DeclInst img n pages ∧ PagesHostReads DeclInst img n pages)
+    (hpages : ∀ n pages, Kernel.flat.Image.records img Kernel.flat.DECLS = Result.ok n →
+      PagesReturn DeclInst img n pages ∧ PagesHostReads DeclInst img n pages)
     (k : U32) :
     observe (lookupDeclInMap input.env.decls k) = mappedBase (bytesOf all) d k := by
   obtain ⟨n, pages, b, di, hn, hp, hb, hdi, hm⟩ := from_image_decl_pages h
@@ -164,7 +165,7 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
   have hcD : (d.rangeOf DECLS).2 = (d.rangeOf DECLS).1 + d.countOf DECLS * 32 := by
     simp only [Directory.rangeOf]; rfl
   have hwrap : iu.val / 64 * 64 + 64 ≤ Usize.max := by omega
-  obtain ⟨hret, hreads⟩ := hpages n pages
+  obtain ⟨hret, hreads⟩ := hpages n pages hn
   have hiff := get_eq_ok_iff hp hret hreads iu hin hwrap
   -- every record of the page decodes exactly when the reading's page does
   have hpage : (∃ vs, pageValues DeclInst img n.val iu.val = Result.ok vs) ↔
@@ -252,7 +253,8 @@ theorem mapped_at_return (w64 : System.Platform.numBits = 64) {mapped : _root_.f
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {input : Kernel.parse.Input}
     (hthaw : Kernel.snapshot.thaw.from_image img threads = Result.ok (.Ok input))
-    (hpages : ∀ n pages, PagesReturn DeclInst img n pages ∧ PagesHostReads DeclInst img n pages) :
+    (hpages : ∀ n pages, Kernel.flat.Image.records img Kernel.flat.DECLS = Result.ok n →
+      PagesReturn DeclInst img n pages ∧ PagesHostReads DeclInst img n pages) :
     ∃ d, loadDirectory (formatOf source fp) (bytesOf all) = .ok d ∧
       CatalogueEqAt input (.mapped (bytesOf all) d List.nil) := by
   obtain ⟨d, hd, hL⟩ := loaded_of_from_mapped w64 hobs hfp hload
