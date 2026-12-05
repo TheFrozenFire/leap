@@ -43,6 +43,7 @@ import Layered.Check.GenerateInnerOk
 import Layered.Check.GenerateNested
 import Layered.Check.InductiveBridge
 import Layered.Check.InductiveClosed
+import Layered.Check.InductiveObligations
 import Layered.Check.InductiveEndToEnd
 import Layered.Check.InductiveSoundness
 import Layered.Check.InstallUninterpreted
