@@ -1,4 +1,5 @@
 //! Module IR equality, with a bijection after valid folds of stock's duplicate helpers.
+#![forbid(unsafe_code)]
 use lean_rt::obj::*;
 use lean_rt::views::{Name as LeanName, NameView};
 use rustc_hash::{FxHashMap, FxHashSet};
