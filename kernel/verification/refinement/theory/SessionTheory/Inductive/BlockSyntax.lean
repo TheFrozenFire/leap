@@ -131,4 +131,49 @@ def ExitAt [DecidableEq H] (decode : H → Option Lean.Name) (memberName : Nat �
       indices.length = arity tn ∧ ∀ i ∈ indices, Clean i
 
 
+/-- Names whose rows support a natural-number literal. -/
+def natLiteralNames : List Lean.Name := [`Nat, `Nat.zero, `Nat.succ]
+
+/-- Names whose rows support a string literal. -/
+def stringLiteralNames : List Lean.Name :=
+  [`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons, `Nat, `Nat.zero, `Nat.succ]
+
+/-- The predecessor row a name handle resolves to at the submission cells. -/
+noncomputable def priorRow (h : Cut H) (C : Cells H) (n : H) : Option (RowView H) :=
+  ((h.rows index).find? fun r => decodeName index C n = some r.name).map (·.row)
+
+/-- The canonical gadget slots: `unary` recognizes the resolved `outParam` and `semiOutParam` slots and
+`binary` the `optParam` and `autoParam` slots, each retained only when its row is a safe total definition
+with one universe parameter `p` whose value is `λ (Sort p), #0` (unary) or `λ (Sort p), λ A, #1`
+(binary). -/
+def GadgetSlots (h : Cut H) (C : Cells H) (unary binary : H → Bool) : Prop :=
+  (∀ n, unary n = true ↔ (decodeName index C n = some `outParam ∨ decodeName index C n = some `semiOutParam) ∧
+    ∃ d v hints p l, priorRow index h C n = some d ∧ d.Safe ∧ d.params = [p] ∧ d.kind = .definition v hints ∧
+      C.level (index l) = some (.param p) ∧ TreeAt index C v (.lam (.sort l) (.bound 0))) ∧
+  (∀ n, binary n = true ↔ (decodeName index C n = some `optParam ∨ decodeName index C n = some `autoParam) ∧
+    ∃ d v hints p l A, priorRow index h C n = some d ∧ d.Safe ∧ d.params = [p] ∧ d.kind = .definition v hints ∧
+      C.level (index l) = some (.param p) ∧ TreeAt index C v (.lam (.sort l) (.lam A (.bound 1))))
+
+/-- An expanded constructor opened at the parameter locals: its literal field binders with their
+written domains and unannotations, and its terminal member spine at the shared levels and the
+parameter variables. -/
+def OpenedCtor [DecidableEq H] (root : BlockRaw H) (P : List (OpenBinder H)) (unary binary : H → Bool)
+    (fields : List (OpenBinder H)) (unannotated : List (BlockRaw H)) (ret : BlockRaw H) : Prop :=
+  root = bindRaw false P (bindRaw false fields ret) ∧ unannotated.length = fields.length ∧
+    ∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
+      Unannotates unary binary (fields[g]).2 unannotated[g.val]
+
+/-- A field's walk from its written domain to its exit, with the active-family and earlier-recursive
+independence tests, the exit's validity, and fresh argument locals scoped by the surrounding context. -/
+def FieldWalkAt [DecidableEq H] (h : Cut H) (C : Cells H) (unary binary : H → Bool) (active : List Lean.Name)
+    (memberName : Nat → Lean.Name) (levels : List H) (P : List (OpenBinder H)) (arity : Nat → Nat)
+    (earlier : List H) (recIds : List H) {p : Nat} {r : List DiscoverAuxEntry}
+    (dom : BlockRaw H) (exit : FieldExit H p r) : Prop :=
+  let Avoid := fun x => blockMentions (decodeName index C) active natLiteralNames stringLiteralNames x = false
+  let Indep := fun x => ∀ y ∈ recIds, freeIn y x = false
+  ∃ e e' args z, FieldWalk index C (priorRow index h C) Avoid Indep unary binary e dom args e' z ∧
+    ExitAt (decodeName index C) memberName levels P arity (fun x => Avoid x ∧ Indep x) exit z ∧
+    (P.map Prod.fst ++ earlier ++ args.map Prod.fst).Nodup ∧
+    BinderScope (P.map Prod.fst ++ earlier) args
+
 end Leap.SessionTheory
