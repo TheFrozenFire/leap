@@ -124,4 +124,30 @@ theorem rawUses_nodesV_iff {t : Std.U32} {np f : Nat} :
     RawUses index (nodesV nodes) t np f ↔ ∃ b, Layered.Nbe.PiBodyAt nodes t (np + f) b ∧ ¬ Layered.Nbe.NodesAvoids nodes b 0 := by
   simp only [RawUses, piBodyAt_nodesV_iff, nodesAvoids_nodesV_iff]
 
+/-- A projection companion read through a checker table is the pure companion over its views. -/
+theorem projTele_tableT {ζ : Metalean.Sigs} {E : Metalean.Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
+    {B : Leap.EndStatement.BindingTable E pre} {ℓ n : Nat} {e : Std.U32} {t : Metalean.Expr ζ ℓ n}
+    (h : Layered.Nbe.ExprProjTeleOK E B nodes e t) :
+    ProjTeleOK index E (tableT B) (nodesV nodes) e t := by
+  induction h with
+  | bound hX => exact .bound (nodesV_of hX)
+  | free hX => exact .free (nodesV_of hX)
+  | sort hX => exact .sort (nodesV_of hX)
+  | const hX => exact .const (nodesV_of hX)
+  | natLit hX => exact .natLit (nodesV_of hX)
+  | strLit hX => exact .strLit (nodesV_of hX)
+  | app hX _ _ ihf iha => exact .app (nodesV_of hX) ihf iha
+  | lam hX _ _ iht ihb => exact .lam (nodesV_of hX) iht ihb
+  | pi hX _ _ iht ihb => exact .pi (nodesV_of hX) iht ihb
+  | letE hX _ _ _ iht ihv ihb => exact .letE (nodesV_of hX) iht ihv ihb
+  | @proj ι η ℓ n e owner idx s s' occ sSort c hi ls v ps_raw fieldIdx dec hX hr hc hd hu hlt hf _ hpp ih =>
+    exact .proj (occ := placeOf occ) (nodesV_of hX) (by simp [tableT, hr]) hc hd hu hlt hf ih hpp
+
+theorem nodesV_mono {nodes₀ nodes₁ : Nat → Option expr_ast.Node}
+    (h : ∀ e nd, nodes₀ e = some nd → nodes₁ e = some nd) :
+    ∀ e nd, nodesV nodes₀ e = some nd → nodesV nodes₁ e = some nd := by
+  intro e nd he
+  obtain ⟨Y, hY, rfl⟩ := nodesV_inv he
+  exact nodesV_of (h _ _ hY)
+
 end Layered.Session

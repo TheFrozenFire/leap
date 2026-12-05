@@ -1,3 +1,4 @@
+import Layered.Nbe.FieldExchangeZero
 import Layered.Check.FootprintRestrict
 import Metalean.SetSemantics.Consistency.Arithmetic
 import Metalean.SetSemantics.Consistency.Builtin.False
@@ -4199,7 +4200,7 @@ private def tr1 : RawOpTrace S0 S1 :=
                      have hj0 : j = 0 := by simp [vec1] at hj; omega
                      subst hj0; exact ⟨occEqRefl, hResRefl, hCoRefl⟩⟩,
                    (fun _ => ⟨rfl, fun s c => by fin_cases s; fin_cases c; rfl⟩),
-                   (fun c => by fin_cases c; exact fun f => Fin.elim0 f),
+                   (fun c => Layered.Nbe.rowFieldExchange_arity_zero hE₁ _ (by fin_cases c; rfl)),
                    (fun hne => (hne rfl).elim),
                    ⟨Lvl.zero, rfl, .zero rfl, .zero⟩⟩),
                (fun _ _ _ hk => by cases hk), (fun _ _ _ _ _ _ _ hk => by cases hk), (fun _ hk => by cases hk)⟩
