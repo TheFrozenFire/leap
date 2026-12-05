@@ -1,6 +1,6 @@
 module
 
-public import ModuleTheory.ReadingTransport
+public import ModuleTheory.References
 public import SessionTheory.Inductive.Coherence
 
 @[expose] public section
@@ -53,5 +53,46 @@ theorem certifiedTypedRead_placed {r : HeadRen ζ₁ ζ₂} {ιB : IndSig}
   obtain ⟨reading, typing, context⟩ :=
     certifiedReadTyping_placed hBase baseSeed hE hK placed bindings hm ctx read
   exact Leap.SessionTheory.typedReadC_of_exprDenotesC id wfTarget wellFormedBlock stageTarget context reading typing
+
+/-- The family-stage binding selected for a constructor operand follows
+placement, including a failed family test that uses the predecessor route. -/
+theorem certifiedFamilyRead_placed {Ws Wt : TWorld} {φ : Placement → Placement}
+    (m : WMor Ws Wt φ) (wf : EnvWF Wt.E) {ι : IndSig} {I : Inductive Ws.ζ ι}
+    (blockWF : InductiveBlockWF Ws.E I)
+    {ρ : Reloc} {source target : Capture Nat} {root : Nat}
+    (tree : TreePlaced source.cells target.cells ρ root)
+    (refs : TreeRefsPlaced φ ρ source target root)
+    {occS occT : Nat → Placement} (occ : ∀ s : Fin ι.nsorts, occT s.val = φ (occS s.val))
+    {decor : IndBlockDecor (Ws.E.snoc (.inductive I)) .here}
+    {B₁ : BindingTable Nat (Ws.E.snoc (.inductive I)) (Env.Prefix.trans Ws.pre (.step .refl))}
+    {B₂ : BindingTable Nat (Wt.E.snoc (.inductive (inductiveMapHead m.ρ I)))
+      (Env.Prefix.trans Wt.pre (.step .refl))}
+    {famS famT : Nat → Fin ι.nsorts → Prop} {spellS spellT : Lean.Name → Fin ι.nsorts → Prop}
+    (familyS : FamilyStageTableAt (TWorld.pubAt Ws source) I decor occS famS spellS B₁)
+    (familyT : FamilyStageTableAt (TWorld.pubAt Wt target) (inductiveMapHead m.ρ I)
+      (indBlockDecorMapHead (m.ρ.liftSelf (.inductive ι)) decor) occT famT spellT B₂)
+    (fam : ∀ n, TreeDeclOperand source.cells root n → ∀ s, famT (ρ.decl n) s ↔ famS n s)
+    (spell : ∀ k, TreeSpelling source.cells root k → ∀ s, spellT k s ↔ spellS k s)
+    {ps : List Nat} {hs : ps.Nodup} (ht : (ps.map ρ.name).Nodup)
+    {t T : Expr (Ws.ζ.snoc (.inductive ι)) ps.length 0}
+    (read : TypedReadC id Ws.E Ws.pre I stageFRules B₁ source.cells.node source.cells.level
+      ps hs .nil (fun _ => none) root t T) :
+    let hlen : ps.length = (ps.map ρ.name).length := (List.length_map _).symm
+    let extended := m.ρ.liftSelf (.inductive ι)
+    TypedReadC id Wt.E Wt.pre (inductiveMapHead m.ρ I) stageFRules B₂ target.cells.node target.cells.level
+      (ps.map ρ.name) ht .nil (fun _ => none) (ρ.node root)
+      (arityExpr hlen (t.mapHead extended)) (arityExpr hlen (T.mapHead extended)) := by
+  dsimp only
+  have mapped : EnvMap (Ws.E.snoc (.inductive I)) (Wt.E.snoc (.inductive (inductiveMapHead m.ρ I)))
+      (m.ρ.liftSelf (.inductive ι)) :=
+    EnvMap.snoc (e₁ := .inductive I) (e₂ := .inductive (inductiveMapHead m.ρ I)) m.env rfl
+  have bindings := refs.family m occ rfl familyS familyT fam spell
+  have placed := certifiedTypedRead_placed m.env m.seed wf (inductiveBlockWF_mapHead m.env blockWF)
+    mapped (.inl rfl) (MapsToHeadRen.noRec_liftSelf m.ρ) (Ξ := .nil) tree bindings ht (by constructor) read
+  have arityNil {u v : Nat} (h : u = v) :
+      arityTele h (.nil : LocalTele (Wt.ζ.snoc (.inductive ι)) u 0 0) = .nil := by
+    cases h
+    rfl
+  simpa only [localTeleMapHead, arityNil] using placed
 
 end Leap.ModuleTheory
