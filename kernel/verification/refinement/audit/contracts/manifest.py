@@ -7,6 +7,9 @@ from collections import defaultdict
 from pathlib import Path
 
 
+STATEMENT_MODULES = {"SessionTheory.DExpr", "SessionTheory.DiscoverRun"}
+
+
 def digest(value):
     data = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
     return hashlib.sha256(data).hexdigest()
@@ -57,7 +60,9 @@ def summarize(source, destination):
             # Keep mathematical predicates, traces and their constructor fields individually
             # reviewable. The exact reached implementation in other modules is grouped by module.
             local = module.split(".", 1)[0] in ("LeapRefinement", "Layered", "Metalean", "AuditFixture")
-            if local and not name.startswith("_private."):
+            statement_module = module in STATEMENT_MODULES
+            individual = (local or statement_module) and not name.startswith("_private.")
+            if individual:
                 lines.append(f"{category}\t{name}\t{fingerprint}")
                 if name in roots or category == "constructor":
                     i = roots_of_terms[0]
@@ -66,7 +71,7 @@ def summarize(source, destination):
                         binder, mode, dom, i = arguments(nodes[i][1], 4)
                         lines.append(f"binder\t{name}\t{pos:03d}\t{binder}\t{mode.rsplit('.', 1)[-1]}\t{hashes[dom]}")
                         pos += 1
-            else:
+            if statement_module or not individual:
                 modules[module].append((name, fingerprint))
     lines.extend(f"module\t{mod}\t{len(rows)}\t{digest(sorted(rows))}" for mod, rows in modules.items())
     destination.parent.mkdir(parents=True, exist_ok=True)
