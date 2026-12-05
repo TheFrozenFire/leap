@@ -1763,9 +1763,6 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
     simp only [readBytes, hb]
     rfl
 
-/-- The build's ABI fingerprint. -/
-theorem fingerprint_eq : _root_.flat.fingerprint = ok 0xe2346fa2450b3248#u64 := rfl
-
 /-- An iterator's successive `next` calls returning `xs`, then nothing. -/
 inductive Runs {I T : Type _} (inst : core.iter.traits.iterator.Iterator I T) : I → List T → Prop where
   | done {i j} (next : inst.next i = .ok (none, j)) : Runs inst i []
@@ -1836,14 +1833,15 @@ def ImageOf (mapped : _root_.flat.Mapped) :
 
 /-- `Image::from_mapped` over a backing observed 8-byte aligned. -/
 theorem from_mapped_spec (mapped : _root_.flat.Mapped) (source : U64 × U64) (all : Slice U8)
-    (hobs : _root_.flat.observe mapped = ok (all, true)) (w64 : System.Platform.numBits = 64) :
+    (hobs : _root_.flat.observe mapped = ok (all, true)) {fp : U64}
+    (hfp : _root_.flat.fingerprint = ok fp) (w64 : System.Platform.numBits = 64) :
     Kernel.flat.Image.from_mapped mapped source ⦃ r =>
-      ImageOf mapped r (loadDirectory (formatOf source 0xe2346fa2450b3248#u64) (bytesOf all)) ⦄ := by
+      ImageOf mapped r (loadDirectory (formatOf source fp) (bytesOf all)) ⦄ := by
   unfold Kernel.flat.Image.from_mapped
   rw [hobs]
-  simp only [Std.bind_ok, uncurry_apply_pair, ↓reduceIte, fingerprint_eq]
+  simp only [Std.bind_ok, uncurry_apply_pair, ↓reduceIte, hfp]
   step with read_directory_spec all source _ w64 as ⟨r, hr⟩
-  rcases hl : loadDirectory (formatOf source 0xe2346fa2450b3248#u64) (bytesOf all) with e' | d <;>
+  rcases hl : loadDirectory (formatOf source fp) (bytesOf all) with e' | d <;>
     rw [hl] at hr <;> rcases r with l | e <;> simp only [Agrees] at hr
   · -- a rejection
     simp only [core.result.Result.map_err_err,
@@ -1883,12 +1881,11 @@ theorem from_mapped_spec (mapped : _root_.flat.Mapped) (source : U64 × U64) (al
 /-- `Image::load`, the loader's entry point, over a backing observed 8-byte aligned. -/
 theorem load_spec (backing : alloc.sync.Arc (Dyn (fun t => core.convert.AsRef t (Slice U8))))
     (source : U64 × U64) (all : Slice U8)
-    (hobs : _root_.flat.observe (_root_.flat.packBacking backing) = ok (all, true))
-    (w64 : System.Platform.numBits = 64) :
+    (hobs : _root_.flat.observe (_root_.flat.packBacking backing) = ok (all, true)) {fp : U64}
+    (hfp : _root_.flat.fingerprint = ok fp) (w64 : System.Platform.numBits = 64) :
     _root_.flat.Image.load backing source ⦃ r =>
-      ImageOf (_root_.flat.packBacking backing) r
-        (loadDirectory (formatOf source 0xe2346fa2450b3248#u64) (bytesOf all)) ⦄ :=
-  from_mapped_spec _ source all hobs w64
+      ImageOf (_root_.flat.packBacking backing) r (loadDirectory (formatOf source fp) (bytesOf all)) ⦄ :=
+  from_mapped_spec _ source all hobs hfp w64
 
 /-! ### The section accessors -/
 
