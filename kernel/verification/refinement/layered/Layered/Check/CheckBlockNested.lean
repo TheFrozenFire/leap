@@ -110,10 +110,6 @@ theorem staticWorld_env_congr (hAC : AuthorizedEnvCongr) {t : term.Terms} {ev ev
   unfold staticWorld
   rw [hg, ha, hnm]
 
-theorem worldOf_static (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (kn : nbe.Known) :
-    WorldOf t ev ctx kn (staticWorld t ev ctx kn) :=
-  fun _ ht hev hctx hkn => engineWorld_eq_staticWorld ht hev hctx hkn
-
 theorem generate_inner_engine {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recnames : Slice U32} {decls : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32}

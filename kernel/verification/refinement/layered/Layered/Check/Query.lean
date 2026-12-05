@@ -1,5 +1,5 @@
 import Layered.Check.Transaction
-import Layered.Check.CheckBlockNested
+import Layered.Check.CheckSoundness
 
 /-!
 # Queries (`parse/query.rs`)
@@ -16,6 +16,7 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refineme
 open Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
+
 
 /-- `Terms::subst_many` with no values returns its term and keeps the terms. -/
 theorem subst_many_nil_eq {t t' : term.Terms} {e r : U32} {values : Slice U32} (hvs : values.val = [])
