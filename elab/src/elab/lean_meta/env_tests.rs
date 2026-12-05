@@ -26,8 +26,8 @@ fn persistent_registry_retains_its_source_and_tracks_replacements() {
     let duplicate = descriptor(4, "duplicate");
     let input = lean_rt::prims::array::mk_array(&[first, duplicate]);
     let mut exts = Exts::default();
-    assert_eq!(exts.persistent_descriptor(input, 4), Some(first));
-    assert_eq!(exts.persistent_descriptor(input, 5), None);
+    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(input), 4), Some(first));
+    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(input), 5), None);
     assert_eq!(unsafe { ref_count(input) }, 2);
     // Copy-on-write replacement at the same length must invalidate even a cached absence.
     let replacement = descriptor(5, "replacement");
@@ -37,10 +37,10 @@ fn persistent_registry_retains_its_source_and_tracks_replacements() {
         dec(*array_data(next));
         *array_data(next) = replacement;
     }
-    assert_eq!(exts.persistent_descriptor(next, 4), Some(duplicate));
-    assert_eq!(exts.persistent_descriptor(next, 5), Some(replacement));
+    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(next), 4), Some(duplicate));
+    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(next), 5), Some(replacement));
     let empty = lean_rt::prims::array::mk_array(&[]);
-    assert_eq!(exts.persistent_descriptor(empty, 4), None);
+    assert_eq!(exts.persistent_descriptor(crate::elab::lean_meta::boundary::lent(empty), 4), None);
     dec(next);
     dec(empty);
 }
@@ -105,8 +105,8 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         inc(unique);
         let branch = rt.call(set, &[bx(0) as u64, ext as u64, unique as u64, bx(19) as u64]).unwrap() as O;
         assert_ne!(branch, unique);
-        assert_eq!(state(rt, ext, exts_version(crate::elab::lean_meta::boundary::lent(unique)).unwrap()).unwrap().0, next);
-        assert_eq!(state(rt, ext, exts_version(crate::elab::lean_meta::boundary::lent(branch)).unwrap()).unwrap().0, bx(19));
+        assert_eq!(state(rt, crate::elab::lean_meta::boundary::lent(ext), exts_version(crate::elab::lean_meta::boundary::lent(unique)).unwrap()).unwrap().0, next);
+        assert_eq!(state(rt, crate::elab::lean_meta::boundary::lent(ext), exts_version(crate::elab::lean_meta::boundary::lent(branch)).unwrap()).unwrap().0, bx(19));
         fn identity(_: &mut Rt<H<Native>>, args: &[u64]) -> R<u64> {
             assert_eq!(unsafe { ref_count(args[0] as O) }, 2);
             Ok(args[0])
@@ -116,7 +116,7 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         let closure = unsafe { alloc_closure(identity_id as usize, 1, 0) };
         let modified = rt.call(modify, &[bx(0) as u64, ext as u64, unique as u64, closure as u64]).unwrap() as O;
         assert_eq!(modified, unique);
-        assert_eq!(state(rt, ext, exts_version(crate::elab::lean_meta::boundary::lent(modified)).unwrap()).unwrap().0, next);
+        assert_eq!(state(rt, crate::elab::lean_meta::boundary::lent(ext), exts_version(crate::elab::lean_meta::boundary::lent(modified)).unwrap()).unwrap().0, next);
         dec(modified); dec(branch);
         rt.host.exts.collect_versions();
         assert_eq!(unsafe { ref_count(next) }, 1);
@@ -145,7 +145,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
             let init = super::super::fun(rt, attr);
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(ctor_get(attr, 1), 0) };
-            let s = state(rt, ext, exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
+            let s = state(rt, crate::elab::lean_meta::boundary::lent(ext), exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
             let entries = unsafe { ctor_get(s.0, 0) };
             let mut names = vec![local];
             for (position, (src, _)) in srcs.iter().enumerate() {

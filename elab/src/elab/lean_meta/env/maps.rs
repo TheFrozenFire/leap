@@ -199,7 +199,7 @@ mod tests {
             let extension = rt.find_str("Lean.classExtension").unwrap();
             let p = rt.call(extension, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(p, 0) };
-            let base = super::super::state(rt, ext, 0).unwrap();
+            let base = super::super::state(rt, crate::elab::lean_meta::boundary::lent(ext), 0).unwrap();
             let payload = unsafe { ctor_get(base.0, 1) };
             let add = super::super::super::fun(rt, "Lean.ClassState.addEntry");
             let name = lean_rt::images::mk_name("ClassTest.C");
@@ -213,7 +213,7 @@ mod tests {
                 inc(imported); inc(entries);
                 let updated = State(mk(0, &[imported, mk(0, &[entries, value], 0)], 0));
                 let mut states = ExtensionStates::default();
-                states.insert(super::super::ext_idx(ext), updated);
+                states.insert(super::super::ext_idx(crate::elab::lean_meta::boundary::lent(ext)), updated);
                 let version = rt.host.exts.push_version(states, 0);
                 unsafe {
                     let kernel = copy_ctor(ctor_get(ctor_get(initial, 0), 0));

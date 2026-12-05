@@ -58,12 +58,12 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
                     .and_then(|arr| rt.host.exts.compiler_entries.find(arr, name, sig))
                     .or_else(|| exp_arr.and_then(|arr| rt.host.exts.compiler_entries.find(arr, name, sig)))
             } else {
-                let ir = ir_state(rt, current, env_ext)?;
+                let ir = ir_state(rt, current, crate::elab::lean_meta::boundary::lent(env_ext))?;
                 match module_entry(rt, ir, module, name, sig) {
                     Some(entry) => Some(entry),
                     None => {
                         let exported = exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env))?)?;
-                        let imported = state(rt, env_ext, exported)?;
+                        let imported = state(rt, crate::elab::lean_meta::boundary::lent(env_ext), exported)?;
                         module_entry(rt, imported.0, module, name, sig)
                     }
                 }
@@ -75,19 +75,19 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
         }
         Ok(bx(0) as u64)
     };
-    let imported = kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, ext, name, 0, 0, true, |rt| imported_entry(rt).map(Some), imported_entry)?;
+    let imported = kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, crate::elab::lean_meta::boundary::lent(ext), name, 0, 0, true, |rt| imported_entry(rt).map(Some), imported_entry)?;
     if !is_scalar(imported as O) { return Ok(imported); }
 
     let mode = unsafe { ctor_get(env_ext, 2) };
     if !is_scalar(mode) { return realize::with_environment(rt, crate::elab::lean_meta::boundary::lent(env), |rt| rt.fallback(original)); }
     let sync = unbx(mode) == 0;
     let checked = if sync { exts_version(checked_exts(rt, crate::elab::lean_meta::boundary::lent(env))?.borrow())? } else { 0 };
-    kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, ext, name, 1, checked, true, |_| Ok(None), |rt| {
+    kept_query(rt, crate::elab::lean_meta::boundary::lent(env), kind, crate::elab::lean_meta::boundary::lent(ext), name, 1, checked, true, |_| Ok(None), |rt| {
         let version = if sync { checked } else { exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env))?)? };
-        if !may_have_local_ext_state(rt, env_ext, version)? {
+        if !may_have_local_ext_state(rt, crate::elab::lean_meta::boundary::lent(env_ext), version)? {
             return Ok(bx(0) as u64);
         }
-        let state = state(rt, env_ext, version)?;
+        let state = state(rt, crate::elab::lean_meta::boundary::lent(env_ext), version)?;
         let local = unsafe { ctor_get(state.0, 1) };
         let name = unsafe { Ref::from_raw(name) };
         let entry = super::super::phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(local).cast() }, lean_rt::name::name_hash(name), |other| {
@@ -162,7 +162,7 @@ mod tests {
             let env = environment(rt, Name::ANON).unwrap();
             let attribute = State(rt.call(rt.host.fns.never_extract_attr, &[]).unwrap() as O);
             let ext = unsafe { ctor_get(ctor_get(attribute.0, 1), 0) };
-            let s = state(rt, ext, exts_version(env_exts(env.ref_handle()).unwrap()).unwrap()).unwrap();
+            let s = state(rt, crate::elab::lean_meta::boundary::lent(ext), exts_version(env_exts(env.ref_handle()).unwrap()).unwrap()).unwrap();
             let tagged = State(lean_rt::images::mk_name("NeverExtractFixture.tagged"));
             let mut set = unsafe { ctor_get(s.0, 1) };
             inc(set); inc(tagged.0);
@@ -170,7 +170,7 @@ mod tests {
             set = rt.call(insert, &[set as u64, tagged.0 as u64]).unwrap() as O;
             let imported = unsafe { ctor_get(s.0, 0) }; inc(imported);
             let next = mk(0, &[imported, set], 0);
-            let version = set_version(rt, env_exts(env.ref_handle()).unwrap(), ext, next).unwrap();
+            let version = set_version(rt, env_exts(env.ref_handle()).unwrap(), crate::elab::lean_meta::boundary::lent(ext), next).unwrap();
             let branch = State(unsafe {
                 let kernel = copy_ctor(ctor_get(ctor_get(env.0, 0), 0));
                 dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version.into_raw());
@@ -229,8 +229,8 @@ mod tests {
                 let init = super::super::super::fun(rt, &format!("Lean.Compiler.LCNF.{ext_name}"));
                 let ext = rt.call(init, &[]).unwrap() as O;
                 let envext = unsafe { ctor_get(ext, 0) };
-                let ir = { let module = rt.elab().module; ir_state(rt, module, envext).unwrap() };
-                let exported = state(rt, envext, exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
+                let ir = { let module = rt.elab().module; ir_state(rt, module, crate::elab::lean_meta::boundary::lent(envext)).unwrap() };
+                let exported = state(rt, crate::elab::lean_meta::boundary::lent(envext), exts_version(env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap()).unwrap()).unwrap();
                 let mut names = Vec::new();
                 for s in [ir, exported.0] {
                     let modules = unsafe { ctor_get(s, 0) };
@@ -290,7 +290,7 @@ mod tests {
                 let map = unsafe { super::super::super::phm::phm_insert::<Any, Any, _>(&mut Names, Obj::from_raw(local_state).cast(), lean_rt::name::name_hash(Ref::from_raw(local)), 1, Obj::from_raw(local), Obj::from_raw(entry)).map(Obj::into_raw) }.unwrap();
                 let modules = unsafe { ctor_get(exported.0, 0) }; inc(modules);
                 let next = mk(0, &[modules, map], 0);
-                let version = set_version(rt, env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap(), envext, next).unwrap();
+                let version = set_version(rt, env_exts(crate::elab::lean_meta::boundary::lent(env)).unwrap(), crate::elab::lean_meta::boundary::lent(envext), next).unwrap();
                 let branch = unsafe {
                     let kernel = copy_ctor(ctor_get(ctor_get(env, 0), 0));
                     dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version.into_raw());

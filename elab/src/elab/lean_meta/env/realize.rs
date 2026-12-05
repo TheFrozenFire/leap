@@ -99,6 +99,10 @@ impl lean_rt::containers::ExternalKind for Root {
 }
 
 /// Lean objects by extension index, each retained by the map.
+/// The persistent extension (`PersistentEnvExtension`) of each extension taking the module's records, with the record
+/// revision its states hold them through.
+pub(in crate::elab::lean_meta) type Applied = FxHashMap<usize, (State, usize)>;
+
 pub(in crate::elab::lean_meta) struct Retained<V: Held>(FxHashMap<usize, V>);
 
 /// A map value holding a Lean object.
@@ -167,7 +171,7 @@ pub(super) struct View {
     project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     carried: Shared<rustc_hash::FxHashSet<usize>>,
     entries_layer: usize,
-    applied: Shared<Retained<(O, usize)>>,
+    applied: Shared<Applied>,
     found: super::Found,
     checked_env: Option<CheckedEnvironment>,
     record_layers: Shared<Vec<super::BoundRecordLayer>>,
@@ -313,13 +317,11 @@ pub(in crate::elab::lean_meta) fn published<C: Core>(rt: &mut Rt<H<C>>, o: O) ->
 
 /// State `o` (owned) that replaces one of extension version `v`'s: lasting when the declaration made the version's
 /// states lasting (`own_extension_version`).
-pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: O) -> R<O> {
-    if !rt.host.exts.realizations.objects.owned_versions.contains_key(&v) { return Ok(o); }
-    let lasting = published(rt, o);
-    dec(o);
-    let lasting = lasting?;
+pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: Obj) -> R<State> {
+    if !rt.host.exts.realizations.objects.owned_versions.contains_key(&v) { return Ok(State::from(o)); }
+    let lasting = published(rt, o.borrow().raw())?;
     rt.host.exts.realizations.objects.owned_states.insert(lasting as usize);
-    Ok(lasting)
+    Ok(State(lasting))
 }
 
 /// Make a borrowed value lasting, preserving immutable or persistent objects and copying shared mutable objects.
@@ -1246,8 +1248,8 @@ mod tests {
             let ext = mk(0, &[bx(cached_index)], 0);
             let invocation = rt.host.exts.realizations.next_invocation;
             let version = exts_version(env_exts(crate::elab::lean_meta::boundary::lent(frozen)).unwrap()).unwrap();
-            assert_eq!(super::super::state(rt, ext, version).unwrap().0, cached);
-            assert_eq!(built_state(rt, ext, crate::elab::lean_meta::boundary::lent(frozen)).unwrap().unwrap().0, cached);
+            assert_eq!(super::super::state(rt, crate::elab::lean_meta::boundary::lent(ext), version).unwrap().0, cached);
+            assert_eq!(built_state(rt, crate::elab::lean_meta::boundary::lent(ext), crate::elab::lean_meta::boundary::lent(frozen)).unwrap().unwrap().0, cached);
             {
                 let context = rt.host.exts.realizations.context(scope(crate::elab::lean_meta::boundary::lent(frozen)));
                 assert!(context.view.base.ptr_eq(&rt.host.exts.base));
@@ -1300,7 +1302,7 @@ mod tests {
             let ext = mk(0, &[bx(index)], 0);
             let retained = with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
                 assert!(rt.host.exts.base.insert(index, State(borrowed)).is_none());
-                Ok(built_state(rt, ext, crate::elab::lean_meta::boundary::lent(frozen))?.unwrap())
+                Ok(built_state(rt, crate::elab::lean_meta::boundary::lent(ext), crate::elab::lean_meta::boundary::lent(frozen))?.unwrap())
             }).unwrap();
             assert_eq!(unsafe { ref_count(borrowed) }, 2);
             drop(retained);

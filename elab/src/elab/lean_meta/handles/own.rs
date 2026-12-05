@@ -512,7 +512,7 @@ impl Objects {
                         }
                         Shape::Promise => { inc(o); o }
                         Shape::Extensions => {
-                            super::super::env::own_extension_version(rt, self, o)?;
+                            super::super::env::own_extension_version(rt, self, super::boundary::lent(o))?;
                             inc(o); o
                         }
                         _ if unchanged && (stable || node.shell.is_null()) => { inc(o); o }

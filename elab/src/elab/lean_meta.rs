@@ -2073,7 +2073,7 @@ impl<C: Core> Meta<C> {
         if let Some(ext) = self.rt.host.macro_extension.as_ref().map(|ext| ext.0) {
             let rt = &mut self.rt;
             let module = rt.elab().module;
-            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, ext, e.ref_handle()))
+            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, boundary::lent(ext), e.ref_handle()))
                 .unwrap_or_else(|e| panic!("meta layer: macro attribute state: {e:?}"));
             if state.is_none() || state != rt.host.macro_state {
                 rt.host.core_macro_kinds.clear();
