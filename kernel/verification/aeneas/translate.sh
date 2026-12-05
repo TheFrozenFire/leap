@@ -68,7 +68,7 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::limits::_::never
     leap_kernel::limits::_::poll
     "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
-    leap_kernel::snapshot
+    leap_kernel::snapshot::_
     leap_kernel::snapshot::create
     leap_kernel::snapshot::write
     leap_kernel::snapshot::load
