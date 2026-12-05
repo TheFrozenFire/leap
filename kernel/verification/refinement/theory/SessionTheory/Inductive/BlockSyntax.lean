@@ -176,4 +176,43 @@ def FieldWalkAt [DecidableEq H] (h : Cut H) (C : Cells H) (unary binary : H → 
     (P.map Prod.fst ++ earlier ++ args.map Prod.fst).Nodup ∧
     BinderScope (P.map Prod.fst ++ earlier) args
 
+
+/-- A type's telescope opened by head exposures and Π binders at the given locals, ending at a
+non-exposable tree. -/
+inductive TeleOpens [DecidableEq H] (C : Cells H) (rows : H → Option (RowView H)) :
+    BlockRaw H → List (OpenBinder H) → BlockRaw H → Prop where
+  | done {x} : TeleOpens C rows x List.nil x
+  | expose {x y bs z} : ExposeStep index C rows x y → TeleOpens C rows y bs z → TeleOpens C rows x bs z
+  | peel {A B i bs z} : TeleOpens C rows (substOne B (.free i) 0) bs z →
+      TeleOpens C rows (.pi A B) ((i, A) :: bs) z
+
+/-- The recursive shape of a field: its terminal spine closed over the parameters, the preceding
+fields and the argument binders. -/
+def recShape [DecidableEq H] (P earlier args : List (OpenBinder H)) (head : BlockRaw H)
+    (indices : List (BlockRaw H)) : BlockRaw H :=
+  bindRaw false (P ++ earlier ++ args) (apps head (vars P ++ indices))
+
+/-- A generated constructor is the expanded root opened at the generator parameters, with unannotated
+field domains, its return indices, and one induction hypothesis per recursive field in written order
+whose target, argument domains and indices reopen that field's recursive shape at the generator's
+parameters and preceding fields. -/
+def GenCtorOf [DecidableEq H] (unary binary : H → Bool) (genP : List (OpenBinder H)) (root : BlockRaw H)
+    (memberHead : Nat → BlockRaw H) {p : Nat} {r : List DiscoverAuxEntry} {k : Nat}
+    (exits : List (FieldExit H p r)) (shapes : List (Option (BlockRaw H))) (j : Nat) (gc : GenCtor H k) : Prop :=
+  (∃ written ret, root = bindRaw false genP (bindRaw false written ret) ∧
+    List.Forall₂ (fun w f => w.1 = f.1 ∧ Unannotates unary binary w.2 f.2) written gc.fields ∧
+    spine ret = (memberHead j, vars genP ++ gc.resultIndices)) ∧
+  exits.length = gc.fields.length ∧ shapes.length = gc.fields.length ∧
+  gc.ihs.map (fun ih => ih.field.val) = (List.range gc.fields.length).filter (fun g =>
+    match exits[g]? with
+    | some (.recursive _ _) => true
+    | _ => false) ∧
+  ∀ ih ∈ gc.ihs, ∃ t indices shape, exits[ih.field.val]? = some (.recursive t indices) ∧
+    ih.target.val = (match t with
+      | .inl s => s.val
+      | .inr a => p + a.val) ∧
+    shapes[ih.field.val]? = some (some shape) ∧
+    openPis shape (vars genP ++ vars (gc.fields.take ih.field.val)) =
+      some (bindRaw false ih.args (apps (memberHead ih.target.val) (vars genP ++ ih.indices)))
+
 end Leap.SessionTheory
