@@ -1326,6 +1326,16 @@ impl Obj {
     pub fn closure(fun: u32, arity: u16) -> Obj {
         unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
     }
+    /// A closure of function `fun` of `arity` parameters, its first ones applied to `fixed`, which it takes over.
+    pub fn closure_of<const N: usize>(fun: u32, arity: u16, fixed: [Obj; N]) -> Obj {
+        assert!(N < arity as usize, "a closure applies fewer arguments than its function takes");
+        // SAFETY: a closure of `N` fixed arguments, each given its reference once.
+        unsafe {
+            let o = alloc_closure(fun as usize, arity, N as u16);
+            for (i, v) in fixed.into_iter().enumerate() { *closure_args(o).add(i) = v.into_raw(); }
+            Obj::from_raw(o)
+        }
+    }
     /// The constructor itself when exclusive, else a copy sharing its fields.
     #[inline]
     #[track_caller]
@@ -1922,6 +1932,13 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     pub fn is_external(self) -> bool {
         !is_scalar(self.0) && unsafe { tag(self.0) } == EXTERNAL
+    }
+    /// The object's reference count: 0 for a persistent object, negative for a multi-threaded one's references.
+    #[inline(always)]
+    pub fn ref_count(self) -> i32 {
+        if self.is_scalar() { return 0; }
+        // SAFETY: the header of a live object, read atomically.
+        unsafe { ref_count(self.0) }
     }
     /// More than one reference (persistent objects count as shared).
     #[inline(always)]

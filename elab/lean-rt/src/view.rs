@@ -510,6 +510,14 @@ impl<'a, T> Ref<'a, StRef<T>> {
     }
 }
 
+impl<T> Obj<StRef<T>> {
+    /// A new cell holding `v`, of no native context: the cells host code makes for Lean code's own state.
+    pub fn unattached(v: Obj<T>) -> Self {
+        // SAFETY: a new cell, given `v`'s reference.
+        unsafe { Obj::from_raw(alloc_cell(REF, v.into_raw(), bx(0))).cast() }
+    }
+}
+
 impl<H: Host> Rt<H> {
     /// A new cell holding `v`, in the host's current cell context (`ST.Ref.mk`).
     pub fn new_ref<T>(&mut self, v: Obj<T>) -> Obj<StRef<T>> {

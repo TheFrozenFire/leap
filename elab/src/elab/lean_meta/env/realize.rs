@@ -1,6 +1,7 @@
 //! Declaration-time environments for Lean's generic realization cache.
 use super::*;
 use std::rc::{Rc, Weak};
+use lean_rt::typed::Arg as _;
 
 pub(in crate::elab::lean_meta) const K_MODULES: usize = 15;
 const SCOPE_BITS: usize = 32;
@@ -46,12 +47,8 @@ pub(super) struct Scopes {
 pub(super) type QueryKey = (usize, usize, usize, usize, bool, u8, usize, u32, u64);
 
 struct NativeOptions {
-    source: O,
+    source: State,
     value: crate::meta::Opts,
-}
-
-impl Drop for NativeOptions {
-    fn drop(&mut self) { dec(self.source); }
 }
 
 struct Context {
@@ -105,50 +102,9 @@ impl lean_rt::containers::ExternalKind for Root {
     const KIND: usize = K_MODULES;
 }
 
-/// Lean objects by extension index, each retained by the map.
 /// The persistent extension (`PersistentEnvExtension`) of each extension taking the module's records, with the record
 /// revision its states hold them through.
 pub(in crate::elab::lean_meta) type Applied = FxHashMap<usize, (State, usize)>;
-
-pub(in crate::elab::lean_meta) struct Retained<V: Held>(FxHashMap<usize, V>);
-
-/// A map value holding a Lean object.
-pub(in crate::elab::lean_meta) trait Held: Copy {
-    fn object(&self) -> O;
-}
-impl Held for O {
-    fn object(&self) -> O { *self }
-}
-impl Held for (O, usize) {
-    fn object(&self) -> O { self.0 }
-}
-
-impl<V: Held> Default for Retained<V> {
-    fn default() -> Self { Self(FxHashMap::default()) }
-}
-impl<V: Held> Clone for Retained<V> {
-    fn clone(&self) -> Self {
-        for v in self.0.values() { inc(v.object()); }
-        Self(self.0.clone())
-    }
-}
-impl<V: Held> Drop for Retained<V> {
-    fn drop(&mut self) {
-        for v in self.0.values() { dec(v.object()); }
-    }
-}
-impl<V: Held> std::ops::Deref for Retained<V> {
-    type Target = FxHashMap<usize, V>;
-    fn deref(&self) -> &Self::Target { &self.0 }
-}
-impl<V: Held> std::ops::DerefMut for Retained<V> {
-    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.0 }
-}
-impl<'a, V: Held> IntoIterator for &'a Retained<V> {
-    type Item = (&'a usize, &'a V);
-    type IntoIter = std::collections::hash_map::Iter<'a, usize, V>;
-    fn into_iter(self) -> Self::IntoIter { self.0.iter() }
-}
 
 /// The extension view's states and logs, copied on write: a saved view shares them with the current one until
 /// either changes.
@@ -670,7 +626,7 @@ fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: Ref
     let saved = frozen_environment(rt, id, context.template.ref_handle(), context.epoch);
     let is_module = super::header(rt, context.module)?.ref_handle().scalar_field::<u8>(7, 4) != 0;
     let saved = super::at_import_level(rt, context.module, is_module, State::from(saved))?.into_obj();
-    let cell = State(unsafe { alloc_cell(REF, map.clone().into_raw(), bx(0)) }).into_obj();
+    let cell = Obj::<lean_rt::view::StRef<Any>>::unattached(map.clone()).erase();
     let realization = Obj::ctor(0, [saved, opts.to_owned(), cell], 0);
     let mut env = frozen_environment(rt, id, context.template.ref_handle(), context.epoch);
     env.set(5, some_obj(realization));
@@ -854,22 +810,9 @@ pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, add: impl F
     })
 }
 
-/// Call a polymorphic Lean helper, consuming its value parameters. Erased type parameters precede them.
-fn helper<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: &[O]) -> R<O> {
-    let arity = rt.arity(f).expect("Lean helper arity");
-    let mut args = vec![bx(0) as u64; arity.checked_sub(values.len()).expect("Lean helper parameters")];
-    args.extend(values.iter().map(|&v| v as u64));
-    let borrowed: Vec<_> = rt.fns[f as usize].head.as_ref().expect("Lean helper signature").params.iter()
-        .map(|p| p.borrow && p.ty.is_obj()).collect();
-    let out = rt.call(f, &args);
-    for (&arg, borrowed) in args.iter().zip(borrowed) { if borrowed { dec(arg as O); } }
-    out.map(|o| o as O)
-}
-
-fn context_lookup<C: Core>(rt: &mut Rt<H<C>>, map: O, name: O) -> R<O> {
+fn context_lookup<C: Core>(rt: &mut Rt<H<C>>, map: Ref<'_>, name: Ref<'_>) -> R<Obj> {
     let f = rt.host.fns.realization_helpers[0];
-    inc(map); inc(name);
-    helper(rt, f, &[map, name])
+    helper_obj(rt, f, [map.to_owned(), name.to_owned()])
 }
 
 pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: Ref<'_>) -> R<Obj> {
@@ -880,7 +823,7 @@ pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: Ref<'_>)
     let context = if let Some(ctx) = rt.host.exts.realizations.imported.get(&module.0) { ctx.clone() } else {
         let saved = freeze(rt, env.borrow(), true)?;
         let opts = super::super::options::imported(rt)?.erase();
-        let ref_ = State(unsafe { alloc_cell(REF, map.into_raw(), bx(0)) }).into_obj();
+        let ref_ = Obj::<lean_rt::view::StRef<Any>>::unattached(map).erase();
         let ctx = State::from(Obj::ctor(0, [saved, opts, ref_], 0));
         rt.host.exts.realizations.imported.insert(module.0, ctx.clone());
         ctx
@@ -891,11 +834,8 @@ pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: Ref<'_>)
 lean_rt::prim! {
     /// `areRealizationsEnabledForConst (env : @&) (c : @&)`.
     pub(super) fn enabled[C: Core](rt: H<C>, env: Ref, name: Ref) -> u8 {
-        let (env, name) = (env.raw(), name.raw());
-        if with_environment(rt, crate::elab::lean_meta::boundary::lent(env), |rt| lean_module_idx(rt, crate::elab::lean_meta::boundary::lent(name)))?.is_some() { return Ok(1); }
-        let out = context_lookup(rt, unsafe { ctor_get(env, 6) }, name)?;
-        let enabled = !is_scalar(out);
-        dec(out);
+        if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(1); }
+        let enabled = !context_lookup(rt, env.field(6), name)?.borrow().is_scalar();
         Ok((enabled || declared_realizes(rt, name)) as u8)
     }
 }
@@ -903,37 +843,30 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `enableRealizationsForConst (env) (opts) (c) (world)`.
     pub(super) fn enable[C: Core](rt: H<C>, env_arg: Obj, opts: Obj, name_arg: Obj, _w: Erased) -> Obj {
-        let (env, name) = (env_arg.borrow().raw(), name_arg.borrow().raw());
         // Lean checks the declaration and async branch, and constructs the context and its map reference.
         let f = rt.host.fns.realization_helpers[2];
-        let result = rt.call_ir(f, &[env_arg.clone().into_raw() as u64, opts.into_raw() as u64, name_arg.clone().into_raw() as u64, bx(0) as u64])? as O;
-        enable_after(rt, crate::elab::lean_meta::boundary::lent(env), name, result).map(|r| unsafe { Obj::from_raw(r) })
+        let args = [env_arg.clone().into_raw() as u64, opts.into_raw() as u64, name_arg.clone().into_raw() as u64, bx(0) as u64];
+        let result = super::super::owned(rt.call_ir(f, &args))?;
+        enable_after(rt, env_arg.borrow(), name_arg.borrow(), result)
     }
 }
 
-/// The rest of `enable`: the declaration-time context of the realizations `result` (owned) enabled for `name` in
-/// `env` (both borrowed).
-fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O, result: O) -> R<O> {
-    let (before, after) = unsafe { (env.field(6).raw(), ctor_get(result, 6)) };
-    if before == after { return Ok(result); }
+/// The rest of `enable`: the declaration-time context of the realizations `result` enabled for `name` in `env`.
+fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>, result: Obj) -> R<Obj> {
+    let after = result.borrow().field(6);
+    if env.field(6).same(after) { return Ok(result); }
     let out = context_lookup(rt, after, name)?;
-    let context = unsafe { ctor_get(out, 0) };
     let saved = freeze(rt, env, false)?;
-    let context = unsafe {
-        let c = copy_ctor(context);
-        dec(ctor_get(c, 0)); ctor_set(c, 0, saved.into_raw());
-        c
-    };
-    dec(out);
-    let n = native_name(&mut rt.host, name);
+    let mut context = out.borrow().field(0).copy_ctor();
+    context.set(0, saved);
+    drop(out);
+    let n = super::super::syntax::native_name_ref(&mut rt.host, name);
     rt.elab().enable_realization_context(n);
-    inc(context);
-    rt.host.exts.realizations.declared.insert(n.0, State(context));
+    rt.host.exts.realizations.declared.insert(n.0, State::from(context.clone()));
     let f = rt.host.fns.realization_helpers[3];
-    for x in [after, name] { inc(x); }
-    let map = helper(rt, f, &[after, name, context])?;
-    let copy = unsafe { let c = copy_ctor(result); dec(ctor_get(c, 6)); ctor_set(c, 6, map); c };
-    dec(result);
+    let map = helper_obj(rt, f, [after.to_owned(), name.to_owned(), context])?;
+    let mut copy = result.borrow().copy_ctor();
+    copy.set(6, map);
     Ok(copy)
 }
 
@@ -964,97 +897,84 @@ pub(super) fn modules_scope(map: Ref<'_>) -> usize {
     }
 }
 
-/// Whether `enableRealizationsForConst` made a realization context for the module's constant `name` (borrowed).
-fn declared_realizes<C: Core>(rt: &mut Rt<H<C>>, name: O) -> bool {
-    let n = native_name(&mut rt.host, name);
+/// Whether `enableRealizationsForConst` made a realization context for the module's constant `name`.
+fn declared_realizes<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_>) -> bool {
+    let n = super::super::syntax::native_name_ref(&mut rt.host, name);
     rt.host.exts.realizations.declared.contains_key(&n.0)
 }
 
-/// `env` (borrowed) with the realization context `enableRealizationsForConst` made for the module's constant `name`
-/// (borrowed) when `env`'s context map lacks it (owned), else none: the declaration's frozen environment and options,
-/// and its memo, which every later `realizeValue` for `name` shares.
-fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O) -> R<Option<O>> {
-    if with_environment(rt, env, |rt| lean_module_idx(rt, crate::elab::lean_meta::boundary::lent(name)))?.is_some() { return Ok(None); }
-    let map = unsafe { env.field(6).raw() };
-    let out = context_lookup(rt, map, name)?;
-    let present = !is_scalar(out);
-    dec(out);
-    if present { return Ok(None); }
-    let n = native_name(&mut rt.host, name);
-    let Some(context) = rt.host.exts.realizations.declared.get(&n.0).map(|ctx| ctx.0) else { return Ok(None) };
+/// `env` with the realization context `enableRealizationsForConst` made for the module's constant `name` when `env`'s
+/// context map lacks it, else none: the declaration's frozen environment and options, and its memo, which every later
+/// `realizeValue` for `name` shares.
+fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>) -> R<Option<Obj>> {
+    if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(None); }
+    let map = env.field(6);
+    if !context_lookup(rt, map, name)?.borrow().is_scalar() { return Ok(None); }
+    let n = super::super::syntax::native_name_ref(&mut rt.host, name);
+    let Some(context) = rt.host.exts.realizations.declared.get(&n.0).cloned() else { return Ok(None) };
     let f = rt.host.fns.realization_helpers[3];
-    for x in [map, name, context] { inc(x); }
-    let map = helper(rt, f, &[map, name, context])?;
-    let copy = unsafe { let c = env.copy_ctor().into_raw(); dec(ctor_get(c, 6)); ctor_set(c, 6, map); c };
+    let map = helper_obj(rt, f, [map.to_owned(), name.to_owned(), context.into_obj()])?;
+    let mut copy = env.copy_ctor();
+    copy.set(6, map);
     Ok(Some(copy))
 }
 
 pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // Specialization can remove dictionaries; the environment, constant, key, action and world remain.
     // Closed values and internal lambdas share the specialization prefix, but are not cache calls.
-    if a.len() < 5 { return rt.fallback(a); }
-    let env = a[a.len() - 5] as O;
-    let head = rt.fns[rt.current() as usize].head.as_ref().expect("a realization function");
-    if !head.params[a.len() - 5].ty.is_obj() || is_scalar(env)
-        || unsafe { tag(env) != 0 || ctor_num_objs(env) != 8 } { return rt.fallback(a); }
-    let key_index = a.len() - 3;
-    let action_index = a.len() - 2;
-    let key = owned(rt, unsafe { Ref::from_raw(a[key_index] as O) })?;
-    let action = a[action_index] as O;
+    let n = a.len();
+    if n < 5 { return rt.fallback(a); }
+    let Some(env) = rt.object_arg(a, n - 5).filter(|env| env.object_kind() == ObjKind::Ctor(0) && env.num_objs() == 8) else {
+        return rt.fallback(a);
+    };
+    let (key_index, action_index) = (n - 3, n - 2);
+    let (Some(name), Some(key), Some(action)) = (rt.object_arg(a, n - 4), rt.object_arg(a, key_index), rt.object_arg(a, action_index)) else {
+        return rt.fallback(a);
+    };
+    let key = owned(rt, key)?;
     let f = rt.host.fns.realization_helpers[4];
-    let closure = unsafe { alloc_closure(f as usize, 4, 1) };
-    inc(action);
-    unsafe { *closure_args(closure) = action; }
+    let closure = Obj::closure_of(f, 4, [action.to_owned()]);
     let mut args = a.to_vec();
-    args[key_index] = key.borrow().raw() as u64;
-    args[action_index] = closure as u64;
-    let declared = with_declared_context(rt, crate::elab::lean_meta::boundary::lent(env), a[a.len() - 4] as O)?;
-    if let Some(env) = declared { args[a.len() - 5] = env as u64; }
+    args[key_index] = key.borrow().word();
+    args[action_index] = closure.borrow().word();
+    let declared = with_declared_context(rt, env, name)?;
+    if let Some(env) = &declared { args[n - 5] = env.borrow().word(); }
     // Lean selects the declaration-time context, owns the promise map, and resets the heartbeat count.
-    let result = rt.fallback(&args);
-    drop(key); dec(closure);
-    if let Some(env) = declared { dec(env); }
-    result
+    rt.fallback(&args)
 }
 
 lean_rt::prim! {
     /// `Leap.realizeValueIsolated (action) (env) (opts) (world)`.
     pub(super) fn isolated[C: Core](rt: H<C>, action: Obj, env: Obj, opts: Obj<lean_rt::views::Options>, _w: Erased) -> Obj {
-        super::super::owned(isolated_in(rt, action.borrow().raw(), env.borrow(), opts))
+        isolated_in(rt, action.borrow(), env.borrow(), opts)
     }
 }
 
-/// `realizeValueIsolated` of `action` and `env` (borrowed) in the options `opts`.
-fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: Ref<'_>, opts: Obj<lean_rt::views::Options>) -> R<u64> {
-    let env = env.raw();
-    let id = scope(crate::elab::lean_meta::boundary::lent(env));
+/// `realizeValueIsolated` of `action` and `env` in the options `opts`.
+fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: Ref<'_>, env: Ref<'_>, opts: Obj<lean_rt::views::Options>) -> R<Obj> {
+    let id = scope(env);
     if id == 0 { return trap("a realization needs a declaration-time environment"); }
     // The cache retains the result, not the action. Copy captured local handles only on a miss, while
     // their caller's native name maps are still active.
-    let action = owned(rt, unsafe { Ref::from_raw(action) })?;
-    let result = isolated_scope(rt, id, false, |rt| {
+    let action = owned(rt, action)?;
+    isolated_scope(rt, id, false, |rt| {
         let hygiene = rt.elab().m.opts().hygiene;
-        *rt.elab().m.opts_mut() = native_options(rt, opts.borrow().raw())?;
+        *rt.elab().m.opts_mut() = native_options(rt, opts.borrow().erase())?;
         rt.elab().m.opts_mut().hygiene = hygiene;
         super::super::options::with_inherited(rt, opts.clone(), |rt| {
-            inc(action.borrow().raw()); inc(env);
-            let result = rt.apply(action.borrow().raw(), &[env, opts.clone().into_raw(), bx(0)])?;
-            let result_owned = owned(rt, unsafe { Ref::from_raw(result) });
-            dec(result);
-            result_owned.map(|x| x.into_raw() as u64)
+            let result: Obj = rt.apply_obj(action.clone(), [env.to_owned(), opts.clone().erase(), Obj::scalar(0)])?;
+            owned(rt, result.borrow())
         })
-    });
-    drop(action);
-    result
+    })
 }
 
 /// Decode an immutable option snapshot once while it remains the last one used by a realization.
-fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
-    if let Some(cached) = &rt.host.exts.realizations.native_options && cached.source == opts {
+fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: Ref<'_>) -> R<crate::meta::Opts> {
+    if let Some(cached) = &rt.host.exts.realizations.native_options && cached.source.ref_handle().same(opts) {
         return Ok(cached.value);
     }
     let f = rt.host.fns.realization_helpers[5];
-    let values = rt.call_borrowing(f, &[opts as u64])? as O;
+    let values = rt.call_objs(f, vec![opts.to_owned()])?;
     let mut value = crate::meta::Opts::default();
     for (i, key) in ["debug.terminalTacticsAsSorry", "backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
         "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
@@ -1064,11 +984,9 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
         "backward.isDefEq.lazyWhnfCore", "backward.isDefEq.lazyProjDelta", "backward.isDefEq.implicitBump",
         "backward.isDefEq.throwOnStuckAfterApp", "backward.isDefEq.respectTransparency.instanceSearchTypes",
         "backward.whnf.reducibleClassField", "backward.synthInstance.canonInstances", "simp.rfl.checkTransparency"].iter().enumerate() {
-        value.set(key, unsafe { str_ref(array_get(values, i)) });
+        value.set(key, values.borrow().array_get(i).str());
     }
-    dec(values);
-    inc(opts);
-    rt.host.exts.realizations.native_options = Some(NativeOptions { source: opts, value });
+    rt.host.exts.realizations.native_options = Some(NativeOptions { source: State::of(opts), value });
     Ok(value)
 }
 
