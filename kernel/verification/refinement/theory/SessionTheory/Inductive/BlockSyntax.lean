@@ -48,7 +48,12 @@ structure BlockSyntaxCore (h : Cut H) (q : RecordView H) (np : Nat) (types : Lis
   recUniverses : List H
   recLevels : List H
   elim : H
-  recUniverses_eq : if onlyProp then recUniverses = universes else ∃ u, recUniverses = u :: universes
+  /-- The decoded universe names, distinct. -/
+  universeNames : List Lean.Name
+  universeNames_dec : List.Forall₂ (NameDenotes index q.before.key) universes universeNames
+  universeNames_nodup : universeNames.Nodup
+  recUniverses_eq : if onlyProp then recUniverses = universes else
+    ∃ u nm, recUniverses = u :: universes ∧ NameDenotes index q.after.key u nm ∧ nm ∉ universeNames
   recLevels_read : LevelsRead index q.after recLevels recUniverses
   elim_read : if onlyProp then q.after.level (index elim) = some .zero
     else ∃ u, recUniverses.head? = some u ∧ q.after.level (index elim) = some (.param u)
@@ -58,8 +63,7 @@ structure BlockSyntaxCore (h : Cut H) (q : RecordView H) (np : Nat) (types : Lis
   primaryNames : List Lean.Name
   primaryNames_dec : List.Forall₂ (NameDenotes index q.before.key) (types.map (·.sig.name)) primaryNames
   lsB : List RawUniv
-  lsB_dec : ∃ names : List Lean.Name, List.Forall₂ (NameDenotes index q.before.key) universes names ∧
-    lsB = names.map .param
+  lsB_dec : lsB = universeNames.map .param
   seeds : List DiscoverWorkItem
   seeds_dec : List.Forall₂ (fun (t : SubmittedFormer H) (item : DiscoverWorkItem) =>
     List.Forall₂ (fun (c : SubmittedCtor H) body => ∃ r, RawExprTreeDenotes index q.before c.sig.ty r ∧
@@ -158,9 +162,10 @@ def GadgetSlots (h : Cut H) (C : Cells H) (unary binary : H → Bool) : Prop :=
 /-- An expanded constructor opened at the parameter locals: its literal field binders with their
 written domains and unannotations, and its terminal member spine at the shared levels and the
 parameter variables. -/
-def OpenedCtor [DecidableEq H] (root : BlockRaw H) (P : List (OpenBinder H)) (unary binary : H → Bool)
+def OpenedCtor [DecidableEq H] (root : BlockRaw H) (P params : List (OpenBinder H)) (unary binary : H → Bool)
     (fields : List (OpenBinder H)) (unannotated : List (BlockRaw H)) (ret : BlockRaw H) : Prop :=
-  root = bindRaw false P (bindRaw false fields ret) ∧ unannotated.length = fields.length ∧
+  params.map Prod.fst = P.map Prod.fst ∧
+  root = bindRaw false params (bindRaw false fields ret) ∧ unannotated.length = fields.length ∧
     ∀ (g : Fin fields.length) (hu : g.val < unannotated.length),
       Unannotates unary binary (fields[g]).2 unannotated[g.val]
 
@@ -200,7 +205,7 @@ parameters and preceding fields. -/
 def GenCtorOf [DecidableEq H] (unary binary : H → Bool) (genP : List (OpenBinder H)) (root : BlockRaw H)
     (memberHead : Nat → Option (BlockRaw H)) {p : Nat} {r : List DiscoverAuxEntry} {k : Nat}
     (exits : List (FieldExit H p r)) (shapes : List (Option (BlockRaw H))) (j : Nat) (gc : GenCtor H k) : Prop :=
-  (∃ written ret, root = bindRaw false genP (bindRaw false written ret) ∧
+  (∃ own written ret, own.map Prod.fst = genP.map Prod.fst ∧ root = bindRaw false own (bindRaw false written ret) ∧
     List.Forall₂ (fun w f => w.1 = f.1 ∧ Unannotates unary binary w.2 f.2) written gc.fields ∧
     ∃ hd, memberHead j = some hd ∧ spine ret = (hd, vars genP ++ gc.resultIndices)) ∧
   exits.length = gc.fields.length ∧ shapes.length = gc.fields.length ∧
@@ -325,9 +330,17 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   arity_primary : ∀ s : Fin types.length, arity s.val = (types[s]).indices
   /-- Located former types and constructor roots. -/
   former : Fin (memberCount types registry) → Located index q.after
+  former_primary : ∀ s : Fin types.length, (former (Fin.castAdd registry.length s)).1 = (types[s]).sig.ty
   pubRoot : (s : Fin types.length) → Fin (types[s]).constructors.length → Located index q.before
   pubRoot_eq : ∀ s c, (pubRoot s c).1 = ((types[s]).constructors[c]).sig.ty
   expandedRoot : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → Located index q.after
+  /-- An expanded root is the submitted root on an empty registry, and otherwise the FIFO body of its
+  work item reclosed at the parameters. -/
+  expandedRoot_link : ∀ j c,
+    (registry = List.nil → ((types[j.val]?).bind (·.constructors[c.val]?)).map (·.sig.ty) =
+      some (expandedRoot j c).1) ∧
+    (registry ≠ List.nil → ∃ r body, OpenDecodes index q.after List.nil 0 (expandedRoot j c).2.1 r ∧
+      peelRawPis np r = some body ∧ (outss[j.val]?).bind (·[c.val]?) = some body)
   /-- The shared parameter locals and the canonical gadget slots. -/
   P : List (OpenBinder H)
   P_length : P.length = np
@@ -345,7 +358,9 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   fields : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → List (OpenBinder H)
   unannotated : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → List (BlockRaw H)
   ret : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → BlockRaw H
-  opened : ∀ j c, OpenedCtor (expandedRoot j c).2.1 P unary binary (fields j c) (unannotated j c) (ret j c)
+  ctorParams : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → List (OpenBinder H)
+  opened : ∀ j c, OpenedCtor (expandedRoot j c).2.1 P (ctorParams j c) unary binary (fields j c) (unannotated j c)
+    (ret j c)
   /-- The walk of every field, with its argument binders and exit. -/
   exits : (j : Fin (memberCount types registry)) → (c : Fin (ctorsOf outss j.val)) →
     Fin (fields j c).length → FieldExit H types.length registry
