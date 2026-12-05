@@ -6,7 +6,7 @@ import Layered.Check.GenerateInner
 /-!
 # The physical core across a diagnostic import
 
-Importing a worker's diagnostic into the owner's terms rebuilds every expression and universe the diagnostic refers to, children before parents, through the owner's ordinary node, constant and level builders, memoizing each source handle's target. Constant names, projection owners and universe parameter names are copied verbatim. When those names are live in the owner's name arena, every builder call has live handles, so the owner's physical core is kept and its old cells stay where they were.
+Importing a worker's diagnostic into the owner's terms rebuilds every expression and universe the diagnostic refers to, children before parents, through the owner's ordinary node, constant and level builders, memoizing each source handle's target. Each builder call has children among the target's cells, so the owner's physical core is kept and its old cells stay where they were.
 -/
 
 set_option autoImplicit false
@@ -48,22 +48,13 @@ theorem MemoBelow.index {m : std.collections.hash.map.HashMap U32 U32 rustc_hash
     cases Result.ok_injective hx
     exact h k _ (hashmap_get_mem_u32 hf)
 
-/-- The names a source's cells refer to are live below `nc`. -/
-structure SourceNamesLive (src : term.Terms) (nc : Nat) : Prop where
-  levels : ∀ (i : Usize) (p : U32),
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index src.u.levels i = Result.ok (.Param p) → p.val < nc
-  nodes : ∀ (i : Usize) (nd : expr_ast.Node),
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index src.scope.nodes i = Result.ok nd →
-      ∀ n ∈ nodeConsts nd, n.val < nc
-
-/-- An importer into the terms of `inp`: its target keeps the core and every old cell of `inp`, its memo tables point at occupied target cells, and its source's names are live in `inp`'s name arena. -/
+/-- An importer into the terms of `inp`: its target keeps the core and every old cell of `inp`, and its memo tables point at occupied target cells. -/
 structure ImporterOK (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat) (i : error.Importer) : Prop where
   core : InputCore { inp with t := i.target } rows k
   nodesKept : ArenaExtends inp.t.scope.nodes i.target.scope.nodes
   levelsKept : ArenaExtends inp.t.u.levels i.target.u.levels
   exprs : MemoBelow i.exprs (arenaLen i.target.scope.nodes)
   levels : MemoBelow i.levels (arenaLen i.target.u.levels)
-  src : SourceNamesLive i.source (arenaLen inp.env.name_keys)
 
 /-- A later importer state: same source, no fewer target cells. -/
 structure ImporterGrows (i i' : error.Importer) : Prop where
@@ -81,11 +72,10 @@ variable {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
 
 /-! ### One builder call -/
 
-/-- Building a level with live handles into the target and memoizing it keeps the importer invariant. -/
+/-- Building a level into the target and memoizing it keeps the importer invariant. -/
 theorem ImporterOK.levelStep (hArc : ArcGetMutLaw) {i : error.Importer} (hi : ImporterOK inp rows k i)
     {node : level_ast.Univ} {out : U32} {u : term.Universes} {l : U32} {old : Option U32}
     {hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (hlive : UnivHandlesLive (arenaLen inp.env.name_keys) (arenaLen i.target.u.levels) node)
     (hu : term.Universes.level i.target.u node = Result.ok (out, u))
     (hins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher i.levels l out = Result.ok (old, hm)) :
@@ -97,18 +87,17 @@ theorem ImporterOK.levelStep (hArc : ArcGetMutLaw) {i : error.Importer} (hi : Im
     rfl
   obtain ⟨-, -, hlw', -, hx, hcell⟩ := terms_level_ok hi.core.store hi.core.levels hi.core.inst hl
   have hcore : InputCore { inp with t := { i.target with u } } rows k :=
-    hi.core.termsLevel hArc hlive hl rfl
+    hi.core.termsLevel hArc hl rfl
   have hlen : arenaLen i.target.u.levels ≤ arenaLen u.levels :=
     arenaLen_le_of_extends hi.core.levels.mem hlw'.mem hx
   refine ⟨⟨hcore, hi.nodesKept, ArenaExtends.trans hi.levelsKept hx, hi.exprs,
-    (hi.levels.mono hlen).insert (arenaCell_some_lt hlw'.mem hcell) hins, hi.src⟩, rfl, le_refl _, hlen⟩
+    (hi.levels.mono hlen).insert (arenaCell_some_lt hlw'.mem hcell) hins⟩, rfl, le_refl _, hlen⟩
 
-/-- Building a node with live handles into the target and memoizing it keeps the importer invariant. -/
+/-- Building a node with live children into the target and memoizing it keeps the importer invariant. -/
 theorem ImporterOK.nodeStep {i : error.Importer} (hi : ImporterOK inp rows k i)
     {node : expr_ast.Node} {out : U32} {t' : term.Terms} {e : U32} {old : Option U32}
-    {hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (hlive : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen i.target.u.levels)
-      (arenaLen i.target.scope.nodes) node)
+    {hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global} {nc : Nat}
+    (hlive : NodeHandlesLive nc (arenaLen i.target.u.levels) (arenaLen i.target.scope.nodes) node)
     (hn : term.Terms.node i.target node = Result.ok (out, t'))
     (hins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher i.exprs e out = Result.ok (old, hm)) :
@@ -119,7 +108,7 @@ theorem ImporterOK.nodeStep {i : error.Importer} (hi : ImporterOK inp rows k i)
     arenaLen_le_of_extends hi.core.store.terms.nodesWF hcore.store.terms.nodesWF hx
   refine ⟨⟨hcore, ArenaExtends.trans hi.nodesKept hx, by rw [hu]; exact hi.levelsKept,
     (hi.exprs.mono hlen).insert (arenaCell_some_lt hcore.store.terms.nodesWF hold) hins,
-    by rw [hu]; exact hi.levels, hi.src⟩, rfl, hlen, by rw [hu]⟩
+    by rw [hu]; exact hi.levels⟩, rfl, hlen, by rw [hu]⟩
 
 /-! ### The universe importer -/
 
@@ -141,30 +130,12 @@ theorem level_loop_ok (hArc : ArcGetMutLaw) :
     split at h
     · exact ih ret1 i i' hi h
     · obtain ⟨i1, _, h⟩ := bind_eq_ok h
-      obtain ⟨node, hnode, h⟩ := bind_eq_ok h
+      obtain ⟨node, _, h⟩ := bind_eq_ok h
       split at h
-      · obtain ⟨node1, hnode1, h⟩ := bind_eq_ok h
+      · obtain ⟨node1, _, h⟩ := bind_eq_ok h
         obtain ⟨⟨out, u⟩, hu, h⟩ := bind_eq_ok h
         obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
-        have hlive : UnivHandlesLive (arenaLen inp.env.name_keys) (arenaLen i.target.u.levels) node1 := by
-          cases node with
-          | Zero => cases Result.ok_injective hnode1; trivial
-          | Param p => cases Result.ok_injective hnode1; exact hi.src.levels _ _ hnode
-          | Succ a =>
-            obtain ⟨i2, hi2, hnode1⟩ := bind_eq_ok hnode1
-            cases Result.ok_injective hnode1
-            exact hi.levels.index hi2
-          | Max a b1 =>
-            obtain ⟨i2, hi2, hnode1⟩ := bind_eq_ok hnode1
-            obtain ⟨i3, hi3, hnode1⟩ := bind_eq_ok hnode1
-            cases Result.ok_injective hnode1
-            exact ⟨hi.levels.index hi2, hi.levels.index hi3⟩
-          | IMax a b1 =>
-            obtain ⟨i2, hi2, hnode1⟩ := bind_eq_ok hnode1
-            obtain ⟨i3, hi3, hnode1⟩ := bind_eq_ok hnode1
-            cases Result.ok_injective hnode1
-            exact ⟨hi.levels.index hi2, hi.levels.index hi3⟩
-        obtain ⟨h1, g1⟩ := hi.levelStep hArc hlive hu hins
+        obtain ⟨h1, g1⟩ := hi.levelStep hArc hu hins
         obtain ⟨h2, g2⟩ := ih ret1 _ i' h1 h
         exact ⟨h2, g1.trans g2⟩
       · obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -275,18 +246,13 @@ theorem expr_loop_ok (hArc : ArcGetMutLaw) :
         obtain ⟨node, hcl, hs⟩ := bind_eq_ok hs
         rw [node_clone] at hcl
         cases Result.ok_injective hcl
-        have hsrc : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index i.source.scope.nodes i1 =
-            Result.ok n := by
-          unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs1
-          cases Result.ok_injective hs1
-          exact hn
         obtain ⟨s2, hs2, hs⟩ := bind_eq_ok hs
         have hsEq : s2 = s := by split at hs <;> exact Result.ok_injective hs
         subst hsEq
         split at hs2
         · obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
           have hS3 : (∃ self todo node1, s3 = .inl (self, todo, node1) ∧ ImporterOK inp rows k self ∧
-                ImporterGrows i self ∧ NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen self.target.u.levels)
+                ImporterGrows i self ∧ ∃ nc, NodeHandlesLive nc (arenaLen self.target.u.levels)
                   (arenaLen self.target.scope.nodes) node1) ∨
               (∃ i3 todo, s3 = .inr (i3, todo) ∧ ImporterOK inp rows k i3 ∧ ImporterGrows i i3) := by
             cases n with
@@ -294,7 +260,7 @@ theorem expr_loop_ok (hArc : ArcGetMutLaw) :
               obtain ⟨⟨i2, self⟩, hl, hs3⟩ := bind_eq_ok hs3
               cases Result.ok_injective hs3
               obtain ⟨h1, g1, hx⟩ := importer_level_ok hArc hi hl
-              exact .inl ⟨_, _, _, rfl, h1, g1, hx⟩
+              exact .inl ⟨_, _, _, rfl, h1, g1, 0, hx⟩
             | Const n1 us =>
               obtain ⟨s4, _, hs3⟩ := bind_eq_ok hs3
               obtain ⟨iter, _, hs3⟩ := bind_eq_ok hs3
@@ -306,9 +272,9 @@ theorem expr_loop_ok (hArc : ArcGetMutLaw) :
                 (fun x hx => by simp [alloc.vec.Vec.with_capacity] at hx) hloop
               unfold term.Terms.constant at hcst
               obtain ⟨ua, hua, hcst⟩ := bind_eq_ok hcst
-              have hlive : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen i3.target.u.levels)
+              have hlive : NodeHandlesLive (n1.val + 1) (arenaLen i3.target.u.levels)
                   (arenaLen i3.target.scope.nodes) (.Const n1 ua) := by
-                refine ⟨hi.src.nodes _ _ hsrc n1 (by simp [nodeConsts]), universe_args_canonical hua, ?_⟩
+                refine ⟨Nat.lt_succ_self _, universe_args_canonical hua, ?_⟩
                 cases ua with
                 | none => trivial
                 | some v =>
@@ -323,32 +289,31 @@ theorem expr_loop_ok (hArc : ArcGetMutLaw) :
               obtain ⟨i2, ha, hs3⟩ := bind_eq_ok hs3
               obtain ⟨i3, hb, hs3⟩ := bind_eq_ok hs3
               cases Result.ok_injective hs3
-              exact .inl ⟨_, _, _, rfl, hi, .refl _, hi.exprs.index ha, hi.exprs.index hb⟩
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, hi.exprs.index ha, hi.exprs.index hb⟩
             | Lam a b1 =>
               obtain ⟨i2, ha, hs3⟩ := bind_eq_ok hs3
               obtain ⟨i3, hb, hs3⟩ := bind_eq_ok hs3
               cases Result.ok_injective hs3
-              exact .inl ⟨_, _, _, rfl, hi, .refl _, hi.exprs.index ha, hi.exprs.index hb⟩
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, hi.exprs.index ha, hi.exprs.index hb⟩
             | Pi a b1 =>
               obtain ⟨i2, ha, hs3⟩ := bind_eq_ok hs3
               obtain ⟨i3, hb, hs3⟩ := bind_eq_ok hs3
               cases Result.ok_injective hs3
-              exact .inl ⟨_, _, _, rfl, hi, .refl _, hi.exprs.index ha, hi.exprs.index hb⟩
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, hi.exprs.index ha, hi.exprs.index hb⟩
             | Let a b1 c =>
               obtain ⟨i2, ha, hs3⟩ := bind_eq_ok hs3
               obtain ⟨i3, hb, hs3⟩ := bind_eq_ok hs3
               obtain ⟨i4, hc, hs3⟩ := bind_eq_ok hs3
               cases Result.ok_injective hs3
-              exact .inl ⟨_, _, _, rfl, hi, .refl _, hi.exprs.index ha, hi.exprs.index hb, hi.exprs.index hc⟩
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, hi.exprs.index ha, hi.exprs.index hb, hi.exprs.index hc⟩
             | Proj n1 i2 a =>
               obtain ⟨i3, ha, hs3⟩ := bind_eq_ok hs3
               cases Result.ok_injective hs3
-              exact .inl ⟨_, _, _, rfl, hi, .refl _, hi.src.nodes _ _ hsrc n1 (by simp [nodeConsts]),
-                hi.exprs.index ha⟩
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, n1.val + 1, Nat.lt_succ_self _, hi.exprs.index ha⟩
             | Bound _ | Free _ | Nat _ | Str _ =>
               cases Result.ok_injective hs3
-              exact .inl ⟨_, _, _, rfl, hi, .refl _, trivial⟩
-          rcases hS3 with ⟨self, todo, node1, rfl, h1, g1, hlive⟩ | ⟨i3, todo, rfl, h1, g1⟩
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, trivial⟩
+          rcases hS3 with ⟨self, todo, node1, rfl, h1, g1, nc, hlive⟩ | ⟨i3, todo, rfl, h1, g1⟩
           · obtain ⟨⟨out, t2⟩, hnode, hs2⟩ := bind_eq_ok hs2
             obtain ⟨⟨_, hm⟩, hins, hs2⟩ := bind_eq_ok hs2
             cases Result.ok_injective hs2
@@ -494,19 +459,13 @@ theorem signatures_import_ok (hArc : ArcGetMutLaw) :
   · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨hi, .refl _⟩
 
-/-- The names a diagnostic's captured terms refer to are live below `nc`. -/
-def DiagSourceLive (e : error_ast.Error error.Diagnostic) (nc : Nat) : Prop :=
-  ∀ d back st, error.ErrorDiagnostic.diagnostic_mut e = Result.ok (d, back) → d.storage = some st →
-    SourceNamesLive st.terms nc
-
-/-- Importing a diagnostic whose captured names are live keeps the physical core of the input and every old term cell. -/
+/-- Importing a diagnostic keeps the physical core of the input and every old term cell. -/
 theorem InputCore.importDiag (hArc : ArcGetMutLaw) {e e' : error_ast.Error error.Diagnostic} {t' : term.Terms}
-    (hc : InputCore inp rows k) (hsrc : DiagSourceLive e (arenaLen inp.env.name_keys))
-    (h : error.ErrorDiagnostic.import e inp.t = Result.ok (e', t')) :
+    (hc : InputCore inp rows k) (h : error.ErrorDiagnostic.import e inp.t = Result.ok (e', t')) :
     InputCore { inp with t := t' } rows k ∧ ArenaExtends inp.t.scope.nodes t'.scope.nodes ∧
       ArenaExtends inp.t.u.levels t'.u.levels := by
   unfold error.ErrorDiagnostic.import at h
-  obtain ⟨⟨d, back⟩, hd, h⟩ := bind_eq_ok h
+  obtain ⟨⟨d, back⟩, _, h⟩ := bind_eq_ok h
   replace h : (match d.storage with
     | none => Result.ok (back d, inp.t)
     | some storage1 => do
@@ -525,7 +484,7 @@ theorem InputCore.importDiag (hArc : ArcGetMutLaw) {e e' : error_ast.Error error
   split at h
   · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨hc.congr rfl rfl rfl rfl rfl, ArenaExtends.refl _, ArenaExtends.refl _⟩
-  · rename_i st hst
+  · rename_i st _
     obtain ⟨⟨t, _⟩, htk, h⟩ := bind_eq_ok h
     have htEq : t = inp.t := by
       unfold core.mem.take at htk
@@ -546,7 +505,7 @@ theorem InputCore.importDiag (hArc : ArcGetMutLaw) {e e' : error_ast.Error error
     obtain ⟨⟨_, i⟩, hsig, h⟩ := bind_eq_ok h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have h0 : ImporterOK inp rows k { source := st.terms, target := inp.t, exprs := hm, levels := hm } :=
-      ⟨hc.congr rfl rfl rfl rfl rfl, ArenaExtends.refl _, ArenaExtends.refl _, hm0 _, hm0 _, hsrc d back st hd hst⟩
+      ⟨hc.congr rfl rfl rfl rfl rfl, ArenaExtends.refl _, ArenaExtends.refl _, hm0 _, hm0 _⟩
     obtain ⟨h1, -⟩ := kernelException_import_ok hArc h0 hke
     obtain ⟨h2, -⟩ := signatures_import_ok hArc _ imp _ _ i h1 hsig
     exact ⟨h2.core, h2.nodesKept, h2.levelsKept⟩

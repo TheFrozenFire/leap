@@ -254,26 +254,6 @@ theorem views_default_idle {mv : parse.views.ModuleViews}
   obtain ⟨hob, hol, hon, hou⟩ := owner_default_idle hom
   exact ⟨rfl, hmE, hmE, hm4E, hm4U, hmE, hmU, hob, hol, hon, hou⟩
 
-theorem fingerprints_default_empty {f : declaration.identical.Fingerprints}
-    (h : declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = Result.ok f) :
-    f.names.contents.entries = [] ∧ f.levels.contents.entries = [] ∧
-    f.constants.contents.entries = [] ∧ f.exprs.contents.entries = [] := by
-  unfold declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default at h
-  obtain ⟨hm, hhm, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
-  obtain ⟨_, _, hhm⟩ := bind_eq_ok hhm
-  cases Result.ok_injective hhm
-  exact ⟨rfl, rfl, rfl, rfl⟩
-
-theorem fingerprintCacheOK_of_empty {inp : parse.Input}
-    (h : inp.fingerprints.names.contents.entries = [] ∧ inp.fingerprints.levels.contents.entries = [] ∧
-      inp.fingerprints.constants.contents.entries = [] ∧ inp.fingerprints.exprs.contents.entries = []) :
-    FingerprintCacheOK inp := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨fun _ _ hg => ?_, fun _ _ hg => ?_, fun _ _ hg => ?_, fun _ _ hg => ?_⟩ <;>
-    simp [fxGetU32, h1, h2, h3, h4] at hg
-
 theorem anonymous_not_fixed : Lean.Name.anonymous ∉ fixedSpellings := by
   simp [fixedSpellings]
 
@@ -314,20 +294,6 @@ theorem input_new_core (hArc : ArcGetMutLaw)
       inst := hinst
       unpacked := ⟨hok.terms.nodesWF.unpacked, hok.terms.metasWF.unpacked, hlw.mem.unpacked,
         terms_new_map_flat hArc ht, hnt.1.unpacked, hnt.2.1.unpacked, hnmF, hniF, hdF⟩
-      refs :=
-        { nodeNames := fun e nd h => by rw [hnd0] at h; cases h
-          nodeLevels := fun e nd h => by rw [hnd0] at h; cases h
-          nodeOrder := fun e nd h => by rw [hnd0] at h; cases h
-          univNames := fun l p h => by
-            rw [hlv0] at h
-            by_cases hl : l = 0 <;> simp [hl] at h
-          univOrder := fun l u h c hc => by
-            rw [hlv0] at h
-            by_cases hl : l = 0
-            · simp only [inputNewSrcLevels, hl, ↓reduceIte, Option.some.injEq] at h
-              subst h
-              simp [univChildren] at hc
-            · simp [inputNewSrcLevels, hl] at h }
       views :=
         { root := rfl
           current := hcur
@@ -341,7 +307,7 @@ theorem input_new_core (hArc : ArcGetMutLaw)
           ownerLen := owner_idle_len hob hol
           ownerGet := owner_idle_get hob hol
           ownerUndo := by simp only [hou] }
-      fingerprints := fingerprintCacheOK_of_empty (fingerprints_default_empty hf) }
+      fingerprints := FingerprintsValidFor.empty hf }
   · have hm := (hELive.table.map n).symm.trans hd
     cases Result.ok_injective hm
   · cases hd with

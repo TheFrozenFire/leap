@@ -268,16 +268,6 @@ theorem ViewsIdle.rollback {inp : parse.Input} {k : Nat} {t : term.Terms} {ev : 
 
 /-! ### The restored input -/
 
-theorem TermRefsLive.congr_t {t t' : term.Terms} {ev : env.Environment} (h : TermRefsLive t ev)
-    (hn : ∀ i, arenaCell t'.scope.nodes i = arenaCell t.scope.nodes i)
-    (hl : ∀ i, arenaCell t'.u.levels i = arenaCell t.u.levels i) (hlen : arenaLen t'.u.levels = arenaLen t.u.levels) :
-    TermRefsLive t' ev where
-  nodeNames e nd he := h.nodeNames e nd (by rw [← hn]; exact he)
-  nodeLevels e nd he := by rw [hlen]; exact h.nodeLevels e nd (by rw [← hn]; exact he)
-  nodeOrder e nd he := h.nodeOrder e nd (by rw [← hn]; exact he)
-  univNames l p hp := h.univNames l p (by rw [← hl]; exact hp)
-  univOrder l u hu := h.univOrder l u (by rw [← hl]; exact hu)
-
 /-- The input a rollback restores has the core of the saved checkpoint input, with one frame fewer. -/
 theorem InputCore.restore (hArc : ArcGetMutLaw) {self1 inpC inp' : parse.Input} {rows rowsC : U32 → Option env.Decl}
     {k : Nat} {cp : parse.transaction.Checkpoint} {snaps : List env.Environment} {e0 e : env.Environment}
@@ -336,9 +326,8 @@ theorem InputCore.restore (hArc : ArcGetMutLaw) {self1 inpC inp' : parse.Input} 
       inst := hinst1
       unpacked := ⟨hok1.terms.nodesWF.unpacked, hok1.terms.metasWF.unpacked, hlw1.mem.unpacked, hmapF,
         u5, u6, u7, u8, u9⟩
-      refs := hE.refs.congr_t hcN hcL hlL
       views := hv.congr rfl hrt
-      fingerprints := fingerprintCacheOK_of_empty (fingerprints_default_empty hf) }
+      fingerprints := FingerprintsValidFor.empty hf }
 
 /-- After the join, an owned rollback restores the core of the saved checkpoint input with one frame fewer. -/
 theorem InputCore.rollbackAfterJoin (hArc : ArcGetMutLaw)
