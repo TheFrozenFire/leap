@@ -74,6 +74,15 @@ def reticket (tickets : Nat → Nat) : Nat → Cursor σ → Cursor σ
   | _, [] => []
   | i, r :: rs => { r with ticket := tickets i } :: reticket tickets (i + 1) rs
 
+theorem matches_reticket (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
+    (tickets : Nat → Nat) (i : Nat) (used : Cursor σ) :
+    Matches call (reticket tickets i used) ↔ Matches call used := by
+  induction used generalizing i with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [reticket, Matches, List.forall_mem_cons] at ih ⊢
+    rw [ih]
+
 theorem reticket_append (tickets : Nat → Nat) (i : Nat) (xs ys : Cursor σ) :
     reticket tickets i (xs ++ ys) =
       reticket tickets i xs ++ reticket tickets (i + xs.length) ys := by
