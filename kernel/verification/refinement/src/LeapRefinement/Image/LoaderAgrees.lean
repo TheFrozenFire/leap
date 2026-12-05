@@ -149,6 +149,52 @@ theorem le8_val (x0 x1 x2 x3 x4 x5 x6 x7 : U8) :
   rw [UScalarTy.U64_numBits_eq] at *
   rw [le8_bv, le8_sum_toNat]
 
+theorem le4_bv (b0 b1 b2 b3 : BitVec 8) :
+    (b0.setWidth 32 ||| (b1.setWidth 32).shiftLeft 8 ||| (b2.setWidth 32).shiftLeft 16 |||
+      (b3.setWidth 32).shiftLeft 24) =
+    b0.setWidth 32 + b1.setWidth 32 * 0x100 + b2.setWidth 32 * 0x10000 + b3.setWidth 32 * 0x1000000 := by
+  bv_decide
+
+theorem le4_sum_toNat (b0 b1 b2 b3 : BitVec 8) :
+    (b0.setWidth 32 + b1.setWidth 32 * 0x100 + b2.setWidth 32 * 0x10000 +
+      b3.setWidth 32 * 0x1000000).toNat =
+    b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat)) := by
+  bv_omega
+
+/-- The value the hint directory's last offset is assembled to from four bytes. -/
+theorem le4_val (x0 x1 x2 x3 : U8) :
+    (((UScalar.cast .U32 x0 |||
+      Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 x1) 8#i32) |||
+      Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 x2) 16#i32) |||
+      Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 x3) 24#i32).val =
+    x0.val + 256 * (x1.val + 256 * (x2.val + 256 * x3.val)) := by
+  have c : ∀ x : U8, (UScalar.cast .U32 x).bv = x.bv.setWidth 32 := fun x => rfl
+  have k8 : ((8#i32 : I32).bv.toNat % UScalarTy.U32.numBits) = 8 := by decide
+  have k16 : ((16#i32 : I32).bv.toNat % UScalarTy.U32.numBits) = 16 := by decide
+  have k24 : ((24#i32 : I32).bv.toNat % UScalarTy.U32.numBits) = 24 := by decide
+  simp only [UScalar.val, UScalar.bv_or, UScalar.wrapping_shl_IScalar_bv_eq, c, k8, k16, k24]
+  rw [UScalarTy.U32_numBits_eq] at *
+  rw [le4_bv, le4_sum_toNat]
+
+/-- A little-endian four-byte number of a slice, read through its byte view. -/
+theorem leNat4_bytesOf (all : Slice U8) (pos : Nat) :
+    leNat (bytesOf all) pos 4 =
+      if h : pos + 4 ≤ all.val.length then
+        some (all.val[pos].val + 256 * (all.val[pos + 1].val + 256 * (all.val[pos + 2].val +
+          256 * all.val[pos + 3].val)))
+      else none := by
+  unfold leNat
+  rw [bytesOf_size]
+  split
+  · rename_i h
+    simp only [List.range_succ, List.range_zero, List.nil_append, List.cons_append, List.foldr_cons,
+      List.foldr_nil]
+    rw [bytesOf_get all (by omega), bytesOf_get all (by omega), bytesOf_get all (by omega),
+      bytesOf_get all (by omega)]
+    simp only [Nat.add_zero, Nat.mul_zero]
+  · rename_i h
+    simp [h]
+
 /-- `flat::word`: the little-endian word at the cursor and the advanced cursor, or a short read. -/
 theorem word_eq (all : Slice U8) (pos : Usize) :
     ∃ r pos', Kernel.flat.word all pos = ok (r, pos') ∧
@@ -639,6 +685,24 @@ macro "counts_arith" : tactic => `(tactic| (
     shl_one_31_val, u32max_usize_val] at *
   omega))
 
+theorem usize_size_64 (w64 : System.Platform.numBits = 64) : UScalar.size .Usize = 2 ^ 64 := by
+  rw [UScalar.size_def]; simp [UScalarTy.numBits, w64]
+
+/-- `hint_index::keys`: the node and name counts and one, without wrapping on a 64-bit target. -/
+theorem keys_eq (w64 : System.Platform.numBits = 64) (a b : U32) :
+    Kernel.hint_index.keys a b = ok (Usize.wrapping_add (Usize.wrapping_add (UScalar.cast .Usize a)
+      (UScalar.cast .Usize b)) 1#usize) ∧
+    (Usize.wrapping_add (Usize.wrapping_add (UScalar.cast .Usize a) (UScalar.cast .Usize b)) 1#usize).val =
+      a.val + b.val + 1 := by
+  refine ⟨by simp [Kernel.hint_index.keys, lift], ?_⟩
+  have hs := usize_size_64 w64
+  have ha := a.hBounds; have hb := b.hBounds
+  have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+  simp only [Usize.wrapping_add_val_eq, UScalar.cast_val_eq, h1, hs, ← UScalar.size_def]
+  have : UScalar.size .U32 = 2 ^ 32 := by rw [UScalar.size_def]; rfl
+  simp only [UScalar.size_def, UScalarTy.numBits, w64] at *
+  omega
+
 /-- What the directory loop returns, a rejection or the layout, is what the reading gives. -/
 def SumAgrees : (core.result.Result Kernel.flat.Layout Kernel.flat.Rejection ⊕ Kernel.flat.Layout) →
     Except LoadError Directory → Prop
@@ -655,7 +719,8 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       (cs offs : List Nat),
       i.val + n = sectionCount → cs.length = i.val → offs.length = i.val →
       (∀ j < i.val, counts.val[j]!.val = cs[j]! ∧ starts.val[j]!.val = offs[j]! ∧
-        ends.val[j]!.val = offs[j]! + cs[j]! * widths[j]!) →
+        ends.val[j]!.val = offs[j]! + cs[j]! * widths[j]! ∧
+        offs[j]! + cs[j]! * widths[j]! ≤ (bytesOf all).size) →
       Kernel.flat.read_directory_loop0 all a1 a2 fp file_len pos magic' hash' length stamp count counts
         starts ends endv i h24 h8 ver secs end1 ⦃ s =>
         SumAgrees s (readEntries f (bytesOf all) n i.val endv.val pos.val >>= fun x =>
@@ -776,7 +841,7 @@ theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.m
       · have hz : (0#usize : Usize).val = 0 := by scalar_tac
         counts_arith
     simp only [c12, ↓reduceIte, Bool.false_eq_true]
-    sorry
+    done
   | succ n ih => sorry
 
 theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
