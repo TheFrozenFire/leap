@@ -1,6 +1,7 @@
 module
 
 public import ImageTheory.VirtualStep
+public import ImageTheory.OtherNodes
 
 /-!
 # The representative's placed chain (B1)
@@ -127,5 +128,91 @@ theorem representativeChain_of_diagram {fullInd : Bool} {C : CaptureData Nat} {O
   obtain ⟨pc⟩ := placedChain hc mor si ti sp tp same embed
   exact ⟨mor (Fin.last k), k, src, tgt, si, ti, _, _, mor, ⟨pc⟩, h0, t0, sp, tp, fun j => ⟨srcIn j, rfl⟩,
     fun j => ⟨tgtIn j, rfl⟩, virt, rfl, rfl, HEq.rfl⟩
+
+/-- Along a virtual chain whose pushes are placed item by item, every row of the virtual cut stands
+at the placement of a source row with the same safety. -/
+theorem virtual_backward {C : CaptureData Nat} {O : Origins Nat} {enc : Cells Nat → Cells Nat}
+    {place : Placement → Placement} {σ v : ModuleCut Nat} (hv : VirtualOf id C enc place σ v)
+    (placed : ∀ (σ₀ : ModuleCut Nat) (x : ModuleItem Nat) (v₀ : ModuleCut Nat) (y : ModuleItem Nat),
+      VirtualOf id C enc place (σ₀.push x) (v₀.push y) → (σ₀.push x).IsPrefix σ →
+      (v₀.push y).IsPrefix v → ItemPlaced O place x y) :
+    ∀ r' ∈ v.rows id, ∃ r ∈ σ.rows id, r'.occ = place r.occ ∧ r'.safeRecord = r.safeRecord := by
+  have aux : ∀ {σ' v'}, VirtualOf id C enc place σ' v' → σ'.IsPrefix σ → v'.IsPrefix v →
+      ∀ r' ∈ v'.rows id, ∃ r ∈ σ'.rows id, r'.occ = place r.occ ∧ r'.safeRecord = r.safeRecord := by
+    intro σ' v' hv'
+    have push : ∀ {σ₀ v₀ : ModuleCut Nat} {x y : ModuleItem Nat},
+        (∀ r' ∈ v₀.rows id, ∃ r ∈ σ₀.rows id, r'.occ = place r.occ ∧ r'.safeRecord = r.safeRecord) →
+        ItemPlaced O place x y →
+        ∀ r' ∈ (v₀.push y).rows id, ∃ r ∈ (σ₀.push x).rows id, r'.occ = place r.occ ∧
+          r'.safeRecord = r.safeRecord := by
+      intro σ₀ v₀ x y ih p r' hr'
+      rcases List.mem_append.mp hr' with h | h
+      · obtain ⟨r, hr, e⟩ := ih r' h
+        exact ⟨r, List.mem_append_left _ hr, e⟩
+      · obtain ⟨r, hr, e⟩ := p.backward r' h
+        exact ⟨r, List.mem_append_right _ hr, e⟩
+    induction hv' with
+    | root => intro _ _ r' hr'; cases hr'
+    | submitted hpred a b c d e ih =>
+      intro pσ pv
+      exact push (ih pσ.of_push pv.of_push) (placed _ _ _ _ (.submitted hpred a b c d e) pσ pv)
+    | placed hpred a b c d e ih =>
+      intro pσ pv
+      exact push (ih pσ.of_push pv.of_push) (placed _ _ _ _ (.placed hpred a b c d e) pσ pv)
+    | replay hpred a b ih =>
+      intro pσ pv
+      exact push (ih pσ.of_push pv.of_push) (placed _ _ _ _ (.replay hpred a b) pσ pv)
+  exact aux hv (.refl σ) (.refl v)
+
+/-- A placement that keeps origins is injective on a cut with injective origins. -/
+theorem placement_injective {O : Origins Nat} {σ v : ModuleCut Nat} {φ : Placement → Placement}
+    (oe : OriginEmbedding id O σ v φ) (inj : OrgInj id O σ) :
+    Set.InjOn φ {o | o ∈ (σ.rows id).map (·.occ)} := by
+  intro a ha b hb hab
+  exact inj ha hb (by rw [← (oe a ha).2, ← (oe b hb).2, hab])
+
+/-- The roles at the placed rows are the transported roles: a row unbound in the source has no
+bound placement in the virtual cut, since a bound placement there stands for a safe source row. -/
+theorem roles_of_chain {O : Origins Nat} {σ v : ModuleCut Nat} {φ : Placement → Placement}
+    {Ws W : TWorld} (m : WMor Ws W φ) (catS : CatOKM σ Ws) (catV : CatOKM v W)
+    (injφ : Set.InjOn φ {o | o ∈ (σ.rows id).map (·.occ)})
+    (back : ∀ r' ∈ v.rows id, ∃ r ∈ σ.rows id, r'.occ = φ r.occ ∧ r'.safeRecord = r.safeRecord) :
+    ∀ r ∈ σ.rows id, W.coord (φ r.occ) = (Ws.coord r.occ).map (roleCoordMapHead m.ρ) := by
+  intro r hr
+  refine roles_mor m fun hnone => ?_
+  cases hco : W.coord (φ r.occ) with
+  | none => rfl
+  | some rc =>
+    exfalso
+    have hs := (catV.dom _).mp ⟨rc, hco⟩
+    simp only [ModuleCut.safeOccs, List.mem_map, List.mem_filter] at hs
+    obtain ⟨r', ⟨hr', hsafe'⟩, hocc'⟩ := hs
+    obtain ⟨r₂, hr₂, hocc₂, hsafe₂⟩ := back r' hr'
+    have same : r₂.occ = r.occ :=
+      injφ (List.mem_map_of_mem hr₂) (List.mem_map_of_mem hr) (hocc₂.symm.trans hocc')
+    have : r.occ ∈ σ.safeOccs id := by
+      simp only [ModuleCut.safeOccs, List.mem_map, List.mem_filter]
+      exact ⟨r₂, ⟨hr₂, by rw [← hsafe₂]; exact hsafe'⟩, same⟩
+    obtain ⟨rc₀, h₀⟩ := (catS.dom _).mpr this
+    rw [hnone] at h₀
+    cases h₀
+
+/-- The file map is onto the terminal world's heads: every bound placement of the virtual cut stands
+for a bound placement of the source. -/
+theorem ontoHeads_of_chain {σ v : ModuleCut Nat} {φ : Placement → Placement} {Ws W : TWorld}
+    (m : WMor Ws W φ) (catS : CatOKM σ Ws) (catV : CatOKM v W)
+    (former : ∀ {ι} (_η : Head W.ζ (.inductive ι)), 0 < ι.nsorts)
+    (back : ∀ r' ∈ v.rows id, ∃ r ∈ σ.rows id, r'.occ = φ r.occ ∧ r'.safeRecord = r.safeRecord) :
+    ∀ sig (η : Head W.reseed.ζ sig), ∃ ηs : Head Ws.ζ sig, m.toReseed.ρ.apply ηs = η := by
+  refine onto_heads m.toReseed ((catOKM_reseed v W).mp catV) former fun o rc hco => ?_
+  have hs := (catV.dom o).mp ⟨rc, hco⟩
+  simp only [ModuleCut.safeOccs, List.mem_map, List.mem_filter] at hs
+  obtain ⟨r', ⟨hr', hsafe'⟩, rfl⟩ := hs
+  obtain ⟨r, hr, hocc, hsafe⟩ := back r' hr'
+  have : r.occ ∈ σ.safeOccs id := by
+    simp only [ModuleCut.safeOccs, List.mem_map, List.mem_filter]
+    exact ⟨r, ⟨hr, by rw [← hsafe]; exact hsafe'⟩, rfl⟩
+  obtain ⟨rc₀, h₀⟩ := (catS.dom _).mpr this
+  exact ⟨r.occ, rc₀, h₀, hocc.symm⟩
 
 end Leap.ImageTheory
