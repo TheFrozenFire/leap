@@ -41,7 +41,8 @@ impl CancelToken {
         CancelToken(&NEVER)
     }
 
-    pub(crate) fn is_cancelled(self) -> bool {
+    /// Whether the flag is set at this poll: each poll reads it afresh, since a signal handler can set it between two.
+    pub(crate) fn poll(&mut self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 }
@@ -112,7 +113,7 @@ impl Budget {
     /// Take a heartbeat: the error that stops the check, if it is cancelled or its budget is spent.
     #[inline]
     pub(crate) fn beat(&mut self) -> Result<(), Error> {
-        let limit = if self.cancel.is_cancelled() {
+        let limit = if self.cancel.poll() {
             Exceeded::Cancelled
         } else {
             match self.left {
