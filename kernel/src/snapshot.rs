@@ -12,7 +12,7 @@ use crate::{
         artifact::{Digest, decode_bootstrap_registry, encode_bootstrap_registry},
     },
     scope_backend::{Meta, Storage, TermHints},
-    storage::{Base, Map, StableHash, table},
+    storage::{Base, Decoder, Map, StableHash, table},
     term::{Node, Terms, Univ, Universes, level_record},
 };
 use num_bigint::BigUint;
@@ -356,16 +356,12 @@ pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
 
 
 fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
-    let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
-    let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));
+    let nodes = Arena::from_base(base::<_, Nodes>(image.clone(), image.records(NODES)));
+    let meta = Arena::from_base(base::<_, Metas>(image.clone(), image.records(META)));
     let hints = crate::hint_index::HintIndex::new(image.clone());
-    let levels = Arena::from_base(base(
-        image.clone(),
-        image.records(LEVELS),
-        decode_level,
-    ));
+    let levels = Arena::from_base(base::<_, Levels>(image.clone(), image.records(LEVELS)));
     let level_map = Map::from_mapped_hash(
-        base(image.clone(), image.records(LEVELS), decode_level_entry),
+        base::<_, LevelEntries>(image.clone(), image.records(LEVELS)),
         crate::storage::packed::HashSlots::new(&image, LEVEL_TABLE),
     );
     let mut terms = Terms::new();
@@ -382,22 +378,18 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         levels,
         map: Interner::from_base(level_map),
     };
-    let names = Arena::from_base(base(
-        image.clone(),
-        image.records(NAMES),
-        decode_display,
-    ));
-    let name_keys = Arena::from_base(base(image.clone(), image.records(NAMES), decode_name));
+    let names = Arena::from_base(base::<_, Displays>(image.clone(), image.records(NAMES)));
+    let name_keys = Arena::from_base(base::<_, NameKeys>(image.clone(), image.records(NAMES)));
     let name_map = Map::from_mapped_hash(
-        base(image.clone(), image.records(NAMES), decode_display_entry),
+        base::<_, DisplayEntries>(image.clone(), image.records(NAMES)),
         crate::storage::packed::HashSlots::new(&image, DISPLAY_TABLE),
     );
     let name_intern = Map::from_mapped_hash(
-        base(image.clone(), image.records(NAMES), decode_name_entry),
+        base::<_, NameEntries>(image.clone(), image.records(NAMES)),
         crate::storage::packed::HashSlots::new(&image, NAME_TABLE),
     );
     let decls = Map::from_mapped_dense(
-        base(image.clone(), image.records(DECLS), decode_decl_entry),
+        base::<_, DeclEntries>(image.clone(), image.records(DECLS)),
         crate::storage::packed::DenseIndex::new(&image, DECL_INDEX),
     );
     let mut input = Input::new(threads);
@@ -407,8 +399,36 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     Ok(input)
 }
 
-fn base<T: pages::Footprint>(image: Arc<Image>, len: usize, decode: fn(&Image, usize) -> T) -> Base<T> {
-    Base::from_packed(len, crate::storage::packed::Pages::new(image, len, decode, pages::decoded_bytes::<T>))
+/// The `len` records of `image` that `D` decodes, as a base.
+fn base<T, D: Decoder<T>>(image: Arc<Image>, len: usize) -> Base<T> {
+    Base::from_packed(len, crate::storage::page_cache::Pages::new::<D>(image, len))
+}
+
+/// One page-cache decoder per base `from_image` makes: `Site` decodes records of type `T` with `decode` and
+/// charges their footprint.
+macro_rules! decoders {
+    ($($site:ident: $t:ty = $decode:ident;)*) => {$(
+        struct $site;
+        impl Decoder<$t> for $site {
+            fn decode(image: &Image, i: usize) -> $t {
+                $decode(image, i)
+            }
+            fn decoded_bytes(page: &[$t]) -> usize {
+                pages::decoded_bytes(page)
+            }
+        }
+    )*};
+}
+decoders! {
+    Nodes: Node = decode_node;
+    Metas: Meta = decode_meta;
+    Levels: Univ = decode_level;
+    LevelEntries: (Univ, u32) = decode_level_entry;
+    Displays: Arc<str> = decode_display;
+    NameKeys: NameKey = decode_name;
+    DisplayEntries: (Arc<str>, u32) = decode_display_entry;
+    NameEntries: (NameKey, u32) = decode_name_entry;
+    DeclEntries: (u32, Arc<Decl>) = decode_decl_entry;
 }
 
 fn record(image: &Image, section: usize, width: usize, i: usize) -> &[u32] {

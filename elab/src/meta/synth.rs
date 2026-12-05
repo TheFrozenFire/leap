@@ -1432,7 +1432,7 @@ mod tests {
         let ty = m.st.app(class, value);
         let before = m.synth_alpha_key(ty);
         let persisted = m.st.persist(ty).unwrap();
-        assert_ne!(ty, persisted);
+        assert_eq!(ty, persisted, "a closed term is made persisted");
         assert_eq!(before, m.synth_alpha_key(persisted));
         let rebuilt = m.st.app(class, value);
         assert_eq!(before, m.synth_alpha_key(rebuilt));
