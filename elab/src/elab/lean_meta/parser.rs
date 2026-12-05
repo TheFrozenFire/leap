@@ -7,6 +7,7 @@
 //!
 //! Lean parsers receive the token trie of the active parser scope. Native callbacks recover the scope from the
 //! enclosing parse and the cacheable fields from the context supplied by Lean.
+#![forbid(unsafe_code)]
 use super::lend::Lend;
 use super::syntax::{lean_name, native_name_ref};
 use super::{Meta, MetaHost};
@@ -115,14 +116,7 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -
             if rt.arity(f).is_none() && !H::<C>::resolve(rt, f).map_err(msg)? {
                 return Err(format!("no IR for parser {}", lean_rt::name::name_string(n)));
             }
-            let arguments: Vec<_> = args.iter().enumerate()
-                .map(|(i, arg)| super::env::borrowed_argument(rt, f, i, arg.borrow().raw()))
-                .collect();
-            let obj = rt.call(f, &arguments).map_err(msg)? as O;
-            // A nullary declaration's value is held by the runtime.
-            if args.is_empty() { inc(obj); }
-            // SAFETY: the parser the call gave, owned.
-            unsafe { Obj::from_raw(obj) }
+            rt.call_objs(f, args.to_vec()).map_err(msg)?
         }
         LeanParser::Alias(name) => {
             let name = super::syntax::lean_name_owned(&mut rt.host, name);
@@ -131,7 +125,7 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -
             super::io_value(rt, out, "applying a parser alias").map_err(msg)?
         }
     };
-    mark_persistent(obj.borrow().raw());
+    obj.mark_persistent();
     let parts = lean_rt::calls::parser_info_parts(rt, obj.clone()).map_err(msg)?;
     let parts = parts.borrow();
     let names = |l: Ref<'_, List<Str>>| l.iter().map(|t| crate::parse::tokens::TokenStr::new(t.as_str())).collect::<Vec<_>>();

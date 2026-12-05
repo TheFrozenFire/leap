@@ -2834,7 +2834,7 @@ pub(super) fn with_file_source<C: Core, T>(f: impl FnOnce(&str) -> T) -> T {
 /// A module's source text, persistent: the syntax of the run refers to it.
 fn persistent_source(text: &str) -> Obj<lean_rt::view::Str> {
     let source = Obj::<lean_rt::view::Str>::string_of(text);
-    mark_persistent(source.borrow().raw());
+    source.mark_persistent();
     source
 }
 
