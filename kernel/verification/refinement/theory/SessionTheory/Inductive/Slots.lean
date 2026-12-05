@@ -164,19 +164,25 @@ theorem slotInterp_rename {m n : Nat} (ρ : Ren m n) (e : Expr (ζ₀.snoc (.ind
   | forallE t b iht ihb => simp [slotInterp, iht, ihb, slotRen_lift]
   | letE t v b iht ihv ihb => simp [slotInterp, iht, ihv, ihb, slotRen_lift]
 
-theorem slotRen_wkFrom {n : Nat} : slotRen N (Ren.wkFrom (n := n) n) = Ren.wkFrom (N + n) := by
+theorem slotRen_wkFrom {n : Nat} (cut : Nat) :
+    slotRen N (Ren.wkFrom (n := n) cut) = Ren.wkFrom (N + cut) := by
   funext v
   apply Fin.ext
   simp only [slotRen, Ren.wkFrom]
   by_cases h₁ : v.val < N
-  · simp [h₁, show v.val < N + n by omega]
-  · by_cases h₂ : v.val < N + n
-    · simp [h₁, h₂, show v.val - N < n by omega]; omega
-    · simp [h₁, h₂, show ¬ v.val - N < n by omega]; omega
+  · simp [h₁, show v.val < N + cut by omega]
+  · by_cases h₂ : v.val < N + cut
+    · simp [h₁, h₂, show v.val - N < cut by omega]; omega
+    · simp [h₁, h₂, show ¬ v.val - N < cut by omega]; omega
+
+theorem slotInterp_wkFrom {n : Nat} (cut : Nat) (e : Expr (ζ₀.snoc (.inductive ι)) ℓ' n) :
+    slotInterp lv sl (e.wkFrom cut) = (slotInterp lv sl e).wkFrom (N + cut) := by
+  rw [Expr.wkFrom, slotInterp_rename, slotRen_wkFrom]
+  rfl
 
 theorem slotInterp_wk {n : Nat} (e : Expr (ζ₀.snoc (.inductive ι)) ℓ' n) :
     slotInterp lv sl e.wk = (slotInterp lv sl e).wk := by
-  rw [Expr.wk, Expr.wkFrom, slotInterp_rename, slotRen_wkFrom]
+  rw [Expr.wk, slotInterp_wkFrom]
   rfl
 
 /-- A substitution of the extension's variables, read behind the slot context. -/
