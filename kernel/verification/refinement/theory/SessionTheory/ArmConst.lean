@@ -167,7 +167,7 @@ theorem arm_snoc_const {fullInd : Bool} {D : TDiagram H} {h : Cut H} {q : Record
   · -- T14
     exact ledger_step index hh hL₀ hnew hB hax hbx
   · -- T10
-    refine cutSem_step index hwf hE₀ hE₁ hcat₀ hB hS₀ hadded ?_ (fun η d₁ hd => hreflect η d₁ hd)
+    refine cutSem_step index hwf hE₀ hE₁ hcat₀ hB hS₀ ?_ (fun η d₁ hd => hreflect η d₁ hd)
       ?_ ?_ ?_ ?_ ?_ ?_
     · intro r' hr' _
       rw [hplaced, List.mem_singleton] at hr'

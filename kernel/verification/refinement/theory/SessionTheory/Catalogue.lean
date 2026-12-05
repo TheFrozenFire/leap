@@ -149,7 +149,7 @@ theorem chk_support_step {W₀ W₁ : TWorld} {h : Cut H} {q : RecordView H}
       have hat : atName (h.named index) sp = some r.occ :=
         (atName_named index (names_pred index hwf.names)).mpr ⟨r, hold, hrn, rfl⟩
       refine ⟨⟨?_, by rw [h₀]; rfl⟩, rc₀, h₀, hrc₁⟩
-      rw [if_pos hsp]
+      rw [ite_eq_left hsp]
       exact hat
     · exact absurd hrn (hname r hnew)
   · cases hs
