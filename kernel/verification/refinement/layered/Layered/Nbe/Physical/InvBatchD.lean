@@ -53,7 +53,7 @@ theorem Inv.withEager {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (e : Boo
     EnginePost W G Δ en { en with eager := e } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with eager := e }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -85,7 +85,7 @@ theorem Inv.setChecked {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with checked := t' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with checked := t' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -122,7 +122,7 @@ theorem Inv.setInfer {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with infer := t' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with infer := t' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -177,7 +177,7 @@ theorem Inv.setConstInfer {W G Δ} {en : nbe.Engine}
       (same_vals_dom hinv.cache hx (.refl _ _) rfl)
       (same_vals_red hinv.cache hx (.refl _ _) rfl)
       rfl (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h)
-      rfl rfl rfl rfl (fun _ _ h => h)
+      rfl rfl rfl (fun _ _ h => h)
       ⟨hinv.cache.sorts.mono hx (fun _ _ h => h), hinv.cache.sortsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
       ⟨hinv.cache.vars.mono hx (fun _ _ h => h), hinv.cache.varsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
       ⟨hinv.cache.heads.mono hx rfl (fun _ _ h => h), hinv.cache.headsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
@@ -191,7 +191,7 @@ theorem Inv.setConstInfer {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -262,7 +262,7 @@ theorem Inv.setLocalInfer {W G Δ} {en : nbe.Engine}
     (hu : UsableBy (.dependent Δ.context) (G.handles.val v))
     (hev : ScopedEvidence W G (.dependent Δ.context) Δ.scope (.infer .full σ e τ)) :
     EnginePost W G Δ en { en with local_infer := t' } G := by
-  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels

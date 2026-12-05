@@ -2850,11 +2850,11 @@ theorem WorldAgreesC.mask {W : World} {g : GenContextC} {S : U32 → Bool} {L : 
   srcLevelsAgree := hL.srcLevelsAgree
   levelsAgree := hL.levelsAgree
   reservedBuiltins := by
-    obtain ⟨h1, h2, h3, h4, h5⟩ := hL.reservedBuiltins
+    obtain ⟨h1, h2, h3, h4⟩ := hL.reservedBuiltins
     exact ⟨fun n d hn hd hs => h1 n d hn (maskWorld_decl_some hd).2 hs,
       fun n d hn hd hs => h2 n d hn (maskWorld_decl_some hd).2 hs,
       fun n d hn hd hs => h3 n d hn (maskWorld_decl_some hd).2 hs,
-      fun n d hn hd hs => h4 n d hn (maskWorld_decl_some hd).2 hs, h5⟩
+      fun n d hn hd hs => h4 n d hn (maskWorld_decl_some hd).2 hs⟩
   nativeSound cname op x y r occ rc hcls hop hauth hnr hres hco := by
     have hS := hRes cname occ hres
     have hcls' : W.ClassIs cname .Definition := by
@@ -8138,7 +8138,7 @@ theorem rowReadsAsC_lift_step {L₀ L₁ : LogicalWorld}
 /-! #### 4b. New-Row `RowReadsAsC` Constructors & `WorldAgreesC` Step Extensions -/
 
 /-- Lift `WorldAgreesC.reservedBuiltins` across an environment step when no previously-absent
-reserved builtin (`Nat`, `Nat.zero`, `Nat.succ`, `Bool`, `String.ofList`) is newly introduced,
+reserved builtin (`Nat`, `Nat.zero`, `Nat.succ`, `Bool`) is newly introduced,
 or handle newly introduced ones via explicit callbacks. -/
 theorem reservedBuiltins_lift_step {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K₀ : U32 → Prop}
     {L₀ L₁ : LogicalWorld}
@@ -8162,14 +8162,7 @@ theorem reservedBuiltins_lift_step {W₀ W₁ : World} {g₀ g₁ : GenContextC}
         litC L₁.E L₁.B `Bool List.nil = some boolT ∧
         litC L₁.E L₁.B `Bool.true List.nil = some bt ∧
         litC L₁.E L₁.B `Bool.false List.nil = some bf ∧
-        (L₁.E[.nil] ⊢ bt : boolT) ∧ (L₁.E[.nil] ⊢ bf : boolT))
-    (hStrNew : ∀ ofL : Expr L₁.ζ 0 0,
-      litC L₁.E L₁.B `String.ofList List.nil = some ofL →
-      (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-        ofL = ofL₀.map stepPre.sigs) ∨
-      ∃ strT A : Expr L₁.ζ 0 0,
-        litC L₁.E L₁.B `String List.nil = some strT ∧
-        (L₁.E[.nil] ⊢ ofL : .forallE A strT.wk)) :
+        (L₁.E[.nil] ⊢ bt : boolT) ∧ (L₁.E[.nil] ⊢ bf : boolT)) :
     (∀ n d, g₁.resolve `Nat = some n → W₁.decl n = some d → d.Safe →
       ∃ natT : Expr L₁.ζ 0 0,
         litC L₁.E L₁.B `Nat List.nil = some natT ∧
@@ -8184,14 +8177,9 @@ theorem reservedBuiltins_lift_step {W₀ W₁ : World} {g₀ g₁ : GenContextC}
         litC L₁.E L₁.B `Bool List.nil = some boolT ∧
         litC L₁.E L₁.B `Bool.true List.nil = some bt ∧
         litC L₁.E L₁.B `Bool.false List.nil = some bf ∧
-        (L₁.E[.nil] ⊢ bt : boolT) ∧ (L₁.E[.nil] ⊢ bf : boolT)) ∧
-    (∀ ofL : Expr L₁.ζ 0 0,
-      litC L₁.E L₁.B `String.ofList List.nil = some ofL →
-      ∃ strT A : Expr L₁.ζ 0 0,
-        litC L₁.E L₁.B `String List.nil = some strT ∧
-        (L₁.E[.nil] ⊢ ofL : .forallE A strT.wk)) := by
-  obtain ⟨rNat, rZero, rSucc, rBool, rStr⟩ := hL₀.reservedBuiltins
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        (L₁.E[.nil] ⊢ bt : boolT) ∧ (L₁.E[.nil] ⊢ bf : boolT)) := by
+  obtain ⟨rNat, rZero, rSucc, rBool⟩ := hL₀.reservedBuiltins
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro n d hr hd hs
     rcases hNatNew n d hr hd hs with ⟨hr0, d0, hd0, hs0⟩ | hnew
     · obtain ⟨natT, hnat, hk⟩ := rNat n d0 hr0 hd0 hs0
@@ -8215,13 +8203,6 @@ theorem reservedBuiltins_lift_step {W₀ W₁ : World} {g₀ g₁ : GenContextC}
       exact ⟨boolT.map stepPre.sigs, bt.map stepPre.sigs, bf.map stepPre.sigs,
         litC_map_env hext hb, litC_map_env hext hbt, litC_map_env hext hbf,
         htyT.map stepPre, htyF.map stepPre⟩
-    · exact hnew
-  · intro ofL hofL
-    rcases hStrNew ofL hofL with ⟨ofL0, hofL0, rfl⟩ | hnew
-    · obtain ⟨strT, A, hstr, hty⟩ := rStr ofL0 hofL0
-      refine ⟨strT.map stepPre.sigs, A.map stepPre.sigs, litC_map_env hext hstr, ?_⟩
-      have hty' := hty.map stepPre
-      simpa [Expr.map, Expr.map_wk] using hty'
     · exact hnew
 
 /-- Lift `WorldAgreesC.nativeSound` across an environment step: existing authorized `NatOp`
@@ -8323,12 +8304,7 @@ theorem worldAgrees_extend_step {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K
           litC L₁.E L₁.B `Bool List.nil = some boolT ∧
           litC L₁.E L₁.B `Bool.true List.nil = some bt ∧
           litC L₁.E L₁.B `Bool.false List.nil = some bf ∧
-          (L₁.E[.nil] ⊢ bt : boolT) ∧ (L₁.E[.nil] ⊢ bf : boolT)) ∧
-      (∀ ofL : Expr L₁.ζ 0 0,
-        litC L₁.E L₁.B `String.ofList List.nil = some ofL →
-        ∃ strT A : Expr L₁.ζ 0 0,
-          litC L₁.E L₁.B `String List.nil = some strT ∧
-          (L₁.E[.nil] ⊢ ofL : .forallE A strT.wk)))
+          (L₁.E[.nil] ⊢ bt : boolT) ∧ (L₁.E[.nil] ⊢ bf : boolT)))
     (hNative : ∀ cname op x y r occ rc,
       W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
       NativeResult W₁ op x y r → L₁.B.resolve cname = some occ → L₁.B.coord occ = some rc →
@@ -8595,11 +8571,6 @@ theorem worldAgrees_extend_step_lifted {W₀ W₁ : World} {g₀ g₁ : GenConte
         litC L₁.E L₁.B `Bool.true List.nil = some bt ∧
         litC L₁.E L₁.B `Bool.false List.nil = some bf ∧
         (L₁.E[.nil] ⊢ bt : boolT) ∧ (L₁.E[.nil] ⊢ bf : boolT))
-    (hStrNew : ∀ ofL : Expr L₁.ζ 0 0, litC L₁.E L₁.B `String.ofList List.nil = some ofL →
-      (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
-        ofL = ofL₀.map stepPre.sigs) ∨
-      ∃ strT A : Expr L₁.ζ 0 0,
-        litC L₁.E L₁.B `String List.nil = some strT ∧ (L₁.E[.nil] ⊢ ofL : .forallE A strT.wk))
     (hNativeSplit : ∀ cname op x y r occ rc,
       W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
       NativeResult W₁ op x y r → L₁.B.resolve cname = some occ → L₁.B.coord occ = some rc →
@@ -8651,7 +8622,7 @@ theorem worldAgrees_extend_step_lifted {W₀ W₁ : World} {g₀ g₁ : GenConte
     hSpellings hKnown hNodesAgree hNodesAgreeInv
     (ctorCoordKind_lift_step hL₀ stepPre hext hCtorSplit)
     hSrcLevels hLevels
-    (reservedBuiltins_lift_step hL₀ stepPre hext hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew)
+    (reservedBuiltins_lift_step hL₀ stepPre hext hNatNew hNatZeroNew hNatSuccNew hBoolNew)
     (nativeSound_lift_step hL₀ stepPre hext hNativeSplit)
     (propProjMotiveOK_lift_step hL₀ stepPre hext hReflect hPropSplit)
 

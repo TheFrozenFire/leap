@@ -113,7 +113,6 @@ theorem core_body_step (W : World)
   value_type := value_type_step hc
   value_type_c := value_type_closure_step hc
   spine_type := spine_type_step hc
-  string_type := string_type_step hc
   infer := infer_step hc
   value_sort_level := value_sort_level_step hc
   source_sort_level := source_sort_level_step hc

@@ -33,6 +33,7 @@ import Layered.Check.FootprintRustBridge
 import Layered.Check.FreshEngine
 import Layered.Check.FreshUniverse
 import Layered.Check.GenerateInner
+import Layered.Check.GenerateInnerFrame
 import Layered.Check.GenerateInnerOk
 import Layered.Check.GenerateNested
 import Layered.Check.InductiveBridge
@@ -42,15 +43,13 @@ import Layered.Check.InductiveSoundness
 import Layered.Check.InstallUninterpreted
 import Layered.Check.InternName
 import Layered.Check.M2EnvJournaled
-import Layered.Check.M4Artifacts
-import Layered.Check.M4Framing
-import Layered.Check.M4Views
 import Layered.Check.MapJournal
 import Layered.Check.MinorPremise
 import Layered.Check.NameScoping
 import Layered.Check.NativeAuthorization
 import Layered.Check.NativeFrame
 import Layered.Check.NativeMatches
+import Layered.Check.NativeVerdicts
 import Layered.Check.NdjsonBuilders
 import Layered.Check.NdjsonCouple
 import Layered.Check.NdjsonDeps
@@ -72,6 +71,7 @@ import Layered.Check.NestedRestore
 import Layered.Check.NestedSetSupported
 import Layered.Check.ParamsWithin
 import Layered.Check.ParseSoundness
+import Layered.Check.PooledVerdicts
 import Layered.Check.Query
 import Layered.Check.QueryRead
 import Layered.Check.QueryReclose
@@ -110,9 +110,14 @@ import Layered.Nbe.Sound.DerivesSound
 import Layered.Nbe.Sound.NatOpEquations
 import Layered.Nbe.Sound.WorldAgreesWitness
 import Layered.Terms.Import
+import ReleaseAudit.Claims
+import ReleaseAudit.Coverage
+
 /-!
 # Layered Verification Root Target
 
 Imports every soundness entrypoint and proof leaf under `Layered.*` so that `lake build Layered`
 builds the entire layered kernel verification library in one target.
 -/
+
+#audit_library_axioms

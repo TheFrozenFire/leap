@@ -134,6 +134,7 @@ theorem get_base_loop_irrel {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.
   induction n using Nat.strong_induction_on with
   | _ n ih =>
     intro s remaining hn m1 m2
+    funext entries packed
     rw [storage.Map.get_base_loop]
     conv_rhs => rw [storage.Map.get_base_loop]
     by_cases hpos : remaining > 0#usize
@@ -153,7 +154,7 @@ theorem get_base_loop_irrel {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.
         cases s2 with
         | inl _ =>
           simpa only [bind_ok, Aeneas.Std.uncurry_apply_pair] using
-            IH (s.wrapping_add 1#usize &&& (Slice.len slots).wrapping_sub 1#usize)
+            congrFun (congrFun (IH (s.wrapping_add 1#usize &&& (Slice.len slots).wrapping_sub 1#usize)) entries) packed
         | inr o => simp
     · simp only [hpos, ↓reduceIte]
 
@@ -170,14 +171,14 @@ theorem get_base_flat {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K) 
   | some val =>
     dsimp only
     congr 1; funext fm
-    congr 1; funext s
-    cases s with
-    | inl slots =>
+    cases fm.lookup with
+    | MappedDense _ => rfl
+    | MappedHash packed =>
       dsimp only
+      congr 1; funext slots
       congr 1; funext hash
-      congr 1; funext s1
-      rw [get_base_loop_irrel H E1 B q val slots hash _ s1 (Slice.len slots) rfl m' m]
-    | inr o1 => rfl
+      congr 1; funext s
+      rw [get_base_loop_irrel H E1 B q val slots hash _ s (Slice.len slots) rfl m' m]
 
 section
 variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K) (H1 : core.hash.Hash Q)

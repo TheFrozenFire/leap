@@ -46,7 +46,20 @@ if [[ -n "$pinned_rev" && "$pinned_rev" != "$aeneas_rev"* ]]; then
 fi
 
 start_from=()
+include=()
 if [[ "$mode" == "whole" ]]; then
+  # Extract the mutable owner overlay and checkpoint journal. Mapped reads use
+  # the packed-storage interfaces, including the immutable owner base's get.
+  packed=leap_kernel::storage::packed
+  include=(
+    "$packed::OwnerMap" "$packed::OwnerUndo" "$packed::NO_DECLARATION_ROW"
+    "$packed::_::lookup_entry" "$packed::_::owner" "$packed::_::declaration_row"
+    "$packed::_::contains_key" "$packed::_::len" "$packed::_::insert"
+    "$packed::_::begin" "$packed::_::commit" "$packed::_::rollback"
+    "$packed::{impl core::default::Default for $packed::OwnerMap}"
+    "$packed::{impl core::clone::Clone for $packed::OwnerMap}"
+    "$packed::{impl core::clone::Clone for $packed::OwnerUndo}"
+  )
   opaque=(
     leap_kernel::main
     leap_kernel::ingest::lines
@@ -132,6 +145,7 @@ cd "$kernel"
   --exclude=leap_kernel::parse::views::bootstrap \
   --exclude=leap_kernel::parse::trusted \
   "${start_from[@]}" \
+  "${include[@]/#/--include=}" \
   "${opaque[@]/#/--opaque=}" \
   --include=core::result::_::and_then --dest-file "$llbc"
 

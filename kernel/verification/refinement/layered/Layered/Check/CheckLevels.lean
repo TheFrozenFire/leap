@@ -124,14 +124,14 @@ and returns the terms unchanged. -/
 theorem check_levels_args_ok {ck : check.Checker} {t : term.Terms} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {v : alloc.vec.Vec (U32 × Option U32)} {v1 : alloc.vec.Vec (U32 × U32)}
     {t1 t2 : table.Table nbe.V} {v2 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known}
-    {o : Option Bool} {b1 : Bool} {i1 i2 i3 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission}
+    {o : Option Bool} {b1 : Bool} {native : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission}
     {b3 : Bool} {i4 : U32} {v3 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool}
     {o2 : Option inductive.Gadgets} {root : U32} {t3 : term.Terms}
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {todo : alloc.vec.Vec U32} {expr expr1 i5 : U32} {levels : expr_ast.universe_args.UniverseArgs}
     {s1 : scope_backend.Storage} {ls : Slice U32} :
     ∀ (i6 : Usize) (t4 : term.Terms),
-      parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2 i b k o b1 i1 i2 i3 b2 a b3 i4 v3 o1 b4
+      parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2 i b k o b1 native wanted i1 i2 i3 b2 a b3 i4 v3 o1 b4
         o2 root t3 seen todo expr expr1 i5 levels s1 ls i6 = Result.ok (Sum.inr t4) →
       t4 = t3 ∧ ∀ (j : Nat) (hj : j < ls.val.length), i6.val ≤ j →
         term.Universes.level_allowed t3.u ls.val[j] (alloc.vec.Vec.deref ck.en.params) = Result.ok true := by
@@ -175,13 +175,13 @@ abbrev LevelsAllowed (u : term.Universes) (ps : Slice U32) : expr_ast.Node → P
 private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {v : alloc.vec.Vec (U32 × Option U32)} {v1 : alloc.vec.Vec (U32 × U32)}
     {t1 t2 : table.Table nbe.V} {v2 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known}
-    {o : Option Bool} {b1 : Bool} {i1 i2 i3 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission}
+    {o : Option Bool} {b1 : Bool} {native : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission}
     {b3 : Bool} {i4 : U32} {v3 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool}
     {o2 : Option inductive.Gadgets} {root : U32} :
     ∀ (todo : alloc.vec.Vec U32) (t3 : term.Terms)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
-      parse.query.check_levels_loop0 ck todo t s params v v1 t1 t2 v2 i b k o b1 i1 i2 i3 b2 a b3 i4 v3 o1 b4
+      parse.query.check_levels_loop0 ck todo t s params v v1 t1 t2 v2 i b k o b1 native wanted i1 i2 i3 b2 a b3 i4 v3 o1 b4
         o2 root t3 seen = Result.ok r → r = .Ok () → InMemoryArenaWF t3.scope.nodes →
       WalkOK (arenaCell t3.scope.nodes) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧

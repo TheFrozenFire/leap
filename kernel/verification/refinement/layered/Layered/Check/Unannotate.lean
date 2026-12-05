@@ -50,17 +50,17 @@ theorem unannotated_loop_ok :
       (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
       (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V) (t2 : table.Table nbe.V)
       (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32) (b : Bool) (k : nbe.Known) (o : Option Bool)
-      (b1 : Bool) (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U32) (b2 : limits.Budget)
+      (b1 : Bool) (nativeMode : nbe.Native) (wanted : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U32) (b2 : limits.Budget)
       (a : nbe.reduction.Admission) (b3 : Bool) (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
       (o1 : Option Std.U32) (b4 : Bool) (g : inductive.Gadgets) (ty : Std.U32) (gadgets : inductive.Gadgets)
       (e1 : Std.U32) (r : U32),
-      inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4 v4 o1 b4 g ty
+      inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 g ty
         gadgets e1 = ok r →
       InMemoryArenaWF t.scope.nodes → ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e1 raw →
         ∃ raw', RawTermDenotes (arenaCell t.scope.nodes) r raw' ∧
           Unannotates gadgets.unary.val gadgets.binary.val raw raw' := by
   partial_induct inductive.unannotated_loop
-  intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4 v4 o1 b4 g ty gadgets e1 r h
+  intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 g ty gadgets e1 r h
     hw raw hr
   have hstop : r = e1 → ∃ raw', RawTermDenotes (arenaCell t.scope.nodes) r raw' ∧
       Unannotates gadgets.unary.val gadgets.binary.val raw raw' := fun hre => ⟨raw, hre ▸ hr, .refl⟩
@@ -104,7 +104,7 @@ theorem unannotated_loop_ok :
         simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at hs2
         cases Result.ok_injective hs2
         simp only at h
-        obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ ha
+        obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ ha
         exact ⟨raw', hr', .unary hmem hu⟩
     · -- `App g1 b5`
       rename_i g1 b5
@@ -141,7 +141,7 @@ theorem unannotated_loop_ok :
           simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at hs2
           cases Result.ok_injective hs2
           simp only at h
-          obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ hb
+          obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ hb
           exact ⟨raw', hr', .binary hmem hu⟩
       · cases Result.ok_injective hs4
         simp only at hs3
@@ -189,7 +189,7 @@ theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : InMemoryArena
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨gadgets, rfl, hsome, hnone, fun raw hraw => unannotated_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-    _ _ _ _ _ hr hw raw hraw⟩
+    _ _ _ _ _ _ _ hr hw raw hraw⟩
 
 #print axioms unannotated_ok
 

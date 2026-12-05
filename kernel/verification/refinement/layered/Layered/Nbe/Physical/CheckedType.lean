@@ -633,17 +633,16 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
     cases hread with
     | str hsv' =>
       rw [hsv] at hsv'; cases hsv'
-      obtain ⟨G1, hp1, hstOut⟩ := hc.string_type hinv (.str hsv) hcall
+      obtain ⟨G1, hp1, hstOut⟩ := string_type_step hinv hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
       | Err _ => trivial
       | Ok t =>
-        obtain ⟨τ, htR, hclτ, hGt, hevSt⟩ := hstOut
-        simp only [↓reduceIte] at hevSt
-        obtain ⟨info, hinfo, hderSt⟩ := hevSt
-        exact ⟨τ, htR, hclτ.scopedBy, by rw [hGt]; exact LocalOrigin.Refines.independent _,
-          info, hinfo, fun Δ' hcur hp' hsc' hu' hpa' _ =>
-            .vStr (hderSt Δ' hcur hp' hsc' hu' hpa' trivial)⟩
+        obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := hstOut
+        obtain ⟨text, cell⟩ := hinv.extra.valsStr _ _ hsv
+        exact ⟨τ, read, closed.scopedBy, by rw [origin]; exact LocalOrigin.Refines.independent _,
+          ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
+          fun _ _ _ _ _ _ _ => .vStr (.stringFullSchema known named (schema _ text cell))⟩
     | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | unused hsv' =>
       rw [hsv] at hsv'; cases hsv'
   | Unused =>

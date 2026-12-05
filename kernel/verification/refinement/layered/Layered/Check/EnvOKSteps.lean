@@ -293,4 +293,26 @@ theorem take_store {s s' d : nbe.Store}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact (Prod.mk.inj (Result.ok_injective h)).1.symm
 
+/-- Resolution reads the environment only through its name map. -/
+theorem resolve_congr {ev ev' : env.Environment} (hget : ∀ q, nameGet ev' q = nameGet ev q)
+    (ctx : synthetic.Context) (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+  cases hl : ctx.live
+  · exact resolve_dead ev ev' ctx text hl
+  · rw [resolve_live_get ev' ctx text hl, resolve_live_get ev ctx text hl, hget]
+
+/-- Resolution keeps every name it finds over a name map that keeps its entries. -/
+theorem resolve_keep {ev ev' : env.Environment} (hget : ∀ q a, nameGet ev q = Result.ok (some a) → nameGet ev' q = Result.ok (some a))
+    (ctx : synthetic.Context) (text : Str) (m : U32) (h : synthetic.resolve ev ctx text = Result.ok (some m)) :
+    synthetic.resolve ev' ctx text = Result.ok (some m) := by
+  cases hl : ctx.live
+  · rw [resolve_dead ev ev' ctx text hl]; exact h
+  · rw [resolve_live_get ev ctx text hl] at h
+    rw [resolve_live_get ev' ctx text hl]
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rw [hget _ _ ho, bind_ok]
+
+theorem arenaExtends_of_cells {α : Type} {a b : verified_arena.Arena α} (hc : ∀ k, arenaCell b k = arenaCell a k) :
+    ArenaExtends a b := fun i _ h => (hc i).trans h
+
 end Layered.Check

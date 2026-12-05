@@ -886,7 +886,7 @@ structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L :
   srcLevelsAgree : ∀ l u, W.srcLevel l = some u → L.srcLevels l.val = some u
   levelsAgree : ∀ l u, W.level l = some u → RawUnivEval L.srcLevels l u
   /-- Reserved-name shape guarantee (`builtins.rs:68-77`, `M4`): closed at `ℓ = 0`, covering `Nat`,
-  `Nat.zero`, `Nat.succ`, `Bool`, and `String.ofList`. -/
+  `Nat.zero`, `Nat.succ`, and `Bool`. -/
   reservedBuiltins :
     (∀ n d, g.resolve `Nat = some n → W.decl n = some d → d.Safe →
       ∃ natT : Expr L.ζ 0 0,
@@ -902,12 +902,7 @@ structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L :
         litC L.E L.B `Bool List.nil = some boolT ∧
         litC L.E L.B `Bool.true List.nil = some bt ∧
         litC L.E L.B `Bool.false List.nil = some bf ∧
-        (L.E[.nil] ⊢ bt : boolT) ∧ (L.E[.nil] ⊢ bf : boolT)) ∧
-    (∀ ofL : Expr L.ζ 0 0,
-      litC L.E L.B `String.ofList List.nil = some ofL →
-      ∃ strT A : Expr L.ζ 0 0,
-        litC L.E L.B `String List.nil = some strT ∧
-        (L.E[.nil] ⊢ ofL : .forallE A strT.wk))
+        (L.E[.nil] ⊢ bt : boolT) ∧ (L.E[.nil] ⊢ bf : boolT))
   /-- Native arithmetic soundness closed at `ℓ = 0, Γ = .nil` (`M4`), so `WorldAgreesC` is
   completely invariant under `L.ps`. -/
   nativeSound : ∀ cname op x y r occ rc,
@@ -1509,8 +1504,7 @@ def MotiveBodiesTyped (W : World) (g : GenContextC) (Δ : Ctx)
         (L.E[Γ.snoc D'] ⊢ TB₁ ≡ TB₂ : .sort uT)
 
 /-- Auxiliary motive for `stringType` (`.io` conditional; `.full` conditional + unconditional).
-Both `stringFullSchema` (via `World.StringTypeSchema` + `reservedBuiltins`) and `stringFull`
-fallback target this motive. -/
+Both grades use the string schema. -/
 def MotiveStringType (W : World) (g : GenContextC) (Δ : Ctx) (gr : Grade) (s τ : CVal) : Prop :=
   (∀ c, CValNames W.node τ c → CFootprint W g (Form.inputNames W Δ (.stringType gr s τ)) c) ∧
   (∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.stringType gr s τ)) L →

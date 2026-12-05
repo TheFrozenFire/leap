@@ -480,14 +480,20 @@ theorem inductive_add_export_generate_inner
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
+    (vf : VerifierFrame) (hresI : KnownResolutions input.env synthetic.Context.LIVE kn)
+    (hclosed : DeclsClosed input.t input.env) (hvi : VerdictsOK input.t input.env synthetic.Context.LIVE input.checks.native)
+    (hbase : PackageBaseVerdicts input)
     (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
     (hT : IngestTablesOK input) (hV : VisibleOK input)
     (hdcI : DepClosed input) (h : inductive.add input v = Result.ok (.Ok (), out)) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
-      (header : inductive.BlockHeader) (recs : alloc.vec.Vec inductive.Rec) (input1 input3 : parse.Input)
+      (header : inductive.BlockHeader) (recs : alloc.vec.Vec inductive.Rec) (input1 recorded input3 : parse.Input)
       (recnames : alloc.vec.Vec U32) (i0 : inductive.Ind),
       inductive.check_block input1 inds ctors header (.Export recs) = Result.ok (.Ok (), out) ∧
       header.names.val = inds.val.map (·.d.name) ∧ input1 = { input with t := input1.t } ∧
+      parse.Input.record_check_verdicts input1 = Result.ok recorded ∧
+      recorded = { input1 with t := recorded.t, checks := { input1.checks with native := recorded.checks.native } } ∧
+      VerdictsOK recorded.t input1.env synthetic.Context.LIVE recorded.checks.native ∧
       inds.val[0]? = some i0 ∧ (∀ r ∈ recs.val, r.d.«partial» = false ∧ r.d.params.val.Nodup) ∧
       (blockNames inds.val ctors.val recs.val).Nodup ∧
       (∀ i ∈ inds.val, TermClosed input.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input.t c.d.ty) ∧
@@ -497,8 +503,9 @@ theorem inductive_add_export_generate_inner
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np) ∧
-      input3.t = input1.t ∧ input3.checks = input1.checks ∧
-      (∃ input1' : parse.Input, input1'.t = input1.t ∧ input1'.env = input1.env ∧ input1'.checks = input1.checks ∧
+      input3.t = recorded.t ∧ input3.checks = recorded.checks ∧
+      VerdictsOK recorded.t input3.env synthetic.Context.LIVE recorded.checks.native ∧
+      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
       ((∀ i ∈ inds.val, i.d.unsafe_ = false) → (∀ c ∈ ctors.val, c.d.unsafe_ = false) →
       (∀ r ∈ recs.val, r.d.unsafe_ = false) →
@@ -597,7 +604,7 @@ theorem inductive_add_export_generate_inner
                     Result.ok ck0 ∧
                   inductive.check_formers_and_domains ck0 inds.slice ctors.slice i0.params (alloc.vec.Vec.new U32) =
                     Result.ok (.Ok (res, ils), ck1, params) ∧
-                  inductive.has_recursive_ctor ck1.en.t inp2.env synthetic.Context.LIVE ctors.slice
+                  inductive.has_recursive_ctor ck1.en.t inp2.env ctors.slice
                     (alloc.vec.Vec.deref names) = Result.ok recursive ∧
                   inductive.declare_checked_inductives { inp2 with t := ck1.en.t, checks := ck1.en.s } inds.slice
                     ctors.slice (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) =
@@ -701,17 +708,22 @@ theorem inductive_add_export_generate_inner
                     inductive.validate_all input6 used = Result.ok (.Ok (), out)) ∧
                   ∃ (input1' : parse.Input) (s2 : Slice inductive.Ind) (s3 : Slice inductive.Ctor)
                     (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
-                    inductive.check_block_literals input1 s2 s3 (.Export recs) = Result.ok (r, input1') ∧
+                    inductive.check_block_literals recorded s2 s3 (.Export recs) = Result.ok (r, input1') ∧
                     inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) =
                       Result.ok (recnames, input3)))))) := by
   obtain ⟨inds, ctors, header, recs, input1, hcb, hfsI, hcfsI, hrfsI, hrnd, hnames, hnp, hinp1, hsc1, hxN1, hxL1,
     hok1, hlw1, hinst1, hE1, hK1, hst1, hnt1, -, -⟩ :=
     add_export_block_ok hF hokI hlwI hinstI hEI hKI hstI hntI hT hV h
-  obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, hcR, hNodup,
-    -, hIndU, hCtorU, hrecLen, hRecTaken, ht3, hck3, hxNm3, hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hused, -, hExp, hd3, hlitF⟩ :=
-    check_block_front hRA hok1 hlw1 hE1 hK1 hst1 hnt1 hnp hcb
-  obtain ⟨-, input5, input6, hvr, hmeta, hval⟩ := hExp recs rfl
   have hev1 : input1.env = input.env := by rw [hinp1]
+  obtain ⟨hres1, hclosed1, hvi1, hbase1⟩ :=
+    package_verdicts_at_header hinp1 hsc1 hxL1 hresI hclosed hvi hbase
+  obtain ⟨recorded, hr, hshape, hnR, hlR, hokR, hlwR, hiR, hvR, _, input3, recnames, out4, decls,
+    recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, hcR, hNodup,
+    _, hIndU, hCtorU, hrecLen, hRecTaken, ht3, hck3, hxNm3, hE3, hK3, hst3, hv3, hgn, hrrn, hnt3,
+    hrecR, hused, _, hExp, hd3, hlitF⟩ :=
+    check_block_front hRA hok1 hlw1 hE1 hK1 vf hinst1 hres1 hclosed1 hvi1 hbase1 hst1 hnt1 hnp hcb
+  obtain ⟨_, input5, input6, hvr, hmeta, hval⟩ := hExp recs rfl
+  have heR : recorded.env = input1.env := by rw [hshape]
   have hxs : ArenaExtends input1.t.scope.nodes input.t.scope.nodes := by rw [hsc1]; exact ArenaExtends.refl _
   have hrnNodup : recnames.val.Nodup := by
     obtain ⟨input1', -, he1, -, hr⟩ := hrrn
@@ -719,16 +731,21 @@ theorem inductive_add_export_generate_inner
       rw [vec_deref_val, hnames]
       exact (List.nodup_append.mp (List.nodup_append.mp hNodup).1).1
     exact reserved_recursor_names_nodup (by rw [he1]; exact hnt1) hnd hr
-  refine ⟨inds, ctors, header, recs, input1, input3, recnames, i0, hcb, hnames, hinp1, hi0, hrnd, hNodup,
+  refine ⟨inds, ctors, header, recs, input1, recorded, input3, recnames, i0, hcb, hnames, hinp1, hr, hshape, hvR, hi0, hrnd, hNodup,
     fun i hi => termClosed_mono (hcI i hi) hxs, fun c hc => termClosed_mono (hcC c hc) hxs,
     fun rc hrc => ⟨termClosed_mono (hcR rc hrc).1 hxs,
       fun np ni nm nmin rules k ind hk r hr => termClosed_mono ((hcR rc hrc).2 np ni nm nmin rules k ind hk r hr) hxs⟩,
     hrnNodup,
     fun rn hrn => ⟨(hRecTaken rn hrn).2.1, (hRecTaken rn hrn).2.2⟩, hIndU,
-    fun c hc => ⟨(hCtorU c hc).1, (hCtorU c hc).2.1, (hCtorU c hc).2.2.1⟩, ht3, hck3, hrrn, fun hsI hsC hsR => ?_⟩
-  exact inductive_generate_inner_of_front hF hNP hauth hccr hNR _ hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1
-    hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 (generate_nested_export hgn) hnt3 hrecR
-    (fun i hi => hfsI i hi (hsI i hi)) (fun c hc => ⟨⟨(hcfsI c hc).1 (hsC c hc), (hcfsI c hc).2⟩, hsC c hc⟩)
+    fun c hc => ⟨(hCtorU c hc).1, (hCtorU c hc).2.1, (hCtorU c hc).2.2.1⟩, ht3, hck3, hv3, hrrn, fun hsI hsC hsR => ?_⟩
+  have facts {d : env.Decl} (hd : DeclFacts input1.t input1.env d) : DeclFacts recorded.t recorded.env d := by
+    simpa only [DeclFacts, TermClosed, hnR, heR] using hd
+  exact inductive_generate_inner_of_front (input := input) (input1 := recorded) hF hNP hauth hccr hNR _ hnames
+    (by rw [heR, hev1]) (fun i x hx => hnR ▸ hxN1 i x hx) (fun i x hx => hlR ▸ hxL1 i x hx)
+    hokR hlwR hiR (heR ▸ hnt1) hi0 hrecLen ht3 hck3 (heR ▸ hxNm3) hE3 hK3 hst3
+    (generate_nested_export hgn) hnt3 hrecR
+    (fun i hi => facts (hfsI i hi (hsI i hi)))
+    (fun c hc => ⟨⟨facts ((hcfsI c hc).1 (hsC c hc)), (hcfsI c hc).2⟩, hsC c hc⟩)
     (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 _ hst4 hds1 hDeclRec hRow4 hfr4 hDNj hdF hindF4
       hE4 hnest0 => by
       subst hnest0

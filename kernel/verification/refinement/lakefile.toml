@@ -54,3 +54,9 @@ srcDir = "layered"
 [[lean_lib]]
 name = "ReleaseAudit"
 srcDir = "audit"
+needs = ["contractInputs"]
+
+[[input_dir]]
+name = "contractInputs"
+path = "audit/contracts"
+text = true

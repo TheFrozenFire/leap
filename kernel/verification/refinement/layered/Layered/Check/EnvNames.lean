@@ -13,13 +13,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint 
 
 namespace Layered.Check
 
-/-- The name-map lookup of a live context (`synthetic.rs:96-104`). -/
-noncomputable def nameGet (ev : env.Environment) (q : Str) : Result (Option U32) :=
-  storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-    (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-    alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-    Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str) (alloc.sync.Arc.deref ev.name_map) q
-
 /-- `ev'` has at least `ev`'s names, and while its length fits in `usize`, each lookup is the old answer or a fresh name. -/
 def NamesGrow (ev ev' : env.Environment) : Prop :=
   arenaLen ev.names ≤ arenaLen ev'.names ∧
@@ -104,8 +97,38 @@ theorem name_index_val {i : Usize} {r : core.result.Result U32 core.num.error.Tr
     unfold core.result.Result.expect at hn0
     simp at hn0
 
-theorem intern_name_grow {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    (h : env.Environment.intern_name ev key = ok (n, ev')) : NamesGrow ev ev' := by
+/-- The guarded name handle leaves space for one more arena cell on either pointer width. -/
+theorem name_index_room {n : U32}
+    (hne : (UScalar.cast .Usize n != core.num.Usize.MAX) = true) : n.val < Usize.max := by
+  have ne : UScalar.cast .Usize n ≠ core.num.Usize.MAX := by simpa using hne
+  have hb : (UScalar.cast .Usize n).val ≤ Usize.max := by scalar_tac
+  rw [U32.cast_Usize_val_eq] at hb
+  apply Nat.lt_of_le_of_ne hb
+  intro eq
+  apply ne
+  exact UScalar.eq_of_val_eq (by simpa [U32.cast_Usize_val_eq, core.num.Usize.MAX] using eq)
+
+/-- Interning keeps existing live bindings and extends the parallel name-key arena. -/
+structure NameInternFrame (ev ev' : env.Environment) : Prop where
+  grow : NamesGrow ev ev'
+  bindings : ∀ q m, nameGet ev q = ok (some m) → nameGet ev' q = ok (some m)
+  keys : InMemoryArenaWF ev.names → InMemoryArenaWF ev.name_keys → arenaLen ev.name_keys = arenaLen ev.names →
+    InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys ∧ arenaLen ev'.name_keys = arenaLen ev'.names ∧
+    ArenaExtends ev.name_keys ev'.name_keys
+
+private theorem NameInternFrame.refl (ev : env.Environment) : NameInternFrame ev ev :=
+  ⟨.refl _, fun _ _ h => h, fun hn hk he => ⟨hn, hk, he, .refl _⟩⟩
+
+theorem NameInternFrame.trans {a b c : env.Environment} (ab : NameInternFrame a b) (bc : NameInternFrame b c) :
+    NameInternFrame a c := by
+  refine ⟨ab.grow.trans bc.grow, fun q m h => bc.bindings q m (ab.bindings q m h), ?_⟩
+  intro hn hk he
+  obtain ⟨hn1, hk1, he1, hx1⟩ := ab.keys hn hk he
+  obtain ⟨hn2, hk2, he2, hx2⟩ := bc.keys hn1 hk1 he1
+  exact ⟨hn2, hk2, he2, hx1.trans hx2⟩
+
+theorem intern_name_frame {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    (h : env.Environment.intern_name ev key = ok (n, ev')) : NameInternFrame ev ev' := by
   unfold env.Environment.intern_name at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
@@ -115,7 +138,7 @@ theorem intern_name_grow {ev ev' : env.Environment} {key : env.NameKey} {n : U32
   cases e with
   | Occupied found =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact NamesGrow.refl _
+    exact ⟨NamesGrow.refl _, fun _ _ h => h, fun hn hk he => ⟨hn, hk, he, .refl _⟩⟩
   | Vacant entry =>
     obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, _, h⟩ := bind_eq_ok h
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -125,7 +148,7 @@ theorem intern_name_grow {ev ev' : env.Environment} {key : env.NameKey} {n : U32
       cases key1 with
       | Root =>
         obtain ⟨rfl⟩ := Result.ok_injective hs
-        exact NamesGrow.refl _
+        exact ⟨NamesGrow.refl _, fun _ _ h => h, fun hn hk he => ⟨hn, hk, he, .refl _⟩⟩
       | Str pre part =>
         obtain ⟨_, _, hs⟩ := bind_eq_ok hs
         obtain ⟨_, _, hs⟩ := bind_eq_ok hs
@@ -140,25 +163,68 @@ theorem intern_name_grow {ev ev' : env.Environment} {key : env.NameKey} {n : U32
       obtain ⟨key2, pre, part⟩ := t
       simp only [lift, bind_ok, alloc.sync.Arc.clone] at h
       obtain ⟨display, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, hguard, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨a, ha, h⟩ := bind_eq_ok h
       obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨b, hb, h⟩ := bind_eq_ok h
+      have keys : ∀ (hn : InMemoryArenaWF ev.names) (hk : InMemoryArenaWF ev.name_keys),
+          arenaLen ev.name_keys = arenaLen ev.names → InMemoryArenaWF a2 ∧ InMemoryArenaWF a ∧
+          arenaLen a = arenaLen a2 ∧ ArenaExtends ev.name_keys a := by
+        intro hn hk hl
+        have hroom : arenaLen ev.names < Usize.max := by
+          rw [← arena_len_spec hn hi, ← hidx]
+          exact name_index_room (Layered.Terms.massert_ok hguard)
+        obtain ⟨hn', _, hln, _⟩ := arena_push_spec hn hroom ha2
+        obtain ⟨hk', hx, hlk, _⟩ := arena_push_spec hk (hl ▸ hroom) ha
+        exact ⟨hn', hk', by rw [hln, hlk, hl], hx⟩
       split at h
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨by change arenaLen ev.names ≤ arenaLen a2; rw [arena_push_len ha2]; omega,
-          fun _ _ => .inl rfl⟩
+        exact ⟨⟨by change arenaLen ev.names ≤ arenaLen a2; rw [arena_push_len ha2]; omega,
+          fun _ _ => .inl rfl⟩, fun _ _ h => h, keys⟩
       · obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
         obtain ⟨m2, hins, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨hm1, hmap, hnames⟩ := name_map_mut_spec hnm m2
         subst hm1
-        exact insert_grow (fun hb => (hidx.trans (arena_len_of_bounded hb hi)).symm.le) (by rw [hnames, arena_push_len ha2]; omega) hins hmap
+        have hkeys : (nmb m2).name_keys = a := by
+          unfold env.Environment.name_map_mut at hnm
+          obtain ⟨⟨_, _⟩, _, hnm⟩ := bind_eq_ok hnm
+          obtain ⟨⟨_, _⟩, hmm, hnm⟩ := bind_eq_ok hnm
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnm)
+          unfold alloc.sync.Arc.make_mut at hmm
+          cases Result.ok_injective hmm
+          rfl
+        refine ⟨insert_grow (fun hb => (hidx.trans (arena_len_of_bounded hb hi)).symm.le) (by rw [hnames, arena_push_len ha2]; omega) hins hmap, ?_, ?_⟩
+        · intro q m hold
+          unfold nameGet at hold ⊢
+          simp only [hmap, alloc.sync.Arc.deref]
+          rw [map_get_insert _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr
+            (B := core.borrow.BorrowArc Str) (f := fun x => x) (fun _ => rfl) lawfulEq_str hins q]
+          split
+          · rename_i hq
+            subst q
+            unfold storage.Map.contains_key at hb
+            obtain ⟨o, ho, hb⟩ := bind_eq_ok hb
+            have hstable : alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash =
+                Str.Insts.Leap_kernelStorageStableHash := by
+              unfold alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.Leap_kernelStorageStableHash
+              congr 1
+              funext text
+              simp only [alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash, alloc.sync.Arc.deref, lift, bind_ok]
+            rw [hstable] at ho hold
+            have heq : o = some m := Result.ok_injective (ho.symm.trans hold)
+            subst o
+            cases Result.ok_injective hb
+            contradiction
+          · exact hold
+        · change (∀ _ _ _, InMemoryArenaWF (nmb m2).names ∧ _)
+          rw [hnames, hkeys]
+          exact keys
 
-theorem name_loop_grow (s : Str) (bytes : Slice U8) :
+theorem name_loop_frame (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
-      env.Environment.name_loop s ev bytes n start i = ok res → NamesGrow ev res.2 := by
+      env.Environment.name_loop s ev bytes n start i = ok res → NameInternFrame ev res.2 := by
   partial_induct env.Environment.name_loop
   intro loop ih ev n start i res h
   dsimp only at h
@@ -166,7 +232,7 @@ theorem name_loop_grow (s : Str) (bytes : Slice U8) :
   · obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     obtain ⟨⟨ev1, n1, start1⟩, hb, h⟩ := bind_eq_ok h
     obtain ⟨i3, _, h⟩ := bind_eq_ok h
-    have hk1 : NamesGrow ev ev1 := by
+    have hk1 : NameInternFrame ev ev1 := by
       cases s1 with
       | inr t =>
         cases Result.ok_injective hb
@@ -176,7 +242,7 @@ theorem name_loop_grow (s : Str) (bytes : Slice U8) :
           split at hs1
           · cases Result.ok_injective hs1
           · cases Result.ok_injective hs1
-            exact NamesGrow.refl _
+            exact NameInternFrame.refl _
       | inl _ =>
         obtain ⟨⟨ev2, n2⟩, hb2, hb⟩ := bind_eq_ok hb
         obtain ⟨start2, _, hb⟩ := bind_eq_ok hb
@@ -187,25 +253,33 @@ theorem name_loop_grow (s : Str) (bytes : Slice U8) :
           cases Result.ok_injective hb2
           unfold env.Environment.str_name at hsn
           obtain ⟨_, _, hsn⟩ := bind_eq_ok hsn
-          exact intern_name_grow hsn
+          exact intern_name_frame hsn
         · cases Result.ok_injective hb2
-          exact NamesGrow.refl _
+          exact NameInternFrame.refl _
     exact hk1.trans (ih ev1 n1 start1 i3 res h)
   · cases Result.ok_injective h
-    exact NamesGrow.refl _
+    exact NameInternFrame.refl _
 
-theorem name_grow {ev ev' : env.Environment} {s : Str} {n : U32}
-    (h : env.Environment.name ev s = ok (n, ev')) : NamesGrow ev ev' := by
+theorem name_frame {ev ev' : env.Environment} {s : Str} {n : U32}
+    (h : env.Environment.name ev s = ok (n, ev')) : NameInternFrame ev ev' := by
   unfold env.Environment.name at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨o, _, h⟩ := bind_eq_ok h
   cases o with
   | some n0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact NamesGrow.refl _
+    exact NameInternFrame.refl _
   | none =>
     obtain ⟨bytes, _, h⟩ := bind_eq_ok h
-    exact name_loop_grow s bytes ev 0#u32 0#usize 0#usize (n, ev') h
+    exact name_loop_frame s bytes ev 0#u32 0#usize 0#usize (n, ev') h
+
+theorem intern_name_grow {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    (h : env.Environment.intern_name ev key = ok (n, ev')) : NamesGrow ev ev' :=
+  (intern_name_frame h).grow
+
+theorem name_grow {ev ev' : env.Environment} {s : Str} {n : U32}
+    (h : env.Environment.name ev s = ok (n, ev')) : NamesGrow ev ev' :=
+  (name_frame h).grow
 
 /-- `ev'`'s name arena extends `ev`'s in-memory one. -/
 def NamesKeep (ev ev' : env.Environment) : Prop :=
@@ -218,17 +292,6 @@ theorem NamesKeep.trans {a b c : env.Environment} (h1 : NamesKeep a b) (h2 : Nam
   let ⟨hw1, hx1⟩ := h1 hw
   let ⟨hw2, hx2⟩ := h2 hw1
   ⟨hw2, hx1.trans hx2⟩
-
-/-- The guarded name handle leaves space for one more arena cell on either pointer width. -/
-theorem name_index_room {n : U32}
-    (hne : (UScalar.cast .Usize n != core.num.Usize.MAX) = true) : n.val < Usize.max := by
-  have ne : UScalar.cast .Usize n ≠ core.num.Usize.MAX := by simpa using hne
-  have hb : (UScalar.cast .Usize n).val ≤ Usize.max := by scalar_tac
-  rw [U32.cast_Usize_val_eq] at hb
-  apply Nat.lt_of_le_of_ne hb
-  intro eq
-  apply ne
-  exact UScalar.eq_of_val_eq (by simpa [U32.cast_Usize_val_eq, core.num.Usize.MAX] using eq)
 
 private theorem names_push_keep {ev ev' : env.Environment} {i : Usize} {x : alloc.sync.Arc Str}
     {a2 : verified_arena.Arena (alloc.sync.Arc Str)}

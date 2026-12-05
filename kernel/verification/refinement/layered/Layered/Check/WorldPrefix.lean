@@ -160,12 +160,6 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
   natOpMatch vw n s op hvw hname hop := by
     rw [view_eq hvw] at hname
     exact hwF.natOpMatch (engineView F) n s op rfl (by rw [view_name_env (show (engineView F).env = (engineView M).env from henv)]; exact hname) hop
-  nativeAuthorized n op hop h := by
-    refine ⟨?_, hauth n (NativeMatch.of_authorized h)⟩
-    simp only [engineWorld] at hop
-    split at hop
-    · rename_i hex; exact hex
-    · cases hop
   authorizedNatReserved := hwF.authorizedNatReserved
   stringSchemaSupported hs W₀ hX := engineWorld_stringSchemaSupported hE.table hok.terms.nodesWF hlw hs W₀
     ((engineWorld_extends hxN hxL henv hkn hauth).trans hX)

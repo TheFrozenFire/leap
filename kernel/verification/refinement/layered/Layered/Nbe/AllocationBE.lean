@@ -503,7 +503,7 @@ private theorem hashmap_get_some_mem {K V S A Q H : Type}
   rcases Option.map_eq_some_iff.mp hsp.symm with ⟨⟨k, v'⟩, hfind, rfl⟩
   exact ⟨k, by simpa using List.find?_some hfind, List.mem_of_find?_eq_some hfind⟩
 
-private theorem hashmap_insert_entries_mem {K V S A H : Type}
+theorem hashmap_insert_entries_mem {K V S A H : Type}
     {eqK : core.cmp.Eq K} {hashK : core.hash.Hash K} {build : core.hash.BuildHasher S H}
     (hEq : KernelModel.EqSpec eqK)
     {m m' : std.collections.hash.map.HashMap K V S A} {old : Option V} {k : K} {v : V}

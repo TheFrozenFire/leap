@@ -474,15 +474,15 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
     cases hread with
     | str hsv' =>
       rw [hsv] at hsv'; cases hsv'
-      obtain ⟨G1, hp1, hstrOut⟩ := hc.string_type hinv (.str hsv) h
+      obtain ⟨G1, hp1, hstrOut⟩ := string_type_step hinv h
       refine ⟨G1, hp1, ?_⟩
       cases r with
       | Err _ => trivial
       | Ok t =>
-        obtain ⟨τ, htR, hclτ, hGt, hevStr⟩ := hstrOut
-        simp only [Bool.false_eq_true, ↓reduceIte] at hevStr
-        exact ⟨τ, htR, hclτ.scopedBy, by rw [hGt]; exact LocalOrigin.Refines.independent _,
-          fun Δ' hcur _ => .vStr (hevStr Δ' hcur trivial)⟩
+        obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := hstrOut
+        obtain ⟨text, cell⟩ := hinv.extra.valsStr _ _ hsv
+        exact ⟨τ, read, closed.scopedBy, by rw [origin]; exact LocalOrigin.Refines.independent _,
+          fun _ _ _ => .vStr (.stringIO known named (schema _ text cell))⟩
     | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
   | Unused =>
     obtain ⟨f, _, h⟩ := bind_eq_ok h

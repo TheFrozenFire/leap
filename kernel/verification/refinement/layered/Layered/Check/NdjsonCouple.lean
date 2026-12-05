@@ -25,7 +25,7 @@ namespace Layered.Check
 /-- The native operation of a declared constant reads its name, which a grown name arena keeps. -/
 theorem staticWorld_natOp_back {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
     {kn kn' : nbe.Known} {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows)
-    (hxNm : ArenaExtends ev.names ev'.names) (m : U32) (op : nbe.NatOp)
+    (hxNm : ArenaExtends ev.names ev'.names) (m : U32) (op : native.Op)
     (hdne : (staticWorld t' ev' ctx' kn').decl m ≠ none)
     (hnop : (staticWorld t' ev' ctx' kn').natOp m = some op) :
     (staticWorld t ev ctx kn).natOp m = some op := by

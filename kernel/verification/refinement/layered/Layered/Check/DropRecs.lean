@@ -407,7 +407,7 @@ theorem worldAgreesC_drop {W W' : Layered.Nbe.World} {g : GenContextC} {K : U32 
   · intro l u h
     rw [hlev] at h
     exact hL.levelsAgree l u h
-  · obtain ⟨h1, h2, h3, h4, h5⟩ := hL.reservedBuiltins
+  · obtain ⟨h1, h2, h3, h4⟩ := hL.reservedBuiltins
     have hW : ∀ n d, W'.decl n = some d → d.Safe → ∃ d₀, W.decl n = some d₀ ∧ d₀.Safe := by
       intro n d hd hs
       rcases hrel n with ⟨-, hnone⟩ | ⟨-, ⟨-, hnone⟩ | ⟨d₀, d', hd₀, hd', hsf, -⟩⟩
@@ -418,8 +418,7 @@ theorem worldAgreesC_drop {W W' : Layered.Nbe.World} {g : GenContextC} {K : U32 
         `String.ofList] → sp ∈ builtinSpellings := by
       intro sp hsp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsp
       rcases hsp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [builtinSpellings, litSpellings]
-    refine ⟨fun n d hg hd hs => ?_, fun n d hg hd hs => ?_, fun n d hg hd hs => ?_, fun n d hg hd hs => ?_,
-      fun ofL hofL => ?_⟩
+    refine ⟨fun n d hg hd hs => ?_, fun n d hg hd hs => ?_, fun n d hg hd hs => ?_, fun n d hg hd hs => ?_⟩
     · obtain ⟨d₀, hd₀, hs₀⟩ := hW n d hd hs
       obtain ⟨natT, hnat, hk⟩ := h1 n d₀ hg hd₀ hs₀
       refine ⟨natT, (hlitC `Nat List.nil (hmem _ (by simp))).trans hnat, fun k => ?_⟩
@@ -436,9 +435,6 @@ theorem worldAgreesC_drop {W W' : Layered.Nbe.World} {g : GenContextC} {K : U32 
       exact ⟨boolT, bt, bf, (hlitC `Bool List.nil (hmem _ (by simp))).trans hb,
         (hlitC `Bool.true List.nil (hmem _ (by simp))).trans htr, (hlitC `Bool.false List.nil (hmem _ (by simp))).trans hfl,
         ht1, ht2⟩
-    · obtain ⟨strT, A, hstr, hty⟩ :=
-        h5 ofL ((hlitC `String.ofList List.nil (hmem _ (by simp))).symm.trans hofL)
-      exact ⟨strT, A, (hlitC `String List.nil (hmem _ (by simp))).trans hstr, hty⟩
   · intro cname op x y r occ rc hcl hop hau hnr hocc hco
     obtain ⟨hnD, hocc'⟩ := hresD cname occ hocc
     have hcl' : W.ClassIs cname .Definition := by
