@@ -105,8 +105,8 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         inc(unique);
         let branch = rt.call(set, &[bx(0) as u64, ext as u64, unique as u64, bx(19) as u64]).unwrap() as O;
         assert_ne!(branch, unique);
-        assert_eq!(state(rt, ext, exts_version(unique).unwrap()).unwrap().0, next);
-        assert_eq!(state(rt, ext, exts_version(branch).unwrap()).unwrap().0, bx(19));
+        assert_eq!(state(rt, ext, exts_version(super::boundary::lent(unique)).unwrap()).unwrap().0, next);
+        assert_eq!(state(rt, ext, exts_version(super::boundary::lent(branch)).unwrap()).unwrap().0, bx(19));
         fn identity(_: &mut Rt<H<Native>>, args: &[u64]) -> R<u64> {
             assert_eq!(unsafe { ref_count(args[0] as O) }, 2);
             Ok(args[0])
@@ -116,7 +116,7 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         let closure = unsafe { alloc_closure(identity_id as usize, 1, 0) };
         let modified = rt.call(modify, &[bx(0) as u64, ext as u64, unique as u64, closure as u64]).unwrap() as O;
         assert_eq!(modified, unique);
-        assert_eq!(state(rt, ext, exts_version(modified).unwrap()).unwrap().0, next);
+        assert_eq!(state(rt, ext, exts_version(super::boundary::lent(modified)).unwrap()).unwrap().0, next);
         dec(modified); dec(branch);
         rt.host.exts.collect_versions();
         assert_eq!(unsafe { ref_count(next) }, 1);
@@ -145,7 +145,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
             let init = super::super::fun(rt, attr);
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(ctor_get(attr, 1), 0) };
-            let s = state(rt, ext, exts_version(env_exts(env).unwrap()).unwrap()).unwrap();
+            let s = state(rt, ext, exts_version(env_exts(super::boundary::lent(env)).unwrap()).unwrap()).unwrap();
             let entries = unsafe { ctor_get(s.0, 0) };
             let mut names = vec![local];
             for (position, (src, _)) in srcs.iter().enumerate() {
@@ -252,7 +252,7 @@ fn check_attribute_declarations() {
     assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
     let current = unsafe { ctor_get(*cell_val(state), 0) };
     let name = lean_name(&mut rt.host, theorem);
-    assert_eq!(environment_contains(rt, current, name, false).unwrap(), 1);
+    assert_eq!(environment_contains(rt, super::boundary::lent(current), name, false).unwrap(), 1);
     dec(state);
     dec(decl);
     rt.host.hs.end_declaration();
@@ -352,7 +352,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
             let init = super::super::fun(rt, attr_name);
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(attr, 1) };
-            let state = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(env_exts(env).unwrap()).unwrap()).unwrap();
+            let state = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(env_exts(super::boundary::lent(env)).unwrap()).unwrap()).unwrap();
             let modules = unsafe { ctor_get(state.0, 0) };
             let mut names = vec![local, absent];
             rt.host.exts.extra_owners.insert(NameKey(absent), 0);
@@ -452,9 +452,9 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     let outer_binding = exts.added_at.remove(name.0).unwrap();
     assert!(std::rc::Rc::ptr_eq(&inner_binding.retired, &outer_binding.retired));
     let reused = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
-    assert!(exts.hidden_at(root.0, name));
-    assert!(!exts.hidden_at(inner.0, name));
-    assert!(!exts.hidden_at(outer.0, name));
+    assert!(exts.hidden_at(root.ref_handle(), name));
+    assert!(!exts.hidden_at(inner.ref_handle(), name));
+    assert!(!exts.hidden_at(outer.ref_handle(), name));
     assert!(!exts.sees_epoch(reused, outer_epoch));
     assert!(!std::rc::Rc::ptr_eq(&inner_binding.retired, &exts.added_at[&name.0].retired));
 }
@@ -492,15 +492,15 @@ fn discarding_realization_aliases_preserves_live_installations() {
         module, 0, [(native, false, None), (earlier, false, None), (speculative, true, None)],
     );
     let branch = State(constants_object(&exts, fork, &exts.added_at));
-    assert!(!exts.hidden_at(branch.0, native));
-    assert!(exts.hidden_at(root.0, native));
+    assert!(!exts.hidden_at(branch.ref_handle(), native));
+    assert!(exts.hidden_at(root.ref_handle(), native));
     assert!(exts.retract_binding(native.0, prior, restored).is_none());
     assert!(!exts.added_at.contains_key(&native.0));
-    assert!(!exts.hidden_at(root.0, native));
+    assert!(!exts.hidden_at(root.ref_handle(), native));
 
     assert!(exts.retract_binding(earlier.0, prior, restored).is_none());
     assert_eq!(exts.added_at[&earlier.0].epoch, prior);
-    assert!(exts.hidden_at(root.0, earlier));
+    assert!(exts.hidden_at(root.ref_handle(), earlier));
     assert!(exts.retract_binding(speculative.0, prior, restored).is_some());
     assert!(!exts.added_at.contains_key(&speculative.0));
 }
@@ -759,11 +759,11 @@ fn constants_extra_overlay_is_persistent_and_retires_on_drop() {
     let mut map2 = map1;
     map2.insert(20, std::rc::Rc::new(ExtraConst(v2, exts.retired_objects.clone())));
     let c2 = State(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map2)));
-    assert_eq!(extra_constant(base.0, Name(10)), None);
-    assert_eq!(extra_constant(c1.0, Name(10)), Some(v1));
-    assert_eq!(extra_constant(c1.0, Name(20)), None);
-    assert_eq!(extra_constant(c2.0, Name(10)), Some(v1));
-    assert_eq!(extra_constant(c2.0, Name(20)), Some(v2));
+    assert_eq!(extra_constant(base.ref_handle(), Name(10)), None);
+    assert_eq!(extra_constant(c1.ref_handle(), Name(10)), Some(v1));
+    assert_eq!(extra_constant(c1.ref_handle(), Name(20)), None);
+    assert_eq!(extra_constant(c2.ref_handle(), Name(10)), Some(v1));
+    assert_eq!(extra_constant(c2.ref_handle(), Name(20)), Some(v2));
     assert!(exts.retired_objects.borrow().is_empty());
     drop(c2);
     assert_eq!(exts.retired_objects.borrow().as_slice(), &[v2]);

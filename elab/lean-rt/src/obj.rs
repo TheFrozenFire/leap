@@ -1298,6 +1298,17 @@ impl Obj {
     pub fn list(items: impl DoubleEndedIterator<Item = Obj>) -> Obj {
         items.rev().fold(Obj::scalar(0), |tail, head| Obj::ctor(1, [head, tail], 0))
     }
+    /// An external object of the host's kind `kind` holding the word `data`, which it does not own: a marker whose
+    /// kind and word the host reads back ([`Ref::external_word`]).
+    pub fn external_word(kind: usize, data: usize) -> Obj {
+        // SAFETY: an external object owning nothing, so nothing to finalize.
+        unsafe { Obj::from_raw(alloc_external(kind, data)) }
+    }
+    /// A completed task of `value`, owned by the runtime `owner`.
+    pub fn completed_task(value: Obj, owner: usize) -> Obj {
+        // SAFETY: the task takes over the value's reference.
+        unsafe { Obj::from_raw(completed_task(value.into_raw(), owner)) }
+    }
     /// A closure of function `fun` of `arity` parameters, none of them applied.
     pub fn closure(fun: u32, arity: u16) -> Obj {
         unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
@@ -1498,6 +1509,59 @@ impl<T> std::hash::Hash for Identity<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) { state.write_usize(self.borrow().addr()) }
 }
 
+/// An owned object held as its raw word, for host code that has not moved to [`Obj`]: the word is the reference its
+/// holder owns, released on drop. New code uses [`Obj`].
+#[derive(PartialEq, Eq, Hash)]
+pub struct Root(pub O);
+
+impl std::borrow::Borrow<O> for Root {
+    fn borrow(&self) -> &O { &self.0 }
+}
+
+impl Root {
+    /// The object, borrowed while the root holds it.
+    pub fn ref_handle(&self) -> Ref<'_> {
+        // SAFETY: the root owns a reference to its object.
+        unsafe { Ref::from_raw(self.0) }
+    }
+    /// A root of another reference to `o` (borrowed).
+    pub fn retain(o: O) -> Self { inc(o); Self(o) }
+    /// A root of another reference to `o`.
+    pub fn of(o: Ref<'_>) -> Self { Self(o.to_owned().into_raw()) }
+    /// The value of the reference cell `reference` (borrowed), another reference to it.
+    pub fn reference_value(reference: O) -> Self {
+        // SAFETY: the caller's cell, read without taking its value.
+        Self(unsafe { read_ref(reference, false) })
+    }
+    /// The root's object as argument `index` of a call of `f`, with the reference the declaration takes it with: one of
+    /// its own when it takes it owned.
+    pub fn argument<H: crate::interp::Host>(&self, rt: &crate::interp::Rt<H>, f: u32, index: usize) -> u64 {
+        let p = &rt.fns[f as usize].head.as_ref().expect("interpreted function signature").params[index];
+        assert!(p.ty.is_obj(), "an object argument");
+        if !p.borrow { inc(self.0); }
+        self.0 as u64
+    }
+    /// The root's reference, handed over.
+    pub fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    /// The root's reference as an [`Obj`].
+    pub fn into_obj(self) -> Obj {
+        // SAFETY: the root's own reference, handed over.
+        unsafe { Obj::from_raw(self.into_object()) }
+    }
+}
+
+impl From<Obj> for Root {
+    fn from(o: Obj) -> Self { Self(o.into_raw()) }
+}
+
+impl Clone for Root {
+    fn clone(&self) -> Self { inc(self.0); Self(self.0) }
+}
+
+impl Drop for Root {
+    fn drop(&mut self) { dec(self.0); }
+}
+
 /// A Lean value of type `T` borrowed for `'a`: neither released nor kept past it.
 #[repr(transparent)]
 pub struct Ref<'a, T = Any>(O, std::marker::PhantomData<(&'a Obj, fn() -> T)>);
@@ -1531,6 +1595,21 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn index(self) -> usize {
         if is_scalar(self.0) { unbx(self.0) } else { usize::MAX }
+    }
+    /// The kind and word of an external object, `None` for another value.
+    #[inline(always)]
+    pub fn external_word(self) -> Option<(usize, usize)> {
+        // SAFETY: an external object's kind and data words.
+        self.is_external().then(|| unsafe { (external_kind(self.0), external_data(self.0)) })
+    }
+    /// The result of a task, `None` while it is pending: a completed task keeps its result as long as it lives.
+    #[inline(always)]
+    #[track_caller]
+    pub fn task_result(self) -> Option<Ref<'a>> {
+        if is_scalar(self.0) || unsafe { tag(self.0) } != TASK { misuse("reading a task", self.0); }
+        // SAFETY: a task's result slot, which once set stays.
+        let r = unsafe { task_result(self.0) };
+        (!r.is_null()).then_some(Ref(r, std::marker::PhantomData))
     }
     /// Field `i` of a constructor.
     #[inline(always)]

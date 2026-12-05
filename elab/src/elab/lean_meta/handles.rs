@@ -1087,10 +1087,10 @@ pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Re
 fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, d: usize) -> R<O> {
     // The constants map (`SMap`): `map₁`, the imported constants, and `map₂`, the current module's, are materialized.
     if k == super::env::K_CONSTS && i == 0 {
-        return super::env::imported_constant_map(rt, o.raw());
+        return super::env::imported_constant_map(rt, o);
     }
     if k == super::env::K_CONSTS && i == 1 {
-        return super::env::module_constant_map(rt, o.raw());
+        return super::env::module_constant_map(rt, o);
     }
     // `Environment.const2ModIdx` (a `Std.HashMap`, its `Raw` at run time: `size` and `buckets`) of the handle's
     // context, materialized.

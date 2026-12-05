@@ -94,7 +94,9 @@ impl Drop for Root {
     }
 }
 
-unsafe fn drop_root(data: usize) { drop(unsafe { Box::from_raw(data as *mut Root) }); }
+impl lean_rt::containers::ExternalKind for Root {
+    const KIND: usize = K_MODULES;
+}
 
 /// Lean objects by extension index, each retained by the map.
 pub(in crate::elab::lean_meta) struct Retained<V: Held>(FxHashMap<usize, V>);
@@ -417,10 +419,9 @@ impl Scopes {
     fn context(&self, id: usize) -> Rc<Context> {
         self.contexts[id - 1].upgrade().expect("a referenced realization context")
     }
-    fn modules(&self, id: usize) -> O {
-        if id == 0 { return unsafe { alloc_external(K_MODULES, 0) }; }
-        let root = Box::into_raw(Box::new(self.root(id)));
-        unsafe { alloc_external_owned(K_MODULES, root as usize, drop_root) }
+    fn modules(&self, id: usize) -> Obj {
+        if id == 0 { return Obj::external_word(K_MODULES, 0); }
+        Obj::<lean_rt::containers::External<Root>>::new(self.root(id)).erase()
     }
 }
 
@@ -429,7 +430,7 @@ pub(super) fn active_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> Op
     let id = rt.host.exts.realizations.active;
     if id == 0 { return None; }
     let context = rt.host.exts.realizations.context(id);
-    (context.module == module).then(|| State(frozen_environment(rt, id, context.template.0, context.epoch)))
+    (context.module == module).then(|| State(frozen_environment(rt, id, context.template.ref_handle(), context.epoch)))
 }
 
 /// The module of context `id`'s environments: the build's current one for none (0).
@@ -453,14 +454,11 @@ pub(super) fn extensions_loaded<C: Core>(rt: &Rt<H<C>>) -> bool {
 
 pub(in crate::elab::lean_meta) fn cell_context<C: Core>(rt: &Rt<H<C>>) -> &usize { &rt.host.exts.realizations.invocation }
 
-pub(super) fn with_epoch_data(env: O, epoch: usize) -> usize { scope(env) << SCOPE_BITS | epoch }
+pub(super) fn with_epoch_data(env: Ref<'_>, epoch: usize) -> usize { scope(env) << SCOPE_BITS | epoch }
 
 pub(super) fn epoch(data: usize) -> usize { data & EPOCH_MASK }
-pub(super) fn scope(env: O) -> usize {
-    unsafe {
-        let kernel = if ctor_num_objs(env) == 6 { env } else { ctor_get(ctor_get(env, 0), 0) };
-        constants_data(ctor_get(kernel, 0)) >> SCOPE_BITS
-    }
+pub(super) fn scope(env: Ref<'_>) -> usize {
+    constants_data(kernel_environment(env).field(0)) >> SCOPE_BITS
 }
 
 pub(super) fn extension_scope<C: Core>(rt: &Rt<H<C>>, version: usize) -> usize {
@@ -502,7 +500,7 @@ fn capture_version_state<C: Core>(rt: &mut Rt<H<C>>, base: &mut ExtensionStates,
 
 /// Capture the module's persistent roots with the extension changes visible on this branch: in the environment's own
 /// context, whose module and view the branch's are (an environment after import's, or an import root's).
-pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
+pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, imported: bool) -> R<Obj> {
     with_scope(rt, scope(env), |rt| {
         let context = freeze_context(rt, env, imported, environment_template(env))?;
         Ok(frozen_environment(rt, context._slot.id, env, context.epoch))
@@ -510,14 +508,14 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
 }
 
 /// `freeze` of a kernel environment (borrowed), whose context rebuilds environments from `template`.
-fn freeze_kernel<C: Core>(rt: &mut Rt<H<C>>, kenv: O, template: State) -> R<O> {
+fn freeze_kernel<C: Core>(rt: &mut Rt<H<C>>, kenv: Ref<'_>, template: State) -> R<Obj> {
     let context = freeze_context(rt, kenv, false, template)?;
     Ok(frozen_kernel(rt, context._slot.id, kenv, context.epoch))
 }
 
 /// A context of the current branch for environment `env` (an `Environment` or a `Kernel.Environment`, borrowed), at
 /// the constants epoch of `env`: the registry holds it weakly, so the caller keeps it until an environment does.
-fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: State) -> R<Rc<Context>> {
+fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, imported: bool, template: State) -> R<Rc<Context>> {
     let module = rt.elab().module;
     let native = rt.elab().m.realization_environment(imported);
     let module_file = rt.elab().module_file;
@@ -535,8 +533,8 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: 
         }
     }
     // A kernel environment is the checked one.
-    let checked = if unsafe { ctor_num_objs(env) } == 6 { State::retain(env_exts(env)?) } else { State(checked_exts(rt, env)?) };
-    let checked_version = exts_version(checked.0)?;
+    let checked = if env.num_objs() == 6 { env_exts(env)?.to_owned() } else { checked_exts(rt, env)? };
+    let checked_version = exts_version(checked.borrow())?;
     sync_version(rt, checked_version)?;
     if checked_version & FROZEN != 0 {
         let checked = version_states(rt, checked_version);
@@ -607,17 +605,13 @@ fn register_context<C: Core>(rt: &mut Rt<H<C>>, context: impl FnOnce(ContextSlot
 pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, native: crate::meta::realize::Environment,
     view: &[(String, bool)], order: &[(String, bool)], key: ImportKey, opts: O) -> R<Result<O, O>> {
     let (trust_level, load_exts) = (key.2, key.3);
-    let header = unsafe {
-        let h = copy_ctor(header(rt, root)?.0);
-        dec(ctor_get(h, 0));
-        ctor_set(h, 0, bx(0));
-        *(ctor_scalar(h, 7, 0) as *mut u32) = trust_level;
-        h
-    };
+    let mut header = header(rt, root)?.ref_handle().copy_ctor();
+    header.set(0, Obj::scalar(0));
+    header.set_scalar_field::<u32>(7, 0, trust_level);
     let consts = constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at);
     let exts = rt.host.exts.version_object(0);
-    let fresh = State(new_environment(rt, consts, exts, header)?);
-    let template = environment_template(fresh.0);
+    let fresh = State::from(new_environment(rt, consts, exts, header)?);
+    let template = environment_template(fresh.ref_handle());
     let mut root_view = View::capture(&rt.host.exts);
     root_view.forwarded_prefix = None;
     root_view.forwarded_exts = None;
@@ -681,14 +675,14 @@ fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: O) 
     let id = context._slot.id;
     let f = rt.host.fns.realization_helpers[1];
     let map = helper(rt, f, &[bx(0)])?;
-    let saved = frozen_environment(rt, id, context.template.0, context.epoch);
+    let saved = frozen_environment(rt, id, context.template.ref_handle(), context.epoch);
     inc(opts);
     inc(map);
     let is_module = unsafe { *ctor_scalar(super::header(rt, context.module)?.0, 7, 4) != 0 };
     let saved = super::at_import_level(rt, context.module, is_module, State(saved))?.into_object();
     let realization = mk(0, &[saved, opts, unsafe { alloc_cell(REF, map, bx(0)) }], 0);
     let env = unsafe {
-        let env = frozen_environment(rt, id, context.template.0, context.epoch);
+        let env = frozen_environment(rt, id, context.template.ref_handle(), context.epoch);
         dec(ctor_get(env, 5));
         ctor_set(env, 5, some(realization));
         dec(ctor_get(env, 6));
@@ -700,62 +694,42 @@ fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: O) 
 
 /// The environment fields not supplied by the saved native view. The template stays internal until
 /// `frozen_environment` installs the context's constants, module index and extension version.
-fn environment_template(env: O) -> State {
-    unsafe {
-        let kernel = copy_ctor(ctor_get(ctor_get(env, 0), 0));
-        for field in [0, 2, 3] {
-            dec(ctor_get(kernel, field));
-            ctor_set(kernel, field, bx(0));
-        }
-        inc(kernel);
-        let base = mk(0, &[kernel, kernel], 0);
-        let copy = copy_ctor(env);
-        dec(ctor_get(copy, 0));
-        ctor_set(copy, 0, base);
-        for field in [1, 2] {
-            dec(ctor_get(copy, field));
-            ctor_set(copy, field, bx(0));
-        }
-        let map = super::async_consts::template_async_consts_map(ctor_get(copy, 3));
-        dec(ctor_get(copy, 3));
-        ctor_set(copy, 3, map);
-        State(copy)
+fn environment_template(env: Ref<'_>) -> State {
+    let mut kernel = env.field(0).field(0).copy_ctor();
+    for field in [0, 2, 3] {
+        kernel.set(field, Obj::scalar(0));
     }
+    let mut copy = env.copy_ctor();
+    copy.set(0, Obj::ctor(0, [kernel.clone(), kernel], 0));
+    for field in [1, 2] {
+        copy.set(field, Obj::scalar(0));
+    }
+    let map = super::async_consts::template_async_consts_map(copy.borrow().field(3));
+    copy.set(3, map);
+    State::from(copy)
 }
 
 /// Kernel environment `kenv` (borrowed) as context `id` has it at constants epoch `epoch`.
-fn frozen_kernel<C: Core>(rt: &mut Rt<H<C>>, id: usize, kenv: O, epoch: usize) -> O {
+fn frozen_kernel<C: Core>(rt: &mut Rt<H<C>>, id: usize, kenv: Ref<'_>, epoch: usize) -> Obj {
     assert!(epoch <= EPOCH_MASK && id < 1 << 31);
-    unsafe {
-        let kcopy = copy_ctor(kenv);
-        dec(ctor_get(kcopy, 0));
-        ctor_set(kcopy, 0, constants_object(&rt.host.exts, id << SCOPE_BITS | epoch, &rt.host.exts.realizations.context(id).view.added_at));
-        dec(ctor_get(kcopy, 2));
-        ctor_set(kcopy, 2, rt.host.exts.realizations.modules(id));
-        dec(ctor_get(kcopy, 3));
-        ctor_set(kcopy, 3, rt.host.exts.version_object(FROZEN | id));
-        dec(ctor_get(kcopy, 4));
-        ctor_set(kcopy, 4, alloc_external(K_IR_EXTS, id));
-        kcopy
-    }
+    let mut kcopy = kenv.copy_ctor();
+    kcopy.set(0, constants_object(&rt.host.exts, id << SCOPE_BITS | epoch, &rt.host.exts.realizations.context(id).view.added_at));
+    kcopy.set(2, rt.host.exts.realizations.modules(id));
+    kcopy.set(3, rt.host.exts.version_object(FROZEN | id));
+    kcopy.set(4, Obj::external_word(K_IR_EXTS, id));
+    kcopy
 }
 
-fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O, epoch: usize) -> O {
-    let kcopy = frozen_kernel(rt, id, unsafe { ctor_get(ctor_get(env, 0), 0) }, epoch);
-    let frozen = unsafe {
-        let exts = ctor_get(kcopy, 3);
-        inc(kcopy);
-        inc(kcopy);
-        let base = mk(0, &[kcopy, kcopy], 0);
-        let copy = copy_ctor(env);
-        dec(ctor_get(copy, 0)); ctor_set(copy, 0, base);
-        dec(ctor_get(copy, 1)); inc(exts); ctor_set(copy, 1, exts);
-        dec(ctor_get(copy, 2)); ctor_set(copy, 2, completed_task(kcopy, rt.tasks.owner_id()));
-        let map = super::async_consts::async_consts_map(&mut rt.host.exts, ctor_get(kcopy, 0), ctor_get(env, 3));
-        dec(ctor_get(copy, 3)); ctor_set(copy, 3, map);
-        copy
-    };
-    frozen
+fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: Ref<'_>, epoch: usize) -> Obj {
+    let kcopy = frozen_kernel(rt, id, env.field(0).field(0), epoch);
+    let exts = kcopy.borrow().field(3).to_owned();
+    let map = super::async_consts::async_consts_map(&mut rt.host.exts, kcopy.borrow().field(0), env.field(3));
+    let mut copy = env.copy_ctor();
+    copy.set(0, Obj::ctor(0, [kcopy.clone(), kcopy.clone()], 0));
+    copy.set(1, exts);
+    copy.set(2, Obj::completed_task(kcopy, rt.tasks.owner_id()));
+    copy.set(3, map);
+    copy
 }
 
 /// The ids of module `module`'s records logged after revision `since` that context `id`'s log held when it was frozen.
@@ -773,7 +747,7 @@ pub(super) fn with_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnc
 /// [`with_scope`] for a lookup in the environment `env` (borrowed): entering another context, the lookup starts from
 /// the extension states the context's earlier lookups built, and leaves those it builds for the next one, unless it
 /// logged records.
-pub(super) fn with_query_scope<C: Core, T>(rt: &mut Rt<H<C>>, env: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+pub(super) fn with_query_scope<C: Core, T>(rt: &mut Rt<H<C>>, env: Ref<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let id = scope(env);
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
     isolated_scope(rt, id, true, f)
@@ -855,23 +829,23 @@ pub(super) fn context_state<C: Core>(rt: &mut Rt<H<C>>, id: usize, index: usize,
     Ok(s)
 }
 
-pub(super) fn with_constants<C: Core, T>(rt: &mut Rt<H<C>>, consts: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+pub(super) fn with_constants<C: Core, T>(rt: &mut Rt<H<C>>, consts: Ref<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     with_scope(rt, constants_data(consts) >> SCOPE_BITS, f)
 }
 
-pub(super) fn with_environment<C: Core, T>(rt: &mut Rt<H<C>>, env: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+pub(super) fn with_environment<C: Core, T>(rt: &mut Rt<H<C>>, env: Ref<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     with_scope(rt, scope(env), f)
 }
 
 /// A write to a saved environment creates a new branch, leaving its declaration-time context intact.
 pub(super) fn with_core_environment<C: Core>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
     let env = unsafe { ctor_get(*cell_val(state), 0) };
-    let id = scope(env);
+    let id = scope(crate::elab::lean_meta::boundary::lent(env));
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
     isolated_scope(rt, id, false, |rt| {
         let result = f(rt)?;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
-        let branch = freeze(rt, env, false)?;
+        let branch = freeze(rt, crate::elab::lean_meta::boundary::lent(env), false)?;
         unsafe {
             let old = *cell_val(state);
             let copy = if is_exclusive(old) { old } else { copy_ctor(old) };
@@ -887,7 +861,7 @@ pub(super) fn with_core_environment<C: Core>(rt: &mut Rt<H<C>>, state: O, f: imp
 /// Lean code's `addDecl` on the value `env` (borrowed) of a saved environment (`Environment.importEnv?`, the
 /// environment after import, or a realization's): Lean's environments are values, so `add` adds to that
 /// environment's declaration-time context, and the environment it returns (`Except.ok`) is a branch of its own.
-pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: O, add: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
+pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, add: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
     let id = scope(env);
     if id == 0 || rt.host.exts.realizations.active == id { return add(rt); }
     let template = rt.host.exts.realizations.context(id).template.clone();
@@ -895,7 +869,7 @@ pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: O, add: impl FnOnce(
         let r = add(rt)? as O;
         if unsafe { tag(r) } != 1 { return Ok(r as u64); }
         let out = unsafe { ctor_get(r, 0) };
-        let branch = if unsafe { ctor_num_objs(out) } == 6 { freeze_kernel(rt, out, template)? } else { freeze(rt, out, false)? };
+        let branch = if unsafe { ctor_num_objs(out) } == 6 { freeze_kernel(rt, out, template)? } else { freeze(rt, crate::elab::lean_meta::boundary::lent(out), false)? };
         unsafe {
             let copy = if is_exclusive(r) { r } else { copy_ctor(r) };
             if copy != r { dec(r); }
@@ -912,30 +886,27 @@ fn context_lookup<C: Core>(rt: &mut Rt<H<C>>, map: O, name: O) -> R<O> {
     helper(rt, f, &[map, name])
 }
 
-pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: O) -> R<O> {
+pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: Ref<'_>) -> R<Obj> {
     let f = rt.host.fns.realization_helpers[1];
-    let map = helper(rt, f, &[bx(0)])?;
-    let env = unsafe { let copy = copy_ctor(env); dec(ctor_get(copy, 6)); ctor_set(copy, 6, map); copy };
-    let _initial = State(env);
+    let map = helper_obj(rt, f, [Obj::scalar(0)])?;
+    let env = replace_field(env, 6, map.clone());
     // Imported contexts are shared by every branch of this module's environment.
-    let context = if let Some(ctx) = rt.host.exts.realizations.imported.get(&module.0) { ctx.0 } else {
-        let saved = freeze(rt, env, true)?;
-        let opts = super::super::options::imported(rt)?;
-        inc(map);
-        let ref_ = unsafe { alloc_cell(REF, map, bx(0)) };
-        let ctx = mk(0, &[saved, opts, ref_], 0);
-        rt.host.exts.realizations.imported.insert(module.0, State(ctx));
+    let context = if let Some(ctx) = rt.host.exts.realizations.imported.get(&module.0) { ctx.clone() } else {
+        let saved = freeze(rt, env.borrow(), true)?;
+        let opts = State(super::super::options::imported(rt)?).into_obj();
+        let ref_ = State(unsafe { alloc_cell(REF, map.into_raw(), bx(0)) }).into_obj();
+        let ctx = State::from(Obj::ctor(0, [saved, opts, ref_], 0));
+        rt.host.exts.realizations.imported.insert(module.0, ctx.clone());
         ctx
     };
-    let copy = unsafe { let copy = copy_ctor(env); dec(ctor_get(copy, 5)); inc(context); ctor_set(copy, 5, some(context)); copy };
-    Ok(copy)
+    Ok(replace_field(env.borrow(), 5, some_obj(context.into_obj())))
 }
 
 lean_rt::prim! {
     /// `areRealizationsEnabledForConst (env : @&) (c : @&)`.
     pub(super) fn enabled[C: Core](rt: H<C>, env: Ref, name: Ref) -> u8 {
         let (env, name) = (env.raw(), name.raw());
-        if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(1); }
+        if with_environment(rt, crate::elab::lean_meta::boundary::lent(env), |rt| lean_module_idx(rt, name))?.is_some() { return Ok(1); }
         let out = context_lookup(rt, unsafe { ctor_get(env, 6) }, name)?;
         let enabled = !is_scalar(out);
         dec(out);
@@ -950,13 +921,13 @@ lean_rt::prim! {
         // Lean checks the declaration and async branch, and constructs the context and its map reference.
         let f = rt.host.fns.realization_helpers[2];
         let result = rt.call_ir(f, &[env_arg.clone().into_raw() as u64, opts.into_raw() as u64, name_arg.clone().into_raw() as u64, bx(0) as u64])? as O;
-        enable_after(rt, env, name, result).map(|r| unsafe { Obj::from_raw(r) })
+        enable_after(rt, crate::elab::lean_meta::boundary::lent(env), name, result).map(|r| unsafe { Obj::from_raw(r) })
     }
 }
 
 /// The rest of `enable`: the declaration-time context of the realizations `result` (owned) enabled for `name` in
 /// `env` (both borrowed).
-fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, result: O) -> R<O> {
+fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O, result: O) -> R<O> {
     let (before, after) = unsafe { (ctor_get(env, 6), ctor_get(result, 6)) };
     if before == after { return Ok(result); }
     let out = context_lookup(rt, after, name)?;
@@ -1000,9 +971,11 @@ pub(super) fn context_const2modidx<C: Core>(rt: &mut Rt<H<C>>, id: usize) -> R<O
 }
 
 /// The context of module handle `map` (borrowed, `K_MODULES`): its root's, or 0 for the build module's own.
-pub(super) fn modules_scope(map: O) -> usize {
-    let data = unsafe { external_data(map) };
-    if data == 0 { 0 } else { unsafe { (*(data as *const Root)).id } }
+pub(super) fn modules_scope(map: Ref<'_>) -> usize {
+    match map.external_word() {
+        Some((_, 0)) => 0,
+        _ => map.external::<Root>().expect("a module handle").get().id,
+    }
 }
 
 /// Whether `enableRealizationsForConst` made a realization context for the module's constant `name` (borrowed).
@@ -1014,7 +987,7 @@ fn declared_realizes<C: Core>(rt: &mut Rt<H<C>>, name: O) -> bool {
 /// `env` (borrowed) with the realization context `enableRealizationsForConst` made for the module's constant `name`
 /// (borrowed) when `env`'s context map lacks it (owned), else none: the declaration's frozen environment and options,
 /// and its memo, which every later `realizeValue` for `name` shares.
-fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
+fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: O) -> R<Option<O>> {
     if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(None); }
     let map = unsafe { ctor_get(env, 6) };
     let out = context_lookup(rt, map, name)?;
@@ -1049,7 +1022,7 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut args = a.to_vec();
     args[key_index] = key.borrow().raw() as u64;
     args[action_index] = closure as u64;
-    let declared = with_declared_context(rt, env, a[a.len() - 4] as O)?;
+    let declared = with_declared_context(rt, crate::elab::lean_meta::boundary::lent(env), a[a.len() - 4] as O)?;
     if let Some(env) = declared { args[a.len() - 5] = env as u64; }
     // Lean selects the declaration-time context, owns the promise map, and resets the heartbeat count.
     let result = rt.fallback(&args);
@@ -1061,12 +1034,13 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 lean_rt::prim! {
     /// `Leap.realizeValueIsolated (action) (env) (opts) (world)`.
     pub(super) fn isolated[C: Core](rt: H<C>, action: Obj, env: Obj, opts: Obj, _w: Erased) -> Obj {
-        super::super::owned(isolated_in(rt, action.borrow().raw(), env.borrow().raw(), opts.borrow().raw()))
+        super::super::owned(isolated_in(rt, action.borrow().raw(), env.borrow(), opts.borrow().raw()))
     }
 }
 
 /// `realizeValueIsolated` of `action`, `env` and `opts` (borrowed).
-fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: O, opts: O) -> R<u64> {
+fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: Ref<'_>, opts: O) -> R<u64> {
+    let env = env.raw();
     let id = scope(env);
     if id == 0 { return trap("a realization needs a declaration-time environment"); }
     // The cache retains the result, not the action. Copy captured local handles only on a miss, while
@@ -1131,7 +1105,7 @@ mod tests {
         let collection = mk_string("collection Lean code made");
         let async_consts = mk(0, &[collection, bx(0)], 0);
         let env = State(mk(0, &[base, retained(), task, async_consts, bx(6), bx(7), bx(8)], 0));
-        let template = environment_template(env.0);
+        let template = environment_template(env.ref_handle());
         drop(env);
         assert_eq!(unsafe { ref_count(state.0) }, 1, "the template must not retain overwritten native state");
         unsafe {
@@ -1286,14 +1260,14 @@ mod tests {
             let cached_index = usize::MAX >> 2;
             let cached = mk_string("captured extension state");
             rt.host.exts.base.insert(cached_index, State(cached));
-            let frozen = freeze(rt, env, false).unwrap();
+            let frozen = freeze(rt, crate::elab::lean_meta::boundary::lent(env), false).unwrap();
             let ext = mk(0, &[bx(cached_index)], 0);
             let invocation = rt.host.exts.realizations.next_invocation;
-            let version = exts_version(env_exts(frozen).unwrap()).unwrap();
+            let version = exts_version(env_exts(crate::elab::lean_meta::boundary::lent(frozen)).unwrap()).unwrap();
             assert_eq!(super::super::state(rt, ext, version).unwrap().0, cached);
-            assert_eq!(built_state(rt, ext, frozen).unwrap().unwrap().0, cached);
+            assert_eq!(built_state(rt, ext, crate::elab::lean_meta::boundary::lent(frozen)).unwrap().unwrap().0, cached);
             {
-                let context = rt.host.exts.realizations.context(scope(frozen));
+                let context = rt.host.exts.realizations.context(scope(crate::elab::lean_meta::boundary::lent(frozen)));
                 assert!(context.view.base.ptr_eq(&rt.host.exts.base));
                 install_state(rt, cached_index, State(mk_string("later state")), "test").unwrap();
                 assert!(!context.view.base.ptr_eq(&rt.host.exts.base));
@@ -1302,22 +1276,22 @@ mod tests {
             assert_eq!(rt.host.exts.realizations.next_invocation, invocation);
             dec(ext);
             let auxiliary = lean_name(&mut rt.host, auxiliary);
-            let constant = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
+            let constant = lookup_constant(rt, crate::elab::lean_meta::boundary::lent(frozen), auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(constant.0) }, 0);
             // Ours and the frozen context's kept answer, which a second lookup returns.
             assert_eq!(unsafe { ref_count(constant.0) }, 2);
-            let again = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
+            let again = lookup_constant(rt, crate::elab::lean_meta::boundary::lent(frozen), auxiliary).unwrap().unwrap();
             assert_eq!(again.0, constant.0);
             drop(again);
             let map = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
-            let from_map = constants_find(rt, map, auxiliary).unwrap().unwrap();
+            let from_map = constants_find(rt, crate::elab::lean_meta::boundary::lent(map), auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(from_map.0) }, 0);
             assert_eq!(unsafe { ref_count(from_map.0) }, 1);
             drop(constant);
             drop(from_map);
             let temporary = mk_string("isolated constant cache");
             inc(temporary);
-            with_scope(rt, scope(frozen), |rt| {
+            with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
                 assert!(rt.host.exts.consts.insert(u32::MAX, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, temporary)).is_none());
                 Ok(())
             }).unwrap();
@@ -1327,7 +1301,7 @@ mod tests {
             let descriptor = mk_string("isolated extension descriptor");
             inc(state);
             inc(descriptor);
-            let retained = with_scope(rt, scope(frozen), |rt| {
+            let retained = with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
                 assert!(rt.host.exts.base.insert(usize::MAX, State(state)).is_none());
                 assert!(rt.host.exts.applied.insert(usize::MAX, (descriptor, 0)).is_none());
                 Ok(State::retain(state))
@@ -1342,9 +1316,9 @@ mod tests {
             inc(borrowed);
             let index = usize::MAX >> 1;
             let ext = mk(0, &[bx(index)], 0);
-            let retained = with_scope(rt, scope(frozen), |rt| {
+            let retained = with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
                 assert!(rt.host.exts.base.insert(index, State(borrowed)).is_none());
-                Ok(built_state(rt, ext, frozen)?.unwrap())
+                Ok(built_state(rt, ext, crate::elab::lean_meta::boundary::lent(frozen))?.unwrap())
             }).unwrap();
             assert_eq!(unsafe { ref_count(borrowed) }, 2);
             drop(retained);
@@ -1353,14 +1327,14 @@ mod tests {
             dec(ext);
             let discarded = mk_string("failed realization extension state");
             inc(discarded);
-            let result: R<()> = with_scope(rt, scope(frozen), |rt| {
+            let result: R<()> = with_scope(rt, scope(crate::elab::lean_meta::boundary::lent(frozen)), |rt| {
                 assert!(rt.host.exts.base.insert(usize::MAX, State(discarded)).is_none());
                 trap("realization fixture failure")
             });
             assert!(result.is_err());
             assert_eq!(unsafe { ref_count(discarded) }, 1);
             dec(discarded);
-            let id = scope(frozen);
+            let id = scope(crate::elab::lean_meta::boundary::lent(frozen));
             let branch = rt.host.exts.push_version(Default::default(), id);
             let constants = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
             inc(constants);
@@ -1380,13 +1354,13 @@ mod tests {
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_none());
             rt.host.exts.realizations.forget_imported();
             rt.host.exts.forget_terms();
-            let held = State(freeze(rt, env, false).unwrap());
-            let held_id = scope(held.0);
+            let held = State(freeze(rt, crate::elab::lean_meta::boundary::lent(env), false).unwrap());
+            let held_id = scope(held.ref_handle());
             let held_context = rt.host.exts.realizations.context(held_id);
             let slots = rt.host.exts.realizations.contexts.len();
             for _ in 0..8 {
-                let temporary = State(freeze(rt, env, false).unwrap());
-                let temporary_id = scope(temporary.0);
+                let temporary = State(freeze(rt, crate::elab::lean_meta::boundary::lent(env), false).unwrap());
+                let temporary_id = scope(temporary.ref_handle());
                 assert_ne!(temporary_id, held_id);
                 let context = rt.host.exts.realizations.context(temporary_id);
                 drop(temporary);
@@ -1408,10 +1382,10 @@ mod tests {
             dec(cell);
             let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.asyncExtensions")).unwrap();
             let branch = rt.call_borrowing(f, &[env as u64, bx(0) as u64]).unwrap() as O;
-            let completed = completed_environment(rt, env, branch).unwrap();
+            let completed = State::from(completed_environment(rt, crate::elab::lean_meta::boundary::lent(env), crate::elab::lean_meta::boundary::lent(branch)).unwrap());
             let indices = changed_plain_extensions(rt, env, completed.0).unwrap();
             assert_eq!(indices.len(), 2);
-            carry(rt, completed.0, &indices).unwrap();
+            carry(rt, completed.ref_handle(), &indices).unwrap();
             let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.checkAsyncExtensions")).unwrap();
             let out = rt.call_borrowing(f, &[env as u64, bx(0) as u64]).unwrap();
             dec(est_value(rt, out as O, "completed command extensions").unwrap());

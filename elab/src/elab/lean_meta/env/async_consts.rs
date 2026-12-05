@@ -55,10 +55,11 @@ pub(super) struct EntryKey {
 
 /// `asyncConstsMap` (a `VisibilityMap AsyncConsts`, owned) of an environment with constants `consts` (borrowed) whose
 /// collections were those of `previous` (borrowed), or none for a scalar.
-pub(super) fn async_consts_map(exts: &mut Exts, consts: O, previous: O) -> O {
+pub(super) fn async_consts_map(exts: &mut Exts, consts: Ref<'_>, previous: Ref<'_>) -> Obj {
+    let consts = consts.raw();
     let mut levels = [bx(0); 2];
     for (public, level) in levels.iter_mut().enumerate() {
-        let base = base_of(if is_scalar(previous) { previous } else { unsafe { ctor_get(previous, public) } });
+        let base = base_of(if previous.is_scalar() { previous.raw() } else { previous.field(public).raw() });
         if !base.is_null() { inc(base); }
         inc(consts);
         let view = View { consts, public: public == 1, base, materialized: std::cell::Cell::new((0, std::ptr::null_mut())),
@@ -67,7 +68,8 @@ pub(super) fn async_consts_map(exts: &mut Exts, consts: O, previous: O) -> O {
         exts.async_views.push(State::retain(o));
         *level = o;
     }
-    mk(0, &levels, 0)
+    let [private, public] = levels.map(|o| State(o).into_obj());
+    Obj::ctor(0, [private, public], 0)
 }
 
 /// The base a collection `level` (borrowed) of an environment's `asyncConstsMap` gives the collections that follow it
@@ -81,18 +83,18 @@ fn base_of(level: O) -> O {
 }
 
 /// `asyncConstsMap` (borrowed) as an environment template keeps it, without the constants objects of its views.
-pub(super) fn template_async_consts_map(map: O) -> O {
-    let levels: Vec<O> = (0..2).map(|i| {
-        let base = base_of(unsafe { ctor_get(map, i) });
-        if base.is_null() { bx(0) } else { inc(base); base }
-    }).collect();
-    mk(0, &levels, 0)
+pub(super) fn template_async_consts_map(map: Ref<'_>) -> Obj {
+    let [private, public] = [0, 1].map(|i| {
+        let base = base_of(map.field(i).raw());
+        if base.is_null() { Obj::scalar(0) } else { State::retain(base).into_obj() }
+    });
+    Obj::ctor(0, [private, public], 0)
 }
 
 /// Whether the collection of `asyncConstsMap` environment `env` (borrowed) reads is one the engine makes, whose constants
 /// report no extension states (`AsyncConst.exts?`) and are not realized on another branch (`isRealized`).
 pub(super) fn reports_no_states(env: O) -> bool {
-    let level = unsafe { ctor_num_objs(env) == 8 }.then(|| unsafe { ctor_get(ctor_get(env, 3), usize::from(exporting(env))) });
+    let level = unsafe { ctor_num_objs(env) == 8 }.then(|| unsafe { ctor_get(ctor_get(env, 3), usize::from(exporting(crate::elab::lean_meta::boundary::lent(env)))) });
     level.and_then(view_of).is_some_and(|view| view.base.is_null())
 }
 
@@ -102,7 +104,7 @@ pub(in crate::elab::lean_meta) fn view_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i
     let constants = unsafe { &*(external_data(view.consts) as *const Constants) };
     let cell = if view.base.is_null() { &constants.async_consts[view.public as usize] } else { &view.materialized };
     // The native elaborator adds constants the constants object sees without a new epoch.
-    let made = super::realize::with_constants(rt, view.consts, |rt| {
+    let made = super::realize::with_constants(rt, crate::elab::lean_meta::boundary::lent(view.consts), |rt| {
         let revision = rt.elab().m.env().revision();
         let (made_at, value) = cell.get();
         if !value.is_null() && made_at == revision { return Ok(None); }
@@ -169,9 +171,9 @@ fn key<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> (Name, Option<usize>) {
 
 /// The constant `n` (borrowed) as an environment with constants `consts` at the given level sees it.
 fn async_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool) -> Option<O> {
-    if kernel_only_binding(rt, consts, n) { return None; }
-    if let Some(value) = retired_constant(rt, consts, n, public) { return value; }
-    if rt.host.exts.hidden_at(consts, n) { return None; }
+    if kernel_only_binding(rt, crate::elab::lean_meta::boundary::lent(consts), n) { return None; }
+    if let Some(value) = retired_constant(rt, crate::elab::lean_meta::boundary::lent(consts), n, public) { return value; }
+    if rt.host.exts.hidden_at(crate::elab::lean_meta::boundary::lent(consts), n) { return None; }
     if !public { return constant_info(&mut rt.host, n); }
     if rt.elab().private_realizations.contains(&n) { return None; }
     public_constant(&mut rt.host, n)

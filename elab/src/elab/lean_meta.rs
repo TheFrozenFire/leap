@@ -889,8 +889,8 @@ pub fn drop_records(module: &str) {
 fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O) -> Result<Vec<LeanRecord>, String> {
     let tr = |Trap(t)| format!("meta layer: {t}");
     let env0 = env0_root.0;
-    let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
-    let plain = env::changed_plain_extensions(rt, env0, env1).map_err(tr)?;
+    let changed = env::changed_extensions(rt, boundary::lent(env0), boundary::lent(env1)).map_err(tr)?;
+    let plain = env::changed_plain_extensions(rt, boundary::lent(env0), boundary::lent(env1)).map_err(tr)?;
     if changed.is_empty() && plain.is_empty() {
         return Ok(Vec::new());
     }
@@ -972,7 +972,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
     // So does a local simp attribute: its entries are the native elaborator's local ones of the current scope.
     overlay::take_up_local_simp(rt, env0, env1).map_err(tr)?;
     carried.extend(replayed.into_iter().map(|(_, idx)| idx));
-    env::carry(rt, env1, &carried).map_err(tr)?;
+    env::carry(rt, boundary::lent(env1), &carried).map_err(tr)?;
     Ok(lean_records(&out))
 }
 
@@ -1012,7 +1012,7 @@ pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::St
     // SAFETY: the taken extensions' names, which `changed` lists as `Name`s.
     let names: Obj<lean_rt::view::Array<lean_rt::views::Name>> = Obj::array_of(taken.iter().map(|(_, o, _)| unsafe { o.clone().into_obj().cast() }).collect::<Vec<_>>().into_iter());
     let since = rt.elab().command_records;
-    let (recent, held) = env::recent_entries(rt, since, env1)?;
+    let (recent, held) = env::recent_entries(rt, since, boundary::lent(env1))?;
     // SAFETY: `recent_entries` gives two arrays, owned.
     let (recent, held) = unsafe { (recent.into_obj().cast(), held.into_obj().cast()) };
     let out = lean_rt::calls::new_records(rt, env0_root.clone().into_obj(), env::State::retain(env1).into_obj(), names.borrow(), recent, held, lean_rt::typed::Erased)?;
@@ -1037,16 +1037,16 @@ fn lean_records(arr: &Obj<NewRecords>) -> Vec<LeanRecord> {
 pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref: O) -> lean_rt::interp::R<()> {
     if !file_build() || !rt.host.realizing.is_empty() { return Ok(()); }
     let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
-    if !env::engine_environment(env) { return Ok(()); }
+    if !env::engine_environment(boundary::lent(env)) { return Ok(()); }
     let module = rt.elab().module;
     let env0 = env::environment(rt, module)?;
     if env == env0.0 { return Ok(()); }
     let mut taken = Vec::new();
-    for c in env::changed_extensions(rt, env0.0, env)? {
+    for c in env::changed_extensions(rt, env0.ref_handle(), boundary::lent(env))? {
         if record_extension(rt, &c.0)? || KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str()) { taken.push(c); }
     }
     if taken.is_empty() { return Ok(()); }
-    let versions = env::synced_versions(rt, env)?;
+    let versions = env::synced_versions(rt, boundary::lent(env))?;
     let out = new_records(rt, &env0, env, &taken)?;
     if out.borrow().is_empty() { return Ok(()); }
     let layer = layers::enter(rt);
@@ -2073,7 +2073,7 @@ impl<C: Core> Meta<C> {
         if let Some(ext) = self.rt.host.macro_extension.as_ref().map(|ext| ext.0) {
             let rt = &mut self.rt;
             let module = rt.elab().module;
-            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, ext, e.0))
+            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, ext, e.ref_handle()))
                 .unwrap_or_else(|e| panic!("meta layer: macro attribute state: {e:?}"));
             if state.is_none() || state != rt.host.macro_state {
                 rt.host.core_macro_kinds.clear();
@@ -2201,7 +2201,7 @@ impl<C: Core> Meta<C> {
         // traps is discarded (the one it started from is kept), and the one a command leaves, with or without errors,
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
-            env::end_forwarded(rt, forwarded0, env);
+            env::end_forwarded(rt, forwarded0, boundary::lent(env));
             forget_unseen(rt, epoch0, env)?;
             // The local entries the scope stack holds now are the engine's: those its Lean frames' environments
             // brought in force for them are gone with the frames.
@@ -2257,7 +2257,7 @@ impl<C: Core> Meta<C> {
         let trees = info::lean_trees(trees);
         rt.elab().push_lean_info_trees(trees);
         drop(rt, env1)?;
-        let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
+        let completed = env::State::from(env::completed_environment(rt, boundary::lent(env0), boundary::lent(env1)).map_err(tr)?);
         let env1 = completed.0;
         crate::elab::hygiene::advance_next_scope(next as u64);
         take_up_environment(rt, &env0_root, env1).map(Some)
@@ -2712,7 +2712,7 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
 /// which `leave_caller` restores.
 pub(super) fn enter_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O) -> crate::meta::BranchState {
     let env = unsafe { ctor_get(*cell_val(state), 0) };
-    let hidden = if env::engine_environment(env) { env::hidden_constants(rt, env) } else { rt.host.exts.none_hidden() };
+    let hidden = if env::engine_environment(boundary::lent(env)) { env::hidden_constants(rt, boundary::lent(env)) } else { rt.host.exts.none_hidden() };
     rt.elab().m.replace_branch_view(hidden)
 }
 
@@ -2738,7 +2738,7 @@ pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
 pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let mut dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    let mut dropped = env::dropped_constants(rt, epoch0, boundary::lent(env)).map_err(|Trap(t)| t)?;
     // A realization lives in the context of the constant it was realized for (`realizeConst`'s `forConst`): those of
     // the constants that leave go with them, held or not, as Lean's environment drops them together.
     let left = rt.elab().realizations_leaving_with(&dropped.gone);
@@ -4337,7 +4337,7 @@ impl<C: Core> Elab<C> {
         if made.is_empty() { return; }
         let Some(mut meta) = Meta::enter(self) else { return };
         if let Some(state) = meta.rt.host.core_state.get() {
-            env::added_constants(&mut meta.rt, made, state);
+            env::added_constants(&mut meta.rt, made, boundary::lent_cell(state));
         }
     }
 
@@ -5639,7 +5639,7 @@ impl<C: Core> Elab<C> {
             return;
         }
         if let Some(state) = rt.host.core_state.get() {
-            env::added_constants(rt, &[n], state);
+            env::added_constants(rt, &[n], boundary::lent_cell(state));
         }
     }
 

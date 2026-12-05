@@ -272,9 +272,9 @@ pub(super) fn install_package<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: en
     let f = super::fun(rt, "Leap.installModulePackage");
     let setup = rt.host.file_setup.as_ref().expect("prepared file setup").1.0;
     let output = env::State(rt.call_borrowing(f, &[environment.0 as u64, setup as u64])? as O);
-    let changed = env::changed_extensions(rt, environment.0, output.0)?;
+    let changed = env::changed_extensions(rt, environment.ref_handle(), output.ref_handle())?;
     let indices: Vec<_> = changed.into_iter().map(|(_, _, index)| index).collect();
-    env::carry(rt, output.0, &indices)?;
+    env::carry(rt, output.ref_handle(), &indices)?;
     Ok(output)
 }
 
@@ -440,7 +440,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     // before the work, which takes its records in a layer of its own; the engine does not see its constants
     // (`enter_caller`).
     let env = super::boundary::state_env(csref);
-    let engine = env::engine_environment(env);
+    let engine = env::engine_environment(super::boundary::lent(env));
     if engine {
         super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         super::take_up_before_native(rt, state)?;
@@ -453,9 +453,9 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     // In the environment of the caller's Core state.
     let env = super::boundary::state_env(csref);
     if engine {
-        env::select_constants_epoch(rt, env);
+        env::select_constants_epoch(rt, super::boundary::lent(env));
     }
-    let exporting = rt.elab().replace_exporting(env::exporting(env));
+    let exporting = rt.elab().replace_exporting(env::exporting(super::boundary::lent(env)));
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
@@ -477,7 +477,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     let result = super::overlay::with(rt, env, |rt| if share_extensions { env::with_caller_extensions(rt, state, run) } else { run(rt) });
     super::leave_caller(rt, view);
     if engine {
-        env::adopt_frames_epoch(rt, state);
+        env::adopt_frames_epoch(rt, super::boundary::lent_cell(state));
     }
     if let Some(layer) = layer {
         super::layers::leave_into(rt, layer, state);

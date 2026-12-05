@@ -2529,6 +2529,210 @@ pub fn key_to_string<H: Host>(rt: &mut Rt<H>, field0: Obj<DiscrKey>) -> R<Obj<St
     rt.call_stub(419, (field0, ))
 }
 
+/// `Lean.Environment.ofKernelEnv : Lean.Kernel.Environment → Lean.Environment`
+#[inline(always)]
+pub fn environment_of_kernel_env<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Any>> {
+    rt.call_stub(420, (env, ))
+}
+
+/// `Lean.getRegularInitFnNameFor? : Lean.Environment → Lean.Name → Option Lean.Name`
+#[inline(always)]
+pub fn regular_init_fn_name_for<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, fn_: Obj<Name>) -> R<Obj<Opt<Name>>> {
+    rt.call_stub(421, (env, fn_, ))
+}
+
+/// `Lean.IR.declToString : Lean.IR.Decl → String`
+#[inline(always)]
+pub fn ir_decl_to_string<H: Host>(rt: &mut Rt<H>, d: Obj<IrDecl>) -> R<Obj<Str>> {
+    rt.call_stub(422, (d, ))
+}
+
+/// `Lean.IR.getSorryDep : Lean.Environment → Lean.Name → Option Lean.Name`
+#[inline(always)]
+pub fn ir_get_sorry_dep<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<Obj<Opt<Name>>> {
+    rt.call_stub(423, (env, decl_name, ))
+}
+
+/// `Lean.MessageData.hint : Lean.MessageData → Array Lean.Meta.Hint.Suggestion → optParam (Option Lean.Syntax) Option.none → optParam (Option String) Option.none → optParam Bool Bool.false → Lean.Core.CoreM Lean.MessageData`
+#[inline(always)]
+pub fn message_data_hint<H: Host>(rt: &mut Rt<H>, hint: Obj<MessageData>, suggestions: Ref<'_, Array<Any>>, ref_: Obj<Opt<Syntax>>, code_action_prefix: Obj<Opt<Str>>, force_list: bool, a: Ref<'_, CoreContext>, a6: Ref<'_, StRef<CoreState>>, field7: Erased) -> R<Obj<EstOut<Any, Any, MessageData>>> {
+    rt.call_stub(424, (hint, suggestions, ref_, code_action_prefix, force_list, a, a6, field7, ))
+}
+
+/// `Lean.mkIdent : Lean.Name → Lean.Syntax.Ident`
+#[inline(always)]
+pub fn mk_ident<H: Host>(rt: &mut Rt<H>, val: Obj<Name>) -> R<Obj<Syntax>> {
+    rt.call_stub(425, (val, ))
+}
+
+/// `Lean.ScopedEnvExtension.mkInitial : {α β σ : Type} → Lean.ScopedEnvExtension.Descr α β σ → IO (Lean.ScopedEnvExtension.StateStack α β σ)`
+#[inline(always)]
+pub fn scoped_env_extension_mk_initial<H: Host>(rt: &mut Rt<H>, field0: Erased, field1: Erased, field2: Erased, descr: Obj<Any>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(426, (field0, field1, field2, descr, field4, ))
+}
+
+/// `Lean.ScopedEnvExtension.ScopedEntries.insert : {β : Type} → Lean.ScopedEnvExtension.ScopedEntries β → Lean.Name → β → Lean.ScopedEnvExtension.ScopedEntries β`
+#[inline(always)]
+pub fn scoped_entries_insert<H: Host>(rt: &mut Rt<H>, field0: Erased, scoped_entries: Obj<SMap<Name, PersistentArray<Any>>>, ns: Obj<Name>, b: Obj<Any>) -> R<Obj<SMap<Name, PersistentArray<Any>>>> {
+    rt.call_stub(427, (field0, scoped_entries, ns, b, ))
+}
+
+/// `Leap.addCachedAuxLemma : Lean.Environment → Lean.Name → List Lean.Name → Lean.Expr → Bool → Bool → Lean.Environment`
+#[inline(always)]
+pub fn add_cached_aux_lemma<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Obj<Name>, level_params: Obj<List<Name>>, type_: Obj<Expr>, is_private: bool, defeq: bool) -> R<Obj<Any>> {
+    rt.call_stub(428, (env, name, level_params, type_, is_private, defeq, ))
+}
+
+/// `Leap.addDeclWarnIfUsesSorry : Lean.Declaration → Lean.Core.CoreM Unit`
+#[inline(always)]
+pub fn add_decl_warn_if_uses_sorry<H: Host>(rt: &mut Rt<H>, decl: Obj<Any>, a: Ref<'_, CoreContext>, a2: Ref<'_, StRef<CoreState>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(429, (decl, a, a2, field3, ))
+}
+
+/// `Leap.addDiagnosticMatcher : Lean.Environment → Lean.Name → Lean.Meta.Match.MatcherInfo → Lean.Environment`
+#[inline(always)]
+pub fn add_diagnostic_matcher<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Obj<Name>, info: Obj<MatcherInfo>) -> R<Obj<Any>> {
+    rt.call_stub(430, (env, name, info, ))
+}
+
+/// `Leap.canonIRClosures : Array Lean.IR.Decl → Array Lean.Name → Array Lean.IR.Decl`
+#[inline(always)]
+pub fn canon_ir_closures<H: Host>(rt: &mut Rt<H>, decls: Obj<Array<IrDecl>>, eligible: Ref<'_, Array<Name>>) -> R<Obj<Array<IrDecl>>> {
+    rt.call_stub(431, (decls, eligible, ))
+}
+
+/// `Leap.canonIRDecl : Lean.IR.Decl → Lean.IR.Decl`
+#[inline(always)]
+pub fn canon_ir_decl<H: Host>(rt: &mut Rt<H>, d: Obj<IrDecl>) -> R<Obj<IrDecl>> {
+    rt.call_stub(432, (d, ))
+}
+
+/// `Leap.exportedAxiomsEntries : Array (Prod Lean.Name (Array Lean.Name)) → Array (Prod Lean.Name (Array Lean.Name))`
+#[inline(always)]
+pub fn exported_axioms_entries<H: Host>(rt: &mut Rt<H>, es: Obj<Array<Prod<Name, Array<Name>>>>) -> R<Obj<Array<Prod<Name, Array<Name>>>>> {
+    rt.call_stub(433, (es, ))
+}
+
+/// `Leap.exportEntriesUnsafe : Lean.Environment → Lean.PersistentEnvExtension Lean.EnvExtensionEntry Lean.EnvExtensionEntry Lean.EnvExtensionState → Lean.OLeanEntries (Array Lean.EnvExtensionEntry)`
+#[inline(always)]
+pub fn export_entries_unsafe<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, ext: Obj<PersistentEnvExtension<Any, Any, Any>>) -> R<Obj<Any>> {
+    rt.call_stub(434, (env, ext, ))
+}
+
+/// `Leap.freshMetaContext : Unit → Lean.Meta.Context`
+#[inline(always)]
+pub fn fresh_meta_context<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>) -> R<Obj<MetaContext>> {
+    rt.call_stub(435, (field0, ))
+}
+
+/// `Leap.grindVisibleState : Lean.Environment → Lean.Name → Lean.EnvExtensionState → IO (Prod Bool Lean.EnvExtensionState)`
+#[inline(always)]
+pub fn grind_visible_state<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Ref<'_, Name>, value: Obj<Any>, field3: Erased) -> R<Obj<EstOut<Any, Any, Prod<Any, Any>>>> {
+    rt.call_stub(436, (env, name, value, field3, ))
+}
+
+/// `Leap.importedAxiomsUnsafe : Lean.Environment → Lean.PersistentEnvExtension Lean.EnvExtensionEntry Lean.EnvExtensionEntry Lean.EnvExtensionState → Lean.Name → Option (Array Lean.Name)`
+#[inline(always)]
+pub fn imported_axioms_unsafe<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, ext: Ref<'_, PersistentEnvExtension<Any, Any, Any>>, c: Obj<Name>) -> R<Obj<Opt<Array<Name>>>> {
+    rt.call_stub(437, (env, ext, c, ))
+}
+
+/// `Leap.importedConst2ModIdx : Array Lean.ModuleData → Array (Array Lean.Name) → Std.HashMap Lean.Name Lean.ModuleIdx`
+#[inline(always)]
+pub fn imported_const2_mod_idx<H: Host>(rt: &mut Rt<H>, module_data: Ref<'_, Array<ModuleData>>, extra: Ref<'_, Array<Array<Name>>>) -> R<Obj<HashMapRaw<Name, Any>>> {
+    rt.call_stub(438, (module_data, extra, ))
+}
+
+/// `Leap.importedConstantMap : Array Lean.ModuleData → Std.HashMap Lean.Name Lean.ConstantInfo`
+#[inline(always)]
+pub fn imported_constant_map<H: Host>(rt: &mut Rt<H>, module_data: Ref<'_, Array<ModuleData>>) -> R<Obj<HashMapRaw<Name, Any>>> {
+    rt.call_stub(439, (module_data, ))
+}
+
+/// `Leap.initsToRun : Lean.Environment → Lean.Options → Lean.EffectiveImport → Array Lean.Name → Array Bool`
+#[inline(always)]
+pub fn inits_to_run<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, opts: Ref<'_, Options>, mod_: Ref<'_, Any>, decls: Obj<Array<Name>>) -> R<Obj<Array<Any>>> {
+    rt.call_stub(440, (env, opts, mod_, decls, ))
+}
+
+/// `Leap.mainReturnsUInt32 : Lean.Environment → Bool`
+#[inline(always)]
+pub fn main_returns_uint32<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<bool> {
+    rt.call_stub(441, (env, ))
+}
+
+/// `Leap.markModInitsRun : Array Lean.Name → IO Unit`
+#[inline(always)]
+pub fn mark_mod_inits_run<H: Host>(rt: &mut Rt<H>, modules: Ref<'_, Array<Name>>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(442, (modules, field1, ))
+}
+
+/// `Leap.moduleDataOrder : Array Lean.Name → Bool → Array Lean.Name`
+#[inline(always)]
+pub fn module_data_order<H: Host>(rt: &mut Rt<H>, names: Obj<Array<Name>>, private: bool) -> R<Obj<Array<Name>>> {
+    rt.call_stub(443, (names, private, ))
+}
+
+/// `Leap.NativeMsg.toMessageData : Leap.NativeMsg → Lean.Meta.MetaM Lean.MessageData`
+#[inline(always)]
+pub fn native_msg_to_message_data<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, MessageData>>> {
+    rt.call_stub(444, (field0, a, a2, a3, a4, field5, ))
+}
+
+/// `Leap.publishCongrKinds : Lean.Environment → Lean.Name → Array String → IO Lean.Environment`
+#[inline(always)]
+pub fn publish_congr_kinds<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>, kinds: Obj<Array<Str>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(445, (env, n, kinds, field3, ))
+}
+
+/// `Leap.recordsExportUnsafe : Lean.Environment → Lean.PersistentEnvExtension Lean.EnvExtensionEntry Lean.EnvExtensionEntry Lean.EnvExtensionState → Array Lean.EnvExtensionEntry → IO (Lean.OLeanEntries (Array Lean.EnvExtensionEntry))`
+#[inline(always)]
+pub fn records_export_unsafe<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, ext: Obj<PersistentEnvExtension<Any, Any, Any>>, entries: Ref<'_, Array<Any>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(446, (env, ext, entries, field3, ))
+}
+
+/// `Leap.runMainModuleInits : Lean.Environment → Lean.Options → IO Unit`
+#[inline(always)]
+pub fn run_main_module_inits<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, opts: Ref<'_, Options>, field2: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(447, (env, opts, field2, ))
+}
+
+/// `Leap.sameLCNFEntries : Lean.Environment → Lean.Name → Array Lean.EnvExtensionEntry → Array Lean.EnvExtensionEntry → IO Bool`
+#[inline(always)]
+pub fn same_lcnf_entries<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, ext: Ref<'_, Name>, lhs: Ref<'_, Array<Any>>, rhs: Obj<Array<Any>>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(448, (env, ext, lhs, rhs, field4, ))
+}
+
+/// `Leap.scopeIRDecls : Nat → Array Lean.IR.Decl → Lean.Name → Prod (Array Lean.IR.Decl) Lean.Name`
+#[inline(always)]
+pub fn scope_ir_decls<H: Host>(rt: &mut Rt<H>, k: Obj<Nat>, decls: Obj<Array<IrDecl>>, n: Obj<Name>) -> R<Obj<Prod<Array<IrDecl>, Name>>> {
+    rt.call_stub(449, (k, decls, n, ))
+}
+
+/// `Leap.throwData : Leap.NativeMsg → Lean.Meta.MetaM Unit`
+#[inline(always)]
+pub fn throw_data<H: Host>(rt: &mut Rt<H>, m: Obj<Any>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(450, (m, a, a2, a3, a4, field5, ))
+}
+
+/// `_private.Lean.ImportingFlag.0.Lean.importingRef : IO.Ref Bool`
+#[inline(always)]
+pub fn importing_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+    rt.call_stub(451, ())
+}
+
+/// `_private.Lean.ImportingFlag.0.Lean.runInitializersRef : IO.Ref Bool`
+#[inline(always)]
+pub fn run_initializers_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+    rt.call_stub(452, ())
+}
+
+/// `Task.get : {α : Type u} → Task α → α`
+#[inline(always)]
+pub fn task_get<H: Host>(rt: &mut Rt<H>, field0: Erased, self_: Obj<Any>) -> R<Obj<Any>> {
+    rt.call_stub(453, (field0, self_, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2951,4 +3155,38 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.addLocalExtEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
     ("Leap.addLocalReducibilityEntry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Nat>>> as Param>::PASS }),
     ("Leap.keyToString", Sig { params: &[<Obj<DiscrKey> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
+    ("Lean.Environment.ofKernelEnv", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.getRegularInitFnNameFor?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Name>> as Param>::PASS }),
+    ("Lean.IR.declToString", Sig { params: &[<Obj<IrDecl> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
+    ("Lean.IR.getSorryDep", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Name>> as Param>::PASS }),
+    ("Lean.MessageData.hint", Sig { params: &[<Obj<MessageData> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Obj<Opt<Syntax>> as Param>::PASS, <Obj<Opt<Str>> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, MessageData>> as Param>::PASS }),
+    ("Lean.mkIdent", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Syntax> as Param>::PASS }),
+    ("Lean.ScopedEnvExtension.mkInitial", Sig { params: &[<Erased as Param>::PASS, <Erased as Param>::PASS, <Erased as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Lean.ScopedEnvExtension.ScopedEntries.insert", Sig { params: &[<Erased as Param>::PASS, <Obj<SMap<Name, PersistentArray<Any>>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<SMap<Name, PersistentArray<Any>>> as Param>::PASS }),
+    ("Leap.addCachedAuxLemma", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.addDeclWarnIfUsesSorry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.addDiagnosticMatcher", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<MatcherInfo> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.canonIRClosures", Sig { params: &[<Obj<Array<IrDecl>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<Array<IrDecl>> as Param>::PASS }),
+    ("Leap.canonIRDecl", Sig { params: &[<Obj<IrDecl> as Param>::PASS], result: <Obj<IrDecl> as Param>::PASS }),
+    ("Leap.exportedAxiomsEntries", Sig { params: &[<Obj<Array<Prod<Name, Array<Name>>>> as Param>::PASS], result: <Obj<Array<Prod<Name, Array<Name>>>> as Param>::PASS }),
+    ("Leap.exportEntriesUnsafe", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<PersistentEnvExtension<Any, Any, Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.freshMetaContext", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<MetaContext> as Param>::PASS }),
+    ("Leap.grindVisibleState", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Any>>> as Param>::PASS }),
+    ("Leap.importedAxiomsUnsafe", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, PersistentEnvExtension<Any, Any, Any>> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Array<Name>>> as Param>::PASS }),
+    ("Leap.importedConst2ModIdx", Sig { params: &[<Ref<'static, Array<ModuleData>> as Param>::PASS, <Ref<'static, Array<Array<Name>>> as Param>::PASS], result: <Obj<HashMapRaw<Name, Any>> as Param>::PASS }),
+    ("Leap.importedConstantMap", Sig { params: &[<Ref<'static, Array<ModuleData>> as Param>::PASS], result: <Obj<HashMapRaw<Name, Any>> as Param>::PASS }),
+    ("Leap.initsToRun", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Options> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.mainReturnsUInt32", Sig { params: &[<Obj<Any> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Leap.markModInitsRun", Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.moduleDataOrder", Sig { params: &[<Obj<Array<Name>> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
+    ("Leap.NativeMsg.toMessageData", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, MessageData>> as Param>::PASS }),
+    ("Leap.publishCongrKinds", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Str>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.recordsExportUnsafe", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<PersistentEnvExtension<Any, Any, Any>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.runMainModuleInits", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.sameLCNFEntries", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Name> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.scopeIRDecls", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Array<IrDecl>> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Prod<Array<IrDecl>, Name>> as Param>::PASS }),
+    ("Leap.throwData", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("_private.Lean.ImportingFlag.0.Lean.importingRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("_private.Lean.ImportingFlag.0.Lean.runInitializersRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("Task.get", Sig { params: &[<Erased as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
 ];

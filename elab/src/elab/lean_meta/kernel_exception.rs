@@ -447,7 +447,7 @@ mod tests {
             let environment = env::environment(rt, crate::name::Name::ANON).unwrap();
             for name in ["Leap.commandOptions", "Lean.Name.isAnonymous"] {
                 let name = env::State(lean_rt::images::mk_name(name));
-                let result = env::State(env::eval_const_at(rt, environment.0, name.0).unwrap() as O);
+                let result = env::State(env::eval_const_at(rt, environment.ref_handle(), name.0).unwrap() as O);
                 assert_eq!(unsafe { tag(result.0) }, 1);
                 let closure = unsafe { ctor_get(result.0, 0) };
                 inc(closure);

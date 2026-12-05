@@ -24,7 +24,7 @@ pub(super) struct Entered {
 /// Select the record layers of the Lean caller's Core state.
 pub(super) fn prepare_caller<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<bool> {
     let env = unsafe { ctor_get(*cell_val(state), 0) };
-    if !env::engine_environment(env) {
+    if !env::engine_environment(super::boundary::lent(env)) {
         return Ok(false);
     }
     select_environment(rt, env, Selection::Caller(state)).map_err(Trap)?;
@@ -65,7 +65,7 @@ pub(super) enum Selection {
 
 /// Select the record layers in the scope of `env` (borrowed) using its constants epoch.
 pub(super) fn select_environment<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: Selection) -> Result<(), String> {
-    let layers = env::select_record_layers(rt, env, scope);
+    let layers = env::select_record_layers(rt, super::boundary::lent(env), scope);
     if layers.is_empty() {
         return Ok(());
     }

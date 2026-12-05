@@ -18,7 +18,7 @@ fn get_fun_induct_in<C: Core>(
 ) -> R<Obj<IoResult<Opt<lean::Name>>>> {
     let native_name = native_name_ref(&mut rt.host, name.borrow());
     let state = csref.get_owned();
-    let hidden = env::hidden(rt, state.borrow().env().raw(), native_name);
+    let hidden = env::hidden(rt, state.borrow().env(), native_name);
     drop(state);
     if hidden {
         return Ok(Obj::<IoResult<Opt<lean::Name>>>::ok(Obj::none()));
@@ -59,8 +59,8 @@ fn get_fun_induct_in<C: Core>(
         let replays: Vec<_> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
         (principle, added, replays, result.is_ok() && e.m.find(principle).is_some())
     })?;
-    env::added_constants(rt, &added, csref.raw());
-    env::replayed_constants(rt, &replays, csref.raw());
+    env::added_constants(rt, &added, csref);
+    env::replayed_constants(rt, &replays, csref);
     let result = if success { Obj::some(lean_name_owned(&mut rt.host, principle)) } else { Obj::none() };
     Ok(Obj::<IoResult<Opt<lean::Name>>>::ok(result))
 }
