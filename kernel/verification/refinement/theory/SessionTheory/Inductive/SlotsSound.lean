@@ -109,6 +109,11 @@ theorem slotInterp_var_last {n : Nat} :
   congr 1
 
 open Classical in
+theorem forall_mem_union {P : Slot ι ℓ → Prop} {S₁ S₂ : Finset (Slot ι ℓ)} (h₁ : ∀ x ∈ S₁, P x)
+    (h₂ : ∀ x ∈ S₂, P x) : ∀ x ∈ S₁ ∪ S₂, P x :=
+  fun x hx => (Finset.mem_union.mp hx).elim (h₁ x) (h₂ x)
+
+open Classical in
 /-- **L1 (`slots_sound`).** -/
 theorem slots_sound {E₀ : Env ζ₀} (hE₀ : EnvWF E₀) {I : Inductive ζ₀ ι}
     {K : HeadRuleSet (ζ₀.snoc (.inductive ι))}
@@ -135,6 +140,98 @@ theorem slots_sound {E₀ : Env ζ₀} (hE₀ : EnvWF E₀) {I : Inductive ζ₀
     refine ⟨∅, by simp, fun Ω sl _ _ => ?_⟩
     simp only [slotInterp, Level.inst_id]
     exact .sortDF
+  | appDF _ _ _ _ _ iht iht' ihf iha ihr =>
+    obtain ⟨S₁, hP₁, h₁⟩ := iht
+    obtain ⟨S₂, hP₂, h₂⟩ := iht'
+    obtain ⟨S₃, hP₃, h₃⟩ := ihf
+    obtain ⟨S₄, hP₄, h₄⟩ := iha
+    obtain ⟨S₅, hP₅, h₅⟩ := ihr
+    refine ⟨S₁ ∪ S₂ ∪ S₃ ∪ S₄ ∪ S₅, forall_mem_union (forall_mem_union (forall_mem_union
+      (forall_mem_union hP₁ hP₂) hP₃) hP₄) hP₅, fun Ω sl hΓ hsl => ?_⟩
+    have ht := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have ht' := h₂ Ω sl (hΓ.snoc ⟨_, ht⟩) fun x hx => hsl x (by simp [hx])
+    have hf := h₃ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have ha := h₄ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have hr := h₅ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    simp only [slotInterp_inst] at hr ⊢
+    exact .appDF ht ht' hf ha hr
+  | lamDF _ _ _ _ _ iht iht' iht₂' ihe ihe' =>
+    obtain ⟨S₁, hP₁, h₁⟩ := iht
+    obtain ⟨S₂, hP₂, h₂⟩ := iht'
+    obtain ⟨S₃, hP₃, h₃⟩ := iht₂'
+    obtain ⟨S₄, hP₄, h₄⟩ := ihe
+    obtain ⟨S₅, hP₅, h₅⟩ := ihe'
+    refine ⟨S₁ ∪ S₂ ∪ S₃ ∪ S₄ ∪ S₅, forall_mem_union (forall_mem_union (forall_mem_union
+      (forall_mem_union hP₁ hP₂) hP₃) hP₄) hP₅, fun Ω sl hΓ hsl => ?_⟩
+    have ht := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have hΓ₁ := hΓ.snoc ⟨_, ht.left⟩
+    have hΓ₂ := hΓ.snoc ⟨_, ht.right⟩
+    exact .lamDF ht (h₂ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx])) (h₃ Ω sl hΓ₂ fun x hx => hsl x (by simp [hx]))
+      (h₄ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx])) (h₅ Ω sl hΓ₂ fun x hx => hsl x (by simp [hx]))
+  | forallEDF _ _ _ iht ih₁ ih₂ =>
+    obtain ⟨S₁, hP₁, h₁⟩ := iht
+    obtain ⟨S₂, hP₂, h₂⟩ := ih₁
+    obtain ⟨S₃, hP₃, h₃⟩ := ih₂
+    refine ⟨S₁ ∪ S₂ ∪ S₃, forall_mem_union (forall_mem_union hP₁ hP₂) hP₃, fun Ω sl hΓ hsl => ?_⟩
+    have ht := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have hb₁ := h₂ Ω sl (hΓ.snoc ⟨_, ht.left⟩) fun x hx => hsl x (by simp [hx])
+    have hb₂ := h₃ Ω sl (hΓ.snoc ⟨_, ht.right⟩) fun x hx => hsl x (by simp [hx])
+    simp only [slotInterp, Level.inst_id] at ht hb₁ hb₂ ⊢
+    exact .forallEDF ht hb₁ hb₂
+  | defeqDF _ _ iht ihe =>
+    obtain ⟨S₁, hP₁, h₁⟩ := iht
+    obtain ⟨S₂, hP₂, h₂⟩ := ihe
+    refine ⟨S₁ ∪ S₂, forall_mem_union hP₁ hP₂, fun Ω sl hΓ hsl => ?_⟩
+    exact .defeqDF (h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])) (h₂ Ω sl hΓ fun x hx => hsl x (by simp [hx]))
+  | beta _ _ _ _ _ _ iht iht' ihe' ihe iht'e ihee =>
+    obtain ⟨S₁, hP₁, h₁⟩ := iht
+    obtain ⟨S₂, hP₂, h₂⟩ := iht'
+    obtain ⟨S₃, hP₃, h₃⟩ := ihe'
+    obtain ⟨S₄, hP₄, h₄⟩ := ihe
+    obtain ⟨S₅, hP₅, h₅⟩ := iht'e
+    obtain ⟨S₆, hP₆, h₆⟩ := ihee
+    refine ⟨S₁ ∪ S₂ ∪ S₃ ∪ S₄ ∪ S₅ ∪ S₆, forall_mem_union (forall_mem_union (forall_mem_union
+      (forall_mem_union (forall_mem_union hP₁ hP₂) hP₃) hP₄) hP₅) hP₆, fun Ω sl hΓ hsl => ?_⟩
+    have ht := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have hΓ₁ := hΓ.snoc ⟨_, ht⟩
+    have h5 := h₅ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have h6 := h₆ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    simp only [slotInterp_inst] at h5 h6 ⊢
+    exact .beta ht (h₂ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx])) (h₃ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx]))
+      (h₄ Ω sl hΓ fun x hx => hsl x (by simp [hx])) h5 h6
+  | zeta _ _ _ _ iht ihv ihr ihe =>
+    obtain ⟨S₁, hP₁, h₁⟩ := iht
+    obtain ⟨S₂, hP₂, h₂⟩ := ihv
+    obtain ⟨S₃, hP₃, h₃⟩ := ihr
+    obtain ⟨S₄, hP₄, h₄⟩ := ihe
+    refine ⟨S₁ ∪ S₂ ∪ S₃ ∪ S₄, forall_mem_union (forall_mem_union (forall_mem_union hP₁ hP₂) hP₃) hP₄,
+      fun Ω sl hΓ hsl => ?_⟩
+    have h4 := h₄ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    simp only [slotInterp_inst] at h4 ⊢
+    exact .zeta (h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])) (h₂ Ω sl hΓ fun x hx => hsl x (by simp [hx]))
+      (h₃ Ω sl hΓ fun x hx => hsl x (by simp [hx])) h4
+  | eta _ _ _ _ _ iht iht' ihtw ihew ihe =>
+    obtain ⟨S₁, hP₁, h₁⟩ := iht
+    obtain ⟨S₂, hP₂, h₂⟩ := iht'
+    obtain ⟨S₃, hP₃, h₃⟩ := ihtw
+    obtain ⟨S₄, hP₄, h₄⟩ := ihew
+    obtain ⟨S₅, hP₅, h₅⟩ := ihe
+    refine ⟨S₁ ∪ S₂ ∪ S₃ ∪ S₄ ∪ S₅, forall_mem_union (forall_mem_union (forall_mem_union
+      (forall_mem_union hP₁ hP₂) hP₃) hP₄) hP₅, fun Ω sl hΓ hsl => ?_⟩
+    have ht := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have hΓ₁ := hΓ.snoc ⟨_, ht⟩
+    have h3 := h₃ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx])
+    have h4 := h₄ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx])
+    simp only [slotInterp, Expr.wk, slotInterp_wkFrom] at h3 h4 ⊢
+    exact .eta ht (h₂ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx])) h3 h4 (h₅ Ω sl hΓ fun x hx => hsl x (by simp [hx]))
+  | proofIrrel _ _ _ ihp ih₁ ih₂ =>
+    obtain ⟨S₁, hP₁, h₁⟩ := ihp
+    obtain ⟨S₂, hP₂, h₂⟩ := ih₁
+    obtain ⟨S₃, hP₃, h₃⟩ := ih₂
+    refine ⟨S₁ ∪ S₂ ∪ S₃, forall_mem_union (forall_mem_union hP₁ hP₂) hP₃, fun Ω sl hΓ hsl => ?_⟩
+    have hp := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    simp only [slotInterp, Level.inst_id] at hp
+    exact .proofIrrel hp (h₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])) (h₃ Ω sl hΓ fun x hx => hsl x (by simp [hx]))
   | _ => sorry
 
 end Leap.SessionTheory
