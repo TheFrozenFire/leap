@@ -2,7 +2,6 @@ import Layered.Check.FlushBinds
 import Layered.Check.InputBuilders
 import Layered.Check.ParseSoundness
 import Layered.Check.InstallFrame
-import Layered.Check.InductiveEndToEnd
 import Layered.Check.CtorFieldsWF
 import Layered.Check.CtorWorld
 import Layered.Check.QuotientDeclareSound
