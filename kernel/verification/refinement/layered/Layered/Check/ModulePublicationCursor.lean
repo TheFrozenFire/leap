@@ -27,22 +27,25 @@ local macro "reject_publication " h:ident : tactic => `(tactic|
     | simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
     | split at $h:ident))
 
-private theorem partial_registration_cursor {block : BlockReader} {number : U32}
+private theorem partial_registration_outputs {block : BlockReader} {number : U32}
     {reader : Reader} {group partialGroup : Group} {size start index : Usize} :
     ∀ iter input result tail,
       block.read_block_loop0_loop0 iter number input reader group size start index partialGroup =
-        ok (result, tail) → tail = reader := by
+        ok (result, tail) → tail = reader ∧ result.env = input.env := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop0
   intro loop ih iter input result tail call
   dsimp only at call
   obtain ⟨⟨entry, remaining⟩, _, call⟩ := bind_eq_ok call
   cases entry with
-  | none => exact (congrArg Prod.snd (Result.ok_injective call)).symm
+  | none => cases Result.ok_injective call; exact ⟨rfl, rfl⟩
   | some member =>
     open_publication call
     obtain ⟨_, _, call⟩ := bind_eq_ok call
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
-    exact ih _ _ _ _ call
+    obtain ⟨next, registered, call⟩ := bind_eq_ok call
+    obtain ⟨sameReader, envEq⟩ := ih _ _ _ _ call
+    unfold parse.views.Input.register_artifact_declaration at registered
+    obtain ⟨_, _, registered⟩ := bind_eq_ok registered
+    exact ⟨sameReader, envEq.trans (congrArg parse.Input.env (Result.ok_injective registered)).symm⟩
 
 private abbrev InsertReturn :=
   (parse.Input × Reader) ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × Reader)
@@ -51,51 +54,151 @@ private def insertCursor : InsertReturn → Reader
   | .inl (_, tail) => tail
   | .inr (_, _, tail) => tail
 
-private theorem insert_registration_cursor {directory : Directory} {reader : Reader} {start : Usize} :
-    ∀ declarations input index result,
+private theorem insert_registration_outputs {directory : Directory} {reader : Reader} {start : Usize} :
+    ∀ declarations input index (result : InsertReturn),
       parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory declarations input reader start index =
-        ok result → insertCursor result = reader := by
+        ok result → insertCursor result = reader ∧
+        ∀ out tail, result ≠ .inr (.Ok (), out, tail) := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
   intro loop ih declarations input index result call
   dsimp only at call
   obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
   cases item with
-  | none => cases Result.ok_injective call; rfl
+  | none => cases Result.ok_injective call; exact ⟨rfl, by simp⟩
   | some row =>
     open_publication call
     obtain ⟨⟨status, env⟩, _, call⟩ := bind_eq_ok call
     cases status with
-    | Err _ => cases Result.ok_injective call; rfl
+    | Err _ =>
+      cases Result.ok_injective call
+      exact ⟨rfl, by simp⟩
     | Ok _ =>
       open_publication call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       exact ih _ _ _ _ call
 
+private abbrev PartialDefinitionMap :=
+  core.iter.adapters.map.Map (alloc.vec.into_iter.IntoIter env.Decl)
+    parse.artifact.decls.BlockReader.read_block.closure_1
+
+private abbrev partialDefinitionIterator :=
+  core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+    (core.iter.traits.iterator.IteratorVecIntoIter env.Decl)
+    parse.artifact.decls.BlockReader.read_block.closure_1.Insts.CoreOpsFunctionFnMutTupleDeclPairDeclU32
+
+/-- The selected value belongs to the decoded definition in this slot. -/
+def RecheckedDefinition (row : env.Decl) (checked : env.Decl × U32) : Prop :=
+  checked.1 = row ∧ ∃ hints, row.kind = .Definition checked.2 hints
+
+private theorem partial_definition_list :
+    ∀ (m : PartialDefinitionMap) (acc out : List (env.Decl × U32)),
+      alloc.vec.FromIteratorVec.iterToList partialDefinitionIterator m acc = ok out →
+      ∃ remaining, out = acc.reverse ++ remaining ∧
+        List.Forall₂ RecheckedDefinition m.iter.val remaining := by
+  partial_induct alloc.vec.FromIteratorVec.iterToList
+  intro loop ih m acc out call
+  dsimp only at call
+  obtain ⟨⟨item, next⟩, nextAt, call⟩ := bind_eq_ok call
+  simp only [core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next,
+    StdModel.mapIterator, StdModel.mapNext] at nextAt
+  obtain ⟨⟨source, remaining⟩, nativeNext, nextAt⟩ := bind_eq_ok nextAt
+  change alloc.vec.into_iter.IteratorIntoIter.next m.iter = ok (source, remaining) at nativeNext
+  unfold alloc.vec.into_iter.IteratorIntoIter.next at nativeNext
+  split at nativeNext
+  · rename_i empty
+    cases Result.ok_injective nativeNext
+    simp only [Aeneas.Std.uncurry_apply_pair] at nextAt
+    cases Result.ok_injective nextAt
+    simp only [Aeneas.Std.uncurry_apply_pair] at call
+    cases Result.ok_injective call
+    exact ⟨[], by simp, empty.symm ▸ .nil⟩
+  · rename_i row rest pending
+    cases Result.ok_injective nativeNext
+    open_publication nextAt
+    obtain ⟨⟨value, nextFn⟩, mapped, nextAt⟩ := bind_eq_ok nextAt
+    change parse.artifact.decls.BlockReader.read_block.closure_1.Insts.CoreOpsFunctionFnMutTupleDeclPairDeclU32.call_mut
+      m.f _ = _ at mapped
+    unfold parse.artifact.decls.BlockReader.read_block.closure_1.Insts.CoreOpsFunctionFnMutTupleDeclPairDeclU32.call_mut
+      at mapped
+    cases kind : row.kind <;> rw [kind] at mapped <;> dsimp only at mapped <;> try (solve | simp at mapped)
+    case Definition decodedValue hints =>
+      cases Result.ok_injective mapped
+      simp only [Aeneas.Std.uncurry_apply_pair] at nextAt
+      cases Result.ok_injective nextAt
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      obtain ⟨remaining, content, paired⟩ := ih _ _ _ call
+      have restPaired : List.Forall₂ RecheckedDefinition rest remaining := by
+        simpa only [alloc.vec.Vec.from_val] using paired
+      exact ⟨(row, decodedValue) :: remaining, by simpa [List.append_assoc] using content,
+        pending.symm ▸ .cons ⟨rfl, hints, kind⟩ restPaired⟩
+
+private theorem partial_definitions_in_order {declarations : alloc.vec.Vec env.Decl}
+    {m : PartialDefinitionMap} {defs : alloc.vec.Vec (env.Decl × U32)}
+    (sourceAt : m.iter = declarations)
+    (collected : core.iter.traits.iterator.Iterator.collect.default partialDefinitionIterator
+      (core.iter.traits.collect.FromIteratorVec (env.Decl × U32)) m = ok defs) :
+    List.Forall₂ RecheckedDefinition declarations.val defs.val := by
+  unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+    alloc.vec.FromIteratorVec.from_iter at collected
+  simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at collected
+  obtain ⟨list, elements, collected⟩ := bind_eq_ok collected
+  obtain ⟨remaining, rfl, paired⟩ := partial_definition_list m [] list elements
+  split at collected
+  · cases Result.ok_injective collected
+    rw [← sourceAt]
+    simpa only [alloc.vec.Vec.from_val] using paired
+  · simp at collected
+
+/-- The selected publication path, viewed at the actual checker and insertion calls. -/
+inductive BlockPublication (input output : parse.Input) (group : Group)
+    (declarations : alloc.vec.Vec env.Decl) (reader tail : Reader) (start : Usize) : Prop
+  | rechecked {defs : alloc.vec.Vec (env.Decl × U32)} {checked : parse.Input}
+      (partialGroup : group = .Partial)
+      (mask : parse.views.Input.has_partial_axioms input = ok true)
+      (operands : List.Forall₂ RecheckedDefinition declarations.val defs.val)
+      (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
+      (post : output.env = checked.env) : BlockPublication input output group declarations reader tail start
+  | inserted {directory : Directory} {checked : parse.Input} {count : Usize}
+      {reversed : alloc.vec.Vec env.Decl}
+      (order : reversed.val = declarations.val.reverse)
+      (publish : parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory reversed
+        { checked with count } reader start 0#usize = ok (.inl (output, tail))) :
+      BlockPublication input output group declarations reader tail start
+
 set_option maxHeartbeats 600000 in
 -- Invert the nested results for partial groups, inductives and singleton quotient checks.
-theorem block_publication_cursor {block : BlockReader} {number : U32}
+theorem block_publication_calls {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : Reader}
     (call : block.read_block_loop0 number input reader group size start declarations size =
-      ok (.Ok (), output, tail)) : tail = reader := by
+      ok (.Ok (), output, tail)) :
+    tail = reader ∧ BlockPublication input output group declarations reader tail start := by
   rw [parse.artifact.decls.BlockReader.read_block_loop0.eq_def] at call
   simp only [lt_irrefl, ↓reduceIte] at call
-  obtain ⟨isPartial, _, call⟩ := bind_eq_ok call
+  obtain ⟨isPartial, groupAt, call⟩ := bind_eq_ok call
   obtain ⟨checked, partialAt, call⟩ := bind_eq_ok call
   cases checked with
   | inr accepted =>
     cases Result.ok_injective call
     split at partialAt
-    · obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
+    · rename_i selected
+      obtain ⟨_, mask, partialAt⟩ := bind_eq_ok partialAt
       split at partialAt
-      · obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
+      · rename_i enabled
         obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
         obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
         obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
-        obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
-        obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
-        obtain ⟨⟨status, input'⟩, _, partialAt⟩ := bind_eq_ok partialAt
+        obtain ⟨native, started, partialAt⟩ := bind_eq_ok partialAt
+        obtain ⟨mapped, mappedAt, partialAt⟩ := bind_eq_ok partialAt
+        obtain ⟨definitions, collected, partialAt⟩ := bind_eq_ok partialAt
+        have nativeAt : native = declarations := (Result.ok_injective started).symm
+        have readAt : mapped.iter = declarations := by
+          have := Result.ok_injective mappedAt
+          cases this
+          exact nativeAt
+        have operands := partial_definitions_in_order readAt collected
+        obtain ⟨⟨status, input'⟩, checked, partialAt⟩ := bind_eq_ok partialAt
         cases status with
         | Err _ => cases Result.ok_injective partialAt
         | Ok _ =>
@@ -104,7 +207,13 @@ theorem block_publication_cursor {block : BlockReader} {number : U32}
           obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
           obtain ⟨⟨_, _⟩, lease, partialAt⟩ := bind_eq_ok partialAt
           cases Result.ok_injective partialAt
-          exact partial_registration_cursor _ _ _ _ lease
+          obtain ⟨sameReader, envEq⟩ := partial_registration_outputs _ _ _ _ lease
+          have selectedGroup : group = .Partial := by
+            simp only [selected] at groupAt
+            cases group <;>
+              simp [parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq,
+                parse.artifact.decls.Group.read_discriminant] at groupAt ⊢
+          exact ⟨sameReader, .rechecked selectedGroup (enabled ▸ mask) operands checked envEq⟩
       · cases Result.ok_injective partialAt
     · cases Result.ok_injective partialAt
   | inl proceed =>
@@ -160,14 +269,26 @@ theorem block_publication_cursor {block : BlockReader} {number : U32}
           | Ok _ =>
             open_publication call
             obtain ⟨installed, registered, call⟩ := bind_eq_ok call
-            have frame := insert_registration_cursor _ _ _ _ registered
+            obtain ⟨frame, rejects⟩ := insert_registration_outputs _ _ _ _ registered
             cases installed with
             | inl record =>
               rcases record with ⟨_, _⟩
               cases Result.ok_injective call
-              exact frame
+              have reversed :
+                  ((alloc.vec.Vec.deref_mut declarations).2
+                    (core.slice.Slice.reverse (alloc.vec.Vec.deref_mut declarations).1)).val =
+                    declarations.val.reverse := by
+                simp [alloc.vec.Vec.deref_mut, alloc.vec.Vec.val, core.slice.Slice.reverse,
+                  Slice.from_val]
+              exact ⟨frame, .inserted reversed registered⟩
             | inr record =>
-              cases Result.ok_injective call
-              exact frame
+              exact (rejects output tail (congrArg Sum.inr (Result.ok_injective call))).elim
+
+theorem block_publication_cursor {block : BlockReader} {number : U32}
+    {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
+    {reader tail : Reader}
+    (call : block.read_block_loop0 number input reader group size start declarations size =
+      ok (.Ok (), output, tail)) : tail = reader :=
+  (block_publication_calls call).1
 
 end Layered.Check.ModuleCodec
