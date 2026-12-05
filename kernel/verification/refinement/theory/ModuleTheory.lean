@@ -16,6 +16,7 @@ public import ModuleTheory.FieldTransport
 public import ModuleTheory.Glue
 public import ModuleTheory.GroupExtension
 public import ModuleTheory.HeadTransport
+public import ModuleTheory.HomeCoupling
 public import ModuleTheory.InductiveDenotes
 public import ModuleTheory.Invariant
 public import ModuleTheory.ItemPlacement
