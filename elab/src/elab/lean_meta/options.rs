@@ -588,13 +588,14 @@ mod tests {
                 assert_eq!(elab.m.recursion_depth().limit, Some(8));
                 assert_ne!(elab.m.opts().max_rec_depth, 8);
                 elab.m.inc_rec_depth()?;
-                assert!(elab.m.inc_rec_depth().is_err());
+                // The limit, a runtime exception, caught as `tryCatchRuntimeEx` would.
+                assert!(elab.m.inc_rec_depth().unwrap_err().catch_runtime().is_ok());
                 elab.m.dec_rec_depth();
                 Ok(())
             }).unwrap().unwrap();
             let exhausted = boundary::core_at_depth(ctx.borrow(), 8);
             let result = with_core(rt, exhausted.borrow(), core_ref, |elab| elab.m.inc_rec_depth()).unwrap();
-            assert!(result.is_err());
+            assert!(result.unwrap_err().catch_runtime().is_ok());
             assert_eq!(elab.m.recursion_depth().current, 0);
             assert_eq!(elab.m.recursion_depth().limit, None);
             rt.host.set_test_elab(std::ptr::null_mut());

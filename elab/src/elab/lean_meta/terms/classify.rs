@@ -522,9 +522,7 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    fn constructor_reduced[C: Core](rt: H<C>) for lean_rt::overrides::IsConstructorAppCoreOptRedArg => (e, cs, w) -> Io<Opt<lean::ConstructorVal>> {
-        // The `_redArg` variant's state reference, whose LCNF type is erased.
-        let cs = cs.downcast::<lean_rt::view::StRef<lean::CoreState>>().map_err(lean_rt::interp::Trap)?;
+    fn constructor_reduced[C: Core](rt: H<C>, e: Ref<lean::Expr>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Opt<lean::ConstructorVal>> {
         constructor_result(rt, e, cs)
     }
 }
@@ -598,7 +596,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig::<lean_rt::overrides::ConstructorAppPrimeOpt>(constructor_args_prime::<C>);
     rt.over_sig::<lean_rt::overrides::IsConstructorAppPrimeOpt>(constructor_info_prime::<C>);
     rt.over_sig::<lean_rt::overrides::IsConstructorAppCoreOpt>(constructor_core::<C>);
-    rt.over_sig::<lean_rt::overrides::IsConstructorAppCoreOptRedArg>(constructor_reduced::<C>);
+    rt.over_typed("Lean.Meta.isConstructorAppCore?._redArg", constructor_reduced::<C>());
     rt.over_sig::<lean_rt::overrides::MetaIsProp>(is_prop_entry::<C>);
     rt.over_sig::<lean_rt::overrides::MetaIsProof>(is_proof_entry::<C>);
     rt.over_sig::<lean_rt::overrides::MetaIsPropQuick>(prop_quick::<C>);
