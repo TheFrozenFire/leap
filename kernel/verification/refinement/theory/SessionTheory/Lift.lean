@@ -233,7 +233,7 @@ theorem ctx_split_map {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) {ℓ a b : Na
     cases Δ with
     | nil => omega
     | snoc Δ t =>
-      show Tele.split hab (k + 1) ((Ctx.map pre Δ).snoc (t.map pre)) = _
+      change Tele.split hab (k + 1) ((Ctx.map pre Δ).snoc (t.map pre)) = _
       simp only [Tele.split]
       rw [ih Δ]
       rfl

@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Generate typed host instructions and consuming equations from the stamped Lean image."""
+import csv
+import hashlib
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1] / "refinement"
+GEN = ROOT / "generated/Kernel"
+sys.path.insert(0, str(ROOT / "scripts"))
+from check_external_templates import parse_template_decls, split_binders_and_type
+
+
+# Monomorphic host operations. The receiver of a wait is selected by the
+# generated Dispatched field, including the complete worker outcome type.
+BOUNDARIES = {
+    "limits.Limits.declaring": "declaring",
+    "parse.claim_range": "claim",
+    "parse.transaction.next_checkpoint": "draw",
+    "parse.checkers.Handle.wait": "wait",
+    "parse.checkers.run": "run",
+    "parse.catch_worker": "catchWorker",
+}
+
+
+def check_inputs():
+    stamp = (ROOT / "inventory/m1-closure.stamp").read_text()
+    image = stamp.split("[generated_stamp]\n", 1)[1].split("\n\n", 1)[0]
+    if image.splitlines() != (GEN / "Generated.stamp").read_text().splitlines():
+        raise ValueError("call-site inventory belongs to a different kernel image")
+    for line in stamp.split("[sha256]\n", 1)[1].splitlines():
+        digest, name = line.split("  ", 1)
+        if hashlib.sha256((ROOT / name).read_bytes()).hexdigest() != digest:
+            raise ValueError(f"input differs from the elaborated inventory: {name}")
+
+
+def declarations():
+    # Aeneas separates declarations by top-level documentation comments. Keep
+    # the complete declaring body, including nested branches and line breaks.
+    text = (GEN / "Funs.lean").read_text()
+    result = {}
+    for block in re.split(r"^/-- ", text, flags=re.M)[1:]:
+        found = re.search(r"^def\s+([^\s:(]+)", block, re.M)
+        if found:
+            result[found[1]] = block[found.start():].strip()
+    return result
+
+
+def instructions(bodies):
+    with (ROOT / "inventory/m1-callsites.tsv").open() as f:
+        edges = {(r["target"], r["caller"]) for r in csv.DictReader(f, delimiter="\t")}
+    sites = []
+    for target, label in BOUNDARIES.items():
+        seen = set()
+        for caller, body in bodies.items():
+            uses = list(re.finditer(r"(?<![.\w])" + re.escape(target) + r"(?![.\w])", body))
+            if not uses:
+                continue
+            # The compiler tables name mutually recursive groups and their
+            # generated proofs; the source body identifies the instruction.
+            identity = "Kernel." + caller
+            for key in (identity, identity + ".mutual"):
+                if (target, key) in edges:
+                    seen.add(key)
+            for i, use in enumerate(uses):
+                parts = caller.split(".")
+                tag = label + "_" + "_".join(parts)
+                if len(uses) > 1:
+                    tag += "_" + str(i)
+                sites.append((tag, target, caller))
+        expected = {c for t, c in edges if t == target and "._proof_" not in c}
+        if seen != expected:
+            raise ValueError(f"unmatched compiler edge for {target}: {expected ^ seen}")
+    return sites
+
+
+def split_signature(sig):
+    parameters, ty = split_binders_and_type(sig)
+    if parameters:
+        raise ValueError(f"expected a monomorphic instruction: {sig}")
+    parts = ty.split(" → ")
+    if not parts[-1].startswith("Result "):
+        raise ValueError(f"instruction does not return Result: {sig}")
+    return parts[:-1], parts[-1].removeprefix("Result ")
+
+
+def concrete_arguments(bodies, callee):
+    """First dictionary argument at each concrete invocation of a generic caller."""
+    uses = []
+    for name, body in bodies.items():
+        # Restrict to the RHS; the declaration header also names the callee.
+        rhs = body.partition(":=")[2]
+        for m in re.finditer(re.escape(callee) + r"(?![.\w])\s+(\S+)", rhs):
+            inst = m[1]
+            if inst not in bodies:
+                raise ValueError(f"{name}: unresolved specialization of {callee}: {inst}")
+            if inst not in uses:
+                uses.append(inst)
+    if not uses:
+        raise ValueError(f"no concrete invocation of {callee}")
+    return uses
+
+
+def callback_instances(target, caller, body, bodies):
+    if target == "parse.checkers.run":
+        if caller != "parse.Input.dispatch_loop":
+            raise ValueError(f"unexpected run in {caller}")
+        return [("run", inst) for inst in concrete_arguments(bodies, "parse.Input.dispatch")]
+    if target == "parse.catch_worker":
+        m = re.search(r"parse\.catch_worker\s+(?:\(([\w.]+)\s+(\w+)\)|([\w.]+))", body)
+        if not m:
+            raise ValueError(f"{caller}: unrecognized catch dictionary")
+        if m[3] in bodies:
+            return [("catch", m[3])]
+        dictionary, parameter = m[1], m[2]
+        if dictionary not in bodies or parameter != "RangesInst":
+            raise ValueError(f"{caller}: unresolved catch dictionary {m[0]}")
+        return [("catch", f"({dictionary} {inst})") for inst in concrete_arguments(bodies, caller)]
+    return []
+
+
+def main():
+    check_inputs()
+    bodies = declarations()
+    sites = instructions(bodies)
+    signatures = dict(parse_template_decls(GEN / "FunsExternal_Template.lean")[0])
+    types = (GEN / "Types.lean").read_text()
+    handle = re.search(r"^structure parse.Dispatched where\s+handle : parse.checkers.Handle (.*?)\n  lease :", types, re.M | re.S)
+    if not handle:
+        raise ValueError("missing Dispatched.handle specialization")
+    outcome = " ".join(handle[1].split())
+    wait_binders, wait_type = split_binders_and_type(signatures["parse.checkers.Handle.wait"])
+    if wait_binders != "{T : Type _}":
+        raise ValueError("changed type parameters of Handle.wait")
+    signatures["parse.checkers.Handle.wait"] = ": " + re.sub(r"\bT\b", outcome, wait_type)
+
+    ctors, args, replies, calls = [], [], [], []
+    for tag, target, caller in sites:
+        callbacks = callback_instances(target, caller, bodies[caller], bodies)
+        if callbacks:
+            for index, (kind, inst) in enumerate(callbacks):
+                label = f"{tag}_{index}"
+                ctor = "runInstruction" if kind == "run" else "catchInstruction"
+                expr = f"({ctor} {inst})"
+                ctors.append("  | " + label)
+                args.append(f"  | .{label} => {expr}.Arg")
+                replies.append(f"  | .{label} => {expr}.Reply")
+                calls.append(f"  | .{label}, a => {expr}.call a")
+            continue
+        parameters, result = split_signature(signatures[target])
+        ctors.append("  | " + tag)
+        args.append(f"  | .{tag} => " + (" × ".join(parameters) or "Unit"))
+        replies.append(f"  | .{tag} => {result}")
+        names = [f"a{i}" for i in range(len(parameters))]
+        pattern = ("(" + ", ".join(names) + ")" if len(names) > 1 else names[0] if names else "()")
+        calls.append(f"  | .{tag}, {pattern} => " + " ".join([target, *names]))
+
+    print("""-- Generated by kernel/verification/aeneas/gen-host-graph.py.
+module
+
+public import Kernel
+public import LeapRefinement.Host.Recorded
+
+@[expose] public section
+noncomputable section
+open Aeneas Aeneas.Std Result Kernel
+namespace Leap.Host.Generated
+
+structure Instruction where
+  Arg : Type
+  Reply : Type
+  call : Arg → Result Reply
+
+abbrev runInstruction {F T : Type} (_ : core.ops.function.FnOnce F Unit (T × Bool)) :
+    Instruction :=
+  ⟨core.ops.function.FnOnce F Unit (T × Bool) × F,
+   core.result.Result (parse.checkers.Handle T) core.io.error.Error,
+   fun (inst, f) => parse.checkers.run inst f⟩
+
+abbrev catchInstruction {S O R F : Type} (_ : core.ops.function.FnOnce F (S × O) (R × O)) :
+    Instruction :=
+  ⟨core.ops.function.FnOnce F (S × O) (R × O) × S × O × F, core.result.Result R Unit × O,
+   fun (inst, s, o, f) => parse.catch_worker inst s o f⟩
+
+inductive Site where""")
+    print("\n".join(ctors))
+    for name, body in (("Arg", args), ("Reply", replies)):
+        print(f"\ndef {name} : Site → Type\n" + "\n".join(body))
+    print("\nabbrev signature : Signature := ⟨Site, Arg, Reply⟩")
+    print("\ndef sourceCall : (k : Site) → Arg k → Result (Reply k)\n" + "\n".join(calls))
+
+    # Use the generated let binder, projections and return expression verbatim.
+    caller = "parse.Shared.Insts.Leap_kernelParseRanges.next_range"
+    tag, = [tag for tag, target, c in sites if c == caller and target == "parse.claim_range"]
+    source = bodies[caller]
+    head, body = source.split(":= do\n", 1)
+    head = head.replace("def " + caller, "def nextRange").replace("Result (", "Equation (σ := signature) sourceCall (", 1)
+    use = r"parse\.claim_range (\w+\.\w+) (\w+\.\w+)"
+    body, count = re.subn(use, rf"Equation.read (σ := signature) .{tag} (\1, \2)", body)
+    if count != 1:
+        raise ValueError("expected a single queue claim in shared next_range")
+    print("\n" + head + ":= do\n" + body)
+    print(f"""
+theorem nextRange_factors (s : parse.Shared) :
+    Factors (σ := signature) sourceCall ({caller} s) (nextRange s).core :=
+  (nextRange s).factors
+
+""".rstrip())
+
+    checkpoint = "parse.transaction.Input.checkpoint"
+    tag, = [tag for tag, target, c in sites if c == checkpoint and target == "parse.transaction.next_checkpoint"]
+    head, body = bodies[checkpoint].split(":= do\n", 1)
+    deps = """(flush : ∀ i, Implementation (σ := signature) sourceCall (parse.Input.flush i))
+  (afterFlush : ∀ i owner, Implementation (σ := signature) sourceCall
+    (parse.transaction.Input.checkpoint_after_flush i owner))"""
+    head = head.replace("def " + checkpoint, "def checkpointEquation\n  " + deps)
+    head = head.replace("Result ((", "Equation (σ := signature) sourceCall ((", 1)
+    for pattern, replacement in (
+        (r"parse\.Input\.flush (\w+)", r"(flush \1).equation"),
+        (r"parse\.transaction\.next_checkpoint (\w+)", rf"Equation.read (σ := signature) .{tag} \1"),
+        (r"parse\.transaction\.Input\.checkpoint_after_flush (\w+) (\w+)", r"(afterFlush \1 \2).equation"),
+    ):
+        body, count = re.subn(pattern, replacement, body)
+        if count != 1:
+            raise ValueError(f"unmatched checkpoint instruction: {pattern}")
+    print("\n" + head + ":= do\n" + body)
+    print(f"""
+theorem checkpoint_factors
+    {deps} (i : parse.Input) :
+    Factors (σ := signature) sourceCall ({checkpoint} i) (checkpointEquation flush afterFlush i).core := by
+  have eq : (checkpointEquation flush afterFlush i).source = {checkpoint} i := by
+    change Std.bind (parse.Input.flush i) _ = Std.bind (parse.Input.flush i) _
+    congr 1
+    funext x
+    obtain ⟨r, j⟩ := x
+    cases r <;> rfl
+  exact eq ▸ (checkpointEquation flush afterFlush i).factors
+
+end Leap.Host.Generated""".rstrip())
+
+
+if __name__ == "__main__":
+    main()

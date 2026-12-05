@@ -87,12 +87,12 @@ theorem arm_axiom {fullInd : Bool} {D : TDiagram H} {h : Cut H} {q : RecordView 
     rw [newAxioms_single index hplaced hsafe] at ha
     simp only [List.mem_singleton] at ha
     subst ha
-    refine ⟨.here, hnd, A, by simp [W₁, occ, TWorld.snoc], ?_, rfl⟩
+    refine ⟨.here, hnd, A, by simp [TWorld.snoc], ?_, rfl⟩
     exact reads_chk_to_pub index W₀ h q.after (read_after index hwf.cells hTR)
   · intro nl' η
     cases η with
     | here =>
-      refine .inr ⟨⟨occ, h, row, q.after⟩, ?_, rfl, by simp [W₁, occ, TWorld.snoc]⟩
+      refine .inr ⟨⟨occ, h, row, q.after⟩, ?_, rfl, by simp [occ, TWorld.snoc]⟩
       rw [newAxioms_single index hplaced hsafe]
       exact List.mem_singleton.mpr rfl
     | there η₀ => exact .inl ⟨η₀, rfl⟩
@@ -235,7 +235,7 @@ theorem chk_support_uncoord {W₀ W₁ : TWorld} {h : Cut H} {q : RecordView H}
       have hat : atName (h.named index) sp = some r.occ :=
         (atName_named index (names_pred index hwf.names)).mpr ⟨r, hold, hrn, rfl⟩
       refine ⟨⟨?_, by rw [h₀]; rfl⟩, rc₀, h₀, hrc₁⟩
-      rw [if_pos hsp]
+      rw [ite_eq_left hsp]
       exact hat
     · subst hro
       rw [hnone r hnew] at hc
@@ -286,7 +286,7 @@ theorem arm_flagged {fullInd : Bool} {D : TDiagram H} {h : Cut H} {q : RecordVie
       simp [RecordView.newAxioms, hflag] at ha
     · intro nl η
       exact .inl ⟨η, rfl⟩
-  · refine cutSem_step index hwf hE₀ hE₀ hcat₀ hB hS₀ h0 ?_ (fun η d₁ hd => hreflect η d₁ hd)
+  · refine cutSem_step index hwf hE₀ hE₀ hcat₀ hB hS₀ ?_ (fun η d₁ hd => hreflect η d₁ hd)
       ?_ ?_ hS₀.quotOne ?_ ?_ hS₀.propProj
     · intro r hr hs
       rw [hsafe r hr] at hs; cases hs
