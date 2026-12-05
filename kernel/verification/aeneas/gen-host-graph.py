@@ -120,6 +120,21 @@ def callback_instances(target, caller, body, bodies):
     return []
 
 
+def pointwise_body(label, source, implementations, reads=()):
+    """Elaborate the implementation type and control flow from the source declaration."""
+    binders = [
+        f"    ({arg} : host_impl% signature sourceCall for {callee})"
+        for callee, arg in implementations
+    ]
+    rules = [f"{callee} := {arg}" for callee, arg in implementations] + list(reads)
+    print(f"\ndef {label}")
+    for binder in binders:
+        print(binder)
+    print(f"    : host_impl% signature sourceCall for {source} := by")
+    print(f"  intros; unfold {source}")
+    print("  derive_host_body [" + ",\n    ".join(rules) + "]")
+
+
 def main():
     check_inputs()
     bodies = declarations()
@@ -161,6 +176,7 @@ module
 
 public import Kernel
 public import LeapRefinement.Host.Recorded
+public meta import LeapRefinement.Host.Derive
 
 @[expose] public section
 noncomputable section
@@ -291,7 +307,38 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
     exact (Factors.takeReply (σ := signature) (call := sourceCall) .{tag} d.handle).bind
       (fun _ => ih tail (by simp [tail, alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]))
 
-end Leap.Host.Generated""".rstrip())
+""".rstrip())
+    install_tag, = [t for t, target, _ in sites if target == "limits.Limits.declaring"]
+    pointwise_body("installBody", "parse.Input.install", [], [
+        f"limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .{install_tag} ()"
+    ])
+    pointwise_body("settleBody", "parse.Input.settle_batch", [
+        ("parse.Input.settle_batch_loop", "loop"),
+        ("parse.Input.recheck", "recheck"),
+    ])
+    pointwise_body("finishBody", "parse.Input.finish", [("parse.Input.settle_batch", "settle")])
+    pointwise_body("submitBody", "parse.Input.submit", [
+        ("parse.Input.finish", "finish"),
+        ("parse.Input.submit_jobs", "jobs"),
+    ])
+    pointwise_body("flushCallbackBody",
+        "parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once",
+        [("parse.Input.finish", "finish")])
+    pointwise_body("flushContinuationBody", "core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure", [
+        ("parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once", "callback"),
+    ])
+    pointwise_body("flushBody", "parse.Input.flush", [
+        ("parse.Input.submit", "submit"),
+        ("core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure", "cont"),
+    ])
+    pointwise_body("joinAbandonedBody", "parse.Input.join_abandoned", [
+        ("parse.Input.join_abandoned_loop", "loop"),
+    ])
+    pointwise_body("dropBody", "parse.Input.Insts.CoreOpsDropDrop.drop", [("parse.Input.finish", "finish")], [
+        "parse.Input.Insts.CoreOpsDropDrop.drop_loop := fun iter => "
+        "(⟨dropWaitLoop iter, dropWaitLoop_factors iter⟩ : Implementation (σ := signature) sourceCall _)"
+    ])
+    print("\nend Leap.Host.Generated")
 
 
 if __name__ == "__main__":

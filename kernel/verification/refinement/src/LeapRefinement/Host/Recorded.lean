@@ -142,6 +142,16 @@ structure Implementation (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply
   core : Core σ α
   factors : Factors call original core
 
+def Implementation.lift (f : Result α) : Implementation call f :=
+  ⟨liftCore f, .liftCore f⟩
+
+noncomputable def Implementation.read (k : σ.Site) (a : σ.Arg k) : Implementation call (call k a) :=
+  ⟨takeReply k a, .takeReply k a⟩
+
+def Implementation.bind {f : Result α} {g : α → Result β} (fc : Implementation call f)
+    (gc : ∀ x, Implementation call (g x)) : Implementation call (f >>= g) :=
+  ⟨bindCore fc.core (fun x => (gc x).core), fc.factors.bind (fun x => (gc x).factors)⟩
+
 def Implementation.equation {original : Result α} (f : Implementation call original) :
     Equation call α := ⟨original, f.core, f.factors⟩
 

@@ -3,6 +3,7 @@ module
 
 public import Kernel
 public import LeapRefinement.Host.Recorded
+public meta import LeapRefinement.Host.Derive
 
 @[expose] public section
 noncomputable section
@@ -170,5 +171,65 @@ theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatch
     rw [hs, hc]
     exact (Factors.takeReply (σ := signature) (call := sourceCall) .wait_parse_Input_Insts_CoreOpsDropDrop_drop_loop d.handle).bind
       (fun _ => ih tail (by simp [tail, alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]))
+
+def installBody
+    : host_impl% signature sourceCall for parse.Input.install := by
+  intros; unfold parse.Input.install
+  derive_host_body [limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .declaring_parse_Input_install ()]
+
+def settleBody
+    (loop : host_impl% signature sourceCall for parse.Input.settle_batch_loop)
+    (recheck : host_impl% signature sourceCall for parse.Input.recheck)
+    : host_impl% signature sourceCall for parse.Input.settle_batch := by
+  intros; unfold parse.Input.settle_batch
+  derive_host_body [parse.Input.settle_batch_loop := loop,
+    parse.Input.recheck := recheck]
+
+def finishBody
+    (settle : host_impl% signature sourceCall for parse.Input.settle_batch)
+    : host_impl% signature sourceCall for parse.Input.finish := by
+  intros; unfold parse.Input.finish
+  derive_host_body [parse.Input.settle_batch := settle]
+
+def submitBody
+    (finish : host_impl% signature sourceCall for parse.Input.finish)
+    (jobs : host_impl% signature sourceCall for parse.Input.submit_jobs)
+    : host_impl% signature sourceCall for parse.Input.submit := by
+  intros; unfold parse.Input.submit
+  derive_host_body [parse.Input.finish := finish,
+    parse.Input.submit_jobs := jobs]
+
+def flushCallbackBody
+    (finish : host_impl% signature sourceCall for parse.Input.finish)
+    : host_impl% signature sourceCall for parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once := by
+  intros; unfold parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+  derive_host_body [parse.Input.finish := finish]
+
+def flushContinuationBody
+    (callback : host_impl% signature sourceCall for parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once)
+    : host_impl% signature sourceCall for core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure := by
+  intros; unfold core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure
+  derive_host_body [parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once := callback]
+
+def flushBody
+    (submit : host_impl% signature sourceCall for parse.Input.submit)
+    (cont : host_impl% signature sourceCall for core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure)
+    : host_impl% signature sourceCall for parse.Input.flush := by
+  intros; unfold parse.Input.flush
+  derive_host_body [parse.Input.submit := submit,
+    core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure := cont]
+
+def joinAbandonedBody
+    (loop : host_impl% signature sourceCall for parse.Input.join_abandoned_loop)
+    : host_impl% signature sourceCall for parse.Input.join_abandoned := by
+  intros; unfold parse.Input.join_abandoned
+  derive_host_body [parse.Input.join_abandoned_loop := loop]
+
+def dropBody
+    (finish : host_impl% signature sourceCall for parse.Input.finish)
+    : host_impl% signature sourceCall for parse.Input.Insts.CoreOpsDropDrop.drop := by
+  intros; unfold parse.Input.Insts.CoreOpsDropDrop.drop
+  derive_host_body [parse.Input.finish := finish,
+    parse.Input.Insts.CoreOpsDropDrop.drop_loop := fun iter => (⟨dropWaitLoop iter, dropWaitLoop_factors iter⟩ : Implementation (σ := signature) sourceCall _)]
 
 end Leap.Host.Generated
