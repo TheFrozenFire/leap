@@ -281,6 +281,13 @@ def main() -> int:
 
     type_impl, fun_impl = linked_declarations()
 
+    template_names = set(type_tmpl) | set(fun_tmpl)
+    hand_linked = parse_defined_names([GEN / "TypesExternal.lean", GEN / "FunsExternal.lean", GEN / "Loader.lean"])
+    extra_axioms = sorted(n for n, (kind, _) in hand_linked.items() if kind == "axiom" and n not in template_names)
+    print(f"{len(extra_axioms)} hand-linked axioms outside the raw templates:")
+    for name in extra_axioms:
+        print(f"  {name}")
+
     missing_types = [t for t in type_tmpl if t not in type_impl]
     missing_funs = [f for f in fun_tmpl if f not in fun_impl]
 

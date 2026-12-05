@@ -58,6 +58,35 @@ structure core.hash.BuildHasher (Self : Type _) (Self_Hasher : Type _) where
   HasherInst : core.hash.Hasher Self_Hasher
   build_hasher : Self → Result Self_Hasher
 
+/-- [core::io::seek::SeekFrom]
+    Source: '/rustc/library/core/src/io/seek.rs', lines 202:0-202:17
+    Name pattern: [core::io::seek::SeekFrom]
+    Visibility: public -/
+@[discriminant isize, rust_type "core::io::seek::SeekFrom"]
+inductive core.io.seek.SeekFrom where
+| Start : Std.U64 → core.io.seek.SeekFrom
+| End : Std.I64 → core.io.seek.SeekFrom
+| Current : Std.I64 → core.io.seek.SeekFrom
+
+/-- Trait declaration: [core::io::seek::Seek]
+    Source: '/rustc/library/core/src/io/seek.rs', lines 29:0-29:14
+    Name pattern: [core::io::seek::Seek]
+    Visibility: public -/
+@[rust_trait "core::io::seek::Seek"]
+structure core.io.seek.Seek (Self : Type _) where
+  seek : Self → core.io.seek.SeekFrom → Result ((core.result.Result Std.U64
+    core.io.error.Error) × Self)
+
+/-- Trait declaration: [core::io::write::Write]
+    Source: '/rustc/library/core/src/io/write.rs', lines 52:0-52:15
+    Name pattern: [core::io::write::Write]
+    Visibility: public -/
+@[rust_trait "core::io::write::Write"]
+structure core.io.write.Write (Self : Type _) where
+  write : Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
+    core.io.error.Error) × Self)
+  flush : Self → Result ((core.result.Result Unit core.io.error.Error) × Self)
+
 /-- [core::marker::PhantomData]
     Source: '/rustc/library/core/src/marker.rs', lines 811:0-811:39
     Name pattern: [core::marker::PhantomData]
@@ -71,6 +100,25 @@ structure storage.MapUndo (K : Type _) (V : Type _) where
   len : Std.Usize
   entries : alloc.vec.Vec (K × (Option V) × Bool)
   checkpoints : alloc.vec.Vec (Std.Usize × Std.Usize)
+
+/-- [leap_kernel::flat::Data]
+    Source: 'src/flat.rs', lines 40:0-46:1 -/
+@[discriminant isize]
+inductive flat.Data where
+| U32 : alloc.sync.Arc (alloc.vec.Vec Std.U32) → flat.Data
+| U64 : alloc.sync.Arc (alloc.vec.Vec Std.U64) → flat.Data
+| Bytes : alloc.sync.Arc (alloc.vec.Vec Std.U8) → flat.Data
+| Loaded : flat.Mapped → core.ops.range.Range Std.Usize → flat.Data
+
+/-- [leap_kernel::storage::packed::DenseIndex]
+    Source: 'src/storage/packed.rs', lines 30:0-30:35 -/
+@[reducible]
+def storage.packed.DenseIndex := flat.Data
+
+/-- [leap_kernel::storage::packed::HashSlots]
+    Source: 'src/storage/packed.rs', lines 8:0-8:34 -/
+@[reducible]
+def storage.packed.HashSlots := flat.Data
 
 /-- [leap_kernel::storage::Lookup]
     Source: 'src/storage.rs', lines 341:0-344:1 -/
@@ -176,15 +224,6 @@ structure term.Universes where
 structure verified_cache.Cache where
   data : std.collections.hash.map.HashMap Std.U128 Std.U32
     rustc_hash.FxBuildHasher alloc.alloc.Global
-
-/-- [leap_kernel::flat::Data]
-    Source: 'src/flat.rs', lines 40:0-46:1 -/
-@[discriminant isize]
-inductive flat.Data where
-| U32 : alloc.sync.Arc (alloc.vec.Vec Std.U32) → flat.Data
-| U64 : alloc.sync.Arc (alloc.vec.Vec Std.U64) → flat.Data
-| Bytes : alloc.sync.Arc (alloc.vec.Vec Std.U8) → flat.Data
-| Loaded : flat.Mapped → core.ops.range.Range Std.Usize → flat.Data
 
 /-- [leap_kernel::flat::Image]
     Source: 'src/flat.rs', lines 75:0-78:1 -/
@@ -1182,6 +1221,42 @@ def storage.Map.insert.closure (K : Type _) (V : Type _) := K
 @[reducible]
 def storage.Base.get_packed.closure (T : Type _) := Std.Usize
 
+/-- Trait declaration: [bytemuck::zeroable::Zeroable]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 25:0-25:32
+    Name pattern: [bytemuck::zeroable::Zeroable]
+    Visibility: public -/
+@[rust_trait "bytemuck::zeroable::Zeroable"]
+structure bytemuck.zeroable.Zeroable (Self : Type _) where
+
+/-- Trait declaration: [bytemuck::pod::Pod]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 37:0-37:47
+    Name pattern: [bytemuck::pod::Pod]
+    Visibility: public -/
+@[rust_trait "bytemuck::pod::Pod"
+  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
+structure bytemuck.pod.Pod (Self : Type _) where
+  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
+  coremarkerCopyInst : core.marker.Copy Self
+
+/-- Trait declaration: [bytemuck::no_uninit::NoUninit]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/no_uninit.rs', lines 70:0-70:49
+    Name pattern: [bytemuck::no_uninit::NoUninit]
+    Visibility: public -/
+@[rust_trait "bytemuck::no_uninit::NoUninit"
+  (parentClauses := ["coremarkerCopyInst"])]
+structure bytemuck.no_uninit.NoUninit (Self : Type _) where
+  coremarkerCopyInst : core.marker.Copy Self
+
+/-- Trait declaration: [bytemuck::anybitpattern::AnyBitPattern]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/anybitpattern.rs', lines 51:0-52:35
+    Name pattern: [bytemuck::anybitpattern::AnyBitPattern]
+    Visibility: public -/
+@[rust_trait "bytemuck::anybitpattern::AnyBitPattern"
+  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
+structure bytemuck.anybitpattern.AnyBitPattern (Self : Type _) where
+  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
+  coremarkerCopyInst : core.marker.Copy Self
+
 /-- [leap_kernel::parse::RecheckState]
     Source: 'src/parse.rs', lines 2688:0-2695:1 -/
 structure parse.RecheckState where
@@ -1346,42 +1421,6 @@ def hint_index.HintIndex.candidates.closure_1 := Slice Std.U32
     Source: 'src/hint_index.rs', lines 73:22-76:13 -/
 @[reducible]
 def hint_index.HintIndex.candidates.closure := hint_index.HintIndex
-
-/-- Trait declaration: [bytemuck::zeroable::Zeroable]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 25:0-25:32
-    Name pattern: [bytemuck::zeroable::Zeroable]
-    Visibility: public -/
-@[rust_trait "bytemuck::zeroable::Zeroable"]
-structure bytemuck.zeroable.Zeroable (Self : Type _) where
-
-/-- Trait declaration: [bytemuck::pod::Pod]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 37:0-37:47
-    Name pattern: [bytemuck::pod::Pod]
-    Visibility: public -/
-@[rust_trait "bytemuck::pod::Pod"
-  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
-structure bytemuck.pod.Pod (Self : Type _) where
-  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
-  coremarkerCopyInst : core.marker.Copy Self
-
-/-- Trait declaration: [bytemuck::no_uninit::NoUninit]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/no_uninit.rs', lines 70:0-70:49
-    Name pattern: [bytemuck::no_uninit::NoUninit]
-    Visibility: public -/
-@[rust_trait "bytemuck::no_uninit::NoUninit"
-  (parentClauses := ["coremarkerCopyInst"])]
-structure bytemuck.no_uninit.NoUninit (Self : Type _) where
-  coremarkerCopyInst : core.marker.Copy Self
-
-/-- Trait declaration: [bytemuck::anybitpattern::AnyBitPattern]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/anybitpattern.rs', lines 51:0-52:35
-    Name pattern: [bytemuck::anybitpattern::AnyBitPattern]
-    Visibility: public -/
-@[rust_trait "bytemuck::anybitpattern::AnyBitPattern"
-  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
-structure bytemuck.anybitpattern.AnyBitPattern (Self : Type _) where
-  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
-  coremarkerCopyInst : core.marker.Copy Self
 
 /-- [leap_kernel::hint_index::key::{closure}]
     Source: 'src/hint_index.rs', lines 20:16-20:49 -/
@@ -3332,40 +3371,15 @@ def parse.artifact.decls.BlockReader.read_block.closure_1 := Unit
 @[reducible]
 def parse.artifact.decls.BlockReader.read_block.closure := Unit
 
-/-- [leap_kernel::parse::artifact::manifest::Import]
-    Source: 'src/artifact/manifest.rs', lines 11:0-14:1
-    Visibility: public -/
-structure parse.artifact.manifest.Import where
-  module : Std.U32
-  hash : Array Std.U8 32#usize
-
-/-- [leap_kernel::parse::artifact::Module]
-    Source: 'src/artifact/mod.rs', lines 29:0-37:1
-    Visibility: public -/
-structure parse.artifact.Module where
-  index : Std.U32
-  «name» : Str
-  toolchain : Array Std.U8 32#usize
-  imports : Slice parse.artifact.manifest.Import
-  partial_axioms : Slice (Std.U32 × Std.U32)
+/-- [leap_kernel::parse::artifact::io::Blake3]
+    Source: 'src/artifact/io.rs', lines 9:0-9:14 -/
+@[reducible]
+def parse.artifact.io.Blake3 := Unit
 
 /-- Trait declaration: [leap_kernel::parse::artifact::SectionHasher]
     Source: 'src/artifact/mod.rs', lines 24:0-26:1 -/
 structure parse.artifact.SectionHasher (Self : Type _) where
   hash : Self → Slice Std.U8 → Result (Array Std.U8 32#usize)
-
-/-- [leap_kernel::parse::artifact::ResolvedImports]
-    Source: 'src/artifact/mod.rs', lines 129:0-132:1 -/
-structure parse.artifact.ResolvedImports where
-  modules : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)
-  direct : alloc.vec.Vec Std.U32
-
-/-- [leap_kernel::parse::artifact::Section]
-    Source: 'src/artifact/mod.rs', lines 46:0-49:1
-    Visibility: public -/
-structure parse.artifact.Section where
-  bytes : alloc.vec.Vec Std.U8
-  hash : Array Std.U8 32#usize
 
 /-- [leap_kernel::parse::views::ViewsMark]
     Source: 'src/parse/views.rs', lines 74:0-81:1 -/
@@ -3391,6 +3405,50 @@ structure parse.transaction.Checkpoint where
   string_package : Bool
   views : parse.views.ViewsMark
 
+/-- [leap_kernel::parse::artifact::manifest::Import]
+    Source: 'src/artifact/manifest.rs', lines 11:0-14:1
+    Visibility: public -/
+structure parse.artifact.manifest.Import where
+  module : Std.U32
+  hash : Array Std.U8 32#usize
+
+/-- [leap_kernel::parse::artifact::Module]
+    Source: 'src/artifact/mod.rs', lines 29:0-37:1
+    Visibility: public -/
+structure parse.artifact.Module where
+  index : Std.U32
+  «name» : Str
+  toolchain : Array Std.U8 32#usize
+  imports : Slice parse.artifact.manifest.Import
+  partial_axioms : Slice (Std.U32 × Std.U32)
+
+/-- [leap_kernel::parse::artifact::ResolvedImports]
+    Source: 'src/artifact/mod.rs', lines 129:0-132:1 -/
+structure parse.artifact.ResolvedImports where
+  modules : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)
+  direct : alloc.vec.Vec Std.U32
+
+/-- [leap_kernel::parse::artifact::Section]
+    Source: 'src/artifact/mod.rs', lines 46:0-49:1
+    Visibility: public -/
+structure parse.artifact.Section where
+  bytes : alloc.vec.Vec Std.U8
+  hash : Array Std.U8 32#usize
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}]
+    Source: 'src/parse/views.rs', lines 919:39-919:98 -/
+def parse.views.Input.current_module_is.closure := parse.Input × Std.U32
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush::{closure#1}]
+    Source: 'src/parse.rs', lines 1962:84-1962:111 -/
+@[reducible]
+def parse.Input.flush.closure_1 := parse.Input
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{closure}]
+    Source: 'src/parse.rs', lines 343:35-343:64 -/
+@[reducible]
+def parse.Input.in_root_view.closure := parse.Input
+
 /-- [leap_kernel::parse::artifact::ModuleCheckpoint]
     Source: 'src/artifact/mod.rs', lines 52:0-56:1
     Visibility: public -/
@@ -3409,24 +3467,10 @@ def parse.views.Input.enter_module_view.closure := Str
 @[reducible]
 def parse.views.ModuleViews.add_module.closure := Unit
 
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush::{closure#1}]
-    Source: 'src/parse.rs', lines 1962:84-1962:111 -/
-@[reducible]
-def parse.Input.flush.closure_1 := parse.Input
-
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::begin::{closure}]
     Source: 'src/storage/packed.rs', lines 152:48-155:9 -/
 @[reducible]
 def storage.packed.OwnerMap.begin.closure := Unit
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::in_root_view::{closure}]
-    Source: 'src/parse.rs', lines 343:35-343:64 -/
-@[reducible]
-def parse.Input.in_root_view.closure := parse.Input
-
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}]
-    Source: 'src/parse/views.rs', lines 919:39-919:98 -/
-def parse.views.Input.current_module_is.closure := parse.Input × Std.U32
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{closure}]
     Source: 'src/parse/views.rs', lines 1039:42-1039:99 -/
@@ -3855,11 +3899,85 @@ def parse.Input.read_inner.closure.closure_1 (T0 : Type _) := Std.U64
 @[reducible]
 def parse.Input.read_inner.closure.closure (T0 : Type _) := Std.Usize
 
+/-- [leap_kernel::snapshot::decode::Nodes]
+    Source: 'src/snapshot/decode.rs', lines 9:8-9:32; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.Nodes := Unit
+
+/-- [leap_kernel::snapshot::decode::Metas]
+    Source: 'src/snapshot/decode.rs', lines 9:8-9:32; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.Metas := Unit
+
+/-- [leap_kernel::snapshot::decode::Levels]
+    Source: 'src/snapshot/decode.rs', lines 9:8-9:32; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.Levels := Unit
+
+/-- [leap_kernel::snapshot::decode::LevelEntries]
+    Source: 'src/snapshot/decode.rs', lines 9:8-9:32; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.LevelEntries := Unit
+
+/-- [leap_kernel::snapshot::decode::Displays]
+    Source: 'src/snapshot/decode.rs', lines 9:8-9:32; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.Displays := Unit
+
+/-- [leap_kernel::snapshot::decode::NameKeys]
+    Source: 'src/snapshot/decode.rs', lines 9:8-9:32; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.NameKeys := Unit
+
+/-- [leap_kernel::snapshot::decode::DisplayEntries]
+    Source: 'src/snapshot/decode.rs', lines 9:8-9:32; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.DisplayEntries := Unit
+
+/-- [leap_kernel::snapshot::decode::NameEntries]
+    Source: 'src/snapshot/decode.rs', lines 9:8-9:32; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.NameEntries := Unit
+
+/-- [leap_kernel::snapshot::decode::DeclEntries]
+    Source: 'src/snapshot/decode.rs', lines 9:8-9:32; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 20:0-30:1 -/
+@[reducible]
+def snapshot.decode.DeclEntries := Unit
+
 /-- Trait declaration: [leap_kernel::storage::Decoder]
     Source: 'src/storage.rs', lines 29:0-34:1 -/
 structure storage.Decoder (Self : Type _) (T : Type _) where
   decode : flat.Image → Std.Usize → Result T
   decoded_bytes : Slice T → Result Std.Usize
+
+/-- Trait declaration: [leap_kernel::snapshot::pages::Footprint]
+    Source: 'src/snapshot/pages.rs', lines 7:0-11:1 -/
+structure snapshot.pages.Footprint (Self : Type _) where
+
+/-- [leap_kernel::snapshot::decode::decode_decl_entry::{closure}]
+    Source: 'src/snapshot/decode.rs', lines 199:59-199:86 -/
+@[reducible]
+def snapshot.decode.decode_decl_entry.closure := Unit
+
+/-- [leap_kernel::snapshot::thaw::Frozen]
+    Source: 'src/snapshot/thaw.rs', lines 21:0-38:1
+    Visibility: public -/
+structure snapshot.thaw.Frozen where
+  nodes : storage.Base expr_ast.Node
+  «meta» : storage.Base scope_backend.Meta
+  hints : Option (alloc.sync.Arc hint_index.HintIndex)
+  free_names : verified_cache.Cache
+  levels : storage.Base level_ast.Univ
+  level_map : storage.Map level_ast.Univ Std.U32
+  names : storage.Base (alloc.sync.Arc Str)
+  name_keys : storage.Base env.NameKey
+  name_map : storage.Map (alloc.sync.Arc Str) Std.U32
+  name_intern : storage.Map env.NameKey Std.U32
+  decls : storage.Map Std.U32 (alloc.sync.Arc env.Decl)
+  views : parse.FrozenViews
+  count : Std.Usize
+  verdicts : (nbe.Known × (std.collections.hash.map.HashMap Std.U32 Bool
+    rustc_hash.FxBuildHasher alloc.alloc.Global))
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}]
     Source: 'src/storage.rs', lines 488:88-488:109 -/

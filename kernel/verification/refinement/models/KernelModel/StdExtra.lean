@@ -868,3 +868,20 @@ def core.ops.range.Range.Insts.CoreCloneClone.clone {Idx : Type _} (clone : core
   let start ← clone.clone r.start
   let stop ← clone.clone r.end
   ok ⟨start, stop⟩
+
+def alloc.string.String.from_utf8 (bytes : alloc.vec.Vec U8) :
+    Result (core.result.Result String alloc.string.FromUtf8Error) := do
+  let result ← core.str.converts.from_utf8 (alloc.vec.Vec.deref bytes)
+  match result with
+  | .Err e => ok (.Err ⟨bytes, e⟩)
+  | .Ok s => do
+    let text ← StdModel.stringOfStr s
+    ok (.Ok text)
+
+/-- Rust's slice iterator calls the stateful reducer once per remaining element in order. -/
+def core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold
+    {T B F : Type _} (op : core.ops.function.FnMut F (B × T) B)
+    (it : core.slice.iter.Iter T) (init : B) (f : F) : Result B := do
+  let (acc, _) ← (it.slice.val.drop it.i).foldlM
+    (fun (state : B × F) item => op.call_mut state.2 (state.1, item)) (init, f)
+  ok acc
