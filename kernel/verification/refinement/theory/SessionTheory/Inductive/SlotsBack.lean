@@ -290,6 +290,55 @@ theorem unslot_targetIndex (i : Fin (ι'.nindices s)) :
 
 end OlderBlock
 
+section HeadBodies
+
+variable (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ) {n : Nat}
+
+theorem slotSpec_fam_body_subst (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (is : Fin (ι.nindices s) → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    Expr.subst (m := (slotSpec E₀ I (.fam s ls)).arity) (Fin.append ps is) (slotSpec E₀ I (.fam s ls)).body =
+      .ind .here s ls ps is := by
+  simp only [slotSpec, indHeadSpec, Expr.subst]
+  congr 1 <;> funext i
+  · exact Fin.append_left ps is i
+  · exact Fin.append_right ps is i
+
+theorem slotSpec_fam_ret_subst (σ : Subst (ζ₀.snoc (.inductive ι)) ℓ (slotSpec E₀ I (.fam s ls)).arity n) :
+    Expr.subst σ (slotSpec E₀ I (.fam s ls)).ret = .sort (((E₀.snoc (.inductive I)).get .here).block.level{ls}) := by
+  simp [slotSpec, indHeadSpec, Expr.subst]
+
+theorem slotSpec_ctor_body_subst (c : Fin (ι.nctors s)) (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (fds : Fin (ι.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (recFds : Fin (ι.ctors s c).nrecFields → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    Expr.subst (m := (slotSpec E₀ I (.ctor s c ls)).arity) (Fin.append ps (Fin.append fds recFds))
+        (slotSpec E₀ I (.ctor s c ls)).body = .ctor .here s c ls ps fds recFds := by
+  simp only [slotSpec, canonCtorHeadSpec, ctorHeadSpec, Expr.subst]
+  congr 1
+  · funext q
+    exact Fin.append_left ps _ q
+  · funext f
+    simp only [Expr.subst, Perm.id]
+    exact (Fin.append_right ps _ (Fin.castAdd _ f)).trans (Fin.append_left fds recFds f)
+  · funext r
+    simp only [Expr.subst, Perm.id]
+    exact (Fin.append_right ps _ (Fin.natAdd _ r)).trans (Fin.append_right fds recFds r)
+
+theorem slotSpec_recr_body_subst (t : ι.SortIdx) (l : Level ℓ) (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (ms : ι.SortIdx → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (mins : (u : ι.SortIdx) → Fin (ι.allNctors u) → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (is : Fin (ι.allNindices t) → Expr (ζ₀.snoc (.inductive ι)) ℓ n) (maj : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    Expr.subst (m := (slotSpec E₀ I (.recr t ls l)).arity) (Inductive.recrSubst ps ms mins is maj)
+        (slotSpec E₀ I (.recr t ls l)).body = .recr .here t ls l ps ms mins is maj := by
+  simp only [slotSpec, recrHeadSpec, Expr.subst]
+  congr 1
+  · funext p; exact Inductive.recrSubst_param ps ms mins is maj p
+  · funext u; exact Inductive.recrSubst_motive ps ms mins is maj u
+  · funext u c; exact Inductive.recrSubst_case ps ms mins is maj u c
+  · funext i; exact Inductive.recrSubst_index ps ms mins is maj i
+  · exact Inductive.recrSubst_major ps ms mins is maj
+
+end HeadBodies
+
 section RoundTrip
 
 variable {K : HeadRuleSet (ζ₀.snoc (.inductive ι))}
@@ -415,7 +464,135 @@ theorem slots_back (hQ : K.QuotRegular)
     rw [Expr.inst_wkFrom_last] at hbody
     have hlam := DefeqR.lamDF hu ht' (.snocConv hu ht') hbody (.snocConv hu hbody)
     exact RT.ofSides (.eta ht ht' htw hew he) (by simpa only [unslot, unslot_wk] using hlam) (RT.selfL he ihe)
-  | _ => sorry
+  | @indDF n Γ ι' η s ls ps₁ ps₂ is₁ is₂ hps his hr ihps ihis =>
+    cases η with
+    | here =>
+      have hx := hHead (.fam s ls) hr
+      have had : ∀ (ps' : Fin ι.nparams → Expr _ ℓ n) (is' : Fin (ι.nindices s) → Expr _ ℓ n),
+          (∀ p, (E₀.snoc (.inductive I))[Γ] ⊢[K] ps₁ p ≡ ps' p :
+            ((E₀.snoc (.inductive I)).get .here).block.paramType ls ps₁ p) →
+          (∀ i, (E₀.snoc (.inductive I))[Γ] ⊢[K] is₁ i ≡ is' i :
+            ((E₀.snoc (.inductive I)).get .here).block.indexType ls s ps₁ is₁ i) →
+          SubstEqR (E₀.snoc (.inductive I)) K (slotSpec E₀ I (.fam s ls)).tele Γ
+            (Fin.append ps₁ is₁) (Fin.append ps' is') := fun ps' is' hp hi q => by
+        erw [slotSpec_fam_get_subst]
+        refine Fin.addCases (fun p => ?_) (fun i => ?_) q
+        · simp only [Fin.append_left]; exact hp p
+        · simp only [Fin.append_right]; exact hi i
+      have h₁ := head_rt hQ hx (had _ _ (fun p => RT.selfL (hps p) (ihps p)) (fun i => RT.selfL (his i) (ihis i)))
+      have h₂ := head_rt hQ hx (had _ _ (fun p => (ihps p).2) (fun i => (ihis i).2))
+      erw [slotSpec_fam_body_subst, slotSpec_fam_ret_subst] at h₁ h₂
+      exact ⟨h₁.symm.trans (.indDF hps his hr), h₂⟩
+    | there η₀ =>
+      exact RT.ofCong (.indDF hps his hr)
+        (.indDF (fun p => RT.selfL (hps p) (ihps p)) (fun i => RT.selfL (his i) (ihis i)) hr)
+        (.indDF (fun p => (ihps p).2) (fun i => (ihis i).2) hr)
+  | @ctorDF n Γ ι' η s c ls ps₁ ps₂ fds₁ fds₂ recFds₁ recFds₂ _ _ hps hf hrf hft hrt ht hr ihps ihf ihrf ihft ihrt
+      iht =>
+    cases η with
+    | here =>
+      have hx := hHead (.ctor s c ls) hr
+      have had : ∀ (ps' : Fin ι.nparams → Expr _ ℓ n) (fds' : Fin (ι.ctors s c).nfields → Expr _ ℓ n)
+          (recFds' : Fin (ι.ctors s c).nrecFields → Expr _ ℓ n),
+          (∀ p, (E₀.snoc (.inductive I))[Γ] ⊢[K] ps₁ p ≡ ps' p :
+            ((E₀.snoc (.inductive I)).get .here).block.paramType ls ps₁ p) →
+          (∀ f, (E₀.snoc (.inductive I))[Γ] ⊢[K] fds₁ f ≡ fds' f :
+            ((((E₀.snoc (.inductive I)).get .here).block.ctors s c).ordinary f).type{ls}.subst
+              (Fin.append ps₁ fun previous : Fin f.val => fds₁ (previous.castLE f.isLt.le))) →
+          (∀ f, (E₀.snoc (.inductive I))[Γ] ⊢[K] recFds₁ f ≡ recFds' f :
+            ((((E₀.snoc (.inductive I)).get .here).block.ctors s c).recursive f).instantiatedType
+              ((E₀.snoc (.inductive I)).get .here).block .here ls ps₁ (Fin.append ps₁ fds₁)) →
+          SubstEqR (E₀.snoc (.inductive I)) K (slotSpec E₀ I (.ctor s c ls)).tele Γ
+            (Fin.append ps₁ (Fin.append fds₁ recFds₁)) (Fin.append ps' (Fin.append fds' recFds')) :=
+        fun ps' fds' recFds' hp hf' hr' q => by
+        erw [slotSpec_ctor_get_subst]
+        refine Fin.addCases (m := ι.nparams) (fun p => ?_) (fun j => ?_) q
+        · simp only [Fin.append_left]; exact hp p
+        · simp only [Fin.append_right]
+          refine Fin.addCases (fun f => ?_) (fun r => ?_) j
+          · simp only [Fin.append_left]; exact hf' f
+          · simp only [Fin.append_right]; exact hr' r
+      have h₁ := head_rt hQ hx (had _ _ _ (fun p => RT.selfL (hps p) (ihps p)) (fun f => RT.selfL (hf f) (ihf f))
+        (fun f => RT.selfL (hrf f) (ihrf f)))
+      have h₂ := head_rt hQ hx (had _ _ _ (fun p => (ihps p).2) (fun f => (ihf f).2) (fun f => (ihrf f).2))
+      erw [slotSpec_ctor_body_subst, slotSpec_ctor_ret_subst] at h₁ h₂
+      exact ⟨h₁.symm.trans (.ctorDF hps hf hrf hft hrt ht hr), h₂⟩
+    | there η₀ =>
+      have hft₁ := fun f => by
+        have h := RT.selfL (hft f) (ihft f)
+        rw [unslot_ordinaryFieldExpr] at h
+        exact h
+      have hft₂ := fun f => by
+        have h := (ihft f).2
+        rw [unslot_ordinaryFieldExpr] at h
+        exact h
+      have hrt₁ := fun f => by
+        have h := RT.selfL (hrt f) (ihrt f)
+        rw [unslot_recursiveFieldExpr] at h
+        exact h
+      have hrt₂ := fun f => by
+        have h := (ihrt f).2
+        rw [unslot_recursiveFieldExpr] at h
+        exact h
+      have ht₁ := RT.selfL ht iht
+      have ht₂ := iht.2
+      simp only [unslot, unslot_targetIndex] at ht₁ ht₂
+      exact RT.ofCong (.ctorDF hps hf hrf hft hrt ht hr)
+        (.ctorDF (fun p => RT.selfL (hps p) (ihps p)) (fun f => RT.selfL (hf f) (ihf f))
+          (fun f => RT.selfL (hrf f) (ihrf f)) hft₁ hrt₁ ht₁ hr)
+        (.ctorDF (fun p => (ihps p).2) (fun f => (ihf f).2) (fun f => (ihrf f).2) hft₂ hrt₂ ht₂ hr)
+  | @recrDF n Γ ι' η s ls l ps₁ ps₂ ms₁ ms₂ mins₁ mins₂ is₁ is₂ maj₁ maj₂ hal hps hms hmins his hmaj hres hr
+      ihps ihms ihmins ihis ihmaj ihres =>
+    cases η with
+    | here =>
+      have hx := hHead (.recr s ls l) ⟨hr, (Inductive.recAllowed_map I (.step .refl) ls l).mp hal⟩
+      have had : ∀ (ps' : Fin ι.nparams → Expr _ ℓ n) (ms' : ι.SortIdx → Expr _ ℓ n)
+          (mins' : (u : ι.SortIdx) → Fin (ι.allNctors u) → Expr _ ℓ n) (is' : Fin (ι.allNindices s) → Expr _ ℓ n)
+          (maj' : Expr _ ℓ n),
+          (∀ p, (E₀.snoc (.inductive I))[Γ] ⊢[K] ps₁ p ≡ ps' p :
+            ((E₀.snoc (.inductive I)).get .here).block.paramType ls ps₁ p) →
+          (∀ u, (E₀.snoc (.inductive I))[Γ] ⊢[K] ms₁ u ≡ ms' u :
+            (E₀.snoc (.inductive I)).allMotiveType .here ls ps₁ l u) →
+          (∀ u c, (E₀.snoc (.inductive I))[Γ] ⊢[K] mins₁ u c ≡ mins' u c :
+            (E₀.snoc (.inductive I)).allCaseFnType .here ls ps₁ ms₁ u c) →
+          (∀ i, (E₀.snoc (.inductive I))[Γ] ⊢[K] is₁ i ≡ is' i :
+            (E₀.snoc (.inductive I)).allIndexType .here ls s ps₁ is₁ i) →
+          (E₀.snoc (.inductive I))[Γ] ⊢[K] maj₁ ≡ maj' :
+            ((E₀.snoc (.inductive I)).get .here).block.sortType .here s ls ps₁ is₁ →
+          SubstEqR (E₀.snoc (.inductive I)) K (slotSpec E₀ I (.recr s ls l)).tele Γ
+            (Inductive.recrSubst ps₁ ms₁ mins₁ is₁ maj₁) (Inductive.recrSubst ps' ms' mins' is' maj') :=
+        fun ps' ms' mins' is' maj' hp hm hmin hi hmj q => by
+        obtain ⟨b, rfl⟩ := IndSig.RecrBinder.resolve_surjective q
+        change (E₀.snoc (.inductive I))[Γ] ⊢[K] _ ≡ _ :
+          (Ctx.get b.resolve ((E₀.snoc (.inductive I)).allRecrTele .here s ls l)).subst
+            (Inductive.recrSubst ps₁ ms₁ mins₁ is₁ maj₁)
+        rw [Env.allRecrTele_get_subst]
+        cases b with
+        | param p => rw [Inductive.recrSubst_param, Inductive.recrSubst_param]; exact hp p
+        | motive u => rw [Inductive.recrSubst_motive, Inductive.recrSubst_motive]; exact hm u
+        | case u c => rw [Inductive.recrSubst_case, Inductive.recrSubst_case]; exact hmin u c
+        | index i => rw [Inductive.recrSubst_index, Inductive.recrSubst_index]; exact hi i
+        | major => rw [Inductive.recrSubst_major, Inductive.recrSubst_major]; exact hmj
+      have hret : ∀ σ : Subst _ ℓ (slotSpec E₀ I (.recr s ls l)).arity n, σ = Inductive.recrSubst ps₁ ms₁ mins₁ is₁ maj₁ →
+          Expr.subst σ (slotSpec E₀ I (.recr s ls l)).ret = Inductive.motiveResult (ms₁ s) is₁ maj₁ := by
+        rintro _ rfl
+        exact IndSig.recrBody_subst ps₁ ms₁ mins₁ is₁ maj₁
+      have h₁ := head_rt hQ hx (had _ _ _ _ _ (fun p => RT.selfL (hps p) (ihps p)) (fun u => RT.selfL (hms u) (ihms u))
+        (fun u c => RT.selfL (hmins u c) (ihmins u c)) (fun i => RT.selfL (his i) (ihis i)) (RT.selfL hmaj ihmaj))
+      have h₂ := head_rt hQ hx (had _ _ _ _ _ (fun p => (ihps p).2) (fun u => (ihms u).2) (fun u c => (ihmins u c).2)
+        (fun i => (ihis i).2) ihmaj.2)
+      rw [slotSpec_recr_body_subst, hret _ rfl] at h₁ h₂
+      exact ⟨h₁.symm.trans (.recrDF hal hps hms hmins his hmaj hres hr), h₂⟩
+    | there η₀ =>
+      have hres₁ := RT.selfL hres ihres
+      have hres₂ := ihres.2
+      rw [unslot_motiveResult] at hres₁ hres₂
+      exact RT.ofCong (.recrDF hal hps hms hmins his hmaj hres hr)
+        (.recrDF hal (fun p => RT.selfL (hps p) (ihps p)) (fun u => RT.selfL (hms u) (ihms u))
+          (fun u c => RT.selfL (hmins u c) (ihmins u c)) (fun i => RT.selfL (his i) (ihis i)) (RT.selfL hmaj ihmaj)
+          hres₁ hr)
+        (.recrDF hal (fun p => (ihps p).2) (fun u => (ihms u).2) (fun u c => (ihmins u c).2) (fun i => (ihis i).2)
+          ihmaj.2 hres₂ hr)
 
 end RoundTrip
 
