@@ -361,4 +361,33 @@ theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
       (fun _ _ hl => by simp [Ghost.init] at hl)
   exact ⟨G'', Δ', hinv2, ho2, hGl, hloc, hlb, hte, heve, hctx2, hkn2', hm, hgad, hpar, huns, hpart⟩
 
+/-- A stage's fresh checker over the store `package_store` selected at a context of a new generation: its
+engine satisfies `Inv` and `OuterOK` in its own world, at the context's known record, under the initial
+ghost. -/
+theorem phase_selected_fresh_reset {rows' : U32 → Option env.Decl} {ck ck2 : check.Checker}
+    {t' : term.Terms} {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp taken : parse.Input}
+    {params : alloc.vec.Vec U32} {unsafe_ : Bool} {kn' : nbe.Known} {g : U64}
+    (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
+    (hE' : EnvOK t' ev' ctx' rows') (hkn : nbe.Known.new ev' ctx' = ok kn') (hKO : KnownOK ev' ctx' kn')
+    (hck : inp.checks = ck.en.s) (hg : ck.en.s.generation = some g) (hne : g ≠ ctx'.generation)
+    (hsel : parse.Input.package_store inp ctx' = ok (s', taken))
+    (native : NativeOK (engineWorld ck2.en) ⟨s', ev'⟩)
+    (nativeOld : synthetic.Context.impl.known ctx' = ok ck.en.s.verdict_known →
+      NativeOK (engineWorld ck2.en) ⟨ck.en.s, ev'⟩)
+    (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
+    (h : check.Checker.with_safety t' ev' ctx' s' params unsafe_ = ok ck2) :
+    ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
+      StoreInv (engineWorld ck2.en) G' ck2.en.s ev' ∧
+      ck2.en.t = t' ∧ ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = kn' ∧
+      ck2.en.locals.val = [] ∧ ck2.en.«meta».val = [] ∧ Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧
+      Δ'.partial_ = false ∧ ck2.gadgets = none := by
+  obtain ⟨ht, hev, hctx, hknew, -, -, -, -⟩ := checker_with_safety_fields h
+  have hkn' : ck2.en.known = kn' := Result.ok_injective (hknew.symm.trans hkn)
+  have hW : WorldOf t' ev' ctx' kn' (engineWorld ck2.en) := fun en ht' hev' hc' hk' =>
+    engineWorld_congr (ht'.trans ht.symm) (hev'.trans hev.symm) (hc'.trans hctx.symm) (hk'.trans hkn'.symm)
+  obtain ⟨hst, -⟩ := stage_store_inv_reset (ev := ev') hck hg hne hsel native nativeOld
+  obtain ⟨G'', Δ', hinv2, ho2, -, hst2, ht2, hev2, hctx2, hkn2, hl, hm, hpar, huns, hpart, hgad⟩ :=
+    checker_with_safety_ok (rows := rows') h hok hlw hinst hE' hkn hKO hW hNat hst
+  exact ⟨G'', Δ', hinv2, ho2, hst2, ht2, hev2, hctx2, hkn2, hl, hm, hpar, huns, hpart, hgad⟩
+
 end Layered.Check
