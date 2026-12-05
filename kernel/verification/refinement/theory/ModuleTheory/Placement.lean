@@ -99,6 +99,17 @@ def RowView.termRoots (row : RowView Nat) : List Nat :=
     | _ => []
   row.ty :: kindRoots ++ identityRoots
 
+/-- The level roots a row stores outside its term trees: a former's result and index levels. -/
+def RowView.levelRoots (row : RowView Nat) : List Nat :=
+  match row.kind with
+  | .former _ _ _ _ _ _ _ result index => [result, index]
+  | _ => []
+
+/-- The level tree under `root` is placed constructor by constructor. -/
+def LevelsPlaced (a b : Cells Nat) (ρ : Reloc) (root : Nat) : Prop :=
+  ∀ v lv, Below a.level LevelView.children root v → a.level v = some lv →
+    b.level (ρ.level v) = some (LevelView.reloc ρ lv)
+
 structure RowPlaced (a b : Cells Nat) (ρ : Reloc) (source target : RowView Nat) : Prop where
   name : target.name = ρ.decl source.name
   params : target.params = source.params.map ρ.name
@@ -108,6 +119,7 @@ structure RowPlaced (a b : Cells Nat) (ρ : Reloc) (source target : RowView Nat)
   partialFlag : target.partialFlag = source.partialFlag
   identity : target.identity = source.identity.map (IdentityView.reloc ρ)
   trees : ∀ root ∈ RowView.termRoots source, TreePlaced a b ρ root
+  levels : ∀ root ∈ RowView.levelRoots source, LevelsPlaced a b ρ root
 
 private def castRawLevel {n m : Nat} (h : n = m) (u : RawLevel n) : RawLevel m :=
   h ▸ u
