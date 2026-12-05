@@ -9173,50 +9173,61 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
 lean_rt::prim! {
     /// `realizeConst (forConst) (constName) (realize : MetaM Unit)` and the Meta and Core contexts and state
     /// references.
-    fn realize_const[C: Core](rt: H<C>, for_const: Obj, const_name: Obj, realize: Obj, meta_context: Ref, meta_state: Ref,
-        core_context: Ref, core_state: Ref, _w: Erased) -> Obj
+    fn realize_const[C: Core](rt: H<C>, for_const: Obj, const_name: Obj, realize: Obj, meta_context: Ref<lean::MetaContext>,
+        meta_state: Ref<lean_rt::view::StRef<lean::MetaState>>, core_context: Ref<lean::CoreContext>,
+        core_state: Ref<lean_rt::view::StRef<lean::CoreState>>, _w: Erased) -> Obj
     {
-        let a = [for_const.borrow().raw() as u64, const_name.borrow().raw() as u64, 0, meta_context.raw() as u64,
-            meta_state.raw() as u64, core_context.raw() as u64, core_state.raw() as u64, bx(0) as u64];
-        owned(realize_const_in(rt, &a, realize))
+        let call = RealizeConst { for_const: for_const.borrow(), const_name: const_name.borrow(), meta_state, core_context, core_state };
+        let _ = meta_context;
+        owned(realize_const_in(rt, call, realize))
     }
 }
 
-/// Put `value` (owned) in the reference cell `cell`, releasing what it held.
-fn replace_cell(cell: O, value: O) {
-    unsafe {
-        let old = std::mem::replace(&mut *cell_val(cell), value);
-        dec(old);
+/// `realizeConst (forConst) (constName) (realize)`'s arguments but `realize`, in `MetaM`: borrowed.
+#[derive(Clone, Copy)]
+struct RealizeConst<'a> {
+    for_const: Ref<'a>,
+    const_name: Ref<'a>,
+    meta_state: Ref<'a, lean_rt::view::StRef<lean::MetaState>>,
+    core_context: Ref<'a, lean::CoreContext>,
+    core_state: CoreRef<'a>,
+}
+
+lean_rt::prim! {
+    /// `IO.processCommandsIncrementally (inputCtx) (parserState) (commandState) (old?)`, the frontend run under
+    /// `IO.processCommands` (Lake's `lakefile.lean` elaboration, Lean code's own frontend): an independent run whose
+    /// name generator starts again, so its metavariable names are its own (`state::isolated`), not those of the
+    /// caller or of earlier runs.
+    fn process_commands_incrementally[C: Core](rt: H<C>, input: Obj, parser_state: Obj, command_state: Obj, old: Obj,
+        w: Erased) -> Obj<lean_rt::view::IoResult<Any>> {
+        super::state::isolated(rt, |rt| rt.fallback_fn((input, parser_state, command_state, old, w)))
     }
 }
 
-/// `realizeConst` with the arguments `a` (borrowed) but `realize`.
-fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
-    super::layers::prepare_caller(rt, super::boundary::lent_cell(a[6] as O))?;
-    let view = super::enter_caller(rt, super::boundary::lent_cell::<lean::CoreState>(a[6] as O));
-    let r = realize_const_body(rt, a, realize);
+/// `realizeConst` of `call` and `realize`.
+fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<u64> {
+    super::layers::prepare_caller(rt, call.core_state)?;
+    let view = super::enter_caller(rt, call.core_state);
+    let r = realize_const_body(rt, call, realize);
     super::leave_caller(rt, view);
     r
 }
 
-fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
-    let n = native_name(&mut rt.host, a[1] as O);
-    let core_state = super::boundary::lent_cell::<lean_rt::views::CoreState>(a[6] as O);
+fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<u64> {
+    let n = super::syntax::native_name_ref(&mut rt.host, call.const_name);
+    let core_state = call.core_state;
     // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
-    let core_env = core_state.get(rt).env().raw();
-    if !rt.elab().realizes(n) && !hidden(rt, super::boundary::lent(core_env), n) {
+    if !rt.elab().realizes(n) && !core_state.with_value(rt, |st| hidden(rt, st.env(), n)) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     // The memoized realization, replayed into the caller's environment: its constants and records are the ones the
     // first request made, whichever branch asks.
     if let Some(made) = rt.elab().memoized_realization(n) {
-        replayed_constants(rt, &made, super::boundary::lent_cell(a[6] as O))?;
+        replayed_constants(rt, &made, core_state)?;
         // What the realization logged, reported to this request as to the first.
         if let Some(task) = rt.host.realization_snapshots.get(&n).cloned() {
-            let replay = rt.host.fns.realization_state[3];
-            let s = core_state.with_value(rt, |st| State::of(st.erase()));
-            let replayed = rt.call_borrowing(replay, &[s.0 as u64, task.borrow().raw() as u64])? as O;
-            replace_cell(a[6] as O, replayed);
+            let replayed = lean_rt::calls::replay_realization_snapshot(rt, core_state.get_owned(), task)?;
+            core_state.swap(rt, replayed)?;
         }
         // An enclosing realization's constants include them.
         rt.elab().replayed.extend(made.iter().copied());
@@ -9225,12 +9236,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     if !rt.elab().realizes(n) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
-    let for_const = native_name(&mut rt.host, a[0] as O);
+    let for_const = super::syntax::native_name_ref(&mut rt.host, call.for_const);
     if let Err(error) = rt.elab().check_realization_owner(for_const) {
         return super::boundary::ex_error(rt, error);
     }
-    let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
-    let meta_ctx = rt.call(fresh, &[bx(0) as u64])? as O;
+    let meta_ctx = lean_rt::calls::fresh_meta_context(rt, Obj::scalar(0))?;
     let older = !rt.elab().m.is_hidden(for_const);
     let again = rt.elab().m.find(n).is_some();
     let env0 = core_state.with_value(rt, |st| State::of(st.env()));
@@ -9240,33 +9250,26 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         if e.m.st_ref().names.is_private(n) { e.mk_private_name(n) } else { n }
     };
     // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
-    let state = a[6] as O;
-    let outer = core_state.with_value(rt, |st| State::of(st.erase()));
-    let [begin, end, snapshot, _] = rt.host.fns.realization_state;
-    replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
+    let outer = core_state.get_owned();
+    let begun = lean_rt::calls::realization_state(rt, outer.clone())?;
+    core_state.swap(rt, begun)?;
     let prefix = super::syntax::lean_name_owned(&mut rt.host, prefix);
     let nil = Obj::<lean_rt::view::List<lean_rt::view::Nat>>::list_of(std::iter::empty());
     super::boundary::set_core_decl_ngen(rt, core_state, Obj::<lean_rt::views::DeclNameGenerator>::new(prefix, Obj::<lean_rt::view::Nat>::small(1), nil))?;
     rt.host.realizing.push(older.then_some(for_const));
-    let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
-    for &state_or_context in &args[1..4] {
-        inc(state_or_context);
-    }
+    let args = [meta_ctx.erase(), call.meta_state.to_owned().erase(), call.core_context.to_owned().erase(), core_state.to_owned().erase(), Obj::scalar(0)];
     let start = rt.elab().realization_start();
     let layer = super::layers::enter(rt);
     rt.elab().realizing.push(for_const);
-    let r = rt.apply(realize.into_raw(), &args);
+    let r: R<Obj> = rt.apply_obj(realize, args);
     rt.elab().realizing.pop();
-    let inner = core_state.get(rt).raw();
-    let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
+    let ended = lean_rt::calls::end_realization_state(rt, outer.clone(), core_state.get_owned(), call.core_context.to_owned(), Erased);
     let r = match ended {
         Ok(s) => {
-            replace_cell(state, s as O);
-            rt.call_borrowing(snapshot, &[outer.0 as u64, s]).and_then(|task| {
-                let task = State(task as O);
-                if !task.ref_handle().is_scalar() {
-                    let t = task.ref_handle().field(0).to_owned();
-                    rt.host.realization_snapshots.insert(n, t);
+            core_state.swap(rt, s.clone())?;
+            lean_rt::calls::realization_snapshot(rt, outer.borrow(), s.borrow()).and_then(|task| {
+                if let Some(t) = task.borrow().get() {
+                    rt.host.realization_snapshots.insert(n, t.to_owned());
                 }
                 r
             })
@@ -9274,29 +9277,29 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         Err(e) => Err(e),
     };
     rt.host.realizing.pop();
-    let realized = matches!(r, Ok(o) if unsafe { tag(o as O) } == 0);
+    let realized = r.as_ref().is_ok_and(|o| o.borrow().obj_tag() == 0);
     let advanced = super::boundary::set_core_decl_ngen(rt, core_state, caller_gen).and_then(|()| advance_decl_ngen(rt, core_state));
     rt.elab().note_realized(n);
     let result = (|| {
         advanced?;
         let r = r?;
-        if unsafe { tag(r) } != 0 {
-            return Ok(r as u64);
+        if r.borrow().obj_tag() != 0 {
+            return Ok(r.into_raw() as u64);
         }
-        dec(r);
+        drop(r);
         if rt.elab().m.find(n).is_none() {
             let s = format!("Lean.Meta.realizeConst: {} was not added to the environment", rt.elab().m.st_ref().names.display(n));
             return super::boundary::meta_error(rt, &s);
         }
         // Command runners capture their extension changes together when the command returns.
         if super::file_build() && !rt.host.command && !again {
-            let env1 = core_state.get(rt).env().raw();
-            let changed = changed_extensions(rt, env0.ref_handle(), super::boundary::lent(env1))?;
+            let env1 = core_state.get_owned().borrow().env().to_owned();
+            let changed = changed_extensions(rt, env0.ref_handle(), env1.borrow())?;
             let taken: Vec<_> = changed.into_iter().filter(|(name, _, _)|
                 matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "Lean.defeqAttr" | "Lean.backwardDefeqAttr")
             ).collect();
             if !taken.is_empty() {
-                let records = super::new_records(rt, &env0, env1, &taken)?;
+                let records = super::new_records(rt, &env0, env1.borrow(), &taken)?;
                 let pairs: Vec<(String, Obj<lean_rt::view::Array<Any>>)> = records.borrow().iter()
                     .map(|pair| (pair.fst().as_str().to_owned(), pair.snd().to_owned())).collect();
                 drop(records);
@@ -9314,7 +9317,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         }
         Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
     })();
-    super::layers::leave_into(rt, layer, super::boundary::lent_cell(state))?;
+    super::layers::leave_into(rt, layer, core_state)?;
     drop(env0);
     // The realization's constants and records, the metadata just taken among them, are its memo.
     if realized {
@@ -9402,17 +9405,6 @@ lean_rt::prim! {
             Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) })),
             Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe { Obj::from_raw(e) })),
         }
-    }
-}
-
-lean_rt::prim! {
-    /// `IO.processCommandsIncrementally (inputCtx) (parserState) (commandState) (old?)`, the frontend run under
-    /// `IO.processCommands` (Lake's `lakefile.lean` elaboration, Lean code's own frontend): an independent run whose
-    /// name generator starts again, so its metavariable names are its own (`state::isolated`), not those of the
-    /// caller or of earlier runs.
-    fn process_commands_incrementally[C: Core](rt: H<C>, input: Obj, parser_state: Obj, command_state: Obj, old: Obj,
-        w: Erased) -> Obj<lean_rt::view::IoResult<Any>> {
-        super::state::isolated(rt, |rt| rt.fallback_fn((input, parser_state, command_state, old, w)))
     }
 }
 

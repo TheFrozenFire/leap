@@ -921,7 +921,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         Vec::new()
     };
     taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
-    let out = new_records(rt, env0_root, env1, &taken).map_err(tr)?;
+    let out = new_records(rt, env0_root, boundary::lent(env1), &taken).map_err(tr)?;
     // A local attribute changes the scoped state without producing a persistent entry. No
     // record will replay that change. Keep the state until the corresponding scope pops.
     let mut registered_hints = 0;
@@ -1008,14 +1008,14 @@ fn extra_mod_use_triples<C: Core>(rt: &mut Rt<MetaHost<C>>, out: Ref<'_, lean_rt
 
 /// The records (`Leap.newRecords`'s array, owned) of what Lean code changed from `env0_root` to `env1` (borrowed)
 /// in the extensions `taken`, besides those of the records logged since the command began.
-pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O, taken: &[(String, env::State, usize)]) -> lean_rt::interp::R<Obj<NewRecords>> {
+pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: Ref<'_>, taken: &[(String, env::State, usize)]) -> lean_rt::interp::R<Obj<NewRecords>> {
     // SAFETY: the taken extensions' names, which `changed` lists as `Name`s.
     let names: Obj<lean_rt::view::Array<lean_rt::views::Name>> = Obj::array_of(taken.iter().map(|(_, o, _)| unsafe { o.clone().into_obj().cast() }).collect::<Vec<_>>().into_iter());
     let since = rt.elab().command_records;
-    let (recent, held) = env::recent_entries(rt, since, boundary::lent(env1))?;
+    let (recent, held) = env::recent_entries(rt, since, env1)?;
     // SAFETY: `recent_entries` gives two arrays, owned.
     let (recent, held) = unsafe { (recent.into_obj().cast(), held.into_obj().cast()) };
-    let out = lean_rt::calls::new_records(rt, env0_root.clone().into_obj(), env::State::retain(env1).into_obj(), names.borrow(), recent, held, lean_rt::typed::Erased)?;
+    let out = lean_rt::calls::new_records(rt, env0_root.clone().into_obj(), env1.to_owned(), names.borrow(), recent, held, lean_rt::typed::Erased)?;
     io_value(rt, out, "the records of Lean code's changes")
 }
 
@@ -1047,7 +1047,7 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
     }
     if taken.is_empty() { return Ok(()); }
     let versions = env::synced_versions(rt, boundary::lent(env))?;
-    let out = new_records(rt, &env0, env, &taken)?;
+    let out = new_records(rt, &env0, boundary::lent(env), &taken)?;
     if out.borrow().is_empty() { return Ok(()); }
     let layer = layers::enter(rt);
     let taken_up = rt.elab().take_records(lean_records(&out));
