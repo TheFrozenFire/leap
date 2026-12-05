@@ -1,4 +1,4 @@
-import Layered.Nbe.Judgments
+import Layered.Nbe.KnownTransport
 
 /-!
 # Literal-free modes of `Derives`
@@ -48,9 +48,9 @@ def LitHead (W : World) (g : LitGate) : CHead → Prop
 
 def LitVal (W : World) (g : LitGate) : CVal → Prop
   | .neutral h args => LitHead W g h ∧ LitSpine W g args
-  | .lam d σ b => LitTerm W g d ∧ LitTerm W g b ∧ LitEnv W g σ
-  | .pi d σ b => LitTerm W g d ∧ LitTerm W g b ∧ LitEnv W g σ
-  | .lamType d σ b => LitVal W g d ∧ LitTerm W g b ∧ LitEnv W g σ
+  | .lam d σ b => LitTerm W g d ∧ LitTerm W g b ∧ LitEnvFor W g d σ ∧ LitEnvForBody W g b σ
+  | .pi d σ b => LitTerm W g d ∧ LitTerm W g b ∧ LitEnvFor W g d σ ∧ LitEnvForBody W g b σ
+  | .lamType d σ b => LitVal W g d ∧ LitTerm W g b ∧ LitEnvForBody W g b σ
   | .sort _ => True
   | .nat _ => g.nat = false
   | .str _ => g.str = false
@@ -60,14 +60,18 @@ def LitSpine (W : World) (g : LitGate) : List CVal → Prop
   | [] => True
   | a :: rest => LitVal W g a ∧ LitSpine W g rest
 
-def LitCells (W : World) (g : LitGate) : List (Option CVal) → Prop
-  | [] => True
-  | none :: cs => LitCells W g cs
-  | some a :: cs => LitVal W g a ∧ LitCells W g cs
+def LitCellsFor (W : World) (g : LitGate) (P : Nat → Prop) : Nat → List (Option CVal) → Prop
+  | _, [] => True
+  | k, none :: cs => LitCellsFor W g P (k + 1) cs
+  | k, some a :: cs => (P k → LitVal W g a) ∧ LitCellsFor W g P (k + 1) cs
 
-/-- Every cell of `σ` holds no literal of a gated kind. -/
-def LitEnv (W : World) (g : LitGate) : CEnv → Prop
-  | .mk _ cs => LitCells W g cs
+/-- The cells of `σ` that term `e` reads hold no literal of a gated kind. -/
+def LitEnvFor (W : World) (g : LitGate) (e : Std.U32) : CEnv → Prop
+  | .mk _ cs => LitCellsFor W g (fun i => ¬ Avoids W e i) 0 cs
+
+/-- The cells of `σ` that the body `b` of a binder reads hold no literal of a gated kind. -/
+def LitEnvForBody (W : World) (g : LitGate) (b : Std.U32) : CEnv → Prop
+  | .mk _ cs => LitCellsFor W g (fun i => ¬ Avoids W b (i + 1)) 0 cs
 end
 
 /-- Every row's type, definition value and recursor rule right-hand sides hold no literal of a gated kind. -/
@@ -81,7 +85,7 @@ def LitCtx (W : World) (g : LitGate) (Δ : Ctx) : Prop :=
 
 /-- The literal-free precondition on the inputs of a `Derives` judgment form. -/
 def LitInputs (W : World) (g : LitGate) : Form → Prop
-  | .eval σ e _ => LitEnv W g σ ∧ LitTerm W g e
+  | .eval σ e _ => LitEnvFor W g e σ ∧ LitTerm W g e
   | .apply fn a _ => LitVal W g fn ∧ LitVal W g a
   | .applySpine fn args _ => LitVal W g fn ∧ LitSpine W g args
   | .project s _ _ _ => LitVal W g s
@@ -108,8 +112,8 @@ def LitInputs (W : World) (g : LitGate) : Form → Prop
   | .convArgs xs ys => LitSpine W g xs ∧ LitSpine W g ys
   | .conv x y => LitVal W g x ∧ LitVal W g y
   | .bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ _ dx =>
-      LitTerm W g d₁ ∧ LitTerm W g b₁ ∧ LitEnv W g σ₁ ∧
-      LitTerm W g d₂ ∧ LitTerm W g b₂ ∧ LitEnv W g σ₂ ∧
+      LitTerm W g d₁ ∧ LitTerm W g b₁ ∧ LitEnvForBody W g b₁ σ₁ ∧
+      LitTerm W g d₂ ∧ LitTerm W g b₂ ∧ LitEnvForBody W g b₂ σ₂ ∧
       LitVal W g dx
   | .cong x y => LitVal W g x ∧ LitVal W g y
   | .congBody x y => LitVal W g x ∧ LitVal W g y
@@ -122,7 +126,7 @@ def LitInputs (W : World) (g : LitGate) : Form → Prop
   | .dom v _ => LitVal W g v
   | .constType _ _ _ => True
   | .headTy _ h _ => LitHead W g h
-  | .infer _ σ e _ => LitEnv W g σ ∧ LitTerm W g e
+  | .infer _ σ e _ => LitEnvFor W g e σ ∧ LitTerm W g e
   | .vtype _ v _ => LitVal W g v
   | .inst p a _ => LitVal W g p ∧ LitVal W g a
   | .spine _ c T args _ => LitVal W g c ∧ LitVal W g T ∧ LitSpine W g args
@@ -133,7 +137,7 @@ def LitInputs (W : World) (g : LitGate) : Form → Prop
   | .projType _ s st _ _ _ => LitVal W g s ∧ LitVal W g st
   | .projFields s _ _ _ _ T _ => LitVal W g s ∧ LitVal W g T
   | .checkValue _ σ v t =>
-      LitEnv W g σ ∧ LitEnv W g σ ∧
+      LitEnvFor W g v σ ∧ LitEnvFor W g t σ ∧
       LitTerm W g v ∧ LitTerm W g t
 
 /-- The literal-free postcondition on the outputs of a `Derives` judgment form. -/
@@ -191,46 +195,230 @@ def LitOutputs (W : World) (g : LitGate) : Form → Prop
 section Lemmas
 variable {W : World} {g : LitGate}
 
-theorem litCells_iff : ∀ {cs : List (Option CVal)}, LitCells W g cs ↔ ∀ (i : Nat) (a : CVal), (cs[i]?).join = some a → LitVal W g a
-  | [] => by simp [LitCells]
-  | none :: cs => by
-    rw [LitCells, litCells_iff]
+/-- Every cell of `σ` holds no literal of a gated kind. -/
+def LitEnv (W : World) (g : LitGate) : CEnv → Prop
+  | .mk _ cs => LitCellsFor W g (fun _ => True) 0 cs
+
+theorem avoids_world_eq_lit {W₁ W₂ : World} (hn : W₁.node = W₂.node) {e : Std.U32} {i : Nat} :
+    Avoids W₁ e i ↔ Avoids W₂ e i :=
+  ⟨Avoids.of_node hn.symm, Avoids.of_node hn⟩
+
+theorem litCellsFor_iff {W : World} {g : LitGate}
+    {P : Nat → Prop} : ∀ {k : Nat} {cs : List (Option CVal)},
+    LitCellsFor W g P k cs ↔
+      ∀ i v, cs[i]? = some (some v) → P (k + i) → LitVal W g v
+  | k, [] => by simp [LitCellsFor]
+  | k, none :: cs => by
+    simp only [LitCellsFor, litCellsFor_iff]
     constructor
-    · intro h i a hi
+    · intro h i v hg hp
       cases i with
-      | zero => simp at hi
-      | succ i => exact h i a (by simpa using hi)
-    · intro h i a hi
-      exact h (i + 1) a (by simpa using hi)
-  | some x :: cs => by
-    rw [LitCells, litCells_iff]
+      | zero => simp at hg
+      | succ i => exact h i v hg (by simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hp)
+    · intro h i v hg hp
+      exact h (i + 1) v hg (by simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hp)
+  | k, some a :: cs => by
+    simp only [LitCellsFor, litCellsFor_iff]
     constructor
-    · rintro ⟨hx, h⟩ i a hi
+    · rintro ⟨ha, hcs⟩ i v hg hp
       cases i with
-      | zero => simp at hi; exact hi ▸ hx
-      | succ i => exact h i a (by simpa using hi)
+      | zero => simp at hg; subst hg; exact ha (by simpa using hp)
+      | succ i => exact hcs i v hg (by simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hp)
     · intro h
-      exact ⟨h 0 x (by simp), fun i a hi => h (i + 1) a (by simpa using hi)⟩
+      refine ⟨fun hp => h 0 a rfl (by simpa using hp), fun i v hg hp =>
+        h (i + 1) v hg (by simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hp)⟩
 
-theorem litEnv_iff {σ : CEnv} : LitEnv W g σ ↔ ∀ i a, σ.cell i = some a → LitVal W g a := by
-  cases σ with
-  | mk s cs => rw [LitEnv, litCells_iff]; rfl
+theorem litEnvFor_iff {W : World} {g : LitGate}
+    {e : Std.U32} {σ : CEnv} :
+    LitEnvFor W g e σ ↔
+      ∀ i v, σ.cell i = some v → ¬ Avoids W e i → LitVal W g v := by
+  cases σ with | mk s cs =>
+  simp only [LitEnvFor, litCellsFor_iff, Nat.zero_add, CEnv.cell, CEnv.cells]
+  constructor
+  · intro h i v hc hna
+    cases hg : cs[i]? with
+    | none => simp [hg] at hc
+    | some oc =>
+      cases oc with
+      | none => simp [hg] at hc
+      | some w => simp [hg] at hc; subst hc; exact h i w hg hna
+  · intro h i v hg hna
+    exact h i v (by simp [hg]) hna
 
-theorem LitEnv.cell {σ : CEnv} {i : Nat} {a : CVal} (h : LitEnv W g σ) (hc : σ.cell i = some a) : LitVal W g a :=
-  litEnv_iff.mp h i a hc
+theorem litEnvForBody_iff {W : World} {g : LitGate}
+    {b : Std.U32} {σ : CEnv} :
+    LitEnvForBody W g b σ ↔
+      ∀ i v, σ.cell i = some v → ¬ Avoids W b (i + 1) → LitVal W g v := by
+  cases σ with | mk s cs =>
+  simp only [LitEnvForBody, litCellsFor_iff, Nat.zero_add, CEnv.cell, CEnv.cells]
+  constructor
+  · intro h i v hc hna
+    cases hg : cs[i]? with
+    | none => simp [hg] at hc
+    | some oc =>
+      cases oc with
+      | none => simp [hg] at hc
+      | some w => simp [hg] at hc; subst hc; exact h i w hg hna
+  · intro h i v hg hna
+    exact h i v (by simp [hg]) hna
 
-theorem LitEnv.push {σ : CEnv} {a : CVal} (h : LitEnv W g σ) (ha : LitVal W g a) : LitEnv W g (σ.push a) := by
-  rw [litEnv_iff] at h ⊢
-  intro i x hx
-  cases i with
-  | zero => simp at hx; exact hx ▸ ha
-  | succ i => exact h i x (by simpa using hx)
+theorem litEnv_empty (W : World) (g : LitGate) :
+    LitEnv W g CEnv.empty := trivial
 
-theorem LitEnv.restricts {σ σ' : CEnv} (h : LitEnv W g σ) (hr : σ'.Restricts σ) : LitEnv W g σ' := by
-  rw [litEnv_iff] at h ⊢
-  exact fun i x hx => h i x (hr.2 i x hx)
+theorem litEnvFor_empty (W : World) (g : LitGate) (e : Std.U32) :
+    LitEnvFor W g e CEnv.empty := trivial
 
-theorem litEnv_empty : LitEnv W g CEnv.empty := by simp [CEnv.empty, LitEnv, LitCells]
+theorem litEnvFor_of_isRoot {W : World} {g : LitGate}
+    {e : Std.U32} {σ : CEnv} {ps : List Std.U32} {us : List Lvl} (h : σ.IsRoot ps us) :
+    LitEnvFor W g e σ := by
+  cases σ with | mk s cs =>
+  have : cs = [] := h.1
+  subst this; trivial
+
+theorem litEnvFor_of_litEnv {W : World} {g : LitGate}
+    {e : Std.U32} {σ : CEnv} (h : LitEnv W g σ) :
+    LitEnvFor W g e σ := by
+  cases σ with | mk s cs =>
+  rw [LitEnv, litCellsFor_iff] at h
+  rw [LitEnvFor, litCellsFor_iff]
+  intro i v hg _; exact h i v hg trivial
+
+theorem litEnvForBody_of_litEnv {W : World} {g : LitGate}
+    {b : Std.U32} {σ : CEnv} (h : LitEnv W g σ) :
+    LitEnvForBody W g b σ := by
+  cases σ with | mk s cs =>
+  rw [LitEnv, litCellsFor_iff] at h
+  rw [LitEnvForBody, litCellsFor_iff]
+  intro i v hg _; exact h i v hg trivial
+
+theorem litEnvFor_bound {W : World} {g : LitGate}
+    {e idx : Std.U32} {σ : CEnv} {v : CVal}
+    (h1 : W.node e = some (.Bound idx)) (h2 : σ.cell idx.val = some v)
+    (hσ : LitEnvFor W g e σ) :
+    LitVal W g v :=
+  (litEnvFor_iff.mp hσ) idx.val v h2 fun hav => by
+    cases hav with
+    | bound hb hne => rw [h1] at hb; cases hb; exact hne rfl
+    | _ => simp_all
+
+theorem litEnvFor_appL {W : World} {g : LitGate}
+    {e f a : Std.U32} {σ : CEnv} (h1 : W.node e = some (.App f a))
+    (hσ : LitEnvFor W g e σ) : LitEnvFor W g f σ :=
+  litEnvFor_iff.mpr fun i v hc hna =>
+    (litEnvFor_iff.mp hσ) i v hc fun hav => hna (by
+      cases hav with
+      | app hb hf _ => rw [h1] at hb; cases hb; exact hf
+      | _ => simp_all)
+
+theorem litEnvFor_appR {W : World} {g : LitGate}
+    {e f a : Std.U32} {σ : CEnv} (h1 : W.node e = some (.App f a))
+    (hσ : LitEnvFor W g e σ) : LitEnvFor W g a σ :=
+  litEnvFor_iff.mpr fun i v hc hna =>
+    (litEnvFor_iff.mp hσ) i v hc fun hav => hna (by
+      cases hav with
+      | app hb _ ha => rw [h1] at hb; cases hb; exact ha
+      | _ => simp_all)
+
+theorem litEnvFor_lamDom {W : World} {g : LitGate}
+    {e d b : Std.U32} {σ : CEnv} (h1 : W.node e = some (.Lam d b))
+    (hσ : LitEnvFor W g e σ) : LitEnvFor W g d σ :=
+  litEnvFor_iff.mpr fun i v hc hna =>
+    (litEnvFor_iff.mp hσ) i v hc fun hav => hna (by
+      cases hav with
+      | lam hb hd _ => rw [h1] at hb; cases hb; exact hd
+      | _ => simp_all)
+
+theorem litEnvFor_lamBody {W : World} {g : LitGate}
+    {e d b : Std.U32} {σ : CEnv} (h1 : W.node e = some (.Lam d b))
+    (hσ : LitEnvFor W g e σ) : LitEnvForBody W g b σ :=
+  litEnvForBody_iff.mpr fun i v hc hna =>
+    (litEnvFor_iff.mp hσ) i v hc fun hav => hna (by
+      cases hav with
+      | lam hb _ hbd => rw [h1] at hb; cases hb; exact hbd
+      | _ => simp_all)
+
+theorem litEnvFor_piDom {W : World} {g : LitGate}
+    {e d b : Std.U32} {σ : CEnv} (h1 : W.node e = some (.Pi d b))
+    (hσ : LitEnvFor W g e σ) : LitEnvFor W g d σ :=
+  litEnvFor_iff.mpr fun i v hc hna =>
+    (litEnvFor_iff.mp hσ) i v hc fun hav => hna (by
+      cases hav with
+      | pi hb hd _ => rw [h1] at hb; cases hb; exact hd
+      | _ => simp_all)
+
+theorem litEnvFor_piBody {W : World} {g : LitGate}
+    {e d b : Std.U32} {σ : CEnv} (h1 : W.node e = some (.Pi d b))
+    (hσ : LitEnvFor W g e σ) : LitEnvForBody W g b σ :=
+  litEnvForBody_iff.mpr fun i v hc hna =>
+    (litEnvFor_iff.mp hσ) i v hc fun hav => hna (by
+      cases hav with
+      | pi hb _ hbd => rw [h1] at hb; cases hb; exact hbd
+      | _ => simp_all)
+
+theorem litEnvFor_letTy {W : World} {g : LitGate}
+    {e t v b : Std.U32} {σ : CEnv} (h1 : W.node e = some (.Let t v b))
+    (hσ : LitEnvFor W g e σ) : LitEnvFor W g t σ :=
+  litEnvFor_iff.mpr fun i x hc hna =>
+    (litEnvFor_iff.mp hσ) i x hc fun hav => hna (by
+      cases hav with
+      | letE hb ht _ _ => rw [h1] at hb; cases hb; exact ht
+      | _ => simp_all)
+
+theorem litEnvFor_letVal {W : World} {g : LitGate}
+    {e t v b : Std.U32} {σ : CEnv} (h1 : W.node e = some (.Let t v b))
+    (hσ : LitEnvFor W g e σ) : LitEnvFor W g v σ :=
+  litEnvFor_iff.mpr fun i x hc hna =>
+    (litEnvFor_iff.mp hσ) i x hc fun hav => hna (by
+      cases hav with
+      | letE hb _ hv _ => rw [h1] at hb; cases hb; exact hv
+      | _ => simp_all)
+
+theorem litEnvFor_letBody {W : World} {g : LitGate}
+    {e t v b : Std.U32} {σ : CEnv} (h1 : W.node e = some (.Let t v b))
+    (hσ : LitEnvFor W g e σ) : LitEnvForBody W g b σ :=
+  litEnvForBody_iff.mpr fun i x hc hna =>
+    (litEnvFor_iff.mp hσ) i x hc fun hav => hna (by
+      cases hav with
+      | letE hb _ _ hbd => rw [h1] at hb; cases hb; exact hbd
+      | _ => simp_all)
+
+theorem litEnvFor_projRecv {W : World} {g : LitGate}
+    {e owner idx s : Std.U32} {σ : CEnv} (h1 : W.node e = some (.Proj owner idx s))
+    (hσ : LitEnvFor W g e σ) : LitEnvFor W g s σ :=
+  litEnvFor_iff.mpr fun i x hc hna =>
+    (litEnvFor_iff.mp hσ) i x hc fun hav => hna (by
+      cases hav with
+      | proj hb hs => rw [h1] at hb; cases hb; exact hs
+      | _ => simp_all)
+
+theorem litEnvFor_push {W : World} {g : LitGate}
+    {b : Std.U32} {σ : CEnv} {a : CVal}
+    (hσ : LitEnvForBody W g b σ) (ha : LitVal W g a) :
+    LitEnvFor W g b (σ.push a) :=
+  litEnvFor_iff.mpr fun i v hc hna => by
+    cases i with
+    | zero =>
+      cases σ; simp [CEnv.push, CEnv.cell, CEnv.cells] at hc; subst hc; exact ha
+    | succ i =>
+      cases σ
+      simp only [CEnv.push, CEnv.cell, CEnv.cells, List.getElem?_cons_succ] at hc
+      exact (litEnvForBody_iff.mp hσ) i v (by simpa [CEnv.cell, CEnv.cells] using hc) hna
+
+theorem litEnvFor_agree {W₀ W : World} {g : LitGate}
+    (hn : W₀.node = W.node) {e : Std.U32} {σ' σ : CEnv}
+    (ha : Agree W e σ' σ) (hσ : LitEnvFor W₀ g e σ) :
+    LitEnvFor W₀ g e σ' :=
+  litEnvFor_iff.mpr fun i v hc hna => by
+    have heq := ha.2 i (fun hav => hna ((avoids_world_eq_lit hn).mpr hav))
+    exact (litEnvFor_iff.mp hσ) i v (heq.symm.trans hc) hna
+
+theorem litEnvFor_agree_symm {W₀ W : World} {g : LitGate}
+    (hn : W₀.node = W.node) {e : Std.U32} {σ σ' : CEnv}
+    (ha : Agree W e σ σ') (hσ : LitEnvFor W₀ g e σ) :
+    LitEnvFor W₀ g e σ' :=
+  litEnvFor_iff.mpr fun i v hc hna => by
+    have heq := ha.2 i (fun hav => hna ((avoids_world_eq_lit hn).mpr hav))
+    exact (litEnvFor_iff.mp hσ) i v (heq.trans hc) hna
 
 theorem litSpine_iff : ∀ {xs : List CVal}, LitSpine W g xs ↔ ∀ x ∈ xs, LitVal W g x
   | [] => by simp [LitSpine]
