@@ -27648,6 +27648,252 @@ impl Obj<LeapInstanceViewChange> {
     pub fn into_mut(self) -> LeapInstanceViewChangeMut { LeapInstanceViewChangeMut(self.unshared_obj()) }
 }
 
+/// `Lean.Data.Trie`
+pub struct DataTrie<T0>(PhantomData<fn() -> (T0, )>);
+
+impl<T0: Shape> Shape for DataTrie<T0> {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 1, size } if size >= 16 => { todo.push::<Opt<T0>>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 1, objs: 2, size } if size >= 25 => { todo.push::<Opt<T0>>(o, 0); todo.push::<DataTrie<T0>>(o, 1); Ok(()) }
+            Ctor::Heap { tag: 2, objs: 3, size } if size >= 32 => { todo.push::<Opt<T0>>(o, 0); todo.push::<crate::containers::ByteArray>(o, 1); todo.push::<Array<DataTrie<T0>>>(o, 2); Ok(()) }
+            c => Err(format!("a Lean.Data.Trie: {c}")),
+        }
+    }
+}
+
+/// A `Lean.Data.Trie` by its constructor.
+pub enum DataTrieView<'a, T0> {
+    Leaf(DataTrieLeaf<'a, T0>),
+    Node1(DataTrieNode1<'a, T0>),
+    Node(DataTrieNode<'a, T0>),
+}
+
+impl<'a, T0> Clone for DataTrieView<'a, T0> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0> Copy for DataTrieView<'a, T0> {}
+
+/// A `Lean.Data.Trie.leaf`.
+pub struct DataTrieLeaf<'a, T0>(Ref<'a, DataTrie<T0>>);
+
+impl<'a, T0> Clone for DataTrieLeaf<'a, T0> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0> Copy for DataTrieLeaf<'a, T0> {}
+
+impl<'a, T0> DataTrieLeaf<'a, T0> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DataTrie<T0>> { self.0 }
+    /// `field0 : Option α`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Opt<T0>> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.Data.Trie.node1`.
+pub struct DataTrieNode1<'a, T0>(Ref<'a, DataTrie<T0>>);
+
+impl<'a, T0> Clone for DataTrieNode1<'a, T0> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0> Copy for DataTrieNode1<'a, T0> {}
+
+impl<'a, T0> DataTrieNode1<'a, T0> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DataTrie<T0>> { self.0 }
+    /// `field0 : Option α`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Opt<T0>> { unsafe { self.0.obj_field(1, 2, 0) } }
+    /// `field1 : UInt8`
+    #[inline(always)]
+    pub fn field1(self) -> u8 { unsafe { self.0.scalar_at(1, 2, 2, 0) } }
+    /// `field2 : Lean.Data.Trie α`
+    #[inline(always)]
+    pub fn field2(self) -> Ref<'a, DataTrie<T0>> { unsafe { self.0.obj_field(1, 2, 1) } }
+}
+
+/// A `Lean.Data.Trie.node`.
+pub struct DataTrieNode<'a, T0>(Ref<'a, DataTrie<T0>>);
+
+impl<'a, T0> Clone for DataTrieNode<'a, T0> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0> Copy for DataTrieNode<'a, T0> {}
+
+impl<'a, T0> DataTrieNode<'a, T0> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DataTrie<T0>> { self.0 }
+    /// `field0 : Option α`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Opt<T0>> { unsafe { self.0.obj_field(2, 3, 0) } }
+    /// `field1 : ByteArray`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, crate::containers::ByteArray> { unsafe { self.0.obj_field(2, 3, 1) } }
+    /// `field2 : Array (Lean.Data.Trie α)`
+    #[inline(always)]
+    pub fn field2(self) -> Ref<'a, Array<DataTrie<T0>>> { unsafe { self.0.obj_field(2, 3, 2) } }
+}
+
+impl<'a, T0> Ref<'a, DataTrie<T0>> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> DataTrieView<'a, T0> {
+        match self.obj_tag() {
+            0 => DataTrieView::Leaf(DataTrieLeaf(self)),
+            1 => DataTrieView::Node1(DataTrieNode1(self)),
+            2 => DataTrieView::Node(DataTrieNode(self)),
+            t => unreachable!("a Lean.Data.Trie of constructor index {t}"),
+        }
+    }
+}
+
+impl<T0> Obj<DataTrie<T0>> {
+    /// `Lean.Data.Trie.leaf`
+    pub fn leaf(field0: Obj<Opt<T0>>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Data.Trie.node1`
+    pub fn node1(field0: Obj<Opt<T0>>, field1: u8, field2: Obj<DataTrie<T0>>) -> Self {
+        let mut o = Obj::ctor::<2>(1, [field0.erase(), field2.erase()], 1);
+        o.set_scalar_field(2, 0, field1);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Data.Trie.node`
+    pub fn node(field0: Obj<Opt<T0>>, field1: Obj<crate::containers::ByteArray>, field2: Obj<Array<DataTrie<T0>>>) -> Self {
+        let mut o = Obj::ctor::<3>(2, [field0.erase(), field1.erase(), field2.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Data.Trie`, owned and exclusive, by its constructor.
+pub enum DataTrieMut<T0> {
+    Leaf(DataTrieLeafMut<T0>),
+    Node1(DataTrieNode1Mut<T0>),
+    Node(DataTrieNodeMut<T0>),
+}
+
+/// A `Lean.Data.Trie.leaf`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct DataTrieLeafMut<T0>(Obj<DataTrie<T0>>);
+
+impl<T0> DataTrieLeafMut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DataTrie<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DataTrie<T0>> { self.0 }
+    /// `field0 : Option α`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field0(&mut self, v: Obj<Opt<T0>>) -> Obj<Opt<T0>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `field0 : Option α`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field0(&mut self, f: impl FnOnce(Obj<Opt<T0>>) -> Obj<Opt<T0>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `field0 : Option α`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field0<E>(mut self, f: impl FnOnce(Obj<Opt<T0>>) -> Result<Obj<Opt<T0>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Opt<T0>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Data.Trie.node1`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct DataTrieNode1Mut<T0>(Obj<DataTrie<T0>>);
+
+impl<T0> DataTrieNode1Mut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DataTrie<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DataTrie<T0>> { self.0 }
+    /// `field0 : Option α`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field0(&mut self, v: Obj<Opt<T0>>) -> Obj<Opt<T0>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `field0 : Option α`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field0(&mut self, f: impl FnOnce(Obj<Opt<T0>>) -> Obj<Opt<T0>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `field0 : Option α`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field0<E>(mut self, f: impl FnOnce(Obj<Opt<T0>>) -> Result<Obj<Opt<T0>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Opt<T0>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: u8) { unsafe { self.0.set_scalar_at(2, 0, v) } }
+    /// `field2 : Lean.Data.Trie α`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field2(&mut self, v: Obj<DataTrie<T0>>) -> Obj<DataTrie<T0>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `field2 : Lean.Data.Trie α`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field2(&mut self, f: impl FnOnce(Obj<DataTrie<T0>>) -> Obj<DataTrie<T0>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `field2 : Lean.Data.Trie α`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field2<E>(mut self, f: impl FnOnce(Obj<DataTrie<T0>>) -> Result<Obj<DataTrie<T0>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field2(&mut self, v: Obj<DataTrie<T0>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Data.Trie.node`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct DataTrieNodeMut<T0>(Obj<DataTrie<T0>>);
+
+impl<T0> DataTrieNodeMut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DataTrie<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DataTrie<T0>> { self.0 }
+    /// `field0 : Option α`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field0(&mut self, v: Obj<Opt<T0>>) -> Obj<Opt<T0>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `field0 : Option α`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field0(&mut self, f: impl FnOnce(Obj<Opt<T0>>) -> Obj<Opt<T0>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `field0 : Option α`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field0<E>(mut self, f: impl FnOnce(Obj<Opt<T0>>) -> Result<Obj<Opt<T0>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Opt<T0>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : ByteArray`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field1(&mut self, v: Obj<crate::containers::ByteArray>) -> Obj<crate::containers::ByteArray> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `field1 : ByteArray`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field1(&mut self, f: impl FnOnce(Obj<crate::containers::ByteArray>) -> Obj<crate::containers::ByteArray>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `field1 : ByteArray`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field1<E>(mut self, f: impl FnOnce(Obj<crate::containers::ByteArray>) -> Result<Obj<crate::containers::ByteArray>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<crate::containers::ByteArray>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `field2 : Array (Lean.Data.Trie α)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field2(&mut self, v: Obj<Array<DataTrie<T0>>>) -> Obj<Array<DataTrie<T0>>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `field2 : Array (Lean.Data.Trie α)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field2(&mut self, f: impl FnOnce(Obj<Array<DataTrie<T0>>>) -> Obj<Array<DataTrie<T0>>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `field2 : Array (Lean.Data.Trie α)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field2<E>(mut self, f: impl FnOnce(Obj<Array<DataTrie<T0>>>) -> Result<Obj<Array<DataTrie<T0>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field2(&mut self, v: Obj<Array<DataTrie<T0>>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl<T0> Obj<DataTrie<T0>> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> DataTrieMut<T0> {
+        match self.borrow().obj_tag() {
+            0 => DataTrieMut::Leaf(DataTrieLeafMut(self.unshared_obj())),
+            1 => DataTrieMut::Node1(DataTrieNode1Mut(self.unshared_obj())),
+            2 => DataTrieMut::Node(DataTrieNodeMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Data.Trie of constructor index {t}"),
+        }
+    }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -28038,4 +28284,7 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Leap.StructureTracePart.goal", cidx: 17, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.NativeTraceNode.mk", cidx: 0, size: 4, usize: 0, ssize: 1 },
     Layout { name: "Leap.InstanceViewChange.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Data.Trie.leaf", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Data.Trie.node1", cidx: 1, size: 2, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Data.Trie.node", cidx: 2, size: 3, usize: 0, ssize: 0 },
 ];

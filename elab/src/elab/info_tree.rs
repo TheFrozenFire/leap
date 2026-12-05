@@ -94,45 +94,27 @@ pub enum Context {
 }
 
 /// A Lean `InfoTree` object Lean code recorded, owned.
-#[derive(Debug)]
-pub struct LeanTree(pub O);
+#[derive(Clone)]
+pub struct LeanTree(pub lean_rt::obj::Obj<lean_rt::views::InfoTree>);
+
+impl std::fmt::Debug for LeanTree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LeanTree({:#x})", self.0.borrow().addr())
+    }
+}
 
 /// The owned Lean values of a scoped command context. Its metavariable context is made with the tree it encloses.
-#[derive(Debug)]
+#[derive(Clone)]
 pub struct LeanContext {
-    pub(crate) env: O,
-    pub(crate) options: O,
-    pub(crate) namespace: O,
-    pub(crate) opens: O,
+    pub(crate) env: lean_rt::obj::Obj,
+    pub(crate) options: lean_rt::obj::Obj<lean_rt::views::Options>,
+    pub(crate) namespace: lean_rt::obj::Obj<lean_rt::views::Name>,
+    pub(crate) opens: lean_rt::obj::Obj<lean_rt::view::List<lean_rt::views::OpenDecl>>,
 }
 
-impl Clone for LeanContext {
-    fn clone(&self) -> Self {
-        for object in [self.env, self.options, self.namespace, self.opens] {
-            lean_rt::obj::inc(object);
-        }
-        Self { env: self.env, options: self.options, namespace: self.namespace, opens: self.opens }
-    }
-}
-
-impl Drop for LeanContext {
-    fn drop(&mut self) {
-        for object in [self.env, self.options, self.namespace, self.opens] {
-            dec(object);
-        }
-    }
-}
-
-impl Clone for LeanTree {
-    fn clone(&self) -> Self {
-        lean_rt::obj::inc(self.0);
-        LeanTree(self.0)
-    }
-}
-
-impl Drop for LeanTree {
-    fn drop(&mut self) {
-        dec(self.0);
+impl std::fmt::Debug for LeanContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LeanContext({:#x})", self.env.borrow().addr())
     }
 }
 

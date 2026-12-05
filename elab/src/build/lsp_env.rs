@@ -4,6 +4,7 @@
 //! and command elaboration loop, adding per-command `CommandSnapshot` checkpoints and
 //! Option A kernel rollback (`rollback_module` + `begin_module` + prefix re-submit) so edits
 //! re-elaborate only from the first changed command onward.
+#![forbid(unsafe_code)]
 use super::artifacts::Artifacts;
 use super::checkpoint;
 use super::deps::DependencySet;
@@ -798,14 +799,14 @@ impl LspSession {
         let header_snap_input = (|| {
             let stx_obj = cx.e.lean_meta_lsp_syntax_to_lean(&header_stx).ok()?;
             let env_obj = cx.e.lean_meta_lsp_env_snapshot().ok()?;
-            cx.e.lean_meta_lsp_mk_snap_input(stx_obj.borrow().raw(), header_end, env_obj.borrow().raw(), &header_trees).ok()
+            cx.e.lean_meta_lsp_mk_snap_input(stx_obj.borrow(), header_end, env_obj.borrow(), &header_trees).ok()
         })();
         let header_interactive_diags = lean_file_map
             .as_ref()
             .map(|fm| {
                 messages_to_interactive_diags(
                     &mut cx.e,
-                    fm.borrow().raw(),
+                    fm.borrow(),
                     &hdr_msgs,
                     file_map,
                     config.has_widgets,
@@ -1231,9 +1232,9 @@ impl LspSession {
                 self.cx
                     .e
                     .lean_meta_lsp_mk_snap_input(
-                        stx_obj.borrow().raw(),
+                        stx_obj.borrow(),
                         cmd_raw_end,
-                        env_obj.borrow().raw(),
+                        env_obj.borrow(),
                         &cmd_info_trees,
                     )
                     .ok()
@@ -1244,7 +1245,7 @@ impl LspSession {
                 .map(|fm| {
                     messages_to_interactive_diags(
                         &mut self.cx.e,
-                        fm.borrow().raw(),
+                        fm.borrow(),
                         &cmd_msgs,
                         file_map,
                         self.has_widgets,
@@ -1310,70 +1311,42 @@ impl LspSession {
         self.cached_doc = None;
     }
 
-    fn ensure_document(&mut self) -> Result<(lean_rt::obj::O, lean_rt::obj::O), String> {
-        let init_raw = self
-            .init_params_obj
-            .as_ref()
-            .ok_or_else(|| "initParams unavailable".to_owned())?
-            .borrow()
-            .raw();
+    fn ensure_document(&mut self) -> Result<(lean_rt::obj::Obj, lean_rt::obj::Obj), String> {
+        let init = self.init_params_obj.clone().ok_or_else(|| "initParams unavailable".to_owned())?;
         if let Some(doc) = &self.cached_doc {
-            return Ok((doc.borrow().raw(), init_raw));
+            return Ok((doc.clone(), init));
         }
-        let fm_raw = self
-            .lean_file_map
-            .as_ref()
-            .ok_or_else(|| "fileMap unavailable".to_owned())?
-            .borrow()
-            .raw();
-        let header_raw = self
+        let fm = self.lean_file_map.clone().ok_or_else(|| "fileMap unavailable".to_owned())?;
+        let header = self
             .snapshots
             .first()
-            .and_then(|s| s.snap_input.as_ref())
-            .ok_or_else(|| "header snapshot unavailable".to_owned())?
-            .borrow()
-            .raw();
-        let snaps: Vec<lean_rt::obj::O> = self
-            .snapshots
-            .iter()
-            .skip(1)
-            .filter_map(|s| s.snap_input.as_ref().map(|o| o.borrow().raw()))
-            .collect();
-        let diags: Vec<lean_rt::obj::O> = self
-            .snapshots
-            .iter()
-            .flat_map(|s| s.interactive_diags.iter().map(|o| o.borrow().raw()))
-            .collect();
-        let sticky_objs: Vec<lean_rt::obj::Obj> = self
+            .and_then(|s| s.snap_input.clone())
+            .ok_or_else(|| "header snapshot unavailable".to_owned())?;
+        let snaps: Vec<lean_rt::obj::Obj> = self.snapshots.iter().skip(1).filter_map(|s| s.snap_input.clone()).collect();
+        let diags: Vec<lean_rt::obj::Obj> = self.snapshots.iter().flat_map(|s| s.interactive_diags.iter().cloned()).collect();
+        let sticky: Vec<lean_rt::obj::Obj> = self
             .sticky_messages
             .iter()
-            .filter_map(|m| self.cx.e.lean_meta_lsp_mk_sticky_diag(fm_raw, m).ok())
+            .filter_map(|m| self.cx.e.lean_meta_lsp_mk_sticky_diag(fm.borrow(), m).ok())
             .collect();
-        let sticky_raws: Vec<lean_rt::obj::O> =
-            sticky_objs.iter().map(|o| o.borrow().raw()).collect();
+        fn refs(v: &[lean_rt::obj::Obj]) -> Vec<lean_rt::obj::Ref<'_>> { v.iter().map(|o| o.borrow()).collect() }
         let doc = self.cx.e.lean_meta_lsp_build_document(
             &self.uri,
             &self.module_name,
             self.doc_version,
-            fm_raw,
-            header_raw,
-            &snaps,
-            &diags,
-            &sticky_raws,
+            fm.borrow(),
+            header.borrow(),
+            &refs(&snaps),
+            &refs(&diags),
+            &refs(&sticky),
         )?;
-        let doc_raw = doc.borrow().raw();
-        self.cached_doc = Some(doc);
-        Ok((doc_raw, init_raw))
+        self.cached_doc = Some(doc.clone());
+        Ok((doc, init))
     }
 
     pub(crate) fn rpc_connect(&mut self) -> Result<String, String> {
-        let init_raw = self
-            .init_params_obj
-            .as_ref()
-            .ok_or_else(|| "initParams unavailable".to_owned())?
-            .borrow()
-            .raw();
-        self.cx.e.lean_meta_lsp_rpc_connect(fresh_rpc_session_id(), init_raw)
+        let init = self.init_params_obj.as_ref().ok_or_else(|| "initParams unavailable".to_owned())?;
+        self.cx.e.lean_meta_lsp_rpc_connect(fresh_rpc_session_id(), init.borrow())
     }
 
     pub(crate) fn rpc_keep_alive(&mut self, params_json: &str) -> Result<(), String> {
@@ -1386,37 +1359,37 @@ impl LspSession {
 
     pub(crate) fn handle_hover(&mut self, params_json: &str) -> Result<String, String> {
         let (doc, init) = self.ensure_document()?;
-        self.cx.e.lean_meta_lsp_hover(doc, init, params_json)
+        self.cx.e.lean_meta_lsp_hover(doc.borrow(), init.borrow(), params_json)
     }
 
     pub(crate) fn handle_definition(&mut self, kind: usize, params_json: &str) -> Result<String, String> {
         let (doc, init) = self.ensure_document()?;
-        self.cx.e.lean_meta_lsp_definition(doc, init, kind, params_json)
+        self.cx.e.lean_meta_lsp_definition(doc.borrow(), init.borrow(), kind, params_json)
     }
 
     pub(crate) fn handle_plain_goal(&mut self, params_json: &str) -> Result<String, String> {
         let (doc, init) = self.ensure_document()?;
-        self.cx.e.lean_meta_lsp_plain_goal(doc, init, params_json)
+        self.cx.e.lean_meta_lsp_plain_goal(doc.borrow(), init.borrow(), params_json)
     }
 
     pub(crate) fn handle_plain_term_goal(&mut self, params_json: &str) -> Result<String, String> {
         let (doc, init) = self.ensure_document()?;
-        self.cx.e.lean_meta_lsp_plain_term_goal(doc, init, params_json)
+        self.cx.e.lean_meta_lsp_plain_term_goal(doc.borrow(), init.borrow(), params_json)
     }
 
     pub(crate) fn handle_rpc_call(&mut self, params_json: &str) -> Result<String, String> {
         let (doc, init) = self.ensure_document()?;
-        self.cx.e.lean_meta_lsp_rpc_call(doc, init, params_json)
+        self.cx.e.lean_meta_lsp_rpc_call(doc.borrow(), init.borrow(), params_json)
     }
 
     pub(crate) fn handle_lean_request(&mut self, fn_name: &str, params_json: &str) -> Result<String, String> {
         let (doc, init) = self.ensure_document()?;
-        self.cx.e.lean_meta_lsp_request(fn_name, doc, init, params_json)
+        self.cx.e.lean_meta_lsp_request(fn_name, doc.borrow(), init.borrow(), params_json)
     }
 
     pub(crate) fn collect_module_refs(&mut self) -> Result<String, String> {
         let (doc, _) = self.ensure_document()?;
-        self.cx.e.lean_meta_lsp_collect_module_refs(doc)
+        self.cx.e.lean_meta_lsp_collect_module_refs(doc.borrow())
     }
 
     pub(crate) fn dispatch_request(&mut self, method: &str, params_json: &str) -> Result<String, String> {
@@ -1498,7 +1471,7 @@ fn build_header_info_trees(
 
 fn messages_to_interactive_diags(
     e: &mut crate::elab::Elab<crate::meta::Meta>,
-    lean_file_map: lean_rt::obj::O,
+    lean_file_map: lean_rt::obj::Ref<'_>,
     msgs: &[Rc<LogMessage>],
     file_map: &FileMap,
     has_widgets: bool,
