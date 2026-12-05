@@ -278,8 +278,8 @@ impl MapPool {
 
 /// The bits of the largest traversal cache the pool keeps for reuse, so that one large traversal does not hold its
 /// memory afterwards.
-const TCACHE_KEEP_BITS: u32 = 16;
-/// The bits of a new traversal cache, which grows fourfold whenever it is three quarters full.
+const TCACHE_KEEP_BITS: u32 = 18;
+/// The bits of a new traversal cache, which grows fourfold whenever it is half full.
 const TCACHE_MIN_BITS: u32 = 10;
 
 /// A memo from a term and a caller-supplied key to a term, by linear probing. The key identifies the binder offset
@@ -332,7 +332,8 @@ impl TCache {
     }
     #[inline]
     pub fn put(&mut self, e: Expr, off: u32, r: Expr) {
-        if (self.puts + 1) * 4 > self.slots.len() * 3 {
+        // At most half full: a miss scans few slots.
+        if (self.puts + 1) * 2 > self.slots.len() {
             self.grow();
         }
         let key = (e.0 as u64) | (off as u64) << 32;

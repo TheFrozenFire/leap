@@ -795,7 +795,7 @@ pub struct Exprs {
     front_shift: u32,
     front_misses: usize,
     /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]): grown fourfold
-    /// whenever it is three quarters full.
+    /// whenever it is half full.
     inst1: Box<[[u32; 4]]>,
     inst1_shift: u32,
     inst1_puts: usize,
@@ -943,7 +943,8 @@ impl Exprs {
     }
     #[inline]
     pub fn inst1_put(&mut self, e: Expr, v: Expr, r: Expr) {
-        if (self.inst1_puts + 1) * 4 > self.inst1.len() * 3 {
+        // At most half full: a miss scans few slots.
+        if (self.inst1_puts + 1) * 2 > self.inst1.len() {
             self.grow_inst1();
         }
         if self.inst1_insert([e.0, v.0, r.0]) {
