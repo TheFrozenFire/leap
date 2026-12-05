@@ -523,7 +523,6 @@ impl Storage {
         self.meta.retire(lease.meta);
         self.hints.retire(lease.hints);
     }
-    #[cfg(test)]
     /// A private fork of a private fork: a member of its family.
     pub fn fork(&self) -> Self {
         Self {

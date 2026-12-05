@@ -565,9 +565,9 @@ impl Input {
         None
     }
 
-    #[cfg(test)]
     /// Enter the named dependencies' modules once, before any other: each entry imports modules entered
     /// before it. Base declarations stay visible everywhere unless [`Input::base_owner`] gives them a module.
+    #[cfg(test)]
     pub(crate) fn base_modules(&mut self, modules: &[(String, Vec<u32>)]) -> Result<()> {
         self.transaction_ready()?;
         if self.views.closures.len() != 0 {
@@ -589,9 +589,9 @@ impl Input {
         self.forget_fingerprints();
         Ok(())
     }
-    #[cfg(test)]
     /// The base declaration `n` belongs to base module `module`: only modules importing it see `n`. Give it before
     /// declaring a copy of `n`; giving it again does nothing.
+    #[cfg(test)]
     pub(crate) fn base_owner(&mut self, n: Name, module: u32) -> Result<()> {
         self.transaction_ready()?;
         let o = match self.views.modules.get(&module) {
@@ -609,11 +609,11 @@ impl Input {
             _ => Err(format!("'{}' is not an unowned base declaration", self.env.names()[n as usize]).into()),
         }
     }
-    #[cfg(test)]
     /// Enter module `module` (the caller's index, entered once), whose direct imports `imports` are base modules or
     /// modules entered and committed before. It requires an active checkpoint; the view lasts until that checkpoint
     /// closes, whose commit keeps the module importable and whose rollback forgets it. Two visible copies of a name,
     /// neither subsuming the other, are an import clash.
+    #[cfg(test)]
     pub(crate) fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
         self.transaction_ready()?;
         if self.root {

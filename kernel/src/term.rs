@@ -154,7 +154,6 @@ impl Terms {
         self.scope.retire(lease.scope);
         self.u.retire(lease.levels, lease.map);
     }
-    #[cfg(test)]
     /// A private fork of a private fork: a member of its family.
     pub(crate) fn fork(&self) -> Self {
         Self {

@@ -145,8 +145,8 @@ impl Drop for Staged<'_> {
 /// of the file at [`path`] that does not change while the input lives.
 pub(crate) type Backing = flat::Backing;
 
-#[cfg(test)]
 /// [`load_mapped`] from a heap copy of the base file, for tests.
+#[cfg(test)]
 pub(crate) fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     from_export_image(Image::read(&path(export), flat::identity(export)?)?, threads)
 }

@@ -51,8 +51,8 @@ impl Data {
         }
     }
 }
-#[cfg(test)]
 /// A file's bytes in 8-byte aligned heap storage.
+#[cfg(test)]
 struct Words(Vec<u64>, usize);
 #[cfg(test)]
 impl AsRef<[u8]> for Words {
@@ -123,8 +123,8 @@ impl Image {
     pub(crate) fn records(&self, id: usize) -> usize {
         self.sections[id - 1].bytes().len() / WIDTHS[id - 1] as usize
     }
-    #[cfg(test)]
     /// Read a base file into aligned heap storage and load it.
+    #[cfg(test)]
     pub(crate) fn read(path: &std::path::Path, source: (u64, u64)) -> io::Result<Arc<Self>> {
         let mut f = std::fs::File::open(path)?;
         let len = usize::try_from(f.metadata()?.len()).map_err(|_| bad("kernel base too large"))?;
@@ -312,8 +312,8 @@ impl<W: Write + Seek> Writer<W> {
     }
 }
 
-#[cfg(test)]
 /// `bytes` as a backing for [`Image::load`]: a copy in 8-byte aligned heap storage.
+#[cfg(test)]
 pub(crate) fn owned(bytes: &[u8]) -> Backing {
     let mut words = vec![0u64; bytes.len().div_ceil(8)];
     bytemuck::cast_slice_mut::<u64, u8>(words.as_mut_slice())[..bytes.len()].copy_from_slice(bytes);
