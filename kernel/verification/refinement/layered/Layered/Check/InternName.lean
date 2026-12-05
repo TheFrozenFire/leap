@@ -1,4 +1,5 @@
 import Layered.Check.FreshEngine
+import Layered.Check.InputShape
 
 /-!
 # Interning Names
@@ -362,6 +363,130 @@ theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U
           · exact .inl rfl
 
 #print axioms intern_name_tables
+
+/-- After `Environment::intern_name` each key cell is an old cell or, on a fresh key, the interned key at the
+old length, which is the returned name, and whose text the name map answers for; the interning and name maps
+keep their flat tables. -/
+theorem intern_name_shape {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+    (h : env.Environment.intern_name ev key = ok (n, ev')) :
+    (∀ i k, arenaCell ev'.name_keys i = some k →
+      arenaCell ev.name_keys i = some k ∨ (i = arenaLen ev.name_keys ∧ n.val = i ∧ k = key ∧
+        ∃ d m, arenaCell ev'.names i = some d ∧ nameGet ev' d = ok (some m))) ∧
+    ev'.name_intern.flat = ev.name_intern.flat ∧ ev'.name_map.flat = ev.name_map.flat := by
+  unfold env.Environment.intern_name at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  obtain ⟨n0, hn0, h⟩ := bind_eq_ok h
+  have hilen : i.val = arenaLen ev.names := arena_len_spec hnt.1 hi
+  have hfresh : n0.val = arenaLen ev.names := (name_index_val hr hn0).trans hilen
+  obtain ⟨⟨e, back⟩, hent, h⟩ := bind_eq_ok h
+  cases e with
+  | Occupied found =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨fun _ _ hk => .inl hk, map_entry_occupied_flat hent, rfl⟩
+  | Vacant entry =>
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, hV⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok hV
+    have hkk : key1 = key := map_entry_with_key _ _ _ _ _ nameKey_clone hent hwk
+    subst hkk
+    have hnone : internGet ev key1 = ok none := map_get_entry_vacant_none _ _ _ _ _ lawfulEq_nameKey hent
+    cases s with
+    | inr p =>
+      cases key1 with
+      | Root =>
+        obtain ⟨m, -, hm⟩ := hnt.2.2.2.2.2.2.2.1 0 _ hnt.2.2.2.1
+        rw [hnone] at hm
+        simp at hm
+      | Str pre part =>
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨key2, pre, part⟩ := t
+      have hkey : key2 = key1 := by
+        cases key1 with
+        | Root => cases Result.ok_injective hs
+        | Str pre0 part0 =>
+          obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+          obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+          obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+          have heq := Result.ok_injective hs
+          simp only [Sum.inl.injEq, Prod.mk.injEq] at heq
+          exact heq.1.symm
+        | Num pre0 i0 =>
+          obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+          obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+          obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+          have heq := Result.ok_injective hs
+          simp only [Sum.inl.injEq, Prod.mk.injEq] at heq
+          exact heq.1.symm
+      subst key2
+      obtain ⟨display, _, htail⟩ := bind_eq_ok h
+      simp only [lift, bind_ok] at htail
+      obtain ⟨_, hguard, hinsert⟩ := bind_eq_ok htail
+      have hb : arenaLen ev.names < Usize.max := hfresh ▸ name_index_room (Layered.Terms.massert_ok hguard)
+      obtain ⟨entry2, hins, h⟩ := bind_eq_ok hinsert
+      obtain ⟨a, ha, h⟩ := bind_eq_ok h
+      simp only [alloc.sync.Arc.clone] at h
+      obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+      obtain ⟨bk, hbk, h⟩ := bind_eq_ok h
+      have hlenK : arenaLen ev.name_keys = arenaLen ev.names := hnt.2.2.1.symm
+      obtain ⟨_, _, _, hpush, hpushOld⟩ := arena_push_spec hnt.2.1 (by rw [hlenK]; exact hb) ha
+      obtain ⟨_, _, _, hpushN, _⟩ := arena_push_spec hnt.1 hb ha2
+      have hflat := map_entry_vacant_flat hent hwk hins
+      have hcells : ∀ (ev'' : env.Environment), ev''.name_keys = a → ev''.names = a2 →
+          (∃ m, nameGet ev'' display = ok (some m)) → ∀ i k, arenaCell ev''.name_keys i = some k →
+          arenaCell ev.name_keys i = some k ∨ (i = arenaLen ev.name_keys ∧ n0.val = i ∧ k = key1 ∧
+            ∃ d m, arenaCell ev''.names i = some d ∧ nameGet ev'' d = ok (some m)) := by
+        intro ev'' hk'' hn'' hd'' j k hk
+        rw [hk''] at hk
+        by_cases hj : j = arenaLen ev.name_keys
+        · subst hj
+          rw [hpush] at hk
+          refine .inr ⟨rfl, by rw [hfresh, hlenK], (Option.some.inj hk).symm, display, ?_⟩
+          obtain ⟨m, hm⟩ := hd''
+          rw [hn'', hlenK, hpushN]
+          exact ⟨m, rfl, hm⟩
+        · rw [hpushOld j hj] at hk
+          exact .inl hk
+      split at h
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        refine ⟨hcells _ rfl rfl ?_, hflat, rfl⟩
+        unfold storage.Map.contains_key at hbk
+        obtain ⟨o, ho, hbk⟩ := bind_eq_ok hbk
+        have hstable : alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash =
+            Str.Insts.Leap_kernelStorageStableHash := by
+          unfold alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.Leap_kernelStorageStableHash
+          congr 1
+          funext text
+          simp only [alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash, alloc.sync.Arc.deref, lift, bind_ok]
+        rw [hstable] at ho
+        cases o with
+        | none => cases Result.ok_injective hbk; contradiction
+        | some m =>
+          refine ⟨m, ?_⟩
+          unfold nameGet
+          rw [hstable]
+          exact ho
+      · obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
+        obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨hm1, hb2⟩ := name_map_mut_eq hnm
+        obtain ⟨hmap, hnames, hkeys, hint⟩ := hb2 m2
+        refine ⟨hcells _ hkeys hnames ⟨n0, ?_⟩, by rw [hint]; exact hflat, ?_⟩
+        · have hmap' : alloc.sync.Arc.deref (nmb m2).name_map = m2 := by rw [hmap]; rfl
+          unfold nameGet
+          rw [hmap', map_get_insert _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr
+            (B := core.borrow.BorrowArc Str) (f := fun x => x) (fun _ => rfl) lawfulEq_str hmins display]
+          simp
+        · rw [hmap, map_insert_flat hmins, hm1]
+          rfl
 
 /-- The name `Environment::intern_name` returns is the key's interned name; the names grow and the rows
 are kept. -/
