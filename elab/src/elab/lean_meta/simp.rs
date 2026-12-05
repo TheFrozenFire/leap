@@ -1215,7 +1215,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         };
         let c = rt.elab().m.lctx();
         let epoch0 = rt.host.exts.newest_epoch();
-        let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?;
+        let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false })?;
         let env0 = env::State::retain(spec.borrow().env().raw());
         let spec = env::State(spec.into_raw());
         let config = env::State(lean_config(&ctx.cfg).into_raw());
@@ -1410,7 +1410,7 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
         s.set_in_d_simp(unsafe { (*ctx).in_dsimp });
         let sctx2 = s.into_obj().into_raw();
         let arg = expr(&mut rt.host, root).into_raw();
-        let core_ctx = boundary::core_at_depth(core_ctx, rt.elab().m.recursion_depth().current);
+        let core_ctx = boundary::core_at_depth(boundary::lent_core_context(core_ctx), rt.elab().m.recursion_depth().current).into_raw();
         for o in [f, methods, sref, ms_ref, cs_ref] {
             inc(o);
         }

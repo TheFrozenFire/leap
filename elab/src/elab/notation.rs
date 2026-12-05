@@ -748,7 +748,12 @@ impl<C: Core> Elab<C> {
         } else {
             stx.args().iter().map(|a| self.cdot_go(a, info, scope, binders)).collect::<R<Vec<_>>>()?
         };
-        Ok(Syntax::with_info(crate::syntax::Node::Node(k, args), stx.1))
+        // Each node it passes through is rebuilt at its own range, synthetic (`.fromRef stx (canonical := true)`).
+        let info = match (stx.head_pos(), stx.tail_end()) {
+            (Some(pos), Some(end)) => crate::syntax::Info::Synth { pos, end, canonical: true },
+            _ => crate::syntax::Info::None,
+        };
+        Ok(Syntax::with_info(crate::syntax::Node::Node(k, args), info))
     }
 
     /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).

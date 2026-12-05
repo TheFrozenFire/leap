@@ -559,6 +559,20 @@ fn declining_term_elaborator_restores_pending_work() {
     ]);
 }
 
+/// The syntax the `have`, `let` and `suffices` tactics elaborate has the positions of the quotations that make it: an
+/// error about a placeholder left in a `have`'s value is reported at the tactic.
+#[test]
+fn refine_lift_syntax_has_its_reference_positions() {
+    check_project(&[("CompPoly", include_str!("../fixtures/tactic_refine_lift_positions.lean"))]);
+}
+
+/// A `·` function's expansion rebuilds the nodes it passes through as synthetic: a deprecated syntax inside one is
+/// reported at the macro.
+#[test]
+fn cdot_expansion_nodes_are_synthetic() {
+    check_project(&[("CompPoly", include_str!("../fixtures/cdot_deprecated_syntax.lean"))]);
+}
+
 /// A `Simp.mainCore` run on the state an earlier one returned finds what that one simplified in its cache.
 #[test]
 fn simp_state_carries_its_cache() {
