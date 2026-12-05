@@ -8,7 +8,14 @@ import all Aeneas.Std.Core.Core
 # The declarations a freeze and a thaw return
 
 A thaw's declaration map is its frozen product's (`thaw_decls`): `Map::clone` with the identity
-clones of `u32` and `Arc<Decl>` returns the map itself (`map_clone_eq`).
+clones of `u32` and `Arc<Decl>` returns the map itself (`map_clone_eq`). A returning freeze's
+declaration map is its input's, or over its page budget that map renewed (`freeze_decls`).
+
+`DeclsShape` is the declaration map of an input `from_image` returned (`from_image_shape`): a dense
+index over a packed base reading through a cache of the declaration family `PagesHandle`. Under the
+family premises `PagesFamilyReturn` and `PagesFamilyHostReads`, a freeze keeps every lookup and the
+shape (`frozen_at_return`: a renewal reads through `renewed` of a `share` of the old cache), and so
+does a thaw (`thaw_at_return`). No trim lies between the input and the reads these cover.
 -/
 
 @[expose] public section
@@ -381,5 +388,208 @@ theorem renew_packed {T : Type} {b b' : Kernel.storage.Base T} {n : Usize}
   obtain ⟨q, hq, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   cases Result.ok_injective h1
   exact ⟨q, hq, hv, _, rfl, hpre, hseal, htail, rfl⟩
+
+/-- `Map::renew_pages` of a dense map over a packed base: the same index over a packed base reading
+through the cache `renewed` gives on a share of the old one. -/
+theorem renew_dense {m m' : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)}
+    {fa : Kernel.storage.FlatMap U32 (alloc.sync.Arc Kernel.env.Decl)} {n : Usize}
+    {p : _root_.storage.page_cache.Pages (U32 × alloc.sync.Arc Kernel.env.Decl)}
+    {di : Kernel.storage.packed.DenseIndex}
+    (hfa : m.flat = some fa) (hb : PackedAt fa.entries n p)
+    (hl : fa.lookup = .MappedDense di) (h : renewDecls m = Result.ok m') :
+    ∃ q b', (∃ p1,
+        _root_.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
+          () p = Result.ok p1 ∧ _root_.storage.page_cache.Pages.renewed p1 = Result.ok q) ∧
+      PackedAt b' n q ∧ m' = { m with flat := some ⟨b', .MappedDense di⟩ } := by
+  have hb' := hb
+  obtain ⟨hv, f, hf, -, -, -, hpg⟩ := hb'
+  unfold renewDecls Kernel.storage.Map.renew_pages at h
+  rw [hfa] at h
+  simp only [lift, alloc.sync.Arc.deref, Std.bind_ok,
+    Kernel.storage.Base.Insts.Leap_kernelStoragePageCache.pages, core.option.Option.as_ref, hf,
+    hpg, core.option.Option.is_some, Option.isSome_some, ite_true] at h
+  obtain ⟨e1, he1, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨e2, he2, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+  obtain ⟨l, hl', h3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h2
+  rw [hl] at hl'
+  simp only [Kernel.storage.Lookup.Insts.CoreCloneClone.clone,
+    Kernel.storage.packed.DenseIndex.Insts.CoreCloneClone.clone, data_clone_eq, Std.bind_ok] at hl'
+  cases Result.ok_injective hl'
+  obtain ⟨p1, hp1, hb1⟩ := share_packed hb he1
+  obtain ⟨q, hq, hb2⟩ := renew_packed hb1 he2
+  refine ⟨q, e2, ⟨p1, hp1, hq⟩, hb2, ?_⟩
+  simp only [alloc.sync.Arc.new] at h3
+  exact (Result.ok_injective h3).symm
+
+/-- Two computations return the same values. -/
+def OkEq {α : Type} (r r' : Result α) : Prop := ∀ x, r = Result.ok x ↔ r' = Result.ok x
+
+namespace OkEq
+
+theorem refl {α : Type} (r : Result α) : OkEq r r := fun _ => Iff.rfl
+
+theorem bind_left {α β : Type} {r r' : Result α} (h : OkEq r r') (f : α → Result β) :
+    OkEq (do let x ← r; f x) (do let x ← r'; f x) := by
+  intro y
+  constructor
+  · intro hy
+    obtain ⟨x, hx, hf⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hy
+    rw [(h x).mp hx, Std.bind_ok]; exact hf
+  · intro hy
+    obtain ⟨x, hx, hf⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hy
+    rw [(h x).mpr hx, Std.bind_ok]; exact hf
+
+theorem bind_right {α β : Type} (r : Result α) {f g : α → Result β} (h : ∀ x, OkEq (f x) (g x)) :
+    OkEq (do let x ← r; f x) (do let x ← r; g x) := by
+  intro y
+  constructor
+  · intro hy
+    obtain ⟨x, hx, hf⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hy
+    rw [hx, Std.bind_ok]; exact (h x y).mp hf
+  · intro hy
+    obtain ⟨x, hx, hf⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hy
+    rw [hx, Std.bind_ok]; exact (h x y).mpr hf
+
+end OkEq
+
+theorem observe_congr {α : Type} {r r' : Result (Option α)} (h : OkEq r r') :
+    observe r = observe r' := by
+  cases hr : observe r with
+  | present v => exact ((observe_present.mpr ((h _).mp (observe_present.mp hr)))).symm
+  | absent => exact ((observe_absent.mpr ((h _).mp (observe_absent.mp hr)))).symm
+  | nonreturn =>
+    refine (observe_nonreturn (fun x hx => ?_)).symm
+    have := (h x).mpr hx
+    cases x with
+    | none => rw [observe_absent.mpr this] at hr; cases hr
+    | some v => rw [observe_present.mpr this] at hr; cases hr
+
+/-- Two dense maps with the same index, the same local updates and bases that return the same
+records give every key the same lookup. -/
+theorem dense_lookup_congr (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl))
+    (fa fb : Kernel.storage.FlatMap U32 (alloc.sync.Arc Kernel.env.Decl))
+    {di : Kernel.storage.packed.DenseIndex} (hfa : m.flat = some fa)
+    (hla : fa.lookup = .MappedDense di) (hlb : fb.lookup = .MappedDense di)
+    (hget : ∀ i, OkEq (Kernel.storage.Base.get fa.entries i) (Kernel.storage.Base.get fb.entries i))
+    (k : U32) :
+    OkEq (lookupDeclInMap m k) (lookupDeclInMap { m with flat := some fb } k) := by
+  unfold lookupDeclInMap Kernel.storage.Map.get
+  apply OkEq.bind_right
+  intro o
+  cases o with
+  | some v => exact OkEq.refl _
+  | none =>
+    simp only [hfa, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, if_false]
+    apply OkEq.bind_right
+    intro b1
+    split
+    · exact OkEq.refl _
+    unfold Kernel.storage.Map.get_base
+    simp only [hfa, core.option.Option.as_ref, Std.bind_ok, lift, alloc.sync.Arc.deref, hla, hlb]
+    apply OkEq.bind_right; intro s
+    apply OkEq.bind_right; intro o1
+    split
+    · apply OkEq.bind_right; intro o2
+      split
+      · split
+        · exact OkEq.refl _
+        unfold Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+        exact OkEq.bind_left (OkEq.bind_left (hget _) _) _
+      · exact OkEq.refl _
+    · exact OkEq.refl _
+
+/-- Packed bases on two caches of one family return the same records. -/
+theorem packed_get_okEq {T D : Type} {inst : Kernel.storage.Decoder D T}
+    {image : alloc.sync.Arc Kernel.flat.Image} {n : Usize}
+    (hret : PagesFamilyReturn inst image n) (hreads : PagesFamilyHostReads inst image n)
+    (hn : n.val + 64 ≤ Usize.max)
+    {ba bb : Kernel.storage.Base T} {p q : _root_.storage.page_cache.Pages T}
+    (ha : PackedAt ba n p) (hb : PackedAt bb n q)
+    (hp : PagesHandle inst image n p) (hq : PagesHandle inst image n q) (i : Usize) :
+    OkEq (Kernel.storage.Base.get ba i) (Kernel.storage.Base.get bb i) := by
+  rw [base_get_packed ha, base_get_packed hb]
+  split
+  · rename_i hi
+    have hwrap : i.val / 64 * 64 + 64 ≤ Usize.max := by omega
+    refine OkEq.bind_left (fun v => ?_) _
+    rw [get_eq_ok_iff (hret p hp) (hreads p hp) i hi hwrap,
+      get_eq_ok_iff (hret q hq) (hreads q hq) i hi hwrap]
+  · exact OkEq.refl _
+
+/-- A declaration map with no flat base, or with a dense index over a packed base reading through a
+cache of the declaration family of `img` over `n` records. -/
+def DeclsShape (img : alloc.sync.Arc Kernel.flat.Image) (n : Usize)
+    (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)) : Prop :=
+  m.flat = none ∨ ∃ fa p di, m.flat = some fa ∧ fa.lookup = .MappedDense di ∧
+    PackedAt fa.entries n p ∧ PagesHandle DeclInst img n p
+
+/-- A frozen product's declarations: every key is looked up as in the frozen input, and the map
+keeps its shape. The reads go through caches of the declaration family; no trim lies between the
+input and the reads. -/
+theorem frozen_at_return {img : alloc.sync.Arc Kernel.flat.Image} {n : Usize}
+    (hret : PagesFamilyReturn DeclInst img n) (hreads : PagesFamilyHostReads DeclInst img n)
+    (hn : n.val + 64 ≤ Usize.max) {input : Kernel.parse.Input} {budget : Usize}
+    {fr : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
+    (hshape : DeclsShape img n input.env.decls)
+    (h : Kernel.snapshot.thaw.freeze_within input budget = Result.ok (.Ok fr)) :
+    (∀ k, observe (lookupDeclInMap fr.decls k) = observe (lookupDeclInMap input.env.decls k)) ∧
+      DeclsShape img n fr.decls := by
+  rcases freeze_decls h with heq | hren
+  · rw [heq]; exact ⟨fun _ => rfl, hshape⟩
+  rcases hshape with hnone | ⟨fa, p, di, hfa, hl, hpk, hp⟩
+  · unfold renewDecls Kernel.storage.Map.renew_pages at hren
+    rw [hnone] at hren
+    have := (Result.ok_injective hren).symm
+    rw [this]
+    exact ⟨fun _ => rfl, .inl hnone⟩
+  obtain ⟨q, b', ⟨p1, hp1, hq⟩, hb', hm'⟩ := renew_dense hfa hpk hl hren
+  have hq' : PagesHandle DeclInst img n q := .renewed (.share hp hp1) hq
+  rw [hm']
+  refine ⟨fun k => (observe_congr (dense_lookup_congr _ fa ⟨b', .MappedDense di⟩ hfa hl rfl
+    (packed_get_okEq hret hreads hn hpk hb' hp hq') k)).symm, ?_⟩
+  exact .inr ⟨⟨b', .MappedDense di⟩, q, di, rfl, rfl, hb', hq'⟩
+
+/-- A thawed input's declarations are its frozen product's: the same lookups and shape. -/
+theorem thaw_at_return {base : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {inp : Kernel.parse.Input} (h : Kernel.snapshot.thaw.thaw base threads = Result.ok inp)
+    {img : alloc.sync.Arc Kernel.flat.Image} {n : Usize} (hshape : DeclsShape img n base.decls) :
+    (∀ k, observe (lookupDeclInMap inp.env.decls k) = observe (lookupDeclInMap base.decls k)) ∧
+      DeclsShape img n inp.env.decls := by
+  rw [thaw_decls h]
+  exact ⟨fun _ => rfl, hshape⟩
+
+/-- The declarations of an input `from_image` returned over a loaded image have the dense shape on
+the cache `Pages.new` built, over a record count with room for a page beyond it. -/
+theorem from_image_shape (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : Directory}
+    {img : alloc.sync.Arc Kernel.flat.Image} (hL : Loaded all d img)
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {input : Kernel.parse.Input}
+    (h : Kernel.snapshot.thaw.from_image img threads = Result.ok (.Ok input)) :
+    ∃ n, Kernel.flat.Image.records img Kernel.flat.DECLS = Result.ok n ∧ n.val + 64 ≤ Usize.max ∧
+      DeclsShape img n input.env.decls := by
+  obtain ⟨n, pages, b, di, hn, hp, hb, hdi, hm⟩ := from_image_decl_pages h
+  obtain ⟨mapped, f, hobs, hd, himg⟩ := hL
+  obtain ⟨n', hn', hnv⟩ := spec_eq_ok (records_spec mapped all hobs hd himg Kernel.flat.DECLS
+    (by rw [DECLS_val]; decide) (by rw [DECLS_val]; decide))
+  rw [hn] at hn'
+  cases Result.ok_injective hn'
+  rw [DECLS_val] at hnv
+  have hD := rangeOf_le hd (id := DECLS) (by decide) (by decide)
+  rw [bytesOf_size] at hD
+  have hlen := Slice.length_ineq all
+  have hmax := usize_max_64 w64
+  have hcD : (d.rangeOf DECLS).2 = (d.rangeOf DECLS).1 + d.countOf DECLS * 32 := by
+    simp only [Directory.rangeOf]; rfl
+  refine ⟨n, hn, by omega, ?_⟩
+  unfold Kernel.storage.Base.from_packed at hb
+  cases Result.ok_injective hb
+  unfold Kernel.storage.Map.from_mapped_dense Kernel.storage.Map.from_lookup at hm
+  simp only [Kernel.storage.Base.impl.len, lift, Std.bind_ok, alloc.sync.Arc.new,
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default,
+    std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+    rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default] at hm
+  rw [← Result.ok_injective hm]
+  exact .inr ⟨_, pages, di, rfl, rfl, ⟨rfl, _, rfl, rfl, rfl, rfl, rfl⟩, .new hp⟩
 
 end Leap.Image
