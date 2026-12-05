@@ -887,13 +887,13 @@ pub fn parser_tokens<H: Host>(rt: &mut Rt<H>, tokens: Ref<'_, Array<Str>>) -> R<
 
 /// `Leap.parserState : String → Lean.Parser.SyntaxStack → Nat → Nat → Option Lean.Parser.Error → Array (Prod String.Pos.Raw (Prod Lean.Parser.SyntaxStack Lean.Parser.Error)) → Lean.Parser.ParserState`
 #[inline(always)]
-pub fn parser_state<H: Host>(rt: &mut Rt<H>, input: Ref<'_, Str>, stack: Obj<Any>, lhs_prec: Obj<Nat>, pos: Obj<Nat>, error_msg: Obj<Opt<Any>>, recovered: Obj<Array<Prod<Nat, Prod<Any, Any>>>>) -> R<Obj<Any>> {
+pub fn parser_state<H: Host>(rt: &mut Rt<H>, input: Ref<'_, Str>, stack: Obj<SyntaxStack>, lhs_prec: Obj<Nat>, pos: Obj<Nat>, error_msg: Obj<Opt<ParserError>>, recovered: Obj<Array<Prod<Nat, Prod<SyntaxStack, ParserError>>>>) -> R<Obj<Any>> {
     rt.call_stub(146, (input, stack, lhs_prec, pos, error_msg, recovered, ))
 }
 
 /// `Leap.parserStateParts : Lean.Parser.ParserState → Prod Lean.Parser.SyntaxStack (Prod Nat (Prod Nat (Prod (Option Lean.Parser.Error) (Array (Prod String.Pos.Raw (Prod Lean.Parser.SyntaxStack Lean.Parser.Error))))))`
 #[inline(always)]
-pub fn parser_state_parts<H: Host>(rt: &mut Rt<H>, s: Ref<'_, Any>) -> R<Obj<Prod<Any, Prod<Nat, Prod<Nat, Prod<Opt<Any>, Array<Prod<Nat, Prod<Any, Any>>>>>>>>> {
+pub fn parser_state_parts<H: Host>(rt: &mut Rt<H>, s: Ref<'_, Any>) -> R<Obj<Prod<SyntaxStack, Prod<Nat, Prod<Nat, Prod<Opt<ParserError>, Array<Prod<Nat, Prod<SyntaxStack, ParserError>>>>>>>>> {
     rt.call_stub(147, (s, ))
 }
 
@@ -2755,8 +2755,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeParserFn", Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.runParserFn", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.parserTokens", Sig { params: &[<Ref<'static, Array<Str>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.parserState", Sig { params: &[<Ref<'static, Str> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Opt<Any>> as Param>::PASS, <Obj<Array<Prod<Nat, Prod<Any, Any>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.parserStateParts", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Prod<Any, Prod<Nat, Prod<Nat, Prod<Opt<Any>, Array<Prod<Nat, Prod<Any, Any>>>>>>>> as Param>::PASS }),
+    ("Leap.parserState", Sig { params: &[<Ref<'static, Str> as Param>::PASS, <Obj<SyntaxStack> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Opt<ParserError>> as Param>::PASS, <Obj<Array<Prod<Nat, Prod<SyntaxStack, ParserError>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.parserStateParts", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Prod<SyntaxStack, Prod<Nat, Prod<Nat, Prod<Opt<ParserError>, Array<Prod<Nat, Prod<SyntaxStack, ParserError>>>>>>>> as Param>::PASS }),
     ("Leap.parserContextParts", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Prod<Str, Prod<Str, Prod<Any, Any>>>> as Param>::PASS }),
     ("Leap.cacheableContext", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Obj<Array<Str>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.cacheableContextParts", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Prod<Nat, Prod<Nat, Prod<Any, Prod<Opt<Nat>, Array<Str>>>>>> as Param>::PASS }),

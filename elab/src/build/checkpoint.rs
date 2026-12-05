@@ -340,12 +340,6 @@ pub(super) struct Zygote<'a> {
     /// The lanes' root, where its kernel images are written ([`Zygote::restage_kernel`]), and how many it wrote.
     root: std::path::PathBuf,
     restages: usize,
-    /// Restaged flat simp files written by [`Zygote::restage_simp`] and the last file written (unlinked on next restage).
-    simp_restages: usize,
-    last_simp_file: Option<std::path::PathBuf>,
-    /// Restaged flat instance-trie files written by [`Zygote::restage_inst`] and the last file written.
-    inst_restages: usize,
-    last_inst_file: Option<std::path::PathBuf>,
     installed_count: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
@@ -379,12 +373,10 @@ impl<'a> Zygote<'a> {
             .open(cx.out.join("progress.jsonl")).expect("the build's progress stream");
         let n = layout.names.len();
         let needs_verify = (0..n).map(|k| lane.is_published(k)).collect();
-        let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
-            simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
+        Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
+            installed_count: 0,
             learned: Default::default(), cache,
-            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), progress, reported: vec![false; n], needs_verify };
-        zygote.restage_inst();
-        zygote
+            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), progress, reported: vec![false; n], needs_verify }
     }
 
     /// Close this zygote's file descriptors in a forked lane and leak its inherited heap collections so dropping
@@ -392,7 +384,7 @@ impl<'a> Zygote<'a> {
     pub(super) fn forget_in_lane(self) {
         let Zygote {
             cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
-            simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, parser_reports, cache: _,
+            installed_count: _, learned, parser_reports, cache: _,
             uncached, published, progress, reported, needs_verify,
         } = self;
         drop(trace);
@@ -401,7 +393,7 @@ impl<'a> Zygote<'a> {
         drop(watch);
         std::mem::forget((
             stripe, selected, priority, owned, local, queue, imports, lp, claimed, gone,
-            settled, root, last_simp_file, last_inst_file, learned, parser_reports, uncached, published, reported, needs_verify,
+            settled, root, learned, parser_reports, uncached, published, reported, needs_verify,
         ));
     }
 
@@ -541,14 +533,11 @@ impl<'a> Zygote<'a> {
             self.settled[k] = true;
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
-        let mut restaged_heap = false;
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
             if remaining > 1 {
                 crate::elab::lean_meta::note_file_mappings();
                 self.restage_kernel();
-                restaged_heap |= self.restage_simp();
-                restaged_heap |= self.restage_inst();
             }
         }
         if remaining > 1 {
@@ -558,9 +547,7 @@ impl<'a> Zygote<'a> {
         self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
         if installed && self.installed_count / 200 > installed_before / 200 {
             crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
-            if !restaged_heap {
-                crate::elab::return_freed_memory();
-            }
+            crate::elab::return_freed_memory();
         }
         if installed && std::env::var_os("LEAP_ZYGOTE_MEM_STATS").is_some()
             && self.installed_count / 100 > installed_before / 100
@@ -578,61 +565,6 @@ impl<'a> Zygote<'a> {
                 closures, renamed, self.cx.export.modules.len(), export_entries,
                 self.learned.len(), self.parser_reports.len(),
             );
-        }
-    }
-
-    /// Once the in-memory `simp_data` accumulated in the zygote passes [`simp_restage_threshold`], flush it merged
-    /// with the mapped `simp_sets` into a flat file in `root`, mmap it, and drop the in-memory tries/maps so the
-    /// zygote's anon heap stays compact and lanes share the simp tables via file-backed page cache.
-    fn restage_simp(&mut self) -> bool {
-        let added = self.cx.e.m.info.added_simp_thms();
-        if added < simp_restage_threshold() { return false; }
-        self.simp_restages += 1;
-        let path = self.root.join(format!("simp-{}.bin", self.simp_restages));
-        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        match self.cx.e.m.info.restage_simp(&path) {
-            Ok(flushed) => {
-                crate::elab::return_freed_memory();
-                if let Some(old) = self.last_simp_file.replace(path) {
-                    let _ = fs::remove_file(old);
-                }
-                let unit = serde_json::json!({"unit": format!("simp-restage-{}", self.simp_restages), "module": null, "stage": "restore",
-                    "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
-                    "after": [], "resource": "zygote"});
-                std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
-                eprintln!("simp restage {}: flushed {} added simp theorems to flat file", self.simp_restages, flushed);
-                true
-            }
-            Err(e) => { eprintln!("simp restage {} skipped: {e}", self.simp_restages); false }
-        }
-    }
-
-    /// Once the in-memory `inst_trie` overlay in the zygote passes [`inst_restage_threshold`], flush it merged with
-    /// its mapped base into a flat file in `root`, mmap it, and drop the in-memory nodes so the zygote's anon heap
-    /// stays compact and lanes share the instance trie via read-only file-backed page cache.
-    fn restage_inst(&mut self) -> bool {
-        let added = self.cx.e.m.info.added_inst_trie_nodes();
-        if added < inst_restage_threshold() { return false; }
-        self.inst_restages += 1;
-        let path = self.root.join(format!("inst-{}.bin", self.inst_restages));
-        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        match self.cx.e.m.info.restage_inst(&path) {
-            Ok(flushed) => {
-                // Drop any clones of the pre-restage overlay held by `Meta` / `LocalInsts` before reclaiming.
-                self.cx.e.m.initialize_instance_view();
-                self.cx.e.reset();
-                crate::elab::return_freed_memory();
-                if let Some(old) = self.last_inst_file.replace(path) {
-                    let _ = fs::remove_file(old);
-                }
-                let unit = serde_json::json!({"unit": format!("inst-restage-{}", self.inst_restages), "module": null, "stage": "restore",
-                    "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
-                    "after": [], "resource": "zygote"});
-                std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
-                eprintln!("inst restage {}: flushed {} overlay instance-trie nodes to flat file", self.inst_restages, flushed);
-                true
-            }
-            Err(e) => { eprintln!("inst restage {} skipped: {e}", self.inst_restages); false }
         }
     }
 
@@ -1200,16 +1132,4 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
 /// modules, or by default 64 MiB.
 fn restage_threshold() -> u64 {
     std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(64 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
-}
-
-/// The number of in-memory simp theorems the zygote accumulates before restaging them to a flat mapped file
-/// ([`Zygote::restage_simp`]): `LEAP_SIMP_RESTAGE_THMS`, or by default 4,000.
-fn simp_restage_threshold() -> usize {
-    std::env::var("LEAP_SIMP_RESTAGE_THMS").map_or(4_000, |v| v.parse().expect("LEAP_SIMP_RESTAGE_THMS is a number"))
-}
-
-/// The number of in-memory instance-trie overlay nodes the zygote accumulates before restaging them to a flat mapped
-/// file ([`Zygote::restage_inst`]): `LEAP_INST_RESTAGE_NODES`, or by default 15,000.
-fn inst_restage_threshold() -> usize {
-    std::env::var("LEAP_INST_RESTAGE_NODES").map_or(15_000, |v| v.parse().expect("LEAP_INST_RESTAGE_NODES is a number"))
 }

@@ -167,6 +167,9 @@ Leap.DoControlResult
 Leap.DoElemResult
 Lean.Elab.InfoTree as InfoTree
 Lean.Elab.InfoState as InfoState
+Substring.Raw as SubstringRaw
+Lean.Parser.Error as ParserError
+Lean.Parser.SyntaxStack as SyntaxStack
 Lean.EnvExtension
 Lean.PersistentEnvExtensionState
 Lean.ScopedEnvExtension.StateStack as ScopedStateStack
