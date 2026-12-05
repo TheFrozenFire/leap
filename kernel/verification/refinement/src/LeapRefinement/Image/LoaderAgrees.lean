@@ -2,6 +2,7 @@ module
 
 public import Kernel
 public import LeapRefinement.Image.Directory
+import all Aeneas.Std.Alloc.Vec.IntoIter
 
 /-!
 # The extracted loader agrees with the directory reading
@@ -1753,5 +1754,81 @@ theorem read_directory_spec (all : Slice U8) (source : U64 × U64) (fp : U64)
     unfold loadDirectory
     simp only [readBytes, hb]
     rfl
+
+/-- The build's ABI fingerprint. -/
+theorem fingerprint_eq : _root_.flat.fingerprint = ok 0xe2346fa2450b3248#u64 := rfl
+
+/-- An iterator's successive `next` calls returning `xs`, then nothing. -/
+inductive Runs {I T : Type _} (inst : core.iter.traits.iterator.Iterator I T) : I → List T → Prop where
+  | done {i j} (next : inst.next i = .ok (none, j)) : Runs inst i []
+  | more {i j x xs} (next : inst.next i = .ok (some x, j)) (rest : Runs inst j xs) :
+    Runs inst i (x :: xs)
+
+/-- Collecting an iterator gives what its `next` calls return, in order. -/
+theorem iterToList_of_runs {I T : Type _} {inst : core.iter.traits.iterator.Iterator I T}
+    {i xs} (h : Runs inst i xs) (acc : List T) :
+    alloc.vec.FromIteratorVec.iterToList inst i acc = .ok (acc.reverse ++ xs) := by
+  induction h generalizing acc with
+  | done next =>
+    rw [alloc.vec.FromIteratorVec.iterToList, next]
+    simp
+  | @more i j x xs next rest ih =>
+    rw [alloc.vec.FromIteratorVec.iterToList, next]
+    simp [ih]
+
+/-- The sections `from_mapped` collects run through the backing's range between each pair of
+bounds. -/
+theorem runs_sections (mapped : _root_.flat.Mapped) :
+    ∀ (xs ys : List Usize), xs.length = ys.length →
+      Runs (Kernel.core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+          (Kernel.core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+            (Kernel.core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair
+              (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Usize 17#usize)
+              (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Usize 17#usize))
+            Kernel.flat.Image.from_mapped.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeUsizeRangeUsize)
+          Kernel.flat.Image.from_mapped.closure_1.Insts.CoreOpsFunctionFnMutTupleRangeUsizeData)
+        ⟨⟨⟨⟨xs⟩, ⟨ys⟩⟩, ()⟩, mapped⟩
+        (List.zipWith (fun s e => Kernel.flat.Data.Loaded mapped ⟨s, e⟩) xs ys)
+  | [], [], _ => .done (by
+      simp [Kernel.core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator,
+        Kernel.core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair,
+        Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator,
+        core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next, StdModel.mapIterator,
+        StdModel.mapNext, core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.next,
+        core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+        StdModel.arrayNext,
+        Kernel.flat.Image.from_mapped.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeUsizeRangeUsize.call_mut,
+        Kernel.flat.Image.from_mapped.closure_1.Insts.CoreOpsFunctionFnMutTupleRangeUsizeData.call_mut,
+        _root_.flat.Mapped.Insts.CoreCloneClone.clone]
+      rfl)
+  | x :: xs, y :: ys, h => .more (by
+      simp [Kernel.core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator,
+        Kernel.core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair,
+        Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator,
+        core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next, StdModel.mapIterator,
+        StdModel.mapNext, core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.next,
+        core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+        StdModel.arrayNext,
+        Kernel.flat.Image.from_mapped.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeUsizeRangeUsize.call_mut,
+        Kernel.flat.Image.from_mapped.closure_1.Insts.CoreOpsFunctionFnMutTupleRangeUsizeData.call_mut,
+        _root_.flat.Mapped.Insts.CoreCloneClone.clone]) (runs_sections mapped xs ys (by simpa using h))
+  | [], _ :: _, h | _ :: _, [], h => by simp at h
+
+/-- `Image::from_mapped` over a backing observed 8-byte aligned. -/
+theorem from_mapped_spec (mapped : _root_.flat.Mapped) (source : U64 × U64) (all : Slice U8)
+    (hobs : _root_.flat.observe mapped = ok (all, true)) (w64 : System.Platform.numBits = 64) :
+    Kernel.flat.Image.from_mapped mapped source ⦃ r =>
+      match r, loadDirectory (formatOf source 0xe2346fa2450b3248#u64) (bytesOf all) with
+      | .Ok img, .ok d => img.count.val = d.count ∧ img.sections.val.length = sectionCount ∧
+          ∀ i < sectionCount, ∃ range : core.ops.range.Range Usize,
+            img.sections.val[i]? = some (Kernel.flat.Data.Loaded mapped range) ∧ range.start.val = d.offsets[i]! ∧
+              range.end.val = d.offsets[i]! + d.counts[i]! * widths[i]!
+      | .Err _, .error _ => True
+      | _, _ => False ⦄ := by
+  unfold Kernel.flat.Image.from_mapped
+  rw [hobs]
+  simp only [bind_ok, uncurry_apply_pair, ↓reduceIte, fingerprint_eq]
+  step with read_directory_spec all source _ w64 as ⟨r, hr⟩
+  done
 
 end Leap.Image
