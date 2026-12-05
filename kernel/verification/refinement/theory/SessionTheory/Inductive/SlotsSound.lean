@@ -108,6 +108,75 @@ theorem slotInterp_var_last {n : Nat} :
   simp only [slotInterp]
   congr 1
 
+theorem slotSubst_eq_extSubst {k n : Nat} (xs : Subst (ζ₀.snoc (.inductive ι)) ℓ k n) :
+    slotSubst Level.param sl xs = extSubst (fun q => slotInterp Level.param sl (xs q)) := rfl
+
+/-- A slot term applied to the readings of a node's arguments that are pairwise convertible at the slot's
+telescope entries. -/
+theorem slot_apps_congr {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {n : Nat} (Ω : Ctx ζ₀ ℓ 0 N)
+    {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n} (hΓ : E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ ok)
+    {x : Slot ι ℓ} (hx : SlotOK E₀ I Ω sl x)
+    {xs₁ xs₂ : Fin (slotSpec E₀ I x).arity → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (h : ∀ q, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (xs₁ q) ≡
+      slotInterp Level.param sl (xs₂ q) : slotInterp Level.param sl (((slotSpec E₀ I x).tele.get q).subst xs₁)) :
+    E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ ((sl x).wkN n).apps (fun q => slotInterp Level.param sl (xs₁ q)) ≡
+      ((sl x).wkN n).apps (fun q => slotInterp Level.param sl (xs₂ q)) :
+        slotInterp Level.param sl ((slotSpec E₀ I x).ret.subst xs₁) := by
+  rw [slotInterp_subst, slotSubst_eq_extSubst]
+  refine tele_apps_congr Ω (slotInterpCtx Level.param sl Γ) hΓ hx.1 hx.2.1 hx.2.2 fun q => ?_
+  rw [slotInterpCtx_get]
+  have hq := h q
+  rwa [slotInterp_subst, slotSubst_eq_extSubst] at hq
+
+/-- An older expression substituted by the extension's terms reads as the expression substituted by their
+readings. -/
+theorem slotInterp_map_subst {m n : Nat} (Y : Expr ζ₀ ℓ m) (σ : Subst (ζ₀.snoc (.inductive ι)) ℓ m n) :
+    slotInterp Level.param sl ((Y.map (.step .refl)).subst σ) =
+      Y.subst (fun v => slotInterp Level.param sl (σ v)) := by
+  rw [slotInterp_subst, slotInterp_map, Expr.instL_param, Expr.rename_subst]
+  congr 1
+  funext v
+  exact slotSubst_natAdd _ _ σ v
+
+@[simp] theorem fun_instL_param {k : Nat} (us : Fin k → Level ℓ) : us{(Level.param : Param ℓ → Level ℓ)} = us :=
+  funext fun i => Level.inst_id (us i)
+
+theorem append_slotInterp {a b n : Nat} (xs : Fin a → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (ys : Fin b → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    Fin.append (fun q => slotInterp Level.param sl (xs q)) (fun q => slotInterp Level.param sl (ys q)) =
+      fun q => slotInterp Level.param sl (Fin.append xs ys q) := by
+  funext q
+  refine Fin.addCases (fun i => ?_) (fun j => ?_) q <;> simp
+
+section OlderHeads
+
+variable {ι' : IndSig} (B : Inductive ζ₀ ι') (ls : Fin ι'.nlevels → Level ℓ) {n : Nat}
+  (ps : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+
+theorem slotInterp_paramType (p : Fin ι'.nparams) :
+    slotInterp Level.param sl ((B.map (.step .refl)).paramType ls ps p) =
+      B.paramType ls (fun q => slotInterp Level.param sl (ps q)) p := by
+  have h : (B.map (.step .refl)).paramType ls ps p =
+      ((B.paramType ls (fun q => (Expr.var q : Expr ζ₀ ℓ ι'.nparams)) p).map (.step .refl)).subst ps := by
+    rw [Inductive.paramType_map, Inductive.paramType_subst]
+    rfl
+  rw [h, slotInterp_map_subst, Inductive.paramType_subst]
+  rfl
+
+theorem slotInterp_indexType (s : Fin ι'.nsorts) (is : Fin (ι'.nindices s) → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (i : Fin (ι'.nindices s)) :
+    slotInterp Level.param sl ((B.map (.step .refl)).indexType ls s ps is i) =
+      B.indexType ls s (fun q => slotInterp Level.param sl (ps q)) (fun j => slotInterp Level.param sl (is j)) i := by
+  have h : (B.map (.step .refl)).indexType ls s ps is i =
+      ((B.indexType ls s (fun q => (Expr.var (Fin.castAdd _ q) : Expr ζ₀ ℓ (ι'.nparams + ι'.nindices s)))
+        (fun j => .var (Fin.natAdd _ j)) i).map (.step .refl)).subst (Fin.append ps is) := by
+    rw [Inductive.indexType_map, Inductive.indexType_subst]
+    simp
+  rw [h, slotInterp_map_subst, Inductive.indexType_subst]
+  simp
+
+end OlderHeads
+
 open Classical in
 theorem forall_mem_union {P : Slot ι ℓ → Prop} {S₁ S₂ : Finset (Slot ι ℓ)} (h₁ : ∀ x ∈ S₁, P x)
     (h₂ : ∀ x ∈ S₂, P x) : ∀ x ∈ S₁ ∪ S₂, P x :=
@@ -232,6 +301,31 @@ theorem slots_sound {E₀ : Env ζ₀} (hE₀ : EnvWF E₀) {I : Inductive ζ₀
     have hp := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
     simp only [slotInterp, Level.inst_id] at hp
     exact .proofIrrel hp (h₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])) (h₃ Ω sl hΓ fun x hx => hsl x (by simp [hx]))
+  | @indDF n Γ ι' η s ls ps₁ ps₂ is₁ is₂ _ _ hr ihps ihis =>
+    obtain ⟨Sp, hPp, hBp⟩ := slotsSound_family ihps
+    obtain ⟨Si, hPi, hBi⟩ := slotsSound_family ihis
+    cases η with
+    | here =>
+      refine ⟨insert (.fam s ls) (Sp ∪ Si), fun x hx => ?_, fun Ω sl hΓ hsl => ?_⟩
+      · rcases Finset.mem_insert.mp hx with rfl | hx
+        · exact hr
+        · exact forall_mem_union hPp hPi x hx
+      have hx := hsl (.fam s ls) (Finset.mem_insert_self _ _)
+      have h := slot_apps_congr sl Ω hΓ hx (xs₁ := Fin.append ps₁ is₁) (xs₂ := Fin.append ps₂ is₂) fun q => by
+        change _ ≡ _ : slotInterp Level.param sl
+          (((indHeadSpec (E₀.snoc (.inductive I)) .here s ls).tele.get q).subst (Fin.append ps₁ is₁))
+        rw [indHeadSpec_get_subst]
+        refine Fin.addCases (fun p => ?_) (fun i => ?_) q
+        · simp only [Fin.append_left]
+          exact hBp p Ω sl hΓ fun x hx => hsl x (by simp [hx])
+        · simp only [Fin.append_right]
+          exact hBi i Ω sl hΓ fun x hx => hsl x (by simp [hx])
+      simp only [slotInterp, fun_instL_param, append_slotInterp]
+      exact h
+    | there η₀ =>
+      refine ⟨Sp ∪ Si, forall_mem_union hPp hPi, fun Ω sl hΓ hsl => ?_⟩
+      simp only [slotInterp, fun_instL_param, Level.inst_id]
+      sorry
   | _ => sorry
 
 end Leap.SessionTheory
