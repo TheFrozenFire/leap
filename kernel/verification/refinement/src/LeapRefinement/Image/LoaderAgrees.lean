@@ -100,27 +100,26 @@ theorem take_eq (all : Slice U8) (pos len : Usize) :
     simp only [this, ↓reduceIte]
     exact ⟨_, _, rfl, rfl⟩
 
-/-- Eight bytes or-ed at their little-endian shifts are their sum at those weights. -/
-theorem le8_bv (b0 b1 b2 b3 b4 b5 b6 b7 : BitVec 8) :
-    (b0.setWidth 64 ||| (b1.setWidth 64).shiftLeft 8 ||| (b2.setWidth 64).shiftLeft 16 |||
-      (b3.setWidth 64).shiftLeft 24 ||| (b4.setWidth 64).shiftLeft 32 |||
-      (b5.setWidth 64).shiftLeft 40 ||| (b6.setWidth 64).shiftLeft 48 |||
-      (b7.setWidth 64).shiftLeft 56) =
-    b0.setWidth 64 + b1.setWidth 64 * 0x100 + b2.setWidth 64 * 0x10000 +
-      b3.setWidth 64 * 0x1000000 + b4.setWidth 64 * 0x100000000 +
-      b5.setWidth 64 * 0x10000000000 + b6.setWidth 64 * 0x1000000000000 +
-      b7.setWidth 64 * 0x100000000000000 := by
-  bv_decide
+/-- Or-ing a number in at a shift past an accumulator adds it at that weight. -/
+theorem or_shl_add (acc a k : Nat) (h : acc < 2 ^ k) : acc ||| (a <<< k) = acc + a * 2 ^ k := by
+  rw [Nat.lor_comm, ← Nat.shiftLeft_add_eq_or_of_lt h, Nat.shiftLeft_eq]; omega
 
-/-- The weighted sum of eight bytes does not wrap. -/
-theorem le8_sum_toNat (b0 b1 b2 b3 b4 b5 b6 b7 : BitVec 8) :
-    (b0.setWidth 64 + b1.setWidth 64 * 0x100 + b2.setWidth 64 * 0x10000 +
-      b3.setWidth 64 * 0x1000000 + b4.setWidth 64 * 0x100000000 +
-      b5.setWidth 64 * 0x10000000000 + b6.setWidth 64 * 0x1000000000000 +
-      b7.setWidth 64 * 0x100000000000000).toNat =
-    b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * (b3.toNat + 256 * (b4.toNat + 256 * (b5.toNat +
-      256 * (b6.toNat + 256 * b7.toNat)))))) := by
-  bv_omega
+/-- A byte widened to a word and shifted left by at most `w - 8` bits keeps its bits. -/
+theorem shl_byte_val {ty : UScalarTy} (x : U8) (s : I32) (k : Nat)
+    (hs : s.bv.toNat % ty.numBits = k) (hk : k + 8 ≤ ty.numBits) :
+    (Std.UScalar.wrapping_shl_IScalar (UScalar.cast ty x) s).val = x.val <<< k := by
+  have hx : x.val < 2 ^ 8 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
+  have hc : (UScalar.cast ty x).val = x.val := by
+    rw [UScalar.cast_val_eq]
+    exact Nat.mod_eq_of_lt (lt_of_lt_of_le hx (Nat.pow_le_pow_right (by decide) (by omega)))
+  simp only [UScalar.val, UScalar.wrapping_shl_IScalar_bv_eq, hs] at hc ⊢
+  change ((UScalar.cast ty x).bv <<< k).toNat = _
+  rw [BitVec.toNat_shiftLeft, hc]
+  apply Nat.mod_eq_of_lt
+  rw [Nat.shiftLeft_eq]
+  calc x.bv.toNat * 2 ^ k < 2 ^ 8 * 2 ^ k := Nat.mul_lt_mul_of_pos_right hx (Nat.two_pow_pos k)
+    _ = 2 ^ (8 + k) := by rw [Nat.pow_add]
+    _ ≤ 2 ^ ty.numBits := Nat.pow_le_pow_right (by decide) (by omega)
 
 /-- The value `flat::word` assembles from eight bytes. -/
 theorem le8_val (x0 x1 x2 x3 x4 x5 x6 x7 : U8) :
@@ -134,32 +133,23 @@ theorem le8_val (x0 x1 x2 x3 x4 x5 x6 x7 : U8) :
       Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U64 x7) 56#i32)).val =
     x0.val + 256 * (x1.val + 256 * (x2.val + 256 * (x3.val + 256 * (x4.val + 256 * (x5.val +
       256 * (x6.val + 256 * x7.val)))))) := by
-  have c : ∀ x : U8, (UScalar.cast .U64 x).bv = x.bv.setWidth 64 := fun x => rfl
-  have k8 : ((8#i32 : I32).bv.toNat % UScalarTy.U64.numBits) = 8 := by decide
-  have k16 : ((16#i32 : I32).bv.toNat % UScalarTy.U64.numBits) = 16 := by decide
-  have k24 : ((24#i32 : I32).bv.toNat % UScalarTy.U64.numBits) = 24 := by decide
-  have k32 : ((32#i32 : I32).bv.toNat % UScalarTy.U64.numBits) = 32 := by decide
-  have k40 : ((40#i32 : I32).bv.toNat % UScalarTy.U64.numBits) = 40 := by decide
-  have k48 : ((48#i32 : I32).bv.toNat % UScalarTy.U64.numBits) = 48 := by decide
-  have k56 : ((56#i32 : I32).bv.toNat % UScalarTy.U64.numBits) = 56 := by decide
-  simp only [UScalar.val, UScalar.bv_or, UScalar.wrapping_shl_IScalar_bv_eq, c, k8, k16, k24, k32, k40,
-    k48, k56, le8_bv]
-  have := x0.bv.isLt; have := x1.bv.isLt; have := x2.bv.isLt; have := x3.bv.isLt
-  have := x4.bv.isLt; have := x5.bv.isLt; have := x6.bv.isLt; have := x7.bv.isLt
-  rw [UScalarTy.U64_numBits_eq] at *
-  rw [le8_bv, le8_sum_toNat]
-
-theorem le4_bv (b0 b1 b2 b3 : BitVec 8) :
-    (b0.setWidth 32 ||| (b1.setWidth 32).shiftLeft 8 ||| (b2.setWidth 32).shiftLeft 16 |||
-      (b3.setWidth 32).shiftLeft 24) =
-    b0.setWidth 32 + b1.setWidth 32 * 0x100 + b2.setWidth 32 * 0x10000 + b3.setWidth 32 * 0x1000000 := by
-  bv_decide
-
-theorem le4_sum_toNat (b0 b1 b2 b3 : BitVec 8) :
-    (b0.setWidth 32 + b1.setWidth 32 * 0x100 + b2.setWidth 32 * 0x10000 +
-      b3.setWidth 32 * 0x1000000).toNat =
-    b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat)) := by
-  bv_omega
+  have b0 : x0.val < 2 ^ 8 := by have := x0.hBounds; simpa [UScalarTy.numBits] using this
+  have b1 : x1.val < 2 ^ 8 := by have := x1.hBounds; simpa [UScalarTy.numBits] using this
+  have b2 : x2.val < 2 ^ 8 := by have := x2.hBounds; simpa [UScalarTy.numBits] using this
+  have b3 : x3.val < 2 ^ 8 := by have := x3.hBounds; simpa [UScalarTy.numBits] using this
+  have b4 : x4.val < 2 ^ 8 := by have := x4.hBounds; simpa [UScalarTy.numBits] using this
+  have b5 : x5.val < 2 ^ 8 := by have := x5.hBounds; simpa [UScalarTy.numBits] using this
+  have b6 : x6.val < 2 ^ 8 := by have := x6.hBounds; simpa [UScalarTy.numBits] using this
+  have b7 : x7.val < 2 ^ 8 := by have := x7.hBounds; simpa [UScalarTy.numBits] using this
+  have c0 : (UScalar.cast .U64 x0).val = x0.val := by
+    rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
+  simp only [UScalar.val_or, c0,
+    shl_byte_val (ty := .U64) x1 8#i32 8 (by decide) (by decide), shl_byte_val (ty := .U64) x2 16#i32 16 (by decide) (by decide),
+    shl_byte_val (ty := .U64) x3 24#i32 24 (by decide) (by decide), shl_byte_val (ty := .U64) x4 32#i32 32 (by decide) (by decide),
+    shl_byte_val (ty := .U64) x5 40#i32 40 (by decide) (by decide), shl_byte_val (ty := .U64) x6 48#i32 48 (by decide) (by decide),
+    shl_byte_val (ty := .U64) x7 56#i32 56 (by decide) (by decide)]
+  simp (disch := omega) only [or_shl_add]
+  omega
 
 /-- The value the hint directory's last offset is assembled to from four bytes. -/
 theorem le4_val (x0 x1 x2 x3 : U8) :
@@ -168,13 +158,17 @@ theorem le4_val (x0 x1 x2 x3 : U8) :
       Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 x2) 16#i32) |||
       Std.UScalar.wrapping_shl_IScalar (UScalar.cast .U32 x3) 24#i32).val =
     x0.val + 256 * (x1.val + 256 * (x2.val + 256 * x3.val)) := by
-  have c : ∀ x : U8, (UScalar.cast .U32 x).bv = x.bv.setWidth 32 := fun x => rfl
-  have k8 : ((8#i32 : I32).bv.toNat % UScalarTy.U32.numBits) = 8 := by decide
-  have k16 : ((16#i32 : I32).bv.toNat % UScalarTy.U32.numBits) = 16 := by decide
-  have k24 : ((24#i32 : I32).bv.toNat % UScalarTy.U32.numBits) = 24 := by decide
-  simp only [UScalar.val, UScalar.bv_or, UScalar.wrapping_shl_IScalar_bv_eq, c, k8, k16, k24]
-  rw [UScalarTy.U32_numBits_eq] at *
-  rw [le4_bv, le4_sum_toNat]
+  have b0 : x0.val < 2 ^ 8 := by have := x0.hBounds; simpa [UScalarTy.numBits] using this
+  have b1 : x1.val < 2 ^ 8 := by have := x1.hBounds; simpa [UScalarTy.numBits] using this
+  have b2 : x2.val < 2 ^ 8 := by have := x2.hBounds; simpa [UScalarTy.numBits] using this
+  have b3 : x3.val < 2 ^ 8 := by have := x3.hBounds; simpa [UScalarTy.numBits] using this
+  have c0 : (UScalar.cast .U32 x0).val = x0.val := by
+    rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
+  simp only [UScalar.val_or, c0,
+    shl_byte_val (ty := .U32) x1 8#i32 8 (by decide) (by decide), shl_byte_val (ty := .U32) x2 16#i32 16 (by decide) (by decide),
+    shl_byte_val (ty := .U32) x3 24#i32 24 (by decide) (by decide)]
+  simp (disch := omega) only [or_shl_add]
+  omega
 
 /-- A little-endian four-byte number of a slice, read through its byte view. -/
 theorem leNat4_bytesOf (all : Slice U8) (pos : Nat) :
@@ -778,7 +772,17 @@ theorem widths_val (j : Nat) (hj : j < 17) : (Kernel.flat.WIDTHS.val[j]!).val = 
   revert j
   decide
 
-theorem and_not7_bv (x : BitVec 64) : x &&& ~~~7#64 = (x >>> 3) <<< 3 := by bv_decide
+theorem and_not7_bv (x : BitVec 64) : x &&& ~~~7#64 = (x >>> 3) <<< 3 := by
+  ext i hi
+  have h7 : (7#64)[i] = decide (i < 3) := by
+    rw [BitVec.getElem_eq_testBit_toNat, BitVec.toNat_ofNat]
+    exact Nat.testBit_two_pow_sub_one 3 i
+  simp only [BitVec.getElem_and, BitVec.getElem_not, h7, BitVec.getElem_shiftLeft, BitVec.getElem_ushiftRight]
+  by_cases h : i < 3
+  · simp [h]
+  · simp only [h, decide_false, Bool.not_false, Bool.and_true]
+    congr 1
+    omega
 
 /-- `v & !7` rounds a word down to a multiple of eight. -/
 theorem and_not7_val (x : U64) : (x &&& ~~~7#u64).val = alignDown8 x.val := by
