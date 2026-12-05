@@ -1,4 +1,5 @@
 import Layered.Check.ModuleScope
+import Layered.Check.StorageBase
 import LeapRefinement.Models.Host
 
 /-! # Exact union of the parent closure words -/
@@ -22,6 +23,81 @@ private theorem closureHas_at_word {closure : Slice U64} {word : Nat} {value mas
     cases Option.some.inj atWord
     exact bit
   · exact fun bit => ⟨value, h, bit⟩
+
+private def ownerRemainder (owner : U32) : U32 :=
+  U32.ofNat (owner.val % 64) (Nat.le_trans (by omega : owner.val % 64 ≤ 63) (by decide))
+
+/-- The mask that the kernel uses for one module ordinal. -/
+def ownerBit (owner : U32) : U64 := U64.wrapping_shl 1#u64 (ownerRemainder owner)
+
+theorem includes_iff_closureHas {views : parse.views.ModuleViews} {cur owner : U32}
+    {closure : alloc.vec.Vec U64}
+    (stored : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+      (UScalar.cast .Usize cur) = ok closure) :
+    parse.views.ModuleViews.includes views cur owner = ok true ↔
+      ClosureHas closure.deref (owner.val / 64) (ownerBit owner) := by
+  unfold parse.views.ModuleViews.includes
+  simp only [lift, bind_ok, stored]
+  obtain ⟨word, hWord, wordVal⟩ :=
+    UScalar.div_spec (UScalar.cast .Usize owner) (y := 64#usize) (by scalar_tac)
+  have castVal : (UScalar.cast .Usize owner).val = owner.val := by scalar_tac
+  have wordAt : word.val = owner.val / 64 := by
+    have sixtyFour : (64#usize).val = 64 := rfl
+    simpa only [castVal, sixtyFour] using wordVal
+  rw [hWord, bind_ok, ← wordAt]
+  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+  simp only [bind_ok]
+  cases hCell : closure.deref.val[word.val]? with
+  | none => simp [hCell, ClosureHas, core.option.Option.is_some_and]
+  | some bits =>
+    obtain ⟨rem, hRem, remVal⟩ := spec_exists (UScalar.rem_spec owner (y := 64#u32) (by decide))
+    have bitAt : rem = ownerRemainder owner := by
+      apply UScalar.eq_of_val_eq
+      exact remVal
+    simp only [core.option.Option.is_some_and,
+      parse.views.ModuleViews.includes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once,
+      hRem, bind_ok, lift, Shared0U64.Insts.CoreOpsBitBitAndU64U64.bitand]
+    rw [closureHas_at_word hCell, bitAt]
+    change ok ((bits &&& ownerBit owner) != 0#u64) = ok true ↔
+      bits.bv &&& (ownerBit owner).bv ≠ 0
+    simp only [Result.ok.injEq, bne_iff_ne]
+    change _ ↔ (bits &&& ownerBit owner).bv ≠ (0#u64).bv
+    exact not_congr ⟨congrArg UScalar.bv, fun same =>
+      UScalar.eq_of_val_eq (congrArg BitVec.toNat same)⟩
+
+private theorem ownerBit_bv (owner : U32) :
+    (ownerBit owner).bv = (1 : BitVec 64) <<< (owner.val % 64) := by
+  rw [ownerBit, U64.wrapping_shl_bv_eq]
+  change (1 : BitVec 64) <<< ((owner.val % 64) % 64) = _
+  rw [Nat.mod_mod]
+
+private theorem singleBit_read {i k : Nat} (hi : i < 64) :
+    ((1 : BitVec 64) <<< k).getLsbD i = decide (i = k) := by
+  simp only [BitVec.getLsbD_shiftLeft, hi, decide_true, Bool.true_and]
+  by_cases same : i = k
+  · simp [same]
+  · by_cases low : i < k
+    · simp [low, same]
+    · have positive : i - k ≠ 0 := by omega
+      simp [positive, same]
+
+private theorem singleBit_overlap {a b : Nat} (bound : a < 64) :
+    (((1 : BitVec 64) <<< a) &&& ((1 : BitVec 64) <<< b)) ≠ 0 ↔ a = b := by
+  constructor
+  · intro nonzero
+    by_contra distinct
+    apply nonzero
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    rw [BitVec.getLsbD_and, singleBit_read hi, singleBit_read hi]
+    by_cases same : i = a
+    · subst i
+      simp [distinct]
+    · simp [same]
+  · rintro rfl zero
+    have atBit := congrArg (fun x : BitVec 64 => x.getLsbD a) zero
+    rw [BitVec.getLsbD_and, singleBit_read bound] at atBit
+    simp at atBit
 
 private theorem updateClosureHas {before after : Slice U64} {i : Usize} {prev incoming mask : U64}
     (read : Slice.index_usize before i = ok prev)
@@ -311,5 +387,35 @@ theorem add_module_registration {before after : parse.views.ModuleViews} {module
           · simpa [alloc.vec.Vec.with_capacity] using hParents
           · intro i mask
             rw [hClosure i mask, seed_closure_bits _ hInitial hPut, wordAt, shift]
+
+/-- The newly registered module includes itself and exactly the union of the
+closures of its recorded parents. -/
+theorem ModuleRegistration.includes_iff {before after : parse.views.ModuleViews}
+    {moduleIndex ordinal owner : U32} {moduleName : Str} {imports : Slice U32}
+    (registration : ModuleRegistration before after moduleIndex moduleName imports ordinal)
+    (wellFormed : BaseLenWF before.closures) :
+    parse.views.ModuleViews.includes after ordinal owner = ok true ↔
+      ordinal = owner ∨ ∃ p ∈ registration.parentClosures,
+        ClosureHas p.2.deref (owner.val / 64) (ownerBit owner) := by
+  have atOrdinal : UScalar.cast .Usize ordinal = before.closures.len := by
+    apply UScalar.eq_of_val_eq
+    have castVal : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
+    exact castVal.trans registration.ordinalAtEnd
+  have stored := (base_push_extends_and_index wellFormed registration.closureAppend).2
+  rw [← atOrdinal] at stored
+  rw [includes_iff_closureHas stored, registration.closureBits]
+  refine or_congr ?_ Iff.rfl
+  rw [ownerBit_bv]
+  change owner.val / 64 = ordinal.val / 64 ∧
+    (((1 : BitVec 64) <<< (ordinal.val % 64)) &&& ((1 : BitVec 64) <<< (owner.val % 64))) ≠ 0 ↔
+    ordinal = owner
+  have overlap := singleBit_overlap (a := ordinal.val % 64) (b := owner.val % 64) (Nat.mod_lt _ (by decide))
+  constructor
+  · rintro ⟨words, bits⟩
+    have offset := overlap.mp bits
+    apply UScalar.eq_of_val_eq
+    omega
+  · rintro rfl
+    exact ⟨rfl, overlap.mpr rfl⟩
 
 end Layered.Check

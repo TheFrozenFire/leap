@@ -36,10 +36,34 @@ structure CaptureData (H : Type) where
   capture : Placement → ReadSite H → Capture H
   captureKey : ∀ o site k row, (capture o site).row k = some row → key row.occurrence = k
   provisional : Placement → Nat → Nat → Placement → Bool
+  entryDemand : ModuleCut H → Placement → ReadSite H → Prop
   quotDisplay : Placement → Option (QuotDisplay H)
   quotient : Placement → QuotCapture
 
 variable {H : Type}
+
+/-- Which installed structural fields are read for a row of this kind. -/
+def RowReadSite.InRow (d : RowView H) : RowReadSite H → Prop
+  | .signature => True
+  | .value => match d.kind with | .definition .. => True | _ => False
+  | .formerCtor j => match d.kind with | .former _ _ ctors .. => j < ctors.length | _ => False
+  | .formerLevel => match d.kind with | .former .. => True | _ => False
+  | .owner => match d.kind with | .ctor .. | .recursor .. => True | _ => False
+  | .ruleCtor rule | .ruleRhs rule =>
+    match d.kind with | .recursor _ _ _ _ rules .. => rule ∈ rules | _ => False
+
+/-- The cut needs installed fields of its retained rows and the entry, package
+and query sites assigned to it by the history. -/
+noncomputable def Demanded (index : H → Nat) (C : CaptureData H) (h : ModuleCut H)
+    (o : Placement) : ReadSite H → Prop
+  | .installed site => ∃ r ∈ h.rows index, r.occ = o ∧ RowReadSite.InRow r.row site
+  | site => C.entryDemand h o site
+
+theorem Demanded.installed_mono (index : H → Nat) (C : CaptureData H) {s t : ModuleCut H}
+    (sub : Sub s t) {o : Placement} {site : RowReadSite H}
+    (demanded : Demanded index C s o (.installed site)) : Demanded index C t o (.installed site) := by
+  obtain ⟨r, hr, ho, hs⟩ := demanded
+  exact ⟨r, sub.rows_subset index hr, ho, hs⟩
 
 noncomputable def inScopeAt (index : H → Nat) (C : CaptureData H) (h : ModuleCut H)
     (o : Placement) (site : ReadSite H) (p : Placement) : Bool :=
@@ -188,7 +212,7 @@ structure CutSemM (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) (W :
     W.coord r.occ = some (.ctor η s c) → ∃ parent np nf, r.row.kind = .ctor parent np nf
   quotGroups : QuotGroups (h.quotCaptures index C) W
   quotKind : ModuleTheory.quotKind (h.quotCaptures index C) W
-  reserved : ∀ o site, Reserved W (TWorld.chkAt W (capAt index C h o site))
+  reserved : ∀ o site, Demanded index C h o site → Reserved W (TWorld.chkAt W (capAt index C h o site))
   propProj : PropProjMotiveOKStable W.E W.pre W.indDecor
 
 end Leap.ModuleTheory
