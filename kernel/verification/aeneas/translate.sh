@@ -76,8 +76,7 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::flat::identity
     leap_kernel::flat::fingerprint
     leap_kernel::flat::_::into_io
-    leap_kernel::flat::Writer
-    "leap_kernel::flat::{leap_kernel::flat::Writer<@W>}::_"
+    leap_kernel::flat::writer
     leap_kernel::storage::producer
     leap_kernel::storage::packed
     leap_kernel::storage::page_cache
