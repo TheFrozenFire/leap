@@ -7347,8 +7347,8 @@ pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut su
         for (index, state) in rt.host.exts.versions[version - 1].clone() {
             // A state another owned version shares is lasting already.
             if objects.owned_states.contains(&(state.0 as usize)) { continue; }
-            let state = objects.copy_published(rt, unsafe { Ref::from_raw(state.0) })?;
-            objects.owned_states.insert(state.borrow().raw() as usize);
+            let state = objects.copy_published(rt, state.ref_handle())?;
+            objects.owned_states.insert(state.borrow().addr());
             states.insert(index, State(state.into_raw()));
         }
         rt.host.exts.versions[version - 1] = states;
@@ -7957,16 +7957,16 @@ pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String], app_p
 }
 
 fn run_inits_and_main<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_, lean::Name>, args: Ref<'_>) -> R<u32> {
-    let f = super::fun(rt, "Leap.runMainModuleInits");
-    let opts = super::options::header(rt)?;
+    let opts = State(super::options::header(rt)?).into_obj();
+    let opts = opts.borrow().downcast::<lean::Options>().map_err(Trap)?;
     rt.initializing += 1;
-    let out = rt.call(f, &[borrowed_argument(rt, f, 0, env.raw()), opts as u64, bx(0) as u64]);
+    let out = lean_rt::calls::run_main_module_inits(rt, env.to_owned(), opts, Erased);
     rt.initializing -= 1;
-    let out = unsafe { Obj::from_raw(out? as O) };
+    let out = out?.erase();
     if out.borrow().tag() != 0 {
         let error = out.borrow().field(0).to_owned();
-        let message = owned(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64]))?;
-        eprintln!("uncaught exception: {}", message.borrow().str());
+        let message = lean_rt::calls::io_error_to_string(rt, error)?;
+        eprintln!("uncaught exception: {}", message.borrow().as_str());
         return Ok(1);
     }
     run_main_in(rt, env, main, args)
@@ -7977,7 +7977,7 @@ fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_, lean::Nam
     if value.borrow().tag() == 0 {
         return trap("(interpreter) unknown declaration 'main'");
     }
-    let f = rt.fun_id(main.raw());
+    let f = rt.fun_id_of(main);
     let arity = rt.arity(f).expect("main's loaded IR");
     let action = value.borrow().field(0).to_owned();
     let result: Obj = match arity {
@@ -7989,12 +7989,11 @@ fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_, lean::Nam
     lean_rt::tasks::finish(rt)?;
     if result.borrow().tag() != 0 {
         let error = result.borrow().field(0).to_owned();
-        let message = owned(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64]))?;
-        eprintln!("uncaught exception: {}", message.borrow().str());
+        let message = lean_rt::calls::io_error_to_string(rt, error)?;
+        eprintln!("uncaught exception: {}", message.borrow().as_str());
         return Ok(1);
     }
-    let returns_status = super::fun(rt, "Leap.mainReturnsUInt32");
-    if rt.call(returns_status, &[borrowed_argument(rt, returns_status, 0, env.raw())])? != 0 {
+    if lean_rt::calls::main_returns_uint32(rt, env.to_owned())? {
         let status = result.borrow().field(0);
         status.is_scalar().then(|| status.unbox()).and_then(|s| u32::try_from(s).ok())
             .ok_or_else(|| Trap("main returned an invalid UInt32".into()))
@@ -8210,37 +8209,37 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
 
 /// The names of the registered persistent extensions by extension index.
 pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, String>> {
-    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let exts = State::reference_value(r);
-    let exts = exts.ref_handle();
+    let r = lean_rt::calls::pexts_ref(rt)?;
+    let exts = super::boundary::io_ref::<Any>(r.borrow()).get_owned();
+    let exts = exts.borrow();
     Ok((0..exts.array_size()).map(|k| {
         let p = exts.array_get(k);
-        (ext_idx(p.field(0)), lean_rt::name::name_string(p.field(1).raw()))
+        (ext_idx(p.field(0)), name_text(p.field(1)))
     }).collect())
 }
 
 /// How many persistent extensions are registered (`persistentEnvExtensionsRef`).
 fn registered_extensions<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
-    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    Ok(State::reference_value(r).ref_handle().array_size())
+    let r = lean_rt::calls::pexts_ref(rt)?;
+    Ok(super::boundary::io_ref::<Any>(r.borrow()).get_owned().borrow().array_size())
 }
 
 lean_rt::prim! {
     /// `runInit (env) (opts) (decl initDecl)`: run `initDecl`, an `IO` action, its IR from `env`, and keep its value
     /// as `decl`'s.
-    pub(super) fn run_init[C: Core](rt: H<C>, env: Ref, _opts: Ref, decl: Ref, init: Ref, _w: Erased) -> Obj {
-        owned(run_init_in(rt, env, decl.raw(), init.raw()))
+    pub(super) fn run_init[C: Core](rt: H<C>, env: Ref, _opts: Ref, decl: Ref<lean::Name>, init: Ref<lean::Name>, _w: Erased) -> Obj {
+        owned(run_init_in(rt, env, decl, init))
     }
 }
 
-fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, decl: O, init: O) -> R<u64> {
+fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, decl: Ref<'_, lean::Name>, init: Ref<'_, lean::Name>) -> R<u64> {
     rt.host.eval_envs.push(State::of(env));
     let r = (|| {
         let mut fs = [0; 2];
         for (k, n) in [decl, init].into_iter().enumerate() {
-            let f = rt.fun_id(n);
+            let f = rt.fun_id_of(n);
             if rt.fns[f as usize].head.is_none() && !<H<C> as lean_rt::interp::Host>::resolve(rt, f)? {
-                return Ok(Err(format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n))));
+                return Ok(Err(format!("unknown declaration '{}' (no IR)", n.to_string())));
             }
             fs[k] = f;
         }
@@ -8297,8 +8296,8 @@ fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Option<InductDe
 
 /// `IO.CancelToken` is an optional token whose `setRef` Lean's `checkInterrupted` reads.
 fn cancel_token_set(cancel: Ref<'_>) -> bool {
-    // SAFETY: the token's `IO.Ref Bool`, a cell.
-    !cancel.is_scalar() && unsafe { *cell_val(cancel.field(0).field(1).raw()) } != bx(0)
+    // The token's `IO.Ref Bool`.
+    !cancel.is_scalar() && super::boundary::io_ref::<Any>(cancel.field(0).field(1)).get_owned().borrow().unbox() != 0
 }
 
 lean_rt::prim! {
@@ -8483,7 +8482,7 @@ fn mk_cases_on<C: Core>(rt: &mut Rt<H<C>>, decl_name: Ref<'_>) -> R<Obj> {
 lean_rt::prim! {
     /// `evalCheckMeta (env) (constName)`: `Except.ok ()`; the meta layer runs whatever IR the environment has.
     pub(super) fn eval_check_meta[C: Core](rt: H<C>, _env: Obj, _const_name: Obj) -> Obj {
-        Ok(unsafe { Obj::from_raw(mk(1, &[bx(0)], 0)) })
+        Ok(Obj::ctor(1, [Obj::scalar(0)], 0))
     }
 }
 
@@ -8576,7 +8575,7 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
         let cv = if lazy_thm { thm_field(rt, 0)? } else { v.field(0) };
         let name = super::syntax::native_name_ref(&mut rt.host, cv.field(0));
         // SAFETY: a `ConstantVal`'s universe parameters, a `List Name`.
-        let lparams = super::scopes::names_of(&mut rt.host, unsafe { cv.field(1).cast() });
+        let lparams = super::scopes::names_of(&mut rt.host, cv.field(1).downcast().map_err(Trap)?);
         let ty = super::handles::to_expr(&mut rt.host, cv.field(2))?;
         // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
         let value = if t == 0 {
@@ -8599,7 +8598,7 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
         // SAFETY: a declaration value's `all`, a `List Name`.
         let all = match all_field {
             None => crate::env::Block::Alone,
-            Some(f) => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { f.cast() })),
+            Some(f) => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, f.downcast().map_err(Trap)?)),
         };
         let kind = match t {
             0 => {
