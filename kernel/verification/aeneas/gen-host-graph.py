@@ -120,6 +120,48 @@ def callback_instances(target, caller, body, bodies):
     return []
 
 
+def pointwise_body(label, source, implementations, reads=()):
+    """Elaborate the implementation type and control flow from the source declaration."""
+    binders = [
+        f"    ({arg} : host_impl% signature sourceCall for {callee})"
+        for callee, arg in implementations
+    ]
+    rules = [f"{callee} := {arg}" for callee, arg in implementations] + list(reads)
+    print(f"\ndef {label}")
+    for binder in binders:
+        print(binder)
+    print(f"    : host_impl% signature sourceCall for {source} := by")
+    print(f"  intros; unfold {source}")
+    print("  derive_host_body [" + ",\n    ".join(rules) + "]")
+
+
+def receive_loop(label, source, tag):
+    """The iterator loses one element on every returning recursive branch."""
+    print(f"""
+def {label} : host_impl% signature sourceCall for {source} := by
+  intro iter
+  generalize he : iter.val = xs
+  induction xs generalizing iter with
+  | nil =>
+    intros
+    rw [{source}, dispatchedNextNil iter he]
+    simp only [bind_ok, uncurry_apply_pair]
+    exact .lift _
+  | cons d ds ih =>
+    let tail := dispatchedTail iter he
+    have hn := dispatchedNextCons iter he
+    change alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) at hn
+    have recur := ih tail (dispatchedTail_val iter he)
+    intros
+    rw [{source}, hn]
+    simp only [bind_ok, uncurry_apply_pair]
+    derive_host_body [
+      parse.checkers.Handle.wait := fun h =>
+        Implementation.read (σ := signature) (call := sourceCall) .{tag} h,
+      {source} := recur]
+""".rstrip())
+
+
 def main():
     check_inputs()
     bodies = declarations()
@@ -161,6 +203,7 @@ module
 
 public import Kernel
 public import LeapRefinement.Host.Recorded
+public meta import LeapRefinement.Host.Derive
 
 @[expose] public section
 noncomputable section
@@ -237,8 +280,386 @@ theorem checkpoint_factors
     cases r <;> rfl
   exact eq ▸ (checkpointEquation flush afterFlush i).factors
 
-end Leap.Host.Generated""".rstrip())
+""".rstrip())
+
+    print("""
+theorem dispatchedNextNil (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    (he : iter.val = []) : alloc.vec.into_iter.IteratorIntoIter.next iter = ok (none, iter) := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next
+  split
+  · rfl
+  · rename_i hd tl hh
+    cases he.symm.trans hh
+
+def dispatchedTail (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    {d ds} (he : iter.val = d :: ds) : alloc.vec.into_iter.IntoIter parse.Dispatched :=
+  alloc.vec.Vec.from ds (by
+    have h := iter.property
+    rw [he] at h
+    exact Nat.le_trans (Nat.le_succ ds.length) h)
+
+theorem dispatchedTail_val (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    {d ds} (he : iter.val = d :: ds) : (dispatchedTail iter he).val = ds := by
+  simp [dispatchedTail, alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]
+
+theorem dispatchedNextCons (iter : alloc.vec.into_iter.IntoIter parse.Dispatched)
+    {d ds} (he : iter.val = d :: ds) :
+    alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, dispatchedTail iter he) := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next
+  split
+  · rename_i hh
+    cases he.symm.trans hh
+  · rename_i hd tl hh
+    obtain ⟨rfl, rfl⟩ := List.cons.inj (he.symm.trans hh)
+    rfl
+""".rstrip())
+
+    drop = "parse.Input.Insts.CoreOpsDropDrop.drop_loop"
+    tag, = [tag for tag, target, c in sites if c == drop and target == "parse.checkers.Handle.wait"]
+    head, body = bodies[drop].split(":= do\n", 1)
+    head = head.replace("def " + drop, "def dropWaitLoop").replace(": Result Unit", "(q : Cursor signature) : Result (Unit × Cursor signature)")
+    body = body.replace("ok ()", "ok ((), q)").replace(
+        "let _ ← parse.checkers.Handle.wait dispatched.handle",
+        f"let (_, rest) ← takeReply (σ := signature) .{tag} dispatched.handle q",
+    ).replace(f"{drop} iter1", "dropWaitLoop iter1 rest")
+    print("\n" + head + ":= do\n" + body)
+    print(f"""
+theorem dropWaitLoop_factors (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) :
+    Factors (σ := signature) sourceCall ({drop} iter) (dropWaitLoop iter) := by
+  generalize he : iter.val = xs
+  induction xs generalizing iter with
+  | nil =>
+    have hn := dispatchedNextNil iter he
+    have hs : {drop} iter = ok () := by
+      rw [{drop}]; simp [hn]
+    have hc : dropWaitLoop iter = liftCore (σ := signature) (ok ()) := by
+      funext q
+      rw [dropWaitLoop]; simp [hn, liftCore]
+    rw [hs, hc]
+    exact .liftCore _
+  | cons d ds ih =>
+    let tail := dispatchedTail iter he
+    have hn := dispatchedNextCons iter he
+    change alloc.vec.into_iter.IteratorIntoIter.next iter = ok (some d, tail) at hn
+    have hs : {drop} iter = (parse.checkers.Handle.wait d.handle >>= fun _ => {drop} tail) := by
+      rw [{drop}]; simp [hn]; rfl
+    have hc : dropWaitLoop iter =
+        bindCore (takeReply (σ := signature) .{tag} d.handle) (fun _ => dropWaitLoop tail) := by
+      funext q
+      rw [dropWaitLoop]; simp [hn, bindCore]
+    rw [hs, hc]
+    exact (Factors.takeReply (σ := signature) (call := sourceCall) .{tag} d.handle).bind
+      (fun _ => ih tail (dispatchedTail_val iter he))
+
+""".rstrip())
+    for name, source in [("abandonedReceives", "parse.Input.join_abandoned_loop"),
+                         ("batchReceives", "parse.Input.settle_batch_loop")]:
+        tag, = [t for t, target, c in sites if c == source and target == "parse.checkers.Handle.wait"]
+        receive_loop(name, source, tag)
+
+    for target, leaf in [("parse.Input.recheck", "recheckBody"), ("parse.worker_entry", "workerBody")]:
+        tag, = [t for t, seam, c in sites if c == target and seam == "parse.catch_worker"]
+        specs = callback_instances("parse.catch_worker", target, bodies[target], bodies)
+        for index, (_, dictionary) in enumerate(specs):
+            name = leaf
+            callee = target
+            if target == "parse.worker_entry":
+                ranges = concrete_arguments(bodies, target)[index]
+                callee = f"({target} {ranges})"
+                name += f"_{index}"
+            catch_tag = f"{tag}_{index}"
+            rule = (f"parse.catch_worker := fun (s : _) (o : _) (f : _) => "
+                    f"Implementation.read (σ := signature) (call := sourceCall) .{catch_tag} "
+                    f"({dictionary}, s, o, f)")
+            print(f"\ndef {name} : host_impl% signature sourceCall for {callee} := by")
+            print(f"  intros; unfold {target}")
+            print(f"  derive_host_body [{rule}]")
+    pointwise_body("settleBody", "parse.Input.settle_batch", [], [
+        "parse.Input.settle_batch_loop := batchReceives",
+        "parse.Input.recheck := recheckBody",
+    ])
+    pointwise_body("finishBody", "parse.Input.finish", [("parse.Input.settle_batch", "settle")])
+    pointwise_body("submitBody", "parse.Input.submit", [
+        ("parse.Input.finish", "finish"),
+        ("parse.Input.submit_jobs", "jobs"),
+    ])
+    pointwise_body("flushCallbackBody",
+        "parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once",
+        [("parse.Input.finish", "finish")])
+    pointwise_body("flushContinuationBody", "core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure", [
+        ("parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once", "callback"),
+    ])
+    pointwise_body("flushBody", "parse.Input.flush", [
+        ("parse.Input.submit", "submit"),
+        ("core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure", "cont"),
+    ])
+    pointwise_body("joinAbandonedBody", "parse.Input.join_abandoned", [], [
+        "parse.Input.join_abandoned_loop := abandonedReceives",
+    ])
+    pointwise_body("dropBody", "parse.Input.Insts.CoreOpsDropDrop.drop", [("parse.Input.finish", "finish")], [
+        "parse.Input.Insts.CoreOpsDropDrop.drop_loop := fun iter => "
+        "(⟨dropWaitLoop iter, dropWaitLoop_factors iter⟩ : Implementation (σ := signature) sourceCall _)"
+    ])
+    dispatch = "parse.Input.dispatch"
+    loop = dispatch + "_loop"
+    tag, = [t for t, target, c in sites if c == loop and target == "parse.checkers.run"]
+    dictionaries = re.findall(r"(?<![.\w])parse\.Input\.dispatch\s+([.\w]+)\s+([.\w]+)",
+                              bodies["parse.Input.submit_jobs"])
+    if [once for once, _ in dictionaries] != concrete_arguments(bodies, dispatch):
+        raise ValueError("unaccounted dispatch specialization")
+    print("""
+theorem dispatchRangeReturns (iter : core.ops.range.Range Usize) :
+    ∃ picked, core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok picked := by
+  have hs := core.iter.range.IteratorRange.next_UScalar_spec (ty := .Usize)
+    (cloneInst := core.clone.CloneUsize) (partialOrdInst := core.cmp.PartialOrdUsize)
+    (fun _ => rfl) (fun _ _ => rfl) iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepUsize iter ⦃ _ ⦄ at hs
+  cases h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter using Result.cases with
+  | ret v => exact ⟨v, rfl⟩
+  | vis i k => rw [h] at hs; simp at hs
+  | div => rw [h] at hs; simp at hs
+
+theorem dispatchRangeShrinks {iter rest : core.ops.range.Range Usize} {worker : Usize}
+    (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok (some worker, rest)) :
+    rest.end.val - rest.start.val < iter.end.val - iter.start.val := by
+  have hs := core.iter.range.IteratorRange.next_UScalar_spec (ty := .Usize)
+    (cloneInst := core.clone.CloneUsize) (partialOrdInst := core.cmp.PartialOrdUsize)
+    (fun _ => rfl) (fun _ _ => rfl) iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepUsize iter ⦃ _ ⦄ at hs
+  rw [h, WP.spec_ok] at hs
+  obtain ⟨step, endEq⟩ := hs
+  split at step
+  · rw [step.2, endEq]; omega
+  · cases step.1
+""".rstrip())
+    for i, (once, make) in enumerate(dictionaries):
+        print(f"""
+def dispatchLoop_{i} : host_impl% signature sourceCall for ({loop} {once} {make}) := by
+  intro iter
+  generalize he : iter.end.val - iter.start.val = count
+  induction count using Nat.strongRecOn generalizing iter with
+  | ind count ih =>
+    intros
+    rw [{loop}]
+    cases hn : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter using Result.cases with
+    | vis e k =>
+      exfalso
+      obtain ⟨_, eq⟩ := dispatchRangeReturns iter
+      exact False.elim (vis_not_ok (hn.symm.trans eq))
+    | div =>
+      exfalso
+      obtain ⟨_, eq⟩ := dispatchRangeReturns iter
+      exact False.elim (div_not_ok (hn.symm.trans eq))
+    | ret picked =>
+      obtain ⟨o, rest⟩ := picked
+      cases o with
+      | none => exact .lift _
+      | some worker =>
+        have lt := dispatchRangeShrinks hn
+        rw [he] at lt
+        have recur := ih _ lt rest rfl
+        simp only [bind_ok, uncurry_apply_pair]
+        derive_host_body [parse.checkers.run := fun f =>
+          Implementation.read (σ := signature) (call := sourceCall) .{tag}_{i} ({once}, f),
+          {loop} := recur, parse.Input.join_abandoned := joinAbandonedBody]
+
+def dispatch_{i} : host_impl% signature sourceCall for ({dispatch} {once} {make}) := by
+  intros; unfold {dispatch}
+  derive_host_body [{loop} := dispatchLoop_{i}]
+""".rstrip())
+    pointwise_body("submitJobsBody", "parse.Input.submit_jobs", [], [
+        f"{dispatch} := dispatch_{i}" for i in range(len(dictionaries))
+    ])
+    install_tag, = [t for t, target, _ in sites if target == "limits.Limits.declaring"]
+    pointwise_body("installBody", "parse.Input.install", [("parse.Input.submit", "submit")], [
+        f"limits.Limits.declaring := Implementation.read (σ := signature) (call := sourceCall) .{install_tag} ()"
+    ])
+    print("""
+def finishCore := finishBody settleBody
+
+def submitCore := submitBody finishCore submitJobsBody
+
+def flushCore := flushBody submitCore (flushContinuationBody (flushCallbackBody finishCore))
+
+def checkpointCore (i : parse.Input) :=
+  checkpointEquation flushCore (fun j owner => Implementation.lift
+    (call := sourceCall) (σ := signature) (parse.transaction.Input.checkpoint_after_flush j owner)) i
+
+theorem checkpointCore_factors (i : parse.Input) :
+    Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointCore i).core :=
+  checkpoint_factors _ _ i
+""".rstrip())
+    print("\ndef installCore := installBody submitCore")
+    direct = {
+        "parse.Input.install": "installCore",
+        "parse.Input.finish": "finishCore",
+        "parse.Input.flush": "flushCore",
+        "parse.Input.submit": "submitCore",
+        "parse.transaction.Input.checkpoint": "fun i => ⟨(checkpointCore i).core, checkpointCore_factors i⟩",
+    }
+    parents = [
+        ("parse.Input.declaration", "declarationCore"),
+        ("parse.Input.typed_theorem", "typedTheoremCore"),
+        ("declaration.Input.declare_inner", "declareInnerCore"),
+        ("declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once",
+         "declareCallbackCore"),
+        ("core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1", "declareContinuationCore"),
+        ("declaration.Input.declare", "declareCore"),
+        ("parse.query.Input.query", "queryCore"),
+        ("parse.query.Input.infer_under", "inferCore"),
+        ("parse.query.Input.whnf_under", "whnfCore"),
+        ("parse.query.Input.is_def_eq_under", "defEqCore"),
+        ("parse.transaction.Input.commit_checkpoint", "commitCore"),
+        ("parse.transaction.Input.rollback", "rollbackCore"),
+    ]
+    for callee, label in parents:
+        references = set(re.findall(r"[\w.]+", bodies[callee].partition(":=")[2]))
+        lift = [f"{dependency} := {impl}" for dependency, impl in direct.items() if dependency in references]
+        if not lift:
+            raise ValueError(f"{callee}: no affected callee in the stamped body")
+        pointwise_body(label, callee, [], lift)
+        direct[callee] = label
+    for i, (once, _) in enumerate(dictionaries):
+        entry = once + ".call_once"
+        [ranges] = re.findall(r"parse\.worker_entry\s+([.\w]+)", bodies[entry])
+        j = concrete_arguments(bodies, "parse.worker_entry").index(ranges)
+        pointwise_body(f"runClosure_{i}", entry, [], [f"parse.worker_entry := workerBody_{j}"])
+    print("\nend Leap.Host.Generated")
+
+
+def live_pattern(pattern, variables, rhs):
+    used = set(re.findall(r"[\w']+", rhs))
+    return re.sub(r"[\w']+", lambda m: "_" if m[0] in variables and m[0] not in used else m[0], pattern)
+
+
+def emit_boundary():
+    """Split the existential witnesses and returning equation of each StepGraph arm."""
+    check_inputs()
+    calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
+    graph = calls.split("def StepGraph ", 1)[1].split("\n/-!", 1)[0]
+    entry = re.compile(r"^  \| ⟨\.(\w+)([^,]*), pre, ret, post, (obs|_)⟩ =>\n", re.M)
+    arms = list(entry.finditer(graph))
+    input_ty = "Kernel.parse.Input"
+    cp_ty = "Kernel.parse.transaction.Checkpoint"
+    pair_ty = f"{input_ty} × {input_ty}"
+    cores = {"declare": "declareCore", "flush": "flushCore", "checkpoint": "checkpointCore",
+             "commitCp": "commitCore", "rollbackCp": "rollbackCore", "inferUnder": "inferCore",
+             "whnfUnder": "whnfCore", "defEqUnder": "defEqCore"}
+    witnesses, frames, equations, checks = [], [], [], []
+    for i, match in enumerate(arms):
+        arm, args, obs = match.groups()
+        pat = "." + arm + args
+        arg_names = args.split()
+        bound = "s.toUTF8.size ≤ Usize.max" if arm == "strName" else (
+            "params.length ≤ Usize.max" if arm in ("inferUnder", "whnfUnder", "defEqUnder") else None)
+        first = "inp'" if arm == "newInput" else "inp"
+        fields, ty = [first], input_ty
+        if arm not in ("newInput", "inspect"):
+            fields, ty = ["inp", "inp'"], pair_ty
+        if arm == "checkpoint":
+            fields.append("rawRet")
+            ty += f" × (core.result.Result {cp_ty} KernelError)"
+        if arm in ("commitCp", "rollbackCp"):
+            fields.append("cp")
+            ty += f" × {cp_ty}"
+        pack = "⟨" + ", ".join(fields) + "⟩" if len(fields) > 1 else first
+        if bound:
+            proof = "hs" if arm == "strName" else "hp"
+            ty = f"Subtype (fun _ : {ty} => {bound})"
+            pack = f"⟨{pack}, {proof}⟩"
+            fields.append(proof)
+        wpat = " ".join(x if x in re.findall(r"\w+", bound or "") else "_" for x in arg_names)
+        witnesses.append(f"  | .{arm} {wpat} => {ty}")
+        block = graph[match.end():arms[i + 1].start() if i + 1 < len(arms) else len(graph)].strip()
+        binders, content = re.split(r",\s*(?=Kernel\.|pre\.)", block, maxsplit=1)
+        content = "      " + content
+        if not binders.startswith("∃ "):
+            raise ValueError(f"{arm}: missing witness")
+        eq = re.search(r"^ +((?:Kernel\.|op\.run)[^\n]+) = Result\.ok (.+) ∧\n", content, re.M)
+        if not eq:
+            raise ValueError(f"{arm}: missing entry result")
+        prefix, suffix = content[:eq.start()], content[eq.end():].strip()
+        original, output = eq[1], eq[2]
+        args_only = original.partition(" ")[2]
+        body = (cores[arm] + " " + args_only) if arm in cores else (
+            f"Implementation.lift (σ := signature) (call := sourceCall) ({original})")
+        if arm == "checkpoint":
+            body = f"⟨({body}).core, checkpointCore_factors {args_only}⟩"
+        variables = set(arg_names + fields + ["pre", "post", "ret", "obs"])
+        rhs = f"⟨_, {output}, {original}, {body}⟩"
+        equation_pattern = live_pattern(f"⟨{pat}, _, ret, _, _⟩, {pack}", variables, rhs)
+        equations.append(f"  | {equation_pattern} =>\n    {rhs}")
+        frame = (prefix + "      " + suffix).strip()
+        frame_pattern = live_pattern(f"⟨{pat}, pre, ret, post, {obs}⟩, {pack}", variables, frame)
+        frames.append(f"  | {frame_pattern} =>\n    {frame}")
+        before = [f"h{n}" for n in range(prefix.count(" ∧\n"))]
+        old = ", ".join(fields + before + ["eq", "rest"])
+        rebuilt = ", ".join(before + ["rest"])
+        kept = f"⟨{rebuilt}⟩" if before else "rest"
+        checks.append(f"  | {arm} =>\n    apply and_congr_right; intro _\n    constructor\n"
+                      f"    · rintro ⟨{old}⟩\n      exact ⟨{pack}, {kept}, eq⟩\n"
+                      f"    · rintro ⟨{pack}, {kept}, eq⟩\n      exact ⟨{old}⟩")
+    print("""-- Generated by kernel/verification/aeneas/gen-host-graph.py.
+module
+
+public import LeapRefinement.EndStatement.Calls
+public import LeapRefinement.Host.Generated
+
+@[expose] public section
+noncomputable section
+namespace Leap.EndStatement
+
+open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated
+
+def ArmWitness : Call → Type""")
+    print("\n".join(witnesses))
+    print("\ndef RetainedFrame : (ev : CallEvent) → ArmWitness ev.call → Prop")
+    print("\n".join(frames))
+    print("""
+structure ArmEquation where
+  Return : Type
+  value : Return
+  original : Result Return
+  body : Implementation (σ := signature) sourceCall original
+
+def armEquation : (ev : CallEvent) → ArmWitness ev.call → ArmEquation""")
+    print("\n".join(equations))
+    print("""
+def SourceEq (ev : CallEvent) (w : ArmWitness ev.call) : Prop :=
+  let arm := armEquation ev w
+  arm.original = Result.ok arm.value
+
+def BodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received : Cursor signature) : Prop :=
+  let arm := armEquation ev w
+  arm.body.core received = Result.ok (arm.value, [])
+
+theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
+    StepGraph st ev ↔ HostFrameBetween st ev.hostObs ev.pre ∧
+      ∃ w : ArmWitness ev.call, RetainedFrame ev w ∧ SourceEq ev w := by
+  obtain ⟨call, pre, ret, post, obs⟩ := ev
+  cases call with""")
+    print("\n".join(checks))
+    print("""
+theorem sourceEq_iff_bodyEq (ev : CallEvent) (w : ArmWitness ev.call) :
+    SourceEq ev w ↔ ∃ received : Cursor signature, Matches sourceCall received ∧ BodyEq ev w received := by
+  let arm := armEquation ev w
+  constructor
+  · intro h
+    obtain ⟨used, hm, replay⟩ := arm.body.factors.replay arm.value h
+    exact ⟨reticket (fun _ => 0) 0 used, (matches_reticket ..).2 hm,
+      by simpa [BodyEq, arm] using replay (fun _ => 0) 0 []⟩
+  · rintro ⟨received, hm, h⟩
+    obtain ⟨used, eq, recover⟩ := arm.body.factors.recover received arm.value [] h
+    apply recover
+    simpa [eq] using hm
+
+end Leap.EndStatement""".rstrip())
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["boundary"]:
+        emit_boundary()
+    elif not sys.argv[1:]:
+        main()
+    else:
+        sys.exit("usage: gen-host-graph.py [boundary]")
