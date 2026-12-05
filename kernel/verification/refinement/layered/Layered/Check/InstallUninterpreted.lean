@@ -28,23 +28,25 @@ private theorem err_ne_ok {α β : Type} {e : β} {x : α} : (core.result.Result
 private theorem install_unsafe_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32}
     {thm fp : Bool} (hU : d.unsafe_ = true)
     (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
-    ∃ (self2 : parse.Input) (d' : env.Decl) (t1 : term.Terms) (e : env.Environment) (c : Usize),
-      inp' = { self2 with t := t1, env := e, count := c } ∧ InputInstallCoreEq self2 inp ∧
+    ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms)
+      (e : env.Environment) (c : Usize),
+      inp' = { self3 with t := t1, env := e, count := c } ∧ InputInstallCoreEq self2 inp ∧
+      parse.views.Input.context self2 = ok (ctx, self3) ∧
       parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
       (∀ v, value = some v → parse.Input.check_closed inp d.name v = ok (.Ok ())) ∧
       d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
       d'.«partial» = d.«partial» ∧
-      builtins.validate self2.t self2.env synthetic.Context.LIVE d' = ok (.Ok (), t1) ∧
-      env.Environment.insert self2.env d' = ok (.Ok (), e) := by
+      builtins.validate self3.t self3.env ctx d' = ok (.Ok (), t1) ∧
+      env.Environment.insert self3.env d' = ok (.Ok (), e) := by
   unfold parse.Input.install at h
-  simp only [hU, bind_ok, ↓reduceIte] at h
+  simp only [hU, lift, alloc.sync.Arc.deref, bind_ok, ↓reduceIte] at h
   unwind h using [check_uninterpreted_expr_install_core, fingerprint_of_install_core]
   all_goals first
     | contradiction
     | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
     | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-       refine ⟨_, _, _, _, _, rfl, ?_, (by assumption), ?_, ?_, ?_, ?_, ?_, ?_, ?_, (by assumption),
-         (by assumption)⟩
+       refine ⟨_, _, _, _, _, _, _, rfl, ?_, (by assumption), (by assumption), ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+         (by assumption), (by assumption)⟩
        · first
            | assumption
            | exact InputInstallCoreEq.trans (by assumption) (by assumption)
@@ -65,23 +67,25 @@ private theorem install_unsafe_eq {inp inp' : parse.Input} {d : env.Decl} {value
 private theorem install_partial_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32}
     {thm fp : Bool} (hU : d.unsafe_ = false) (hP : d.«partial» = true)
     (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
-    ∃ (self2 : parse.Input) (d' : env.Decl) (t1 : term.Terms) (e : env.Environment) (c : Usize),
-      inp' = { self2 with t := t1, env := e, count := c } ∧ InputInstallCoreEq self2 inp ∧
+    ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms)
+      (e : env.Environment) (c : Usize),
+      inp' = { self3 with t := t1, env := e, count := c } ∧ InputInstallCoreEq self2 inp ∧
+      parse.views.Input.context self2 = ok (ctx, self3) ∧
       parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
       (∀ v, value = some v → parse.Input.check_closed inp d.name v = ok (.Ok ())) ∧
       d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
       d'.«partial» = d.«partial» ∧
-      builtins.validate self2.t self2.env synthetic.Context.LIVE d' = ok (.Ok (), t1) ∧
-      env.Environment.insert self2.env d' = ok (.Ok (), e) := by
+      builtins.validate self3.t self3.env ctx d' = ok (.Ok (), t1) ∧
+      env.Environment.insert self3.env d' = ok (.Ok (), e) := by
   unfold parse.Input.install at h
-  simp only [hU, hP, bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [hU, hP, lift, alloc.sync.Arc.deref, bind_ok, Bool.false_eq_true, ↓reduceIte] at h
   unwind h using [check_uninterpreted_expr_install_core, fingerprint_of_install_core]
   all_goals first
     | contradiction
     | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
     | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-       refine ⟨_, _, _, _, _, rfl, ?_, (by assumption), ?_, ?_, ?_, ?_, ?_, ?_, ?_, (by assumption),
-         (by assumption)⟩
+       refine ⟨_, _, _, _, _, _, _, rfl, ?_, (by assumption), (by assumption), ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+         (by assumption), (by assumption)⟩
        · first
            | assumption
            | exact InputInstallCoreEq.trans (by assumption) (by assumption)
@@ -105,14 +109,16 @@ into the input's environment after passes that keep the input's core fields. -/
 theorem install_uninterpreted_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
     (hu : d.unsafe_ = true ∨ d.«partial» = true)
     (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
-    ∃ (self2 : parse.Input) (d' : env.Decl) (t1 : term.Terms) (e : env.Environment) (c : Usize),
-      inp' = { self2 with t := t1, env := e, count := c } ∧ InputInstallCoreEq self2 inp ∧
+    ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms)
+      (e : env.Environment) (c : Usize),
+      inp' = { self3 with t := t1, env := e, count := c } ∧ InputInstallCoreEq self2 inp ∧
+      parse.views.Input.context self2 = ok (ctx, self3) ∧
       parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
       (∀ v, value = some v → parse.Input.check_closed inp d.name v = ok (.Ok ())) ∧
       d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
       d'.«partial» = d.«partial» ∧
-      builtins.validate self2.t self2.env synthetic.Context.LIVE d' = ok (.Ok (), t1) ∧
-      env.Environment.insert self2.env d' = ok (.Ok (), e) := by
+      builtins.validate self3.t self3.env ctx d' = ok (.Ok (), t1) ∧
+      env.Environment.insert self3.env d' = ok (.Ok (), e) := by
   by_cases hU : d.unsafe_ = true
   · exact install_unsafe_eq hU h
   · exact install_partial_eq (by simpa using hU) (by simpa [hU] using hu) h
@@ -139,18 +145,20 @@ theorem install_uninterpreted_ok {inp inp' : parse.Input} {d : env.Decl} {value 
     (hu : d.unsafe_ = true ∨ d.«partial» = true) (hnamed : d.name.val < arenaLen inp.env.names)
     (hk : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
     (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
-    rows d.name = none ∧ ∃ (inp1 : parse.Input) (d' : env.Decl), InputInstallCoreEq inp1 inp ∧
-      inp' = { inp1 with t := inp'.t, env := inp'.env, count := inp'.count } ∧
+    rows d.name = none ∧ ∃ (inp1 inp2 : parse.Input) (ctx' : synthetic.Context) (d' : env.Decl),
+      InputInstallCoreEq inp1 inp ∧ parse.views.Input.context inp1 = ok (ctx', inp2) ∧
+      inp' = { inp2 with t := inp'.t, env := inp'.env, count := inp'.count } ∧
       d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
       d'.«partial» = d.«partial» ∧
-      builtins.validate inp.t inp.env synthetic.Context.LIVE d' = ok (.Ok (), inp'.t) ∧
+      builtins.validate inp.t inp.env ctx' d' = ok (.Ok (), inp'.t) ∧
       EnvOK inp.t inp'.env ctx (Function.update rows d.name (some d')) ∧
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern := by
-  obtain ⟨self2, d', t1, e, c, rfl, hcore, hcl, hval, hn, hp, hty, hkd, hus, hpa, hv, hins⟩ :=
+  obtain ⟨self2, self3, ctx', d', t1, e, c, rfl, hcore, hcap, hcl, hval, hn, hp, hty, hkd, hus, hpa, hv, hins⟩ :=
     install_uninterpreted_eq hu h
-  have henv : self2.env = inp.env := hcore.2.1
-  have ht : self2.t = inp.t := hcore.1
+  obtain ⟨hshape, -⟩ := input_context_progress hcap
+  have henv : self3.env = inp.env := by rw [hshape]; exact hcore.2.1
+  have ht : self3.t = inp.t := by rw [hshape]; exact hcore.1
   rw [henv, ht] at hv
   rw [henv] at hins
   obtain ⟨hfresh, -, hnm, hmap, hkeys, hint⟩ := env_insert_rows hE.table hins
@@ -163,7 +171,8 @@ theorem install_uninterpreted_ok {inp inp' : parse.Input} {d : env.Decl} {value 
     exact check_closed_ok hok (hval _ hvs)
   have hE' := hE.insert hins hrow
   rw [hn] at hE'
-  exact ⟨by rw [← hn]; exact hfresh, self2, d', hcore, rfl, hn, hp, hty, hkd, hus, hpa, hv, hE', hnm, hmap, hkeys, hint⟩
+  exact ⟨by rw [← hn]; exact hfresh, self2, self3, ctx', d', hcore, hcap, rfl, hn, hp, hty, hkd, hus, hpa, hv, hE', hnm,
+    hmap, hkeys, hint⟩
 
 #print axioms install_uninterpreted_ok
 
@@ -236,6 +245,32 @@ theorem SPOnly.trans {a b c : parse.Input} (h1 : SPOnly a b) (h2 : SPOnly b c) :
   obtain ⟨s2, rfl⟩ := h2
   exact ⟨s1, rfl⟩
 
+/-- The input up to its string-package flag and the context cache a capture refreshes. -/
+def SPCapture (a b : parse.Input) : Prop :=
+  ∃ sp cx src rst gen, a = { b with
+    string_package := sp
+    context := cx
+    context_source := src
+    context_reset := rst
+    generations := gen }
+
+theorem SPCapture.refl (a : parse.Input) : SPCapture a a :=
+  ⟨a.string_package, a.context, a.context_source, a.context_reset, a.generations, rfl⟩
+
+theorem SPCapture.trans {a b c : parse.Input} (h1 : SPCapture a b) (h2 : SPCapture b c) : SPCapture a c := by
+  obtain ⟨sp, cx, src, rst, gen, rfl⟩ := h1
+  obtain ⟨sp', cx', src', rst', gen', rfl⟩ := h2
+  exact ⟨sp, cx, src, rst, gen, rfl⟩
+
+theorem SPCapture.of_sp {a b : parse.Input} (h : SPOnly a b) : SPCapture a b := by
+  obtain ⟨sp, rfl⟩ := h
+  exact ⟨sp, b.context, b.context_source, b.context_reset, b.generations, rfl⟩
+
+theorem SPCapture.of_capture {a b : parse.Input} {ctx : synthetic.Context}
+    (h : parse.views.Input.context b = ok (ctx, a)) : SPCapture a b := by
+  obtain ⟨shape, -⟩ := input_context_progress h
+  exact ⟨b.string_package, a.context, a.context_source, a.context_reset, a.generations, shape⟩
+
 theorem string_literal_support_sp {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = Result.ok (r, self')) : SPOnly self' self := by
@@ -289,7 +324,7 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
       (∀ p ∈ decls.val, p ∈ sliceRest iter ∨ RowOK t0 env0 p.1) →
       ∀ inp', (res = .inr inp' ∨ res = .inl (.Ok (), inp')) →
       ∃ (selfE : parse.Input) (iter2 : alloc.vec.into_iter.IntoIter (env.Decl × U32)),
-        InputInstallCoreEq selfE self ∧ SPOnly selfE self ∧ (∀ p ∈ decls.val, RowOK t0 env0 p.1) ∧
+        SPCapture selfE self ∧ (∀ p ∈ decls.val, RowOK t0 env0 p.1) ∧
         alloc.vec.IntoIteratorVec.into_iter decls = ok iter2 ∧
         parse.Input.mutual_definitions_loop0_loop0 iter2 selfE names scope = ok (.inl inp') := by
   partial_induct parse.Input.mutual_definitions_loop0
@@ -321,7 +356,7 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
       cases Result.ok_injective h
       rcases hres with hres | hres
       · cases hres
-        exact ⟨self, iter2, InputInstallCoreEq.refl _, SPOnly.refl _, hall, hi2, hs1⟩
+        exact ⟨self, iter2, SPCapture.refl _, hall, hi2, hs1⟩
       · cases hres
   | cons p rest =>
     rw [hsl, List.head?_cons] at ho
@@ -329,18 +364,20 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
     obtain ⟨d, value⟩ := p
     have hpd : (d, value) ∈ decls.val := hsub _ (by rw [hsl]; exact .head _)
     obtain ⟨⟨hints, hkd⟩, hnm⟩ := hdecl _ hpd
-    have key : ∀ x, s = .inr (.inl x) → ∃ (self2 : parse.Input) (t' : term.Terms),
-        x = ({ self2 with t := t' }, decls, names, scope, iter1) ∧ InputInstallCoreEq self2 self ∧ SPOnly self2 self ∧
+    have key : ∀ x, s = .inr (.inl x) → ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (t' : term.Terms),
+        x = ({ self3 with t := t' }, decls, names, scope, iter1) ∧ SPOnly self2 self ∧
         parse.Input.check_closed self d.name d.ty = ok (.Ok ()) ∧
         parse.Input.check_closed self d.name value = ok (.Ok ()) ∧
-        builtins.validate self2.t self2.env synthetic.Context.LIVE d = ok (.Ok (), t') := by
+        parse.views.Input.context self2 = ok (ctx, self3) ∧
+        builtins.validate self3.t self3.env ctx d = ok (.Ok (), t') := by
       intro x hx
       subst hx
+      simp only [lift, alloc.sync.Arc.deref, bind_ok] at hs
       unwind hs using [check_uninterpreted_expr_install_core, check_uninterpreted_expr_sp]
       all_goals first
         | (cases Result.ok_injective hs
-           exact ⟨_, _, rfl, InputInstallCoreEq.trans (by assumption) (by assumption),
-             SPOnly.trans (by assumption) (by assumption), (by assumption), (by assumption), (by assumption)⟩)
+           exact ⟨_, _, _, _, rfl, SPOnly.trans (by assumption) (by assumption), (by assumption), (by assumption),
+             (by assumption), (by assumption)⟩)
         | cases Result.ok_injective hs
     have hnot : ∀ y, s ≠ .inr (.inr y) := by
       intro y hy
@@ -361,16 +398,19 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
       · cases hres
       · cases hres
         exact absurd rfl (hinl _ rfl)
-    · obtain ⟨self2, t', rfl, hc, hsp, hcl1, hcl2, hv⟩ := key _ rfl
+    · obtain ⟨self2, self3, ctx, t', rfl, hsp, hcl1, hcl2, hcap, hv⟩ := key _ rfl
       simp only at h
-      have ht' : t' = self2.t :=
-        builtins_validate_nonreserved_eq (.inl ⟨_, _, hkd⟩) (by rw [hc.2.1, he]; exact hw) hv
+      have hc3 : SPCapture self3 self := (SPCapture.of_capture hcap).trans (SPCapture.of_sp hsp)
+      obtain ⟨sp3, cx3, src3, rst3, gen3, hself3⟩ := hc3
+      have hc : self3.t = self.t ∧ self3.env = self.env := by rw [hself3]; exact ⟨rfl, rfl⟩
+      have ht' : t' = self3.t :=
+        builtins_validate_nonreserved_eq (.inl ⟨_, _, hkd⟩) (by rw [hc.2, he]; exact hw) hv
       subst ht'
       have hrow : RowOK t0 env0 d := by
         have hc0 : StoreOK self.t.u.levels self.t.scope := by rw [ht]; exact hok
         refine ⟨by rw [← ht]; exact check_closed_ok hc0 hcl1, fun v0 h0 hd => ?_,
           fun _ _ _ _ _ _ _ _ hd => ?_, fun _ _ _ _ _ _ _ _ _ hd => ?_, fun _ _ _ hd => ?_,
-          by rw [← he, ← hc.2.1]; exact validate_reserved_row (by rw [hc.2.1, he]; exact hw) hv, hnm,
+          by rw [← he, ← hc.2]; exact validate_reserved_row (by rw [hc.2, he]; exact hw) hv, hnm,
           fun _ hd => ?_⟩
         all_goals rw [hkd] at hd
         all_goals cases hd
@@ -384,10 +424,9 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
           · exact .inr hrow
           · left; rw [hrest, hsl]; exact hq'
         · exact .inr hq'
-      obtain ⟨selfE, iter2, hcE, hspE, hrows, hi2, hl⟩ := ih _ _ _ h (by rw [hc.1, ht]) (by rw [hc.2.1, he])
+      obtain ⟨selfE, iter2, hcE, hrows, hi2, hl⟩ := ih _ _ _ h (by rw [hc.1, ht]) (by rw [hc.2, he])
         (fun q hq => hsub q (by rw [hsl]; rw [hrest, hsl] at hq; exact .tail _ hq)) hinv' inp' hres
-      exact ⟨selfE, iter2, hcE.trans hc, hspE.trans (by obtain ⟨s0, hs0⟩ := hsp; exact ⟨s0, by rw [hs0]⟩), hrows,
-        hi2, hl⟩
+      exact ⟨selfE, iter2, hcE.trans ⟨sp3, cx3, src3, rst3, gen3, by rw [← hself3]⟩, hrows, hi2, hl⟩
     · exact absurd rfl (hnot y)
 
 #print axioms mutual_insert_loop_ok
@@ -400,7 +439,7 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
     (hdecl : ∀ p ∈ decls.val, (∃ hints, p.1.kind = .Definition p.2 hints) ∧ p.1.name.val < arenaLen inp.env.names)
     (h : parse.Input.mutual_definitions inp decls = ok (.Ok (), inp')) :
-    ∃ selfE : parse.Input, InputInstallCoreEq selfE inp ∧ SPOnly selfE inp ∧
+    ∃ selfE : parse.Input, SPCapture selfE inp ∧
       inp' = { selfE with env := inp'.env, count := inp'.count } ∧
       EnvOK inp.t inp'.env ctx (decls.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows) ∧
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
@@ -411,7 +450,7 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
       SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter alloc.alloc.Global decls = ok iter →
       parse.Input.mutual_definitions_loop0 inp decls names scope iter = ok res →
       (res = .inr inp' ∨ res = .inl (.Ok (), inp')) →
-      ∃ selfE : parse.Input, InputInstallCoreEq selfE inp ∧ SPOnly selfE inp ∧
+      ∃ selfE : parse.Input, SPCapture selfE inp ∧
         inp' = { selfE with env := inp'.env, count := inp'.count } ∧
         EnvOK inp.t inp'.env ctx (decls.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows) ∧
         inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
@@ -423,20 +462,20 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
       cases Result.ok_injective hii
       simp only [sliceRest, List.drop_zero]
       rfl
-    obtain ⟨selfE, iter2, hcE, hspE, hrows, hi2, hl2⟩ := mutual_check_loop_ok hok hE.namesWF decls names scope hdecl
+    obtain ⟨selfE, iter2, hcE, hrows, hi2, hl2⟩ := mutual_check_loop_ok hok hE.namesWF decls names scope hdecl
       inp iter res hl rfl rfl (fun q hq => by rw [hsr] at hq; exact hq) (fun q hq => .inl (by rw [hsr]; exact hq))
       inp' hres
     have hv2 : iter2.val = decls.val := by
       unfold alloc.vec.IntoIteratorVec.into_iter at hi2
       cases Result.ok_injective hi2
       rfl
-    have henv : selfE.env = inp.env := hcE.2.1
+    have henv : selfE.env = inp.env := by obtain ⟨_, _, _, _, _, hs⟩ := hcE; rw [hs]
     obtain ⟨heq, hE2, hnm, hmap, hkeys, hint, hold⟩ := mutual_insert_loop_ok (t := inp.t) (ctx := ctx) names scope
       iter2 selfE _ hl2 rows (by rw [henv]; exact hE) (fun q hq => by rw [henv]; rw [hv2] at hq; exact hrows q hq)
       inp' rfl
     rw [hv2] at hE2 hold
     rw [henv] at hnm hmap hkeys hint
-    exact ⟨selfE, hcE, hspE, heq, hE2, hnm, hmap, hkeys, hint, hold⟩
+    exact ⟨selfE, hcE, heq, hE2, hnm, hmap, hkeys, hint, hold⟩
   unfold parse.Input.mutual_definitions at h
   unwind h
   all_goals first
@@ -524,7 +563,7 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
     ∃ (u p : Bool) (decls : alloc.vec.Vec (env.Decl × U32)) (selfE : parse.Input),
       ((sf = .Unsafe ∧ u = true ∧ p = false) ∨ (sf = .Partial ∧ u = false ∧ p = true)) ∧
       List.Forall₂ (FromDef inp.env u p) defs.val decls.val ∧
-      InputInstallCoreEq selfE inp ∧ SPOnly selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count } ∧
+      SPCapture selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count } ∧
       EnvOK inp'.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
@@ -536,7 +575,7 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
       res = .inl (.Ok (), inp') →
       ∃ (decls : alloc.vec.Vec (env.Decl × U32)) (selfE : parse.Input),
         List.Forall₂ (FromDef inp.env u p) defs.val decls.val ∧
-        InputInstallCoreEq selfE inp ∧ SPOnly selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count } ∧
+        SPCapture selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count } ∧
         EnvOK inp'.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
         inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
         inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
@@ -551,37 +590,42 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
     rw [hiv, ← hnew] at hf
     have hgood' : ∀ q ∈ ds'.val, ∃ m ∈ defs.val, FromDef inp.env u p m q := fun q hq =>
       forall₂_exists_left hf q hq
-    obtain ⟨selfE, hcE, hspE, heq, hE2, hnm, hmap, hkeys, hint, hold⟩ := mutual_definitions_ok hok hE (fun q hq => by
+    obtain ⟨selfE, hcE, heq, hE2, hnm, hmap, hkeys, hint, hold⟩ := mutual_definitions_ok hok hE (fun q hq => by
       obtain ⟨m, -, hn, -, -, hk, -, -, hv, x, hx⟩ := hgood' q hq
       exact ⟨⟨m.hints, by rw [hk, hv]⟩, arenaCell_some_lt hE.namesWF hx⟩) hmd
-    have ht : inp'.t = inp.t := by rw [heq]; exact hcE.1
-    exact ⟨ds', selfE, hf, hcE, hspE, heq, by rw [ht]; exact hE2, hnm, hmap, hkeys, hint, hold⟩
+    have ht : inp'.t = inp.t := by obtain ⟨_, _, _, _, _, hs⟩ := hcE; rw [heq, hs]
+    exact ⟨ds', selfE, hf, hcE, heq, by rw [ht]; exact hE2, hnm, hmap, hkeys, hint, hold⟩
   unfold declaration.Input.mutual_definition_block at h
   unwind h
   all_goals first
     | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
     | exact absurd (Prod.mk.inj (Result.ok_injective h)).1
         (mutual_block_loop_err _ _ _ _ _ _ _ (by assumption) _ rfl)
-    | (obtain ⟨decls, selfE, hg, hc, hsp, he, hE2, hn⟩ := fin _ _ _ _ (by assumption) (by assumption)
+    | (obtain ⟨decls, selfE, hg, hc, he, hE2, hn⟩ := fin _ _ _ _ (by assumption) (by assumption)
          (by cases Result.ok_injective h; rfl)
-       exact ⟨_, _, decls, selfE, .inl ⟨rfl, rfl, rfl⟩, hg, hc, hsp, he, hE2, hn⟩)
-    | (obtain ⟨decls, selfE, hg, hc, hsp, he, hE2, hn⟩ := fin _ _ _ _ (by assumption) (by assumption)
+       exact ⟨_, _, decls, selfE, .inl ⟨rfl, rfl, rfl⟩, hg, hc, he, hE2, hn⟩)
+    | (obtain ⟨decls, selfE, hg, hc, he, hE2, hn⟩ := fin _ _ _ _ (by assumption) (by assumption)
          (by cases Result.ok_injective h; rfl)
-       exact ⟨_, _, decls, selfE, .inr ⟨rfl, rfl, rfl⟩, hg, hc, hsp, he, hE2, hn⟩)
+       exact ⟨_, _, decls, selfE, .inr ⟨rfl, rfl, rfl⟩, hg, hc, he, hE2, hn⟩)
 
 #print axioms mutual_definition_block_ok
 
-/-- `mutual_definition_block` (`declaration.rs:310-338`) changes only the environment, the package count and
-the string-package flag: every other part of the input, the term store, the views, the dependency tables
-and the ingest tables among them, stays. -/
+/-- `mutual_definition_block` (`declaration.rs:310-338`) changes only the environment, the package count,
+the string-package flag and the context cache its captures refresh: every other part of the input, the term
+store, the views, the dependency tables and the ingest tables among them, stays. -/
 theorem mutual_definition_block_frame {inp inp' : parse.Input} {defs : alloc.vec.Vec declaration.MutualDefinition}
     {sf : declaration.Safety} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
     (h : declaration.Input.mutual_definition_block inp defs sf = ok (.Ok (), inp')) :
-    inp' = { inp with env := inp'.env, count := inp'.count, string_package := inp'.string_package } := by
-  obtain ⟨-, -, -, selfE, -, -, -, ⟨sp, hsp⟩, heq, -⟩ := mutual_definition_block_ok hok hE h
-  have hs : inp'.string_package = sp := by rw [heq, hsp]
-  rw [hs]
+    inp' = { inp with
+      env := inp'.env
+      count := inp'.count
+      string_package := inp'.string_package
+      context := inp'.context
+      context_source := inp'.context_source
+      context_reset := inp'.context_reset
+      generations := inp'.generations } := by
+  obtain ⟨-, -, -, selfE, -, -, ⟨sp, cx, src, rst, gen, hsp⟩, heq, -⟩ := mutual_definition_block_ok hok hE h
   rw [heq, hsp]
 
 #print axioms mutual_definition_block_frame
