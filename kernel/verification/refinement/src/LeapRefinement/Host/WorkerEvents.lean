@@ -43,6 +43,7 @@ inductive WorkerOp (p : Nat) where
   | lock (kind : WorkerLock) (id : ResourceId p .mutex) (panicking : Bool)
   | unlock (kind : WorkerLock) (id : ResourceId p .mutex) (panicking : Bool)
       (value : kind.Protected p)
+  | takeHandle (handle : ResourceId p .mutex)
   | slotWrite (slot : ResourceId p .slot) (value : parse.Progress)
 
 def WorkerOp.Reply {p : Nat} : WorkerOp p → Type
@@ -52,6 +53,7 @@ def WorkerOp.Reply {p : Nat} : WorkerOp p → Type
   | .send kind .. => Except (Message p kind) Unit
   | .recv kind _ => Option (Message p kind)
   | .lock kind .. => Bool × kind.Protected p
+  | .takeHandle _ => ResourceId p .endpoint
   | .unlock .. | .slotWrite .. => Unit
 
 structure WorkerEffect {p : Nat} (op : WorkerOp p) where
@@ -87,6 +89,9 @@ noncomputable def WorkerOp.step {p : Nat} (lane : ResourceId p .lane)
     let free ← m.release lane atEvent panicking v
     let h' ← kind.replace h id free
     return ⟨(), h', []⟩
+  | .takeHandle handle => do
+    let (rx, h') ← h.takeHandle handle
+    return ⟨rx, h', []⟩
   | .slotWrite id value => do
     let key : CellKey p (workerCells p) := ⟨.slot, id, .progress⟩
     let (borrower, _) ← h.read key
