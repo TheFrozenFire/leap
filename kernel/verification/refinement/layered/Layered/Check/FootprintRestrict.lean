@@ -1,7 +1,8 @@
 import Layered.Check.SigsEmbSyntax
 import Layered.Check.FootprintClosure
-import Layered.Check.ParseSoundness
+import Layered.Check.DeclStreamSoundness
 import Layered.Check.InductiveSoundness
+import Layered.Check.CheckSoundness
 
 /-!
 # M4 Part II: Abstract-World Bridges & Structural Footprint Restriction (Theorem II.A)
