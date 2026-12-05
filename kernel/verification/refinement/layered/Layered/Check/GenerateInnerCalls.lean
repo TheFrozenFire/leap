@@ -1,0 +1,179 @@
+import Layered.Check.PackageVerdicts
+import Layered.Check.FreshEngine
+
+/-! # Context and store selection at the checker binds of inductive generation -/
+
+set_option autoImplicit false
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Layered.Nbe.Physical
+namespace Layered.Check
+
+/-- Inputs on both sides of the context capture and the package-store selection. -/
+structure PackageCapture (entry : parse.Input) where
+  ctx : synthetic.Context
+  captured : parse.Input
+  selected : nbe.Store
+  taken : parse.Input
+  capture : parse.views.Input.context entry = ok (ctx, captured)
+  selectStore : parse.Input.package_store captured ctx = ok (selected, taken)
+
+/-- The selected map is justified at this checker, including a generation change between stages. -/
+theorem PackageCapture.checker_native {entry : parse.Input} (p : PackageCapture entry) {ck : check.Checker}
+    (cache : KnownResolutions entry.env entry.context entry.context.known)
+    (checks : HolderOK entry.t entry.env entry.checks.verdict_known entry.checks.native)
+    (base : HolderOK entry.t entry.env entry.base_verdicts.1 entry.base_verdicts.2)
+    (ht : ck.en.t = p.taken.t) (he : ck.en.env = p.taken.env) (hc : ck.en.context = p.ctx) :
+    VerdictsOK ck.en.t ck.en.env ck.en.context p.selected.native ∧
+    NativeOK (engineWorld ck.en) ⟨p.selected, p.taken.env⟩ := by
+  obtain ⟨shape, _, known, _⟩ := input_context_fields cache p.capture
+  have ht0 : p.captured.t = entry.t := by rw [shape]
+  have he0 : p.captured.env = entry.env := by rw [shape]
+  have hs0 : p.captured.checks = entry.checks := by rw [shape]
+  have hb0 : p.captured.base_verdicts = entry.base_verdicts := by rw [shape]
+  obtain ⟨_, _, _, take, _, _, _, valid, _⟩ := package_store_frame known
+    (by simpa only [ht0, he0, hs0] using checks) (by simpa only [ht0, he0, hb0] using base) p.selectStore
+  have v : VerdictsOK ck.en.t ck.en.env ck.en.context p.selected.native := by
+    rw [ht, he, hc, take]; exact valid
+  exact ⟨v, v.nativeOK_for⟩
+
+/-- Successful generation takes four checker stores. Dependencies use a fifth context capture. -/
+theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls recursive reflexive result indexLevels}
+    (run : inductive.generate_inner inp inds ctors names =
+      ok (.Ok (decls, recursive, reflexive, result, indexLevels), out)) :
+    ∃ t i ps levels formerParams local1 binders1 local2 binders2 formCtorNames shapes onlyProp
+      k recPs elim, ∃ p1 : PackageCapture {inp with t}, ∃ ck1 end1 before2, ∃ p2 : PackageCapture before2, ∃
+      ck2 end2 before3, ∃ p3 : PackageCapture before3, ∃ ck3, ∃ end3 : check.Checker, ∃ t4 e4, ∃
+      p4 : PackageCapture {p3.taken with t := t4, env := e4, checks := end3.en.s}, ∃ ck4 end4
+      depCtx depInput known without declared checked,
+      Slice.index_usize inds 0#usize = ok i ∧
+      check.Checker.with_safety p1.taken.t p1.taken.env p1.ctx p1.selected ps i.d.unsafe_ = ok ck1 ∧
+      inductive.check_formers_and_domains ck1 inds ctors i.params (alloc.vec.Vec.new U32) =
+        ok (.Ok (result, indexLevels), end1, formerParams) ∧
+      inductive.declare_checked_inductives {p1.taken with t := end1.en.t, checks := end1.en.s}
+        inds ctors (alloc.vec.Vec.deref formCtorNames) recursive result (alloc.vec.Vec.deref indexLevels) = ok (.Ok (), before2) ∧
+      check.Checker.continuing p2.taken.t p2.taken.env p2.ctx p2.selected ps i.d.unsafe_ local1 binders1 = ok ck2 ∧
+      inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref formerParams) (alloc.vec.Vec.deref levels)
+        result (alloc.vec.Vec.deref formCtorNames) .Positive = ok (.Ok (reflexive, shapes), end2) ∧
+      inductive.declare_constructors {p2.taken with t := end2.en.t, checks := end2.en.s}
+        ctors i.params = ok (.Ok (), before3) ∧
+      check.Checker.continuing p3.taken.t p3.taken.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 = ok ck3 ∧
+      inductive.eliminates_only_into_prop ck3 inds ctors (alloc.vec.Vec.deref formerParams) result = ok (.Ok onlyProp, end3) ∧
+      check.Checker.with_safety p4.taken.t p4.taken.env p4.ctx p4.selected recPs i.d.unsafe_ = ok ck4 ∧
+      inductive.recursor_declarations ck4 inds ctors (alloc.vec.Vec.deref shapes) names
+        (alloc.vec.Vec.deref recPs) (alloc.vec.Vec.deref levels) k elim = ok (.Ok decls, end4) ∧
+      parse.views.Input.context {p4.taken with t := end4.en.t, checks := end4.en.s} = ok (depCtx, depInput) ∧
+      synthetic.Context.impl.known depCtx = ok known ∧
+      inductive.dependencies.check depInput known inds ctors (alloc.vec.Vec.deref decls) = ok (.Ok ()) ∧
+      inductive.without_rules (alloc.vec.Vec.deref decls) = ok without ∧
+      inductive.declare depInput (alloc.vec.Vec.deref without) = ok (.Ok (), declared) ∧
+      inductive.check_computation_rules declared (alloc.vec.Vec.deref decls) = ok (.Ok (), checked) ∧
+      inductive.install_rules checked (alloc.vec.Vec.deref decls) = ok out := by
+  unfold inductive.generate_inner at run
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
+    core.iter.traits.iterator.Iterator.map.default, check.Checker.into_parts, nbe.Engine.into_parts] at run
+  obtain ⟨table, _, run⟩ := bind_eq_ok run
+  obtain ⟨i, at0, run⟩ := bind_eq_ok run
+  obtain ⟨ps, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨levels, t⟩, paramsEq, run⟩ := bind_eq_ok run
+  obtain ⟨⟨ctx1, cap1⟩, capEq1, run⟩ := bind_eq_ok run
+  obtain ⟨⟨store1, take1⟩, sel1, run⟩ := bind_eq_ok run
+  obtain ⟨⟨terms1, empty1⟩, termsEq1, run⟩ := bind_eq_ok run
+  have termsSame1 := take_terms termsEq1
+  subst terms1
+  obtain ⟨vp1, clone1, run⟩ := bind_eq_ok run
+  obtain ⟨ck1, open1, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r1, end1, params⟩, formers, run⟩ := bind_eq_ok run
+  obtain ⟨ls, _, run⟩ := bind_eq_ok run
+  obtain ⟨local1, _, run⟩ := bind_eq_ok run
+  obtain ⟨bs1, _, run⟩ := bind_eq_ok run
+  cases r1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok v =>
+  rcases v with ⟨res, ils⟩
+  dsimp only at run
+  obtain ⟨rec, recursiveEq, run⟩ := bind_eq_ok run
+  obtain ⟨⟨d2, before2⟩, declare2, run⟩ := bind_eq_ok run
+  cases d2 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨⟨ctx2, cap2⟩, capEq2, run⟩ := bind_eq_ok run
+  obtain ⟨⟨store2, take2⟩, sel2, run⟩ := bind_eq_ok run
+  obtain ⟨⟨terms2, empty2⟩, termsEq2, run⟩ := bind_eq_ok run
+  have termsSame2 := take_terms termsEq2
+  subst terms2
+  obtain ⟨ck2, open2, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r2, end2⟩, ctorsEq, run⟩ := bind_eq_ok run
+  obtain ⟨ls2, _, run⟩ := bind_eq_ok run
+  obtain ⟨local2, _, run⟩ := bind_eq_ok run
+  obtain ⟨bs2, _, run⟩ := bind_eq_ok run
+  cases r2 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok v =>
+  rcases v with ⟨refl, shapes⟩
+  dsimp only at run
+  obtain ⟨⟨d3, before3⟩, declare3, run⟩ := bind_eq_ok run
+  cases d3 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨⟨ctx3, cap3⟩, capEq3, run⟩ := bind_eq_ok run
+  obtain ⟨⟨store3, take3⟩, sel3, run⟩ := bind_eq_ok run
+  obtain ⟨⟨terms3, empty3⟩, termsEq3, run⟩ := bind_eq_ok run
+  have termsSame3 := take_terms termsEq3
+  subst terms3
+  obtain ⟨ck3, open3, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r3, end3⟩, elimProp, run⟩ := bind_eq_ok run
+  obtain ⟨⟨post3, k⟩, flag, run⟩ := bind_eq_ok run
+  have peer : post3 = end3 := by
+    split at flag
+    · obtain ⟨b, _, flag⟩ := bind_eq_ok flag
+      split at flag
+      · split at flag
+        · obtain ⟨c, _, flag⟩ := bind_eq_ok flag
+          exact (Prod.mk.inj (Result.ok_injective flag)).1.symm
+        · exact (Prod.mk.inj (Result.ok_injective flag)).1.symm
+      · exact (Prod.mk.inj (Result.ok_injective flag)).1.symm
+    · exact (Prod.mk.inj (Result.ok_injective flag)).1.symm
+  subst post3
+  cases r3 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok prop =>
+  obtain ⟨⟨t4, e4, rps, elim⟩, branch, run⟩ := bind_eq_ok run
+  obtain ⟨⟨ctx4, cap4⟩, capEq4, run⟩ := bind_eq_ok run
+  obtain ⟨⟨store4, take4⟩, sel4, run⟩ := bind_eq_ok run
+  obtain ⟨⟨terms4, empty4⟩, termsEq4, run⟩ := bind_eq_ok run
+  have termsSame4 := take_terms termsEq4
+  subst terms4
+  obtain ⟨vp4, clone4, run⟩ := bind_eq_ok run
+  obtain ⟨ck4, open4, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r4, end4⟩, recs, run⟩ := bind_eq_ok run
+  cases r4 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok ds =>
+  obtain ⟨⟨depCtx, depInput⟩, depCapture, run⟩ := bind_eq_ok run
+  obtain ⟨known, key, run⟩ := bind_eq_ok run
+  obtain ⟨dep, deps, run⟩ := bind_eq_ok run
+  cases dep with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨without, withoutEq, run⟩ := bind_eq_ok run
+  obtain ⟨⟨d, declared⟩, declareD, run⟩ := bind_eq_ok run
+  cases d with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨⟨cr, checked⟩, checkD, run⟩ := bind_eq_ok run
+  cases cr with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨last, install, run⟩ := bind_eq_ok run
+  obtain ⟨ret, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  have fields := core.result.Result.Ok.inj ret
+  simp only [Prod.mk.injEq] at fields
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := fields
+  rw [vec_clone_ok (fun _ => rfl) rps] at clone4
+  cases Result.ok_injective clone4
+  exact ⟨t, i, vp1, levels, params, local1, bs1, local2, bs2, table, shapes, prop, k, rps, elim,
+    ⟨_, _, _, _, capEq1, sel1⟩, ck1, end1, before2, ⟨_, _, _, _, capEq2, sel2⟩, ck2, end2, before3,
+    ⟨_, _, _, _, capEq3, sel3⟩, ck3, end3, t4, e4, ⟨_, _, _, _, capEq4, sel4⟩, ck4, end4,
+    depCtx, depInput, known, without, declared, checked, at0, open1, formers, declare2, open2, ctorsEq,
+    declare3, open3, elimProp, open4, recs, depCapture, key, deps, withoutEq, declareD, checkD, install⟩
+
+end Layered.Check
