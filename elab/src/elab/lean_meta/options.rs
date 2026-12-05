@@ -473,7 +473,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     });
     // Lean code inside a term elaborator and a command shares the caller's environment with native work.
     let share_extensions = engine && super::file_build();
-    let view = super::enter_caller(rt, state);
+    let view = super::enter_caller(rt, csref);
     let result = super::overlay::with(rt, env, |rt| if share_extensions { env::with_caller_extensions(rt, super::boundary::lent_cell(state), run) } else { run(rt) });
     super::leave_caller(rt, view);
     if engine {

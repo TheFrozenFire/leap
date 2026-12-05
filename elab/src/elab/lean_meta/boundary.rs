@@ -398,7 +398,7 @@ pub(super) fn enter_elaborator<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) 
 
 fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool) -> R<EnteredMeta<'a>> {
     let engine = super::layers::prepare_caller(rt, m.csref)?;
-    let outer = super::enter_caller(rt, m.csref.raw());
+    let outer = super::enter_caller(rt, m.csref);
     match enter_caller_view(rt, m, exported, outer.clone()) {
         Ok(mut entered) => {
             entered.records = engine.then(|| super::layers::enter(rt));
@@ -2118,7 +2118,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     let forward_depth = rt.host.forward_depth;
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(s_ref));
-    let outer_view = super::enter_caller(rt, s_ref);
+    let outer_view = super::enter_caller(rt, lent_cell::<lean::CommandState>(s_ref));
     let r = forwarded_command(rt, syntax, cctx, csref, &stx, entry);
     super::leave_caller(rt, outer_view);
     let messages = super::messages::leave(rt, scope);
@@ -2152,7 +2152,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
             CommandEntry::Command => super::kernel_exception::log(rt, syntax, cctx, csref, &report),
             CommandEntry::Declaration => {
                 let opts = command_options(rt, csref)?;
-                super::kernel_exception::kernel_result(rt, Some(&report), "", opts.borrow().raw())
+                super::kernel_exception::kernel_result(rt, Some(&report), "", opts.borrow())
             }
         },
         Ok(None) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
@@ -3321,7 +3321,7 @@ lean_rt::prim! {
 pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef<lean::CoreState>>, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> R<T> {
     let state = state.raw();
     let engine = super::layers::prepare_caller(rt, super::boundary::lent_cell(state))?;
-    let view = super::enter_caller(rt, state);
+    let view = super::enter_caller(rt, super::boundary::lent_cell::<lean::CoreState>(state));
     let records = engine.then(|| super::layers::enter(rt));
     let outer = rt.host.core_state.replace(Some(state));
     let r = f(rt);

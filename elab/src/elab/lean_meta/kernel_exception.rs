@@ -290,10 +290,10 @@ fn lean_exception<C: Core>(
 }
 
 /// `Leap.kernelError` of the kernel exception `ex` (owned) under the options `opts` (borrowed).
-fn lean_error<C: Core>(rt: &mut Rt<H<C>>, ex: O, opts: O) -> R<Obj> {
-    // SAFETY: an exception `lean_exception` gave, owned, and the caller's `Options`, borrowed for the call.
-    let (ex, opts) = unsafe { (Obj::from_raw(ex), Ref::from_raw(opts).cast::<lean_rt::views::Options>().to_owned()) };
-    lean_rt::calls::kernel_error(rt, ex, opts)
+fn lean_error<C: Core>(rt: &mut Rt<H<C>>, ex: O, opts: Ref<'_, lean_rt::views::Options>) -> R<Obj> {
+    // SAFETY: an exception `lean_exception` gave, owned.
+    let ex = unsafe { Obj::from_raw(ex) };
+    lean_rt::calls::kernel_error(rt, ex, opts.to_owned())
 }
 
 /// The Lean `Kernel.Exception` of `rep` (`Leap.kernelException`), or of the kernel's message `text` when it has no
@@ -340,7 +340,7 @@ pub(super) fn decl_term_exception<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name:
 
 /// The text of the kernel's refusal of `name` for its term `e` (`decl_term_exception`), as `addDecl`'s error prints it
 /// under the options `opts` (borrowed), without its `(kernel) ` lead, which the refusal's report adds.
-pub(super) fn decl_term_text<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr, opts: O) -> R<String> {
+pub(super) fn decl_term_text<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr, opts: Ref<'_, lean_rt::views::Options>) -> R<String> {
     let ex = decl_term_exception(rt, kind, name, e)?;
     let err = lean_error(rt, ex, opts)?;
     let Ok(text) = lean_rt::calls::exception_to_string(rt, err, lean_rt::typed::Erased)?.into_result() else {
@@ -353,7 +353,7 @@ pub(super) fn decl_term_text<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name
 /// The error result of Lean's `addDecl` for a declaration `name` whose term `e` the kernel refuses for its
 /// metavariables (`declHasMVars`, `kind` 3) or its free variables (`declHasFVars`, 4), under the options `opts`
 /// (borrowed): `throwKernelException`'s error, `Leap.kernelError`.
-pub(super) fn decl_term_error<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr, opts: O) -> R<u64> {
+pub(super) fn decl_term_error<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr, opts: Ref<'_, lean_rt::views::Options>) -> R<u64> {
     let ex = decl_term_exception(rt, kind, name, e)?;
     let err = lean_error(rt, ex, opts)?;
     Ok(Obj::<lean_rt::view::IoResult<Any>>::error(err).into_raw() as u64)
@@ -361,12 +361,12 @@ pub(super) fn decl_term_error<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Nam
 
 /// The error result of Lean's `addDecl` for the kernel's refusal `rep` (or its message `text`) under the options
 /// `opts` (borrowed): `throwKernelException`'s error, `Leap.kernelError`.
-pub(super) fn kernel_error<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: O) -> R<u64> {
+pub(super) fn kernel_error<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: Ref<'_, lean_rt::views::Options>) -> R<u64> {
     kernel_result::<C, Any>(rt, rep, text, opts).map(|r| r.into_raw() as u64)
 }
 
 /// [`kernel_error`] at the result type `T`.
-pub(super) fn kernel_result<C: Core, T>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: O) -> R<Obj<lean_rt::view::IoResult<T>>> {
+pub(super) fn kernel_result<C: Core, T>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: Ref<'_, lean_rt::views::Options>) -> R<Obj<lean_rt::view::IoResult<T>>> {
     let ex = exception_object(rt, rep, text)?;
     let err = lean_error(rt, ex, opts)?;
     Ok(Obj::<lean_rt::view::IoResult<T>>::error(err))

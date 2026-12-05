@@ -2710,9 +2710,9 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
 /// caches (matchers, auxiliary lemmas) find what that environment has. Nothing leaves: a constant of an environment
 /// Lean code went back from is found again when Lean code returns to an environment that sees it. The view before,
 /// which `leave_caller` restores.
-pub(super) fn enter_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O) -> crate::meta::BranchState {
-    let env = unsafe { ctor_get(*cell_val(state), 0) };
-    let hidden = if env::engine_environment(boundary::lent(env)) { env::hidden_constants(rt, boundary::lent(env)) } else { rt.host.exts.none_hidden() };
+pub(super) fn enter_caller<C: Core, S: env::EnvState>(rt: &mut Rt<MetaHost<C>>, state: Ref<'_, lean_rt::view::StRef<S>>) -> crate::meta::BranchState {
+    let (engine, seen) = state.with_value(rt, |st| (env::engine_environment(S::env_of(st)), env::env_epoch(S::env_of(st))));
+    let hidden = if engine { env::hidden_constants(rt, seen) } else { rt.host.exts.none_hidden() };
     rt.elab().m.replace_branch_view(hidden)
 }
 
@@ -5417,8 +5417,8 @@ impl<C: Core> Elab<C> {
 
         let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("kernel exception rendering requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let options = env::State(options::caller(rt).map_err(Ex::trap)?.into_raw());
-        let error = env::State(kernel_exception::kernel_error(rt, Some(report), "", options.0).map_err(Ex::trap)? as O);
+        let options = options::caller(rt).map_err(Ex::trap)?;
+        let error = env::State(kernel_exception::kernel_error(rt, Some(report), "", options.borrow()).map_err(Ex::trap)? as O);
         frame::exception(rt, unsafe { Ref::from_raw(ctor_get(error.0, 0)) }).map_err(Ex::trap)
     }
 
@@ -5767,8 +5767,8 @@ impl<C: Core> Elab<C> {
         let Some(term) = std::iter::once(c.ty).chain(c.value_if_ready()).find(|&e| st.ex.has_any_mvar(e)) else { return Ok(None) };
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
         let rt = &mut meta.rt;
-        let opts = env::State(options::caller(rt).map_err(crate::meta::Ex::trap)?.into_raw());
-        let text = kernel_exception::decl_term_text(rt, 3, c.name, term, opts.0).map_err(crate::meta::Ex::trap)?;
+        let opts = options::caller(rt).map_err(crate::meta::Ex::trap)?;
+        let text = kernel_exception::decl_term_text(rt, 3, c.name, term, opts.borrow()).map_err(crate::meta::Ex::trap)?;
         let info = env::preliminary_constant(rt, c).map_err(crate::meta::Ex::trap)?;
         Ok(Some((text, info)))
     }

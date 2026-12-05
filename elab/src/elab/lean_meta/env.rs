@@ -2815,8 +2815,7 @@ fn select_epoch<C: Core>(rt: &mut Rt<H<C>>, seen: usize) -> usize {
 
 /// The constants of the module that environment `env` (borrowed) does not see, but realizations: bound in
 /// environments Lean code went back from, or in other branches.
-pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> crate::meta::BranchView {
-    let seen = env_epoch(env);
+pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, seen: usize) -> crate::meta::BranchView {
     let hidden = rt.host.exts.hidden_from(seen);
     if hidden.is_empty() {
         return hidden;
@@ -8639,29 +8638,28 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, d: Ref<'_>, check: bo
     }
 }
 
-fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], nested_frontend: bool) -> R<u64> {
+fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, nested_frontend: bool) -> R<u64> {
     if !(rt.host.command && rt.host.realizing.is_empty() || nested_frontend) {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
     }
-    // SAFETY: `addDecl`'s declaration, borrowed.
-    let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, unsafe { Ref::from_raw(a[0] as O) })? else {
+    let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, call.decl)? else {
         return super::boundary::meta_error(rt, "invalid inductive datatype, number of parameters is too big");
     };
-    if let Err(e) = super::boundary::commit_command_aux(rt, super::boundary::lent_core_context(a[2] as O), super::boundary::lent_cell(a[3] as O))? {
+    if let Err(e) = super::boundary::commit_command_aux(rt, call.ctx, call.state)? {
         return super::boundary::ex_error(rt, e);
     }
     drop(rt.elab().m.take_kernel_report());
     match rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
         Ok(names) => {
-            added_constants(rt, &names, super::boundary::lent_cell(a[3] as O))?;
+            added_constants(rt, &names, call.state)?;
             Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
         }
         Err(e) => {
             let Some(report) = rt.elab().m.take_kernel_report() else {
                 return super::boundary::ex_error(rt, e);
             };
-            let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
-            super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0)
+            let opts = lean_rt::calls::core_options(rt, call.ctx)?;
+            super::kernel_exception::kernel_error(rt, Some(&report), "", opts.borrow())
         }
     }
 }
@@ -8706,53 +8704,55 @@ lean_rt::prim! {
 // `addDecl (decl) (forceExpose)` in the caller's Core context and state. Commands publish directly into their
 // environment. Native term elaboration stages auxiliary declarations until its command publishes them.
 lean_rt::prim! {
-    fn add_decl[C: Core](rt: H<C>, decl: Obj, force_expose: u8, core_context: Ref, core_state: Ref, _w: Erased) -> Obj {
-        let a = [decl.borrow().raw() as u64, force_expose as u64, core_context.raw() as u64, core_state.raw() as u64, bx(0) as u64];
-        owned(add_decl_in(rt, &a))
+    fn add_decl[C: Core](rt: H<C>, decl: Obj, force_expose: u8, core_context: Ref<lean::CoreContext>,
+        core_state: Ref<lean_rt::view::StRef<lean::CoreState>>, _w: Erased) -> Obj {
+        let call = AddDecl { decl: decl.borrow(), force_expose: force_expose & 1 != 0, ctx: core_context, state: core_state };
+        owned(add_decl_in(rt, call))
     }
+}
+
+/// `addDecl (decl) (forceExpose)` in `CoreM`: its arguments, borrowed.
+#[derive(Clone, Copy)]
+struct AddDecl<'a> {
+    decl: Ref<'a>,
+    force_expose: bool,
+    ctx: Ref<'a, lean::CoreContext>,
+    state: CoreRef<'a>,
 }
 
 /// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
 /// borrowed), in a snapshot task where `addDecl` checks in a task (`Leap.addDeclWarnIfUsesSorry`): the exception's
 /// result when it throws.
-fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
-    let f = super::fun(rt, "Leap.addDeclWarnIfUsesSorry");
-    let r = rt.call_borrowing(f, &[a[0], a[2], a[3], bx(0) as u64])? as O;
-    if unsafe { tag(r) } != 0 {
-        return Ok(Some(r as u64));
-    }
-    dec(r);
-    Ok(None)
+fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Option<u64>> {
+    let r = lean_rt::calls::add_decl_warn_if_uses_sorry(rt, call.decl.to_owned(), call.ctx, call.state, Erased)?;
+    Ok((r.borrow().obj_tag() != 0).then(|| r.into_raw() as u64))
 }
 
 /// `addDecl`, its arguments `a` borrowed. With `Elab.async`, Lean checks a definition, theorem, opaque or axiom in a
 /// task (`Core.wrapAsyncAsSnapshot`), whose `mkChild` moves the caller's declaration name generator past a child.
-fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
-    let d = a[0] as O;
-    let can_fork = !is_scalar(d) && unsafe {
-        match tag(d) {
-            0..=3 => true,
-            5 => {
-                let defs = ctor_get(d, 0);
-                !is_scalar(defs) && is_scalar(ctor_get(defs, 1))
-            }
-            _ => false,
+fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<u64> {
+    let opts = lean_rt::calls::core_options(rt, call.ctx)?;
+    let d = call.decl;
+    let can_fork = !d.is_scalar() && match d.tag() {
+        0..=3 => true,
+        5 => {
+            let defs = d.field(0);
+            !defs.is_scalar() && defs.field(1).is_scalar()
         }
+        _ => false,
     };
-    let key = State(lean_rt::images::mk_name("Elab.async"));
-    let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
-    let nested_frontend = realize::in_import_root(rt, realize::scope(super::boundary::lent(env)));
-    let default = u64::from(!nested_frontend && rt.elab().m.opts().elab_async);
-    let async_check = can_fork && super::options::bool_value(opts.0, key.0, default) != 0;
-    let view = super::enter_caller(rt, a[3] as O);
-    let r = realize::with_core_environment(rt, super::boundary::lent_cell(a[3] as O), |rt| {
-        add_decl_active(rt, a, opts.0, async_check, nested_frontend)
+    let key = Obj::<lean::Name>::of_str("Elab.async");
+    let nested_frontend = call.state.with_value(rt, |st| realize::in_import_root(rt, realize::scope(st.env())));
+    let default = !nested_frontend && rt.elab().m.opts().elab_async;
+    let async_check = can_fork && super::options::bool_in(opts.borrow(), key.borrow(), default);
+    let view = super::enter_caller(rt, call.state);
+    let r = realize::with_core_environment(rt, call.state, |rt| {
+        add_decl_active(rt, call, opts.borrow(), async_check, nested_frontend)
     });
     super::leave_caller(rt, view);
     let r = r?;
     if async_check {
-        advance_decl_ngen(rt, super::boundary::lent_cell(a[3] as O))?;
+        advance_decl_ngen(rt, call.state)?;
     }
     Ok(r)
 }
@@ -8884,7 +8884,7 @@ enum StagedRefusal {
 /// A term or tactic can call `addDecl` with checking forced synchronous. Its declarations are still
 /// owned by that term, but the kernel's refusal is returned before the caller continues.
 fn check_staged_add_decl<C: Core>(
-    rt: &mut Rt<H<C>>, a: &[u64], opts: O, aux: &mut Vec<crate::elab::decl::AuxDecl>, mutual: bool,
+    rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, lean::Options>, aux: &mut Vec<crate::elab::decl::AuxDecl>, mutual: bool,
 ) -> R<Option<u64>> {
     use crate::elab::decl::{AuxDecl, AuxKind};
     let elab = rt.elab();
@@ -8950,7 +8950,7 @@ fn check_staged_add_decl<C: Core>(
         retained = Some(d.name);
     }
     if let Some(name) = retained {
-        bind_constants(rt, std::iter::once((name, true)), super::boundary::lent_cell(a[3] as O))?;
+        bind_constants(rt, std::iter::once((name, true)), call.state)?;
     }
     let error = match refusal {
         StagedRefusal::DeclarationTerm(name, kind, term) =>
@@ -8961,38 +8961,26 @@ fn check_staged_add_decl<C: Core>(
     Ok(Some(error))
 }
 
-fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: bool, nested_frontend: bool) -> R<u64> {
-    // SAFETY: `addDecl`'s declaration, borrowed.
-    let d: Ref<'_> = unsafe { Ref::from_raw(a[0] as O) };
+fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, lean::Options>, async_check: bool, nested_frontend: bool) -> R<u64> {
+    let d = call.decl;
     match if d.is_scalar() { 4 } else { d.obj_tag() } {
         0..=3 | 5 => {}
         6 => {
-            if let Some(error) = warn_if_uses_sorry(rt, a)? {
+            if let Some(error) = warn_if_uses_sorry(rt, call)? {
                 return Ok(error);
             }
-            return add_inductive_decl(rt, a, nested_frontend);
+            return add_inductive_decl(rt, call, nested_frontend);
         }
         // `quotDecl`: Lean's `addDecl` adds it to the environment (`Environment.addDecl`) and sets that.
         4 => {
-            let state = a[3] as O;
-            // SAFETY: the Core state's cell, whose value's field 0 is its environment.
-            let env = unsafe { Ref::from_raw(ctor_get(*cell_val(state), 0)) };
-            let r = add_decl_to(rt, env, d, true, &crate::kernel::worker::Limits::NONE)? as O;
-            unsafe {
-                let value = ctor_get(r, 0);
-                inc(value);
-                let refused = tag(r) == 0;
-                dec(r);
-                if refused {
-                    let f = super::fun(rt, "Leap.kernelError");
-                    inc(opts);
-                    let e = rt.call(f, &[value as u64, opts as u64])? as O;
-                    let out = alloc_ctor(1, 1, 0);
-                    ctor_set(out, 0, e);
-                    return Ok(out as u64);
-                }
-                update_state_environment(rt, super::boundary::lent_cell::<lean::CoreState>(state), |_, _| State(value).into_obj())?;
+            let env = call.state.get_owned().borrow().env().to_owned();
+            let r = State(add_decl_to(rt, env.borrow(), d, true, &crate::kernel::worker::Limits::NONE)? as O).into_obj();
+            let value = r.borrow().field(0).to_owned();
+            if r.borrow().obj_tag() == 0 {
+                let e = lean_rt::calls::kernel_error(rt, value, opts.to_owned())?;
+                return Ok(Obj::ctor(1, [e], 0).into_raw() as u64);
             }
+            update_state_environment(rt, call.state, |_, _| value)?;
             return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
         }
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an unknown kind of declaration"),
@@ -9006,7 +8994,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
     // `warnIfUsesSorry` before the kernel checks the declaration; it logs nothing unless the declaration mentions
     // `sorryAx`.
     let elab = rt.elab();
-    if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, a)? {
+    if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, call)? {
         return Ok(error);
     }
     // An attribute's realizations for a declaration the current command hides (its equations) are the native
@@ -9023,23 +9011,22 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
     // before saving its environment, so later commands can use them in kernel queries and inductive declarations.
     if rt.host.command && rt.host.realizing.is_empty() || nested_frontend {
         let async_check = async_check && !nested_frontend;
-        let state = a[3] as O;
-        let env = unsafe { ctor_get(*cell_val(state), 0) };
+        let state = call.state;
+        let env = state.get_owned().borrow().env().to_owned();
         // The constants it adds are in that environment's epochs. A command can restore its Lean environment and retry
         // before the enclosing frame returns: the records of what it went back from leave with them, and the engine
         // does not see its constants (`enter_caller`).
-        select_constants_epoch(rt, super::boundary::lent(env));
-        super::layers::select_environment(rt, env_epoch(super::boundary::lent(env)), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
+        select_constants_epoch(rt, env.borrow());
+        super::layers::select_environment(rt, env_epoch(env.borrow()), super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
-        if let Err(e) = super::boundary::commit_command_aux(rt, super::boundary::lent_core_context(a[2] as O), super::boundary::lent_cell(state))? {
+        if let Err(e) = super::boundary::commit_command_aux(rt, call.ctx, state)? {
             return super::boundary::ex_error(rt, e);
         }
-        let force = a[1] & 1 != 0;
-        let env = unsafe { ctor_get(*cell_val(state), 0) };
-        let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
-        let key = State(lean_rt::images::mk_name("backward.privateInPublic"));
-        let private_in_public = super::options::bool_value(opts, key.0, 0) != 0;
+        let force = call.force_expose;
+        let exporting = state.with_value(rt, |st| st.env().scalar_field::<u8>(8, 0) != 0);
+        let key = Obj::<lean::Name>::of_str("backward.privateInPublic");
+        let private_in_public = super::options::bool_in(opts, key.borrow(), false);
         let export = super::LeanExport { exporting, force, private_in_public };
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         // addDecl rejects an existing name before it starts a singleton's check.
@@ -9054,7 +9041,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
                 Err(e) => return super::boundary::ex_error(rt, e),
             };
             if let Some(name) = recovered {
-                added_constants(rt, &[name], super::boundary::lent_cell(state))?;
+                added_constants(rt, &[name], state)?;
             }
             return super::kernel_exception::kernel_error(rt, Some(report), "", opts);
         }
@@ -9083,7 +9070,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
             rt.elab().m.kernel_refuse(name, text, fallback, replacement);
-            added_constants(rt, &[name], super::boundary::lent_cell(state))?;
+            added_constants(rt, &[name], state)?;
             return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
         }
         let elab = rt.elab();
@@ -9093,7 +9080,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
-                let core_ctx = super::boundary::lent_core_context(a[2] as O);
+                let core_ctx = call.ctx;
                 let (_, heartbeats) = super::boundary::core_heartbeat_budget(core_ctx);
                 let cancel = core_ctx.erase().field(0).field(10);
                 let cancelled = || cancel_token_set(cancel);
@@ -9118,24 +9105,24 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
             let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
                 if let Some(name) = recovered {
-                    added_constants(rt, &[name], super::boundary::lent_cell(state))?;
+                    added_constants(rt, &[name], state)?;
                 }
                 return super::kernel_exception::kernel_error(rt, report.as_ref(), &msg, opts);
             }
             return super::boundary::meta_error(rt, &msg);
         }
         if async_check {
-            let core_ctx = super::boundary::lent_core_context(a[2] as O);
+            let core_ctx = call.ctx;
             let (_, heartbeats) = super::boundary::core_heartbeat_budget(core_ctx);
             let max_rec_depth = super::boundary::core_recursion_depth(core_ctx).limit.unwrap_or(0);
             rt.elab().m.limit_pending_declarations(&names, heartbeats, max_rec_depth);
         }
-        added_constants(rt, &names, super::boundary::lent_cell(state))?;
+        added_constants(rt, &names, state)?;
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     let staged_sync = rt.host.realizing.is_empty() && !async_check;
     if staged_sync {
-        if let Some(error) = check_staged_add_decl(rt, a, opts, &mut aux, mutual)? {
+        if let Some(error) = check_staged_add_decl(rt, call, opts, &mut aux, mutual)? {
             return Ok(error);
         }
     } else if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
@@ -9153,10 +9140,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
                 elab.in_file && (elab.async_proof || elab.module_file && elab.m.st_ref().names.is_private(x.name))
             };
             let lean_reserved = if needs_reservation {
-                let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
-                let name = super::syntax::lean_name(&mut rt.host, x.name);
-                let f = super::fun(rt, "Lean.isReservedName");
-                rt.call_borrowing(f, &[env as u64, name as u64])? != 0
+                let env = call.state.get_owned().borrow().env().to_owned();
+                let name = super::syntax::lean_name_owned(&mut rt.host, x.name);
+                lean_rt::calls::is_reserved_name(rt, env, name)?
             } else {
                 false
             };
@@ -9173,7 +9159,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
         }
         bindings.push((name, owns_installation));
     }
-    bind_constants(rt, bindings.into_iter(), super::boundary::lent_cell(a[3] as O))?;
+    bind_constants(rt, bindings.into_iter(), call.state)?;
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
@@ -9207,7 +9193,7 @@ fn replace_cell(cell: O, value: O) {
 /// `realizeConst` with the arguments `a` (borrowed) but `realize`.
 fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     super::layers::prepare_caller(rt, super::boundary::lent_cell(a[6] as O))?;
-    let view = super::enter_caller(rt, a[6] as O);
+    let view = super::enter_caller(rt, super::boundary::lent_cell::<lean::CoreState>(a[6] as O));
     let r = realize_const_body(rt, a, realize);
     super::leave_caller(rt, view);
     r

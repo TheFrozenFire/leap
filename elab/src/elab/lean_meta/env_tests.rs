@@ -229,13 +229,14 @@ fn check_attribute_declarations() {
         copy
     };
     let state = unsafe { alloc_cell(REF, core, bx(0)) };
-    let args = [decl as u64, 0, core_ctx.0 as u64, state as u64, bx(0) as u64];
+    use crate::elab::lean_meta::boundary::{lent, lent_cell, lent_core_context};
+    let args = AddDecl { decl: lent(decl), force_expose: false, ctx: lent_core_context(core_ctx.0), state: lent_cell(state) };
     rt.host.adds_native = Some("grind".into());
     rt.host.command = true;
     // A realization for a declaration the current command hides is the native elaborator's.
     for context in [vec![None], vec![Some(parent), None]] {
         rt.host.realizing = context;
-        let result = add_decl_in(rt, &args).unwrap() as O;
+        let result = add_decl_in(rt, args).unwrap() as O;
         assert_eq!(unsafe { tag(result) }, 1);
         dec(result);
         assert!(elab.m.find(theorem).is_none());
@@ -243,7 +244,7 @@ fn check_attribute_declarations() {
         assert_eq!(rt.host.exts.newest_epoch(), 0);
     }
     rt.host.realizing = vec![Some(parent)];
-    let result = add_decl_in(rt, &args).unwrap() as O;
+    let result = add_decl_in(rt, args).unwrap() as O;
     assert_eq!(unsafe { tag(result) }, 0);
     dec(result);
     assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: ref v, .. } if v.get_ready() == Some(value)));
