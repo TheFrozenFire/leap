@@ -112,9 +112,9 @@ theorem quotMember_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat}
   · rw [hq', EnvMap.get_eqHead m.env ηQ]; exact eqRole_map m heq
   · rw [hq']
     split
-    · rename_i hk; rw [if_pos hk] at hif; simp [QuotCapture.map, hif]
+    · rename_i hk; simp only [hk, ↓reduceIte] at hif; simp [QuotCapture.map, hif]
     · rename_i hk
-      rw [if_neg hk] at hif
+      simp only [hk, ↓reduceIte] at hif
       obtain ⟨mk, hmk, hmkc⟩ := hif
       exact ⟨φ mk, by simp [QuotCapture.map, hmk], m.coord _ _ hmkc⟩
   · have := ClosedReadAt.placed m wf tree refs nd' hread
@@ -140,5 +140,128 @@ theorem quotMember_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat}
       rw [← hrc]
       exact List.mem_map_of_mem (f := fun (p : Placement × RoleCoord (ζ := Ws₁.ζ)) =>
         (φ p.1, roleCoordMapHead m₁.ρ p.2)) (List.mem_singleton_self _)
+
+/-- A placed quotient type added by a one-entry receiver step is the receiver's new head. -/
+theorem receiver_new_quot {t₀ : ModuleCut Nat} {Wt₀ Wt₁ : TWorld} (catT₀ : CatOKM t₀ Wt₀)
+    {extt : Wt₀.E.as ⟶ Wt₁.E.as} {l : List (Placement × RoleCoord (ζ := Wt₁.ζ))}
+    (hb : BindingsExtendT Wt₀ Wt₁ extt l) {o : Placement} {η : Head Wt₁.ζ .quot}
+    (hmem : (o, RoleCoord.quotTy η) ∈ l) : ∀ η₀ : Head Wt₀.ζ .quot, η ≠ η₀.map extt.sigs := by
+  intro η₀ heq
+  obtain ⟨vacant, bound⟩ := hb.2.2.2.2.2.1 _ hmem
+  obtain ⟨p, hp⟩ := catT₀.roles _ η₀
+  have moved := hb.2.2.2.1 p _ hp
+  have same := Wt₁.coordInj p o _ moved (by rw [bound, heq]; rfl)
+  rw [same, vacant] at hp
+  cases hp
+
+theorem quotTy_here_cast {ζ ζ' : Sigs} (hζ : ζ' = ζ.snoc .quot) (η : Head ζ' .quot)
+    (hη : HEq η (hζ ▸ (Head.here : Head (ζ.snoc .quot) .quot))) :
+    RoleCoord.quotTy η = RoleCoord.quotTy (hζ ▸ (Head.here : Head (ζ.snoc .quot) .quot)) := by
+  cases hζ; cases hη; rfl
+
+theorem quotTypeConv_arity {ζ : Sigs} {E : Env ζ} {ηEq : Head ζ (.inductive Eq.sig)} {n n' : Nat}
+    (h : n = n') {A : Expr ζ n 0} {u : Level n} {H : HeadSpec (ζ.snoc .quot) n}
+    (spec : quotHeadSpec (E.snoc (.quot ηEq)) .here .type ((List.finRange n).map Level.param) = some H)
+    (conv : (E.snoc (.quot ηEq))[.nil] ⊢ A.map (Env.Prefix.step (E₁ := E) (entry := .quot ηEq) .refl).sigs ≡
+      H.type typ)
+    (typed : (E.snoc (.quot ηEq))[.nil] ⊢ A.map (Env.Prefix.step (E₁ := E) (entry := .quot ηEq) .refl).sigs :
+      .sort u) :
+    ∃ H', quotHeadSpec (E.snoc (.quot ηEq)) .here .type ((List.finRange n').map Level.param) = some H' ∧
+      ((E.snoc (.quot ηEq))[.nil] ⊢
+        (arityExpr h A).map (Env.Prefix.step (E₁ := E) (entry := .quot ηEq) .refl).sigs ≡ H'.type typ) ∧
+      ((E.snoc (.quot ηEq))[.nil] ⊢
+        (arityExpr h A).map (Env.Prefix.step (E₁ := E) (entry := .quot ηEq) .refl).sigs :
+        .sort (arityLevel h u)) := by
+  subst h
+  exact ⟨H, spec, conv, typed⟩
+
+/-- X2 for a quotient type: the receiver adds the quotient over the mapped `Eq` at the placed
+occurrence. -/
+theorem quotType_transported {C : CaptureData Nat} {s₀ t₀ : ModuleCut Nat} {Ws₀ Ws₁ Wt₀ : TWorld}
+    {φ : Placement → Placement} (m : WMor Ws₀ Wt₀ φ) (wf : EnvWF Wt₀.E) (wf₁ : EnvWF Ws₁.E)
+    (catT₀ : CatOKM t₀ Wt₀)
+    {o : Placement} {sigS sigT : ReadSite Nat} {sig : SignatureView Nat}
+    (src : StepQuotTypeAt C s₀ o sigS sig Ws₀ Ws₁)
+    {exts : Ws₀.E.as ⟶ Ws₁.E.as} {addeds : List (Placement × RoleCoord (ζ := Ws₁.ζ))}
+    (hb : BindingsExtendT Ws₀ Ws₁ exts addeds)
+    (reflect : ∀ {ι} (η : Head Ws₀.ζ (.inductive ι)) d₁, Ws₁.indDecor (η.map exts.sigs) = some d₁ →
+      ∃ d₀, Ws₀.indDecor η = some d₀ ∧ d₁ = d₀.map exts)
+    (vacant : Wt₀.coord (φ o) = none)
+    {ρ : Reloc} (nd' : (sig.params.map ρ.name).Nodup)
+    (tree : TreePlaced (capAt id C s₀ o sigS).cells (capAt id C t₀ (φ o) sigT).cells ρ sig.ty)
+    (refs : TreeRefsPlaced φ ρ (capAt id C s₀ o sigS) (capAt id C t₀ (φ o) sigT) sig.ty)
+    (capPlaced : CapturePlaced C φ o (φ o))
+    (opsRefs : ∀ n p, resolveAt (capAt id C s₀ o sigS) n = some p →
+      resolveAt (capAt id C t₀ (φ o) sigT) (ρ.decl n) = some (φ p)) :
+    ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E ∧
+      StepQuotTypeAt C t₀ (φ o) sigT (SignatureView.reloc ρ sig) Wt₀ Wt₁ := by
+  obtain ⟨_, ηEq, A, u, Hspec, ops, hrow, hkind, hfam, hmk, hbind, heq, hread, hspec, hζ, hE, hconv,
+    htyped, ext, hb'⟩ := src
+  have same := bindings_members hb hb'
+  have atO : ∀ p ∈ addeds, p.1 = o := fun p hp => by
+    have := (same p).mp hp
+    rw [List.mem_singleton] at this
+    rw [this]
+  obtain ⟨Wt₁, hext, hwf, hζt, hEt⟩ := ext_exists_snoc m hζ hE hb
+    (fun p hp => by
+      have := (same p).mp hp
+      rw [List.mem_singleton] at this
+      subst this
+      exact cast_here_position hζ)
+    reflect (fun p hp => by rw [atO p hp]; exact vacant)
+    (fun hp hq _ => (atO _ hp).trans (atO _ hq).symm) wf (entryWF_of_snoc (envWF_of_heq hζ hE wf₁))
+  have len : sig.params.length = (sig.params.map ρ.name).length := (List.length_map _).symm
+  have liftEnv : EnvMap (Ws₀.E.snoc (.quot ηEq)) (Wt₀.E.snoc (.quot (m.ρ.apply ηEq)))
+      (m.ρ.liftSelf .quot) := EnvMap.snoc (e₁ := .quot ηEq) m.env rfl
+  obtain ⟨H₁, hH₁, hty₁⟩ := quotHeadSpec_mapHead liftEnv hspec
+  have liftMap : ∀ e : Expr Ws₀.ζ sig.params.length 0,
+      (e.map (Env.Prefix.step (E₁ := Ws₀.E) (entry := .quot ηEq) .refl).sigs).mapHead (m.ρ.liftSelf .quot) =
+        (e.mapHead m.ρ).map (Env.Prefix.step (E₁ := Wt₀.E) (entry := .quot (m.ρ.apply ηEq)) .refl).sigs := by
+    intro e
+    rw [Expr.map_eq_mapHead, Expr.map_eq_mapHead, Expr.mapHead_comp, Expr.mapHead_comp]
+    exact congrArg (fun r => e.mapHead r) (liftSelf_step m.ρ .quot)
+  have conv₁ := typeEq_mapHead liftEnv hconv
+  rw [liftMap, ← hty₁] at conv₁
+  have typed₁ := defeq_mapHead liftEnv htyped
+  rw [liftMap] at typed₁
+  obtain ⟨H₂, hH₂, conv₂, typed₂⟩ := quotTypeConv_arity len hH₁ conv₁ typed₁
+  have hq' : C.quotient (φ o) = (C.quotient o).map φ := capPlaced
+  have hζ' : Wt₁.ζ = Wt₀.ζ.snoc .quot := hζt
+  refine ⟨Wt₁, hext, hwf, nd', m.ρ.apply ηEq, arityExpr len (A.mapHead m.ρ), arityLevel len u, H₂,
+    ops.reloc ρ, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hH₂, hζ', hEt, conv₂, typed₂, ?_⟩
+  · rw [hq']; simp [QuotCapture.map, hrow]
+  · rw [hq']; simp [QuotCapture.map, hkind]
+  · rw [hq']; simp [QuotCapture.map, hfam]
+  · rw [hq']; simp [QuotCapture.map, hmk]
+  · rw [hq']; exact QuotOperands.bind_placed opsRefs hbind
+  · rw [hq']; exact eqRole_map m heq
+  · have := ClosedReadAt.placed m wf tree refs nd' hread
+    dsimp only at this
+    rw [show (Expr.sort u : Expr Ws₀.ζ sig.params.length 0).mapHead m.ρ = .sort u from rfl,
+      sort_arity] at this
+    exact this
+  · obtain ⟨extt, m₁, -, hbt, -, -⟩ := hext
+    refine ⟨extt, bindingsExtend_congr ?_ hbt⟩
+    have hmem : (o, RoleCoord.quotTy (hζ ▸ Head.here)) ∈ addeds := (same _).mpr (List.mem_singleton_self _)
+    have hmapped : (φ o, RoleCoord.quotTy (m₁.ρ.apply (hζ ▸ Head.here))) ∈
+        addeds.map fun (o, rc) => (φ o, roleCoordMapHead m₁.ρ rc) :=
+      List.mem_map_of_mem (f := fun (p : Placement × RoleCoord (ζ := Ws₁.ζ)) =>
+        (φ p.1, roleCoordMapHead m₁.ρ p.2)) hmem
+    obtain ⟨-, hη⟩ := snoc_new_head hζt extt.sigs _ (receiver_new_quot catT₀ hbt hmapped)
+    have hrc := quotTy_here_cast hζt _ hη
+    intro p
+    constructor
+    · intro hp
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+      have hq' := (same q).mp hq
+      rw [List.mem_singleton] at hq'
+      subst hq'
+      rw [List.mem_singleton]
+      exact congrArg (Prod.mk (φ o)) hrc
+    · intro hp
+      rw [List.mem_singleton] at hp
+      subst hp
+      rw [← hrc]
+      exact hmapped
 
 end Leap.ModuleTheory
