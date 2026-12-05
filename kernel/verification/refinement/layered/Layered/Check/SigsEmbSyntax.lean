@@ -1,4 +1,5 @@
-import Layered.Check.SigsEmb
+import SessionTheory.SigsEmb
+import LeapRefinement.EndStatement.Syntax
 
 /-!
 # End-Statement Syntax & `ExprDenotes` Transport along Arbitrary `EnvMap`
