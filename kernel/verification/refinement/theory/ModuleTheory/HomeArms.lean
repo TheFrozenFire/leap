@@ -7,11 +7,12 @@ public import ModuleTheory.HomeQuotient
 
 `HomeRecordEvidence` dispatches a submission's evidence by its kind, as the session's
 `RecordEvidence` does: the scoped constant evidence of a safe constant and `QuotEvidenceAt` of a
-quotient. A safe block takes `HomeBlockStep`, the handoff from the inductive milestone: at every
-coupled world of the predecessor, the block's step and the facts about its new rows, heads and roles
-that the coupling at the extended cut reads. The milestone derives it from the block's public
-evidence `HomeBlock`. `home_arm` extends the invariant by a submission at its home; the diagram's
-own obligations (bases, origins, homes) are discharged here, not by the handoff.
+quotient. A safe block takes `HomeBlockStep`, an internal hypothesis standing for the handoff from
+the inductive milestone: at every coupled world of the predecessor, the block's step and the facts
+about its new rows, heads and roles that the coupling at the extended cut reads. The block's public
+evidence is `HomeBlock`; the bridge from it to `HomeBlockStep` is owed. `home_arm` extends the
+invariant by a submission at its home; the diagram's own obligations (bases, origins, homes) are
+discharged here, not by the handoff.
 -/
 
 @[expose] public section
@@ -45,7 +46,8 @@ noncomputable def HomeBlockStep (fullInd : Bool) (C : CaptureData Nat) (h : Modu
     (∀ {ι} (η : Head W₁.ζ (.inductive ι)) d, W₁.indDecor η = some d →
       (∀ η₀ : Head W₀.ζ (.inductive ι), η ≠ η₀.map ext.sigs) →
       PropProjMotiveOKMapStable W₁.E W₁.pre η d) ∧
-    (∀ {ι} (_η : Head W₁.ζ (.inductive ι)), 0 < ι.nsorts) ∧
+    (∀ {ι} (η : Head W₁.ζ (.inductive ι)), (∀ η₀ : Head W₀.ζ (.inductive ι), η ≠ η₀.map ext.sigs) →
+      0 < ι.nsorts) ∧
     (∀ a ∈ axiomsOf h (axiomSite x) (x.rows id), False) ∧
     (∀ (nl : Nat) (η : Head W₁.ζ (.const .axiom nl)), ∃ η₀ : Head W₀.ζ (.const .axiom nl), η = η₀.map ext.sigs)
 
@@ -83,7 +85,13 @@ theorem home_block {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Bas
   obtain ⟨rows, -, -, -, -⟩ := wf.submittedParts
   obtain ⟨⟨-, wf₀, cat₀, ledger₀⟩, sem₀⟩ := inv.«ok» h hh
   obtain ⟨W₁, ext, added, step, hB, reflect, wf₁, coverage, roles, newRows, ctor, groups, kinds, prop,
-    former₁, noAxioms, axiomHeads⟩ := block (D.world h hh) wf₀ cat₀ sem₀
+    newFormer, noAxioms, axiomHeads⟩ := block (D.world h hh) wf₀ cat₀ sem₀
+  have former₁ : ∀ {ι} (_η : Head W₁.ζ (.inductive ι)), 0 < ι.nsorts := by
+    intro ι η
+    by_cases old : ∃ η₀ : Head (D.world h hh).ζ (.inductive ι), η = η₀.map ext.sigs
+    · obtain ⟨η₀, -⟩ := old
+      exact inv.former h hh η₀
+    · exact newFormer η fun η₀ e => old ⟨η₀, e⟩
   have coupled := coupling_home hh fresh hB reflect wf₀ cat₀ sem₀ ledger₀ rows cells coverage roles
     newRows ctor groups kinds (caps.reserved _ _ _ hB step) prop (fun a ha => (noAxioms a ha).elim)
     (fun nl η => .inl (axiomHeads nl η))
