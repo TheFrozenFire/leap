@@ -326,4 +326,103 @@ theorem InputCore.checkpointAfterFlush (hArc : ArcGetMutLaw) {inp inp' : parse.I
       have hv := (hc.views.congr (inp' := { { inp with t := t' } with env := e }) rfl rfl).begin hvb
       exact (he.withViews hv).congr rfl rfl rfl rfl rfl
 
+/-! ### Committing the innermost checkpoint -/
+
+theorem map_commit_frame {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
+    {m m' : storage.Map K V} (h : storage.Map.commit H E S m = Result.ok m') : m' = { m with undo := m'.undo } := by
+  unfold storage.Map.commit at h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o1, _⟩, _, h⟩ := bind_eq_ok h
+  cases o1 <;>
+    simp only [Aeneas.Std.uncurry_apply_pair, core.option.Option.is_none, Option.isNone_none,
+      Option.isNone_some, ↓reduceIte, Bool.false_eq_true] at h <;>
+    cases Result.ok_injective h <;> rfl
+
+theorem MapIdle.commit {V : Type} {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m (k + 1))
+    (hb : storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m =
+      Result.ok m') : MapIdle m' k := by
+  have hj0 : Journaled m (List.replicate k (mapSnap m) ++ [mapSnap m]) := by
+    rw [← List.replicate_succ']; exact h.2.2
+  obtain ⟨hj, hs, hfl⟩ := journaled_commit _ _ _ hj0 hb
+  have ho : overlay m' = overlay m := congrArg Prod.fst hs
+  have hf := map_commit_frame hb
+  refine ⟨?_, fun n => ?_, ?_⟩
+  · have : mapLen m' = mapLen m := by rw [hf]; rfl
+    rw [this]; exact h.1
+  · rw [← h.2.1 n]
+    exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32 ho hfl n
+  · rw [hs]; exact hj
+
+theorem owner_commit_frame {o o' : storage.packed.OwnerMap} (h : storage.packed.OwnerMap.commit o = Result.ok o') :
+    o' = { o with undo := o'.undo } ∧ ∃ u, o.undo = some u ∧
+      ((u.checkpoints.val.dropLast = [] ∧ o'.undo = none) ∨
+        ∃ v, u.checkpoints.val.dropLast ≠ [] ∧ v.val = u.checkpoints.val.dropLast ∧
+          o'.undo = some { u with checkpoints := v }) := by
+  unfold storage.packed.OwnerMap.commit at h
+  split at h
+  · simp at h
+  · rename_i u hu
+    obtain ⟨⟨o1, v⟩, hp, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    have hv := (vec_pop_last hp).1
+    simp only [alloc.vec.Vec.is_empty] at hb
+    cases Result.ok_injective hb
+    split at h
+    · rename_i hemp
+      cases Result.ok_injective h
+      refine ⟨rfl, u, hu, .inl ⟨?_, rfl⟩⟩
+      rw [← hv]
+      simpa using hemp
+    · rename_i hemp
+      cases Result.ok_injective h
+      refine ⟨rfl, u, hu, .inr ⟨v, ?_, hv, rfl⟩⟩
+      rw [← hv]
+      simpa using hemp
+
+/-- Committing idle module views drops one empty checkpoint. -/
+theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsMark}
+    {mv : parse.views.ModuleViews} (h : ViewsIdle inp (k + 1)) (hm : mark.current = none)
+    (hb : parse.views.ModuleViews.commit inp.views mark = Result.ok mv) :
+    ViewsIdle { inp with views := mv } k := by
+  unfold parse.views.ModuleViews.commit at hb
+  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
+  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
+  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
+  obtain ⟨om, hom, hb⟩ := bind_eq_ok hb
+  obtain ⟨m3, hm3, hb⟩ := bind_eq_ok hb
+  obtain ⟨m4, hm4, hb⟩ := bind_eq_ok hb
+  have hcur : inp.views.current = none := h.current
+  simp only [hm, hcur, core.option.Option.is_none, core.option.Option.is_some, Option.isNone_none,
+    Option.isSome_none, ↓reduceIte, Bool.false_eq_true] at hb
+  cases Result.ok_injective hb
+  obtain ⟨hof, u, hu, hcases⟩ := owner_commit_frame hom
+  refine ⟨h.root, rfl, h.localMap, h.minted, h.copies.commit hm3, h.copyOf.commit hm4,
+    by rw [hof]; exact h.ownerBase, by rw [hof]; exact h.ownerEntries, by rw [hof]; exact h.ownerStoredLen,
+    by rw [hof]; exact h.ownerLen, fun n => by rw [hof]; exact h.ownerGet n, ?_⟩
+  change match om.undo with
+    | none => k = 0
+    | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
+  have hu0 := h.ownerUndo
+  rw [hu] at hu0
+  obtain ⟨-, he, hc⟩ := hu0
+  rw [hc, List.replicate_succ', List.dropLast_concat] at hcases
+  rcases hcases with ⟨hk, hn⟩ | ⟨v, hk, hvv, hs⟩
+  · rw [hn]
+    simpa using hk
+  · rw [hs]
+    refine ⟨?_, he, hvv⟩
+    rcases Nat.eq_zero_or_pos k with h0 | h0
+    · subst h0; simp at hk
+    · exact h0
+
+/-- Committing the environment journal keeps the core. -/
+theorem InputCore.envCommit (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+    {snaps : List env.Environment} {e0 ev' : env.Environment} (hc : InputCore inp rows k)
+    (hj : EnvJournaled inp.env (snaps ++ [e0])) (h : env.Environment.commit_transaction inp.env = Result.ok ev') :
+    InputCore { inp with env := ev' } rows k := by
+  obtain ⟨-, hag, hn, hk, hcc⟩ := env_commit_journaled hArc hj h
+  exact hc.envAgree hag (.inr hcc) (hn ▸ hc.keys.tables.1) (hk ▸ hc.keys.tables.2.1)
+
 end Layered.Session
