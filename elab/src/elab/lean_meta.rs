@@ -4232,12 +4232,18 @@ impl<C: Core> Meta<C> {
         let (lctx, transparency) = (el.m.lctx(), el.m.transparency());
         for &f in fs {
             let lstx = syntax::to_lean(&mut self.rt.host, stx);
+            // Lean's `elabUsingElabFnsAux` restores the term state with the metavariable context: the pending work of
+            // the terms an elaborator elaborated before it declined is gone with their metavariables, and so are the
+            // messages they logged.
+            let term_state = boundary::NativeTermState::capture(self.rt.elab());
+            let messages = self.rt.elab().messages.clone();
             let r = self.run_term(f, lstx, expected);
             if !matches!(r, Ok(_) | Err(crate::meta::Ex::AbortTactic)) {
                 // Initializing the empty Lean context can fail before creating a version.
                 if !self.rt.host.sync.versions.is_empty() {
                     state::restore_base(&mut self.rt);
                 }
+                term_state.swap(self.rt.elab());
                 self.rt.elab().m.set_transparency(transparency);
             }
             // The local context is `TermElabM`'s reader: whatever the elaborator ran under (`withLocalDecl`), its
@@ -4245,7 +4251,10 @@ impl<C: Core> Meta<C> {
             self.rt.elab().m.set_lctx(lctx);
             self.rt.host.sync.clear();
             match r {
-                Err(crate::meta::Ex::UnsupportedSyntax) => continue,
+                Err(crate::meta::Ex::UnsupportedSyntax) => {
+                    self.rt.elab().messages = messages;
+                    continue;
+                }
                 Err(ex) if self.rt.trace_frames => {
                     let text = messages::ex_text(&mut self.rt, &ex);
                     eprintln!("[meta] {kind} failed: {}", text.chars().take(600).collect::<String>());
