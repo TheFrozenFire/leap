@@ -7,8 +7,8 @@ public import ImageTheory.Representative
 
 `reservedBridge_of_captures` produces `ReservedBridge s` at a selection from the capture-level
 reserved supports of the new cut (`ReservedCaptures`, one route per demanded site: inherited,
-placed from a home demand, or directly reserved) and the reflection of bound rows by the
-selection's morphism (`MorReflects`). A successor's new bindings are the placements of the home
+placed from a home demand, or directly reserved), the placed route carrying the reflection of
+bound rows by the selection's morphism at its supported placements. A successor's new bindings are the placements of the home
 item's new rows, which are rows of the new item; so the coordinate checks of the inherited and
 placed routes agree at every successor.
 -/
@@ -55,20 +55,14 @@ def ReservedCaptures {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {D
       supportAt (capAt id C (v₀.push y) o site) k =
         (supportAt (capAt id C (O.home₁ (O.orgRec y)) o₀ site₀) k).map s.φ ∧
       ∀ p, supportAt (capAt id C (O.home₁ (O.orgRec y)) o₀ site₀) k = some p →
-        p ∈ ((O.home₁ (O.orgRec y)).rows id).map (·.occ)) ∨
+        p ∈ ((O.home₁ (O.orgRec y)).rows id).map (·.occ) ∧
+        (p ∈ ((O.home₀ (O.orgRec y)).rows id).map (·.occ) →
+          ((D.world v₀ ht₀).coord (s.φ p)).isSome → ((D.world _ s.h₀).coord p).isSome)) ∨
     (∀ (exts : (D.world _ s.h₀).E.as ⟶ (D.world _ s.h₁).E.as)
       (addeds : List (Placement × RoleCoord (ζ := (D.world _ s.h₁).ζ))) (Wt₁ : TWorld)
       (extt : (D.world v₀ ht₀).E.as ⟶ Wt₁.E.as) (m₁ : WMor (D.world _ s.h₁) Wt₁ s.φ),
       BindingsExtendT (D.world _ s.h₀) (D.world _ s.h₁) exts addeds → ExtAt s.m exts addeds Wt₁ extt m₁ →
       Reserved Wt₁ (TWorld.chkAt Wt₁ (capAt id C (v₀.push y) o site)))
-
-/-- The selection's morphism from the home's predecessor reflects bound rows: a row of the home's
-predecessor whose placement is bound in the receiver's predecessor is bound in the home's. -/
-def MorReflects {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {D : TDiagramM}
-    {v₀ : ModuleCut Nat} {y : ModuleItem Nat} {ht₀ : D.inDom v₀}
-    (s : VirtualSelection fullInd C O D v₀ y ht₀) : Prop :=
-  ∀ p ∈ ((O.home₀ (O.orgRec y)).rows id).map (·.occ),
-    ((D.world v₀ ht₀).coord (s.φ p)).isSome → ((D.world _ s.h₀).coord p).isSome
 
 /-- `ReservedBridge` from the capture-level reserved supports: the coordinate checks of the inherited
 and placed routes hold at every successor, since a successor's new bindings are the placements of
@@ -76,7 +70,7 @@ the home item's new rows, which are rows of the new item. -/
 theorem reservedBridge_of_captures {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat}
     {Base : BasePred} {D : TDiagramM} (inv : Inv fullInd C O Base D) {v₀ : ModuleCut Nat}
     {y : ModuleItem Nat} {ht₀ : D.inDom v₀} (s : VirtualSelection fullInd C O D v₀ y ht₀)
-    (wfT : CutWF id C (v₀.push y)) (caps : ReservedCaptures s) (reflects : MorReflects s) :
+    (wfT : CutWF id C (v₀.push y)) (caps : ReservedCaptures s) :
     ReservedBridge s := by
   intro exts addeds Wt₁ extt m₁ hb hext o site hd
   have catH₀ : CatOKM _ (D.world _ s.h₀) := (inv.«ok» _ s.h₀).1.2.2.1
@@ -136,7 +130,7 @@ theorem reservedBridge_of_captures {fullInd : Bool} {C : CaptureData Nat} {O : O
     change onCoordinates Wt₁.coord _ = (onCoordinates (D.world _ s.h₁).coord _).map s.φ
     rw [heq]
     refine onCoordinates_map fun p hp => ?_
-    have hpRow := rowsOf p hp
+    obtain ⟨hpRow, reflects⟩ := rowsOf p hp
     apply Bool.eq_iff_iff.mpr
     constructor
     · intro hq
@@ -145,7 +139,7 @@ theorem reservedBridge_of_captures {fullInd : Bool} {C : CaptureData Nat} {O : O
           hpRow
         rw [ModuleCut.rows, List.map_append] at hpRow'
         rcases List.mem_append.mp hpRow' with h0 | hi
-        · obtain ⟨rc, hrc⟩ := Option.isSome_iff_exists.mp (reflects p h0 old)
+        · obtain ⟨rc, hrc⟩ := Option.isSome_iff_exists.mp (reflects h0 old)
           rw [hb.2.2.2.1 p rc hrc]; rfl
         · exfalso
           obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hi
