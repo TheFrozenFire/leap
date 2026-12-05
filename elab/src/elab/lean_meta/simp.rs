@@ -245,9 +245,20 @@ fn discr_added<'a, C: Core>(rt: &mut Rt<H<C>>, old: Option<Ref<'a, DiscrTree<lea
     let mut removed = false;
     phm_diff(old, new, &key_eq, &mut ch, &mut removed);
     for (_, t, ot) in ch {
+        let fast = trie::lazy::added_by(rt, ot, t)?;
+        if let Some(added) = &fast && !trie::lazy::check_mode(rt) {
+            out.extend(added.iter().copied());
+            continue;
+        }
         let t = trie::lazy::resolved(rt, t)?;
         let ot = match ot { Some(ot) => Some(trie::lazy::resolved(rt, ot)?), None => None };
+        let from = out.len();
         trie_added(ot, t, out);
+        if let Some(added) = fast
+            && (added.len() != out.len() - from || added.iter().zip(&out[from..]).any(|(a, b)| !a.same(*b)))
+        {
+            return trap(format!("the lazy subtree diff found {} theorems where the built subtrees give {}", added.len(), out.len() - from));
+        }
     }
     Ok(())
 }
@@ -491,6 +502,26 @@ impl<C: Core> Elab<C> {
             cfg.arith = self.m.find(support).is_some();
         }
         Ok((cfg, user))
+    }
+
+    /// `norm_cast`'s configuration `stx` (its `optConfig`, with items) as Lean's `elabNormCastConfig` elaborates it on
+    /// `goals`: the simp configuration its passes run with (`NormCastConfig.toConfig`).
+    pub(in crate::elab) fn elab_norm_cast_config(&mut self, stx: &crate::syntax::Syntax, goals: &[u32]) -> crate::meta::R<SimpCfg> {
+        use crate::meta::Ex;
+        let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
+        let recover = self.tactic_recover;
+        let lctx = self.m.lctx();
+        let mut meta = super::Meta::enter(self).ok_or_else(|| Ex::error("norm_cast configuration requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let result = super::messages::run_frame(rt, stx, lctx, &roots, |rt, spec| {
+            let stx = super::syntax::to_lean_owned(&mut rt.host, stx);
+            let goals = super::lean_goals(&mut rt.host, goals);
+            lean_rt::calls::elab_norm_cast_config(rt, spec, stx, goals, recover, lean_rt::typed::Erased)
+        });
+        drop(meta);
+        self.m.set_lctx(lctx);
+        let value = result?;
+        Ok(read_config(value.borrow()))
     }
 }
 
@@ -900,6 +931,12 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<u64> {
     state::run_entered(rt, run);
     let t = crate::instr::count();
     m.ctx.steps = simp_state.num_steps().to_machine().unwrap_or(u32::MAX);
+    // The caches a `Simp.State` carries from one `mainCore` to the next: those of the state this run is handed, when
+    // it is the one the last run returned.
+    if rt.host.simp_state_caches.as_ref().is_some_and(|(s, _)| s.0 as usize == args.s.borrow().addr()) {
+        let (_, caches) = rt.host.simp_state_caches.take().expect("the state's caches");
+        m.ctx.set_caches(caches);
+    }
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(Some(refs.csref.raw()));
     // In the caller's options (`diagnostics` decides what the run counts).
@@ -908,6 +945,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<u64> {
     rt.host.core_state.set(outer_core);
     let t_simp = crate::instr::count();
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
+    let caches = rec.is_some().then(|| m.ctx.take_caches());
     drop(m);
     // Lean's metavariable context from the run's last callback's (else the entry one) and what the engine added
     // since: stock's callbacks run in the caller's `MetaM`.
@@ -938,6 +976,12 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<u64> {
             let [u, uc, tc, cc, bk, steps] = rec.expect("a successful run's records");
             let f = rt.find_str("Leap.simpStateWith").expect("Leap.simpStateWith");
             let state = rt.call(f, &[args.s.clone().erase().into_raw() as u64, u as u64, uc as u64, tc as u64, cc as u64, bk as u64, steps as u64])? as O;
+            // The run's caches are the returned state's, kept here under its identity (a reference-counted state's
+            // address is its own while held): its Lean `cache`, `dsimpCache` and `congrCache` stay as the run was
+            // handed them. Persistent values belong to their image and are not keys.
+            if !is_scalar(state) && !is_persistent(state) {
+                rt.host.simp_state_caches = Some((env::State::retain(state), caches.expect("a successful run's caches")));
+            }
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, ro);
             ctor_set(pair, 1, state);
@@ -1171,7 +1215,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         };
         let c = rt.elab().m.lctx();
         let epoch0 = rt.host.exts.newest_epoch();
-        let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?;
+        let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false })?;
         let env0 = env::State::retain(spec.borrow().env().raw());
         let spec = env::State(spec.into_raw());
         let config = env::State(lean_config(&ctx.cfg).into_raw());
@@ -1366,7 +1410,7 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
         s.set_in_d_simp(unsafe { (*ctx).in_dsimp });
         let sctx2 = s.into_obj().into_raw();
         let arg = expr(&mut rt.host, root).into_raw();
-        let core_ctx = boundary::core_at_depth(core_ctx, rt.elab().m.recursion_depth().current);
+        let core_ctx = boundary::core_at_depth(boundary::lent_core_context(core_ctx), rt.elab().m.recursion_depth().current).into_raw();
         for o in [f, methods, sref, ms_ref, cs_ref] {
             inc(o);
         }

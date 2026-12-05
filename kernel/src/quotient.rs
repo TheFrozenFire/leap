@@ -6,7 +6,7 @@ use crate::{
     parse::*,
     term::*,
 };
-pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
+pub(crate) fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     exactly(v, &["name", "levelParams", "type", "kind"])?;
     let kind = v.field("kind")?.as_str()?;
     let kind = &*kind;
@@ -18,7 +18,6 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
 /// `quotDecl` takes whichever `Eq` its environment has, of the primitive shape.
 pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     input.check_closed(d.name, d.ty)?;
-    input.record_check_verdicts();
     let expected = match kind {
         "type" => "Quot",
         "ctor" => "Quot.mk",
@@ -93,21 +92,21 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
         std::mem::take(&mut input.t),
         &input.env,
         &crate::synthetic::Context::LIVE,
-        std::mem::take(&mut input.checks),
+        crate::nbe::Store::default(),
         eq_info.params.clone(),
     );
     let r = check_eq(&mut eqcheck, eq, eu, eq_info, eq_ctor);
-    (input.t, input.checks) = eqcheck.into_parts();
+    (input.t, _) = eqcheck.into_parts();
     r?;
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
         &input.env,
         &crate::synthetic::Context::LIVE,
-        std::mem::take(&mut input.checks),
+        crate::nbe::Store::default(),
         d.params.clone(),
     );
     let r = check_quotient_type(&mut ck, &d, kind, quot, mk, eq, u, v);
-    (input.t, input.checks) = ck.into_parts();
+    (input.t, _) = ck.into_parts();
     r?;
     crate::builtins::validate(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, &d)?;
     input.env.insert(d)

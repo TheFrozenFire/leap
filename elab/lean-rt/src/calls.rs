@@ -1203,946 +1203,1090 @@ pub fn elab_simp_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syn
     rt.call_stub(198, (s, cfg, goals, kind, recover, field5, ))
 }
 
+/// `Leap.elabNormCastConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out Lean.Meta.Simp.Config)`
+#[inline(always)]
+pub fn elab_norm_cast_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<MetaSimpConfig>>>> {
+    rt.call_stub(199, (s, cfg, goals, recover, field4, ))
+}
+
+/// `Lean.isExtern : Lean.Environment → Lean.Name → Bool`
+#[inline(always)]
+pub fn is_extern<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, fn_: Obj<Name>) -> R<bool> {
+    rt.call_stub(200, (env, fn_, ))
+}
+
 /// `Leap.macroTraces : Leap.FrameSpec → List (Prod Lean.Name String) → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn macro_traces<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, msgs: Obj<List<Prod<Name, Str>>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(199, (s, msgs, field2, ))
+    rt.call_stub(201, (s, msgs, field2, ))
 }
 
 /// `Leap.inductiveUniverseWarning : Leap.FrameSpec → Array Lean.Level → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn inductive_universe_warning<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, levels: Obj<Array<Level>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(200, (s, levels, field2, ))
+    rt.call_stub(202, (s, levels, field2, ))
 }
 
 /// `Leap.nativeExponentWarning : Leap.FrameSpec → Nat → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn native_exponent_warning<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, n: Obj<Nat>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(201, (s, n, field2, ))
+    rt.call_stub(203, (s, n, field2, ))
 }
 
 /// `Leap.nativeStructuredMessage : Leap.FrameSpec → Nat → Option Lean.Name → Lean.MessageData → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn native_structured_message<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, severity: Obj<Nat>, linter: Obj<Opt<Name>>, data: Obj<MessageData>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(202, (s, severity, linter, data, field4, ))
+    rt.call_stub(204, (s, severity, linter, data, field4, ))
 }
 
 /// `Leap.nativeTacticSuggestion : Leap.FrameSpec → Lean.Syntax → Lean.TSyntax (List.cons `tactic List.nil) → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn native_tactic_suggestion<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, original: Obj<Syntax>, replacement: Obj<Syntax>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(203, (s, original, replacement, field3, ))
+    rt.call_stub(205, (s, original, replacement, field3, ))
 }
 
 /// `Leap.nativeTermSuggestion : Leap.FrameSpec → Lean.Syntax → Lean.Expr → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn native_term_suggestion<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, original: Obj<Syntax>, replacement: Obj<Expr>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(204, (s, original, replacement, field3, ))
+    rt.call_stub(206, (s, original, replacement, field3, ))
 }
 
 /// `Leap.searchLibraryForTerm : Leap.FrameSpec → Lean.MVarId → IO (Leap.Out (Option Bool))`
 #[inline(always)]
 pub fn search_library_for_term<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, goal: Obj<Name>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Opt<Any>>>>> {
-    rt.call_stub(205, (s, goal, field2, ))
+    rt.call_stub(207, (s, goal, field2, ))
 }
 
 /// `Leap.reportTerminationMeasure : Leap.FrameSpec → Lean.Syntax → Option Lean.Syntax → Lean.Expr → Lean.Expr → Option Nat → Nat → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn report_termination_measure<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, pre_def_ref: Obj<Syntax>, by_q: Obj<Opt<Syntax>>, value: Obj<Expr>, fn_: Obj<Expr>, rec_arg: Obj<Opt<Nat>>, extra_params: Obj<Nat>, field7: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(206, (s, pre_def_ref, by_q, value, fn_, rec_arg, extra_params, field7, ))
+    rt.call_stub(208, (s, pre_def_ref, by_q, value, fn_, rec_arg, extra_params, field7, ))
 }
 
 /// `Leap.decideConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out (Prod Bool (Prod Bool Bool)))`
 #[inline(always)]
 pub fn decide_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<Any, Prod<Any, Any>>>>>> {
-    rt.call_stub(207, (s, cfg, goals, recover, field4, ))
+    rt.call_stub(209, (s, cfg, goals, recover, field4, ))
 }
 
 /// `Leap.nativeDecideConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out (Prod Bool (Prod Bool Bool)))`
 #[inline(always)]
 pub fn native_decide_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<Any, Prod<Any, Any>>>>>> {
-    rt.call_stub(208, (s, cfg, goals, recover, field4, ))
+    rt.call_stub(210, (s, cfg, goals, recover, field4, ))
 }
 
 /// `Leap.omegaConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out (Prod Bool (Prod Bool (Prod Bool Bool))))`
 #[inline(always)]
 pub fn omega_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<Any, Prod<Any, Prod<Any, Any>>>>>>> {
-    rt.call_stub(209, (s, cfg, goals, recover, field4, ))
+    rt.call_stub(211, (s, cfg, goals, recover, field4, ))
 }
 
 /// `Leap.rewriteConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out (Prod Lean.Meta.TransparencyMode (Prod Bool Lean.Meta.Occurrences)))`
 #[inline(always)]
 pub fn rewrite_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<MetaTransparencyMode, Prod<Any, MetaOccurrences>>>>>> {
-    rt.call_stub(210, (s, cfg, goals, recover, field4, ))
+    rt.call_stub(212, (s, cfg, goals, recover, field4, ))
 }
 
 /// `Leap.constructorFirst : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out Bool)`
 #[inline(always)]
 pub fn constructor_first<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(211, (s, cfg, goals, recover, field4, ))
+    rt.call_stub(213, (s, cfg, goals, recover, field4, ))
 }
 
 /// `Leap.nativeDecideProof : Leap.FrameSpec → Lean.Name → Lean.Expr → Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn native_decide_proof<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, tactic_name: Obj<Name>, target: Obj<Expr>, dec: Obj<Expr>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(212, (s, tactic_name, target, dec, field4, ))
+    rt.call_stub(214, (s, tactic_name, target, dec, field4, ))
 }
 
 /// `Leap.warnNativeSimpLoop : Leap.FrameSpec → Lean.Meta.Origin → Array Lean.Meta.Origin → String → Bool → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn warn_native_simp_loop<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, origin: Obj<SimpOrigin>, others: Obj<Array<SimpOrigin>>, exception: Obj<Str>, force: bool, field5: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(213, (s, origin, others, exception, force, field5, ))
+    rt.call_stub(215, (s, origin, others, exception, force, field5, ))
 }
 
 /// `Leap.reportSimpDiag : Leap.FrameSpec → Array (Prod Lean.Meta.Origin Nat) → Array (Prod Lean.Meta.Origin Nat) → Array (Prod Lean.Name Nat) → Array (Prod Lean.Meta.Origin (Prod (Array Lean.Meta.DiscrTree.Key) Lean.Expr)) → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn report_simp_diag<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, used_counts: Ref<'_, Array<Prod<SimpOrigin, Nat>>>, tried_counts: Ref<'_, Array<Prod<SimpOrigin, Nat>>>, congr_counts: Ref<'_, Array<Prod<Name, Nat>>>, bad_keys: Ref<'_, Array<Prod<SimpOrigin, Prod<Array<DiscrKey>, Expr>>>>, field5: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(214, (s, used_counts, tried_counts, congr_counts, bad_keys, field5, ))
+    rt.call_stub(216, (s, used_counts, tried_counts, congr_counts, bad_keys, field5, ))
 }
 
 /// `Leap.logUnassignedMVar : Leap.FrameSpec → String → Lean.MVarId → Option Lean.Expr → Option Leap.NativeMsg → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn log_unassigned_m_var<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, lead: Obj<Str>, goal: Obj<Name>, app: Obj<Opt<Expr>>, extra: Obj<Opt<Any>>, field5: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(215, (s, lead, goal, app, extra, field5, ))
+    rt.call_stub(217, (s, lead, goal, app, extra, field5, ))
 }
 
 /// `Leap.logUnassignedLevels : Leap.FrameSpec → Option Leap.NativeMsg → Lean.Expr → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn log_unassigned_levels<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, msg: Obj<Opt<Any>>, e: Obj<Expr>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(216, (s, msg, e, field3, ))
+    rt.call_stub(218, (s, msg, e, field3, ))
 }
 
 /// `Leap.throwStuckMatch : Leap.FrameSpec → Lean.Meta.Match.Problem → IO (Leap.Out Unit)`
 #[inline(always)]
 pub fn throw_stuck_match<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, p: Obj<MatchProblem>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
-    rt.call_stub(217, (s, p, field2, ))
+    rt.call_stub(219, (s, p, field2, ))
 }
 
 /// `Leap.hintTerm : Leap.FrameSpec → Lean.Expr → IO (Leap.Out String)`
 #[inline(always)]
 pub fn hint_term<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, value: Obj<Expr>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Str>>>> {
-    rt.call_stub(218, (s, value, field2, ))
+    rt.call_stub(220, (s, value, field2, ))
 }
 
 /// `Leap.diagnosticTerm : Leap.FrameSpec → Lean.Expr → IO (Leap.Out String)`
 #[inline(always)]
 pub fn diagnostic_term<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, value: Obj<Expr>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Str>>>> {
-    rt.call_stub(219, (s, value, field2, ))
+    rt.call_stub(221, (s, value, field2, ))
 }
 
 /// `Leap.instanceDiagnostic : Leap.FrameSpec → Leap.InstanceDiagnostic → IO (Leap.Out String)`
 #[inline(always)]
 pub fn instance_diagnostic<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, problem: Obj<Any>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Str>>>> {
-    rt.call_stub(220, (s, problem, field2, ))
+    rt.call_stub(222, (s, problem, field2, ))
 }
 
 /// `Leap.diagnosticGoalsMessage : Leap.FrameSpec → List Lean.MVarId → IO (Leap.Out String)`
 #[inline(always)]
 pub fn diagnostic_goals_message<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, goals: Obj<List<Name>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Str>>>> {
-    rt.call_stub(221, (s, goals, field2, ))
+    rt.call_stub(223, (s, goals, field2, ))
 }
 
 /// `Leap.beginFrontendProfile : Lean.Options → IO Unit`
 #[inline(always)]
 pub fn begin_frontend_profile<H: Host>(rt: &mut Rt<H>, opts: Obj<Options>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(222, (opts, field1, ))
+    rt.call_stub(224, (opts, field1, ))
 }
 
 /// `Leap.finishFrontendProfile : String → Lean.Options → IO Unit`
 #[inline(always)]
 pub fn finish_frontend_profile<H: Host>(rt: &mut Rt<H>, name: Obj<Str>, final_opts: Ref<'_, Options>, field2: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(223, (name, final_opts, field2, ))
+    rt.call_stub(225, (name, final_opts, field2, ))
 }
 
 /// `Leap.appendNativeCommandTraces : Lean.Elab.Command.State → Array Lean.TraceElem → Lean.Elab.Command.State`
 #[inline(always)]
 pub fn append_native_command_traces<H: Host>(rt: &mut Rt<H>, state: Obj<CommandState>, entries: Ref<'_, Array<Any>>) -> R<Obj<CommandState>> {
-    rt.call_stub(224, (state, entries, ))
+    rt.call_stub(226, (state, entries, ))
 }
 
 /// `Leap.nativeMetaTrace : Lean.Syntax → Lean.Name → Lean.MessageData → Nat → Nat → Nat → Bool → Array Lean.TraceElem → Lean.TraceElem`
 #[inline(always)]
 pub fn native_meta_trace<H: Host>(rt: &mut Rt<H>, ref_: Obj<Syntax>, cls: Obj<Name>, msg: Obj<MessageData>, outcome: Ref<'_, Nat>, start: Obj<Nat>, stop: Obj<Nat>, heartbeats: bool, children: Obj<Array<Any>>) -> R<Obj<Any>> {
-    rt.call_stub(225, (ref_, cls, msg, outcome, start, stop, heartbeats, children, ))
+    rt.call_stub(227, (ref_, cls, msg, outcome, start, stop, heartbeats, children, ))
 }
 
 /// `Leap.nativeTraceEnabled : Lean.Options → Lean.Name → IO Bool`
 #[inline(always)]
 pub fn native_trace_enabled<H: Host>(rt: &mut Rt<H>, opts: Ref<'_, Options>, cls: Obj<Name>, field2: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(226, (opts, cls, field2, ))
+    rt.call_stub(228, (opts, cls, field2, ))
 }
 
 /// `Leap.kernelException : Lean.Environment → Lean.LocalContext → Nat → Array Lean.Name → Array Lean.Expr → String → Lean.Kernel.Exception`
 #[inline(always)]
 pub fn kernel_exception<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, lctx: Obj<LocalContext>, kind: Ref<'_, Nat>, names: Ref<'_, Array<Name>>, exprs: Ref<'_, Array<Expr>>, msg: Obj<Str>) -> R<Obj<Any>> {
-    rt.call_stub(227, (env, lctx, kind, names, exprs, msg, ))
+    rt.call_stub(229, (env, lctx, kind, names, exprs, msg, ))
 }
 
 /// `Leap.kernelError : Lean.Kernel.Exception → Lean.Options → Lean.Exception`
 #[inline(always)]
 pub fn kernel_error<H: Host>(rt: &mut Rt<H>, ex: Obj<Any>, opts: Obj<Options>) -> R<Obj<Any>> {
-    rt.call_stub(228, (ex, opts, ))
+    rt.call_stub(230, (ex, opts, ))
 }
 
 /// `Lean.Meta.whnfCore : Lean.Expr → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn whnf_core<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(229, (e, a, a2, a3, a4, field5, ))
+    rt.call_stub(231, (e, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.Meta.unfoldDefinition? : Lean.Expr → optParam Bool Bool.false → Lean.Meta.MetaM (Option Lean.Expr)`
 #[inline(always)]
 pub fn unfold_definition<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, ignore_transparency: bool, a: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, Opt<Expr>>>> {
-    rt.call_stub(230, (e, ignore_transparency, a, a3, a4, a5, field6, ))
+    rt.call_stub(232, (e, ignore_transparency, a, a3, a4, a5, field6, ))
 }
 
 /// `Lean.Expr.etaExpandedStrict? : Lean.Expr → Option Lean.Expr`
 #[inline(always)]
 pub fn eta_expanded_strict<H: Host>(rt: &mut Rt<H>, field0: Obj<Expr>) -> R<Obj<Opt<Expr>>> {
-    rt.call_stub(231, (field0, ))
+    rt.call_stub(233, (field0, ))
 }
 
 /// `Lean.Meta.DiscrTree.reduceDT : Lean.Expr → Bool → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn reduce_dt<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, root: bool, a: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(232, (e, root, a, a3, a4, a5, field6, ))
+    rt.call_stub(234, (e, root, a, a3, a4, a5, field6, ))
 }
 
 /// `Lean.Meta.isMatcherAppCore? : Lean.Environment → Lean.Expr → Option Lean.Meta.Match.MatcherInfo`
 #[inline(always)]
 pub fn is_matcher_app_core<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, e: Ref<'_, Expr>) -> R<Obj<Opt<MatcherInfo>>> {
-    rt.call_stub(233, (env, e, ))
+    rt.call_stub(235, (env, e, ))
 }
 
 /// `Lean.isRecCore : Lean.Environment → Lean.Name → Bool`
 #[inline(always)]
 pub fn is_rec_core<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<bool> {
-    rt.call_stub(234, (env, decl_name, ))
+    rt.call_stub(236, (env, decl_name, ))
 }
 
 /// `Lean.MVarId.isReadOnlyOrSyntheticOpaque : Lean.MVarId → Lean.Meta.MetaM Bool`
 #[inline(always)]
 pub fn is_read_only_or_synthetic_opaque<H: Host>(rt: &mut Rt<H>, mvar_id: Obj<Name>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(235, (mvar_id, a, a2, a3, a4, field5, ))
+    rt.call_stub(237, (mvar_id, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.Meta.Grind.isPatternDontCare : Lean.Expr → Bool`
 #[inline(always)]
 pub fn is_pattern_dont_care<H: Host>(rt: &mut Rt<H>, e: Ref<'_, Expr>) -> R<bool> {
-    rt.call_stub(236, (e, ))
+    rt.call_stub(238, (e, ))
 }
 
 /// `Lean.Meta.Grind.groundPattern? : Lean.Expr → Option Lean.Expr`
 #[inline(always)]
 pub fn ground_pattern<H: Host>(rt: &mut Rt<H>, e: Ref<'_, Expr>) -> R<Obj<Opt<Expr>>> {
-    rt.call_stub(237, (e, ))
+    rt.call_stub(239, (e, ))
 }
 
 /// `Lean.Meta.Grind.isOffsetPattern? : Lean.Expr → Option (Prod Lean.Expr Nat)`
 #[inline(always)]
 pub fn is_offset_pattern<H: Host>(rt: &mut Rt<H>, pat: Obj<Expr>) -> R<Obj<Opt<Prod<Expr, Nat>>>> {
-    rt.call_stub(238, (pat, ))
+    rt.call_stub(240, (pat, ))
 }
 
 /// `Lean.Meta.Grind.isGenPattern? : Lean.Expr → Option (Prod Lean.Meta.Grind.GenPatternInfo Lean.Expr)`
 #[inline(always)]
 pub fn is_gen_pattern<H: Host>(rt: &mut Rt<H>, pat: Obj<Expr>) -> R<Obj<Opt<Prod<Any, Expr>>>> {
-    rt.call_stub(239, (pat, ))
+    rt.call_stub(241, (pat, ))
 }
 
 /// `Lean.Meta.Grind.GenPatternInfo.assign? : Lean.Meta.Grind.GenPatternInfo → Lean.Meta.Grind.EMatch.Choice → Lean.Expr → OptionT Lean.Meta.Grind.GoalM Lean.Meta.Grind.EMatch.Choice`
 #[inline(always)]
 pub fn gen_pattern_assign<H: Host>(rt: &mut Rt<H>, gen_info: Ref<'_, Any>, c: Obj<GrindEMatchChoice>, x: Obj<Expr>, a: Ref<'_, StRef<GrindGoal>>, a4: Ref<'_, Any>, a5: Ref<'_, Any>, a6: Ref<'_, StRef<Any>>, a7: Ref<'_, Any>, a8: Ref<'_, StRef<Any>>, a9: Ref<'_, MetaContext>, a10: Ref<'_, StRef<MetaState>>, a11: Ref<'_, CoreContext>, a12: Ref<'_, StRef<CoreState>>, field13: Erased) -> R<Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>>> {
-    rt.call_stub(240, (gen_info, c, x, a, a4, a5, a6, a7, a8, a9, a10, a11, a12, field13, ))
+    rt.call_stub(242, (gen_info, c, x, a, a4, a5, a6, a7, a8, a9, a10, a11, a12, field13, ))
 }
 
 /// `Lean.Meta.Simp.getSEvalSimprocs : Lean.Core.CoreM Lean.Meta.Simp.Simprocs`
 #[inline(always)]
 pub fn get_seval_simprocs<H: Host>(rt: &mut Rt<H>, a: Ref<'_, CoreContext>, a1: Ref<'_, StRef<CoreState>>, field2: Erased) -> R<Obj<EstOut<Any, Any, MetaSimpSimprocs>>> {
-    rt.call_stub(241, (a, a1, field2, ))
+    rt.call_stub(243, (a, a1, field2, ))
 }
 
 /// `Lean.Meta.Simp.simprocDeclExt : Lean.PersistentEnvExtension Lean.Meta.Simp.SimprocDecl Lean.Meta.Simp.SimprocDecl Lean.Meta.Simp.SimprocDeclExtState`
 #[inline(always)]
 pub fn simproc_decl_ext<H: Host>(rt: &mut Rt<H>) -> R<Obj<PersistentEnvExtension<Any, Any, Any>>> {
-    rt.call_stub(242, ())
+    rt.call_stub(244, ())
 }
 
 /// `Lean.Meta.Simp.builtinSimprocDeclsRef : IO.Ref Lean.Meta.Simp.BuiltinSimprocs`
 #[inline(always)]
 pub fn builtin_simproc_decls_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
-    rt.call_stub(243, ())
+    rt.call_stub(245, ())
 }
 
 /// `Leap.postponedToArray : Lean.PersistentArray Lean.Meta.PostponedEntry → Array Lean.Meta.PostponedEntry`
 #[inline(always)]
 pub fn postponed_to_array<H: Host>(rt: &mut Rt<H>, entries: Ref<'_, PersistentArray<PostponedEntry>>) -> R<Obj<Array<PostponedEntry>>> {
-    rt.call_stub(244, (entries, ))
+    rt.call_stub(246, (entries, ))
 }
 
 /// `Leap.coreReference : Lean.Core.Context → Lean.Syntax`
 #[inline(always)]
 pub fn core_reference<H: Host>(rt: &mut Rt<H>, context: Ref<'_, CoreContext>) -> R<Obj<Syntax>> {
-    rt.call_stub(245, (context, ))
+    rt.call_stub(247, (context, ))
 }
 
 /// `Leap.postponedFromArray : Array Lean.Meta.PostponedEntry → Lean.PersistentArray Lean.Meta.PostponedEntry`
 #[inline(always)]
 pub fn postponed_from_array<H: Host>(rt: &mut Rt<H>, entries: Ref<'_, Array<PostponedEntry>>) -> R<Obj<PersistentArray<PostponedEntry>>> {
-    rt.call_stub(246, (entries, ))
+    rt.call_stub(248, (entries, ))
 }
 
 /// `Leap.termReaderFields : Lean.Elab.Term.Context → Lean.Core.Context → Prod (Option Lean.Name) (Prod (List Lean.OpenDecl) (Prod Lean.Elab.MacroStack (Prod (Array Lean.Elab.Term.FixedTermElabRef) UInt8)))`
 #[inline(always)]
 pub fn term_reader_fields<H: Host>(rt: &mut Rt<H>, t: Ref<'_, TermContext>, c: Ref<'_, CoreContext>) -> R<Obj<Prod<Opt<Name>, Prod<List<OpenDecl>, Prod<List<ElabMacroStackElem>, Prod<Array<Any>, Any>>>>>> {
-    rt.call_stub(247, (t, c, ))
+    rt.call_stub(249, (t, c, ))
 }
 
 /// `Leap.termChecksDeprecation : Lean.Elab.Term.Context → Bool`
 #[inline(always)]
 pub fn term_checks_deprecation<H: Host>(rt: &mut Rt<H>, ctx: Ref<'_, TermContext>) -> R<bool> {
-    rt.call_stub(248, (ctx, ))
+    rt.call_stub(250, (ctx, ))
 }
 
 /// `Leap.coreNamespace : Lean.Core.Context → Lean.Name`
 #[inline(always)]
 pub fn core_namespace<H: Host>(rt: &mut Rt<H>, context: Ref<'_, CoreContext>) -> R<Obj<Name>> {
-    rt.call_stub(249, (context, ))
+    rt.call_stub(251, (context, ))
 }
 
 /// `Leap.termSectionFVars : Lean.Elab.Term.Context → Array (Prod Lean.Name Lean.Expr)`
 #[inline(always)]
 pub fn term_section_fvars<H: Host>(rt: &mut Rt<H>, t: Ref<'_, TermContext>) -> R<Obj<Array<Prod<Name, Expr>>>> {
-    rt.call_stub(250, (t, ))
+    rt.call_stub(252, (t, ))
 }
 
 /// `Lean.Expr.bvar._override : Nat → Lean.Expr`
 #[inline(always)]
 pub fn expr_bvar<H: Host>(rt: &mut Rt<H>, de_bruijn_index: Obj<Nat>) -> R<Obj<Expr>> {
-    rt.call_stub(251, (de_bruijn_index, ))
+    rt.call_stub(253, (de_bruijn_index, ))
 }
 
 /// `Lean.Expr.mdata._override : Lean.MData → Lean.Expr → Lean.Expr`
 #[inline(always)]
 pub fn expr_mdata<H: Host>(rt: &mut Rt<H>, data: Obj<List<Prod<Name, DataValue>>>, expr: Obj<Expr>) -> R<Obj<Expr>> {
-    rt.call_stub(252, (data, expr, ))
+    rt.call_stub(254, (data, expr, ))
 }
 
 /// `Lean.Expr.proj._override : Lean.Name → Nat → Lean.Expr → Lean.Expr`
 #[inline(always)]
 pub fn expr_proj<H: Host>(rt: &mut Rt<H>, type_name: Obj<Name>, idx: Obj<Nat>, struct_: Obj<Expr>) -> R<Obj<Expr>> {
-    rt.call_stub(253, (type_name, idx, struct_, ))
+    rt.call_stub(255, (type_name, idx, struct_, ))
 }
 
 /// `Lean.Level.data._override : Lean.Level → Lean.Level.Data`
 #[inline(always)]
 pub fn level_data<H: Host>(rt: &mut Rt<H>, x: Ref<'_, Level>) -> R<u64> {
-    rt.call_stub(254, (x, ))
+    rt.call_stub(256, (x, ))
 }
 
 /// `Lean.Name.appendIndexAfter : Lean.Name → Nat → Lean.Name`
 #[inline(always)]
 pub fn append_index_after<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, idx: Obj<Nat>) -> R<Obj<Name>> {
-    rt.call_stub(255, (n, idx, ))
+    rt.call_stub(257, (n, idx, ))
 }
 
 /// `Lean.mkLevelMax' : Lean.Level → Lean.Level → Lean.Level`
 #[inline(always)]
 pub fn mk_level_max<H: Host>(rt: &mut Rt<H>, u: Obj<Level>, v: Obj<Level>) -> R<Obj<Level>> {
-    rt.call_stub(256, (u, v, ))
+    rt.call_stub(258, (u, v, ))
 }
 
 /// `Lean.simpLevelMax' : Lean.Level → Lean.Level → Lean.Level → Lean.Level`
 #[inline(always)]
 pub fn simp_level_max<H: Host>(rt: &mut Rt<H>, u: Ref<'_, Level>, v: Ref<'_, Level>, d: Ref<'_, Level>) -> R<Obj<Level>> {
-    rt.call_stub(257, (u, v, d, ))
+    rt.call_stub(259, (u, v, d, ))
 }
 
 /// `Lean.mkLevelIMax' : Lean.Level → Lean.Level → Lean.Level`
 #[inline(always)]
 pub fn mk_level_imax<H: Host>(rt: &mut Rt<H>, u: Obj<Level>, v: Obj<Level>) -> R<Obj<Level>> {
-    rt.call_stub(258, (u, v, ))
+    rt.call_stub(260, (u, v, ))
 }
 
 /// `Lean.simpLevelIMax' : Lean.Level → Lean.Level → Lean.Level → Lean.Level`
 #[inline(always)]
 pub fn simp_level_imax<H: Host>(rt: &mut Rt<H>, u: Obj<Level>, v: Obj<Level>, d: Ref<'_, Level>) -> R<Obj<Level>> {
-    rt.call_stub(259, (u, v, d, ))
+    rt.call_stub(261, (u, v, d, ))
 }
 
 /// `Lean.Meta.getMatcherInfoCore? : Lean.Environment → Lean.Name → Option Lean.Meta.Match.MatcherInfo`
 #[inline(always)]
 pub fn get_matcher_info_core<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<Obj<Opt<MatcherInfo>>> {
-    rt.call_stub(260, (env, decl_name, ))
+    rt.call_stub(262, (env, decl_name, ))
 }
 
 /// `Lean.Meta.litToCtor : Lean.Expr → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn lit_to_ctor<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(261, (e, a, a2, a3, a4, field5, ))
+    rt.call_stub(263, (e, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.Meta.isOffset? : Lean.Expr → OptionT Lean.Meta.MetaM (Prod Lean.Expr Nat)`
 #[inline(always)]
 pub fn is_offset<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Opt<Prod<Expr, Nat>>>>> {
-    rt.call_stub(262, (e, a, a2, a3, a4, field5, ))
+    rt.call_stub(264, (e, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.Meta.whnf : Lean.Expr → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn whnf<H: Host>(rt: &mut Rt<H>, field0: Obj<Expr>, a: Obj<MetaContext>, a2: Obj<StRef<MetaState>>, a3: Obj<CoreContext>, a4: Obj<StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(263, (field0, a, a2, a3, a4, field5, ))
+    rt.call_stub(265, (field0, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.mkNatLit : Nat → Lean.Expr`
 #[inline(always)]
 pub fn mk_nat_lit<H: Host>(rt: &mut Rt<H>, n: Obj<Nat>) -> R<Obj<Expr>> {
-    rt.call_stub(264, (n, ))
+    rt.call_stub(266, (n, ))
 }
 
 /// `Lean.mkNatAdd : Lean.Expr → Lean.Expr → Lean.Expr`
 #[inline(always)]
 pub fn mk_nat_add<H: Host>(rt: &mut Rt<H>, a: Obj<Expr>, b: Obj<Expr>) -> R<Obj<Expr>> {
-    rt.call_stub(265, (a, b, ))
+    rt.call_stub(267, (a, b, ))
 }
 
 /// `_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType : Lean.Name → List Lean.Level → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn infer_const_type<H: Host>(rt: &mut Rt<H>, c: Obj<Name>, us: Obj<List<Level>>, a: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(266, (c, us, a, a3, a4, a5, field6, ))
+    rt.call_stub(268, (c, us, a, a3, a4, a5, field6, ))
 }
 
 /// `_private.Lean.Meta.InferType.0.Lean.Meta.inferFVarType : Lean.FVarId → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn infer_fvar_type<H: Host>(rt: &mut Rt<H>, fvar_id: Obj<Name>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(267, (fvar_id, a, a2, a3, a4, field5, ))
+    rt.call_stub(269, (fvar_id, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.FVarId.getType : Lean.FVarId → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn fvar_get_type<H: Host>(rt: &mut Rt<H>, fvar_id: Obj<Name>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(268, (fvar_id, a, a2, a3, a4, field5, ))
+    rt.call_stub(270, (fvar_id, a, a2, a3, a4, field5, ))
 }
 
 /// `_private.Lean.Meta.InferType.0.Lean.Meta.inferMVarType : Lean.MVarId → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn infer_mvar_type<H: Host>(rt: &mut Rt<H>, mvar_id: Obj<Name>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(269, (mvar_id, a, a2, a3, a4, field5, ))
+    rt.call_stub(271, (mvar_id, a, a2, a3, a4, field5, ))
 }
 
 /// `_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProposition : Lean.Expr → Nat → Lean.Meta.MetaM Lean.LBool`
 #[inline(always)]
 pub fn is_arrow_proposition<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, n: Ref<'_, Nat>, a: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, LBool>>> {
-    rt.call_stub(270, (e, n, a, a3, a4, a5, field6, ))
+    rt.call_stub(272, (e, n, a, a3, a4, a5, field6, ))
 }
 
 /// `_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProp : Lean.Expr → Nat → Lean.Meta.MetaM Lean.LBool`
 #[inline(always)]
 pub fn is_arrow_prop<H: Host>(rt: &mut Rt<H>, field0: Obj<Expr>, field1: Obj<Nat>, a: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, LBool>>> {
-    rt.call_stub(271, (field0, field1, a, a3, a4, a5, field6, ))
+    rt.call_stub(273, (field0, field1, a, a3, a4, a5, field6, ))
 }
 
 /// `Lean.Meta.isPropQuick : Lean.Expr → Lean.Meta.MetaM Lean.LBool`
 #[inline(always)]
 pub fn is_prop_quick<H: Host>(rt: &mut Rt<H>, field0: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, LBool>>> {
-    rt.call_stub(272, (field0, a, a2, a3, a4, field5, ))
+    rt.call_stub(274, (field0, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.Meta.isProofQuick : Lean.Expr → Lean.Meta.MetaM Lean.LBool`
 #[inline(always)]
 pub fn is_proof_quick<H: Host>(rt: &mut Rt<H>, field0: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, LBool>>> {
-    rt.call_stub(273, (field0, a, a2, a3, a4, field5, ))
+    rt.call_stub(275, (field0, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.Meta.inferType : Lean.Expr → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn infer_type<H: Host>(rt: &mut Rt<H>, field0: Obj<Expr>, a: Obj<MetaContext>, a2: Obj<StRef<MetaState>>, a3: Obj<CoreContext>, a4: Obj<StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(274, (field0, a, a2, a3, a4, field5, ))
+    rt.call_stub(276, (field0, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.Meta.whnfD : Lean.Expr → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
 pub fn whnf_d<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(275, (e, a, a2, a3, a4, field5, ))
+    rt.call_stub(277, (e, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.Meta.isProp : Lean.Expr → Lean.Meta.MetaM Bool`
 #[inline(always)]
 pub fn is_prop<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(276, (e, a, a2, a3, a4, field5, ))
+    rt.call_stub(278, (e, a, a2, a3, a4, field5, ))
 }
 
 /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isDecidable : Lean.Expr → Lean.Meta.MetaM (Option Lean.Expr)`
 #[inline(always)]
 pub fn grind_is_decidable<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Opt<Expr>>>> {
-    rt.call_stub(277, (e, a, a2, a3, a4, field5, ))
+    rt.call_stub(279, (e, a, a2, a3, a4, field5, ))
 }
 
 /// `Lean.ConstantInfo.instantiateTypeLevelParams : Lean.ConstantInfo → List Lean.Level → Lean.Expr`
 #[inline(always)]
 pub fn instantiate_type_level_params<H: Host>(rt: &mut Rt<H>, c: Ref<'_, ConstantInfo>, ls: Obj<List<Level>>) -> R<Obj<Expr>> {
-    rt.call_stub(278, (c, ls, ))
+    rt.call_stub(280, (c, ls, ))
 }
 
 /// `Lean.Meta.Grind.isMarkedSubsingletonApp : Lean.Expr → Bool`
 #[inline(always)]
 pub fn is_marked_subsingleton_app<H: Host>(rt: &mut Rt<H>, e: Ref<'_, Expr>) -> R<bool> {
-    rt.call_stub(279, (e, ))
+    rt.call_stub(281, (e, ))
 }
 
 /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable : Lean.Expr → Lean.Meta.MetaM Lean.Meta.Grind.ProofOrDecidableResult✝`
 #[inline(always)]
 pub fn grind_is_proof_or_decidable<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, ProofOrDecidableResult>>> {
-    rt.call_stub(280, (e, a, a2, a3, a4, field5, ))
+    rt.call_stub(282, (e, a, a2, a3, a4, field5, ))
 }
 
 /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.preprocess : Lean.Expr → Lean.Meta.Grind.M✝ Lean.Expr`
 #[inline(always)]
 pub fn mark_preprocess<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, StRef<HashMapRaw<ExprPtr, Expr>>>, a2: Ref<'_, Any>, a3: Ref<'_, Any>, a4: Ref<'_, StRef<Any>>, a5: Ref<'_, Any>, a6: Ref<'_, StRef<Any>>, a7: Ref<'_, MetaContext>, a8: Ref<'_, StRef<MetaState>>, a9: Ref<'_, CoreContext>, a10: Ref<'_, StRef<CoreState>>, field11: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(281, (e, a, a2, a3, a4, a5, a6, a7, a8, a9, a10, field11, ))
+    rt.call_stub(283, (e, a, a2, a3, a4, a5, a6, a7, a8, a9, a10, field11, ))
 }
 
 /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitForall : Lean.Expr → Lean.Meta.Grind.M✝ Lean.Expr`
 #[inline(always)]
 pub fn mark_visit_forall<H: Host>(rt: &mut Rt<H>, root: Obj<Expr>, a: Ref<'_, StRef<HashMapRaw<ExprPtr, Expr>>>, a2: Ref<'_, Any>, a3: Ref<'_, Any>, a4: Ref<'_, StRef<Any>>, a5: Ref<'_, Any>, a6: Ref<'_, StRef<Any>>, a7: Ref<'_, MetaContext>, a8: Ref<'_, StRef<MetaState>>, a9: Ref<'_, CoreContext>, a10: Ref<'_, StRef<CoreState>>, field11: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(282, (root, a, a2, a3, a4, a5, a6, a7, a8, a9, a10, field11, ))
+    rt.call_stub(284, (root, a, a2, a3, a4, a5, a6, a7, a8, a9, a10, field11, ))
 }
 
 /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitLambda : Lean.Expr → Lean.Meta.Grind.M✝ Lean.Expr`
 #[inline(always)]
 pub fn mark_visit_lambda<H: Host>(rt: &mut Rt<H>, root: Obj<Expr>, a: Ref<'_, StRef<HashMapRaw<ExprPtr, Expr>>>, a2: Ref<'_, Any>, a3: Ref<'_, Any>, a4: Ref<'_, StRef<Any>>, a5: Ref<'_, Any>, a6: Ref<'_, StRef<Any>>, a7: Ref<'_, MetaContext>, a8: Ref<'_, StRef<MetaState>>, a9: Ref<'_, CoreContext>, a10: Ref<'_, StRef<CoreState>>, field11: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(283, (root, a, a2, a3, a4, a5, a6, a7, a8, a9, a10, field11, ))
+    rt.call_stub(285, (root, a, a2, a3, a4, a5, a6, a7, a8, a9, a10, field11, ))
 }
 
 /// `_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash : Lean.Expr → UInt64`
 #[inline(always)]
 pub fn alpha_hash<H: Host>(rt: &mut Rt<H>, e: Ref<'_, Expr>) -> R<u64> {
-    rt.call_stub(284, (e, ))
+    rt.call_stub(286, (e, ))
 }
 
 /// `_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy : Lean.Meta.Sym.AlphaKey`
 #[inline(always)]
 pub fn alpha_share_dummy<H: Host>(rt: &mut Rt<H>) -> R<Obj<Expr>> {
-    rt.call_stub(285, ())
+    rt.call_stub(287, ())
 }
 
 /// `_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go : Lean.Expr → Lean.Meta.Sym.M✝ Lean.Expr`
 #[inline(always)]
 pub fn alpha_share_go<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, AlphaShareContext>, field2: Obj<AlphaShareState>) -> R<Obj<StateResult<Any, AlphaShareState, Expr>>> {
-    rt.call_stub(286, (e, a, field2, ))
+    rt.call_stub(288, (e, a, field2, ))
 }
 
 /// `_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.shareCommonAlphaInc.go : Lean.Expr → Lean.Meta.Sym.AlphaShareCommonM Lean.Expr`
 #[inline(always)]
 pub fn alpha_share_inc<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, AlphaShareContext>, field2: Obj<PhmNode<Expr, Any>>) -> R<Obj<StateResult<HashMapRaw<Expr, Any>, PhmNode<Expr, Any>, Expr>>> {
-    rt.call_stub(287, (e, a, field2, ))
+    rt.call_stub(289, (e, a, field2, ))
 }
 
 /// `_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs : Lean.Expr → Bool → Bool → Lean.Meta.MetaM (Prod Lean.Meta.DiscrTree.Key (Array Lean.Expr))`
 #[inline(always)]
 pub fn get_key_args<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, is_match: bool, root: bool, a: Ref<'_, MetaContext>, a4: Ref<'_, StRef<MetaState>>, a5: Ref<'_, CoreContext>, a6: Ref<'_, StRef<CoreState>>, field7: Erased) -> R<Obj<EstOut<Any, Any, Prod<DiscrKey, Array<Expr>>>>> {
-    rt.call_stub(288, (e, is_match, root, a, a4, a5, a6, field7, ))
+    rt.call_stub(290, (e, is_match, root, a, a4, a5, a6, field7, ))
 }
 
 /// `_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit? : Lean.Expr → Option Lean.Literal`
 #[inline(always)]
 pub fn discr_to_nat_lit<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>) -> R<Obj<Opt<Literal>>> {
-    rt.call_stub(289, (e, ))
+    rt.call_stub(291, (e, ))
 }
 
 /// `_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource : Lean.Meta.Grind.EMatch.Choice → Lean.Expr → Lean.Meta.Grind.GoalM Lean.Meta.Grind.EMatch.Choice`
 #[inline(always)]
 pub fn ematch_save_source<H: Host>(rt: &mut Rt<H>, c: Obj<GrindEMatchChoice>, e: Ref<'_, Expr>, a: Ref<'_, StRef<GrindGoal>>, a3: Ref<'_, Any>, a4: Ref<'_, Any>, a5: Ref<'_, StRef<Any>>, a6: Ref<'_, Any>, a7: Ref<'_, StRef<Any>>, a8: Ref<'_, MetaContext>, a9: Ref<'_, StRef<MetaState>>, a10: Ref<'_, CoreContext>, a11: Ref<'_, StRef<CoreState>>, field12: Erased) -> R<Obj<EstOut<Any, Any, GrindEMatchChoice>>> {
-    rt.call_stub(290, (c, e, a, a3, a4, a5, a6, a7, a8, a9, a10, a11, field12, ))
+    rt.call_stub(292, (c, e, a, a3, a4, a5, a6, a7, a8, a9, a10, a11, field12, ))
 }
 
 /// `_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign? : Lean.Meta.Grind.EMatch.Choice → Nat → Lean.Expr → OptionT Lean.Meta.Grind.GoalM Lean.Meta.Grind.EMatch.Choice`
 #[inline(always)]
 pub fn ematch_assign<H: Host>(rt: &mut Rt<H>, c: Obj<GrindEMatchChoice>, bidx: Ref<'_, Nat>, e: Obj<Expr>, a: Ref<'_, StRef<GrindGoal>>, a4: Ref<'_, Any>, a5: Ref<'_, Any>, a6: Ref<'_, StRef<Any>>, a7: Ref<'_, Any>, a8: Ref<'_, StRef<Any>>, a9: Ref<'_, MetaContext>, a10: Ref<'_, StRef<MetaState>>, a11: Ref<'_, CoreContext>, a12: Ref<'_, StRef<CoreState>>, field13: Erased) -> R<Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>>> {
-    rt.call_stub(291, (c, bidx, e, a, a4, a5, a6, a7, a8, a9, a10, a11, a12, field13, ))
+    rt.call_stub(293, (c, bidx, e, a, a4, a5, a6, a7, a8, a9, a10, a11, a12, field13, ))
 }
 
 /// `_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern : Lean.Expr → Lean.Expr → Lean.Meta.Grind.GoalM Bool`
 #[inline(always)]
 pub fn ematch_match_ground_pattern<H: Host>(rt: &mut Rt<H>, p_arg: Obj<Expr>, e_arg: Obj<Expr>, a: Ref<'_, StRef<GrindGoal>>, a3: Ref<'_, Any>, a4: Ref<'_, Any>, a5: Ref<'_, StRef<Any>>, a6: Ref<'_, Any>, a7: Ref<'_, StRef<Any>>, a8: Ref<'_, MetaContext>, a9: Ref<'_, StRef<MetaState>>, a10: Ref<'_, CoreContext>, a11: Ref<'_, StRef<CoreState>>, field12: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(292, (p_arg, e_arg, a, a3, a4, a5, a6, a7, a8, a9, a10, a11, field12, ))
+    rt.call_stub(294, (p_arg, e_arg, a, a3, a4, a5, a6, a7, a8, a9, a10, a11, field12, ))
 }
 
 /// `_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg? : Lean.Meta.Grind.EMatch.Choice → Lean.Expr → Lean.Expr → OptionT Lean.Meta.Grind.GoalM Lean.Meta.Grind.EMatch.Choice`
 #[inline(always)]
 pub fn ematch_match_arg<H: Host>(rt: &mut Rt<H>, c: Obj<GrindEMatchChoice>, p_arg: Obj<Expr>, e_arg: Obj<Expr>, a: Ref<'_, StRef<GrindGoal>>, a4: Ref<'_, Any>, a5: Ref<'_, Any>, a6: Ref<'_, StRef<Any>>, a7: Ref<'_, Any>, a8: Ref<'_, StRef<Any>>, a9: Ref<'_, MetaContext>, a10: Ref<'_, StRef<MetaState>>, a11: Ref<'_, CoreContext>, a12: Ref<'_, StRef<CoreState>>, field13: Erased) -> R<Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>>> {
-    rt.call_stub(293, (c, p_arg, e_arg, a, a4, a5, a6, a7, a8, a9, a10, a11, a12, field13, ))
+    rt.call_stub(295, (c, p_arg, e_arg, a, a4, a5, a6, a7, a8, a9, a10, a11, a12, field13, ))
 }
 
 /// `Lean.LocalContext.get! : Lean.LocalContext → Lean.FVarId → Lean.LocalDecl`
 #[inline(always)]
 pub fn local_context_get<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>) -> R<Obj<LocalDecl>> {
-    rt.call_stub(294, (lctx, fvar_id, ))
+    rt.call_stub(296, (lctx, fvar_id, ))
 }
 
 /// `Lean.Meta.Grind.Goal.getENode : Lean.Meta.Grind.Goal → Lean.Expr → Lean.Meta.MetaM Lean.Meta.Grind.ENode`
 #[inline(always)]
 pub fn grind_goal_get_enode<H: Host>(rt: &mut Rt<H>, goal: Ref<'_, GrindGoal>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, GrindENode>>> {
-    rt.call_stub(295, (goal, e, a, a3, a4, a5, field6, ))
+    rt.call_stub(297, (goal, e, a, a3, a4, a5, field6, ))
 }
 
 /// `Leap.runCbvSimproc : Leap.FrameSpec → Lean.Name → Lean.Expr → Nat → IO (Leap.Out (Prod (Option (Prod Lean.Expr Lean.Expr)) (Prod Bool Bool)))`
 #[inline(always)]
 pub fn run_cbv_simproc<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, decl_name: Obj<Name>, e: Obj<Expr>, max_steps: Obj<Nat>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<Opt<Prod<Expr, Expr>>, Prod<Any, Any>>>>>> {
-    rt.call_stub(296, (s, decl_name, e, max_steps, field4, ))
+    rt.call_stub(298, (s, decl_name, e, max_steps, field4, ))
 }
 
 /// `Leap.mkScope : String → Lean.Options → Lean.Name → List Lean.OpenDecl → List Lean.Name → Array Lean.Syntax → Array Lean.Name → List Lean.Name → List Lean.Name → Bool → Bool → Bool → Bool → Lean.Elab.Command.Scope`
 #[inline(always)]
 pub fn mk_scope<H: Host>(rt: &mut Rt<H>, header: Obj<Str>, opts: Obj<Options>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, level_names: Obj<List<Name>>, var_decls: Obj<Array<Syntax>>, var_u_ids: Obj<Array<Name>>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, is_noncomputable: bool, is_public: bool, is_meta: bool, expose: bool) -> R<Obj<CommandScope>> {
-    rt.call_stub(297, (header, opts, curr_namespace, open_decls, level_names, var_decls, var_u_ids, included_vars, omitted_vars, is_noncomputable, is_public, is_meta, expose, ))
+    rt.call_stub(299, (header, opts, curr_namespace, open_decls, level_names, var_decls, var_u_ids, included_vars, omitted_vars, is_noncomputable, is_public, is_meta, expose, ))
 }
 
 /// `Leap.scopeParts : Lean.Options → Lean.Elab.Command.Scope → IO Leap.ScopeParts`
 #[inline(always)]
 pub fn scope_parts<H: Host>(rt: &mut Rt<H>, base: Obj<Options>, s: Obj<CommandScope>, field2: Erased) -> R<Obj<EstOut<Any, Any, ScopeParts>>> {
-    rt.call_stub(298, (base, s, field2, ))
+    rt.call_stub(300, (base, s, field2, ))
 }
 
 /// `Lean.isMarkedMeta : Lean.Environment → Lean.Name → Bool`
 #[inline(always)]
 pub fn is_marked_meta<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<bool> {
-    rt.call_stub(299, (env, decl_name, ))
+    rt.call_stub(301, (env, decl_name, ))
 }
 
 /// `Leap.isNoncomputableDecl : Lean.Environment → Lean.Name → Bool`
 #[inline(always)]
 pub fn is_noncomputable_decl<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<bool> {
-    rt.call_stub(300, (env, decl_name, ))
+    rt.call_stub(302, (env, decl_name, ))
 }
 
 /// `Leap.equationOptions : Lean.Environment → Lean.Name → Array (Prod String String)`
 #[inline(always)]
 pub fn equation_options<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl: Obj<Name>) -> R<Obj<Array<Prod<Str, Str>>>> {
-    rt.call_stub(301, (env, decl, ))
+    rt.call_stub(303, (env, decl, ))
 }
 
 /// `Leap.parserCategoryContains : Lean.Environment → Lean.Name → Lean.Name → Bool`
 #[inline(always)]
 pub fn parser_category_contains<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, category: Ref<'_, Name>, kind: Ref<'_, Name>) -> R<bool> {
-    rt.call_stub(302, (env, category, kind, ))
+    rt.call_stub(304, (env, category, kind, ))
 }
 
 /// `Lean.isReservedName : Lean.Environment → Lean.Name → Bool`
 #[inline(always)]
 pub fn is_reserved_name<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Obj<Name>) -> R<bool> {
-    rt.call_stub(303, (env, name, ))
+    rt.call_stub(305, (env, name, ))
 }
 
 /// `Leap.errorExplanationVersion : Lean.Environment → Lean.Name → Option (Option String)`
 #[inline(always)]
 pub fn error_explanation_version<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Ref<'_, Name>) -> R<Obj<Opt<Opt<Str>>>> {
-    rt.call_stub(304, (env, name, ))
+    rt.call_stub(306, (env, name, ))
 }
 
 /// `Leap.regularAttributeRef : Lean.Environment → Lean.Name → Option Lean.Name`
 #[inline(always)]
 pub fn regular_attribute_ref<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>) -> R<Obj<Opt<Name>>> {
-    rt.call_stub(305, (env, n, ))
+    rt.call_stub(307, (env, n, ))
 }
 
 /// `Leap.attributeUseError : Lean.Environment → Lean.Name → Option String`
 #[inline(always)]
 pub fn attribute_use_error<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Obj<Name>) -> R<Obj<Opt<Str>>> {
-    rt.call_stub(306, (env, name, ))
+    rt.call_stub(308, (env, name, ))
 }
 
 /// `Leap.nativeTextMessage : Nat → Option Nat → Nat → String → Lean.Options → BaseIO Lean.Message`
 #[inline(always)]
 pub fn native_text_message<H: Host>(rt: &mut Rt<H>, pos: Ref<'_, Nat>, stop: Obj<Opt<Nat>>, sev: Ref<'_, Nat>, text: Obj<Str>, opts: Ref<'_, Options>, field5: Erased) -> R<Obj<BaseMessage<MessageData>>> {
-    rt.call_stub(307, (pos, stop, sev, text, opts, field5, ))
+    rt.call_stub(309, (pos, stop, sev, text, opts, field5, ))
 }
 
 /// `Leap.runHeaderChecks : Lean.Environment → Lean.Options → Lean.Syntax → IO Unit`
 #[inline(always)]
 pub fn run_header_checks<H: Host>(rt: &mut Rt<H>, env: Ref<'_, Any>, opts: Obj<Options>, header: Obj<Syntax>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(308, (env, opts, header, field3, ))
+    rt.call_stub(310, (env, opts, header, field3, ))
 }
 
 /// `Leap.simpLoopLinterEnabled : Lean.Environment → Lean.Options → IO Bool`
 #[inline(always)]
 pub fn simp_loop_linter_enabled<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, opts: Obj<Options>, field2: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(309, (env, opts, field2, ))
+    rt.call_stub(311, (env, opts, field2, ))
 }
 
 /// `Leap.initRuntime : Array Lean.Name → IO Unit`
 #[inline(always)]
 pub fn init_runtime<H: Host>(rt: &mut Rt<H>, initialized_modules: Ref<'_, Array<Name>>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(310, (initialized_modules, field1, ))
+    rt.call_stub(312, (initialized_modules, field1, ))
 }
 
 /// `Leap.doElemBuiltinTable : IO Leap.DoBuiltinTable`
 #[inline(always)]
 pub fn do_elem_builtin_table<H: Host>(rt: &mut Rt<H>, field0: Erased) -> R<Obj<EstOut<Any, Any, SMap<Name, List<KeyedAttributeEntry<Any>>>>>> {
-    rt.call_stub(311, (field0, ))
+    rt.call_stub(313, (field0, ))
 }
 
 /// `Leap.resetFrontendLinters : Unit → IO Unit`
 #[inline(always)]
 pub fn reset_frontend_linters<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(312, (field0, field1, ))
+    rt.call_stub(314, (field0, field1, ))
 }
 
 /// `Leap.infoNode : Lean.Elab.Info → Array Lean.Elab.InfoTree → Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn info_node<H: Host>(rt: &mut Rt<H>, i: Obj<Any>, children: Ref<'_, Array<InfoTree>>) -> R<Obj<InfoTree>> {
-    rt.call_stub(313, (i, children, ))
+    rt.call_stub(315, (i, children, ))
 }
 
 /// `Leap.infoContext : Lean.Elab.PartialContextInfo → Lean.Elab.InfoTree → Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn info_context<H: Host>(rt: &mut Rt<H>, c: Obj<Any>, t: Obj<InfoTree>) -> R<Obj<InfoTree>> {
-    rt.call_stub(314, (c, t, ))
+    rt.call_stub(316, (c, t, ))
 }
 
 /// `Leap.infoHole : Lean.MVarId → Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn info_hole<H: Host>(rt: &mut Rt<H>, m: Obj<Name>) -> R<Obj<InfoTree>> {
-    rt.call_stub(315, (m, ))
+    rt.call_stub(317, (m, ))
 }
 
 /// `Leap.termInfo : Lean.Name → Lean.Syntax → Lean.LocalContext → Option Lean.Expr → Lean.Expr → Nat → Lean.Elab.Info`
 #[inline(always)]
 pub fn term_info<H: Host>(rt: &mut Rt<H>, elaborator: Obj<Name>, stx: Obj<Syntax>, lctx: Obj<LocalContext>, expected_type: Obj<Opt<Expr>>, expr: Obj<Expr>, flags: Ref<'_, Nat>) -> R<Obj<Any>> {
-    rt.call_stub(316, (elaborator, stx, lctx, expected_type, expr, flags, ))
+    rt.call_stub(318, (elaborator, stx, lctx, expected_type, expr, flags, ))
 }
 
 /// `Leap.partialTermInfo : Lean.Name → Lean.Syntax → Lean.LocalContext → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn partial_term_info<H: Host>(rt: &mut Rt<H>, elaborator: Obj<Name>, stx: Obj<Syntax>, lctx: Obj<LocalContext>, expected_type: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(317, (elaborator, stx, lctx, expected_type, ))
+    rt.call_stub(319, (elaborator, stx, lctx, expected_type, ))
 }
 
 /// `Leap.commandInfo : Lean.Name → Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn command_info<H: Host>(rt: &mut Rt<H>, elaborator: Obj<Name>, stx: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(318, (elaborator, stx, ))
+    rt.call_stub(320, (elaborator, stx, ))
 }
 
 /// `Leap.tacticInfo : Lean.Name → Lean.Syntax → Lean.MetavarContext → Array Lean.MVarId → Lean.MetavarContext → Array Lean.MVarId → Lean.Elab.Info`
 #[inline(always)]
 pub fn tactic_info<H: Host>(rt: &mut Rt<H>, elaborator: Obj<Name>, stx: Obj<Syntax>, mctx_before: Obj<MetavarContext>, goals_before: Obj<Array<Name>>, mctx_after: Obj<MetavarContext>, goals_after: Obj<Array<Name>>) -> R<Obj<Any>> {
-    rt.call_stub(319, (elaborator, stx, mctx_before, goals_before, mctx_after, goals_after, ))
+    rt.call_stub(321, (elaborator, stx, mctx_before, goals_before, mctx_after, goals_after, ))
 }
 
 /// `Leap.macroExpansionInfo : Lean.LocalContext → Lean.Syntax → Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn macro_expansion_info<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, stx: Obj<Syntax>, output: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(320, (lctx, stx, output, ))
+    rt.call_stub(322, (lctx, stx, output, ))
 }
 
 /// `Leap.fieldInfo : Lean.Name → Lean.Name → Lean.LocalContext → Lean.Expr → Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn field_info<H: Host>(rt: &mut Rt<H>, proj_name: Obj<Name>, field_name: Obj<Name>, lctx: Obj<LocalContext>, val: Obj<Expr>, stx: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(321, (proj_name, field_name, lctx, val, stx, ))
+    rt.call_stub(323, (proj_name, field_name, lctx, val, stx, ))
 }
 
 /// `Leap.fieldRedeclInfo : Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn field_redecl_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(322, (stx, ))
+    rt.call_stub(324, (stx, ))
 }
 
 /// `Leap.fieldCompletion : Lean.Syntax → Lean.Name → Lean.LocalContext → Lean.Name → Lean.Elab.Info`
 #[inline(always)]
 pub fn field_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, name: Obj<Name>, lctx: Obj<LocalContext>, struct_name: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(323, (stx, name, lctx, struct_name, ))
+    rt.call_stub(325, (stx, name, lctx, struct_name, ))
 }
 
 /// `Leap.dotCompletion : Lean.Syntax → Lean.Name → Lean.LocalContext → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn dot_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, name: Obj<Name>, lctx: Obj<LocalContext>, expected_type: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(324, (stx, name, lctx, expected_type, ))
+    rt.call_stub(326, (stx, name, lctx, expected_type, ))
 }
 
 /// `Leap.dotTermCompletion : Lean.Syntax → Lean.LocalContext → Lean.Expr → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn dot_term_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, lctx: Obj<LocalContext>, expr: Obj<Expr>, expected_type: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(325, (stx, lctx, expr, expected_type, ))
+    rt.call_stub(327, (stx, lctx, expr, expected_type, ))
 }
 
 /// `Leap.endSectionCompletion : Lean.Syntax → Option Lean.Name → Bool → Array String → Lean.Elab.Info`
 #[inline(always)]
 pub fn end_section_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, id: Obj<Opt<Name>>, dangling_dot: bool, scope_names: Obj<Array<Str>>) -> R<Obj<Any>> {
-    rt.call_stub(326, (stx, id, dangling_dot, scope_names, ))
+    rt.call_stub(328, (stx, id, dangling_dot, scope_names, ))
 }
 
 /// `Leap.idCompletion : Lean.Syntax → Lean.Name → Bool → Lean.LocalContext → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn id_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, id: Obj<Name>, dangling_dot: bool, lctx: Obj<LocalContext>, expected_type: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(327, (stx, id, dangling_dot, lctx, expected_type, ))
+    rt.call_stub(329, (stx, id, dangling_dot, lctx, expected_type, ))
 }
 
 /// `Leap.errorNameCompletion : Lean.Syntax → Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn error_name_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, partial_id: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(328, (stx, partial_id, ))
+    rt.call_stub(330, (stx, partial_id, ))
 }
 
 /// `Leap.errorNameInfo : Lean.Syntax → Lean.Name → Lean.Elab.Info`
 #[inline(always)]
 pub fn error_name_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, name: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(329, (stx, name, ))
+    rt.call_stub(331, (stx, name, ))
 }
 
 /// `Leap.fvarAliasInfo : Lean.Name → Lean.FVarId → Lean.FVarId → Lean.Elab.Info`
 #[inline(always)]
 pub fn fvar_alias_info<H: Host>(rt: &mut Rt<H>, user_name: Obj<Name>, id: Obj<Name>, base_id: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(330, (user_name, id, base_id, ))
+    rt.call_stub(332, (user_name, id, base_id, ))
 }
 
 /// `Leap.bodyInfo : Lean.Syntax → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn body_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, value: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(331, (stx, value, ))
+    rt.call_stub(333, (stx, value, ))
 }
 
 /// `Leap.asyncBodyInfo : Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn async_body_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(332, (stx, ))
+    rt.call_stub(334, (stx, ))
 }
 
 /// `Leap.unusedSimpArgsInfo : Lean.Syntax → Array Bool → Lean.Elab.Info`
 #[inline(always)]
 pub fn unused_simp_args_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, mask: Obj<Array<Any>>) -> R<Obj<Any>> {
-    rt.call_stub(333, (stx, mask, ))
+    rt.call_stub(335, (stx, mask, ))
 }
 
 /// `Leap.coeExpansionInfo : Lean.Syntax → Array Lean.Name → Lean.Elab.Info`
 #[inline(always)]
 pub fn coe_expansion_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, decls: Obj<Array<Name>>) -> R<Obj<Any>> {
-    rt.call_stub(334, (stx, decls, ))
+    rt.call_stub(336, (stx, decls, ))
 }
 
 /// `Leap.commandCtx : Lean.Environment → Lean.MetavarContext → Lean.Options → Lean.Name → List Lean.OpenDecl → Lean.Name → IO Lean.Elab.PartialContextInfo`
 #[inline(always)]
 pub fn info_command_ctx<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, mctx: Obj<MetavarContext>, options: Obj<Options>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, name_prefix: Obj<Name>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(335, (env, mctx, options, curr_namespace, open_decls, name_prefix, field6, ))
+    rt.call_stub(337, (env, mctx, options, curr_namespace, open_decls, name_prefix, field6, ))
 }
 
 /// `Leap.parentDeclCtx : Lean.Name → Lean.Elab.PartialContextInfo`
 #[inline(always)]
 pub fn info_parent_decl_ctx<H: Host>(rt: &mut Rt<H>, n: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(336, (n, ))
+    rt.call_stub(338, (n, ))
 }
 
 /// `Leap.autoImplicitCtx : Array Lean.Expr → Lean.Elab.PartialContextInfo`
 #[inline(always)]
 pub fn info_auto_implicit_ctx<H: Host>(rt: &mut Rt<H>, xs: Obj<Array<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(337, (xs, ))
+    rt.call_stub(339, (xs, ))
 }
 
 /// `Leap.elaboratorOf : Lean.Environment → Nat → Lean.Name → Lean.Name`
 #[inline(always)]
 pub fn elaborator_of<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, cat: Ref<'_, Nat>, kind: Ref<'_, Name>) -> R<Obj<Name>> {
-    rt.call_stub(338, (env, cat, kind, ))
+    rt.call_stub(340, (env, cat, kind, ))
 }
 
 /// `Leap.emptyMCtx : Unit → Lean.MetavarContext`
 #[inline(always)]
 pub fn info_empty_mctx<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>) -> R<Obj<MetavarContext>> {
-    rt.call_stub(339, (field0, ))
+    rt.call_stub(341, (field0, ))
 }
 
 /// `Leap.freezeInfoTree : Lean.Elab.InfoTree → Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn freeze_info_tree<H: Host>(rt: &mut Rt<H>, t: Obj<InfoTree>) -> R<Obj<InfoTree>> {
-    rt.call_stub(340, (t, ))
+    rt.call_stub(342, (t, ))
 }
 
 /// `Leap.freezeLCtxCore : Lean.LocalContext → Lean.LocalContext`
 #[inline(always)]
 pub fn freeze_lctx_core<H: Host>(rt: &mut Rt<H>, lctx: Ref<'_, LocalContext>) -> R<Obj<LocalContext>> {
-    rt.call_stub(341, (lctx, ))
+    rt.call_stub(343, (lctx, ))
 }
 
 /// `Leap.substituteInfoTrees : Array Lean.Elab.InfoTree → Array Lean.MVarId → Array Lean.Elab.InfoTree → Array Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn substitute_info_trees<H: Host>(rt: &mut Rt<H>, ts: Obj<Array<InfoTree>>, ids: Ref<'_, Array<Name>>, vals: Ref<'_, Array<InfoTree>>) -> R<Obj<Array<InfoTree>>> {
-    rt.call_stub(342, (ts, ids, vals, ))
+    rt.call_stub(344, (ts, ids, vals, ))
 }
 
 /// `Leap.commandInfoTrees : Lean.Elab.Command.State → Array Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn command_info_trees<H: Host>(rt: &mut Rt<H>, s: Ref<'_, CommandState>) -> R<Obj<Array<InfoTree>>> {
-    rt.call_stub(343, (s, ))
+    rt.call_stub(345, (s, ))
 }
 
 /// `Leap.runLegacyDo : Leap.FrameSpec → Option Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_legacy_do<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, expected: Obj<Opt<Expr>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(344, (s, expected, field2, ))
+    rt.call_stub(346, (s, expected, field2, ))
 }
 
 /// `Leap.runDoControlInfo : Leap.FrameSpec → IO (Leap.Out Leap.DoControlResult)`
 #[inline(always)]
 pub fn run_do_control_info<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, field1: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<LeapDoControlResult>>>> {
-    rt.call_stub(345, (s, field1, ))
+    rt.call_stub(347, (s, field1, ))
 }
 
 /// `Leap.runDoElem : Leap.FrameSpec → Lean.Elab.Do.Context → Leap.DoBuiltinTable → Lean.Name → Lean.Expr → Nat → Nat → Option (Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab) → Bool → Bool → Bool → IO (Leap.Out Leap.DoElemResult)`
 #[inline(always)]
 pub fn run_do_elem<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, builtins: Obj<SMap<Name, List<KeyedAttributeEntry<Any>>>>, result_name: Obj<Name>, result_type: Obj<Expr>, continuation: Obj<Nat>, index_: Obj<Nat>, selected: Obj<Opt<KeyedAttributeEntry<Any>>>, duplicable: bool, native_builtin: bool, catch_postpone: bool, field11: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<LeapDoElemResult>>>> {
-    rt.call_stub(346, (s, reader, builtins, result_name, result_type, continuation, index_, selected, duplicable, native_builtin, catch_postpone, field11, ))
+    rt.call_stub(348, (s, reader, builtins, result_name, result_type, continuation, index_, selected, duplicable, native_builtin, catch_postpone, field11, ))
 }
 
 /// `Leap.runDoMonadApp : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_monad_app<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, type_: Obj<Expr>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(347, (s, reader, type_, field3, ))
+    rt.call_stub(349, (s, reader, type_, field3, ))
 }
 
 /// `Leap.runDoPure : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Expr → Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_pure<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, type_: Obj<Expr>, value: Obj<Expr>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(348, (s, reader, type_, value, field4, ))
+    rt.call_stub(350, (s, reader, type_, value, field4, ))
 }
 
 /// `Leap.runDoBind : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Expr → Lean.Expr → Lean.Expr → Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_bind<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, a: Obj<Expr>, b: Obj<Expr>, value: Obj<Expr>, cont: Obj<Expr>, field6: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(349, (s, reader, a, b, value, cont, field6, ))
+    rt.call_stub(351, (s, reader, a, b, value, cont, field6, ))
 }
 
 /// `Leap.doIsPure : Lean.Elab.Do.DoOpsRef → Lean.Expr → Option Lean.Expr`
 #[inline(always)]
 pub fn do_is_pure<H: Host>(rt: &mut Rt<H>, ops: Ref<'_, Any>, value: Obj<Expr>) -> R<Obj<Opt<Expr>>> {
-    rt.call_stub(350, (ops, value, ))
+    rt.call_stub(352, (ops, value, ))
 }
 
 /// `Leap.doElemOverridesBuiltin : Leap.DoBuiltinTable → Lean.Environment → Lean.SyntaxNodeKind → Bool`
 #[inline(always)]
 pub fn do_elem_overrides_builtin<H: Host>(rt: &mut Rt<H>, builtins: Ref<'_, SMap<Name, List<KeyedAttributeEntry<Any>>>>, env: Obj<Any>, kind: Ref<'_, Name>) -> R<bool> {
-    rt.call_stub(351, (builtins, env, kind, ))
+    rt.call_stub(353, (builtins, env, kind, ))
 }
 
 /// `Leap.nativeDoReader : Lean.Expr → Lean.Level → Lean.Level → Array Lean.Elab.Do.MutVar → Lean.Expr → Lean.Expr → Nat → Option Nat → Option Nat → Lean.Elab.Do.CodeLiveness → Option Lean.Elab.Do.DoOpsRef → Lean.Elab.Do.Context`
 #[inline(always)]
 pub fn native_do_reader<H: Host>(rt: &mut Rt<H>, m: Obj<Expr>, u: Obj<Level>, v: Obj<Level>, muts: Obj<Array<Any>>, block_type: Obj<Expr>, ret_type: Obj<Expr>, ret_id: Obj<Nat>, break_id: Obj<Opt<Nat>>, continue_id: Obj<Opt<Nat>>, liveness: u8, ops: Ref<'_, Opt<Any>>) -> R<Obj<Any>> {
-    rt.call_stub(352, (m, u, v, muts, block_type, ret_type, ret_id, break_id, continue_id, liveness, ops, ))
+    rt.call_stub(354, (m, u, v, muts, block_type, ret_type, ret_id, break_id, continue_id, liveness, ops, ))
 }
 
 /// `Leap.runDoAction : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Elab.Do.DoElabM Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_action<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, action: Obj<Any>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(353, (s, reader, action, field3, ))
+    rt.call_stub(355, (s, reader, action, field3, ))
 }
 
 /// `Leap.runDoReturn : Leap.FrameSpec → Lean.Elab.Do.Context → (Lean.Expr → Lean.Elab.Do.DoElabM Lean.Expr) → Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_return<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, action: Obj<Any>, value: Obj<Expr>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(354, (s, reader, action, value, field4, ))
+    rt.call_stub(356, (s, reader, action, value, field4, ))
 }
 
 /// `Lean.Elab.instInhabitedInfoState : Inhabited Lean.Elab.InfoState`
 #[inline(always)]
 pub fn info_state_default<H: Host>(rt: &mut Rt<H>) -> R<Obj<InfoState>> {
-    rt.call_stub(355, ())
+    rt.call_stub(357, ())
+}
+
+/// `Lean.Expr.fvar._override : Lean.FVarId → Lean.Expr`
+#[inline(always)]
+pub fn expr_fvar<H: Host>(rt: &mut Rt<H>, fvar_id: Obj<Name>) -> R<Obj<Expr>> {
+    rt.call_stub(358, (fvar_id, ))
+}
+
+/// `Lean.Expr.mvar._override : Lean.MVarId → Lean.Expr`
+#[inline(always)]
+pub fn expr_mvar<H: Host>(rt: &mut Rt<H>, mvar_id: Obj<Name>) -> R<Obj<Expr>> {
+    rt.call_stub(359, (mvar_id, ))
+}
+
+/// `Lean.Expr.sort._override : Lean.Level → Lean.Expr`
+#[inline(always)]
+pub fn expr_sort<H: Host>(rt: &mut Rt<H>, u: Obj<Level>) -> R<Obj<Expr>> {
+    rt.call_stub(360, (u, ))
+}
+
+/// `Lean.Expr.const._override : Lean.Name → List Lean.Level → Lean.Expr`
+#[inline(always)]
+pub fn expr_const<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, us: Obj<List<Level>>) -> R<Obj<Expr>> {
+    rt.call_stub(361, (decl_name, us, ))
+}
+
+/// `Lean.Expr.app._override : Lean.Expr → Lean.Expr → Lean.Expr`
+#[inline(always)]
+pub fn expr_app<H: Host>(rt: &mut Rt<H>, fn_: Obj<Expr>, arg: Obj<Expr>) -> R<Obj<Expr>> {
+    rt.call_stub(362, (fn_, arg, ))
+}
+
+/// `Lean.Expr.lam._override : Lean.Name → Lean.Expr → Lean.Expr → Lean.BinderInfo → Lean.Expr`
+#[inline(always)]
+pub fn expr_lam<H: Host>(rt: &mut Rt<H>, binder_name: Obj<Name>, binder_type: Obj<Expr>, body: Obj<Expr>, binder_info: u8) -> R<Obj<Expr>> {
+    rt.call_stub(363, (binder_name, binder_type, body, binder_info, ))
+}
+
+/// `Lean.Expr.forallE._override : Lean.Name → Lean.Expr → Lean.Expr → Lean.BinderInfo → Lean.Expr`
+#[inline(always)]
+pub fn expr_forall<H: Host>(rt: &mut Rt<H>, binder_name: Obj<Name>, binder_type: Obj<Expr>, body: Obj<Expr>, binder_info: u8) -> R<Obj<Expr>> {
+    rt.call_stub(364, (binder_name, binder_type, body, binder_info, ))
+}
+
+/// `Lean.Expr.letE._override : Lean.Name → Lean.Expr → Lean.Expr → Lean.Expr → Bool → Lean.Expr`
+#[inline(always)]
+pub fn expr_let<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, type_: Obj<Expr>, value: Obj<Expr>, body: Obj<Expr>, nondep: bool) -> R<Obj<Expr>> {
+    rt.call_stub(365, (decl_name, type_, value, body, nondep, ))
+}
+
+/// `Lean.Expr.lit._override : Lean.Literal → Lean.Expr`
+#[inline(always)]
+pub fn expr_lit<H: Host>(rt: &mut Rt<H>, field0: Obj<Literal>) -> R<Obj<Expr>> {
+    rt.call_stub(366, (field0, ))
+}
+
+/// `Lean.Level.succ._override : Lean.Level → Lean.Level`
+#[inline(always)]
+pub fn level_succ<H: Host>(rt: &mut Rt<H>, field0: Obj<Level>) -> R<Obj<Level>> {
+    rt.call_stub(367, (field0, ))
+}
+
+/// `Lean.Level.max._override : Lean.Level → Lean.Level → Lean.Level`
+#[inline(always)]
+pub fn level_max<H: Host>(rt: &mut Rt<H>, field0: Obj<Level>, field1: Obj<Level>) -> R<Obj<Level>> {
+    rt.call_stub(368, (field0, field1, ))
+}
+
+/// `Lean.Level.imax._override : Lean.Level → Lean.Level → Lean.Level`
+#[inline(always)]
+pub fn level_imax<H: Host>(rt: &mut Rt<H>, field0: Obj<Level>, field1: Obj<Level>) -> R<Obj<Level>> {
+    rt.call_stub(369, (field0, field1, ))
+}
+
+/// `Lean.Level.param._override : Lean.Name → Lean.Level`
+#[inline(always)]
+pub fn level_param<H: Host>(rt: &mut Rt<H>, field0: Obj<Name>) -> R<Obj<Level>> {
+    rt.call_stub(370, (field0, ))
+}
+
+/// `Lean.Level.mvar._override : Lean.LMVarId → Lean.Level`
+#[inline(always)]
+pub fn level_mvar<H: Host>(rt: &mut Rt<H>, field0: Obj<Name>) -> R<Obj<Level>> {
+    rt.call_stub(371, (field0, ))
+}
+
+/// `Leap.stockModuleRecords : Lean.Environment → Array Lean.ModuleData → Lean.Name → IO (Array String)`
+#[inline(always)]
+pub fn stock_module_records<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, levels: Ref<'_, Array<ModuleData>>, mod_: Obj<Name>, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Str>>>> {
+    rt.call_stub(372, (env, levels, mod_, field3, ))
+}
+
+/// `Leap.isBuiltinSimproc : Lean.Name → IO Bool`
+#[inline(always)]
+pub fn is_builtin_simproc<H: Host>(rt: &mut Rt<H>, n: Ref<'_, Name>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(373, (n, field1, ))
+}
+
+/// `Lean.Meta.instInhabitedContext : Inhabited Lean.Meta.Context`
+#[inline(always)]
+pub fn meta_context_default<H: Host>(rt: &mut Rt<H>) -> R<Obj<MetaContext>> {
+    rt.call_stub(374, ())
+}
+
+/// `Lean.Meta.instInhabitedState : Inhabited Lean.Meta.State`
+#[inline(always)]
+pub fn meta_state_default<H: Host>(rt: &mut Rt<H>) -> R<Obj<MetaState>> {
+    rt.call_stub(375, ())
+}
+
+/// `IO.CancelToken.new : BaseIO IO.CancelToken`
+#[inline(always)]
+pub fn cancel_token_new<H: Host>(rt: &mut Rt<H>, field0: Erased) -> R<Obj<IOCancelToken>> {
+    rt.call_stub(376, (field0, ))
+}
+
+/// `IO.CancelToken.set : IO.CancelToken → BaseIO Unit`
+#[inline(always)]
+pub fn cancel_token_set<H: Host>(rt: &mut Rt<H>, tk: Ref<'_, IOCancelToken>, field1: Erased) -> R<Obj<Any>> {
+    rt.call_stub(377, (tk, field1, ))
+}
+
+/// `Lean.addProjectionFnInfo : Lean.Environment → Lean.Name → Lean.Name → Nat → Nat → Bool → Lean.Environment`
+#[inline(always)]
+pub fn add_projection_fn_info<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, proj_name: Obj<Name>, ctor_name: Obj<Name>, num_params: Obj<Nat>, i: Obj<Nat>, from_class: bool) -> R<Obj<Any>> {
+    rt.call_stub(378, (env, proj_name, ctor_name, num_params, i, from_class, ))
+}
+
+/// `_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore : Lean.Environment → Lean.Name → Lean.ReducibilityStatus → Lean.AttributeKind → Lean.Name → Lean.Environment`
+#[inline(always)]
+pub fn set_reducibility_status_core<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>, status: u8, attr_kind: u8, curr_namespace: Obj<Name>) -> R<Obj<Any>> {
+    rt.call_stub(379, (env, decl_name, status, attr_kind, curr_namespace, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -2346,6 +2490,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.deprecatedSyntaxEntries", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Str>>>>>> as Param>::PASS }),
     ("Leap.queryEqns", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Opt<Array<Name>>>>> as Param>::PASS }),
     ("Leap.elabSimpConfig", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <u8 as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<MetaSimpConfig, Options>>>> as Param>::PASS }),
+    ("Leap.elabNormCastConfig", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<MetaSimpConfig>>> as Param>::PASS }),
+    ("Lean.isExtern", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.macroTraces", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<List<Prod<Name, Str>>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
     ("Leap.inductiveUniverseWarning", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Array<Level>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
     ("Leap.nativeExponentWarning", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
@@ -2503,4 +2649,26 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.runDoAction", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
     ("Leap.runDoReturn", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
     ("Lean.Elab.instInhabitedInfoState", Sig { params: &[], result: <Obj<InfoState> as Param>::PASS }),
+    ("Lean.Expr.fvar._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.mvar._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.sort._override", Sig { params: &[<Obj<Level> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.const._override", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<List<Level>> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.app._override", Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.lam._override", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <u8 as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.forallE._override", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <u8 as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.letE._override", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.lit._override", Sig { params: &[<Obj<Literal> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Level.succ._override", Sig { params: &[<Obj<Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Lean.Level.max._override", Sig { params: &[<Obj<Level> as Param>::PASS, <Obj<Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Lean.Level.imax._override", Sig { params: &[<Obj<Level> as Param>::PASS, <Obj<Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Lean.Level.param._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Lean.Level.mvar._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Leap.stockModuleRecords", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<ModuleData>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Str>>> as Param>::PASS }),
+    ("Leap.isBuiltinSimproc", Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Lean.Meta.instInhabitedContext", Sig { params: &[], result: <Obj<MetaContext> as Param>::PASS }),
+    ("Lean.Meta.instInhabitedState", Sig { params: &[], result: <Obj<MetaState> as Param>::PASS }),
+    ("IO.CancelToken.new", Sig { params: &[<Erased as Param>::PASS], result: <Obj<IOCancelToken> as Param>::PASS }),
+    ("IO.CancelToken.set", Sig { params: &[<Ref<'static, IOCancelToken> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.addProjectionFnInfo", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <u8 as Param>::PASS, <u8 as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
 ];

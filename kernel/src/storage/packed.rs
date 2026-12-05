@@ -215,6 +215,14 @@ impl HashSlots {
     }
 }
 
+#[cfg(test)]
+impl HashSlots {
+    /// The hash index `slots`, held in memory.
+    pub(crate) fn owned(slots: Vec<u64>) -> Self {
+        Self(Data::U64(std::sync::Arc::new(slots)))
+    }
+}
+
 /// A dense `u32` index sharing the immutable image backing (e.g. `DECL_INDEX`).
 #[derive(Clone)]
 pub(crate) struct DenseIndex(Data);
@@ -299,7 +307,7 @@ impl OwnerMap {
     }
 
     #[inline]
-    pub(crate) fn get(&self, name: u32) -> Option<(u32, u32)> {
+    pub(crate) fn lookup_entry(&self, name: u32) -> Option<(u32, u32)> {
         if let Some(&v) = self.local.get(&name) {
             return Some(v);
         }
@@ -308,17 +316,17 @@ impl OwnerMap {
 
     #[inline]
     pub(crate) fn owner(&self, name: u32) -> Option<u32> {
-        self.get(name).map(|(o, _)| o)
+        self.lookup_entry(name).map(|(o, _)| o)
     }
 
     #[inline]
     pub(crate) fn declaration_row(&self, name: u32) -> Option<(u32, u32)> {
-        self.get(name).and_then(|(o, r)| (r != NO_DECLARATION_ROW).then_some((o, r)))
+        self.lookup_entry(name).and_then(|(o, r)| (r != NO_DECLARATION_ROW).then_some((o, r)))
     }
 
     #[inline]
     pub(crate) fn contains_key(&self, name: u32) -> bool {
-        self.get(name).is_some()
+        self.lookup_entry(name).is_some()
     }
 
     #[inline]

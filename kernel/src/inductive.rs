@@ -4,7 +4,6 @@ use crate::{
     error::Error,
     ingest::exactly,
     json::Value,
-    nbe::Store,
     parse::*,
     term::*,
 };
@@ -34,11 +33,12 @@ struct Rec {
     d: Decl,
     all: Vec<Name>,
 }
-/// Literal expansions mention global constants even when their syntax is a leaf.
-fn literal_has_occ(env: &Environment, context: &crate::synthetic::Context, literals: &[&str], names: &[Name]) -> bool {
+/// Literal expansions mention global constants even when their syntax is a leaf: whether the name one of `literals`
+/// spells is one of `names`, whatever a context resolves the spelling to.
+fn literal_has_occ(env: &Environment, literals: &[&str], names: &[Name]) -> bool {
     for text in literals {
-        if let Some(n) = crate::synthetic::resolve(env, context, text) {
-            if names.contains(&n) {
+        if let Some(n) = env.name_map().get(*text) {
+            if names.contains(n) {
                 return true;
             }
         }
@@ -46,16 +46,16 @@ fn literal_has_occ(env: &Environment, context: &crate::synthetic::Context, liter
     false
 }
 /// Whether one of `exprs` mentions one of `names` ([`has_occ`]).
-fn has_occ_any(t: &Terms, env: &Environment, context: &crate::synthetic::Context, exprs: &[Expr], names: &[Name]) -> bool {
+fn has_occ_any(t: &Terms, env: &Environment, exprs: &[Expr], names: &[Name]) -> bool {
     for &e in exprs {
-        if has_occ(t, env, context, e, names) {
+        if has_occ(t, env, e, names) {
             return true;
         }
     }
     false
 }
 
-fn has_occ(t: &Terms, env: &Environment, context: &crate::synthetic::Context, e: Expr, names: &[Name]) -> bool {
+fn has_occ(t: &Terms, env: &Environment, e: Expr, names: &[Name]) -> bool {
     let mut todo = vec![e];
     let mut seen = FxHashSet::default();
     while let Some(e) = todo.pop() {
@@ -64,8 +64,8 @@ fn has_occ(t: &Terms, env: &Environment, context: &crate::synthetic::Context, e:
         }
         match t.nodes[e as usize] {
             Node::Const(n, _) | Node::Proj(n, _, _) if names.contains(&n) => return true,
-            Node::Nat(_) if literal_has_occ(env, context, &NAT_LITERAL_NAMES, names) => return true,
-            Node::Str(_) if literal_has_occ(env, context, &STRING_LITERAL_NAMES, names) => return true,
+            Node::Nat(_) if literal_has_occ(env, &NAT_LITERAL_NAMES, names) => return true,
+            Node::Str(_) if literal_has_occ(env, &STRING_LITERAL_NAMES, names) => return true,
             Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
                 todo.push(a);
                 todo.push(b);
@@ -149,7 +149,6 @@ fn same_term(t: &Terms, a: Expr, b: Expr, seen: &mut FxHashSet<(Expr, Expr)>) ->
 fn uniform(
     t: &Terms,
     env: &Environment,
-    context: &crate::synthetic::Context,
     e: Expr,
     names: &[Name],
     levels: &[Level],
@@ -176,29 +175,29 @@ fn uniform(
         return Ok(());
     }
     match t.nodes[e as usize] {
-        Node::Nat(_) if literal_has_occ(env, context, &NAT_LITERAL_NAMES, names) => {
+        Node::Nat(_) if literal_has_occ(env, &NAT_LITERAL_NAMES, names) => {
             return Err("inductive occurrence in literal expansion".into());
         }
-        Node::Str(_) if literal_has_occ(env, context, &STRING_LITERAL_NAMES, names) => {
+        Node::Str(_) if literal_has_occ(env, &STRING_LITERAL_NAMES, names) => {
             return Err("inductive occurrence in literal expansion".into());
         }
         Node::Proj(n, _, _) if names.contains(&n) => {
             return Err("inductive occurrence in projection owner".into());
         }
         Node::Pi(a, b) | Node::Lam(a, b) => {
-            uniform(t, env, context, a, names, levels, np, depth, seen)?;
-            uniform(t, env, context, b, names, levels, np, depth + 1, seen)?;
+            uniform(t, env, a, names, levels, np, depth, seen)?;
+            uniform(t, env, b, names, levels, np, depth + 1, seen)?;
         }
         Node::App(a, b) => {
-            uniform(t, env, context, a, names, levels, np, depth, seen)?;
-            uniform(t, env, context, b, names, levels, np, depth, seen)?;
+            uniform(t, env, a, names, levels, np, depth, seen)?;
+            uniform(t, env, b, names, levels, np, depth, seen)?;
         }
         Node::Let(a, b, c) => {
-            uniform(t, env, context, a, names, levels, np, depth, seen)?;
-            uniform(t, env, context, b, names, levels, np, depth, seen)?;
-            uniform(t, env, context, c, names, levels, np, depth + 1, seen)?;
+            uniform(t, env, a, names, levels, np, depth, seen)?;
+            uniform(t, env, b, names, levels, np, depth, seen)?;
+            uniform(t, env, c, names, levels, np, depth + 1, seen)?;
         }
-        Node::Proj(_, _, a) => uniform(t, env, context, a, names, levels, np, depth, seen)?,
+        Node::Proj(_, _, a) => uniform(t, env, a, names, levels, np, depth, seen)?,
         _ => {}
     }
     Ok(())
@@ -224,7 +223,7 @@ fn ind_app(
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     if args[params.len()..]
         .iter()
-        .any(|&e| has_occ(&ck.en.t, ck.en.env, ck.en.context, e, &names))
+        .any(|&e| has_occ(&ck.en.t, ck.en.env, e, &names))
     {
         return None;
     }
@@ -250,7 +249,7 @@ fn positive(
 ) -> Result<Option<(Expr, Vec<Expr>)>> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     loop {
-        let occurs = has_occ(&ck.en.t, ck.en.env, ck.en.context, e, &names);
+        let occurs = has_occ(&ck.en.t, ck.en.env, e, &names);
         if !occurs && independent(&ck.en.t, e, earlier).is_ok() {
             return Ok(None);
         }
@@ -260,7 +259,7 @@ fn positive(
             continue;
         }
         if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
-            if has_occ(&ck.en.t, ck.en.env, ck.en.context, a, &names) {
+            if has_occ(&ck.en.t, ck.en.env, a, &names) {
                 return Err(format!("arg #{} of '{}' has a non positive occurrence of the datatypes being declared",
                     argument.1 + 1, ck.en.env.names()[argument.0 as usize]).into());
             }
@@ -471,7 +470,7 @@ fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<E
         Ok(Some(ck.checked_local(a, Some(binder))?))
     })
 }
-pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
+pub(crate) fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     exactly(v, &["types", "ctors", "recs"])?;
     let inds = read_inds(input, v.field("types")?)?;
     let header = block_header(input, &inds)?;
@@ -569,7 +568,7 @@ fn check_block(
         ps,
         levels,
     } = header;
-    input.record_check_verdicts();
+    input.record_package_verdicts();
     check_block_closed(input, &inds, &ctors, &recursors)?;
     check_block_literals(input, &inds, &ctors, &recursors)?;
     let mut used = match &recursors {
@@ -775,7 +774,7 @@ fn check_ctor_params(
         if c.d.params != ps || c.params != np {
             return Err("inconsistent constructor parameters".into());
         }
-        uniform(&input.t, &input.env, &crate::synthetic::Context::LIVE, c.d.ty, names, levels, np, 0, &mut seen)?;
+        uniform(&input.t, &input.env, c.d.ty, names, levels, np, 0, &mut seen)?;
     }
     Ok(())
 }
@@ -831,7 +830,8 @@ fn validate_all(input: &mut Input, used: FxHashSet<Name>) -> Result<()> {
                 input.check_dependencies(rule.rhs)?;
             }
         }
-        crate::builtins::validate(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, &declaration)?;
+        let context = input.context();
+        crate::builtins::validate(&mut input.t, &input.env, &context, &declaration)?;
     }
     Ok(())
 }
@@ -1001,11 +1001,13 @@ fn generate_inner(
     let levels = input.t.param_levels(&ps);
     let unsafe_ = inds[0].d.unsafe_;
     // Type formers are checked before putting any member of the group in scope.
+    let context = input.context();
+    let store = input.package_store(&context);
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
-        &crate::synthetic::Context::LIVE,
-        std::mem::take(&mut input.checks),
+        &context,
+        store,
         ps.clone(),
         unsafe_,
     );
@@ -1015,13 +1017,15 @@ fn generate_inner(
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
     let (result, index_levels) = result?;
-    let recursive = has_recursive_ctor(&input.t, &input.env, &crate::synthetic::Context::LIVE, ctors, &names);
+    let recursive = has_recursive_ctor(&input.t, &input.env, ctors, &names);
     declare_checked_inductives(input, inds, ctors, &names, recursive, result, &index_levels)?;
+    let context = input.context();
+    let store = input.package_store(&context);
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
-        &crate::synthetic::Context::LIVE,
-        std::mem::take(&mut input.checks),
+        &context,
+        store,
         ps.clone(),
         unsafe_,
         saved_locals,
@@ -1033,11 +1037,13 @@ fn generate_inner(
     (input.t, input.checks) = ck.into_parts();
     let (reflexive, shapes) = checked?;
     declare_constructors(input, ctors, np)?;
+    let context = input.context();
+    let store = input.package_store(&context);
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
-        &crate::synthetic::Context::LIVE,
-        std::mem::take(&mut input.checks),
+        &context,
+        store,
         ps.clone(),
         unsafe_,
         saved_locals,
@@ -1056,11 +1062,13 @@ fn generate_inner(
         recps.insert(0, n);
         input.t.level(Univ::Param(n))
     };
+    let context = input.context();
+    let store = input.package_store(&context);
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
-        &crate::synthetic::Context::LIVE,
-        std::mem::take(&mut input.checks),
+        &context,
+        store,
         recps.clone(),
         unsafe_,
     );
@@ -1068,7 +1076,8 @@ fn generate_inner(
         recursor_declarations(&mut ck, inds, ctors, &shapes, recnames, &recps, &levels, k, elim);
     (input.t, input.checks) = ck.into_parts();
     let generated = generated?;
-    dependencies::check(input, inds, ctors, &generated)?;
+    let known = input.context().known();
+    dependencies::check(input, known, inds, ctors, &generated)?;
     declare(input, &without_rules(&generated))?;
     check_computation_rules(input, &generated)?;
     install_rules(input, &generated);
@@ -1177,17 +1186,17 @@ fn check_type_formers(
     Ok((result, index_levels))
 }
 /// Whether a binder of a constructor's type mentions the block's types.
-fn has_recursive_ctor(t: &Terms, env: &Environment, context: &crate::synthetic::Context, ctors: &[Ctor], names: &[Name]) -> bool {
+fn has_recursive_ctor(t: &Terms, env: &Environment, ctors: &[Ctor], names: &[Name]) -> bool {
     for c in ctors {
-        if has_recursive_binder(t, env, context, c.d.ty, names) {
+        if has_recursive_binder(t, env, c.d.ty, names) {
             return true;
         }
     }
     false
 }
-fn has_recursive_binder(t: &Terms, env: &Environment, context: &crate::synthetic::Context, mut ty: Expr, names: &[Name]) -> bool {
+fn has_recursive_binder(t: &Terms, env: &Environment, mut ty: Expr, names: &[Name]) -> bool {
     while let Node::Pi(a, b) = t.nodes[ty as usize] {
-        if has_occ(t, env, context, a, names) {
+        if has_occ(t, env, a, names) {
             return true;
         }
         ty = b;
@@ -1337,7 +1346,7 @@ fn check_ctor(
                 positive(ck, a, inds, params, levels, &recursive_fields, Vec::new(), (c.d.name, count))?
             }
         };
-        if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, ck.en.env, ck.en.context, a, names) {
+        if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, ck.en.env, a, names) {
             reflexive = true;
         }
         let a = unannotated(ck, a);
@@ -1745,11 +1754,13 @@ fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
     Ok(())
 }
 fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
+    let context = input.context();
+    let store = input.package_store(&context);
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
-        &crate::synthetic::Context::LIVE,
-        std::mem::take(&mut input.checks),
+        &context,
+        store,
         d.params.clone(),
         d.unsafe_,
     );
@@ -1905,7 +1916,7 @@ fn reject_omitted_reductions(input: &Input, recs: &[Rec], omitted: &[Name]) -> R
             unreachable!()
         };
         let rhs: Vec<Expr> = rules.iter().map(|r| r.rhs).collect();
-        if has_occ_any(&input.t, &input.env, &crate::synthetic::Context::LIVE, &rhs, omitted) {
+        if has_occ_any(&input.t, &input.env, &rhs, omitted) {
             return Err("recursor reduces to an undeclared recursor".into());
         }
     }
@@ -2123,11 +2134,13 @@ impl Nested {
         let ps = inds[0].d.params.clone();
         let levels = input.t.param_levels(&ps);
         let unsafe_ = inds[0].d.unsafe_;
+        let context = input.context();
+        let store = input.package_store(&context);
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
-            &crate::synthetic::Context::LIVE,
-            std::mem::take(&mut input.checks),
+            &context,
+            store,
             ps.clone(),
             unsafe_,
         );
@@ -2344,11 +2357,13 @@ impl Nested {
     /// only the block's formers declared, so every occurrence is well typed
     /// on its own and not only as part of the constructor type it came from.
     fn check_occurrences(&self, input: &mut Input) -> Result<()> {
+        let context = input.context();
+        let store = input.package_store(&context);
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
-            &crate::synthetic::Context::LIVE,
-            std::mem::take(&mut input.checks),
+            &context,
+            store,
             self.ps.clone(),
             self.unsafe_,
         );
@@ -2368,11 +2383,13 @@ impl Nested {
     /// saved parameters, with every check of `check_ctor` but positivity.
     fn check_original_ctors(&self, input: &mut Input, inds: &[Ind], ctors: &[Ctor], result: Level) -> Result<()> {
         let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
+        let context = input.context();
+        let store = input.package_store(&context);
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
-            &crate::synthetic::Context::LIVE,
-            std::mem::take(&mut input.checks),
+            &context,
+            store,
             self.ps.clone(),
             self.unsafe_,
         );
@@ -2391,11 +2408,13 @@ impl Nested {
         }
     }
     fn bind(&self, input: &mut Input, e: Expr, lambda: bool) -> Expr {
+        let context = input.context();
+        let store = input.package_store(&context);
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
-            &crate::synthetic::Context::LIVE,
-            std::mem::take(&mut input.checks),
+            &context,
+            store,
             self.ps.clone(),
         );
         ck.en.initialize_locals(self.locals.clone());
@@ -2493,7 +2512,7 @@ impl Nested {
         {
             let np = *params;
             let names: Vec<Name> = self.inds.iter().map(|i| i.d.name).collect();
-            if args.len() >= np && has_occ_any(&input.t, &input.env, &crate::synthetic::Context::LIVE, &args[..np], &names) {
+            if args.len() >= np && has_occ_any(&input.t, &input.env, &args[..np], &names) {
                 if args[..np].iter().any(|&a| input.t.meta[a as usize].short_bound() > 0) {
                     return Err(format!("invalid nested inductive datatype '{}', nested inductive datatypes parameters cannot contain local variables.", input.env.names()[n as usize]).into());
                 }
@@ -2844,11 +2863,13 @@ impl Nested {
 }
 /// Check the type and rule right-hand sides of a restored recursor.
 fn check_restored(input: &mut Input, d: &Decl) -> Result<()> {
+    let context = input.context();
+    let store = input.package_store(&context);
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
-        &crate::synthetic::Context::LIVE,
-        std::mem::take(&mut input.checks),
+        &context,
+        store,
         d.params.clone(),
         d.unsafe_,
     );
@@ -2923,7 +2944,8 @@ fn generate_nested(
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    dependencies::check(input, inds, ctors, &restored)
+    let known = input.context().known();
+    dependencies::check(input, known, inds, ctors, &restored)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare(input, &without_rules(&restored))
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
@@ -3026,6 +3048,7 @@ fn check_all_restored(input: &mut Input, restored: &[Decl]) -> Result<()> {
 }
 #[cfg(test)]
 mod tests {
+    use crate::nbe::Store;
     use super::*;
     use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
     use std::num::NonZeroUsize;
@@ -3187,7 +3210,7 @@ mod tests {
         input.flush().unwrap();
         let rec = input.env.str_name(family, "rec");
         let ty = input.env.get(rec).unwrap().ty;
-        assert!(has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, ty, &[domain]));
+        assert!(has_occ(&input.t, &input.env, ty, &[domain]));
     }
 
     fn negative_block(input: &mut Input, unsafe_: bool) -> InductiveBlock {
@@ -3238,7 +3261,7 @@ mod tests {
         let Kind::Recursor { rules, .. } = &input.env.get(rec).unwrap().kind else {
             panic!("expected a generated recursor");
         };
-        assert!(has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, rules[0].rhs, &[rec]));
+        assert!(has_occ(&input.t, &input.env, rules[0].rhs, &[rec]));
     }
 
     #[test]
