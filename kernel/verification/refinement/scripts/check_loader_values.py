@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
-from check_external_templates import GEN, ROOT
+from check_external_templates import GEN, MODELS, ROOT, parse_defined_names
 
 LOADER = Path(__file__).parent / "loader"
 CASTS = {
@@ -75,13 +75,22 @@ def write_coverage(counts):
     path = ROOT / ".lake/build/loader-value-coverage.tsv"
     with path.open("w") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
-        writer.writerow(("name", "comparison", "cases", "host_refinement_row"))
+        writer.writerow(("name", "comparison", "cases", "host_refinement_row", "scope"))
         for name, count in sorted(counts.items()):
-            writer.writerow((name, "direct on listed cases", count, name))
+            scope = ""
+            if name.startswith("Slice.Insts.CoreCmpPartialEqArray."):
+                scope = "primitive u8 equality"
+            elif name == "core.ops.range.Range.Insts.CoreCloneClone.clone":
+                scope = "primitive u32 clone"
+            writer.writerow((name, "direct on listed cases", count, name, scope))
+        for name, (kind, _) in sorted(parse_defined_names([MODELS / "FlatCast.lean"]).items()):
+            if kind == "def":
+                writer.writerow((name, "cast model helper", "", "bytemuck.cast_slice",
+                                 "separate coverage requires comparison through every caller"))
         for name in ("flat.Mapped.Insts.CoreCloneClone.clone", "flat.mapped_bytes", "flat.Image.load"):
-            writer.writerow((name, "conditional on backing interpretation", "", name))
+            writer.writerow((name, "conditional on backing interpretation", "", name, ""))
         for name in ("flat.bad", "flat.Rejection.into_io"):
-            writer.writerow((name, "opaque error constructor interpretation", "", name))
+            writer.writerow((name, "opaque error constructor interpretation", "", name, ""))
     print(f"Loader coverage and host-refinement rows: {path}")
 
 
