@@ -177,9 +177,10 @@ theorem home_snoc_const (inv : Inv fullInd C O Base D)
 
 theorem CutWF.submittedParts {h : ModuleCut Nat} {q : RecordView Nat}
     (wf : CutWF id C (h.push (.submitted q))) :
-    CutRowsWF id C (h.push (.submitted q)) ∧ CellsLe q.before q.after ∧ ModuleRecordShape id q := by
+    CutRowsWF id C (h.push (.submitted q)) ∧ CellsLe q.before q.after ∧ ModuleRecordShape id q ∧
+      QuotRowsSafe (q.placed id) := by
   cases wf with
-  | submitted _ rows _ _ cellsLe _ shape _ => exact ⟨rows, cellsLe, shape⟩
+  | submitted _ rows _ _ cellsLe _ shape _ quotSafe => exact ⟨rows, cellsLe, shape, quotSafe⟩
 
 /-- The home arm of a safe axiom (T16 at captures). -/
 theorem home_axiom (inv : Inv fullInd C O Base D)
@@ -195,7 +196,7 @@ theorem home_axiom (inv : Inv fullInd C O Base D)
       none false)
     (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
-  obtain ⟨rows, cellsLe, shape⟩ := wf.submittedParts
+  obtain ⟨rows, cellsLe, shape, -⟩ := wf.submittedParts
   have hs : SingleRowShape id q sig (· = .axiomRow) := by
     simp only [ModuleRecordShape, RecordShape, hsafe, hsub] at shape; exact shape
   obtain ⟨r, nm, -, hrn, hrp, hrt, -, hrk, -, hplaced⟩ := single_row id cellsLe hs
@@ -265,7 +266,7 @@ theorem home_def (inv : Inv fullInd C O Base D)
       dsub.sig (some dsub.value) false)
     (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
-  obtain ⟨rows, cellsLe, shape⟩ := wf.submittedParts
+  obtain ⟨rows, cellsLe, shape, -⟩ := wf.submittedParts
   have hs : SingleRowShape id q dsub.sig (fun k => ∃ hints, k = .definition dsub.value hints) := by
     simp only [ModuleRecordShape, RecordShape, hsafe, hsub] at shape; exact shape
   obtain ⟨r, nm, -, hrn, hrp, hrt, -, ⟨hints, hrk⟩, -, hplaced⟩ := single_row id cellsLe hs
@@ -344,7 +345,7 @@ theorem home_opaque (inv : Inv fullInd C O Base D)
       sig (some v) isThm)
     (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
-  obtain ⟨rows, cellsLe, -⟩ := wf.submittedParts
+  obtain ⟨rows, cellsLe, -, -⟩ := wf.submittedParts
   obtain ⟨r, nm, -, hrn, hrp, hrt, -, hrk, -, hplaced⟩ := single_row id cellsLe hshape
   obtain ⟨⟨-, wf₀, cat₀, -⟩, sem₀⟩ := inv.«ok» h hh
   obtain ⟨nd, A, u, read, proj, thm, body⟩ := ev.2.2 (D.world h hh) wf₀ cat₀ sem₀
@@ -394,5 +395,76 @@ theorem home_opaque (inv : Inv fullInd C O Base D)
   · intro nl' η
     cases η with
     | there η₀ => exact .inl ⟨η₀, rfl⟩
+
+theorem placed_safe {q : RecordView Nat} {r : PlacedRow Nat} (hr : r ∈ q.placed id) :
+    r.safeRecord = q.submittedSafe := by
+  simp only [RecordView.placed, List.mem_filterMap, Option.map_eq_some_iff] at hr
+  obtain ⟨_, _, _, _, rfl⟩ := hr
+  rfl
+
+/-- The home arm of a flagged record (T17 at captures): the world is unchanged. -/
+theorem home_flagged (inv : Inv fullInd C O Base D)
+    (baseMono : ∀ (D' : TDiagramM), D.Le D' → ∀ h (hh : D.inDom h) (hh' : D'.inDom h),
+      Base D h hh → Base D' h hh')
+    {h : ModuleCut Nat} {q : RecordView Nat} (hh : D.inDom h)
+    (home₀ : O.home₀ (O.orgRec (.submitted q)) = h)
+    (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
+    (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
+    (wf : CutWF id C (h.push (.submitted q))) (cells : ∀ r ∈ h.rows id, InstalledCellsMatch C r)
+    (hflag : q.submittedSafe = false)
+    (caps : HomeCaptures fullInd C D h q hh) :
+    ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
+  subst home₀
+  obtain ⟨rows, -, shape, quotSafe⟩ := wf.submittedParts
+  obtain ⟨⟨-, wf₀, cat₀, ledger₀⟩, sem₀⟩ := inv.«ok» _ hh
+  let W₀ := D.world _ hh
+  have hB := bindingsExtend_refl W₀
+  have reflect : ∀ {ι} (η : Head W₀.ζ (.inductive ι)) d₁,
+      W₀.indDecor (η.map (Env.Prefix.refl (E := W₀.E)).sigs) = some d₁ →
+      ∃ d₀, W₀.indDecor η = some d₀ ∧ d₁ = d₀.map .refl :=
+    fun η d₁ hd => ⟨d₁, hd, (indBlockDecor_map_refl d₁).symm⟩
+  have step : StepM fullInd C (O.home₀ (O.orgRec (.submitted q))) q W₀ W₀ := by
+    have notMutual : ∀ ds, q.submitted ≠ .mutualDefs ds .safe := fun ds hm => by
+      simp only [ModuleRecordShape, RecordShape, hflag, hm] at shape
+    unfold StepM StepRecordAt
+    rw [hflag]
+    cases hq : q.submitted <;> first
+      | exact ⟨rfl, HEq.rfl, .refl, HEq.rfl, hB⟩
+      | (rename_i ds safety
+         cases safety <;> first
+           | exact absurd hq (notMutual ds)
+           | exact ⟨rfl, HEq.rfl, .refl, HEq.rfl, hB⟩)
+  have unsafeRows : ∀ r ∈ (ModuleItem.submitted q).rows id, r.safeRecord = false :=
+    fun r hr => (placed_safe hr).trans hflag
+  have noQuot : ModuleItem.quotCaptures C (.submitted q) = [] := by
+    unfold ModuleItem.quotCaptures
+    refine List.filterMap_eq_nil_iff.mpr fun r hr => ?_
+    split
+    · rename_i tag hk
+      have := (quotSafe r hr tag hk).symm.trans (unsafeRows r hr)
+      cases this
+    · rfl
+  have coupled := coupling_home hh fresh hB reflect wf₀ cat₀ sem₀ ledger₀ rows cells
+    (fun o => by
+      constructor
+      · rintro ⟨p, hp, -⟩; cases hp
+      · intro ho
+        obtain ⟨r, hr, -⟩ := List.mem_map.mp ho
+        have := (List.mem_filter.mp hr)
+        rw [unsafeRows r this.1] at this
+        cases this.2)
+    (fun sig η => .inl ⟨η, rfl⟩)
+    (fun _ r hr hs => by rw [unsafeRows r hr] at hs; cases hs)
+    (fun p hp => by cases hp)
+    (by rw [noQuot]; intro c hc; cases hc)
+    (fun p hp => by cases hp)
+    (caps.reserved _ _ _ hB step)
+    (fun η d _ hne => absurd rfl (hne η))
+    (fun a ha => by
+      obtain ⟨r, hr, hs, -⟩ := mem_axiomsOf.mp ha
+      rw [unsafeRows r hr] at hs; cases hs)
+    (fun nl η => .inl ⟨η, rfl⟩)
+  exact ⟨W₀, home_extend inv baseMono hh atHome fresh hB reflect wf₀ step orgInj₁ coupled
+    (fun η => inv.former _ hh η)⟩
 
 end Leap.ModuleTheory

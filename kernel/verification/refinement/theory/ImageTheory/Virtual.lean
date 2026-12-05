@@ -25,11 +25,13 @@ variable {H : Type} (index : H → Nat) (C : CaptureData H) (enc : Cells H → C
 
 /-- The facts of a relocated item `y` pushed on the virtual cut `v`, supplied by the item
 correspondence: its rows keep the cut's placements and keys unique, its lookup keys, its quotient
-captures, and its rows' cells encode those of rows of the source item `x`. -/
+captures, the safety of its quotient-kind rows, and its rows' cells encode those of rows of the
+source item `x`. -/
 structure ItemRelocated (x y : ModuleItem H) (v : ModuleCut H) : Prop where
   unique : CutRowsWF index C (v.push y)
   keys : ItemLookupKeys index C y
   quot : QuotCapturesMatch C (y.rows index)
+  quotSafe : QuotRowsSafe (y.rows index)
   cells : ∀ r' ∈ y.rows index, ∃ r ∈ x.rows index, r'.cells = enc r.cells
 
 /-- `σ` relocates to the virtual cut `v`, item by item. -/
@@ -79,22 +81,22 @@ theorem cutWF_virtual (mono : ∀ a b, CellsLe a b → CellsLe (enc a) (enc b))
   | root e vid => exact .fresh vid
   | @submitted σ v q q' _ hb ha hlen hshape hi ih =>
     cases hσ with
-    | submitted hpred _ _ _ hcells hprior _ _ =>
-      refine .placedSubmitted (ih hpred) hi.unique hi.keys hlen ?_ ?_ hshape hi.quot
+    | submitted hpred _ _ _ hcells hprior _ _ _ =>
+      refine .placedSubmitted (ih hpred) hi.unique hi.keys hlen ?_ ?_ hshape hi.quot hi.quotSafe
       · rw [hb, ha]; exact mono _ _ hcells
       · intro r' hr'
         obtain ⟨r, hr, hc⟩ := VirtualOf.cells index C enc (by assumption) r' hr'
         rw [hc, hb]; exact mono _ _ (hprior r hr)
   | @placed σ v q q' old _ hb ha hlen hshape hi ih =>
     cases hσ with
-    | placedSubmitted hpred _ _ _ hcells hprior _ _ =>
-      refine .placedSubmitted (ih hpred) hi.unique hi.keys hlen ?_ ?_ hshape hi.quot
+    | placedSubmitted hpred _ _ _ hcells hprior _ _ _ =>
+      refine .placedSubmitted (ih hpred) hi.unique hi.keys hlen ?_ ?_ hshape hi.quot hi.quotSafe
       · rw [hb, ha]; exact mono _ _ hcells
       · intro r' hr'
         obtain ⟨r, hr, hc⟩ := VirtualOf.cells index C enc (by assumption) r' hr'
         rw [hc, hb]; exact mono _ _ (hprior r hr)
   | replay _ hlen hi ih =>
     cases hσ with
-    | replay hpred _ _ _ _ => exact .replay (ih hpred) hi.unique hi.keys hlen hi.quot
+    | replay hpred _ _ _ _ _ => exact .replay (ih hpred) hi.unique hi.keys hlen hi.quot hi.quotSafe
 
 end Leap.ImageTheory

@@ -186,6 +186,11 @@ def QuotCapturesMatch (C : CaptureData H) (rs : List (PlacedRow H)) : Prop :=
   ∀ r ∈ rs, ∀ tag, r.row.kind = .quotient tag →
     (C.quotient r.occ).row = r.occ ∧ quotCaptureTag (C.quotient r.occ).kind = tag
 
+/-- Every quotient-kind row is the row of a safe record: quotient rows are only ever produced
+safe. -/
+def QuotRowsSafe (rs : List (PlacedRow H)) : Prop :=
+  ∀ r ∈ rs, ∀ tag, r.row.kind = .quotient tag → r.safeRecord = true
+
 inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
   | fresh (epoch : Nat) : CutWF index C (.fresh epoch)
   /-- A file base: its rows sit at the acquisition's placements in record order, under their
@@ -196,6 +201,7 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       (∀ j (hj : j < rs.length), rs[j].occ = ⟨epoch, acquisition, j⟩) →
       (∀ r ∈ rs, C.key r.occ = .physical r.name) →
       QuotCapturesMatch C rs →
+      QuotRowsSafe rs →
       CutWF index C (.fileBase epoch acquisition rs)
   /-- A thaw: exactly the rows of its producer's well-formed cut, at the producer's placements. -/
   | thawBase {epoch thaw freeze incarnation : Nat} {rs : List (PlacedRow H)} {w : ModuleCut H} :
@@ -210,6 +216,7 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       (∀ r ∈ h.rows index, CellsLe r.cells q.before) →
       ModuleRecordShape index q →
       QuotCapturesMatch C (q.placed index) →
+      QuotRowsSafe (q.placed index) →
       CutWF index C (h.push (.submitted q))
   /-- A relocated record of a virtual chain: the conditions of a submitted record, on its rows at
   their given placements. -/
@@ -222,6 +229,7 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       (∀ r ∈ h.rows index, CellsLe r.cells q.before) →
       ModuleRecordShape index q →
       QuotCapturesMatch C ((ModuleItem.placedSubmitted q place).rows index) →
+      QuotRowsSafe ((ModuleItem.placedSubmitted q place).rows index) →
       CutWF index C (h.push (.placedSubmitted q place))
   | replay {h : ModuleCut H} {b : ReplayBlock H} :
       CutWF index C h →
@@ -229,6 +237,7 @@ inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
       ItemLookupKeys index C (.replay b) →
       ((ModuleItem.replay b).rows index).length = b.rows.length →
       QuotCapturesMatch C ((ModuleItem.replay b).rows index) →
+      QuotRowsSafe ((ModuleItem.replay b).rows index) →
       CutWF index C (h.push (.replay b))
 
 def TWorld.logicalAt (W : TWorld) (wf : EnvWF W.E) (c : Capture H)
