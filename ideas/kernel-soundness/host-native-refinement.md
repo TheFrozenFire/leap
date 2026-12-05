@@ -1,0 +1,93 @@
+# Native verifier: from a returned run to the native field
+
+This is the Rust-facing half of the native part of the extraction and host milestone. The [host theory](host-theory.md) proves the `nativeSound` field from closed judgments about schema terms. This plan obtains those judgments from a returned `native::authorized`, proves the structural frame of the verifier, and gives the two transcripts of `M1Witnesses`. Rust is `574a24aeff` with the mutable poll of the [host interface](host-interface.md) (`CancelToken` is `PollToken`, `poll_never`); generated code is the image stamped there. Lean sources are relative to `kernel/verification/refinement` on the extraction branch at `3f0a2369be`; LC is `layered/Layered/Check`, NP is `layered/Layered/Nbe/Physical`, MO is `layered/Layered/Nbe/Motives.lean`, SR is the [session refinement](session-refinement.md).
+
+## Scope
+
+Supplied: `NativeChecks` and `VerifierFrame` with the telescopes SR gives them, unchanged; `OpReceipt` at every consumer world for the host theory; the two transcripts. Used as given: `NativeMatch`, `VerdictsOK`, `HolderOK`, `DeclsClosed`, `KnownResolutions`, `authorized_verdicts` and the receipt transports of SR ("Native verdict maps" and "Verifier inputs from milestone 4"); the physical soundness of the engine; `ExtractionAndHostPremises.arcCowLaw`; `poll_never`.
+
+Everything here except the transcripts sits below every recorded site of the host interface: the verifier's engine is `Engine.without_native`, whose budget is `Budget.fixed` on the `never` token (`generated/Kernel/Funs.lean`, `nbe.Engine.without_native`), so its polls are `poll_never` and its equations are those of the generated functions.
+
+## 1. Lemmas used
+
+| Name | Source | Use |
+| --- | --- | --- |
+| `engine_new_default_inv` | NP/`InitEngine.lean:1282` | `Inv W G Δ en` for `Engine.new` over the default store and any world with `WorldMatches W en` |
+| `EnginePost` with `sameT`, `sameEnv`, `sameNative` | NP/`Inv.lean:730` | engine calls keep the term store, the environment and the verdict map |
+| `check_typed_sound` and its two halves | LC/`CheckTyped.lean:92-250` | `check_decl_type` gives an inference and a sort; `check_decl_value` gives a checked value |
+| `eval_term_ok`, `types_agree_true`, `checker_defeq_true` | LC/`QuoteInv.lean:826, 848, 860` | evaluation and conversion evidence |
+| `declCertificate_metalean_sound` | LC/`CheckSoundness.lean:318` | a type and value certificate give a typed reading in every agreeing logical world, with agreement of alternate readings |
+| `derives_sound`, `MotiveEval`, `MotiveConv` | `layered/Layered/Nbe/Sound/DerivesSound.lean:27`, MO:1021, 1099 | evaluation and conversion in Metalean |
+| `checker_bind_ok` | LC/`Bind.lean:358` | reading of a term abstracted over placeholders |
+| `terms_checkpoint_spec`, `terms_rewind_restores` | LC/`Transaction.lean:507, 190` | the mark is the two arena lengths; rewinding to the mark of a prefix restores its arenas and invariants |
+| `terms_rewind_private_at_base` | LC/`InputBuilders.lean:1243` | rewind keeps the private flags and bases |
+| `authorized_verdicts`, `verifier_receipts` | LC/`NativeVerdicts.lean:210, 112` | the returning induction over `authorized`, `verify` and the dependency loop |
+| `worker_signature_calls` | LC/`WorkerCalls.lean` | the same checkpoint, call, rewind shape at the worker's validation |
+
+## 2. One schema
+
+Let `natFree W` be `W` with `authorized := fun _ => False`.
+
+**V1 (`verifier_engine_inv`).** If `nbe.Engine.without_native t ev ctx hb depth = ok en₀` at a `t`, `ev`, `ctx` with `StoreOK`, `LevelArenaWF`, `InstOK` and `EnvOK t ev ctx rows`, then there are `G₀`, `Δ₀` with `Inv (natFree (engineWorld en₀)) G₀ Δ₀ en₀`, `Δ₀.params = []`, `Δ₀.unsafe_ = false`, `Δ₀.partial_ = false` and no locals. *Proof.* `without_native` is `Engine.new t none none ev ctx s [] false false` at the default store followed by the record update of `native`, `depth_limit` and `budget`. `engine_new_default_inv` at `W := natFree (engineWorld en)` gives `Inv` for the created engine; `WorldMatches` does not constrain `authorized` beyond `NativeOK`, which at the empty verdict map of the default store is vacuous (to check when transcribing: the definition of `WorldMatches`). The three updated fields do not occur in `Inv` except through the budget's well-formedness, which `Budget.fixed` establishes; `native := .Off` only removes native steps.
+
+**V2 (`holds_calls`).** If `native.Verifier.holds v ctx ty lhs rhs = ok (some (), v')` then, with `pi`, `l`, `r` the three terms its loop builds (`574a24aeff:kernel/src/native.rs:514-522`): `check_decl_type` on `pi` returned `.Ok`, `check_decl_value l pi` returned `.Ok true`, and either `r = l` or `check_decl_value r pi` returned `.Ok true`, `eval_term l` and `eval_term r` returned values `a`, `b` and `types_agree a b` returned `.Ok true` (`:523-530`). The term store of `v'.en` extends that of `v.en` by the cells the builders appended and is otherwise equal; the engine calls do not change it (`EnginePost.sameT`). *Proof.* Unfold the generated `holds` bind by bind; each `?` on an `.ok()` and each `yes(…)?` is a case split whose other branch returns `none`.
+
+**V3 (`SchemaCert`).**
+
+```lean
+def SchemaCert (W : World) (T : LocalTable) (Δ : Ctx) (pi l r : U32) : Prop :=
+  (∃ τ u, ∀ Δ', ScopeFrame T Δ Δ' →
+    Derives W Δ' (.infer .full CEnv.empty pi τ) ∧ Derives W Δ' (.whnf τ (.sort u))) ∧
+  (∀ Δ', ScopeFrame T Δ Δ' → Derives W Δ' (.checkValue true CEnv.empty l pi)) ∧
+  (r = l ∨
+    ((∀ Δ', ScopeFrame T Δ Δ' → Derives W Δ' (.checkValue true CEnv.empty r pi)) ∧
+     ∃ a b, Replays W T Δ (.eval CEnv.empty l a) ∧ Replays W T Δ (.eval CEnv.empty r b) ∧
+       ConvReplays W T Δ a b))
+```
+
+From V1's invariant carried through the calls of V2: the first two conjuncts are the type half and the value half of `check_typed_sound` at the pseudo-declaration with type `pi` and value `l` (the same two binds, `CheckTyped.lean:96-135` and `:160ff`); the third is the value half again and `eval_term_ok` twice followed by `types_agree_true`, as in `checker_defeq_true`. Between engine calls the verifier writes terms; `Inv` is kept across a term append by the term-write frame the checker already uses between `check_decl_type` and `check_decl_value` of one declaration (cell extension of `EngineRd`).
+
+**V4 (`schemaCert_closed`).** Let `SchemaCert (natFree W) T Δ pi l r` with `Δ` as in V1, and let `L°` be a logical world with `L°.ps = []`, `L°.unsafe_ = false` and `WorldAgreesC (natFree W) g° K° L°`, `K°` containing the constants of `pi`, `l`, `r`. Then there are readings `Π'`, `l'`, `r'` (`ExprDenotes L°.E .all L°.B L°.nodes L°.srcLevels [] _ .nil (fun _ => none)`) with `∃ u, L°.E ⊢₀ Π' : .sort u` and `L°.E ⊢₀ l' ≡ r' : Π'`, and every other reading of `pi` converts to `Π'` at that sort. *Proof.* `declCertificate_metalean_sound` at `value := some l` gives `Π'` typed, `l' : Π'` and the agreement of alternate readings of `pi`; at `value := some r` it gives `r' : Π''` for a reading `Π''` of `pi`, converted to `Π'` by that agreement. If `r = l` the conversion is reflexivity. Otherwise `derives_sound` at the two `.eval` forms gives `l' ≡ ra` and `r' ≡ rb` with `RepC` of `a`, `b` (MotiveEval at the empty environment and context), and at `.conv` gives `ra ≡ rb : Π'` (MotiveConv, both typed); transitivity closes it. This is the argument of the conversion query at an empty telescope.
+
+**V5 (`builder_reading`).** Every term a builder of the verifier returns (`native.rs:445-510` and the family builders) reads, in any table that resolves its constants, as the host theory's builder at the heads `denoteCoord L.E L.B rc ls` of those constants and the readings of its arguments; `lit k` reads as `litN k`; a placeholder bound by `lam`/`pi` reads as the bound variable (`checker_bind_ok` for one binder, or directly from the specification of `abstract_free`); the loop of `holds` reads as `Γ₀.pi T`, `Γ₀.lam lhs`, `Γ₀.lam rhs`. The two embedded terms that are not built, the functional `g` (`fix_functional`, `:2006-2025`) and the boolean function (`bitwise_function`, `:2027-2040`), are closed subterms of a definition value, so they have closed readings by inversion of that row's value reading at its application spine; these readings are the heads `g` and `fn` of the families. *Proof.* Structural, by the constructors of `ExprDenotes` (E/Syntax:613-668) on the cells each builder appends.
+
+**V6 (`closedCheck_of_holds`).** With V2 to V5: a returned `holds` on the builders of a schema gives `ClosedCheck L°.E Γ₀ T lhs rhs` at the theory's builders. *Proof.* V4 gives the judgments at some readings; V5 gives the canonical readings; the alternate-reading agreement of V4 moves the type judgment, and `Defeq.defeqDF` with transitivity the conversion, to the canonical ones. The readings of `l` and `r` agree with the canonical ones up to conversion by `exprDenotes_unique_defeq_gen` (`layered/Layered/Nbe/Sound/SpinesAndCheckRules.lean:241`).
+
+## 3. The verifier's world over a consumer's environment
+
+Fix a consumer: `h`, `W : TWorld`, `hE`, the static world `Wp := staticWorld t ev ctx kn` and the hypotheses of `NativeChecks` (SR). Fix an origin `(t°, ev°, ctx°)` of a receipt and the verifier's engine `en°` at it. `L°` is the logical world with the consumer's environment, coordinates and decorations, the verifier's node and level cells, parameters `[]`, and the table `B°`:
+
+```lean
+/-- The consumer's table restricted to what the origin holds safely. -/
+def restrictTable (B : BindingTable E pre) (safeAt : U32 → Prop) [DecidablePred safeAt]
+    (kept : Lean.Name → Prop) [DecidablePred kept] : BindingTable E pre :=
+  { B with
+    resolve := fun n => if safeAt n then B.resolve n else none
+    support := fun sp => if kept sp then B.support sp else none }
+```
+
+with `safeAt n` "the origin holds a safe row at `n`" and `kept sp` "`sp` is one of the fourteen known spellings and its consumer slot has a safe origin row". `denoteCoord` reads only the environment and the decorations (E/Syntax:487-516), so it agrees in `B` and `B°`.
+
+**V7 (`verifier_world_agrees`).** `WorldAgreesC (natFree (engineWorld en°)) g° K° L°`, for `g°` the consumer's observer restricted like `support` and `K°` the constants of the schema inputs. *Proof.* Field by field, as SR sets out in "Verifier inputs from milestone 4" (the paragraphs from "Let `B` be the consumer's checker table" to the display-name argument): `declSound` and `resolveSafe` from the retained safe rows with rooted tree equality; `resolvesSafeFoot` by induction on the origin footprint; `spellingsAgree` from the filtered support; `knownMatch` and the restricted `Derives.mono_world` for the positive slots and `nat_succ`; the three `Nat` clauses of `reservedBuiltins` from the physical corollary of a positive receipt, taken from the consumer's reserved clause as a separate hypothesis and not from an agreement under construction; the `Bool` clause vacuous; `propProjMotiveOK` from `CutSem`; `nativeSound` by elimination of the false authorization. That text is the proof; this plan adds only the definition of `B°` above and the statement.
+
+## 4. Receipts
+
+**V8 (`verify_calls`).** If `native.verify t ev ctx vs n = ok (true, t', vs')` then (`native.rs:165-207`): the spelling of `n` is an operation `op`; `n` has a safe, non-partial definition row without universe parameters; `Closure.of t ev n` returned a closure; for each dependency of `op` in order the closure names it and `native.authorized` on it returned `true` at the terms and map of that iteration; `Known.new ev ctx` resolves `nat`, `nat_zero`, `nat_succ`; the checkpoint, the engine of V1, and `Verifier.op op n ev closure = ok (some (), v)` returned; `t'` is the rewind of the engine's terms to the checkpoint and `vs'` the map after the loop. *Proof.* Unfolding, as `verifier_receipts` does.
+
+**V9 (`op_schemas`).** A returned `Verifier.op … = ok (some (), v)` gives, for the family of `op`, a returned `holds` for each of its schemas at the builders over the constants `Closure.get` returned, in the order of `native.rs:560-579` and the functions it calls; each `c.get(…)?`, `bool_type()?`, `bool_lit(…)?` returned `some`. *Proof.* Unfolding, one lemma per family function; a `while` over two or four literal cases is unrolled.
+
+**V10 (`receipt`).** Under the hypotheses of `NativeChecks`, for every `n` with `NativeMatch t ev ctx n` and every `op`, `occ`, `rc` with `Wp.natOp n = some op`, `B.resolve n = some occ`, `B.coord occ = some rc`: `OpReceipt Wp W.E B op rc`. *Proof.* Induction on `NativeMatch`, with the statement generalized over the consumer and the transport relation of SR between an origin and a consumer (rows kept with their safety class, cells extended, positive known slots kept). At `grow` and `shrink` the relation composes and the induction hypothesis applies. At `run`, V8 and V9 give the returned schemas; V7 and V6 turn each into `ClosedCheck W.E …`, and S3 of the host theory into the family's field. The dependencies' premises of `Verified` are the induction hypotheses at the dependency names: a dependency that returned `true` has a positive entry or a nested run, so `authorized_verdicts` gives its `NativeMatch`, and it resolves in the consumer because it is reached from the safely resolved operation through definition bodies (the footprint argument of V7). `P` is the Peano system of the three known heads with `lit_ty` from the consumer's reserved `Nat` clause, whose antecedent holds because the receipt forces a safe resolved `Nat` (SR, the physical corollary); `Bl` is `some` exactly when `boolean ev known` is (`native.rs:210-223`), with the two literal heads; the `litC` equations and the two reserved-boolean clauses are `spellingsAgree` and the reserved clauses of the consumer at those slots. The head of `n` is `denoteCoord W.E B rc []`.
+
+**`NativeChecks`.** From V10 and F of the host theory, after unfolding `Wp.authorized n` to `NativeMatch t ev ctx n` (`LC/EngineWorld.lean:64-65`).
+
+## 5. The structural frame
+
+**V11 (`verifierFrame`).** `ExtractionAndHostPremises b → VerifierFrame`, with `VerifierFrame` as in SR. *Proof.* The returning induction of `authorized_verdicts` over `authorized`, `verify` and the dependency loop, with the conclusion of `VerifierFrame` as the invariant. A hit returns the input terms. Each early exit of `verify` returns its current terms, which by the loop invariant have the entry's value lists. At the main path: `terms_checkpoint_spec` identifies the mark with the two arena lengths at that point; `core.mem.take` leaves the default store behind and moves the terms into the engine (`coreStdLaws`); the engine's own calls keep the term store (`EnginePost.sameT`) and the builders only append, so the three value lists of the engine's final terms have the checkpointed ones as prefixes; `into_parts` returns those terms; `terms_rewind_restores` at the checkpointed terms gives `StoreOK`, `LevelArenaWF`, `InstOK` and equality of the node, meta and level value lists; `terms_rewind_private_at_base`, or its plain form for a non-private store, gives `SameFork`. The premise `ArcGetMutLaw` of the two rewind lemmas is `arcCowLaw`. The nested authorizations of the loop compose because equality of value lists and `SameFork` are transitive.
+
+## 6. The two transcripts
+
+`M1Witnesses b` asks for two pinned, live prefixes of seven calls (E/Statement.lean, `GoodTranscript`, `BadTranscript`). With the graph of the host interface each is a statement `∃ σ, ExecTo b p σ` and its proof exhibits the runtime log: the recorded `declaring` reply at `install` with uncancelled limits and no recursion bound, one successful `run` and its matching `wait` with the closure's own segment, and at each pass of `checkLoopCore` a `PassTokenAt` with the constant-false stream. The five builder calls consume no reply and are the generated equations at the concrete arguments. This section is completed against the definition of `CoreGraph`, which the host interface owes; its content is fixed by the two definitions and by the existing concrete derivations in `LC/ConcreteWitnesses.lean`, which are to be re-established at the stamped image.
+
+## 7. Risk
+
+V1 depends on what `WorldMatches` and `Inv` say about `authorized`, the budget and the `native` mode; I state the expected reading and mark it to be checked first, since V3 rests on it. V7 is the largest proof and is carried by signed prose; its restricted `Derives.mono_world` is new. V9 is long and mechanical. The transcripts wait for one definition of the interface.
