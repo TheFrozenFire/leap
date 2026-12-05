@@ -200,7 +200,7 @@ theorem ledgerTie_push {C : CaptureData Nat} {s t : ModuleCut Nat} (tie : Ledger
       AxiomReadsPlaced C id Reloc.id ⟨r.occ, s, r.row, axiomSite x⟩ ⟨r.occ, t, r.row, axiomSite x⟩ := by
     intro r _ _ _
     refine ⟨rfl, by simp, (rowPlaced_id _ r.row).trees _ (List.mem_cons_self ..), ?_⟩
-    show RefsPlacedAt id Reloc.id (capAt id C s r.occ (axiomSite x)) (capAt id C t r.occ (axiomSite x)) _ _
+    change RefsPlacedAt id Reloc.id (capAt id C s r.occ (axiomSite x)) (capAt id C t r.occ (axiomSite x)) _ _
     rw [capAt_ext id C hr]
     exact ⟨fun _ h => h, fun _ h => h⟩
   refine ⟨fun a ha => ?_, fun b hb => ?_⟩
