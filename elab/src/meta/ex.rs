@@ -114,6 +114,9 @@ fn take_parts() -> Option<RuntimeParts> {
 /// module's.
 static SWALLOWED: AtomicU64 = AtomicU64::new(0);
 
+/// The runtime exceptions deferred since [`take_deferred`].
+static DEFERRED: AtomicU64 = AtomicU64::new(0);
+
 impl Runtime {
     /// The exception of a limit, with its message.
     pub fn limit(limit: RuntimeLimit, msg: impl Into<ErrMsg>) -> Self {
@@ -156,9 +159,11 @@ impl Runtime {
             RuntimeParts::Interrupt(ex) => Caught::Internal(ex),
         }
     }
-    /// Consumed by a step that cannot fail (binding a local), which leaves it to the next limit check as the engine
-    /// leaves a spent budget (`hb.timeout`): raised there, not a swallow.
-    pub fn defer(self) {
+    /// Consumed by a step that cannot fail, which leaves it to the next limit check as the engine leaves a spent
+    /// budget (`hb.timeout`): raised there, counted apart from swallows ([`take_deferred`]). Its one use is
+    /// `Meta::local_instance_class`, under the infallible `push_local`.
+    pub(crate) fn defer(self) {
+        DEFERRED.fetch_add(1, Ordering::Relaxed);
         let parts = self.disarm();
         PENDING.with(|p| {
             let mut p = p.borrow_mut();
@@ -234,10 +239,9 @@ impl Drop for Runtime {
             }
         });
         HAS_PENDING.with(|h| h.set(true));
-        // `LEAP_ALLOW_RUNTIME_SWALLOW` lets a run go on to collect the swallowing sites, until none is left and the
-        // assertion becomes an error in tests.
-        debug_assert!(std::thread::panicking() || std::env::var_os("LEAP_ALLOW_RUNTIME_SWALLOW").is_some(),
-            "a runtime exception was dropped without being propagated or consumed");
+        if cfg!(any(test, debug_assertions)) && !std::thread::panicking() {
+            panic!("a runtime exception was dropped without being propagated or consumed");
+        }
     }
 }
 
@@ -268,6 +272,11 @@ pub fn raise_pending<T>(r: R<T>) -> R<T> {
         Err(ex) if ex.is_runtime() => Err(ex),
         _ => Err(Runtime { parts: Some(parts) }.raise()),
     }
+}
+
+/// The runtime exceptions deferred ([`Runtime::defer`]) since the last call.
+pub fn take_deferred() -> u64 {
+    DEFERRED.swap(0, Ordering::Relaxed)
 }
 
 /// The runtime exceptions swallowed since the last call.
@@ -461,22 +470,32 @@ mod tests {
         assert!(!has_pending() && other.0.is_some());
     }
 
-    // A swallow fails the debug assertion it exists for.
-    #[cfg(not(debug_assertions))]
     #[test]
-    fn a_swallowed_runtime_exception_is_counted_and_raised_again() {
+    fn a_swallowed_runtime_exception_fails_a_test_and_is_raised_again() {
         take_swallowed();
-        drop(limit().raise());
+        assert!(std::panic::catch_unwind(|| drop(limit().raise())).is_err());
         assert_eq!(take_swallowed(), 1);
         assert!(has_pending());
         let raised = raise_pending(Ok(()));
         assert!(!has_pending());
         assert_eq!(raised.unwrap_err().runtime_kind(), Some(RuntimeLimit::Heartbeats));
         // A runtime exception the region ends with already stands for the one swallowed.
-        drop(Runtime::limit(RuntimeLimit::RecDepth, "deep"));
+        assert!(std::panic::catch_unwind(|| drop(Runtime::limit(RuntimeLimit::RecDepth, "deep"))).is_err());
         let ended = raise_pending::<()>(Err(limit().raise())).unwrap_err();
         assert!(!has_pending());
         assert_eq!(ended.into_caught().unwrap_err().catch_runtime().unwrap().kind(), RuntimeLimit::Heartbeats);
         take_swallowed();
+    }
+
+    #[test]
+    fn a_deferred_runtime_exception_is_raised_at_the_next_check_and_not_a_swallow() {
+        take_swallowed();
+        take_deferred();
+        limit().defer();
+        assert_eq!((take_swallowed(), take_deferred()), (0, 1));
+        let raised = take_pending().expect("the deferred exception").raise();
+        assert_eq!(raised.runtime_kind(), Some(RuntimeLimit::Heartbeats));
+        assert!(!has_pending());
+        raised.into_caught().unwrap_err().catch_runtime().unwrap();
     }
 }

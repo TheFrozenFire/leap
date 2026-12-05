@@ -42,6 +42,8 @@ def core(out, failures):
                 failures.append(('core', r['module'], 'incompatible: ' + first_line(r.get('firstDifference'))))
             elif r.get('irCompatible') is False and r['module'] not in ir_deviations:
                 failures.append(('core', r['module'], 'IR differs: ' + first_line(str(r.get('irDifference')))))
+            if r.get('runtimeSwallowed'):
+                failures.append(('core', r['module'], f"{r['runtimeSwallowed']} runtime exception(s) swallowed (runtimeSwallowed)"))
 
 
 def cold(out, name, failures):

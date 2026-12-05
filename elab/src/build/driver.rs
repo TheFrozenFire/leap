@@ -952,6 +952,8 @@ fn build_with(
         line["onStandIns"] = json!(upstream);
         // Runtime exceptions (resource limits, interrupts) native code dropped instead of propagating them.
         line["runtimeSwallowed"] = json!(crate::meta::take_swallowed());
+        // Runtime exceptions a step that cannot fail left to the next limit check (`Runtime::defer`).
+        line["runtimeDeferred"] = json!(crate::meta::take_deferred());
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
             "total": crate::instr::count_with_workers() - module_start});
         line["instructionParts"] = InstructionParts::now().since(&parts_start);
