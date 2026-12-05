@@ -95,6 +95,19 @@ def QuotCapturesMatch (C : CaptureData H) (rs : List (PlacedRow H)) : Prop :=
 
 inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
   | fresh (epoch : Nat) : CutWF index C (.fresh epoch)
+  /-- A file base: its rows sit at the acquisition's placements in record order, under their
+  physical names. That they are the decoded records of the acquired bytes is the refinement's
+  equation where the cut is built. -/
+  | fileBase {epoch acquisition : Nat} {rs : List (PlacedRow H)} :
+      CutRowsWF index C (.fileBase epoch acquisition rs) →
+      (∀ j (hj : j < rs.length), rs[j].occ = ⟨epoch, acquisition, j⟩) →
+      (∀ r ∈ rs, C.key r.occ = .physical r.name) →
+      QuotCapturesMatch C rs →
+      CutWF index C (.fileBase epoch acquisition rs)
+  /-- A thaw: exactly the rows of its producer's well-formed cut, at the producer's placements. -/
+  | thawBase {epoch thaw freeze incarnation : Nat} {rs : List (PlacedRow H)} {w : ModuleCut H} :
+      CutWF index C w → w.rows index = rs →
+      CutWF index C (.thawBase epoch thaw freeze incarnation rs)
   | submitted {h : ModuleCut H} {q : RecordView H} :
       CutWF index C h →
       CutRowsWF index C (h.push (.submitted q)) →
