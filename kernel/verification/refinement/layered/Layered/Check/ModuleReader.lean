@@ -280,4 +280,229 @@ theorem read_arguments_fields {imports : Slice parse.artifact.InstalledRows}
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
 
+/-- A declaration operand resolves through its encoded table slot. The block
+guard constrains local operands, including the predecessor-only case. -/
+theorem block_decl_fields {block : parse.artifact.decls.BlockReader}
+    {ref : parse.artifact.wire.Row} {localBlock : Bool} {key : U32}
+    (call : block.decl ref localBlock = ok (.Ok key)) :
+    parse.artifact.arena.resolve ref block.rows block.imported .Declarations = ok (.Ok key) ∧
+    (ref.slot = parse.artifact.wire.SELF_SLOT → ∃ memberBlock,
+      block.directory.blocks.val[ref.index.val]? = some memberBlock ∧
+      memberBlock ≤ block.block.wrapping_sub (if localBlock then 0#u32 else 1#u32)) := by
+  unfold parse.artifact.decls.BlockReader.decl at call
+  obtain ⟨r, resolved, call⟩ := bind_eq_ok call
+  cases r with
+  | Err _ => cases Result.ok_injective call
+  | Ok found =>
+    by_cases self : ref.slot = parse.artifact.wire.SELF_SLOT
+    · simp only [self, ↓reduceIte, lift, bind_ok] at call
+      obtain ⟨memberBlock, indexed, call⟩ := bind_eq_ok call
+      split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+      · rename_i earlier
+        cases Result.ok_injective call
+        refine ⟨resolved, fun _ => ⟨memberBlock, ?_, ?_⟩⟩
+        · have slotIndex : (UScalar.cast .Usize ref.index).val = ref.index.val := by scalar_tac
+          simp only [alloc.vec.Vec.index, Slice.index_usize, Slice.getElem?_Usize_eq, slotIndex] at indexed
+          change block.directory.blocks.slice.val[ref.index.val]? = some memberBlock
+          cases h : block.directory.blocks.slice.val[ref.index.val]? with
+          | none => simp [h] at indexed
+          | some x => simpa [h] using indexed
+        · cases localBlock <;> simpa [core.convert.num.FromU32Bool.from] using le_of_not_gt earlier
+    · simp only [self, ↓reduceIte] at call
+      cases Result.ok_injective call
+      exact ⟨resolved, fun isLocal => (self isLocal).elim⟩
+
+/-- A payload term resolves at its own row reference. Its metadata check is
+made after the local dependency and literal guards have succeeded. -/
+theorem block_term_fields {block : parse.artifact.decls.BlockReader} {input : parse.Input}
+    {ref : parse.artifact.wire.Row} {localBlock : Bool} {key : U32}
+    (call : block.term input ref localBlock = ok (.Ok key)) :
+    parse.artifact.arena.resolve ref block.rows block.imported .Terms = ok (.Ok key) ∧
+    ∃ store metadata,
+      term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t = ok store ∧
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index store.meta (UScalar.cast .Usize key) =
+        ok metadata ∧ metadata.free = 0#u32 ∧ scope_backend.Meta.loose metadata = ok 0#u64 := by
+  unfold parse.artifact.decls.BlockReader.term at call
+  obtain ⟨r, resolved, call⟩ := bind_eq_ok call
+  cases r with
+  | Err _ => cases Result.ok_injective call
+  | Ok found =>
+    obtain ⟨allowed, guarded, call⟩ := bind_eq_ok call
+    have allowedOK : allowed = .inl () := by
+      cases allowed with
+      | inl ready => cases ready; rfl
+      | inr rejected =>
+        cases Result.ok_injective call
+        split at guarded
+        · simp only [lift, bind_ok] at guarded
+          obtain ⟨need, _, guarded⟩ := bind_eq_ok guarded
+          split at guarded
+          · obtain ⟨_, _, guarded⟩ := bind_eq_ok guarded
+            cases Result.ok_injective guarded
+          · obtain ⟨first, natGuard, guarded⟩ := bind_eq_ok guarded
+            cases first with
+            | inr rejected =>
+              cases Result.ok_injective guarded
+              split at natGuard
+              · obtain ⟨checked, _, natGuard⟩ := bind_eq_ok natGuard
+                cases checked <;> cases Result.ok_injective natGuard
+              · cases Result.ok_injective natGuard
+            | inl _ =>
+              dsimp! only at guarded
+              split at guarded
+              · obtain ⟨checked, _, guarded⟩ := bind_eq_ok guarded
+                cases checked <;> cases Result.ok_injective guarded
+              · cases Result.ok_injective guarded
+        · cases Result.ok_injective guarded
+    subst allowed
+    dsimp! only at call
+    simp only [lift, bind_ok] at call
+    obtain ⟨store, storeAt, call⟩ := bind_eq_ok call
+    obtain ⟨metadata, metaAt, call⟩ := bind_eq_ok call
+    split at call
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+    · rename_i bound
+      obtain ⟨loose, looseAt, call⟩ := bind_eq_ok call
+      split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+      · rename_i noLoose
+        cases Result.ok_injective call
+        have noFree : metadata.free = 0#u32 := by
+          exact of_not_not fun h => bound (bne_iff_ne.mpr h)
+        have looseZero : loose = 0#u64 := by
+          exact of_not_not fun h => noLoose (bne_iff_ne.mpr h)
+        exact ⟨resolved, store, metadata, storeAt, metaAt, noFree, looseZero ▸ looseAt⟩
+
+/-- A payload list reads either structural names or the declared owners of those slots. -/
+def PayloadNameAt (block : parse.artifact.decls.BlockReader) (declarations : Bool)
+    (ref : parse.artifact.wire.Row) (key : U32) : Prop :=
+  if declarations then block.decl ref true = ok (.Ok key)
+  else parse.artifact.arena.resolve ref block.rows block.imported .Names = ok (.Ok key)
+
+set_option maxHeartbeats 600000 in
+-- The extracted loop uses nested sums for rejected rows and recursive continuations.
+private theorem names_loop_fields (block : parse.artifact.decls.BlockReader)
+    (declarations : Bool) (count : Usize) :
+    ∀ reader names i output,
+      block.names_loop block.block reader declarations count names i = ok output →
+      match output with
+      | .inl (.Err _, _) => True
+      | .inl (.Ok _, _) => False
+      | .inr (final, tail) =>
+        ∃ operands : List (parse.artifact.wire.Row × U32),
+          operands.length = count.val - i.val ∧
+          reads (readMany operands.length readRow) (remainingBytes reader)
+            (operands.map (wireRow ∘ Prod.fst)) (remainingBytes tail) ∧
+          (∀ op ∈ operands, PayloadNameAt block declarations op.1 op.2) ∧
+          final.val = names.val ++ operands.map Prod.snd := by
+  intro reader names i output
+  generalize measured : count.val - i.val = remaining
+  induction remaining using Nat.strong_induction_on generalizing reader names i output with
+  | h remaining ih =>
+    intro call
+    rw [parse.artifact.decls.BlockReader.names_loop] at call
+    split at call
+    · rename_i more
+      obtain ⟨⟨field, tail⟩, readRowAt, call⟩ := bind_eq_ok call
+      cases field with
+      | Err _ =>
+        dsimp! only at call
+        simp only [bind_ok] at call
+        cases Result.ok_injective call
+        trivial
+      | Ok ref =>
+        dsimp! only at call
+        have resolved : ∃ read,
+            (if declarations then block.decl ref true
+              else parse.artifact.arena.resolve ref block.rows block.imported .Names) = ok read ∧
+            (match read with
+             | .Ok n => ∃ moreNames, names.push n = ok moreNames ∧
+                block.names_loop block.block tail declarations count moreNames (i.wrapping_add 1#usize) = ok output
+             | .Err e => output = .inl (.Err e, tail)) := by
+          cases declarations <;> simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok,
+            Aeneas.Std.bind_assoc] at call
+          all_goals
+            obtain ⟨read, readAt, call⟩ := bind_eq_ok call
+            cases read with
+            | Err e =>
+              dsimp! only at call
+              simp only [bind_ok] at call
+              exact ⟨.Err e, readAt, (Result.ok_injective call).symm⟩
+            | Ok key =>
+              dsimp! only at call
+              simp only [bind_ok, Aeneas.Std.bind_assoc] at call
+              obtain ⟨nextNames, push, call⟩ := bind_eq_ok call
+              exact ⟨.Ok key, readAt, nextNames, push, call⟩
+        obtain ⟨result, read, next⟩ := resolved
+        cases result with
+        | Err e =>
+          subst output
+          trivial
+        | Ok key =>
+          obtain ⟨nextNames, push, run⟩ := next
+          have within : i.val < count.val := more
+          have advance : (i.wrapping_add 1#usize).val = i.val + 1 := by
+            rw [Usize.wrapping_add_val_eq]
+            change (i.val + 1) % UScalar.size .Usize = _
+            exact Nat.mod_eq_of_lt (by have := count.hSize; omega)
+          have shorter : count.val - (i.wrapping_add 1#usize).val < remaining := by omega
+          have rest := ih _ shorter tail nextNames _ output rfl run
+          cases output with
+          | inl bad => rcases bad with ⟨bad, _⟩; cases bad <;> exact rest
+          | inr out =>
+            rcases out with ⟨final, endReader⟩
+            obtain ⟨suffix, len, bytes, readsAt, namesAt⟩ := rest
+            have headBytes := readRow_of_raw (reader_row_fields readRowAt)
+            have readHere : PayloadNameAt block declarations ref key := by
+              cases declarations <;> exact read
+            refine ⟨(ref, key) :: suffix, ?_, ?_, ?_, ?_⟩
+            · simp only [List.length_cons, len]
+              omega
+            · simp only [reads] at bytes ⊢
+              simp only [List.length_cons, readMany, Bind.bind, StateT.bind, List.map_cons,
+                Function.comp_apply, headBytes, bytes, Option.bind_some, Pure.pure, StateT.pure]
+            · intro op member
+              rcases List.mem_cons.mp member with rfl | earlier
+              · exact readHere
+              · exact readsAt op earlier
+            · rw [namesAt, vec_push_val push, List.map_cons, List.append_assoc, List.singleton_append]
+    · rename_i done
+      cases Result.ok_injective call
+      have past : count.val ≤ i.val := le_of_not_gt done
+      exact ⟨[], (Nat.sub_eq_zero_of_le past).symm.trans measured, rfl, by simp, by simp⟩
+
+/-- The declaration reader consumes a counted list and obtains each handle
+from the row reference at that position, in order. -/
+theorem read_payload_names {block : parse.artifact.decls.BlockReader} {declarations : Bool}
+    {reader tail : parse.artifact.wire.Reader} {names : alloc.vec.Vec U32}
+    (call : block.names reader declarations = ok (.Ok names, tail)) :
+    ∃ operands : List (parse.artifact.wire.Row × U32),
+      reads (readVec 8 readRow) (remainingBytes reader) (operands.map (wireRow ∘ Prod.fst)) (remainingBytes tail) ∧
+      (∀ op ∈ operands, PayloadNameAt block declarations op.1 op.2) ∧ names.val = operands.map Prod.snd := by
+  unfold parse.artifact.decls.BlockReader.names at call
+  obtain ⟨⟨status, middle⟩, counted, call⟩ := bind_eq_ok call
+  cases status with
+  | Err _ => cases Result.ok_injective call
+  | Ok count =>
+    obtain ⟨returned, run, call⟩ := bind_eq_ok call
+    have fields := names_loop_fields block declarations count _ _ _ _ run
+    cases returned with
+    | inl bad =>
+      cases Result.ok_injective call
+      exact fields.elim
+    | inr values =>
+      rcases values with ⟨names', rest⟩
+      cases Result.ok_injective call
+      obtain ⟨operands, len, read, atRow, handles⟩ := fields
+      have countRead := reader_count_fields (by scalar_tac : 0 < (8#usize).val) counted
+      change readCount 8 (remainingBytes reader) = some (count.val, remainingBytes middle) at countRead
+      simp only [show (0#usize).val = 0 from rfl, Nat.sub_zero, alloc.vec.Vec.new,
+        alloc.vec.Vec.from_val, List.nil_append] at len handles
+      refine ⟨operands, ?_, atRow, handles⟩
+      simpa only [reads, readVec, Bind.bind, StateT.bind, countRead, Option.bind_some, ← len] using read
+
 end Layered.Check.ModuleCodec
