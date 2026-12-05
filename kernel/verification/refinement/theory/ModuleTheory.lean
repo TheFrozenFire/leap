@@ -1,6 +1,7 @@
 module
 
 public import ModuleTheory.BlockReads
+public import ModuleTheory.BlockTransport
 public import ModuleTheory.Capture
 public import ModuleTheory.Catalogue
 public import ModuleTheory.Chain
