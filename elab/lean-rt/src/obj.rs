@@ -1493,6 +1493,10 @@ impl<T> Obj<T> {
     pub unsafe fn cast<U>(self) -> Obj<U> {
         Obj(self.into_raw(), std::marker::PhantomData)
     }
+    /// [`mark_persistent`] this value and everything it reaches.
+    pub fn mark_persistent(&self) {
+        mark_persistent(self.0)
+    }
 }
 
 impl<T> Drop for Obj<T> {
@@ -1806,6 +1810,16 @@ impl<'a> Ref<'a> {
         let Some((objs, bytes)) = self.ctor_layout() else { misuse("reading a constructor's scalars", self.0) };
         // SAFETY: the constructor's bytes past its header and object fields.
         unsafe { std::slice::from_raw_parts(ctor_scalar(self.0, objs, 0) as *const u8, bytes - 8 - 8 * objs) }
+    }
+    /// A scalar array's element size and its elements' bytes.
+    #[track_caller]
+    pub fn scalar_array(self) -> (usize, &'a [u8]) {
+        if self.object_kind() != ObjKind::ScalarArray { misuse("reading a scalar array", self.0); }
+        // SAFETY: a scalar array's elements, its size of them, each of its element size.
+        unsafe {
+            let elem = sarray_elem(self.0);
+            (elem, std::slice::from_raw_parts(sarray_data(self.0) as *const u8, array_size(self.0) * elem))
+        }
     }
     /// The object fields and byte size of a constructor; none for another value.
     #[inline(always)]
