@@ -22,38 +22,43 @@ def ValAt (G : Ghost) (Δ : Ctx) (R : Rd) (d : U32) (v : nbe.V) : Prop :=
 def EnvAt (G : Ghost) (Δ : Ctx) (R : Rd) (d : U32) (env : nbe.EnvId) : Prop :=
   ∃ σ, EnvRep R env σ ∧ σ.Below d.val ∧ (G.handles.env env).Allows Δ
 
-/-- The payload of a diagnostic expression. -/
-def ExprAt (G : Ghost) (Δ : Ctx) (R : Rd) (d : U32) : nbe.diagnostic.DiagnosticExpr → Prop
+/-- The payload of a diagnostic expression. A source term is a node of the terms, whose arena has `N` cells. -/
+def ExprAt (G : Ghost) (Δ : Ctx) (R : Rd) (N : Nat) (d : U32) : nbe.diagnostic.DiagnosticExpr → Prop
   | .Value v => ValAt G Δ R d v
-  | .Source env _ => EnvAt G Δ R d env
+  | .Source env e => EnvAt G Δ R d env ∧ e.val < N
   | .Application f a => ValAt G Δ R d f ∧ ValAt G Δ R d a
   | .Projection v _ _ => ValAt G Δ R d v
 
 /-- The payload of a recorded type: a value, or a source term in an environment. -/
-def TyAt (G : Ghost) (Δ : Ctx) (R : Rd) (d : U32) : nbe.Ty → Prop
+def TyAt (G : Ghost) (Δ : Ctx) (R : Rd) (N : Nat) (d : U32) : nbe.Ty → Prop
   | .Value v => ValAt G Δ R d v
-  | .Term env _ => EnvAt G Δ R d env
+  | .Term env e => EnvAt G Δ R d env ∧ e.val < N
 
-/-- The payload of a diagnostic kind. -/
-def KindAt (G : Ghost) (Δ : Ctx) (R : Rd) (d : U32) : nbe.diagnostic.DiagnosticKind → Prop
-  | .Mismatch m => ValAt G Δ R d m.dom ∧ ValAt G Δ R d m.at ∧ TyAt G Δ R d m.fn_type ∧ EnvAt G Δ R d m.env
-  | .FunExpected x _ => ExprAt G Δ R d x
-  | .TypeExpected x => ExprAt G Δ R d x
-  | .InvalidProj x _ => ExprAt G Δ R d x
+/-- The payload of a diagnostic kind. A mismatch also records the application term it walks. -/
+def KindAt (G : Ghost) (Δ : Ctx) (R : Rd) (N : Nat) (d : U32) : nbe.diagnostic.DiagnosticKind → Prop
+  | .Mismatch m => ValAt G Δ R d m.dom ∧ ValAt G Δ R d m.at ∧ TyAt G Δ R N d m.fn_type ∧ EnvAt G Δ R d m.env ∧
+      m.e.val < N
+  | .FunExpected x _ => ExprAt G Δ R N d x
+  | .TypeExpected x => ExprAt G Δ R N d x
+  | .InvalidProj x _ => ExprAt G Δ R N d x
   | .ExprTypeMismatch a b => ValAt G Δ R d a ∧ ValAt G Δ R d b
   | .LetTypeMismatch _ a b => ValAt G Δ R d a ∧ ValAt G Δ R d b
-  | .AppTypeMismatch x ty v => ExprAt G Δ R d x ∧ TyAt G Δ R d ty ∧ ValAt G Δ R d v
+  | .AppTypeMismatch x ty v => ExprAt G Δ R N d x ∧ TyAt G Δ R N d ty ∧ ValAt G Δ R d v
 
-/-- Every value and environment a failure records reads at the depth recorded with it. -/
-def FailureOK (G : Ghost) (Δ : Ctx) (R : Rd) : nbe.Failure → Prop
+/-- Every value, environment and source term a failure records reads at the depth recorded with it. -/
+def FailureOK (G : Ghost) (Δ : Ctx) (R : Rd) (N : Nat) : nbe.Failure → Prop
   | .Error _ => True
-  | .Diagnostic p => KindAt G Δ R p.state.d p.kind ∧ ∀ b ∈ p.binders.val, ValAt G Δ R b.1.d b.2.1
+  | .Diagnostic p => KindAt G Δ R N p.state.d p.kind ∧ ∀ b ∈ p.binders.val, ValAt G Δ R b.1.d b.2.1
+
+/-- `FailureOK` against an engine: its store, ghost and terms. -/
+abbrev FailureAt (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (f : nbe.Failure) : Prop :=
+  FailureOK G Δ (EngineRd en) (Leap.EndStatement.arenaLen en.t.scope.nodes) f
 
 /-! ### Engine growth keeps the payload -/
 
 section Mono
 
-variable {G G' : Ghost} {Δ : Ctx} {R R' : Rd} {d : U32}
+variable {G G' : Ghost} {Δ : Ctx} {R R' : Rd} {N N' : Nat} {d : U32}
 
 theorem ValAt.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) {v : nbe.V} :
     ValAt G Δ R d v → ValAt G' Δ R' d v := fun ⟨a, hr, hb, ho⟩ =>
@@ -63,38 +68,44 @@ theorem EnvAt.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) {env : nb
     EnvAt G Δ R d env → EnvAt G' Δ R' d env := fun ⟨σ, hr, hb, ho⟩ =>
   ⟨σ, hr.mono hx, hb, by rw [hg.envOrigin hr]; exact ho⟩
 
-theorem ExprAt.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) :
-    ∀ {x : nbe.diagnostic.DiagnosticExpr}, ExprAt G Δ R d x → ExprAt G' Δ R' d x
+theorem ExprAt.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) (hn : ∀ e : U32, e.val < N → e.val < N') :
+    ∀ {x : nbe.diagnostic.DiagnosticExpr}, ExprAt G Δ R N d x → ExprAt G' Δ R' N' d x
   | .Value _, h => ValAt.mono hx hg h
-  | .Source _ _, h => EnvAt.mono hx hg h
+  | .Source _ _, h => ⟨EnvAt.mono hx hg h.1, hn _ h.2⟩
   | .Application _ _, h => ⟨ValAt.mono hx hg h.1, ValAt.mono hx hg h.2⟩
   | .Projection _ _ _, h => ValAt.mono hx hg h
 
-theorem TyAt.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) :
-    ∀ {ty : nbe.Ty}, TyAt G Δ R d ty → TyAt G' Δ R' d ty
+theorem TyAt.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) (hn : ∀ e : U32, e.val < N → e.val < N') :
+    ∀ {ty : nbe.Ty}, TyAt G Δ R N d ty → TyAt G' Δ R' N' d ty
   | .Value _, h => ValAt.mono hx hg h
-  | .Term _ _, h => EnvAt.mono hx hg h
+  | .Term _ _, h => ⟨EnvAt.mono hx hg h.1, hn _ h.2⟩
 
-theorem KindAt.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) :
-    ∀ {k : nbe.diagnostic.DiagnosticKind}, KindAt G Δ R d k → KindAt G' Δ R' d k
-  | .Mismatch _, h => ⟨ValAt.mono hx hg h.1, ValAt.mono hx hg h.2.1, TyAt.mono hx hg h.2.2.1,
-      EnvAt.mono hx hg h.2.2.2⟩
-  | .FunExpected _ _, h => ExprAt.mono hx hg h
-  | .TypeExpected _, h => ExprAt.mono hx hg h
-  | .InvalidProj _ _, h => ExprAt.mono hx hg h
+theorem KindAt.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) (hn : ∀ e : U32, e.val < N → e.val < N') :
+    ∀ {k : nbe.diagnostic.DiagnosticKind}, KindAt G Δ R N d k → KindAt G' Δ R' N' d k
+  | .Mismatch _, h => ⟨ValAt.mono hx hg h.1, ValAt.mono hx hg h.2.1, TyAt.mono hx hg hn h.2.2.1,
+      EnvAt.mono hx hg h.2.2.2.1, hn _ h.2.2.2.2⟩
+  | .FunExpected _ _, h => ExprAt.mono hx hg hn h
+  | .TypeExpected _, h => ExprAt.mono hx hg hn h
+  | .InvalidProj _ _, h => ExprAt.mono hx hg hn h
   | .ExprTypeMismatch _ _, h => ⟨ValAt.mono hx hg h.1, ValAt.mono hx hg h.2⟩
   | .LetTypeMismatch _ _ _, h => ⟨ValAt.mono hx hg h.1, ValAt.mono hx hg h.2⟩
-  | .AppTypeMismatch _ _ _, h => ⟨ExprAt.mono hx hg h.1, TyAt.mono hx hg h.2.1, ValAt.mono hx hg h.2.2⟩
+  | .AppTypeMismatch _ _ _, h => ⟨ExprAt.mono hx hg hn h.1, TyAt.mono hx hg hn h.2.1, ValAt.mono hx hg h.2.2⟩
 
-theorem FailureOK.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R) :
-    ∀ {f : nbe.Failure}, FailureOK G Δ R f → FailureOK G' Δ R' f
+theorem FailureOK.mono (hx : StoreExtends R R') (hg : GhostExtends G G' R)
+    (hn : ∀ e : U32, e.val < N → e.val < N') :
+    ∀ {f : nbe.Failure}, FailureOK G Δ R N f → FailureOK G' Δ R' N' f
   | .Error _, _ => trivial
-  | .Diagnostic _, h => ⟨KindAt.mono hx hg h.1, fun b hb => ValAt.mono hx hg (h.2 b hb)⟩
+  | .Diagnostic _, h => ⟨KindAt.mono hx hg hn h.1, fun b hb => ValAt.mono hx hg (h.2 b hb)⟩
 
 /-- An engine post-state keeps the payload of every failure raised before it. -/
-theorem FailureOK.post {W : World} {en en' : nbe.Engine} {f : nbe.Failure} (hp : EnginePost W G Δ en en' G')
-    (h : FailureOK G Δ (EngineRd en) f) : FailureOK G' Δ (EngineRd en') f :=
-  FailureOK.mono hp.ext hp.ghost h
+theorem FailureAt.post {W : World} {en en' : nbe.Engine} {f : nbe.Failure} (hp : EnginePost W G Δ en en' G')
+    (h : FailureAt G Δ en f) : FailureAt G' Δ en' f :=
+  FailureOK.mono (N' := Leap.EndStatement.arenaLen en'.t.scope.nodes) hp.ext hp.ghost (fun _ he => by rw [hp.sameT]; exact he) h
+
+/-- A quoting step keeps the payload of every failure raised before it. -/
+theorem FailureAt.quote {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {f : nbe.Failure}
+    (hp : QuotePost rows G Δ en en' G') (ho : OuterOK rows en) (h : FailureAt G Δ en f) : FailureAt G' Δ en' f :=
+  FailureOK.mono (N' := Leap.EndStatement.arenaLen en'.t.scope.nodes) hp.ext hp.ghost (fun _ he => hp.lt ho he) h
 
 end Mono
 
@@ -102,8 +113,8 @@ end Mono
 
 /-- A diagnostic raised over a payload that reads at the engine's depth records its payload. -/
 theorem diagnostic_failureOK {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {kind : nbe.diagnostic.DiagnosticKind}
-    {f : nbe.Failure} (hk : KindAt G Δ (EngineRd en) en.d kind)
-    (h : nbe.diagnostic.Engine.diagnostic en kind = Result.ok f) : FailureOK G Δ (EngineRd en) f := by
+    {f : nbe.Failure} (hk : KindAt G Δ (EngineRd en) (Leap.EndStatement.arenaLen en.t.scope.nodes) en.d kind)
+    (h : nbe.diagnostic.Engine.diagnostic en kind = Result.ok f) : FailureAt G Δ en f := by
   unfold nbe.diagnostic.Engine.diagnostic nbe.diagnostic.Engine.diagnostic_state at h
   simp only [bind_ok] at h
   cases Result.ok_injective h
@@ -111,8 +122,8 @@ theorem diagnostic_failureOK {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {kind : nb
 
 /-- Leaving a binder records its state and domain on a pending diagnostic. -/
 theorem binder_failure_failureOK {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f f' : nbe.Failure} {dom : nbe.V}
-    (hf : FailureOK G Δ (EngineRd en) f) (hdom : ValAt G Δ (EngineRd en) en.d dom)
-    (h : nbe.diagnostic.Engine.binder_failure en f dom = Result.ok f') : FailureOK G Δ (EngineRd en) f' := by
+    (hf : FailureAt G Δ en f) (hdom : ValAt G Δ (EngineRd en) en.d dom)
+    (h : nbe.diagnostic.Engine.binder_failure en f dom = Result.ok f') : FailureAt G Δ en f' := by
   unfold nbe.diagnostic.Engine.binder_failure at h
   cases f with
   | Error _ => cases Result.ok_injective h; trivial
@@ -124,12 +135,13 @@ theorem binder_failure_failureOK {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f f' 
     rw [vec_push_val hv] at hb
     rcases List.mem_append.mp hb with hb | hb
     · exact hf.2 b hb
-    · rw [List.mem_singleton.mp hb]
+    · obtain rfl := List.mem_singleton.mp hb
       exact hdom
 
 /-- Naming the binder of the last recorded domain keeps the payload. -/
-theorem source_binder_failureOK {G : Ghost} {Δ : Ctx} {R : Rd} {f f' : nbe.Failure} {binder : U32}
-    (hf : FailureOK G Δ R f) (h : nbe.diagnostic.source_binder f binder = Result.ok f') : FailureOK G Δ R f' := by
+theorem source_binder_failureOK {G : Ghost} {Δ : Ctx} {R : Rd} {N : Nat} {f f' : nbe.Failure} {binder : U32}
+    (hf : FailureOK G Δ R N f) (h : nbe.diagnostic.source_binder f binder = Result.ok f') :
+    FailureOK G Δ R N f' := by
   unfold nbe.diagnostic.source_binder at h
   cases f with
   | Error _ => cases Result.ok_injective h; trivial
@@ -210,12 +222,12 @@ structure ReadbackSpecs (rows : U32 → Option env.Decl) : Prop where
   quote : ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 nbe.Failure},
     Inv (engineWorld en) G Δ en → OuterOK rows en → ValAt G Δ (EngineRd en) en.d v →
     nbe.Engine.quote en v = Result.ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ ∀ f, r = .Err f → FailureOK G' Δ (EngineRd en') f
+    ∃ G', QuotePost rows G Δ en en' G' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f
   build : ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {kind : nbe.diagnostic.DiagnosticKind}
     {r : core.result.Result (error_ast.Error error.Diagnostic) nbe.Failure},
-    Inv (engineWorld en) G Δ en → OuterOK rows en → KindAt G Δ (EngineRd en) en.d kind →
+    Inv (engineWorld en) G Δ en → OuterOK rows en → KindAt G Δ (EngineRd en) (Leap.EndStatement.arenaLen en.t.scope.nodes) en.d kind →
     nbe.diagnostic.build_diagnostic en kind = Result.ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ ∀ f, r = .Err f → FailureOK G' Δ (EngineRd en') f
+    ∃ G', QuotePost rows G Δ en en' G' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f
 
 /-- The binder loop of `exception` (`diagnostic.rs:296-325`): at each recorded binder it restores the binder's
 state; while the message builds it quotes the domain there, and once a refusal has replaced the message it records
@@ -230,9 +242,9 @@ theorem exception_binders_frame {rows : U32 → Option env.Decl} (hs : ReadbackS
         Result.ok out →
       ∀ G0 G, QuotePost rows G0 Δ en (ctl (stateOf en) engine) G →
         (∀ b ∈ iter.val, ValAt G Δ (EngineRd engine) b.1.d b.2.1) →
-        (∀ f, result = .Err f → FailureOK G Δ (EngineRd engine) f) →
+        (∀ f, result = .Err f → FailureAt G Δ engine f) →
         ∃ G', QuotePost rows G0 Δ en (ctl (stateOf en) out.1) G' ∧
-          ∀ f, out.2 = .Err f → FailureOK G' Δ (EngineRd out.1) f := by
+          ∀ f, out.2 = .Err f → FailureAt G' Δ out.1 f := by
   partial_induct nbe.diagnostic.exception_loop0_loop0
   intro loop ih iter engine result out h G0 G hqp hbs hres
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
@@ -252,7 +264,7 @@ theorem exception_binders_frame {rows : U32 → Option env.Decl} (hs : ReadbackS
       exact this
     obtain ⟨⟨e3, iter2, result1⟩, hstep, hrec⟩ := bind_eq_ok h
     have key : ∃ G1, QuotePost rows G Δ (ctl st engine) e3 G1 ∧ iter2 = iter1 ∧
-        ∀ f, result1 = .Err f → FailureOK G1 Δ (EngineRd e3) f := by
+        ∀ f, result1 = .Err f → FailureAt G1 Δ e3 f := by
       cases result with
       | Ok error1 =>
         obtain ⟨⟨o1, back⟩, -, hstep⟩ := bind_eq_ok hstep
@@ -295,7 +307,7 @@ replacement refusal. The engine it returns extends the one it was given. -/
 theorem exception_frame {rows : U32 → Option env.Decl} (hs : ReadbackSpecs rows) {Δ : Ctx} :
     ∀ (e : nbe.Engine) (f : nbe.Failure) (e1 : env.Environment) (c : synthetic.Context) out,
       nbe.diagnostic.exception_loop0 e f e1 c = Result.ok out →
-      ∀ G, Inv (engineWorld e) G Δ e → OuterOK rows e → FailureOK G Δ (EngineRd e) f →
+      ∀ G, Inv (engineWorld e) G Δ e → OuterOK rows e → FailureAt G Δ e f →
         ∃ G', QuotePost rows G Δ e out.2 G' := by
   partial_induct nbe.diagnostic.exception_loop0
   intro loop ih e f e1 c out h G hinv ho hf
@@ -340,7 +352,7 @@ theorem exception_frame {rows : U32 → Option env.Decl} (hs : ReadbackSpecs row
 otherwise it reads the refusal back. Either way the engine it returns extends the one it was given. -/
 theorem verdict_frame {rows : U32 → Option env.Decl} (hs : ReadbackSpecs rows) {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {T : Type} {f : nbe.Failure} {r : core.result.Result T (error_ast.Error error.Diagnostic)}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hf : FailureOK G Δ (EngineRd en) f)
+    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hf : FailureAt G Δ en f)
     (h : nbe.diagnostic.verdict en (.Err f) = Result.ok (r, en')) : ∃ G', QuotePost rows G Δ en en' G' := by
   unfold nbe.diagnostic.verdict at h
   obtain ⟨o, ho', h⟩ := bind_eq_ok h
