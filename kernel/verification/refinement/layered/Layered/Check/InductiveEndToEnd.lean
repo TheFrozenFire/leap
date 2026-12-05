@@ -8,6 +8,7 @@ import Layered.Check.RecursorRowBind
 import Layered.Check.ShapeRead
 import Layered.Check.GenerateInnerOk
 import Layered.Check.MetaStore
+import Layered.Check.DeclareFrames
 
 /-!
 # End-to-End Non-Nested Inductive Soundness (`InductiveEndToEnd`)
@@ -1798,7 +1799,7 @@ end RecDeclCertsLemmas
 on the non-nested branch of `check_block_generated_ok`, the generation `generate_inner` runs at four captured
 stages, each at its selected store (`generate_inner_calls`), with every certificate `generate_inner_ok` and
 `recursor_declarations_ok` give, and the caller's tail `Tail` of the run's output, which the caller derives
-from the generation output's physical invariants and its dependency fields. -/
+from the generation output's physical invariants and its frame (`GenFrame`). -/
 theorem inductive_generate_inner_of_front
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input recorded input3 inp2 out4 : parse.Input}
@@ -1847,7 +1848,7 @@ theorem inductive_generate_inner_of_front
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
       (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) →
       (∀ d ∈ decls.val, RowOK out4.t out4.env d) →
-      DepFields out4 input3 →
+      GenFrame out4 input3 →
       (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) →
       (∀ d ∈ decls.val, d.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
         d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) ∧
@@ -1864,7 +1865,8 @@ theorem inductive_generate_inner_of_front
       (ck0 ck1 ck2 ck3 ck4 ck5 ck7 ck8 : check.Checker) (before2 before3 : parse.Input) (t7 : term.Terms)
       (e7 : env.Environment) (p1 : PackageCapture { inp2 with t }) (p2 : PackageCapture before2)
       (p3 : PackageCapture before3) (p4 : PackageCapture { p3.taken with t := t7, env := e7, checks := ck5.en.s })
-      (depCtx : synthetic.Context) (depInput declared checked : parse.Input) (without : alloc.vec.Vec env.Decl),
+      (depCtx : synthetic.Context) (depInput declared checked : parse.Input) (without : alloc.vec.Vec env.Decl)
+      (known : nbe.Known),
       names.val = inds.val.map (·.d.name) ∧
       term.Terms.param_levels inp2.t (alloc.vec.Vec.deref i0.d.params) = Result.ok (levels, t) ∧
       check.Checker.with_safety p1.taken.t p1.taken.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0 ∧
@@ -1900,6 +1902,9 @@ theorem inductive_generate_inner_of_front
       inductive.recursor_declarations ck7 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref shapes) (alloc.vec.Vec.deref recnames)
         (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) k elim = Result.ok (.Ok decls, ck8) ∧
       parse.views.Input.context { p4.taken with t := ck8.en.t, checks := ck8.en.s } = Result.ok (depCtx, depInput) ∧
+      synthetic.Context.impl.known depCtx = Result.ok known ∧
+      inductive.dependencies.check depInput known (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+        (alloc.vec.Vec.deref decls) = Result.ok (.Ok ()) ∧
       inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without ∧
       inductive.declare depInput (alloc.vec.Vec.deref without) = Result.ok (.Ok (), declared) ∧
       inductive.check_computation_rules declared (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), checked) ∧
