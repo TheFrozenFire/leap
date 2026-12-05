@@ -5,6 +5,7 @@ public import ModuleTheory.References
 public import ModuleTheory.Morphism
 public import ModuleTheory.ItemPlacement
 public import ModuleTheory.Coherence
+public import ModuleTheory.Ledger
 
 /-!
 # The coupling along a placed step (X1)
@@ -321,6 +322,135 @@ theorem propProj_placed (step : ExtAt m exts addeds Wt₁ extt m₁)
     rw [m₁.decor] at hd
     obtain ⟨ds, hds, rfl⟩ := Option.map_eq_some_iff.mp hd
     exact mapStable_map m₁.ρ m₁.env m₁.seed (srcP ηs ds hds)
+
+/-! ### The ledger along a placed step -/
+
+theorem const_cast {ζ : Sigs} {k : ConstKind} {n n' : Nat} (h : n = n') (η : Head ζ (.const k n)) :
+    RoleCoord.const k n η = RoleCoord.const k n' (h ▸ η) := by
+  subst h
+  rfl
+
+theorem constType_cast {ζ ζ' : Sigs} {E : Env ζ} {k : ConstKind} {n n' : Nat} (h : n = n')
+    (η : Head ζ (.const k n)) {B : Expr ζ' n 0} {p : ζ' ⟶ ζ}
+    (eq : (E.get η).constType = B.map p) : (E.get (h ▸ η)).constType = (arityExpr h B).map p := by
+  subst h
+  exact eq
+
+/-- The pub tables of two placed captures carry the bindings of a placed tree. -/
+theorem pubBindings_placed {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    {cs ct : Capture Nat} {a : Cells Nat} {ρ : Reloc} {root : Nat}
+    (refs : RefsPlacedAt φ ρ cs ct (TreeDeclOperand a root) (TreeSpelling a root)) :
+    TreeBindingsPlaced a ρ root (TWorld.pubAt Ws cs) (TWorld.pubAt Wt ct) m.ρ := by
+  refine ⟨m.seed, ?_, ?_, ?_⟩
+  · intro ι η d hd
+    change Wt.indDecor (m.ρ.apply η) = _
+    rw [m.decor η]
+    change Ws.indDecor η = some d at hd
+    rw [hd]
+    rfl
+  · intro i cell below hc n hn o rc hres hco
+    exact ⟨φ o, refs.resolve ⟨i, cell, below, hc, hn⟩ hres, m.coord o rc hco⟩
+  · intro i cell below hc k hk o rc hsup hco
+    exact ⟨φ o, refs.support ⟨i, cell, below, hc, hk⟩ hsup, m.coord o rc hco⟩
+
+/-- X1, the ledger clause: an axiom of the placed item is ledgered at its placed head, read at its
+introducing capture along the morphism from the home's predecessor. -/
+theorem ledger_placed {D : TDiagramM} (place : ItemPlaced O φ x y)
+    {hs₀ : D.inDom s₀} {hs₁ : D.inDom (s₀.push x)} {ht₀ : D.inDom t₀}
+    (fresh : ¬ D.inDom (t₀.push y))
+    {m : WMor (D.world s₀ hs₀) (D.world t₀ ht₀) φ} {m₁ : WMor (D.world _ hs₁) Wt₁ φ}
+    {exts : (D.world s₀ hs₀).E.as ⟶ (D.world _ hs₁).E.as} {extt : (D.world t₀ ht₀).E.as ⟶ Wt₁.E.as}
+    {addeds : List (Placement × RoleCoord (ζ := (D.world _ hs₁).ζ))}
+    (homeB : BindingsExtendT (D.world s₀ hs₀) (D.world _ hs₁) exts addeds)
+    (step : ExtAt m exts addeds Wt₁ extt m₁)
+    (catS₀ : CatOKM s₀ (D.world s₀ hs₀)) (catS₁ : CatOKM (s₀.push x) (D.world _ hs₁))
+    (rowsS : CutRowsWF id C (s₀.push x)) (rowsT : CutRowsWF id C (t₀.push y))
+    (ledgerS₀ : LedgerM C D s₀ hs₀) (ledgerS₁ : LedgerM C D (s₀.push x) hs₁)
+    (ledgerT₀ : LedgerM C D t₀ ht₀)
+    (params : ∀ r ∈ y.rows id, r.row.params.Nodup)
+    (sites : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, ∀ ρ, r.occ = φ r₀.occ →
+      RowPlaced r₀.cells r.cells ρ r₀.row r.row → r₀.row.kind = .axiomRow →
+      TreePlaced (C.capture r₀.occ (axiomSite x)).cells (C.capture r.occ (axiomSite y)).cells ρ r₀.row.ty ∧
+      RefsPlacedAt φ ρ (capAt id C s₀ r₀.occ (axiomSite x)) (capAt id C t₀ r.occ (axiomSite y))
+        (TreeDeclOperand (C.capture r₀.occ (axiomSite x)).cells r₀.row.ty)
+        (TreeSpelling (C.capture r₀.occ (axiomSite x)).cells r₀.row.ty)) :
+    LedgerM C (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) (t₀.push y)
+      (TDiagramM.extend_self _ _ _ _) := by
+  let D' := D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)
+  have hW : D'.world (t₀.push y) (TDiagramM.extend_self _ _ _ _) = Wt₁ :=
+    TDiagramM.extend_world Wt₁ _ fresh
+  have keepD : ∀ h (hh : D.inDom h), D'.world h (.inl hh) = D.world h hh := fun h hh => by
+    simp [D', TDiagramM.extend, hh]
+  have square : m₁.ρ.comp exts.sigs.toHeadRen = extt.sigs.toHeadRen.comp m.ρ := by
+    ext sig η; exact step.1 η
+  unfold LedgerM
+  rw [hW]
+  refine ⟨?_, ?_⟩
+  · intro a ha
+    rcases List.mem_append.mp ha with old | new
+    · obtain ⟨hi, ext₀, η, nd, A, hco, hread, hty⟩ := ledgerT₀.1 a old
+      refine ⟨.inl hi, ?_⟩
+      rw [keepD a.intro hi]
+      refine ⟨ext₀.trans extt, η.map extt.sigs, nd, A, step.2.1.2.2.2.1 _ _ hco, hread, ?_⟩
+      rw [show (Wt₁.E.get (η.map extt.sigs)).constType =
+          ((D.world t₀ ht₀).E.get η).constType.mapHead extt.sigs.toHeadRen from
+          EnvMap.get_constType (EnvMap.ofPrefix extt) η, hty,
+        Expr.map_eq_mapHead, Expr.map_eq_mapHead, Expr.mapHead_comp, ← Sigs.Prefix.toHeadRen_comp]
+      congr 2
+      exact sigsPrefix_eq _ _
+    · obtain ⟨r, hr, hs, hk, rfl⟩ := mem_axiomsOf.mp new
+      obtain ⟨r₀, hr₀, hocc, hsafe, ρ, hρ⟩ := place.pair (nodup_item rowsT) hr
+      have hk₀ : r₀.row.kind = .axiomRow := by
+        have := hρ.kind
+        rw [hk] at this
+        cases hkk : r₀.row.kind <;> simp only [hkk, KindView.reloc, reduceCtorEq] at this
+        rfl
+      have mem₀ : (⟨r₀.occ, s₀, r₀.row, axiomSite x⟩ : ModuleAxiom) ∈ (s₀.push x).safeAxioms :=
+        List.mem_append_right _ (mem_axiomsOf.mpr ⟨r₀, hr₀, hsafe ▸ hs, hk₀, rfl⟩)
+      obtain ⟨_, ext_s, ηs, _, A, hco₀, hread₀, hty₀⟩ := ledgerS₁.1 _ mem₀
+      obtain ⟨tp, refs⟩ := sites r₀ hr₀ r hr ρ hocc hρ hk₀
+      have nd := params r hr
+      have hrow := hρ.eq
+      refine ⟨.inl ht₀, ?_⟩
+      rw [keepD t₀ ht₀]
+      dsimp only
+      rw [hrow] at nd ⊢
+      have hlen : r₀.row.params.length = (r₀.row.params.map ρ.name).length := (List.length_map _).symm
+      have read := reads_placed m.env (MapsToHeadRen.all_right .all m.ρ) tp (pubBindings_placed m refs) nd
+        hread₀ .root
+      dsimp only [localTeleMapHead] at read
+      rw [arityTele_nil] at read
+      refine ⟨extt, hlen ▸ m₁.ρ.apply ηs, nd, arityExpr hlen (A.mapHead m.ρ), ?_, read, ?_⟩
+      · have hc : Wt₁.coord r.occ = some (.const .axiom r₀.row.params.length (m₁.ρ.apply ηs)) := by
+          rw [hocc]; exact m₁.coord _ _ hco₀
+        exact hc.trans (congrArg some (const_cast hlen _))
+      · apply constType_cast hlen
+        rw [EnvMap.get_constType m₁.env ηs, hty₀, Expr.map_eq_mapHead, Expr.map_eq_mapHead,
+          Expr.mapHead_comp, Expr.mapHead_comp, sigsPrefix_eq ext_s.sigs exts.sigs, square]
+  · intro nl η
+    rcases step.2.2.1 η with ⟨η₀, rfl⟩ | ⟨ηs, rfl, hnew⟩
+    · obtain ⟨a, ha, hlen, hco⟩ := ledgerT₀.2 nl η₀
+      exact ⟨a, List.mem_append_left _ ha, hlen, step.2.1.2.2.2.1 _ _ hco⟩
+    · obtain ⟨a₀, ha₀, hlen₀, hco₀⟩ := ledgerS₁.2 nl ηs
+      rcases List.mem_append.mp ha₀ with old | new
+      · obtain ⟨_, _, η', _, _, hco', _, _⟩ := ledgerS₀.1 a₀ old
+        have moved := homeB.2.2.2.1 _ _ hco'
+        rw [hco₀] at moved
+        have := RoleCoord.const.inj (Option.some.inj moved)
+        obtain ⟨-, hn, hη⟩ := this
+        subst hn
+        exact (hnew η' (eq_of_heq hη)).elim
+      · obtain ⟨r₀, hr₀, hs₀', hk₀, rfl⟩ := mem_axiomsOf.mp new
+        obtain ⟨r'', hr'', hocc'', -, hsafe'', ρ, hρ⟩ := place.forward r₀ hr₀
+        have hk'' : r''.row.kind = .axiomRow := by rw [hρ.kind, hk₀]; rfl
+        refine ⟨⟨r''.occ, t₀, r''.row, axiomSite y⟩,
+          List.mem_append_right _ (mem_axiomsOf.mpr ⟨r'', hr'', hsafe''.trans hs₀', hk'', rfl⟩), ?_, ?_⟩
+        · change r''.row.params.length = nl
+          rw [hρ.params, List.length_map]
+          exact hlen₀
+        · change Wt₁.coord r''.occ = _
+          rw [hocc'']
+          exact m₁.coord _ _ hco₀
 
 end Placed
 
