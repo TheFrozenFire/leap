@@ -29,6 +29,7 @@ mod ir_compare;
 mod instances;
 mod kernel_exception;
 mod layers;
+mod lazy_value;
 mod lend;
 use lend::Lend;
 mod lsp_server;
