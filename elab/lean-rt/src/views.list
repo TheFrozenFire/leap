@@ -88,6 +88,7 @@ Lean.Meta.Simp.Config as MetaSimpConfig
 Lean.Meta.Simp.Context as MetaSimpContext
 Lean.Meta.Simp.Methods as MetaSimpMethods
 Lean.Meta.Simp.Result as MetaSimpResult
+Lean.Meta.Simp.Step as MetaSimpStep
 Lean.Meta.Simp.State as MetaSimpState
 Lean.Meta.Simp.Stats as MetaSimpStats
 Lean.Meta.InstanceEntry
