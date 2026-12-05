@@ -165,6 +165,6 @@ for name in ("TypesExternal.lean", "FunsExternal.lean"):
     print(f"external_axioms {name} {n}")
 PY
 
-if [[ "$mode" == whole ]]; then
+if [[ "$mode" == whole && "$apply_probe_patches" -eq 0 ]]; then
   python3 "$refinement/scripts/check_loader_values.py"
 fi
