@@ -19,9 +19,7 @@ pub enum Path {
     Infer,
     /// A step of a typeclass search's generator or consumer.
     Synth,
-    /// A match in a discrimination tree and each visible candidate it found (what the match did inside is not counted
-    /// while a process's tries hold other modules' entries: `Meta::uncounted_match`), and a node of a term whose key an
-    /// insertion computes.
+    /// A node of a discrimination tree probed, or of a term whose key it computes.
     Discr,
     /// A step of a term order comparison (`acLt`).
     Order,
