@@ -24,15 +24,23 @@ pub struct RecursionDepth {
 
 impl RecursionDepth {
     pub(crate) fn enter(&mut self, option_limit: u32) -> R<()> {
+        if let Some(pending) = crate::meta::take_pending() {
+            return Err(pending.raise());
+        }
+        if !self.try_enter(option_limit) {
+            return Err(crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise());
+        }
+        Ok(())
+    }
+    /// One level deeper, unless the limit or the native stack is reached: for a step that cannot fail, which records
+    /// the limit itself (`Timeout::RecDepth`).
+    pub(crate) fn try_enter(&mut self, option_limit: u32) -> bool {
         let limit = self.limit.unwrap_or(option_limit);
-        if (limit != 0 && self.current == limit) || self.current == u32::MAX || !crate::stack::ok() || crate::meta::has_pending() {
-            return Err(match crate::meta::take_pending() {
-                Some(pending) => pending.raise(),
-                None => crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise(),
-            });
+        if (limit != 0 && self.current == limit) || self.current == u32::MAX || !crate::stack::ok() {
+            return false;
         }
         self.current += 1;
-        Ok(())
+        true
     }
 }
 

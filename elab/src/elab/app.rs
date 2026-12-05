@@ -1908,7 +1908,7 @@ impl<C: Core> Elab<C> {
             self.try_synth_app_inst_mvars(s)?;
             // Every argument is elaborated here; ordinary type matching can resolve constructor
             // metavariables such as `?m Bool = MetaM Bool` before synthesizing `Pure ?m`.
-            let _ = self.m.is_def_eq(ex, et);
+            crate::meta::catch(self.m.is_def_eq(ex, et), |_| Ok(false))?;
         }
         self.synth_app_inst_mvars(&std::mem::take(&mut s.inst_mvars), s.f)?;
         Ok(e)

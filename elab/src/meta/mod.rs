@@ -2371,10 +2371,19 @@ impl Meta {
         let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
     }
-    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`). Binding
-    /// a local cannot fail here, so a type whose class `isClass?` cannot decide binds no local instance.
+    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`, whose
+    /// `catch _ => none` lets a runtime exception through). Binding a local cannot fail here, so a runtime exception is
+    /// left to the next limit check.
     fn local_instance_class(&mut self, ty: Expr) -> bool {
-        matches!(self.is_class(ty), Ok(Some(_)))
+        match self.is_class(ty) {
+            Ok(class) => class.is_some(),
+            Err(ex) => {
+                if let Err(runtime) = ex.into_caught() {
+                    runtime.defer();
+                }
+                false
+            }
+        }
     }
     /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
     fn lean_local_instance(kind: LocalKind) -> bool {

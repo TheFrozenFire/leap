@@ -1269,7 +1269,7 @@ impl Meta {
             return Ok(e);
         }
         // `whnfImp`'s `withIncRecDepth`, counted once per call that gets past the easy cases.
-        if self.recursion_depth.enter(self.opts.max_rec_depth).is_err() {
+        if !self.recursion_depth.try_enter(self.opts.max_rec_depth) {
             self.hb.timeout = Some(super::Timeout::RecDepth);
             return Ok(e);
         }

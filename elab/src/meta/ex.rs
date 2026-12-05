@@ -3,7 +3,8 @@
 //! interrupt) as a value of its own, as Lean's `try … catch` lets those through. A runtime exception is armed until one
 //! of the places that end it consumes it ([`Runtime::into_parts`] at the boundary into Lean code, [`Runtime::report`]
 //! in the command's error log, [`Ex::catch_runtime`] in a native `tryCatchRuntimeEx`); one dropped otherwise is
-//! a swallow, which the next limit check or the command's end raises again and [`take_swallowed`] counts.
+//! a swallow, which the next limit check or the command's end raises again and [`take_swallowed`] counts. A step that
+//! cannot fail leaves one to the next limit check deliberately ([`Runtime::defer`]).
 use super::ErrMsg;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -154,6 +155,18 @@ impl Runtime {
             RuntimeParts::Limit(_, msg) => Caught::Error(msg),
             RuntimeParts::Interrupt(ex) => Caught::Internal(ex),
         }
+    }
+    /// Consumed by a step that cannot fail (binding a local), which leaves it to the next limit check as the engine
+    /// leaves a spent budget (`hb.timeout`): raised there, not a swallow.
+    pub fn defer(self) {
+        let parts = self.disarm();
+        PENDING.with(|p| {
+            let mut p = p.borrow_mut();
+            if p.is_none() {
+                *p = Some(parts);
+            }
+        });
+        HAS_PENDING.with(|h| h.set(true));
     }
     /// Consumed by a native `tryCatchRuntimeEx`, whose handler takes a limit: handled when dropped, the same exception
     /// when rethrown. An interrupt goes on, as Lean's does.
