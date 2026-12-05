@@ -841,7 +841,7 @@ fn callback_frames_continue_while_the_engine_grew() {
 fn isolated_indices_leave_the_callers_numbering() {
     let mut caller = DeclarationIndices::default();
     assert_eq!(caller.reserve(3, 0, |_| false), 3);
-    let mut isolated = caller.isolated();
+    let mut isolated = caller.isolated(3, &crate::meta::Undone::default());
     assert_eq!(isolated.get(2), Some(2));
     assert_eq!(isolated.reserve(5, isolated.next, |id| id == 3), 4);
     assert_eq!((isolated.get(3), isolated.get(4)), (Some(2), Some(3)));
