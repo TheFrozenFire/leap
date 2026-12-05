@@ -23,13 +23,37 @@ def ResolvedHead.ofSlot : Placement ⊕ Nat → ResolvedHead
   | .inl o => .occurrence o
   | .inr a => .privateFamily a
 
+/-- The allocated private family, when a read's actual slot has that role. -/
+def privateFamilyAt (sites : ModuleBlockSites Nat) (site : ModuleBlockSite) (slot : Nat) : Option Nat :=
+  match sites.roleSlot site slot with
+  | some (.inr ordinal) => some ordinal
+  | _ => none
+
 /-- Private allocation slots have block-local labels. Public operands use the
 route at their read site. -/
 noncomputable def blockHeadAt (C : CaptureData Nat) (cut : ModuleCut Nat)
     (block : Placement) (site : ModuleBlockSite) (slot : Nat) : Option ResolvedHead :=
-  match (C.blockSites block).roleSlot site slot with
-  | some (.inr ordinal) => some (.privateFamily ordinal)
-  | _ => (resolveAt (blockCapture C cut block site) slot).map ResolvedHead.occurrence
+  match privateFamilyAt (C.blockSites block) site slot with
+  | some ordinal => some (.privateFamily ordinal)
+  | none => (resolveAt (blockCapture C cut block site) slot).map ResolvedHead.occurrence
+
+theorem blockHeadAt_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {src dst : Placement}
+    {readSrc readDst : ModuleBlockSite} {sourceSlot targetSlot : Nat} {φ : Placement → Placement}
+    {head : ResolvedHead}
+    (privateRole : privateFamilyAt (C.blockSites dst) readDst targetSlot =
+      privateFamilyAt (C.blockSites src) readSrc sourceSlot)
+    (resolve : ∀ o, resolveAt (blockCapture C s src readSrc) sourceSlot = some o →
+      resolveAt (blockCapture C t dst readDst) targetSlot = some (φ o))
+    (read : blockHeadAt C s src readSrc sourceSlot = some head) :
+    blockHeadAt C t dst readDst targetSlot = some (head.map φ) := by
+  unfold blockHeadAt at read ⊢
+  rw [privateRole]
+  split at read
+  · cases Option.some.inj read
+    rfl
+  · obtain ⟨occ, atSource, rfl⟩ := Option.map_eq_some_iff.mp read
+    rw [resolve occ atSource]
+    rfl
 
 /-- The occurrence guard looks at the raw name-map slot when it tests a
 literal. Even a hidden or provisionally allocated slot can have a role. -/
@@ -39,6 +63,24 @@ def blockLiteralHeads (C : CaptureData Nat) (block : Placement)
   let spellings := if natural then natLiteralNames else stringLiteralNames
   spellings.filterMap fun spelling =>
     ((sites.rawSpelling site spelling).bind (sites.roleSlot site)).map ResolvedHead.ofSlot
+
+/-- A placed guard sees the mapped role of the very slot returned by the
+raw name-map lookup at each fixed spelling, including absent results. -/
+theorem blockLiteralHeads_placed (C : CaptureData Nat) {src dst : Placement}
+    {readSrc readDst : ModuleBlockSite} {natural : Bool} (φ : Placement → Placement)
+    (observations : ∀ k ∈ (if natural then natLiteralNames else stringLiteralNames),
+      let a := C.blockSites src
+      let b := C.blockSites dst
+      ((b.rawSpelling readDst k).bind (b.roleSlot readDst)).map ResolvedHead.ofSlot =
+        ((a.rawSpelling readSrc k).bind (a.roleSlot readSrc)).map
+          (ResolvedHead.map φ ∘ ResolvedHead.ofSlot)) :
+    blockLiteralHeads C dst readDst natural =
+      (blockLiteralHeads C src readSrc natural).map (ResolvedHead.map φ) := by
+  unfold blockLiteralHeads
+  rw [List.map_filterMap]
+  apply List.filterMap_congr
+  intro k hk
+  simpa only [Option.map_map] using observations k hk
 
 noncomputable def rowsByOccurrence (cut : ModuleCut Nat) (o : Placement) :
     Option (PlacedRow Nat) :=
