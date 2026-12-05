@@ -4025,12 +4025,15 @@ fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(constants_find(rt, consts, key)?.is_some() as u64)
 }
 // `SMap.insert (m) (k) (v)` and `SMap.insert' (m) (k) (v)`, each specialization, on the engine's constant map:
-// inserts into the handle's `extra` overlay without materializing `SMap.map₁` (`imported_constant_map`).
+// inserts into the handle's `extra` overlay without materializing `SMap.map₁` (`imported_constant_map`). It takes
+// its arguments as the declaration does, so that another map's insert, which runs the IR, gets the map it owns.
 fn smap_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let Some(i) = constants_arg_index(rt, a) else { return rt.fallback(a) };
-    let (Some(&key), Some(&val)) = (a.get(i + 1), a.get(i + 2)) else { return rt.fallback(a) };
-    Ok(constants_insert(rt, arg_obj(a[i]), arg_obj(key), arg_obj(val)) as u64)
+    let Some(i) = constants_arg_index(rt, a) else { return rt.fallback_given(a) };
+    let (Some(&key), Some(&val)) = (a.get(i + 1), a.get(i + 2)) else { return rt.fallback_given(a) };
+    let next = constants_insert(rt, arg_obj(a[i]), arg_obj(key), arg_obj(val));
+    rt.release_given(a);
+    Ok(next as u64)
 }
 // `_private.Lean.Environment.0.Lean.Kernel.Environment.add (env) (cinfo)` (`@[export lean_environment_add]`):
 // inserts `cinfo` into `env.constants` lazily even when Lean inlines `SMap.insert`.
@@ -9677,9 +9680,12 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         rt.over(n, parametric_attribute_get, Own::Borrow);
     }
     let specialized: &[(&str, Prim<H<C>>)] =
-        &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains), ("Lean.SMap.insert", smap_insert), ("Lean.SMap.insert'", smap_insert)];
+        &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];
     for (n, f) in specialized {
         rt.over_specialized(n, *f, Own::Borrow);
+    }
+    for n in ["Lean.SMap.insert", "Lean.SMap.insert'"] {
+        rt.over_specialized(n, smap_insert, Own::Decl);
     }
     maps::register(rt);
 }
