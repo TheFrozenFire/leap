@@ -223,6 +223,14 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// The scopes `n` steps of Lean's elaboration take that the native elaborator does not run as such (macro
+    /// attempts, the commands of a macro's expansion it elaborates in place).
+    pub(super) fn take_macro_scopes(&mut self, n: usize) {
+        for _ in 0..n {
+            self.fresh_macro_scope();
+        }
+    }
+
     /// Set the current scope for `f` while keeping the fresh scope supply shared.
     pub(super) fn with_macro_scope<T>(&mut self, scope: u64, f: impl FnOnce(&mut Self) -> T) -> T {
         let outer = std::mem::replace(&mut self.command_scope, scope);

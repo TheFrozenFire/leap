@@ -617,8 +617,37 @@ impl<C: Core> Elab<C> {
                     Some(Err(e)) => return Err(e),
                     _ => {}
                 }
+            } else if k == self.k.declaration || k == self.k.mutual_cmd {
+                // Lean's builtin macros of these kinds are the native elaborator's (`expandDefContract`,
+                // `expandNamespacedDeclaration`; `expandMutualPreamble`, `expandMutualElement`, `expandMutualNamespace`).
+                // A dependency's macro of the kind runs with them as Lean's dispatch runs it, each tried macro taking its
+                // scope; otherwise the native elaborator takes the scopes of the builtin ones Lean tries.
+                match self.lean_meta_expand_dependency_macro(syntax) {
+                    Some(Ok(Some(x))) => {
+                        let expansion = Stx::of_syntax(&x);
+                        return self.with_macro_expansion_info(syntax, &x, |me| {
+                            me.with_command_logging(|me| me.elab_command_core(&expansion, &x))
+                        });
+                    }
+                    Some(Ok(None)) => {
+                        return self.elab_command_kind(stx, syntax, false);
+                    }
+                    Some(Err(e)) => return Err(e),
+                    None => {}
+                }
+                if k == self.k.declaration {
+                    // `expandDefContract` and `expandNamespacedDeclaration`, the latest registered tried first.
+                    self.take_macro_scopes(2);
+                }
+                return self.elab_command_kind(stx, syntax, true);
             }
         }
+        self.elab_command_kind(stx, syntax, true)
+    }
+
+    /// `elabCommand` past `expandMacroImpl?` for `stx`; `builtin_macros` when the native elaborator stands for the
+    /// builtin macros of a `declaration` or `mutual` command (their expansions' scopes are its).
+    fn elab_command_kind(&mut self, stx: &Stx, syntax: &Syntax, builtin_macros: bool) -> R<()> {
         // `cmd₁ in cmd₂` is Lean's macro for `section cmd₁ end_local_scope 1 cmd₂ end`: the local attribute entries
         // `cmd₂` adds reach the enclosing scope too (`ScopedEnvExtension.addLocalEntry` past a non-delimiting scope).
         if stx.node_kind() == Some(self.k.in_cmd) {
@@ -636,9 +665,12 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         // `expandNamespacedDeclaration` runs before the command elaborators for a declaration.
-        if stx.node_kind() == Some(self.k.declaration)
+        if builtin_macros && stx.node_kind() == Some(self.k.declaration)
             && let Some((ns, decl)) = self.expand_decl_namespace(syntax)?
         {
+            // `elabCommand` on its expansion: the sequence, then `namespace`, `end_local_scope` and `end` (the
+            // declaration takes its own).
+            self.take_macro_scopes(4);
             return self.elab_namespaced_declaration(syntax, ns, &decl);
         }
         // Command elaborators a dependency or the module declares for a kind the native elaborator takes come first.
@@ -669,7 +701,7 @@ impl<C: Core> Elab<C> {
             let k = &self.k;
             return match kind {
                 kind if kind == k.declaration => self.with_command_aux_names(|me| me.file_declaration(&c)),
-                kind if kind == k.mutual_cmd => self.file_mutual(&c),
+                kind if kind == k.mutual_cmd => self.file_mutual(&c, builtin_macros),
                 kind if kind == k.deriving_cmd => self.derive_command(&c, stx),
                 kind if kind == k.export => self.elab_export(&c),
                 kind if kind == k.gen_injective_theorems => self.elab_gen_injective_theorems(&c),
@@ -882,13 +914,19 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabMutual` for a block of definitions and theorems (`elabMutualDef`): named as `mkDeclName` names
     /// each, elaborated together in the quotation context of their names' hash, added, then each one's attributes.
-    fn file_mutual(&mut self, c: &Syntax) -> R<()> {
+    /// A `mutual` block; `builtin_macros` when it stands for Lean's builtin `mutual` macros, which take scopes as Lean
+    /// tries them (`expandMutualPreamble`, then `expandMutualElement`, then `expandMutualNamespace`), and their
+    /// expansions as `elabCommand` elaborates them.
+    fn file_mutual(&mut self, c: &Syntax, builtin_macros: bool) -> R<()> {
+        let scopes = |me: &mut Self, n: usize| if builtin_macros { me.take_macro_scopes(n) };
         let cmds: Vec<Syntax> = c.arg(1).args().to_vec();
         // Lean's `expandMutualPreamble`: the block's leading `variable`, `universe`, `#check`, `set_option` and `open`
         // commands, then the rest of the block, in a section of their own.
         let preamble = [self.k.variable, self.k.universe, self.k.check_cmd, self.k.set_option, self.k.open];
         let n = cmds.iter().take_while(|d| preamble.contains(&d.kind())).count();
         if n > 0 && n < cmds.len() {
+            // The macro, then the sequence, `section` and `end` of its expansion.
+            scopes(self, 4);
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let rest = Syntax::node(c.kind(), vec![c.arg(0), Syntax::node(c.arg(1).kind(), cmds[n..].to_vec()), c.arg(2)]);
@@ -896,10 +934,18 @@ impl<C: Core> Elab<C> {
             let ended = self.end_scopes(None);
             return r.and(ended);
         }
-        if let Some(block) = self.expand_mutual_element(c)? {
+        // `expandMutualPreamble` declined.
+        scopes(self, 1);
+        let element = self.expand_mutual_element(c)?;
+        scopes(self, 1);
+        if let Some(block) = element {
             return self.with_macro_expansion_info(c, &block, |el| el.elab_command_core(&block.to_stx(), &block));
         }
-        if let Some((namespace, block)) = self.expand_mutual_namespace(c)? {
+        let namespaced = self.expand_mutual_namespace(c)?;
+        scopes(self, 1);
+        if let Some((namespace, block)) = namespaced {
+            // The sequence, `namespace` and `end` of its expansion (the block takes its own).
+            scopes(self, 3);
             let open = Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(namespace)]);
             self.scope_command(&open)?;
             let result = self.elab_nested_command(&Stx::of_syntax(&block));
