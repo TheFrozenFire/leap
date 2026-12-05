@@ -64,6 +64,7 @@ impl Info {
     /// instance only when its constant is at the exported level, which an instance is when its name is not private.
     pub fn view(&mut self, names: &Names, sees: impl Fn(u32, bool) -> bool) {
         self.red.clear();
+        self.simp_data = Default::default();
         self.default_instances.clear();
         self.custom_eliminators.clear();
         self.ext_theorems.clear();
@@ -103,6 +104,18 @@ impl Info {
     /// Take up an entry module `m` added into the maps a declaration seeing it consults.
     pub(super) fn apply(&mut self, m: u32, a: Added) {
         match a {
+            Added::SimpThm(b) => {
+                let (set, thm) = *b;
+                self.add_simp_thm(set, None, thm);
+            }
+            Added::SimpUnfold(b) => {
+                let (set, entry) = *b;
+                self.update_simp_set(set, None, entry, |s, u| s.unfold.push_back(u));
+            }
+            Added::SimpUnfoldThms(b) => {
+                let (set, unfold, thms) = *b;
+                self.add_simp_unfold_thms(set, None, unfold, thms, m);
+            }
             Added::Red(n, r) => {
                 self.red.insert(n, r);
             }
@@ -164,6 +177,16 @@ impl Info {
     /// Lean's scoped extension applies a permanent entry to every state on the stack. A local
     /// entry reaches the states down to its delimiting scope. Save a set only when a local entry
     /// first changes it at that depth; imported flat sets remain mapped throughout.
+    fn add_simp_thm(&mut self, set: Name, depth: Option<usize>, thm: SimpThm) {
+        let simp_sets = self.simp_sets.clone();
+        let flat = simp_sets.get(&set);
+        self.update_simp_set(set, depth, thm, |s, thm| s.add_thm(flat, thm));
+    }
+
+    fn add_simp_unfold_thms(&mut self, set: Name, depth: Option<usize>, unfold: Name, thms: Vec<Name>, module: u32) {
+        self.update_simp_set(set, depth, (thms, module), |s, entry| s.unfold_thms.entry(unfold).or_default().push(entry));
+    }
+
     fn update_simp_set<T: Clone>(&mut self, name: Name, depth: Option<usize>, entry: T, mut apply: impl FnMut(&mut SimpSet, T)) {
         self.forget_entered_simp();
         if let Some(d) = depth {
@@ -313,20 +336,27 @@ impl Info {
                     origin, inv: *inv, proof, prio: *priority, post: *post, perm: *perm, rfl: *rfl, scope: *scope,
                     keys: keys(names, &mut self.big_lits, ks), module,
                 };
-                let simp_sets = self.simp_sets.clone();
-                let flat = simp_sets.get(set);
-                self.update_simp_set(*set, local_depth, thm, |s, thm| s.add_thm(flat, thm));
+                // A local attribute changes the scope's sets at once; a module's entry is the views' that see the
+                // module ([`Info::apply`]).
+                match local_depth {
+                    Some(_) => self.add_simp_thm(*set, local_depth, thm),
+                    None => self.added.push((module, Added::SimpThm(Box::new((*set, thm))))),
+                }
             }
             Record::SimpUnfold { set, unfold, scope } => {
                 // Lean's `addDeclToUnfoldCore`, resolved by `SimpSetView::unfold`.
                 let entry = UnfoldEntry { name: *unfold, scope: *scope, module, erase: false };
-                self.update_simp_set(*set, local_depth, entry, |s, u| s.unfold.push_back(u));
+                match local_depth {
+                    Some(_) => self.update_simp_set(*set, local_depth, entry, |s, u| s.unfold.push_back(u)),
+                    None => self.added.push((module, Added::SimpUnfold(Box::new((*set, entry))))),
+                }
             }
             Record::SimpUnfoldThms { set, unfold, thms, .. } => {
                 // Lean's `registerDeclToUnfoldThms`, resolved by `SimpSetView::unfold_thms`.
-                self.update_simp_set(*set, local_depth, (thms.clone(), module), |s, entry| {
-                    s.unfold_thms.entry(*unfold).or_default().push(entry);
-                });
+                match local_depth {
+                    Some(_) => self.add_simp_unfold_thms(*set, local_depth, *unfold, thms.clone(), module),
+                    None => self.added.push((module, Added::SimpUnfoldThms(Box::new((*set, *unfold, thms.clone()))))),
+                }
             }
             Record::Simproc { name, set, post, keys: ks, scope, .. } => {
                 let keys = keys(names, &mut self.big_lits, ks);
@@ -841,7 +871,18 @@ mod tests {
     }
 
     #[test]
-    fn restage_simp_preserves_chains_events_unfold_and_tries() {
+    fn merged_simp_sets_preserve_chains_events_unfold_and_tries() {
+        // The sets saved merged with their mapped base and mapped again, as a snapshot over another one is.
+        fn restaged(info: &mut Info, path: &std::path::Path) -> usize {
+            let flushed = info.simp_data.values().map(|s| s.thms.len()).sum();
+            let stamp = info.simp_sets.stamp;
+            let base = info.simp_sets.backing.is_some().then_some(&*info.simp_sets);
+            SimpSets::save_merged(base, &info.simp_data, path, stamp).expect("a merged save");
+            info.simp_sets = SimpSets::default().into();
+            info.simp_data = Default::default();
+            info.simp_sets = SimpSets::map(path, stamp).into();
+            flushed
+        }
         let mut info = Info::default();
         let set = Name(7);
         let keys_a = vec![Key::Const(Name(10), 1), Key::Star];
@@ -866,9 +907,9 @@ mod tests {
         let p1 = dir.join("simp-1.bin");
         let p2 = dir.join("simp-2.bin");
 
-        let flushed1 = info.restage_simp(&p1).expect("first restage");
+        let flushed1 = restaged(&mut info, &p1);
         assert_eq!(flushed1, 3);
-        assert_eq!(info.added_simp_thms(), 0);
+        assert_eq!(info.simp_data.values().map(|s| s.thms.len()).sum::<usize>(), 0);
 
         // Round 2: extend the mapped chain (same proof 200 at keys_a), add backward direction for 102, and add unfold_thms.
         add(&mut info, mk(103, 200, false, 800, true, keys_a.clone(), 3));
@@ -884,9 +925,9 @@ mod tests {
         let before_ut_1 = info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
         let before_ut_123 = info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
 
-        let flushed2 = info.restage_simp(&p2).expect("second restage");
+        let flushed2 = restaged(&mut info, &p2);
         assert_eq!(flushed2, 2);
-        assert_eq!(info.added_simp_thms(), 0);
+        assert_eq!(info.simp_data.values().map(|s| s.thms.len()).sum::<usize>(), 0);
 
         assert_eq!(leaf(&info, set, &keys_a, &sees123), before_chain_123);
         assert_eq!(leaf(&info, set, &keys_a, &sees1), before_chain_1);
