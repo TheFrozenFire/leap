@@ -1,0 +1,282 @@
+import Layered.Check.ModuleNameWrites
+
+/-! # Universe operands and rows at the section encoder -/
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Refinement.Models (vec_push_val)
+
+namespace Layered.Check.ModuleCodec
+
+abbrev Universe := level_ast.Univ
+abbrev Row := parse.artifact.wire.Row
+
+noncomputable section
+
+private abbrev Pending := alloc.vec.Vec (U32 × Bool)
+
+abbrev levelRowIndex (encoder : Encoder) (id : U32) : Result U32 :=
+  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+    core.cmp.EqU32 U32.Insts.CoreHashHash (core.borrow.Borrow.Blanket U32)
+    core.cmp.EqU32 U32.Insts.CoreHashHash
+    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher encoder.level_ids id
+
+abbrev levelIdPresent (encoder : Encoder) (source : U32) : Result Bool :=
+  std.collections.hash.map.HashMap.contains_key core.cmp.EqU32 U32.Insts.CoreHashHash
+    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket U32)
+    U32.Insts.CoreHashHash core.cmp.EqU32 encoder.level_ids source
+
+abbrev rememberLevel (encoder : Encoder) (source localId : U32) :=
+  std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher encoder.level_ids source localId
+
+abbrev levelNode (encoder : Encoder) (source : U32) : Result Universe := do
+  let index ← lift (UScalar.cast .Usize source)
+  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index encoder.input.t.u.levels index
+
+/-- The parameter flag is read from the same existing universe row as the
+child reference. -/
+def levelChildFlag (encoder : Encoder) (child : U32) : Result Bool := do
+  let row ← levelRowIndex encoder child
+  let index ← lift (UScalar.cast .Usize row)
+  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
+    encoder.rows.level_parameters index
+
+private def levelFlagBranch (encoder : Encoder) : Universe → Result ((U32 × U32) ⊕ Bool)
+  | .Zero => ok (.inr false)
+  | .Param _ => ok (.inr true)
+  | .Succ child => do
+    let flag ← levelChildFlag encoder child
+    ok (.inr flag)
+  | .Max left right | .IMax left right => ok (.inl (left, right))
+
+def levelFlag (encoder : Encoder) (node : Universe) : Result Bool := do
+  let branch ← levelFlagBranch encoder node
+  match branch with
+  | .inr flag => ok flag
+  | .inl (left, right) =>
+    let flag ← levelChildFlag encoder left
+    if flag then ok true else levelChildFlag encoder right
+
+/-- A universe key writes references to its structural name or earlier
+universe rows in child order. -/
+inductive LevelFieldWrites (before : Encoder) : Universe → Encoder → Prop
+  | zero {out} (tag : before.levels.byte 0#u8 = ok out) :
+      LevelFieldWrites before .Zero { before with levels := out }
+  | param {parameter row named tag out}
+      (nameAt : before.name parameter = ok (.Ok row, named))
+      (tagAt : named.levels.byte 1#u8 = ok tag)
+      (refAt : tag.row row = ok out) :
+      LevelFieldWrites before (.Param parameter) { named with levels := out }
+  | succ {child id tag out}
+      (tagAt : before.levels.byte 2#u8 = ok tag)
+      (childAt : levelRowIndex before child = ok id)
+      (refAt : tag.row (ownRow id) = ok out) :
+      LevelFieldWrites before (.Succ child) { before with levels := out }
+  | max {left right idLeft idRight tag middle out}
+      (tagAt : before.levels.byte 3#u8 = ok tag)
+      (leftAt : levelRowIndex before left = ok idLeft)
+      (leftRef : tag.row (ownRow idLeft) = ok middle)
+      (rightAt : levelRowIndex before right = ok idRight)
+      (rightRef : middle.row (ownRow idRight) = ok out) :
+      LevelFieldWrites before (.Max left right) { before with levels := out }
+  | imax {left right idLeft idRight tag middle out}
+      (tagAt : before.levels.byte 4#u8 = ok tag)
+      (leftAt : levelRowIndex before left = ok idLeft)
+      (leftRef : tag.row (ownRow idLeft) = ok middle)
+      (rightAt : levelRowIndex before right = ok idRight)
+      (rightRef : middle.row (ownRow idRight) = ok out) :
+      LevelFieldWrites before (.IMax left right) { before with levels := out }
+
+/-- Each written universe row records the source node and its actual local
+index. The flag table grows in step with the level table. -/
+inductive LevelWriteSteps : Encoder → Encoder → Prop
+  | nil {encoder} : LevelWriteSteps encoder encoder
+  | cons {before written final source node id flag levels parameters previous memo}
+      (fresh : levelIdPresent before source = ok false)
+      (reads : levelNode before source = ok node)
+      (fields : LevelFieldWrites before node written)
+      (index : id.val = written.rows.levels.val.length)
+      (appended : levels.val = written.rows.levels.val ++ [source])
+      (parameter : levelFlag written node = ok flag)
+      (flags : parameters.val = written.rows.level_parameters.val ++ [flag])
+      (remember : rememberLevel written source id = ok (previous, memo))
+      (following : LevelWriteSteps
+        { written with
+          rows := { written.rows with levels := levels, level_parameters := parameters }
+          level_ids := memo } final) :
+      LevelWriteSteps before final
+
+private abbrev FailedLevelWrite :=
+  core.result.Result Row (error_ast.Error error.Diagnostic) × Encoder
+
+private def LevelFieldResult (before : Encoder) (node : Universe) (rest : Pending) :
+    (Encoder × Pending × Universe) ⊕ FailedLevelWrite → Prop
+  | .inl (written, next, node') => next = rest ∧ node' = node ∧ LevelFieldWrites before node written
+  | .inr (.Err _, _) => True
+  | .inr (.Ok _, _) => False
+
+open Lean.Parser.Tactic in
+local macro "normalize_level_write " h:ident : tactic => do
+  let arg : Lean.TSyntax `term := ⟨h.raw⟩
+  let target ← `(locationHyp| $arg:term)
+  let loc ← `(location| at $target:locationHyp)
+  `(tactic| (try dsimp! only $loc:location
+             try simp only [lift, bind_ok, Aeneas.Std.bind_assoc, parse.artifact.arena.local,
+                 ite_true, ite_false, Bool.false_eq_true]
+               $loc:location
+             try dsimp! only $loc:location))
+
+private theorem level_loop_steps (root : U32) :
+    ∀ pending encoder row final,
+      parse.artifact.arena.Encoder.level_loop pending encoder root = ok (.Ok row, final) →
+      LevelWriteSteps encoder final ∧ row.slot = parse.artifact.wire.SELF_SLOT ∧
+        levelRowIndex final root = ok row.index := by
+  partial_induct parse.artifact.arena.Encoder.level_loop
+  intro rec ih pending encoder row final call
+  dsimp only at call
+  obtain ⟨⟨item, stack⟩, _, call⟩ := bind_eq_ok call
+  cases item with
+  | none =>
+    obtain ⟨_, found, call⟩ := bind_eq_ok call
+    normalize_level_write call
+    cases Result.ok_injective call
+    exact ⟨.nil, rfl, found⟩
+  | some todo =>
+    rcases todo with ⟨source, ready⟩
+    obtain ⟨present, presentAt, call⟩ := bind_eq_ok call
+    cases present
+    case true =>
+      simp only [ite_true] at call
+      exact ih _ _ _ _ call
+    case false =>
+      simp only [Bool.false_eq_true, ite_false] at call
+      obtain ⟨index, cast, call⟩ := bind_eq_ok call
+      obtain ⟨node, read, call⟩ := bind_eq_ok call
+      cases ready
+      case false =>
+        simp only [Bool.false_eq_true, ite_false] at call
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases node
+        all_goals normalize_level_write call
+        all_goals try exact ih _ _ _ _ call
+        case Succ =>
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          exact ih _ _ _ _ call
+        all_goals
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          exact ih _ _ _ _ call
+      case true =>
+        simp only [ite_true] at call
+        obtain ⟨raw, fieldCall, call⟩ := bind_eq_ok call
+        obtain ⟨emitted, normalized, call⟩ := bind_eq_ok call
+        have fields : LevelFieldResult encoder node stack emitted := by
+          cases node
+          all_goals normalize_level_write fieldCall
+          case Zero =>
+            obtain ⟨_, tag, fieldCall⟩ := bind_eq_ok fieldCall
+            cases Result.ok_injective fieldCall
+            normalize_level_write normalized
+            cases Result.ok_injective normalized
+            exact ⟨rfl, rfl, .zero tag⟩
+          case Param =>
+            obtain ⟨⟨status, _⟩, nameCall, fieldCall⟩ := bind_eq_ok fieldCall
+            cases status with
+            | Err error =>
+              normalize_level_write fieldCall
+              cases Result.ok_injective fieldCall
+              normalize_level_write normalized
+              cases Result.ok_injective normalized
+              trivial
+            | Ok ref =>
+              normalize_level_write fieldCall
+              obtain ⟨_, tag, fieldCall⟩ := bind_eq_ok fieldCall
+              obtain ⟨_, field, fieldCall⟩ := bind_eq_ok fieldCall
+              cases Result.ok_injective fieldCall
+              normalize_level_write normalized
+              cases Result.ok_injective normalized
+              exact ⟨rfl, rfl, .param nameCall tag field⟩
+          case Succ =>
+            obtain ⟨_, tag, fieldCall⟩ := bind_eq_ok fieldCall
+            obtain ⟨_, indexed, fieldCall⟩ := bind_eq_ok fieldCall
+            obtain ⟨_, field, fieldCall⟩ := bind_eq_ok fieldCall
+            cases Result.ok_injective fieldCall
+            normalize_level_write normalized
+            cases Result.ok_injective normalized
+            exact ⟨rfl, rfl, .succ tag indexed field⟩
+          all_goals
+            cases Result.ok_injective fieldCall
+            normalize_level_write normalized
+            obtain ⟨_, tag, normalized⟩ := bind_eq_ok normalized
+            obtain ⟨_, leftIndex, normalized⟩ := bind_eq_ok normalized
+            obtain ⟨_, leftField, normalized⟩ := bind_eq_ok normalized
+            obtain ⟨_, rightIndex, normalized⟩ := bind_eq_ok normalized
+            obtain ⟨_, rightField, normalized⟩ := bind_eq_ok normalized
+            cases Result.ok_injective normalized
+            first
+            | exact ⟨rfl, rfl, .max tag leftIndex leftField rightIndex rightField⟩
+            | exact ⟨rfl, rfl, .imax tag leftIndex leftField rightIndex rightField⟩
+        rcases emitted with ⟨written, remaining, decodedNode⟩ | ⟨rejected, output⟩
+        · obtain ⟨hStack, hNode, fields⟩ := fields
+          subst decodedNode
+          subst remaining
+          normalize_level_write call
+          obtain ⟨status, counted, call⟩ := bind_eq_ok call
+          cases status with
+          | Err error =>
+            normalize_level_write call
+            cases congrArg Prod.fst (Result.ok_injective call)
+          | Ok id =>
+            try dsimp! only at call
+            obtain ⟨branch, hBranch, call⟩ := bind_eq_ok call
+            obtain ⟨flag, hFlag, call⟩ := bind_eq_ok call
+            have hParameter : levelFlag written node = ok flag := by
+              have selected : levelFlagBranch written node = ok branch := by
+                cases node <;> simpa [levelFlagBranch, levelChildFlag, levelRowIndex, lift,
+                  bind_ok, Aeneas.Std.bind_assoc] using hBranch
+              unfold levelFlag
+              rw [selected, bind_ok]
+              rcases branch with ⟨left, right⟩ | accepted
+              · simpa [levelChildFlag, levelRowIndex, lift, bind_ok, Aeneas.Std.bind_assoc] using hFlag
+              · exact hFlag
+            obtain ⟨parameters, flags, call⟩ := bind_eq_ok call
+            obtain ⟨levels, appended, call⟩ := bind_eq_ok call
+            obtain ⟨⟨previous, memo⟩, remember, call⟩ := bind_eq_ok call
+            normalize_level_write call
+            obtain ⟨following, slot, rootAt⟩ := ih _ _ _ _ call
+            have reads : levelNode encoder source = ok node := by
+              simp only [levelNode, cast, bind_ok, read]
+            exact ⟨.cons presentAt reads fields (by simpa using index32_value counted) (vec_push_val appended)
+              hParameter (vec_push_val flags) remember following, slot, rootAt⟩
+        · cases rejected with
+          | Err error =>
+            normalize_level_write call
+            cases congrArg Prod.fst (Result.ok_injective call)
+          | Ok impossible => exact fields.elim
+
+/-- Successful level encoding returns the local index of its source level and
+retains the exact component writes. -/
+theorem level_write_steps {before final : Encoder} {root : U32} {row : Row}
+    (call : before.level root = ok (.Ok row, final)) :
+    LevelWriteSteps before final ∧ row.slot = parse.artifact.wire.SELF_SLOT ∧
+      levelRowIndex final root = ok row.index := by
+  unfold parse.artifact.arena.Encoder.level at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  exact level_loop_steps _ _ _ _ _ call
+
+/-- Universe row writes preserve the sender input and the term payload. -/
+theorem LevelWriteSteps.term_frame {before final : Encoder}
+    (steps : LevelWriteSteps before final) :
+    final.input = before.input ∧ final.terms = before.terms := by
+  induction steps with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons _ _ fields _ _ _ _ _ _ ih =>
+    cases fields with
+    | param encoded _ _ =>
+      obtain ⟨names, _, _⟩ := name_write_steps encoded
+      exact ⟨ih.1.trans names.term_frame.1, ih.2.trans names.term_frame.2.1⟩
+    | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact ih
+
+end
+
+end Layered.Check.ModuleCodec

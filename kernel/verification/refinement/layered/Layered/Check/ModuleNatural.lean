@@ -151,4 +151,99 @@ theorem reader_nat_fields {r r' : parse.artifact.wire.Reader} {value : num_bigin
       simp only [readBig, readVec, Bind.bind, StateT.bind, countRead, body, Option.bind_some,
         guard, canonical, ↓reduceIte, Pure.pure, StateT.pure]
 
+def wordBytes (words : List U32) : List U8 :=
+  words.flatMap fun word => (core.num.U32.to_le_bytes word).val
+
+private theorem wordBytes_length (words : List U32) :
+    (wordBytes words).length = 4 * words.length := by
+  induction words with
+  | nil => rfl
+  | cons word rest ih =>
+    change ((core.num.U32.to_le_bytes word).val ++ wordBytes rest).length = _
+    rw [List.length_append, ih, (core.num.U32.to_le_bytes word).property]
+    change 4 + 4 * rest.length = 4 * (rest.length + 1)
+    omega
+
+private theorem write_nat_words (words : alloc.vec.Vec U32) :
+    ∀ before after (index : Usize),
+      parse.artifact.arena.write_nat_loop before words index = ok after →
+      after.bytes.val = before.bytes.val ++ wordBytes (words.val.drop index.val) := by
+  intro before after index
+  generalize measure : words.val.length - index.val = remaining
+  induction remaining using Nat.strong_induction_on generalizing before after index with
+  | h remaining ih =>
+    intro call
+    rw [parse.artifact.arena.write_nat_loop] at call
+    split at call
+    · rename_i more
+      obtain ⟨word, selected, call⟩ := bind_eq_ok call
+      obtain ⟨middle, written, call⟩ := bind_eq_ok call
+      simp only [lift, bind_ok] at call
+      let next := index.wrapping_add 1#usize
+      have bound : index.val < words.val.length := by
+        change index.val < (alloc.vec.Vec.len words).val at more
+        simpa only [alloc.vec.Vec.len_val] using more
+      have max : words.val.length ≤ Usize.max := by scalar_tac
+      have nextVal : next.val = index.val + 1 := usize_wrapping_succ_val index bound max
+      have shorter : words.val.length - next.val < remaining := by omega
+      have suffix := ih _ shorter middle after next rfl call
+      rw [alloc.vec.Vec.index_slice_index] at selected
+      obtain ⟨bound', selected⟩ := vec_index_val selected
+      have head : words.val.drop index.val = word :: words.val.drop (index.val + 1) := by
+        rw [List.drop_eq_getElem_cons bound', ← selected]
+      rw [suffix, write_u32_bytes written, nextVal, head]
+      exact List.append_assoc _ _ _
+    · rename_i stop
+      cases Result.ok_injective call
+      have skipped : words.val.length ≤ index.val := by
+        have bound := le_of_not_gt stop
+        change (alloc.vec.Vec.len words).val ≤ index.val at bound
+        simpa only [alloc.vec.Vec.len_val] using bound
+      rw [List.drop_eq_nil_iff.mpr skipped, wordBytes, List.flatMap_nil, List.append_nil]
+
+private theorem digits_high_word (n : Nat) :
+    ∀ word, (num_bigint.biguint.BigUint.digits n).getLast? = some word → word ≠ 0#u32 := by
+  induction n using Nat.strong_induction_on with
+  | h n ih =>
+    intro word entry
+    by_cases zero : n = 0
+    · subst n
+      simp at entry
+    · rw [num_bigint.biguint.BigUint.digits, dite_eq_right zero] at entry
+      by_cases empty : num_bigint.biguint.BigUint.digits (n / 4294967296) = []
+      · have quotient := num_bigint.biguint.BigUint.digitsValue_digits (n / 4294967296)
+        rw [empty, num_bigint.biguint.BigUint.digitsValue_nil] at quotient
+        rw [empty, List.getLast?_singleton] at entry
+        intro zeroWord
+        have low := congrArg (fun w : U32 => w.val) ((Option.some.inj entry).trans zeroWord)
+        have reconstruct := Nat.mod_add_div n 4294967296
+        rw [U32.ofNatCore_val_eq] at low
+        change n % 4294967296 = 0 at low
+        omega
+      · rw [List.getLast?_cons_of_ne_nil empty] at entry
+        exact ih (n / 4294967296) (Nat.div_lt_self (Nat.pos_of_ne_zero zero) (by decide))
+          word entry
+
+/-- A natural literal appends a count and the canonical little-endian words. -/
+theorem write_nat_fields {before after : parse.artifact.wire.Writer}
+    {value : num_bigint.biguint.BigUint}
+    (written : parse.artifact.arena.write_nat before value = ok (.Ok (), after)) :
+    ∃ words middle,
+      num_bigint.biguint.BigUint.to_u32_digits value = ok words ∧
+      before.count words.len = ok (.Ok (), middle) ∧
+      after.bytes.val = middle.bytes.val ++ wordBytes words.val := by
+  unfold parse.artifact.arena.write_nat at written
+  obtain ⟨words, digits, written⟩ := bind_eq_ok written
+  obtain ⟨⟨status, middle⟩, count, written⟩ := bind_eq_ok written
+  cases status with
+  | Err error => cases congrArg Prod.fst (Result.ok_injective written)
+  | Ok accepted =>
+    cases accepted
+    obtain ⟨finished, wroteWords, written⟩ := bind_eq_ok written
+    have same : finished = after := congrArg Prod.snd (Result.ok_injective written)
+    subst finished
+    have wordsBytes : after.bytes.val = middle.bytes.val ++ wordBytes words.val := by
+      simpa using write_nat_words words middle after 0#usize wroteWords
+    exact ⟨words, middle, digits, count, wordsBytes⟩
+
 end Layered.Check.ModuleCodec
