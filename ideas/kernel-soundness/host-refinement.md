@@ -267,7 +267,7 @@ The generated callers, with the statement each has for every order:
 | `Cache::retain_below` (`verified_cache.rs:63–76`), through `iter` | `retain_below_any_permutation`: the loop returns, and the resulting map has the same lookup at every key. |
 | `Interner::freeze` (`verified_interner.rs:187–204`), through `iter` | `freeze_any_permutation`, for a base held in memory (`flat = none`, `undo = none`), a lawful key equality and a clone that returns its argument: the merged base has the same lookup at every key. A base with a flat part or an undo log has no statement. |
 | `Environment::checking_tables` (`env.rs:384–392`), through `Map::local_entries` (`storage.rs:522–525`) | `checking_tables_loop_ok` (`Layered/Check/FlushFrames.lean:371`): a postcondition for every iterator with distinct keys. |
-| `Input::package_store` (`parse.rs:1936–1939`), through `&HashMap` | `seed_loop` (`Layered/Check/PackageVerdicts.lean:17`): a postcondition for every list. |
+| `Input::package_store` (`parse.rs:1936–1939`), through `&HashMap` | `seed_loop` (`Layered/Check/PackageVerdicts.lean:15`): a postcondition for every list. |
 | `Input::pooled_verdicts` (`parse.rs:1900–1908`), through `&HashMap` | `pool_insert_loop` (`Layered/Check/PooledVerdicts.lean:14`): a postcondition for every iterator. |
 | `inductive::validate_all` (`inductive.rs:820–821`), through `HashSet` | `validate_all_loop_safe` (`Layered/Check/ValidateAll.lean:150`) and `validate_all_loop_deps` (`Layered/Check/ValidateAllDeps.lean:229`): postconditions for every iterator, on a run that returns `Ok`. |
 | `Interner::entries` (`verified_interner.rs:52–56`), through `iter` | No generated caller. |
