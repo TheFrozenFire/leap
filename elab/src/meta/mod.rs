@@ -1303,14 +1303,69 @@ impl Point {
     }
 }
 
-/// Ranges of metavariable IDs, disjoint and in order: those a restore undid.
+/// Ranges of metavariable IDs, disjoint and in order: those a restore undid. With the lowest ID whose status changed
+/// at each change (`low_since`), for numberings of the IDs in order that depend on which were undone.
 #[derive(Clone, Default, Debug)]
-pub struct Undone(Vec<(u32, u32)>);
+pub struct Undone(Vec<(u32, u32)>, UndoneChanges);
+
+/// The changes' lowest IDs by epoch, each lower than those of the later changes kept: a change dominates the earlier
+/// ones whose lowest ID is not below its own. `id` names this history: a copy starts one of its own, so an epoch read
+/// from one history is never compared with another's.
+#[derive(Debug)]
+struct UndoneChanges {
+    id: u64,
+    epoch: u64,
+    lows: Vec<(u64, u32)>,
+}
+
+fn undone_history() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for UndoneChanges {
+    fn default() -> Self {
+        UndoneChanges { id: undone_history(), epoch: 0, lows: Vec::new() }
+    }
+}
+
+impl Clone for UndoneChanges {
+    fn clone(&self) -> Self {
+        UndoneChanges { id: undone_history(), epoch: self.epoch, lows: self.lows.clone() }
+    }
+}
 
 impl Undone {
+    /// The epoch of the last change.
+    pub fn epoch(&self) -> u64 {
+        self.1.epoch
+    }
+    /// The history the epochs count: its own for each copy.
+    pub fn history(&self) -> u64 {
+        self.1.id
+    }
+    /// The lowest ID whose undone status changed after epoch `epoch` (made anew, undone, brought back): none when none
+    /// changed.
+    pub fn low_since(&self, epoch: u64) -> Option<u32> {
+        let lows = &self.1.lows;
+        lows.get(lows.partition_point(|&(e, _)| e <= epoch)).map(|&(_, low)| low)
+    }
+    /// The IDs from `low` on may have changed their status.
+    fn changed_from(&mut self, low: u32) {
+        let changes = &mut self.1;
+        changes.epoch += 1;
+        while changes.lows.last().is_some_and(|&(_, l)| l >= low) { changes.lows.pop(); }
+        changes.lows.push((changes.epoch, low));
+    }
+    /// No ID keeps its status: the metavariables are all dropped.
+    fn reset(&mut self) {
+        self.0.clear();
+        self.changed_from(0);
+    }
     /// The IDs from `from` to `to`, the newest ones, were undone.
     fn undo(&mut self, from: u32, to: u32) {
         if from >= to { return; }
+        self.changed_from(from);
         let mut start = from;
         while let Some(&(s, e)) = self.0.last() {
             if e < start { break; }
@@ -1321,6 +1376,7 @@ impl Undone {
     }
     /// The IDs from `from` on are made anew (the metavariables are dropped): none of them was undone.
     pub fn forget_from(&mut self, from: u32) {
+        self.changed_from(from);
         while let Some(last) = self.0.last_mut() {
             if last.1 <= from { break; }
             if last.0 < from { last.1 = from; break; }
@@ -1337,6 +1393,7 @@ impl Undone {
     fn set_span(&mut self, span: &UndoneSpan) {
         let (lo, hi) = (span.lo, span.hi);
         if lo >= hi { return; }
+        self.changed_from(lo);
         // The ranges that meet or touch `lo..hi`: their parts outside it stay, the span replaces the rest.
         let i = self.0.partition_point(|&(_, e)| e < lo);
         let j = i + self.0[i..].iter().take_while(|&&(s, _)| s <= hi).count();
@@ -1995,7 +2052,8 @@ impl Meta {
         self.state_ids.push(self.next_state_id);
         self.diagnostic_versions = Default::default();
         self.points.clear();
-        self.undone = Default::default();
+        self.undone.0.reset();
+        self.undone.1.reset();
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;

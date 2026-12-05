@@ -32,7 +32,8 @@ elab/lean-rt/src/tasks/mod.rs	47	58
 elab/lean-rt/src/tasks/sync.rs	3	5
 elab/lean-rt/src/typed.rs	21	13
 elab/lean-rt/src/verified.rs	8	5
-elab/lean-rt/src/view.rs	77	72
+elab/lean-rt/src/view.rs	79	74
+elab/leap-sys/src/lent.rs	5	0
 elab/src/artifact.rs	3	0
 elab/src/build/cache.rs	3	0
 elab/src/build/checkpoint.rs	5	0
@@ -45,7 +46,7 @@ elab/src/cli.rs	15	0
 elab/src/elab/do_elab/mod.rs	2	2
 elab/src/elab/info_tree.rs	0	4
 elab/src/elab/lean_meta.rs	41	60
-elab/src/elab/lean_meta/boundary.rs	12	57
+elab/src/elab/lean_meta/boundary.rs	12	56
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	1	0
 elab/src/elab/lean_meta/do_handlers.rs	0	2
@@ -54,7 +55,7 @@ elab/src/elab/lean_meta/env/async_consts.rs	12	15
 elab/src/elab/lean_meta/env/compiler.rs	33	96
 elab/src/elab/lean_meta/env/lifetimes.rs	13	18
 elab/src/elab/lean_meta/env/maps.rs	22	96
-elab/src/elab/lean_meta/env/realize.rs	86	231
+elab/src/elab/lean_meta/env/realize.rs	86	229
 elab/src/elab/lean_meta/env_tests.rs	46	86
 elab/src/elab/lean_meta/externs.rs	3	3
 elab/src/elab/lean_meta/frame.rs	1	5
@@ -77,7 +78,7 @@ elab/src/elab/lean_meta/lcnf.rs	11	21
 elab/src/elab/lean_meta/lend.rs	6	0
 elab/src/elab/lean_meta/lsp_server.rs	28	49
 elab/src/elab/lean_meta/messages.rs	14	37
-elab/src/elab/lean_meta/options.rs	24	64
+elab/src/elab/lean_meta/options.rs	2	5
 elab/src/elab/lean_meta/overlay.rs	20	18
 elab/src/elab/lean_meta/parser.rs	17	42
 elab/src/elab/lean_meta/postponed.rs	2	0
@@ -86,7 +87,7 @@ elab/src/elab/lean_meta/proof_graph.rs	23	51
 elab/src/elab/lean_meta/proof_runtime.rs	1	14
 elab/src/elab/lean_meta/records.rs	0	1
 elab/src/elab/lean_meta/reserved.rs	0	6
-elab/src/elab/lean_meta/simp.rs	53	95
+elab/src/elab/lean_meta/simp.rs	53	93
 elab/src/elab/lean_meta/simp/trie/lazy.rs	1	0
 elab/src/elab/lean_meta/simp/trie/map/tests.rs	11	106
 elab/src/elab/lean_meta/simp/trie/tests.rs	14	51
@@ -98,7 +99,7 @@ elab/src/elab/lean_meta/syntax/metadata.rs	1	4
 elab/src/elab/lean_meta/term_reader.rs	0	8
 elab/src/elab/lean_meta/terms/levels.rs	1	2
 elab/src/elab/lean_meta/terms/sharing.rs	1	0
-elab/src/elab/lean_meta/traces.rs	6	5
+elab/src/elab/lean_meta/traces.rs	5	4
 elab/src/elab/lean_meta/trie.rs	21	54
 elab/src/elab/mod.rs	2	0
 elab/src/elab/simp.rs	2	0
