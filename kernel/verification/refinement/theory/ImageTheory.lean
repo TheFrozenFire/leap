@@ -13,6 +13,7 @@ public import ImageTheory.ImageBase
 public import ImageTheory.Inverse
 public import ImageTheory.OtherNodes
 public import ImageTheory.Representative
+public import ImageTheory.Reserved
 public import ImageTheory.Seeds
 public import ImageTheory.Thaw
 public import ImageTheory.Virtual
