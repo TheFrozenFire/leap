@@ -1,3 +1,4 @@
+import Layered.Check.PooledVerdicts
 import Layered.Check.NativeVerdicts
 import Layered.Nbe.Physical.InitEngine
 
@@ -11,22 +12,22 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe.Phys
 namespace Layered.Check
 
 private theorem seed_loop (P : U32 → Prop)
-    (xs : List (U32 × Bool)) (inp out : parse.Input)
-    (h : parse.Input.record_check_verdicts_loop inp ⟨xs⟩ = ok out)
-    (hc : ∀ n, (n, true) ∈ inp.checks.native.contents.entries → P n)
+    (xs : List (U32 × Bool)) (inp rest : parse.Input) (store out : nbe.Store)
+    (h : parse.Input.package_store_loop inp store ⟨xs⟩ = ok (rest, out))
+    (hc : ∀ n, (n, true) ∈ store.native.contents.entries → P n)
     (hb : ∀ n, (n, true) ∈ xs → P n) :
-    out = { inp with checks := { inp.checks with native := out.checks.native } } ∧
-      (∀ n, (n, true) ∈ out.checks.native.contents.entries → P n) := by
-  induction xs generalizing inp with
+    rest = inp ∧ out = { store with native := out.native } ∧
+      (∀ n, (n, true) ∈ out.native.contents.entries → P n) := by
+  induction xs generalizing store with
   | nil =>
-    rw [parse.Input.record_check_verdicts_loop] at h
+    rw [parse.Input.package_store_loop] at h
     simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
       bind_ok] at h
-    cases Result.ok_injective h
-    exact ⟨rfl, hc⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨rfl, rfl, hc⟩
   | cons p xs ih =>
     obtain ⟨k, v⟩ := p
-    rw [parse.Input.record_check_verdicts_loop] at h
+    rw [parse.Input.package_store_loop] at h
     simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
       nbe.Store.verdicts, bind_ok] at h
     obtain ⟨⟨entry, back⟩, hent, h⟩ := bind_eq_ok h
@@ -58,105 +59,144 @@ private theorem seed_loop (P : U32 → Prop)
           · cases he; exact hb _ (List.mem_cons_self ..)
           · exact hc n (List.mem_filter.mp hold).1
         · simp at hent
-    obtain ⟨hout, hv⟩ := ih _ h seeded (fun n hn => hb n (List.mem_cons_of_mem _ hn))
-    exact ⟨hout, hv⟩
+    obtain ⟨same, shape, hv⟩ := ih { store with native := back (set b) } h seeded (fun n hn => hb n (List.mem_cons_of_mem _ hn))
+    exact ⟨same, shape, hv⟩
 
-/-- The matching base map may seed package checks under the live context. -/
-def PackageBaseVerdicts (inp : parse.Input) : Prop :=
-  ∀ heads, parse.Input.live_heads inp = ok heads →
-    core.array.equality.PartialEqArray.eq
-      (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32) heads inp.base_verdicts.1 = ok true →
-    VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.base_verdicts.2
+/-- The selected store keeps the value fields returned by `for_context`. The base supplies
+missing bindings only when its whole key matches the captured context. -/
+theorem package_store_frame {inp rest : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
+    (res : KnownResolutions inp.env ctx ctx.known)
+    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
+    (h : parse.Input.package_store inp ctx = ok (store, rest)) :
+    ∃ fresh selected, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
+      rest = { inp with checks := fresh } ∧ nbe.Store.for_context inp.checks ctx = ok selected ∧
+      store = { selected with native := store.native } ∧ store.verdict_known = ctx.known ∧
+      VerdictsOK inp.t inp.env ctx store.native ∧ HolderOK inp.t inp.env store.verdict_known store.native := by
+  classical
+  unfold parse.Input.package_store at h
+  obtain ⟨⟨old, fresh⟩, ht, h⟩ := bind_eq_ok h
+  unfold core.mem.take at ht
+  obtain ⟨_, hf, ht⟩ := bind_eq_ok ht
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+  obtain ⟨selected, hs, h⟩ := bind_eq_ok h
+  obtain ⟨k, hk, h⟩ := bind_eq_ok h
+  unfold synthetic.Context.impl.known at hk
+  obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  cases Result.ok_injective hk
+  obtain ⟨key, valid, holder⟩ := for_context_verdicts res checks hs
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  rw [Layered.Nbe.verdict_known_eq] at hb
+  cases Result.ok_injective hb
+  split at h
+  · rename_i eq
+    obtain ⟨it, hit, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i, seeded⟩, hseed, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hiter := KernelModel.map_iter_spec inp.base_verdicts.2
+    change std.collections.hash.map.HashMap.iter _ = ok it at hit
+    rw [hit, WP.spec_ok] at hiter
+    obtain ⟨same, shape, hv⟩ := seed_loop (NativeMatch inp.t inp.env ctx) _ _ _ _ _ hseed valid
+      (fun n hn => base ctx (by rw [← of_decide_eq_true eq]; exact res.headsAt) n (hiter.1.subset hn))
+    have stored : seeded.verdict_known = ctx.known := (congrArg nbe.Store.verdict_known shape).trans key
+    exact ⟨_, _, hf, same, hs, shape, stored, hv, stored ▸ (VerdictsOK.holder hv res)⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨_, _, hf, rfl, hs, rfl, key, valid, holder⟩
 
-/-- Header construction interns universe levels and preserves the inputs to package recording. -/
-theorem package_verdicts_at_header {input header : parse.Input} {kn : nbe.Known}
-    (shape : header = { input with t := header.t }) (scope : header.t.scope = input.t.scope)
-    (levels : ArenaExtends input.t.u.levels header.t.u.levels)
-    (res : KnownResolutions input.env synthetic.Context.LIVE kn) (closed : DeclsClosed input.t input.env)
-    (checks : VerdictsOK input.t input.env synthetic.Context.LIVE input.checks.native)
-    (base : PackageBaseVerdicts input) :
-    KnownResolutions header.env synthetic.Context.LIVE kn ∧ DeclsClosed header.t header.env ∧
-    VerdictsOK header.t header.env synthetic.Context.LIVE header.checks.native ∧ PackageBaseVerdicts header := by
-  have envEq : header.env = input.env := by rw [shape]
-  have checkEq : header.checks = input.checks := by rw [shape]
-  have baseEq : header.base_verdicts = input.base_verdicts := by rw [shape]
-  have grow (vs : NativeVerdicts) (hv : VerdictsOK input.t input.env synthetic.Context.LIVE vs) :
-      VerdictsOK header.t input.env synthetic.Context.LIVE vs :=
-    hv.grow (by rw [scope]; exact .refl _) levels (.refl _) (.refl _) (fun _ _ _ p => p)
-      (fun _ d hd => ⟨d, hd, RowKept.refl d⟩)
-  refine ⟨envEq ▸ res, envEq ▸ closed.of_cells (by rw [scope]), ?_, ?_⟩
-  · rw [checkEq, envEq]
-    exact grow _ checks
-  · intro heads hheads hmatch
-    rw [baseEq] at hmatch ⊢
-    rw [envEq]
-    exact grow _ (base heads (by simpa only [parse.Input.live_heads, envEq] using hheads) hmatch)
-
-/-- Recording can update the native map and the term store. All other fields, including the package key, are kept. -/
-theorem record_check_verdicts_shape {inp out : parse.Input}
-    (h : parse.Input.record_check_verdicts inp = ok out) :
-    out = { inp with t := out.t, checks := { inp.checks with native := out.checks.native } } := by
-  unfold parse.Input.record_check_verdicts at h
+/-- Taking the stage checker installs the default store in the input. Base seeding
+changes only the native map of the selected checker. -/
+theorem package_store_fields {inp taken : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
+    (h : parse.Input.package_store inp ctx = ok (store, taken)) :
+    ∃ fresh selected, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
+      taken = { inp with checks := fresh } ∧ nbe.Store.for_context inp.checks ctx = ok selected ∧
+      store = { selected with native := store.native } := by
+  unfold parse.Input.package_store at h
+  obtain ⟨⟨old, fresh⟩, ht, h⟩ := bind_eq_ok h
+  unfold core.mem.take at ht
+  obtain ⟨_, hf, ht⟩ := bind_eq_ok ht
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+  obtain ⟨selected, hs, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨b, _, h⟩ := bind_eq_ok h
   cases b with
   | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, nbe.Store.verdicts, bind_ok] at h
-    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    rfl
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨_, _, hf, rfl, hs, rfl⟩
   | true =>
-    simp only [↓reduceIte] at h
     obtain ⟨⟨xs⟩, _, h⟩ := bind_eq_ok h
-    obtain ⟨seed, hs, h⟩ := bind_eq_ok h
-    have hseed := (seed_loop (fun _ => True) xs inp seed hs (fun _ _ => trivial) (fun _ _ => trivial)).1
-    simp only [nbe.Store.verdicts, bind_ok] at h
-    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    rw [hseed]
+    obtain ⟨⟨i, seeded⟩, hseed, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨same, shape, _⟩ := seed_loop (fun _ => True) xs _ _ _ _ hseed (by simp) (by simp)
+    exact ⟨_, _, hf, same, hs, shape⟩
 
-/-- Only the native map and terms change. The base supplies missing entries on the
-matching branch, and recording runs at the entry environment under LIVE. -/
-theorem record_check_verdicts_frame (vf : VerifierFrame) {inp out : parse.Input} {rows kn}
+/-- The operation slice and mutable verdict borrow at the single package recording call. -/
+theorem record_package_verdicts_fields {inp out : parse.Input}
+    (h : parse.Input.record_package_verdicts inp = ok out) :
+    ∃ ctx u store taken ops hm back,
+      parse.views.Input.context inp = ok (ctx, u) ∧
+      parse.Input.package_store u (alloc.sync.Arc.deref ctx) = ok (store, taken) ∧
+      parse.Input.visible_operations taken = ok ops ∧ nbe.Store.verdicts store = ok (hm, back) ∧
+      native.record taken.t taken.env (alloc.sync.Arc.deref ctx) hm (alloc.vec.Vec.deref ops) =
+        ok (out.t, out.checks.native) ∧
+      out = { u with t := out.t, checks := back out.checks.native } := by
+  unfold parse.Input.record_package_verdicts at h
+  obtain ⟨⟨ctx, u⟩, hctx, h⟩ := bind_eq_ok h
+  simp only [lift, bind_ok] at h
+  obtain ⟨⟨store, taken⟩, hstore, h⟩ := bind_eq_ok h
+  obtain ⟨ops, hops, h⟩ := bind_eq_ok h
+  simp only [nbe.Store.verdicts, bind_ok] at h
+  obtain ⟨⟨t, vs⟩, hrec, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨_, _, _, shape, _⟩ := package_store_fields hstore
+  exact ⟨ctx, u, store, taken, ops, _, _, hctx, hstore, hops, rfl, hrec, by rw [shape]⟩
+
+/-- Recording runs once on the operations resolved by the captured input. Its result keeps the
+context-cache update and the value fields selected for this generation. -/
+theorem record_package_verdicts_frame (vf : VerifierFrame) {inp out : parse.Input} {rows}
     (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
-    (he : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
-    (hk : nbe.Known.new inp.env synthetic.Context.LIVE = ok kn)
-    (hr : KnownResolutions inp.env synthetic.Context.LIVE kn) (hc : DeclsClosed inp.t inp.env)
-    (hchecks : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native)
-    (hbase : PackageBaseVerdicts inp)
-    (h : parse.Input.record_check_verdicts inp = ok out) :
-    out = { inp with t := out.t, checks := { inp.checks with native := out.checks.native } } ∧
-    StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-    EnvOK out.t inp.env synthetic.Context.LIVE rows ∧ arenaCell out.t.scope.nodes = arenaCell inp.t.scope.nodes ∧
-    arenaCell out.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK out.t inp.env synthetic.Context.LIVE out.checks.native := by
-  unfold parse.Input.record_check_verdicts at h
-  obtain ⟨heads, hheads, h⟩ := bind_eq_ok h
-  obtain ⟨matched, hmatch, h⟩ := bind_eq_ok h
-  cases matched with
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, nbe.Store.verdicts, bind_ok] at h
-    obtain ⟨⟨_, _⟩, hrec, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact ⟨rfl, record_frame_verdicts vf hs hl hi he hk hr hc hchecks hrec⟩
-  | true =>
-    simp only [↓reduceIte] at h
-    obtain ⟨it, hit, h⟩ := bind_eq_ok h
-    obtain ⟨seed, hseed, htail⟩ := bind_eq_ok h
-    unfold SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter
-      std.collections.hash.map.HashMap.iter at hit
-    have hitEq := Result.ok_injective hit
-    subst it
-    obtain ⟨hshape, hv⟩ := seed_loop _ _ _ _ hseed hchecks
-      (fun n hm => hbase _ hheads hmatch n ((KernelModel.mapOrder_perm _).mem_iff.mp hm))
-    simp only [nbe.Store.verdicts, bind_ok] at htail
-    obtain ⟨⟨_, _⟩, hrec, hout⟩ := bind_eq_ok htail
-    have ht := congrArg parse.Input.t hshape
-    have hev := congrArg parse.Input.env hshape
-    rw [show seed.t = inp.t from ht, show seed.env = inp.env from hev] at hrec
-    have hh := Result.ok_injective hout
-    subst out
-    refine ⟨?_, record_frame_verdicts vf hs hl hi he hk hr hc hv hrec⟩
-    rw [hshape]
+    (cached : KnownResolutions inp.env inp.context inp.context.known)
+    (hc : DeclsClosed inp.t inp.env)
+    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
+    (h : parse.Input.record_package_verdicts inp = ok out) :
+    ∃ ctx u store taken ops,
+      parse.views.Input.context inp = ok (ctx, u) ∧ parse.Input.package_store u ctx = ok (store, taken) ∧
+      parse.Input.visible_operations taken = ok ops ∧
+      native.record taken.t taken.env ctx store.native (alloc.vec.Vec.deref ops) = ok (out.t, out.checks.native) ∧
+      out = { u with t := out.t, checks := { store with native := out.checks.native } } ∧
+      (EnvOK inp.t inp.env ctx rows → StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
+      EnvOK out.t inp.env ctx rows ∧ arenaCell out.t.scope.nodes = arenaCell inp.t.scope.nodes ∧
+      arenaCell out.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK out.t inp.env ctx out.checks.native ∧
+      HolderOK out.t inp.env out.checks.verdict_known out.checks.native) := by
+  unfold parse.Input.record_package_verdicts at h
+  obtain ⟨⟨ctx, u⟩, hctx, h⟩ := bind_eq_ok h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨store, taken⟩, hstore, h⟩ := bind_eq_ok h
+  obtain ⟨ops, hops, h⟩ := bind_eq_ok h
+  simp only [nbe.Store.verdicts, bind_ok] at h
+  obtain ⟨⟨t, vs⟩, hrec, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨ushape, _, res, _⟩ := input_context_fields cached hctx
+  have ut : u.t = inp.t := by rw [ushape]
+  have ue : u.env = inp.env := by rw [ushape]
+  have uc : u.checks = inp.checks := by rw [ushape]
+  have ub : u.base_verdicts = inp.base_verdicts := by rw [ushape]
+  obtain ⟨_, _, _, shape, hsel, _, key, valid, _⟩ :=
+    package_store_frame res (by simpa only [ut, ue, uc] using checks) (by simpa only [ut, ue, ub] using base) hstore
+  refine ⟨ctx, u, store, taken, ops, hctx, hstore, hops, hrec, by rw [shape], ?_⟩
+  intro envAt
+  have ht : taken.t = inp.t := (congrArg parse.Input.t shape).trans ut
+  have he : taken.env = inp.env := (congrArg parse.Input.env shape).trans ue
+  rw [ht, he] at hrec
+  rw [ut, ue] at valid
+  rw [ue] at res
+  obtain ⟨_, _, _, hk, _⟩ := Layered.Nbe.store_for_context_spec hsel
+  have dead : ctx.live = false := by
+    cases hb : ctx.live <;> simp [synthetic.Context.impl.known, hb] at hk ⊢
+  have known : nbe.Known.new inp.env ctx = ok ctx.known := by simp [nbe.Known.new, synthetic.known, dead]
+  obtain ⟨hs', hl', hi', he', hn, hlev, hv⟩ :=
+    record_frame_verdicts vf hs hl hi envAt known res hc valid hrec
+  exact ⟨hs', hl', hi', he', hn, hlev, hv, key ▸ hv.holder res⟩
 
 /-- Every live engine over the terms `t`, the environment `ev` and the known names `kn` has a ghost under
 which the store `s` satisfies the store invariant in the engine's world. -/
@@ -245,7 +285,7 @@ theorem finish_package_ok {inp inp' : parse.Input}
     exact hs0.transport (hnat := hn) (by cases hs0.clearable; constructor <;> assumption)
       (fun _ _ h => h) rfl rfl (fun _ _ h => h) hs0.cache.scopes hs0.scopesValid hs0.scopesBound hs0.lastScopeValid
 
-#print axioms record_check_verdicts_frame
+#print axioms record_package_verdicts_frame
 #print axioms finish_package_ok
 
 end Layered.Check
