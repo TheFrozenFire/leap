@@ -392,6 +392,28 @@ impl<S> Clone for IrFn<S> {
 
 impl<S> Copy for IrFn<S> {}
 
+/// The Lean type `T` of a generated signature's object parameter `N`, as its declaration gives it.
+pub trait ParamAt<const N: usize> {
+    type T;
+}
+
+impl<S> IrFn<S> {
+    /// The argument for parameter `N` that closure `c` holds, when `c` applies this function: of the type the
+    /// declaration gives parameter `N`.
+    pub fn fixed_arg<'a, const N: usize>(self, c: crate::view::ClosureView<'a>) -> Option<Ref<'a, <S as ParamAt<N>>::T>>
+    where
+        S: ParamAt<N>,
+    {
+        if c.fun_id() != self.0 {
+            return None;
+        }
+        let a = c.arg(N)?;
+        // SAFETY: the argument a closure of `S`'s function holds for its parameter `N`, of the type `S`'s declaration
+        // gives that parameter (the signature was checked against the function's IR when `self` was made).
+        Some(unsafe { a.cast() })
+    }
+}
+
 /// A primitive replacing a function of a generated signature: it reads its arguments through the signature.
 pub type SigPrim<H> = fn(&mut crate::interp::Rt<H>, PrimArgs<'_>) -> crate::interp::R<u64>;
 
