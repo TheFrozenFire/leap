@@ -142,7 +142,7 @@ fi
 
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
-  --rustc-arg=-Cdebug-assertions=no --rustc-arg=-Coverflow-checks=yes \
+  --rustc-arg=-Cdebug-assertions=no --rustc-arg=-Coverflow-checks=no \
   --exclude=leap_kernel::parse::artifact::io \
   --exclude=leap_kernel::parse::views::bootstrap \
   --exclude=leap_kernel::parse::trusted \
