@@ -4325,7 +4325,7 @@ def nbe.reduction.Admission.new
   ok { head := none, observe_at := i1 }
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::unlimited]:
-    Source: 'src/limits.rs', lines 88:4-90:5 -/
+    Source: 'src/limits.rs', lines 89:4-91:5 -/
 def limits.Budget.unlimited : Result limits.Budget := do
   let ct ← limits.CancelToken.never
   ok { left := core.num.U64.MAX, cancel := ct, reached := none }
@@ -8705,7 +8705,7 @@ def synthetic.Context.impl.live (self : synthetic.Context) : Result Bool := do
   ok self.live
 
 /-- [leap_kernel::limits::recursion_limit]:
-    Source: 'src/limits.rs', lines 142:0-144:1 -/
+    Source: 'src/limits.rs', lines 143:0-145:1 -/
 def limits.recursion_limit
   (configured : Std.U32) (physical : Std.U32) : Result Std.U32 := do
   if configured = 0#u32
@@ -8744,7 +8744,7 @@ def nbe.Store.verdicts
   ok (self.native, back)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::fixed]:
-    Source: 'src/limits.rs', lines 93:4-95:5 -/
+    Source: 'src/limits.rs', lines 94:4-96:5 -/
 def limits.Budget.fixed (heartbeats : Std.U64) : Result limits.Budget := do
   let ct ← limits.CancelToken.never
   ok { left := heartbeats, cancel := ct, reached := none }
@@ -13238,7 +13238,7 @@ def error.Diagnostic.resource
   error.Diagnostic.new exception (error.Presentation.Text s)
 
 /-- [leap_kernel::limits::exceeded]:
-    Source: 'src/limits.rs', lines 146:0-152:1 -/
+    Source: 'src/limits.rs', lines 147:0-153:1 -/
 def limits.exceeded
   (limit : limits.Exceeded) : Result (error_ast.Error error.Diagnostic) := do
   match limit with
@@ -13254,28 +13254,30 @@ def limits.exceeded
     ok (error_ast.Error.Unsupported d)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::beat]:
-    Source: 'src/limits.rs', lines 114:4-129:5 -/
+    Source: 'src/limits.rs', lines 115:4-130:5 -/
 def limits.Budget.beat
   (self : limits.Budget) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     limits.Budget)
   := do
-  let b ← limits.CancelToken.is_cancelled self.cancel
+  let (b, ct) ← limits.CancelToken.poll self.cancel
   if b
   then
     let e ← limits.exceeded limits.Exceeded.Cancelled
     ok (core.result.Result.Err e,
-      { self with reached := (some limits.Exceeded.Cancelled) })
+      { self with cancel := ct, reached := (some limits.Exceeded.Cancelled) })
   else
     match self.left with
     | 0#uscalar =>
       let e ← limits.exceeded limits.Exceeded.Heartbeats
       ok (core.result.Result.Err e,
-        { self with reached := (some limits.Exceeded.Heartbeats) })
-    | 18446744073709551615#uscalar => ok (core.result.Result.Ok (), self)
+        { self with cancel := ct, reached := (some limits.Exceeded.Heartbeats)
+        })
+    | 18446744073709551615#uscalar =>
+      ok (core.result.Result.Ok (), { self with cancel := ct })
     | _ =>
       let i ← lift (Std.U64.wrapping_sub self.left 1#u64)
-      ok (core.result.Result.Ok (), { self with left := i })
+      ok (core.result.Result.Ok (), { self with left := i, cancel := ct })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::heartbeat]:
     Source: 'src/nbe.rs', lines 3221:4-3223:5 -/
@@ -20005,14 +20007,14 @@ def native.Op.Insts.CoreCmpPartialEqOp.eq
   ok (decide (self1 = other1))
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::spent]:
-    Source: 'src/limits.rs', lines 103:4-105:5 -/
+    Source: 'src/limits.rs', lines 104:4-106:5 -/
 def limits.Budget.spent (self : limits.Budget) : Result Bool := do
   if self.left = 0#u64
   then ok true
   else ok (core.option.Option.is_some self.reached)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::stop]:
-    Source: 'src/limits.rs', lines 98:4-100:5 -/
+    Source: 'src/limits.rs', lines 99:4-101:5 -/
 def limits.Budget.stop (self : limits.Budget) : Result limits.Budget := do
   ok { self with left := 0#u64 }
 
@@ -56591,7 +56593,7 @@ partial_fixpoint
 end
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::finish]:
-    Source: 'src/limits.rs', lines 132:4-137:5 -/
+    Source: 'src/limits.rs', lines 133:4-138:5 -/
 def limits.Budget.finish
   {T : Type _} (self : limits.Budget)
   (r : core.result.Result T (error_ast.Error error.Diagnostic)) :
@@ -56603,12 +56605,12 @@ def limits.Budget.finish
                   ok (core.result.Result.Err e)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::from]:
-    Source: 'src/limits.rs', lines 108:4-110:5 -/
+    Source: 'src/limits.rs', lines 109:4-111:5 -/
 def limits.Budget.from (limits1 : limits.Limits) : Result limits.Budget := do
   ok { left := limits1.heartbeats, cancel := limits1.cancel, reached := none }
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::max_rec_depth]:
-    Source: 'src/limits.rs', lines 68:4-70:5 -/
+    Source: 'src/limits.rs', lines 69:4-71:5 -/
 def limits.Limits.impl.max_rec_depth
   (self : limits.Limits) : Result Std.U32 := do
   ok self.max_rec_depth
@@ -103120,28 +103122,28 @@ def limits.CancelToken.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Limits}::clone]:
-    Source: 'src/limits.rs', lines 50:9-50:14
+    Source: 'src/limits.rs', lines 51:9-51:14
     Visibility: public -/
 def limits.Limits.Insts.CoreCloneClone.clone
   (self : limits.Limits) : Result limits.Limits := do
   ok self
 
 /-- Trait implementation: [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Limits}]
-    Source: 'src/limits.rs', lines 50:9-50:14 -/
+    Source: 'src/limits.rs', lines 51:9-51:14 -/
 @[reducible]
 def limits.Limits.Insts.CoreCloneClone : core.clone.Clone limits.Limits := {
   clone := limits.Limits.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::limits::{impl core::marker::Copy for leap_kernel::limits::Limits}]
-    Source: 'src/limits.rs', lines 50:16-50:20 -/
+    Source: 'src/limits.rs', lines 51:16-51:20 -/
 @[reducible]
 def limits.Limits.Insts.CoreMarkerCopy : core.marker.Copy limits.Limits := {
   cloneInst := limits.Limits.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::none]:
-    Source: 'src/limits.rs', lines 59:4-61:5 -/
+    Source: 'src/limits.rs', lines 60:4-62:5 -/
 def limits.Limits.none : Result limits.Limits := do
   let ct ← limits.CancelToken.never
   ok { heartbeats := core.num.U64.MAX, max_rec_depth := 0#u32, cancel := ct }

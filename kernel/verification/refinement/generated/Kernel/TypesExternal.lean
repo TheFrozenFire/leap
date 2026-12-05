@@ -3,6 +3,7 @@
 -- Raw Aeneas template is preserved separately in `TypesExternal_Template.lean`.
 module
 public import Aeneas
+public import KernelModel.PollToken
 public import KernelModel.PackedTypes
 public import KernelModel.BigUintTypes
 public import KernelModel.StdTypes
@@ -51,7 +52,7 @@ axiom flat.Image : Type
 
 /-- [leap_kernel::limits::CancelToken]
     Source: 'src/limits.rs', lines 36:0-36:51 -/
-axiom limits.CancelToken : Type
+abbrev limits.CancelToken := KernelModel.PollToken
 
 /-- [leap_kernel::parse::checkers::Handle]
     Source: 'src/parse/checkers.rs', lines 10:0-10:41
