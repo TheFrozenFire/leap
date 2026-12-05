@@ -17,3 +17,4 @@ public import LeapRefinement.Image.PageCache
 public import LeapRefinement.Image.LoaderAgrees
 public import LeapRefinement.Image.DecodeAgrees
 public import LeapRefinement.Image.DeclTotal
+public import LeapRefinement.Image.MappedLookup
