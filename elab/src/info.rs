@@ -453,7 +453,6 @@ pub struct CoeInfo {
 }
 
 /// A simp theorem as the data is read.
-#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SimpThm {
     /// The declaration the theorem comes from (what `-x` erases).
     pub origin: Name,
@@ -508,7 +507,7 @@ struct DirEvent {
 }
 
 /// An add of a declaration to unfold (`addDeclToUnfoldCore`), scoped to a namespace, or its erasure (`eraseCore`).
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy)]
 struct UnfoldEntry {
     name: Name,
     scope: Option<Name>,
@@ -1581,28 +1580,6 @@ pub enum Added {
     /// Mathlib's `@[eqns]` override of a declaration's equation theorems.
     Eqns(Box<(Name, Vec<Name>)>),
     UnificationHint(Box<UnificationHintEntry>),
-    /// A simp set's theorem, declaration to unfold, or equation lemmas of a definition to unfold (set, definition,
-    /// lemmas), as a module adds them: the simp sets of the views that see the module take them ([`Info::apply`]).
-    SimpThm(Box<(Name, SimpThm)>),
-    SimpUnfold(Box<(Name, UnfoldEntry)>),
-    SimpUnfoldThms(Box<(Name, Name, Vec<Name>)>),
-}
-
-impl Added {
-    /// Whether it is a simp set's entry, which a snapshot keeps in its mapped simp sets instead.
-    fn is_simp(&self) -> bool {
-        matches!(self, Added::SimpThm(_) | Added::SimpUnfold(_) | Added::SimpUnfoldThms(_))
-    }
-}
-
-/// `Info::added` as a snapshot writes it: without the simp sets' entries, which its `simp.bin` holds.
-fn serialize_added_without_simp<S: serde::Serializer>(added: &crate::shared::AppendVec<(u32, Added)>, serializer: S) -> Result<S::Ok, S::Error> {
-    use serde::ser::SerializeSeq;
-    let mut seq = serializer.serialize_seq(Some(added.iter().filter(|(_, a)| !a.is_simp()).count()))?;
-    for entry in added.iter().filter(|(_, a)| !a.is_simp()) {
-        seq.serialize_element(entry)?;
-    }
-    seq.end()
 }
 
 const _: () = assert!(std::mem::size_of::<Added>() <= 16);
@@ -1714,7 +1691,6 @@ pub struct Info {
     /// instances are already in `inst_trie` and never re-activated via `inst_keys`).
     inst_keys: crate::shared::LayeredMap<u32, Box<[crate::meta::discr::Key]>>,
     /// The entries modules added, with the module of each, in load order.
-    #[serde(serialize_with = "serialize_added_without_simp")]
     added: crate::shared::AppendVec<(u32, Added)>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
     /// `namespace_indexed` on use: each namespace's latest link in `namespace_links`.
@@ -1727,18 +1703,10 @@ pub struct Info {
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
-    /// The discrimination tree of the current view's unscoped instances: the snapshot's mapped `inst_base` with the
-    /// loaded modules' instances the view sees inserted ([`Info::apply_view_source`]), so that a lookup walks no
-    /// branch of a module the view does not import. `inst_view` filters at the leaves what the base holds.
+    /// The discrimination tree of every unscoped instance loaded, each inserted once; a view sees those
+    /// `inst_view` holds. Saved flat to `inst.bin` and mapped read-only on load.
     #[serde(skip)]
     pub inst_trie: crate::meta::discr::InstTrie,
-    /// The snapshot's unscoped instances, mapped from `inst.bin`: every view's trie starts from it.
-    #[serde(skip)]
-    inst_base: crate::meta::discr::InstTrie,
-    /// The keys of the unscoped instances loaded or made after the snapshot, which the views that see their modules
-    /// insert, by index.
-    #[serde(skip)]
-    loaded_inst_keys: std::collections::BTreeMap<u32, Box<[crate::meta::discr::Key]>>,
     /// The instances the current view sees.
     #[serde(skip)]
     pub(crate) inst_view: InstanceView,
@@ -1885,19 +1853,8 @@ impl Info {
     /// Write the data to `elab.bin`, `simp.bin`, and `inst.bin` in `dir`, after the stamp of the snapshot whose name
     /// table holds its names and the fingerprint of the types it is written as.
     pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
-        // Every loaded module's simp sets' entries, in load order: the snapshot's mapped sets.
-        let mut all = self.clone();
-        all.simp_data = Default::default();
-        for (m, a) in self.added.iter().filter(|(_, a)| a.is_simp()) {
-            all.apply(*m, a.clone());
-        }
-        let base = self.simp_sets.backing.is_some().then_some(&*self.simp_sets);
-        SimpSets::save_merged(base, &all.simp_data, &dir.join("simp.bin"), stamp)?;
-        let mut instances = self.inst_base.base_only();
-        for (&i, keys) in &self.loaded_inst_keys {
-            instances.insert(keys, i);
-        }
-        instances.save(&dir.join("inst.bin"), stamp, SCHEMA)?;
+        SimpSets::save(&self.simp_data, &dir.join("simp.bin"), stamp)?;
+        self.inst_trie.save(&dir.join("inst.bin"), stamp, SCHEMA)?;
         crate::env::replace_with(&dir.join("elab.bin"), |file| {
             use std::io::Write;
             let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
@@ -1917,8 +1874,7 @@ impl Info {
         assert_eq!(schema, SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
         let mut info: Info = bincode::deserialize(&data[16..]).expect("elaboration data");
         info.simp_sets = SimpSets::map(&dir.join("simp.bin"), stamp).into();
-        info.inst_base = crate::meta::discr::InstTrie::map(&dir.join("inst.bin"), stamp, SCHEMA);
-        info.inst_trie = info.inst_base.clone();
+        info.inst_trie = crate::meta::discr::InstTrie::map(&dir.join("inst.bin"), stamp, SCHEMA);
         info
     }
     pub fn red(&self, n: Name) -> Red {
@@ -1945,12 +1901,6 @@ struct View {
     namespaces: crate::name::NameSet,
     eqns: SharedMap<Name, Vec<Name>>,
     scoped_instances: SharedMap<Name, im::Vector<u32>>,
-    /// The overlay of the view's instance trie: the loaded instances it sees (`Info::inst_trie`, without the base).
-    inst_trie: crate::meta::discr::InstTrie,
-    /// The simp sets' entries of the loaded modules it sees (`Info::simp_data`). A view read from disk takes them from
-    /// its sources again ([`Info::apply_view_simp`]).
-    #[serde(skip)]
-    simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
 }
 
 /// Increasing indices, as runs of consecutive ones: a module's entries are loaded together.
@@ -2182,6 +2132,40 @@ impl Info {
         self.partial_fixpoint.freeze_for_lane();
     }
 
+    /// Number of in-memory simp theorem records accumulated in `simp_data` (not yet flushed to a mapped `simp.bin`).
+    pub fn added_simp_thms(&self) -> usize {
+        self.simp_data.values().map(|s| s.thms.len()).sum()
+    }
+
+    /// Flush accumulated `simp_data` merged with `simp_sets` into a new flat file at `path`, map it as the new
+    /// `simp_sets`, and clear `simp_data`. Returns the number of flushed theorems.
+    pub fn restage_simp(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
+        let flushed = self.added_simp_thms();
+        if flushed == 0 {
+            return Ok(0);
+        }
+        assert!(self.saved_simp.is_empty(), "restage_simp inside an open local simp scope");
+        self.forget_entered_simp();
+        let stamp = self.simp_sets.stamp;
+        let base = self.simp_sets.backing.is_some().then_some(&*self.simp_sets);
+        SimpSets::save_merged(base, &self.simp_data, path, stamp)?;
+        self.simp_sets = SimpSets::default().into();
+        self.simp_data = Default::default();
+        self.simp_sets = SimpSets::map(path, stamp).into();
+        Ok(flushed)
+    }
+
+    /// Number of in-memory overlay nodes accumulated in `inst_trie` (not yet flushed to a mapped `inst.bin`).
+    pub fn added_inst_trie_nodes(&self) -> usize {
+        self.inst_trie.added_node_count()
+    }
+
+    /// Flush accumulated `inst_trie` overlay merged with its mapped base into a new flat file at `path`,
+    /// map it as the new base, and clear the overlay. Returns the number of flushed overlay nodes.
+    pub fn restage_inst(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
+        self.inst_trie.restage(path)
+    }
+
     /// The structure census's entries modules added, and the bytes of one.
     pub fn census_added(&self) -> (usize, usize) { (self.added.len(), std::mem::size_of::<(u32, Added)>()) }
 
@@ -2213,8 +2197,6 @@ impl Info {
             namespaces: self.namespaces.clone(),
             eqns: self.eqns.clone(),
             scoped_instances: self.scoped_instances.clone(),
-            inst_trie: self.inst_trie.clone(),
-            simp_data: self.simp_data.clone(),
         }
     }
     fn restore_view(&mut self, view: &View) {
@@ -2232,9 +2214,6 @@ impl Info {
         self.namespaces = view.namespaces.clone();
         self.eqns = view.eqns.clone();
         self.scoped_instances = view.scoped_instances.clone();
-        self.inst_trie = view.inst_trie.clone();
-        self.inst_trie.rebase(&self.inst_base);
-        self.simp_data = view.simp_data.clone();
     }
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
     /// distinguish a module still being elaborated from its completed import state.
@@ -2277,9 +2256,6 @@ impl Info {
             let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
             // Dependency entries are immutable; every resident view can share their source index.
             view.red.set_imported(views.red.clone());
-            self.restore_view(&view);
-            self.apply_view_simp(&views, dependencies[..count].iter().map(|&(m, _)| m));
-            view.simp_data = self.simp_data.clone();
             layer = views.alloc_layer(Box::new(view));
             views.bases.insert(key, layer);
             prefix = count;
@@ -2366,7 +2342,6 @@ impl Info {
                 let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
                 view.red.set_imported(views.red.clone());
                 self.restore_view(&view);
-                self.apply_view_simp(&views, dependencies[..count].iter().copied());
                 prefix = count;
             } else if let Some(Some(base)) = views.layers.get(layer) {
                 self.restore_view(base);
@@ -2488,19 +2463,6 @@ impl Info {
             views.evict_project_views(MAX_PROJECT_VIEWS / 2);
         }
     }
-    /// The simp sets' entries of sources `sources`, which a view read from disk lacks.
-    fn apply_view_simp(&mut self, views: &Views, sources: impl Iterator<Item = u32>) {
-        for m in sources {
-            for i in views.sources[&m].0.iter() {
-                let a = &self.added[i].1;
-                if a.is_simp() {
-                    let a = a.clone();
-                    self.apply(m, a);
-                }
-            }
-        }
-    }
-
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, m: u32,
         added: &IndexRuns, instances: &IndexRuns, shared_red: bool) {
@@ -2518,9 +2480,6 @@ impl Info {
         for i in instances.iter() {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
-            if e.scope.is_none() && let Some(keys) = self.loaded_inst_keys.get(&(i as u32)) {
-                self.inst_trie.insert(keys, i as u32);
-            }
             self.register_instance_in_view(i as u32);
         }
     }
@@ -2607,17 +2566,6 @@ mod tests {
         assert_eq!(red.lookup(n), Red::Semireducible);
         red.set_scope(&Default::default());
         assert_eq!(red.lookup(n), Red::ImplicitReducible);
-    }
-
-    #[test]
-    fn a_saved_info_leaves_out_the_simp_entries_its_simp_file_holds() {
-        let mut info = Info::default();
-        info.added.push((10, Added::Namespace(Name(1))));
-        info.added.push((11, Added::SimpUnfoldThms(Box::new((Name(3), Name(4), vec![Name(5)])))));
-        info.added.push((12, Added::Namespace(Name(2))));
-        let read: Info = bincode::deserialize(&bincode::serialize(&info).unwrap()).unwrap();
-        let modules: Vec<u32> = read.added.iter().map(|(m, a)| { assert!(!a.is_simp()); *m }).collect();
-        assert_eq!(modules, [10, 12]);
     }
 
     #[test]

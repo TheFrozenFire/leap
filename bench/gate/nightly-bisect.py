@@ -2,7 +2,9 @@
 """nightly-bisect.py OUT: the commits behind the nightly's new failures. OUT is a nightly.sh output; its failures
 (verdict.json) that the previous full nightly's (the newest earlier one whose Lean tests ran) did not have are the
 items: a module of a cold-build shard (mathlib-NAME: it failed, built incompatible with stock, or its messages differ
-from stock's), a module of Lean core (it failed, or built incompatible with stock or with other IR) or a Lean test.
+from stock's), a module of Lean core (it failed, or built incompatible with stock or with other IR), a Lean test, or a
+measure of the memory milestone (verdict.py's milestone: it grew past its limit over the previous night's; a probe
+builds the milestone at the commit and compares with that night's result).
 Items of one shard with the same first line (select.py's signature) share one representative, at most REPS per shard.
 Each probe (shard-probe.sh, on a gate VM, in a checkout of the probed commit with main's shard-probe.sh beside) builds a
 shard's representatives with their closures in the shard's workspace, runs its tests, or builds Lean core's
@@ -19,6 +21,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO / 'bench/lean-tests'))
+sys.path.insert(0, str(HERE))
+from verdict import MILESTONE, milestone_regressions, previous_milestone
 SPLIT, REPS, HOURS = 3, 4, 3
 # Each cold-build shard's workspace (nightly.sh's, the Lake projects' from nightly-lake.txt).
 WORKSPACES = {'mathlib-compstark': 'projects/CompStark',
@@ -36,7 +40,8 @@ def rows(path):
 
 def failures(out):
     return {(f['part'], f['item']): f['first'] for f in json.loads((out / 'verdict.json').read_text())['failures']
-            if f['item'] and (f['part'] in WORKSPACES or f['part'] == 'tests' or (f['part'] == 'core' and f['item'] not in ('core', 'lean')))}
+            if f['item'] and (f['part'] in WORKSPACES or f['part'] in MILESTONE or f['part'] == 'tests' or
+                              (f['part'] == 'core' and f['item'] not in ('core', 'lean')))}
 
 
 def full(d):
@@ -49,8 +54,17 @@ def signature(text):
     return re.sub(r'[0-9]+', 'N', re.sub(r'\b[\w.]*\.[\w.]+\b', 'X', text))[:80]
 
 
+# The previous night's milestone results ({shard: result.json}), each milestone probe's reference.
+baseline = {}
+
+
 def judge(part, item, d):
     """Whether item fails in probe directory d: True, False, or None (no result: the probe did not get to it)."""
+    if part in MILESTONE:
+        result = json.loads((d / 'result.json').read_text()) if (d / 'result.json').is_file() else None
+        if not result or result.get('exit') != 0:
+            return None
+        return item in milestone_regressions(baseline[part], result)
     if part == 'tests':
         import run
         deviations = dict(l.split('\t', 1) for l in (REPO / 'bench/lean-tests/deviations.tsv').read_text().splitlines())
@@ -87,11 +101,18 @@ def probe(out, commit, part, items):
             (Path(tree) / 'bench/gate').mkdir(exist_ok=True)
             (Path(tree) / 'bench/gate/shard-probe.sh').write_text((HERE / 'shard-probe.sh').read_text())
             (Path(tree) / 'bench/gate/shard-probe.sh').chmod(0o755)
-            args = [str(d), *(('mathlib', WORKSPACES[part]) if part in WORKSPACES else (part,))] + sorted(items)
+            if part in MILESTONE:
+                args = [str(d), 'milestone', 'user' if part.endswith('-user') else 'root']
+            else:
+                args = [str(d), *(('mathlib', WORKSPACES[part]) if part in WORKSPACES else (part,))] + sorted(items)
             d.parent.mkdir(parents=True, exist_ok=True)
+            env = {**{k: v for k, v in os.environ.items() if k != 'REMOTE_VM'}, 'REMOTE_TYPE': 'xlarge'}
+            if part in MILESTONE:
+                # The milestone builds with the measured build, as nightly.sh's shard does.
+                env['REMOTE_BUILD'] = 'measure'
             with open(f'{d}.log', 'w') as log:
                 subprocess.run(['bench/remote/remote-run', 'bench/gate/shard-probe.sh', *args], cwd=tree, stdout=log,
-                               stderr=subprocess.STDOUT, env={**{k: v for k, v in os.environ.items() if k != 'REMOTE_VM'}, 'REMOTE_TYPE': 'xlarge'})
+                               stderr=subprocess.STDOUT, env=env)
         finally:
             git('worktree', 'remove', '--force', tree)
     return {i: judge(part, i, d) for i in items}
@@ -107,6 +128,10 @@ def main():
     previous = earlier[-1]
     prev = (previous / 'revision').read_text().strip()
     new = {k: v for k, v in failures(out).items() if k not in failures(previous)}
+    for part in MILESTONE:
+        found = previous_milestone(out, part)
+        if found:
+            baseline[part] = found[1]
     # One representative per shard and signature, at most REPS per shard.
     groups, reps = {}, {}
     for (part, item), first in sorted(new.items()):

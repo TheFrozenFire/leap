@@ -283,6 +283,24 @@ fn id_set_ranges_share_words_and_restore_membership() {
     assert_eq!(saved.len(), expected.len());
 }
 
+/// A set starts at its lowest word: one made with a high ID holds no words below it, and lower IDs, ranges across its
+/// start and removals keep membership and order.
+#[test]
+fn id_set_starts_at_its_lowest_word() {
+    let mut set = IdSet::default();
+    assert!(set.insert(1_000_000));
+    assert_eq!(set.words.len(), 1);
+    assert!(set.insert(999_000) && !set.insert(999_000));
+    set.insert_range(998_990, 999_010);
+    assert!(set.insert(1_000_200));
+    assert!(set.remove(&999_005) && !set.remove(&5) && !set.contains(&5));
+    let mut want: Vec<u32> = (998_990..999_010).filter(|&i| i != 999_005).collect();
+    want.extend([1_000_000, 1_000_200]);
+    assert_eq!(set.iter().collect::<Vec<_>>(), want);
+    assert_eq!(set.len(), want.len());
+    assert!(want.iter().all(|i| set.contains(i)) && !set.contains(&999_005) && !set.contains(&1_000_201));
+}
+
 #[test]
 fn id_set_inserts_and_iterates_in_order() {
     let mut set = IdSet::default();
