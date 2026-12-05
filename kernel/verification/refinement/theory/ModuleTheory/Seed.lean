@@ -21,7 +21,7 @@ noncomputable def TDiagramM.seed : TDiagramM where
 
 /-- All fresh cuts share the private seed and have empty public catalogues. -/
 theorem module_seed (C : CaptureData Nat) (epoch : Nat) :
-    CutWF id C (.fresh epoch) ∧ EnvWF freshT.E ∧ CatOKM (.fresh epoch) freshT ∧
+    CutWF C (.fresh epoch) ∧ EnvWF freshT.E ∧ CatOKM (.fresh epoch) freshT ∧
       LedgerM C TDiagramM.seed (.fresh epoch) ⟨epoch, rfl⟩ ∧ CutSemM id C (.fresh epoch) freshT := by
   refine ⟨.fresh epoch, punitEnv_wf, ?_, ?_, ?_⟩
   · constructor

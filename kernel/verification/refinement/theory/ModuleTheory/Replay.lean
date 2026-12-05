@@ -237,13 +237,15 @@ structure TransportReady (D : TDiagramM) (C : CaptureData Nat) (O : Origins Nat)
   rowsS : CutRowsWF id C (O.home₁ (O.orgRec y))
   rowsT : CutRowsWF id C (t₀.push y)
   matchS : QuotCapturesMatch C ((O.home₁ (O.orgRec y)).rows id)
-  vacantRole : ∀ (k : KQuotKind) (ηQ : Head (D.world _ h₀).ζ .quot) (family : Placement),
-    (∃ o, (C.quotient o).family = some family) → (D.world _ h₀).coord family = some (.quotTy ηQ) →
-    ∀ p, (D.world t₀ ht₀).coord p ≠ some (quotRole k (m.ρ.apply ηQ))
+  quotUnique : QuotUniqueAt id C (t₀.push y)
+  matchT : QuotCapturesMatch C ((t₀.push y).rows id)
+  memberRow : ∀ q occ sites keep, RetainedAt (O.homeItem (O.orgRec y)) q occ sites keep → ∀ sig k,
+    q.submittedSafe = true → q.submitted = .quotient sig k →
+    ∃ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, r₀.occ = occ 0 ∧ ∃ tag, r₀.row.kind = .quotient tag
   capPlaced : ∀ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, ∀ tag,
     r₀.row.kind = .quotient tag → CapturePlaced C φ r₀.occ (φ r₀.occ)
-  cellsS : ∀ r ∈ (O.homeItem (O.orgRec y)).rows id, InstalledCellsMatch C r
-  cellsT : ∀ r ∈ (t₀.push y).rows id, InstalledCellsMatch C r
+  cellsS : ∀ r ∈ (O.homeItem (O.orgRec y)).rows id, InstalledCellsAgree C r
+  cellsT : ∀ r ∈ (t₀.push y).rows id, InstalledCellsAgree C r
   params : ∀ r ∈ y.rows id, r.row.params.Nodup
   reloc : PlacedRow Nat → Reloc
   rel : ∀ r₀ ∈ (O.homeItem (O.orgRec y)).rows id, ∀ r ∈ y.rows id,
@@ -275,29 +277,38 @@ structure TransportReady (D : TDiagramM) (C : CaptureData Nat) (O : Origins Nat)
     ((TWorld.chkAt (D.world _ h₁) (capAt id C (O.home₁ (O.orgRec y)) o₀ site₀)).support k).map φ) ∨
     Reserved Wt₁ (TWorld.chkAt Wt₁ (capAt id C (t₀.push y) o site))
 
-/-- The retained record of the home item and its placed counterpart: the placed record, its
-occurrences and sites, the placed signature, value and quotient prerequisites, and the supplier of
-the block's transported step. -/
+/-- The home item's certified step on a retained record of it, and the placed counterpart of that
+record: its occurrences and sites, its retained fields (a flagged record's only in that it is not
+a safe mutual definition), the vacancy of the placed first occurrence in the receiver's
+predecessor for a safe single declaration (the other branches do not consume this test), the placed
+signature, kept value and quotient prerequisites of a safe
+record, and the supplier of the block's transported step. The caller chooses the retained record
+whose step is the home's. -/
 def RecordTargetPlaced (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDiagramM)
     {t₀ : ModuleCut Nat} (y : ModuleItem Nat) (ht₀ : D.inDom t₀)
     (h₀ : D.inDom (O.home₀ (O.orgRec y))) (h₁ : D.inDom (O.home₁ (O.orgRec y)))
     {φ : Placement → Placement} (m : WMor (D.world _ h₀) (D.world t₀ ht₀) φ) : Prop :=
-  ∀ q occ sites keep, RetainedAt (O.homeItem (O.orgRec y)) q occ sites keep →
+  ∃ q occ sites keep, RetainedAt (O.homeItem (O.orgRec y)) q occ sites keep ∧
+    StepRecordAt fullInd C (O.home₀ (O.orgRec y)) (O.home₁ (O.orgRec y)) q occ sites keep
+      (D.world _ h₀) (D.world _ h₁) ∧
       ∃ q' occ' sites' ρ, RetainedAt y q' occ' sites' keep ∧ q'.submittedSafe = q.submittedSafe ∧
-        q'.submitted = DeclView.reloc ρ q.submitted ∧ occ' 0 = φ (occ 0) ∧
-        (D.world t₀ ht₀).coord (φ (occ 0)) = none ∧
-        (∀ sig, DeclView.sig? q.submitted = some sig → (sig.params.map ρ.name).Nodup ∧
+        (q.submittedSafe = true → DeclPlaced ρ keep q.submitted q'.submitted) ∧
+        (q.submittedSafe = false → ∀ ds, q'.submitted ≠ .mutualDefs ds .safe) ∧
+        occ' 0 = φ (occ 0) ∧
+        (q.submittedSafe = true → ∀ sig, DeclView.sig? q.submitted = some sig →
+          (D.world t₀ ht₀).coord (φ (occ 0)) = none) ∧
+        (q.submittedSafe = true → ∀ sig, DeclView.sig? q.submitted = some sig → (sig.params.map ρ.name).Nodup ∧
           TreePlaced (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig).cells
             (capAt id C t₀ (occ' 0) sites'.sig).cells ρ sig.ty ∧
           TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig)
             (capAt id C t₀ (occ' 0) sites'.sig) sig.ty) ∧
-        (∀ v, DeclView.value? q.submitted = some v →
+        (q.submittedSafe = true → ∀ v, DeclView.keptValue? keep q.submitted = some v →
           TreePlaced (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value).cells
             (capAt id C t₀ (occ' 0) sites'.value).cells ρ v ∧
           TreeRefsPlaced φ ρ (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.value)
             (capAt id C t₀ (occ' 0) sites'.value) v) ∧
-        (∀ sig k, q.submitted = .quotient sig k → CapturePlaced C φ (occ 0) (occ' 0) ∧
-          ∃ ops : QuotOperands,
+        (q.submittedSafe = true → ∀ sig k, q.submitted = .quotient sig k →
+          CapturePlaced C φ (occ 0) (occ' 0) ∧ ∃ ops : QuotOperands,
             ops.Bind (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) (C.quotient (occ 0)) ∧
             ∀ n ∈ ops.handles, ∀ p,
               resolveAt (capAt id C (O.home₀ (O.orgRec y)) (occ 0) sites.sig) n = some p →
@@ -313,6 +324,39 @@ def RecordTargetPlaced (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) 
                 (types.map (SubmittedFormer.reloc ρ)) (D.world t₀ ht₀) Wt₁)
                 q'.before q'.after q'.rows params (types.map (SubmittedFormer.reloc ρ)))
 
+/-- V at the receiver: the target cut's quotient uniqueness makes the new role of a placed member
+vacant in the receiver's predecessor world. -/
+theorem memberVacant_of_unique {t₀ : ModuleCut Nat} {y : ModuleItem Nat} {Ws₀ Wt₀ : TWorld}
+    {φ : Placement → Placement} (m : WMor Ws₀ Wt₀ φ) (semT₀ : CutSemM id C t₀ Wt₀)
+    (rowsT : CutRowsWF id C (t₀.push y)) (unique : QuotUniqueAt id C (t₀.push y))
+    (matchT : QuotCapturesMatch C ((t₀.push y).rows id)) {o : Placement}
+    (placed : CapturePlaced C φ o (φ o)) {r : PlacedRow Nat} (hr : r ∈ y.rows id) (hocc : r.occ = φ o)
+    {tag : String} (hk : r.row.kind = .quotient tag) : MemberVacant C o m := by
+  intro ηQ family hne hfam hco
+  have hrT : r ∈ (t₀.push y).rows id := List.mem_append_right _ hr
+  have hq : C.quotient (φ o) = (C.quotient o).map φ := placed
+  have rowT : (C.quotient (φ o)).row = φ o := by rw [← hocc]; exact (matchT r hrT tag hk).1
+  have installed : C.quotient (φ o) ∈ (t₀.push y).quotCaptures id C :=
+    mem_quotCaptures.mpr ⟨r, hrT, ⟨tag, hk⟩, by rw [hocc]⟩
+  have kept : t₀.quotCaptures id C ⊆ (t₀.push y).quotCaptures id C :=
+    ModuleCut.quotCaptures_subset id C (.skip y (Sub.refl' t₀))
+  have fresh : ∀ c ∈ t₀.quotCaptures id C, c.row ≠ (C.quotient (φ o)).row := by
+    intro c hc heq
+    obtain ⟨r', hr', ⟨tag', hk'⟩, rfl⟩ := mem_quotCaptures.mp hc
+    have hrow' := (matchT r' (List.mem_append_left _ hr') tag' hk').1
+    have e : r'.occ = r.occ := hrow'.symm.trans (heq.trans (rowT.trans hocc.symm))
+    have hmem : r'.occ ∈ (y.rows id).map (·.occ) := by rw [e]; exact List.mem_map_of_mem hr
+    have hn := rowsT.1
+    simp only [ModuleCut.rows, List.map_append] at hn
+    exact List.disjoint_of_nodup_append hn (List.mem_map_of_mem hr') hmem
+  have famT : (C.quotient (φ o)).family = some (φ family) := by rw [hq]; simp [QuotCapture.map, hfam]
+  have kindT : (C.quotient (φ o)).kind = (C.quotient o).kind := by rw [hq]; rfl
+  have typeT : Wt₀.coord (φ family) = some (.quotTy (m.ρ.apply ηQ)) := m.coord family _ hco
+  have := vacant_of_unique kept unique semT₀.quotGroups semT₀.quotKind installed fresh
+    (by rw [kindT]; exact hne) famT typeT
+  rw [kindT] at this
+  exact this
+
 /-- R: a replay block of an input whose origin's home is in the diagram extends the invariant, its
 world the home step transported along a morphism from the home's predecessor. -/
 theorem replay_block (inv : Inv fullInd C O Base D)
@@ -322,7 +366,7 @@ theorem replay_block (inv : Inv fullInd C O Base D)
     (fresh : ¬ D.inDom (t₀.push (.replay b))) (input : C.qualifiedReplay b = false)
     (orgInj₁ : OrgInj id O (t₀.push (.replay b))) (ready : TransportReady D C O t₀ (.replay b) ht₀) :
     ∃ Wt₁, Inv fullInd C O Base (D.extend (t₀.push (.replay b)) Wt₁ (TDiagramM.closes_push ht₀)) := by
-  obtain ⟨h₀, h₁, certified, φ, m, embed, place, rowsS, rowsT, matchS, vacantRole, capPlaced, cellsS,
+  obtain ⟨h₀, h₁, certified, φ, m, embed, place, rowsS, rowsT, matchS, quotUnique, matchT, memberRow, capPlaced, cellsS,
     cellsT, params, reloc, rel, refs, axiomSites, reservedSites⟩ := ready
   obtain ⟨⟨_, wfH₀, catH₀, ledgerH₀⟩, _⟩ := inv.«ok» _ h₀
   have h₁' : D.inDom ((O.home₀ (O.orgRec (.replay b))).push (O.homeItem (O.orgRec (.replay b)))) := h₁
@@ -330,7 +374,7 @@ theorem replay_block (inv : Inv fullInd C O Base D)
   obtain ⟨⟨_, wfT₀, catT₀, ledgerT₀⟩, semT₀⟩ := inv.«ok» _ ht₀
   unfold RealizesM at realH₁
   obtain ⟨_, homeStep⟩ := realH₁
-  obtain ⟨q, occ, sites, keep, _, step⟩ := homeStepR homeStep certified
+  obtain ⟨q, occ, sites, keep, hret, step⟩ := homeStepR homeStep certified
   obtain ⟨exts, addeds, homeB⟩ := step.bindings
   have reflect : ∀ {ι} (η : Head (D.world _ h₀).ζ (.inductive ι)) d₁,
       (D.world _ h₁').indDecor (η.map exts.sigs) = some d₁ →
@@ -355,7 +399,12 @@ theorem replay_block (inv : Inv fullInd C O Base D)
     rw [← hocc, ← hocc₁] at heq ⊢
     exact place.injective (List.mem_map_of_mem hr₀) (List.mem_map_of_mem hr₁) heq
   obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf⟩ := ext_of_stepRecord m step wfH₁ homeB reflect vacantT places
-    (fun k ηQ family hf hc => vacantRole k ηQ family ⟨_, hf⟩ hc) wfT₀
+    (fun sig k hs hq => by
+      obtain ⟨r₀, hr₀, hocc₀, tag, hk₀⟩ := memberRow q occ sites keep hret sig k hs hq
+      obtain ⟨r', hr', hocc', -, -, ρ', hρ'⟩ := place.forward r₀ hr₀
+      have hk' : r'.row.kind = .quotient tag := by rw [hρ'.kind, hk₀]; rfl
+      rw [← hocc₀]
+      exact memberVacant_of_unique m semT₀ rowsT quotUnique matchT (capPlaced r₀ hr₀ tag hk₀) hr' hocc' hk') wfT₀
   have coupled := coupling_transported place fresh homeB stepExt wfH₁ wfT₀ catH₀ catH₁ catT₀ semH₁ semT₀
     ledgerH₀ ledgerH₁ ledgerT₀ rowsS rowsT matchS capPlaced cellsS cellsT params reloc rel refs axiomSites
     (reservedSites exts addeds Wt₁ extt m₁ homeB stepExt)
@@ -441,26 +490,29 @@ theorem transported_step (inv : Inv fullInd C O Base D)
     (target : RecordTargetPlaced fullInd C O D y ht₀ ready.h₀ ready.h₁ ready.m) :
     ∃ Wt₁, Inv fullInd C O Base (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) ∧
       ReplayStepT (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) O t₀ y := by
-  obtain ⟨h₀, h₁, certified, φ, m, embed, place, rowsS, rowsT, matchS, vacantRole, capPlaced, cellsS,
+  obtain ⟨h₀, h₁, certified, φ, m, embed, place, rowsS, rowsT, matchS, quotUnique, matchT, memberRow, capPlaced, cellsS,
     cellsT, params, reloc, rel, refs, axiomSites, reservedSites⟩ := ready
   obtain ⟨⟨_, wfH₀, catH₀, ledgerH₀⟩, _⟩ := inv.«ok» _ h₀
   have h₁' : D.inDom ((O.home₀ (O.orgRec y)).push (O.homeItem (O.orgRec y))) := h₁
-  obtain ⟨⟨realH₁, wfH₁, catH₁, ledgerH₁⟩, semH₁⟩ := inv.«ok» _ h₁'
+  obtain ⟨⟨-, wfH₁, catH₁, ledgerH₁⟩, semH₁⟩ := inv.«ok» _ h₁'
   obtain ⟨⟨_, wfT₀, catT₀, ledgerT₀⟩, semT₀⟩ := inv.«ok» _ ht₀
-  unfold RealizesM at realH₁
-  obtain ⟨_, homeStep⟩ := realH₁
-  obtain ⟨q, occ, sites, keep, hret, step⟩ := homeStepR homeStep certified
+  obtain ⟨q, occ, sites, keep, hret, step, q', occ', sites', ρ, hret', safe, decl, flaggedShape, hocc,
+    vacant, sigPlaced, valPlaced, quotPlaced, suppliers⟩ := target
   obtain ⟨exts, addeds, homeB⟩ := step.bindings
   have reflect : ∀ {ι} (η : Head (D.world _ h₀).ζ (.inductive ι)) d₁,
       (D.world _ h₁').indDecor (η.map exts.sigs) = some d₁ →
         ∃ d₀, (D.world _ h₀).indDecor η = some d₀ ∧ d₁ = d₀.map exts :=
     fun η d₁ h => inv.reflect (O.home₀ (O.orgRec y)) (O.homeItem (O.orgRec y)) h₁' exts η d₁ h
-  obtain ⟨q', occ', sites', ρ, hret', safe, decl, hocc, vacant, sigPlaced, valPlaced, quotPlaced, suppliers⟩ :=
-    target q occ sites keep hret
   have block := suppliers exts addeds homeB
-  obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf, stepT⟩ := stepRecord_transported m wfT₀ wfH₁ catT₀ safe decl hocc
+  obtain ⟨Wt₁, ⟨extt, m₁, stepExt⟩, hwf, stepT⟩ := stepRecord_transported m wfT₀ wfH₁ catT₀ safe decl
+    flaggedShape hocc
     step homeB reflect vacant sigPlaced valPlaced quotPlaced
-    (fun k ηQ family hf hc => vacantRole k ηQ family ⟨_, hf⟩ hc) block
+    (fun sig k hs hq => by
+      obtain ⟨r₀, hr₀, hocc₀, tag, hk₀⟩ := memberRow q occ sites keep hret sig k hs hq
+      obtain ⟨r', hr', hocc', -, -, ρ', hρ'⟩ := place.forward r₀ hr₀
+      have hk' : r'.row.kind = .quotient tag := by rw [hρ'.kind, hk₀]; rfl
+      rw [← hocc₀]
+      exact memberVacant_of_unique m semT₀ rowsT quotUnique matchT (capPlaced r₀ hr₀ tag hk₀) hr' hocc' hk') block
   have coupled := coupling_transported place fresh homeB stepExt wfH₁ wfT₀ catH₀ catH₁ catT₀ semH₁ semT₀
     ledgerH₀ ledgerH₁ ledgerT₀ rowsS rowsT matchS capPlaced cellsS cellsT params reloc rel refs axiomSites
     (reservedSites exts addeds Wt₁ extt m₁ homeB stepExt)

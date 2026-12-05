@@ -90,16 +90,19 @@ theorem roles_mor {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws W
 /-- PD: the facts of a placed chain. Source cuts `src j` and receiver cuts `tgt j`, each the
 predecessor's push of a block of the same origin, with one placement map and a morphism per prefix:
 every step is the source step transported along consecutive morphisms. -/
-structure PlacedChain (D : TDiagramM) (k : Nat) (src tgt : Fin (k + 1) → ModuleCut Nat)
+structure PlacedChainW (k : Nat) (Ws Wt : Fin (k + 1) → TWorld) (φ : Placement → Placement)
+    (mor : ∀ j, WMor (Ws j) (Wt j) φ) where
+  srcExt : ∀ j : Fin k, (Ws j.castSucc).E.as ⟶ (Ws j.succ).E.as
+  srcAdded : ∀ j : Fin k, List (Placement × RoleCoord (ζ := (Ws j.succ).ζ))
+  srcStep : ∀ j : Fin k, BindingsExtendT (Ws j.castSucc) (Ws j.succ) (srcExt j) (srcAdded j)
+  recvExt : ∀ j : Fin k, (Wt j.castSucc).E.as ⟶ (Wt j.succ).E.as
+  step : ∀ j : Fin k, ExtAt (mor j.castSucc) (srcExt j) (srcAdded j) (Wt j.succ) (recvExt j) (mor j.succ)
+
+/-- A placed chain of cuts of a diagram: the chain of their worlds. -/
+abbrev PlacedChain (D : TDiagramM) (k : Nat) (src tgt : Fin (k + 1) → ModuleCut Nat)
     (srcIn : ∀ j, D.inDom (src j)) (tgtIn : ∀ j, D.inDom (tgt j)) (φ : Placement → Placement)
-    (mor : ∀ j, WMor (D.world _ (srcIn j)) (D.world _ (tgtIn j)) φ) where
-  srcExt : ∀ j : Fin k, (D.world _ (srcIn j.castSucc)).E.as ⟶ (D.world _ (srcIn j.succ)).E.as
-  srcAdded : ∀ j : Fin k, List (Placement × RoleCoord (ζ := (D.world _ (srcIn j.succ)).ζ))
-  srcStep : ∀ j : Fin k, BindingsExtendT (D.world _ (srcIn j.castSucc)) (D.world _ (srcIn j.succ))
-    (srcExt j) (srcAdded j)
-  recvExt : ∀ j : Fin k, (D.world _ (tgtIn j.castSucc)).E.as ⟶ (D.world _ (tgtIn j.succ)).E.as
-  step : ∀ j : Fin k, ExtAt (mor j.castSucc) (srcExt j) (srcAdded j) (D.world _ (tgtIn j.succ))
-    (recvExt j) (mor j.succ)
+    (mor : ∀ j, WMor (D.world _ (srcIn j)) (D.world _ (tgtIn j)) φ) : Type :=
+  PlacedChainW k (fun j => D.world _ (srcIn j)) (fun j => D.world _ (tgtIn j)) φ mor
 
 /-- PD: the receiver chain of a source chain is a placed chain. -/
 theorem placedChain (hc : Coherent D O) {k : Nat} {src tgt : Fin (k + 1) → ModuleCut Nat}
@@ -137,5 +140,49 @@ theorem placedChain (hc : Coherent D O) {k : Nat} {src tgt : Fin (k + 1) → Mod
     fun j => (each j).choose_spec.choose_spec.choose_spec.1,
     fun j => (each j).choose_spec.choose_spec.choose,
     fun j => (each j).choose_spec.choose_spec.choose_spec.2⟩⟩
+
+/-- Each source prefix's signatures embed into the last one. -/
+theorem PlacedChainW.srcArrow {k : Nat} {Ws Wt : Fin (k + 1) → TWorld} {φ : Placement → Placement}
+    {mor : ∀ j, WMor (Ws j) (Wt j) φ} (pc : PlacedChainW k Ws Wt φ mor) :
+    ∀ (n : Nat) (j : Fin (k + 1)), j.val + n = k →
+      Nonempty ((Ws j).ζ ⟶ (Ws (Fin.last k)).ζ) ∧ Nonempty ((Wt j).ζ ⟶ (Wt (Fin.last k)).ζ) := by
+  intro n
+  induction n with
+  | zero =>
+    intro j hj
+    obtain rfl : j = Fin.last k := Fin.ext (by simpa using hj)
+    exact ⟨⟨Sigs.Prefix.refl⟩, ⟨Sigs.Prefix.refl⟩⟩
+  | succ n ih =>
+    intro j hj
+    obtain ⟨j', rfl⟩ : ∃ j' : Fin k, j = j'.castSucc := ⟨⟨j.val, by omega⟩, Fin.ext rfl⟩
+    obtain ⟨⟨a⟩, ⟨b⟩⟩ := ih j'.succ (by simp at hj ⊢; omega)
+    exact ⟨⟨Sigs.Prefix.trans (pc.srcExt j').sigs a⟩, ⟨Sigs.Prefix.trans (pc.recvExt j').sigs b⟩⟩
+
+/-- PD, the two routes into the receiver's last world commute: a source prefix's head taken to the
+last source world and then by the last morphism is the head taken by the prefix's own morphism and
+then to the last receiver world. -/
+theorem PlacedChainW.routes {k : Nat} {Ws Wt : Fin (k + 1) → TWorld} {φ : Placement → Placement}
+    {mor : ∀ j, WMor (Ws j) (Wt j) φ} (pc : PlacedChainW k Ws Wt φ mor) :
+    ∀ (n : Nat) (j : Fin (k + 1)), j.val + n = k →
+      ∀ (a : (Ws j).ζ ⟶ (Ws (Fin.last k)).ζ) (b : (Wt j).ζ ⟶ (Wt (Fin.last k)).ζ) {sig : Sig}
+        (η : Head (Ws j).ζ sig),
+        (mor (Fin.last k)).ρ.apply (η.map a) = ((mor j).ρ.apply η).map b := by
+  intro n
+  induction n with
+  | zero =>
+    intro j hj
+    obtain rfl : j = Fin.last k := Fin.ext (by simpa using hj)
+    intro a b sig η
+    rw [sigsPrefix_eq a Sigs.Prefix.refl, sigsPrefix_eq b Sigs.Prefix.refl]
+    rfl
+  | succ n ih =>
+    intro j hj
+    obtain ⟨j', rfl⟩ : ∃ j' : Fin k, j = j'.castSucc := ⟨⟨j.val, by omega⟩, Fin.ext rfl⟩
+    intro a b sig η
+    have hnext : j'.succ.val + n = k := by simp at hj ⊢; omega
+    obtain ⟨⟨a'⟩, ⟨b'⟩⟩ := pc.srcArrow n j'.succ hnext
+    rw [sigsPrefix_eq a (Sigs.Prefix.trans (pc.srcExt j').sigs a'),
+      sigsPrefix_eq b (Sigs.Prefix.trans (pc.recvExt j').sigs b'), ← head_map_trans, ← head_map_trans,
+      ih j'.succ hnext a' b' (η.map (pc.srcExt j').sigs), (pc.step j').1 η]
 
 end Leap.ModuleTheory

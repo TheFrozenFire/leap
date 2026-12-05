@@ -89,9 +89,8 @@ theorem ext_of_stepRecord (m : WMor Ws₀ Wt₀ φ)
     (vacantT : ∀ p ∈ addeds, Wt₀.coord (φ p.1) = none)
     (places : ∀ {p q : Placement × RoleCoord (ζ := Ws₁.ζ)},
       p ∈ addeds → q ∈ addeds → φ p.1 = φ q.1 → p.1 = q.1)
-    (vacantRole : ∀ (k : KQuotKind) (ηQ : Head Ws₀.ζ .quot) (family : Placement),
-      (C.quotient (occ 0)).family = some family → Ws₀.coord family = some (.quotTy ηQ) →
-      ∀ p, Wt₀.coord p ≠ some (quotRole k (m.ρ.apply ηQ)))
+    (vacantRole : ∀ sig k, q.submittedSafe = true → q.submitted = .quotient sig k →
+      MemberVacant C (occ 0) m)
     (wf : EnvWF Wt₀.E) :
     ∃ Wt₁, Ext m exts addeds Wt₁ ∧ EnvWF Wt₁.E := by
   /- A step adding one entry with all its new bindings at the new head. -/
@@ -137,7 +136,8 @@ theorem ext_of_stepRecord (m : WMor Ws₀ Wt₀ φ)
     subst hp
     exact cast_here_position hζ
   case h_8 =>
-    obtain ⟨_, ηQ, family, _, _, _, _, _, _, _, _, hfam, hcoord, _, _, _, _, _, hζ, hE, ext, hb'⟩ :=
+    rename_i sig k _ hs hq
+    obtain ⟨_, ηQ, family, _, _, _, _, _, hkind, hne, _, hfam, hcoord, _, _, _, _, _, hζ, hE, ext, hb'⟩ :=
       step
     have same := bindings_members hb hb'
     have hb'' := bindingsExtend_congr same hb
@@ -146,7 +146,9 @@ theorem ext_of_stepRecord (m : WMor Ws₀ Wt₀ φ)
         ⟨ext_congr (fun p => (same p).symm) hw.1, hw.2.1⟩
     intro rc' hrc'
     rw [eq_of_heq (hrc'.symm.trans (roleCoord_map_self hζ ext.sigs _)), quotRole_mapHead]
-    exact vacantRole _ ηQ family hfam hcoord
+    have := vacantRole sig k hs hq ηQ family (by rw [hkind]; exact hne) hfam hcoord
+    rw [hkind] at this
+    exact this
   case h_9 =>
     obtain ⟨ι, I, hζ, hE, decor, ext, _, _, hb', _⟩ := step
     refine snocCase (.inductive I) hζ hE hb' ?_

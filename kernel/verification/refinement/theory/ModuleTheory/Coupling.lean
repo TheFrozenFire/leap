@@ -2,6 +2,7 @@ module
 
 public import ModuleTheory.Capture
 public import ModuleTheory.Quotients
+public import ModuleTheory.Placement
 
 /-! # Well-formed module cuts and their captured readings -/
 
@@ -64,6 +65,8 @@ structure CaptureData (H : Type) where
   blockSites : Placement → ModuleBlockSites H
   quotDisplay : Placement → Option (QuotDisplay H)
   quotient : Placement → QuotCapture
+  /-- The introducing cut and read site of each inherited axiom row of a base. -/
+  baseAxiomSite : ModuleCut H → Placement → ModuleCut H × ReadSite H
 
 variable {H : Type}
 
@@ -186,59 +189,96 @@ def QuotCapturesMatch (C : CaptureData H) (rs : List (PlacedRow H)) : Prop :=
   ∀ r ∈ rs, ∀ tag, r.row.kind = .quotient tag →
     (C.quotient r.occ).row = r.occ ∧ quotCaptureTag (C.quotient r.occ).kind = tag
 
+/-- The captures of the installed fields a row reads are in the row's own cells. -/
+def InstalledCellsMatch (C : CaptureData H) (r : PlacedRow H) : Prop :=
+  ∀ site, RowReadSite.InRow r.row site → (C.capture r.occ (.installed site)).cells = r.cells
+
+/-- `b` agrees with `a` on what a reading below the roots reads in `a`: the node cells below the
+term roots, the level cells below the level operands of those nodes, and the level cells below the
+level roots, as optional lookups. -/
+def CellsAgreeBelow (a b : Cells Nat) (roots levelRoots : List Nat) : Prop :=
+  (∀ root ∈ roots, ∀ i, Below a.node NodeView.children root i → b.node i = a.node i) ∧
+  (∀ root ∈ roots, ∀ i cell, Below a.node NodeView.children root i → a.node i = some cell →
+    ∀ u ∈ NodeView.levels cell, ∀ v, Below a.level LevelView.children u v → b.level v = a.level v) ∧
+  (∀ root ∈ levelRoots, ∀ v, Below a.level LevelView.children root v → b.level v = a.level v)
+
+/-- The captures of the installed fields a row reads agree with the row's own cells on what the
+row's trees and levels read: every installed site agrees at all roots of the row, the retained body
+identity included, not only at the roots that site reads. -/
+def InstalledCellsAgree (C : CaptureData Nat) (r : PlacedRow Nat) : Prop :=
+  ∀ site, RowReadSite.InRow r.row site →
+    CellsAgreeBelow r.cells (C.capture r.occ (.installed site)).cells (RowView.termRoots r.row)
+      (RowView.levelRoots r.row)
+
+theorem InstalledCellsMatch.agree {C : CaptureData Nat} {r : PlacedRow Nat}
+    (h : InstalledCellsMatch C r) : InstalledCellsAgree C r := by
+  intro site hs
+  rw [h site hs]
+  exact ⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ => rfl⟩
+
 /-- Every quotient-kind row is the row of a safe record: quotient rows are only ever produced
 safe. -/
 def QuotRowsSafe (rs : List (PlacedRow H)) : Prop :=
   ∀ r ∈ rs, ∀ tag, r.row.kind = .quotient tag → r.safeRecord = true
 
-inductive CutWF (index : H → Nat) (C : CaptureData H) : ModuleCut H → Prop
-  | fresh (epoch : Nat) : CutWF index C (.fresh epoch)
+/-- A well-formed cut over numeric slots read at their own index (`id`): cell agreement follows the
+slots themselves, so the cut is stated for identity indexing only. -/
+inductive CutWF (C : CaptureData Nat) : ModuleCut Nat → Prop
+  | fresh (epoch : Nat) : CutWF C (.fresh epoch)
   /-- A file base: its rows sit at the acquisition's placements in record order, under their
   physical names. That they are the decoded records of the acquired bytes is the refinement's
-  equation where the cut is built. -/
-  | fileBase {epoch acquisition : Nat} {rs : List (PlacedRow H)} :
-      CutRowsWF index C (.fileBase epoch acquisition rs) →
+  equation where the cut is built. Its rows' captures agree with their cells on what the rows read;
+  exact equality may be supplied where the producer has it. -/
+  | fileBase {epoch acquisition : Nat} {rs : List (PlacedRow Nat)} :
+      CutRowsWF id C (.fileBase epoch acquisition rs) →
       (∀ j (hj : j < rs.length), rs[j].occ = ⟨epoch, acquisition, j⟩) →
       (∀ r ∈ rs, C.key r.occ = .physical r.name) →
       QuotCapturesMatch C rs →
       QuotRowsSafe rs →
-      CutWF index C (.fileBase epoch acquisition rs)
+      (∀ r ∈ rs, InstalledCellsAgree C r) →
+      CutWF C (.fileBase epoch acquisition rs)
   /-- A thaw: exactly the rows of its producer's well-formed cut, at the producer's placements. -/
-  | thawBase {epoch thaw freeze incarnation : Nat} {rs : List (PlacedRow H)} {w : ModuleCut H} :
-      CutWF index C w → w.rows index = rs →
-      CutWF index C (.thawBase epoch thaw freeze incarnation rs)
-  | submitted {h : ModuleCut H} {q : RecordView H} :
-      CutWF index C h →
-      CutRowsWF index C (h.push (.submitted q)) →
-      ItemLookupKeys index C (.submitted q) →
-      (q.placed index).length = q.rows.length →
+  | thawBase {epoch thaw freeze incarnation : Nat} {rs : List (PlacedRow Nat)} {w : ModuleCut Nat} :
+      CutWF C w → w.rows id = rs →
+      CutWF C (.thawBase epoch thaw freeze incarnation rs)
+  | submitted {h : ModuleCut Nat} {q : RecordView Nat} :
+      CutWF C h →
+      CutRowsWF id C (h.push (.submitted q)) →
+      ItemLookupKeys id C (.submitted q) →
+      (q.placed id).length = q.rows.length →
       CellsLe q.before q.after →
-      (∀ r ∈ h.rows index, CellsLe r.cells q.before) →
-      ModuleRecordShape index q →
-      QuotCapturesMatch C (q.placed index) →
-      QuotRowsSafe (q.placed index) →
-      CutWF index C (h.push (.submitted q))
+      (∀ r ∈ h.rows id, CellsLe r.cells q.before) →
+      ModuleRecordShape id q →
+      QuotCapturesMatch C (q.placed id) →
+      QuotRowsSafe (q.placed id) →
+      (∀ r ∈ q.placed id, InstalledCellsMatch C r) →
+      CutWF C (h.push (.submitted q))
   /-- A relocated record of a virtual chain: the conditions of a submitted record, on its rows at
-  their given placements. -/
-  | placedSubmitted {h : ModuleCut H} {q : RecordView H} {place : Nat → Placement} :
-      CutWF index C h →
-      CutRowsWF index C (h.push (.placedSubmitted q place)) →
-      ItemLookupKeys index C (.placedSubmitted q place) →
-      (q.placed index).length = q.rows.length →
+  their given placements, with captures agreeing with the rows' cells on what the rows read; exact
+  equality may be supplied where the producer has it. -/
+  | placedSubmitted {h : ModuleCut Nat} {q : RecordView Nat} {place : Nat → Placement} :
+      CutWF C h →
+      CutRowsWF id C (h.push (.placedSubmitted q place)) →
+      ItemLookupKeys id C (.placedSubmitted q place) →
+      (q.placed id).length = q.rows.length →
       CellsLe q.before q.after →
-      (∀ r ∈ h.rows index, CellsLe r.cells q.before) →
-      ModuleRecordShape index q →
-      QuotCapturesMatch C ((ModuleItem.placedSubmitted q place).rows index) →
-      QuotRowsSafe ((ModuleItem.placedSubmitted q place).rows index) →
-      CutWF index C (h.push (.placedSubmitted q place))
-  | replay {h : ModuleCut H} {b : ReplayBlock H} :
-      CutWF index C h →
-      CutRowsWF index C (h.push (.replay b)) →
-      ItemLookupKeys index C (.replay b) →
-      ((ModuleItem.replay b).rows index).length = b.rows.length →
-      QuotCapturesMatch C ((ModuleItem.replay b).rows index) →
-      QuotRowsSafe ((ModuleItem.replay b).rows index) →
-      CutWF index C (h.push (.replay b))
+      (∀ r ∈ h.rows id, CellsLe r.cells q.before) →
+      ModuleRecordShape id q →
+      QuotCapturesMatch C ((ModuleItem.placedSubmitted q place).rows id) →
+      QuotRowsSafe ((ModuleItem.placedSubmitted q place).rows id) →
+      (∀ r ∈ (ModuleItem.placedSubmitted q place).rows id, InstalledCellsAgree C r) →
+      CutWF C (h.push (.placedSubmitted q place))
+  /-- A replayed block, with captures agreeing with its rows' cells on what the rows read; exact
+  equality may be supplied where the producer has it. -/
+  | replay {h : ModuleCut Nat} {b : ReplayBlock Nat} :
+      CutWF C h →
+      CutRowsWF id C (h.push (.replay b)) →
+      ItemLookupKeys id C (.replay b) →
+      ((ModuleItem.replay b).rows id).length = b.rows.length →
+      QuotCapturesMatch C ((ModuleItem.replay b).rows id) →
+      QuotRowsSafe ((ModuleItem.replay b).rows id) →
+      (∀ r ∈ (ModuleItem.replay b).rows id, InstalledCellsAgree C r) →
+      CutWF C (h.push (.replay b))
 
 def TWorld.logicalAt (W : TWorld) (wf : EnvWF W.E) (c : Capture H)
     (ps : List H) (nd : ps.Nodup) : LogicalWorld H :=
@@ -262,5 +302,32 @@ structure CutSemM (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) (W :
   quotKind : ModuleTheory.quotKind (h.quotCaptures index C) W
   reserved : ∀ o site, Demanded index C h o site → Reserved W (TWorld.chkAt W (capAt index C h o site))
   propProj : PropProjMotiveOKStable W.E W.pre W.indDecor
+
+/-- Every row of a well-formed cut has installed captures agreeing with its own cells on what it
+reads. -/
+theorem CutWF.cellsAgree {C : CaptureData Nat} {h : ModuleCut Nat}
+    (wf : CutWF C h) : ∀ r ∈ h.rows id, InstalledCellsAgree C r := by
+  induction wf with
+  | fresh => intro r hr; cases hr
+  | fileBase _ _ _ _ _ cells => exact cells
+  | thawBase _ heq ih => intro r hr; rw [← heq] at hr; exact ih r hr
+  | submitted _ _ _ _ _ _ _ _ _ cells ih =>
+    intro r hr
+    rcases List.mem_append.mp hr with old | new
+    · exact ih r old
+    · exact (cells r new).agree
+  | placedSubmitted _ _ _ _ _ _ _ _ _ cells ih | replay _ _ _ _ _ _ cells ih =>
+    intro r hr
+    rcases List.mem_append.mp hr with old | new
+    · exact ih r old
+    · exact cells r new
+
+/-- The new role of the quotient member captured at `o` is vacant in the receiver: no placement holds
+the role of its kind at the image of its family's head. -/
+def MemberVacant (C : CaptureData Nat) (o : Placement) {Ws Wt : TWorld} {φ : Placement → Placement}
+    (m : WMor Ws Wt φ) : Prop :=
+  ∀ (ηQ : Head Ws.ζ .quot) (family : Placement), (C.quotient o).kind ≠ .type →
+    (C.quotient o).family = some family → Ws.coord family = some (.quotTy ηQ) →
+    ∀ p, Wt.coord p ≠ some (quotRole (C.quotient o).kind (m.ρ.apply ηQ))
 
 end Leap.ModuleTheory

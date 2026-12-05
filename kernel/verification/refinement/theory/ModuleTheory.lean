@@ -13,6 +13,7 @@ public import ModuleTheory.Diagram
 public import ModuleTheory.Discovery
 public import ModuleTheory.Extension
 public import ModuleTheory.FieldTransport
+public import ModuleTheory.FirstRow
 public import ModuleTheory.Glue
 public import ModuleTheory.GroupExtension
 public import ModuleTheory.HeadTransport
@@ -27,6 +28,7 @@ public import ModuleTheory.ModuleArms
 public import ModuleTheory.ModuleTheorem
 public import ModuleTheory.Monotone
 public import ModuleTheory.Morphism
+public import ModuleTheory.PlacedCells
 public import ModuleTheory.Placement
 public import ModuleTheory.PresentationTransport
 public import ModuleTheory.Queries
