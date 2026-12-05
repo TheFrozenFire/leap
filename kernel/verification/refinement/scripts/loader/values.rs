@@ -23,6 +23,8 @@ where
 }
 
 fn main() {
+    assert!(!cfg!(debug_assertions));
+    assert_eq!(std::hint::black_box(usize::MAX) + std::hint::black_box(1), 0);
     assert!(cfg!(target_endian = "little") && usize::BITS == 64);
     println!("KERNEL_BASE_ABI\t{}", env!("KERNEL_BASE_ABI"));
     flat::check_rejection_values();
