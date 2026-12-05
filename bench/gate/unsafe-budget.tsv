@@ -45,10 +45,10 @@ elab/src/cli.rs	15	0
 elab/src/elab/do_elab/mod.rs	2	2
 elab/src/elab/info_tree.rs	0	4
 elab/src/elab/lean_meta.rs	41	60
-elab/src/elab/lean_meta/boundary.rs	19	68
+elab/src/elab/lean_meta/boundary.rs	12	57
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	1	0
-elab/src/elab/lean_meta/do_handlers.rs	1	4
+elab/src/elab/lean_meta/do_handlers.rs	0	2
 elab/src/elab/lean_meta/env.rs	360	849
 elab/src/elab/lean_meta/env/async_consts.rs	12	15
 elab/src/elab/lean_meta/env/compiler.rs	33	96
@@ -84,7 +84,7 @@ elab/src/elab/lean_meta/postponed.rs	2	0
 elab/src/elab/lean_meta/precompiled.rs	5	3
 elab/src/elab/lean_meta/proof_graph.rs	23	51
 elab/src/elab/lean_meta/proof_runtime.rs	1	14
-elab/src/elab/lean_meta/records.rs	8	13
+elab/src/elab/lean_meta/records.rs	0	1
 elab/src/elab/lean_meta/reserved.rs	0	6
 elab/src/elab/lean_meta/simp.rs	53	95
 elab/src/elab/lean_meta/simp/trie/lazy.rs	1	0
