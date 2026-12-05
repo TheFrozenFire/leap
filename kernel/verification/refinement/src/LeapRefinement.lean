@@ -13,3 +13,4 @@ public import LeapRefinement.Terms.CalculusBridge
 public import LeapRefinement.Levels.Compare
 public import LeapRefinement.Levels.Universe
 public import LeapRefinement.Levels.Store
+public import LeapRefinement.Image
