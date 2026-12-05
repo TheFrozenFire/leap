@@ -136,6 +136,15 @@ structure Equation (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)) (
   core : Core σ α
   factors : Factors call source core
 
+/-- A callee implementation indexed by its concrete extracted source expression. -/
+structure Implementation (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
+    (original : Result α) where
+  core : Core σ α
+  factors : Factors call original core
+
+def Implementation.equation {original : Result α} (f : Implementation call original) :
+    Equation call α := ⟨original, f.core, f.factors⟩
+
 def Equation.lift (f : Result α) : Equation call α :=
   ⟨f, liftCore f, .liftCore f⟩
 

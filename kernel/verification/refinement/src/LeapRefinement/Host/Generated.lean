@@ -9,6 +9,22 @@ noncomputable section
 open Aeneas Aeneas.Std Result Kernel
 namespace Leap.Host.Generated
 
+structure Instruction where
+  Arg : Type
+  Reply : Type
+  call : Arg → Result Reply
+
+abbrev runInstruction {F T : Type} (_ : core.ops.function.FnOnce F Unit (T × Bool)) :
+    Instruction :=
+  ⟨core.ops.function.FnOnce F Unit (T × Bool) × F,
+   core.result.Result (parse.checkers.Handle T) core.io.error.Error,
+   fun (inst, f) => parse.checkers.run inst f⟩
+
+abbrev catchInstruction {S O R F : Type} (_ : core.ops.function.FnOnce F (S × O) (R × O)) :
+    Instruction :=
+  ⟨core.ops.function.FnOnce F (S × O) (R × O) × S × O × F, core.result.Result R Unit × O,
+   fun (inst, s, o, f) => parse.catch_worker inst s o f⟩
+
 inductive Site where
   | declaring_parse_Input_install
   | claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range
@@ -16,6 +32,11 @@ inductive Site where
   | wait_parse_Input_settle_batch_loop
   | wait_parse_Input_join_abandoned_loop
   | wait_parse_Input_Insts_CoreOpsDropDrop_drop_loop
+  | run_parse_Input_dispatch_loop_0
+  | run_parse_Input_dispatch_loop_1
+  | catchWorker_parse_Input_recheck_0
+  | catchWorker_parse_worker_entry_0
+  | catchWorker_parse_worker_entry_1
 
 def Arg : Site → Type
   | .declaring_parse_Input_install => Unit
@@ -24,6 +45,11 @@ def Arg : Site → Type
   | .wait_parse_Input_settle_batch_loop => parse.checkers.Handle ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
   | .wait_parse_Input_join_abandoned_loop => parse.checkers.Handle ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
   | .wait_parse_Input_Insts_CoreOpsDropDrop_drop_loop => parse.checkers.Handle ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
+  | .run_parse_Input_dispatch_loop_0 => (runInstruction parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).Arg
+  | .run_parse_Input_dispatch_loop_1 => (runInstruction parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).Arg
+  | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Arg
+  | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Arg
+  | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Arg
 
 def Reply : Site → Type
   | .declaring_parse_Input_install => limits.Limits
@@ -32,6 +58,11 @@ def Reply : Site → Type
   | .wait_parse_Input_settle_batch_loop => (core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))) std.sync.mpsc.RecvError)
   | .wait_parse_Input_join_abandoned_loop => (core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))) std.sync.mpsc.RecvError)
   | .wait_parse_Input_Insts_CoreOpsDropDrop_drop_loop => (core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))) std.sync.mpsc.RecvError)
+  | .run_parse_Input_dispatch_loop_0 => (runInstruction parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).Reply
+  | .run_parse_Input_dispatch_loop_1 => (runInstruction parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).Reply
+  | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Reply
+  | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Reply
+  | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Reply
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
@@ -42,6 +73,11 @@ def sourceCall : (k : Site) → Arg k → Result (Reply k)
   | .wait_parse_Input_settle_batch_loop, a0 => parse.checkers.Handle.wait a0
   | .wait_parse_Input_join_abandoned_loop, a0 => parse.checkers.Handle.wait a0
   | .wait_parse_Input_Insts_CoreOpsDropDrop_drop_loop, a0 => parse.checkers.Handle.wait a0
+  | .run_parse_Input_dispatch_loop_0, a => (runInstruction parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).call a
+  | .run_parse_Input_dispatch_loop_1, a => (runInstruction parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).call a
+  | .catchWorker_parse_Input_recheck_0, a => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).call a
+  | .catchWorker_parse_worker_entry_0, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).call a
+  | .catchWorker_parse_worker_entry_1, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).call a
 
 def nextRange
   (self : parse.Shared) :
@@ -53,5 +89,34 @@ def nextRange
 theorem nextRange_factors (s : parse.Shared) :
     Factors (σ := signature) sourceCall (parse.Shared.Insts.Leap_kernelParseRanges.next_range s) (nextRange s).core :=
   (nextRange s).factors
+
+def checkpointEquation
+  (flush : ∀ i, Implementation (σ := signature) sourceCall (parse.Input.flush i))
+  (afterFlush : ∀ i owner, Implementation (σ := signature) sourceCall
+    (parse.transaction.Input.checkpoint_after_flush i owner))
+  (self : parse.Input) :
+  Equation (σ := signature) sourceCall ((core.result.Result parse.transaction.Checkpoint (error_ast.Error
+    error.Diagnostic)) × parse.Input)
+  := do
+  let (r, self1) ← (flush self).equation
+  match r with
+  | core.result.Result.Ok _ =>
+    let a ← parse.transaction.CHECKPOINTS
+    let o ← Equation.read (σ := signature) .draw_parse_transaction_Input_checkpoint a
+    (afterFlush self1 o).equation
+  | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
+
+theorem checkpoint_factors
+    (flush : ∀ i, Implementation (σ := signature) sourceCall (parse.Input.flush i))
+  (afterFlush : ∀ i owner, Implementation (σ := signature) sourceCall
+    (parse.transaction.Input.checkpoint_after_flush i owner)) (i : parse.Input) :
+    Factors (σ := signature) sourceCall (parse.transaction.Input.checkpoint i) (checkpointEquation flush afterFlush i).core := by
+  have eq : (checkpointEquation flush afterFlush i).source = parse.transaction.Input.checkpoint i := by
+    change Std.bind (parse.Input.flush i) _ = Std.bind (parse.Input.flush i) _
+    congr 1
+    funext x
+    obtain ⟨r, j⟩ := x
+    cases r <;> rfl
+  exact eq ▸ (checkpointEquation flush afterFlush i).factors
 
 end Leap.Host.Generated
