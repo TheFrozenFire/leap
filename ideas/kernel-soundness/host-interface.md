@@ -50,7 +50,7 @@ def bindCore (f : Core α) (g : α → Core β) : Core β := fun q => do
   g x rest
 ~~~
 
-`takeReply k a q` consumes the first record with that exact tag and arguments via the dependent transport in `readAt`; on mismatch or empty input it fails. Use classical equality in the logical evaluator on captured values, and prove `readAt` by constructor inversion. Ticket equality at a later wait is a separate, global constraint. Write `fCore q args` for `(fCoreAux args) q`. Generate the core of a definition by retaining its generated equation, pattern matches and branch order, lifting unchanged subcomputations with `fun q => do let x ← f args; pure (x,q)`, replacing binds by `bindCore` and replacing each selected seam invocation by `takeReply` at that site. Recursive invocations use their cores; generate the same mutual recursion groups and returning induction principles as Aeneas. For returning equations the factorization theorem at each body is by the same bind/loop induction: if the replies on the executed path equal the original generated seam results, that path gives exactly the original result, with the unused cursor suffix. Prove the converse on paths with such matching replies. At a call that observes resource identity, capacity, alias count, enumeration order or a mutable host cell, use the same recorded-reply transformation unless the instantiated model has an extensional result lemma for all reachable representations. Include such sites in the finite set before taking the transitive caller closure. Relate the erased result and writeback to the concrete resource state, including its error branches. A value equation alone cannot justify re-executing a state-sensitive observation.
+`takeReply k a q` consumes the first record with that exact tag and arguments via the dependent transport in `readAt`; on mismatch or empty input it fails. Use classical equality in the logical evaluator on captured values, and prove `readAt` by constructor inversion. A witness constructs its records from the actual argument terms, so the dependent equality checks reduce by reflexivity, including at a closure argument. Ticket equality at a later wait is a separate, global constraint. Write `fCore q args` for `(fCoreAux args) q`. Generate the core of a definition by retaining its generated equation, pattern matches and branch order, lifting unchanged subcomputations with `fun q => do let x ← f args; pure (x,q)`, replacing binds by `bindCore` and replacing each selected seam invocation by `takeReply` at that site. Recursive invocations use their cores; generate the same mutual recursion groups and returning induction principles as Aeneas. For returning equations the factorization theorem at each body is by the same bind/loop induction: if the replies on the executed path equal the original generated seam results, that path gives exactly the original result, with the unused cursor suffix. Prove the converse on paths with such matching replies. At a call that observes resource identity, capacity, alias count, enumeration order or a mutable host cell, use the same recorded-reply transformation unless the instantiated model has an extensional result lemma for all reachable representations. Include such sites in the finite set before taking the transitive caller closure. Relate the erased result and writeback to the concrete resource state, including its error branches. A value equation alone cannot justify re-executing a state-sensitive observation.
 
 Use these definitions at the following binds. The result column is the type paired with the remaining cursor under the outer `Result`. `RV α ε` denotes Rust's inner `core.result.Result α ε`.
 
@@ -113,6 +113,103 @@ inductive Run (b : BuildIdentity) : Machine → List (Boundary b) → Machine �
 
 The equational graph retains a chronological resource trace in `Runtime`, with per-lane cursors and outstanding deliveries. Its records are checked by replaying the primitive resource transitions and their call/return IDs. `CoreGraph b σ st ev σ'` requires `HostFrameBetween st ev.hostObs ev.pre`, the entry's frame/move/update equations from `StepGraph`, and its returning core equation on the projected lane's replies, ending at that lane's suffix. It also checks the closure cores of all execution segments posted to the log, retaining an unfinished frame across a boundary. A completed wait refers to exactly one earlier delivery. A caught unwind matches the *prefix* of that callback's actual reductions up to the unwind; constrain its writes there. For each pass, check its stream against the thread labels and the final budget cursor before `into_parts`. Retain the global ordering across lanes and require every supplied label to have been consumed exactly once by an instruction, or retained as an outstanding continuation. This definition checks core equations against the log; it does not quantify over an operational `Run`.
 
+### The resource log
+
+`ExecPinned` on consuming equations is normative for both witnesses, the two host suppliers and the public soundness statements. The second presentation supplies forward and reverse adequacy for reference executions. Implement it after the first presentation and its witnesses. The two presentations share the following resource transitions. The operational interpreter takes one instruction at a time; the equational checker verifies each lane's complete or suspended call against its body equation and its own projection of a common trace.
+
+Use nominal IDs (natural numbers indexed by process incarnation and kind) for lanes, channels, endpoints, allocations, output slots, invocation tickets, locks and scopes. A resource reference has a type tag from the finite generated signature. `Cell k` below has the type for that tag: for a channel of `T` it contains a FIFO of `T` and the live endpoints, for a mutex of `T` its holder, poison bit and `T`, and for an output slot of `T` the current `T`. `Local` holds the lane's scope stack, bound pool, stack of active invocation tickets and typed continuation at its current return or suspension point. `CellKey` includes the kind, incarnation and type. Fresh allocations consume a monotone per-kind ID even when later released. Store only the externally visible fields of a Rust object that survive the erasure in the host heap, keeping the value itself in the typed cell where needed. A hidden runtime at a public boundary is
+
+~~~lean
+structure Resources where
+  cell : (k : CellKey) → Option (Cell k)
+  lane : LaneId → Option Local
+  next : IdKind → Nat
+  counter : UInt64
+  public : HostState
+structure Runtime where
+  base : Resources
+  now : Resources
+  log : List Label
+  atom : AtomicExecution
+~~~
+
+`base` is the state before any call. `InitialResources b R` requires `R.public = HostState.empty`, zero draws, fresh allocation counters, and the mode's initial main thread with default TLS and its existing process objects (including the never flag at false). Files, pools and externally provided handles are initialized with their stamped representations and permitted outside contents. The represented resources of background threads survive public boundaries. `AtomicExecution` gives the events' location, modification order on writes at each location, reads-from edges and the actual synchronization order of locks, threads and channels. A validity check on a finite prefix admits a restriction of a consistent execution. Require initialized reads, value equality to the source write, sequenced-before and synchronizes-with edges in happens-before, and Rust's read/read, write/read, read/write and write/write coherence at each atomic. Keep this same witness across extensions (a fresh witness for a new finite prefix can restrict to the prior one on recorded events). A poll at the immutable never location always reads its initial false. No assumption of sequential consistency for a relaxed poll enters this relation.
+
+Define `Label` as a tagged sum, with lane and unique event position on every constructor. Entry/return labels carry their `Site`, typed arguments/result and invocation ticket. Primitive labels also give the names and typed values in this table. The `Prim b atom R l R'` constructors have **exactly** the guards and updates in the table: lookup of a named live cell, endpoint, output or scope is required at its declared type. `R[key := value]` updates only the named slot. Extend the table with the stamped per-use linked models in the refinement under `library`. A pure library value case requires its linked equation, and a resource observation executes its corresponding cell transition. There is no constructor accepting an unconstrained library reply.
+
+| Constructor (besides lane and event position) | Guard, result and update |
+| --- | --- |
+| `draw answer` | Read `n = R.counter`. If `n = UInt64.max`, require `answer = none` and `R' = R`. Otherwise require `answer = some (n+1)` and `R' = {R with counter := n+1}`. The actual fetch-update supplies the linearization point. |
+| `channelNew c tx rx`, `cloneSender tx tx'`, `dropEnd e` | Allocate a fresh empty FIFO and its live endpoints, clone only a live sender onto the same channel, or remove that live endpoint. Dropping the receiver drops buffered values and their captures in Rust drop order. |
+| `send tx v sent`, `recv rx reply` | Sending on a live sender with a live receiver appends the moved value and returns success; otherwise return the original value as the send error. With a nonempty queue, receive removes and returns its front. At an empty queue, disconnect is enabled exactly when all senders have dropped. Otherwise a waiting lane has no completed receive. Synchronous or try-receive sites use their own rendezvous or empty-return transition. |
+| `lock m`, `unlock m value poison` | Acquire only a free mutex, recording holder and its entry poison bit (recover the value where Rust calls `into_inner`). Release only from the holder, with its current protected value. Set poison on the unwind branch according to the panic state recorded by the guard; a normal unlock preserves the bit. |
+| `scopePush limits`, `scopePop`, `declaring reply`, `poolBind p` | Push the previous limits and install the new ones on that lane, restore at the guard's drop, read exactly its current limits, or set its bound pool to the live pool. Capturing the limits moves the flag location with them. |
+| `flagWrite loc v`, `poll loc source bit`, `pass t loc tok` | A write contributes the named modification at a writable outside flag. A poll reads from its source in the common atomic witness with the returned bit. A pass at `Budget.from` starts the token for that actual location and ticket with offset zero. Each executed poll consumes its next answer and increments the offset, except `never` which stays fixed. Finish checks the entire consumed prefix. |
+| `enter t parent code args`, `leave t ret`, `unwind t err`, `drop loc` | Allocate a fresh call ticket, push its typed code/arguments/captures, and enter its body. A normal return pops exactly that frame and writes its result at its parent continuation. An unwind on a permitted build pops frames through their actual drop blocks, recording the writes and released handles. A drop uses its live incarnation once. Abort has no resuming label. |
+| `registerWork h chan work`, `spawn lane start res`, `invokeWork h t` | Register the unique delivery with its channel, owned closure and captures. Create the new lane only on successful spawn; refusal follows disposal of the task by the spawning path. An idle thread is selected by the pool's locked last-pop; a failed enqueue preserves the same task. Start a worker closure once on the selected lane from that actual delivered task; retain the association between channel, ticket and captured closure. Pool reuse, idle-before-send and disconnect are the lower-level lock, drop and channel steps of checkers.rs. |
+| `slotWrite k value`, `catchEnter t child k`, `catchOk t r`, `catchErr t` | Write the slot only from its exclusive borrower. Catch enters with its actual state and output slot. A normal catch consumes the child's matching normal return and reads the final slot. A panic caught on an unwind-capable build consumes the child's unwinding segment and reads its slot after unwinding. A process abort, or a suspended child, produces no catch return. |
+| `claim queues q lo hi` | Check the successful or empty claim against the locked interval reads and writes in the concrete local/split-victim program in the host refinement. The event names the mutex segments that effected the claim; each such segment can be used once. |
+| `library site a v`, `external effect` | Execute the selected site's linked resource/representation transition and typed continuation, or one allowed between-call action (caller drop, TLS, external input or file action). File operations name handles and backing incarnations; a rename transfers the object found at the source pathname at that point. Only the affected cells and outside resources may change. |
+
+Implement the primitive relation as a finite tagged instruction family. Here `Spec l` is the row selected by the constructor of `l`; its guard and update are the equations in that row. Check the actual return carried by the label in the guard. Use functional single-cell updates (including typed transitions for moves and the allocation counter). The following Lean equations fix the encoding; `args` and `ans` are dependent on the constructor.
+
+~~~lean
+inductive ResourceOp
+  | draw | channelNew | cloneSender | dropEnd | send | recv
+  | lock | unlock | scopePush | scopePop | declaring | poolBind
+  | flagWrite | poll | pass | enter | leave | unwind | drop
+  | registerWork | spawn | invokeWork | slotWrite | catchEnter | catchOk | catchErr
+  | claim | library (site : Site) | external (kind : OutsideOp)
+structure Label where
+  lane : LaneId
+  invocation : Ticket
+  op : ResourceOp
+  args : ResourceArgs op
+  ans : ResourceAnswer op args
+structure EffectSpec (l : Label) where
+  enabled : Resources → Prop
+  after : Resources → Resources
+def Prim (b : BuildIdentity) (a : AtomicExecution) (R : Resources)
+    (l : Label) (T : Resources) : Prop :=
+  (ruleFor b a l).enabled R ∧ T = (ruleFor b a l).after R
+~~~
+
+`ruleFor` is the exhaustive match on `l.op` in the table. For example the draw guard is `l.ans = R.counter.toNat.succ.toUInt64?` (checked conversion, none on overflow) and the update is `{ R with counter := l.ans.getD R.counter }`. The declaring guard is `l.ans = currentLimits R l.lane` and the update is identity. For unwind, the error is in the label; individual frame pops and drops carry their own labels. The run/spawn, channel and file labels carry the selected environment reply, so the update is a function once the label is fixed. Blocked lanes produce no completion labels until enabled. `enterABI` and `leaveABI` are `enter` and `leave` specialized to a public code tag; their typed arguments are the original `Call` arguments and `CallReturn`.
+
+For a primitive implemented as a composition (notably catch, claim and pool run), its entry/exit labels bracket the subevents; the bracket checks the result but performs no second queue, slot or counter mutation. Each ordinary return matches the most recent open call on its lane. The callback’s ticket also names its delivery or handler. A posted task may start, send and even finish before the parent returns its handle.
+
+~~~lean
+inductive Replays (b : BuildIdentity) (a : AtomicExecution) :
+    Resources → List Label → Resources → Prop
+  | nil : Replays b a R [] R
+  | cons : Prim b a R l T → Replays b a T ls U → Replays b a R (l :: ls) U
+
+def InitialRuntime (b : BuildIdentity) (σ : Runtime) : Prop :=
+  InitialResources b σ.base ∧ σ.now = σ.base ∧ σ.log = [] ∧ AtomicOK σ.atom []
+
+def ValidLog (b : BuildIdentity) (ls : List Label) : Prop :=
+  ∃ R a T, InitialResources b R ∧ AtomicOK a ls ∧ Replays b a R ls T ∧
+    BodySlices b R ls T
+
+def CoreGraph (b : BuildIdentity) (σ : Runtime) (st : HostState)
+    (ev : CallEvent) (τ : Runtime) : Prop :=
+  ∃ (w : ArmWitness ev) between inner i,
+    let span := between ++ [enterABI i ev.call] ++ inner ++ [leaveABI i ev.call ev.ret]
+    σ.now.public = st ∧ τ.base = σ.base ∧ τ.log = σ.log ++ span ∧
+    ExtendsOn τ.atom σ.atom σ.log ∧ AtomicOK τ.atom τ.log ∧
+    Replays b τ.atom σ.now span τ.now ∧ BodySlices b σ.base τ.log τ.now ∧
+    BetweenOnly between ∧ InsideABI i inner ∧
+    BoundaryProjection i between inner σ.now τ.now = ev ∧
+    HostFrameBetween st ev.hostObs ev.pre ∧ RetainedFrame ev w ∧
+    BodyEq b i ev w inner ∧ τ.now.public = ev.post
+~~~
+
+`BodyEq` is the dependent match on `ev.call` in the operation table below. Mechanically split each original `StepGraph` arm at the outer entry result equation. `RetainedFrame` is the same arm with that equation deleted: keep the original argument and receiver lookups, result decomposition, state updates, frame and possession equations, including on refusal. The arm’s original existential results and mutable outputs form `w : ArmWitness ev`; both predicates use it. The body equation calls that arm's derived core on the actual entry arguments and the cursor of reached recorded sites in `inner` for the public ticket `i` on its lane, flattening intervening ordinary callees until a replaced seam is reached; the result is `.ok ((ret, mutableOutputs), [])`, in that arm’s original packing. With zero effect sites the only cursor is empty and the equation reduces to the generated call. `BoundaryProjection` reads entry/exit values at those labels and takes the documented moves, limits, ordered deltas and drops there. No proof of a later semantic judgment is an argument.
+
+`BodySlices b R ls T` is the conjunction for all entered invocations in `ls`. Pair their entry/return or unwind by lane, ticket and parent. For each activation flatten ordinary generated callees as in the core transformation and project the completed recorded sites in evaluation order. A compound seam supplies its summary once to the enclosing equation; its interior has its own check. An ordinary nested activation may inspect the same cursor slice in its factorization lemma. The global trace records each event once. For a finished invocation check its generated core with exactly those replies, the entry captures and arguments, the stated normal result and empty suffix. For a suspended or unwound invocation, interpret the same core through the recorded sequence of binds, matches and immediate-child entries only as far as its saved continuation or the first failing/unwinding instruction. Its live locals, outstanding child and output slot equal the frame in `T` or the frame at unwind. A lane at a pure loop can stutter in a suspended prefix. Require a disjoint partition of the labels into typed primitive actions, call brackets, and the allowed external actions; every action belongs to precisely the lane, invocation and site at its program position. This check is by equations over the core and its finite prefixes; a pure call that did not return cannot provide a received value. `BetweenOnly` and `InsideABI` check the same public-lane restrictions as `BetweenTrace` and `inside` above. `ValidLog` can terminate with live workers.
+
+In the worker law quantify over positions bearing the indicated typed labels in this log. `MatchingSuccess ls run wait` matches the successful submission and receive for the very same fresh handle, channel and task. `Delivered ls h t` requires its `registerWork`, `invokeWork` and the send by that invocation consumed by the indicated wait; the handle has one consuming wait. `CallOnceAt ls t f a r` requires at the identified invocation the `enter` label for `f,a` and its matching normal `leave` with `r`. `CaughtOK` analogously requires the catch entry with the child's ticket, its successful return, and the actual pair produced by the handler. All four predicates are projections or equality tests on existing events. They contain no fabricated re-execution of the closure.
+
 ~~~lean
 def StepPinned (b : BuildIdentity) (σ : Runtime) (st : HostState)
     (ev : CallEvent) (σ' : Runtime) : Prop :=
@@ -149,7 +246,7 @@ Replace `Calls.lean::StepPinned` and `ExecPinned.snoc` by `StepPinned` and `Exec
 | release checking memory | Use its actual release core with the shared/exclusive page and allocation observations. |
 | open/close/rollback/import module, root-view entry | Lift the matching module journal binds, including checkpoint cores, embedded flushes and validator closures exactly where they run. The two hashing wrappers specialize the real hasher. Image/reader extensions instantiate their own arms. |
 
-In `session-refinement.md` replace the two pure implications named `ReturnedWorkers` with implications on a valid common execution segment. Let `Delivered log h ticket` mean the creation of h by that run and its matched receive on that channel. `CallOnceAt log ticket f a r` means the call and normal return labels of the *one actual* closure segment with these captures, arguments and result, whose interior executes its body core. `CaughtOK log ticket f s o r o'` means the catch returned the normal inner result and output there. Then the supplier has type
+The worker supplier of the session refinement uses a valid common execution segment. Let `Delivered log h ticket` mean the creation of h by that run and its matched receive on that channel. `CallOnceAt log ticket f a r` means the call and normal return labels of the *one actual* closure segment with these captures, arguments and result, whose interior executes its body core. `CaughtOK log ticket f s o r o'` means the catch returned the normal inner result and output there. Then the supplier has type
 
 ~~~lean
 def ReturnedWorkersAt (b : BuildIdentity) : Prop :=
@@ -162,7 +259,7 @@ def ReturnedWorkersAt (b : BuildIdentity) : Prop :=
 
 `ValidLog` is the ordered log accepted by `CoreGraph` from an initial state, or a prefix of one ending at the two relevant labels, with their typed continuations. `MatchingSuccess` checks the successful run and wait labels on the same live receiver with the received value. Record a callback result as one of three cases indexed by the ticket and its captured output slot. A normal return carries the initial slot, the matching terminal `call_once` result and final slot. A caught unwind carries the initial slot, the entered callback’s steps through the first unwind and its destructor sequence, the final slot read by the handler and the catch error. A disconnected receive carries the last-sender drop on that channel and the empty buffer at receive. Only the normal case supplies `CallOnceAt`. A suspended callback carries its continuation, lane, slot and execution prefix in the next runtime state. An unwind at a process-aborting site has no matching handler return. Use the same chronology for `OwnersAt ev.pre`. `ReturnedOwners b A` retains its signed telescope with `Reachable` over the common-state `ExecPinned`. Each signed worker, block or query lemma above a coarse seam now takes that invocation's core equation and legal trace; its output carries the actual resulting fields and the same logical postcondition. Lemmas below a seam consume the instantiated generated equation at the actual arguments. In particular W3's `WorkerAttempt` and the returning signature-validation equations apply to the single pass's reified limits, and the induction for `WorkerAttempts` uses `checkLoopCore` for its recursive tail. This amendment covers the concrete premises of `BlockCalls`, `BlockCallsWith`, and their module uses wherever they contain an effected bind. The pure calculus judgments and external-source hypotheses retain their signed types.
 
-Write `SessionScope b c := LeapAlphabet b c ∧ SessionCall c` and `ModuleScope b c := LeapAlphabet b c ∧ ModuleCall c`. In the theorem statements below `b` abbreviates the closed, supported build constant, separately for each deployed mode, with its proved image equality and inventory. Supply the following theorems; `BlockCalls` below denotes the amended telescope. The module theorem uses the signed module-arm and codec results, with the two source premises inside `ModuleReturns`. The two transcripts are over the common graph regardless of the restricted A. The reference interpretation and its proved fields are definitions of the instance, rather than new user-supplied operational laws.
+Write `SessionScope b c := LeapAlphabet b c ∧ SessionCall c` and `ModuleScope b c := LeapAlphabet b c ∧ ModuleCall c`. In the theorem statements below `b` abbreviates the closed, supported build constant, separately for each deployed mode, with its proved image equality and inventory. Supply the following theorems; `BlockCalls` below denotes the amended telescope. The module theorem instantiates its local block supplier with the home/placed block arms built from the milestone-2 block evidence in the milestone-3 construction. It uses the signed module-arm and codec results, with the two source premises inside `ModuleReturns`. The two transcripts are over the common graph regardless of the restricted A. The reference interpretation and its proved fields are definitions of the instance, rather than new user-supplied operational laws.
 
 ~~~lean
 theorem session_host_sound {A : Call → Prop} (fullInd : Bool)
