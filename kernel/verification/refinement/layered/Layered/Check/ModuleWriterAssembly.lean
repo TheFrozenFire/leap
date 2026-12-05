@@ -1,0 +1,348 @@
+import Layered.Check.ModuleCodec
+import Layered.Check.EnvInsert
+import Layered.Check.MapJournal
+
+/-! # Ordered section assembly from the writer's successful calls -/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Refinement.Models (slice_index_val vec_push_val usize_wrapping_succ_val)
+open Layered.Terms
+
+namespace Layered.Check.ModuleCodec
+
+private theorem slice_drop_head {T : Type} {xs : Slice T} {i : Usize} {x : T}
+    (read : Slice.index_usize xs i = ok x) : xs.val.drop i.val = x :: xs.val.drop (i.val + 1) := by
+  obtain ⟨bound, h⟩ := slice_index_val read
+  rw [List.drop_eq_getElem_cons bound, h]
+
+abbrev ReferenceMap :=
+  std.collections.hash.map.HashMap U32 parse.artifact.wire.Row
+    rustc_hash.FxBuildHasher alloc.alloc.Global
+
+/-- Local references point into the committed member vector in wire order. -/
+def LocalReferenceRows (refs : ReferenceMap) (members : List U32) : Prop :=
+  ∀ key row, fmLook refs.contents key = some row →
+    row.slot = parse.artifact.wire.SELF_SLOT ∧ members[row.index.val]? = some key
+
+private theorem local_row_index {index : Usize} {row : parse.artifact.wire.Row}
+    (call : parse.artifact.wire.Row.local index = ok (.Ok row)) :
+    row.slot = parse.artifact.wire.SELF_SLOT ∧ row.index.val = index.val := by
+  unfold parse.artifact.wire.Row.local at call
+  obtain ⟨status, checked, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err => cases Result.ok_injective call
+  | Ok index =>
+    cases Result.ok_injective call
+    exact ⟨rfl, index32_value checked⟩
+
+/-- Building local declaration references appends the original member handles
+in submission order. The map is built alongside this ordered row vector. -/
+theorem append_reference_rows (members : Slice U32) :
+    ∀ refs names index refsOut namesOut,
+      parse.artifact.append_references_loop members refs names index =
+        ok (.Ok (), refsOut, namesOut) →
+      namesOut.val = names.val ++ members.val.drop index.val ∧
+        (LocalReferenceRows refs names.val → LocalReferenceRows refsOut namesOut.val) := by
+  partial_induct parse.artifact.append_references_loop
+  intro rec ih refs names index refsOut namesOut call
+  dsimp only at call
+  split at call
+  · obtain ⟨memberName, selected, call⟩ := bind_eq_ok call
+    obtain ⟨status, chosenRow, call⟩ := bind_eq_ok call
+    cases status with
+    | Err error => cases congrArg Prod.fst (Result.ok_injective call)
+    | Ok ref =>
+      obtain ⟨⟨_, refs1⟩, remembered, call⟩ := bind_eq_ok call
+      obtain ⟨names1, pushed, call⟩ := bind_eq_ok call
+      simp only [lift, bind_ok] at call
+      let next := index.wrapping_add 1#usize
+      have bound := (slice_index_val selected).1
+      have nextAt : next.val = index.val + 1 := usize_wrapping_succ_val index bound (by scalar_tac)
+      obtain ⟨order, nextRefs⟩ := ih _ _ _ _ _ call
+      refine ⟨?_, fun valid => nextRefs ?_⟩
+      · rw [order, vec_push_val pushed, nextAt, slice_drop_head selected,
+          List.append_assoc, List.singleton_append]
+      · have retained : LocalReferenceRows refs names1.val := by
+          intro key row present
+          obtain ⟨self, address⟩ := valid key row present
+          have earlier := (List.getElem?_eq_some_iff.mp address).1
+          exact ⟨self, by rwa [vec_push_val pushed, List.getElem?_append_left earlier]⟩
+        have location := local_row_index chosenRow
+        obtain ⟨updated, _⟩ := hm_insert _ core.cmp.EqU32 U32.Insts.CoreHashHash lawfulEq_u32 remembered
+        intro key row lookup
+        rw [updated] at lookup
+        by_cases same : key = memberName
+        · subst key
+          rw [Function.update_self] at lookup
+          cases Option.some.inj lookup
+          refine ⟨location.1, ?_⟩
+          rw [vec_push_val pushed, location.2, alloc.vec.Vec.len_val,
+            List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+          rfl
+        · rw [Function.update_of_ne same] at lookup
+          exact retained _ _ lookup
+  · rename_i done
+    cases Result.ok_injective call
+    have skipped : members.val.length ≤ index.val := by
+      have order := le_of_not_gt done
+      change (Slice.len members).val ≤ index.val at order
+      simpa only [Slice.len_val] using order
+    simp [List.drop_eq_nil_iff.mpr skipped]
+
+/-- The admitted blocks drive directory and payload emission in submission order. -/
+inductive BlockWrites (input : parse.Input) :
+    parse.artifact.arena.Encoder → parse.artifact.wire.Writer → parse.artifact.wire.Writer →
+    List (alloc.vec.Vec U32) → parse.artifact.arena.Encoder → parse.artifact.wire.Writer →
+    parse.artifact.wire.Writer → Prop
+  | nil {encoder directory payload} :
+      BlockWrites input encoder directory payload [] encoder directory payload
+  | cons {encoder directory payload block blocks address nextEncoder nextDirectory nextPayload
+      final outputDirectory outputPayload}
+      (written : parse.artifact.decls.write_block input block.deref address encoder directory
+        payload = ok (.Ok (), nextEncoder, nextDirectory, nextPayload))
+      (following : BlockWrites input nextEncoder nextDirectory nextPayload blocks final
+        outputDirectory outputPayload) :
+      BlockWrites input encoder directory payload (block :: blocks) final outputDirectory outputPayload
+
+def SectionBytesAssembly {H : Type} (inst : parse.artifact.SectionHasher H)
+    (module : parse.artifact.Module) (toolchain : Array U8 32#usize)
+    (provenance : parse.artifact.manifest.Provenance) (imports : parse.artifact.ResolvedImports)
+    (hasher : H) (built : parse.artifact.Section) (rows : parse.artifact.arena.Rows)
+    (encoder : parse.artifact.arena.Encoder) (start directory payload : parse.artifact.wire.Writer) : Prop :=
+  ∃ (manifest tables terms : parse.artifact.wire.Writer) (directoryEnd : alloc.vec.Vec U8),
+    rows = { encoder.rows with declarations := rows.declarations } ∧
+    parse.artifact.manifest.write start module.name toolchain provenance
+      imports.modules.deref encoder.imported.deref = ok (.Ok (), manifest) ∧
+    encoder.write_tables manifest = ok (.Ok (), tables) ∧
+    alloc.vec.Vec.extend_from_slice core.clone.CloneU8 tables.bytes directory.bytes.deref =
+      ok directoryEnd ∧
+    encoder.write_terms { bytes := directoryEnd } = ok (.Ok (), terms) ∧
+    alloc.vec.Vec.extend_from_slice core.clone.CloneU8 terms.bytes payload.bytes.deref =
+      ok built.bytes ∧
+    inst.hash hasher built.bytes.deref = ok built.hash
+
+/-- The accepted block writes and the ordered assembly of their section bytes. -/
+def SectionAssembly {H : Type} (inst : parse.artifact.SectionHasher H)
+    (input : parse.Input) (module : parse.artifact.Module) (toolchain : Array U8 32#usize)
+    (provenance : parse.artifact.manifest.Provenance) (imports : parse.artifact.ResolvedImports)
+    (hasher : H) (blocks : Slice (alloc.vec.Vec U32)) (built : parse.artifact.Section)
+    (rows : parse.artifact.arena.Rows) : Prop :=
+  ∃ references initial encoder header directoryStart directory payload,
+    parse.artifact.arena.Encoder.new input references module.index = ok initial ∧
+    parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default = ok header ∧
+    header.count (Slice.len blocks) = ok (.Ok (), directoryStart) ∧
+    BlockWrites input initial directoryStart header blocks.val encoder directory payload ∧
+    LocalReferenceRows references rows.declarations.val ∧
+    SectionBytesAssembly inst module toolchain provenance imports hasher built rows encoder header
+      directory payload
+
+private theorem encoded_directory_rows {H : Type} (inst : parse.artifact.SectionHasher H)
+    (module : parse.artifact.Module) (blocks : Slice (alloc.vec.Vec U32))
+    (header : parse.artifact.wire.Writer) :
+    ∀ input moduleIndex toolchain provenance imports hasher known names index encoder directory
+        payload addresses writerInput out,
+      parse.artifact.encode_loop0_loop0 inst module blocks header input moduleIndex toolchain
+        provenance imports hasher known names index encoder directory payload addresses writerInput =
+          ok out →
+      match out with
+      | .inl (.Ok _) => False
+      | .inl (.Err _) => True
+      | .inr (built, rows, _) => rows.declarations = names ∧
+          ∃ final outputDirectory outputPayload,
+            BlockWrites input encoder directory payload (blocks.val.drop index.val) final
+              outputDirectory outputPayload ∧
+            SectionBytesAssembly inst module toolchain provenance imports hasher built rows final
+              header outputDirectory outputPayload := by
+  intro input moduleIndex toolchain provenance imports hasher known names index
+    encoder directory payload addresses writerInput out
+  generalize measured : blocks.val.length - index.val = remaining
+  induction remaining using Nat.strong_induction_on generalizing input moduleIndex toolchain
+      provenance imports hasher known names index encoder directory payload addresses writerInput out with
+  | h remaining ih =>
+    intro call
+    rw [parse.artifact.encode_loop0_loop0] at call
+    split at call
+    · rename_i more
+      obtain ⟨block, selected, call⟩ := bind_eq_ok call
+      obtain ⟨hashed, _, call⟩ := bind_eq_ok call
+      cases hashed with
+      | Err error =>
+        simp only [bind_ok] at call
+        cases Result.ok_injective call
+        trivial
+      | Ok address =>
+        simp only [Aeneas.Std.bind_assoc] at call
+        obtain ⟨⟨written, encoder1, directory1, payload1⟩, wroteBlock, call⟩ := bind_eq_ok call
+        cases written with
+        | Err error =>
+          dsimp! only at call
+          simp only [bind_ok] at call
+          cases Result.ok_injective call
+          trivial
+        | Ok written =>
+          cases written
+          dsimp! only at call
+          simp only [Aeneas.Std.bind_assoc] at call
+          obtain ⟨⟨appended, known1, addresses1⟩, _, call⟩ := bind_eq_ok call
+          cases appended with
+          | Err error =>
+            dsimp! only at call
+            simp only [bind_ok] at call
+            cases Result.ok_injective call
+            trivial
+          | Ok appended =>
+            dsimp! only at call
+            simp only [Aeneas.Std.bind_assoc] at call
+            simp only [lift, bind_ok] at call
+            let next := index.wrapping_add 1#usize
+            have bounds : index.val < blocks.val.length := by
+              change index.val < (Slice.len blocks).val at more
+              simpa only [Slice.len_val] using more
+            have next_eq : next.val = index.val + 1 := usize_wrapping_succ_val index bounds (by scalar_tac)
+            have shorter : blocks.val.length - next.val < remaining := by omega
+            have following := ih _ shorter _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ rfl call
+            cases out with
+            | inl status => cases status <;> exact following
+            | inr complete =>
+              obtain ⟨built, rows, addresses⟩ := complete
+              obtain ⟨order, final, dir, body, rest, bytes⟩ := following
+              rw [next_eq] at rest
+              rw [slice_drop_head selected]
+              exact ⟨order, final, dir, body, .cons wroteBlock rest, bytes⟩
+    · rename_i stop
+      obtain ⟨⟨manifest, manifestWriter⟩, wroteManifest, call⟩ := bind_eq_ok call
+      cases manifest with
+      | Err error =>
+        cases Result.ok_injective call
+        trivial
+      | Ok manifest =>
+        cases manifest
+        obtain ⟨⟨tables, tableWriter⟩, wroteTables, call⟩ := bind_eq_ok call
+        cases tables with
+        | Err error =>
+          cases Result.ok_injective call
+          trivial
+        | Ok tables =>
+          cases tables
+          obtain ⟨directoryBytes, wroteDirectory, call⟩ := bind_eq_ok call
+          obtain ⟨⟨terms, termWriter⟩, wroteTerms, call⟩ := bind_eq_ok call
+          cases terms with
+          | Err error =>
+            cases Result.ok_injective call
+            trivial
+          | Ok terms =>
+            cases terms
+            obtain ⟨sectionBytes, wrotePayload, call⟩ := bind_eq_ok call
+            obtain ⟨hash, hashed, call⟩ := bind_eq_ok call
+            cases Result.ok_injective call
+            have finalIndex : blocks.val.length ≤ index.val := by
+              have order := le_of_not_gt stop
+              change (Slice.len blocks).val ≤ index.val at order
+              simpa only [Slice.len_val] using order
+            refine ⟨rfl, encoder, directory, payload, ?_, manifestWriter, tableWriter,
+              termWriter, directoryBytes, rfl, wroteManifest, wroteTables, wroteDirectory,
+              wroteTerms, wrotePayload, hashed⟩
+            rw [List.drop_eq_nil_iff.mpr finalIndex]
+            exact .nil
+
+private theorem encode_rows_loop {H : Type} (inst : parse.artifact.SectionHasher H)
+    (module : parse.artifact.Module) (blocks : Slice (alloc.vec.Vec U32))
+    (input : parse.Input) (moduleIndex : U32) (moduleAt : moduleIndex = module.index) (toolchain : Array U8 32#usize)
+    (provenance : parse.artifact.manifest.Provenance) (imports : parse.artifact.ResolvedImports)
+    (hasher : H) (known : std.collections.hash.map.HashMap U32 (Array U8 32#usize × U32)
+      rustc_hash.FxBuildHasher alloc.alloc.Global) :
+    ∀ refs names index publishedSection rows addresses,
+      parse.artifact.encode_loop0 inst module blocks input moduleIndex toolchain provenance
+        imports hasher refs known names index = ok (.Ok (publishedSection, rows, addresses)) →
+      LocalReferenceRows refs names.val →
+      rows.declarations.val = names.val ++ ((blocks.val.drop index.val).flatMap fun block => block.val) ∧
+        SectionAssembly inst input module toolchain provenance imports hasher blocks publishedSection rows := by
+  partial_induct parse.artifact.encode_loop0
+  intro rec ih refs names index publishedSection rows addresses call localRows
+  dsimp only at call
+  split at call
+  · obtain ⟨block, selected, call⟩ := bind_eq_ok call
+    obtain ⟨⟨status, refs1, names1⟩, appended, call⟩ := bind_eq_ok call
+    cases status with
+    | Err error => cases Result.ok_injective call
+    | Ok accepted =>
+      cases accepted
+      simp only [lift, bind_ok] at call
+      let next := index.wrapping_add 1#usize
+      have bound := (slice_index_val selected).1
+      have nextAt : next.val = index.val + 1 := usize_wrapping_succ_val index bound (by scalar_tac)
+      obtain ⟨order, sound⟩ := append_reference_rows (alloc.vec.Vec.deref block) _ _ 0#usize _ _ appended
+      have zero : (0#usize).val = 0 := by decide
+      simp only [alloc.vec.Vec.deref, Slice.from_val, zero, List.drop_zero] at order
+      obtain ⟨ordered, layout⟩ := ih _ _ _ _ _ _ call (sound localRows)
+      refine ⟨?_, layout⟩
+      rw [ordered, order, nextAt, slice_drop_head selected, List.flatMap_cons, List.append_assoc]
+  · rename_i done
+    obtain ⟨encoder, initialized, call⟩ := bind_eq_ok call
+    obtain ⟨header, empty, call⟩ := bind_eq_ok call
+    obtain ⟨⟨count, directory⟩, counted, call⟩ := bind_eq_ok call
+    cases count with
+    | Err error => cases Result.ok_injective call
+    | Ok accepted =>
+      cases accepted
+      obtain ⟨out, write, call⟩ := bind_eq_ok call
+      have order := encoded_directory_rows inst module blocks header
+        _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ write
+      rcases out with status | ⟨written, writtenRows, writtenAddresses⟩
+      · have impossible := Result.ok_injective call
+        subst status
+        cases order
+      · have transferred := Result.ok_injective call
+        injection transferred with h
+        cases h
+        have skipped : blocks.val.length ≤ index.val := by
+          have order := le_of_not_gt done
+          change (Slice.len blocks).val ≤ index.val at order
+          simpa only [Slice.len_val] using order
+        obtain ⟨rowOrder, final, finalDirectory, payload, blocksWritten, bytes⟩ := order
+        have zero : (0#usize).val = 0 := by decide
+        simp only [zero, List.drop_zero] at blocksWritten
+        exact ⟨by simp [List.drop_eq_nil_iff.mpr skipped, rowOrder],
+          refs, encoder, final, header, directory, finalDirectory, payload, by simpa only [moduleAt] using initialized, empty,
+          counted, blocksWritten, rowOrder.symm ▸ localRows, bytes⟩
+
+/-- A committed section encodes the submitted member handles in acceptance
+order and exposes the actual assembly of its bytes. -/
+theorem encode_assembly {H : Type} {inst : parse.artifact.SectionHasher H}
+    {input : parse.Input} {module : parse.artifact.Module} {provenance : parse.artifact.manifest.Provenance}
+    {imports : parse.artifact.ResolvedImports} {blocks : Slice (alloc.vec.Vec U32)}
+    {hasher : H} {publishedSection : parse.artifact.Section} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (written : parse.artifact.encode inst input module provenance imports blocks hasher =
+      ok (.Ok (publishedSection, rows, addresses))) :
+    rows.declarations.val = blocks.val.flatMap (fun block => block.val) ∧
+      SectionAssembly inst input module module.toolchain provenance imports hasher blocks
+        publishedSection rows := by
+  unfold parse.artifact.encode at written
+  obtain ⟨refs, created, written⟩ := bind_eq_ok written
+  obtain ⟨known, _, written⟩ := bind_eq_ok written
+  have initial : LocalReferenceRows refs (alloc.vec.Vec.new U32).val := by
+    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at created
+    obtain ⟨_, _, created⟩ := bind_eq_ok created
+    cases Result.ok_injective created
+    intro key row member
+    simp [fmLook, KernelModel.FiniteMap.empty] at member
+  have order := encode_rows_loop inst module blocks input module.index rfl module.toolchain
+    provenance imports hasher known refs (alloc.vec.Vec.new U32) 0#usize
+    publishedSection rows addresses written initial
+  simpa [alloc.vec.Vec.new, alloc.vec.Vec.from_val] using order
+
+/-- The declaration directory uses precisely the submitted member handles. -/
+theorem encode_declaration_order {H : Type} {inst : parse.artifact.SectionHasher H}
+    {input : parse.Input} {module : parse.artifact.Module} {provenance : parse.artifact.manifest.Provenance}
+    {imports : parse.artifact.ResolvedImports} {blocks : Slice (alloc.vec.Vec U32)}
+    {hasher : H} {publishedSection : parse.artifact.Section} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (written : parse.artifact.encode inst input module provenance imports blocks hasher =
+      ok (.Ok (publishedSection, rows, addresses))) :
+    rows.declarations.val = blocks.val.flatMap fun block => block.val :=
+  (encode_assembly written).1
+
+end Layered.Check.ModuleCodec

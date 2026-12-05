@@ -5,7 +5,7 @@ import Layered.Check.ModuleManifest
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.Refinement.Models (vec_push_val)
+open Leap.Refinement.Models (vec_push_val usize_wrapping_succ_val)
 open Leap.EndStatement.ModuleWire
 
 namespace Layered.Check.ModuleCodec
@@ -184,5 +184,294 @@ theorem directory_block_header {prior after : parse.artifact.decls.Directory} {i
                 groupRead, reader_count_fields (by decide) readSize, nz,
                 (fun h => singletonSize (singleIff.mpr h)),
                 bootstrap, readDigest, bytesEq, converted, vec_push_val pushGroup, vec_push_val pushSize, loop, finish⟩
+
+private inductive DirectoryParentFields :
+    parse.artifact.wire.Reader → Option Nat → parse.artifact.wire.Reader → Prop
+  | none {r tail} (flag : r.flag = ok (.Ok false, tail)) : DirectoryParentFields r none tail
+  | some {r mid tail word} (flag : r.flag = ok (.Ok true, mid)) (parent : mid.u32 = ok (.Ok word, tail)) :
+      DirectoryParentFields r (some word.val) tail
+
+private theorem directory_member_fields {r r₁ r₂ r₃ : parse.artifact.wire.Reader}
+    {ref : parse.artifact.wire.Row} {arity : U32} {parent : Option Nat}
+    (row : r.row = ok (.Ok ref, r₁)) (readParent : DirectoryParentFields r₁ parent r₂)
+    (readArity : r₂.u32 = ok (.Ok arity, r₃)) :
+    reads readDirMember (remainingBytes r)
+      ⟨⟨UInt32.ofNat ref.slot.val, UInt32.ofNat ref.index.val⟩, parent, arity.val⟩ (remainingBytes r₃) := by
+  have display := reader_row_fields row
+  have arity := reader_u32_fields readArity
+  cases readParent with
+  | none flag =>
+    have flag := reader_flag_fields flag
+    simp only [reads] at display flag arity
+    simp [reads, readDirMember, readRow, Bind.bind, StateT.bind, Pure.pure, StateT.pure, display, flag, arity]
+  | some flag parent =>
+    have flag := reader_flag_fields flag
+    have parent := reader_u32_fields parent
+    simp only [reads] at display flag parent arity
+    simp [reads, readDirMember, readRow, Bind.bind, StateT.bind, Functor.map, StateT.map, Pure.pure, StateT.pure, display, flag, parent, arity]
+
+open Lean Elab Tactic Meta in
+elab "directory_next_call" h:ident fn:ident : tactic => withMainContext do
+  let type ← inferType (mkFVar (← getFVarId h))
+  let some (_, lhs, _) := type.eq? | throwError "expected a call equation"
+  unless lhs.getAppFn.isConstOf ``Aeneas.Std.bind || lhs.getAppFn.isConstOf ``Bind.bind do
+    throwError "expected a monadic bind"
+  let args := lhs.getAppArgs
+  let called := args[args.size - 2]!
+  unless called.getAppFn.isConstOf (← realizeGlobalConstNoOverloadWithInfo fn) do
+    throwError "different first call"
+
+open Lean Elab Tactic Meta in
+elab "directory_next_bind" h:ident : tactic => withMainContext do
+  let type ← inferType (mkFVar (← getFVarId h))
+  let some (_, lhs, _) := type.eq? | throwError "expected a call equation"
+  unless lhs.getAppFn.isConstOf ``Aeneas.Std.bind || lhs.getAppFn.isConstOf ``Bind.bind do
+    throwError "expected a monadic bind"
+
+local macro "directory_advance " h:ident : tactic => `(tactic|
+  first
+  | dsimp! (config := {zeta := true, iota := true, proj := true}) only at $h:ident
+  | simp only [lift, bind_ok, bind_tc_ok, Aeneas.Std.bind_assoc] at $h:ident
+  | split at $h:ident
+  | (directory_next_bind $h
+     obtain ⟨stepValue, stepAt, $h⟩ := bind_eq_ok $h))
+
+private theorem flag_if_true {r tail : parse.artifact.wire.Reader} {flag : Bool}
+    (read : r.flag = ok (.Ok flag, tail)) (tested : flag = true) :
+    r.flag = ok (.Ok true, tail) := by simpa only [tested] using read
+
+private theorem flag_if_false {r tail : parse.artifact.wire.Reader} {flag : Bool}
+    (read : r.flag = ok (.Ok flag, tail)) (tested : ¬ flag = true) :
+    r.flag = ok (.Ok false, tail) := by
+  simpa only [Bool.eq_false_of_not_eq_true tested] using read
+
+private theorem prepend_directory_member {r r₁ r₂ r₃ tail : parse.artifact.wire.Reader}
+    {ref : parse.artifact.wire.Row} {arity : U32} {count : Nat} {members : List DirMember}
+    {parent : Option Nat}
+    (row : r.row = ok (.Ok ref, r₁)) (readArity : r₂.u32 = ok (.Ok arity, r₃))
+    (rest : reads (readMany count readDirMember) (remainingBytes r₃) members (remainingBytes tail))
+    (readParent : DirectoryParentFields r₁ parent r₂) :
+    ∃ members', reads (readMany (count + 1) readDirMember) (remainingBytes r) members'
+      (remainingBytes tail) := by
+  have member := directory_member_fields row readParent readArity
+  simp only [reads] at member rest
+  refine ⟨⟨⟨UInt32.ofNat ref.slot.val, UInt32.ofNat ref.index.val⟩, parent, arity.val⟩ :: members, ?_⟩
+  simp [reads, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure, member, rest]
+
+private def directoryMemberResult (reader : parse.artifact.wire.Reader) (count : Nat) :
+    DirectoryLoopReturn → Prop
+  | .inl (.Err _, _, _, _, _, _) => True
+  | .inl (.Ok (), _, _, _, _, _) => False
+  | .inr (_, _, tail, _, _) =>
+    ∃ members, reads (readMany count readDirMember) (remainingBytes reader) members (remainingBytes tail)
+
+set_option maxHeartbeats 350000 in
+-- The extracted member loop represents each early return with nested sums.
+set_option linter.unusedTactic false in
+-- The call guards select a bind without modifying the proof state.
+private theorem directory_members_read (imported : Slice parse.artifact.InstalledRows) :
+    ∀ directory input reader rows reserved block provenance group size address start index g s s1 returned,
+      parse.artifact.decls.Directory.read_block_loop imported directory input reader rows reserved
+        block provenance group size address start index g s s1 = ok returned →
+      directoryMemberResult reader (size.val - index.val) returned := by
+  intro directory input reader rows reserved block provenance group size address start index g s s1 returned
+  generalize measured : size.val - index.val = remaining
+  induction remaining using Nat.strong_induction_on generalizing directory input reader rows reserved block
+      provenance group size address start index g s s1 returned with
+  | h remaining ih =>
+    intro call
+    rw [parse.artifact.decls.Directory.read_block_loop] at call
+    split at call
+    · rename_i more
+      repeat' first
+        | (directory_next_call call parse.artifact.wire.Reader.row
+           obtain ⟨⟨status, next⟩, displayAt, call⟩ := bind_eq_ok call
+           cases status)
+        | (directory_next_call call parse.artifact.wire.Reader.flag
+           obtain ⟨⟨status, next⟩, flagAt, call⟩ := bind_eq_ok call
+           cases status)
+        | (directory_next_call call parse.artifact.wire.Reader.u32
+           obtain ⟨⟨status, next⟩, wordAt, call⟩ := bind_eq_ok call
+           cases status)
+        | directory_advance call
+      all_goals try (cases Result.ok_injective call; trivial)
+      all_goals
+        let next := index.wrapping_add 1#usize
+        have more : index.val < size.val := more
+        have advanced : next.val = index.val + 1 := usize_wrapping_succ_val index more (by scalar_tac)
+        have shorter : size.val - next.val < remaining := by omega
+        have following := ih _ shorter _ _ _ _ _ _ _ _ _ _ _ next _ _ _ _ rfl call
+        rcases returned with error | ⟨out, final, tail, result, seen⟩
+        · rcases error with ⟨status, _, _, _, _, _⟩
+          cases status <;> exact following
+        · obtain ⟨members, rest⟩ := following
+          have count : remaining = (size.val - next.val) + 1 := by omega
+          change ∃ members', reads (readMany remaining readDirMember) (remainingBytes reader)
+            members' (remainingBytes tail)
+          rw [count]
+          first
+          | exact prepend_directory_member displayAt wordAt rest (.none (flag_if_false flagAt ‹_›))
+          | exact prepend_directory_member displayAt wordAt rest (.some (flag_if_true flagAt ‹_›) ‹_›)
+    · rename_i done
+      cases Result.ok_injective call
+      have count : remaining = 0 := by
+        have bound : size.val ≤ index.val := Nat.le_of_not_gt done
+        omega
+      change ∃ members, reads (readMany remaining readDirMember) (remainingBytes reader)
+        members (remainingBytes reader)
+      rw [count]
+      exact ⟨[], rfl⟩
+
+/-- The independent block parser consumes the successful directory block at
+the exact cursor returned by the member loop. -/
+theorem directory_block_fields {prior after : parse.artifact.decls.Directory} {input input' : parse.Input}
+    {r tail : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
+    {rows rows' : parse.artifact.arena.Rows} {reserved reserved' : ReservedKeys} {block : U32}
+    {provenance : parse.artifact.manifest.Provenance}
+    (call : prior.read_block input r imported rows reserved block provenance =
+      ok (.Ok (), after, input', tail, rows', reserved')) :
+    ∃ decoded, reads (readDirBlock (provenanceView provenance)) (remainingBytes r)
+      decoded (remainingBytes tail) := by
+  obtain ⟨group, size, digest, wireAddress, _, rGroup, rCount, rDigest, groups, sizes, result,
+    groupField, sizeField, positive, single, bootstrap, digestField, _, _, _, _, loop, returned⟩ :=
+    directory_block_header call
+  have observed := directory_members_read imported { prior with groups := groups, sizes := sizes }
+    input rDigest rows reserved block provenance group size wireAddress (alloc.vec.Vec.len rows.declarations)
+    0#usize .Single rGroup.remaining rCount.remaining result loop
+  cases result with
+  | inl stopped =>
+    cases Result.ok_injective returned
+    exact observed.elim
+  | inr completed =>
+    rcases completed with ⟨directory, out, cursor, table, seen⟩
+    cases Result.ok_injective returned
+    obtain ⟨members, rest⟩ := observed
+    have singleGuard : groupView group = .single → size.val = 1 := by
+      intro h
+      cases group <;> first | exact single rfl | cases h
+    have bootstrapGuard : groupView group = .bootstrapInductive →
+        provenanceView provenance = .stockBootstrap := by
+      intro h
+      have tag : group = .BootstrapInductive := by cases group <;> first | rfl | cases h
+      rw [bootstrap tag]
+      rfl
+    change reads (readMany (size.val - (0#usize).val) readDirMember)
+      (remainingBytes rDigest) members (remainingBytes tail) at rest
+    have zero : (0#usize).val = 0 := rfl
+    simp only [reads, zero, Nat.sub_zero] at rest
+    simp only [reads] at groupField sizeField digestField
+    refine ⟨⟨groupView group, digest, members⟩, ?_⟩
+    simp [reads, readDirBlock, Bind.bind, StateT.bind, Pure.pure, StateT.pure, groupField, sizeField,
+      guard, positive, ite_eq_left singleGuard, ite_eq_left bootstrapGuard, digestField, rest]
+
+private abbrev ReadDirectoryResult :=
+  core.result.Result parse.artifact.decls.Directory (error_ast.Error error.Diagnostic) ×
+    parse.Input × parse.artifact.wire.Reader × parse.artifact.arena.Rows
+
+private abbrev DirectoryReadLoopReturn :=
+  ReadDirectoryResult ⊕ (parse.artifact.decls.Directory × parse.Input × parse.artifact.wire.Reader ×
+    parse.artifact.arena.Rows)
+
+private def directoryReadLoopFields (provenance : parse.artifact.manifest.Provenance)
+    (reader : parse.artifact.wire.Reader) (count : Nat) : DirectoryReadLoopReturn → Prop
+  | .inl (.Err _, _, _, _) => True
+  | .inl (.Ok _, _, _, _) => False
+  | .inr (_, _, tail, _) =>
+    ∃ blocks, reads (readMany count (readDirBlock (provenanceView provenance))) (remainingBytes reader)
+      blocks (remainingBytes tail)
+
+private theorem directory_blocks_read (imported : Slice parse.artifact.InstalledRows) :
+    ∀ input reader rows provenance count directory reserved block returned,
+      parse.artifact.decls.read_directory_loop imported input reader rows provenance count directory reserved
+        block = ok returned →
+      directoryReadLoopFields provenance reader (count.val - block.val) returned := by
+  intro input reader rows provenance count directory reserved block returned
+  generalize measured : count.val - block.val = remaining
+  induction remaining using Nat.strong_induction_on generalizing input reader rows provenance count
+      directory reserved block returned with
+  | h remaining ih =>
+    intro call
+    rw [parse.artifact.decls.read_directory_loop] at call
+    split at call
+    · rename_i more
+      simp only [lift, bind_ok] at call
+      obtain ⟨number, indexed, call⟩ := bind_eq_ok call
+      cases number with
+      | Err _ =>
+        simp only [bind_ok] at call
+        cases Result.ok_injective call
+        trivial
+      | Ok number =>
+        obtain ⟨step, readStep, call⟩ := bind_eq_ok call
+        obtain ⟨⟨status, out, middle, nextReader, nextRows, nextReserved⟩, readBlock, readStep⟩ :=
+          bind_eq_ok readStep
+        cases status with
+        | Err _ =>
+          cases Result.ok_injective readStep
+          cases Result.ok_injective call
+          trivial
+        | Ok accepted =>
+          cases accepted
+          cases Result.ok_injective readStep
+          let next := block.wrapping_add 1#usize
+          have more : block.val < count.val := more
+          have advanced : next.val = block.val + 1 := usize_wrapping_succ_val block more (by scalar_tac)
+          have shorter : count.val - next.val < remaining := by omega
+          have rest := ih _ shorter middle nextReader nextRows provenance count out nextReserved next
+            returned rfl call
+          cases returned with
+          | inl stopped =>
+            rcases stopped with ⟨status, _, _, _⟩
+            cases status <;> exact rest
+          | inr complete =>
+            rcases complete with ⟨out, input', tail, rows'⟩
+            obtain ⟨blocks, readRest⟩ := rest
+            obtain ⟨decoded, fields⟩ := directory_block_fields readBlock
+            have len : remaining = (count.val - next.val) + 1 := by omega
+            change ∃ blocks', reads (readMany remaining (readDirBlock (provenanceView provenance)))
+              (remainingBytes reader) blocks' (remainingBytes tail)
+            rw [len]
+            simp only [reads] at fields readRest
+            exact ⟨decoded :: blocks, by
+              simp [reads, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure, fields, readRest]⟩
+    · rename_i done
+      cases Result.ok_injective call
+      have empty : remaining = 0 := by
+        have bound : count.val ≤ block.val := Nat.le_of_not_gt done
+        omega
+      change ∃ blocks, reads (readMany remaining (readDirBlock (provenanceView provenance))) (remainingBytes reader)
+        blocks (remainingBytes reader)
+      rw [empty]
+      exact ⟨[], rfl⟩
+
+/-- A successful directory read parses the same counted block sequence and
+leaves the cursor at the first byte of the term table. -/
+theorem directory_reads {r tail : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
+    {input output : parse.Input} {rows rows' : parse.artifact.arena.Rows}
+    {provenance : parse.artifact.manifest.Provenance} {directory : parse.artifact.decls.Directory}
+    (call : parse.artifact.decls.read_directory input r imported rows provenance = ok (.Ok directory, output, tail, rows')) :
+    ∃ blocks, reads (readVec 37 (readDirBlock (provenanceView provenance))) (remainingBytes r)
+      blocks (remainingBytes tail) := by
+  unfold parse.artifact.decls.read_directory at call
+  obtain ⟨⟨status, afterCount⟩, countCall, call⟩ := bind_eq_ok call
+  cases status with
+  | Err _ => cases Result.ok_injective call
+  | Ok count =>
+    obtain ⟨reserved, allocated, call⟩ := bind_eq_ok call
+    obtain ⟨result, loop, call⟩ := bind_eq_ok call
+    have fields := directory_blocks_read imported input afterCount rows provenance count _ reserved 0#usize result loop
+    cases result with
+    | inl stopped =>
+      cases Result.ok_injective call
+      exact fields.elim
+    | inr completed =>
+      rcases completed with ⟨d, output', tail', rows''⟩
+      cases Result.ok_injective call
+      obtain ⟨blocks, readBlocks⟩ := fields
+      have counted : readCount 37 (remainingBytes r) = some (count.val, remainingBytes afterCount) :=
+        reader_count_fields (by decide : 0 < (37#usize).val) countCall
+      have zero : (0#usize).val = 0 := rfl
+      simp only [reads, zero, Nat.sub_zero] at readBlocks
+      exact ⟨blocks, by simp [reads, readVec, Bind.bind, StateT.bind, counted, readBlocks]⟩
 
 end Layered.Check.ModuleCodec

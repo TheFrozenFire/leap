@@ -2,6 +2,7 @@ module
 
 public import ModuleTheory.Coupling
 public import ModuleTheory.Discovery
+public import ModuleTheory.PresentationTransport
 public import SessionTheory.Inductive.StepC
 
 /-! # The common block correspondence at fixed module captures -/
@@ -95,6 +96,42 @@ def ModulePresentation (C : CaptureData Nat) (cut : ModuleCut Nat) (block : Plac
     (∀ former ∈ types, List.Forall₂ (NameDenotes id before.key) former.sig.params universeNames) ∧
     SourceFieldPresentations (moduleHeadTests C cut block w) params
       (universeNames.map .param) arity nf w.outss pres
+
+private theorem placedParamReads {before after : Cells Nat} {xs ys : List Nat} {ps : List Lean.Name}
+    (placed : List.Forall₂ (fun x y => ∀ u, NameDenotes id before.key x u → NameDenotes id after.key y u) xs ys)
+    (read : List.Forall₂ (NameDenotes id before.key) xs ps) :
+    List.Forall₂ (NameDenotes id after.key) ys ps := by
+  induction placed generalizing ps with
+  | nil => cases read; exact .nil
+  | cons move _ ih =>
+    cases read with
+    | cons fromSource tail => exact .cons (move _ fromSource) (ih tail)
+
+/-- A block's presentation follows its shared discovery run. The two
+presentations read their definitions and literal guards at their own sites,
+and retain the same ordered structural universe parameters. -/
+theorem modulePresentation_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {src dst : Placement}
+    {before after : Cells Nat} {np : Nat} {typesS typesT : List (SubmittedFormer Nat)}
+    {ws wt : DiscoveryAt ResolvedHead} {arity : Nat → Nat} {nf : Nat → Nat → Nat}
+    {pres : SourcePresentation ResolvedHead} {φ : Placement → Placement} {domain : Set ResolvedHead}
+    (params : ∀ f ∈ typesT, ∃ g ∈ typesS,
+      List.Forall₂ (fun x y => ∀ u, NameDenotes id before.key x u → NameDenotes id after.key y u)
+        g.sig.params f.sig.params)
+    (expanded : wt.outss = ws.outss.map (List.map (DExpr.mapHead (ResolvedHead.map φ))))
+    (tests : HeadTestsMatch (moduleHeadTests C s src ws) (moduleHeadTests C t dst wt)
+      (ResolvedHead.map φ) domain)
+    (defs : ∀ h ∈ domain, ∀ {ps body}, (moduleHeadTests C s src ws).defs h = some (ps, body) →
+      HeadsWithin domain body)
+    (scope : ∀ xs ∈ ws.outss, ∀ tree ∈ xs, HeadsWithin domain tree)
+    (source : ModulePresentation C s src before np typesS ws arity nf pres) :
+    ModulePresentation C t dst after np typesT wt arity nf (pres.mapHead (ResolvedHead.map φ)) := by
+  obtain ⟨names, read, fields⟩ := source
+  refine ⟨names, ?_, ?_⟩
+  · intro former member
+    obtain ⟨g, hg, pair⟩ := params former member
+    exact placedParamReads pair (read g hg)
+  · rw [expanded]
+    exact sourceFieldPresentations_mapHead tests defs scope fields
 
 def ModuleBlockSite.ofRecSite : RecSite → ModuleBlockSite
   | .owner m => .recursorOwner m
