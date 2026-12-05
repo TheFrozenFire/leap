@@ -1,5 +1,6 @@
 import Layered.Nbe.LitModes
 import LeapRefinement.Terms.Arena
+import LeapRefinement.Terms.Subst
 
 /-!
 # Literals and free variables of decoded terms
@@ -128,6 +129,98 @@ theorem RawTermDenotes.litTerm {W : World} {g : LitGate} {F : Nat → Prop} {e :
     fun i hi => hf i (RawTermDenotes.termFree h (by rw [← hW]; exact hi))⟩
 
 end
+
+section Subst
+variable {g : LitGate}
+
+theorem RawHasLit.shift {c a : Nat} : ∀ {r : RawTerm}, RawHasLit g (r.shift c a) → RawHasLit g r
+  | .bound _, h | .free _, h | .sort _, h | .const .., h => by simp [RawTerm.shift, RawHasLit] at h
+  | .natLit _, h | .strLit _, h => h
+  | .app f x, h => by
+    simp only [RawTerm.shift, RawHasLit] at h ⊢
+    exact h.imp RawHasLit.shift RawHasLit.shift
+  | .lam t b, h | .pi t b, h => by
+    simp only [RawTerm.shift, RawHasLit] at h ⊢
+    exact h.imp RawHasLit.shift RawHasLit.shift
+  | .letE t v b, h => by
+    simp only [RawTerm.shift, RawHasLit] at h ⊢
+    exact h.imp RawHasLit.shift (Or.imp RawHasLit.shift RawHasLit.shift)
+  | .proj .., h => by simp only [RawTerm.shift, RawHasLit] at h ⊢; exact RawHasLit.shift h
+
+theorem RawFree.shift {c a i : Nat} : ∀ {r : RawTerm}, RawFree (r.shift c a) i → RawFree r i
+  | .bound _, h | .sort _, h | .const .., h | .natLit _, h | .strLit _, h => by simp [RawTerm.shift, RawFree] at h
+  | .free _, h => h
+  | .app f x, h => by
+    simp only [RawTerm.shift, RawFree] at h ⊢
+    exact h.imp RawFree.shift RawFree.shift
+  | .lam t b, h | .pi t b, h => by
+    simp only [RawTerm.shift, RawFree] at h ⊢
+    exact h.imp RawFree.shift RawFree.shift
+  | .letE t v b, h => by
+    simp only [RawTerm.shift, RawFree] at h ⊢
+    exact h.imp RawFree.shift (Or.imp RawFree.shift RawFree.shift)
+  | .proj .., h => by simp only [RawTerm.shift, RawFree] at h ⊢; exact RawFree.shift h
+
+/-- Substituting literal-free arguments adds no literal. -/
+theorem RawHasLit.substBlock {args : List RawTerm} (hargs : ∀ x ∈ args, ¬ RawHasLit g x) :
+    ∀ {r : RawTerm} {d : Nat}, RawHasLit g (r.substBlock args d) → RawHasLit g r
+  | .bound i, d, h => by
+    simp only [RawTerm.substBlock] at h
+    split at h
+    · simp [RawHasLit] at h
+    · split at h
+      · exact absurd (RawHasLit.shift h) (hargs _ (List.getElem_mem _))
+      · simp [RawHasLit] at h
+  | .free _, _, h | .sort _, _, h | .const .., _, h => by simp [RawTerm.substBlock, RawHasLit] at h
+  | .natLit _, _, h | .strLit _, _, h => h
+  | .app f x, _, h => by
+    simp only [RawTerm.substBlock, RawHasLit] at h ⊢
+    exact h.imp (RawHasLit.substBlock hargs) (RawHasLit.substBlock hargs)
+  | .lam t b, _, h | .pi t b, _, h => by
+    simp only [RawTerm.substBlock, RawHasLit] at h ⊢
+    exact h.imp (RawHasLit.substBlock hargs) (RawHasLit.substBlock hargs)
+  | .letE t v b, _, h => by
+    simp only [RawTerm.substBlock, RawHasLit] at h ⊢
+    exact h.imp (RawHasLit.substBlock hargs) (Or.imp (RawHasLit.substBlock hargs) (RawHasLit.substBlock hargs))
+  | .proj .., _, h => by simp only [RawTerm.substBlock, RawHasLit] at h ⊢; exact RawHasLit.substBlock hargs h
+
+/-- A free variable after substitution is one of the term's or one of the arguments'. -/
+theorem RawFree.substBlock {args : List RawTerm} {i : Nat} :
+    ∀ {r : RawTerm} {d : Nat}, RawFree (r.substBlock args d) i → RawFree r i ∨ ∃ x ∈ args, RawFree x i
+  | .bound j, d, h => by
+    simp only [RawTerm.substBlock] at h
+    split at h
+    · simp [RawFree] at h
+    · split at h
+      · exact .inr ⟨_, List.getElem_mem _, RawFree.shift h⟩
+      · simp [RawFree] at h
+  | .free _, _, h => .inl (by simpa [RawTerm.substBlock] using h)
+  | .sort _, _, h | .const .., _, h | .natLit _, _, h | .strLit _, _, h => by
+    simp [RawTerm.substBlock, RawFree] at h
+  | .app f x, _, h => by
+    simp only [RawTerm.substBlock, RawFree] at h
+    rcases h with h | h
+    · exact (RawFree.substBlock (r := f) h).imp .inl id
+    · exact (RawFree.substBlock (r := x) h).imp .inr id
+  | .lam t b, _, h => by
+    simp only [RawTerm.substBlock, RawFree] at h
+    rcases h with h | h
+    · exact (RawFree.substBlock (r := t) h).imp .inl id
+    · exact (RawFree.substBlock (r := b) h).imp .inr id
+  | .pi t b, _, h => by
+    simp only [RawTerm.substBlock, RawFree] at h
+    rcases h with h | h
+    · exact (RawFree.substBlock (r := t) h).imp .inl id
+    · exact (RawFree.substBlock (r := b) h).imp .inr id
+  | .letE t v b, _, h => by
+    simp only [RawTerm.substBlock, RawFree] at h
+    rcases h with h | h | h
+    · exact (RawFree.substBlock (r := t) h).imp .inl id
+    · exact (RawFree.substBlock (r := v) h).imp (fun h => .inr (.inl h)) id
+    · exact (RawFree.substBlock (r := b) h).imp (fun h => .inr (.inr h)) id
+  | .proj _ _ s', _, h => by simp only [RawTerm.substBlock, RawFree] at h; exact RawFree.substBlock (r := s') h
+
+end Subst
 
 section Mono
 variable {W : World} {g : LitGate} {F F' : Nat → Prop}
