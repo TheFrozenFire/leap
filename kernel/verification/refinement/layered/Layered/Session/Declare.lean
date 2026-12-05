@@ -305,14 +305,14 @@ elab "core_finish" : tactic => withMainContext do
       let attempts : List (TSyntax `tactic) := [
         ← `(tactic| exact ⟨_, InputCore.congr $hs rfl rfl rfl rfl rfl⟩),
         ← `(tactic| exact ⟨_, InputCore.congr $hs rfl
-          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl)) rfl rfl rfl⟩),
+          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl | assumption)) rfl rfl rfl⟩),
         ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).close $hs rfl rfl
           (by kind_side) rfl
-          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl)) rfl rfl rfl),
+          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl | assumption)) rfl rfl rfl),
         ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).close $hs rfl rfl
           (by kind_side) rfl rfl rfl rfl rfl),
         ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).closeErr $hs rfl rfl rfl
-          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl)) rfl rfl rfl),
+          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl | assumption)) rfl rfl rfl),
         ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).closeErr $hs rfl rfl rfl rfl rfl rfl rfl)]
       for a in attempts do
         if ← tryClean (evalTactic a) then return
