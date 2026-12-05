@@ -392,6 +392,7 @@ theorem flush_idle (hMapErr : MapErrOkLaw)
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.jobs.val = [] ∧ inp'.pending.val = [] ∧ inp'.pending_batch = none ∧
       inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧ inp'.transaction_failed = false := by
+  clear hMapErrOk
   obtain ⟨htf, sb, _, mid, hsub, hfin2⟩ := flush_success_binds h
   unfold parse.Input.submit at hsub
   obtain ⟨⟨r, first⟩, hfin1, hsub⟩ := bind_eq_ok hsub

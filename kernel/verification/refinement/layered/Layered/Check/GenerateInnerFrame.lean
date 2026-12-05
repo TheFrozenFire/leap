@@ -8,18 +8,18 @@ namespace Layered.Check
 
 /-- An inductive stage can update terms, declarations, the store, and the context cache. -/
 structure PackageProgress (a b : parse.Input) : Prop where
-  fields : b = {a with
+  fields : b = { a with
     env := b.env
     t := b.t
     checks := b.checks
     context := b.context
     context_source := b.context_source
     context_reset := b.context_reset
-    generations := b.generations}
+    generations := b.generations }
   generations : a.generations.val ≤ b.generations.val
   context : b.context = a.context ∨ a.generations.val < b.context.generation.val
 
-private theorem fixed_fields {a b : parse.Input} (h : b = {a with t := b.t, env := b.env, checks := b.checks}) :
+private theorem fixed_fields {a b : parse.Input} (h : b = { a with t := b.t, env := b.env, checks := b.checks }) :
     PackageProgress a b := by rw [h]; exact ⟨rfl, Nat.le_refl _, .inl rfl⟩
 
 private theorem PackageProgress.trans {a b c} (ab : PackageProgress a b) (bc : PackageProgress b c) :

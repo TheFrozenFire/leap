@@ -126,7 +126,7 @@ theorem input_context_shape {inp out : parse.Input} {ctx : synthetic.Context}
       generations := out.generations } := by
   unfold parse.views.Input.context at h
   unwind h
-  all_goals cases Result.ok_injective h <;> rfl
+  all_goals cases Result.ok_injective h; rfl
 
 /-- A context capture keeps the package fields. It either reuses the cached key or constructs
 a context at the incremented generation, whose fourteen resolutions follow from the constructor. -/
