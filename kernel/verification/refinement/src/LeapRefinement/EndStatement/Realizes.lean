@@ -501,6 +501,98 @@ inductive RawExprTreeDenotes (arenas : CapturedArenas) : U32 → RawExpr → Pro
       RawExprTreeDenotes arenas e (.strLit s)
 
 
+/-- A name key denotes at most one structural name. -/
+theorem nameKeyDenotes_functional {keys : Nat → Option Kernel.env.NameKey}
+    {n : U32} {m₁ m₂ : Lean.Name}
+    (h₁ : NameKeyDenotes keys n m₁) (h₂ : NameKeyDenotes keys n m₂) : m₁ = m₂ := by
+  induction h₁ generalizing m₂ with
+  | root hk =>
+    cases h₂ with
+    | root _ => rfl
+    | str hk' _ _ | num hk' _ => rw [hk] at hk'; cases hk'
+  | str hk hs _ ih =>
+    cases h₂ with
+    | str hk' hs' hp' =>
+      rw [hk] at hk'; cases hk'
+      rw [hs] at hs'; cases hs'
+      rw [ih hp']
+    | root hk' | num hk' _ => rw [hk] at hk'; cases hk'
+  | num hk _ ih =>
+    cases h₂ with
+    | num hk' hp' =>
+      rw [hk] at hk'; cases hk'
+      rw [ih hp']
+    | root hk' | str hk' _ _ => rw [hk] at hk'; cases hk'
+
+/-- A level handle decodes to at most one raw universe tree. -/
+theorem RawUnivTreeDenotes.functional {arenas : CapturedArenas} {l : U32} {u₁ u₂ : RawUniv}
+    (h₁ : RawUnivTreeDenotes arenas l u₁) (h₂ : RawUnivTreeDenotes arenas l u₂) : u₁ = u₂ := by
+  induction h₁ generalizing u₂ with
+  | zero hl =>
+    cases h₂ with
+    | zero _ => rfl
+    | param hl' _ | succ hl' _ | max hl' _ _ | imax hl' _ _ => rw [hl] at hl'; cases hl'
+  | param hl hn =>
+    cases h₂ with
+    | param hl' hn' => rw [hl] at hl'; cases hl'; rw [nameKeyDenotes_functional hn hn']
+    | zero hl' | succ hl' _ | max hl' _ _ | imax hl' _ _ => rw [hl] at hl'; cases hl'
+  | succ hl _ ih =>
+    cases h₂ with
+    | succ hl' ha' => rw [hl] at hl'; cases hl'; rw [ih ha']
+    | zero hl' | param hl' _ | max hl' _ _ | imax hl' _ _ => rw [hl] at hl'; cases hl'
+  | max hl _ _ iha ihb =>
+    cases h₂ with
+    | max hl' ha' hb' => rw [hl] at hl'; cases hl'; rw [iha ha', ihb hb']
+    | zero hl' | param hl' _ | succ hl' _ | imax hl' _ _ => rw [hl] at hl'; cases hl'
+  | imax hl _ _ iha ihb =>
+    cases h₂ with
+    | imax hl' ha' hb' => rw [hl] at hl'; cases hl'; rw [iha ha', ihb hb']
+    | zero hl' | param hl' _ | succ hl' _ | max hl' _ _ => rw [hl] at hl'; cases hl'
+
+theorem RawUnivTreeDenotes.functional_list {arenas : CapturedArenas} :
+    ∀ {ls : List U32} {us₁ us₂ : List RawUniv}, List.Forall₂ (RawUnivTreeDenotes arenas) ls us₁ →
+      List.Forall₂ (RawUnivTreeDenotes arenas) ls us₂ → us₁ = us₂
+  | _, _, _, .nil, .nil => rfl
+  | _, _, _, .cons h₁ t₁, .cons h₂ t₂ => by rw [h₁.functional h₂, functional_list t₁ t₂]
+
+/-- A node handle decodes to at most one raw tree, so the decoding of a list of handles is determined
+by the handles. -/
+theorem RawExprTreeDenotes.functional {arenas : CapturedArenas} {e : U32} {r₁ r₂ : RawExpr}
+    (h₁ : RawExprTreeDenotes arenas e r₁) (h₂ : RawExprTreeDenotes arenas e r₂) : r₁ = r₂ := by
+  induction h₁ generalizing r₂ with
+  | bound hn => cases h₂ <;> simp_all
+  | sort hn hu =>
+    cases h₂ with
+    | sort hn' hu' => rw [hn] at hn'; cases hn'; rw [hu.functional hu']
+    | _ => simp_all
+  | const hn hc hus =>
+    cases h₂ with
+    | const hn' hc' hus' =>
+      rw [hn] at hn'; cases hn'; rw [nameKeyDenotes_functional hc hc', RawUnivTreeDenotes.functional_list hus hus']
+    | _ => simp_all
+  | app hn _ _ ih1 ih2 =>
+    cases h₂ with
+    | app hn' hf' ha' => rw [hn] at hn'; cases hn'; rw [ih1 hf', ih2 ha']
+    | _ => simp_all
+  | lam hn _ _ ih1 ih2 =>
+    cases h₂ with
+    | lam hn' ht' hb' => rw [hn] at hn'; cases hn'; rw [ih1 ht', ih2 hb']
+    | _ => simp_all
+  | pi hn _ _ ih1 ih2 =>
+    cases h₂ with
+    | pi hn' ht' hb' => rw [hn] at hn'; cases hn'; rw [ih1 ht', ih2 hb']
+    | _ => simp_all
+  | letE hn _ _ _ ih1 ih2 ih3 =>
+    cases h₂ with
+    | letE hn' ht' hv' hb' => rw [hn] at hn'; cases hn'; rw [ih1 ht', ih2 hv', ih3 hb']
+    | _ => simp_all
+  | proj hn ho _ ih =>
+    cases h₂ with
+    | proj hn' ho' hs' => rw [hn] at hn'; cases hn'; rw [nameKeyDenotes_functional ho ho', ih hs']
+    | _ => simp_all
+  | natLit hn => cases h₂ <;> simp_all
+  | strLit hn => cases h₂ <;> simp_all
+
 /-- A structural raw tree as a tree with the session's heads. -/
 def sessionTree : RawExpr → SessionTheory.DExpr SessionTheory.SessionHead
   | .bound i => .bound i
@@ -518,19 +610,23 @@ def sessionTree : RawExpr → SessionTheory.DExpr SessionTheory.SessionHead
 def SessionTreeAt (arenas : CapturedArenas) (e : U32) (d : SessionTheory.DExpr SessionTheory.SessionHead) : Prop :=
   ∃ r, RawExprTreeDenotes arenas e r ∧ d = sessionTree r
 
-/-- The decoded trees of a list of handles at the session's heads, when every handle decodes. -/
+/-- The decoded trees of a list of handles at the session's heads, when every handle decodes. The decoding
+is the unique one, by `RawExprTreeDenotes.functional`. -/
 noncomputable def decodeSession (arenas : CapturedArenas) (hs : List U32) :
     Option (List (SessionTheory.DExpr SessionTheory.SessionHead)) :=
   open Classical in
   if h : ∃ rs, List.Forall₂ (RawExprTreeDenotes arenas) hs rs then some (h.choose.map sessionTree) else none
 
-/-- An installed row of the cut whose key names `nm` structurally. -/
+/-- An installed row of the cut whose key names `nm` structurally. On a well-formed cut the names and the
+placements of its rows are distinct (`SessionTheory.CutWF.names`, `SessionTheory.CutWF.occs`), so at most
+one row has a given name, the row the session's `find?`-based lookups return. -/
 def NamedRowAt (h : HistoryCut) (nm : Lean.Name) (occ : Occurrence) (d : Kernel.env.Decl)
     (arenas : CapturedArenas) : Prop :=
   ∃ key, (key, occ, d, arenas) ∈ cutNamedRows h ∧ NameKeyDenotes arenas.keys key nm
 
-/-- The session's resolution of a head: a structural name to an installed row of that name; a private
-family to no placement. -/
+/-- The resolution of a head in nested discovery: a structural name to the installed row of that name, as
+the kernel looks containers up in the environment's declarations directly (`inductive.rs:2670-2672` at
+`cec28afd62`) rather than through a binding table; a private family to no placement. -/
 def sessionHdAtCut (h : HistoryCut) : SessionTheory.SessionHead → Occurrence → Prop
   | .name nm, occ => ∃ d arenas, NamedRowAt h nm occ d arenas
   | .priv _, _ => False
@@ -589,7 +685,7 @@ inductive SessionReadsIn {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
 
 /-- The predecessor container catalogue at the session's heads: a head is a container when its row
 is a former in `B₀`, whose sibling formers are rows of the cut; each sibling's constructors are matched
-in order, the `k`-th constructor key of the former row being the row of the `k`-th constructor, whose
+in order, the `k`-th constructor key of the former row naming the row of the `k`-th constructor, whose
 type decodes at its own arenas to the catalogue's `k`-th constructor tree. -/
 def PriorContainerCatalogue {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as}
     (h : HistoryCut) (B₀ : BindingTable E₀ pre₀)
@@ -614,8 +710,9 @@ def PriorContainerCatalogue {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv
             List.Forall₂ (NameKeyDenotes sibArenas.keys) sibDecl.params.val ci.levelParams ∧
             ∃ (hcn : ctorsV.val.length = ι_c.nctors j) (hct : ctorTrees.length = ctorsV.val.length),
             ∀ (k : Nat) (hk : k < ctorsV.val.length),
-              ∃ (ctorOcc : Occurrence) (ctorDecl : Kernel.env.Decl) (ctorArenas : CapturedArenas),
-                (ctorsV.val[k]'hk, ctorOcc, ctorDecl, ctorArenas) ∈ cutNamedRows h ∧
+              ∃ (ctorKey : U32) (ctorOcc : Occurrence) (ctorDecl : Kernel.env.Decl) (ctorArenas : CapturedArenas),
+                (ctorKey, ctorOcc, ctorDecl, ctorArenas) ∈ cutNamedRows h ∧
+                NameHandleEq sibArenas.keys ctorArenas.keys (ctorsV.val[k]'hk) ctorKey ∧
                 B₀.coord ctorOcc = some (.ctor η_c j ⟨k, by omega⟩) ∧
                 SessionTreeAt ctorArenas ctorDecl.ty (ctorTrees[k]'(by omega))
     | none =>
@@ -978,7 +1075,8 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
 /-- Named weaker positional inductive clause (`PositionalInductiveOnlySound`, §3.2):
 ties `kI : KInductive` to the installed package's arities/counts, binds each recursor at its
 exact §3.2 ordinal row (preventing row reuse across families), checks recursor signature formation,
-and types every actual rule RHS at its positional symbolic redex Π-type `posRuleRedexPiType`. -/
+and types every actual rule RHS at the public redex Π-type `publicRuleRedexPiType` of the installed
+decoration. -/
 structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     {pre₁ : punitEnv.as ⟶ (E₀.snoc (.«inductive» I)).as}
     (B₁ : BindingTable (E₀.snoc (.«inductive» I)) pre₁)

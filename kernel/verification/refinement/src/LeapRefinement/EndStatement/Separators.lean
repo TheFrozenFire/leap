@@ -31,28 +31,6 @@ private theorem ctx_map_id {ζ : Sigs} {ℓ a b : Nat} (Γ : Ctx ζ ℓ a b) :
     Ctx.map (𝟙 ζ) Γ = Γ := by
   simp [Ctx.map_eq_mapHead]
 
-private theorem nameKeyDenotes_functional {keys : Nat → Option Kernel.env.NameKey}
-    {n : U32} {m₁ m₂ : Lean.Name}
-    (h₁ : NameKeyDenotes keys n m₁) (h₂ : NameKeyDenotes keys n m₂) : m₁ = m₂ := by
-  induction h₁ generalizing m₂ with
-  | root hk =>
-    cases h₂ with
-    | root _ => rfl
-    | str hk' _ _ | num hk' _ => rw [hk] at hk'; cases hk'
-  | str hk hs _ ih =>
-    cases h₂ with
-    | str hk' hs' hp' =>
-      rw [hk] at hk'; cases hk'
-      rw [hs] at hs'; cases hs'
-      rw [ih hp']
-    | root hk' | num hk' _ => rw [hk] at hk'; cases hk'
-  | num hk _ ih =>
-    cases h₂ with
-    | num hk' hp' =>
-      rw [hk] at hk'; cases hk'
-      rw [ih hp']
-    | root hk' | str hk' _ _ => rw [hk] at hk'; cases hk'
-
 def mkStr (s : String) (h : s.toUTF8.size ≤ 65535) : Str :=
   stringToStr s (small_le_usize_max s.toUTF8.size h)
 
@@ -1522,7 +1500,7 @@ missing rule):
    cannot peel the required `nMotives + nMinors = 2` `Lam` binders.
 2. `rule.rhs = Sort 0` ALSO refutes `PositionalIndCorresp`: in any well-formed `E₁ = E₀.snoc (.inductive I)`
    for `enumUSig`, `ExprDenotes` of `Sort 0` yields `.sort .zero`, whose type `.sort (.succ .zero)`
-   cannot be `TypeEq`-equal to `posRuleRedexPiType` (a `.forallE`), contradicting `TypedRead`!
+   cannot be `TypeEq`-equal to `publicRuleRedexPiType` (a `.forallE`), contradicting `TypedRead`!
 3. Removing the sole rule (`rules = []`) refutes `rules.val.length = 1`.
 4. Positive control: genuine `λ M m => m` (`Lam _ (Lam _ (Bound 0))`) satisfies `OrientedRuleRhs`! -/
 theorem sep_B5_sortZeroRuleRhs
@@ -1545,11 +1523,11 @@ theorem sep_B5_sortZeroRuleRhs
     let c0 : Fin (enumUSig.allNctors idx0) := ⟨0, by decide⟩
     -- (1) `Sort 0` refutes `OrientedRuleRhs`:
     ¬ OrientedRuleRhs decor a (fun _ => 3#u32) List.nil idx0 c0 (fun q => Fin.elim0 q) 0#u32 ∧
-    -- (2) `Sort 0` refutes `PositionalIndCorresp` typing at `posRuleRedexPiType`:
+    -- (2) `Sort 0` refutes `PositionalIndCorresp` typing at `publicRuleRedexPiType`:
     (∀ (ls : Fin enumUSig.nlevels → Level 0) (l : Level 0) (rhsExpr : Expr _ 0 0),
       ¬ TypedRead (E₀.snoc (.«inductive» I)) .all B₁ a.nodes a.levels List.nil List.nodup_nil .nil
           (fun _ => none) 0#u32 rhsExpr
-          (posRuleRedexPiType (E₀.snoc (.«inductive» I)) .here ls l idx0 c0)) ∧
+          (publicRuleRedexPiType (E₀.snoc (.«inductive» I)) .here ls l decor idx0 c0)) ∧
     -- (3) Empty rule vector refutes rule count `1`:
     ((alloc.vec.Vec.new Kernel.env.Rule).val.length ≠ enumUSig.allNctors idx0) ∧
     -- (4) Positive control: genuine `λ M m => m` satisfies `OrientedRuleRhs`:
@@ -1564,7 +1542,7 @@ theorem sep_B5_sortZeroRuleRhs
       have hnil : (E₀.snoc (.«inductive» I))[@Ctx.nil _ 0 0] ⊢ ok := by constructor
       have hTeq := Defeq.uniqTy (Γ := .nil) hWF1 hnil Defeq.sortDF hty
       exact typeEq_sort_ne_ctx_pi hWF1 hnil
-        (posRuleRedexCtx (E₀.snoc (.«inductive» I)) .here ls l idx0 c0) _ hTeq
+        (publicRuleRedexCtx (E₀.snoc (.«inductive» I)) .here ls l decor idx0 c0) _ hTeq
     | bound _ hnode | free hnode _ | const hnode _ _ _ _ | app hnode _ _ | lam hnode _ _
     | pi hnode _ _ | letE hnode _ _ _ | natLit hnode _ | strLit hnode _ | proj hnode _ _ _ _ _ _ _ _ _ _ =>
       simp [a] at hnode
@@ -1682,51 +1660,10 @@ theorem sep_B5_unconstrainedBF
     have hEq := Option.some.inj hprev
     simp [occ_T] at hEq
 
-/-- Helper: `DiscoverExprStep` never shrinks the auxiliary registry `reg`. -/
-private theorem discoverExprStep_reg_le
-    {containers : Lean.Name → Option PriorContainerSpec}
-    {primaryNames : List Lean.Name} {np cb : Nat} {e : RawExpr}
-    {reg₀ reg₁ : List DiscoverAuxEntry} {q₀ q₁ : List DiscoverWorkItem}
-    (h : DiscoverExprStep containers primaryNames np cb e reg₀ q₀ reg₁ q₁) :
-    reg₀.length ≤ reg₁.length := by
-  induction h with
-  | hitExisting => omega
-  | hitAlloc => simp
-  | missApp _ _ _ ih1 ih2 => omega
-  | missPi _ _ ih1 ih2 => omega
-  | missLam _ _ ih1 ih2 => omega
-  | missLet _ _ _ ih1 ih2 ih3 => omega
-  | missProj _ ih => omega
-  | missLeaf => omega
-
-private theorem discoverCtorsStep_reg_le
-    {containers : Lean.Name → Option PriorContainerSpec}
-    {primaryNames : List Lean.Name} {np : Nat} {cs : List RawExpr}
-    {reg₀ reg₁ : List DiscoverAuxEntry} {q₀ q₁ : List DiscoverWorkItem}
-    (h : DiscoverCtorsStep containers primaryNames np cs reg₀ q₀ reg₁ q₁) :
-    reg₀.length ≤ reg₁.length := by
-  induction h with
-  | nil => omega
-  | cons h1 _ ih =>
-    have := discoverExprStep_reg_le h1
-    omega
-
-private theorem discoverQueueRun_reg_le
-    {containers : Lean.Name → Option PriorContainerSpec}
-    {primaryNames : List Lean.Name} {np : Nat}
-    {reg₀ regFinal : List DiscoverAuxEntry} {q₀ : List DiscoverWorkItem}
-    (h : DiscoverQueueRun containers primaryNames np reg₀ q₀ regFinal) :
-    reg₀.length ≤ regFinal.length := by
-  induction h with
-  | done => omega
-  | step h1 _ ih =>
-    have := discoverCtorsStep_reg_le h1
-    omega
-
 /-- Negative separator (closure deletion, multi-round FIFO, phantom container stop, and IH swap):
 1. Closure (deletion): for unary container `List` (`nparams = 1`, `7#u32`) and `Tree.node : List Tree → Tree`,
-   setting `ι.nnested = 0` refutes `AuxDiscoverySpec` because `DiscoverQueueRun` must hit `List Tree`
-   and allocate at least one auxiliary entry (`finalReg.length ≥ 1 ≠ 0`).
+   setting `ι.nnested = 0` refutes `AuxDiscoverySpec` because the discovery run must hit `List Tree`
+   and allocate at least one auxiliary entry (`registry.length ≥ 1 ≠ 0`).
 2. Swapping the two IH major variables in `Tree₂.fork : Tree₂ → Tree₂ → Tree₂` refutes `OrientedRuleRhs`. -/
 theorem sep_B5_closureAndFieldExchange
     {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as}
@@ -1735,7 +1672,7 @@ theorem sep_B5_closureAndFieldExchange
     (occList : Occurrence)
     (hListLvl : ιList.nlevels = 0) (hListParam : ιList.nparams = 1)
     (hListSorts : 0 < ιList.nsorts)
-    (hResList : B₀.resolve 7#u32 = some occList)
+    (hListAt : ∀ occ, sessionHdAtCut h (.name (.str .anonymous "List")) occ ↔ occ = occList)
     (hCoordList : B₀.coord occList = some (.ind ηList ⟨0, hListSorts⟩))
     {ιTree : IndSig} (ITree : Inductive ζ₀ ιTree)
     (B_F : BindingTable (E₀.snoc (.«inductive» ITree)) (Env.Prefix.trans pre₀ (Env.Prefix.step .refl)))
@@ -1789,17 +1726,22 @@ theorem sep_B5_closureAndFieldExchange
         | _  => none
     }
     -- (1) Deleting `List Tree` (`nnested = 0`) refutes `AuxDiscoverySpec`:
-    (∀ (hnl : ιTree.nlevels = 0), ¬ AuxDiscoverySpec h E₀ B₀ ITree B_F blkTree aTree List.nil hnl) ∧
+    (∀ (hnl : ιTree.nlevels = 0) (w : SessionTheory.DiscoveryAt SessionTheory.SessionHead Occurrence),
+      ¬ AuxDiscoverySpec h E₀ B₀ ITree B_F 0 0 blkTree aTree List.nil hnl w) ∧
     -- (2) Swapping the two IH major variables in `Tree₂.fork` refutes `OrientedRuleRhs`:
     ¬ OrientedRuleRhs decor2 aTree2 (fun _ => 3#u32) List.nil (.inl ⟨0, by decide⟩) ⟨0, by decide⟩
         (fun _ => ([], [])) 17#u32 := by
   intro aTree blkTree aTree2
   refine ⟨?_, ?_⟩
-  · intro hnl ⟨primNames, psNames, _, containers, seedQueue, finalReg, hlen, hprimF, hcat, hseed, hrun, _⟩
+  · intro hnl w ⟨psNames, _, hlen, hprimF, hcat, hseed, hrun, _⟩
+    obtain ⟨P, cont, seeds, reg, outss⟩ := w
+    dsimp only at hlen hprimF hcat hseed hrun
+    rw [hNoNested] at hlen
     cases hprimF with
-    | cons hTreeNm hprimTail =>
+    | cons hTreeHd hprimTail =>
       cases hprimTail
-      have hTreeEq : _ = (Lean.Name.str .anonymous "Tree") := nameKeyDenotes_functional hTreeNm cKeys_Tree
+      obtain ⟨nmT, hnmT, rfl⟩ := hTreeHd
+      have hTreeEq : nmT = (Lean.Name.str .anonymous "Tree") := nameKeyDenotes_functional hnmT cKeys_Tree
       subst hTreeEq
       cases hseed with
       | cons hitem hseedTail =>
@@ -1807,8 +1749,8 @@ theorem sep_B5_closureAndFieldExchange
         cases hitem with
         | cons hct hctTail =>
           cases hctTail
-          obtain ⟨rawTy, hraw, hpeel⟩ := hct
-          simp [blkTree, peelRawPis] at hpeel; subst hpeel
+          obtain ⟨d, ⟨raw, hraw, rfl⟩, hpeel⟩ := hct
+          simp [blkTree, SessionTheory.DExpr.peelPis] at hpeel; subst hpeel
           cases hraw with
           | pi hnode3 hraw2 hraw1 =>
             simp [aTree] at hnode3; obtain ⟨rfl, rfl⟩ := hnode3
@@ -1827,76 +1769,50 @@ theorem sep_B5_closureAndFieldExchange
                   cases hus1'
                   have hTreeEq' := nameKeyDenotes_functional hnmTree' cKeys_Tree
                   subst hTreeEq'
-                  have hCont : ∃ ci, containers (.str .anonymous "List") = some ci ∧
+                  have hCont : ∃ ci, cont (.name (.str .anonymous "List")) = some ci ∧
                       ci.nlevels = 0 ∧ ci.nparams = 1 ∧ 0 < ci.nsorts := by
-                    have hc := hcat (.str .anonymous "List")
-                    cases hcm : containers (.str .anonymous "List") with
+                    have hc := hcat (.name (.str .anonymous "List"))
+                    cases hcm : cont (.name (.str .anonymous "List")) with
                     | none =>
                       rw [hcm] at hc
-                      exact absurd hCoordList (hc 7#u32 occList ιList ηList ⟨0, hListSorts⟩ cKeys_List hResList)
+                      exact absurd hCoordList (hc occList ιList ηList ⟨0, hListSorts⟩ ((hListAt occList).2 rfl))
                     | some ci =>
                       rw [hcm] at hc
-                      obtain ⟨slot, ι_c, η_c, s_c, _, _, hslotNm, hres', hcoord', _, hns, hnlc, hnpc, _⟩ := hc
-                      have hslotEq : slot = 7#u32 := by
-                        have hlt : slot.val < 11 := by
-                          by_contra hge
-                          have hnone : cKeys slot.val = none := by
-                            unfold cKeys; split <;> try omega
-                            rfl
-                          cases hslotNm with
-                          | str h0 _ _ => simp [aTree, mkSimpleArenas] at h0; rw [hnone] at h0; cases h0
-                        have hcases : slot.val = 0 ∨ slot.val = 1 ∨ slot.val = 2 ∨ slot.val = 3 ∨
-                            slot.val = 4 ∨ slot.val = 5 ∨ slot.val = 6 ∨ slot.val = 7 ∨
-                            slot.val = 8 ∨ slot.val = 9 ∨ slot.val = 10 := by omega
-                        have hval7 : slot.val = 7 := by
-                          have eqSlot : ∀ (u : U32), slot.val = u.val → slot = u := fun u h => UScalar.eq_of_val_eq h
-                          rcases hcases with h | h | h | h | h | h | h | h | h | h | h
-                          · cases hslotNm with
-                            | str h0 _ _ => simp [aTree, mkSimpleArenas, cKeys, h] at h0
-                          · have hs := eqSlot 1#u32 h; subst hs; have e := nameKeyDenotes_functional hslotNm cKeys_U; simp at e
-                          · have hs := eqSlot 2#u32 h; subst hs; have e := nameKeyDenotes_functional hslotNm cKeys_Umk; simp at e
-                          · have hs := eqSlot 3#u32 h; subst hs; have e := nameKeyDenotes_functional hslotNm cKeys_Urec; simp at e
-                          · have hs := eqSlot 4#u32 h; subst hs; have e := nameKeyDenotes_functional hslotNm cKeys_Uother; simp at e
-                          · have hs := eqSlot 5#u32 h; subst hs; have e := nameKeyDenotes_functional hslotNm cKeys_Bogus; simp at e
-                          · have hs := eqSlot 6#u32 h; subst hs; have e := nameKeyDenotes_functional hslotNm cKeys_T; simp at e
-                          · exact h
-                          · have hs := eqSlot 8#u32 h; subst hs; have e := nameKeyDenotes_functional hslotNm cKeys_Tree; simp at e
-                          · cases hslotNm with
-                            | str h0 hs _ => simp [aTree, mkSimpleArenas, cKeys, h] at h0; obtain ⟨_, rfl⟩ := h0; simp [strToUTF8?_mkStr_node] at hs
-                          · cases hslotNm with
-                            | str h0 hs _ => simp [aTree, mkSimpleArenas, cKeys, h] at h0; obtain ⟨_, rfl⟩ := h0; simp [strToUTF8?_mkStr_x] at hs
-                        exact UScalar.eq_of_val_eq (by exact hval7 : slot.val = (7#u32).val)
-                      subst hslotEq
-                      rw [hResList] at hres'; cases Option.some.inj hres'
-                      rw [hCoordList] at hcoord'; cases Option.some.inj hcoord'
+                      obtain ⟨ι_c, η_c, s_c, _, _, hhd, hcoord', _, hns, hnlc, hnpc, _⟩ := hc
+                      rw [(hListAt ci.occ).1 hhd, hCoordList] at hcoord'
+                      cases Option.some.inj hcoord'
                       exact ⟨ci, rfl, by omega, by omega, by omega⟩
                   obtain ⟨ci, hci, hciLvl, hciParam, hciSorts⟩ := hCont
                   cases hrun with
                   | step hctStep hqRest =>
                     cases hctStep with
                     | cons hpiStep hctRest =>
-                      have hleRest := discoverCtorsStep_reg_le hctRest
-                      have hleQ := discoverQueueRun_reg_le hqRest
+                      have hleRest := hctRest.reg_le
+                      have hleQ := hqRest.reg_le
+                      simp only [sessionTree] at hpiStep
                       cases hpiStep with
-                      | hitExisting hsp => simp [rawExprSpine] at hsp
-                      | hitAlloc hsp => simp [rawExprSpine] at hsp
-                      | missPi hdomStep hcodStep =>
-                        have hleCod := discoverExprStep_reg_le hcodStep
+                      | existing hhit => simp [SessionTheory.ContainerHit, SessionTheory.DExpr.spine] at hhit
+                      | allocate hhit => simp [SessionTheory.ContainerHit, SessionTheory.DExpr.spine] at hhit
+                      | leaf hl => simp at hl
+                      | pi hdomStep hcodStep =>
+                        have hleCod := hcodStep.reg_le
                         cases hdomStep with
-                        | hitExisting _ _ _ _ _ _ hex => obtain ⟨_, hmem, _⟩ := hex; cases hmem
-                        | hitAlloc hsp hci' _ _ _ _ _ _ _ hne _ =>
-                          simp [rawExprSpine] at hsp
+                        | existing _ _ a _ => exact Fin.elim0 a
+                        | allocate hhit _ _ hsib _ =>
+                          obtain ⟨hsp, hci', _⟩ := hhit
+                          simp [SessionTheory.DExpr.spine] at hsp
                           obtain ⟨rfl, rfl, rfl⟩ := hsp
                           rw [hci] at hci'; cases Option.some.inj hci'
-                          simp only [List.nil_append] at hleCod
+                          obtain ⟨_, _, hne, _⟩ := hsib
+                          simp only [List.nil_append, List.length_append] at hleCod hleRest hleQ
                           omega
-                        | missApp hnoHit =>
-                          exact hnoHit ⟨Lean.Name.str .anonymous "List", List.nil,
-                            [RawExpr.const (Lean.Name.str .anonymous "Tree") List.nil], ci,
-                            by simp [rawExprSpine], hci, by simp [hciLvl], by simp [hciParam],
-                            by simp [hciParam, rawExprMentions]⟩
-                        | missLeaf hleaf => cases hleaf
-                      | missLeaf hleaf => cases hleaf
+                        | app hmiss _ _ =>
+                          exact hmiss ⟨.name (.str .anonymous "List"), [],
+                            [.const (.name (.str .anonymous "Tree")) List.nil], ci,
+                            by simp [SessionTheory.DExpr.spine], hci, by simp [hciLvl], by simp [hciParam],
+                            .const (.name (.str .anonymous "Tree")) List.nil, by simp [hciParam],
+                            by simp [SessionTheory.DExpr.Mentions]⟩
+                        | leaf hl => simp at hl
                 | bound h | sort h _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
                   simp [aTree] at h
               | bound h | sort h _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
@@ -1937,126 +1853,133 @@ theorem sep_B5_closureAndFieldExchange
     rw [hcore0, hPerm2Id] at hmajIdx
     simp [Perm.id, tree2Sig] at hmajIdx
 
-/-- Phantom-container stop, multi-round FIFO nested discovery, `.proj` traversal, and pre-conversion
-let-index alias separators:
-1. Phantom container (`T.mk : Phantom (Option T) → T`): `DiscoverQueueRun` stops at the outermost
-   hit `Phantom (Option T)` and terminates with exact `finalReg.length = 1` (refuting `N = 2`!).
+/-- Phantom-container stop, multi-round FIFO nested discovery and `.proj` traversal on the discovery
+run:
+1. Phantom container (`T.mk : Phantom (Option T) → T`): the run stops at the outermost hit
+   `Phantom (Option T)` and ends with exactly one auxiliary entry (refuting `N = 2`).
 2. Multi-round transitive FIFO (`T.mk : Wrap T → T`, `Wrap.mk : Option (Pair α α) → Wrap α`,
-   `Option.some : α → Option α`, `Pair.mk : α → β → Pair α β`): `DiscoverQueueRun` discovers all
-   3 auxiliaries in exact FIFO order `[Wrap T, Option (Pair T T), Pair T T]` (refuting both
-   truncation to length 2 and swapping `Option` / `Pair`!).
-3. `.proj` traversal: `DiscoverExprStep` traverses through `.proj` to discover `List T`. -/
+   `Option.some : α → Option α`, `Pair.mk : α → β → Pair α β`): the run discovers all 3 auxiliaries in
+   exact FIFO order `[Wrap T, Option (Pair T T), Pair T T]` (refuting both truncation to length 2 and
+   swapping `Option` / `Pair`).
+3. `.proj` traversal: replacement traverses through `.proj` to discover `Phantom T`. -/
 theorem sep_B5_phantomAndFifoDiscovery :
     let occPhantom : Occurrence := { epoch := 0, eventIdx := 1, rowInBlock := 0 }
     let occOption  : Occurrence := { epoch := 0, eventIdx := 2, rowInBlock := 0 }
     let occPair    : Occurrence := { epoch := 0, eventIdx := 3, rowInBlock := 0 }
     let occWrap    : Occurrence := { epoch := 0, eventIdx := 4, rowInBlock := 0 }
-    let ciPhantom : PriorContainerSpec := {
+    let N : Lean.Name → SessionTheory.SessionHead := .name
+    let ciPhantom : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
       occ := occPhantom, sortIdx := 0, nsorts := 1, nlevels := 0, nparams := 1,
       siblingOccs := [occPhantom], levelParams := [], siblingCtors := [[]]
     }
-    let ciOption : PriorContainerSpec := {
+    let ciOption : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
       occ := occOption, sortIdx := 0, nsorts := 1, nlevels := 0, nparams := 1,
       siblingOccs := [occOption], levelParams := [],
-      siblingCtors := [[.pi (.sort .zero) (.pi (.bound 0) (.app (.const `Option List.nil) (.bound 1)))]]
+      siblingCtors := [[.pi (.sort .zero) (.pi (.bound 0) (.app (.const (N `Option) List.nil) (.bound 1)))]]
     }
-    let ciPair : PriorContainerSpec := {
+    let ciPair : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
       occ := occPair, sortIdx := 0, nsorts := 1, nlevels := 0, nparams := 2,
       siblingOccs := [occPair], levelParams := [],
       siblingCtors := [[.pi (.sort .zero) (.pi (.sort .zero) (.pi (.bound 1) (.pi (.bound 1)
-        (.app (.app (.const `Pair List.nil) (.bound 3)) (.bound 2)))))]]
+        (.app (.app (.const (N `Pair) List.nil) (.bound 3)) (.bound 2)))))]]
     }
-    let ciWrap : PriorContainerSpec := {
+    let ciWrap : SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence := {
       occ := occWrap, sortIdx := 0, nsorts := 1, nlevels := 0, nparams := 1,
       siblingOccs := [occWrap], levelParams := [],
       siblingCtors := [[.pi (.sort .zero) (.pi
-        (.app (.const `Option List.nil) (.app (.app (.const `Pair List.nil) (.bound 0)) (.bound 0)))
-        (.app (.const `Wrap List.nil) (.bound 1)))]]
+        (.app (.const (N `Option) List.nil) (.app (.app (.const (N `Pair) List.nil) (.bound 0)) (.bound 0)))
+        (.app (.const (N `Wrap) List.nil) (.bound 1)))]]
     }
-    let containers : Lean.Name → Option PriorContainerSpec := fun
-      | `Phantom => some ciPhantom
-      | `Option  => some ciOption
-      | `Pair    => some ciPair
-      | `Wrap    => some ciWrap
-      | _        => none
-    let phantomCtor : RawExpr :=
-      .pi (.app (.const `Phantom List.nil) (.app (.const `Option List.nil) (.const `T List.nil))) (.const `T List.nil)
-    let wrapCtor : RawExpr :=
-      .pi (.app (.const `Wrap List.nil) (.const `T List.nil)) (.const `T List.nil)
-    let projExpr : RawExpr :=
-      .proj `Pair 0 (.app (.const `Phantom List.nil) (.const `T List.nil))
-    -- (1) Phantom container stops at outermost hit: `finalReg.length = 1` (and NEVER 2!):
-    (∃ finalReg,
-      DiscoverQueueRun containers ([`T]) 0 List.nil ([[phantomCtor]]) finalReg ∧
-      finalReg.length = 1 ∧
-      finalReg.map (·.key.containerOcc) = [occPhantom]) ∧
-    (∀ finalReg,
-      DiscoverQueueRun containers ([`T]) 0 List.nil ([[phantomCtor]]) finalReg →
-      finalReg.length = 1) ∧
-    -- (2) Multi-round transitive FIFO discovers `[Wrap, Option, Pair]` in exact order:
-    (∃ finalReg,
-      DiscoverQueueRun containers ([`T]) 0 List.nil ([[wrapCtor]]) finalReg ∧
-      finalReg.map (·.key.containerOcc) = [occWrap, occOption, occPair]) ∧
+    let containers : SessionTheory.SessionHead → Option (SessionTheory.ContainerAt SessionTheory.SessionHead Occurrence) :=
+      fun
+      | .name `Phantom => some ciPhantom
+      | .name `Option  => some ciOption
+      | .name `Pair    => some ciPair
+      | .name `Wrap    => some ciWrap
+      | _              => none
+    let T : SessionTheory.DExpr SessionTheory.SessionHead := .const (N `T) List.nil
+    let phantomCtor : SessionTheory.DExpr SessionTheory.SessionHead :=
+      .pi (.app (.const (N `Phantom) List.nil) (.app (.const (N `Option) List.nil) T)) T
+    let wrapCtor : SessionTheory.DExpr SessionTheory.SessionHead :=
+      .pi (.app (.const (N `Wrap) List.nil) T) T
+    let projExpr : SessionTheory.DExpr SessionTheory.SessionHead :=
+      .proj (N `Pair) 0 (.app (.const (N `Phantom) List.nil) T)
+    let run := SessionTheory.ReplaceQueueAt containers ([N `T]) SessionTheory.SessionHead.priv
+      SessionTheory.sessionLitSupport 0 List.nil List.nil
+    -- (1) The phantom container stops the run at the outermost hit, with exactly one entry:
+    (∃ outss reg, run [[phantomCtor]] outss reg ∧ reg.map (·.key.containerOcc) = [occPhantom]) ∧
+    (∀ outss reg, run [[phantomCtor]] outss reg → reg.length = 1) ∧
+    -- (2) The multi-round transitive FIFO discovers `[Wrap, Option, Pair]` in exact order:
+    (∃ outss reg, run [[wrapCtor]] outss reg ∧ reg.map (·.key.containerOcc) = [occWrap, occOption, occPair]) ∧
     -- (3) `.proj` traversal discovers `Phantom T` under a projection:
-    (∃ reg1 q1,
-      DiscoverExprStep containers ([`T]) 0 0 projExpr List.nil List.nil reg1 q1 ∧
-      reg1.map (·.key.containerOcc) = [occPhantom]) := by
-  intro occPhantom occOption occPair occWrap ciPhantom ciOption ciPair ciWrap containers
-    phantomCtor wrapCtor projExpr
-  let entPh : DiscoverAuxEntry := {
-    key := ⟨occPhantom, 0, [], [.app (.const `Option List.nil) (.const `T List.nil)]⟩
-    privName := .str .anonymous s!"_aux_{0}"
+    (∃ out σ, SessionTheory.ReplaceBodyAt containers ([N `T]) SessionTheory.SessionHead.priv
+        SessionTheory.sessionLitSupport 0 List.nil 0 projExpr (List.nil, List.nil) out σ ∧
+      σ.1.map (·.key.containerOcc) = [occPhantom]) := by
+  intro occPhantom occOption occPair occWrap N ciPhantom ciOption ciPair ciWrap containers T
+    phantomCtor wrapCtor projExpr run
+  let entPh : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence := {
+    key := ⟨occPhantom, 0, [], [.app (.const (N `Option) List.nil) T]⟩
     specializedCtorBodies := []
   }
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · refine ⟨[entPh], ?_, rfl, rfl⟩
-    apply DiscoverQueueRun.step
-    · apply DiscoverCtorsStep.cons
-      · apply DiscoverExprStep.missPi
-        · exact DiscoverExprStep.hitAlloc (cName := `Phantom) (ls := [])
-            (args := [.app (.const `Option List.nil) (.const `T List.nil)])
-            (ci := ciPhantom) (absDs := [.app (.const `Option List.nil) (.const `T List.nil)])
-            (newEntries := [entPh])
-            rfl rfl rfl (by decide)
-            (by simp [ciPhantom, rawExprMentions]) rfl
-            (fun _ h => by cases h) rfl rfl rfl
-            (fun j => by
-              rcases j with ⟨j, hj⟩
-              have hj0 : j = 0 := by simp [ciPhantom] at hj; omega
-              subst hj0
-              dsimp only [List.getElem_cons_zero]
-              refine ⟨rfl, by simp [entPh], by simp [entPh, ciPhantom]⟩)
-        · exact DiscoverExprStep.missLeaf (by simp [containers])
-      · exact DiscoverCtorsStep.nil
-    · apply DiscoverQueueRun.step DiscoverCtorsStep.nil DiscoverQueueRun.done
-  · intro finalReg hrun
+  have mentT : ∀ (reg : List (SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence)),
+      (T.Mentions (fun x => x ∈ [N `T] ∨ ∃ a, a < reg.length ∧ SessionTheory.SessionHead.priv a = x)
+        SessionTheory.sessionLitSupport) := fun _ => by simp [T, N, SessionTheory.DExpr.Mentions]
+  refine ⟨?p1, ?p2, ?p3, ?p4⟩
+  case p1 =>
+    have hrun : ∃ outss, run ([[phantomCtor]]) outss ([entPh]) := ⟨_, by
+      dsimp only [run, phantomCtor, wrapCtor, T, N]
+      apply SessionTheory.ReplaceQueueAt.step
+      · apply SessionTheory.ReplaceCtorsAt.cons
+        · apply SessionTheory.ReplaceBodyAt.pi
+          · exact SessionTheory.ReplaceBodyAt.allocate (hd := N `Phantom) (ls := [])
+              (args := [.app (.const (N `Option) List.nil) T]) (ci := ciPhantom)
+              (absDs := [.app (.const (N `Option) List.nil) T]) (entries := [entPh])
+              ⟨rfl, rfl, rfl, by decide, .app (.const (N `Option) List.nil) T, by simp, by simp [T, N, SessionTheory.DExpr.Mentions]⟩ rfl
+              (fun _ h => by cases h) ⟨rfl, rfl, rfl, fun j => by
+                rcases j with ⟨j, hj⟩
+                have hj0 : j = 0 := by simp [ciPhantom] at hj; omega
+                subst hj0
+                exact ⟨rfl, by simp [entPh, ciPhantom]⟩⟩ (by decide)
+          · exact SessionTheory.ReplaceBodyAt.leaf trivial
+        · exact SessionTheory.ReplaceCtorsAt.nil
+      · exact SessionTheory.ReplaceQueueAt.step SessionTheory.ReplaceCtorsAt.nil SessionTheory.ReplaceQueueAt.done
+      ⟩
+    obtain ⟨outss, hrun⟩ := hrun
+    exact ⟨outss, [entPh], hrun, rfl⟩
+  case p2 =>
+    intro outss reg hrun
+    dsimp only [run] at hrun
     cases hrun with
     | step hct1 hq1 =>
       cases hct1 with
       | cons hpi1 hct1Tail =>
         cases hct1Tail
-        dsimp only [phantomCtor] at hpi1
+        dsimp only [phantomCtor, T, N] at hpi1
         cases hpi1 with
-        | hitExisting hsp => simp [rawExprSpine] at hsp
-        | hitAlloc hsp => simp [rawExprSpine] at hsp
-        | missPi hdom1 hcod1 =>
+        | existing hhit => simp [SessionTheory.ContainerHit, phantomCtor, SessionTheory.DExpr.spine] at hhit
+        | allocate hhit => simp [SessionTheory.ContainerHit, phantomCtor, SessionTheory.DExpr.spine] at hhit
+        | leaf h => simp [phantomCtor] at h
+        | pi hdom1 hcod1 =>
           cases hdom1 with
-          | hitExisting _ _ _ _ _ _ hex => obtain ⟨_, hm, _⟩ := hex; cases hm
-          | missApp hno =>
-            exact absurd ⟨`Phantom, [], [.app (.const `Option List.nil) (.const `T List.nil)], ciPhantom,
-              rfl, rfl, rfl, by decide, by simp [ciPhantom, rawExprMentions]⟩ hno
-          | missLeaf h => cases h
-          | @hitAlloc _ _ _ _ _ _ _ _ _ newEntries hsp hci _ _ _ habs _ _ _ hne hall =>
-            simp [rawExprSpine] at hsp
+          | existing _ _ a _ => exact Fin.elim0 a
+          | leaf h => simp at h
+          | app hno _ _ =>
+            exact absurd ⟨N `Phantom, [], [.app (.const (N `Option) List.nil) T], ciPhantom,
+              rfl, rfl, rfl, by decide, .app (.const (N `Option) List.nil) T, by simp, by simp [T, N, SessionTheory.DExpr.Mentions]⟩ hno
+          | @allocate _ _ _ _ _ _ _ _ entries hhit _ _ hsib _ =>
+            obtain ⟨hsp, hci, _⟩ := hhit
+            simp [SessionTheory.DExpr.spine] at hsp
             obtain ⟨rfl, rfl, rfl⟩ := hsp
-            simp [containers] at hci; subst hci
+            simp [containers, N] at hci; subst hci
+            obtain ⟨_, _, hne, hall⟩ := hsib
             cases hcod1 with
-            | hitExisting hsp hci' =>
-              simp [rawExprSpine] at hsp; obtain ⟨rfl, rfl, rfl⟩ := hsp; simp [containers] at hci'
-            | hitAlloc hsp hci' =>
-              simp [rawExprSpine] at hsp; obtain ⟨rfl, rfl, rfl⟩ := hsp; simp [containers] at hci'
-            | missLeaf =>
-              cases newEntries with
+            | existing hhit | allocate hhit =>
+              obtain ⟨hsp', hci', -⟩ := hhit
+              simp [T, N, SessionTheory.DExpr.spine] at hsp'
+              obtain ⟨rfl, rfl, rfl⟩ := hsp'
+              simp [containers] at hci'
+            | leaf =>
+              cases entries with
               | nil => simp [ciPhantom] at hne
               | cons e0 es =>
                 cases es with
@@ -2064,125 +1987,113 @@ theorem sep_B5_phantomAndFifoDiscovery :
                 | nil =>
                   have he0 := hall ⟨0, by decide⟩
                   simp only [List.getElem_cons_zero, ciPhantom] at he0
-                  have hspec : e0.specializedCtorBodies = [] := List.forall₂_nil_left_iff.mp he0.2.2
+                  have hspec : e0.specializedCtorBodies = [] := List.forall₂_nil_left_iff.mp he0.2
                   simp only [List.nil_append, List.map_cons, List.map_nil, hspec] at hq1
                   cases hq1 with
                   | step hct2 hq2 =>
                     cases hct2
                     cases hq2
                     simp
-        | missLeaf h => cases h
-  · -- Multi-round transitive FIFO: `[Wrap T, Option (Pair T T), Pair T T]`:
-    let entW : DiscoverAuxEntry := {
-      key := ⟨occWrap, 0, [], [.const `T List.nil]⟩
-      privName := .str .anonymous s!"_aux_{0}"
-      specializedCtorBodies := [.pi
-        (.app (.const `Option List.nil) (.app (.app (.const `Pair List.nil) (.const `T List.nil)) (.const `T List.nil)))
-        (.app (.const `Wrap List.nil) (.const `T List.nil))]
+  case p3 =>
+    -- The multi-round transitive FIFO: `[Wrap T, Option (Pair T T), Pair T T]`.
+    let PTT : SessionTheory.DExpr SessionTheory.SessionHead := .app (.app (.const (N `Pair) List.nil) T) T
+    let entW : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence := {
+      key := ⟨occWrap, 0, [], [T]⟩
+      specializedCtorBodies := [.pi (.app (.const (N `Option) List.nil) PTT) (.app (.const (N `Wrap) List.nil) T)]
     }
-    let entO : DiscoverAuxEntry := {
-      key := ⟨occOption, 0, [], [.app (.app (.const `Pair List.nil) (.const `T List.nil)) (.const `T List.nil)]⟩
-      privName := .str .anonymous s!"_aux_{1}"
-      specializedCtorBodies := [.pi
-        (.app (.app (.const `Pair List.nil) (.const `T List.nil)) (.const `T List.nil))
-        (.app (.const `Option List.nil) (.app (.app (.const `Pair List.nil) (.const `T List.nil)) (.const `T List.nil)))]
+    let entO : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence := {
+      key := ⟨occOption, 0, [], [PTT]⟩
+      specializedCtorBodies := [.pi PTT (.app (.const (N `Option) List.nil) PTT)]
     }
-    let entP : DiscoverAuxEntry := {
-      key := ⟨occPair, 0, [], [.const `T List.nil, .const `T List.nil]⟩
-      privName := .str .anonymous s!"_aux_{2}"
-      specializedCtorBodies := [.pi (.const `T List.nil) (.pi (.const `T List.nil)
-        (.app (.app (.const `Pair List.nil) (.const `T List.nil)) (.const `T List.nil)))]
+    let entP : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence := {
+      key := ⟨occPair, 0, [], [T, T]⟩
+      specializedCtorBodies := [.pi T (.pi T PTT)]
     }
-    refine ⟨[entW, entO, entP], ?_, rfl⟩
-    apply DiscoverQueueRun.step
-    · apply DiscoverCtorsStep.cons
-      · apply DiscoverExprStep.missPi
-        · exact DiscoverExprStep.hitAlloc (cName := `Wrap) (ls := []) (args := [.const `T List.nil])
-            (ci := ciWrap) (absDs := [.const `T List.nil]) (newEntries := [entW])
-            rfl rfl rfl (by decide) (by simp [ciWrap, rawExprMentions]) rfl
-            (fun _ h => by cases h) rfl rfl rfl
-            (fun j => by
-              rcases j with ⟨j, hj⟩
-              have hj0 : j = 0 := by simp [ciWrap] at hj; omega
-              subst hj0
-              dsimp only [List.getElem_cons_zero]
-              refine ⟨rfl, rfl, List.Forall₂.cons ⟨_, rfl, rfl⟩ .nil⟩)
-        · exact DiscoverExprStep.missLeaf (by simp [containers])
-      · exact DiscoverCtorsStep.nil
-    apply DiscoverQueueRun.step
-    · apply DiscoverCtorsStep.cons
-      · apply DiscoverExprStep.missPi
-        · exact DiscoverExprStep.hitAlloc (cName := `Option) (ls := [])
-            (args := [.app (.app (.const `Pair List.nil) (.const `T List.nil)) (.const `T List.nil)])
-            (ci := ciOption)
-            (absDs := [.app (.app (.const `Pair List.nil) (.const `T List.nil)) (.const `T List.nil)])
-            (newEntries := [entO])
-            rfl rfl rfl (by decide) (by simp [ciOption, rawExprMentions]) rfl
-            (fun e he => by simp at he; subst e; decide) rfl rfl rfl
-            (fun j => by
-              rcases j with ⟨j, hj⟩
-              have hj0 : j = 0 := by simp [ciOption] at hj; omega
-              subst hj0
-              dsimp only [List.getElem_cons_zero]
-              refine ⟨rfl, rfl, List.Forall₂.cons ⟨_, rfl, rfl⟩ .nil⟩)
-        · exact DiscoverExprStep.hitExisting (cName := `Wrap) (ls := []) (args := [.const `T List.nil])
-            (ci := ciWrap) (absDs := [.const `T List.nil])
-            rfl rfl rfl (by decide) (by simp [ciWrap, rawExprMentions]) rfl
-            ⟨entW, by simp, rfl⟩
-      · exact DiscoverCtorsStep.nil
-    apply DiscoverQueueRun.step
-    · apply DiscoverCtorsStep.cons
-      · apply DiscoverExprStep.missPi
-        · exact DiscoverExprStep.hitAlloc (cName := `Pair) (ls := [])
-            (args := [.const `T List.nil, .const `T List.nil])
-            (ci := ciPair) (absDs := [.const `T List.nil, .const `T List.nil]) (newEntries := [entP])
-            rfl rfl rfl (by decide) (by simp [ciPair, rawExprMentions]) rfl
-            (fun e he => by simp at he; rcases he with rfl | rfl <;> decide) rfl rfl rfl
-            (fun j => by
-              rcases j with ⟨j, hj⟩
-              have hj0 : j = 0 := by simp [ciPair] at hj; omega
-              subst hj0
-              dsimp only [List.getElem_cons_zero]
-              refine ⟨rfl, rfl, List.Forall₂.cons ⟨_, rfl, rfl⟩ .nil⟩)
-        · exact DiscoverExprStep.hitExisting (cName := `Option) (ls := [])
-            (args := [.app (.app (.const `Pair List.nil) (.const `T List.nil)) (.const `T List.nil)])
-            (ci := ciOption)
-            (absDs := [.app (.app (.const `Pair List.nil) (.const `T List.nil)) (.const `T List.nil)])
-            rfl rfl rfl (by decide) (by simp [ciOption, rawExprMentions]) rfl
-            ⟨entO, by simp, rfl⟩
-      · exact DiscoverCtorsStep.nil
-    apply DiscoverQueueRun.step
-    · apply DiscoverCtorsStep.cons
-      · apply DiscoverExprStep.missPi
-        · exact DiscoverExprStep.missLeaf (by simp [containers])
-        · apply DiscoverExprStep.missPi
-          · exact DiscoverExprStep.missLeaf (by simp [containers])
-          · exact DiscoverExprStep.hitExisting (cName := `Pair) (ls := [])
-              (args := [.const `T List.nil, .const `T List.nil])
-              (ci := ciPair) (absDs := [.const `T List.nil, .const `T List.nil])
-              rfl rfl rfl (by decide) (by simp [ciPair, rawExprMentions]) rfl
-              ⟨entP, by simp, rfl⟩
-      · exact DiscoverCtorsStep.nil
-    exact DiscoverQueueRun.done
-  · let entPhT : DiscoverAuxEntry := {
-      key := ⟨occPhantom, 0, [], [.const `T List.nil]⟩
-      privName := .str .anonymous s!"_aux_{0}"
+    have hrun : ∃ outss, run ([[wrapCtor]]) outss ([entW, entO, entP]) := ⟨_, by
+      dsimp only [run, phantomCtor, wrapCtor, T, N]
+      apply SessionTheory.ReplaceQueueAt.step
+      · apply SessionTheory.ReplaceCtorsAt.cons
+        · apply SessionTheory.ReplaceBodyAt.pi
+          · exact SessionTheory.ReplaceBodyAt.allocate (hd := N `Wrap) (ls := []) (args := [T])
+              (ci := ciWrap) (absDs := [T]) (entries := [entW])
+              ⟨rfl, rfl, rfl, by decide, T, by simp, by simp [T, N, SessionTheory.DExpr.Mentions]⟩ rfl
+              (fun _ h => by cases h) ⟨rfl, rfl, rfl, fun j => by
+                rcases j with ⟨j, hj⟩
+                have hj0 : j = 0 := by simp [ciWrap] at hj; omega
+                subst hj0
+                exact ⟨rfl, List.Forall₂.cons ⟨_, _, rfl, rfl, rfl⟩ .nil⟩⟩ (by decide)
+          · exact SessionTheory.ReplaceBodyAt.leaf trivial
+        · exact SessionTheory.ReplaceCtorsAt.nil
+      apply SessionTheory.ReplaceQueueAt.step
+      · apply SessionTheory.ReplaceCtorsAt.cons
+        · apply SessionTheory.ReplaceBodyAt.pi
+          · exact SessionTheory.ReplaceBodyAt.allocate (hd := N `Option) (ls := []) (args := [PTT])
+              (ci := ciOption) (absDs := [PTT]) (entries := [entO])
+              ⟨rfl, rfl, rfl, by decide, PTT, by simp, by simp [PTT, T, N, SessionTheory.DExpr.Mentions]⟩ rfl
+              (fun e he hk => by simp at he; subst he; simp [entW, occWrap, occOption] at hk) ⟨rfl, rfl, rfl, fun j => by
+                rcases j with ⟨j, hj⟩
+                have hj0 : j = 0 := by simp [ciOption] at hj; omega
+                subst hj0
+                exact ⟨rfl, List.Forall₂.cons ⟨_, _, rfl, rfl, rfl⟩ .nil⟩⟩ (by decide)
+          · exact SessionTheory.ReplaceBodyAt.existing (hd := N `Wrap) (ls := []) (args := [T])
+              (ci := ciWrap) (absDs := [T])
+              ⟨rfl, rfl, rfl, by decide, T, by simp, by simp [T, N, SessionTheory.DExpr.Mentions]⟩ rfl
+              ⟨0, by simp⟩ rfl
+        · exact SessionTheory.ReplaceCtorsAt.nil
+      apply SessionTheory.ReplaceQueueAt.step
+      · apply SessionTheory.ReplaceCtorsAt.cons
+        · apply SessionTheory.ReplaceBodyAt.pi
+          · exact SessionTheory.ReplaceBodyAt.allocate (hd := N `Pair) (ls := []) (args := [T, T])
+              (ci := ciPair) (absDs := [T, T]) (entries := [entP])
+              ⟨rfl, rfl, rfl, by decide, T, by simp, by simp [T, N, SessionTheory.DExpr.Mentions]⟩ rfl
+              (fun e he hk => by
+              simp at he; rcases he with rfl | rfl <;> simp [entW, entO, occWrap, occOption, occPair] at hk) ⟨rfl, rfl, rfl, fun j => by
+                rcases j with ⟨j, hj⟩
+                have hj0 : j = 0 := by simp [ciPair] at hj; omega
+                subst hj0
+                exact ⟨rfl, List.Forall₂.cons ⟨_, _, rfl, rfl, rfl⟩ .nil⟩⟩ (by decide)
+          · exact SessionTheory.ReplaceBodyAt.existing (hd := N `Option) (ls := []) (args := [PTT])
+              (ci := ciOption) (absDs := [PTT])
+              ⟨rfl, rfl, rfl, by decide, PTT, by simp, by simp [PTT, T, N, SessionTheory.DExpr.Mentions]⟩ rfl
+              ⟨1, by simp⟩ rfl
+        · exact SessionTheory.ReplaceCtorsAt.nil
+      apply SessionTheory.ReplaceQueueAt.step
+      · apply SessionTheory.ReplaceCtorsAt.cons
+        · apply SessionTheory.ReplaceBodyAt.pi
+          · exact SessionTheory.ReplaceBodyAt.leaf trivial
+          · apply SessionTheory.ReplaceBodyAt.pi
+            · exact SessionTheory.ReplaceBodyAt.leaf trivial
+            · exact SessionTheory.ReplaceBodyAt.existing (hd := N `Pair) (ls := []) (args := [T, T])
+                (ci := ciPair) (absDs := [T, T])
+                ⟨rfl, rfl, rfl, by decide, T, by simp, by simp [T, N, SessionTheory.DExpr.Mentions]⟩ rfl
+                ⟨2, by simp⟩ rfl
+        · exact SessionTheory.ReplaceCtorsAt.nil
+      exact SessionTheory.ReplaceQueueAt.done
+      ⟩
+    obtain ⟨outss, hrun⟩ := hrun
+    exact ⟨outss, [entW, entO, entP], hrun, rfl⟩
+  case p4 =>
+    let entPhT : SessionTheory.AuxEntryAt SessionTheory.SessionHead Occurrence := {
+      key := ⟨occPhantom, 0, [], [T]⟩
       specializedCtorBodies := []
     }
-    refine ⟨[entPhT], [[]], ?_, rfl⟩
-    apply DiscoverExprStep.missProj
-    exact DiscoverExprStep.hitAlloc (cName := `Phantom) (ls := []) (args := [.const `T List.nil])
-      (ci := ciPhantom) (absDs := [.const `T List.nil]) (newEntries := [entPhT])
-      rfl rfl rfl (by decide) (by simp [ciPhantom, rawExprMentions]) rfl
-      (fun _ h => by cases h) rfl rfl rfl
-      (fun j => by
-        rcases j with ⟨j, hj⟩
-        have hj0 : j = 0 := by simp [ciPhantom] at hj; omega
-        subst hj0
-        dsimp only [List.getElem_cons_zero]
-        refine ⟨rfl, rfl, by simp [entPhT, ciPhantom]⟩)
+    have hrun : ∃ out, SessionTheory.ReplaceBodyAt containers ([N `T]) SessionTheory.SessionHead.priv
+        SessionTheory.sessionLitSupport 0 List.nil 0 projExpr (List.nil, List.nil) out ([entPhT], [[]]) := ⟨_, by
+      dsimp only [projExpr, T, N]
+      apply SessionTheory.ReplaceBodyAt.proj
+      exact SessionTheory.ReplaceBodyAt.allocate (hd := N `Phantom) (ls := []) (args := [T])
+        (ci := ciPhantom) (absDs := [T]) (entries := [entPhT])
+        ⟨rfl, rfl, rfl, by decide, T, by simp, by simp [T, N, SessionTheory.DExpr.Mentions]⟩ rfl
+        (fun _ h => by cases h) ⟨rfl, rfl, rfl, fun j => by
+          rcases j with ⟨j, hj⟩
+          have hj0 : j = 0 := by simp [ciPhantom] at hj; omega
+          subst hj0
+          exact ⟨rfl, by simp [entPhT, ciPhantom]⟩⟩ (by decide)
 
-/-- Minimal 1-index, 1-constructor, 1-recursive-field inductive signature used to test
+
+      ⟩
+    obtain ⟨out, hrun⟩ := hrun
+    exact ⟨out, _, hrun, rfl⟩/-- Minimal 1-index, 1-constructor, 1-recursive-field inductive signature used to test
 pre-conversion structural equality of middle index arguments in `OrientedRuleRhs`. -/
 def idxTreeSig : IndSig := {
   nlevels := 0
