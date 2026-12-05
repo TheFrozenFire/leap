@@ -149,5 +149,50 @@ theorem PassReads.offset {a : AtomicExecution p} {lane : ResourceId p .lane} {lo
   have eq := ((KernelModel.PollToken.reads_atLoc ..).mp reads).2
   simpa [len] using eq
 
+/-- The witness for a run with no writes reads initialized flags directly, including across worker lanes. -/
+def fromInitial (events : Nat → Option (AtomicEvent p)) (flags : Flag p → Option Bool) : AtomicExecution p :=
+  ⟨events, flags, fun _ => .initial, fun _ _ _ => False⟩
+
+theorem fromInitial_consistent {events : Nat → Option (AtomicEvent p)} {flags : Flag p → Option Bool}
+    (never : flags .never = some false)
+    (noWrite : ∀ i e, events i = some e → ∀ loc bit, e.action ≠ .write loc bit)
+    (reads : ∀ i e, events i = some e → ∀ loc bit, e.action = .read loc bit → flags loc = some bit)
+    (sync : ∀ i j e, events j = some e → i ∈ e.synchronizedFrom → i < j ∧ (events i).isSome) :
+    (fromInitial events flags).Consistent := by
+  let a := fromInitial events flags
+  have noEvent (loc : Flag p) (bit : Bool) (i : Nat) : ¬ a.IsWrite loc bit (.event i) := by
+    rintro ⟨e, atPos, written⟩
+    exact noWrite i e atPos loc bit written
+  refine {
+    neverInitial := never
+    neverImmutable := fun i bit => noEvent _ bit i
+    initialized := fun _ _ _ w => False.elim (noEvent _ _ _ w)
+    readValue := ?_
+    synchronizationOrder := sync
+    orderDomain := fun _ _ _ impossible => False.elim impossible
+    initialFirst := fun _ _ _ w => False.elim (noEvent _ _ _ w)
+    orderStrict := fun _ _ impossible => impossible
+    orderTrans := fun _ _ _ _ impossible _ => impossible
+    orderTotal := ?_
+    writeWrite := fun _ _ _ _ _ _ w _ => False.elim (noEvent _ _ _ w)
+    writeRead := fun _ _ _ _ _ _ w _ => False.elim (noEvent _ _ _ w)
+    readWrite := fun _ _ _ _ _ _ _ w => False.elim (noEvent _ _ _ w)
+    readRead := fun _ _ _ _ _ _ _ _ => .inl rfl }
+  · rintro i loc bit ⟨e, atPos, action⟩
+    exact reads i e atPos loc bit action
+  · intro loc w v b c hw hv ne
+    cases w with
+    | event i => exact False.elim (noEvent _ _ _ hw)
+    | initial =>
+      cases v with
+      | initial => exact False.elim (ne rfl)
+      | event j => exact False.elim (noEvent _ _ _ hv)
+
+/-- With fixed initial flags, extending a write-free run keeps every recorded reads-from and order witness. -/
+theorem fromInitial_extends {earlier later : Nat → Option (AtomicEvent p)} {flags : Flag p → Option Bool}
+    {log : List (AtomicEvent p)} (covers : (fromInitial later flags).Covers log) :
+    (fromInitial later flags).ExtendsOn (fromInitial earlier flags) log :=
+  ⟨covers, fun _ _ h => h, fun _ _ _ _ => rfl, fun _ _ _ _ _ => Iff.rfl⟩
+
 end AtomicExecution
 end Leap.Host
