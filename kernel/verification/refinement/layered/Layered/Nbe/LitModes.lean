@@ -145,7 +145,7 @@ def LitOutputs (W : World) (g : LitGate) : Form → Prop
   | .strList _ _ r => LitVal W g r
   | .strCtor _ r => LitVal W g r
   | .stringType _ _ τ => LitVal W g τ
-  | .asNat _ _ => True
+  | .asNat _ _ => g.nat = false
   | .whnf _ r => LitVal W g r
   | .step _ r => LitVal W g r
   | .iotaK _ _ _ _ m' => LitVal W g m'
