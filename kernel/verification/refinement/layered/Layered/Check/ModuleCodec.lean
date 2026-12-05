@@ -467,6 +467,12 @@ private theorem canonical_word_reads (word : U32) (suffix : WireBytes) :
 def writerBytes (w : parse.artifact.wire.Writer) : WireBytes :=
   w.bytes.val.map fun b => UInt8.ofNat b.val
 
+theorem writer_u32_fields {before after : parse.artifact.wire.Writer} {word : U32}
+    (call : before.u32 word = ok after) (suffix : WireBytes) :
+    reads readU32 ((writerBytes after).drop (writerBytes before).length ++ suffix) word.val suffix := by
+  simpa only [writerBytes, write_u32_bytes call, List.map_append, List.drop_left] using
+    canonical_word_reads word suffix
+
 theorem writer_row_fields {w w' : parse.artifact.wire.Writer} {row : parse.artifact.wire.Row}
     (h : parse.artifact.wire.Writer.row w row = ok w') (suffix : WireBytes) :
     reads readRawRow ((writerBytes w').drop (writerBytes w).length ++ suffix)
