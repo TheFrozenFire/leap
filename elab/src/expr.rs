@@ -803,8 +803,6 @@ pub struct Exprs {
     /// base can mention: a node mentioning a later one is not in the base.
     pub base_limits: [u32; 5],
     checkpoint: (usize, usize, usize, usize),
-    /// How many times `rewind` forgot the terms made since the checkpoint.
-    rewinds: u64,
 }
 
 impl Exprs {
@@ -843,7 +841,6 @@ impl Exprs {
             base_len,
             base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0, 0),
-            rewinds: 0,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
@@ -1340,17 +1337,8 @@ impl Exprs {
     pub fn set_checkpoint(&mut self) {
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
     }
-    /// Whether terms were made since the checkpoint (a declaration's).
-    pub fn has_declaration_terms(&self) -> bool {
-        self.nodes.len() > self.checkpoint.0
-    }
-    /// How many times `rewind` forgot the terms made since the checkpoint: a term made since stays while this is unchanged.
-    pub fn rewinds(&self) -> u64 {
-        self.rewinds
-    }
     /// Forget the terms made since the checkpoint.
     pub fn rewind(&mut self) {
-        self.rewinds += 1;
         let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
         self.properties.truncate(n);

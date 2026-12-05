@@ -1031,8 +1031,6 @@ pub struct Exts {
     module_data_objects: FxHashMap<(usize, bool), O>,
     /// Lazy value roots made and read ([`super::lazy_value`]).
     pub(super) lazy_values: super::lazy_value::LazyValues,
-    /// The lazy values decoded inside the running declaration, by root, with the store's `rewinds` they hold for.
-    pub(super) lazy_local: rustc_hash::FxHashMap<usize, (u64, crate::expr::Expr)>,
     /// The simp theorem tries' lazy root subtrees (`K_LAZY_TRIE`).
     pub(in crate::elab::lean_meta) lazy_tries: super::simp::trie::lazy::LazyTries,
     /// The extensions in `base` that are not persistent (their state is their initial state).
