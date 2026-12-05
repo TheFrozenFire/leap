@@ -95,7 +95,7 @@ theorem Inv.setUnfolded {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with unfolded := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with unfolded := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -141,7 +141,7 @@ theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Boo
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -197,7 +197,7 @@ theorem Inv.setLocalValues {W G Δ} {en : nbe.Engine} {lv' : alloc.vec.Vec (Opti
     (hinv : Inv W G Δ en)
     (hlv : LocalValuesOK G Δ { en with local_values := lv' }) :
     EnginePost W G Δ en { en with local_values := lv' } G := by
-  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1528,7 +1528,7 @@ theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bo
         (∀ e s, W.node e = some (.Str s) → W.StringTypeSchema e) ∧
         (∀ ol, W.known.string_of_list = some ol → W.StringWrapper ol) := fun hb =>
       hinv.world.stringSchemaSupported (hb ▸ hsup) W (.refl W)
-    refine ⟨⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hImp⟩
+    refine ⟨⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hImp⟩
     exact
       { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
         levels := hinv.levels
@@ -1685,7 +1685,7 @@ theorem Inv.of_list {W G Δ} {en en' : nbe.Engine} {levels : Slice U32} {l : nbe
         (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]))
       (by rw [heq]) (hinv.cache.substIds.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
   refine ⟨⟨?_, hx, .refl _ _, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
     ⟨sl, hsl, hslVal ▸ hr.imp fun _ _ h0 => hx.lvl h0⟩⟩
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
