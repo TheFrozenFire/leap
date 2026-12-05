@@ -1496,3 +1496,36 @@ fn a_numeral_in_the_block_declaring_nat_is_an_inductive_occurrence() {
     })).and_then(|()| input.flush());
     assert_eq!(result.map_err(|e| e.to_string()), Err("inductive occurrence in literal expansion".into()));
 }
+
+/// A block that declares `List` after a stand-in `String`, with a string literal in a constructor type, is refused by
+/// the literal check before its inductive checks: a string literal needs the canonical String package, of which the
+/// block's `List`, not yet installed, would be part.
+#[test]
+fn a_string_literal_in_the_block_declaring_list_is_refused() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let prop = input.t.node(Node::Sort(0));
+    let one = input.t.succ(0);
+    let type_ = input.t.node(Node::Sort(one));
+    let string = axiom(&mut input, "String", type_);
+    let b0 = input.t.node(Node::Bound(0));
+    let pred = input.t.node(Node::Pi(b0, prop));
+    let f_ty = input.t.node(Node::Pi(type_, pred));
+    let f = axiom(&mut input, "F", f_ty);
+    let list = input.env.name("List");
+    let [nil, lit] = ["nil", "lit"].map(|c| input.env.str_name(list, c));
+    let lt = input.t.constant(list, &[]);
+    let text = input.t.node(Node::Str(Arc::new("s".to_string())));
+    let premise = input.t.apps(f, &[string, text]);
+    let with_literal = input.t.node(Node::Pi(premise, lt));
+    let constructor = |name, ty, fields| Constructor { signature: Signature { name, params: vec![], ty }, fields, unsafe_: false };
+    let result = input.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive {
+            signature: Signature { name: list, params: vec![], ty: type_ },
+            indices: 0,
+            constructors: vec![constructor(nil, lt, 0), constructor(lit, with_literal, 1)],
+            unsafe_: false,
+        }],
+    })).and_then(|()| input.flush());
+    assert_eq!(result.map_err(|e| e.to_string()), Err("missing literal support: String.ofList".into()));
+}

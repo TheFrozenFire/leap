@@ -889,7 +889,7 @@ pub(crate) enum Native {
     /// Never: the engine checking equation schemas (`native`).
     Off,
     /// For the operations the store has a positive verdict for: the checks of inductive types and quotients, whose
-    /// owner records the verdicts first (`Input::package_store`) or records none.
+    /// owner records the verdicts first (`Input::record_package_verdicts`) or records none.
     Recorded,
     /// As `Recorded`, and an operation without a verdict stops the check, recording it as wanted.
     OnDemand,

@@ -33,12 +33,14 @@ struct Rec {
     d: Decl,
     all: Vec<Name>,
 }
-/// Literal expansions mention global constants even when their syntax is a leaf: whether one of `names` is spelled as
-/// one of the constants `literals` spells, whatever a context resolves them to.
+/// Literal expansions mention global constants even when their syntax is a leaf: whether the name one of `literals`
+/// spells is one of `names`, whatever a context resolves the spelling to.
 fn literal_has_occ(env: &Environment, literals: &[&str], names: &[Name]) -> bool {
-    for &n in names {
-        if literals.contains(&env.names()[n as usize].as_ref()) {
-            return true;
+    for text in literals {
+        if let Some(n) = env.name_map().get(*text) {
+            if names.contains(n) {
+                return true;
+            }
         }
     }
     false
@@ -566,6 +568,7 @@ fn check_block(
         ps,
         levels,
     } = header;
+    input.record_package_verdicts();
     check_block_closed(input, &inds, &ctors, &recursors)?;
     check_block_literals(input, &inds, &ctors, &recursors)?;
     let mut used = match &recursors {

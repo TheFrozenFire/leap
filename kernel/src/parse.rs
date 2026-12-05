@@ -1931,9 +1931,8 @@ impl Input {
     }
     /// The store of inductive checks for a stage checked in `context`, the current view's (`context`): its values of
     /// that context's generation only, and its own verdicts and the base's kept only when they were checked with the
-    /// same engine-known names (`Store::for_context`), so that they may hold more than the operations below. Each
-    /// operation the view resolves without a verdict is then checked in `context` (`native::record`), and with it the
-    /// operations its schemas build on, found through its definition closure.
+    /// same engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict
+    /// is not native in it.
     pub(crate) fn package_store(&mut self, context: &crate::synthetic::Context) -> Store {
         let mut store = std::mem::take(&mut self.checks).for_context(context);
         if context.known() == self.base_verdicts.0 {
@@ -1941,9 +1940,18 @@ impl Input {
                 store.verdicts().entry(n).or_insert(verdict);
             }
         }
-        let operations = self.visible_operations();
-        crate::native::record(&mut self.t, &self.env, context, store.verdicts(), &operations);
         store
+    }
+    /// Record in the store of inductive checks, at the start of a package and so on the declarations installed before
+    /// it, the native verdict of each operation the current view resolves that has none (`package_store`), checked in
+    /// the current context (`native::record`), with the operations its schemas build on, found through its
+    /// definition closure.
+    pub(crate) fn record_package_verdicts(&mut self) {
+        let context = self.context();
+        let mut store = self.package_store(&context);
+        let operations = self.visible_operations();
+        crate::native::record(&mut self.t, &self.env, &context, store.verdicts(), &operations);
+        self.checks = store;
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
