@@ -1579,6 +1579,92 @@ impl Drop for Root {
     fn drop(&mut self) { dec(self.0); }
 }
 
+/// A persistent object that lives for the rest of the process: a mapped image's, or a static literal. Its count is
+/// never read or changed, so holding one leaves its page untouched.
+#[derive(Clone, Copy)]
+pub struct Persistent(Ref<'static>);
+
+impl Persistent {
+    /// `o` when it is persistent, which reads its header.
+    pub fn of(o: Ref<'static>) -> Option<Self> { o.is_persistent().then_some(Self(o)) }
+    /// [`empty_array`].
+    pub fn empty_array() -> Self { Self(empty_array()) }
+    /// Object `o` of a mapped image, which is never unmapped.
+    ///
+    /// # Safety
+    /// `o` is an object of a mapped image, whose objects are persistent.
+    pub(crate) unsafe fn image(o: O) -> Self {
+        // SAFETY: the caller's image object lives as long as the process.
+        Self(unsafe { Ref::from_raw(o) })
+    }
+    /// The object.
+    pub fn get(self) -> Ref<'static> { self.0 }
+}
+
+/// A field of a [`LastingArray`].
+#[derive(Clone, Copy)]
+pub enum LastingField {
+    /// Taken without reading its header.
+    Persistent(Persistent),
+    /// Counted by the array unless it is a scalar or persistent.
+    Lasting(Ref<'static>),
+}
+
+impl LastingField {
+    /// The object.
+    pub fn get(self) -> Ref<'static> {
+        match self { Self::Persistent(p) => p.get(), Self::Lasting(o) => o }
+    }
+}
+
+/// An array of objects that live for the rest of the process. It holds a reference to each of its fields that is not
+/// persistent, so that Lean can release it as any array; released here as the last holder, it releases those fields
+/// without reading its persistent fields' headers.
+#[derive(Clone)]
+pub struct LastingArray {
+    array: Root,
+    counted: Vec<Ref<'static>>,
+}
+
+impl LastingArray {
+    pub fn new(fields: impl ExactSizeIterator<Item = LastingField>) -> Self {
+        let mut counted = Vec::new();
+        let items = fields.map(|field| {
+            let o = match field {
+                LastingField::Persistent(p) => p.0,
+                LastingField::Lasting(o) => {
+                    if !o.is_scalar() && !o.is_persistent() {
+                        inc(o.0);
+                        counted.push(o);
+                    }
+                    o
+                }
+            };
+            // SAFETY: the array's reference to the field: the one just taken, or none for a scalar or a persistent
+            // object.
+            unsafe { Obj::from_raw(o.0) }
+        });
+        let array = Obj::<crate::view::Array<Any>>::array_of(items).erase();
+        Self { array: Root::from(array), counted }
+    }
+    /// The array.
+    pub fn array(&self) -> Ref<'_> { self.array.ref_handle() }
+    /// Another reference to the array.
+    pub fn to_obj(&self) -> Obj { self.array.ref_handle().to_owned() }
+    pub fn len(&self) -> usize { self.array.ref_handle().array_size() }
+}
+
+impl Drop for LastingArray {
+    fn drop(&mut self) {
+        let o = self.array.0;
+        // SAFETY: the root's array, read and, as its only reference, emptied before the root releases it.
+        if unsafe { is_exclusive(o) } {
+            unsafe { set_array_size(o, 0) };
+            for field in &self.counted { dec(field.0); }
+        }
+    }
+}
+
 /// A Lean value of type `T` borrowed for `'a`: neither released nor kept past it.
 #[repr(transparent)]
 pub struct Ref<'a, T = Any>(O, std::marker::PhantomData<(&'a Obj, fn() -> T)>);

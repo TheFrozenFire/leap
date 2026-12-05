@@ -68,11 +68,11 @@ pub(super) fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref<'_
 }
 
 /// The `@[export]` declarations of a module's IR entries `entries` (`Lean.exportAttr`'s, borrowed), with their symbols.
-pub(super) fn exports(entries: Option<O>) -> Vec<(O, String)> {
+pub(super) fn exports(entries: Option<Ref<'_>>) -> Vec<(O, String)> {
     let Some(es) = entries else { return Vec::new() };
-    (0..unsafe { lean_rt::obj::array_size(es) }).map(|k| unsafe {
-        let p = lean_rt::obj::array_get(es, k);
-        (lean_rt::obj::ctor_get(p, 0), lean_rt::name::name_string(lean_rt::obj::ctor_get(p, 1)))
+    (0..es.array_size()).map(|k| {
+        let p = es.array_get(k);
+        (p.field(0).raw(), lean_rt::name::name_string(p.field(1).raw()))
     }).collect()
 }
 

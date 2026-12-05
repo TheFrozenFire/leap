@@ -132,15 +132,15 @@ pub(in crate::elab::lean_meta) fn parser_prefix<C: Core>(rt: &mut Rt<H<C>>, e: &
         modules.import_order(target, &visible).into_iter().filter(|&(module, _)| module != modules.name(target))
             .map_while(|(module, private)| images.get(&module).map(|&image| (image, private))).collect()
     };
-    let with_entries = |sources: &[(usize, bool)]| -> Vec<O> {
-        sources.iter().filter(|&&(m, private)| table.has_entries(m, private)).filter_map(|&(m, private)| table.get(m, private)).collect()
+    let with_entries = |sources: &[(usize, bool)]| -> Vec<Ref<'static>> {
+        sources.iter().filter(|&&(m, private)| table.has_entries(m, private)).filter_map(|&(m, private)| table.get(m, private)).map(Persistent::get).collect()
     };
     let Some(&first) = targets.first() else { return Ok(None) };
     let first_chain = chain(first);
     let mut common = with_entries(&first_chain);
     for &target in &targets[1..] {
         let arrays = with_entries(&chain(target));
-        let shared = common.iter().zip(&arrays).take_while(|(a, b)| a == b).count();
+        let shared = common.iter().zip(&arrays).take_while(|(a, b)| a.same(**b)).count();
         common.truncate(shared);
         if common.is_empty() { return Ok(None); }
     }
@@ -175,7 +175,7 @@ pub(in crate::elab::lean_meta) fn warm_parser_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let ctx = State(mk(0, &[env.into_object(), opts.into_raw()], 0));
     let table = image_entry_table(rt, PARSER_EXTENSION)?;
     let state = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, |_, m, private| {
-        Ok(table.get(m, private).unwrap_or_else(empty_array_literal))
+        Ok(table.get(m, private).unwrap_or_else(Persistent::empty_array).get())
     }))?;
     // The fold's states for this chain: the checkpoints a lane continues from, and the finalized state.
     let imports = &rt.host.exts.scoped_imports[&i];
@@ -230,9 +230,9 @@ fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (Strin
 impl Exts {
     /// Empty sources share the preceding entry key. The immutable entry arrays remain owned by their images
     /// or the build module's exported entries, independently of the cached accumulators.
-    pub(super) fn entry_key(&mut self, i: usize, parent: usize, entries: O, project: bool) -> usize {
-        if unsafe { array_size(entries) } == 0 { return parent; }
-        let lookup = (i, parent, entries as usize);
+    pub(super) fn entry_key(&mut self, i: usize, parent: usize, entries: Ref<'static>, project: bool) -> usize {
+        if entries.array_size() == 0 { return parent; }
+        let lookup = (i, parent, entries.addr());
         if self.lane_mode {
             if let Some(&key) = self.entry_key_ids.get(&lookup).or_else(|| self.lane_entry_key_ids.get(&lookup)) {
                 return key;
@@ -300,11 +300,11 @@ pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> R
     let mut views = vec![Vec::new(); rt.host.exts.import_plan.modules.len() + 1];
     // Only modules supplying this extension can extend an import fold.
     let rows = rt.host.im.extension_entries(&name).map_err(|e| lean_rt::interp::Trap(e.to_string()))?;
-    for &(module, arrays) in rows {
+    for (module, arrays) in rows {
         for (side, entries) in arrays.into_iter().enumerate() {
-            if entries.is_null() { continue; }
+            let Some(entries) = entries.map(Persistent::get) else { continue };
             let Some(readers) = rt.host.exts.import_plan.occurrences.get(&(module, side == 1)) else { continue };
-            if readers.last().is_none_or(|&(reader, _)| reader < current) || unsafe { array_size(entries) } == 0 { continue; }
+            if readers.last().is_none_or(|&(reader, _)| reader < current) || entries.array_size() == 0 { continue; }
             for &(reader, position) in readers {
                 if reader >= current { views[reader].push((position, entries)); }
             }
@@ -493,7 +493,7 @@ mod tests {
                     target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                 }
                 let got = State::from(scoped_state(rt, crate::elab::lean_meta::boundary::lent(p), descr.ref_handle(), ctx.ref_handle(), target, |_, m, private| {
-                    Ok(table.get(m, private).expect("test entries"))
+                    Ok(table.get(m, private).expect("test entries").get())
                 }).unwrap());
                 for &entries in arrays { inc(entries); }
                 let entries = lean_rt::prims::array::mk_array(arrays);

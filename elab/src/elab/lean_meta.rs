@@ -594,8 +594,8 @@ impl<C: Core> Host for MetaHost<C> {
         // Code a finished build module compiled may be absent from the calling environment's declarations: a closure
         // an earlier module's initializers registered in the build's process, which its later modules call.
         let decl = if is_scalar(d) {
-            match env::build_ir_decl(rt, rt.fns[f as usize].name.raw()) {
-                Some(decl) => decl,
+            match env::build_ir_decl(rt, rt.fns[f as usize].name.erase()) {
+                Some(decl) => decl.raw(),
                 None => return Ok(false),
             }
         } else {
@@ -3638,7 +3638,7 @@ pub(crate) fn install_stand_in_entries<C: Core>(
     let has_cold_split = cold_entries_exts.is_some() || artifact.has_section(crate::artifact::Section::ColdEntries);
     let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
-    env::add_stand_in_entries(&mut meta.rt, module, region.root, pending_cold, has_cold_split, pending_ir);
+    env::add_stand_in_entries(&mut meta.rt, module, region.root(), pending_cold, has_cold_split, pending_ir);
     Ok(())
 }
 

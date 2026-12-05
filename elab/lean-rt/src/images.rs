@@ -195,23 +195,25 @@ impl Images {
 
     /// The entries of extension `ext` in module `module`'s IR image (`m.ir.root`), if any, without
     /// faulting IR pages for extensions not present in that module's IR section.
-    pub fn ir_extension_entry(&self, ext: &str, module: usize) -> Result<Option<Ref<'static>>, region::Error> {
+    pub fn ir_extension_entry(&self, ext: &str, module: usize) -> Result<Option<Persistent>, region::Error> {
         let Some(rows) = self.ir_entry_directory()?.get(ext) else { return Ok(None); };
-        // SAFETY: an entries array of a mapped image, which is never unmapped.
-        Ok(rows.binary_search_by_key(&module, |&(m, _)| m).ok().map(|idx| rows[idx].1[0]).filter(|p| !p.is_null()).map(|p| unsafe { Ref::from_raw(p) }))
+        // SAFETY: an entries array of a mapped image.
+        Ok(rows.binary_search_by_key(&module, |&(m, _)| m).ok().map(|idx| rows[idx].1[0]).filter(|p| !p.is_null()).map(|p| unsafe { Persistent::image(p) }))
     }
 
-    pub fn extension_entries(&self, ext: &str) -> Result<&[(usize, [O; 2])], region::Error> {
-        Ok(self.entry_directory()?.get(ext).map_or(&[], Vec::as_slice))
+    /// The entries of extension `ext` of each module whose image has them: its exported and private entries arrays.
+    pub fn extension_entries(&self, ext: &str) -> Result<impl ExactSizeIterator<Item = (usize, [Option<Persistent>; 2])> + '_, region::Error> {
+        let rows = self.entry_directory()?.get(ext).map_or(&[][..], Vec::as_slice);
+        // SAFETY: an entries array of a mapped image.
+        Ok(rows.iter().map(|&(i, arrays)| (i, arrays.map(|a| (!a.is_null()).then(|| unsafe { Persistent::image(a) })))))
     }
 
     /// [`Images::extension_entries`] as arrays of `T`, each checked to hold `T`s ([`Ref::check_shape`]): each
     /// module's exported and private entries, when it has them.
     pub fn extension_entries_as<T: crate::verified::Shape>(&self, ext: &str) -> Result<Vec<(usize, [Option<Ref<'_, crate::view::Array<T>>>; 2])>, region::Error> {
-        self.extension_entries(ext)?.iter().map(|&(i, arrays)| {
-            let [public, private] = arrays.map(|a| (!a.is_null()).then(|| {
-                // SAFETY: an entries array of a mapped image, which the images keep.
-                unsafe { Ref::from_raw(a) }.check_shape::<crate::view::Array<T>>().map_err(region::Error::Format)
+        self.extension_entries(ext)?.map(|(i, arrays)| {
+            let [public, private] = arrays.map(|a| a.map(|a| {
+                a.get().check_shape::<crate::view::Array<T>>().map_err(region::Error::Format)
             }).transpose());
             Ok((i, [public?, private?]))
         }).collect()
@@ -272,13 +274,12 @@ impl Images {
         Ok(out)
     }
 
-    pub fn index_entries(entries: O) -> FxHashMap<String, O> {
-        // SAFETY: the caller lends an image's entries array, its `(Name × Array EnvExtensionEntry)` pairs.
-        let entries = unsafe { Ref::from_raw(entries) };
+    /// The entries arrays of `entries`, an image's `(Name × Array EnvExtensionEntry)` pairs, by extension name.
+    pub fn index_entries<'a>(entries: Ref<'a>) -> FxHashMap<String, Ref<'a>> {
         let mut index = FxHashMap::default();
         for pair in (0..entries.array_size()).map(|i| entries.array_get(i)) {
             // SAFETY: an entry's first component is its extension's name.
-            index.entry(crate::name::to_string(unsafe { pair.field(0).cast() })).or_insert_with(|| pair.field(1).raw());
+            index.entry(crate::name::to_string(unsafe { pair.field(0).cast() })).or_insert_with(|| pair.field(1));
         }
         index
     }
@@ -459,15 +460,16 @@ mod tests {
         let images = Images::imported(vec![dir.clone()], &[module.borrow().raw()], &mut |_| None).unwrap();
         let initial = images.generation();
         let read = |images: &Images| {
-            let rows = images.extension_entries("fixtureExt").unwrap();
-            let [public, private] = rows[0].1;
+            let rows: Vec<_> = images.extension_entries("fixtureExt").unwrap().collect();
+            let [Some(public), Some(private)] = rows[0].1.map(|a| a.map(|a| a.get().addr())) else { panic!("both entries arrays") };
             let typed = images.extension_entries_as::<Any>("fixtureExt").unwrap();
             let [Some(typed_public), Some(typed_private)] = typed[0].1 else { panic!("both entries arrays") };
-            assert_eq!([typed_public.addr(), typed_private.addr()], [public as usize, private as usize]);
+            assert_eq!([typed_public.addr(), typed_private.addr()], [public, private]);
             assert_eq!([typed_public.get(0).unwrap().addr(), typed_private.get(0).unwrap().addr()], [bx(42) as usize; 2]);
             let mut ranges = Vec::new();
             let generation = images.mapped_ranges(&mut ranges);
-            (rows.as_ptr() as usize, public as usize, private as usize, generation, ranges.len())
+            let directory = images.entry_directory().unwrap() as *const ImageEntries as usize;
+            (directory, public, private, generation, ranges.len())
         };
         let ready = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {

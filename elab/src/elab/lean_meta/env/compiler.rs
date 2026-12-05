@@ -2,12 +2,9 @@
 use super::*;
 
 struct Index {
-    array: O,
+    /// Held so that its address stays the cache's key.
+    _array: State,
     names: FxHashMap<NameKey, O>,
-}
-
-impl Drop for Index {
-    fn drop(&mut self) { dec(self.array); }
 }
 
 /// Imported entry arrays are immutable. Retaining them also makes their addresses stable cache keys.
@@ -15,19 +12,16 @@ impl Drop for Index {
 pub(super) struct Entries(FxHashMap<(usize, bool), Index>);
 
 impl Entries {
-    fn find(&mut self, array: O, name: O, signature: bool) -> Option<O> {
-        if unsafe { array_size(array) } == 0 { return None; }
-        let index = self.0.entry((array as usize, signature)).or_insert_with(|| {
+    fn find(&mut self, array: Ref<'_>, name: O, signature: bool) -> Option<O> {
+        if array.array_size() == 0 { return None; }
+        let index = self.0.entry((array.addr(), signature)).or_insert_with(|| {
             let mut names = FxHashMap::default();
-            unsafe {
-                for i in 0..array_size(array) {
-                    let entry = array_get(array, i);
-                    let sig = if signature { entry } else { ctor_get(entry, 0) };
-                    names.insert(NameKey(ctor_get(sig, 0)), entry);
-                }
+            for i in 0..array.array_size() {
+                let entry = array.array_get(i);
+                let sig = if signature { entry } else { entry.field(0) };
+                names.insert(NameKey::of(sig.field(0)), entry.raw());
             }
-            inc(array);
-            Index { array, names }
+            Index { _array: State::of(array), names }
         });
         index.names.get(&NameKey(name)).copied()
     }
@@ -36,7 +30,7 @@ impl Entries {
 fn module_entry<C: Core>(rt: &mut Rt<H<C>>, state: O, module: usize, name: O, sig: bool) -> Option<O> {
     let modules = unsafe { ctor_get(state, 0) };
     if module >= unsafe { array_size(modules) } { return None; }
-    rt.host.exts.compiler_entries.find(unsafe { array_get(modules, module) }, name, sig)
+    rt.host.exts.compiler_entries.find(crate::elab::lean_meta::boundary::lent(modules).array_get(module), name, sig)
 }
 
 fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
