@@ -1,3 +1,4 @@
+import Layered.Check.PackageContext
 import Layered.Check.PooledVerdicts
 import Layered.Check.NativeVerdicts
 import Layered.Nbe.Physical.InitEngine
@@ -197,6 +198,54 @@ theorem record_package_verdicts_frame (vf : VerifierFrame) {inp out : parse.Inpu
   obtain ⟨hs', hl', hi', he', hn, hlev, hv⟩ :=
     record_frame_verdicts vf hs hl hi envAt known res hc valid hrec
   exact ⟨hs', hl', hi', he', hn, hlev, hv, key ▸ hv.holder res⟩
+
+/-- The block header captures its context and records receipts before either recursor path
+checks closedness and literal support. -/
+theorem check_block_recorded {inp out : parse.Input} {inds ctors header recs rows}
+    (vf : VerifierFrame) (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels)
+    (hi : InstOK inp.t) (live : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
+    (cached : CachedContextOK inp) (closed : DeclsClosed inp.t inp.env)
+    (unpacked : inp.env.name_map.flat = none) (idle : inp.views.current = none)
+    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
+    (h : inductive.check_block inp inds ctors header recs = ok (.Ok (), out)) :
+    ∃ recorded ctx u store taken ops afterLiterals,
+      parse.Input.record_package_verdicts inp = ok recorded ∧
+      parse.views.Input.context inp = ok (ctx, u) ∧ parse.Input.package_store u ctx = ok (store, taken) ∧
+      parse.Input.visible_operations taken = ok ops ∧
+      native.record taken.t taken.env ctx store.native (alloc.vec.Vec.deref ops) =
+        ok (recorded.t, recorded.checks.native) ∧
+      recorded = { u with t := recorded.t, checks := { store with native := recorded.checks.native } } ∧
+      inp.generations.val ≤ recorded.generations.val ∧ CachedContextOK recorded ∧
+      (recorded.context = inp.context ∨ inp.generations.val < recorded.context.generation.val) ∧
+      StoreOK recorded.t.u.levels recorded.t.scope ∧ LevelArenaWF recorded.t.u.levels ∧ InstOK recorded.t ∧
+      EnvOK recorded.t inp.env ctx rows ∧ arenaCell recorded.t.scope.nodes = arenaCell inp.t.scope.nodes ∧
+      arenaCell recorded.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK recorded.t inp.env ctx recorded.checks.native ∧
+      HolderOK recorded.t inp.env recorded.checks.verdict_known recorded.checks.native ∧
+      inductive.check_block_closed recorded (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recs = ok (.Ok ()) ∧
+      inductive.check_block_literals recorded (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recs =
+        ok (.Ok (), afterLiterals) := by
+  unfold inductive.check_block at h
+  obtain ⟨recorded, hr, h⟩ := bind_eq_ok h
+  obtain ⟨ctx, u, store, taken, ops, capture, select, operations, record, shape, continuation⟩ :=
+    record_package_verdicts_frame vf hs hl hi cached.1 closed checks base hr
+  obtain ⟨_, same, _, generations, choice⟩ := input_context_fields cached.1 capture
+  obtain ⟨_, _, clean⟩ := input_context_cached cached capture
+  obtain ⟨hs', hl', hi', he', hn, hlev, hv, holder⟩ := continuation
+    (input_context_envOK live cached unpacked idle localLen capture)
+  obtain ⟨r, checked, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok _ =>
+    obtain ⟨⟨r, next⟩, literals, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok _ =>
+      exact ⟨recorded, ctx, u, store, taken, ops, next, hr, capture, select, operations, record, shape,
+        by rw [shape]; exact generations, by rw [shape]; exact clean, by rw [shape, ← same]; exact choice,
+        hs', hl', hi', he', hn, hlev, hv, holder, checked, literals⟩
 
 /-- Every live engine over the terms `t`, the environment `ev` and the known names `kn` has a ghost under
 which the store `s` satisfies the store invariant in the engine's world. -/

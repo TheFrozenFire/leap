@@ -1,3 +1,4 @@
+import Layered.Check.PackageContext
 import Layered.Check.KnownResolutions
 import Layered.Check.EntryPointsSoundness
 import Layered.Check.M2EnvJournaled
@@ -1959,13 +1960,6 @@ theorem worldAgreesC_view_scoped {inp : parse.Input} {W : World} {g : GenContext
       propProjMotiveOK := hWA.propProjMotiveOK }
 
 /-! #### `SpellingNames`, `EffectiveCtx`, `BindingTableAtView` Construction, and `M4InputCoupled` -/
-
-/-- `names` records the exact `parse.views.Input.spelling inp` resolution for every entry of
-`synthetic.SPELLINGS` (`parse/views.rs:806-809`). -/
-def SpellingNames (inp : parse.Input) (names : Array (Option U32) spellingSlotCount) : Prop :=
-  ∀ (i : Nat) (text : Str),
-    synthetic.SPELLINGS.val[i]? = some text →
-    ∃ o, names.val[i]? = some o ∧ parse.views.Input.spelling inp text = Result.ok o
 
 theorem spellingNames_unique {inp : parse.Input} {n₁ n₂ : Array (Option U32) spellingSlotCount}
     (h₁ : SpellingNames inp n₁) (h₂ : SpellingNames inp n₂) : n₁ = n₂ := by
