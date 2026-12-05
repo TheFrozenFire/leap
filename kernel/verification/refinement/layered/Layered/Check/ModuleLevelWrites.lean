@@ -41,7 +41,7 @@ def levelChildFlag (encoder : Encoder) (child : U32) : Result Bool := do
   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
     encoder.rows.level_parameters index
 
-private def levelFlagBranch (encoder : Encoder) : Universe → Result ((U32 × U32) ⊕ Bool)
+def levelFlagBranch (encoder : Encoder) : Universe → Result ((U32 × U32) ⊕ Bool)
   | .Zero => ok (.inr false)
   | .Param _ => ok (.inr true)
   | .Succ child => do

@@ -82,7 +82,7 @@ private theorem mapped_level_args {level : Nat → Nat}
         (ih later tail (fun _ found => old _ (List.mem_cons_of_mem _ found))
           (fun _ found => new _ (List.mem_cons_of_mem _ found)))
 
-private theorem word_values_injective {left right : List U32}
+theorem word_values_injective {left right : List U32}
     (same : left.map UScalar.val = right.map UScalar.val) : left = right := by
   induction left generalizing right with
   | nil => cases right <;> simp_all
