@@ -507,13 +507,21 @@ theorem ReaderBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag) :
     ∃ records : SectionRecords, decodeSection (bytes.val.map fun b => UInt8.ofNat b.val) = some records ∧
-      records.manifest.tag = provenanceView tag := by
-  obtain ⟨manifest, names, levels, blocks, terms, _, _, tagAt, preamble, counts, termsAt, _⟩ := call.term_prefix
+      records.manifest.tag = provenanceView tag ∧
+      ∃ (terms : List (TermRec × U32)) (base : parse.artifact.arena.Needs) (start : parse.artifact.wire.Reader),
+        records.terms = terms.map Prod.fst ∧
+        call.rows.terms.val = call.replay.dirRows.terms.val ++ terms.map Prod.snd ∧
+        TermRowsRead call.replay.imported.deref call.replay.afterDir start call.replay.dirRows
+          (alloc.vec.Vec.new parse.artifact.arena.Needs) base terms call.replay.afterTerms call.replay.termsTail
+          call.rows call.replay.needs call.replay.literals := by
+  obtain ⟨manifest, names, levels, blocks, terms, base, start, tagAt, preamble, counts, termsAt, handles, trace⟩ :=
+    call.term_prefix
   obtain ⟨pairs, len, payloadAt⟩ := call.payload_decoded
   have payloadLen : (blocks.map (fun b => b.members.length)).sum = pairs.length :=
     (congrArg List.sum counts).trans len.symm
   let input := bytes.val.map (fun b => UInt8.ofNat b.val)
-  refine ⟨⟨manifest, names, levels, blocks, terms.map Prod.fst, pairs.map Prod.fst⟩, ?_, tagAt⟩
+  refine ⟨⟨manifest, names, levels, blocks, terms.map Prod.fst, pairs.map Prod.fst⟩,
+    ?_, tagAt, terms, base, start, rfl, handles, trace⟩
   change decodeSection input = _
   change reads _ input _ _ at preamble
   simp only [reads, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at preamble
