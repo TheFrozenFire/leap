@@ -35,6 +35,28 @@ inductive EndRole where
   | sender | receiver
   deriving DecidableEq
 
+/-- The cancellation location is captured with the limits. Its stream is supplied at each checking attempt. -/
+structure ScopedLimits (p : Nat) where
+  heartbeats : U64
+  depth : U32
+  cancel : Flag p
+
+def ScopedLimits.initial (p : Nat) : ScopedLimits p := ⟨core.num.U64.MAX, 0#u32, .never⟩
+
+def ScopedLimits.withLimits {p : Nat} (heartbeats : U64) (depth : U32) (flag : ResourceId p .flag) :
+    ScopedLimits p :=
+  ⟨if heartbeats = 0#u64 then core.num.U64.MAX else heartbeats, depth, .allocated flag⟩
+
+structure ThreadLocal (p : Nat) where
+  limits : ScopedLimits p
+  guards : List (ResourceId p .scope)
+  boundPool : Option (ResourceId p .pool)
+
+/-- A guard owns the limits to restore on the lane that installed it. -/
+structure LimitsGuard (p : Nat) where
+  lane : ResourceId p .lane
+  saved : ScopedLimits p
+
 /-- The channel tag and endpoint role are checked on every use of its nominal ID. -/
 inductive WorkerCell : IdKind → Type where
   | fifo (type : MessageKind) : WorkerCell .channel
@@ -43,6 +65,10 @@ inductive WorkerCell : IdKind → Type where
   | interval : WorkerCell .mutex
   | handle : WorkerCell .mutex
   | progress : WorkerCell .slot
+  | threadLocal : WorkerCell .lane
+  | restoreLimits : WorkerCell .scope
+  | pool : WorkerCell .pool
+  | externalFlag : WorkerCell .flag
 
 def WorkerCell.Value (p : Nat) : {k : IdKind} → WorkerCell k → Type
   | _, .fifo kind => Channel p (Message p kind)
@@ -51,6 +77,10 @@ def WorkerCell.Value (p : Nat) : {k : IdKind} → WorkerCell k → Type
   | _, .interval => Mutex p WorkInterval
   | _, .handle => Mutex p (ResourceId p .endpoint)
   | _, .progress => ResourceId p .invocation × parse.Progress
+  | _, .threadLocal => ThreadLocal p
+  | _, .restoreLimits => LimitsGuard p
+  | _, .pool => ResourceId p .mutex
+  | _, .externalFlag => Bool
 
 abbrev workerCells (p : Nat) : CellSignature := ⟨WorkerCell, WorkerCell.Value p⟩
 abbrev WorkerHeap (p : Nat) := Heap p (workerCells p)
