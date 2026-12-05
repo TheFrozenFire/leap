@@ -119,9 +119,9 @@ theorem declare_checked_inductives_loop_track (inds : Slice inductive.Ind) (ctor
       (inp : parse.Input) (out : _root_.Sum parse.Input ((core.result.Result Unit (error_ast.Error
         error.Diagnostic)) × parse.Input)),
       inductive.declare_checked_inductives_loop inds ctors names iter inp recursive result = ok out →
-      CacheTracked inp → CacheTracked (match out with | .inl i => i | .inr p => p.2) := by
+      ∀ cap, CacheTrack cap inp → CacheTrack cap (match out with | .inl i => i | .inr p => p.2) := by
   partial_induct inductive.declare_checked_inductives_loop
-  intro loop ih iter inp out h T
+  intro loop ih iter inp out h cap T
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
   cases o with
   | none => cases Result.ok_injective h; exact T
@@ -146,17 +146,18 @@ theorem declare_checked_inductives_loop_track (inds : Slice inductive.Ind) (ctor
       cases r with
       | Ok _ =>
         cases Result.ok_injective hs
-        exact ih _ _ _ h T'
+        exact ih _ _ _ h cap T'
       | Err _ =>
         cases Result.ok_injective hs
         cases Result.ok_injective h
         exact T'
 
-theorem declare_checked_inductives_track {inp out : parse.Input} {inds : Slice inductive.Ind}
+/-- Declaring the checked inductive types keeps the cache tracked from the same capture. -/
+theorem declare_checked_inductives_trackAt {cap inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = ok (r, out))
-    (T : CacheTracked inp) : CacheTracked out := by
+    (T : CacheTrack cap inp) : CacheTrack cap out := by
   unfold inductive.declare_checked_inductives at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨o, -, h⟩ := bind_eq_ok h
@@ -168,10 +169,17 @@ theorem declare_checked_inductives_track {inp out : parse.Input} {inds : Slice i
   · obtain ⟨_, -, h⟩ := bind_eq_ok h
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    have T' := declare_checked_inductives_loop_track _ _ _ _ _ _ _ _ hs T
+    have T' := declare_checked_inductives_loop_track _ _ _ _ _ _ _ _ hs cap T
     cases s with
     | inl i => cases Result.ok_injective h; exact T'
     | inr p => cases Result.ok_injective h; exact T'
+
+theorem declare_checked_inductives_track {inp out : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = ok (r, out))
+    (T : CacheTracked inp) : CacheTracked out :=
+  T.elim fun cap T => ⟨cap, declare_checked_inductives_trackAt h T⟩
 
 /-- A row write keeps every present row present. -/
 theorem env_put_present {ev ev' : env.Environment} {d : env.Decl} {rows : U32 → Option env.Decl}
