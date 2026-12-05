@@ -61,6 +61,13 @@ def QuotRegular {ζ : Sigs} (K : HeadRuleSet ζ) : Prop :=
 theorem all_quotRegular {ζ : Sigs} : (all (ζ := ζ)).QuotRegular :=
   fun _ _ => trivial
 
+/-- A head-rule set allows every rule at every quotient head. -/
+def QuotAll {ζ : Sigs} (K : HeadRuleSet ζ) : Prop :=
+  ∀ (η : Head ζ .quot) (k : HeadRuleKind), K.allow η k
+
+theorem all_quotAll {ζ : Sigs} : (all (ζ := ζ)).QuotAll :=
+  fun _ _ => trivial
+
 theorem noRec_quotRegular {ζ₀ : Sigs} {ι : IndSig} :
     (noRec (ζ₀ := ζ₀) (ι := ι)).QuotRegular := by
   intro η _
@@ -688,6 +695,7 @@ abbrev TypeEqNoRec {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductiv
   TypeEqR (E₀.snoc (.inductive I)) .noRec Γ
 
 notation:65 E "[" Γ "]" " ⊢ " t₁:51 " ≡ " t₂:51 " typ" => TypeEq E Γ t₁ t₂
+notation:65 E "[" Γ "]" " ⊢[" K "] " t₁:51 " ≡ " t₂:51 " typ" => TypeEqR E K Γ t₁ t₂
 
 def SubstEqR (E : Env ζ) (K : HeadRuleSet ζ) {ℓ n m : Nat}
     (Γ₁ : Ctx ζ ℓ 0 n) (Γ₂ : Ctx ζ ℓ 0 m) (σ₁ σ₂ : Subst ζ ℓ n m) : Prop :=
@@ -738,6 +746,7 @@ abbrev IsType (E : Env ζ) {ℓ n : Nat}
   IsTypeR E .all Γ t
 
 notation:65 E "[" Γ "]" " ⊢ " t:51 " typ" => IsType E Γ t
+notation:65 E "[" Γ "]" " ⊢[" K "] " t:51 " typ" => IsTypeR E K Γ t
 
 def CtxWFR (E : Env ζ) (K : HeadRuleSet ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n) : Prop :=
   Γ.Forall fun Γ₁ t => IsTypeR E K Γ₁ t
@@ -746,6 +755,7 @@ abbrev CtxWF (E : Env ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n) : Prop :=
   CtxWFR E .all Γ
 
 notation:65 E "[" Γ "]" " ⊢ " "ok" => CtxWF E Γ
+notation:65 E "[" Γ "]" " ⊢[" K "] " "ok" => CtxWFR E K Γ
 
 def TeleWFR (E : Env ζ) (K : HeadRuleSet ζ) {ℓ n m : Nat}
     (P : Level ℓ → Prop) (Γ : Ctx ζ ℓ 0 n) (Δ : Ctx ζ ℓ n m) : Prop :=
