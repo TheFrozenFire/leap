@@ -598,6 +598,59 @@ theorem kind_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
       · exact h6 (UScalar.eq_of_val_eq (by rw [h]; rfl))
     split <;> first | omega | exact Matches.fail
 
+theorem u128_val_some (x : U128) : u128? x.val = some x := by
+  have hx : x.val < 2 ^ 128 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
+  unfold u128?
+  rw [dif_pos hx]
+  exact congrArg some (UScalar.eq_of_val_eq (by simp))
+
+/-- One step of the theorem-hash fold: `f << 32 | w`. -/
+theorem hash_step_val (f : U128) (w : U32) :
+    (Std.UScalar.wrapping_shl_IScalar f 32#i32 ||| UScalar.cast .U128 w).val =
+      (f.val * 2 ^ 32 + w.val) % 2 ^ 128 := by
+  have hw : w.val < 2 ^ 32 := by have := w.hBounds; simpa [UScalarTy.numBits] using this
+  have hc : (UScalar.cast .U128 w).val = w.val := by
+    rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
+  have hs : (32#i32 : I32).bv.toNat % UScalarTy.U128.numBits = 32 := by decide
+  have hshl : (Std.UScalar.wrapping_shl_IScalar f 32#i32).val = f.val * 2 ^ 32 % 2 ^ 128 := by
+    simp only [UScalar.val, UScalar.wrapping_shl_IScalar_bv_eq, hs]
+    change (f.bv <<< 32).toNat = _
+    rw [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
+  have hm : f.val * 2 ^ 32 % 2 ^ 128 = f.val % 2 ^ 96 * 2 ^ 32 := by
+    rw [show (2 : Nat) ^ 128 = 2 ^ 96 * 2 ^ 32 by norm_num, Nat.mul_mod_mul_right]
+  rw [UScalar.val_or, hshl, hc, hm, Nat.lor_comm, ← Nat.shiftLeft_eq, or_shl_add _ _ _ hw]
+  omega
+
+/-- The theorem-hash fold over a slice's words. -/
+theorem hash_fold : ∀ (l : List U32) (acc : U128),
+    ∃ acc' : U128, l.foldlM (fun (state : U128 × Kernel.snapshot.decode.decode_decl_entry.closure) item =>
+        Kernel.snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnMutPairU128Shared0U32U128.call_mut
+          state.2 (state.1, item)) (acc, ()) = Result.ok (acc', ()) ∧
+      acc'.val = (l.map (·.val)).foldl (fun f w => (f * 2 ^ 32 + w) % 2 ^ 128) acc.val
+  | [], acc => ⟨acc, rfl, rfl⟩
+  | x :: l, acc => by
+    obtain ⟨acc', h, hv⟩ := hash_fold l
+      (Std.UScalar.wrapping_shl_IScalar acc 32#i32 ||| UScalar.cast .U128 x)
+    refine ⟨acc', ?_, ?_⟩
+    · have hstep : Kernel.snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnMutPairU128Shared0U32U128.call_mut
+          () (acc, x) = Result.ok (Std.UScalar.wrapping_shl_IScalar acc 32#i32 ||| UScalar.cast .U128 x, ()) := by
+        unfold Kernel.snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnMutPairU128Shared0U32U128.call_mut
+        simp only [lift, Std.bind_ok, uncurry_apply_pair]
+      rw [List.foldlM_cons, hstep, bind_tc_ok]
+      exact h
+    · rw [hv, hash_step_val]; rfl
+
+theorem mapM_none_of_mem {α β : Type} (f : α → Option β) {x : α} (hf : f x = none) :
+    ∀ l : List α, x ∈ l → l.mapM f = none
+  | [], h => by cases h
+  | y :: l, h => by
+    rw [List.mapM_cons]
+    rcases List.mem_cons.mp h with rfl | h
+    · rw [hf]; rfl
+    · cases f y with
+      | none => rfl
+      | some z => simp [mapM_none_of_mem f hf l h]
+
 /-- A decoded identity suffix as the kernel identity it denotes. -/
 def identityK? : Option (SessionTheory.IdentityView Nat) → Option (Option Kernel.env.Identity)
   | none => some none
@@ -687,7 +740,37 @@ theorem identity_matches (w64 : System.Platform.numBits = 64) {all : Slice U8} {
       alloc.sync.Arc.new]
     apply Matches.bind (index_lit_matches identity 1#usize 1 rfl); intro a _ _ h; subst h
     exact Matches.pure (by simp (config := {decide := true}) [identityK?, identityK, u32_val_some])
-  · sorry
+  · -- theorem hash
+    simp only [uscalar_mk_val, show (5#32 : BitVec 32).toNat = 5 from rfl,
+      core.slice.index.Slice.index, core.slice.index.SliceIndexRangeUsizeSlice.index]
+    have h1 : (1#usize : Usize).val = 1 := rfl
+    have h5 : (5#usize : Usize).val = 5 := rfl
+    have hlen' : identity.length = identity.val.length := rfl
+    by_cases hl : 5 ≤ identity.val.length
+    · rw [if_pos (by simp only [UScalar.le_equiv, h1, h5, hlen']; omega)]
+      simp only [Std.bind_ok, core.slice.Slice.iter,
+        core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold, List.drop_zero,
+        Slice.from_val, h1, h5]
+      obtain ⟨acc, hacc, hval⟩ := hash_fold (identity.val.slice 1 5) 0#u128
+      rw [hacc]
+      simp only [Std.bind_ok, lift, alloc.sync.Arc.new, uncurry_apply_pair]
+      rw [mapM_some_map _ (fun k => (identity.val[k + 1]!).val) _ (fun k hk => by
+        rw [List.mem_range] at hk
+        rw [idx_map_eq, dif_pos (by omega)]
+        simp [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem (show k + 1 < identity.val.length by omega)])]
+      apply Matches.pure
+      simp only [identityK?, identityK]
+      have hf : (List.map (fun k => (identity.val[k + 1]!).val) (List.range 4)).foldl
+          (fun f w => (f * 2 ^ 32 + w) % 2 ^ 128) 0 = acc.val := by
+        have hs : identity.val.slice 1 5 = (List.range 4).map (fun k => identity.val[1 + k]!) :=
+          slice_range identity.val 1 4 (by omega)
+        rw [hval, hs, List.map_map]
+        congr 1
+      rw [hf, u128_val_some]
+      rfl
+    · rw [if_neg (by simp only [UScalar.le_equiv, h1, h5, hlen']; omega), Std.bind_fail,
+        mapM_none_of_mem _ (x := 3) (by rw [idx_map_eq, dif_neg (by omega)]) _ (by simp)]
+      exact Matches.fail
   · simp only [uscalar_mk_val, show (3#32 : BitVec 32).toNat = 3 from rfl, lift, Std.bind_ok,
       alloc.sync.Arc.new]
     apply Matches.bind (index_lit_matches identity 1#usize 1 rfl); intro a1 _ _ h; subst h
