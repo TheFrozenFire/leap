@@ -164,3 +164,7 @@ for name in ("TypesExternal.lean", "FunsExternal.lean"):
     n = len(re.findall(r"(?m)^axiom\b", (g / name).read_text()))
     print(f"external_axioms {name} {n}")
 PY
+
+if [[ "$mode" == whole ]]; then
+  python3 "$refinement/scripts/check_loader_values.py"
+fi
