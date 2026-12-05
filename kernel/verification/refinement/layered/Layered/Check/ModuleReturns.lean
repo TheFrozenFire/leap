@@ -103,4 +103,37 @@ theorem receiver_decodes_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   have provenance : provenanceView tag = a.value.tag := tagAt.symm
   simpa only [bytesAt, provenance] using call.decoded_section
 
+/-- The public writer's digest is the digest of the bytes it returned. -/
+theorem writer_hash_at_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {rust : PublicArtifactOps b}
+    {p : EndPrefix LaterOp} (binding : ArtifactWrapperBinding rust I) (run : ModuleExec I p) (w : Product p) :
+    ∃ bytes : Slice U8,
+      bytes.val.map (fun b => UInt8.ofNat b.val) = w.value.bytes ∧
+      digestAtReturn (rust.blake3Digest bytes) = w.value.digest := by
+  obtain ⟨_, _, _, _, product, _, _, _, _, _, bytes, digest, ⟨call⟩⟩ := writer_binds_at_return run w
+  obtain ⟨_, _, assembly⟩ := call.section_assembly
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, buffers⟩ := assembly
+  obtain ⟨_, _, _, _, _, _, _, _, _, hashed⟩ := buffers
+  have hashEq := Result.ok_injective ((binding.2.2 product.bytes.deref).symm.trans hashed.2)
+  refine ⟨product.bytes.deref, ?_, (congrArg digestAtReturn hashEq).trans digest.symm⟩
+  simpa only [bytesAtReturn, alloc.vec.Vec.deref, Slice.from_val] using bytes.symm
+
+private theorem digest_roundtrip (digest : Digest) : digestAtReturn (abiDigest digest) = digest := by
+  apply Vector.mk_eq.mpr
+  apply _root_.Array.ext'
+  simp only [abiDigest, Aeneas.Std.Array.from_val, List.map_map]
+  conv_rhs => rw [← List.map_id digest.toArray.toList]
+  exact List.map_congr_left (fun byte _ => show UInt8.ofNat byte.toNat = byte from UInt8.ofNat_toNat)
+
+/-- A successful public acquisition compared the expected digest with the
+digest of the original argument bytes. -/
+theorem receiver_hash_at_return {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {rust : PublicArtifactOps b}
+    {p : EndPrefix LaterOp} (binding : ArtifactWrapperBinding rust I) (run : ModuleExec I p) (a : Acq p) :
+    ∃ (fits : a.value.bytes.length ≤ Usize.max),
+      digestAtReturn (rust.blake3Digest (abiBytes a.value.bytes fits)) = a.value.expected := by
+  obtain ⟨_, _, _, fits, _, _, _, _, _, ⟨call⟩⟩ := reader_binds_at_return run a
+  have hashEq := Result.ok_injective ((binding.2.2 (abiBytes a.value.bytes fits)).symm.trans call.hash)
+  exact ⟨fits, (congrArg digestAtReturn hashEq).trans (digest_roundtrip _)⟩
+
 end Layered.Check.ModuleCodec

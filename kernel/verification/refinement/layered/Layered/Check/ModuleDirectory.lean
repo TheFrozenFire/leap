@@ -298,18 +298,17 @@ def DirectoryKeysFresh (reserved : ReservedKeys) (keys : List U32) : Prop :=
 /-- Directory decoding reserves keys and interns names while retaining the
 effective declaration map and its saved masks. -/
 def DirectoryRowFrame (before after : parse.Input) (keys : List U32) : Prop :=
-  after.env.decls = before.env.decls ∧
-  after.views.partial_definitions = before.views.partial_definitions ∧
+  DeclarationFrame before after ∧
   ∀ key ∈ keys, Leap.EndStatement.lookupDeclInMap before.env.decls key = ok none
 
 private theorem DirectoryRowFrame.append {before middle after : parse.Input} {left right : List U32}
     (first : DirectoryRowFrame before middle left) (rest : DirectoryRowFrame middle after right) :
     DirectoryRowFrame before after (left ++ right) := by
-  refine ⟨rest.1.trans first.1, rest.2.1.trans first.2.1, ?_⟩
+  refine ⟨first.1.trans rest.1, ?_⟩
   intro key found
   rcases List.mem_append.mp found with inLeft | inRight
-  · exact first.2.2 key inLeft
-  · simpa only [first.1] using rest.2.2 key inRight
+  · exact first.2 key inLeft
+  · simpa only [first.1.1.1] using rest.2 key inRight
 
 private theorem directory_key_absent {input : env.Environment} {key : U32}
     {map : storage.Map U32 (alloc.sync.Arc env.Decl)}
@@ -547,17 +546,17 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
             refine DirectoryRowFrame.append (left := [head.key]) ?_ frame
             first
             | have kept := str_name_decl_frame generatedNameAt
-              refine ⟨kept, rfl, ?_⟩
-              simpa only [List.mem_singleton, forall_eq, head, pushedValue, kept] using vacant
+              refine ⟨⟨kept, rfl⟩, ?_⟩
+              simpa only [List.mem_singleton, forall_eq, head, pushedValue, kept.1] using vacant
             | have named := replay_name_frame replayNameAt
-              refine ⟨named.1, named.2, ?_⟩
-              simpa only [List.mem_singleton, forall_eq, head, pushedValue, named.1] using vacant
+              refine ⟨named, ?_⟩
+              simpa only [List.mem_singleton, forall_eq, head, pushedValue, named.1.1] using vacant
     · rename_i done
       cases Result.ok_injective call
       have count : remaining = 0 := by
         have bound : size.val ≤ index.val := Nat.le_of_not_gt done
         omega
-      refine ⟨[], [], count.symm, ?_, ?_, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl, ⟨⟨by simp, by simp⟩, by simp, fun _ old => old⟩, by simp, rfl, by simp [DirectoryRowFrame]⟩
+      refine ⟨[], [], count.symm, ?_, ?_, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl, ⟨⟨by simp, by simp⟩, by simp, fun _ old => old⟩, by simp, rfl, by simp [DirectoryRowFrame, DeclarationFrame, DeclsKept]⟩
       · rw [count]; rfl
       · rw [count]; rfl
 
@@ -784,7 +783,7 @@ private theorem directory_blocks_read (imported : Slice parse.artifact.Installed
       have empty : remaining = 0 := by
         have bound : count.val ≤ block.val := Nat.le_of_not_gt done
         omega
-      refine ⟨[], ?_, ?_, by simp [DirectoryMembersAligned], by simp [DirectoryColumns], by simp [DirectoryKeysFresh], by simp, rfl, by simp [DirectoryRowFrame]⟩
+      refine ⟨[], ?_, ?_, by simp [DirectoryMembersAligned], by simp [DirectoryColumns], by simp [DirectoryKeysFresh], by simp, rfl, by simp [DirectoryRowFrame, DeclarationFrame, DeclsKept]⟩
       · rw [empty]; rfl
       · rw [empty]; rfl
 

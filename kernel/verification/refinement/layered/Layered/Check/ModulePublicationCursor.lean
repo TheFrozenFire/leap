@@ -1,4 +1,5 @@
 import Layered.Check.ModuleDirectory
+import Layered.Check.QuotientPrimitiveFrame
 
 /-! # The cursor across artifact block publication -/
 
@@ -27,25 +28,139 @@ local macro "reject_publication " h:ident : tactic => `(tactic|
     | simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
     | split at $h:ident))
 
+private theorem register_keeps_mask {views after : parse.views.ModuleViews}
+    {key display : U32} {environment : env.Environment}
+    (call : views.register key display environment = ok after) :
+    after.partial_definitions = views.partial_definitions := by
+  unfold parse.views.ModuleViews.register at call
+  unwind call
+  all_goals cases Result.ok_injective call; rfl
+
+theorem register_artifact_keeps_mask {before after : parse.Input} {key display : U32}
+    (call : parse.views.Input.register_artifact_declaration before key display = ok after) :
+    after.views.partial_definitions = before.views.partial_definitions := by
+  unfold parse.views.Input.register_artifact_declaration at call
+  obtain ⟨_, registered, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact register_keeps_mask registered
+
+private theorem replayed_quotient_publication_frame {input after : parse.Input} {row : env.Decl} {display : U32}
+    (call : quotient.check_replayed input row display = ok (.Ok (), after)) :
+    Layered.Check.DeclsKept input.env after.env ∧ after.views.partial_definitions = input.views.partial_definitions := by
+  unfold quotient.check_replayed at call
+  cases kind : row.kind <;> simp only [kind] at call
+  all_goals try (simp at call)
+  case Quot k =>
+    simp only [lift, bind_ok] at call
+    iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨primitive, _, call⟩ := bind_eq_ok call
+    cases primitive with
+    | Err _ =>
+      dsimp only at call
+      cases Result.ok_injective call
+    | Ok _ =>
+      dsimp only at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        obtain ⟨family, _, call⟩ := bind_eq_ok call
+        cases family with
+        | Err _ =>
+          dsimp only at call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+        | Ok _ =>
+          dsimp only at call
+          iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨named, namesAt, call⟩ := bind_eq_ok call
+          cases named with
+          | inr stopped =>
+            rcases stopped with ⟨status, endInput⟩
+            have bad : ∃ e, status = .Err e := by
+              split at namesAt
+              · iterate 2 obtain ⟨_, _, namesAt⟩ := bind_eq_ok namesAt
+                obtain ⟨member, _, namesAt⟩ := bind_eq_ok namesAt
+                cases member with
+                | Ok _ => exact nomatch Result.ok_injective namesAt
+                | Err _ =>
+                  dsimp only at namesAt
+                  obtain ⟨_, _, namesAt⟩ := bind_eq_ok namesAt
+                  cases Sum.inr.inj (Result.ok_injective namesAt)
+                  exact ⟨_, rfl⟩
+              · exact nomatch Result.ok_injective namesAt
+            obtain ⟨_, rfl⟩ := bad
+            cases Result.ok_injective call
+          | inl named =>
+            rcases named with ⟨environment, mk⟩
+            have kept : Layered.Check.DeclsKept input.env environment := by
+              split at namesAt
+              · obtain ⟨⟨_, namedEnv⟩, nameAt, namesAt⟩ := bind_eq_ok namesAt
+                obtain ⟨_, _, namesAt⟩ := bind_eq_ok namesAt
+                obtain ⟨member, _, namesAt⟩ := bind_eq_ok namesAt
+                cases member with
+                | Ok _ =>
+                  cases Sum.inl.inj (Result.ok_injective namesAt)
+                  exact Layered.Check.name_kept nameAt
+                | Err _ =>
+                  dsimp only at namesAt
+                  obtain ⟨_, _, namesAt⟩ := bind_eq_ok namesAt
+                  exact nomatch Result.ok_injective namesAt
+              · cases Sum.inl.inj (Result.ok_injective namesAt)
+                exact Layered.Check.DeclsKept.refl _
+            obtain ⟨_, _, call⟩ := bind_eq_ok call
+            obtain ⟨eq, eqAt, call⟩ := bind_eq_ok call
+            cases eq with
+            | inr stopped =>
+              rcases stopped with ⟨status, endInput⟩
+              have bad : ∃ e, status = .Err e := by
+                split at eqAt
+                · obtain ⟨_, _, eqAt⟩ := bind_eq_ok eqAt
+                  obtain ⟨provided, _, eqAt⟩ := bind_eq_ok eqAt
+                  cases provided with
+                  | Ok _ => exact nomatch Result.ok_injective eqAt
+                  | Err _ =>
+                    dsimp only at eqAt
+                    obtain ⟨_, _, eqAt⟩ := bind_eq_ok eqAt
+                    cases Sum.inr.inj (Result.ok_injective eqAt)
+                    exact ⟨_, rfl⟩
+                · exact nomatch Result.ok_injective eqAt
+              obtain ⟨_, rfl⟩ := bad
+              cases Result.ok_injective call
+            | inl eq =>
+              obtain ⟨⟨verified, checked⟩, primitiveAt, call⟩ := bind_eq_ok call
+              have checkedFrame := Layered.Check.quotient_primitive_frame primitiveAt
+              cases verified with
+              | Err _ => cases Result.ok_injective call
+              | Ok _ =>
+                unwind call
+                all_goals cases Result.ok_injective call
+                all_goals rw [checkedFrame]
+                all_goals exact ⟨kept, rfl⟩
+
 private theorem partial_registration_outputs {block : BlockReader} {number : U32}
     {reader : Reader} {group partialGroup : Group} {size start index : Usize} :
     ∀ iter input result tail,
       block.read_block_loop0_loop0 iter number input reader group size start index partialGroup =
-        ok (result, tail) → tail = reader ∧ result.env = input.env := by
+        ok (result, tail) → tail = reader ∧ result.env = input.env ∧
+        result.views.partial_definitions = input.views.partial_definitions := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop0
   intro loop ih iter input result tail call
   dsimp only at call
   obtain ⟨⟨entry, remaining⟩, _, call⟩ := bind_eq_ok call
   cases entry with
-  | none => cases Result.ok_injective call; exact ⟨rfl, rfl⟩
+  | none => cases Result.ok_injective call; exact ⟨rfl, rfl, rfl⟩
   | some member =>
     open_publication call
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨next, registered, call⟩ := bind_eq_ok call
-    obtain ⟨sameReader, envEq⟩ := ih _ _ _ _ call
+    obtain ⟨sameReader, envEq, maskEq⟩ := ih _ _ _ _ call
+    have maskKept := register_artifact_keeps_mask registered
     unfold parse.views.Input.register_artifact_declaration at registered
     obtain ⟨_, _, registered⟩ := bind_eq_ok registered
-    exact ⟨sameReader, envEq.trans (congrArg parse.Input.env (Result.ok_injective registered)).symm⟩
+    exact ⟨sameReader, envEq.trans (congrArg parse.Input.env (Result.ok_injective registered)).symm,
+      maskEq.trans maskKept⟩
 
 private abbrev InsertReturn :=
   (parse.Input × Reader) ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × Reader)
@@ -158,10 +273,14 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
       (mask : parse.views.Input.has_partial_axioms input = ok true)
       (operands : List.Forall₂ RecheckedDefinition declarations.val defs.val)
       (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
-      (post : output.env = checked.env) : BlockPublication input output group declarations reader tail start
+      (post : output.env = checked.env)
+      (saved : output.views.partial_definitions = checked.views.partial_definitions) :
+      BlockPublication input output group declarations reader tail start
   | inserted {directory : Directory} {checked : parse.Input} {count : Usize}
       {reversed : alloc.vec.Vec env.Decl}
       (order : reversed.val = declarations.val.reverse)
+      (kept : Layered.Check.DeclsKept input.env checked.env)
+      (saved : checked.views.partial_definitions = input.views.partial_definitions)
       (publish : parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory reversed
         { checked with count } reader start 0#usize = ok (.inl (output, tail))) :
       BlockPublication input output group declarations reader tail start
@@ -207,13 +326,13 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
           obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
           obtain ⟨⟨_, _⟩, lease, partialAt⟩ := bind_eq_ok partialAt
           cases Result.ok_injective partialAt
-          obtain ⟨sameReader, envEq⟩ := partial_registration_outputs _ _ _ _ lease
+          obtain ⟨sameReader, envEq, maskEq⟩ := partial_registration_outputs _ _ _ _ lease
           have selectedGroup : group = .Partial := by
             simp only [selected] at groupAt
             cases group <;>
               simp [parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq,
                 parse.artifact.decls.Group.read_discriminant] at groupAt ⊢
-          exact ⟨sameReader, .rechecked selectedGroup (enabled ▸ mask) operands checked envEq⟩
+          exact ⟨sameReader, .rechecked selectedGroup (enabled ▸ mask) operands checked envEq maskEq⟩
       · cases Result.ok_injective partialAt
     · cases Result.ok_injective partialAt
   | inl proceed =>
@@ -258,6 +377,27 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
           · cases Result.ok_injective quotientAt
         | inl pair =>
           rcases pair with ⟨directory, checked⟩
+          have checkedFrame : Layered.Check.DeclsKept input.env checked.env ∧
+              checked.views.partial_definitions = input.views.partial_definitions := by
+            split at quotientAt
+            · iterate 2 obtain ⟨_, _, quotientAt⟩ := bind_eq_ok quotientAt
+              obtain ⟨selected, selectedAt, quotientAt⟩ := bind_eq_ok quotientAt
+              have chosen : selected = .inl (directory, checked) := by
+                cases selected <;> exact Result.ok_injective quotientAt
+              subst selected
+              split at selectedAt
+              · obtain ⟨_, _, selectedAt⟩ := bind_eq_ok selectedAt
+                obtain ⟨⟨status, after⟩, replayed, selectedAt⟩ := bind_eq_ok selectedAt
+                cases status with
+                | Err _ => exact nomatch Result.ok_injective selectedAt
+                | Ok accepted =>
+                  cases accepted
+                  obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective selectedAt))
+                  exact replayed_quotient_publication_frame replayed
+              · obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective selectedAt))
+                exact ⟨Layered.Check.DeclsKept.refl _, rfl⟩
+            · obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective quotientAt))
+              exact ⟨Layered.Check.DeclsKept.refl _, rfl⟩
           open_publication call
           obtain ⟨_, _, call⟩ := bind_eq_ok call
           obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -280,7 +420,7 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
                     declarations.val.reverse := by
                 simp [alloc.vec.Vec.deref_mut, alloc.vec.Vec.val, core.slice.Slice.reverse,
                   Slice.from_val]
-              exact ⟨frame, .inserted reversed registered⟩
+              exact ⟨frame, .inserted reversed checkedFrame.1 checkedFrame.2 registered⟩
             | inr record =>
               exact (rejects output tail (congrArg Sum.inr (Result.ok_injective call))).elim
 

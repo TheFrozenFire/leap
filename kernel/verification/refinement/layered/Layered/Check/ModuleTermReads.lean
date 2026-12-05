@@ -490,7 +490,7 @@ private theorem ReadNameFields.decl_frame {rows imported input tag start appende
     (fields : ReadNameFields rows imported input tag start appended id tail) :
     DeclarationFrame input appended := by
   cases fields with
-  | root => exact ⟨rfl, rfl⟩
+  | root => exact ⟨DeclsKept.refl _, rfl⟩
   | str _ _ _ intern => exact ⟨str_name_decl_frame intern, rfl⟩
   | num _ _ _ intern => exact ⟨num_name_decl_frame intern, rfl⟩
 
@@ -498,14 +498,14 @@ theorem NameRowReads.decl_frame {imported input reader rows names out tail resul
     (run : NameRowReads imported input reader rows names out tail result) :
     DeclarationFrame input out ∧ result.declarations = rows.declarations := by
   induction run with
-  | nil => exact ⟨⟨rfl, rfl⟩, rfl⟩
+  | nil => exact ⟨⟨DeclsKept.refl _, rfl⟩, rfl⟩
   | cons _ fields _ _ ih => exact ⟨fields.decl_frame.trans ih.1, ih.2⟩
 
 theorem LevelRowReads.decl_frame {imported input reader rows levels out tail result}
     (run : LevelRowReads imported input reader rows levels out tail result) :
     DeclarationFrame input out ∧ result.declarations = rows.declarations := by
   induction run with
-  | nil => exact ⟨⟨rfl, rfl⟩, rfl⟩
+  | nil => exact ⟨⟨DeclsKept.refl _, rfl⟩, rfl⟩
   | cons _ _ _ _ _ _ ih => exact ih
 
 theorem TermRowsRead.decl_frame {imports input reader rows needs literals records
@@ -513,7 +513,7 @@ theorem TermRowsRead.decl_frame {imports input reader rows needs literals record
     (run : TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals) :
     DeclarationFrame input out ∧ outRows.declarations = rows.declarations := by
   induction run with
-  | nil => exact ⟨⟨rfl, rfl⟩, rfl⟩
+  | nil => exact ⟨⟨DeclsKept.refl _, rfl⟩, rfl⟩
   | cons _ _ _ _ _ _ ih => exact ih
 
 /-- At the first payload block, every reserved declaration key is absent from
@@ -542,9 +542,8 @@ theorem ReplayBinds.payload_prefix_fresh {opened replayed : parse.Input}
   obtain ⟨termsFrame, termsDecls⟩ := terms.decl_frame
   simp only [empty, List.nil_append] at declared
   rw [termsDecls, declared]
-  refine ⟨⟨termsFrame.1.trans (directoryFrame.1.trans tablesFrame.1),
-    termsFrame.2.trans (directoryFrame.2.1.trans tablesFrame.2), ?_⟩, distinct⟩
+  refine ⟨⟨(tablesFrame.trans directoryFrame.1).trans termsFrame, ?_⟩, distinct⟩
   intro key found
-  simpa only [tablesFrame.1] using directoryFrame.2.2 key found
+  simpa only [tablesFrame.1.1] using directoryFrame.2 key found
 
 end Layered.Check.ModuleCodec
