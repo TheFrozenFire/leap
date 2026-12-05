@@ -205,7 +205,8 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧ NameTablesOK out.env ∧
       ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
       out.env.names = out4.env.names ∧ out.checks = out4.checks ∧
-      (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
+      (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
+      HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
       EnvOK out.t out.env synthetic.Context.LIVE
         (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
           (fun n => if n ∈ omittedNames decls.val recs.val then none else
@@ -658,7 +659,8 @@ theorem inductive_add_export_generate_inner
                       NameTablesOK out.env ∧
                       ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
                       out.env.names = out4.env.names ∧ out.checks = out4.checks ∧
-                      (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
+                      (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
+                      HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
                       EnvOK out.t out.env synthetic.Context.LIVE
                         (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                           (fun n => if n ∈ omittedNames decls.val recs.val then none else

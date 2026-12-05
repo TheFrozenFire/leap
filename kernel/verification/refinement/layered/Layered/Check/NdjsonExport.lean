@@ -25,7 +25,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
     (g₁ : GenContextC) (K₁ : U32 → Prop) (B₁ B₂ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step) :
     Prop :=
     ∀ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
-      (header : inductive.BlockHeader) (recs : alloc.vec.Vec inductive.Rec) (input1 input3 : parse.Input)
+      (header : inductive.BlockHeader) (recs : alloc.vec.Vec inductive.Rec) (input1 recorded input3 : parse.Input)
       (recnames : alloc.vec.Vec U32) (i0 : inductive.Ind),
       inductive.check_block input1 inds ctors header (.Export recs) = Result.ok (.Ok (), out) →
       header.names.val = inds.val.map (·.d.name) → input1 = { input with t := input1.t } →
@@ -38,8 +38,11 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) →
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np) →
-      input3.t = input1.t → input3.checks = input1.checks →
-      (∃ input1' : parse.Input, input1'.t = input1.t ∧ input1'.env = input1.env ∧ input1'.checks = input1.checks ∧
+      parse.Input.record_package_verdicts input1 = Result.ok recorded → recorded.env = input1.env →
+      arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes →
+      arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels →
+      input3.t = recorded.t → input3.checks = recorded.checks →
+      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) →
       ((∀ i ∈ inds.val, i.d.unsafe_ = false) ∧ (∀ c ∈ ctors.val, c.d.unsafe_ = false) ∧
       (∀ r ∈ recs.val, r.d.unsafe_ = false) ∧
@@ -69,7 +72,10 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
             StoreOK inp2.t.u.levels inp2.t.scope → LevelArenaWF inp2.t.u.levels → InstOK inp2.t →
             EnvOK inp2.t inp2.env synthetic.Context.LIVE rows →
             nbe.Known.new inp2.env synthetic.Context.LIVE = Result.ok kn →
-            StoreInvAt inp2.t inp2.env kn inp2.checks →
+            (∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks
+              input3.env) →
+            CachedContextOK inp2 → inp2.context_reset = false →
+            inp2.context_source = (inp2.env.synthetic_installs, inp2.views.current, inp2.views.generation) →
             NameTablesOK inp2.env →
             (∀ rn ∈ recnames.val, rn.val < arenaLen inp2.env.names ∧
               ∀ text, arenaCell inp2.env.names rn.val = some text → text ∉ reservedTexts) →
@@ -78,9 +84,11 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                 (pqs : List (U32 × RawTerm)) (names levels : alloc.vec.Vec U32) (ds : List env.Decl)
                 (ck3 : check.Checker) (G3 : Ghost) (Δ3 : Ctx)
                 (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
-                (ck5 : check.Checker) (G5 : Ghost) (Δ5 : Ctx) (b : Bool) (t7 : term.Terms),
+                (ck5 : check.Checker) (G5 : Ghost) (Δ5 : Ctx) (b : Bool) (t7 : term.Terms)
+                (ctx1 ctx2 ctx3 : synthetic.Context) (cap1 cap2 cap3 tak1 tak2 tak3 : parse.Input)
+                (sel1 sel2 sel3 : nbe.Store),
                 Inv (engineWorld ck1.en) G1 Δ1 ck1.en →
-                WorldExtends (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn) (engineWorld ck1.en) →
+                WorldExtends (staticWorld inp2.t inp2.env inp2.context inp2.context.known) (engineWorld ck1.en) →
                 EnvOK ck1.en.t ck1.en.env ck1.en.context rows →
                 (ck1.en.env = inp2.env ∧ ck3.en.env.name_map = inp2.env.name_map) →
                 Δ1.params = i0.d.params.val → Δ1.unsafe_ = i0.d.unsafe_ → Δ1.partial_ = false →
@@ -107,19 +115,19 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                   i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) →
                 List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
                 ils.val.length = inds.val.length →
-                (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) →
-                WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) →
+                (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = ctx2 ∧ ck3.en.known = ctx2.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) →
+                (ctx2 = ctx1 → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) →
                 LevelArenaWF ck3.en.t.u.levels →
                 ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes →
                 ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels →
                 Δ3.params = i0.d.params.val → Δ3.unsafe_ = i0.d.unsafe_ → Δ3.partial_ = false →
                 List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
-                  ck0.en.context = synthetic.Context.LIVE ∧
+                  ck0.en.context = ctx2 ∧
                   CtorCert (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                     (engineWorld ck3.en) G3.locals Δ3 ck0 ck3 x inds.slice
                     (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul .Positive sh) ctors.val shapes.val →
                 Inv (engineWorld ck5.en) G5 Δ5 ck5.en →
-                WorldExtends (engineWorld ck3.en) (engineWorld ck5.en) →
+                (ctx3 = ctx2 → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) →
                 LevelArenaWF ck5.en.t.u.levels →
                 ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes →
                 ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels →
@@ -134,23 +142,28 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                 (∃ (t0 : term.Terms) (ck0 : check.Checker) (input1' : parse.Input) (ck2 : check.Checker)
                     (input2' : parse.Input) (ck4 : check.Checker),
                   term.Terms.param_levels inp2.t (alloc.vec.Vec.deref i0.d.params) = Result.ok (levels, t0) ∧
-                  check.Checker.with_safety t0 inp2.env synthetic.Context.LIVE inp2.checks i0.d.params i0.d.unsafe_ =
-                    Result.ok ck0 ∧
+                  parse.views.Input.context { inp2 with t := t0 } = Result.ok (ctx1, cap1) ∧
+                  parse.Input.package_store cap1 ctx1 = Result.ok (sel1, tak1) ∧
+                  check.Checker.with_safety tak1.t tak1.env ctx1 sel1 i0.d.params i0.d.unsafe_ = Result.ok ck0 ∧
                   inductive.check_formers_and_domains ck0 inds.slice ctors.slice i0.params (alloc.vec.Vec.new U32) =
                     Result.ok (.Ok (res, ils), ck1, params) ∧
-                  inductive.has_recursive_ctor ck1.en.t inp2.env ctors.slice
+                  inductive.has_recursive_ctor ck1.en.t tak1.env ctors.slice
                     (alloc.vec.Vec.deref names) = Result.ok recursive ∧
-                  inductive.declare_checked_inductives { inp2 with t := ck1.en.t, checks := ck1.en.s } inds.slice
+                  inductive.declare_checked_inductives { tak1 with t := ck1.en.t, checks := ck1.en.s } inds.slice
                     ctors.slice (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) =
                     Result.ok (.Ok (), input1') ∧
-                  check.Checker.continuing input1'.t input1'.env synthetic.Context.LIVE input1'.checks i0.d.params
+                  parse.views.Input.context input1' = Result.ok (ctx2, cap2) ∧
+                  parse.Input.package_store cap2 ctx2 = Result.ok (sel2, tak2) ∧
+                  check.Checker.continuing tak2.t tak2.env ctx2 sel2 i0.d.params
                     i0.d.unsafe_ ck1.en.locals ck1.en.local_binders = Result.ok ck2 ∧
                   inductive.check_ctors ck2 ctors.slice inds.slice (alloc.vec.Vec.deref params)
                     (alloc.vec.Vec.deref levels) res (alloc.vec.Vec.deref names) .Positive =
                     Result.ok (.Ok (reflexive, shapes), ck3) ∧
-                  inductive.declare_constructors { input1' with t := ck3.en.t, checks := ck3.en.s } ctors.slice
+                  inductive.declare_constructors { tak2 with t := ck3.en.t, checks := ck3.en.s } ctors.slice
                     i0.params = Result.ok (.Ok (), input2') ∧
-                  check.Checker.continuing input2'.t input2'.env synthetic.Context.LIVE input2'.checks i0.d.params
+                  parse.views.Input.context input2' = Result.ok (ctx3, cap3) ∧
+                  parse.Input.package_store cap3 ctx3 = Result.ok (sel3, tak3) ∧
+                  check.Checker.continuing tak3.t tak3.env ctx3 sel3 i0.d.params
                     i0.d.unsafe_ ck3.en.locals ck3.en.local_binders = Result.ok ck4 ∧
                   inductive.eliminates_only_into_prop ck4 inds.slice ctors.slice (alloc.vec.Vec.deref params) res =
                     Result.ok (.Ok b, ck5)) →
@@ -159,12 +172,16 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                     (kLike : Bool) (elim : U32) (selfRec : inductive.Recursors)
                     (Pv Mv Miv : List (U32 × RawTerm))
                     (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
-                    (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))),
+                    (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)))
+                    (ctx4 : synthetic.Context) (cap4 tak4 : parse.Input) (sel4 : nbe.Store),
                     Inv (engineWorld ck7.en) G7 Δ7 ck7.en →
                     WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) →
                     ck7.en.t = t7 →
                     (∃ e7, ck7.en.env = e7 ∧
-                      check.Checker.with_safety t7 e7 synthetic.Context.LIVE ck5.en.s recps i0.d.unsafe_ = Result.ok ck7 ∧
+                      parse.views.Input.context { tak3 with t := t7, env := e7, checks := ck5.en.s } =
+                        Result.ok (ctx4, cap4) ∧
+                      parse.Input.package_store cap4 ctx4 = Result.ok (sel4, tak4) ∧
+                      check.Checker.with_safety tak4.t tak4.env ctx4 sel4 recps i0.d.unsafe_ = Result.ok ck7 ∧
                       (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
                       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) =
                         Result.ok (n, e7) ∧ term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7))) →
@@ -192,7 +209,8 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                       NameTablesOK out.env →
                       ArenaExtends out4.t.scope.nodes out.t.scope.nodes → ArenaExtends out4.t.u.levels out.t.u.levels →
                       out.env.names = out4.env.names → out.checks = out4.checks →
-                      (∀ W', StoreInv W' Ghost.init out.checks out.env) →
+                      (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) →
+                      HolderOK out.t out.env out.checks.verdict_known out.checks.native →
                       EnvOK out.t out.env synthetic.Context.LIVE
                         (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                           (fun n => if n ∈ omittedNames decls.val recs.val then none else
@@ -458,7 +476,8 @@ theorem inductive_add_export_step
     (hAdmit : ExportIndAdmit input out rows kn knOut g₀ L₀ I g₁ K₁ B₁ B₂) :
     (∃ rowsOut, EnvOK out.t out.env synthetic.Context.LIVE rowsOut) ∧
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧ NameTablesOK out.env ∧
-      (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧ DepClosed out ∧
+      (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
+      HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧ DepClosed out ∧
       (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) ∧
       ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       InputOuterEq out input ∧

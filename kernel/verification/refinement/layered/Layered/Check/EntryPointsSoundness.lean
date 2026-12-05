@@ -257,7 +257,8 @@ theorem inductive_declare_entry_sound
                        ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
                        (inp1.checks = out4.checks ∧
                          nbe.Known.new inp1.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE) ∧
-                       (∀ W', StoreInv W' Ghost.init inp1.checks inp1.env) ∧
+                       (∀ W', NativeOK W' ⟨inp1.checks, inp1.env⟩ → StoreInv W' Ghost.init inp1.checks inp1.env) ∧
+                       HolderOK inp1.t inp1.env inp1.checks.verdict_known inp1.checks.native ∧
                        EnvOK inp1.t inp1.env synthetic.Context.LIVE rowsFinal ∧
                        (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
                          ∃ d, rowsFinal n = some d ∧
@@ -2115,7 +2116,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         EnvOK inp.t inp.env inp.context rows →
         let L₀ := T₀.toLogicalWorld inp hE₀
         ∀ (inp1 : parse.Input) (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
-          (header : inductive.BlockHeader) (input1 input3 : parse.Input)
+          (header : inductive.BlockHeader) (input1 recorded input3 : parse.Input)
           (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (i0 : inductive.Ind),
           inductive.add_typed inp block = Result.ok (.Ok (), inp1) →
           inductive.check_block input1 inds ctors header .Generated = Result.ok (.Ok (), inp1) →
@@ -2127,14 +2128,17 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
           input1 = { inp with t := input1.t } →
           ArenaExtends inp.t.scope.nodes input1.t.scope.nodes →
           ArenaExtends inp.t.u.levels input1.t.u.levels →
+          parse.Input.record_package_verdicts input1 = Result.ok recorded → recorded.env = input1.env →
+          arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes →
+          arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels →
           (inds.val[0]? = some i0 ∧ (blockNames inds.val ctors.val ([])).Nodup ∧
             (∀ n ∈ blockNames inds.val ctors.val ([]), env.Environment.taken input1.env n = Result.ok false) ∧
             (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = Result.ok false ∧
               rn ∉ header.names.val ∧ ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
-            EnvOK input1.t input3.env synthetic.Context.LIVE rows ∧
+            EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
             nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok knLive0) →
-          input3.t = input1.t → input3.checks = input1.checks →
-          (∃ input1' : parse.Input, input1'.t = input1.t ∧ input1'.env = input1.env ∧ input1'.checks = input1.checks ∧
+          input3.t = recorded.t → input3.checks = recorded.checks →
+          (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
             inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) →
           (∃ (nst : inductive.Nested) (inp1' inp2_0 : parse.Input),
             inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
@@ -2155,13 +2159,17 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
             (inp2.env = input3.env ∧ ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧
               ArenaExtends inp.t.u.levels inp2.t.u.levels) →
             StoreOK inp2.t.u.levels inp2.t.scope → LevelArenaWF inp2.t.u.levels → InstOK inp2.t →
+            CachedContextOK inp2 → inp2.context_reset = false →
+            inp2.context_source = (inp2.env.synthetic_installs, inp2.views.current, inp2.views.generation) →
             ∀ (ck1 : check.Checker) (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (params : alloc.vec.Vec U32)
               (pqs : List (U32 × RawTerm)) (names levels : alloc.vec.Vec U32) (ds : List env.Decl)
               (ck3 : check.Checker) (G3 : Ghost) (Δ3 : Ctx)
               (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
-              (ck5 : check.Checker) (G5 : Ghost) (Δ5 : Ctx) (b : Bool) (t7 : term.Terms),
+              (ck5 : check.Checker) (G5 : Ghost) (Δ5 : Ctx) (b : Bool) (t7 : term.Terms)
+              (ctx1 ctx2 ctx3 : synthetic.Context) (cap1 cap2 cap3 tak1 tak2 tak3 : parse.Input)
+              (sel1 sel2 sel3 : nbe.Store),
               Inv (engineWorld ck1.en) G1 Δ1 ck1.en →
-              WorldExtends (staticWorld inp2.t inp2.env synthetic.Context.LIVE knLive0) (engineWorld ck1.en) →
+              WorldExtends (staticWorld inp2.t inp2.env inp2.context inp2.context.known) (engineWorld ck1.en) →
               EnvOK ck1.en.t ck1.en.env ck1.en.context rows →
               (ck1.en.env = inp2.env ∧ ck3.en.env.name_map = inp2.env.name_map) →
               LvlEval (arenaCell ck1.en.t.u.levels) res ul →
@@ -2170,33 +2178,38 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
               params.val.length = i0.params.val →
               List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
               ils.val.length = inds.val.length →
-              (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) →
-              WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) →
+              (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = ctx2 ∧ ck3.en.known = ctx2.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) →
+              (ctx2 = ctx1 → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) →
               Inv (engineWorld ck5.en) G5 Δ5 ck5.en →
-              WorldExtends (engineWorld ck3.en) (engineWorld ck5.en) →
+              (ctx3 = ctx2 → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) →
               t7.scope = ck5.en.t.scope → t7.instance_params = ck5.en.t.instance_params →
               ArenaExtends ck5.en.t.u.levels t7.u.levels →
               names.val = inds.val.map (·.d.name) →
               (∃ (t0 : term.Terms) (ck0 : check.Checker) (input1' : parse.Input) (ck2 : check.Checker)
                   (input2' : parse.Input) (ck4 : check.Checker),
                 term.Terms.param_levels inp2.t (alloc.vec.Vec.deref i0.d.params) = Result.ok (levels, t0) ∧
-                check.Checker.with_safety t0 inp2.env synthetic.Context.LIVE inp2.checks i0.d.params i0.d.unsafe_ =
-                  Result.ok ck0 ∧
+                parse.views.Input.context { inp2 with t := t0 } = Result.ok (ctx1, cap1) ∧
+                parse.Input.package_store cap1 ctx1 = Result.ok (sel1, tak1) ∧
+                check.Checker.with_safety tak1.t tak1.env ctx1 sel1 i0.d.params i0.d.unsafe_ = Result.ok ck0 ∧
                 inductive.check_formers_and_domains ck0 inds.slice ctors.slice i0.params (alloc.vec.Vec.new U32) =
                   Result.ok (.Ok (res, ils), ck1, params) ∧
-                inductive.has_recursive_ctor ck1.en.t inp2.env ctors.slice
+                inductive.has_recursive_ctor ck1.en.t tak1.env ctors.slice
                   (alloc.vec.Vec.deref names) = Result.ok recursive ∧
-                inductive.declare_checked_inductives { inp2 with t := ck1.en.t, checks := ck1.en.s } inds.slice
+                inductive.declare_checked_inductives { tak1 with t := ck1.en.t, checks := ck1.en.s } inds.slice
                   ctors.slice (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) =
                   Result.ok (.Ok (), input1') ∧
-                check.Checker.continuing input1'.t input1'.env synthetic.Context.LIVE input1'.checks i0.d.params
+                parse.views.Input.context input1' = Result.ok (ctx2, cap2) ∧
+                parse.Input.package_store cap2 ctx2 = Result.ok (sel2, tak2) ∧
+                check.Checker.continuing tak2.t tak2.env ctx2 sel2 i0.d.params
                   i0.d.unsafe_ ck1.en.locals ck1.en.local_binders = Result.ok ck2 ∧
                 inductive.check_ctors ck2 ctors.slice inds.slice (alloc.vec.Vec.deref params)
                   (alloc.vec.Vec.deref levels) res (alloc.vec.Vec.deref names) .Positive =
                   Result.ok (.Ok (reflexive, shapes), ck3) ∧
-                inductive.declare_constructors { input1' with t := ck3.en.t, checks := ck3.en.s } ctors.slice
+                inductive.declare_constructors { tak2 with t := ck3.en.t, checks := ck3.en.s } ctors.slice
                   i0.params = Result.ok (.Ok (), input2') ∧
-                check.Checker.continuing input2'.t input2'.env synthetic.Context.LIVE input2'.checks i0.d.params
+                parse.views.Input.context input2' = Result.ok (ctx3, cap3) ∧
+                parse.Input.package_store cap3 ctx3 = Result.ok (sel3, tak3) ∧
+                check.Checker.continuing tak3.t tak3.env ctx3 sel3 i0.d.params
                   i0.d.unsafe_ ck3.en.locals ck3.en.local_binders = Result.ok ck4 ∧
                 inductive.eliminates_only_into_prop ck4 inds.slice ctors.slice (alloc.vec.Vec.deref params) res =
                   Result.ok (.Ok b, ck5)) →
@@ -2205,12 +2218,14 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                 (Pv Mv Miv : List (U32 × RawTerm))
                 (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
                 (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)))
-                (dsMeta : List env.Decl),
+                (dsMeta : List env.Decl) (ctx4 : synthetic.Context) (cap4 tak4 : parse.Input) (sel4 : nbe.Store),
                 Inv (engineWorld ck7.en) G7 Δ7 ck7.en →
                 WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) →
                 ck7.en.t = t7 →
                 (∃ e7, ck7.en.env = e7 ∧
-                  check.Checker.with_safety t7 e7 synthetic.Context.LIVE ck5.en.s recps i0.d.unsafe_ = Result.ok ck7 ∧
+                  parse.views.Input.context { tak3 with t := t7, env := e7, checks := ck5.en.s } = Result.ok (ctx4, cap4) ∧
+                  parse.Input.package_store cap4 ctx4 = Result.ok (sel4, tak4) ∧
+                  check.Checker.with_safety tak4.t tak4.env ctx4 sel4 recps i0.d.unsafe_ = Result.ok ck7 ∧
                   (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
                   (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) =
                     Result.ok (n, e7) ∧ term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7))) →
