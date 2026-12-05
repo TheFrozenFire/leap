@@ -34,8 +34,13 @@ inductive ModuleItem (H : Type) where
   | submitted (q : RecordView H)
   | replay (b : ReplayBlock H)
 
+/-- A module cut: a fresh input, a base loaded from a file or thawed from a frozen input (each
+carrying its rows: the acquired directory's in record order, or the producer's), and items pushed
+above it. -/
 inductive ModuleCut (H : Type) where
   | fresh (epoch : Nat)
+  | fileBase (epoch acquisition : Nat) (rows : List (PlacedRow H))
+  | thawBase (epoch thaw freeze incarnation : Nat) (rows : List (PlacedRow H))
   | push (pred : ModuleCut H) (item : ModuleItem H)
 
 variable {H : Type}
@@ -91,6 +96,8 @@ noncomputable def ModuleItem.rows (index : H → Nat) : ModuleItem H → List (P
 
 noncomputable def ModuleCut.rows (index : H → Nat) : ModuleCut H → List (PlacedRow H)
   | .fresh _ => []
+  | .fileBase _ _ rs => rs
+  | .thawBase _ _ _ _ rs => rs
   | .push h x => h.rows index ++ x.rows index
 
 noncomputable def ModuleCut.safeOccs (index : H → Nat) (h : ModuleCut H) : List Placement :=
@@ -98,6 +105,9 @@ noncomputable def ModuleCut.safeOccs (index : H → Nat) (h : ModuleCut H) : Lis
 
 inductive Sub : ModuleCut H → ModuleCut H → Prop where
   | fresh (e : Nat) : Sub (.fresh e) (.fresh e)
+  | fileBase (e a : Nat) (rs : List (PlacedRow H)) : Sub (.fileBase e a rs) (.fileBase e a rs)
+  | thawBase (e t f i : Nat) (rs : List (PlacedRow H)) :
+      Sub (.thawBase e t f i rs) (.thawBase e t f i rs)
   | skip {s t : ModuleCut H} (x : ModuleItem H) : Sub s t → Sub s (t.push x)
   | keep {s t : ModuleCut H} (x : ModuleItem H) : Sub s t → Sub (s.push x) (t.push x)
 
@@ -106,6 +116,8 @@ theorem Sub.rows_subset {s t : ModuleCut H} (h : Sub s t) (index : H → Nat) :
   intro r hr
   induction h with
   | fresh _ => exact hr
+  | fileBase _ _ _ => exact hr
+  | thawBase _ _ _ _ _ => exact hr
   | skip _ _ ih => exact List.mem_append_left _ (ih hr)
   | keep _ _ ih =>
     rcases List.mem_append.mp hr with hr | hr
