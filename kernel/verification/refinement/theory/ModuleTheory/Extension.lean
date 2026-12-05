@@ -315,12 +315,13 @@ theorem ext_exists_bindRole {Ws₀ Ws₁ Wt₀ : TWorld} {φ : Placement → Pla
     (freshT : ∀ (rc' : RoleCoord (ζ := Ws₀.ζ)), HEq rc rc' →
       ∀ p, Wt₀.coord p ≠ some (roleCoordMapHead m.ρ rc'))
     (vacantT : Wt₀.coord (φ o) = none) (wf : EnvWF Wt₀.E) :
-    ∃ Wt₁, Ext m exts ([(o, rc)]) Wt₁ ∧ EnvWF Wt₁.E := by
+    ∃ Wt₁, Ext m exts ([(o, rc)]) Wt₁ ∧ EnvWF Wt₁.E ∧ Wt₁.ζ = Wt₀.ζ ∧ HEq Wt₁.E Wt₀.E := by
   obtain ⟨rc', fresh, pub, hW, hrc, hext⟩ := bindRole_normal hζ hE hb reflect
   have freshT' := freshT rc' hrc
   subst hW
   rw [show rc = rc' from eq_of_heq hrc, show exts = Env.Prefix.refl from eq_of_heq hext]
   exact ⟨Wt₀.bindRole (φ o) (roleCoordMapHead m.ρ rc') freshT' (roleCoord_public_map m pub),
-    ⟨.refl, _, ext_bindRole m o rc' fresh freshT' pub (roleCoord_public_map m pub) vacantT⟩, wf⟩
+    ⟨.refl, _, ext_bindRole m o rc' fresh freshT' pub (roleCoord_public_map m pub) vacantT⟩, wf, rfl,
+    HEq.rfl⟩
 
 end Leap.ModuleTheory
