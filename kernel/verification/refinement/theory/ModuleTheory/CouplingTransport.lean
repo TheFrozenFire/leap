@@ -363,15 +363,17 @@ theorem ledger_placed {D : TDiagramM} (place : ItemPlaced O φ x y)
     {addeds : List (Placement × RoleCoord (ζ := (D.world _ hs₁).ζ))}
     (homeB : BindingsExtendT (D.world s₀ hs₀) (D.world _ hs₁) exts addeds)
     (step : ExtAt m exts addeds Wt₁ extt m₁)
-    (catS₀ : CatOKM s₀ (D.world s₀ hs₀)) (catS₁ : CatOKM (s₀.push x) (D.world _ hs₁))
-    (rowsS : CutRowsWF id C (s₀.push x)) (rowsT : CutRowsWF id C (t₀.push y))
+    (rowsT : CutRowsWF id C (t₀.push y))
     (ledgerS₀ : LedgerM C D s₀ hs₀) (ledgerS₁ : LedgerM C D (s₀.push x) hs₁)
     (ledgerT₀ : LedgerM C D t₀ ht₀)
-    (params : ∀ r ∈ y.rows id, r.row.params.Nodup)
-    (sites : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, ∀ ρ, r.occ = φ r₀.occ →
-      RowPlaced r₀.cells r.cells ρ r₀.row r.row → r₀.row.kind = .axiomRow →
-      TreePlaced (C.capture r₀.occ (axiomSite x)).cells (C.capture r.occ (axiomSite y)).cells ρ r₀.row.ty ∧
-      RefsPlacedAt φ ρ (capAt id C s₀ r₀.occ (axiomSite x)) (capAt id C t₀ r.occ (axiomSite y))
+    (params : ∀ r ∈ y.rows id, r.row.params.Nodup) (reloc : PlacedRow Nat → Reloc)
+    (rel : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, r.occ = φ r₀.occ →
+      RowPlaced r₀.cells r.cells (reloc r₀) r₀.row r.row)
+    (sites : ∀ r₀ ∈ x.rows id, r₀.safeRecord = true → r₀.row.kind = .axiomRow →
+      ∀ r ∈ y.rows id, r.occ = φ r₀.occ →
+      TreePlaced (C.capture r₀.occ (axiomSite x)).cells (C.capture r.occ (axiomSite y)).cells (reloc r₀)
+        r₀.row.ty ∧
+      RefsPlacedAt φ (reloc r₀) (capAt id C s₀ r₀.occ (axiomSite x)) (capAt id C t₀ r.occ (axiomSite y))
         (TreeDeclOperand (C.capture r₀.occ (axiomSite x)).cells r₀.row.ty)
         (TreeSpelling (C.capture r₀.occ (axiomSite x)).cells r₀.row.ty)) :
     LedgerM C (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) (t₀.push y)
@@ -399,7 +401,8 @@ theorem ledger_placed {D : TDiagramM} (place : ItemPlaced O φ x y)
       congr 2
       exact sigsPrefix_eq _ _
     · obtain ⟨r, hr, hs, hk, rfl⟩ := mem_axiomsOf.mp new
-      obtain ⟨r₀, hr₀, hocc, hsafe, ρ, hρ⟩ := place.pair (nodup_item rowsT) hr
+      obtain ⟨r₀, hr₀, hocc, hsafe, -⟩ := place.pair (nodup_item rowsT) hr
+      have hρ := rel r₀ hr₀ r hr hocc
       have hk₀ : r₀.row.kind = .axiomRow := by
         have := hρ.kind
         rw [hk] at this
@@ -408,14 +411,15 @@ theorem ledger_placed {D : TDiagramM} (place : ItemPlaced O φ x y)
       have mem₀ : (⟨r₀.occ, s₀, r₀.row, axiomSite x⟩ : ModuleAxiom) ∈ (s₀.push x).safeAxioms :=
         List.mem_append_right _ (mem_axiomsOf.mpr ⟨r₀, hr₀, hsafe ▸ hs, hk₀, rfl⟩)
       obtain ⟨_, ext_s, ηs, _, A, hco₀, hread₀, hty₀⟩ := ledgerS₁.1 _ mem₀
-      obtain ⟨tp, refs⟩ := sites r₀ hr₀ r hr ρ hocc hρ hk₀
+      obtain ⟨tp, refs⟩ := sites r₀ hr₀ (hsafe ▸ hs) hk₀ r hr hocc
       have nd := params r hr
       have hrow := hρ.eq
       refine ⟨.inl ht₀, ?_⟩
       rw [keepD t₀ ht₀]
       dsimp only
       rw [hrow] at nd ⊢
-      have hlen : r₀.row.params.length = (r₀.row.params.map ρ.name).length := (List.length_map _).symm
+      have hlen : r₀.row.params.length = (r₀.row.params.map (reloc r₀).name).length :=
+        (List.length_map _).symm
       have read := reads_placed m.env (MapsToHeadRen.all_right .all m.ρ) tp (pubBindings_placed m refs) nd
         hread₀ .root
       dsimp only [localTeleMapHead] at read
@@ -441,7 +445,8 @@ theorem ledger_placed {D : TDiagramM} (place : ItemPlaced O φ x y)
         subst hn
         exact (hnew η' (eq_of_heq hη)).elim
       · obtain ⟨r₀, hr₀, hs₀', hk₀, rfl⟩ := mem_axiomsOf.mp new
-        obtain ⟨r'', hr'', hocc'', -, hsafe'', ρ, hρ⟩ := place.forward r₀ hr₀
+        obtain ⟨r'', hr'', hocc'', -, hsafe'', -⟩ := place.forward r₀ hr₀
+        have hρ := rel r₀ hr₀ r'' hr'' hocc''
         have hk'' : r''.row.kind = .axiomRow := by rw [hρ.kind, hk₀]; rfl
         refine ⟨⟨r''.occ, t₀, r''.row, axiomSite y⟩,
           List.mem_append_right _ (mem_axiomsOf.mpr ⟨r'', hr'', hsafe''.trans hs₀', hk'', rfl⟩), ?_, ?_⟩
@@ -580,7 +585,7 @@ theorem resolveAt_capAt_mono {s t : ModuleCut Nat} (sub : Sub s t) {o : Placemen
     split at h
     · rename_i hk
       cases h
-      rw [if_pos (inScopeAt_mono id C sub o site _ hk)]
+      simp only [inScopeAt_mono id C sub o site _ hk, ↓reduceIte]
     · cases h
 
 theorem supportAt_capAt_mono {s t : ModuleCut Nat} (sub : Sub s t) {o : Placement} {site : ReadSite Nat}
@@ -596,7 +601,7 @@ theorem supportAt_capAt_mono {s t : ModuleCut Nat} (sub : Sub s t) {o : Placemen
     split at h
     · rename_i hk
       cases h
-      rw [if_pos (inScopeAt_mono id C sub o site _ hk)]
+      simp only [inScopeAt_mono id C sub o site _ hk, ↓reduceIte]
     · cases h
 
 /-- A row of the predecessor reads in the extended world as before. -/
@@ -637,16 +642,19 @@ theorem coupling_transported {D : TDiagramM} (place : ItemPlaced O φ x y)
       CapturePlaced C φ r₀.occ (φ r₀.occ))
     (cellsS : ∀ r ∈ x.rows id, InstalledCellsMatch C r)
     (cellsT : ∀ r ∈ (t₀.push y).rows id, InstalledCellsMatch C r)
-    (params : ∀ r ∈ y.rows id, r.row.params.Nodup)
-    (refs : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, ∀ ρ, r.occ = φ r₀.occ →
-      RowPlaced r₀.cells r.cells ρ r₀.row r.row → ∀ site, RowReadSite.InRow r₀.row site →
-      RefsPlacedAt φ ρ (capAt id C (s₀.push x) r₀.occ (.installed site))
-        (capAt id C (t₀.push y) r.occ (.installed (RowReadSite.reloc ρ site))) (RowOperand r₀)
+    (params : ∀ r ∈ y.rows id, r.row.params.Nodup) (reloc : PlacedRow Nat → Reloc)
+    (rel : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, r.occ = φ r₀.occ →
+      RowPlaced r₀.cells r.cells (reloc r₀) r₀.row r.row)
+    (refs : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, r.occ = φ r₀.occ →
+      ∀ site, RowReadSite.InRow r₀.row site →
+      RefsPlacedAt φ (reloc r₀) (capAt id C (s₀.push x) r₀.occ (.installed site))
+        (capAt id C (t₀.push y) r.occ (.installed (RowReadSite.reloc (reloc r₀) site))) (RowOperand r₀)
         (RowSpelling r₀))
-    (axiomSites : ∀ r₀ ∈ x.rows id, ∀ r ∈ y.rows id, ∀ ρ, r.occ = φ r₀.occ →
-      RowPlaced r₀.cells r.cells ρ r₀.row r.row → r₀.row.kind = .axiomRow →
-      TreePlaced (C.capture r₀.occ (axiomSite x)).cells (C.capture r.occ (axiomSite y)).cells ρ r₀.row.ty ∧
-      RefsPlacedAt φ ρ (capAt id C s₀ r₀.occ (axiomSite x)) (capAt id C t₀ r.occ (axiomSite y))
+    (axiomSites : ∀ r₀ ∈ x.rows id, r₀.safeRecord = true → r₀.row.kind = .axiomRow →
+      ∀ r ∈ y.rows id, r.occ = φ r₀.occ →
+      TreePlaced (C.capture r₀.occ (axiomSite x)).cells (C.capture r.occ (axiomSite y)).cells (reloc r₀)
+        r₀.row.ty ∧
+      RefsPlacedAt φ (reloc r₀) (capAt id C s₀ r₀.occ (axiomSite x)) (capAt id C t₀ r.occ (axiomSite y))
         (TreeDeclOperand (C.capture r₀.occ (axiomSite x)).cells r₀.row.ty)
         (TreeSpelling (C.capture r₀.occ (axiomSite x)).cells r₀.row.ty))
     (reservedSites : ∀ o site, Demanded id C (t₀.push y) o site →
@@ -655,29 +663,31 @@ theorem coupling_transported {D : TDiagramM} (place : ItemPlaced O φ x y)
           (TWorld.chkAt (D.world t₀ ht₀) (capAt id C t₀ o site)).support k) ∨
       (∃ o₀ site₀, Demanded id C (s₀.push x) o₀ site₀ ∧ ∀ k ∈ reservedNames,
         (TWorld.chkAt Wt₁ (capAt id C (t₀.push y) o site)).support k =
-          ((TWorld.chkAt (D.world _ hs₁) (capAt id C (s₀.push x) o₀ site₀)).support k).map φ)) :
+          ((TWorld.chkAt (D.world _ hs₁) (capAt id C (s₀.push x) o₀ site₀)).support k).map φ) ∨
+      Reserved Wt₁ (TWorld.chkAt Wt₁ (capAt id C (t₀.push y) o site))) :
     CatOKM (t₀.push y) Wt₁ ∧ CutSemM id C (t₀.push y) Wt₁ ∧
       LedgerM C (D.extend (t₀.push y) Wt₁ (TDiagramM.closes_push ht₀)) (t₀.push y)
         (TDiagramM.extend_self _ _ _ _) := by
   let keep := WMor.ofPrefix step.2.1 step.2.2.2
   refine ⟨catalogue_transported step catS₁ catT₀
       (place.added_coverage C rowsS catS₀ catS₁ homeB), ⟨?_, ?_, ?_, ?_, ?_, ?_⟩,
-    ledger_placed place fresh homeB step catS₀ catS₁ rowsS rowsT ledgerS₀ ledgerS₁ ledgerT₀ params
-      axiomSites⟩
+    ledger_placed place fresh homeB step rowsT ledgerS₀ ledgerS₁ ledgerT₀ params
+      reloc rel axiomSites⟩
   · intro wf r hr hs
     rcases List.mem_append.mp hr with old | new
     · exact rowReadsAt_keep keep (cellsT r hr) (semT₀.rows wfT₀ r old hs)
-    · obtain ⟨r₀, hr₀, hocc, hsafe, ρ, hρ⟩ := place.pair (nodup_item rowsT) new
-      exact rowReadsAt_placed m₁ hρ (params r new) hocc (cellsS r₀ hr₀) (cellsT r hr)
-        (refs r₀ hr₀ r new ρ hocc hρ) (semS₁.rows wfS₁ r₀ (List.mem_append_right _ hr₀) (hsafe ▸ hs))
+    · obtain ⟨r₀, hr₀, hocc, hsafe, -⟩ := place.pair (nodup_item rowsT) new
+      exact rowReadsAt_placed m₁ (rel r₀ hr₀ r new hocc) (params r new) hocc (cellsS r₀ hr₀) (cellsT r hr)
+        (refs r₀ hr₀ r new hocc) (semS₁.rows wfS₁ r₀ (List.mem_append_right _ hr₀) (hsafe ▸ hs))
   · exact ctorKind_transported place homeB step catS₀ catS₁ catT₀ rowsT semS₁.ctorKind semT₀.ctorKind
   · exact quotGroups_placed place rowsT keep m₁ semT₀.quotGroups semS₁.quotGroups capPlaced
   · exact quotKind_placed place rowsS homeB step catS₀ catS₁ matchS semT₀.quotKind semS₁.quotKind
       capPlaced
   · intro o site hd
-    rcases reservedSites o site hd with ⟨hd₀, hsup⟩ | ⟨o₀, site₀, hd₀, hsup⟩
+    rcases reservedSites o site hd with ⟨hd₀, hsup⟩ | ⟨o₀, site₀, hd₀, hsup⟩ | direct
     · exact reserved_map keep (fun k hk => by rw [hsup k hk, Option.map_id]; rfl) (semT₀.reserved o site hd₀)
     · exact reserved_map m₁ hsup (semS₁.reserved o₀ site₀ hd₀)
+    · exact direct
   · exact propProj_placed step semS₁.propProj semT₀.propProj
 
 end Placed
