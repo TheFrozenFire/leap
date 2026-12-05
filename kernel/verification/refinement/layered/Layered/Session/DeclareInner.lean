@@ -1,10 +1,9 @@
-import Layered.Session.Install
-import Layered.Check.IntoDecl
+import Layered.Session.Mutual
 
 /-!
 # The physical core across `declare_inner`
 
-`Input::declare_inner` (`declaration.rs:257-307`) first asks whether the declaration repeats an existing row, which reads the input and writes nothing. A repeat is accepted as it is. Otherwise each constant form builds its row with `Signature::into_decl`, whose kind is the form's own plain kind, and installs it; an inductive block, a quotient and a block of mutual definitions run their own entry points. Every returned outcome keeps the physical core.
+`Input::declare_inner` (`declaration.rs:257-307`) first asks whether the declaration repeats an existing row, which reads the input and writes nothing. A repeat is accepted as it is. Otherwise each constant form builds its row with `Signature::into_decl`, whose kind is the form's own plain kind, and installs it; an inductive block, a quotient and a block of mutual definitions run their own entry points (`Session/Mutual.lean` for the last). Every returned outcome keeps the physical core.
 -/
 
 set_option autoImplicit false
@@ -13,9 +12,6 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refineme
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 
 namespace Layered.Session
-
-/-- `a` reaches an output `b` that keeps the core, possibly with more rows. -/
-def CoreReach (b a : parse.Input) : Prop := ∀ rows k, InputCore a rows k → ∃ rows', InputCore b rows' k
 
 /-- Installing any declaration keeps the core, given the partial-row side condition for its kind. -/
 theorem InputCore.install (hL : SubmitLaws) {inp out : parse.Input} {d : env.Decl} {value : Option U32}
@@ -39,8 +35,8 @@ macro "constant_arm_close" : tactic => `(tactic| first
      rw [(signature_into_decl_ok (by assumption)).2.2.2.1]
      exact trivial))
 
-/-- `declare_inner` keeps the core on every returned outcome, given that the inductive, quotient and mutual entry
-points do. -/
+/-- `declare_inner` keeps the core on every returned outcome, given that the inductive and quotient entry points
+do. -/
 theorem InputCore.declare_inner (hL : SubmitLaws)
     (hInd : ∀ {a s1 b : parse.Input} {block : declaration.InductiveBlock}
       {res r : core.result.Result Unit (error_ast.Error error.Diagnostic)},
@@ -50,9 +46,6 @@ theorem InputCore.declare_inner (hL : SubmitLaws)
       {res r : core.result.Result Unit (error_ast.Error error.Diagnostic)},
       quotient.declare a d kind = Result.ok (res, s1) → parse.Input.finish_package s1 res = Result.ok (r, b) →
       CoreReach b a)
-    (hMut : ∀ {a b : parse.Input} {defs : alloc.vec.Vec declaration.MutualDefinition}
-      {safety : declaration.Safety} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)},
-      declaration.Input.mutual_definition_block a defs safety = Result.ok (r, b) → CoreReach b a)
     {inp out : parse.Input} {dcl : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {rows : U32 → Option env.Decl} {k : Nat}
     (hc : InputCore inp rows k) (h : declaration.Input.declare_inner inp dcl = Result.ok (r, out)) :
@@ -73,7 +66,7 @@ theorem InputCore.declare_inner (hL : SubmitLaws)
         all_goals first
           | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hc⟩)
           | exact hQuot (by assumption) h rows k hc
-      | MutualDefinitions defs safety => exact hMut h rows k hc
+      | MutualDefinitions defs safety => exact InputCore.mutual_definition_block hc h
       | _ =>
         unwind h
         all_goals constant_arm_close
