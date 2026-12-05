@@ -1,0 +1,153 @@
+module
+
+public import ModuleTheory.Coupling
+public import ModuleTheory.Discovery
+public import SessionTheory.Inductive.StepC
+
+/-! # The common block correspondence at fixed module captures -/
+
+@[expose] public section
+
+namespace Leap.ModuleTheory
+
+open Leap.EndStatement Leap.SessionTheory
+
+/-- Look up a block read at the occurrence and stage recorded in the history. -/
+noncomputable def blockCapture (C : CaptureData Nat) (cut : ModuleCut Nat)
+    (block : Placement) (site : ModuleBlockSite) : Capture Nat :=
+  let loc := (C.blockSites block).read site
+  capAt id C cut loc.1 loc.2
+
+def ResolvedHead.ofSlot : Placement ⊕ Nat → ResolvedHead
+  | .inl o => .occurrence o
+  | .inr a => .privateFamily a
+
+/-- Private allocation slots have block-local labels. Public operands use the
+route at their read site. -/
+noncomputable def blockHeadAt (C : CaptureData Nat) (cut : ModuleCut Nat)
+    (block : Placement) (site : ModuleBlockSite) (slot : Nat) : Option ResolvedHead :=
+  match (C.blockSites block).roleSlot site slot with
+  | some (.inr ordinal) => some (.privateFamily ordinal)
+  | _ => (resolveAt (blockCapture C cut block site) slot).map ResolvedHead.occurrence
+
+/-- The occurrence guard looks at the raw name-map slot when it tests a
+literal. Even a hidden or provisionally allocated slot can have a role. -/
+def blockLiteralHeads (C : CaptureData Nat) (block : Placement)
+    (site : ModuleBlockSite) (natural : Bool) : List ResolvedHead :=
+  let sites := C.blockSites block
+  let spellings := if natural then natLiteralNames else stringLiteralNames
+  spellings.filterMap fun spelling =>
+    ((sites.rawSpelling site spelling).bind (sites.roleSlot site)).map ResolvedHead.ofSlot
+
+noncomputable def rowsByOccurrence (cut : ModuleCut Nat) (o : Placement) :
+    Option (PlacedRow Nat) :=
+  (cut.rows id).find? fun r => r.occ == o
+
+def installedHead (capture : Capture Nat) (n : Nat) (hd : ResolvedHead) : Prop :=
+  (resolveAt capture n).map ResolvedHead.occurrence = some hd
+
+noncomputable def bodyOf (C : CaptureData Nat) (cut : ModuleCut Nat) (hd : ResolvedHead) :
+    Option (List Lean.Name × DExpr ResolvedHead) := do
+  let .occurrence o := hd | none
+  let r ← rowsByOccurrence cut o
+  guard r.row.Safe
+  let .definition value _ := r.row.kind | none
+  let params ← r.row.params.mapM (decodeName id r.cells)
+  let capture := capAt id C cut r.occ (.installed .value)
+  let trees ← decodeTrees id (installedHead capture) r.cells (List.cons value List.nil)
+  let .cons body .nil := trees | none
+  some (params, body)
+
+def GadgetShape (binary : Bool) (value : List Lean.Name × DExpr ResolvedHead) : Prop :=
+  ∃ pn, value.1 = List.cons pn List.nil ∧
+    if binary then ∃ A, value.2 = .lam (.sort (.param pn)) (.lam A (.bound 1))
+    else value.2 = .lam (.sort (.param pn)) (.bound 0)
+
+/-- Deterministic field-loop tests on the shared discovery witness. The
+definition and gadget bodies are decoded at the predecessor rows' own sites. -/
+noncomputable def moduleHeadTests (C : CaptureData Nat) (cut : ModuleCut Nat) (block : Placement)
+    (w : DiscoveryAt ResolvedHead) : HeadTests ResolvedHead :=
+  open Classical in
+  let member : ResolvedHead → Option Nat := fun hd => match hd with
+    | .occurrence _ => w.primary.idxOf? hd
+    | .privateFamily i => if i < w.registry.length then some (w.primary.length + i) else none
+  let gadget (binary : Bool) (names : List Lean.Name) (hd : ResolvedHead) :=
+    names.any fun spelling =>
+      decide (∃ o body, hd = .occurrence o ∧
+        supportAt (blockCapture C cut block .presentation) spelling = some o ∧
+        bodyOf C cut hd = some body ∧ GadgetShape binary body)
+  let active (natural : Bool) :=
+    (blockLiteralHeads C block .presentation natural).any fun head => (member head).isSome
+  { memberOf := member
+    defs := bodyOf C cut
+    unary := gadget false (List.cons `outParam (List.cons `semiOutParam List.nil))
+    binary := gadget true (List.cons `optParam (List.cons `autoParam List.nil))
+    natSupportActive := active true
+    strSupportActive := active false }
+
+/-- The presentation runs on the expanded bodies of the same catalogue, seed
+queue and registry used by submission. Universe parameter names stay structural. -/
+def ModulePresentation (C : CaptureData Nat) (cut : ModuleCut Nat) (block : Placement)
+    (before : Cells Nat) (params : Nat) (types : List (SubmittedFormer Nat))
+    (w : DiscoveryAt ResolvedHead) (arity : Nat → Nat) (nf : Nat → Nat → Nat)
+    (pres : SourcePresentation ResolvedHead) : Prop :=
+  ∃ universeNames,
+    (∀ former ∈ types, List.Forall₂ (NameDenotes id before.key) former.sig.params universeNames) ∧
+    SourceFieldPresentations (moduleHeadTests C cut block w) params
+      (universeNames.map .param) arity nf w.outss pres
+
+def ModuleBlockSite.ofRecSite : RecSite → ModuleBlockSite
+  | .owner m => .recursorOwner m
+  | .sig m => .recursorSignature m
+  | .ctor m c => .ruleCtor m c
+  | .rhsStage m c => .ruleStage m c
+  | .rhsAll m c => .ruleCompleted m c
+
+/-- The certified step's arguments are determined by the recorded captures.
+The role vector can use file placements for a virtual submission. -/
+noncomputable def moduleBlockReads (C : CaptureData Nat) (beforeCut afterCut : ModuleCut Nat)
+    (occ : Nat → Placement) (before : Cells Nat) (params : Nat) (types : List (SubmittedFormer Nat))
+    (Ws Wt : TWorld) : BlockReads Nat Ws Wt ResolvedHead :=
+  let block := occ 0
+  let old := blockCapture C beforeCut block
+  let completed := blockCapture C afterCut block
+  let family (site : ModuleBlockSite) (n s : Nat) :=
+    s < types.length ∧ resolveAt (old site) n = some (occ s)
+  let spelling (site : ModuleBlockSite) (n : Lean.Name) (s : Nat) :=
+    s < types.length ∧ supportAt (old site) n = some (occ s)
+  let recursor (target : Nat) := occ (types.length + ctorCount types + target)
+  { occ := occ
+    formerB := fun s => TWorld.pubAt Ws (old (.formerSignature s))
+    ctorB := fun s c => TWorld.pubAt Ws (old (.ctorSignature s c))
+    ctorFam := fun s c => family (.ctorFamily s c)
+    ctorSpell := fun s c => spelling (.ctorFamily s c)
+    discB := TWorld.pubAt Ws (old .discovery)
+    discFam := family .discoveryFamily
+    discSpell := spelling .discoveryFamily
+    hdAt := fun hd o => hd = .occurrence o
+    famHead := fun n hd => blockHeadAt C beforeCut block .primaryNames n = some hd
+    seedHead := fun s c n hd => blockHeadAt C beforeCut block (.ctorFamily s c) n = some hd
+    privAt := .privateFamily
+    litSupport := fun natural hd => hd ∈ blockLiteralHeads C block .discoveryGuard natural
+    rowAt := rowsByOccurrence beforeCut
+    rowKey := fun r n o =>
+      ∃ (j : Nat) (params indices : Nat) (ctors : List Nat) (recFlag reflFlag : Bool)
+        (nested : Nat) (all : List Nat) (result idx : Nat),
+        r.row.kind = .former params indices ctors recFlag reflFlag nested all result idx ∧
+        ctors[j]? = some n ∧
+        resolveAt (capAt id C beforeCut r.occ (.installed (.formerCtor j))) n = some o
+    rowHead := fun r => installedHead (capAt id C beforeCut r.occ (.installed .signature))
+    outAt := fun site => TWorld.pubAt Wt (completed (ModuleBlockSite.ofRecSite site))
+    head := fun m c n hd => blockHeadAt C afterCut block (.ruleStage m c) n = some hd
+    recHead := fun m c n target =>
+      resolveAt (completed (.ruleStage m c)) n = some (recursor target)
+    presented := ModulePresentation C beforeCut block before params types }
+
+/-- A submitted block takes the certified step at its actual record placements. -/
+noncomputable def StepBlockAt (fullInd : Bool) (C : CaptureData Nat) (h : ModuleCut Nat)
+    (q : RecordView Nat) (params : Nat) (types : List (SubmittedFormer Nat)) (W₀ W₁ : TWorld) : Prop :=
+  StepBlockC id fullInd
+    (moduleBlockReads C h (h.push (.submitted q)) (fun i => ⟨q.epoch, q.eventIdx, i⟩)
+      q.before params types W₀ W₁) q.before q.after q.rows params types
+
+end Leap.ModuleTheory

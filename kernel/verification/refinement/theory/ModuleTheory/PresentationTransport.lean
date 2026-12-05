@@ -326,7 +326,7 @@ theorem sourceFieldPresentations_mapHead {T : HeadTests Hd} {U : HeadTests He} {
   let c₀ : Fin (bodies[j₀]).length := ⟨c.val, by simpa [selectedMember] using c.isLt⟩
   have selectedBody : ((bodies.map (List.map (DExpr.mapHead f)))[j])[c] = (bodies[j₀][c₀]).mapHead f := by
     simp only [Fin.getElem_fin, List.getElem_map, j₀, c₀, Fin.val_cast]
-  obtain ⟨doms, exits, argss, peeled, exitLen, argsLen, fields, presented⟩ := source j₀ c₀
+  obtain ⟨doms, exits, argss, peeled, exitLen, argsLen, fields, count, presented⟩ := source j₀ c₀
   let mapExpr := DExpr.mapHead f
   refine ⟨doms.map mapExpr, exits.map (SrcExit.mapHead f), argss.map (List.map mapExpr), ?_,
     by simpa using exitLen, by simpa using argsLen, ?_, ?_⟩
@@ -361,12 +361,16 @@ theorem sourceFieldPresentations_mapHead {T : HeadTests Hd} {U : HeadTests He} {
       dsimp only [new, old]
       rw [finRange_cast (List.length_map _).symm, List.filter_map]
       simp only [castField, Function.comp_def, Fin.val_cast, List.getElem?_map, recursiveSlot_map]
-    change ∀ q : Fin new.length, _
+    change pres.nIhs j₀.val c₀.val = new.length ∧ (∀ q : Fin new.length, _)
+    refine ⟨?_, ?_⟩
+    · change pres.nIhs j₀.val c₀.val = old.length at count
+      simpa only [selected, List.length_map] using count
     intro q
     let q₀ : Fin old.length := ⟨q.val, by simpa [selected] using q.isLt⟩
     have fieldAt : new[q].val = old[q₀].val := by
       simp only [selected, Fin.getElem_fin, List.getElem_map, castField, Fin.val_cast, q₀]
-    obtain ⟨member, is, exitAt, domEq, idxEq⟩ := presented q₀
+    obtain ⟨is, exitAt, domEq, idxEq⟩ := presented q₀
+    let member := pres.targets j₀.val c₀.val q₀.val
     have argAt : ((argss.map (List.map mapExpr))[new[q].val]?).getD [] =
         ((argss[old[q₀].val]?).getD []).map mapExpr := by
       rw [fieldAt, List.getElem?_map]
@@ -382,7 +386,7 @@ theorem sourceFieldPresentations_mapHead {T : HeadTests Hd} {U : HeadTests He} {
     change pres.indices j₀.val c₀.val q₀.val =
       is.map (closeToRule (nf j₀.val c₀.val) old[q₀].val bodies.length
         (bodies.map List.length).sum argsS.length) at idxEq
-    refine ⟨member, is.map mapExpr, ?_, ?_, ?_⟩
+    refine ⟨is.map mapExpr, ?_, ?_, ?_⟩
     · change (exits.map (SrcExit.mapHead f))[new[q].val]? = some (.recursive member (is.map mapExpr))
       rw [fieldAt, List.getElem?_map, exitAt]
       rfl

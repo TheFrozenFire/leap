@@ -202,6 +202,8 @@ theorem treesAtLevelsEq_placed {a b : Cells Nat} {ρ : Reloc} {hs : List Nat}
 which cell handles are used by any rule. -/
 def _root_.Leap.SessionTheory.SourcePresentation.mapHead (f : Hd → He) (pres : SourcePresentation Hd) :
     SourcePresentation He where
+  nIhs := pres.nIhs
+  targets := pres.targets
   domains j c q := (pres.domains j c q).map (DExpr.mapHead f)
   indices j c q := (pres.indices j c q).map (DExpr.mapHead f)
 

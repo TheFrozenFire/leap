@@ -21,6 +21,30 @@ inductive ReadSite (H : Type) where
   | queryOperand (slot : Nat)
   | queryAnswer (slot : Nat)
 
+/-- The distinct read sites of a submitted or retained inductive block. -/
+inductive ModuleBlockSite where
+  | formerSignature (former : Nat)
+  | ctorSignature (former ctor : Nat)
+  | ctorFamily (former ctor : Nat)
+  | primaryNames
+  | discovery
+  | discoveryFamily
+  | discoveryGuard
+  | presentation
+  | recursorOwner (member : Nat)
+  | recursorSignature (member : Nat)
+  | ruleCtor (member rule : Nat)
+  | ruleStage (member rule : Nat)
+  | ruleCompleted (member rule : Nat)
+
+/-- The history records the exact capture of each block read. The slot graph
+relates the tested keys to their public occurrences or private allocation
+ordinals. Raw spelling lookup records the guard's name-map observation. -/
+structure ModuleBlockSites (H : Type) where
+  read : ModuleBlockSite → Placement × ReadSite H
+  roleSlot : ModuleBlockSite → H → Option (Placement ⊕ Nat)
+  rawSpelling : ModuleBlockSite → Lean.Name → Option H
+
 /-- The name inspected by the quotient display check in the introducing view. -/
 structure QuotDisplay (H : Type) where
   input : H
@@ -37,6 +61,7 @@ structure CaptureData (H : Type) where
   captureKey : ∀ o site k row, (capture o site).row k = some row → key row.occurrence = k
   provisional : Placement → Nat → Nat → Placement → Bool
   entryDemand : ModuleCut H → Placement → ReadSite H → Prop
+  blockSites : Placement → ModuleBlockSites H
   quotDisplay : Placement → Option (QuotDisplay H)
   quotient : Placement → QuotCapture
 
