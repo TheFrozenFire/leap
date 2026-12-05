@@ -578,3 +578,9 @@ fn cdot_expansion_nodes_are_synthetic() {
 fn simp_state_carries_its_cache() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_state_cache.lean"))]);
 }
+
+/// `instantiateMVars` visits a shared subterm once at whatever binder depths it occurs.
+#[test]
+fn instantiate_visits_shared_subterms_once() {
+    check_project(&[("CompPoly", include_str!("../fixtures/instantiate_shared_subterms.lean"))]);
+}
