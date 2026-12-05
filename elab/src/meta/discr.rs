@@ -844,14 +844,18 @@ impl InstTrie {
         }
     }
 
-    /// The mapped base alone, without the overlay.
-    pub fn base_only(&self) -> Self {
-        Self { base: self.base.clone(), added: Trie::new(), overridden: Default::default() }
-    }
-
-    /// Take `from`'s mapped base under this trie's overlay (an overlay read back from disk has none).
-    pub fn rebase(&mut self, from: &InstTrie) {
-        self.base = from.base.clone();
+    /// Flush `base` merged with `added` into a flat file at `path`, map it as `base`, and clear `added`.
+    pub fn restage(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
+        assert!(self.overridden.is_empty(), "restage_inst inside a lane with local overrides");
+        if self.added.is_empty() {
+            return Ok(0);
+        }
+        let flushed = self.added.node_count();
+        MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path, 0, 0)?;
+        self.base = None;
+        self.added = Trie::new();
+        self.base = Some(MappedFlatTrie::map(path, 0, 0));
+        Ok(flushed)
     }
 
     /// Values at the 1-key path `[key]` (for tests).
@@ -1398,16 +1402,16 @@ impl Meta {
             E::Const(c, _) => {
                 if self.cfg.stuck_ex && self.st.has_mvar(e) {
                     if self.info.red(c) == crate::info::Red::Reducible {
-                        return Err(Ex::Stuck);
+                        return Err(Ex::stuck());
                     }
                     if let Some(mi) = self.info.matchers.get(&c) {
                         let first = (mi.num_params + 1) as usize;
                         let n = mi.num_discrs as usize;
                         if args.iter().skip(first).take(n).any(|&a| self.st.has_mvar(a)) {
-                            return Err(Ex::Stuck);
+                            return Err(Ex::stuck());
                         }
                     } else if matches!(self.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
-                        return Err(Ex::Stuck);
+                        return Err(Ex::stuck());
                     }
                 }
                 Ok((Key::Const(c, args.len() as u32), rev))
@@ -2024,7 +2028,7 @@ mod tests {
     }
 
     #[test]
-    fn inst_trie_overlays_a_mapped_base_and_overrides_preserve_semantics() {
+    fn inst_trie_restage_and_overrides_preserve_semantics() {
         let dir = std::env::temp_dir().join(format!("leap-inst-trie-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let p1 = dir.join("inst-1.bin");
@@ -2037,18 +2041,18 @@ mod tests {
         trie.insert(&[Key::Const(Name(100), 1), Key::Star], 100);
         trie.insert(&[Key::Const(Name(100), 1), Key::Star, Key::Lit(1)], 101);
 
-        trie.save(&p1, 0, 0).unwrap();
-        let mut trie = InstTrie::map(&p1, 0, 0);
+        let flushed1 = trie.restage(&p1).unwrap();
+        assert!(flushed1 > 20);
         assert_eq!(trie.added_node_count(), 1);
         assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5]);
 
-        // An insert into the overlay merges with the base.
+        // Additive insert after restage merges with base.
         trie.insert(&[Key::Const(Name(5), 0)], 500);
         assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5, 500]);
 
-        // Saving base + overlay and mapping it again merges them cleanly.
-        trie.save(&p2, 0, 0).unwrap();
-        let trie = InstTrie::map(&p2, 0, 0);
+        // Second restage merges base + added cleanly.
+        let flushed2 = trie.restage(&p2).unwrap();
+        assert!(flushed2 > 1);
         assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5, 500]);
 
         // Fork a lane copy and edit/replace leaves without affecting the parent.

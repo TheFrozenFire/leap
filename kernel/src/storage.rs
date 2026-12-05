@@ -7,10 +7,10 @@
 //! Maps compare complete keys after probing and overlays shadow base entries,
 //! including deletions. Hashes affect lookup speed, never key equality.
 //!
-//! Packed-page decoding and mapped index backing form the opaque checking-path
-//! boundary for Aeneas: `packed::Pages<T>` denotes a fixed sequence and `get(i)`
-//! returns its ith value. Base selection, overlay reads and table probing are
-//! translated. Whole-map enumeration is an opaque trusted-producer operation.
+//! The page cache forms the opaque checking-path boundary for Aeneas:
+//! `page_cache::Pages<T>` denotes a fixed sequence and `get(i)` returns its ith
+//! value, record `i` as the `Decoder` its construction names decodes it. Base
+//! selection, overlay reads and table probing are translated. Whole-map enumeration is an opaque trusted-producer operation.
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     borrow::Borrow,
@@ -20,8 +20,18 @@ use std::{
 };
 #[path = "storage/packed.rs"]
 pub(crate) mod packed;
+#[path = "storage/page_cache.rs"]
+pub(crate) mod page_cache;
 #[path = "storage/producer.rs"]
 mod producer;
+
+/// How a page cache reads the records of an image: each place that makes a cache names an instance of its own.
+pub(crate) trait Decoder<T> {
+    /// Record `i` of `image`.
+    fn decode(image: &crate::flat::Image, i: usize) -> T;
+    /// The bytes a decoded page of records charges against the cache budget.
+    fn decoded_bytes(page: &[T]) -> usize;
+}
 
 pub(crate) struct Base<T> {
     values: Vec<T>,
@@ -35,7 +45,7 @@ struct Flat<T> {
     chunks: Vec<Chunk<T>>,
     sealed_len: usize,
     tail: Vec<T>,
-    pages: Option<packed::Pages<T>>,
+    pages: Option<page_cache::Pages<T>>,
 }
 /// Values `start..start + values.len()` of a base, sealed: no base writes them again.
 struct Chunk<T> {
@@ -55,7 +65,7 @@ impl<T> Base<T> {
             flat: None,
         }
     }
-    pub(crate) fn from_packed(len: usize, pages: packed::Pages<T>) -> Self {
+    pub(crate) fn from_packed(len: usize, pages: page_cache::Pages<T>) -> Self {
         Self {
             values: Vec::new(),
             len,
@@ -106,7 +116,7 @@ impl<T> Base<T> {
                 chunks: flat.chunks.iter().map(|c| Chunk { start: c.start, values: Arc::clone(&c.values) }).collect(),
                 sealed_len: flat.sealed_len,
                 tail: Vec::new(),
-                pages: flat.pages.as_ref().map(packed::Pages::share),
+                pages: flat.pages.as_ref().map(page_cache::Pages::share),
             }),
         }
     }
@@ -375,16 +385,16 @@ impl<K: Clone, V: Clone> Clone for Map<K, V> {
 /// store. A frozen view or a cloned map can still hold references into it.
 pub(crate) trait PageCache {
     type Record;
-    fn pages(&self) -> Option<&packed::Pages<Self::Record>>;
-    fn pages_mut(&mut self) -> Option<&mut packed::Pages<Self::Record>>;
+    fn pages(&self) -> Option<&page_cache::Pages<Self::Record>>;
+    fn pages_mut(&mut self) -> Option<&mut page_cache::Pages<Self::Record>>;
 }
 
 impl<T> PageCache for Base<T> {
     type Record = T;
-    fn pages(&self) -> Option<&packed::Pages<T>> {
+    fn pages(&self) -> Option<&page_cache::Pages<T>> {
         self.flat.as_ref()?.pages.as_ref()
     }
-    fn pages_mut(&mut self) -> Option<&mut packed::Pages<T>> {
+    fn pages_mut(&mut self) -> Option<&mut page_cache::Pages<T>> {
         match &mut self.flat {
             Some(flat) => flat.pages.as_mut(),
             None => None,
@@ -394,10 +404,10 @@ impl<T> PageCache for Base<T> {
 
 impl<K, V> PageCache for Map<K, V> {
     type Record = (K, V);
-    fn pages(&self) -> Option<&packed::Pages<(K, V)>> {
+    fn pages(&self) -> Option<&page_cache::Pages<(K, V)>> {
         self.flat.as_ref()?.entries.pages()
     }
-    fn pages_mut(&mut self) -> Option<&mut packed::Pages<(K, V)>> {
+    fn pages_mut(&mut self) -> Option<&mut page_cache::Pages<(K, V)>> {
         let Some(flat) = &mut self.flat else { return None };
         match Arc::get_mut(flat) {
             Some(flat) => flat.entries.pages_mut(),
@@ -408,10 +418,10 @@ impl<K, V> PageCache for Map<K, V> {
 
 impl<C: PageCache> PageCache for Arc<C> {
     type Record = C::Record;
-    fn pages(&self) -> Option<&packed::Pages<Self::Record>> {
+    fn pages(&self) -> Option<&page_cache::Pages<Self::Record>> {
         (**self).pages()
     }
-    fn pages_mut(&mut self) -> Option<&mut packed::Pages<Self::Record>> {
+    fn pages_mut(&mut self) -> Option<&mut page_cache::Pages<Self::Record>> {
         match Arc::get_mut(self) {
             Some(cache) => cache.pages_mut(),
             None => None,
@@ -800,8 +810,18 @@ mod tests {
     #[test]
     fn sealed_bases_share_their_prefix_and_keep_private_tails() {
         use crate::flat::Image;
+        /// Record `i` is `i`.
+        struct Ordinal;
+        impl Decoder<u64> for Ordinal {
+            fn decode(_: &Image, i: usize) -> u64 {
+                i as u64
+            }
+            fn decoded_bytes(page: &[u64]) -> usize {
+                std::mem::size_of_val(page)
+            }
+        }
         let image = std::sync::Arc::new(Image { count: 0, sections: Vec::new() });
-        let mut base = Base::from_packed(100, packed::Pages::new(image, 100, |_, i| i as u64, std::mem::size_of_val));
+        let mut base = Base::from_packed(100, page_cache::Pages::new::<Ordinal>(image, 100));
         base.append(&mut (100..110).collect());
         base.seal();
         let mut shared = base.share();

@@ -551,7 +551,7 @@ impl<C: Core> Elab<C> {
         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
         AttrKind::of(&inst.arg(0)).require_global("default_instance")?;
         let name = self.m.st_ref().names.display(decl);
-        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Err(crate::meta::Ex::Error(self.unknown_constant(decl))); };
+        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Err(crate::meta::Ex::error(self.unknown_constant(decl))); };
         let saved = self.m.lctx();
         let (_, target) = self.m.forall_telescope_reducing(ty)?;
         let class = self.m.st_ref().head_const(target);
@@ -586,7 +586,7 @@ impl<C: Core> Elab<C> {
 
     /// The record of `decl` as a global instance of priority `prio`.
     pub(super) fn instance_record(&mut self, decl: Name, prio: u32) -> R<crate::record::Record> {
-        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Err(crate::meta::Ex::Error(self.unknown_constant(decl))); };
+        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Err(crate::meta::Ex::error(self.unknown_constant(decl))); };
         if !self.has_sorry(ty) {
             self.check_instance_type(decl, ty)?;
         }

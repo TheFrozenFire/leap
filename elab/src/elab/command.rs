@@ -372,6 +372,8 @@ impl<C: Core> Elab<C> {
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
         // A command elaborator starts in its caller's scope (outside the public one for a command of the file) and
         // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
+        // A runtime exception swallowed outside any command would be raised in this one.
+        debug_assert!(!crate::meta::has_pending(), "a runtime exception swallowed before the command");
         self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
@@ -414,7 +416,7 @@ impl<C: Core> Elab<C> {
                     }
                     Ok(())
                 }
-                Some(Err(message)) => Err(Ex::Error(message.into())),
+                Some(Err(message)) => Err(Ex::error(message)),
                 None => Ok(()),
             }
         } else {
@@ -563,10 +565,12 @@ impl<C: Core> Elab<C> {
         r.and(flushed)
     }
 
-    /// `elabCommand`'s `withLogging`: the command's exception logged (the native stack guard's failure is not Lean's).
+    /// `elabCommand`'s `withLogging`: the command's exception logged (the native stack guard's failure is not Lean's),
+    /// and a runtime exception the command swallowed, which Lean's would have ended it with.
     fn with_command_logging(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
-        match f(self) {
-            Err(ex) if !crate::stack::exceeded() => self.log_exception(&ex),
+        let r = crate::meta::raise_pending(f(self));
+        match r {
+            Err(ex) if !crate::stack::exceeded() => self.log_command_exception(ex),
             r => r,
         }
     }
@@ -853,7 +857,7 @@ impl<C: Core> Elab<C> {
         });
         if result.is_err() {
             let proof_started = self.proof_branch_starts.remove(&name).is_some();
-            if proof_started && matches!(result, Err(Ex::Abort)) {
+            if proof_started && result.as_ref().is_err_and(Ex::is_abort) {
                 // The theorem's header is registered on the main branch before its proof runs in a snapshot.
                 self.add_builtin_declaration_ranges(name, source);
             }
@@ -1411,7 +1415,7 @@ impl<C: Core> Elab<C> {
             } else {
                 super::inductive::Ctors::Structure { view: structures[i].as_ref().expect("structure view"), class: d.arg(0).has_atom("class") }
             };
-            let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
+            let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::error("inductive name expected"))?;
             let short = self.short_decl_name(&d.arg(1), id, cmds[i].arg(0).arg(3).has_atom("protected"))?;
             Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0,
                 deprecated: attrs[i].iter().any(|a| self.attr_named(a, "deprecated")) })
@@ -1489,9 +1493,9 @@ impl<C: Core> Elab<C> {
             return match report {
                 Some(rep) if super::lean_meta::in_file_build() => {
                     super::lean_meta::log_kernel_refusal(self, &view_ref, &rep)?;
-                    Err(Ex::Abort)
+                    Err(Ex::abort())
                 }
-                _ => Err(Ex::Error(e.into())),
+                _ => Err(Ex::error(e)),
             };
         }
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
@@ -2180,7 +2184,7 @@ impl<C: Core> Elab<C> {
         for inst in attrs.iter().filter(|a| a.atom_val().is_none()) {
             match self.with_ref(inst, |me| me.elab_attr_instance(inst)) {
                 Ok(instance) => instances.push(instance),
-                Err(ex) => self.log_exception(&ex)?,
+                Err(ex) => self.log_exception(ex)?,
             }
         }
         Ok(instances)
@@ -2389,7 +2393,7 @@ impl<C: Core> Elab<C> {
         self.with_exporting(public, |me| me.with_ref(&inst.arg(1), |me| {
             match me.apply_attr_core(decl, inst) {
                 Ok(()) => Ok(()),
-                Err(ex) => me.log_exception(&ex),
+                Err(ex) => me.log_exception(ex),
             }
         }))
     }

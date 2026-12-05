@@ -56,9 +56,9 @@ impl From<String> for Error {
 /// An elaborator error: its text, at its reference.
 impl From<crate::meta::Ex> for Error {
     fn from(e: crate::meta::Ex) -> Error {
-        match e {
-            crate::meta::Ex::Error(m) => Error { at: m.reference().cloned(), message: m },
-            e => Error { message: format!("{e:?}").into(), at: None },
+        match e.report_message() {
+            Ok(m) => Error { at: m.reference().cloned(), message: m },
+            Err(e) => Error { message: format!("{e:?}").into(), at: None },
         }
     }
 }

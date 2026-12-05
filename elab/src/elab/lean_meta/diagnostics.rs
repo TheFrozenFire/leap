@@ -1,4 +1,5 @@
 //! Transfer native inference events into Lean's Meta.Diagnostics at the end of a Meta call or scope.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::*;
 use crate::elab::app::IdentComponent;
@@ -20,8 +21,7 @@ fn encode<C: Core>(rt: &mut Rt<MetaHost<C>>, events: Reduction) -> lean_rt::inte
             PendingFailure::Native(ty, msg) => {
                 let ty = handles::term(&mut rt.host, ty);
                 let msg = msg.structure().expect("synthesis diagnostic has a reader").data(rt)?;
-                // SAFETY: a structured message's `MessageData`, owned.
-                Obj::pair(ty, unsafe { msg.into_obj().cast() })
+                Obj::pair(ty, msg)
             }
             PendingFailure::Lean(ty, msg) => Obj::pair(ty, msg),
         });

@@ -113,7 +113,7 @@ impl<C: Core> Elab<C> {
     fn nc_coe(&mut self, e: Expr, ty: Expr) -> R<Option<Expr>> {
         match self.coerce(e, ty) {
             Ok(r) => Ok(r),
-            Err(crate::meta::Ex::Stuck) => Ok(None),
+            Err(ex) if ex.is_stuck() => Ok(None),
             Err(x) => Err(x),
         }
     }
