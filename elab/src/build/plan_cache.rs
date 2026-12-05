@@ -428,12 +428,12 @@ mod tests {
         o.read.insert(d.join("lakefile.lean"));
         let entry = d.join("plans").join(key(d, d, d, d, &[]));
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
-        store(&entry, &file, &p, &o);
+        store(&entry, &file, &p, &o, &[]);
         std::fs::remove_file(&file).unwrap();
-        assert!(lookup(&entry, &file).is_some());
+        assert!(lookup(&entry, &file, &[]).is_some());
         assert!(file.is_file(), "a hit writes the plan");
         std::fs::write(d.join("lakefile.lean"), "package s\n").unwrap();
-        assert!(lookup(&entry, &file).is_none());
+        assert!(lookup(&entry, &file, &[]).is_none());
         assert_ne!(key(d, d, d, d, &[]), key(d, d, d, d, &["T".into()]), "the targets");
         assert_ne!(key(d, d, d, d, &[]), key(&d.join("other"), d, d, d, &[]), "the resolver, named by its set's key");
     }
