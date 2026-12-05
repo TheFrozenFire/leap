@@ -187,41 +187,59 @@ theorem Inductive.paramSubstEq {K : HeadRuleSet ζ} :
   rw [← Ctx.get_instL, I.paramType_eq_get_subst ls ps₁ v]
   exact hps v
 
-theorem Inductive.IdxWF.instLevel {ℓ' : Nat} (h : I.IdxWF E Γ s ls ps is K)
+theorem Inductive.IdxWF.instLevel {ℓ' : Nat} (h : I.IdxWF E Γ s ls ps is)
     (ls' : Param ℓ → Level ℓ') :
-    I.IdxWF E Γ{ls'} s ls{ls'} ps{ls'} is{ls'} K := by
+    I.IdxWF E Γ{ls'} s ls{ls'} ps{ls'} is{ls'} := by
   intro i
   simpa using (h i).instLevel ls'
 
-theorem Inductive.IdxWF.map {K₂ : HeadRuleSet ζ₂} (pre : E.as ⟶ E₂.as)
-    (h : I.IdxWF E Γ s ls ps is K) (hK : K.MapsTo pre.sigs K₂ := by exact HeadRuleSet.MapsTo.all_right _ _) :
+theorem Inductive.IdxWF.map (pre : E.as ⟶ E₂.as) (h : I.IdxWF E Γ s ls ps is) :
     (I.map pre.sigs).IdxWF E₂ (Γ.map pre.sigs) s ls
-      (fun p => (ps p).map pre.sigs) (fun i => (is i).map pre.sigs) K₂ := by
+      (fun p => (ps p).map pre.sigs) fun i => (is i).map pre.sigs := by
   intro i
-  simpa using (h i).map pre hK
+  simpa using (h i).map pre
+
+/-- Index typings mapped along a prefix land at any rule set the full rule set maps to. -/
+theorem Inductive.IdxWF.mapR {K₂ : HeadRuleSet ζ₂} (pre : E.as ⟶ E₂.as) (h : I.IdxWF E Γ s ls ps is)
+    (hK : HeadRuleSet.MapsTo pre.sigs .all K₂) (i : Fin (ι.nindices s)) :
+    E₂[Γ.map pre.sigs] ⊢[K₂] (is i).map pre.sigs :
+      (I.map pre.sigs).indexType ls s (fun p => (ps p).map pre.sigs) (fun i => (is i).map pre.sigs) i := by
+  simpa using DefeqR.map pre hK (h i)
 
 theorem FieldWF.type {Γ : Ctx ζ ι.nlevels 0 (ι.nparams + nfields)} {fd : Field ζ ι nfields} :
-    FieldWF E Γ fd K →
-    E[Γ] ⊢[K] fd.type typ
+    FieldWF E Γ fd →
+    E[Γ] ⊢ fd.type typ
   | ⟨htype⟩ => ⟨_, htype⟩
 
 theorem FieldWF.map {Γ : Ctx ζ ι.nlevels 0 (ι.nparams + nfields)} {fd : Field ζ ι nfields}
-    {K₂ : HeadRuleSet ζ₂} (pre : E.as ⟶ E₂.as) (h : FieldWF E Γ fd K)
-    (hK : K.MapsTo pre.sigs K₂ := by exact HeadRuleSet.MapsTo.all_right _ _) :
-    FieldWF E₂ (Γ.map pre.sigs) (fd.map pre.sigs) K₂ := by
-  have ⟨htype⟩ := h
-  exact ⟨by simpa [Field.map] using htype.map pre hK⟩
+    (pre : E.as ⟶ E₂.as) :
+    FieldWF E Γ fd →
+    FieldWF E₂ (Γ.map pre.sigs) (fd.map pre.sigs) := by
+  intro ⟨htype⟩
+  exact ⟨by simpa [Field.map] using htype.map pre⟩
 
-theorem Ctor.wfOrdinaryTeleAux (count : Nat) (hcount : count ≤ csig.nfields)
+/-- A field type mapped along a prefix is a type at any rule set the full rule set maps to. -/
+theorem FieldWF.mapR {Γ : Ctx ζ ι.nlevels 0 (ι.nparams + nfields)} {fd : Field ζ ι nfields}
+    {K₂ : HeadRuleSet ζ₂} (pre : E.as ⟶ E₂.as) (h : FieldWF E Γ fd) (hK : HeadRuleSet.MapsTo pre.sigs .all K₂) :
+    E₂[Γ.map pre.sigs] ⊢[K₂] (fd.map pre.sigs).type : .sort (fd.map pre.sigs).level := by
+  simpa [Field.map] using DefeqR.map pre hK h.typeExact
+
+theorem Ctor.wfOrdinaryTeleAuxR (count : Nat) (hcount : count ≤ csig.nfields)
     (h : ∀ f : Fin count,
-      FieldWF E (I.params ++ ctor.ordinaryTeleAux f.val (by omega))
-        (ctor.ordinary (f.castLE hcount)) K) :
+      E[I.params ++ ctor.ordinaryTeleAux f.val (by omega)] ⊢[K] (ctor.ordinary (f.castLE hcount)).type :
+        .sort (ctor.ordinary (f.castLE hcount)).level) :
     TeleWFR E K (fun _ => True) I.params (ctor.ordinaryTeleAux count hcount) := by
   induction count with
   | zero => exact .nil
   | succ count ih =>
-    have ⟨htype⟩ := h ⟨count, by omega⟩
-    exact .snoc (ih (by omega) fun f => h f.castSucc) ⟨_, trivial, htype⟩
+    exact .snoc (ih (by omega) fun f => h f.castSucc) ⟨_, trivial, h ⟨count, by omega⟩⟩
+
+theorem Ctor.wfOrdinaryTeleAux (count : Nat) (hcount : count ≤ csig.nfields)
+    (h : ∀ f : Fin count,
+      FieldWF E (I.params ++ ctor.ordinaryTeleAux f.val (by omega))
+        (ctor.ordinary (f.castLE hcount))) :
+    TeleWF E (fun _ => True) I.params (ctor.ordinaryTeleAux count hcount) :=
+  Ctor.wfOrdinaryTeleAuxR count hcount fun f => (h f).typeExact
 
 theorem CtorWF.ordinaryTeleAux (h : CtorWF E I ctor) (count : Nat) (hcount : count ≤ csig.nfields) :
     TeleWF E (fun _ => True) I.params (ctor.ordinaryTeleAux count hcount) :=
@@ -264,22 +282,23 @@ theorem indices (hB : InductiveWF E η K) (s : Fin ι.nsorts) :
 
 theorem ordinary (hB : InductiveWF E η K) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
     (f : Fin (ι.ctors s c).nfields) :
-    FieldWF E ((E.get η).block.params ++ ((E.get η).block.ctors s c).ordinaryTeleAux f.val (by omega))
-      (((E.get η).block.ctors s c).ordinary f) K := by
+    E[(E.get η).block.params ++ ((E.get η).block.ctors s c).ordinaryTeleAux f.val (by omega)] ⊢[K]
+      (((E.get η).block.ctors s c).ordinary f).type : .sort (((E.get η).block.ctors s c).ordinary f).level := by
   rcases hB with ⟨ζ₀, E₀, I₀, pre₀, rfl, _, hI₀, hK₀, hQ₀⟩
   rw [Env.get_block_eq_map pre₀]
   simpa [Inductive.map, Ctor.map] using
-    ((hI₀.ctors s c).ordinary f).map ((Env.Prefix.step .refl).trans pre₀) (older_mapsTo hK₀)
+    ((hI₀.ctors s c).ordinary f).mapR ((Env.Prefix.step .refl).trans pre₀) (older_mapsTo hK₀)
 
 theorem targetIndices (hB : InductiveWF E η K) (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
-    (E.get η).block.IdxWF E
-      ((E.get η).block.params ++ ((E.get η).block.ctors s c).ordinaryTele)
-      s Level.param (fun p => .var ⟨p.val, by omega⟩)
-      ((E.get η).block.ctors s c).targetIndices K := by
+    ∀ i, E[(E.get η).block.params ++ ((E.get η).block.ctors s c).ordinaryTele] ⊢[K]
+      ((E.get η).block.ctors s c).targetIndices i :
+        (E.get η).block.indexType Level.param s (fun p => .var ⟨p.val, by omega⟩)
+          ((E.get η).block.ctors s c).targetIndices i := by
   rcases hB with ⟨ζ₀, E₀, I₀, pre₀, rfl, _, hI₀, hK₀, hQ₀⟩
   rw [Env.get_block_eq_map pre₀]
+  intro i
   simpa [Inductive.map, Ctor.map] using
-    (hI₀.ctors s c).targetIndices.map ((Env.Prefix.step .refl).trans pre₀) (older_mapsTo hK₀)
+    (hI₀.ctors s c).targetIndices.mapR ((Env.Prefix.step .refl).trans pre₀) (older_mapsTo hK₀) i
 
 theorem recField_tele (hB : InductiveWF E η K) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
     (f : Fin (ι.ctors s c).nrecFields) :
@@ -650,7 +669,7 @@ theorem ordinaryTeleAux (hB : InductiveWF E η K) (s : Fin ι.nsorts) (c : Fin (
     (count : Nat) (hcount : count ≤ (ι.ctors s c).nfields) :
     TeleWFR E K (fun _ => True) (E.get η).block.params
       (((E.get η).block.ctors s c).ordinaryTeleAux count hcount) :=
-  Ctor.wfOrdinaryTeleAux count hcount fun f => hB.ordinary s c (f.castLE hcount)
+  Ctor.wfOrdinaryTeleAuxR count hcount fun f => hB.ordinary s c (f.castLE hcount)
 
 theorem ordinaryClosedWF (hB : InductiveWF E η K) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
     (ls : Fin ι.nlevels → Level ℓ) (count : Nat) (hcount : count ≤ (ι.ctors s c).nfields) :
@@ -668,7 +687,7 @@ private theorem ordinaryTeleAux_get (hB : InductiveWF E η K) (s : Fin ι.nsorts
   induction f using Fin.lastInduction with
   | last count =>
     rw [Ctor.ordinaryTeleAux, Tele.append_snoc, Fin.natAdd_last, Ctx.get_last]
-    exact (hB.ordinary s c ((Fin.last count).castLE hcount)).typeExact.wk
+    exact (hB.ordinary s c ((Fin.last count).castLE hcount)).wk
       ((((E.get η).block.ctors s c).ordinary ⟨count, hcount⟩).type)
   | @cast count f ih =>
     rw [Ctor.ordinaryTeleAux, Tele.append_snoc, Ctx.get_snoc _ _ _ (by simp; omega)]
@@ -694,7 +713,7 @@ theorem ordinaryFieldExpr (hB : InductiveWF E η K) (s : Fin ι.nsorts) (c : Fin
   intro hps hfields
   have hσ := Ctor.forall_ordinarySubst f.isLt.le hps
     fun prior => hfields (prior.castLE f.isLt.le)
-  simpa! [Ctor.ordinaryFieldExpr] using ((hB.ordinary s c f).typeExact.instLevel ls).substitution hσ
+  simpa! [Ctor.ordinaryFieldExpr] using ((hB.ordinary s c f).instLevel ls).substitution hσ
 
 theorem ordinaryFieldExpr_congr (hB : InductiveWF E η K) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
     {fds₁ fds₂ : Fin (ι.ctors s c).nfields → Expr ζ ℓ n} (f : Fin (ι.ctors s c).nfields)
@@ -715,7 +734,7 @@ theorem ordinaryFieldExpr_congr (hB : InductiveWF E η K) (s : Fin ι.nsorts) (c
       fun _ => trivial).substitution_congr hB.quotRegular
         (Ctor.forall_ordinarySubst f.isLt.le hps fun g =>
           hfields (g.castLE f.isLt.le) g.isLt)
-        ((hB.ordinary s c f).typeExact.instLevel ls)
+        ((hB.ordinary s c f).instLevel ls)
 
 theorem ordinaryFieldTele (hB : InductiveWF E η K) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
     (hps : ∀ p, E[Γ] ⊢[K] ps p : (E.get η).block.paramType ls ps p) :
