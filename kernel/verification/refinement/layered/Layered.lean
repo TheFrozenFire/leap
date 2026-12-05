@@ -119,6 +119,8 @@ import Layered.Nbe.Sound.WorldAgreesWitness
 import Layered.Nbe.LitModes
 import Layered.Nbe.KnownTransport
 import Layered.Nbe.KnownTransportLit
+import Layered.Nbe.LitRaw
+import Layered.Nbe.LitInfer
 import Layered.Terms.Import
 import ReleaseAudit.Claims
 import ReleaseAudit.Coverage
