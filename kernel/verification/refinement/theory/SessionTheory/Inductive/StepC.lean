@@ -48,6 +48,9 @@ structure BlockReads (H : Type) (W₀ W₁ : TWorld) (Hd : Type) where
   famHead : H → Hd → Prop
   seedHead : Nat → Nat → H → Hd → Prop
   privAt : Nat → Hd
+  /-- The discovery guard's observation of the supporting heads of a natural-number (`true`) or string
+  (`false`) literal. -/
+  litSupport : Bool → Hd → Prop
   rowAt : Placement → Option (PlacedRow H)
   rowKey : PlacedRow H → H → Placement → Prop
   rowHead : PlacedRow H → H → Hd → Prop
@@ -86,8 +89,8 @@ noncomputable def StepBlockC (fullInd : Bool) {W₀ W₁ : TWorld} {Hd : Type} (
       (if fullInd then
         ∃ (w : DiscoveryAt Hd) (pres : SourcePresentation Hd), R.presented w (memberArity ι) (memberFields ι) pres ∧
           SubmittedIndCorrespAt index W₀.E W₀.pre I decor R.occ params types before R.formerB R.ctorB
-            R.ctorFam R.ctorSpell R.discB R.discFam R.discSpell w R.hdAt R.famHead R.seedHead R.privAt R.rowAt
-            R.rowKey R.rowHead ∧
+            R.ctorFam R.ctorSpell R.discB R.discFam R.discSpell w R.hdAt R.famHead R.seedHead R.privAt
+            R.litSupport R.rowAt R.rowKey R.rowHead ∧
           GeneratedRecCorrespAt index W₀.E W₀.pre I Bsite decor params types before installed after
             R.head R.recHead pres
        else PositionalIndCorrespAt index W₀.E I Bsite decor params types before installed after)
@@ -108,6 +111,7 @@ noncomputable def sessionReads (h : Cut H) (q : RecordView H) (params : Nat) (ty
   famHead := sessionHead index q.before
   seedHead _ _ := sessionHead index q.before
   privAt := SessionHead.priv
+  litSupport := sessionLitSupport
   rowAt := rowsAt index h
   rowKey := sessionRowKey index h
   rowHead r := sessionHead index r.cells

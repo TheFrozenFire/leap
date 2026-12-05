@@ -105,6 +105,9 @@ structure GeneratedRecCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : puni
           ∀ (c : Fin (ι.allNctors idx)),
             let rule := rules[c.val]'(by omega)
             rule.nfields = ι.allCtorArity idx c ∧
+            pres.nIhs (sortMember ι idx) c.val = ι.allCtorNIhs idx c ∧
+            (∀ q : Fin (ι.allCtorNIhs idx c), pres.targets (sortMember ι idx) c.val q.val =
+              sortMember ι (ι.allCtorIhTarget idx c (publicIhCoreIdx decor idx c q))) ∧
             (match idx, c with
              | .inl s, c =>
                let ind := types[s.val]'(by omega)
@@ -191,8 +194,8 @@ theorem GeneratedRecCorrespAt.session {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ 
     cases idx with
     | inl s => exact fun h => h.1
     | inr a => exact id
-  obtain ⟨hnf, hctor, hpres, -, rhsExpr, hR0, hAll, hdf⟩ := hrules c
-  refine ⟨hnf, ?_, ?_, rhsExpr, hR0.forget index, hAll, hdf⟩
+  obtain ⟨hnf, hcount, htgt, hctor, hpres, -, rhsExpr, hR0, hAll, hdf⟩ := hrules c
+  refine ⟨hnf, hcount, htgt, ?_, ?_, rhsExpr, hR0.forget index, hAll, hdf⟩
   · revert hctor
     cases idx with
     | inl s => exact fun ⟨hc, h, _⟩ => ⟨hc, h⟩

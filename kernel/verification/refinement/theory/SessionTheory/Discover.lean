@@ -97,13 +97,16 @@ def peelPis : Nat → DExpr Hd → Option (DExpr Hd)
   | k + 1, .pi _ b => peelPis k b
   | _ + 1, _ => none
 
-/-- Some constant or projection owner of the tree satisfies `T`. -/
-def Mentions (T : Hd → Prop) : DExpr Hd → Prop
+/-- Some constant or projection owner of the tree satisfies `T`, or a literal one of whose supporting
+heads (`lit true` for a natural-number literal, `lit false` for a string literal) satisfies it. -/
+def Mentions (T : Hd → Prop) (lit : Bool → Hd → Prop) : DExpr Hd → Prop
   | .const hd _ => T hd
-  | .app f a => Mentions T f ∨ Mentions T a
-  | .lam t b | .pi t b => Mentions T t ∨ Mentions T b
-  | .letE t v b => Mentions T t ∨ Mentions T v ∨ Mentions T b
-  | .proj o _ s => T o ∨ Mentions T s
+  | .app f a => Mentions T lit f ∨ Mentions T lit a
+  | .lam t b | .pi t b => Mentions T lit t ∨ Mentions T lit b
+  | .letE t v b => Mentions T lit t ∨ Mentions T lit v ∨ Mentions T lit b
+  | .proj o _ s => T o ∨ Mentions T lit s
+  | .natLit _ => ∃ hd, lit true hd ∧ T hd
+  | .strLit _ => ∃ hd, lit false hd ∧ T hd
   | _ => False
 
 /-- Abstract a container parameter argument over the `np` outer block parameters, below
@@ -225,16 +228,17 @@ structure DiscoveryAt (Hd : Type) where
 section Replace
 
 variable {Hd : Type} (containers : Hd → Option (ContainerAt Hd)) (primary : List Hd)
-  (privAt : Nat → Hd) (np : Nat) (lsB : List RawUniv)
+  (privAt : Nat → Hd) (litSupport : Bool → Hd → Prop) (np : Nat) (lsB : List RawUniv)
 
 /-- An application whose head is a container at full level arity, with at least its parameters, some
-of which mention a primary family or an allocated private family. -/
+of which mention a primary family or an allocated private family, a literal mentioning one when the
+guard's observation `litSupport` of its supporting spellings gives one. -/
 def ContainerHit (reg : List (AuxEntryAt Hd)) (e : DExpr Hd) (hd : Hd) (ls : List RawUniv)
     (args : List (DExpr Hd)) (ci : ContainerAt Hd) : Prop :=
   e.spine = (.const hd ls, args) ∧ containers hd = some ci ∧ ls.length = ci.nlevels ∧
     ci.nparams ≤ args.length ∧
     ∃ d ∈ args.take ci.nparams,
-      d.Mentions (fun x => x ∈ primary ∨ ∃ a, a < reg.length ∧ privAt a = x)
+      d.Mentions (fun x => x ∈ primary ∨ ∃ a, a < reg.length ∧ privAt a = x) litSupport
 
 /-- The siblings allocated at a new key, contiguously after the registry: each sibling's key, and its
 constructor bodies specialized by the nested level copy and the parameter trees. -/
@@ -262,19 +266,19 @@ block parameters and the remaining arguments, allocating its siblings at a new k
 from its children, visited left to right. -/
 inductive ReplaceBodyAt : Nat → DExpr Hd → RunState Hd → DExpr Hd → RunState Hd → Prop where
   | existing {cb e hd ls args ci absDs σ} :
-      ContainerHit containers primary privAt σ.1 e hd ls args ci →
+      ContainerHit containers primary privAt litSupport σ.1 e hd ls args ci →
       (args.take ci.nparams).mapM (DExpr.abstractParam np cb 0) = some absDs →
       (a : Fin σ.1.length) → σ.1[a].key = ⟨ci.occ, ci.sortIdx, ls, absDs⟩ →
       ReplaceBodyAt cb e σ (privApp privAt np lsB cb a.val (args.drop ci.nparams)) σ
   | allocate {cb e hd ls args ci absDs σ entries} :
-      ContainerHit containers primary privAt σ.1 e hd ls args ci →
+      ContainerHit containers primary privAt litSupport σ.1 e hd ls args ci →
       (args.take ci.nparams).mapM (DExpr.abstractParam np cb 0) = some absDs →
       (∀ ent ∈ σ.1, ent.key ≠ ⟨ci.occ, ci.sortIdx, ls, absDs⟩) →
       SiblingsAt ls ci absDs entries → ci.sortIdx < entries.length →
       ReplaceBodyAt cb e σ (privApp privAt np lsB cb (σ.1.length + ci.sortIdx) (args.drop ci.nparams))
         (σ.1 ++ entries, σ.2 ++ entries.map (·.specializedCtorBodies))
   | app {cb f a f' a' σ τ υ} :
-      (¬ ∃ hd ls args ci, ContainerHit containers primary privAt σ.1 (.app f a) hd ls args ci) →
+      (¬ ∃ hd ls args ci, ContainerHit containers primary privAt litSupport σ.1 (.app f a) hd ls args ci) →
       ReplaceBodyAt cb f σ f' τ → ReplaceBodyAt cb a τ a' υ → ReplaceBodyAt cb (.app f a) σ (.app f' a') υ
   | pi {cb A B A' B' σ τ υ} : ReplaceBodyAt cb A σ A' τ → ReplaceBodyAt (cb + 1) B τ B' υ →
       ReplaceBodyAt cb (.pi A B) σ (.pi A' B') υ
@@ -292,7 +296,7 @@ inductive ReplaceBodyAt : Nat → DExpr Hd → RunState Hd → DExpr Hd → RunS
 /-- Replacement over the constructor bodies of one work item. -/
 inductive ReplaceCtorsAt : List (DExpr Hd) → RunState Hd → List (DExpr Hd) → RunState Hd → Prop where
   | nil {σ} : ReplaceCtorsAt List.nil σ List.nil σ
-  | cons {c cs c' cs' σ τ υ} : ReplaceBodyAt containers primary privAt np lsB 0 c σ c' τ →
+  | cons {c cs c' cs' σ τ υ} : ReplaceBodyAt containers primary privAt litSupport np lsB 0 c σ c' τ →
       ReplaceCtorsAt cs τ cs' υ → ReplaceCtorsAt (c :: cs) σ (c' :: cs') υ
 
 /-- The FIFO run of replacement to an empty queue, with the expanded constructor bodies of every
@@ -301,14 +305,14 @@ inductive ReplaceQueueAt : List (AuxEntryAt Hd) → List (List (DExpr Hd)) → L
     List (AuxEntryAt Hd) → Prop where
   | done {reg} : ReplaceQueueAt reg List.nil List.nil reg
   | step {item rest outs outss reg₀ reg₁ q₁ regF} :
-      ReplaceCtorsAt containers primary privAt np lsB item (reg₀, rest) outs (reg₁, q₁) →
+      ReplaceCtorsAt containers primary privAt litSupport np lsB item (reg₀, rest) outs (reg₁, q₁) →
       ReplaceQueueAt reg₁ q₁ outss regF → ReplaceQueueAt reg₀ (item :: rest) (outs :: outss) regF
 
-variable {containers primary privAt np lsB}
+variable {containers primary privAt litSupport np lsB}
 
 /-- Replacement only appends to the queue. -/
 theorem ReplaceBodyAt.queue_prefix {cb e σ out τ}
-    (h : ReplaceBodyAt containers primary privAt np lsB cb e σ out τ) : σ.2 <+: τ.2 := by
+    (h : ReplaceBodyAt containers primary privAt litSupport np lsB cb e σ out τ) : σ.2 <+: τ.2 := by
   induction h with
   | existing => exact List.prefix_refl _
   | allocate => exact List.prefix_append _ _
@@ -321,7 +325,7 @@ theorem ReplaceBodyAt.queue_prefix {cb e σ out τ}
 
 /-- A constructor run has one output per input and only appends to the queue. -/
 theorem ReplaceCtorsAt.length_prefix {cs σ outs τ}
-    (h : ReplaceCtorsAt containers primary privAt np lsB cs σ outs τ) : outs.length = cs.length ∧ σ.2 <+: τ.2 := by
+    (h : ReplaceCtorsAt containers primary privAt litSupport np lsB cs σ outs τ) : outs.length = cs.length ∧ σ.2 <+: τ.2 := by
   induction h with
   | nil => exact ⟨rfl, List.prefix_refl _⟩
   | cons hb _ ih => exact ⟨by simp [ih.1], hb.queue_prefix.trans ih.2⟩
@@ -329,7 +333,7 @@ theorem ReplaceCtorsAt.length_prefix {cs σ outs τ}
 /-- The output list of a queue run has, at every position of its initial queue, the length of that
 work item. -/
 theorem ReplaceQueueAt.lengths {reg q outss regF}
-    (h : ReplaceQueueAt containers primary privAt np lsB reg q outss regF) :
+    (h : ReplaceQueueAt containers primary privAt litSupport np lsB reg q outss regF) :
     ∀ j (hj : j < q.length), ∃ outs, outss[j]? = some outs ∧ outs.length = (q[j]'hj).length := by
   induction h with
   | done => intro j hj; simp at hj
@@ -446,8 +450,8 @@ def ContainerCatalogueAt {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as
 /-- Nested discovery of a block at typed heads, on the run `w`: the decoded universe names; the primary
 family heads read by `famHead`; the container catalogue; each submitted constructor body below the
 parameters, decoded at its own site's head reading `seedHead s c`; the run of replacement from those
-seeds to the final registry and expanded bodies, at the block's levels and the private families
-`privAt`; and per auxiliary sort its container coordinate, sort, levels and parameter trees, read at
+seeds to the final registry and expanded bodies, at the block's levels, the private families `privAt`
+and the guard's literal observation `litSupport`; and per auxiliary sort its container coordinate, sort, levels and parameter trees, read at
 the discovery stage table `B_F` with a primary family head at its role placement `occ s`. -/
 def AuxDiscoveryAt {ζ₀ : Sigs} (E₀ : Env ζ₀) {pre₀ : punitEnv.as ⟶ E₀.as}
     (B₀ : BindingTable H E₀ pre₀) {ι : IndSig} (I : Inductive ζ₀ ι)
@@ -455,8 +459,8 @@ def AuxDiscoveryAt {ζ₀ : Sigs} (E₀ : Env ζ₀) {pre₀ : punitEnv.as ⟶ E
     (occ : Nat → Placement) (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H)
     (ps : List H) (hnl : ι.nlevels = ps.length) {Hd : Type} (w : DiscoveryAt Hd)
     (hdAt : Hd → Placement → Prop) (famHead : H → Hd → Prop) (seedHead : Nat → Nat → H → Hd → Prop)
-    (privAt : Nat → Hd) (rowAt : Placement → Option (PlacedRow H)) (rowKey : PlacedRow H → H → Placement → Prop)
-    (rowHead : PlacedRow H → H → Hd → Prop) : Prop :=
+    (privAt : Nat → Hd) (litSupport : Bool → Hd → Prop) (rowAt : Placement → Option (PlacedRow H))
+    (rowKey : PlacedRow H → H → Placement → Prop) (rowHead : PlacedRow H → H → Hd → Prop) : Prop :=
   ∃ (psNames : List Lean.Name) (hpsNames : List.Forall₂ (NameDenotes index before.key) ps psNames)
     (hlen : w.registry.length = ι.nnested),
     List.Forall₂ famHead (types.map fun ty => ty.sig.name) w.primary ∧
@@ -467,7 +471,8 @@ def AuxDiscoveryAt {ζ₀ : Sigs} (E₀ : Env ζ₀) {pre₀ : punitEnv.as ⟶ E
       ∀ (c : Nat) (hc : c < (types[s]'hs).constructors.length) (hc' : c < (w.seeds[s]'hs').length),
         ∃ d, DExprDenotes index (seedHead s c) before ((types[s]'hs).constructors[c]'hc).sig.ty d ∧
           d.peelPis params = some ((w.seeds[s]'hs')[c]'hc')) ∧
-    ReplaceQueueAt w.containers w.primary privAt params (psNames.map .param) List.nil w.seeds w.outss w.registry ∧
+    ReplaceQueueAt w.containers w.primary privAt litSupport params (psNames.map .param) List.nil w.seeds w.outss
+      w.registry ∧
     ∀ (a : Fin ι.nnested),
       let k := (w.registry[a.val]'(by omega)).key
       let aux := I.auxSorts a
@@ -519,5 +524,17 @@ noncomputable def sessionHdAt (h : Cut H) : SessionHead → Placement → Prop
 /-- The session resolves a key of a predecessor row by its structural name in the cut. -/
 noncomputable def sessionRowKey (h : Cut H) (r : PlacedRow H) (key : H) (o : Placement) : Prop :=
   resolveAt (h.named index) (decodeName index r.cells) key = some o
+
+/-- Names whose rows support a natural-number literal. -/
+def natLiteralNames : List Lean.Name := [`Nat, `Nat.zero, `Nat.succ]
+
+/-- Names whose rows support a string literal. -/
+def stringLiteralNames : List Lean.Name :=
+  [`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons, `Nat, `Nat.zero, `Nat.succ]
+
+/-- The session's guard observation of a literal: the structural names of its supporting spellings. -/
+def sessionLitSupport : Bool → SessionHead → Prop
+  | true, hd => ∃ k ∈ natLiteralNames, hd = .name k
+  | false, hd => ∃ k ∈ stringLiteralNames, hd = .name k
 
 end Leap.SessionTheory

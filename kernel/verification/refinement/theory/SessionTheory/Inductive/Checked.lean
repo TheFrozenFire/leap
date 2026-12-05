@@ -269,7 +269,8 @@ def SupportReadings (syn : BlockSyntax index h q np types) (W : TWorld)
 with dimensions tied to the syntax, the support items of qualifying constructors, the chosen readings
 and the elimination decision. -/
 structure CheckedBlock (syn : BlockSyntax index h q np types) (W : TWorld) where
-  catalogue : PriorContainerCatalogue index h (W.pub index h q.before) q.before syn.containers
+  catalogue : ContainerCatalogueAt index (W.pub index h q.before) (sessionHdAt index h) (rowsAt index h)
+    (sessionRowKey index h) (fun r => sessionHead index r.cells) syn.containers
   fe : FormerEv W.E syn.universes.length (types.length + syn.registry.length)
   np_eq : fe.np = np
   entry : (a : Fin syn.registry.length) → EntryEv fe a

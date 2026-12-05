@@ -38,10 +38,10 @@ deriving DecidableEq
 abbrev OpenBinder (H : Type) := H × BlockRaw H
 
 /-- A member of the expanded block: a primary family or a registry entry. -/
-abbrev Member (p : Nat) (r : List DiscoverAuxEntry) := Fin p ⊕ Fin r.length
+abbrev Member (p : Nat) (r : List (AuxEntryAt SessionHead)) := Fin p ⊕ Fin r.length
 
 /-- The exit of a constructor field. -/
-inductive FieldExit (H : Type) (p : Nat) (r : List DiscoverAuxEntry) where
+inductive FieldExit (H : Type) (p : Nat) (r : List (AuxEntryAt SessionHead)) where
   | ordinary
   | recursive (target : Member p r) (indices : List (BlockRaw H))
 
@@ -210,82 +210,5 @@ inductive FieldWalk [DecidableEq H] (Avoid Indep : BlockRaw H → Prop) (u b : H
 
 end Exposure
 
-section Replacement
-
-variable (containers : Lean.Name → Option PriorContainerSpec) (primaryNames : List Lean.Name) (np : Nat)
-
-/-- The registry and the queue of discovery. -/
-abbrev DiscoverState := List DiscoverAuxEntry × List DiscoverWorkItem
-
-/-- The first six premises of an existing hit, up through successful parameter abstraction. -/
-def ExistingPrem (cb : Nat) (e : RawExpr) (σ : DiscoverState) (ls : List RawUniv) (args : List RawExpr)
-    (ci : PriorContainerSpec) (ds : List RawExpr) : Prop :=
-  ∃ cName, rawExprSpine e = (.const cName ls, args) ∧ containers cName = some ci ∧
-    ls.length = ci.nlevels ∧ ci.nparams ≤ args.length ∧
-    (args.take ci.nparams).any (rawExprMentions (primaryNames ++ σ.1.map (·.privName))) = true ∧
-    (args.take ci.nparams).mapM (abstractRawParam np cb 0) = some ds
-
-/-- Every premise of an allocating hit, with the newly specialized group. -/
-def AllocPrem (cb : Nat) (e : RawExpr) (σ : DiscoverState) (ls : List RawUniv) (args : List RawExpr)
-    (ci : PriorContainerSpec) (ds : List RawExpr) (entries : List DiscoverAuxEntry) : Prop :=
-  ExistingPrem containers primaryNames np cb e σ ls args ci ds ∧
-    (∀ ent ∈ σ.1, ent.key ≠ ⟨ci.occ, ci.sortIdx, ls, ds⟩) ∧
-    ∃ (hso : ci.siblingOccs.length = ci.nsorts) (hsc : ci.siblingCtors.length = ci.nsorts)
-      (hne : entries.length = ci.nsorts),
-      ∀ (j : Fin ci.nsorts),
-        let ent := entries[j.val]'(by omega)
-        let sibOcc := ci.siblingOccs[j.val]'(by omega)
-        let sibCtorTys := ci.siblingCtors[j.val]'(by omega)
-        ent.key = ⟨sibOcc, j.val, ls, ds⟩ ∧
-        ent.privName = .str .anonymous s!"_aux_{σ.1.length + j.val}" ∧
-        List.Forall₂ (fun rawCtor specBody =>
-          ∃ peeled, peelRawPis ci.nparams rawCtor = some peeled ∧
-            specBody = rawExprInstParams ci.levelParams ls ds 0 peeled)
-          sibCtorTys ent.specializedCtorBodies
-
-/-- The first premise of a missed application. -/
-def MissAppPrem (f a : RawExpr) (σ : DiscoverState) : Prop :=
-  ¬ ∃ cName ls args ci,
-    rawExprSpine (.app f a) = (.const cName ls, args) ∧ containers cName = some ci ∧
-    ls.length = ci.nlevels ∧ ci.nparams ≤ args.length ∧
-    (args.take ci.nparams).any (rawExprMentions (primaryNames ++ σ.1.map (·.privName))) = true
-
-/-- The first premise of a missed leaf. -/
-def LeafPrem (e : RawExpr) : Prop :=
-  match e with
-  | .bound _ | .sort _ | .natLit _ | .strLit _ => True
-  | .const cName ls => ¬ ∃ ci, containers cName = some ci ∧ ls.length = ci.nlevels ∧ ci.nparams = 0 ∧ False
-  | _ => False
-
-variable (priv : Nat → Lean.Name) (lsB : List RawUniv)
-
-/-- The private family of allocated ordinal `a` at the block parameters, followed by `tail`. -/
-def hitTree (cb a : Nat) (tail : List RawExpr) : RawExpr :=
-  (List.ofFn (fun j : Fin np => RawExpr.bound (cb + (np - 1 - j.val))) ++ tail).foldl .app
-    (.const (priv a) lsB)
-
-/-- Discovery enriched with the rewritten output tree. -/
-inductive ReplaceBody : Nat → RawExpr → DiscoverState → RawExpr → DiscoverState → Prop where
-  | existing {cb e σ ls args ci ds} :
-      ExistingPrem containers primaryNames np cb e σ ls args ci ds →
-      (a : Fin σ.1.length) → σ.1[a].key = ⟨ci.occ, ci.sortIdx, ls, ds⟩ →
-      ReplaceBody cb e σ (hitTree np priv lsB cb a.val (args.drop ci.nparams)) σ
-  | allocate {cb e σ ls args ci ds entries} :
-      AllocPrem containers primaryNames np cb e σ ls args ci ds entries →
-      ci.sortIdx < entries.length →
-      ReplaceBody cb e σ (hitTree np priv lsB cb (σ.1.length + ci.sortIdx) (args.drop ci.nparams))
-        (σ.1 ++ entries, σ.2 ++ entries.map (·.specializedCtorBodies))
-  | app {cb f a f' a' σ τ υ} : MissAppPrem containers primaryNames f a σ →
-      ReplaceBody cb f σ f' τ → ReplaceBody cb a τ a' υ → ReplaceBody cb (.app f a) σ (.app f' a') υ
-  | pi {cb A B A' B' σ τ υ} : ReplaceBody cb A σ A' τ → ReplaceBody (cb + 1) B τ B' υ →
-      ReplaceBody cb (.pi A B) σ (.pi A' B') υ
-  | lam {cb A B A' B' σ τ υ} : ReplaceBody cb A σ A' τ → ReplaceBody (cb + 1) B τ B' υ →
-      ReplaceBody cb (.lam A B) σ (.lam A' B') υ
-  | letE {cb A v B A' v' B' σ τ υ ω} : ReplaceBody cb A σ A' τ → ReplaceBody cb v τ v' υ →
-      ReplaceBody (cb + 1) B υ B' ω → ReplaceBody cb (.letE A v B) σ (.letE A' v' B') ω
-  | proj {cb n i x x' σ τ} : ReplaceBody cb x σ x' τ → ReplaceBody cb (.proj n i x) σ (.proj n i x') τ
-  | leaf {cb e σ} : LeafPrem containers e → ReplaceBody cb e σ e σ
-
-end Replacement
 
 end Leap.SessionTheory

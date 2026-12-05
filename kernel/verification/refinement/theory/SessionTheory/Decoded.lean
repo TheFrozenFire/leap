@@ -151,9 +151,12 @@ def TreesAtLevelsEq {Hd : Type} (ps : List Lean.Name) (xs : Option (List (DExpr 
   ∃ zs, xs = some zs ∧ List.Forall₂ (DExprAtLevels ps) zs ys
 
 /-- The expected IH domain and index trees of every selected field, by expanded member, constructor
-and induction hypothesis. -/
+and induction hypothesis, with the number of selected fields of each constructor and the member each
+one targets. -/
 structure SourcePresentation (Hd : Type) where
   domains : Nat → Nat → Nat → List (DExpr Hd)
   indices : Nat → Nat → Nat → List (DExpr Hd)
+  nIhs : Nat → Nat → Nat
+  targets : Nat → Nat → Nat → Nat
 
 end Leap.SessionTheory

@@ -136,75 +136,7 @@ def FamilyStageTable {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶
       NameDenotes index before.key ind.sig.name k) ∧
       B₀.support k = some occ)))
 
-/-! ### Raw trees and nested discovery -/
-
-/-- Structural specialization key of an auxiliary nested sort. -/
-structure AuxSpecKey where
-  containerOcc : Placement
-  containerSort : Nat
-  rawLevels : List RawUniv
-  abstractedParams : List RawExpr
-  deriving DecidableEq
-
-/-- Predecessor container metadata used by nested discovery. -/
-structure PriorContainerSpec where
-  occ : Placement
-  sortIdx : Nat
-  nsorts : Nat
-  nlevels : Nat
-  nparams : Nat
-  siblingOccs : List Placement
-  levelParams : List Lean.Name
-  siblingCtors : List (List RawExpr)
-
-/-- Auxiliary member entry allocated during discovery. -/
-structure DiscoverAuxEntry where
-  key : AuxSpecKey
-  privName : Lean.Name
-  specializedCtorBodies : List RawExpr
-
-/-- Worklist item: constructor bodies peeled past the outer parameters. -/
-abbrev DiscoverWorkItem := List RawExpr
-
-/-- The predecessor container catalogue derived from the cut's rows, `B₀` and the cells. -/
-def PriorContainerCatalogue {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as}
-    (h : Cut H) (B₀ : BindingTable H E₀ pre₀) (before : Cells H)
-    (containers : Lean.Name → Option PriorContainerSpec) : Prop :=
-  ∀ nm,
-    match containers nm with
-    | some ci =>
-      ∃ (slot : H) (ι_c : IndSig) (η_c : Head ζ₀ (.inductive ι_c)) (s_c : Fin ι_c.nsorts)
-        (hso : ci.siblingOccs.length = ι_c.nsorts)
-        (hsc : ci.siblingCtors.length = ι_c.nsorts),
-        NameDenotes index before.key slot nm ∧
-        B₀.resolve slot = some ci.occ ∧
-        B₀.coord ci.occ = some (.ind (ι := ι_c) η_c s_c) ∧
-        ci.sortIdx = s_c.val ∧
-        ci.nsorts = ι_c.nsorts ∧
-        ci.nlevels = ι_c.nlevels ∧
-        ci.nparams = ι_c.nparams ∧
-        ci.levelParams.length = ι_c.nlevels ∧
-        (∀ j : Fin ι_c.nsorts,
-          let sibOcc := ci.siblingOccs[j.val]'(by omega)
-          B₀.coord sibOcc = some (.ind η_c j) ∧
-          ∃ (sib : PlacedRow H) (pSz iSz : Nat) (ctorsV : List H) (recF reflF : Bool) (nSz : Nat)
-            (allV : List H) (resL idxL : H),
-            sib ∈ h.rows index ∧ sib.occ = sibOcc ∧
-            sib.row.kind = .former pSz iSz ctorsV recF reflF nSz allV resL idxL ∧
-            pSz = ι_c.nparams ∧
-            List.Forall₂ (NameDenotes index sib.cells.key) sib.row.params ci.levelParams ∧
-            ctorsV.length = ι_c.nctors j ∧
-            List.Forall₂ (fun (_ctorKey : H) rawCtor =>
-              ∃ (ctorRow : PlacedRow H) (cIdx : Fin (ι_c.nctors j)),
-                ctorRow ∈ h.rows index ∧
-                B₀.coord ctorRow.occ = some (.ctor η_c j cIdx) ∧
-                RawExprTreeDenotes index ctorRow.cells ctorRow.row.ty rawCtor)
-              ctorsV (ci.siblingCtors[j.val]'(by omega)))
-    | none =>
-      ∀ slot occ ι_c η_c s_c,
-        NameDenotes index before.key slot nm →
-        B₀.resolve slot = some occ →
-        B₀.coord occ ≠ some (.ind (ι := ι_c) η_c s_c)
+/-! ### Nested discovery -/
 
 /-- Nested discovery of a submitted block on the run `w` at the session's heads: a head resolves by
 its structural name in the cut, a private family is its allocation ordinal, every tree is decoded by
@@ -217,7 +149,7 @@ def AuxDiscoverySpec {ζ₀ : Sigs} (h : Cut H) (E₀ : Env ζ₀) {pre₀ : pun
     (ps : List H) (hnl : ι.nlevels = ps.length) (w : DiscoveryAt SessionHead) : Prop :=
   AuxDiscoveryAt index E₀ B₀ I B_F (fun i => ⟨epoch, eventIdx, i⟩) params types before ps hnl w
     (sessionHdAt index h) (sessionHead index before) (fun _ _ => sessionHead index before) SessionHead.priv
-    (rowsAt index h) (sessionRowKey index h) (fun r => sessionHead index r.cells)
+    sessionLitSupport (rowsAt index h) (sessionRowKey index h) (fun r => sessionHead index r.cells)
 
 /-- Maximal raw application spine, bounded by `fuel`. -/
 def rawAppSpine (nodes : Nat → Option (NodeView H)) : Nat → H → H × List H
@@ -440,6 +372,9 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
           ∀ (c : Fin (ι.allNctors idx)),
             let rule := rules[c.val]'(by omega)
             rule.nfields = ι.allCtorArity idx c ∧
+            pres.nIhs (sortMember ι idx) c.val = ι.allCtorNIhs idx c ∧
+            (∀ q : Fin (ι.allCtorNIhs idx c), pres.targets (sortMember ι idx) c.val q.val =
+              sortMember ι (ι.allCtorIhTarget idx c (publicIhCoreIdx decor idx c q))) ∧
             (match idx, c with
              | .inl s, c =>
                let ind := types[s.val]'(by omega)

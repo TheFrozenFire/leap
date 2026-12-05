@@ -106,8 +106,9 @@ def closeToRule {Hd : Type} (nf g nM nm i : Nat) (e : DExpr Hd) : DExpr Hd :=
   DExpr.lift (nM + nm) (i + nf) (DExpr.lift (nf - g) i e)
 
 /-- The source presentation of the IH trees over the expanded constructor bodies of every member read
-at their occurrences: each field's source loop, and for each recursive field in written order its
-argument domains and target indices closed into the rule context `P M m f x`. -/
+at their occurrences: each field's source loop, the number of recursive fields, and for each recursive
+field in written order its target member, its argument domains and its target indices closed into the
+rule context `P M m f x`. -/
 def SourceFieldPresentations {Hd : Type} (T : HeadTests Hd) (np : Nat) (blockLevels : List RawUniv)
     (arity : Nat → Nat) (nf : Nat → Nat → Nat) (bodies : List (List (DExpr Hd)))
     (pres : SourcePresentation Hd) : Prop :=
@@ -126,83 +127,14 @@ def SourceFieldPresentations {Hd : Type} (T : HeadTests Hd) (np : Nat) (blockLev
       let sel := (List.finRange doms.length).filter fun g => match exits[g.val]? with
         | some (.recursive _ _) => true
         | _ => false
-      ∀ (q : Fin sel.length), ∃ t is,
-        exits[(sel[q]).val]? = some (.recursive t is) ∧
+      pres.nIhs j c = sel.length ∧
+      ∀ (q : Fin sel.length), ∃ is,
+        exits[(sel[q]).val]? = some (.recursive (pres.targets j c q) is) ∧
         pres.domains j c q = (List.finRange (argss[(sel[q]).val]?.getD List.nil).length).map
           (fun i => closeToRule (nf j c) (sel[q]).val nM nm i.val
             ((argss[(sel[q]).val]?.getD List.nil)[i])) ∧
         pres.indices j c q = is.map
           (closeToRule (nf j c) (sel[q]).val nM nm (argss[(sel[q]).val]?.getD List.nil).length)
 
-/-- A run of replacement over the constructor bodies of one work item. -/
-inductive ReplaceCtorsRun (containers : Lean.Name → Option PriorContainerSpec) (primaryNames : List Lean.Name)
-    (np : Nat) (priv : Nat → Lean.Name) (lsB : List RawUniv) :
-    List RawExpr → DiscoverState → List RawExpr → DiscoverState → Prop where
-  | nil {σ} : ReplaceCtorsRun containers primaryNames np priv lsB List.nil σ List.nil σ
-  | cons {c cs c' cs' σ τ υ} : ReplaceBody containers primaryNames np priv lsB 0 c σ c' τ →
-      ReplaceCtorsRun containers primaryNames np priv lsB cs τ cs' υ →
-      ReplaceCtorsRun containers primaryNames np priv lsB (c :: cs) σ (c' :: cs') υ
-
-/-- The FIFO run of replacement, with the expanded constructor bodies of every popped item. -/
-inductive ReplaceQueueRun (containers : Lean.Name → Option PriorContainerSpec) (primaryNames : List Lean.Name)
-    (np : Nat) (priv : Nat → Lean.Name) (lsB : List RawUniv) :
-    List DiscoverAuxEntry → List DiscoverWorkItem → List (List RawExpr) → List DiscoverAuxEntry → Prop where
-  | done {reg} : ReplaceQueueRun containers primaryNames np priv lsB reg List.nil List.nil reg
-  | step {item rest outs outss reg₀ reg₁ q₁ regF} :
-      ReplaceCtorsRun containers primaryNames np priv lsB item (reg₀, rest) outs (reg₁, q₁) →
-      ReplaceQueueRun containers primaryNames np priv lsB reg₁ q₁ outss regF →
-      ReplaceQueueRun containers primaryNames np priv lsB reg₀ (item :: rest) (outs :: outss) regF
-
-section Runs
-
-variable {containers : Lean.Name → Option PriorContainerSpec} {primaryNames : List Lean.Name} {np : Nat}
-  {priv : Nat → Lean.Name} {lsB : List RawUniv}
-
-/-- Replacement only appends to the queue. -/
-theorem ReplaceBody.queue_prefix {cb e σ out τ}
-    (h : ReplaceBody containers primaryNames np priv lsB cb e σ out τ) : σ.2 <+: τ.2 := by
-  induction h with
-  | existing => exact List.prefix_refl _
-  | allocate => exact List.prefix_append _ _
-  | app _ _ _ ih1 ih2 => exact ih1.trans ih2
-  | pi _ _ ih1 ih2 => exact ih1.trans ih2
-  | lam _ _ ih1 ih2 => exact ih1.trans ih2
-  | letE _ _ _ ih1 ih2 ih3 => exact (ih1.trans ih2).trans ih3
-  | proj _ ih => exact ih
-  | leaf => exact List.prefix_refl _
-
-/-- A constructor run has one output per input and only appends to the queue. -/
-theorem ReplaceCtorsRun.length_prefix {cs σ outs τ}
-    (h : ReplaceCtorsRun containers primaryNames np priv lsB cs σ outs τ) : outs.length = cs.length ∧ σ.2 <+: τ.2 := by
-  induction h with
-  | nil => exact ⟨rfl, List.prefix_refl _⟩
-  | cons hb _ ih => exact ⟨by simp [ih.1], hb.queue_prefix.trans ih.2⟩
-
-/-- The output list of a queue run has, at every position of its initial queue, the length of that
-work item. -/
-theorem ReplaceQueueRun.lengths {reg q outss regF}
-    (h : ReplaceQueueRun containers primaryNames np priv lsB reg q outss regF) :
-    ∀ j (hj : j < q.length), ∃ outs, outss[j]? = some outs ∧ outs.length = (q[j]'hj).length := by
-  induction h with
-  | done => intro j hj; simp at hj
-  | @step item rest outs outss reg₀ reg₁ q₁ regF hc _ ih =>
-    obtain ⟨hlen, hpre⟩ := hc.length_prefix
-    intro j hj
-    cases j with
-    | zero => exact ⟨outs, rfl, hlen⟩
-    | succ j =>
-      have hj' : j < rest.length := by simpa using hj
-      obtain ⟨tl, htl⟩ := hpre
-      have hjq : j < q₁.length := by
-        simp only at htl; rw [← htl, List.length_append]; omega
-      obtain ⟨o, ho, hol⟩ := ih j hjq
-      refine ⟨o, by simpa using ho, ?_⟩
-      rw [hol]
-      simp only at htl
-      simp only [List.getElem_cons_succ]
-      congr 1
-      simp [← htl, List.getElem_append_left hj']
-
-end Runs
 
 end Leap.SessionTheory

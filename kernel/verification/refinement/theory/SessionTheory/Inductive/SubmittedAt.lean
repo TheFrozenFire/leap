@@ -32,7 +32,8 @@ structure SubmittedIndCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : puni
     (ctorFam : Nat → Nat → H → Nat → Prop) (ctorSpell : Nat → Nat → Lean.Name → Nat → Prop)
     (discB : BindingTable H E₀ pre₀) (discFam : H → Nat → Prop) (discSpell : Lean.Name → Nat → Prop)
     {Hd : Type} (w : DiscoveryAt Hd) (hdAt : Hd → Placement → Prop) (famHead : H → Hd → Prop)
-    (seedHead : Nat → Nat → H → Hd → Prop) (privAt : Nat → Hd) (rowAt : Placement → Option (PlacedRow H))
+    (seedHead : Nat → Nat → H → Hd → Prop) (privAt : Nat → Hd) (litSupport : Bool → Hd → Prop)
+    (rowAt : Placement → Option (PlacedRow H))
     (rowKey : PlacedRow H → H → Placement → Prop) (rowHead : PlacedRow H → H → Hd → Prop) : Prop where
   nsortsEq : ι.nsorts = types.length
   nparamsEq : ι.nparams = params
@@ -42,8 +43,8 @@ structure SubmittedIndCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : puni
     (∀ s c, FamilyStageTableAt (ctorB s c) I decor occ (fun slot t => ctorFam s c slot t.val)
       (fun k t => ctorSpell s c k t.val) (ctorF s c)) ∧
     FamilyStageTableAt discB I decor occ (fun slot t => discFam slot t.val) (fun k t => discSpell k t.val) discF ∧
-    AuxDiscoveryAt index E₀ discB I discF occ params types before ps hnl w hdAt famHead seedHead privAt rowAt
-      rowKey rowHead ∧
+    AuxDiscoveryAt index E₀ discB I discF occ params types before ps hnl w hdAt famHead seedHead privAt
+      litSupport rowAt rowKey rowHead ∧
     ∀ (s : Fin ι.nsorts),
       let ind := types[s.val]'(by omega)
       ind.sig.params = ps ∧
@@ -103,7 +104,8 @@ theorem SubmittedIndCorrespAt.session {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ 
       (fun _ => B₀) (fun _ _ => B₀) (fun _ _ => sessionFam index before types)
       (fun _ _ => sessionSpell index before types) B₀ (sessionFam index before types)
       (sessionSpell index before types) w (sessionHdAt index h) (sessionHead index before)
-      (fun _ _ => sessionHead index before) SessionHead.priv (rowsAt index h) (sessionRowKey index h)
+      (fun _ _ => sessionHead index before) SessionHead.priv sessionLitSupport (rowsAt index h)
+      (sessionRowKey index h)
       (fun r => sessionHead index r.cells)) :
     SubmittedIndCorresp index h E₀ B₀ I decor epoch eventIdx params types before w := by
   obtain ⟨hns, hnp, ⟨ps, hnodup, hnl, ctorF, discF, hctorF, hdiscF, haux, hsorts⟩, hfx⟩ := hs

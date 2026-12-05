@@ -18,13 +18,6 @@ open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
 
 set_option autoImplicit false
 
-/-- Names whose rows support a natural-number literal. -/
-def natLiteralNames : List Lean.Name := [`Nat, `Nat.zero, `Nat.succ]
-
-/-- Names whose rows support a string literal. -/
-def stringLiteralNames : List Lean.Name :=
-  [`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons, `Nat, `Nat.zero, `Nat.succ]
-
 /-- The sort of the block at expanded member `t`: the primary sorts, then the auxiliary sorts. -/
 def memberSortAt (ι : IndSig) (t : Nat) : Option ι.SortIdx :=
   if hs : t < ι.nsorts then some (.inl ⟨t, hs⟩)
