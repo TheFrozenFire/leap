@@ -38,10 +38,12 @@ pub(super) mod mctx {
 
 /// A set of native (universe) metavariable IDs, as bits of words that the versions holding it share: a version's
 /// copy writes one word per ID it adds or removes, and extending the ID range writes one word per 64 IDs, instead of
-/// a path of a persistent hash trie per ID.
+/// a path of a persistent hash trie per ID. The words start at the lowest one it covers (`base`): a set made for a
+/// context of a long run holds no words for the IDs below its own.
 #[derive(Clone, Default)]
 pub struct IdSet {
     words: im::Vector<u64>,
+    base: usize,
     len: usize,
 }
 
@@ -51,21 +53,35 @@ impl IdSet {
     }
 
     pub fn contains(&self, id: &u32) -> bool {
-        self.words.get(*id as usize / 64).is_some_and(|word| word & (1 << (id % 64)) != 0)
+        let i = *id as usize / 64;
+        i >= self.base && self.words.get(i - self.base).is_some_and(|word| word & (1 << (id % 64)) != 0)
+    }
+
+    /// The position of word `i` in `words`, which then covers it: an empty set starts at it, and a lower or higher
+    /// word extends the range with zero words.
+    fn cover(&mut self, i: usize) -> usize {
+        if self.words.is_empty() {
+            self.base = i;
+            self.words.push_back(0);
+            return 0;
+        }
+        if i < self.base {
+            for _ in i..self.base { self.words.push_front(0); }
+            self.base = i;
+            return 0;
+        }
+        let k = i - self.base;
+        while self.words.len() <= k { self.words.push_back(0); }
+        k
     }
 
     /// Add `id`; whether the set lacked it.
     pub fn insert(&mut self, id: u32) -> bool {
-        let (i, bit) = (id as usize / 64, 1u64 << (id % 64));
-        if i >= self.words.len() {
-            while self.words.len() < i { self.words.push_back(0); }
-            self.words.push_back(bit);
-            self.len += 1;
-            return true;
-        }
-        let word = self.words[i];
+        let bit = 1u64 << (id % 64);
+        let k = self.cover(id as usize / 64);
+        let word = self.words[k];
         if word & bit != 0 { return false; }
-        self.words.set(i, word | bit);
+        self.words.set(k, word | bit);
         self.len += 1;
         true
     }
@@ -79,16 +95,11 @@ impl IdSet {
             let low = if i == first { start % 64 } else { 0 };
             let high = if i == last { (end - 1) % 64 + 1 } else { 64 };
             let mask = (u64::MAX << low) & (u64::MAX >> (64 - high));
-            if i >= self.words.len() {
-                while self.words.len() < i { self.words.push_back(0); }
-                self.words.push_back(mask);
-                self.len += mask.count_ones() as usize;
-                continue;
-            }
-            let word = self.words[i];
+            let k = self.cover(i);
+            let word = self.words[k];
             if word | mask != word {
                 self.len += (mask & !word).count_ones() as usize;
-                self.words.set(i, word | mask);
+                self.words.set(k, word | mask);
             }
         }
     }
@@ -96,23 +107,25 @@ impl IdSet {
     /// Remove `id`; whether the set had it.
     pub fn remove(&mut self, id: &u32) -> bool {
         let i = *id as usize / 64;
-        let Some(&word) = self.words.get(i) else { return false };
+        if i < self.base { return false; }
+        let Some(&word) = self.words.get(i - self.base) else { return false };
         let value = word & !(1 << (id % 64));
         if value == word { return false; }
-        self.words.set(i, value);
+        self.words.set(i - self.base, value);
         self.len -= 1;
         true
     }
 
     /// The IDs in ascending order.
     pub fn iter(&self) -> impl Iterator<Item = u32> + '_ {
-        self.words.iter().enumerate().flat_map(|(i, &word)| {
+        let base = self.base;
+        self.words.iter().enumerate().flat_map(move |(i, &word)| {
             let mut rest = word;
             std::iter::from_fn(move || {
                 if rest == 0 { return None; }
                 let bit = rest.trailing_zeros();
                 rest &= rest - 1;
-                Some(i as u32 * 64 + bit)
+                Some((base + i) as u32 * 64 + bit)
             })
         })
     }
