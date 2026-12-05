@@ -163,6 +163,36 @@ theorem slotInterp_ind_here {n : Nat} (s : Fin ι.nsorts) (ls : Fin ι.nlevels �
       ((sl (.fam s ls)).wkN n).apps (fun q => slotInterp Level.param sl (Fin.append ps is q)) := by
   simp only [slotInterp, fun_instL_param, append_slotInterp]
 
+theorem slotSpec_ctor_get_subst (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+    (ls : Fin ι.nlevels → Level ℓ) {n : Nat} (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (fds : Fin (ι.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (recFds : Fin (ι.ctors s c).nrecFields → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (q : Fin (slotSpec E₀ I (.ctor s c ls)).arity) :
+    (((slotSpec E₀ I (.ctor s c ls)).tele.get q).subst (Fin.append ps (Fin.append fds recFds))) =
+      Fin.append (fun p => (I.map (.step .refl)).paramType ls ps p)
+        (Fin.append
+          (fun f => (((I.map (.step .refl)).ctors s c).ordinary f).type{ls}.subst
+            (Fin.append ps fun previous : Fin f.val => fds (previous.castLE f.isLt.le)))
+          (fun r => (((I.map (.step .refl)).ctors s c).recursive r).instantiatedType (I.map (.step .refl)) .here ls
+            ps (Fin.append ps fds))) q :=
+  canonCtorHeadSpec_get_subst _ _ s c ls ps fds recFds q
+
+theorem slotSpec_ctor_ret_subst (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+    (ls : Fin ι.nlevels → Level ℓ) {n : Nat} (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (fds : Fin (ι.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (recFds : Fin (ι.ctors s c).nrecFields → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    (slotSpec E₀ I (.ctor s c ls)).ret.subst (Fin.append ps (Fin.append fds recFds)) =
+      .ind .here s ls ps fun i => ((I.map (.step .refl)).ctors s c).targetIndex ls ps fds i :=
+  canonCtorHeadSpec_ret_subst _ _ s c ls ps fds recFds
+
+theorem slotInterp_ctor_here {n : Nat} (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (ls : Fin ι.nlevels → Level ℓ)
+    (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (fds : Fin (ι.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (recFds : Fin (ι.ctors s c).nrecFields → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.ctor .here s c ls ps fds recFds) =
+      ((sl (.ctor s c ls)).wkN n).apps (fun q => slotInterp Level.param sl (Fin.append ps (Fin.append fds recFds) q)) := by
+  simp only [slotInterp, fun_instL_param, append_slotInterp]
+
 section OlderHeads
 
 variable {ι' : IndSig} (B : Inductive ζ₀ ι') (ls : Fin ι'.nlevels → Level ℓ) {n : Nat}
@@ -344,6 +374,33 @@ theorem slots_sound {E₀ : Env ζ₀} (hE₀ : EnvWF E₀) {I : Inductive ζ₀
       simp only [hB, slotInterp_paramType, slotInterp_indexType] at hps his
       have h := Defeq.indDF hps his
       simpa [slotInterp, hB, Inductive.map] using h
+  | @ctorDF n Γ ι' η s c ls ps₁ ps₂ fds₁ fds₂ recFds₁ recFds₂ _ _ _ _ _ _ _ _ hr ihps ihf ihr ihft ihrt iht =>
+    obtain ⟨Sp, hPp, hBp⟩ := slotsSound_family ihps
+    obtain ⟨Sf, hPf, hBf⟩ := slotsSound_family ihf
+    obtain ⟨Sr, hPr, hBr⟩ := slotsSound_family ihr
+    cases η with
+    | here =>
+      refine ⟨insert (.ctor s c ls) (Sp ∪ Sf ∪ Sr), fun x hx => ?_, fun Ω sl hΓ hsl => ?_⟩
+      · rcases Finset.mem_insert.mp hx with rfl | hx
+        · exact hr
+        · exact forall_mem_union (forall_mem_union hPp hPf) hPr x hx
+      have hx := hsl (.ctor s c ls) (Finset.mem_insert_self _ _)
+      have h := slot_apps_congr sl Ω hΓ hx (xs₁ := Fin.append ps₁ (Fin.append fds₁ recFds₁))
+        (xs₂ := Fin.append ps₂ (Fin.append fds₂ recFds₂))
+        (slotSpec_ctor_get_subst E₀ I s c ls ps₁ fds₁ recFds₁) fun q => by
+        refine Fin.addCases (m := ι.nparams) (fun p => ?_) (fun j => ?_) q
+        · simp only [Fin.append_left]
+          exact hBp p Ω sl hΓ fun x hx => hsl x (by simp [hx])
+        · simp only [Fin.append_right]
+          refine Fin.addCases (fun f => ?_) (fun r => ?_) j
+          · simp only [Fin.append_left]
+            exact hBf f Ω sl hΓ fun x hx => hsl x (by simp [hx])
+          · simp only [Fin.append_right]
+            exact hBr r Ω sl hΓ fun x hx => hsl x (by simp [hx])
+      rw [slotInterp_ctor_here, slotInterp_ctor_here]
+      rw [slotSpec_ctor_ret_subst] at h
+      exact h
+    | there η₀ => sorry
   | _ => sorry
 
 end Leap.SessionTheory

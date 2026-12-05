@@ -107,4 +107,21 @@ theorem canonCtorHeadSpec_get_subst (E : Env ζ) (η : Head ζ (.inductive ι)) 
               Fin.natAdd ι.nparams (Fin.castAdd _ g) from Fin.ext rfl,
             Fin.append_right, Fin.append_left]
 
+theorem canonCtorHeadSpec_ret_subst (E : Env ζ) (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
+    (c : Fin (ι.nctors s)) (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
+    (fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ n) (recFds : Fin (ι.ctors s c).nrecFields → Expr ζ ℓ n) :
+    (canonCtorHeadSpec E η s c ls).ret.subst (Fin.append ps (Fin.append fds recFds)) =
+      .ind η s ls ps fun i => ((E.get η).block.ctors s c).targetIndex ls ps fds i := by
+  simp only [canonCtorHeadSpec, ctorHeadSpec, Expr.subst, Ctor.targetIndex_subst]
+  congr 1
+  · funext q
+    exact Fin.append_left ps _ q
+  · funext i
+    congr 1
+    · funext q
+      exact Fin.append_left ps _ q
+    · funext f
+      simp only [Expr.subst, Perm.id]
+      exact (Fin.append_right ps _ (Fin.castAdd _ f)).trans (Fin.append_left fds recFds f)
+
 end Leap.SessionTheory
