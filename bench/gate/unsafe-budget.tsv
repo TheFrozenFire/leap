@@ -8,14 +8,14 @@ elab/lean-rt/src/ir.rs	22	26
 elab/lean-rt/src/learned.rs	4	6
 elab/lean-rt/src/load.rs	5	2
 elab/lean-rt/src/load/directory.rs	5	2
-elab/lean-rt/src/name.rs	26	13
+elab/lean-rt/src/name.rs	25	10
 elab/lean-rt/src/native.rs	90	16
 elab/lean-rt/src/native/abi.rs	33	0
 elab/lean-rt/src/obj.rs	323	98
 elab/lean-rt/src/prepared.rs	2	1
 elab/lean-rt/src/prims/array.rs	1	1
 elab/lean-rt/src/prims/compacted.rs	6	11
-elab/lean-rt/src/prims/io.rs	44	26
+elab/lean-rt/src/prims/io.rs	37	7
 elab/lean-rt/src/prims/json.rs	6	23
 elab/lean-rt/src/prims/json/printer.rs	5	20
 elab/lean-rt/src/prims/llvm.rs	2	3
@@ -44,8 +44,8 @@ elab/src/build/recovery.rs	16	2
 elab/src/cli.rs	15	0
 elab/src/elab/do_elab/mod.rs	2	2
 elab/src/elab/info_tree.rs	0	4
-elab/src/elab/lean_meta.rs	41	67
-elab/src/elab/lean_meta/boundary.rs	65	230
+elab/src/elab/lean_meta.rs	41	60
+elab/src/elab/lean_meta/boundary.rs	19	68
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	1	0
 elab/src/elab/lean_meta/do_handlers.rs	1	4

@@ -312,6 +312,11 @@ impl Handles {
         self.metavariable_names.retired_exprs.get(&NameKey(name)).copied()
     }
 
+    /// The engine universe metavariable a restore retired the binding of Lean's universe metavariable `name` from.
+    pub(super) fn retired_lmvar(&self, name: O) -> Option<u32> {
+        self.metavariable_names.retired_levels.get(&NameKey(name)).copied()
+    }
+
     /// Record every binding of a Lean-owned name, even one whose declaration has not reached the engine.
     /// Engine-generated names encode the ID and are permanent for the declaration.
     pub(super) fn bind_lean_mvar(&mut self, name: O, id: u32, level: bool) -> Option<u32> {
