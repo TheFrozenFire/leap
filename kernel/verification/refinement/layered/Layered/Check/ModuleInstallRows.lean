@@ -2,6 +2,7 @@ import Layered.Check.MapJournal
 import Layered.Check.EnvInsert
 import Layered.Check.ModulePublicationCursor
 import Layered.Check.ModulePayloadReads
+import Layered.Check.ModuleClosure
 import Layered.Check.InstallUninterpreted
 import Layered.Check.EnvTransaction
 
@@ -426,6 +427,9 @@ private theorem PartialMaskFrame.push {prior effective : U32 → Option env.Decl
     rw [same, Function.update_of_ne (Ne.symm notNew)]
     exact frame.2 key (fun old found => outside old (List.mem_append_left [row] found))
 
+private abbrev dependencyViews (views : parse.views.ModuleViews) :=
+  (views.modules, views.closures, views.artifacts)
+
 private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
     (prior : U32 → Option env.Decl) {current : U32} {message : Str} :
     ∀ iter views environment outViews outEnv effective,
@@ -433,13 +437,13 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
         ok (.Ok (), outViews, outEnv) →
       EnvRows environment effective → PartialMaskFrame prior effective views.partial_definitions.val →
       ∃ output, EnvRows outEnv output ∧ PartialMaskFrame prior output outViews.partial_definitions.val ∧
-        outViews.current = views.current := by
+        outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views := by
   partial_induct parse.views.ModuleViews.select_partial_axioms_loop0
   intro loop ih iter views environment outViews outEnv effective call rows frame
   dsimp only at call
   obtain ⟨⟨operand, remaining⟩, _, call⟩ := bind_eq_ok call
   cases operand with
-  | none => cases Result.ok_injective call; exact ⟨effective, rows, frame, rfl⟩
+  | none => cases Result.ok_injective call; exact ⟨effective, rows, frame, rfl, rfl⟩
   | some operand =>
     obtain ⟨module, display⟩ := operand
     obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -521,7 +525,7 @@ theorem select_partial_axioms_frame (arc : ArcGetMutLaw)
     (rows : EnvRows environment prior) (empty : views.partial_definitions.val = [])
     (call : views.select_partial_axioms environment axioms = ok (.Ok (), outViews, outEnv)) :
     ∃ effective, EnvRows outEnv effective ∧ PartialMaskFrame prior effective outViews.partial_definitions.val ∧
-      outViews.current = views.current := by
+      outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views := by
   unfold parse.views.ModuleViews.select_partial_axioms at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -550,10 +554,10 @@ private theorem add_module_loop_views {imports : Slice U32} {views : parse.views
       exact ih _ _ _ _ call
   · exact (congrArg Prod.fst (Sum.inr.inj (Result.ok_injective call))).symm
 
-private theorem add_module_keeps_mask {before after : parse.views.ModuleViews}
+private theorem add_module_keeps_mask_registry {before after : parse.views.ModuleViews}
     {module owner : U32} {text : Str} {imports : Slice U32}
     (call : before.add_module module text imports = ok (.Ok owner, after)) :
-    after.partial_definitions = before.partial_definitions := by
+    after.partial_definitions = before.partial_definitions ∧ after.artifacts = before.artifacts := by
   unfold parse.views.ModuleViews.add_module at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   split at call
@@ -585,7 +589,7 @@ private theorem add_module_keeps_mask {before after : parse.views.ModuleViews}
           dsimp only at call
           iterate 9 obtain ⟨_, _, call⟩ := bind_eq_ok call
           cases Result.ok_injective call
-          simpa only [] using congrArg parse.views.ModuleViews.partial_definitions kept
+          exact ⟨congrArg (·.partial_definitions) kept, congrArg (·.artifacts) kept⟩
 
 private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment} :
@@ -612,7 +616,7 @@ private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
 private theorem select_all_keeps_view_fields {views after : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment}
     (call : views.select_all terms environment = ok (.Ok (), after)) :
-    moduleViewFields after = moduleViewFields views := by
+    moduleViewFields after = moduleViewFields views ∧ dependencyViews after = dependencyViews views := by
   unfold parse.views.ModuleViews.select_all at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨result, loop, call⟩ := bind_eq_ok call
@@ -621,7 +625,7 @@ private theorem select_all_keeps_view_fields {views after : parse.views.ModuleVi
   | inl output =>
     rcases output with ⟨_, _⟩
     cases Result.ok_injective call
-    simpa only [] using congrArg moduleViewFields kept
+    exact ⟨congrArg moduleViewFields kept, congrArg dependencyViews kept⟩
   | inr output =>
     rcases output with ⟨_, _⟩
     dsimp only at call
@@ -629,9 +633,11 @@ private theorem select_all_keeps_view_fields {views after : parse.views.ModuleVi
     split at call
     · simp only [lift, bind_ok] at call
       cases Result.ok_injective call
-      simpa only [] using congrArg moduleViewFields kept
+      exact ⟨by simpa only [] using congrArg moduleViewFields kept,
+        by simpa only [] using congrArg dependencyViews kept⟩
     · cases Result.ok_injective call
-      simpa only [] using congrArg moduleViewFields kept
+      exact ⟨by simpa only [] using congrArg moduleViewFields kept,
+        by simpa only [] using congrArg dependencyViews kept⟩
 
 /-- Opening a module carries the actual selected mask through route selection
 and dependency reset. -/
@@ -641,7 +647,11 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
     (rows : EnvRows before.env prior) (empty : before.views.partial_definitions.val = [])
     (call : parse.views.Input.enter_module_view before module text imports axioms = ok (.Ok (), after)) :
     ∃ effective, EnvRows after.env effective ∧ PartialMaskFrame prior effective after.views.partial_definitions.val ∧
-      after.views.current.isSome = true := by
+      after.views.current.isSome = true ∧
+      after.views.artifacts = before.views.artifacts ∧
+      ∃ (registered : parse.views.ModuleViews) (owner : U32),
+        Nonempty (ModuleRegistration before.views registered module text imports owner) ∧
+        after.views.modules = registered.modules ∧ after.views.closures = registered.closures := by
   unfold parse.views.Input.enter_module_view at call
   dsimp only at call
   split at call
@@ -714,13 +724,19 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                 cases Result.ok_injective call
               | Ok _ =>
                 simp only [lift, bind_ok] at call
-                have kept := select_all_keeps_view_fields routedAt
+                obtain ⟨kept, selectedRegistry⟩ := select_all_keeps_view_fields routedAt
                 have keptMask : selectedViews.partial_definitions = maskedViews.partial_definitions :=
                   congrArg Prod.fst kept
                 have keptCurrent : selectedViews.current = maskedViews.current :=
                   congrArg Prod.snd kept
-                obtain ⟨effective, effectiveRows, frame, current⟩ :=
-                  select_partial_axioms_frame arc rows (by simpa only [add_module_keeps_mask addedAt] using empty) maskAt
+                obtain ⟨unmasked, entryRegistry⟩ := add_module_keeps_mask_registry addedAt
+                obtain ⟨effective, effectiveRows, frame, current, maskedRegistry⟩ :=
+                  select_partial_axioms_frame arc rows (unmasked.symm ▸ empty) maskAt
+                have registry := selectedRegistry.trans maskedRegistry
+                have artifacts := (congrArg (fun fields => fields.2.2) registry).trans entryRegistry
+                have modules := congrArg Prod.fst registry
+                have closures := congrArg (fun fields => fields.2.1) registry
+                have registration := add_module_registration addedAt
                 iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
                 split at call
                 · unfold parse.transaction.Input.clear_checking_stores_for_mask parse.Input.clear_dependencies at call
@@ -729,14 +745,14 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   cases Result.ok_injective call
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
-                    by rw [keptCurrent, current]; rfl⟩
+                    by rw [keptCurrent, current]; rfl, artifacts, views, owner, registration, modules, closures⟩
                 · unfold parse.Input.clear_dependencies at call
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
                   cases Result.ok_injective call
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
-                    by rw [keptCurrent, current]; rfl⟩
+                    by rw [keptCurrent, current]; rfl, artifacts, views, owner, registration, modules, closures⟩
 
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}

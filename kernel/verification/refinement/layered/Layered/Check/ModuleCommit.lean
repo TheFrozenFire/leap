@@ -193,18 +193,27 @@ private theorem checkpoint_rows
     {before after : parse.Input} {cp : parse.transaction.Checkpoint} {rows : U32 → Option env.Decl}
     (table : EnvRows before.env rows)
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after)) :
-    EnvRows after.env rows ∧ after.views.partial_definitions = before.views.partial_definitions := by
+    EnvRows after.env rows ∧ after.views.partial_definitions = before.views.partial_definitions ∧
+      after.views.closures = before.views.closures ∧
+      (∀ key, moduleMapGet after.views.modules key = moduleMapGet before.views.modules key) ∧
+      (∀ key, moduleMapGet after.views.artifacts key = moduleMapGet before.views.artifacts key) := by
   obtain ⟨flushed, flush, _, began, _, viewBegin, _⟩ := input_checkpoint_frame call
   obtain ⟨decls, viewsAt, _⟩ := flush_rows_views mapErrOk flush
   refine ⟨begin_env_rows arc (table.kept decls) began, ?_⟩
   unfold parse.views.ModuleViews.begin at viewBegin
-  iterate 8 obtain ⟨_, _, viewBegin⟩ := bind_eq_ok viewBegin
+  obtain ⟨modules, moduleAt, viewBegin⟩ := bind_eq_ok viewBegin
+  obtain ⟨_, _, viewBegin⟩ := bind_eq_ok viewBegin
+  obtain ⟨artifacts, artifactAt, viewBegin⟩ := bind_eq_ok viewBegin
+  iterate 5 obtain ⟨_, _, viewBegin⟩ := bind_eq_ok viewBegin
   have viewAt := congrArg Prod.snd (Result.ok_injective viewBegin)
-  have partials : after.views.partial_definitions = flushed.views.partial_definitions :=
-    (congrArg parse.views.ModuleViews.partial_definitions viewAt).symm
-  exact partials.trans (congrArg parse.views.ModuleViews.partial_definitions viewsAt)
+  dsimp only at viewAt
+  rw [← viewAt, ← viewsAt]
+  exact ⟨rfl, rfl, word_map_get_undo (map_begin_undo moduleAt),
+    word_map_get_undo (map_begin_undo artifactAt)⟩
 
-private theorem reader_opened_rows {H : Type} {inst : parse.artifact.SectionHasher H}
+/-- The opened receiver preserves the predecessor registry's lookups and
+registers its closure from the direct parents at the actual entry bind. -/
+theorem ReaderBinds.opened_rows_registry {H : Type} {inst : parse.artifact.SectionHasher H}
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
@@ -213,17 +222,101 @@ private theorem reader_opened_rows {H : Type} {inst : parse.artifact.SectionHash
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) :
-    ∃ effective, EnvRows call.opened.env effective ∧
-      PartialMaskFrame prior effective call.opened.views.partial_definitions.val ∧
-      call.opened.views.current.isSome = true := by
+    (∀ key, moduleMapGet call.opened.views.artifacts key = moduleMapGet before.views.artifacts key) ∧
+      (∃ (marked registered : parse.views.ModuleViews) (owner : U32),
+        Nonempty (ModuleRegistration marked registered arg.index arg.name call.imports.direct.deref owner) ∧
+        marked.closures = before.views.closures ∧
+        (∀ key, moduleMapGet marked.modules key = moduleMapGet before.views.modules key) ∧
+        call.opened.views.modules = registered.modules ∧ call.opened.views.closures = registered.closures) ∧
+      ∃ effective, EnvRows call.opened.env effective ∧
+        PartialMaskFrame prior effective call.opened.views.partial_definitions.val ∧
+        call.opened.views.current.isSome = true := by
   obtain ⟨opened⟩ := open_module_binds call.openModule
-  obtain ⟨publicationRows, publicationMask⟩ :=
+  obtain ⟨publicationRows, publicationMask, publicationClosure, publicationModules, publicationRegistry⟩ :=
     checkpoint_rows arc mapErrOk table opened.publication
-  obtain ⟨moduleRows, moduleMask⟩ :=
+  obtain ⟨moduleRows, moduleMask, moduleClosure, moduleModules, moduleRegistry⟩ :=
     checkpoint_rows arc mapErrOk publicationRows opened.moduleMark
   have empty : opened.marked.views.partial_definitions.val = [] := by
     rw [moduleMask, publicationMask, unmasked]
-  exact enter_module_mask_frame arc moduleRows empty opened.enter
+  obtain ⟨effective, rows, mask, active, registry, registered, owner, registration, modules, closures⟩ :=
+    enter_module_mask_frame arc moduleRows empty opened.enter
+  refine ⟨?_, ⟨opened.marked.views, registered, owner, registration, moduleClosure.trans publicationClosure,
+    fun key => (moduleModules key).trans (publicationModules key), modules, closures⟩, effective, rows, mask, active⟩
+  intro key
+  rw [registry, moduleRegistry, publicationRegistry]
+
+private theorem parent_dependency {views : parse.views.ModuleViews}
+    {keys parents : List U32} {owner : U32}
+    (ordered : List.Forall₂ (fun key parent => moduleMapGet views.modules key = Result.ok (some parent))
+      keys parents) :
+    (∃ parent ∈ parents, parse.views.ModuleViews.includes views parent owner = Result.ok true) ↔
+      ∃ key ∈ keys, ∃ parent,
+        moduleMapGet views.modules key = Result.ok (some parent) ∧
+        parse.views.ModuleViews.includes views parent owner = Result.ok true := by
+  induction ordered with
+  | nil => simp
+  | @cons key parent keys parents indexed _ ih =>
+    constructor
+    · rintro ⟨p, selected, included⟩
+      rcases List.mem_cons.mp selected with rfl | inRest
+      · exact ⟨key, List.mem_cons_self, _, indexed, included⟩
+      · obtain ⟨other, inKeys, selected, lookup, included⟩ := ih.mp ⟨p, inRest, included⟩
+        exact ⟨other, List.mem_cons_of_mem _ inKeys, selected, lookup, included⟩
+    · rintro ⟨k, member, p, selected, included⟩
+      rcases List.mem_cons.mp member with rfl | inRest
+      · have same := Option.some.inj (Result.ok_injective (indexed.symm.trans selected))
+        exact ⟨parent, List.mem_cons_self, same.symm ▸ included⟩
+      · obtain ⟨other, member, included⟩ := ih.mpr ⟨k, inRest, p, selected, included⟩
+        exact ⟨other, List.mem_cons_of_mem _ member, included⟩
+
+/-- A module in the closure of the predecessor's recorded direct imports. -/
+def InDirectClosure (views : parse.views.ModuleViews) (direct : List U32) (dependency : U32) : Prop :=
+  ∃ owner, moduleMapGet views.modules dependency = Result.ok (some owner) ∧
+    ∃ key ∈ direct, ∃ parent, moduleMapGet views.modules key = Result.ok (some parent) ∧
+      parse.views.ModuleViews.includes views parent owner = Result.ok true
+
+/-- All eligible dependency rows are found through the predecessor registry
+and ordered direct imports, including dependencies absent from sparse slots. -/
+theorem ReaderBinds.dependency_registry {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (unmasked : before.views.partial_definitions.val = []) (order : ClosureOrder before.views) :
+    (∀ key, moduleMapGet call.opened.views.artifacts key = moduleMapGet before.views.artifacts key) ∧
+      ∀ dependency, parse.views.Input.artifact_imports call.opened arg.index dependency = Result.ok true ↔
+        dependency ≠ arg.index ∧ InDirectClosure before.views call.imports.direct.val dependency := by
+  obtain ⟨registry, ⟨marked, _, _, ⟨reg⟩, closedOver, moduleLookup, modules, closures⟩, _⟩ :=
+    call.opened_rows_registry arc mapErrOk table unmasked
+  refine ⟨registry, fun dependency => (reg.imports_iff (order.of_closures_eq closedOver) modules closures).trans ?_⟩
+  have parents : List.Forall₂ (fun key parent => moduleMapGet before.views.modules key = Result.ok (some parent))
+      call.imports.direct.val reg.parents.val := by
+    rw [reg.orderedParents]
+    have transfer {keys : List U32} {entries : List (U32 × alloc.vec.Vec U64)}
+        (ordered : List.Forall₂ (fun key entry =>
+          moduleMapGet marked.modules key = Result.ok (some entry.1) ∧
+          storage.Base.Insts.CoreOpsIndexIndexUsizeT.index marked.closures
+            (UScalar.cast .Usize entry.1) = Result.ok entry.2) keys entries) :
+        List.Forall₂ (fun key parent => moduleMapGet before.views.modules key = Result.ok (some parent))
+          keys (entries.map Prod.fst) := by
+      induction ordered with
+      | nil => exact .nil
+      | cons selected _ ih =>
+        exact .cons (by rw [← moduleLookup]; exact selected.1) ih
+    apply transfer
+    simpa only [alloc.vec.Vec.deref, Slice.from_val] using reg.orderedImports
+  unfold InDirectClosure
+  refine and_congr_right (fun _ => exists_congr fun owner => and_congr ?_ ?_)
+  · rw [moduleLookup]
+  · have includeEarlier (parent : U32) :
+        parse.views.ModuleViews.includes marked parent owner =
+          parse.views.ModuleViews.includes before.views parent owner := by
+      unfold parse.views.ModuleViews.includes
+      rw [closedOver]
+    simpa only [includeEarlier] using parent_dependency (owner := owner) parents
 
 private theorem enter_module_inactive {before after : parse.Input}
     {module : U32} {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
@@ -446,7 +539,7 @@ theorem ReaderBinds.committed_rows {H : Type} {inst : parse.artifact.SectionHash
       declarations.flatten.map (·.name) = call.rows.declarations.val ∧
       EnvRows after.env (installedByKey declarations.flatten prior) ∧
       InstalledTablesAt after arg.index call.rows call.addresses := by
-  obtain ⟨effective, openedRows, mask, active⟩ := reader_opened_rows call arc mapErrOk table unmasked
+  obtain ⟨_, _, effective, openedRows, mask, active⟩ := call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨declarations, trace, names, installed, inactive, jobs, pending, batch⟩ :=
     call.closed_rows arc mapErrOk openedRows mask active
   have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive

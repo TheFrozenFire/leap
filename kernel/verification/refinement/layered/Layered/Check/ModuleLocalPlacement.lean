@@ -73,4 +73,53 @@ theorem ReaderBinds.local_placement {H : Type} {inst : parse.artifact.SectionHas
   · intro left right leftOrdinal rightOrdinal leftMember rightMember leftAt rightAt same
     exact localDirectoryMember_key_injective fresh leftAt rightAt same
 
+/-- The locally reserved keys are absent from the predecessor declarations,
+including rows temporarily replaced by the opening mask. -/
+theorem ReaderBinds.local_keys_fresh {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (unmasked : before.views.partial_definitions.val = []) :
+    ∀ key ∈ call.rows.declarations.val, prior key = none := by
+  obtain ⟨_, _, effective, openedRows, mask, _⟩ := call.opened_rows_registry arc mapErrOk table unmasked
+  intro key member
+  have fresh := call.replay.payload_prefix_fresh.1.2 key member
+  exact mask.absent (Result.ok_injective ((openedRows.map key).symm.trans fresh))
+
+/-- A sparse declaration operand uses a packed member of the predecessor's
+installed registry and belongs to the actual direct-import closure. -/
+theorem ReaderBinds.dependency_member_predecessor {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (unmasked : before.views.partial_definitions.val = []) (order : ClosureOrder before.views)
+    {rows : parse.artifact.arena.Rows} {ref : parse.artifact.wire.Row} {key : U32}
+    (imported : ref.slot ≠ parse.artifact.wire.SELF_SLOT)
+    (resolved : parse.artifact.arena.resolve ref rows call.replay.imported.deref .Declarations =
+      Result.ok (.Ok key)) :
+    ∃ (refs : List SparseRef) (dep : SparseRef) (address : Array U8 32#usize × U32),
+      reads (readVec 36 readDependency) (remainingBytes call.payload) (refs.map Prod.fst)
+        (remainingBytes call.replay.refsTail) ∧
+      refs[ref.slot.val]? = some dep ∧
+      dep.2.1 ≠ arg.index ∧ InDirectClosure before.views call.imports.direct.val dep.2.1 ∧
+      moduleMapGet before.views.artifacts dep.2.1 = Result.ok (some dep.2.2) ∧
+      (alloc.sync.Arc.deref dep.2.2).rows.get .Declarations (UScalar.cast .Usize ref.index) =
+        Result.ok (some key) ∧
+      (alloc.sync.Arc.deref dep.2.2).rows.address (UScalar.cast .Usize ref.index) =
+        Result.ok (some address) := by
+  obtain ⟨refs, dep, addr, read, selected, ⟨_, _, _, included, installed, _, _⟩, keyAt, addressAt⟩ :=
+    call.dependency_member_at imported resolved
+  obtain ⟨registry, closure⟩ := call.dependency_registry arc mapErrOk table unmasked order
+  obtain ⟨distinct, member⟩ := (closure dep.2.1).mp included
+  rw [registry] at installed
+  exact ⟨refs, dep, addr, read, selected, distinct, member, installed, keyAt, addressAt⟩
+
 end Layered.Check.ModuleCodec
