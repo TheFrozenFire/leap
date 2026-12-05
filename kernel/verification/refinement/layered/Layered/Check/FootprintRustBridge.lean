@@ -1,3 +1,4 @@
+import Layered.Check.WorkerCertificate
 import Layered.Check.FootprintConsistent
 import Layered.Check.EntryPointsSoundness
 import Layered.Check.BuiltinsValidateFrame
@@ -43,18 +44,6 @@ open Layered.Builtins
 namespace Layered.Check
 
 /-! ### 1. Direct `Derives` Certificates from Rust `check_declaration` and `parse.Input.flush` -/
-
-/-- Raw `Derives` checking certificate extracted from `check.check_typed` / `check.check_declaration`
-WITHOUT `ClassicalAxiomOK` (so arbitrary safe axioms including `sorryAx` are covered). -/
-def DeclDerivesCert (W : World) (d : env.Decl) (value : Option U32) (thm : Bool) : Prop :=
-  ∃ (Δ : Ctx) (τ : CVal) (u : Lvl),
-    NoLocals Δ ∧
-    Δ.unsafe_ = false ∧
-    Δ.params = d.params.val ∧
-    Derives W Δ (.infer .full CEnv.empty d.ty τ) ∧
-    Derives W Δ (.whnf τ (.sort u)) ∧
-    (thm = true → u = Lvl.zero) ∧
-    (∀ v, value = some v → Derives W Δ (.checkValue true CEnv.empty v d.ty))
 
 private theorem invWithDepthAndBudget_bridge {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     (hinv : Inv W G Δ en) (dl : U32) (b : limits.Budget) :
