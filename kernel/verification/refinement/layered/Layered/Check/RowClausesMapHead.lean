@@ -166,4 +166,15 @@ theorem writtenCtorTele_mapHead (hE : EnvMap E₁ E₂ r) {pre₁ : punitEnv.as 
 
 end Ctor
 
+/-- The written constructor telescope does not depend on the binding table: it reads the former's head
+term, whose denotation is the same through every table. -/
+theorem writtenCtorTele_table {H : Type} {index : H → Nat} {ζ : Sigs} {E : Env ζ} {pre₁ pre₂ : punitEnv.as ⟶ E.as}
+    {B₁ : BindingTable H E pre₁} (B₂ : BindingTable H E pre₂) {nodes : Nat → Option (NodeView H)}
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {sSort : Fin ι.nsorts} {c : Fin (ι.nctors sSort)}
+    {hi : IsEmpty (Fin (ι.nindices sSort))} {dec : IndBlockDecor E η} {t : H} {ty : Expr ζ ι.nlevels 0}
+    (h : WrittenCtorTele index E η B₁ nodes t sSort c hi dec ty) :
+    WrittenCtorTele index E η B₂ nodes t sSort c hi dec ty := by
+  obtain ⟨Pw, w, hty, hPw, hok₁, hok₂, hw, ⟨hd, hhd, hwhd⟩, huses, hsupp⟩ := h
+  exact ⟨Pw, w, hty, hPw, hok₁, hok₂, hw, ⟨hd, hhd, hwhd⟩, huses, hsupp⟩
+
 end Layered.Check

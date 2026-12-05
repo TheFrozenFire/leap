@@ -1133,11 +1133,7 @@ def IndFormerRowPost {S₂ : RawState} {ι : IndSig}
         (rec = false →
           ι.nnested = 0 ∧
           ∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')), (ι.ctors s' c).nrecFields = 0) ∧
-        (∀ (c : Fin (ι.nctors s)),
-          (dec.ctorPerm (.inl s) c).TeleMatch
-            ((((L₁.E.get .here).block.ctors s c).fieldTele (L₁.E.get .here).block .here Level.param .var).castEnd
-              (Nat.add_assoc ..))
-            (dec.srcFields (.inl s) c)) ∧
+        (∀ (c : Fin (ι.nctors s)), Leap.SessionTheory.RowFieldExchange L₁.E .here dec (.inl s) c) ∧
         ((L₁.E.get .here).block.level ≠ .zero →
           (∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')) (f : Fin (ι.ctors s' c).nfields),
             (((L₁.E.get .here).block.ctors s' c).ordinary f).level ≤ (L₁.E.get .here).block.level) ∧

@@ -16,6 +16,29 @@ namespace Layered.Nbe
 
 variable {ζ : Sigs} {E : Env ζ} {H : Type} {index : H → Nat} {nodes : Nat → Option (NodeView H)}
 
+theorem ctx_split_fst_entry {ℓ a b : Nat} (h : a ≤ b) :
+    ∀ (k : Nat) (Δ : Ctx ζ ℓ a (b + k)) (p : Nat) (hp : a ≤ p) (hpb : p < b),
+      Ctx.entry (Tele.split h k Δ).1 hp hpb = Ctx.entry Δ hp (by omega)
+  | 0, Δ, p, hp, hpb => rfl
+  | k + 1, Δ, p, hp, hpb => by
+    cases Δ with
+    | nil => omega
+    | snoc Δ' t =>
+      change Ctx.entry (Tele.split h k Δ').1 hp hpb = _
+      rw [ctx_split_fst_entry h k Δ' p hp hpb, Ctx.entry_snoc_of_lt _ _ _ _ (Nat.lt_of_lt_of_le hpb (Nat.le_add_right b k))]
+
+theorem ctx_castEnd_entry {ℓ a b₁ b₂ p : Nat} (h : b₁ = b₂) (Δ : Ctx ζ ℓ a b₁) (ha : a ≤ p) (hp : p < b₂) :
+    Ctx.entry (Δ.castEnd h) ha hp = Ctx.entry Δ ha (h ▸ hp) := by
+  subst h; rfl
+
+/-- An entry of the written prefix telescope of a support conversion is the written entry. -/
+theorem support_prefix_get {nl np k : Nat} (PW : Ctx ζ nl 0 (np + k)) (g : Fin k) (v : Var (np + g.val)) :
+    Ctx.get v (Tele.split (Nat.zero_le _) (k - g.val)
+        (PW.castEnd (b' := np + g.val + (k - g.val)) (by have := g.isLt; omega))).1 =
+      (PW.entry (p := v.val) (Nat.zero_le _) (by have := g.isLt; omega)).rename
+        (fun slot : Var v.val => slot.castLE (by omega)) := by
+  rw [Ctx.get_eq_entry_rename _ v v.val v.isLt rfl, ctx_split_fst_entry, ctx_castEnd_entry]
+
 theorem supportConv_subst {t : H} {nl np k : Nat} {PW posCtx : Ctx ζ nl 0 (np + k)} {p : Perm k} {nf : Nat}
     {g : Fin k} (hS : SupportConv index E nodes t PW posCtx p nf g)
     {ℓ m : Nat} (ls : Param nl → Level ℓ) {Γ : Ctx ζ ℓ 0 m} (σ : Subst ζ ℓ (np + g.val) m)

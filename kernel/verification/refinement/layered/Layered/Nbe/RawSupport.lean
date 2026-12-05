@@ -63,6 +63,12 @@ theorem rawUses_of_domain {t d : H} {np j j' : Nat} (hjj : j < j') (hd : PiDomai
   obtain ⟨b, hb, hdb⟩ := piDomainAt_split hd
   exact ⟨b, hb, not_avoids_of_domain hdb (i := 0) (by rwa [Nat.zero_add])⟩
 
+/-- A support field precedes the field it supports. -/
+theorem rawSupport_lt {t : H} {np g j : Nat} (h : RawSupport index nodes t np g j) : j < g := by
+  induction h with
+  | direct hjg _ _ => exact hjg
+  | trans _ hjj _ _ ih => omega
+
 /-- Every field in the raw support of a written field is used. -/
 theorem rawUses_of_rawSupport {t : H} {np g j : Nat} (h : RawSupport index nodes t np g j) :
     RawUses index nodes t np j := by
