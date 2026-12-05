@@ -4,6 +4,7 @@ public import Kernel
 public import LeapRefinement.Image.Directory
 public import LeapRefinement.Image.DirectoryLaid
 public import LeapRefinement.Image.Records
+public import LeapRefinement.Fixpoint
 import all Aeneas.Std.Alloc.Vec.IntoIter
 
 /-!
@@ -2207,5 +2208,105 @@ theorem records_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
     simp [List.slice]; omega
   change s.val.length / _ = _
   rw [hslen, Nat.mul_div_cancel _ hwpos]
+
+/-! ### The input a loaded image gives -/
+
+/-- A returned `from_image` input's declaration map: the dense map over the `DECLS` base that
+`base` builds and the `DECL_INDEX` index. -/
+theorem from_image_decls {img : alloc.sync.Arc Kernel.flat.Image}
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {input : Kernel.parse.Input}
+    (h : Kernel.snapshot.thaw.from_image img threads = ok (.Ok input)) :
+    ∃ n b di, Kernel.flat.Image.records img Kernel.flat.DECLS = ok n ∧
+      Kernel.snapshot.thaw.base Kernel.snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl
+        img n = ok b ∧
+      Kernel.storage.packed.DenseIndex.new img Kernel.flat.DECL_INDEX = ok di ∧
+      Kernel.storage.Map.from_mapped_dense Kernel.U32.Insts.CoreHashHash core.cmp.EqU32
+        Kernel.U32.Insts.Leap_kernelStorageStableHash b di = ok input.env.decls := by
+  unfold Kernel.snapshot.thaw.from_image at h
+  obtain ⟨a, e_a, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i, e_i, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i1, e_i1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b, e_b, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨nodes, e_nodes, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a1, e_a1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i2, e_i2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i3, e_i3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b1, e_b1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨meta_, e_meta, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a2, e_a2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hints, e_hints, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a3, e_a3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i4, e_i4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i5, e_i5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b2, e_b2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨levels, e_levels, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a4, e_a4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i6, e_i6, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i7, e_i7, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b3, e_b3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i8, e_i8, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hs, e_hs, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨level_map, e_level_map, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨terms, e_terms, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨th, e_th, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨s, e_s, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i9, e_i9, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨pairs, e_pairs, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨t, e_t, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i10, e_i10, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a5, e_a5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i11, e_i11, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i12, e_i12, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b4, e_b4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨names, e_names, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a6, e_a6, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i13, e_i13, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i14, e_i14, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b5, e_b5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨name_keys, e_name_keys, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a7, e_a7, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i15, e_i15, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i16, e_i16, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b6, e_b6, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i17, e_i17, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hs1, e_hs1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨name_map, e_name_map, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a8, e_a8, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i18, e_i18, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i19, e_i19, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b7, e_b7, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i20, e_i20, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hs2, e_hs2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨name_intern, e_name_intern, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a9, e_a9, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i21, e_i21, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i22, e_i22, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b8, e_b8, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i23, e_i23, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨di, e_di, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨decls, e_decls, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨input, e_input, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨e, e_e, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i24, e_i24, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have ha9 : a9 = img := (Result.ok_injective e_a9).symm
+  have hi21 : i21 = img := (Result.ok_injective e_i21).symm
+  have hi23 : i23 = img := (Result.ok_injective e_i23).symm
+  rw [hi21] at e_i22
+  rw [ha9] at e_b8
+  rw [hi23] at e_di
+  refine ⟨i22, b8, di, e_i22, e_b8, e_di, ?_⟩
+  have hin := Result.ok_injective h
+  simp only [core.result.Result.Ok.injEq] at hin
+  subst hin
+  unfold Kernel.env.Environment.from_loaded at e_e
+  obtain ⟨_, -, e_e⟩ := Leap.Refinement.Fixpoint.bind_eq_ok e_e
+  obtain ⟨a1, ea1, e_e⟩ := Leap.Refinement.Fixpoint.bind_eq_ok e_e
+  obtain ⟨_, -, e_e⟩ := Leap.Refinement.Fixpoint.bind_eq_ok e_e
+  have := Result.ok_injective e_e
+  subst this
+  have ha1 : a1 = decls := (Result.ok_injective ea1).symm
+  subst ha1
+  exact e_decls
 
 end Leap.Image
