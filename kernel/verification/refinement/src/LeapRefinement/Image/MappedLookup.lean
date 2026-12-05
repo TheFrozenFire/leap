@@ -166,7 +166,7 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
     simp only [Directory.rangeOf]; rfl
   have hwrap : iu.val / 64 * 64 + 64 ≤ Usize.max := by omega
   obtain ⟨hret, hreads⟩ := hpages n pages hn
-  have hiff := get_eq_ok_iff hp hret hreads iu hin hwrap
+  have hiff := get_eq_ok_iff (hret hp) (hreads hp) iu hin hwrap
   -- every record of the page decodes exactly when the reading's page does
   have hpage : (∃ vs, pageValues DeclInst img n.val iu.val = Result.ok vs) ↔
       ((List.range (min (d.countOf DECLS) (iu.val / pageSize * pageSize + pageSize) -
