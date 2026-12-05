@@ -199,7 +199,10 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
     (h : nbe.Engine.new t none none ev ctx s params unsafe_ partial_ = ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = ok en.known ∧
-      en.nodes.val = [] ∧ en.«meta».val = [] ∧ en.locals.val = [] ∧ en.d = 0#u32 ∧ en.s.native = s.native := by
+      en.nodes.val = [] ∧ en.«meta».val = [] ∧ en.locals.val = [] ∧ en.d = 0#u32 ∧
+      en.s.verdict_known = en.known ∧
+      (s.verdict_known = en.known → en.s.native = s.native) ∧
+      (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) := by
   unfold nbe.Engine.new at h
   rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
   rw [hls] at h
@@ -207,14 +210,14 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
   obtain ⟨s1, hs1, hA⟩ := bind_eq_ok h
   obtain ⟨p, hs2, hB⟩ := bind_eq_ok hA
   rcases p with ⟨nodes1, meta1, env2, context1, s2, scope1⟩
-  have hfix : nodes1 = none ∧ meta1 = none ∧ env2 = ev ∧ context1 = ctx ∧ s2.native = s.native := by
+  have hfix : nodes1 = none ∧ meta1 = none ∧ env2 = ev ∧ context1 = ctx ∧ s2.native = s.native ∧ s2.verdict_known = s.verdict_known := by
     cases s1 with
     | inl _ =>
       iterate 8 obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
       have e := Result.ok_injective hs2
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, rfl, rfl, rfl, -⟩ := e
-      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
     | inr t1 =>
       cases Result.ok_injective hs2
       split at hs1
@@ -233,18 +236,32 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
                 · have e := Result.ok_injective hz
                   simp only [Sum.inr.injEq, Prod.mk.injEq] at e
                   obtain ⟨rfl, rfl, rfl, rfl, rfl, -⟩ := e
-                  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+                  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
                 · cases Result.ok_injective hz
               · cases Result.ok_injective hz
           · cases Result.ok_injective hy
       · cases Result.ok_injective hs1
-  obtain ⟨hn1, hm1, he2, hc1, hmap⟩ := hfix
+  obtain ⟨hn1, hm1, he2, hc1, hmap, hkey⟩ := hfix
   subst hn1 hm1 he2 hc1
   obtain ⟨kn, hkn, hrest⟩ := bind_eq_ok hB
+  obtain ⟨selected, hselected, hrest⟩ := bind_eq_ok hrest
   simp only [lift, bind_ok, core.option.Option.map_or] at hrest
   iterate 3 obtain ⟨_, _, hrest⟩ := bind_eq_ok hrest
   cases Result.ok_injective hrest
-  exact ⟨rfl, rfl, rfl, hkn, by simp [Std.Array.empty], by simp [Std.Array.empty], rfl, rfl, hmap⟩
+  refine ⟨rfl, rfl, rfl, hkn, by simp [Std.Array.empty], by simp [Std.Array.empty], rfl, rfl, ?_⟩
+  change selected.verdict_known = kn ∧ (s.verdict_known = kn → selected.native = s.native) ∧
+    (s.verdict_known ≠ kn → selected.native.contents.entries = [])
+  rw [keep_verdicts_for_spec] at hselected
+  by_cases same : s2.verdict_known = kn
+  · simp only [same, ↓reduceIte] at hselected
+    cases Result.ok_injective hselected
+    exact ⟨same, fun _ => hmap, fun ne => (ne (hkey.symm.trans same)).elim⟩
+  · simp only [same, ↓reduceIte] at hselected
+    obtain ⟨vs, hv, hselected⟩ := bind_eq_ok hselected
+    cases Result.ok_injective hselected
+    have clear := KernelModel.map_clear_spec s2.native
+    rw [hv, WP.spec_ok] at clear
+    exact ⟨rfl, fun eq => (same (hkey.trans eq)).elim, fun _ => clear⟩
 
 private theorem bsa_ok {T : Type} (cmp : T → T → Result Ordering) (hc : ∀ a b, ∃ o, cmp a b = ok o)
     (xs : List T) (target : T) :
