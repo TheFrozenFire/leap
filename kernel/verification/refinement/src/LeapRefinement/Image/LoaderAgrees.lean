@@ -1914,6 +1914,14 @@ theorem data_bytes_loaded (mapped : _root_.flat.Mapped) (all : Slice U8)
   · simpa [UScalar.le_equiv] using h1
   · exact h2
 
+theorem wrapping_sub_one_val (id : Usize) (h1 : 1 ≤ id.val) :
+    (id.wrapping_sub 1#usize).val = id.val - 1 := by
+  have h1' : (1#usize : Usize).val = 1 := by scalar_tac
+  have := usize_size_ge
+  rw [Usize.wrapping_sub_val_eq, h1']
+  rw [show id.val + (UScalar.size .Usize - 1) = UScalar.size .Usize + (id.val - 1) by omega,
+    Nat.add_mod_left, Nat.mod_eq_of_lt (by have := id.hBounds; rw [UScalar.size_def]; omega)]
+
 /-- `Image::section_bytes` of an image `from_mapped` returned: the file's bytes in the section's
 range. -/
 theorem section_bytes_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
@@ -1927,12 +1935,7 @@ theorem section_bytes_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
   obtain ⟨range, hget, hst, hen⟩ := hsec (id.val - 1) (by omega)
   have hle := rangeOf_le hd h1 h17
   rw [bytesOf_size] at hle
-  have hsub : (id.wrapping_sub 1#usize).val = id.val - 1 := by
-    have h1' : (1#usize : Usize).val = 1 := by scalar_tac
-    have := usize_size_ge
-    rw [Usize.wrapping_sub_val_eq, h1']
-    rw [show id.val + (UScalar.size .Usize - 1) = UScalar.size .Usize + (id.val - 1) by omega,
-      Nat.add_mod_left, Nat.mod_eq_of_lt (by have := id.hBounds; rw [UScalar.size_def]; omega)]
+  have hsub := wrapping_sub_one_val id h1
   have hr : (d.rangeOf id.val).1 = range.start.val ∧ (d.rangeOf id.val).2 = range.end.val := by
     simp only [Directory.rangeOf, Directory.countOf, List.getD_eq_getElem?_getD]
     simp only [hst, hen, List.getElem!_eq_getElem?_getD]
@@ -2063,5 +2066,53 @@ theorem u32s_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
   change s.val = all.val.slice (d.lo id.val) (d.hi id.val) at hs
   simp only [hs, List.slice, List.getElem_take, List.getElem_drop]
   simp only [Nat.mul_comm j 4, ← Nat.add_assoc, Nat.add_zero]
+
+theorem records_eq (img : alloc.sync.Arc Kernel.flat.Image) (id : Usize) :
+    Kernel.flat.Image.records img id = Std.bind (Kernel.flat.Image.section_bytes img id) (fun s => do
+      let i2 ← lift (Std.Usize.wrapping_sub id 1#usize)
+      let i3 ← Std.Array.index_usize Kernel.flat.WIDTHS i2
+      let i4 ← lift (UScalar.cast .Usize i3)
+      Slice.len s / i4) := by
+  unfold Kernel.flat.Image.records Kernel.flat.Image.section_bytes
+  rw [Std.bind_assoc]; congr 1; funext i; rw [Std.bind_assoc]
+
+/-- `Image::records` of an image `from_mapped` returned: the section's record count. -/
+theorem records_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
+    (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
+    (h17 : id.val ≤ sectionCount) :
+    Kernel.flat.Image.records img id ⦃ n => n.val = d.countOf id.val ⦄ := by
+  rw [records_eq]
+  apply WP.spec_bind (section_bytes_spec mapped all hobs hd himg id h1 h17)
+  intro s hs
+  have hle := rangeOf_le hd h1 h17
+  rw [bytesOf_size] at hle
+  change d.hi id.val ≤ _ at hle
+  change s.val = all.val.slice (d.lo id.val) (d.hi id.val) at hs
+  have hsub := wrapping_sub_one_val id h1
+  have hid : (id.wrapping_sub 1#usize).val < 17 := by rw [hsub]; simp only [sectionCount] at h17; omega
+  have hw := widths_val (id.val - 1) (by simp only [sectionCount] at h17; omega)
+  have hwpos : 0 < widths.getD (id.val - 1) 0 := by
+    have : id.val - 1 < 17 := by simp only [sectionCount] at h17; omega
+    revert this; generalize id.val - 1 = k; revert k; decide
+  simp only [lift, Std.bind_ok, arr_index Kernel.flat.WIDTHS _ hid, hsub]
+  have hcast : (UScalar.cast .Usize (Kernel.flat.WIDTHS.val[id.val - 1]!)).val =
+      widths.getD (id.val - 1) 0 := by
+    rw [UScalar.cast_val_eq, hw]
+    apply Nat.mod_eq_of_lt
+    have : widths.getD (id.val - 1) 0 ≤ 32 := by
+      have : id.val - 1 < 17 := by simp only [sectionCount] at h17; omega
+      revert this; generalize id.val - 1 = k; revert k; decide
+    have := usize_size_ge; rw [UScalar.size_def] at this; omega
+  apply WP.spec_mono (Usize.div_spec (Slice.len s) (by rw [hcast]; omega))
+  intro q hq
+  rw [hq, Slice.len_val, hcast]
+  have hslen : s.val.length = d.countOf id.val * widths.getD (id.val - 1) 0 := by
+    rw [hs]
+    simp only [Directory.lo, Directory.hi, Directory.rangeOf, List.getD_eq_getElem?_getD] at hle ⊢
+    simp [List.slice]; omega
+  change s.val.length / _ = _
+  rw [hslen, Nat.mul_div_cancel _ hwpos]
 
 end Leap.Image
