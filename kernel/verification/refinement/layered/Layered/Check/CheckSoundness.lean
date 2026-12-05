@@ -235,6 +235,7 @@ theorem knownOK_of_context {ev : env.Environment} {ctx : synthetic.Context} {kn 
       ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       rw [hres] <;> assumption
 
+
 /-! ### 2. `DeclCertificate` → Closed `Metalean` Typing & `EnvWF` Extensions -/
 
 /-- Declaration input names: every constant/projection owner occurring in `d.ty` or (when present)
