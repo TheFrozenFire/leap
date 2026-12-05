@@ -310,4 +310,55 @@ theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
     checker_with_safety_ok (rows := rows') h hok hlw hinst hE' hkn hKO hW hNat hst
   exact ⟨G'', Δ', hinv2, ho2, hX, hst2, ht2, hev2, hctx2, hkn2, hl, hm, hpar, huns, hpart, hgad⟩
 
+/-- The store `package_store` selects at a context of a new generation, from a store of an older one: its
+values start afresh, so it satisfies the store invariant under the initial ghost in any world that
+authorizes its verdicts, with no relation to the previous store's world. -/
+theorem stage_store_inv_reset {W' : World} {s s' : nbe.Store} {ev : env.Environment}
+    {ctx : synthetic.Context} {inp taken : parse.Input} {g : U64}
+    (hck : inp.checks = s) (hg : s.generation = some g) (hne : g ≠ ctx.generation)
+    (hsel : parse.Input.package_store inp ctx = ok (s', taken)) (native : NativeOK W' ⟨s', ev⟩)
+    (nativeOld : synthetic.Context.impl.known ctx = ok s.verdict_known → NativeOK W' ⟨s, ev⟩) :
+    StoreInv W' Ghost.init s' ev ∧ s'.context = 0#u32 := by
+  obtain ⟨fresh, selected, -, -, hfc, hst⟩ := package_store_fields hsel
+  rw [hck] at hfc
+  have hret : ¬ (s.generation = none ∨ s.generation = some ctx.generation) := by
+    rintro (h | h) <;> rw [hg] at h
+    · cases h
+    · exact hne (Option.some.inj h)
+  obtain ⟨G', hs1, -, -, hres⟩ := store_for_context_inv (W := W') (G := Ghost.init) (env := ev)
+    (fun hr => absurd hr hret) nativeOld hfc
+  obtain ⟨rfl, hc, -⟩ := hres g hg hne
+  refine ⟨?_, by rw [hst]; exact hc⟩
+  rw [hst]
+  exact hs1.mono_world_with_native (WorldExtends.refl _) (by rw [hst] at native; exact native)
+
+/-- A stage's continuing checker over the store `package_store` selected at a context of a new generation:
+its engine satisfies `Inv` and `OuterOK` in its own world, at the context's known record, under the initial
+ghost, with no relation to the previous checker's world. -/
+theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker}
+    {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp taken : parse.Input}
+    {params : alloc.vec.Vec U32} {unsafe_ : Bool} {kn' : nbe.Known} {g : U64}
+    (ho : OuterOK rows ck.en) (hE' : EnvOK ck.en.t ev' ctx' rows')
+    (hkn : nbe.Known.new ev' ctx' = ok kn') (hKO : KnownOK ev' ctx' kn')
+    (hck : inp.checks = ck.en.s) (hg : ck.en.s.generation = some g) (hne : g ≠ ctx'.generation)
+    (hsel : parse.Input.package_store inp ctx' = ok (s', taken))
+    (native : NativeOK (engineWorld ck2.en) ⟨s', ev'⟩)
+    (nativeOld : synthetic.Context.impl.known ctx' = ok ck.en.s.verdict_known →
+      NativeOK (engineWorld ck2.en) ⟨ck.en.s, ev'⟩)
+    (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
+    (h : check.Checker.continuing ck.en.t ev' ctx' s' params unsafe_ ck.en.locals ck.en.local_binders = ok ck2) :
+    ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧ G'.locals = Ghost.init.locals ∧
+      ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
+      ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = kn' ∧ ck2.en.«meta».val = [] ∧ ck2.gadgets = none ∧
+      Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧ Δ'.partial_ = false := by
+  obtain ⟨ht2, hev2, hctx2, hkn2⟩ := checker_continuing_fields h
+  have hkn2' : ck2.en.known = kn' := Result.ok_injective (hkn2.symm.trans hkn)
+  have hW : WorldOf ck.en.t ev' ctx' kn' (engineWorld ck2.en) := fun en ht hev hc hk =>
+    engineWorld_congr (ht.trans ht2.symm) (hev.trans hev2.symm) (hc.trans hctx2.symm) (hk.trans hkn2'.symm)
+  obtain ⟨hst, -⟩ := stage_store_inv_reset (ev := ev') hck hg hne hsel native nativeOld
+  obtain ⟨G'', Δ', hinv2, ho2, -, -, hGl, -, -, -, hloc, hlb, hte, heve, hm, hgad, hpar, huns, hpart⟩ :=
+    checker_continuing_ok (rows := rows') h ho.store ho.levels ho.inst hE' hkn hKO hW hNat hst
+      (fun _ _ hl => by simp [Ghost.init] at hl)
+  exact ⟨G'', Δ', hinv2, ho2, hGl, hloc, hlb, hte, heve, hctx2, hkn2', hm, hgad, hpar, huns, hpart⟩
+
 end Layered.Check
