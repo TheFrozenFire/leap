@@ -277,10 +277,10 @@ fn typeclass_units_grow_with_the_instances_the_search_resolves_through() {
     }
 }
 
-/// A term persisted before the module began counts as made at the module's first use of it, once, whatever made it
-/// before (ideas/heartbeats.md, rule 6).
+/// A declaration's first use of a term persisted before it (by an earlier declaration, module or process) counts as
+/// making the term, once, as it would have made it had it not been persisted (ideas/heartbeats.md, rule 6).
 #[test]
-fn a_module_counts_its_first_use_of_an_earlier_persisted_term_once() {
+fn a_declaration_counts_its_first_use_of_an_earlier_persisted_term_once() {
     let mut m = meta();
     let one = m.st.nat_lit(1);
     let two = m.st.nat_lit(2);
@@ -290,23 +290,26 @@ fn a_module_counts_its_first_use_of_an_earlier_persisted_term_once() {
         crate::expr::E::App(f, a) => (f, a),
         _ => unreachable!(),
     };
-    m.st.ex.begin_module();
-    let made = m.st.ex.made_nodes();
-    let before = by_path();
-    assert_eq!(m.st.app(f, a), persisted);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
-    assert_eq!(since(before, Path::Store), 2, "a lookup and the make");
-    let before = by_path();
-    assert_eq!(m.st.app(f, a), persisted);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use is a hit");
-    assert_eq!(since(before, Path::Store), 1, "a lookup");
+    for _ in 0..2 {
+        // The next declaration.
+        m.st.ex.rewind();
+        let made = m.st.ex.made_nodes();
+        let before = by_path();
+        assert_eq!(m.st.app(f, a), persisted);
+        assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
+        assert_eq!(since(before, Path::Store), 2, "a lookup and the make");
+        let before = by_path();
+        assert_eq!(m.st.app(f, a), persisted);
+        assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use is a hit");
+        assert_eq!(since(before, Path::Store), 1, "a lookup");
+    }
 }
 
-/// A term the module's own declaration made and persisted was counted when made: a later use is not a first use.
+/// A term the declaration made and persisted was counted when made: a later use is not a first use.
 #[test]
-fn a_module_does_not_count_its_own_persisted_terms_again() {
+fn a_declaration_does_not_count_its_own_persisted_terms_again() {
     let mut m = meta();
-    m.st.ex.begin_module();
+    m.st.ex.rewind();
     let one = m.st.nat_lit(1);
     let two = m.st.nat_lit(2);
     let app = m.st.app(one, two);
@@ -317,5 +320,5 @@ fn a_module_does_not_count_its_own_persisted_terms_again() {
     };
     let made = m.st.ex.made_nodes();
     assert_eq!(m.st.app(f, a), persisted);
-    assert_eq!(m.st.ex.made_nodes(), made, "the module made it");
+    assert_eq!(m.st.ex.made_nodes(), made, "the declaration made it");
 }

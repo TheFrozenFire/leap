@@ -803,12 +803,15 @@ pub struct Exprs {
     /// base can mention: a node mentioning a later one is not in the base.
     pub base_limits: [u32; 5],
     checkpoint: (usize, usize, usize, usize),
-    /// The persisted terms the current module has counted as made: those its declarations persisted and those it used
-    /// by interning. The module's first use of any other persisted term (made by the zygote, by a module the lane
-    /// elaborated before, or by decoding an imported constant) counts as making it, so that what a module counts does
-    /// not depend on what its process did before (ideas/heartbeats.md, rule 6).
+    /// The persisted terms the current declaration has counted as made: those it persisted and those it used by
+    /// interning. Its first use of any other persisted term (made by an earlier declaration, the zygote, a module the
+    /// lane elaborated before, or by decoding an imported constant) counts as making it, as it would have made the
+    /// term had it not been persisted: what a declaration counts does not depend on what its process did before
+    /// (ideas/heartbeats.md, rule 6).
     owned: Vec<u64>,
-    /// The current module's first uses of persisted terms it did not make.
+    /// The words of `owned` with a bit set, to clear.
+    owned_words: Vec<u32>,
+    /// The current declaration's first uses of persisted terms it did not make.
     first_uses: usize,
 }
 
@@ -849,6 +852,7 @@ impl Exprs {
             base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0, 0),
             owned: Vec::new(),
+            owned_words: Vec::new(),
             first_uses: 0,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
@@ -1184,19 +1188,23 @@ impl Exprs {
         e
     }
 
-    /// Whether the current module counted persisted term `idx` as made, marking it so.
+    /// Whether the current declaration counted persisted term `idx` as made, marking it so.
     #[inline(always)]
     fn own(&mut self, idx: usize) -> bool {
         let (word, bit) = (idx / 64, 1u64 << (idx % 64));
         if word >= self.owned.len() {
             self.owned.resize((word + 1).next_power_of_two(), 0);
         }
-        let had = self.owned[word] & bit != 0;
-        self.owned[word] |= bit;
-        had
+        let w = self.owned[word];
+        if w == 0 {
+            self.owned_words.push(word as u32);
+        }
+        self.owned[word] = w | bit;
+        w & bit != 0
     }
 
-    /// A persisted term found by interning: the current module's first use of one it did not make counts as making it.
+    /// A persisted term found by interning: the current declaration's first use of one it did not make counts as
+    /// making it.
     #[inline(always)]
     fn note_persisted_use(&mut self, idx: usize) {
         if !self.own(idx) {
@@ -1205,22 +1213,16 @@ impl Exprs {
         }
     }
 
-    /// The current declaration persisted `e`, a term it made (and counted) or found persisted: the module's later uses
-    /// of it are not first uses.
+    /// The current declaration persisted `e`, a term it made (and counted) or found persisted: its later uses of it
+    /// are not first uses.
     pub(crate) fn note_persisted_by_declaration(&mut self, e: Expr) {
         if e.0 >= self.persist_start() {
             self.own((e.0 - self.persist_start()) as usize);
         }
     }
 
-    /// A module begins: it has made no persisted term yet.
-    pub fn begin_module(&mut self) {
-        self.owned.fill(0);
-        self.first_uses = 0;
-    }
-
-    /// The nodes the current module made, for the count: the current declaration's new nodes and the module's first
-    /// uses of persisted ones it did not make.
+    /// The nodes the current declaration made, for the count: its new nodes and its first uses of persisted ones it did
+    /// not make.
     pub fn made_nodes(&self) -> usize {
         self.local_len() + self.first_uses
     }
@@ -1429,8 +1431,12 @@ impl Exprs {
     pub fn set_checkpoint(&mut self) {
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
     }
-    /// Forget the terms made since the checkpoint.
+    /// Forget the terms made since the checkpoint, and the first uses of persisted ones.
     pub fn rewind(&mut self) {
+        for w in self.owned_words.drain(..) {
+            self.owned[w as usize] = 0;
+        }
+        self.first_uses = 0;
         let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
         self.properties.truncate(n);
