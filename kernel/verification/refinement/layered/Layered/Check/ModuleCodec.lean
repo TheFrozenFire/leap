@@ -321,6 +321,48 @@ theorem reader_dependency_fields {r middle tail : parse.artifact.wire.Reader}
   simp only [reads, readDependency, Bind.bind, StateT.bind, hReadText, Option.bind_some, hReadDigest]
   rfl
 
+private theorem u8_list_zip_eq : ∀ (a b : List U8), a.length = b.length →
+    List.allM (fun (x, y) => core.cmp.PartialEqU8.eq x y) (a.zip b) = Result.ok (decide (a = b))
+  | [], [], _ => rfl
+  | x :: xs, y :: ys, hl => by
+    simp only [List.zip_cons_cons, List.allM]
+    have hxy : liftFun2 core.cmp.impls.PartialEqU8.eq x y = Result.ok (decide (x = y)) := by
+      by_cases h : x = y <;> simp [liftFun2, core.cmp.impls.PartialEqU8.eq, h]
+    rw [hxy]
+    change (Std.bind (Result.ok (decide (x = y))) _) = _
+    rw [bind_ok]
+    by_cases h : x = y
+    · subst h
+      simp only [decide_true]
+      exact (u8_list_zip_eq xs ys (by simpa using hl)).trans (by simp)
+    · simp [h, Pure.pure]
+
+private theorem u8_array_eq {n : Usize} (a b : Array U8 n) :
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 a b = Result.ok (decide (a = b)) := by
+  unfold core.array.equality.PartialEqArray.eq
+  have hlen : a.val.length = b.val.length := a.property.trans b.property.symm
+  simp only [hlen, ↓reduceIte]
+  have compare :
+      (fun p : U8 × U8 => match p with
+        | (x, y) => do
+          let different ← core.cmp.PartialEqU8.ne x y
+          Result.ok (decide (different ≠ true))) =
+      (fun (x, y) => core.cmp.PartialEqU8.eq x y) := by
+    funext p
+    rcases p with ⟨x, y⟩
+    by_cases same : x = y <;> simp [liftFun2, core.cmp.impls.PartialEqU8.eq, same]
+  rw [compare, u8_list_zip_eq _ _ hlen]
+  by_cases same : a.val = b.val
+  · simp only [Std.Array.ext _ _ same, decide_true]
+  · have different : a ≠ b := fun eq => same (congrArg Std.Array.val eq)
+    simp only [same, different, decide_false]
+
+theorem u8_array_ne {n : Usize} (a b : Array U8 n) :
+    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a b = Result.ok (decide (a ≠ b)) := by
+  unfold core.array.equality.PartialEqArray.ne
+  rw [u8_array_eq]
+  by_cases same : a = b <;> simp [same]
+
 theorem slice_u8_ne_false {a b : Slice U8}
     (h : core.cmp.impls.PartialEqShared.ne (Slice.Insts.CoreCmpPartialEqSlice core.cmp.PartialEqU8)
       a b = ok false) : a = b := by
