@@ -332,6 +332,27 @@ theorem agree_reservedBuiltins (hwf : CutWF index h) (hC : CatOK index h W) (hS 
     exact ⟨boolT, bt, bf, (litC_tableC _ _ _).trans h1, (litC_tableC _ _ _).trans h2,
       (litC_tableC _ _ _).trans h3, h4, h5⟩
 
+theorem agree_propProjMotiveOK (hS : CutSem index h W) :
+    ∀ {ι : IndSig} (η : Head (Lc W hE h a ps hnd u p).ζ (.inductive ι))
+      (dec : IndBlockDecor (Lc W hE h a ps hnd u p).E η),
+      (Lc W hE h a ps hnd u p).B.indDecor η = some dec →
+      Leap.SessionTheory.PropProjMotiveOKForDecor (Lc W hE h a ps hnd u p).E (Lc W hE h a ps hnd u p).pre η dec := by
+  intro ι η dec hdec
+  have hm := hS.propProj η dec hdec hE W.pre HeadRen.id Layered.Check.EnvMap.id rfl
+  have hid : (dec.mapHead (E₂ := W.E) HeadRen.id : IndBlockDecor W.E (HeadRen.id.apply η)) = dec := by
+    obtain ⟨perm, src, op⟩ := dec
+    simp only [Leap.EndStatement.IndBlockDecor.mapHead]
+    congr 1
+    funext s c
+    exact Ctx.mapHead_id _
+  have key : ∀ d' : IndBlockDecor W.E (HeadRen.id.apply η), d' = dec →
+      Leap.SessionTheory.PropProjMotiveOKForDecor W.E W.pre (HeadRen.id.apply η) d' →
+      Leap.SessionTheory.PropProjMotiveOKForDecor W.E W.pre η dec := by
+    intro d' hd' hp
+    subst hd'
+    exact hp
+  exact key _ hid hm
+
 end Agree
 
 end Layered.Session

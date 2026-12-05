@@ -2295,8 +2295,14 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
         rw [hsf_j] at hGP_j hsub_j
         have hvEq : v_j = (((L.E.get η).block.ctors sSort c).ordinary j).level{lsFun} := by
           cases hGP_j with
-          | inl _ _ _ hmotive_j _ hearl_j =>
-            have hm2 := hL.propProjMotiveOK η sSort c hi lsFun (.inl j) hlv0 hc_uniq hearl_j
+          | inl _ _ _ hmotive_j _ _ =>
+            let sub_m : Subst L.ζ L.ps.length (ι.nparams + jm.val) m := fun w => sub ⟨w.val, by omega⟩
+            have hSt_m : State jm.val (by omega) sub_m :=
+              ⟨fun q => hSt.1 q, fun j' hj' hja hu => hSt.2 j' (by omega) hja hu⟩
+            obtain ⟨u_m, hmot_m, hu_m, -⟩ := ihf jm.val hjmLt jm.isLt hSt_m
+            have hjmM : (⟨jm.val, jm.isLt⟩ : Fin arity) = jm := rfl
+            simp only [hjmM, hsf_j] at hmot_m hu_m
+            have hm2 := hu_m ▸ hmot_m
             have hΓ₀ := generic_ctx_wf_pt (η := η) L.hE lsFun
             have hind₀ : L.E[(L.E.get η).block.params{lsFun}] ⊢ .ind η sSort lsFun Subst.id hi.elim :
                 .sort (L.E.get η).block.level{lsFun} :=
@@ -2306,7 +2312,27 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
         subst hvEq
         exact ⟨hGP_j, hsub_j⟩
       -- First get `u_f`, `hmotive`, `hearlier` from `hL.propProjMotiveOK`!
-      have hPM := hL.propProjMotiveOK η sSort c hi lsFun fIdx hlv0 hc_uniq
+      have hPM := hL.propProjMotiveOK η dec hdec sSort c hi lsFun ⟨f, hf⟩ hlv0 hc_uniq
+      dsimp only at hPM
+      simp only [show dec.ctorPerm (.inl sSort) c = perm from rfl,
+        show splitFields (perm.toMeta ⟨f, hf⟩) = fIdx from rfl] at hPM
+      -- The earlier written fields a later one mentions have their projection certificates.
+      have hearlD : ∀ (j : Nat) (hjg : j < f) (f' : Fin (ι.ctors sSort c).nfields),
+          splitFields (perm.toMeta ⟨j, by omega⟩) = .inl f' →
+          Leap.EndStatement.SrcFieldMentioned (dec.srcFields (.inl sSort) c) j →
+          Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs) sSort c hi lsFun
+            ((((L.E.get η).block.ctors sSort c).ordinary f').level{lsFun}) (.inl f') := by
+        intro j hjg f' hsplit hment
+        have hmeta : perm.toMeta ⟨j, by omega⟩ = ⟨f'.val, by have := f'.isLt; omega⟩ := by
+          dsimp only [splitFields] at hsplit
+          split at hsplit
+          · rename_i hlt
+            simp only [Sum.inl.injEq] at hsplit
+            exact Fin.ext (by rw [← hsplit])
+          · cases hsplit
+        have hlean : perm.toLean ⟨f'.val, by have := f'.isLt; omega⟩ = ⟨j, by omega⟩ := by
+          rw [← hmeta]; exact perm.left_inv _
+        exact (hordGP f' ⟨by rw [hlean]; exact hjg, by rw [hlean]; exact hment⟩).1
       -- Identify the two sides of the support conversion with the written telescope and the canonical fields.
       have hPWEnt : (((L.E.get η).block.params ++ dec.srcFields (.inl sSort) c).entry (p := ι.nparams + f)
           (Nat.zero_le _) (by omega)){lsFun} = ΘL.entry (p := ι.nparams + f) (by omega) (by omega) := by
@@ -2388,7 +2414,8 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
         subst hfdVal
         dsimp only at hEar
         rw [show splitFields (perm.toMeta ⟨f, hf⟩) = fIdx from rfl, hfIdx] at hEar
-        rw [hfIdx] at hPM
+        have hPMf := hPM
+        rw [hfIdx] at hPMf
         have hearl : ∀ (j : Fin (ι.ctors sSort c).nfields) (hjf : j.val < (perm.toMeta ⟨f, hf⟩).val),
             ((((L.E.get η).block.ctors sSort c).ordinary ⟨(perm.toMeta ⟨f, hf⟩).val, hltM⟩).type.mentions
               ⟨ι.nparams + j.val, Nat.add_lt_add_left hjf ι.nparams⟩ = true) →
@@ -2396,7 +2423,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
               (((L.E.get η).block.ctors sSort c).ordinary j).level{lsFun} (.inl j) := by
           intro j hltj hment
           exact (hordGP j ⟨(hEar j hltj hment).1, (hEar j hltj hment).2.1⟩).1
-        have hmotive := hPM hearl
+        have hmotive := hPMf hearlD
         have hMotiveInst := hsubstMotive _ (by simpa [hfIdx] using hmotive)
         rw [hfIdx] at hMotiveInst
         refine ⟨_, hmotive, rfl, hearl, hToConv _ ?_⟩
@@ -2468,7 +2495,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
               (((L.E.get η).block.ctors sSort c).ordinary j).level{lsFun} (.inl j) := by
           intro j hment
           exact (hordGP j ⟨(hEar j hment).1, (hEar j hment).2.1⟩).1
-        obtain ⟨u_r, hmotive⟩ := hPM hearl
+        obtain ⟨u_r, hmotive⟩ := hPM hearlD
         have hMotiveInst := hsubstMotive u_r (by simpa [hfIdx] using hmotive)
         rw [hfIdx] at hMotiveInst
         refine ⟨u_r, hmotive, trivial, hearl, hToConv u_r ?_⟩
