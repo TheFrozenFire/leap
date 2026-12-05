@@ -146,7 +146,7 @@ def AuxDiscoverySpec {ζ₀ : Sigs} (h : Cut H) (E₀ : Env ζ₀) {pre₀ : pun
     (B₀ : BindingTable H E₀ pre₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     (B_F : BindingTable H (E₀.snoc (.inductive I)) (Env.Prefix.trans pre₀ (Env.Prefix.step .refl)))
     (epoch eventIdx : Nat) (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H)
-    (ps : List H) (hnl : ι.nlevels = ps.length) (w : DiscoveryAt SessionHead) : Prop :=
+    (ps : List H) (hnl : ι.nlevels = ps.length) (w : DiscoveryAt SessionHead Placement) : Prop :=
   AuxDiscoveryAt index E₀ B₀ I B_F (fun i => ⟨epoch, eventIdx, i⟩) params types before ps hnl w
     (sessionHdAt index h) (sessionHead index before) (fun _ _ => sessionHead index before) SessionHead.priv
     sessionLitSupport (rowsAt index h) (sessionRowKey index h) (fun r => sessionHead index r.cells)
@@ -177,7 +177,7 @@ structure SubmittedIndCorresp {ζ₀ : Sigs} (h : Cut H) (E₀ : Env ζ₀)
     {pre₀ : punitEnv.as ⟶ E₀.as} (B₀ : BindingTable H E₀ pre₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
     (epoch eventIdx : Nat)
-    (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H) (w : DiscoveryAt SessionHead) : Prop where
+    (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H) (w : DiscoveryAt SessionHead Placement) : Prop where
   nsortsEq : ι.nsorts = types.length
   nparamsEq : ι.nparams = params
   levelsExist : ∃ (ps : List H) (hnodup : ps.Nodup) (hnl : ι.nlevels = ps.length)

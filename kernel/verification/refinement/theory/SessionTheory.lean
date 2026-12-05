@@ -31,7 +31,7 @@ public import SessionTheory.Inversion
 public import SessionTheory.Inductive.Evidence
 public import SessionTheory.Inductive.Syntax
 public import SessionTheory.Inductive.Generate
-public import SessionTheory.Inductive.IHWitness
+
 public import SessionTheory.Inductive.Presentation
 public import SessionTheory.Inductive.PresentedRule
 public import SessionTheory.Inductive.Certified
@@ -44,4 +44,6 @@ public import SessionTheory.Inductive.Tables
 public import SessionTheory.Inductive.Checked
 public import SessionTheory.Decoded
 public import SessionTheory.RawTrees
+public import SessionTheory.DExpr
+public import SessionTheory.DiscoverRun
 public import SessionTheory.Discover

@@ -31,7 +31,7 @@ structure SubmittedIndCorrespAt {ζ₀ : Sigs} (E₀ : Env ζ₀) (pre₀ : puni
     (formerB : Nat → BindingTable H E₀ pre₀) (ctorB : Nat → Nat → BindingTable H E₀ pre₀)
     (ctorFam : Nat → Nat → H → Nat → Prop) (ctorSpell : Nat → Nat → Lean.Name → Nat → Prop)
     (discB : BindingTable H E₀ pre₀) (discFam : H → Nat → Prop) (discSpell : Lean.Name → Nat → Prop)
-    {Hd : Type} (w : DiscoveryAt Hd) (hdAt : Hd → Placement → Prop) (famHead : H → Hd → Prop)
+    {Hd : Type} (w : DiscoveryAt Hd Placement) (hdAt : Hd → Placement → Prop) (famHead : H → Hd → Prop)
     (seedHead : Nat → Nat → H → Hd → Prop) (privAt : Nat → Hd) (litSupport : Bool → Hd → Prop)
     (rowAt : Placement → Option (PlacedRow H))
     (rowKey : PlacedRow H → H → Placement → Prop) (rowHead : PlacedRow H → H → Hd → Prop) : Prop where
@@ -99,7 +99,7 @@ gives the signed submitted correspondence. -/
 theorem SubmittedIndCorrespAt.session {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as}
     {B₀ : BindingTable H E₀ pre₀} {ι : IndSig} {I : Inductive ζ₀ ι}
     {decor : IndBlockDecor (E₀.snoc (.inductive I)) .here} {h : Cut H} {epoch eventIdx : Nat}
-    {params : Nat} {types : List (SubmittedFormer H)} {before : Cells H} {w : DiscoveryAt SessionHead}
+    {params : Nat} {types : List (SubmittedFormer H)} {before : Cells H} {w : DiscoveryAt SessionHead Placement}
     (hs : SubmittedIndCorrespAt index E₀ pre₀ I decor (fun i => ⟨epoch, eventIdx, i⟩) params types before
       (fun _ => B₀) (fun _ _ => B₀) (fun _ _ => sessionFam index before types)
       (fun _ _ => sessionSpell index before types) B₀ (sessionFam index before types)
