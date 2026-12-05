@@ -162,7 +162,7 @@ impl<H: Host, E, S, T> ReturnedEst<H> for Returned<Obj<crate::views::EstOut<E, S
     #[inline(always)]
     fn returned(&self, rt: &mut crate::interp::Rt<H>) -> crate::interp::R<Self::Out> {
         let r = self.0.take().expect("a primitive's result");
-        H::est_return(rt, r.into_raw()).map(|r| unsafe { Obj::from_raw(r) })
+        H::est_return(rt, r.into_raw()).map(|r| unsafe { Obj::from_raw(r).cast() })
     }
 }
 
@@ -672,4 +672,46 @@ macro_rules! prim {
             $crate::typed::Typed { imp: raw::<H>, sig: &SIG }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::interp::{Host, R, Rt};
+    use crate::obj::*;
+    use crate::views::EstOut;
+    use std::cell::Cell;
+
+    thread_local! {
+        static SEEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    struct ReturnHost;
+    impl Host for ReturnHost {
+        fn can_hold_local_handles(&self) -> bool { false }
+        fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
+        fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
+        fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+        fn est_return(_: &mut Rt<Self>, r: O) -> R<O> {
+            SEEN.with(|s| s.set(s.get() + 1));
+            Ok(r)
+        }
+    }
+
+    crate::prim! {
+        fn est_result(rt) -> Obj<EstOut<Any, Any, Any>> { Ok(Obj::<EstOut<Any, Any, Any>>::ok(Obj::scalar(1))) }
+    }
+    crate::prim! {
+        fn plain_result(rt) -> Obj { Ok(Obj::scalar(1)) }
+    }
+
+    #[test]
+    fn only_an_est_out_result_goes_through_est_return() {
+        let mut rt = Rt::new(ReturnHost);
+        let r = (plain_result::<ReturnHost>().imp)(&mut rt, &[]).unwrap();
+        assert_eq!(SEEN.with(Cell::get), 0);
+        drop(unsafe { Obj::from_raw(r as O) });
+        let r = (est_result::<ReturnHost>().imp)(&mut rt, &[]).unwrap();
+        assert_eq!(SEEN.with(Cell::get), 1);
+        drop(unsafe { Obj::from_raw(r as O) });
+    }
 }

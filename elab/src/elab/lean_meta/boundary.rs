@@ -2050,7 +2050,7 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
 /// The result `r` (owned) of an override whose native code swallowed a runtime exception: that exception instead.
 #[cold]
 pub(super) fn raise_pending<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<O> {
-    drop(unsafe { Obj::<IoResult<Any>>::from_raw(r) });
+    drop(unsafe { Obj::from_raw(r) });
     let pending = crate::meta::take_pending().expect("a swallowed runtime exception");
     ex_result::<C, Any>(rt, pending.raise()).map(Obj::into_raw)
 }

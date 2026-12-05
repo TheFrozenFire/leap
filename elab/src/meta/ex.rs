@@ -380,3 +380,56 @@ pub fn catch<T>(r: R<T>, h: impl FnOnce(Caught) -> R<T>) -> R<T> {
 pub fn none_on_error<T>(r: R<Option<T>>) -> R<Option<T>> {
     catch(r, |_| Ok(None))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limit() -> Runtime {
+        Runtime::limit(RuntimeLimit::Heartbeats, "(deterministic) timeout")
+    }
+
+    #[test]
+    fn catch_takes_a_catchable_exception_and_lets_a_runtime_one_through() {
+        assert!(catch::<()>(Err(Ex::stuck()), |c| { assert!(matches!(c, Caught::Stuck)); Ok(()) }).is_ok());
+        let through = catch::<()>(Err(limit().raise()), |_| panic!("a runtime exception is not caught"));
+        let caught = through.unwrap_err().into_caught().unwrap_err().catch_runtime();
+        assert_eq!(caught.kind(), RuntimeLimit::Heartbeats);
+        assert!(none_on_error::<()>(Err(Ex::error("no"))).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_caught_runtime_exception_rethrown_is_still_one() {
+        let rethrown = limit().catch_runtime().rethrow();
+        assert_eq!(rethrown.runtime_kind(), Some(RuntimeLimit::Heartbeats));
+        assert!(matches!(rethrown.into_caught().unwrap_err().report(), Caught::Error(_)));
+    }
+
+    #[test]
+    fn a_fiber_switch_keeps_each_fibers_swallow() {
+        let mut other = Pending(Some(RuntimeParts::Limit(RuntimeLimit::RecDepth, "deep".into())));
+        swap_pending(&mut other);
+        assert!(has_pending() && other.0.is_none());
+        swap_pending(&mut other);
+        assert!(!has_pending() && other.0.is_some());
+    }
+
+    // A swallow fails the debug assertion it exists for.
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_swallowed_runtime_exception_is_counted_and_raised_again() {
+        take_swallowed();
+        drop(limit().raise());
+        assert_eq!(take_swallowed(), 1);
+        assert!(has_pending());
+        let raised = raise_pending(Ok(()));
+        assert!(!has_pending());
+        assert_eq!(raised.unwrap_err().runtime_kind(), Some(RuntimeLimit::Heartbeats));
+        // A runtime exception the region ends with already stands for the one swallowed.
+        drop(Runtime::limit(RuntimeLimit::RecDepth, "deep"));
+        let ended = raise_pending::<()>(Err(limit().raise())).unwrap_err();
+        assert!(!has_pending());
+        assert_eq!(ended.into_caught().unwrap_err().catch_runtime().kind(), RuntimeLimit::Heartbeats);
+        take_swallowed();
+    }
+}
