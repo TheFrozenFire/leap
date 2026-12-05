@@ -51,4 +51,21 @@ noncomputable def axiomTable (W : TWorld) (h : Cut H) (C : Cells H) {ℓ k : Nat
       (axWorld W A r k (Nat.le_refl k)).1.pre :=
   namedTable index (axWorld W A r k (Nat.le_refl k)).1 (h.named index ++ List.ofFn r) C
 
+
+/-- Extending heterogeneously equal environments by heterogeneously equal entries over equal
+signature lists. -/
+theorem env_snoc_heq {ζ₁ ζ₂ : Sigs} {sig : Sig} (hζ : ζ₁ = ζ₂) {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    {e₁ : Entry ζ₁ sig} {e₂ : Entry ζ₂ sig} (hE : HEq E₁ E₂) (he : HEq e₁ e₂) :
+    HEq (E₁.snoc e₁) (E₂.snoc e₂) := by
+  subst hζ; cases hE; cases he; rfl
+
+/-- The environment of the family-axiom world is the family-axiom extension of the predecessor's. -/
+theorem axWorld_E (W : TWorld) {ℓ k : Nat} (A : Fin k → Expr W.ζ ℓ 0) (r : Fin k → NamedPlacement) :
+    ∀ (i : Nat) (hi : i ≤ k), HEq (axWorld W A r i hi).1.E (axEnvAux W.E A i hi)
+  | 0, _ => HEq.rfl
+  | i + 1, hi => by
+    have ih := axWorld_E W A r i (Nat.le_of_succ_le hi)
+    simp only [axWorld, axEnvAux, TWorld.snoc]
+    exact env_snoc_heq (axWorld W A r i (Nat.le_of_succ_le hi)).2 ih (cast_heq _ _)
+
 end Leap.SessionTheory

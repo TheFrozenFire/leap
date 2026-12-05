@@ -1,6 +1,7 @@
 module
 
 public import SessionTheory.World
+public import SessionTheory.Decoded
 
 /-!
 # Inductive block correspondences over views
@@ -136,73 +137,6 @@ def FamilyStageTable {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶
       B₀.support k = some occ)))
 
 /-! ### Raw trees and nested discovery -/
-
-/-- Decoding of a level cell into `RawUniv`. -/
-inductive RawUnivTreeDenotes (c : Cells H) : H → RawUniv → Prop where
-  | zero {l} : c.level (index l) = some .zero → RawUnivTreeDenotes c l .zero
-  | param {l p nm} :
-      c.level (index l) = some (.param p) →
-      NameDenotes index c.key p nm →
-      RawUnivTreeDenotes c l (.param nm)
-  | succ {l a ua} :
-      c.level (index l) = some (.succ a) →
-      RawUnivTreeDenotes c a ua →
-      RawUnivTreeDenotes c l (.succ ua)
-  | max {l a b ua ub} :
-      c.level (index l) = some (.max a b) →
-      RawUnivTreeDenotes c a ua →
-      RawUnivTreeDenotes c b ub →
-      RawUnivTreeDenotes c l (.max ua ub)
-  | imax {l a b ua ub} :
-      c.level (index l) = some (.imax a b) →
-      RawUnivTreeDenotes c a ua →
-      RawUnivTreeDenotes c b ub →
-      RawUnivTreeDenotes c l (.imax ua ub)
-
-/-- Decoding of a node cell into `RawExpr`. -/
-inductive RawExprTreeDenotes (c : Cells H) : H → RawExpr → Prop where
-  | bound {e i} : c.node (index e) = some (.bound i) → RawExprTreeDenotes c e (.bound i)
-  | sort {e l u} :
-      c.node (index e) = some (.sort l) →
-      RawUnivTreeDenotes index c l u →
-      RawExprTreeDenotes c e (.sort u)
-  | const {e k us nm rawUs} :
-      c.node (index e) = some (.const k us) →
-      NameDenotes index c.key k nm →
-      List.Forall₂ (RawUnivTreeDenotes index c) us rawUs →
-      RawExprTreeDenotes c e (.const nm rawUs)
-  | app {e f a rf ra} :
-      c.node (index e) = some (.app f a) →
-      RawExprTreeDenotes c f rf →
-      RawExprTreeDenotes c a ra →
-      RawExprTreeDenotes c e (.app rf ra)
-  | lam {e t b rt rb} :
-      c.node (index e) = some (.lam t b) →
-      RawExprTreeDenotes c t rt →
-      RawExprTreeDenotes c b rb →
-      RawExprTreeDenotes c e (.lam rt rb)
-  | pi {e t b rt rb} :
-      c.node (index e) = some (.pi t b) →
-      RawExprTreeDenotes c t rt →
-      RawExprTreeDenotes c b rb →
-      RawExprTreeDenotes c e (.pi rt rb)
-  | letE {e t v b rt rv rb} :
-      c.node (index e) = some (.letE t v b) →
-      RawExprTreeDenotes c t rt →
-      RawExprTreeDenotes c v rv →
-      RawExprTreeDenotes c b rb →
-      RawExprTreeDenotes c e (.letE rt rv rb)
-  | proj {e o i s nm rs} :
-      c.node (index e) = some (.proj o i s) →
-      NameDenotes index c.key o nm →
-      RawExprTreeDenotes c s rs →
-      RawExprTreeDenotes c e (.proj nm i rs)
-  | natLit {e k} :
-      c.node (index e) = some (.natLit k) →
-      RawExprTreeDenotes c e (.natLit k)
-  | strLit {e s} :
-      c.node (index e) = some (.strLit s) →
-      RawExprTreeDenotes c e (.strLit s)
 
 /-- Structural specialization key of an auxiliary nested sort. -/
 structure AuxSpecKey where
@@ -597,13 +531,37 @@ def OrientedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inducti
     (fun q args => List.Forall₂ (ExprTreeEq index c₁ c₁) args (ihSpecs q).2)
     (fun target name => NameHandleEq index c₁.key c₁.key name (recNameFor target)) rhs
 
-/-- Generated package correspondence: role counts, recursor rows, their signatures and rules. -/
+/-- The expanded member of a sort: the primary sorts, then the auxiliary sorts. -/
+def sortMember (ι : IndSig) : ι.SortIdx → Nat
+  | .inl s => s.val
+  | .inr a => ι.nsorts + a.val
+
+/-- The rule clause over a source presentation: the binder domains and the index slice of the recursor
+spine that the inspection selects at each induction hypothesis decode through `head` at the rule cells
+and agree with the presentation over the rule's ordered universe parameters `psNames`, and the
+inspected recursor head satisfies `recHead` at its target. -/
+def PresentedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here) (c₁ : Cells H)
+    {Hd : Type} (head : H → Hd → Prop) (pres : SourcePresentation Hd) (psNames : List Lean.Name)
+    (recHead : ι.SortIdx → H → Prop) (psRec : List H) (idx : ι.SortIdx) (c : Fin (ι.allNctors idx))
+    (rhs : H) : Prop :=
+  OrientedRuleRhsWith index decor c₁ psRec idx c
+    (fun q ds => TreesAtLevelsEq psNames (decodeTrees index head c₁ ds)
+      (pres.domains (sortMember ι idx) c.val q.val))
+    (fun q args => TreesAtLevelsEq psNames (decodeTrees index head c₁ args)
+      (pres.indices (sortMember ι idx) c.val q.val))
+    recHead rhs
+
+/-- Generated package correspondence: role counts, recursor rows, their signatures and rules. The IH
+domain and index trees of each rule decode through `head` and agree with the block's source
+presentation `pres` over the rule's ordered universe parameters. -/
 structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as}
     (B₁ : BindingTable H (E₀.snoc (.inductive I)) pre₁)
     (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
     (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H)
-    (installed : List (H × RowView H)) (after : Cells H) : Prop where
+    (installed : List (H × RowView H)) (after : Cells H)
+    {Hd : Type} (head : H → Hd → Prop) (pres : SourcePresentation Hd) : Prop where
   roleCountEq :
     installed.length = ι.nsorts + ctorCount types + ι.nsorts + ι.nnested
   nsortsEq : ι.nsorts = types.length
@@ -620,12 +578,12 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
         ∃ (recDecl : RowView H)
           (nParams nIndices nMotives nMinors : Nat) (rules : List (RuleView H))
           (kFlag : Bool) (indName : H)
-          (psRec : List H) (hnodup : psRec.Nodup)
+          (psRec : List H) (hnodup : psRec.Nodup) (psNames : List Lean.Name)
           (hpsLen : psRec.length = (if decor.onlyProp then ι.nlevels else ι.nlevels + 1))
           (hrulesLen : rules.length = ι.allNctors idx),
           installed[rowPos]? = some (recNameFor idx, recDecl) ∧
           recDecl.Safe ∧
-          recDecl.params = psRec ∧
+          recDecl.params = psRec ∧ List.Forall₂ (NameDenotes index after.key) psRec psNames ∧
           recDecl.kind = .recursor nParams nIndices nMotives nMinors rules kFlag indName ∧
           nParams = ι.nparams ∧
           nIndices = ι.allNindices idx ∧
@@ -678,7 +636,11 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
               (∀ q : Fin (ι.allCtorNIhs idx c),
                 let coreIdx := publicIhCoreIdx decor idx c q
                 (ihSpecs q).1.length = ι.allCtorIhArity idx c coreIdx ∧
-                (ihSpecs q).2.length = ι.allNindices (ι.allCtorIhTarget idx c coreIdx)) ∧
+                (ihSpecs q).2.length = ι.allNindices (ι.allCtorIhTarget idx c coreIdx) ∧
+                TreesAtLevelsEq psNames (decodeTrees index head after (ihSpecs q).1)
+                  (pres.domains (sortMember ι idx) c.val q.val) ∧
+                TreesAtLevelsEq psNames (decodeTrees index head after (ihSpecs q).2)
+                  (pres.indices (sortMember ι idx) c.val q.val)) ∧
               OrientedRuleRhs index decor after recNameFor psRec idx c ihSpecs rule.rhs) ∧
             let redexPi := publicRuleRedexPiType (E₀.snoc (.inductive I)) .here ls l decor idx c
             let redexCtx := publicRuleRedexCtx (E₀.snoc (.inductive I)) .here ls l decor idx c
@@ -701,6 +663,7 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
 structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as}
     (B₁ : BindingTable H (E₀.snoc (.inductive I)) pre₁)
+    (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
     (params : Nat) (types : List (SubmittedFormer H)) (before : Cells H)
     (installed : List (H × RowView H)) (after : Cells H) : Prop where
   wf : InductiveBlockWF E₀ I
@@ -754,7 +717,7 @@ structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (
           else .param ⟨0, by simp [hop] at hpsLen; omega⟩
         ∀ (c : Fin (ι.allNctors idx)),
           let rule := rules[c.val]'(by omega)
-          let redexPi := posRuleRedexPiType (E₀.snoc (.inductive I)) .here ls l idx c
+          let redexPi := publicRuleRedexPiType (E₀.snoc (.inductive I)) .here ls l decor idx c
           rule.nfields = ι.allCtorArity idx c ∧
           ∃ rhsExpr,
             TypedRead index (E₀.snoc (.inductive I)) .all B₁ after.node
