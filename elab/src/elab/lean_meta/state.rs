@@ -1688,14 +1688,16 @@ struct Added<'m> {
 }
 
 /// What `m` adds to the version context `base`, when `m` extends it: it has every entry `base` has.
-/// Whether context `m` declares and assigns nothing.
+/// Whether context `m` is a context made from nothing: its counters at zero and its maps empty. Every declaration
+/// counts, so a context with a nonzero counter is decided at once, without reading its maps.
 fn is_empty(m: Ref<'_, lean::MetavarContext>) -> bool {
     fn none<V>(n: Ref<'_, PhmNode<lean::Name, V>>) -> bool {
         let (mut changes, mut removed) = (Vec::new(), false);
         super::phm::phm_diff(None, n, &|x, y| x.eq(y), &mut changes, &mut removed);
         changes.is_empty()
     }
-    none(m.decls()) && none(m.e_assignment()) && none(m.d_assignment()) && none(m.l_decls()) && none(m.l_assignment())
+    m.mvar_counter().to_machine::<u64>() == Some(0) && m.lmvar_counter().to_machine::<u64>() == Some(0)
+        && none(m.decls()) && none(m.e_assignment()) && none(m.d_assignment()) && none(m.l_decls()) && none(m.l_assignment())
 }
 
 fn extension<'m>(base: Ref<'_, lean::MetavarContext>, m: Ref<'m, lean::MetavarContext>) -> Option<Added<'m>> {
