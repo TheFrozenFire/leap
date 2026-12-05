@@ -93,7 +93,7 @@ theorem slotSubst_inst {n : Nat} (a : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
   · have hv : v = Fin.last (N + n) := Fin.ext (by simp; omega)
     rw [hv, Subst.extend_last]
     simp only [slotSubst, Fin.val_last]
-    rw [dite_cond_eq_false (by simp), show (⟨N + n - N, by omega⟩ : Fin (n + 1)) = Fin.last n from Fin.ext (by simp),
+    rw [dite_eq_right_of_eq_false (by simp), show (⟨N + n - N, by omega⟩ : Fin (n + 1)) = Fin.last n from Fin.ext (by simp),
       Subst.extend_last]
 
 theorem slotInterp_inst {n : Nat} (e' : Expr (ζ₀.snoc (.inductive ι)) ℓ (n + 1))
@@ -181,7 +181,8 @@ theorem slotSpec_ctor_ret_subst (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (s :
     (ls : Fin ι.nlevels → Level ℓ) {n : Nat} (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
     (fds : Fin (ι.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
     (recFds : Fin (ι.ctors s c).nrecFields → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
-    (slotSpec E₀ I (.ctor s c ls)).ret.subst (Fin.append ps (Fin.append fds recFds)) =
+    Expr.subst (m := (slotSpec E₀ I (.ctor s c ls)).arity) (Fin.append ps (Fin.append fds recFds))
+        (slotSpec E₀ I (.ctor s c ls)).ret =
       .ind .here s ls ps fun i => ((I.map (.step .refl)).ctors s c).targetIndex ls ps fds i :=
   canonCtorHeadSpec_ret_subst _ _ s c ls ps fds recFds
 
@@ -397,10 +398,9 @@ theorem slots_sound {E₀ : Env ζ₀} (hE₀ : EnvWF E₀) {I : Inductive ζ₀
             exact hBf f Ω sl hΓ fun x hx => hsl x (by simp [hx])
           · simp only [Fin.append_right]
             exact hBr r Ω sl hΓ fun x hx => hsl x (by simp [hx])
+      rw [slotSpec_ctor_ret_subst E₀ I s c ls ps₁ fds₁ recFds₁] at h
       rw [slotInterp_ctor_here, slotInterp_ctor_here]
-      convert h using 2
-      rw [slotSpec_ctor_ret_subst]
-      rfl
+      exact h
     | there η₀ => sorry
   | _ => sorry
 
