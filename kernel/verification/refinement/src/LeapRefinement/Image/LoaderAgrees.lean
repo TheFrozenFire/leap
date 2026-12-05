@@ -197,4 +197,59 @@ theorem word_eq (all : Slice U8) (pos : Usize) :
     subst hr
     exact ⟨_, _, by simp only [bind_ok]; rfl, rfl⟩
 
+/-- `flat::word` as a step specification. -/
+@[step] theorem word_spec (all : Slice U8) (pos : Usize) :
+    Kernel.flat.word all pos ⦃ r pos' =>
+      match leNat (bytesOf all) pos.val 8 with
+      | some w => ∃ v : U64, r = .Ok v ∧ v.val = w ∧ pos'.val = pos.val + 8
+      | none => r = .Err .Eof ⦄ := by
+  obtain ⟨r, pos', h, hr⟩ := word_eq all pos
+  rw [h]
+  simp only [WP.spec_ok]
+  exact hr
+
+/-- `flat::take` as a step specification. -/
+@[step] theorem take_spec (all : Slice U8) (pos len : Usize) :
+    Kernel.flat.take all pos len ⦃ r pos' =>
+      if pos.val + len.val ≤ all.val.length then
+        ∃ s, r = .Ok s ∧ s.val = all.val.slice pos.val (pos.val + len.val) ∧
+          pos'.val = pos.val + len.val
+      else r = .Err .Eof ⦄ := by
+  obtain ⟨r, pos', h, hr⟩ := take_eq all pos len
+  rw [h]
+  simp only [WP.spec_ok]
+  exact hr
+
+/-- Slice equality by a decidable element equality. -/
+theorem sliceEq_eq {T : Type} [DecidableEq T] (cmp : core.cmp.PartialEq T T)
+    (hp : ∀ x y, cmp.eq x y = ok (decide (x = y))) (a b : Slice T) :
+    StdModel.sliceEq cmp a b = ok (decide (a.val = b.val)) := by
+  unfold StdModel.sliceEq
+  split
+  · rename_i hlen
+    suffices ∀ l1 l2 : List T, l1.length = l2.length →
+        List.allM (fun (xy : T × T) => cmp.eq xy.1 xy.2) (l1.zip l2) = ok (decide (l1 = l2)) from
+      this _ _ hlen
+    intro l1
+    induction l1 with
+    | nil => intro l2 h; cases l2 <;> simp_all [List.allM_nil, pure]
+    | cons x xs ih =>
+      intro l2 h
+      cases l2 with
+      | nil => simp at h
+      | cons y ys =>
+        simp only [List.length_cons, Nat.add_right_cancel_iff] at h
+        simp only [List.zip_cons_cons, List.allM_cons, hp, bind_ok]
+        by_cases hxy : x = y
+        · simp only [hp] at ih
+          simpa [hxy] using ih ys h
+        · simp [hxy, pure]
+  · rename_i hlen
+    congr 1
+    simp only [Bool.false_eq, decide_eq_false_iff_not]
+    intro e; exact hlen (by rw [e])
+
+example : ∀ x y : U8, core.cmp.PartialEqU8.eq x y = ok (decide (x = y)) := by
+  intro x y; rfl
+
 end Leap.Image
