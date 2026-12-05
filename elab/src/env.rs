@@ -317,9 +317,22 @@ impl TCache {
     pub fn get(&self, e: Expr, off: u32) -> Option<Expr> {
         crate::units::unit(crate::units::Path::Traverse);
         let key = (e.0 as u64) | (off as u64) << 32;
+        let i = self.slot(key);
+        let (k, v, g) = self.slots[i];
+        if g != self.generation {
+            return None;
+        }
+        if k == key {
+            return Some(Expr(v));
+        }
+        self.get_after(i, key)
+    }
+    /// [`TCache::get`] past a first slot that holds another key.
+    #[inline(never)]
+    fn get_after(&self, mut i: usize, key: u64) -> Option<Expr> {
         let mask = self.slots.len() - 1;
-        let mut i = self.slot(key);
         loop {
+            i = (i + 1) & mask;
             let (k, v, g) = self.slots[i];
             if g != self.generation {
                 return None;
@@ -327,7 +340,6 @@ impl TCache {
             if k == key {
                 return Some(Expr(v));
             }
-            i = (i + 1) & mask;
         }
     }
     #[inline]
@@ -344,15 +356,25 @@ impl TCache {
     /// Whether `key` was new.
     #[inline]
     fn insert(&mut self, key: u64, v: u32) -> bool {
+        let i = self.slot(key);
+        let (k, _, g) = self.slots[i];
+        if g != self.generation || k == key {
+            self.slots[i] = (key, v, self.generation);
+            return g != self.generation;
+        }
+        self.insert_after(i, key, v)
+    }
+    /// [`TCache::insert`] past a first slot that holds another key.
+    #[inline(never)]
+    fn insert_after(&mut self, mut i: usize, key: u64, v: u32) -> bool {
         let mask = self.slots.len() - 1;
-        let mut i = self.slot(key);
         loop {
+            i = (i + 1) & mask;
             let (k, _, g) = self.slots[i];
             if g != self.generation || k == key {
                 self.slots[i] = (key, v, self.generation);
                 return g != self.generation;
             }
-            i = (i + 1) & mask;
         }
     }
     #[inline(never)]
