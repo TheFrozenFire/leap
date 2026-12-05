@@ -53,12 +53,6 @@ theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} 
       unpacked := ⟨u1, u2, u3, u4, hwN.unpacked, hwK.unpacked, by change ev'.name_map.flat = none; rw [hE.2.2.2.1]; exact u7,
         by change ev'.name_intern.flat = none; rw [hE.2.2.2.2.2.1]; exact u8,
         by change ev'.decls.flat = none; rw [hE.2.1]; exact u9⟩
-      refs :=
-        { nodeNames := fun e nd hn m hm => by change _ < arenaLen ev'.name_keys; rw [hlK]; exact hc.refs.nodeNames e nd hn m hm
-          nodeLevels := hc.refs.nodeLevels
-          nodeOrder := hc.refs.nodeOrder
-          univNames := fun l p hl => by change _ < arenaLen ev'.name_keys; rw [hlK]; exact hc.refs.univNames l p hl
-          univOrder := hc.refs.univOrder }
       views := hc.views.congr rfl rfl
       fingerprints := hc.fingerprints.mono hcl rfl }
 
@@ -149,15 +143,6 @@ theorem InputCore.freeze (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 �
       unpacked := ⟨hok'.terms.nodesWF.unpacked, hok'.terms.metasWF.unpacked, hlw'.mem.unpacked,
         by change t'.u.map.base.flat = none; rw [terms_freeze_map_flat hArc h]; exact hc.unpacked.2.2.2.1,
         u5, u6, u7, u8, u9⟩
-      refs :=
-        { nodeNames := fun e nd hn => hc.refs.nodeNames e nd (by rw [← hcN e]; exact hn)
-          nodeLevels := fun e nd hn => by
-            change NodeLevelsOK (fun l => l.val < arenaLen t'.u.levels) nd
-            rw [hlL]
-            exact hc.refs.nodeLevels e nd (by rw [← hcN e]; exact hn)
-          nodeOrder := fun e nd hn => hc.refs.nodeOrder e nd (by rw [← hcN e]; exact hn)
-          univNames := fun l p hl => hc.refs.univNames l p (by rw [← hcL l]; exact hl)
-          univOrder := fun l u hl => hc.refs.univOrder l u (by rw [← hcL l]; exact hl) }
       views := hc.views.congr rfl rfl
       fingerprints := hc.fingerprints.mono hcl rfl }
 
@@ -256,7 +241,7 @@ theorem InputCore.withViews {inp : parse.Input} {rows : U32 → Option env.Decl}
     {mv : parse.views.ModuleViews} (hc : InputCore inp rows k) (hv : ViewsIdle { inp with views := mv } k') :
     InputCore { inp with views := mv } rows k' :=
   { rows := hc.rows, partialShape := hc.partialShape, keys := hc.keys, store := hc.store, levels := hc.levels,
-    inst := hc.inst, unpacked := hc.unpacked, refs := hc.refs, views := hv,
+    inst := hc.inst, unpacked := hc.unpacked, views := hv,
     fingerprints := hc.fingerprints.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl }
 
 /-- A refused journal start only clears the checking cache. -/
