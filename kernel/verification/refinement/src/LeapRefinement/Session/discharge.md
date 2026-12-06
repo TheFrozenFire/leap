@@ -15,6 +15,7 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | `ExportIndAdmit`, `WrittenCtorTele` (`Check/InductiveObligations.lean`) | built at the introduction of a level-zero, index-free, single-constructor member from its stored constructor type (`theory/SessionTheory/Rows.lean:234`, `session-interface.md:396–400`) | the producer | W4 | 3 |
 | `ExportIndAdmit`, `PropProjMotiveOKForDecor` per decoration | the admission's prop-projection check (`theory/SessionTheory/Rows.lean:398`) | the producer | W4 | 3 |
 | `ExportIndAdmit`, `TypedFieldExchange` per constructor | the admission's `fieldExchanges` (`theory/SessionTheory/Block.lean:207`) through `rowFieldExchange_of_typed` (`Nbe/FieldExchange.lean`) | the application at the admission | W1 | 3 |
+| `ReadPhys.install_safe`, `ReadPhys.install_unsafe` (`Check/NdjsonRead.lean`) | `install` runs `Input::context` before validating and can allocate a fresh context, so `InstallPost`'s EnvOK, KnownOK and liveness at `inp'.context` come from `input_context_envOK` and `input_context_progress` (`Check/PackageContext.lean`, `Check/KnownResolutions.lean`) | `ReadPhys` and `InstallPost` carry EnvOK at LIVE and `CachedContextOK`, kept by install, `commit_rewind` and the constant arm (new fields to both reviewers) | W4 | 4 |
 
 ## Physical fields (20)
 
@@ -63,4 +64,4 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 
 | Field | Producing proof | Missing | Owner | # |
 | --- | --- | --- | --- | --- |
-| `M1Witnesses b` | `probe/Probe/Assembly.lean` (conditional) | both transcripts through the real builders, comparator, validator and settlement on the build-indexed graph | W3 | 11 |
+| `M1Witnesses b` | Open. `Probe.Assembly` gives conditional evaluator lemmas for supplied checker runs (exploratory, outside the release build). | both transcripts through the real builders, comparator, validator and settlement on the build-indexed graph | W3 | 11 |
