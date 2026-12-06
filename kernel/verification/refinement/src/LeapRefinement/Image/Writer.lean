@@ -1226,4 +1226,112 @@ theorem readEntries_stream (f : ImageFormat) (fp : U64) (source : U64 × U64) (c
       funext j; simp only [Function.comp, Nat.succ_eq_add_one, Nat.add_assoc, Nat.add_comm 1 j]
     rw [e1, e2]
 
+
+theorem bytes_in (pre X post : List U8) (hmax : (pre ++ X ++ post).length ≤ Usize.max) :
+    bytesAt (bytesOfL (pre ++ X ++ post)) pre.length X.length = some (u8s X) := by
+  rw [bytesOfL_eq _ hmax, bytesAt_bytesOf, Slice.from_val, if_pos (by simp)]
+  simp [List.slice, u8s, List.append_assoc]
+
+/-- The directory of a finished stream: its declaration count, each section's record count and
+offset. -/
+def streamDir (count : Nat) (secs : List (List U8)) : Directory :=
+  ⟨count, (List.range 17).map (fun j => (secs.getD j List.nil).length / widths.getD j 0),
+    (List.range 17).map (natOff secs)⟩
+
+/-- The checks `Image::load` makes after the directory: the count relations, the hint directory
+and the table capacities. -/
+def DirChecks (d : Directory) (b : ByteArray) : Prop :=
+  countsOK d.countOf (2 ^ 32 - 1) = true ∧
+    d.countOf HINT_TABLE = hintKeys (d.countOf NODES) (d.countOf NAMES) + 1 ∧
+    leNat b ((d.rangeOf HINT_TABLE).2 - 4) 4 = some (d.countOf HINTS) ∧
+    capacityOK (d.countOf LEVEL_TABLE) (d.countOf LEVELS) = true ∧
+    capacityOK (d.countOf NAME_TABLE) (d.countOf NAMES) = true ∧
+    capacityOK (d.countOf DISPLAY_TABLE) (d.countOf NAMES) = true
+
+theorem loadDirectory_stream (source : U64 × U64) (count : Usize) (secs : List (List U8))
+    (h17 : secs.length = 17) (hint : ∀ i (h : i < 17), secs[i].length % widths.getD i 0 = 0)
+    (hsz : (streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) secs).length ≤ Isize.max.toNat)
+    (hchk : DirChecks (streamDir count.val secs)
+      (bytesOfL (streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) secs))) :
+    loadDirectory (formatOf source 0x3da3e0a326dbb57d#u64)
+      (bytesOfL (streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) secs)) =
+      .ok (streamDir count.val secs) := by
+  set fp : U64 := 0x3da3e0a326dbb57d#u64
+  set c64 := u64of count.val
+  set S := streamOf fp source c64 secs with hSdef
+  set six : List U64 := [fp, source.1, source.2, c64, u64of 17, (secLens secs).foldl alignStep (u64of 632)]
+  set dir := dirWords (secLens secs) 0 (u64of 632)
+  set body := writerBody secs List.nil
+  have hiu : Isize.max.toNat ≤ Usize.max := by
+    rcases System.Platform.numBits_eq with h | h <;> simp [Isize.max, Usize.max, Isize.numBits, Usize.numBits, h]
+  have hmax : S.length ≤ Usize.max := Nat.le_trans hsz hiu
+  have hlen := streamOf_length fp source c64 secs h17
+  have hb : natOff secs 17 < 2 ^ 64 := by rw [← hlen]; exact Nat.lt_of_le_of_lt hmax usize_max_lt
+  have hS : S = Kernel.flat.MAGIC.val ++ (core.num.U64.to_le_bytes Kernel.flat.VERSION).val ++
+      Kernel.flat.HASH.val ++ leBytes64 six ++ (leBytes64 dir ++ body) := by
+    simp [hSdef, streamOf, headerBytes, List.append_assoc, six, dir, body]
+  have hM : (Kernel.flat.MAGIC.val).length = 8 := Kernel.flat.MAGIC.property
+  have hV : (core.num.U64.to_le_bytes Kernel.flat.VERSION).val.length = 8 := (core.num.U64.to_le_bytes _).property
+  have hH : (Kernel.flat.HASH.val).length = 24 := Kernel.flat.HASH.property
+  have r1 : bytesAt (bytesOfL S) 0 8 = some magic := by
+    have := bytes_in List.nil Kernel.flat.MAGIC.val ((core.num.U64.to_le_bytes Kernel.flat.VERSION).val ++
+      Kernel.flat.HASH.val ++ leBytes64 six ++ (leBytes64 dir ++ body))
+      (by rw [hS] at hmax; simpa [List.append_assoc] using hmax)
+    simp only [List.nil_append, List.length_nil, hM, List.append_assoc] at this
+    rw [hS]; simpa [List.append_assoc, magic_eq] using this
+  have r2 : leNat (bytesOfL S) 8 8 = some version := by
+    have := word_at Kernel.flat.MAGIC.val (Kernel.flat.HASH.val ++ leBytes64 six ++ (leBytes64 dir ++ body)) Kernel.flat.VERSION
+      (by rw [hS] at hmax; simpa [List.append_assoc] using hmax)
+    rw [hM, version_val] at this
+    rw [hS]; simpa [List.append_assoc] using this
+  have r3 : bytesAt (bytesOfL S) 16 24 = some hashId := by
+    have := bytes_in (Kernel.flat.MAGIC.val ++ (core.num.U64.to_le_bytes Kernel.flat.VERSION).val) Kernel.flat.HASH.val
+      (leBytes64 six ++ (leBytes64 dir ++ body)) (by rw [hS] at hmax; simpa [List.append_assoc] using hmax)
+    simp only [List.length_append, hM, hV, hH] at this
+    rw [hS]; simpa [List.append_assoc, hash_eq] using this
+  have rw6 : ∀ j (hj : j < 6), leNat (bytesOfL S) (40 + 8 * j) 8 = some (six[j]'(by simp [six]; omega)).val := by
+    intro j hj
+    have := word_in (Kernel.flat.MAGIC.val ++ (core.num.U64.to_le_bytes Kernel.flat.VERSION).val ++
+      Kernel.flat.HASH.val) (leBytes64 dir ++ body) six j (by simp [six]; omega)
+      (by rw [hS] at hmax; simpa [List.append_assoc] using hmax)
+    simp only [List.length_append, hM, hV, hH] at this
+    rw [hS]; simpa [List.append_assoc] using this
+  have e0 := rw6 0 (by decide)
+  have e1 := rw6 1 (by decide)
+  have e2 := rw6 2 (by decide)
+  have e3 := rw6 3 (by decide)
+  have e4 := rw6 4 (by decide)
+  have e5 := rw6 5 (by decide)
+  have hentries := readEntries_stream (formatOf source fp) fp source c64 secs h17 hint hsz hiu
+    (show Isize.max.toNat ≤ Usize.max from hiu) 17 0 rfl
+  simp only [Nat.zero_add, Nat.mul_zero, Nat.add_zero, natOff_zero] at hentries
+  have v5 : ((secLens secs).foldl alignStep (u64of 632)).val = natOff secs 17 := by
+    have := offAt_val secs h17 hb 17 (Nat.le_refl _)
+    simp only [offAt, List.take_of_length_le (show (secLens secs).length ≤ 17 by simp [secLens, h17])] at this
+    exact this
+  have vc : c64.val = count.val := by
+    rw [u64of_val]
+    exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le count.hBounds (Nat.pow_le_pow_right (by decide)
+      (by rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h])))
+  have v17 : (u64of 17).val = 17 := by rw [u64of_val]; rfl
+  simp only [six, List.getElem_cons_zero, List.getElem_cons_succ] at e0 e1 e2 e3 e4 e5
+  rw [v5] at e5; rw [vc] at e3; rw [v17] at e4
+  simp only [Nat.mul_zero, Nat.add_zero, Nat.mul_one] at e0 e1 e2 e3 e4 e5
+  unfold loadDirectory readBytes readWord
+  simp only [r1, r2, r3, e0, e1, e2, e3, e4, e5, except_ok_bind]
+  have hcu : count.val ≤ Usize.max := by
+    have := count.hBounds
+    simp only [Usize.max]
+    rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, Usize.numBits, h] at this ⊢ <;> omega
+  have hsz' : (bytesOfL S).size = natOff secs 17 := by rw [bytesOfL_size]; exact hlen
+  change readEntries _ (bytesOfL S) 17 0 632 88 = _ at hentries
+  simp only [formatOf] at hentries
+  have hpos : 0 + 8 + 8 + 24 + 8 + 8 + 8 + 8 + 8 + 8 = 88 := rfl
+  simp only [ne_eq, not_true_eq_false, ↓reduceIte, formatOf, hsz', show sectionCount = 17 from rfl,
+    show headerLen = 632 from rfl, hpos, hentries, except_ok_bind, gt_iff_lt, not_lt.mpr hcu]
+  obtain ⟨c1, c2, c3, c4, c5, c6⟩ := hchk
+  simp only [streamDir] at c1 c2 c3 c4 c5 c6
+  simp only [c1, c2, c3, c4, c5, c6, not_true_eq_false, or_false, ↓reduceIte]
+  rfl
+
 end Leap.Image
