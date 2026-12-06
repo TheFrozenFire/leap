@@ -182,4 +182,90 @@ theorem hints_fresh_count (hs : SinkFollows wi si abs) {inp : parse.Input} {nc n
   rw [hn1, hrest, ← hval]
   simp [alloc.vec.Vec.with_capacity]
 
+/-- Every index a table enumerates becomes a one-based `u32` slot id: with entries left, the
+enumerated count plus the remaining entries is at most `u32::MAX`. -/
+theorem table_loop_bound (cap : Usize) :
+    ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32)) (slots v : alloc.vec.Vec U64),
+      storage.table_loop0 it cap slots = Result.ok v → sliceRest it.iter ≠ [] →
+      it.count.val + (sliceRest it.iter).length ≤ 2 ^ 32 - 1 := by
+  partial_induct storage.table_loop0
+  intro f ih it slots v h hne
+  obtain ⟨⟨o, it1⟩, hnx, h⟩ := bind_eq_ok h
+  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at hnx
+  obtain ⟨⟨o0, iter'⟩, hn0, hnx⟩ := bind_eq_ok hnx
+  obtain ⟨ho, hrest⟩ := slice_next_rest hn0
+  cases o0 with
+  | none =>
+    cases hr : sliceRest it.iter with
+    | nil => exact absurd hr hne
+    | cons _ _ => rw [hr] at ho; simp at ho
+  | some a =>
+    obtain ⟨c', hc', hnx⟩ := bind_eq_ok hnx
+    cases Result.ok_injective hnx
+    simp only at h
+    obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    have hi1v : i1.val = it.count.val := by
+      unfold core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from core.num.tryFromUScalar at hr
+      split at hr
+      · next hle =>
+        cases Result.ok_injective hr
+        simp only [core.result.Result.expect] at hi1
+        cases Result.ok_injective hi1
+        rw [UScalar.cast_val_eq]
+        simp only [UScalar.max, UScalarTy.numBits] at hle ⊢
+        exact Nat.mod_eq_of_lt (by omega)
+      · cases Result.ok_injective hr
+        simp [core.result.Result.expect] at hi1
+    obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+    obtain ⟨id, hid, h⟩ := bind_eq_ok h
+    have hsp := U32.checked_add_bv_spec i1 1#u32
+    simp only [lift] at ho1
+    cases Result.ok_injective ho1
+    cases hca : U32.checked_add i1 1#u32 with
+    | none => rw [hca] at hid; simp [core.option.Option.expect, ofOption] at hid
+    | some z =>
+      rw [hca] at hsp
+      obtain ⟨hle, -⟩ := hsp
+      have hlt : it.count.val + 1 ≤ 2 ^ 32 - 1 := by
+        rw [← hi1v]; scalar_tac
+      have hcv : c'.val = it.count.val + 1 := by
+        have := Usize.add_spec (x := it.count) (y := 1#usize) (by scalar_tac)
+        rw [hc', WP.spec_ok] at this
+        simpa using this
+      cases hr2 : sliceRest it.iter with
+      | nil => exact absurd hr2 hne
+      | cons y ys =>
+        have hrest' : sliceRest iter' = ys := by rw [hrest, hr2]; rfl
+        simp only [List.length_cons]
+        by_cases hys : ys = []
+        · subst hys; simp; omega
+        · iterate 6 obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨xx, bk⟩, -, h⟩ := bind_eq_ok h
+          simp only [uncurry_apply_pair] at h
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          have := ih _ _ _ h (by simp only; rw [hrest']; exact hys)
+          simp only [hrest'] at this
+          rw [hcv] at this
+          omega
+
+/-- A table holds at most `u32::MAX` hashes. -/
+theorem table_length_bound {hashes : Slice U32} {v : alloc.vec.Vec U64} (h : storage.table hashes = Result.ok v) :
+    hashes.val.length ≤ 2 ^ 32 - 1 := by
+  cases hl : hashes.val with
+  | nil => simp
+  | cons x xs =>
+    rw [← hl]
+    unfold storage.table at h
+    iterate 5 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨it, hit, h⟩ := bind_eq_ok h
+    obtain ⟨en, hen, h⟩ := bind_eq_ok h
+    unfold core.slice.Slice.iter at hit
+    cases Result.ok_injective hit
+    simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
+      core.iter.traits.iterator.Iterator.enumerate.default] at hen
+    cases Result.ok_injective hen
+    have := table_loop_bound _ _ _ _ h (by simp [sliceRest, hl])
+    simpa [sliceRest] using this
+
 end Layered.Check
