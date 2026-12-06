@@ -32,6 +32,8 @@
 
 2026-12-06 — Amended: the unused and the Lean-derived classes rest on a walk of the elaborated generated declarations.
 
+2026-12-06 — Amended: the linked models at Rust `5a80ecacdb`: the `reserve` row at that pin, and the class of models whose relation is a signed row of this document.
+
 Use the [host interface](host-interface.md) with the Rust bodies at `574a24aeff`. The construction below supplies host and extraction inputs to the signed [session refinement](session-refinement.md) and [module refinement](module-refinement.md). The [native refinement](host-native-refinement.md) supplies the verifier frame and concrete transcripts. Give each deployed instance its own generated-image and executable stamps. References to a private intermediate image identify a proof to transport, with its source and target definitions compared before reuse.
 
 ## Interpretation at an invocation
@@ -337,6 +339,8 @@ The generated image at Rust `5a80ecacdb` is extracted whole and unpatched (gener
 
 `flat.fingerprint` is `ok 0x305cb3e4bce3dba5#u64` at this pin, over 91 files, under the required check of its row. The required check of the unused list covers the same 30 declarations.
 
+The `HashMap.reserve` row of the next section holds at this pin. `kernel/Cargo.lock`, `env.rs` and the generated `storage.Map.reserve` and `env.Environment.reserve_for_export` are unchanged from Rust `1d988be105`. The value gate at proof commit `7541e391fe` produced the same `reserve-classes.tsv`, including the inexact outcomes and the rejected mutant.
+
 ## Linked models read for normal return
 
 A linked model under `models/KernelModel` is a definition, and the table above, which indexes generated external declarations, has no row for it. The requirement on it is agreement of outcome class and value with the pinned library on related inputs at the pin, and the value comparison of the extraction tests that requirement on its probes; a model that fails the comparison has not met it. The rows of this section are the exceptions. Each states a weaker relation, the premises it holds under, the deployed sites that rely on it, and what it leaves unrelated. A model without a row here is not read this way. For a listed row the value comparison checks the stated relation and still reports the exact result beside it, and it carries a negative control: a model changed to fail on a call that really returns in Rust is rejected. It applies no stated relation to a row that is not listed.
@@ -402,3 +406,8 @@ This row leaves unrelated the order itself. For `validate_all` it leaves unrelat
 - *Unused* (1): the `count` of `core.str.iter.Chars`, a template name. At proof commit `4072e52730`, `unused_walk` in `scripts/external_values/classes.py` generates `ClassedUnused.lean`. This check walks every constant of `Kernel.Types` and `Kernel.Funs`, through its type, its body and its recursor rules, and finds no use of it; a control requires the walk to find a use of `HashMap.get`.
 - *Lean-derived instances* (13): `DecidableEq` and `Inhabited` instances that Lean derives on model types. They have no Rust counterpart and none is a template name. The same walk finds no use of any of them in a generated declaration.
 - *Specialisation* (1): `core.bool.Bool.thenTupleliteralclosure`, the library's `bool::then` at a closure of the kernel. `thenTupleliteralclosure_eq_extracted` (`src/LeapRefinement/Models/Host.lean:474`) proves the model equal to the extracted closure's `call_once` on `true` and to no call on `false`, and the probe compares `bool::then` on a closure of its own.
+
+At proof commit `7541e391fe`, stamped at Rust `5a80ecacdb`, the inventory has 585 linked values. The gate counts 418 as direct, including `HashMap.reserve` under its separate normal-return inclusion test. The same 34 values retain the six classes above, and six values have a signed host row. Of the remaining 127, 83 are covered through callers, 32 are projections with every caller direct or covered, seven are generated field projections, three fields have a `TypeFields` observer, one is a comparison fixture and one is a field read only by fixtures. `coverage.resolve` rejects any row without a recognized comparison or class.
+
+- *Signed host row* (6): `flat.Mapped.Insts.CoreCloneClone.clone`, `flat.mapped_bytes`, `flat.bad`, `flat.Rejection.into_io`, `snapshot.thaw.refused` and `parse.artifact.io.section_hash`. Each has a row in the tables of this document that states what it is, and that row is its relation. `scripts/loader/HostRows.lean` proves the model's equation for five of them: the clone returns its argument, `mapped_bytes` is the bytes of a returning `observe`, `flat.bad` and `refused` are the opaque error constructors at their message, and `section_hash` is `blake3Digest` of the slice. The cases of `into_io` are checked against the fourteen rejections with their kind and message, with a control that a changed message is rejected. The Rust probe observes the two refusals of a freeze, the locked BLAKE3 call on four slices, and the carrier and the bytes on one unmodified backing; that observes one moment, and *Stable backing* stays the assumption.
+
