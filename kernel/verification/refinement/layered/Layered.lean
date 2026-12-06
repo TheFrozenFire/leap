@@ -191,6 +191,7 @@ import Layered.Check.M4Framing
 import Layered.Check.M4Views
 
 import Layered.Check.ModuleBinds
+import Layered.Check.ModuleCellPlacement
 import Layered.Check.ModuleBlockCaptures
 import Layered.Check.ModuleClosure
 import Layered.Check.ModuleCodec
