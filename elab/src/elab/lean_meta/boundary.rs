@@ -1652,8 +1652,9 @@ fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: Ref<'_>, e: Expr, memo: &mut rustc_
 /// `Expr.findImpl? p e`, or `findExtImpl? p e` when `ext` (`p` gives a `FindStep`: `found` 0, `visit` 1, `done` 2):
 /// the first subterm `p` accepts, in Lean's order.
 fn find_of<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, e: Ref<'_, lean::Expr>, ext: bool) -> R<Obj<Opt<lean::Expr>>> {
-    // Lean-owned expressions are searched in place; only external views use the native store.
-    if !e.is_external() {
+    // Lean-owned expressions and lazy value roots are searched through their own projections; only term handles walk
+    // the native store (whose handles match their projections).
+    if !matches!(handles::kind_of(e.erase()), Some((handles::K_EXPR, _))) {
         return terms::find(rt, e, p, ext);
     }
     let e = to_expr(&mut rt.host, e.erase())?;

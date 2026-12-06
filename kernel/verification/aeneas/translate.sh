@@ -87,10 +87,18 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::limits::_::poll
     "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
     leap_kernel::parse::artifact::io::section_hash
-    leap_kernel::snapshot::_
+    leap_kernel::snapshot::pages
+    leap_kernel::snapshot::KEPT_BASES
+    leap_kernel::snapshot::path
+    leap_kernel::snapshot::prune_bases
+    leap_kernel::snapshot::load_mapped
+    leap_kernel::snapshot::from_export_image
+    leap_kernel::snapshot::BOOTSTRAP_SOURCE
+    leap_kernel::snapshot::write_bootstrap
+    leap_kernel::snapshot::load_bootstrap_mapped
+    leap_kernel::snapshot::load_bootstrap_mapped_root
     leap_kernel::snapshot::thaw::refused
     leap_kernel::snapshot::create
-    leap_kernel::snapshot::write
     leap_kernel::snapshot::load
     leap_kernel::flat::Mapped
     "leap_kernel::flat::{core::clone::Clone<leap_kernel::flat::Mapped>}::_"
