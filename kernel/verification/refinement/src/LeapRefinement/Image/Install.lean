@@ -5,8 +5,9 @@ public import LeapRefinement.Image.FreezeThaw
 /-!
 # The declaration map's shape across local changes
 
-`Map::insert` and `Map::remove` change only a map's local entries, removed set, length and undo
-log (`map_insert_flat`, `map_remove_flat`), so a map keeps its flat part, and with it `DeclsShape`
+`Map::insert`, `Map::remove` and the transaction steps `Map::begin`, `Map::commit` and
+`Map::rollback` change only a map's local entries, removed set, length and undo log
+(`map_insert_flat`, `map_remove_flat`, `map_begin_flat`, `map_commit_flat`, `map_rollback_flat`), so a map keeps its flat part, and with it `DeclsShape`
 (`DeclsShape.of_flat`).
 -/
 
@@ -116,5 +117,23 @@ theorem map_remove_flat {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K
     have h := hsv
     clear hsv
     flat_leaves
+
+theorem map_rollback_flat {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
+    {hs : Kernel.storage.StableHash K} {hc : core.clone.Clone K} {m m' : Kernel.storage.Map K V}
+    (h : Kernel.storage.Map.rollback hh he hs hc m = Result.ok m') : m'.flat = m.flat := by
+  unfold Kernel.storage.Map.rollback at h
+  flat_leaves
+
+theorem map_commit_flat {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
+    {hs : Kernel.storage.StableHash K} {m m' : Kernel.storage.Map K V}
+    (h : Kernel.storage.Map.commit hh he hs m = Result.ok m') : m'.flat = m.flat := by
+  unfold Kernel.storage.Map.commit at h
+  flat_leaves
+
+theorem map_begin_flat {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
+    {hs : Kernel.storage.StableHash K} {m m' : Kernel.storage.Map K V}
+    (h : Kernel.storage.Map.begin hh he hs m = Result.ok m') : m'.flat = m.flat := by
+  unfold Kernel.storage.Map.begin at h
+  flat_leaves
 
 end Leap.Image
