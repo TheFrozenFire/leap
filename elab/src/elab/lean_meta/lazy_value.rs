@@ -137,7 +137,7 @@ fn built<'a, C: Core>(rt: &mut Rt<H<C>>, l: &'a LazyValue) -> R<Ref<'a>> {
 fn genuine<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> R<Obj> {
     use crate::expr::E;
     use super::handles::tags;
-    use super::info::call_obj;
+    use lean_rt::typed::Value;
     let mut exprs: rustc_hash::FxHashMap<u32, Obj> = Default::default();
     let mut levels: rustc_hash::FxHashMap<u32, Obj> = Default::default();
     let mut stack = vec![(e, false)];
@@ -159,42 +159,42 @@ fn genuine<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> R<Obj> {
         }
         let ctor = rt.host.hs.expr_ctor;
         // A child's object, owned for the constructor, which takes it.
-        let kid = |exprs: &rustc_hash::FxHashMap<u32, Obj>, k: Expr| exprs[&k.0].clone().into_raw() as u64;
-        let name = |rt: &mut Rt<H<C>>, n| syntax::lean_name_owned(&mut rt.host, n).into_raw() as u64;
+        let kid = |exprs: &rustc_hash::FxHashMap<u32, Obj>, k: Expr| Value::Obj(exprs[&k.0].clone());
+        let name = |rt: &mut Rt<H<C>>, n| Value::Obj(syntax::lean_name_owned(&mut rt.host, n).erase());
         let o = match n {
-            E::BVar(j) => call_obj(rt, ctor[tags::BVAR], &[Obj::scalar(j as usize).into_raw() as u64])?,
+            E::BVar(j) => rt.call_values(ctor[tags::BVAR], vec![Value::Obj(Obj::scalar(j as usize))])?,
             E::FVar(_) | E::MVar(_) => return Err(lean_rt::interp::Trap("a variable in an imported value".into())),
             E::Sort(l) => {
-                let l = level(rt, &mut levels, l)?.into_raw() as u64;
-                call_obj(rt, ctor[tags::SORT], &[l])?
+                let l = Value::Obj(level(rt, &mut levels, l)?);
+                rt.call_values(ctor[tags::SORT], vec![l])?
             }
             E::Const(c, us) => {
                 let c = name(rt, c);
-                let us = level_list(rt, &mut levels, us)?.into_raw() as u64;
-                call_obj(rt, ctor[tags::CONST], &[c, us])?
+                let us = Value::Obj(level_list(rt, &mut levels, us)?.erase());
+                rt.call_values(ctor[tags::CONST], vec![c, us])?
             }
-            E::App(f, a) => call_obj(rt, ctor[tags::APP], &[kid(&exprs, f), kid(&exprs, a)])?,
+            E::App(f, a) => rt.call_values(ctor[tags::APP], vec![kid(&exprs, f), kid(&exprs, a)])?,
             E::Lam(y, bi, t, b) | E::Pi(y, bi, t, b) => {
                 let c = ctor[if matches!(n, E::Lam(..)) { tags::LAM } else { tags::FORALL }];
                 let y = name(rt, y);
-                call_obj(rt, c, &[y, kid(&exprs, t), kid(&exprs, b), handles::bi_byte(bi)])?
+                rt.call_values(c, vec![y, kid(&exprs, t), kid(&exprs, b), Value::Scalar(handles::bi_byte(bi))])?
             }
             E::Let(y, t, v, b, nondep) => {
                 let y = name(rt, y);
-                call_obj(rt, ctor[tags::LET], &[y, kid(&exprs, t), kid(&exprs, v), kid(&exprs, b), nondep as u64])?
+                rt.call_values(ctor[tags::LET], vec![y, kid(&exprs, t), kid(&exprs, v), kid(&exprs, b), Value::Scalar(nondep as u64)])?
             }
             E::Nat(_) | E::BigNat(_) | E::Str(_) => {
-                let l = handles::literal(&mut rt.host, x, n).into_raw() as u64;
-                call_obj(rt, ctor[tags::LIT], &[l])?
+                let l = Value::Obj(handles::literal(&mut rt.host, x, n).erase());
+                rt.call_values(ctor[tags::LIT], vec![l])?
             }
             E::MData(kv, y) => {
-                let kv = handles::kvmap(&mut rt.host, kv).into_raw() as u64;
-                call_obj(rt, ctor[tags::MDATA], &[kv, kid(&exprs, y)])?
+                let kv = Value::Obj(handles::kvmap(&mut rt.host, kv).erase());
+                rt.call_values(ctor[tags::MDATA], vec![kv, kid(&exprs, y)])?
             }
             E::Proj(s, j, y) => {
                 let s = name(rt, s);
-                let index = handles::projection_index(&mut rt.host, j).into_raw() as u64;
-                call_obj(rt, ctor[tags::PROJ], &[s, index, kid(&exprs, y)])?
+                let index = Value::Obj(handles::projection_index(&mut rt.host, j).erase());
+                rt.call_values(ctor[tags::PROJ], vec![s, index, kid(&exprs, y)])?
             }
         };
         exprs.insert(x.0, o);
@@ -204,7 +204,7 @@ fn genuine<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> R<Obj> {
 
 fn level<C: Core>(rt: &mut Rt<H<C>>, levels: &mut rustc_hash::FxHashMap<u32, Obj>, l: crate::level::Level) -> R<Obj> {
     use crate::level::LNode;
-    use super::info::call_obj;
+    use lean_rt::typed::Value;
     if let Some(o) = levels.get(&l.0) {
         return Ok(o.clone());
     }
@@ -213,16 +213,16 @@ fn level<C: Core>(rt: &mut Rt<H<C>>, levels: &mut rustc_hash::FxHashMap<u32, Obj
     let o = match n {
         LNode::Zero => Obj::scalar(0),
         LNode::Succ(u) => {
-            let u = level(rt, levels, u)?.into_raw() as u64;
-            call_obj(rt, ctor[1], &[u])?
+            let u = Value::Obj(level(rt, levels, u)?);
+            rt.call_values(ctor[1], vec![u])?
         }
         LNode::Max(u, v) | LNode::IMax(u, v) => {
-            let (u, v) = (level(rt, levels, u)?.into_raw() as u64, level(rt, levels, v)?.into_raw() as u64);
-            call_obj(rt, ctor[if matches!(n, LNode::Max(..)) { 2 } else { 3 }], &[u, v])?
+            let (u, v) = (Value::Obj(level(rt, levels, u)?), Value::Obj(level(rt, levels, v)?));
+            rt.call_values(ctor[if matches!(n, LNode::Max(..)) { 2 } else { 3 }], vec![u, v])?
         }
         LNode::Param(p) => {
-            let p = syntax::lean_name_owned(&mut rt.host, p).into_raw() as u64;
-            call_obj(rt, ctor[4], &[p])?
+            let p = Value::Obj(syntax::lean_name_owned(&mut rt.host, p).erase());
+            rt.call_values(ctor[4], vec![p])?
         }
         LNode::MVar(_) => return Err(lean_rt::interp::Trap("a universe variable in an imported value".into())),
     };

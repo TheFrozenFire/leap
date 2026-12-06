@@ -1,4 +1,5 @@
 //! Lean's approximate proposition and proof classifiers, on immutable expression spines.
+#![forbid(unsafe_code)]
 use super::*;
 use super::super::metam::{MetaArgs, MetaFn, With, meta_call};
 use lean_rt::calls;
@@ -522,7 +523,7 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    fn constructor_reduced[C: Core](rt: H<C>, e: Ref<lean::Expr>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Opt<lean::ConstructorVal>> {
+    fn constructor_reduced[C: Core](rt: H<C>) for lean_rt::overrides::IsConstructorAppCoreOptRedArg => (e, cs, w) -> Io<Opt<lean::ConstructorVal>> {
         constructor_result(rt, e, cs)
     }
 }
@@ -588,25 +589,25 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_sig::<lean_rt::overrides::IsMatcherAppCoreOpt>(matcher_app::<C>);
-    rt.over_sig::<lean_rt::overrides::IsMatcherAppCore>(is_matcher_app::<C>);
-    rt.over_sig::<lean_rt::overrides::LitToCtor>(lit_to_ctor::<C>);
-    rt.over_sig::<lean_rt::overrides::ConstructorAppOpt>(constructor_app::<C>);
-    rt.over_sig::<lean_rt::overrides::IsOffsetOpt>(offset::<C>);
-    rt.over_sig::<lean_rt::overrides::ConstructorAppPrimeOpt>(constructor_args_prime::<C>);
-    rt.over_sig::<lean_rt::overrides::IsConstructorAppPrimeOpt>(constructor_info_prime::<C>);
-    rt.over_sig::<lean_rt::overrides::IsConstructorAppCoreOpt>(constructor_core::<C>);
-    rt.over_typed("Lean.Meta.isConstructorAppCore?._redArg", constructor_reduced::<C>());
-    rt.over_sig::<lean_rt::overrides::MetaIsProp>(is_prop_entry::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsProof>(is_proof_entry::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsPropQuick>(prop_quick::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsProofQuick>(proof_quick::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsPropQuickApp>(prop_quick_app::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsProofQuickApp>(proof_quick_app::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsArrowProp>(arrow_prop_entry::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaIsArrowProposition>(arrow_proposition_entry::<C>);
-    rt.over_sig::<lean_rt::overrides::GrindIsProofOrDecidableQuick>(grind_quick_entry::<C>);
-    rt.over_sig::<lean_rt::overrides::GrindIsProofOrDecidable>(grind_proof_entry::<C>);
+    rt.over_sig(matcher_app::<C>());
+    rt.over_sig(is_matcher_app::<C>());
+    rt.over_sig(lit_to_ctor::<C>());
+    rt.over_sig(constructor_app::<C>());
+    rt.over_sig(offset::<C>());
+    rt.over_sig(constructor_args_prime::<C>());
+    rt.over_sig(constructor_info_prime::<C>());
+    rt.over_sig(constructor_core::<C>());
+    rt.over_sig(constructor_reduced::<C>());
+    rt.over_sig(is_prop_entry::<C>());
+    rt.over_sig(is_proof_entry::<C>());
+    rt.over_sig(prop_quick::<C>());
+    rt.over_sig(proof_quick::<C>());
+    rt.over_sig(prop_quick_app::<C>());
+    rt.over_sig(proof_quick_app::<C>());
+    rt.over_sig(arrow_prop_entry::<C>());
+    rt.over_sig(arrow_proposition_entry::<C>());
+    rt.over_sig(grind_quick_entry::<C>());
+    rt.over_sig(grind_proof_entry::<C>());
 }
 
 

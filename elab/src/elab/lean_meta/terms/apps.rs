@@ -1,4 +1,5 @@
 //! Application-spine array construction through Lean's expression views.
+#![forbid(unsafe_code)]
 use super::*;
 use lean_rt::view::Array;
 use num_traits::{ToPrimitive, Zero};
@@ -51,9 +52,9 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_sig::<lean_rt::overrides::ExprGetAppArgsAux>(app_args::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprGetBoundedAppArgsAux>(bounded_app_args::<C>);
-    rt.over_sig::<lean_rt::overrides::ExprGetAppRevArgsAux>(app_rev_args::<C>);
+    rt.over_sig(app_args::<C>());
+    rt.over_sig(bounded_app_args::<C>());
+    rt.over_sig(app_rev_args::<C>());
 }
 
 #[cfg(test)]

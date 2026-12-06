@@ -794,8 +794,8 @@ pub struct Exprs {
     /// The shift of a hash that leaves its front slot: 32 minus the front's bits.
     front_shift: u32,
     front_misses: usize,
-    /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]): grown as the front,
-    /// by its stores, up to `1 << INST1_BITS` slots.
+    /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]): grown fourfold
+    /// whenever it is half full.
     inst1: Box<[[u32; 4]]>,
     inst1_shift: u32,
     inst1_puts: usize,
@@ -809,6 +809,16 @@ pub struct Exprs {
     /// base can mention: a node mentioning a later one is not in the base.
     pub base_limits: [u32; 5],
     checkpoint: (usize, usize, usize, usize),
+    /// The persisted terms the current declaration has counted as made: those it persisted and those it used by
+    /// interning. Its first use of any other persisted term (made by an earlier declaration, the zygote, a module the
+    /// lane elaborated before, or by decoding an imported constant) counts as making it, as it would have made the
+    /// term had it not been persisted: what a declaration counts does not depend on what its process did before
+    /// (ideas/heartbeats.md, rule 6).
+    owned: Vec<u64>,
+    /// The words of `owned` with a bit set, to clear.
+    owned_words: Vec<u32>,
+    /// The current declaration's first uses of persisted terms it did not make.
+    first_uses: usize,
     /// Whether a closed node (no free variable or metavariable, all its parts lasting) is made in the persistent
     /// segment ([`Exprs::persist_closed`]).
     closed_persisted: bool,
@@ -852,6 +862,9 @@ impl Exprs {
             base_len,
             base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0, 0),
+            owned: Vec::new(),
+            owned_words: Vec::new(),
+            first_uses: 0,
             closed_persisted: false,
             closed_made: 0,
         };
@@ -908,24 +921,62 @@ impl Exprs {
             Properties(*self.properties.at((e.0 - self.base_len) as usize))
         }
     }
-    /// The instantiation of `e`'s loose bound variable 0 by `v` made earlier in the declaration, if remembered: a
-    /// direct-mapped table, as the same `let` and β-redexes are reduced again and again.
+    /// The instantiation of `e`'s loose bound variable 0 by `v` made earlier in the declaration, if remembered, as the
+    /// same `let` and β-redexes are reduced again and again. The memo is exact (linear probing), so that whether a
+    /// traversal runs depends on the declaration's terms alone, not on term numbering or earlier declarations
+    /// (ideas/heartbeats.md, rule 6); a probe is a traversal's visit of the root.
     #[inline]
     pub fn inst1_get(&self, e: Expr, v: Expr) -> Option<Expr> {
-        let [a, b, r, g] = self.inst1[self.inst1_slot(e, v)];
-        (a == e.0 && b == v.0 && g == self.inst1_gen).then_some(Expr(r))
+        crate::units::unit(crate::units::Path::Traverse);
+        let mask = self.inst1.len() - 1;
+        let mut i = self.inst1_slot(e, v);
+        loop {
+            let [a, b, r, g] = self.inst1[i];
+            if g != self.inst1_gen {
+                return None;
+            }
+            if a == e.0 && b == v.0 {
+                return Some(Expr(r));
+            }
+            i = (i + 1) & mask;
+        }
     }
     #[inline]
     pub fn inst1_put(&mut self, e: Expr, v: Expr, r: Expr) {
-        self.inst1_puts += 1;
-        if self.inst1_puts > self.inst1.len() && self.inst1.len() < 1 << INST1_BITS {
-            let bits = (64 - self.inst1_shift + 2).min(INST1_BITS);
-            self.inst1 = vec![[0; 4]; 1 << bits].into_boxed_slice();
-            self.inst1_shift = 64 - bits;
-            self.inst1_puts = 0;
+        // At most half full: a miss scans few slots.
+        if (self.inst1_puts + 1) * 2 > self.inst1.len() {
+            self.grow_inst1();
         }
-        let slot = self.inst1_slot(e, v);
-        self.inst1[slot] = [e.0, v.0, r.0, self.inst1_gen];
+        if self.inst1_insert([e.0, v.0, r.0]) {
+            self.inst1_puts += 1;
+        }
+    }
+    /// Whether the entry was new.
+    #[inline]
+    fn inst1_insert(&mut self, [e, v, r]: [u32; 3]) -> bool {
+        let mask = self.inst1.len() - 1;
+        let mut i = self.inst1_slot(Expr(e), Expr(v));
+        loop {
+            let [a, b, _, g] = self.inst1[i];
+            if g != self.inst1_gen || (a == e && b == v) {
+                self.inst1[i] = [e, v, r, self.inst1_gen];
+                return g != self.inst1_gen;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+    #[inline(never)]
+    fn grow_inst1(&mut self) {
+        let bits = 64 - self.inst1_shift + 2;
+        let old = std::mem::replace(&mut self.inst1, vec![[0; 4]; 1 << bits].into_boxed_slice());
+        self.inst1_shift = 64 - bits;
+        let generation = self.inst1_gen;
+        self.inst1_gen = 1;
+        for [a, b, r, g] in old.iter().copied() {
+            if g == generation {
+                self.inst1_insert([a, b, r]);
+            }
+        }
     }
     #[inline]
     fn inst1_slot(&self, e: Expr, v: Expr) -> usize {
@@ -1140,6 +1191,9 @@ impl Exprs {
         crate::units::unit(crate::units::Path::Store);
         let h = hash_node(&n);
         let f = self.front[(h >> self.front_shift) as usize].get();
+        // The front holds only the terms the declaration interned or made (it is emptied at each checkpoint and rewind,
+        // and decoding an imported constant does not fill it), so a persisted term found there is the declaration's
+        // already (`note_persisted_use`).
         if f != 0 && self.same_term(Expr(f - 1), &n) {
             return Expr(f - 1);
         }
@@ -1150,6 +1204,45 @@ impl Exprs {
         }
         self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
         e
+    }
+
+    /// Whether the current declaration counted persisted term `idx` as made, marking it so.
+    #[inline(always)]
+    fn own(&mut self, idx: usize) -> bool {
+        let (word, bit) = (idx / 64, 1u64 << (idx % 64));
+        if word >= self.owned.len() {
+            self.owned.resize((word + 1).next_power_of_two(), 0);
+        }
+        let w = self.owned[word];
+        if w == 0 {
+            self.owned_words.push(word as u32);
+        }
+        self.owned[word] = w | bit;
+        w & bit != 0
+    }
+
+    /// A persisted term found by interning: the current declaration's first use of one it did not make counts as
+    /// making it.
+    #[inline(always)]
+    fn note_persisted_use(&mut self, idx: usize) {
+        if !self.own(idx) {
+            self.first_uses += 1;
+            crate::units::unit(crate::units::Path::Store);
+        }
+    }
+
+    /// The current declaration persisted `e`, a term it made (and counted) or found persisted: its later uses of it
+    /// are not first uses.
+    pub(crate) fn note_persisted_by_declaration(&mut self, e: Expr) {
+        if e.0 >= self.persist_start() {
+            self.own((e.0 - self.persist_start()) as usize);
+        }
+    }
+
+    /// The nodes the current declaration made, for the count: its new nodes and its first uses of persisted ones it did
+    /// not make.
+    pub fn made_nodes(&self) -> usize {
+        self.made_len() + self.first_uses
     }
 
     #[inline(never)]
@@ -1168,6 +1261,7 @@ impl Exprs {
             return e;
         }
         if self.nodes.plen.get() > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find_mut(h, &n) {
+            self.note_persisted_use(idx as usize);
             return Expr(self.persist_start() + idx);
         }
         let slot = match self.local.find(h, &n, self.nodes.local()) {
@@ -1177,7 +1271,10 @@ impl Exprs {
         crate::units::unit(crate::units::Path::Store);
         if self.closed_persisted && self.is_closed(lv, &n) {
             self.closed_made += 1;
-            return self.intern_persisted(lv, n).expect("persistent expr segment full");
+            let e = self.intern_persisted(lv, n).expect("persistent expr segment full");
+            // Made and counted by the declaration: its later uses of it are not first uses.
+            self.note_persisted_by_declaration(e);
+            return e;
         }
         let properties = self.compute_properties(lv, &n);
         let idx = self.nodes.len() as u32;
@@ -1304,9 +1401,7 @@ impl Exprs {
         self.nodes.persist_shared(StoredNode::pack(self.cache_spine(n)));
         self.properties.persist_shared(properties);
         pindex.insert(slot, h, idx, self.nodes.persisted());
-        let e = Expr(self.persist_start() + idx);
-        self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
-        Some(e)
+        Some(Expr(self.persist_start() + idx))
     }
     /// The position in the persistent segment of the persisted term equal to `n` (hash `h`): the zygote's, then this
     /// process's own.
@@ -1400,11 +1495,16 @@ impl Exprs {
         (self.base_len + self.checkpoint.0 as u32, self.checkpoint.1 as u32, self.checkpoint.2 as u32)
     }
     pub fn set_checkpoint(&mut self) {
+        for c in &mut *self.front { *c.get_mut() = 0; }
         self.closed_made = 0;
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
     }
-    /// Forget the terms made since the checkpoint.
+    /// Forget the terms made since the checkpoint, and the first uses of persisted ones.
     pub fn rewind(&mut self) {
+        for w in self.owned_words.drain(..) {
+            self.owned[w as usize] = 0;
+        }
+        self.first_uses = 0;
         self.closed_made = 0;
         let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
@@ -1451,7 +1551,6 @@ pub(crate) fn encode_index(raw: &[u32], info: &[Info]) -> Vec<u32> {
 }
 
 const FRONT_BITS: u32 = 18;
-const INST1_BITS: u32 = 18;
 /// The bits of a new store's front and `inst1` caches.
 const CACHE_MIN_BITS: u32 = 10;
 /// The terms an open run of a [`PersistedIndex`] takes before it closes, and its filter, in bits of the hash.

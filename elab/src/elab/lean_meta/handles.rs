@@ -210,7 +210,7 @@ pub struct Handles {
     conv_reclaimed: usize,
     /// The alpha-shared form an alpha-sharing traversal gave each term handle it rebuilt, by the handle's address:
     /// the handle and its form, one reference held each (`terms::sharing`).
-    alpha_shared: FxHashMap<usize, (Obj, Obj)>,
+    alpha_shared: FxHashMap<usize, (Obj, Obj<lean_rt::views::Expr>)>,
     /// The slots of lasting handles and of the declaration's (index with [`LOCAL`] set).
     slots: Vec<Slot>,
     /// Each lasting slot owns its handle; the id maps borrow it, including when two handles persist to one id.
@@ -532,11 +532,11 @@ impl Handles {
         self.alpha_shared.clear();
     }
     /// The alpha-shared form recorded for term handle `handle`.
-    pub(super) fn alpha_shared<T>(&self, handle: Ref<'_, T>) -> Option<Ref<'_>> {
+    pub(super) fn alpha_shared<T>(&self, handle: Ref<'_, T>) -> Option<Ref<'_, lean_rt::views::Expr>> {
         self.alpha_shared.get(&handle.addr()).map(|(_, form)| form.borrow())
     }
     /// Record `form` as the alpha-shared form of term handle `handle`.
-    pub(super) fn set_alpha_shared(&mut self, handle: Obj, form: Obj) {
+    pub(super) fn set_alpha_shared(&mut self, handle: Obj, form: Obj<lean_rt::views::Expr>) {
         self.alpha_shared.insert(handle.borrow().addr(), (handle, form));
     }
     /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also
@@ -896,10 +896,21 @@ pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> 
     unsafe { expr_uncached(h, e, lasting).cast() }
 }
 
+/// Make the objects that present the engine's terms to Lean code (handles, level lists, literals, metadata) without
+/// counting them: stock's Lean code holds the terms themselves, and the engine counted the work that made them
+/// (ideas/heartbeats.md, rule 2). The objects of persisted terms are kept for the process, so counting them would
+/// also make a command's count depend on the modules its process ran before (rule 6).
+pub(super) fn uncounted<T>(f: impl FnOnce() -> T) -> T {
+    let beats = lean_rt::obj::heartbeats();
+    let r = f();
+    lean_rt::obj::set_heartbeats(beats);
+    r
+}
+
 /// A new handle, which its table keeps (the lasting slot or the local map own one reference).
 fn new_handle(h: &mut Handles, kind: usize, id: u32, lasting: bool, t: usize) -> Obj {
     let d = h.new_slot(lasting, id, t);
-    let o = unsafe { Obj::from_raw(alloc_external_fields(handle_word(kind, h.owner, id), d, t)) };
+    let o = uncounted(|| unsafe { Obj::from_raw(alloc_external_fields(handle_word(kind, h.owner, id), d, t)) });
     let r = o.clone();
     if lasting { h.cache_lasting(kind, id, d, o); }
     else if kind == K_EXPR { h.local.insert(id, o.into_raw()); }
@@ -938,7 +949,8 @@ fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> Obj {
     let v: Vec<Level> = h.elab_held().m.st_ref().lv.list_get(ls).to_vec();
     let mut l = Obj::scalar(0);
     for u in v.into_iter().rev() {
-        l = Obj::ctor(1, [level(h, u).erase(), l], 0);
+        let u = level(h, u).erase();
+        l = uncounted(|| Obj::ctor(1, [u, l], 0));
     }
     if h.elab_held().m.st_ref().lv.list_is_lasting(ls) {
         h.hs.lists.insert(ls.0, l.clone());
@@ -1204,7 +1216,7 @@ pub(super) fn projection_index<C: Core>(h: &mut MetaHost<C>, index: ProjIndex) -
         ProjIndex::Small(i) => Obj::scalar(i as usize),
         ProjIndex::Big(i) => {
             let n = &h.elab_held().m.st_ref().ex.bignats[i as usize];
-            unsafe { Obj::from_raw(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n.clone()))) }
+            uncounted(|| unsafe { Obj::from_raw(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n.clone()))) })
         }
     }
 }
@@ -1214,14 +1226,15 @@ pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> Obj {
         return value.clone();
     }
     let st = h.elab_held().m.st_ref();
-    let (t, v) = match n {
-        E::Nat(k) => (0, lean_rt::prims::num::mk_nat_u64(k)),
-        E::BigNat(i) => (0, lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(st.ex.bignats[i as usize].clone()))),
-        E::Str(i) => (1, mk_string(&st.ex.strs[i as usize])),
-        _ => unreachable!(),
-    };
-    let lasting = st.ex.is_lasting(e);
-    let o = Obj::ctor(t, [unsafe { Obj::from_raw(v) }], 0);
+    let (o, lasting) = uncounted(|| {
+        let (t, v) = match n {
+            E::Nat(k) => (0, lean_rt::prims::num::mk_nat_u64(k)),
+            E::BigNat(i) => (0, lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(st.ex.bignats[i as usize].clone()))),
+            E::Str(i) => (1, mk_string(&st.ex.strs[i as usize])),
+            _ => unreachable!(),
+        };
+        (Obj::ctor(t, [unsafe { Obj::from_raw(v) }], 0), st.ex.is_lasting(e))
+    });
     if lasting {
         h.hs.lits.insert(e.0, o.clone());
     }
@@ -1749,6 +1762,13 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
 
 /// The store's metadata map as Lean's `KVMap`.
 pub(super) fn kvmap<C: Core>(h: &mut MetaHost<C>, kv: KV) -> Obj {
+    let beats = lean_rt::obj::heartbeats();
+    let l = kvmap_go(h, kv);
+    lean_rt::obj::set_heartbeats(beats);
+    l
+}
+
+fn kvmap_go<C: Core>(h: &mut MetaHost<C>, kv: KV) -> Obj {
     let es = h.elab_held().m.st_ref().kv_entries(kv).to_vec();
     let mut l = Obj::scalar(0);
     for (k, v) in es.into_iter().rev() {

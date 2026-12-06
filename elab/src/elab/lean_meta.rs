@@ -6659,11 +6659,18 @@ impl MacroError {
 
 /// What a `Macro.Methods` method gives: its value, or a `Macro.Exception`, with the macro state.
 type MacroOut<T> = Obj<lean_rt::views::StateResult<lean_rt::views::MacroException, lean_rt::views::MacroState, T>>;
-type MacroCtx = Obj<lean_rt::views::MacroContext>;
-type MacroSt = Obj<lean_rt::views::MacroState>;
+/// A method's macro context and state, as the closure receives them (checked where read: [`macro_state`]).
+type MacroCtx = Obj;
+type MacroSt = Obj;
+
+/// The macro state a method received, checked to be one.
+fn macro_state(st: MacroSt) -> lean_rt::interp::R<Obj<lean_rt::views::MacroState>> {
+    st.borrow().downcast::<lean_rt::views::MacroState>().map(|s| s.to_owned()).map_err(Trap)
+}
 
 lean_rt::prim! {
-    fn m_expand_macro[C: Core](rt: MetaHost<C>, stx: Obj<lean_rt::views::Syntax>, _ctx: MacroCtx, st: MacroSt) -> MacroOut<lean_rt::view::Opt<lean_rt::views::Syntax>> {
+    fn m_expand_macro[C: Core](rt: MetaHost<C>, stx: Obj, _ctx: MacroCtx, st: MacroSt) -> MacroOut<lean_rt::view::Opt<lean_rt::views::Syntax>> {
+        let stx = stx.borrow().downcast::<lean_rt::views::Syntax>().map_err(Trap)?.to_owned();
         let meta = Meta::of(rt);
         let opt = match meta.expand(stx).map_err(|e| Trap(e.message))? {
             Some((e, decl)) => {
@@ -6673,42 +6680,42 @@ lean_rt::prim! {
             }
             None => Obj::none(),
         };
-        Ok(MacroOut::ok(opt, st))
+        Ok(MacroOut::ok(opt, macro_state(st)?))
     }
 }
 lean_rt::prim! {
     fn m_curr_namespace[C: Core](rt: MetaHost<C>, _ctx: MacroCtx, st: MacroSt) -> MacroOut<lean_rt::views::Name> {
         let ns = rt.elab().scope.ns;
-        Ok(MacroOut::ok(syntax::lean_name_owned(&mut rt.host, ns), st))
+        Ok(MacroOut::ok(syntax::lean_name_owned(&mut rt.host, ns), macro_state(st)?))
     }
 }
 lean_rt::prim! {
-    fn m_has_decl[C: Core](rt: MetaHost<C>, n: Obj<lean_rt::views::Name>, _ctx: MacroCtx, st: MacroSt) -> MacroOut<lean_rt::view::Bool> {
-        let n = syntax::native_name_ref(&mut rt.host, n.borrow());
+    fn m_has_decl[C: Core](rt: MetaHost<C>, n: Obj, _ctx: MacroCtx, st: MacroSt) -> MacroOut<lean_rt::view::Bool> {
+        let n = syntax::native_name_ref(&mut rt.host, n.borrow().downcast::<lean_rt::views::Name>().map_err(Trap)?);
         let has = rt.elab().m.find(n).is_some();
-        Ok(MacroOut::ok(Obj::bool_of(has), st))
+        Ok(MacroOut::ok(Obj::bool_of(has), macro_state(st)?))
     }
 }
 lean_rt::prim! {
-    fn m_resolve_namespace[C: Core](rt: MetaHost<C>, n: Obj<lean_rt::views::Name>, _ctx: MacroCtx, st: MacroSt) -> MacroOut<lean_rt::view::List<lean_rt::views::Name>> {
-        let n = syntax::native_name_ref(&mut rt.host, n.borrow());
+    fn m_resolve_namespace[C: Core](rt: MetaHost<C>, n: Obj, _ctx: MacroCtx, st: MacroSt) -> MacroOut<lean_rt::view::List<lean_rt::views::Name>> {
+        let n = syntax::native_name_ref(&mut rt.host, n.borrow().downcast::<lean_rt::views::Name>().map_err(Trap)?);
         // Macro.Methods returns an empty overload list for an unknown namespace.
         let candidates = rt.elab().resolve_namespace(n).unwrap_or_default();
         let names: Vec<_> = candidates.into_iter().map(|c| syntax::lean_name_owned(&mut rt.host, c)).collect();
-        Ok(MacroOut::ok(Obj::list_of(names.into_iter()), st))
+        Ok(MacroOut::ok(Obj::list_of(names.into_iter()), macro_state(st)?))
     }
 }
 lean_rt::prim! {
-    fn m_resolve_global_name[C: Core](rt: MetaHost<C>, n: Obj<lean_rt::views::Name>, _ctx: MacroCtx, st: MacroSt)
+    fn m_resolve_global_name[C: Core](rt: MetaHost<C>, n: Obj, _ctx: MacroCtx, st: MacroSt)
         -> MacroOut<lean_rt::view::List<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::view::List<lean_rt::view::Str>>>> {
-        let n = syntax::native_name_ref(&mut rt.host, n.borrow());
+        let n = syntax::native_name_ref(&mut rt.host, n.borrow().downcast::<lean_rt::views::Name>().map_err(Trap)?);
         let candidates = rt.elab().resolve_global(n);
         let mut result = Vec::with_capacity(candidates.len());
         for (candidate, fields) in candidates {
             let projections: Vec<_> = fields.into_iter().map(|field| Obj::string_of(&rt.elab().m.st_ref().names.display(field))).collect();
             result.push(Obj::pair(syntax::lean_name_owned(&mut rt.host, candidate), Obj::list_of(projections.into_iter())));
         }
-        Ok(MacroOut::ok(Obj::list_of(result.into_iter()), st))
+        Ok(MacroOut::ok(Obj::list_of(result.into_iter()), macro_state(st)?))
     }
 }
 

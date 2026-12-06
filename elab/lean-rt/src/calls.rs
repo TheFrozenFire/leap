@@ -365,7 +365,7 @@ pub fn kvmap_eqv<H: Host>(rt: &mut Rt<H>, field0: Ref<'_, List<Prod<Name, DataVa
 
 /// `Lean.Core.instantiateTypeLevelParams._redArg`, of `Lean.Core.instantiateTypeLevelParams : Lean.ConstantVal → List Lean.Level → Lean.Core.CoreM Lean.Expr`
 #[inline(always)]
-pub fn core_type_inst<H: Host>(rt: &mut Rt<H>, c: Obj<ConstantVal>, us: Obj<List<Level>>, a: Ref<'_, Any>, field3: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
+pub fn core_type_inst<H: Host>(rt: &mut Rt<H>, c: Obj<ConstantVal>, us: Obj<List<Level>>, a: Ref<'_, StRef<CoreState>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
     rt.call_stub(59, (c, us, a, field3, ))
 }
 
@@ -2722,7 +2722,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("IO.Error.toString", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
     ("Leap.exceptionToString", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Str>> as Param>::PASS }),
     ("Lean.KVMap.eqv", Sig { params: &[<Ref<'static, List<Prod<Name, DataValue>>> as Param>::PASS, <Ref<'static, List<Prod<Name, DataValue>>> as Param>::PASS], result: <bool as Param>::PASS }),
-    ("Lean.Core.instantiateTypeLevelParams._redArg", Sig { params: &[<Obj<ConstantVal> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Param>::PASS }),
+    ("Lean.Core.instantiateTypeLevelParams._redArg", Sig { params: &[<Obj<ConstantVal> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Param>::PASS }),
     ("Lean.Core.checkSystem", Sig { params: &[<Obj<Str> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.Level.normalize", Sig { params: &[<Ref<'static, Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
     ("Lean.Meta.canUnfold", Sig { params: &[<Obj<ConstantInfo> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),

@@ -1,4 +1,5 @@
 //! Discrimination-tree key construction after Lean's root-sensitive reduction.
+#![forbid(unsafe_code)]
 use super::super::metam::{MetaArgs, meta_call};
 use lean_rt::calls;
 use super::*;
@@ -16,11 +17,8 @@ fn stuck<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<IoResult<KeyResult>>> {
 
 lean_rt::prim! {
     /// `getKeyArgs (e) (isMatch) (root)` in `MetaM`.
-    pub(super) fn key_args[C: Core](rt: H<C>, e: Obj<lean::Expr>, is_match: u8, root: u8,
-        ctx: Ref<lean::MetaContext>, state: Ref<lean_rt::view::StRef<lean::MetaState>>,
-        core_ctx: Ref<lean::CoreContext>, core_state: Ref<lean_rt::view::StRef<lean::CoreState>>, _w: Erased
-    ) -> Obj<IoResult<KeyResult>> {
-        key_args_in(rt, e, is_match != 0, root != 0, MetaArgs { ctx, state, core_ctx, core_state })
+    pub(super) fn key_args[C: Core](rt: H<C>) for lean_rt::overrides::DiscrTreeGetKeyArgs => (e, is_match, root, ctx, state, core_ctx, core_state, _w) -> Obj<IoResult<KeyResult>> {
+        key_args_in(rt, e, is_match, root, MetaArgs { ctx, state, core_ctx, core_state })
     }
 }
 

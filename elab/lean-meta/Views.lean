@@ -441,13 +441,27 @@ def sourceOf (env : Environment) : Name → Option Name
   | .anonymous => none
   | n@(.str p _) | n@(.num p _) => if env.contains n then some n else sourceOf env p
 
+/-- Of a reduced-arity form `w._redArg` that the IR declaration of `w` applies: `w`, and for each of its parameters the
+position of `w`'s parameter it receives (`none` for an irrelevant argument). -/
+partial def redArgOf (env : Environment) (name : Name) : Option (Name × Array (Option Nat)) := do
+  let .str w "_redArg" := name | none
+  let .fdecl (xs := xs) (body := b) .. ← IR.findEnvDecl env w | none
+  let ys ← reduced b
+  return (w, ys.map fun | .var x => xs.findIdx? (·.x == x) | .erased => none)
+where
+  reduced : IR.FnBody → Option (Array IR.Arg)
+    | .vdecl _ _ (.fap c ys) b => if c == name then some ys else reduced b
+    | .jdecl _ _ v b => reduced v <|> reduced b
+    | .case _ _ _ alts => alts.findSome? (reduced ·.body)
+    | b => if b.isTerminal then none else reduced b.body
+
 /-- The parameters (name and Rust type) and result type of `name`'s IR declaration, each at its LCNF type's marker,
 and the doc line naming its Lean type. -/
 def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) × String × String) := do
   let env ← getEnv
   let some ir := IR.findEnvDecl env name | throwError "{name} has no IR declaration"
   -- A boxed variant (`f._boxed`) has no LCNF declaration: it takes its function's parameters, boxed.
-  let boxed := name.isStr && name.getString! == "_boxed" && env.contains name.getPrefix
+  let boxed := name.isStr && name.getString! == "_boxed" && (getDeclCore? env monoExt name.getPrefix).isSome
   let some mono := getDeclCore? env monoExt (if boxed then name.getPrefix else name) | throwError "{name} has no LCNF declaration"
   let (ps, ret) := (ir.params, ir.resultType)
   unless mono.params.size == ps.size do
@@ -458,12 +472,29 @@ def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) ×
   let some source := sourceOf env name | throwError "{name} comes from no constant"
   -- The parameters' Lean types, the monads unfolded, when they are the IR's: where the LCNF type erases a parameter's
   -- (an `ST.Ref` is an opaque pointer there), its Lean type gives the marker.
-  let typed := source == name || boxed
+  let typed := source == name || (boxed && source == name.getPrefix)
+  -- A reduced-arity form's parameters are those of its wrapper's that it receives.
   let leanTys : Array String ← if typed then
       forallTelescopeReducing (← getConstInfo source).type fun xs _ => do
         if xs.size != ps.size then return #[]
         (List.range xs.size).toArray.mapM fun j => do callType known ps[j]!.ty ps[j]!.borrow (← xs[j]!.fvarId!.getType)
-    else pure #[]
+    else match redArgOf env name with
+      | some (w, at_) =>
+        if !env.contains w || at_.size != ps.size then pure #[] else
+        forallTelescopeReducing (← getConstInfo w).type fun xs _ => do
+          let some wir := IR.findEnvDecl env w | return #[]
+          if xs.size != wir.params.size then return #[]
+          (List.range ps.size).toArray.mapM fun j => do
+            let some k := at_[j]! | return ""
+            callType known ps[j]!.ty ps[j]!.borrow (← xs[k]!.fvarId!.getType)
+      -- Another variant's (a specialization's) parameters at their base-phase LCNF types, which keep what the mono
+      -- phase erases.
+      | none => match getDeclCore? env baseExt name with
+        | some base =>
+          if base.params.size != ps.size then pure #[] else
+          (List.range ps.size).toArray.mapM fun j => do
+            try callType known ps[j]!.ty ps[j]!.borrow base.params[j]!.type catch _ => pure ""
+        | none => pure #[]
   let mut args := #[]
   let mut names : Std.HashSet String := {}
   for h : j in [0:ps.size] do

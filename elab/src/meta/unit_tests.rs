@@ -174,23 +174,47 @@ fn inference_units_grow_with_the_binders_visited() {
 }
 
 #[test]
-fn discrimination_tree_units_grow_with_the_key_and_count_a_miss() {
+fn discrimination_tree_keys_count_the_nodes_an_insertion_reads() {
     for n in [20, 40] {
         let mut m = meta();
         let x = m.st.nat_lit(1);
         let e = spine(&mut m, n, x);
-        let path = m.dt_path(e).unwrap();
-        let mut trie = super::discr::Trie::new();
-        trie.insert(&path, 0);
-        trie.prepare_reads();
         let before = by_path();
-        assert_eq!(m.dt_get_match(&trie, e).unwrap(), vec![0]);
+        m.dt_path(e).unwrap();
         assert!(since(before, Path::Discr) >= n as u64, "{n}: {}", since(before, Path::Discr));
-        let other = m.st.nat_lit(2);
-        let before = by_path();
-        assert!(m.dt_get_match(&trie, other).unwrap().is_empty());
-        assert!(since(before, Path::Discr) >= 1, "a miss probes the root");
     }
+}
+
+/// A match counts one unit whatever else the trie holds: a lane process's tries hold other modules' entries
+/// (ideas/heartbeats.md, rule 6).
+#[test]
+fn a_discrimination_tree_match_counts_the_same_whatever_else_the_trie_holds() {
+    let mut m = meta();
+    let x = m.st.nat_lit(1);
+    let e = spine(&mut m, 30, x);
+    let mut alone = super::discr::Trie::new();
+    let path = m.dt_path(e).unwrap();
+    alone.insert(&path, 0);
+    alone.prepare_reads();
+    let mut crowded = super::discr::Trie::new();
+    crowded.insert(&path, 0);
+    // Entries sharing the query's spine down to different leaves, which a match probes on its way.
+    for (i, k) in [2, 3, 4, 5].into_iter().enumerate() {
+        let y = m.st.nat_lit(k);
+        let other = spine(&mut m, 30, y);
+        let other_path = m.dt_path(other).unwrap();
+        crowded.insert(&other_path, 1 + i as u32);
+    }
+    crowded.prepare_reads();
+    let count = |m: &mut Meta, trie: &super::discr::Trie| {
+        let before = by_path();
+        assert_eq!(m.dt_get_match(trie, e).unwrap(), vec![0]);
+        crate::units::PATHS.iter().map(|&p| since(before, p)).collect::<Vec<_>>()
+    };
+    let a = count(&mut m, &alone);
+    let b = count(&mut m, &crowded);
+    assert_eq!(a, b);
+    assert_eq!(a.iter().sum::<u64>(), 1, "{a:?}");
 }
 
 /// Classes `C0 … Cn : Prop` and local instances `h0 : C0` and `h(k) : [C(k-1)] → C(k)`: the query `Cn` resolves
@@ -223,4 +247,92 @@ fn typeclass_units_grow_with_the_instances_the_search_resolves_through() {
         assert!(m.synth_instance(goal).unwrap().is_some());
         assert!(since(before, Path::Synth) >= n as u64, "{n}: {}", since(before, Path::Synth));
     }
+}
+
+/// A declaration's first use of a term persisted before it (by an earlier declaration, module or process) counts as
+/// making the term, once, as it would have made it had it not been persisted (ideas/heartbeats.md, rule 6).
+#[test]
+fn a_declaration_counts_its_first_use_of_an_earlier_persisted_term_once() {
+    let mut m = meta();
+    let one = m.st.nat_lit(1);
+    let two = m.st.nat_lit(2);
+    let app = m.st.app(one, two);
+    let persisted = m.st.persist(app).unwrap();
+    let (f, a) = match m.st.get(persisted) {
+        crate::expr::E::App(f, a) => (f, a),
+        _ => unreachable!(),
+    };
+    for _ in 0..2 {
+        // The next declaration.
+        m.st.ex.rewind();
+        let made = m.st.ex.made_nodes();
+        let before = by_path();
+        assert_eq!(m.st.app(f, a), persisted);
+        assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
+        assert_eq!(since(before, Path::Store), 2, "a lookup and the make");
+        let before = by_path();
+        assert_eq!(m.st.app(f, a), persisted);
+        assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use is a hit");
+        assert_eq!(since(before, Path::Store), 1, "a lookup");
+    }
+}
+
+/// A term the declaration made and persisted was counted when made: a later use is not a first use.
+#[test]
+fn a_declaration_does_not_count_its_own_persisted_terms_again() {
+    let mut m = meta();
+    m.st.ex.rewind();
+    let one = m.st.nat_lit(1);
+    let two = m.st.nat_lit(2);
+    let app = m.st.app(one, two);
+    let persisted = m.st.persist(app).unwrap();
+    let (f, a) = match m.st.get(persisted) {
+        crate::expr::E::App(f, a) => (f, a),
+        _ => unreachable!(),
+    };
+    let made = m.st.ex.made_nodes();
+    assert_eq!(m.st.app(f, a), persisted);
+    assert_eq!(m.st.ex.made_nodes(), made, "the declaration made it");
+}
+
+/// A closed node made in the persistent segment counts as made once in its declaration, and a later declaration's use
+/// of it counts as making it again, as in a process where an earlier declaration had not made it.
+#[test]
+fn a_closed_node_counts_once_per_declaration_that_uses_it() {
+    let mut m = meta();
+    m.st.ex.persist_closed();
+    let one = m.st.nat_lit(1);
+    let two = m.st.nat_lit(2);
+    let made = m.st.ex.made_nodes();
+    let app = m.st.app(one, two);
+    assert!(m.st.ex.is_persisted(app));
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "made");
+    assert_eq!(m.st.app(one, two), app);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use in the declaration is a hit");
+    // The next declaration.
+    m.st.ex.rewind();
+    let made = m.st.ex.made_nodes();
+    assert_eq!(m.st.app(one, two), app);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "its first use counts as made");
+    assert_eq!(m.st.app(one, two), app);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "once");
+}
+
+/// A term decoded from an imported constant during the declaration is not the declaration's: its first use counts as
+/// making it, as where the constant was decoded before (ideas/heartbeats.md, rule 6).
+#[test]
+fn a_term_decoded_during_the_declaration_counts_at_its_first_use() {
+    let mut m = meta();
+    let one = m.st.nat_lit(1);
+    let two = m.st.nat_lit(2);
+    let one = m.st.persist(one).unwrap();
+    let two = m.st.persist(two).unwrap();
+    m.st.ex.rewind();
+    let node = crate::expr::Node::of(crate::expr::E::App(one, two));
+    let decoded = m.st.ex.intern_persisted_shared(&m.st.lv, node).unwrap();
+    let made = m.st.ex.made_nodes();
+    assert_eq!(m.st.app(one, two), decoded);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
+    assert_eq!(m.st.app(one, two), decoded);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "once");
 }
