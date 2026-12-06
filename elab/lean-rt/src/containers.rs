@@ -560,6 +560,15 @@ fn checked_boxed(r: Ref<'_>, n: usize) {
     let _ = (r, n);
 }
 
+impl crate::verified::Shape for Int {
+    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+        match crate::verified::Ctor::of(o) {
+            crate::verified::Ctor::Scalar(_) | crate::verified::Ctor::Other(MPZ) => Ok(()),
+            c => Err(format!("an Int: {c}")),
+        }
+    }
+}
+
 impl crate::verified::Shape for Float {
     fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
         match crate::verified::Ctor::of(o) {
