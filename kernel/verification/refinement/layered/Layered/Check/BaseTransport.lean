@@ -1,8 +1,10 @@
 import Layered.Check.StorageBase
 import Layered.Check.EnvTransaction
+import Layered.Check.EnvInvariant
 import Layered.Check.Iter
 import LeapRefinement.Image.WriterHost
 import LeapRefinement.Terms.Arena
+import LeapRefinement.Image.WriterAgree
 
 /-!
 # Reads of a base across sealing and sharing
@@ -14,7 +16,8 @@ the value of the chunk that covers the index (`tileGet`, `get_flat`).
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel
-open Leap.Refinement.Fixpoint Leap.Refinement.Models
+open Leap.Refinement.Fixpoint Leap.Refinement.Models Leap.Refinement.Terms
+open Leap.EndStatement (arenaCell)
 
 namespace Layered.Check
 
@@ -61,7 +64,7 @@ theorem tileGet_append_old {T : Type} : ∀ {s m : Nat} {cs : List (storage.Chun
       tileGet (cs ++ [c]) i = tileGet cs i
   | _, _, [], c, i, _, hc, hi => by
     simp only [List.nil_append, tileGet]
-    rw [if_neg (by omega)]
+    rw [ite_eq_right (by omega)]
   | _, _, _ :: _, c, _, ⟨_, h⟩, hc, hi => by
     simp only [List.cons_append, tileGet]
     split
@@ -80,7 +83,7 @@ theorem tileGet_append_new {T : Type} : ∀ {s m : Nat} {cs : List (storage.Chun
   | _, _, _ :: _, c, _, ⟨_, h⟩, hc, hi => by
     have := ChunksTile.le h
     simp only [List.cons_append, tileGet]
-    rw [if_neg (by omega)]
+    rw [ite_eq_right (by omega)]
     exact tileGet_append_new c h hc hi
 
 /-- In a tiling of `[s, e)`, an index of the range has a cut: the chunks starting at or before it
@@ -101,7 +104,7 @@ theorem ChunksTile.cut {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)
           simp only [List.getElem_cons_succ]
           omega
       · simp only [tileGet, Nat.sub_self, List.getElem_cons_zero]
-        rw [if_pos (by omega)]
+        rw [ite_eq_left (by omega)]
     · obtain ⟨k, ⟨hk0, hkl⟩, hcut, hle, hget⟩ := ChunksTile.cut h (by omega) hi
       refine ⟨k + 1, ⟨by omega, by simp; omega⟩, fun j hj => ?_, ?_, ?_⟩
       · cases j with
@@ -114,7 +117,7 @@ theorem ChunksTile.cut {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)
         simpa using hle
       · obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
         simp only [tileGet]
-        rw [if_neg (by omega)]
+        rw [ite_eq_right (by omega)]
         simpa using hget
 
 theorem vec_slice_get {T : Type} (v : alloc.vec.Vec T) (i : Usize) :
@@ -663,7 +666,7 @@ theorem seal_shared_cells {T : Type} {a a' : verified_arena.Arena T} {b1 : stora
   cases fr with
   | false => simp at h
   | true =>
-    simp only [↓reduceIte] at h
+    simp only at h
     obtain ⟨⟨base, backEx⟩, hex, h⟩ := bind_eq_ok h
     obtain ⟨rfl, -⟩ := arc_exclusive_base arc hex
     obtain ⟨base1, hseal, h⟩ := bind_eq_ok h
@@ -684,5 +687,143 @@ theorem seal_shared_cells {T : Type} {a a' : verified_arena.Arena T} {b1 : stora
         exact hc f0 p hf0 (hpp ▸ hp)
     obtain ⟨hl3, hprov3, hget3⟩ := share_get hl2 hprov2 hshare
     exact ⟨hl3, hprov3, fun i x hx => hget3 i x (by rw [hget2, hget1]; exact hx)⟩
+
+/-- `renew_pages` swaps the cache for the one `renewed` gives, in the family: it keeps the layout
+and every returning read. -/
+theorem renew_get {T : Type} {b b' : storage.Base T} (hl : BaseLayout b) (hc : CacheFamily b)
+    (h : storage.Base.renew_pages b = Result.ok b') :
+    BaseLayout b' ∧ CacheFamily b' ∧
+      ∀ i v, storage.Base.get b i = Result.ok (some v) → storage.Base.get b' i = Result.ok (some v) := by
+  unfold storage.Base.renew_pages at h
+  cases hf : b.flat with
+  | none =>
+    rw [hf] at h
+    cases Result.ok_injective h
+    exact ⟨hl, hc, fun _ _ hg => hg⟩
+  | some f =>
+    rw [hf] at h
+    cases hp : f.pages with
+    | none =>
+      simp only [hp] at h
+      cases Result.ok_injective h
+      exact ⟨hl, hc, fun _ _ hg => hg⟩
+    | some p =>
+      simp only [hp] at h
+      obtain ⟨q, hq, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨D, dec, image, len, hpp, hret, hreads, hlen⟩ := hc f p hf hp
+      have hbl := hl.len
+      simp only [BaseLenWF, hf] at hbl
+      obtain ⟨hpre, htile⟩ := hl.tiles f hf
+      have hl' : BaseLayout (storage.Base.mk b.values b.len (some { f with pages := some q })) :=
+        ⟨hbl, (fun f' h' => by cases h'; exact ⟨hpre, htile⟩)⟩
+      refine ⟨hl', (fun fl p' h' hp' => ?_), fun i v hg => ?_⟩
+      · cases h'
+        cases hp'
+        exact ⟨D, dec, image, len, Leap.Image.PagesHandle.renewed hpp hq, hret, hreads, hlen⟩
+      · rw [get_flat hl hf] at hg
+        rw [get_flat hl' rfl]
+        dsimp only
+        split at hg
+        · rename_i hs; simp only [hs, ↓reduceIte]; exact hg
+        · rename_i hs
+          simp only [hs, ↓reduceIte]
+          split at hg
+          · rename_i hpi
+            simp only [hpi, ↓reduceIte]
+            rw [hp] at hg
+            obtain ⟨w, hw, hg⟩ := bind_eq_ok hg
+            cases Result.ok_injective hg
+            simp only [handle_get hpp (Leap.Image.PagesHandle.renewed hpp hq) hret hreads hlen hw, bind_ok]
+          · rename_i hpi
+            simp only [hpi, ↓reduceIte]
+            exact hg
+
+/-- An arena built over a base reads the base. -/
+theorem from_base_get {T : Type} {b : storage.Base T} {a : verified_arena.Arena T}
+    (h : verified_arena.Arena.from_base b = Result.ok a) (i : Usize) :
+    verified_arena.Arena.try_get a i = storage.Base.get b i := by
+  unfold verified_arena.Arena.from_base at h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  cases Result.ok_injective h
+  unfold verified_arena.Arena.try_get
+  simp only [lift, alloc.sync.Arc.deref, bind_ok]
+  exact get_with_tail_nil _ _ rfl
+
+/-- A cell is a returning read at its index. -/
+theorem try_get_of_cell {T : Type} {a : verified_arena.Arena T} {n : Nat} {x : T}
+    (h : arenaCell a n = some x) : ∃ i : Usize, i.val = n ∧ verified_arena.Arena.try_get a i = Result.ok (some x) := by
+  unfold arenaCell at h
+  split at h
+  · rename_i hn
+    dsimp only at h
+    split at h
+    · rename_i hex
+      have hs := Classical.choose_spec hex
+      rw [h] at hs
+      refine ⟨_, ?_, hs⟩
+      simp
+    · cases h
+  · cases h
+
+/-- An arena index returns exactly the returning reads. -/
+theorem index_iff_try_get {T : Type} {a : verified_arena.Arena T} {i : Usize} {x : T} :
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i = Result.ok x ↔
+      verified_arena.Arena.try_get a i = Result.ok (some x) := by
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+    verified_arena.Arena.try_get
+  simp only [lift, alloc.sync.Arc.deref, bind_ok]
+  constructor
+  · intro h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    cases o with
+    | none => simp [core.option.Option.expect, ofOption] at h
+    | some y =>
+      simp only [core.option.Option.expect, ofOption] at h
+      cases Result.ok_injective h
+      exact ho
+  · intro h
+    rw [h, bind_ok]
+    simp [core.option.Option.expect, ofOption]
+
+/-- The returning reads of an arena are returning reads of a base: the base of the layout and the
+cache premise that the frozen and thawed copies of the arena read. -/
+structure BaseKeeps {T : Type} (a : verified_arena.Arena T) (b : storage.Base T) : Prop where
+  layout : BaseLayout b
+  cache : CacheFamily b
+  reads : ∀ i x, verified_arena.Arena.try_get a i = Result.ok (some x) →
+    storage.Base.get b i = Result.ok (some x)
+
+theorem BaseKeeps.renew {T : Type} {a : verified_arena.Arena T} {b b' : storage.Base T}
+    (h : BaseKeeps a b) (hr : storage.Base.renew_pages b = Result.ok b') : BaseKeeps a b' :=
+  have ⟨hl, hc, hg⟩ := renew_get h.layout h.cache hr
+  ⟨hl, hc, fun i x hx => hg i x (h.reads i x hx)⟩
+
+theorem BaseKeeps.share {T : Type} {a : verified_arena.Arena T} {b b' : storage.Base T}
+    (h : BaseKeeps a b) (hs : storage.Base.share b = Result.ok b') : BaseKeeps a b' :=
+  have ⟨hl, hc, hg⟩ := share_get h.layout h.cache hs
+  ⟨hl, hc, fun i x hx => hg i x (h.reads i x hx)⟩
+
+theorem BaseKeeps.seal_shared {T : Type} {a a' : verified_arena.Arena T} {b : storage.Base T}
+    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily a.base)
+    (h : verified_arena.Arena.seal_shared a = Result.ok (some b, a')) : BaseKeeps a b :=
+  have ⟨hl', hc', hg⟩ := seal_shared_cells arc hl hc h
+  ⟨hl', hc', hg⟩
+
+/-- An arena built over a base its source's reads are kept in extends the source, in cells and in
+indexing. -/
+theorem BaseKeeps.from_base {T : Type} {a a' : verified_arena.Arena T} {b : storage.Base T}
+    (h : BaseKeeps a b) (hf : verified_arena.Arena.from_base b = Result.ok a') :
+    ArenaExtends a a' ∧ IndexExtends a a' := by
+  refine ⟨fun n x hx => ?_, fun i x hx => ?_⟩
+  · obtain ⟨i, rfl, hi⟩ := try_get_of_cell hx
+    exact Leap.Image.arenaCell_of_try_get (by rw [from_base_get hf]; exact h.reads i x hi)
+  · exact index_iff_try_get.mpr (by rw [from_base_get hf]; exact h.reads i x (index_iff_try_get.mp hx))
+
+/-- An in-memory arena has the layout and no cache. -/
+theorem InMemoryArenaWF.layout {T : Type} {a : verified_arena.Arena T} (h : InMemoryArenaWF a) :
+    ArenaLayout a ∧ CacheFamily a.base := by
+  refine ⟨⟨⟨by simp only [BaseLenWF, h.unpacked]; exact h.baseLen, fun _ hf => by simp [h.unpacked] at hf⟩,
+    by simpa [Leap.EndStatement.arenaLen] using h.bounded⟩, CacheFamily.of_none h.unpacked⟩
 
 end Layered.Check
