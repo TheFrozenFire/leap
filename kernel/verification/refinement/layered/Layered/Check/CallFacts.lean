@@ -12,46 +12,57 @@ facts the call's proof reads. The M1 entry steps and the session theorem compose
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
+open Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
-/-- `parse.Input.level` changes only the terms. -/
-theorem level_frame {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
-    (h : parse.Input.level inp lv = Result.ok (idx, inp')) : inp' = { inp with t := inp'.t } := by
+/-- `parse.Input.level` is the terms' `level` and changes only the terms. -/
+theorem level_call {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
+    (h : parse.Input.level inp lv = Result.ok (idx, inp')) :
+    term.Terms.level inp.t lv = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
   unfold parse.Input.level at h
   cases lv with
   | Zero =>
-    obtain ⟨⟨i', t'⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    rfl
+    obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
   | Param nm =>
     iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨i', t'⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    rfl
+    obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
   | Succ _ | Max _ _ | IMax _ _ =>
-    obtain ⟨⟨i', t'⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    rfl
+    obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
 
-/-- `parse.Input.node` changes only the terms. -/
-theorem node_frame {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
-    (h : parse.Input.node inp nd = Result.ok (idx, inp')) : inp' = { inp with t := inp'.t } := by
+/-- `parse.Input.node` is the terms' `node` and changes only the terms. -/
+theorem node_call {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
+    (h : parse.Input.node inp nd = Result.ok (idx, inp')) :
+    term.Terms.node inp.t nd = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
   unfold parse.Input.node at h
   cases nd with
   | Const _ _ | Proj _ _ _ =>
     simp only [bind_ok] at h
     iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨i', t'⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    rfl
+    obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
   | Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Nat _ | Str _ =>
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    obtain ⟨⟨i', t'⟩, -, hs⟩ := bind_eq_ok hs
+    obtain ⟨⟨i', t'⟩, ht', hs⟩ := bind_eq_ok hs
     cases Result.ok_injective hs
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    rfl
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
+
+theorem level_frame {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
+    (h : parse.Input.level inp lv = Result.ok (idx, inp')) : inp' = { inp with t := inp'.t } :=
+  (level_call h).2
+
+theorem node_frame {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
+    (h : parse.Input.node inp nd = Result.ok (idx, inp')) : inp' = { inp with t := inp'.t } :=
+  (node_call h).2
 
 theorem level_env {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
     (h : parse.Input.level inp lv = Result.ok (idx, inp')) : inp'.env = inp.env := by
@@ -60,6 +71,34 @@ theorem level_env {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
 theorem node_env {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
     (h : parse.Input.node inp nd = Result.ok (idx, inp')) : inp'.env = inp.env := by
   rw [node_frame h]
+
+theorem level_baseFrame {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+    (h : parse.Input.level inp lv = Result.ok (idx, inp')) :
+    inp'.base_verdicts = inp.base_verdicts ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+      ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ IndexExtends inp.env.name_keys inp'.env.name_keys ∧
+      IndexExtends inp.env.names inp'.env.names ∧ RowsKept inp.env inp'.env := by
+  obtain ⟨hl, hinp⟩ := level_call h
+  obtain ⟨ht', -, -, -, hxL, -⟩ := terms_level_ok hok hlw hinst hl
+  have hsc : inp'.t.scope = inp.t.scope := by rw [ht']
+  have he : inp'.env = inp.env := by rw [hinp]
+  refine ⟨by rw [hinp], by rw [hsc]; exact ArenaExtends.refl _, hxL, ?_, ?_, ?_⟩ <;> rw [he]
+  · exact IndexExtends.refl _
+  · exact IndexExtends.refl _
+  · exact fun _ d hd => ⟨d, hd, RowKept.refl d⟩
+
+theorem node_baseFrame {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (h : parse.Input.node inp nd = Result.ok (idx, inp')) :
+    inp'.base_verdicts = inp.base_verdicts ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+      ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ IndexExtends inp.env.name_keys inp'.env.name_keys ∧
+      IndexExtends inp.env.names inp'.env.names ∧ RowsKept inp.env inp'.env := by
+  obtain ⟨hn, hinp⟩ := node_call h
+  obtain ⟨-, hxN, hu, -⟩ := terms_node_spec hok.terms.wf hn
+  have he : inp'.env = inp.env := by rw [hinp]
+  refine ⟨by rw [hinp], hxN, by rw [hu]; exact ArenaExtends.refl _, ?_, ?_, ?_⟩ <;> rw [he]
+  · exact IndexExtends.refl _
+  · exact IndexExtends.refl _
+  · exact fun _ d hd => ⟨d, hd, RowKept.refl d⟩
 
 /-- The base verdicts' holder is kept by a call that keeps the base verdicts, extends the term and name
 arenas and keeps the rows. -/
