@@ -222,21 +222,6 @@ theorem thaw_parts {fr : alloc.sync.Arc snapshot.thaw.Frozen}
   simp only [BuiltinClone] at hp
   exact (Result.ok_injective hp).symm
 
-/-- A table's image cache family: the caches of one `Pages.new` call over `image` with `len` records,
-the two page rules at every cache of it (host premises), and room for a page beyond its records. -/
-structure TableFamily {T : Type} (a : verified_arena.Arena T) where
-  D : Type
-  dec : storage.Decoder D T
-  image : alloc.sync.Arc flat.Image
-  len : Usize
-  prov : Leap.Image.ProvAt dec image len a.base
-  ret : Leap.Image.PagesFamilyReturn dec image len
-  reads : Leap.Image.PagesFamilyHostReads dec image len
-  bound : len.val + 64 ≤ Usize.max
-
-theorem TableFamily.cache {T : Type} {a : verified_arena.Arena T} (f : TableFamily a) : CacheFamily a.base :=
-  CacheFamily.of_prov f.prov f.ret f.reads f.bound
-
 theorem known_of_impl {c : synthetic.Context} {k : nbe.Known} (h : synthetic.Context.impl.known c = Result.ok k) :
     k = c.known := by
   unfold synthetic.Context.impl.known at h
@@ -257,13 +242,11 @@ record gives grows to the thawed input.
 
 Its premises:
 - host assumptions: the `Arc::get_mut` contract at `storage.Base` (`arc`), and the two page rules of
-  the cache families of the name and name-key tables (`fnames`, `fkeys`) and of the declaration map
-  (`dret`, `dreads`);
+  the declaration map's cache family (`dret`, `dreads`);
 - image invariants owed from the selected source: the declaration map's shape over its family with
   room for a page beyond its records (`hshape`, `hn`);
-- layout facts: the name and name-key arenas' layouts (`lnames`, `lkeys`); the term and level
-  arenas' come from the session facts;
-- session facts at the view context the freeze takes (`hctx`). -/
+- session facts at the view context the freeze takes (`hctx`), among them the in-memory term, level,
+  name and name-key arenas whose layouts the transport reads. -/
 theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {budget : Usize}
     {fr : alloc.sync.Arc snapshot.thaw.Frozen}
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner} {inp : parse.Input}
@@ -272,9 +255,8 @@ theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {
         EnvOK input1.t input1.env c rows ∧ nbe.Known.new input1.env c = Result.ok c.known ∧
         KnownResolutions input1.env c c.known ∧ DeclsClosed input1.t input1.env ∧
         HolderOK input1.t input1.env input1.base_verdicts.1 input1.base_verdicts.2 ∧
-        ∀ s ∈ input1.stores.val, HolderOK input1.t input1.env s.verdict_known s.native)
-    (lnames : ArenaLayout input.env.names) (lkeys : ArenaLayout input.env.name_keys)
-    (fnames : TableFamily input.env.names) (fkeys : TableFamily input.env.name_keys)
+        (∀ s ∈ input1.stores.val, HolderOK input1.t input1.env s.verdict_known s.native) ∧
+        InMemoryArenaWF input1.env.name_keys)
     {img : alloc.sync.Arc flat.Image} {n : Usize}
     (dret : Leap.Image.PagesFamilyReturn Leap.Image.DeclInst img n)
     (dreads : Leap.Image.PagesFamilyHostReads Leap.Image.DeclInst img n) (hn : n.val + 64 ≤ Usize.max)
@@ -285,7 +267,7 @@ theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {
   obtain ⟨c, input1, known, verdicts, ops, t, verdicts1, fr0, hfr, hc, hk, hp, hrec, ⟨a, hno⟩, ⟨a2, hlv⟩,
     ⟨an, hnm⟩, ⟨ak, hky⟩, hver⟩ := freeze_within_parts hf
   have henv := Leap.Image.context_env hc
-  obtain ⟨rows, hs, hl, hi, he, hkn, hr, hcl, hbase, hpool⟩ := hctx c input1 hc
+  obtain ⟨rows, hs, hl, hi, he, hkn, hr, hcl, hbase, hpool, hkw⟩ := hctx c input1 hc
   cases known_of_impl hk
   have hv := pooled_verdicts_ok hr.headsAt hbase hpool hp
   obtain ⟨hs', hl', -, -, -, -, hv'⟩ :=
@@ -303,10 +285,10 @@ theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {
     (hfr' (·.nodes) fun _ _ h => (frozen_renew_bases h).1)
   have kl := (BaseKeeps.seal_shared arc (InMemoryArenaWF.layout hl'.mem).1 (InMemoryArenaWF.layout hl'.mem).2 hlv).frozen
     (hfr' (·.levels) fun _ _ h => (frozen_renew_bases h).2.1)
-  rw [henv] at hnm hky
-  have kN := (BaseKeeps.seal_shared arc lnames fnames.cache hnm).frozen
+  have kN := (BaseKeeps.seal_shared arc (InMemoryArenaWF.layout he.namesWF).1
+    (InMemoryArenaWF.layout he.namesWF).2 hnm).frozen
     (hfr' (·.names) fun _ _ h => (frozen_renew_bases h).2.2.1)
-  have kK := (BaseKeeps.seal_shared arc lkeys fkeys.cache hky).frozen
+  have kK := (BaseKeeps.seal_shared arc (InMemoryArenaWF.layout hkw).1 (InMemoryArenaWF.layout hkw).2 hky).frozen
     (hfr' (·.name_keys) fun _ _ h => (frozen_renew_bases h).2.2.2.1)
   obtain ⟨⟨bn, hbn, han⟩, ⟨bl, hbl, hal⟩, ⟨bN, hbN, haN⟩, ⟨bK, hbK, haK⟩, hbv⟩ := thaw_parts ht
   have enodes := ((kn.share hbn).from_base han).1
@@ -327,7 +309,6 @@ theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {
     · rfl
     · exact (frozen_renew_bases hren).2.2.2.2
   rw [hverd]
-  rw [← henv] at enames ekeys
   exact hold.grow enodes elevels ekeys enames hrows
 
 #print axioms freeze_thaw_base_holder
