@@ -574,6 +574,45 @@ theorem views_rollback_current {v v' : parse.views.ModuleViews} {t : term.Terms}
 
 #print axioms views_rollback_current
 
+/-- Allocation records the observed owner, the settled input's enclosing
+transaction and the marks at the journal begins. -/
+theorem checkpoint_after_flush_frame {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {owner : Option U64}
+    (h : parse.transaction.Input.checkpoint_after_flush inp owner = Result.ok (.Ok cp, inp')) :
+    owner = some cp.owner ∧ term.Terms.freeze inp.t = Result.ok inp'.t ∧
+      env.Environment.begin_transaction inp.env = Result.ok (.Ok cp.names, inp'.env) ∧
+      term.Terms.checkpoint inp'.t = Result.ok cp.terms ∧
+      parse.views.ModuleViews.begin inp.views = Result.ok (cp.views, inp'.views) ∧
+      cp.parent = inp.transaction ∧ inp'.transaction = some cp.owner ∧
+      inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
+      inp'.transaction_failed = inp.transaction_failed ∧ inp'.jobs = inp.jobs := by
+  cases owner with
+  | none =>
+    simp only [parse.transaction.Input.checkpoint_after_flush, core.option.Option.ok_or, bind_ok] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | some val =>
+    simp only [parse.transaction.Input.checkpoint_after_flush, core.option.Option.ok_or, bind_ok] at h
+    obtain ⟨t, hfr, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r2, e⟩, hbg, h⟩ := bind_eq_ok h
+    cases r2 with
+    | Err e1 =>
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val1 =>
+      obtain ⟨im, -, h⟩ := bind_eq_ok h
+      obtain ⟨im1, -, h⟩ := bind_eq_ok h
+      obtain ⟨im2, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨views, mv⟩, hvb, h⟩ := bind_eq_ok h
+      obtain ⟨⟨parent, o1⟩, hrep, h⟩ := bind_eq_ok h
+      obtain ⟨p, hp, h⟩ := bind_eq_ok h
+      simp only [node_memo.NodeMemo.impl.len, bind_ok] at h
+      obtain ⟨hcp, hinp⟩ := Prod.mk.inj (Result.ok_injective h)
+      simp only [core.option.Option.replace] at hrep
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrep)
+      cases hcp
+      subst hinp
+      exact ⟨rfl, hfr, hbg, hp, hvb, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- `Input::checkpoint` (`parse/transaction.rs:495-516`) flushes, freezes the terms, begins the
 environment's transaction and the module views' journal, and records the terms' mark, the name-arena
 length and the enclosing transaction. -/
@@ -596,34 +635,7 @@ theorem input_checkpoint_frame {inp inp' : parse.Input} {cp : parse.transaction.
     cases u
     obtain ⟨a, -, h⟩ := bind_eq_ok h
     obtain ⟨o, -, h⟩ := bind_eq_ok h
-    unfold parse.transaction.Input.checkpoint_after_flush at h
-    obtain ⟨r1, -, h⟩ := bind_eq_ok h
-    cases r1 with
-    | Err e =>
-      simp only at h
-      obtain ⟨e1, -, h⟩ := bind_eq_ok h
-      cases (Prod.mk.inj (Result.ok_injective h)).1
-    | Ok val =>
-      simp only at h
-      obtain ⟨t, hfr, h⟩ := bind_eq_ok h
-      obtain ⟨⟨r2, e⟩, hbg, h⟩ := bind_eq_ok h
-      cases r2 with
-      | Err e1 =>
-        cases (Prod.mk.inj (Result.ok_injective h)).1
-      | Ok val1 =>
-        obtain ⟨im, -, h⟩ := bind_eq_ok h
-        obtain ⟨im1, -, h⟩ := bind_eq_ok h
-        obtain ⟨im2, -, h⟩ := bind_eq_ok h
-        obtain ⟨⟨views, mv⟩, hvb, h⟩ := bind_eq_ok h
-        obtain ⟨⟨parent, o1⟩, hrep, h⟩ := bind_eq_ok h
-        obtain ⟨p, hp, h⟩ := bind_eq_ok h
-        simp only [node_memo.NodeMemo.impl.len, bind_ok] at h
-        obtain ⟨hcp, hinp⟩ := Prod.mk.inj (Result.ok_injective h)
-        simp only [core.option.Option.replace] at hrep
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrep)
-        cases hcp
-        subst hinp
-        exact ⟨self1, hfl, hfr, hbg, hp, hvb, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ⟨self1, hfl, (checkpoint_after_flush_frame h).2⟩
 
 /-- `Input::commit_checkpoint` (`parse/transaction.rs:529-550`) flushes, restores the partial
 definitions exactly when it closes a module, commits the environment's transaction and the module

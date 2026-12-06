@@ -69,29 +69,32 @@ theorem InputCore.termsLevel (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {row
       views := hc.views.congr hv hr
       fingerprints := hc.fingerprintsTo hcl hf (hc.views.congr hv hr) hok' hlw' (by rw [he]; exact hc.keys.tables.2.1) }
 
+theorem input_level_call {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
+    (h : parse.Input.level inp lv = Result.ok (idx, inp')) :
+    term.Terms.level inp.t lv = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
+  unfold parse.Input.level at h
+  cases lv with
+  | Zero =>
+    obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
+  | Param nm =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
+  | Succ _ | Max _ _ | IMax _ _ =>
+    obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
+
 /-- The level builder keeps the physical core of an input. -/
 theorem InputCore.level (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {lv : level_ast.Univ} {idx : U32} (hc : InputCore inp rows k)
     (h : parse.Input.level inp lv = Result.ok (idx, inp')) : InputCore inp' rows k := by
-  have hStep : term.Terms.level inp.t lv = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
-    unfold parse.Input.level at h
-    cases lv with
-    | Zero =>
-      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-    | Param nm =>
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-    | Succ _ | Max _ _ | IMax _ _ =>
-      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-  obtain ⟨hl, hinp'⟩ := hStep
+  obtain ⟨hl, hinp'⟩ := input_level_call h
   exact hc.termsLevel hArc hl hinp'
 
 /-- A node with live children decodes over the existing cells. -/
@@ -162,29 +165,32 @@ theorem InputCore.termsNode {inp inp' : parse.Input} {rows : U32 → Option env.
       fingerprints := hc.fingerprintsTo hcl hf (hc.views.congr hv hr) hok' (by rw [huEq]; exact hc.levels)
         (by rw [he]; exact hc.keys.tables.2.1) }
 
+theorem input_node_call {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
+    (h : parse.Input.node inp nd = Result.ok (idx, inp')) :
+    term.Terms.node inp.t nd = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
+  unfold parse.Input.node at h
+  cases nd with
+  | Const _ _ | Proj _ _ _ =>
+    simp only [bind_ok] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
+  | Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Nat _ | Str _ =>
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i', t'⟩, ht', hs⟩ := bind_eq_ok hs
+    cases Result.ok_injective hs
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨ht', rfl⟩
+
 /-- The node builder keeps the physical core of an input when its handles are live. -/
 theorem InputCore.node {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {nd : expr_ast.Node} {idx : U32} (hc : InputCore inp rows k)
     (hlive : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels) (arenaLen inp.t.scope.nodes) nd)
     (h : parse.Input.node inp nd = Result.ok (idx, inp')) : InputCore inp' rows k := by
-  have hStep : term.Terms.node inp.t nd = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
-    unfold parse.Input.node at h
-    cases nd with
-    | Const _ _ | Proj _ _ _ =>
-      simp only [bind_ok] at h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨i', t'⟩, ht', h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-    | Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Nat _ | Str _ =>
-      obtain ⟨s, hs, h⟩ := bind_eq_ok h
-      obtain ⟨⟨i', t'⟩, ht', hs⟩ := bind_eq_ok hs
-      cases Result.ok_injective hs
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨ht', rfl⟩
-  obtain ⟨hn, hinp'⟩ := hStep
+  obtain ⟨hn, hinp'⟩ := input_node_call h
   exact hc.termsNode hlive hn hinp'
 
 end Layered.Session

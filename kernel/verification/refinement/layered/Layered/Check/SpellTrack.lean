@@ -188,9 +188,6 @@ theorem SpellTrack.cached {cap inp : parse.Input} {rows0 rows : U32 → Option e
     (T : SpellTrack cap.env inp.env rows0 rows N) (hr0 : EnvRows cap.env rows0) (hr : EnvRows inp.env rows)
     (cache : CachedContextOK cap) (hreset : cap.context_reset = false)
     (hsrc : cap.context_source = (cap.env.synthetic_installs, cap.views.current, cap.views.generation))
-    (idle : cap.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash cap.views.local = ok 0#usize)
     (unpacked : cap.env.name_map.flat = none)
     (hctx : inp.context = cap.context) (hv : inp.views = cap.views) (_hrs : inp.context_reset = cap.context_reset)
     (hso : inp.context_source = cap.context_source) (hgen : inp.generations = cap.generations) :
@@ -215,23 +212,17 @@ theorem SpellTrack.cached {cap inp : parse.Input} {rows0 rows : U32 → Option e
         simp only [List.length_cons] at h1 h2
         omega
     subst hN
-    have total : ∃ o', nameGet cap.env text = ok o' := by
-      unfold nameGet storage.Map.get
-      simp only [alloc.sync.Arc.deref]
-      rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str _ text, bind_ok]
-      cases ((cap.env.name_map.local.contents.entries.find? (fun p => decide (id p.1 = text))).map Prod.snd) with
-      | none => exact ⟨none, by simp [unpacked, core.option.Option.is_none]⟩
-      | some v => exact ⟨some v, rfl⟩
-    obtain ⟨o', hn0⟩ := total
+    obtain ⟨o', hn0⟩ := nameGet_total unpacked text
     have hn : nameGet inp.env text = ok o' := (T.names text hst).trans hn0
-    have hidle : inp.views.current = none := by rw [hv]; exact idle
-    have hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize := by rw [hv]; exact localLen
     have hsp : parse.views.Input.spelling inp text = parse.views.Input.spelling cap text := by
-      rw [spelling_idle_rows hr hidle hloc hn, spelling_idle_rows hr0 idle localLen hn0]
+      rw [spelling_rows hr hn, spelling_rows hr0 hn0]
       cases o' with
       | none => rfl
-      | some n => simp only [Option.bind_some, T.rows text n hst hn0 List.not_mem_nil]
+      | some n =>
+        have same : parse.views.Input.visible_constant inp n = parse.views.Input.visible_constant cap n := by
+          unfold parse.views.Input.visible_constant
+          rw [hv]
+        simp only [spellingWithRows, same, hv, T.rows text n hst hn0 List.not_mem_nil]
     rw [hctx, resolve_nonlive_env hlive]
     exact hspell hreset hsrc text hst o (by rw [← hsp]; exact ho)
 
@@ -241,9 +232,7 @@ structure CacheTrack (cap inp : parse.Input) : Prop where
   cache : CachedContextOK cap
   reset : cap.context_reset = false
   source : cap.context_source = (cap.env.synthetic_installs, cap.views.current, cap.views.generation)
-  idle : cap.views.current = none
-  localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash cap.views.local = ok 0#usize
+  route : SpellingRouteTotal cap
   unpacked : cap.env.name_map.flat = none
   track : ∃ rows0 rows N, EnvRows cap.env rows0 ∧ EnvRows inp.env rows ∧ SpellTrack cap.env inp.env rows0 rows N
   tables : NameTablesOK inp.env
@@ -256,19 +245,17 @@ structure CacheTrack (cap inp : parse.Input) : Prop where
 
 theorem CacheTrack.cached {cap inp : parse.Input} (T : CacheTrack cap inp) : CachedContextOK inp := by
   obtain ⟨rows0, rows, N, hr0, hr, S⟩ := T.track
-  exact S.cached hr0 hr T.cache T.reset T.source T.idle T.localLen T.unpacked T.context T.views T.resetEq
+  exact S.cached hr0 hr T.cache T.reset T.source T.unpacked T.context T.views T.resetEq
     T.sourceEq T.generations
 
 /-- A fresh capture starts a track at itself. -/
 theorem CacheTrack.start {inp : parse.Input} {rows : U32 → Option env.Decl} (cache : CachedContextOK inp)
     (hreset : inp.context_reset = false)
     (hsrc : inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation))
-    (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+    (route : SpellingRouteTotal inp)
     (unpacked : inp.env.name_map.flat = none) (hr : EnvRows inp.env rows) (hnt : NameTablesOK inp.env) :
     CacheTrack inp inp :=
-  ⟨cache, hreset, hsrc, idle, localLen, unpacked, ⟨rows, rows, [], hr, hr, SpellTrack.refl _ _⟩, hnt, unpacked,
+  ⟨cache, hreset, hsrc, route, unpacked, ⟨rows, rows, [], hr, hr, SpellTrack.refl _ _⟩, hnt, unpacked,
     rfl, rfl, rfl, rfl, rfl⟩
 
 /-- A capture from a tracked input starts a track at its output. -/
@@ -279,8 +266,9 @@ theorem CacheTrack.capture {cap inp out : parse.Input} {ctx : synthetic.Context}
   obtain ⟨shape, -⟩ := input_context_progress h
   have he : out.env = inp.env := by rw [shape]
   have hv : out.views = inp.views := by rw [shape]
-  obtain ⟨-, rows, -, -, hr, -⟩ := T.track
-  exact CacheTrack.start cache hreset hsrc (by rw [hv, T.views]; exact T.idle) (by rw [hv, T.views]; exact T.localLen)
+  obtain ⟨priorRows, rows, written, priorTable, hr, tracked⟩ := T.track
+  exact CacheTrack.start cache hreset hsrc
+    (T.route.of_frame (hv.trans T.views) (fun text fixed => by rw [he]; exact tracked.names text fixed))
     (by rw [he]; exact T.flat) (by rw [he]; exact hr) (by rw [he]; exact T.tables)
 
 /-- A step that keeps the environment and the context fields keeps the track. -/
@@ -289,7 +277,7 @@ theorem CacheTrack.congr {cap inp inp' : parse.Input} (T : CacheTrack cap inp) (
     (hs : inp'.context_source = inp.context_source) (hg : inp'.generations = inp.generations) :
     CacheTrack cap inp' := by
   obtain ⟨rows0, rows, N, hr0, hrw, S⟩ := T.track
-  exact ⟨T.cache, T.reset, T.source, T.idle, T.localLen, T.unpacked,
+  exact ⟨T.cache, T.reset, T.source, T.route, T.unpacked,
     ⟨rows0, rows, N, hr0, by rw [he]; exact hrw, by rw [he]; exact S⟩, by rw [he]; exact T.tables,
     by rw [he]; exact T.flat, hc.trans T.context, hv.trans T.views, hr.trans T.resetEq, hs.trans T.sourceEq, hg.trans T.generations⟩
 
@@ -299,7 +287,7 @@ theorem CacheTrack.insert {cap inp : parse.Input} {d : env.Decl} {e : env.Enviro
   obtain ⟨rows0, rows, N, hr0, hrw, S⟩ := T.track
   obtain ⟨-, hrw', hn, hm, hk, hint⟩ := env_insert_rows hrw hi
   obtain ⟨N', S'⟩ := S.insert hrw T.tables hi
-  exact ⟨T.cache, T.reset, T.source, T.idle, T.localLen, T.unpacked, ⟨rows0, _, N', hr0, hrw', S'⟩,
+  exact ⟨T.cache, T.reset, T.source, T.route, T.unpacked, ⟨rows0, _, N', hr0, hrw', S'⟩,
     T.tables.congr hn hm hk hint, by change e.name_map.flat = none; rw [hm]; exact T.flat, T.context, T.views,
     T.resetEq, T.sourceEq, T.generations⟩
 
