@@ -2036,6 +2036,7 @@ theorem Inv.of_nat_predecessor {W G Δ} {en en' : nbe.Engine} {vw : nbe.View}
   have hvwF := view_spec hvw
   unfold nbe.Engine.nat_predecessor at hpred
   obtain ⟨vw2, hvw2, hpred⟩ := bind_eq_ok hpred
+  simp only [hvw2, bind_ok] at hpred
   obtain ⟨v2, hv2, hpred⟩ := bind_eq_ok hpred
   have hsv2 := view_val_slot hvw2 hv2
   rw [hsv] at hsv2; cases hsv2

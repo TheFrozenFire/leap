@@ -137,7 +137,7 @@ theorem store_default_levels {s : nbe.Store}
     LevelArenaWF s.u.levels := by
   unfold nbe.Store.Insts.CoreDefaultDefault.default at h
   obtain ⟨u, hu, h⟩ := bind_eq_ok h
-  iterate 34 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 50 obtain ⟨_, _, h⟩ := bind_eq_ok h
   unfold nbe.Store.init at h
   simp only [nbe.Slot.new, lift, bind_ok] at h
   iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h

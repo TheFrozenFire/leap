@@ -526,9 +526,9 @@ theorem input_new_journals {input : parse.Input} {threads : NonZeroUsize}
   obtain ⟨modules, moduleAt, viewAt⟩ := bind_eq_ok viewAt
   iterate 4 obtain ⟨_, _, viewAt⟩ := bind_eq_ok viewAt
   obtain ⟨owners, ownerAt, viewAt⟩ := bind_eq_ok viewAt
-  obtain ⟨_, _, viewAt⟩ := bind_eq_ok viewAt
+  iterate 2 obtain ⟨_, _, viewAt⟩ := bind_eq_ok viewAt
   obtain ⟨artifacts, artifactAt, viewAt⟩ := bind_eq_ok viewAt
-  iterate 8 obtain ⟨_, _, viewAt⟩ := bind_eq_ok viewAt
+  iterate 11 obtain ⟨_, _, viewAt⟩ := bind_eq_ok viewAt
   cases Result.ok_injective viewAt
   exact ⟨env_new_journaled created,
     by simp only [OwnerJournaled, (Layered.Session.owner_default_idle ownerAt).2.2.2],

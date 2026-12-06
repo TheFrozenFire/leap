@@ -257,6 +257,7 @@ private theorem storage_node_growth {s s' : scope_backend.Storage} {nd : expr_as
         · rw [hp] at hs0; cases Result.ok_injective hs0
       cases s0 with
       | inl _ =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨o1, _, h⟩ := bind_eq_ok h
         cases o1 with
         | none => cases Result.ok_injective h; exact ⟨.refl _, .refl _⟩

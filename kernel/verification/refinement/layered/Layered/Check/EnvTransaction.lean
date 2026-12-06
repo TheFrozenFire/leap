@@ -481,6 +481,7 @@ theorem env_default_undo {ev : env.Environment} (h : env.Environment.Insts.CoreD
   obtain ⟨m, hm, h5⟩ := bind_eq_ok h4
   obtain ⟨o, -, h6⟩ := bind_eq_ok h5
   obtain ⟨ml, -, h7⟩ := bind_eq_ok h6
+  obtain ⟨_, _, h7⟩ := bind_eq_ok h7
   obtain ⟨ow, -, h8⟩ := bind_eq_ok h7
   cases Result.ok_injective h8
   unfold alloc.sync.Arc.default at ha ha2

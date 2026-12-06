@@ -172,15 +172,12 @@ theorem input_new_worldAgreesC {threads : core.num.nonzero.NonZero Usize core.nu
     unfold term.Terms.new term.Terms.Insts.CoreDefaultDefault.default at ht
     obtain ⟨st, hst, ht⟩ := bind_eq_ok ht
     obtain ⟨u, hu, ht⟩ := bind_eq_ok ht
-    obtain ⟨_, _, ht⟩ := bind_eq_ok ht
-    obtain ⟨_, _, ht⟩ := bind_eq_ok ht
+    iterate 3 obtain ⟨_, _, ht⟩ := bind_eq_ok ht
     cases Result.ok_injective ht
     refine ⟨?_, universes_default_cells hu⟩
     unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at hst
     obtain ⟨an, han, hst⟩ := bind_eq_ok hst
-    obtain ⟨_, _, hst⟩ := bind_eq_ok hst
-    obtain ⟨_, _, hst⟩ := bind_eq_ok hst
-    obtain ⟨_, _, hst⟩ := bind_eq_ok hst
+    iterate 6 obtain ⟨_, _, hst⟩ := bind_eq_ok hst
     cases Result.ok_injective hst
     exact fun x => (arena_default_wf' han).2.2 x.val
   -- 2. Environment: `checking_cache = none` and `decls` is the empty `storage.Map`.
@@ -203,13 +200,9 @@ theorem input_new_worldAgreesC {threads : core.num.nonzero.NonZero Usize core.nu
     cases Result.ok_injective hnm
     unfold env.Environment.Insts.CoreDefaultDefault.default at he0
     obtain ⟨ad, had, he0⟩ := bind_eq_ok he0
-    obtain ⟨_, _, he0⟩ := bind_eq_ok he0
-    obtain ⟨_, _, he0⟩ := bind_eq_ok he0
-    obtain ⟨_, _, he0⟩ := bind_eq_ok he0
-    obtain ⟨_, _, he0⟩ := bind_eq_ok he0
+    iterate 4 obtain ⟨_, _, he0⟩ := bind_eq_ok he0
     obtain ⟨occ, hocc, he0⟩ := bind_eq_ok he0
-    obtain ⟨_, _, he0⟩ := bind_eq_ok he0
-    obtain ⟨_, _, he0⟩ := bind_eq_ok he0
+    iterate 3 obtain ⟨_, _, he0⟩ := bind_eq_ok he0
     cases Result.ok_injective he0
     unfold core.option.Option.Insts.CoreDefaultDefault.default at hocc
     cases Result.ok_injective hocc

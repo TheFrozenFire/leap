@@ -361,6 +361,7 @@ theorem terms_new_invariants {t : term.Terms}
   obtain ⟨u, hu, ht⟩ := bind_eq_ok ht
   obtain ⟨hm, hhm, ht⟩ := bind_eq_ok ht
   obtain ⟨vp0, hvp0, ht⟩ := bind_eq_ok ht
+  simp only [hvp0, bind_ok] at ht
   cases Result.ok_injective ht
   have hvp0E : vp0.val = [] := by
     unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hvp0
@@ -373,6 +374,7 @@ theorem terms_new_invariants {t : term.Terms}
   obtain ⟨am, ham, hst⟩ := bind_eq_ok hst
   obtain ⟨th, _, hst⟩ := bind_eq_ok hst
   obtain ⟨cfn, hcfn, hst⟩ := bind_eq_ok hst
+  simp only [hcfn, bind_ok] at hst
   cases Result.ok_injective hst
   obtain ⟨hwn, hln, hnn⟩ := arena_default_wf_local han
   obtain ⟨hwm, hlm, hnm⟩ := arena_default_wf_local ham
@@ -462,6 +464,7 @@ theorem env_new_invariants {e : env.Environment} {t : term.Terms}
   obtain ⟨ani, hani, he0⟩ := bind_eq_ok he0
   obtain ⟨occ, hocc, he0⟩ := bind_eq_ok he0
   obtain ⟨ml, _, he0⟩ := bind_eq_ok he0
+  obtain ⟨_, _, he0⟩ := bind_eq_ok he0
   obtain ⟨ow, _, he0⟩ := bind_eq_ok he0
   have he0Eq := Result.ok_injective he0
   unfold core.option.Option.Insts.CoreDefaultDefault.default at hocc
@@ -640,22 +643,10 @@ theorem input_new_entry_sound
       storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash mv.«local» = Result.ok 0#usize := by
     unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at hmv
-    obtain ⟨m, hm, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
+    iterate 15 obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
     obtain ⟨o, ho, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
-    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
+    obtain ⟨m, hm, hmv⟩ := bind_eq_ok hmv
+    iterate 3 obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
     cases Result.ok_injective hmv
     unfold core.option.Option.Insts.CoreDefaultDefault.default at ho
     obtain ⟨hmF, hmE, _⟩ := storage_map_default_empty hm
