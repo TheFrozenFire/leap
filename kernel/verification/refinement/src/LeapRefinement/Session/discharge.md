@@ -16,6 +16,7 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | `ExportIndAdmit`, `PropProjMotiveOKForDecor` per decoration | the admission's prop-projection check (`theory/SessionTheory/Rows.lean:398`) | the producer | W4 | 3 |
 | `ExportIndAdmit`, `TypedFieldExchange` per constructor | the admission's `fieldExchanges` (`theory/SessionTheory/Block.lean:207`) through `rowFieldExchange_of_typed` (`Nbe/FieldExchange.lean`) | the application at the admission | W1 | 3 |
 | `ReadPhys.install_safe`, `ReadPhys.install_unsafe` (`Check/NdjsonRead.lean`) | `install` runs `Input::context` before validating and can allocate a fresh context, so `InstallPost`'s EnvOK, KnownOK and liveness at `inp'.context` come from `input_context_envOK` and `input_context_progress` (`Check/PackageContext.lean`, `Check/KnownResolutions.lean`) | `ReadPhys` and `InstallPost` carry EnvOK at LIVE and `CachedContextOK`, kept by install, `commit_rewind` and the constant arm (new fields to both reviewers) | W4 | 4 |
+| trusted-reader agreement (§A4): on every file the export grammar accepts (`Export/Format.lean` `decode`) and `read_trusted` returns on, the installed rows are the grammar's `ExportDecl`s | `ingest::lines`, the term records of `NdjsonRecords`/`NdjsonLines`; `fast_line` and `fast_declaration` against the general reader; the trusted installs (`trusted_entry`, `trusted_unsafe_inductive`, `inductive::add`) | the lemma, after its plan section is signed | W4 | 9 |
 
 ## Physical fields (20)
 
