@@ -87,4 +87,28 @@ theorem known_slot_present {inp : parse.Input} {rows : U32 → Option env.Decl}
       exact ⟨ho, hn⟩
     · simp [hn] at hsome
 
+/-- A known constant that is empty at a clean entry names no spelled declaration of the environment the entry's
+rows extend. -/
+theorem unspelled_of_slot_none {E1 : parse.Input} {ev0 : env.Environment} {rows0 rows1 : U32 → Option env.Decl}
+    {k1 : nbe.Known} {i : Nat} {nm : Lean.Name}
+    (hk1 : ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o →
+      parse.views.Input.spelling E1 text = ok o)
+    (hi : (knownOptions k1)[i]? = some none) (ht : (knownTexts.map toStr)[i]? = some (toStr nm.toString))
+    (hr0 : EnvRows ev0 rows0) (hr1 : EnvRows E1.env rows1) (hsub : ∀ n, (rows0 n).isSome → (rows1 n).isSome)
+    (hget : nameGet E1.env (toStr nm.toString) = nameGet ev0 (toStr nm.toString))
+    (idle1 : E1.views.current = none)
+    (localLen1 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash E1.views.local = ok 0#usize) :
+    ¬ Spelled ev0 nm := by
+  rintro ⟨n, d, hn, -, hd⟩
+  have hrow0 : rows0 n = some d := by
+    have := hr0.map n
+    rw [hd] at this
+    exact (Result.ok_injective this).symm
+  have hrow1 := hsub n (by rw [hrow0]; rfl)
+  have hsp := spelling_idle_rows hr1 idle1 localLen1 (hget.trans hn)
+  rw [hk1 i _ none ht hi] at hsp
+  have := Result.ok_injective hsp
+  simp [hrow1] at this
+
 end Layered.Check
