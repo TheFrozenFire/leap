@@ -266,7 +266,10 @@ def ReturnedStore (b : DispatchGhost) (rows₀ : U32 → Option env.Decl) (s : n
 /-- What each worker of the dispatched batch returns when its handle is joined successfully: an eligible store, and a
 certificate at the input after the dispatch for every job the worker covered. This is a statement about the value
 `Handle::wait` yields, which rests on the host law that a joined handle returns its closure's result (the pool law of
-the returned workers, `ReturnedWorkersAt`), the same law `flush_workers` uses. -/
+the returned workers, `ReturnedWorkersAt`), the same law `flush_workers` uses. The batch's environment `b.pb.env`, over
+which a returned store is read, and the input's after the dispatch, over which the certificates are read, agree on the
+declaration map, the name map and the name cells (`submit_jobs_ok`), so at a job's dead context their static worlds
+coincide (`staticWorld_congr_env_cells`). -/
 def DispatchResults (b : DispatchGhost) (rows₀ : U32 → Option env.Decl) : Prop :=
   ∀ d ∈ b.post.pending.val, ∀ s lr pan cov,
     d.handle.wait = Result.ok (.Ok (.Ok (), s, lr, pan, cov)) →
