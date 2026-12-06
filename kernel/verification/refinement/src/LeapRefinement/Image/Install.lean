@@ -136,4 +136,17 @@ theorem map_begin_flat {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
   unfold Kernel.storage.Map.begin at h
   flat_leaves
 
+/-- Renewing a declaration map's pages keeps its shape: the renewed cache is in the family. -/
+theorem DeclsShape.renew {img : alloc.sync.Arc Kernel.flat.Image} {n : Usize}
+    {m m' : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)} (hs : DeclsShape img n m)
+    (h : renewDecls m = Result.ok m') : DeclsShape img n m' := by
+  rcases hs with hnone | ⟨fa, p, di, hfa, hl, hb, hp⟩
+  · left
+    unfold renewDecls Kernel.storage.Map.renew_pages at h
+    rw [hnone] at h
+    cases Result.ok_injective h
+    exact hnone
+  · obtain ⟨q, b', ⟨p1, hp1, hq⟩, hb', rfl⟩ := renew_dense hfa hb hl h
+    exact Or.inr ⟨_, q, di, rfl, rfl, hb', PagesHandle.renewed (PagesHandle.share hp hp1) hq⟩
+
 end Leap.Image
