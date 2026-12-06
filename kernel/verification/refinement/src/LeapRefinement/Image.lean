@@ -26,3 +26,4 @@ public import LeapRefinement.Image.Overlay
 public import LeapRefinement.Image.Install
 public import LeapRefinement.Image.WriterSource
 public import LeapRefinement.Image.WriterAgree
+public import LeapRefinement.Image.VisitAgree
