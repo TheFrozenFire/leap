@@ -1693,83 +1693,49 @@ private theorem natOp_eq_of_names_extends_at {ev0 ev1 : env.Environment}
     · rename_i h0; exact (h1 (hCond.mpr h0)).elim
     · rfl
 
-private theorem worldExtends_of_mono_bridge {t0 t1 : term.Terms} {ev0 ev1 : env.Environment}
-    {ctx : synthetic.Context} {kn : nbe.Known} {rows0 rows1 : U32 → Option env.Decl}
-    (hlive : ctx.live = false)
-    (hE0 : EnvOK t0 ev0 ctx rows0) (hE1 : EnvOK t1 ev1 ctx rows1)
-    (hxN : ArenaExtends t0.scope.nodes t1.scope.nodes)
-    (hxL : ArenaExtends t0.u.levels t1.u.levels)
-    (hxNm : ArenaExtends ev0.names ev1.names)
-    (hxK : ArenaExtends ev0.name_keys ev1.name_keys)
-    (hSub : ∀ n d, rows0 n = some d → rows1 n = some d) :
-    WorldExtends (staticWorld t0 ev0 ctx kn) (staticWorld t1 ev1 ctx kn) := by
-  have hIdxMono : ∀ i v,
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev0.names i = Result.ok v →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev1.names i = Result.ok v :=
-    IndexExtends.of_extends hxNm
-  have hNatMono : ∀ n op,
-      (staticWorld t0 ev0 ctx kn).natOp n = some op →
-      (staticWorld t1 ev1 ctx kn).natOp n = some op := by
-    intro n op hnop
-    unfold staticWorld at hnop ⊢; dsimp only at hnop ⊢
-    split at hnop
-    · rename_i h0
-      have hEqOp : h0.choose = op := Option.some.inj hnop
-      obtain ⟨s0, hs0, hn0⟩ := h0.choose_spec
-      obtain ⟨_, ha, hs0⟩ := bind_eq_ok hs0; cases Result.ok_injective ha
-      obtain ⟨_, hi, hs0⟩ := bind_eq_ok hs0; cases Result.ok_injective hi
-      obtain ⟨a1, ha1, hs0⟩ := bind_eq_ok hs0
-      have hs1 : (do
-          let a ← env.Environment.impl.names ev1
-          let i ← lift (UScalar.cast .Usize n)
-          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
-          Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s0 := by
-        rw [env.Environment.impl.names, bind_ok, lift, bind_ok, hIdxMono _ _ ha1, bind_ok]; exact hs0
-      split
-      · rename_i h1
-        obtain ⟨s1, hs1', hn1⟩ := h1.choose_spec
-        rw [hs1] at hs1'; cases Result.ok_injective hs1'
-        rw [hn0] at hn1; rw [← Option.some.inj (Result.ok_injective hn1), hEqOp]
-      · rename_i h1; exact (h1 ⟨h0.choose, s0, hs1, hn0⟩).elim
-    · cases hnop
-  refine
-    { node := fun e nd h => hxN e.val nd h
-      srcLevel := fun l lv h => hxL l.val lv h
-      level := fun l u h => by
-        have hev : LvlEval (arenaCell t0.u.levels) l u := by
-          unfold staticWorld at h; dsimp only at h
-          split at h
-          · rename_i hex; cases Option.some.inj h; exact hex.choose_spec
-          · cases h
-        have hev1 : LvlEval (arenaCell t1.u.levels) l u := hev.mono hxL
-        unfold staticWorld; dsimp only
-        have hex : ∃ u', LvlEval (arenaCell t1.u.levels) l u' := ⟨u, hev1⟩
-        simp only [hex, ↓reduceDIte]
-        congr 1; exact LvlEval.functional hex.choose_spec hev1
-      decl := fun n d hd => by
-        rw [staticWorld_decl_of_rows hE0] at hd
-        rw [staticWorld_decl_of_rows hE1]
-        cases hr : rows0 n with
-        | none => rw [hr] at hd; cases hd
-        | some r =>
-          rw [hr] at hd; simp only [Option.map_some] at hd
-          rw [hSub n r hr]; exact hd
-      known := rfl
-      natOp := hNatMono
-      authorized := fun n ⟨⟨op, s0, hs0, hn0⟩, hnm0⟩ => by
-        obtain ⟨_, ha, hs0⟩ := bind_eq_ok hs0; cases Result.ok_injective ha
-        obtain ⟨_, hi, hs0⟩ := bind_eq_ok hs0; cases Result.ok_injective hi
-        obtain ⟨a1, ha1, hs0⟩ := bind_eq_ok hs0
-        refine ⟨⟨op, s0, ?_, hn0⟩, ?_⟩
-        · rw [env.Environment.impl.names, bind_ok, lift, bind_ok, hIdxMono _ _ ha1, bind_ok]; exact hs0
-        · refine NativeMatch.mono hxN hxL (IndexExtends.of_extends hxK) (IndexExtends.of_extends hxNm)
-            (fun text m h => by
-              unfold synthetic.resolve at h ⊢
-              simp only [hlive, Bool.false_eq_true, ↓reduceIte] at h ⊢; exact h)
-            (fun m d hd => by
-              have hr := hE0.table.map m
-              rw [hd] at hr
-              rw [hE1.table.map m, hSub m d (Result.ok_injective hr).symm]) hnm0 }
+private theorem footprint_pool_growth {a b : parse.Input} {rows rows'}
+    (env : EnvOK a.t a.env a.context rows) (env' : EnvOK b.t b.env b.context rows')
+    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (levels : ArenaExtends a.t.u.levels b.t.u.levels)
+    (names : ArenaExtends a.env.names b.env.names) (keys : ArenaExtends a.env.name_keys b.env.name_keys)
+    (keep : ∀ n d, rows n = some d → rows' n = some d) (stores : b.stores = a.stores)
+    (gen : a.generations.val ≤ b.generations.val)
+    (ctx : (b.context = a.context ∧ (b.context_reset = false → a.context_reset = false)) ∨
+      a.generations.val < b.context.generation.val)
+    (jobs : ∀ j ∈ b.jobs.val, j ∈ a.jobs.val ∨
+      (j.context = b.context ∧ (b.context = a.context → a.context_reset = false)))
+    (batch : b.pending_batch = none) (pool : ∀ s ∈ a.stores.val, StorePoolEntryOK a rows s) :
+    ∀ s ∈ b.stores.val, StorePoolEntryOK b rows' s := by
+  apply storePool_extend_rows env env' nodes levels names keys keep stores gen ctx jobs batch _ pool
+  intro _ _ _ tag dead _ _ n h
+  exact NativeMatch.grow nodes levels (.of_extends keys) (.of_extends names)
+    (fun text _ m old => (resolve_dead a.env b.env tag text dead) ▸ old)
+    (rowsKept_of_rows env.table env'.table keep) h
+
+private theorem footprint_pool_install {a b : parse.Input} {rows rows'}
+    (env : EnvOK a.t a.env a.context rows) (env' : EnvOK b.t b.env b.context rows')
+    (terms : b.t = a.t) (names : b.env.names = a.env.names) (keys : b.env.name_keys = a.env.name_keys)
+    (keep : ∀ n d, rows n = some d → rows' n = some d) (stores : b.stores = a.stores)
+    (bound : a.context.generation.val ≤ a.generations.val)
+    (ctx : (b.context = a.context ∧ b.generations = a.generations) ∨
+      (a.generations.val < b.generations.val ∧ b.context.generation = b.generations))
+    (reset : a.context_reset = true → a.generations.val < b.context.generation.val)
+    (jobs : ∀ j ∈ b.jobs.val, j.context = b.context)
+    (batch : b.pending_batch = none) (pool : ∀ s ∈ a.stores.val, StorePoolEntryOK a rows s) :
+    ∀ s ∈ b.stores.val, StorePoolEntryOK b rows' s := by
+  have clean (eq : b.context = a.context) : a.context_reset = false := by
+    cases h : a.context_reset
+    · rfl
+    · have hlt := reset h
+      rw [eq] at hlt
+      omega
+  apply footprint_pool_growth env env' (terms ▸ .refl _) (terms ▸ .refl _) (names ▸ .refl _)
+    (keys ▸ .refl _) keep stores _ _ (fun j hj => .inr ⟨jobs j hj, clean⟩) batch pool
+  · rcases ctx with ⟨_, eq⟩ | ⟨lt, _⟩
+    · rw [eq]
+    · exact lt.le
+  · rcases ctx with ⟨eq, _⟩ | ⟨lt, eq⟩
+    · exact .inl ⟨eq, fun _ => clean eq⟩
+    · exact .inr (eq ▸ lt)
 
 private theorem cTermNames_of_extends {N₁ N₂ : Nat → Option expr_ast.Node}
     (hx : ∀ k v, N₁ k = some v → N₂ k = some v) :
@@ -1976,22 +1942,9 @@ private theorem str_or_num_name_step_sound {S₁ S₂ : RustRawState} {rows : U3
     unfold synthetic.resolve at h0 ⊢
     simp only [hLive1, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0
   have hStores2 : ∀ s ∈ S₂.inp.stores.val, StorePoolEntryOK S₂.inp rows s := by
-    intro s hs
-    have hs1 : s ∈ S₁.inp.stores.val := by rw [hinp'] at hs; exact hs
-    rcases hStores1 s hs1 with ⟨hgn, hinv⟩ | ⟨ctx, G, hgs, hclive, hcgen, hcctx, hcjb, hckn, hcE, hcinv, hcloc⟩
-    · exact .inl ⟨hgn, hinv⟩
-    · have hcE2 : EnvOK S₂.inp.t S₂.inp.env ctx rows := by
-        rw [htEq]; exact hcE.intern hDK hNG hNK hNC
-      have hWext : WorldExtends (staticWorld S₁.inp.t S₁.inp.env ctx ctx.known)
-          (staticWorld S₂.inp.t S₂.inp.env ctx ctx.known) :=
-        worldExtends_of_mono_bridge hclive hcE hcE2 hxN hxL hxNm hxK (fun _ _ h => h)
-      refine .inr ⟨ctx, G, hgs, hclive, by rw [hinp']; exact hcgen,
-        by rw [hctxEq]; exact hcctx, fun j hj => by rw [hinp'] at hj; exact hcjb j hj,
-        fun slot text hsm => by
-          have h0 := hckn slot text hsm
-          unfold synthetic.resolve at h0 ⊢
-          simp only [hclive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0,
-        hcE2, storeInv_of_rows_extend_bridge (StoreInv.mono_world hWext hcinv) hcE hcE2 (fun _ _ h => h), hcloc⟩
+    exact footprint_pool_growth hE1 hE2 hxN hxL hxNm hxK (fun _ _ h => h)
+      (by rw [hinp']) (by rw [hinp']) (.inl ⟨hctxEq, by rw [hinp']; exact id⟩)
+      (fun j hj => .inl (by rw [hinp'] at hj; exact hj)) (by rw [hinp']; exact hPb1) hStores1
   refine ⟨hMono, by rw [hinp']; exact hJobs1, by rw [hinp']; exact hPend1, by rw [hinp']; exact hPb1,
     by rw [hinp']; exact hVwCur1, by rw [hinp']; exact hVwLoc1, by rw [hctxEq]; exact hLive1,
     by rw [hinp']; exact hGenLe1, by rw [htEq]; exact hok1, by rw [htEq]; exact hlw1,
@@ -2040,20 +1993,9 @@ private theorem level_or_node_step_sound {S₁ S₂ : RustRawState} {rows : U32 
     have hAuth := nativeAuthorizedFrame S₁.inp.t S₂.inp.t S₁.inp.env S₁.inp.context rows n hok1 hlw1 hE1 hxN hxL
     exact ⟨fun ⟨a, b⟩ => ⟨a, hAuth.mp b⟩, fun ⟨a, b⟩ => ⟨a, hAuth.mpr b⟩⟩
   have hStores2 : ∀ s ∈ S₂.inp.stores.val, StorePoolEntryOK S₂.inp rows s := by
-    intro s hs
-    have hs1 : s ∈ S₁.inp.stores.val := by rw [hinp'] at hs; exact hs
-    rcases hStores1 s hs1 with ⟨hgn, hinv⟩ | ⟨ctx, G, hgs, hclive, hcgen, hcctx, hcjb, hckn, hcE, hcinv, hcloc⟩
-    · exact .inl ⟨hgn, hinv⟩
-    · have hcE2 : EnvOK S₂.inp.t S₂.inp.env ctx rows := by
-        rw [hevEq]; exact hcE.grow hxN hlw1.mem hlw2.mem hxL
-      have hWext : WorldExtends (staticWorld S₁.inp.t S₁.inp.env ctx ctx.known)
-          (staticWorld S₂.inp.t S₂.inp.env ctx ctx.known) :=
-        worldExtends_of_mono_bridge hclive hcE hcE2 hxN hxL
-          (by rw [hevEq]; exact ArenaExtends.refl _) (by rw [hevEq]; exact ArenaExtends.refl _) (fun _ _ h => h)
-      refine .inr ⟨ctx, G, hgs, hclive, by rw [hinp']; exact hcgen,
-        by rw [hctxEq]; exact hcctx, fun j hj => by rw [hinp'] at hj; exact hcjb j hj,
-        by rw [hevEq]; exact hckn, hcE2,
-        by rw [hevEq]; exact StoreInv.mono_world (by rw [hevEq] at hWext; exact hWext) (fun _ _ _ h => h) hcinv, hcloc⟩
+    exact footprint_pool_growth hE1 hE2 hxN hxL (hevEq ▸ .refl _) (hevEq ▸ .refl _)
+      (fun _ _ h => h) (by rw [hinp']) (by rw [hinp']) (.inl ⟨hctxEq, by rw [hinp']; exact id⟩)
+      (fun j hj => .inl (by rw [hinp'] at hj; exact hj)) (by rw [hinp']; exact hPb1) hStores1
   have hSelf2 : ∀ n d, rows n = some d →
       (∀ m, CTermNames (fun x => arenaCell S₂.inp.t.scope.nodes x.val) d.ty m → ∃ dm, rows m = some dm) ∧
       (∀ val hints, d.kind = .Definition val hints →
@@ -2146,7 +2088,7 @@ private theorem declare_flush_step_sound
   obtain ⟨hFreshRows, hTyCl0, hValCl0, dRow, inpPre, lim,
     hd1n, hd1p, hd1ty, hd1k, hd1u, hd1pt,
     htPre, _, hPendPre, hPbPre, hStPre, hVwPre, _, _, _, heNPre, heNMPre, heNKPre, heNIPre,
-    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, -, hPostPre⟩ :=
+    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, hResetPre, hPostPre⟩ :=
     input_install_safe_ok hok1 hnt1 hE1 hLive1 hknOK1 hVwLoc1 ⟨hd0u, hd0pt⟩ hKind0 hNamed0 hinst
   have hinpMidEq : inpMid = { inpPre with count := inpMid.count } := by
     rcases hPostPre with h1 | ⟨_, hge, _⟩
@@ -2183,53 +2125,14 @@ private theorem declare_flush_step_sound
     · rw [hce, hge]; exact hGenLe1
     · rw [hcg]
   have hStoresMid : ∀ s ∈ inpMid.stores.val, StorePoolEntryOK inpMid rows2 s := by
-    intro s hs
-    have hs1 : s ∈ S₁.inp.stores.val := by rw [hinpMidEq] at hs; dsimp only at hs; rw [hStPre] at hs; exact hs
-    rcases hStores1 s hs1 with ⟨hgn, hinv⟩ | ⟨ctx, G, hgs, hclive, hcgen, hcctx, _, hckn, hcE, hcinv, hcloc⟩
-    · exact .inl ⟨hgn, hinv⟩
-    · have hcE2 : EnvOK inpMid.t inpMid.env ctx rows2 :=
-        { table := hEMid.table
-          tyClosed := hEMid.tyClosed
-          valueClosed := hEMid.valueClosed
-          rhsClosed := hEMid.rhsClosed
-          resLevel := hEMid.resLevel
-          ctorFields := hEMid.ctorFields
-          reservedSafe := hEMid.reservedSafe
-          reservedNamed := fun text m ht hres => by
-            rw [heNMid]
-            have hres1 : synthetic.resolve S₁.inp.env ctx text = Result.ok (some m) := by
-              unfold synthetic.resolve at hres ⊢
-              simp only [hclive, Bool.false_eq_true, ↓reduceIte] at hres ⊢; exact hres
-            exact hcE.reservedNamed text m ht hres1
-          rowsNamed := hEMid.rowsNamed
-          namesWF := hEMid.namesWF
-          quotKind := hEMid.quotKind }
-      have hWext : WorldExtends (staticWorld S₁.inp.t S₁.inp.env ctx ctx.known)
-          (staticWorld inpMid.t inpMid.env ctx ctx.known) :=
-        worldExtends_of_mono_bridge hclive hcE hcE2
-          (by rw [htMid]; exact ArenaExtends.refl _) (by rw [htMid]; exact ArenaExtends.refl _)
-          (by rw [heNMid]; exact ArenaExtends.refl _) (by rw [heNKMid]; exact ArenaExtends.refl _) hRowsSub
-      have hGenLe2 : ctx.generation.val ≤ inpMid.generations.val := by
-        rw [hinpMidEq]; dsimp only
-        rcases hGenStepPre with ⟨_, hge⟩ | ⟨hlt, _, _⟩
-        · rw [hge]; exact hcgen
-        · omega
-      have hCtxMatch2 : ctx.generation = inpMid.context.generation → ctx = inpMid.context := by
-        intro hEq; rw [hinpMidEq] at hEq ⊢; dsimp only at hEq ⊢
-        rcases hGenStepPre with ⟨hce, _⟩ | ⟨hlt, hcg, _⟩
-        · rw [hce] at hEq ⊢; exact hcctx hEq
-        · exfalso; have : ctx.generation.val = inpPre.generations.val := by rw [hEq, hcg]
-          omega
-      refine .inr ⟨ctx, G, hgs, hclive, hGenLe2, hCtxMatch2,
-        (fun j hj hjeq => by rw [hJbMid, List.mem_singleton] at hj; subst hj; exact (hCtxMatch2 hjeq.symm).symm),
-        (fun slot text hsm => by
-          have h0 := hckn slot text hsm
-          unfold synthetic.resolve at h0 ⊢
-          simp only [hclive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0),
-        hcE2, storeInv_of_rows_extend_bridge (StoreInv.mono_world hWext (fun n op _ h => by
-          simpa only [staticWorld, env.Environment.impl.names, bind_ok, heNMid] using h) hcinv) hcE hcE2 hRowsSub, hcloc⟩
-  -- Check `inpMid.context.known = S₁.inp.context.known` (since `flush` preserves `context`!):
-  -- Apply `flush_derives_certs`!
+    apply footprint_pool_install hE1 hEMid htMid heNMid heNKMid hRowsSub
+      (by rw [hinpMidEq]; exact hStPre) hGenLe1 _ _ _ hPbMid hStores1
+    · rw [hinpMidEq]; dsimp only
+      exact hGenStepPre.imp id (fun ⟨lt, eq, _⟩ => ⟨lt, eq⟩)
+    · rw [hinpMidEq]; exact hResetPre
+    · intro j hj
+      rw [hJbMid, List.mem_singleton] at hj
+      rw [hj]
   have hJobsAuthMid : ∀ job ∈ inpMid.jobs.val,
       ∀ n, (staticWorld inpMid.t inpMid.env job.context job.context.known).authorized n →
         (∀ z, (staticWorld inpMid.t inpMid.env job.context job.context.known).known.nat_zero = some z →
