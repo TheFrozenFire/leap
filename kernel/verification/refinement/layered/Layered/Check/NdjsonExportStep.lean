@@ -154,13 +154,13 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       hLiveBridge0.1 hLiveBridge0.2.1 hLiveBridge0.2.2.1
       (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
       hLiveBridge0.2.2.2.1 hLiveBridge0.2.2.2.2
-  obtain ⟨⟨rowsOut, hEOutL⟩, hokO, hlwO, hinstO, hntO, -, hdcO, hmkO, hxNO, hxLO, hOuter, hclO, hxNmO, -, -, hOld, hE₁,
+  obtain ⟨⟨rowsOut, hEOutL⟩, hokO, hlwO, hinstO, hntO, -, -, hdcO, hmkO, hxNO, hxLO, hOuter, hclO, hxNmO, -, -, hOld, hE₁,
     hWALive1, st₀, hst₀⟩ :=
     inductive_add_export_step hNP hRA hbv hccr hNR hok hlw hinst hEL hKI
       (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩) hnt hT
       (show NoLocalViews _ from hvwLoc).visible hdc hadd hKOut hWALive0 rfl rfl I gLive1 KLive1 ps₁ hnodup₁ u₁ p₁ B₁ B₂
       (hAdmit rows hE)
-  obtain ⟨_, -, -, -, -, -, -, -, -, -, -, -, hstF⟩ := finish_package_ok hfp
+  obtain ⟨_, -, -, -, -, -, -, -, -, -, -, -, -, hstF⟩ := finish_package_ok hfp
   have hfr : inp' = { m1 with checks := inp'.checks, count := inp'.count } := by
     unfold parse.Input.finish_package at hfp
     obtain ⟨_, -, hfp⟩ := bind_eq_ok hfp

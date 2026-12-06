@@ -110,7 +110,8 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
         NodeOverlayOK ck6.en → MetaOverlayOK ck6.en →
         ck6.en.locals.val ≠ [] →
         (∃ quot mk eq eA eB,
-          env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
+          ((kindStr = toStr "type" ∧ quot = decl.name ∧ eA = inp.env) ∨
+            (kindStr ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
           env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
@@ -261,7 +262,8 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
         NodeOverlayOK ck6.en → MetaOverlayOK ck6.en →
         ck6.en.locals.val ≠ [] →
         (∃ quot mk eq eA eB,
-          env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
+          ((kindStr = toStr "type" ∧ quot = dName ∧ eA = inp.env) ∨
+            (kindStr ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
           env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →

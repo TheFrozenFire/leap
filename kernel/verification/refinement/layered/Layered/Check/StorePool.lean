@@ -12,22 +12,29 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
-/-- Invariant on every cached worker `nbe.Store` in `inp.stores.val`: either freshly cleared
-(`generation = none`, holding `StoreInv W' Ghost.init` for every world and environment) or tagged
-with a valid dead context `ctx` (`generation ≤ inp.generations`, agreeing with `inp.context` and
-every queued job of the same generation) satisfying `StoreInv` on `(inp.t, inp.env, ctx)`. -/
+/-- The checking readers of an input: its captured context while no reset is pending, each queued job at the
+input's environment, and each job of the pending batch at the batch's environment. -/
+inductive PoolEligible (inp : parse.Input) : env.Environment → synthetic.Context → Prop
+  | captured : inp.context_reset = false → PoolEligible inp inp.env inp.context
+  | queued {job : parse.Job} : job ∈ inp.jobs.val → PoolEligible inp inp.env job.context
+  | batch {pb : parse.PendingBatch} {job : parse.Job} : inp.pending_batch = some pb → job ∈ pb.jobs.val →
+      PoolEligible inp pb.env job.context
+
+/-- Invariant on every cached worker `nbe.Store` in `inp.stores.val`: either freshly cleared (`generation = none`,
+holding `StoreInv W' Ghost.init` for every world and environment), or tagged with a dead context `tag` of the input's
+generations whose positive native verdicts are keyed receipts naming cells of the input's name arena, and whose values
+hold at every eligible reader of the tag's generation, which reads in that very context. -/
 def StorePoolEntryOK (inp : parse.Input) (rows : U32 → Option env.Decl) (s : nbe.Store) : Prop :=
   (s.generation = none ∧
     ∀ W' ev', StoreInv W' Ghost.init s ev' ∧ ∀ lid, Ghost.init.locals s.context.val lid = none) ∨
-  (∃ (ctx : synthetic.Context) (G : Ghost),
-    s.generation = some ctx.generation ∧
-    ctx.live = false ∧
-    ctx.generation.val ≤ inp.generations.val ∧
-    (ctx.generation = inp.context.generation → ctx = inp.context) ∧
-    (∀ j ∈ inp.jobs.val, j.context.generation = ctx.generation → j.context = ctx) ∧
-    KnownOK inp.env ctx ctx.known ∧
-    EnvOK inp.t inp.env ctx rows ∧
-    StoreInv (staticWorld inp.t inp.env ctx ctx.known) G s inp.env ∧
-    ∀ lid, G.locals s.context.val lid = none)
+  (∃ (tag : synthetic.Context),
+    s.generation = some tag.generation ∧ tag.live = false ∧ tag.generation.val ≤ inp.generations.val ∧
+    HolderOK inp.t inp.env s.verdict_known s.native ∧
+    (∀ n, (n, true) ∈ s.native.contents.entries → n.val < arenaLen inp.env.names) ∧
+    ∀ reader ctx, PoolEligible inp reader ctx → tag.generation = ctx.generation →
+      tag = ctx ∧ ∃ (jobRows : U32 → Option env.Decl) (G : Ghost),
+        (reader = inp.env → jobRows = rows) ∧ KnownOK reader ctx ctx.known ∧
+        EnvOK inp.t reader ctx jobRows ∧ StoreInv (staticWorld inp.t reader ctx ctx.known) G s reader ∧
+        (∀ lid, G.locals s.context.val lid = none))
 
 end Layered.Check

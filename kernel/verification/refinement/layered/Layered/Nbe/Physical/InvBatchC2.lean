@@ -801,7 +801,7 @@ def NatCtorPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine) (k : Na
     (r : core.result.Result nbe.V nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok out =>
       ∃ c, ReadsVal (EngineRd en') out c ∧ Closed c ∧
         G'.handles.val out = .independent ∧ NatCtor W k c
@@ -835,7 +835,7 @@ theorem Inv.of_nat_constructor {W G Δ} {en en' : nbe.Engine} {v : nbe.V} {k : N
       cases r0 with
       | Err e =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G, EnginePost.refl hinv, trivial⟩
+        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
       | Ok z =>
         simp only [lift, bind_ok] at h
         obtain ⟨⟨v2, self1⟩, hnm, h⟩ := bind_eq_ok h
@@ -853,7 +853,7 @@ theorem Inv.of_nat_constructor {W G Δ} {en en' : nbe.Engine} {v : nbe.V} {k : N
       cases r0 with
       | Err e =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G, EnginePost.refl hinv, trivial⟩
+        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
       | Ok s =>
         simp only [lift, bind_ok] at h
         obtain ⟨⟨succV, self1⟩, hnm, h⟩ := bind_eq_ok h
@@ -927,9 +927,9 @@ theorem Inv.of_major_function_expected {W G Δ} {en en' : nbe.Engine}
     {us : List Lvl} {argVals : List CVal}
     (hinv : Inv W G Δ en) (hl : (EngineRd en).LvlsReads lvls us)
     (hargs : List.Forall₂ (ReadsVal (EngineRd en)) args.val argVals)
-    (hallow : ∀ u ∈ args.val, (G.handles.val u).Allows Δ)
+    (hallow : ∀ u ∈ args.val, (G.handles.val u).Allows Δ) (hbelow : ∀ a ∈ argVals, a.Below en.d.val)
     (h : nbe.Engine.major_function_expected en n lvls args = ok (f, en')) :
-    ∃ G', EnginePost W G Δ en en' G' := by
+    ∃ G', EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' f := by
   unfold nbe.Engine.major_function_expected at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
@@ -937,17 +937,19 @@ theorem Inv.of_major_function_expected {W G Δ} {en en' : nbe.Engine}
   cases b with
   | true =>
     simp only [↓reduceIte] at h
-    obtain ⟨⟨_, self1⟩, hconst, h⟩ := bind_eq_ok h
+    obtain ⟨⟨value, self1⟩, hconst, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨f1, hd, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨G1, _, hp1, _, _, _⟩ := Inv.of_constant hinv hl hconst
-    exact ⟨G1, hp1⟩
+    obtain ⟨G1, _, hp1, _, hvR, hvO⟩ := Inv.of_constant hinv hl hconst
+    refine ⟨G1, hp1, diagnostic_failureOK ?_ hd⟩
+    simp only [KindAt, ExprAt]
+    exact ⟨_, hvR, .neutral .const (fun _ ha => by cases ha), by rw [hvO]; trivial⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨⟨_, self1⟩, hnas, h⟩ := bind_eq_ok h
+    obtain ⟨⟨value, self1⟩, hnas, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨f1, hd, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have hcEq : c = W.cls n := hinv.world.cls vw n c hvw hc
     have hsp0 : Reads (EngineRd en) .spine 0#u32 [] := Reads.spine_zero hinv.cache.spines0
@@ -992,9 +994,17 @@ theorem Inv.of_major_function_expected {W G Δ} {en en' : nbe.Engine}
           have : ctx = c0 := hctx.symm.trans hjoinAllow
           exact hΔ'.trans this.symm
       exact hjoinList_compat args.val hallow hu
-    obtain ⟨G1, hp1, _, _⟩ := Inv.of_neutral_apply_slice hinv (.const hl) hsp0 hbvs0 hargs
+    obtain ⟨G1, hp1, hvR, hvO⟩ := Inv.of_neutral_apply_slice hinv (.const hl) hsp0 hbvs0 hargs
       (fun _ _ _ heq => by cases heq; exact Or.inl hcEq) hcompat hnas
-    exact ⟨G1, hp1⟩
+    refine ⟨G1, hp1, diagnostic_failureOK ?_ hd⟩
+    simp only [KindAt, ExprAt]
+    refine ⟨_, hvR, by rw [hp1.sameD]; exact .neutral .const (fun a ha => hbelow a (by simpa using ha)), ?_⟩
+    rw [hvO]
+    simp only [headOrigin, List.map_nil, LocalOrigin.joinList, LocalOrigin.join_independent_left,
+      LocalOrigin.join_independent_right]
+    exact origin_joinList_allows (fun y hy => by
+      obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hy
+      exact hallow u hu)
 
 /-! ### 7. Pure `Derives` Composition Lemmas for Batch C2 -/
 

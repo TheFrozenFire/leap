@@ -3,6 +3,7 @@ import Layered.Nbe.Physical.Checkpoint
 import Layered.Nbe.Physical.InvBatchB
 import Layered.Nbe.Physical.InvBatchC2
 import Layered.Nbe.Physical.InvBatchD
+import Layered.Nbe.Physical.FailureTac
 
 /-!
 # Route L Physical-Half Contracts on the 178-Component `Proof.Core` Block
@@ -33,7 +34,7 @@ theorem guarded_spec {T T2 : Type}
     {W G Δ} {en en' : nbe.Engine} {f : T2} {r : core.result.Result T nbe.Failure}
     (hinv : Inv W G Δ en)
     (h : nbe.Engine.guarded inst en f = ok (r, en')) :
-    (∃ e, r = .Err e ∧ EnginePost W G Δ en en' G) ∨
+    (∃ e, r = .Err (.Error e) ∧ EnginePost W G Δ en en' G) ∨
     (∃ d1 d2 en2,
       inst.call_once f { en with depth := d1 } = ok (r, en2) ∧
       en' = { en2 with depth := d2 } ∧
@@ -43,10 +44,11 @@ theorem guarded_spec {T T2 : Type}
   split at h
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨f1, hf1, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     left
-    refine ⟨_, rfl, hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals⟩
+    obtain ⟨e, rfl⟩ := failure_of_diag hf1
+    refine ⟨e, rfl, hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals⟩
   · obtain ⟨⟨r1, en2⟩, hcall, h⟩ := bind_eq_ok h
     obtain ⟨d2, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -292,7 +294,7 @@ def FastKeyEnvSpec (W : World) : Prop :=
     nbe.Engine.fast_key_env_with_meta en env1 e m = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok keyEnv =>
         ∃ σ', EnvRep (EngineRd en') keyEnv σ' ∧
           Agree W e σ' σ ∧ σ'.Restricts σ ∧
@@ -306,7 +308,7 @@ def EvalResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (r : core.result.Result nbe.V nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok v =>
       ∃ a, ReadsVal (EngineRd en') v a ∧ ScopedBy σ.Below a ∧
         UsableBy (evalOrigin W Δ G'.handles env1 e) (G'.handles.val v) ∧
@@ -337,7 +339,7 @@ def LocalSpec (W : World)
     fn en i = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok v =>
         ∃ lid l, G'.locals Δ.context lid = some l ∧ l.index = i.val ∧
           ReadsVal (EngineRd en') v (l.code lid) ∧ Closed (l.code lid) ∧
@@ -353,7 +355,7 @@ def ApplySpec (W : World)
     fn en f a = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ vr, ReadsVal (EngineRd en') out vr ∧
           ScopedBy (fun k => vf.Below k ∧ va.Below k) vr ∧
@@ -371,7 +373,7 @@ def ApplySpineSpec (W : World)
     fn en f sp = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ vr, ReadsVal (EngineRd en') out vr ∧
           ScopedBy (fun k => vf.Below k ∧ ∀ a ∈ args, a.Below k) vr ∧
@@ -387,7 +389,7 @@ def ProjectSpec (W : World)
     fn en s n i = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ vr, ReadsVal (EngineRd en') out vr ∧ ScopedBy vs.Below vr ∧
           UsableBy (G.handles.val s) (G'.handles.val out) ∧
@@ -401,7 +403,7 @@ def StringCtorSpec (W : World)
     fn en s = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some c) =>
         ∃ vc, ReadsVal (EngineRd en') c vc ∧ Closed vc ∧ G'.handles.val c = .independent ∧
@@ -415,7 +417,7 @@ def CheckedTypeSpec (W : World)
     fn en v = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy a.Below τ ∧
           UsableBy (G.handles.val v) (G'.handles.val t) ∧
@@ -432,7 +434,7 @@ def ProjTypeSpec (W : World)
     fn en s st n i check = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧
           ScopedBy (fun k => a.Below k ∧ A.Below k) τ ∧
@@ -448,7 +450,7 @@ def StepResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (v : nbe.V) (a : CVal) (r : core.result.Result (Option nbe.V) nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok none => True
     | .Ok (some out) =>
       ∃ b, ReadsVal (EngineRd en') out b ∧ ScopedBy a.Below b ∧
@@ -486,7 +488,7 @@ def UnfoldSpec (W : World)
     fn en n lvls sp whnfFlag = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some out) =>
         ∃ b, ReadsVal (EngineRd en') out b ∧
@@ -508,7 +510,7 @@ def IotaSpec (W : World)
     fn en n lvls sp = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some out) =>
         ∃ b, ReadsVal (EngineRd en') out b ∧
@@ -531,7 +533,7 @@ def QuotSpec (W : World)
     fn en n lvls sp = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some out) =>
         ∃ b, ReadsVal (EngineRd en') out b ∧
@@ -544,7 +546,7 @@ def WhnfResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (v : nbe.V) (a : CVal) (r : core.result.Result nbe.V nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok out =>
       ∃ b, ReadsVal (EngineRd en') out b ∧ ScopedBy a.Below b ∧
         UsableBy (G.handles.val v) (G'.handles.val out) ∧
@@ -602,7 +604,7 @@ def WhnfWalkLoop0Spec (W : World)
     TrailOK W G en cur aCur trail.data.val →
     fn en v0 cur trail e1 c1 = ok out →
     (∀ res en', out = _root_.Sum.inr (res, en') →
-      ∃ G' err, res = core.result.Result.Err err ∧ EnginePost W G Δ en en' G') ∧
+      ∃ G' err, res = core.result.Result.Err err ∧ EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' err) ∧
     (∀ en' res trail' u, out = _root_.Sum.inl (en', res, trail', u) →
       ∃ G' b, EnginePost W G Δ en en' G' ∧
         ReadsVal (EngineRd en') res b ∧ ScopedBy aCur.Below b ∧
@@ -649,7 +651,7 @@ def ApplyManyLoopSpec (W : World)
     fn args en f i e1 c1 = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ vr, ReadsVal (EngineRd en') out vr ∧
           ScopedBy (fun k => vf.Below k ∧ ∀ a ∈ argCodes.drop i.val, a.Below k) vr ∧
@@ -672,7 +674,7 @@ def ApplyManySpec (W : World)
     fn en f args = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ vr, ReadsVal (EngineRd en') out vr ∧
           ScopedBy (fun k => vf.Below k ∧ ∀ a ∈ argCodes, a.Below k) vr ∧
@@ -687,7 +689,7 @@ def EvalLamArgsResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (r : core.result.Result (nbe.EnvId × U32 × Usize) nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok (lenv', body', next) =>
       next.val ≤ i.val ∧
       ∃ (σ_lam' : CEnv) (consumedVals : List CVal),
@@ -740,7 +742,7 @@ def EvalAppResOk (W : World) (G G' : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (σ : CEnv) (vf : CVal) (r : core.result.Result nbe.V nbe.Failure) : Prop :=
   EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok out =>
       ∃ argVals vr, ReadsVal (EngineRd en') out vr ∧ ScopedBy σ.Below vr ∧
         UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.val out) ∧
@@ -778,7 +780,7 @@ def EvalAppNeutralPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (r : core.result.Result nbe.V nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok out =>
       ∃ remVals,
         ReadsVal (EngineRd en') out (.neutral ch (base ++ preVals ++ remVals)) ∧
@@ -981,6 +983,13 @@ def tyAllows (H : Handles) (Δ : Ctx) : nbe.Ty → Prop
   | .Value v => (H.val v).Allows Δ
   | .Term env1 _ => (H.env env1).Allows Δ
 
+/-- A type that reads as a code below a depth, with an allowed origin, is a recorded type's payload. -/
+theorem TyAt.of_rep {G : Ghost} {Δ : Ctx} {R : Rd} {d : U32} {t : nbe.Ty} {tc : TyCode} (hr : TyRep R t tc)
+    (hb : tc.Below d.val) (ha : tyAllows G.handles Δ t) : TyAt G Δ R d t := by
+  cases hr with
+  | val h => exact ⟨_, h, hb, ha⟩
+  | term h => exact ⟨_, h, hb, ha⟩
+
 def TyEvalEv (W : World) (L : LocalTable) (o : LocalOrigin) : TyCode → CVal → Prop
   | .val a, b => b = a
   | .term σ e, b => Evidence W L o (.eval σ e b)
@@ -1028,7 +1037,7 @@ def LamDomainSpec (W : World)
     fn en v = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok d =>
         ∃ D, ReadsVal (EngineRd en') d D ∧ ScopedBy a.Below D ∧
           UsableBy (G.handles.val v) (G'.handles.val d) ∧
@@ -1042,7 +1051,7 @@ def TyValueSpec (W : World)
     fn en t = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok v =>
         ∃ b, ReadsVal (EngineRd en') v b ∧ ScopedBy (fun k => tc.Below k) b ∧
           UsableBy (tyOrigin W Δ G.handles t) (G'.handles.val v) ∧
@@ -1056,7 +1065,7 @@ def TyPiSpec (W : World)
     fn en t = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok pi =>
         ∃ T0 P, PiRep W G' (EngineRd en') pi P (tyOrigin W Δ G.handles t) ∧
           ScopedBy (fun k => tc.Below k) P ∧
@@ -1071,7 +1080,7 @@ def PiDomainSpec (W : World)
     fn en pi = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok d =>
         ∃ D, ReadsVal (EngineRd en') d D ∧ ScopedBy P.Below D ∧
           UsableBy o (G'.handles.val d) ∧
@@ -1086,7 +1095,7 @@ def PiApplySpec (W : World)
     fn en pi a = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok ty =>
         ∃ tc, TyRep (EngineRd en') ty tc ∧
           (∀ k, P.Below k → va.Below k → tc.Below k) ∧
@@ -1106,7 +1115,7 @@ def InstantiateSpec (W : World)
     fn en p a = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ τ, ReadsVal (EngineRd en') out τ ∧
           ScopedBy (fun k => vp.Below k ∧ va.Below k) τ ∧
@@ -1121,7 +1130,7 @@ def ConstTypeSpec (W : World)
     fn en n levels = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok v =>
         ∃ T, ReadsVal (EngineRd en') v T ∧ Closed T ∧ G'.handles.val v = .independent ∧
           Evidence W G'.locals .independent (.constType n us T)
@@ -1136,7 +1145,7 @@ def HeadTypeSpec (W : World)
     fn en h = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ T, ReadsVal (EngineRd en') t T ∧ ScopedBy (CVal.neutral ch []).Below T ∧
           UsableBy (headOrigin G (EngineRd en) h) (G'.handles.val t) ∧
@@ -1150,7 +1159,7 @@ def ValueTypeSpec (W : World)
     fn en v = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy a.Below τ ∧
           UsableBy (G.handles.val v) (G'.handles.val t) ∧
@@ -1170,7 +1179,7 @@ def SpineTypeSpec (W : World)
     fn en h sp check = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy (CVal.neutral ch args).Below τ ∧
           UsableBy o (G'.handles.val t) ∧
@@ -1191,7 +1200,7 @@ def ValueTypeClosureSpec (W : World)
     fn (h, sp) en = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy (CVal.neutral ch args).Below τ ∧
           UsableBy o (G'.handles.val t) ∧
@@ -1206,7 +1215,7 @@ def InferSpec (W : World)
     fn en check env1 e = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy σ.Below τ ∧
           UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.val t) ∧
@@ -1217,7 +1226,7 @@ def SortLevelResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (t : nbe.V) (a : CVal) (r : core.result.Result U32 nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok l =>
       ∃ u, (EngineRd en').LvlReads l u ∧ Evidence W G'.locals (G.handles.val t) (.whnf a (.sort u))
 
@@ -1234,6 +1243,7 @@ def ValueSortLevelSpec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {ty source : nbe.V} {a : CVal}
     {r : core.result.Result U32 nbe.Failure},
     Inv W G Δ en → ReadsVal (EngineRd en) ty a → a.Below en.d.val → (G.handles.val ty).Allows Δ →
+    ValAt G Δ (EngineRd en) en.d source →
     fn en ty source = ok (r, en') →
     SortLevelResult W G Δ en en' ty a r
 
@@ -1242,6 +1252,7 @@ def SourceSortLevelSpec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {t : nbe.V} {env1 : nbe.EnvId} {source : U32} {a : CVal}
     {r : core.result.Result U32 nbe.Failure},
     Inv W G Δ en → ReadsVal (EngineRd en) t a → a.Below en.d.val → (G.handles.val t).Allows Δ →
+    EnvAt G Δ (EngineRd en) en.d env1 → (W.node source).isSome →
     fn en t env1 source = ok (r, en') →
     SortLevelResult W G Δ en en' t a r
 
@@ -1249,7 +1260,7 @@ def TypeLevelResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (ty : nbe.V) (a : CVal) (r : core.result.Result U32 nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok l =>
       ∃ u, (EngineRd en').LvlReads l u ∧ Evidence W G'.locals (G.handles.val ty) (.level a u)
 
@@ -1279,7 +1290,7 @@ def TypeLevelInnerClosureSpec (W : World)
     fn c (en, x) = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok l =>
         ∃ B u, Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.inst P vx B) ∧
           (EngineRd en').LvlReads l u ∧
@@ -1289,7 +1300,7 @@ def IsPropResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (ty : nbe.V) (a : CVal) (r : core.result.Result Bool nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok b => Evidence W G'.locals (G.handles.val ty) (.isProp a b)
 
 def IsPropTypeSpec (W : World)
@@ -1318,7 +1329,7 @@ def IsPropTypeInnerClosureSpec (W : World)
     fn c (en, x) = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok b =>
         ∃ B, Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.inst P vx B) ∧
           Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.isProp B b)
@@ -1341,7 +1352,7 @@ def ConvTypesSpec (W : World)
     fn en x y = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok b =>
         b = true →
           ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
@@ -1390,7 +1401,7 @@ def StringListLoopSpec (W : World)
         G'.handles.val vOut = .independent ∧
         Evidence W G'.locals .independent (.strList false (rem ++ suf) rVal)
     | .inr (r, en') =>
-      ∃ G' err, r = .Err err ∧ EnginePost W G Δ en en' G'
+      ∃ G' err, r = .Err err ∧ EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' err
 
 def StringListSpec (W : World)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
@@ -1400,7 +1411,7 @@ def StringListSpec (W : World)
     fn en s = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ text vOut, W.node e = some (.Str text) ∧
           ReadsVal (EngineRd en') out vOut ∧ Closed vOut ∧
@@ -1417,7 +1428,7 @@ def AsNatSpec (W : World)
     fn en v = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some bu) => Evidence W G'.locals (G.handles.val v) (.asNat a bu.val)
 
@@ -1431,7 +1442,7 @@ def NatFromWhnfLoopSpec (W : World)
     fn en v succs = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some bu) =>
         ∃ k, bu.val = k + succs.val ∧ Evidence W G'.locals (G.handles.val v) (.asNat a k)
@@ -1457,7 +1468,7 @@ def DeltaStepClosureSpec (W : World)
     fn (n, lvls, sp) en = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some out) =>
         ∃ b, ReadsVal (EngineRd en') out b ∧
@@ -1475,7 +1486,7 @@ def DefinitionSpec (W : World)
     fn en n lvls = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some out) =>
         ∃ d value hints σ₀ h,
@@ -1498,7 +1509,7 @@ def UnfoldBodySpec (W : World)
     fn en n lvls sp = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some out) =>
         ∃ b, ReadsVal (EngineRd en') out b ∧
@@ -1520,7 +1531,7 @@ def NativeArithmeticSpec (W : World)
     fn en n sp whnfFlag = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some out) =>
         ∃ b, ReadsVal (EngineRd en') out b ∧ Closed b ∧
@@ -1551,7 +1562,7 @@ def IncrementOperandLoopSpec (W : World)
     fn en root add one cur pending stamp_root i e1 c1 = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some bu) =>
         Evidence W G'.locals ((G.handles.val origRoot).join (G.handles.val one)) (.asNat aOrig bu.val)
@@ -1571,7 +1582,7 @@ def IncrementOperandSpec (W : World)
     fn en root add one = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some bu) =>
         Evidence W G'.locals ((G.handles.val root).join (G.handles.val one)) (.asNat aRoot bu.val)
@@ -1588,7 +1599,7 @@ def KConstructorSpec (W : World)
     fn en induct params major = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
       | .Ok (some c) =>
         ∃ vc, ReadsVal (EngineRd en') c vc ∧ ScopedBy m.Below vc ∧
@@ -1611,7 +1622,7 @@ def StructureEtaLoopSpec (W : World)
     iter.start.val ≤ iter.«end».val → iter.«end».val ≤ 2 ^ 32 →
     fn iter en induct major ctor_args = ok out →
     (∀ res en', out = _root_.Sum.inr (res, en') →
-      ∃ G' err, res = core.result.Result.Err err ∧ EnginePost W G Δ en en' G') ∧
+      ∃ G' err, res = core.result.Result.Err err ∧ EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' err) ∧
     (∀ en' ctor_args', out = _root_.Sum.inl (en', ctor_args') →
       ∃ G' projVs projVals, EnginePost W G Δ en en' G' ∧
         ctor_args'.data.val = ctor_args.data.val ++ projVs ∧
@@ -1633,7 +1644,7 @@ def StructureEtaSpec (W : World)
     fn en induct major singleRule = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok out =>
         ∃ b, ReadsVal (EngineRd en') out b ∧ ScopedBy m.Below b ∧
           UsableBy (G.handles.val major) (G'.handles.val out) ∧
@@ -1644,7 +1655,7 @@ def ProofOnlyLoopPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (r : core.result.Result Bool nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok false => True
     | .Ok true =>
       ∃ Tf, Evidence W G'.locals o (.instMany T rem Tf) ∧
@@ -1704,7 +1715,7 @@ def ProofOnlySpec (W : World)
     fn en induct ls sp = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok false => True
       | .Ok true => Evidence W G'.locals o (.proofOnly induct us targs)
 
@@ -1718,7 +1729,7 @@ def FieldsAreProofsSpec (W : World)
     fn en ty = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok false => True
       | .Ok true => Evidence W G'.locals (G.handles.val ty) (.fieldsProofs T)
 
@@ -1733,7 +1744,7 @@ def FieldsAreProofsClosureSpec (W : World)
     fn p (en, x) = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok false => True
       | .Ok true =>
         ∃ B, Evidence W G'.locals ((G.handles.val p).join (G.handles.val x)) (.inst P a B) ∧
@@ -1744,7 +1755,7 @@ def MajorPremiseLoopPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine
     (r : core.result.Result nbe.V nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok dom =>
       ∃ Tf P D, ReadsVal (EngineRd en') dom D ∧
         ScopedBy (fun k => T.Below k ∧ ∀ a ∈ rem, a.Below k) D ∧
@@ -1791,7 +1802,7 @@ def MajorPremiseSpec (W : World)
     fn en n levels «prefix» = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok dom =>
         ∃ D, ReadsVal (EngineRd en') dom D ∧
           ScopedBy (fun k => ∀ a ∈ preVals, a.Below k) D ∧
@@ -1831,7 +1842,8 @@ def ConstructorOfFamilyLoopSpec (W : World)
           (.convArgs ((cArgs.take iter.«end».val).drop iter.start.val)
             ((eArgs.take iter.«end».val).drop iter.start.val))) ∧
     (∀ res en', out = _root_.Sum.inr (res, en') →
-      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ b, res = .Ok b → b = false))
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ b, res = .Ok b → b = false) ∧
+        ∀ f, res = .Err f → FailureIn W G' Δ en' f)
 
 def ConstructorOfFamilySpec (W : World)
     (fn : nbe.Engine → U32 → nbe.List → U32 → Usize → nbe.V →
@@ -1849,7 +1861,7 @@ def ConstructorOfFamilySpec (W : World)
     fn en induct levels sp params expected = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok false => True
       | .Ok true =>
         ∃ cls iargs,
@@ -1894,7 +1906,8 @@ def SameFamilyLoopSpec (W : World)
           (.convArgs ((aArgs.take iter.«end».val).drop iter.start.val)
             ((eArgs.take iter.«end».val).drop iter.start.val))) ∧
     (∀ res en', out = _root_.Sum.inr (res, en') →
-      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ b, res = .Ok b → b = false))
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ b, res = .Ok b → b = false) ∧
+        ∀ f, res = .Err f → FailureIn W G' Δ en' f)
 
 def SameFamilySpec (W : World)
     (fn : nbe.Engine → nbe.V → nbe.V →
@@ -1907,7 +1920,7 @@ def SameFamilySpec (W : World)
     fn en actual expected = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok false => True
       | .Ok true =>
         Evidence W G'.locals ((G.handles.val actual).join (G.handles.val expected)) (.sameFamily A E)
@@ -1947,7 +1960,7 @@ def SpineTypeLoopSpec (W : World)
     let (r, en') := match out with | .inl p => p | .inr p => p
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok outV =>
         ∃ τ T0, ReadsVal (EngineRd en') outV τ ∧
           ScopedBy (CVal.neutral ch args).Below τ ∧
@@ -1970,7 +1983,7 @@ def CheckedHeadTypeSpec (W : World)
     fn en h = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ T, ReadsVal (EngineRd en') t T ∧ ScopedBy (CVal.neutral ch []).Below T ∧
           UsableBy (headOrigin G (EngineRd en) h) (G'.handles.val t) ∧
@@ -1984,7 +1997,7 @@ def CheckedTypeClosureSpec (W : World)
     fn v en = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy a.Below τ ∧
           UsableBy (G.handles.val v) (G'.handles.val t) ∧
@@ -2003,7 +2016,7 @@ def UnderInferFullClosureSpec (W : World)
     fn (env1, body) (en, x) = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧
           ScopedBy (fun k => σ.Below k ∧ vx.Below k) τ ∧
@@ -2023,7 +2036,7 @@ def CheckedTypeClosure1Spec (W : World)
     fn (env1, body) (en, x) = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok l =>
         ∃ u bt, (EngineRd en').LvlReads l u ∧
           ScopedEvidence W G' o Δ.scope (.infer .full (σ.push vx) body bt) ∧
@@ -2040,7 +2053,7 @@ def CheckedTypeClosure2Spec (W : World)
     fn p (en, x) = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok l =>
         ∃ u B bt, (EngineRd en').LvlReads l u ∧
           Evidence W G'.locals ((G.handles.val p).join (G.handles.val x)) (.inst vp vx B) ∧
@@ -2089,7 +2102,7 @@ def ProjTypeLoop0Spec (W : World)
       b2 b3 opt params1 indices1 result1 prop ty start
       s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3 = ok out →
     (∀ r en', out = .inl (r, en') →
-      ∃ G', EnginePost W G Δ en en' G' ∧ ∃ err, r = .Err err) ∧
+      ∃ G', EnginePost W G Δ en en' G' ∧ ∃ err, r = .Err err ∧ FailureIn W G' Δ en' err) ∧
     (∀ val en', out = .inr (val, en') →
       ∃ G' τ T0 T1 T2 P, EnginePost W G Δ en en' G' ∧
         ReadsVal (EngineRd en') val τ ∧
@@ -2142,7 +2155,7 @@ def ProjTypeLoop0Loop0Spec (W : World)
       b2 b3 opt params1 indices1 result1 prop ty start
       s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3 s9 s10 e4 c4 = ok out →
     (∀ r en', out = .inl (r, en') →
-      ∃ G', EnginePost W G Δ en en' G' ∧ ∃ err, r = .Err err) ∧
+      ∃ G', EnginePost W G Δ en en' G' ∧ ∃ err, r = .Err err ∧ FailureIn W G' Δ en' err) ∧
     (∀ val en', out = .inr (val, en') →
       ∃ G' τ T0 T2 P, EnginePost W G Δ en en' G' ∧
         ReadsVal (EngineRd en') val τ ∧
@@ -2163,7 +2176,7 @@ def InferClosureSpec (W : World)
     fn c en = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy σ.Below τ ∧
           UsableBy (evalOrigin W Δ G.handles c.1 c.2) (G'.handles.val t) ∧
@@ -2179,7 +2192,7 @@ def InferCompoundClosureFnSpec (W : World)
     fn (check1, env1, e) en = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok t =>
         ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy σ.Below τ ∧
           UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.val t) ∧
@@ -2199,7 +2212,7 @@ def InferCompoundClosure4Spec (W : World)
     fn (env1, check1, body) (en, x) = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok l =>
         ∃ u bt, (EngineRd en').LvlReads l u ∧
           (if check1 then ScopedEvidence W G' o Δ.scope (.infer .full (σ.push vx) body bt)
@@ -2216,10 +2229,11 @@ def CheckArgumentSpec (W : World)
     σ.Below en.d.val → D.Below en.d.val →
     o.Allows Δ → UsableBy o (G.handles.env env1) → UsableBy o (G.handles.val dom) →
     (HasFree W a → ∃ c, o = .dependent c) →
+    (W.node e).isSome → TyAt G Δ (EngineRd en) en.d fn_type →
     fn en e env1 a dom fn_type rem = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok () =>
         ∃ ta, ScopedEvidence W G' o Δ.scope (.infer .full σ a ta) ∧
           ConversionEvidence W G'.locals o D ta
@@ -2250,7 +2264,7 @@ def InferCompoundLoop0Spec (W : World)
     (∀ r en', out = .inl (r, en') →
       ∃ G', EnginePost W G Δ en en' G' ∧
         match r with
-        | .Err _ => True
+        | .Err f => FailureIn W G' Δ en' f
         | .Ok v =>
           ∃ τ, ReadsVal (EngineRd en') v τ ∧ ScopedBy σ.Below τ ∧
             UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.val v) ∧
@@ -2296,7 +2310,7 @@ def InferCompoundLoop1Spec (W : World)
     let (r, en') := match out with | .inl p => p | .inr p => p
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok outV =>
         ∃ τ T0, ReadsVal (EngineRd en') outV τ ∧
           ScopedBy σ.Below τ ∧
@@ -2355,7 +2369,7 @@ def CongruentSpec (W : World)
     fn en x y budget = ok (r, en', budget') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok b =>
         b = true → CongruenceEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
 
@@ -2370,7 +2384,7 @@ def CongruentBodySpec (W : World)
     fn en x y budget = ok (r, en', budget') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok b =>
         b = true → CongruenceBodyEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
 
@@ -2405,7 +2419,8 @@ def CongruentStepLoopSpec (W : World)
       ∃ G', EnginePost W G Δ en en' G' ∧
         Evidence W G'.locals o (.congArgs (xs.drop iter.start.val) (ys.drop iter.start.val))) ∧
     (∀ r en' budget', out = .inr (r, en', budget') →
-      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false))
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false) ∧
+        ∀ f, r = .Err f → FailureIn W G' Δ en' f)
 
 def CongruentStepClosureSpec (W : World)
     (fn : nbe.Engine.congruent_step.closure → (nbe.Engine × nbe.V) →
@@ -2422,7 +2437,7 @@ def CongruentStepClosureSpec (W : World)
     fn (isLam, x, y, budget) (en, xv) = ok (r, en', c') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok b =>
         b = true →
           if isLam then
@@ -2449,7 +2464,7 @@ def UnderCongruentStepSpec (W : World)
     fn en dom (isLam, x, y, budget) = ok (r, en', c') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok b =>
         b = true →
           if isLam then
@@ -2471,7 +2486,7 @@ def TelescopeSignatureSpec (W : World)
     fn en t k = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok sig =>
         ∀ j, j < 64 → sig.argument_props.val.testBit j = true →
           k.val ≤ j ∧ Evidence W G'.locals (G.handles.val t) (.teleArg T k.val j)
@@ -2488,7 +2503,7 @@ def TelescopeSignatureClosureSpec (W : World)
     fn (p, k) (en, x) = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok sig =>
         ∃ B, Evidence W G'.locals o (.inst P vx B) ∧
           ∀ j, j < 64 → sig.argument_props.val.testBit j = true →
@@ -2503,7 +2518,7 @@ def DeclaredSignatureSpec (W : World)
     fn en n = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok sig =>
         ∀ j, j < 64 → sig.argument_props.val.testBit j = true →
           Evidence W G'.locals .independent (.sigArg n j)
@@ -2517,7 +2532,7 @@ def SignatureSpec (W : World)
     fn en n = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok sig =>
         (∀ j, j < 64 → sig.argument_props.val.testBit j = true →
           Evidence W G'.locals .independent (.sigArg n j)) ∧
@@ -2529,7 +2544,7 @@ def StaticProofSpec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V}
     {r : core.result.Result (Option Bool) nbe.Failure},
     Inv W G Δ en → fn en v = ok (r, en') →
-    ∃ G', EnginePost W G Δ en en' G'
+    ∃ G', EnginePost W G Δ en en' G' ∧ ∀ f, r = .Err f → FailureIn W G' Δ en' f
 
 def ProofIrrelevantSpec (W : World)
     (fn : nbe.Engine → nbe.V → nbe.V →
@@ -2542,7 +2557,7 @@ def ProofIrrelevantSpec (W : World)
     fn en x y = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok opt =>
         opt = some true →
           ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
@@ -2580,7 +2595,8 @@ def ConvSpinesLoopSpec (W : World)
           Derives W Δ' (.spines hx (xs.take iter.start.val) (ys.take iter.start.val)) →
           Derives W Δ' (.spines hx xs ys)) ∧
     (∀ r en', out = .inr (r, en') →
-      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false))
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false) ∧
+        ∀ f, r = .Err f → FailureIn W G' Δ en' f)
 
 def ConvSpinesSpec (W : World)
     (fn : nbe.Engine → nbe.V → nbe.V →
@@ -2594,7 +2610,7 @@ def ConvSpinesSpec (W : World)
     fn en x y = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok b =>
         b = true → Evidence W G'.locals ((G.handles.val x).join (G.handles.val y)) (.spines hx xs ys)
 
@@ -2650,7 +2666,8 @@ def ProbeSpinesLoopSpec (W : World)
             Derives W Δ' (.spines hx (xs.take iter.start.val) (ys.take iter.start.val)) →
             Derives W Δ' (.spines hx xs ys))) ∧
     (∀ t, out = .inr t →
-      ∃ G', EnginePost W G Δ en (probeSpinesErrEngine t) G' ∧ (∀ val, t.1 = .Ok val → val = false))
+      ∃ G', EnginePost W G Δ en (probeSpinesErrEngine t) G' ∧ (∀ val, t.1 = .Ok val → val = false) ∧
+        ∀ f, t.1 = .Err f → FailureIn W G' Δ (probeSpinesErrEngine t) f)
 
 def ConvPisLoopSpec (W : World)
     (fn : nbe.V → nbe.V → nbe.Engine → U32 →
@@ -2663,7 +2680,7 @@ def ConvPisLoopSpec (W : World)
     fn v v1 en i = ok (r, v', v1', en') →
     ∃ G', EnginePost W G Δ en { en' with d := en.d } G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ { en' with d := en.d } f
       | .Ok b =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val v).join (G.handles.val v1)) ax ay
 
@@ -2683,7 +2700,7 @@ def ConvPisClosureSpec (W : World)
     (∀ c1, (b2 c1).2.2.1 = c1.2.2.1) ∧
     ∃ G', EnginePost W G Δ en { c'.2.2.1 with d := en.d } G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ { c'.2.2.1 with d := en.d } f
       | .Ok b =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val v).join (G.handles.val v1)) ax ay
 
@@ -2698,7 +2715,7 @@ def ConvPisSpec (W : World)
     fn en x y = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok b =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
 
@@ -2713,7 +2730,7 @@ def BodyTypeSpec (W : World)
     fn en lam v = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok ty =>
         ∃ τ, ReadsVal (EngineRd en') ty τ ∧
           ScopedBy (fun k => (CVal.lam d σ b).Below k ∧ a.Below k) τ ∧
@@ -2732,7 +2749,7 @@ def ConvLambdasLoopSpec (W : World)
     fn v v1 en i = ok (r, v', v1', en') →
     ∃ G', EnginePost W G Δ en { en' with d := en.d } G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ { en' with d := en.d } f
       | .Ok b =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val v).join (G.handles.val v1)) ax ay
 
@@ -2752,7 +2769,7 @@ def ConvLambdasClosureSpec (W : World)
     (∀ c1, (b2 c1).2.2.1 = c1.2.2.1) ∧
     ∃ G', EnginePost W G Δ en { c'.2.2.1 with d := en.d } G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ { c'.2.2.1 with d := en.d } f
       | .Ok b =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val v).join (G.handles.val v1)) ax ay
 
@@ -2767,7 +2784,7 @@ def ConvLambdasSpec (W : World)
     fn en x y = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok b =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
 
@@ -2787,7 +2804,7 @@ def ConvEtaClosureSpec (W : World)
     fn (lam, other) (en, xv) = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok bRes =>
         bRes = true →
           ∃ bl bo tl tb,
@@ -2812,7 +2829,7 @@ def ConvEtaSpec (W : World)
     fn en lam other = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok bRes =>
         bRes = true →
           ConversionEvidence W G'.locals ((G.handles.val lam).join (G.handles.val other))
@@ -2851,7 +2868,8 @@ def ConvStructureEtaLoopSpec (W : World)
       ∃ G', EnginePost W G Δ en en' G' ∧
         Evidence W G'.locals o (.etaConvFields ax induct iter.start.val (yargs.drop (params.val + iter.start.val)))) ∧
     (∀ r en', out = .inr (r, en') →
-      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false))
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false) ∧
+        ∀ f, r = .Err f → FailureIn W G' Δ en' f)
 
 def ConvStepSpec (W : World)
     (fn : nbe.Engine → nbe.V → nbe.V →
@@ -2864,7 +2882,7 @@ def ConvStepSpec (W : World)
     fn en x y = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok (.Done b) =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
       | .Ok (.Next a b) =>
@@ -2888,7 +2906,7 @@ def ConvClosureSpec (W : World)
     fn (x, y) en = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok (.Done b) =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
       | .Ok (.Next a b) =>
@@ -2940,7 +2958,8 @@ def ConvLoop0Spec (W : World)
               ReadsVal (EngineRd en') vx va ∧ ReadsVal (EngineRd en') vy vb ∧
               ConversionEvidence W G'.locals ((G'.handles.val vx).join (G'.handles.val vy)) va vb)) ∧
     (∀ r en', out = .inr (r, en') →
-      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false))
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false) ∧
+        ∀ f, r = .Err f → FailureIn W G' Δ en' f)
 
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
 

@@ -789,15 +789,6 @@ theorem EnginePost.trans {W G G1 G2 Δ en en1 en2}
   sameNative := h2.sameNative.trans h1.sameNative
   sameVerdictKnown := h2.sameVerdictKnown.trans h1.sameVerdictKnown
 
-/-- Common output postcondition for `Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)`. -/
-def ValOut (G' : Ghost) (en' : nbe.Engine)
-    (keyBelow : Nat → Prop) (keyOrigin : LocalOrigin) (pred : CVal → Prop)
-    (r : core.result.Result nbe.V nbe.Failure) : Prop :=
-  match r with
-  | .Ok v => ∃ a, ReadsVal (EngineRd en') v a ∧ ScopedBy keyBelow a ∧
-      UsableBy keyOrigin (G'.handles.val v) ∧ pred a
-  | .Err _ => True
-
 /-! ### 3. Ghost Origin Update Helpers for Newly Allocated Handles -/
 
 /-- Update ghost origin for a single freshly allocated value handle `v` (out-of-bounds in `R`). -/

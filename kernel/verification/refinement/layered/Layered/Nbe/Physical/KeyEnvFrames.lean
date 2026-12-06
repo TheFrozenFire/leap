@@ -1,4 +1,5 @@
 import Layered.Nbe.Physical.Inv
+import Layered.Nbe.Physical.FailureTac
 import Layered.Nbe.LookupPeelBE
 import Layered.Nbe.SpineNeutralBE
 
@@ -1909,7 +1910,7 @@ def PrunedKeyOk (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (env1 : nbe
     (m : U64) (σ : CEnv) (r : core.result.Result nbe.EnvId nbe.Failure) (en' : nbe.Engine) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok f =>
       ∃ σ', EnvRep (EngineRd en') f σ' ∧
         σ'.substOpt = σ.substOpt ∧ σ'.Restricts σ ∧
@@ -1941,7 +1942,7 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
     simp only [hgt, ↓reduceIte] at h
     obtain ⟨f, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, EnginePost.refl hinv, trivial⟩
+    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
   · dsimp only [i2] at hgt
     simp only [hgt, ↓reduceIte] at h
     have hi2LeNode : i2.val ≤ node.len.val := by have : ¬ (node.len.val < i2.val) := hgt; omega
@@ -2001,7 +2002,7 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
         | Err e0 =>
           dsimp only at h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G, EnginePost.refl hinv, trivial⟩
+          exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
         | Ok val =>
           dsimp only at h
           have hi4Val := u64_trailing_zeros_val hi4
@@ -2032,7 +2033,7 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
           | Err e0 =>
             dsimp only at h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G, EnginePost.refl hinv, trivial⟩
+            exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
           | Ok val =>
             dsimp only at h
             obtain ⟨i7, hi7, h⟩ := bind_eq_ok h
@@ -2041,7 +2042,7 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
             | Err e0 =>
               dsimp only at h
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G, EnginePost.refl hinv, trivial⟩
+              exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
             | Ok val1 =>
               dsimp only at h
               have hi6Val := u64_trailing_zeros_val hi6
@@ -2063,7 +2064,7 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
           cases r0 with
           | Err e0 =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G, EnginePost.refl hinv, trivial⟩
+            exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
           | Ok cnt =>
             obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
             obtain ⟨hcntEq, hstackAt⟩ :=
