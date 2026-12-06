@@ -1,6 +1,6 @@
-//! Per-file LSP worker process (`leap-elab lsp-worker`).
+//! Per-file LSP worker (`leap-elab lsp-worker`, and the worker a template forks for the file).
 //!
-//! Runs a dedicated stdin reader thread that tracks the newest document version and answers
+//! Runs a dedicated reader thread that tracks the newest document version and answers
 //! lightweight requests (`textDocument/documentColor`) immediately, while the main thread
 //! owns the `LspSession` (incremental elaborator + command snapshots + kernel worker) and
 //! cooperatively cancels stale elaborations whenever a newer `didChange` arrives.
@@ -12,13 +12,14 @@ use crate::lsp::file_map::FileMap;
 use crate::lsp::jsonrpc::{self, ErrorCode, Message, RequestId};
 use crate::lsp::protocol::*;
 use serde_json::{Value, json};
-use std::fs::File;
 use std::io::{self, BufReader, BufWriter};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum WorkerEvent {
     DidChange(DidChangeTextDocumentParams),
     WaitForDiagnostics { id: RequestId, version: i64 },
@@ -147,7 +148,7 @@ fn dispatch_worker_request(
 }
 
 struct WorkerIo {
-    out: Arc<Mutex<BufWriter<File>>>,
+    out: Out,
     uri: String,
     incremental_diagnostic_support: bool,
     /// Sticky diagnostics (e.g. `$/lean/staleDependency`), preserved across edits until worker restart.
@@ -270,11 +271,158 @@ impl WorkerIo {
     }
 }
 
-pub fn run(_args: &[String]) -> i32 {
-    lean_rt::obj::prepare_file_build_allocator();
+/// The worker's protocol output.
+type Out = Arc<Mutex<BufWriter<Box<dyn io::Write + Send>>>>;
 
-    let protocol_out = match crate::lsp::take_protocol_stdout() {
-        Ok(w) => Arc::new(Mutex::new(w)),
+/// The stream of the worker a template forked for the file, once an `lsp-worker` handed its session over.
+type Relay = Arc<Mutex<Option<UnixStream>>>;
+
+/// Read the protocol `input`: answer what needs no session at once, track the newest document version and
+/// cancellation, and pass the rest to `tx`; once `relay` holds a stream, forward each message to it instead, and
+/// close it when the input ends.
+fn read_events(
+    mut input: Box<dyn io::BufRead + Send>,
+    tx: mpsc::Sender<WorkerEvent>,
+    reader_latest: Arc<AtomicI64>,
+    reader_exiting: Arc<AtomicBool>,
+    reader_out: Out,
+    relay: Relay,
+) {
+    loop {
+        let read = jsonrpc::read_message(&mut input);
+        let mut relayed = relay.lock().expect("relay lock");
+        if let Some(to) = relayed.as_mut() {
+            if let Ok(Some(msg)) = &read
+                && jsonrpc::write_message(to, msg).is_ok()
+            {
+                continue;
+            }
+            let _ = to.shutdown(std::net::Shutdown::Write);
+            break;
+        }
+        match read {
+            Ok(Some(Message::Notification { method, params })) => match method.as_str() {
+                "exit" => {
+                    reader_exiting.store(true, Ordering::Release);
+                    crate::lsp::set_cancelled(true);
+                    let _ = tx.send(WorkerEvent::Exit);
+                    break;
+                }
+                "textDocument/didChange" => {
+                    if let Ok(change) = serde_json::from_value::<DidChangeTextDocumentParams>(params) {
+                        let next_v = change
+                            .text_document
+                            .version
+                            .unwrap_or_else(|| reader_latest.load(Ordering::Acquire) + 1);
+                        reader_latest.store(next_v, Ordering::Release);
+                        crate::lsp::set_cancelled(true);
+                        if tx.send(WorkerEvent::DidChange(change)).is_err() {
+                            break;
+                        }
+                    }
+                }
+                "$/cancelRequest" => {
+                    if let Ok(cancel) = serde_json::from_value::<CancelParams>(params) {
+                        let _ = tx.send(WorkerEvent::Cancel(cancel.id));
+                    }
+                }
+                "$/lean/staleDependency" => {
+                    let _ = tx.send(WorkerEvent::StaleDependency);
+                }
+                "$/lean/rpc/keepAlive" => {
+                    let _ = tx.send(WorkerEvent::RpcKeepAlive(params.to_string()));
+                }
+                "$/lean/rpc/release" => {
+                    let _ = tx.send(WorkerEvent::RpcRelease(params.to_string()));
+                }
+                "textDocument/didSave" => {}
+                _ => {}
+            },
+            Ok(Some(Message::Request { id, method, params })) => match method.as_str() {
+                "textDocument/documentColor" => {
+                    let mut guard = reader_out.lock().expect("stdout lock");
+                    let _ = jsonrpc::write_message(&mut *guard, &Message::response(id, Value::Array(Vec::new())));
+                }
+                "textDocument/waitForDiagnostics" => {
+                    match serde_json::from_value::<WaitForDiagnosticsParams>(params) {
+                        Ok(wait) => {
+                            if tx.send(WorkerEvent::WaitForDiagnostics { id, version: wait.version }).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let mut guard = reader_out.lock().expect("stdout lock");
+                            let _ = jsonrpc::write_message(
+                                &mut *guard,
+                                &Message::error(id, ErrorCode::InvalidParams, format!("invalid waitForDiagnostics params: {e}")),
+                            );
+                        }
+                    }
+                }
+                "textDocument/hover"
+                | "textDocument/definition"
+                | "textDocument/declaration"
+                | "textDocument/typeDefinition"
+                | "textDocument/completion"
+                | "completionItem/resolve"
+                | "textDocument/documentHighlight"
+                | "textDocument/documentSymbol"
+                | "textDocument/foldingRange"
+                | "textDocument/signatureHelp"
+                | "textDocument/semanticTokens/full"
+                | "textDocument/semanticTokens/range"
+                | "textDocument/inlayHint"
+                | "textDocument/codeAction"
+                | "codeAction/resolve"
+                | "$/lean/plainGoal"
+                | "$/lean/plainTermGoal"
+                | "$/lean/rpc/connect"
+                | "$/lean/rpc/call" => {
+                    if tx
+                        .send(WorkerEvent::Request { id, method, params_json: params.to_string() })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                _ => {
+                    let mut guard = reader_out.lock().expect("stdout lock");
+                    let _ = jsonrpc::write_message(
+                        &mut *guard,
+                        &Message::error(id, ErrorCode::MethodNotFound, format!("No request handler found for '{method}'")),
+                    );
+                }
+            },
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => {
+                reader_exiting.store(true, Ordering::Release);
+                crate::lsp::set_cancelled(true);
+                let _ = tx.send(WorkerEvent::Exit);
+                break;
+            }
+        }
+    }
+}
+
+/// What an `lsp-worker` hands the worker a template forked for its file: the session to open, the document at the
+/// version it opens, and the events read meanwhile.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Handoff {
+    init: WorkerInitParams,
+    config: SessionConfig,
+    module_name: String,
+    latest_version: i64,
+    pending: Vec<WorkerEvent>,
+    emitted_setup_progress: bool,
+}
+
+/// `lsp-worker`: the worker of a file. It resolves the file's workspace (and rebuilds stale dependencies when asked)
+/// like stock's `FileWorker.lean:setupImports`, then hands the session over to a worker the template of its base
+/// forks for it ([`super::template`]) and relays the protocol between the watchdog and that worker; a file whose
+/// header fails, here or in the template, it serves itself, with no session.
+pub fn run(_args: &[String]) -> i32 {
+    let protocol_out: Out = match crate::lsp::take_protocol_stdout() {
+        Ok(w) => Arc::new(Mutex::new(BufWriter::new(Box::new(w) as Box<dyn io::Write + Send>))),
         Err(e) => {
             eprintln!("leap-lsp-worker: failed to detach protocol stdout: {e}");
             return 1;
@@ -299,145 +447,24 @@ pub fn run(_args: &[String]) -> i32 {
     let latest_version = Arc::new(AtomicI64::new(init.version));
     let exiting = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<WorkerEvent>();
+    let relay: Relay = Arc::new(Mutex::new(None));
 
     // Dedicated stdin reader thread so `didChange` preempts in-flight elaboration immediately
     // and `textDocument/documentColor` never blocks on elaboration.
-    let reader_latest = latest_version.clone();
-    let reader_exiting = exiting.clone();
-    let reader_out = protocol_out.clone();
-    thread::spawn(move || {
-        loop {
-            match jsonrpc::read_message(&mut stdin) {
-                Ok(Some(Message::Notification { method, params })) => match method.as_str() {
-                    "exit" => {
-                        reader_exiting.store(true, Ordering::Release);
-                        crate::lsp::set_cancelled(true);
-                        let _ = tx.send(WorkerEvent::Exit);
-                        break;
-                    }
-                    "textDocument/didChange" => {
-                        if let Ok(change) = serde_json::from_value::<DidChangeTextDocumentParams>(params) {
-                            let next_v = change
-                                .text_document
-                                .version
-                                .unwrap_or_else(|| reader_latest.load(Ordering::Acquire) + 1);
-                            reader_latest.store(next_v, Ordering::Release);
-                            crate::lsp::set_cancelled(true);
-                            if tx.send(WorkerEvent::DidChange(change)).is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    "$/cancelRequest" => {
-                        if let Ok(cancel) = serde_json::from_value::<CancelParams>(params) {
-                            let _ = tx.send(WorkerEvent::Cancel(cancel.id));
-                        }
-                    }
-                    "$/lean/staleDependency" => {
-                        let _ = tx.send(WorkerEvent::StaleDependency);
-                    }
-                    "$/lean/rpc/keepAlive" => {
-                        let _ = tx.send(WorkerEvent::RpcKeepAlive(params.to_string()));
-                    }
-                    "$/lean/rpc/release" => {
-                        let _ = tx.send(WorkerEvent::RpcRelease(params.to_string()));
-                    }
-                    "textDocument/didSave" => {}
-                    _ => {}
-                },
-                Ok(Some(Message::Request { id, method, params })) => match method.as_str() {
-                    "textDocument/documentColor" => {
-                        let mut guard = reader_out.lock().expect("stdout lock");
-                        let _ = jsonrpc::write_message(&mut *guard, &Message::response(id, Value::Array(Vec::new())));
-                    }
-                    "textDocument/waitForDiagnostics" => {
-                        match serde_json::from_value::<WaitForDiagnosticsParams>(params) {
-                            Ok(wait) => {
-                                if tx.send(WorkerEvent::WaitForDiagnostics { id, version: wait.version }).is_err() {
-                                    break;
-                                }
-                            }
-                            Err(e) => {
-                                let mut guard = reader_out.lock().expect("stdout lock");
-                                let _ = jsonrpc::write_message(
-                                    &mut *guard,
-                                    &Message::error(id, ErrorCode::InvalidParams, format!("invalid waitForDiagnostics params: {e}")),
-                                );
-                            }
-                        }
-                    }
-                    "textDocument/hover"
-                    | "textDocument/definition"
-                    | "textDocument/declaration"
-                    | "textDocument/typeDefinition"
-                    | "textDocument/completion"
-                    | "completionItem/resolve"
-                    | "textDocument/documentHighlight"
-                    | "textDocument/documentSymbol"
-                    | "textDocument/foldingRange"
-                    | "textDocument/signatureHelp"
-                    | "textDocument/semanticTokens/full"
-                    | "textDocument/semanticTokens/range"
-                    | "textDocument/inlayHint"
-                    | "textDocument/codeAction"
-                    | "codeAction/resolve"
-                    | "$/lean/plainGoal"
-                    | "$/lean/plainTermGoal"
-                    | "$/lean/rpc/connect"
-                    | "$/lean/rpc/call" => {
-                        if tx
-                            .send(WorkerEvent::Request { id, method, params_json: params.to_string() })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    _ => {
-                        let mut guard = reader_out.lock().expect("stdout lock");
-                        let _ = jsonrpc::write_message(
-                            &mut *guard,
-                            &Message::error(id, ErrorCode::MethodNotFound, format!("No request handler found for '{method}'")),
-                        );
-                    }
-                },
-                Ok(Some(_)) => {}
-                Ok(None) | Err(_) => {
-                    reader_exiting.store(true, Ordering::Release);
-                    crate::lsp::set_cancelled(true);
-                    let _ = tx.send(WorkerEvent::Exit);
-                    break;
-                }
-            }
-        }
-    });
+    {
+        let (latest, exiting, out, relay) = (latest_version.clone(), exiting.clone(), protocol_out.clone(), relay.clone());
+        thread::spawn(move || read_events(Box::new(stdin), tx, latest, exiting, out, relay));
+    }
 
-    let mut io_out = WorkerIo {
-        out: protocol_out,
+    let io_out = WorkerIo {
+        out: protocol_out.clone(),
         uri: init.uri.clone(),
         incremental_diagnostic_support: init.incremental_diagnostic_support,
         sticky_diags: Vec::new(),
         accumulated_diags: Vec::new(),
     };
-    let mut file_map = FileMap::new(&init.text);
-    let mut version = init.version;
-    let mut processed_version: i64 = -1;
-    let mut waiters: Vec<(RequestId, i64)> = Vec::new();
-    let mut pending_requests: Vec<(RequestId, String, String)> = Vec::new();
-    let mut deferred_events: Vec<WorkerEvent> = Vec::new();
-    let stats_enabled = std::env::var_os("LEAP_LSP_STATS").is_some();
-
-    let flush_waiters = |io_out: &WorkerIo, waiters: &mut Vec<(RequestId, i64)>, processed: i64| -> io::Result<()> {
-        let mut remaining = Vec::new();
-        for (id, target) in waiters.drain(..) {
-            if target <= processed {
-                io_out.write_msg(&Message::response(id, json!({})))?;
-            } else {
-                remaining.push((id, target));
-            }
-        }
-        *waiters = remaining;
-        Ok(())
-    };
+    let file_map = FileMap::new(&init.text);
+    let version = init.version;
 
     // Resolve workspace setup (and rebuild stale dependencies when requested) inside the worker,
     // streaming progress diagnostics to the editor just like stock `FileWorker.lean:setupImports`.
@@ -491,10 +518,8 @@ pub fn run(_args: &[String]) -> i32 {
         serde_json::to_value(setup_notif).expect("serialize WorkerSetupParams"),
     ));
     let module_name = setup.module_name;
-
-    // Open incremental session (or enter fatal-header recovery mode if header/imports failed).
-    let mut session: Option<LspSession> = if let Some(err) = setup.startup_error {
-        let diag = fatal_header_diagnostic(&file_map, 0, err);
+    let failed = |io_out: &mut WorkerIo, pos: usize, err: String| {
+        let diag = fatal_header_diagnostic(&file_map, pos, err);
         let _ = io_out.emit_diagnostics(version, vec![diag], false);
         let _ = io_out.emit_progress(
             version,
@@ -504,52 +529,180 @@ pub fn run(_args: &[String]) -> i32 {
             }],
         );
         let _ = io_out.emit_module_refs_failure(version, &module_name);
-        processed_version = version;
-        None
-    } else {
-        let config = SessionConfig {
-            set_dir: setup.set_dir,
-            uri: init.uri.clone(),
-            file_path: setup.file_path,
-            module_name: module_name.clone(),
-            settings: setup.module_settings,
-            natives: setup.natives.iter().map(|(k, v)| (k.clone(), PathBuf::from(v))).collect(),
-            precompiled: setup.precompiled,
-            silent_diagnostic_support: init.silent_diagnostic_support,
-            init_params_json: init.init_params_json.clone(),
-            has_widgets: init.has_widgets,
+    };
+    let serve_failed = |mut io_out: WorkerIo, rx: mpsc::Receiver<WorkerEvent>, pos: usize, err: String| {
+        failed(&mut io_out, pos, err);
+        serve(Loop { io_out, file_map: FileMap::new(&init.text), version, processed_version: version, latest_version: latest_version.clone(),
+            exiting: exiting.clone(), rx, module_name: module_name.clone() }, None)
+    };
+    if let Some(err) = setup.startup_error {
+        return serve_failed(io_out, rx, 0, err);
+    }
+    let config = SessionConfig {
+        set_dir: setup.set_dir,
+        uri: init.uri.clone(),
+        file_path: setup.file_path,
+        module_name: module_name.clone(),
+        settings: setup.module_settings,
+        natives: setup.natives.iter().map(|(k, v)| (k.clone(), PathBuf::from(v))).collect(),
+        precompiled: setup.precompiled,
+        silent_diagnostic_support: init.silent_diagnostic_support,
+        init_params_json: init.init_params_json.clone(),
+        has_widgets: init.has_widgets,
+    };
+    let stream = LspSession::base_spec(&config, &init.text).and_then(|spec| {
+        super::template::connect(spec, &mut || {
+            emitted_setup_progress = true;
+            let _ = io_out.emit_setup_progress(version, &file_map, "Loading the workspace's dependencies...");
+        })
+        .map_err(|e| (0, e))
+    });
+    let stream = match stream {
+        Ok(stream) => stream,
+        Err((pos, err)) => return serve_failed(io_out, rx, pos, err),
+    };
+    // The template's first message: the worker it forked, or why it could not.
+    let mut from_worker = BufReader::new(stream.try_clone().expect("the worker's stream"));
+    match jsonrpc::read_message(&mut from_worker) {
+        Ok(Some(Message::Notification { method, .. })) if method == "$/leap/forked" => {}
+        Ok(Some(Message::Notification { method, params })) if method == "$/leap/templateFailed" => {
+            let err = params.get("message").and_then(Value::as_str).unwrap_or("the language server's template failed").to_owned();
+            return serve_failed(io_out, rx, 0, err);
+        }
+        _ => return serve_failed(io_out, rx, 0, "the language server's template ended".into()),
+    }
+    // Hand the session over: the events read so far go with it, and the reader forwards the ones after them.
+    {
+        let mut relayed = relay.lock().expect("relay lock");
+        let handoff = Handoff {
+            init,
+            config,
+            module_name,
+            latest_version: latest_version.load(Ordering::Acquire),
+            pending: rx.try_iter().collect(),
+            emitted_setup_progress,
         };
-        let opened = {
-            let mut on_progress = |line: &str| {
-                emitted_setup_progress = true;
-                let _ = io_out.emit_setup_progress(version, &file_map, line);
-            };
-            LspSession::open(config, &file_map, &mut on_progress)
-        };
-        match opened {
-            Ok(s) => {
-                // Clear any transient setup/build/snapshot progress diagnostics before elaboration
-                // starts (matching stock `FileWorker.lean:406`).
-                if emitted_setup_progress {
-                    let _ = io_out.emit_diagnostics(version, Vec::new(), false);
+        let mut to_worker = stream.try_clone().expect("the worker's stream");
+        let message = Message::notification("$/leap/handoff", serde_json::to_value(handoff).expect("serialize the handoff"));
+        if jsonrpc::write_message(&mut to_worker, &message).is_err() {
+            return 1;
+        }
+        *relayed = Some(to_worker);
+    }
+    crate::elab::return_freed_memory();
+    // Relay the worker's output until it ends.
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        match io::Read::read(&mut from_worker, &mut buf) {
+            Ok(0) | Err(_) => return 0,
+            Ok(n) => {
+                let mut out = protocol_out.lock().expect("stdout lock");
+                if io::Write::write_all(&mut *out, &buf[..n]).and_then(|()| io::Write::flush(&mut *out)).is_err() {
+                    return 0;
                 }
-                Some(s)
-            }
-            Err((pos, err)) => {
-                let diag = fatal_header_diagnostic(&file_map, pos, err);
-                let _ = io_out.emit_diagnostics(version, vec![diag], false);
-                let _ = io_out.emit_progress(
-                    version,
-                    vec![LeanFileProgressProcessingInfo {
-                        range: Range { start: Position { line: 0, character: 0 }, end: file_map.end_position() },
-                        kind: LeanFileProgressKind::FatalError as u8,
-                    }],
-                );
-                let _ = io_out.emit_module_refs_failure(version, &module_name);
-                processed_version = version;
-                None
             }
         }
+    }
+}
+
+/// The worker a template forked for a file over `base`, serving it on `stream` from its `lsp-worker`'s handoff.
+pub(crate) fn run_forked(base: crate::build::lsp_env::LspBase, stream: UnixStream) -> i32 {
+    let mut to_worker = stream.try_clone().expect("the worker's stream");
+    if jsonrpc::write_message(&mut to_worker, &Message::notification("$/leap/forked", Value::Null)).is_err() {
+        return 1;
+    }
+    let mut input = BufReader::new(stream.try_clone().expect("the worker's stream"));
+    let handoff: Handoff = match jsonrpc::read_message(&mut input) {
+        Ok(Some(Message::Notification { method, params })) if method == "$/leap/handoff" => match serde_json::from_value(params) {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("leap-lsp-worker: invalid handoff: {e}");
+                return 1;
+            }
+        },
+        _ => return 1,
+    };
+    let Handoff { init, config, module_name, latest_version, pending, emitted_setup_progress } = handoff;
+    let protocol_out: Out = Arc::new(Mutex::new(BufWriter::new(Box::new(stream) as Box<dyn io::Write + Send>)));
+    let latest_version = Arc::new(AtomicI64::new(latest_version));
+    let exiting = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = mpsc::channel::<WorkerEvent>();
+    for event in pending {
+        let _ = tx.send(event);
+    }
+    {
+        let (latest, exiting, out) = (latest_version.clone(), exiting.clone(), protocol_out.clone());
+        thread::spawn(move || read_events(Box::new(input), tx, latest, exiting, out, Arc::new(Mutex::new(None))));
+    }
+    let mut io_out = WorkerIo {
+        out: protocol_out,
+        uri: init.uri.clone(),
+        incremental_diagnostic_support: init.incremental_diagnostic_support,
+        sticky_diags: Vec::new(),
+        accumulated_diags: Vec::new(),
+    };
+    let file_map = FileMap::new(&init.text);
+    let version = init.version;
+    let mut processed_version: i64 = -1;
+    let session = match LspSession::enter(base, config, &file_map) {
+        Ok(s) => {
+            // Clear any transient setup/build/snapshot progress diagnostics before elaboration
+            // starts (matching stock `FileWorker.lean:406`).
+            if emitted_setup_progress {
+                let _ = io_out.emit_diagnostics(version, Vec::new(), false);
+            }
+            Some(s)
+        }
+        Err((pos, err)) => {
+            let diag = fatal_header_diagnostic(&file_map, pos, err);
+            let _ = io_out.emit_diagnostics(version, vec![diag], false);
+            let _ = io_out.emit_progress(
+                version,
+                vec![LeanFileProgressProcessingInfo {
+                    range: Range { start: Position { line: 0, character: 0 }, end: file_map.end_position() },
+                    kind: LeanFileProgressKind::FatalError as u8,
+                }],
+            );
+            let _ = io_out.emit_module_refs_failure(version, &module_name);
+            processed_version = version;
+            None
+        }
+    };
+    serve(Loop { io_out, file_map, version, processed_version, latest_version, exiting, rx, module_name }, session)
+}
+
+/// What a worker's loop runs over: its protocol output, the document, and the events its reader passes it.
+struct Loop {
+    io_out: WorkerIo,
+    file_map: FileMap,
+    version: i64,
+    processed_version: i64,
+    latest_version: Arc<AtomicI64>,
+    exiting: Arc<AtomicBool>,
+    rx: mpsc::Receiver<WorkerEvent>,
+    module_name: String,
+}
+
+/// The worker's loop over `session` (none for a file whose header failed): elaborate each new version, answer
+/// requests, until the file closes or its header changes.
+fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
+    let Loop { mut io_out, mut file_map, mut version, mut processed_version, latest_version, exiting, rx, module_name } = l;
+    let mut waiters: Vec<(RequestId, i64)> = Vec::new();
+    let mut pending_requests: Vec<(RequestId, String, String)> = Vec::new();
+    let mut deferred_events: Vec<WorkerEvent> = Vec::new();
+    let stats_enabled = std::env::var_os("LEAP_LSP_STATS").is_some();
+
+    let flush_waiters = |io_out: &WorkerIo, waiters: &mut Vec<(RequestId, i64)>, processed: i64| -> io::Result<()> {
+        let mut remaining = Vec::new();
+        for (id, target) in waiters.drain(..) {
+            if target <= processed {
+                io_out.write_msg(&Message::response(id, json!({})))?;
+            } else {
+                remaining.push((id, target));
+            }
+        }
+        *waiters = remaining;
+        Ok(())
     };
 
     crate::build::lsp_env::lsp_phase("worker: session open");
