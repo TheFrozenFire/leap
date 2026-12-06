@@ -148,7 +148,7 @@ theorem CoreStep.trans {a b c : parse.Input} (h₁ : CoreStep c b) (h₂ : CoreS
 
 /-- A pass that keeps the terms, environment, views, root flag and caches keeps the core. -/
 theorem CoreStep.of_frames {a b : parse.Input} (hi : InputInstallCoreEq b a) (hr : RootFp b a) : CoreStep b a := by
-  obtain ⟨ht, he, -, -, -, -, -, -, -, -, hv, -⟩ := hi
+  obtain ⟨ht, he, -, -, -, -, -, -, -, -, -, hv, -⟩ := hi
   exact ⟨fun _ _ hc => hc.congr he ht hv hr.1 hr.2⟩
 
 theorem check_dependencies_coreStep {self self' : parse.Input} {e : U32}
