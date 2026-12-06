@@ -1606,7 +1606,7 @@ impl Meta {
     /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's allocations, its new term nodes and
     /// the charges for its steps.
     pub fn heartbeats(&mut self) -> u64 {
-        let n = self.st.ex.made_len();
+        let n = self.st.ex.made_nodes();
         if n > self.hb.counted {
             lean_rt::obj::add_heartbeats((n - self.hb.counted) as u64);
             self.hb.nodes += (n - self.hb.counted) as u64;
@@ -1631,7 +1631,7 @@ impl Meta {
 
     /// Import work ends: the count returns to where it stood when it began.
     pub fn import_work_end(&mut self, mark: super::ImportMark) {
-        self.hb.counted = self.st.ex.made_len();
+        self.hb.counted = self.st.ex.made_nodes();
         self.hb.charged = 0;
         lean_rt::obj::set_heartbeats(mark.beats);
         crate::units::restore(mark.units);
@@ -1645,13 +1645,13 @@ impl Meta {
 
     pub fn enter_task_heartbeats(&mut self) -> super::Heartbeats {
         self.heartbeats();
-        std::mem::replace(&mut self.hb, super::Heartbeats { counted: self.st.ex.made_len(), ..Default::default() })
+        std::mem::replace(&mut self.hb, super::Heartbeats { counted: self.st.ex.made_nodes(), ..Default::default() })
     }
 
     pub fn leave_task_heartbeats(&mut self, mut saved: super::Heartbeats) {
         // The task's allocations belong to its counter, including the native terms it added and its steps.
         self.heartbeats();
-        saved.counted = self.st.ex.made_len();
+        saved.counted = self.st.ex.made_nodes();
         self.hb = saved;
     }
 

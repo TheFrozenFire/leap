@@ -2729,6 +2729,10 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
+            // The candidates are the visible theorems (`Meta::uncounted_match`).
+            for _ in &cands {
+                crate::units::unit(crate::units::Path::Discr);
+            }
             // Lean sorts stably by priority after the lookup. Import order changes the order within each leaf.
             cands.sort_by_key(|c| (std::cmp::Reverse(c.priority), c.extra, c.leaf, c.rank));
             for RewriteCandidate { set, index: i, extra: args, .. } in cands {

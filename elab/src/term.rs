@@ -125,6 +125,7 @@ impl Store {
                 }
             };
             let r = self.ex.intern_persisted(&self.lv, Node::of(n))?;
+            self.ex.note_persisted_by_declaration(r);
             memo.insert(x, r);
         }
         Some(if self.ex.is_lasting(e) { e } else { memo[&e] })

@@ -5946,6 +5946,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
 /// module's imports. Another one's constants are not in the module's environment: a binding of it would stand for the
 /// module's own constant of the same name, which then has no epoch of its own.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)], loads: impl Fn(Name) -> bool) {
+    // Conversions start empty in each module: Lean terms an earlier module of the process converted would otherwise
+    // reach the module's commands without the store work their first conversion counts (ideas/heartbeats.md, rule 6).
+    rt.host.hs.release_conversions();
     rt.host.exts.epochs.begin_module();
     // The overlays retain the previous module's environment and its callers'.
     rt.host.overlays = Default::default();
