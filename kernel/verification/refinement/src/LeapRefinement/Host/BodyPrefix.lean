@@ -86,7 +86,7 @@ theorem bindEvents_replies {A p} (owner : Activation p) (ls : List (Label A p)) 
     cases l with
     | mk activation obs =>
       cases obs <;> by_cases h : activation = owner <;>
-        simp_all [bindEvents, cursorFor, BindEvent.reply, List.filterMap_cons]
+        simp_all [bindEvents, cursorFor, directReply, BindEvent.reply, List.filterMap_cons]
 
 def CursorState.frame {F} : CursorState F → F
   | .running f | .waiting f _ => f
