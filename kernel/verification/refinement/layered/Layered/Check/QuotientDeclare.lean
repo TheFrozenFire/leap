@@ -193,13 +193,14 @@ theorem not_hasFree_of_matches {W : World} {en : nbe.Engine} (hw : WorldMatches 
 
 /-! ### Engines a checker starts -/
 
-/-- `Engine::new` (`nbe.rs:1406-1468`) without overlays keeps the term store, environment and
-context it is given, starts with no locals, and reads its known constants from the environment. -/
-theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+/-- Engine construction selects its frozen overlays and keeps native entries exactly on a matching verdict key. -/
+theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {nodes : Option (storage.Base expr_ast.Node)} {metas : Option (storage.Base scope_backend.Meta)}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
-    (h : nbe.Engine.new t none none ev ctx s params unsafe_ partial_ = ok en) :
+    (h : nbe.Engine.new t nodes metas ev ctx s params unsafe_ partial_ = ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = ok en.known ∧
-      en.nodes.val = [] ∧ en.«meta».val = [] ∧ en.locals.val = [] ∧ en.d = 0#u32 ∧
+      en.nodes.val = nodes.elim [] (fun b => b.values.val) ∧
+      en.«meta».val = metas.elim [] (fun b => b.values.val) ∧ en.locals.val = [] ∧ en.d = 0#u32 ∧
       en.s.verdict_known = en.known ∧
       (s.verdict_known = en.known → en.s.native = s.native) ∧
       (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) := by
@@ -210,7 +211,7 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
   obtain ⟨s1, hs1, hA⟩ := bind_eq_ok h
   obtain ⟨p, hs2, hB⟩ := bind_eq_ok hA
   rcases p with ⟨nodes1, meta1, env2, context1, s2, scope1⟩
-  have hfix : nodes1 = none ∧ meta1 = none ∧ env2 = ev ∧ context1 = ctx ∧ s2.native = s.native ∧ s2.verdict_known = s.verdict_known := by
+  have hfix : nodes1 = nodes ∧ meta1 = metas ∧ env2 = ev ∧ context1 = ctx ∧ s2.native = s.native ∧ s2.verdict_known = s.verdict_known := by
     cases s1 with
     | inl _ =>
       iterate 8 obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
@@ -245,10 +246,14 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
   subst hn1 hm1 he2 hc1
   obtain ⟨kn, hkn, hrest⟩ := bind_eq_ok hB
   obtain ⟨selected, hselected, hrest⟩ := bind_eq_ok hrest
-  simp only [lift, bind_ok, core.option.Option.map_or] at hrest
+  simp only [lift, bind_ok] at hrest
+  obtain ⟨ns, hn, hrest⟩ := bind_eq_ok hrest
+  obtain ⟨ms, hm, hrest⟩ := bind_eq_ok hrest
   iterate 3 obtain ⟨_, _, hrest⟩ := bind_eq_ok hrest
   cases Result.ok_injective hrest
-  refine ⟨rfl, rfl, rfl, hkn, by simp [Std.Array.empty], by simp [Std.Array.empty], rfl, rfl, ?_⟩
+  refine ⟨rfl, rfl, rfl, hkn, ?_, ?_, rfl, rfl, ?_⟩
+  · cases nodes1 <;> simpa [core.option.Option.map_or, storage.Base.contiguous, alloc.vec.Vec.deref, nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode.call_once, Std.Array.empty] using congrArg Slice.val (Result.ok_injective hn).symm
+  · cases meta1 <;> simpa [core.option.Option.map_or, storage.Base.contiguous, alloc.vec.Vec.deref, nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta.call_once, Std.Array.empty] using congrArg Slice.val (Result.ok_injective hm).symm
   change selected.verdict_known = kn ∧ (s.verdict_known = kn → selected.native = s.native) ∧
     (s.verdict_known ≠ kn → selected.native.contents.entries = [])
   rw [keep_verdicts_for_spec] at hselected
@@ -262,6 +267,17 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
     have clear := KernelModel.map_clear_spec s2.native
     rw [hv, WP.spec_ok] at clear
     exact ⟨rfl, fun eq => (same (hkey.trans eq)).elim, fun _ => clear⟩
+
+/-- `Engine::new` (`nbe.rs:1406-1468`) without overlays keeps the term store, environment and
+context it is given, starts with no locals, and reads its known constants from the environment. -/
+theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
+    (h : nbe.Engine.new t none none ev ctx s params unsafe_ partial_ = ok en) :
+    en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = ok en.known ∧
+      en.nodes.val = [] ∧ en.«meta».val = [] ∧ en.locals.val = [] ∧ en.d = 0#u32 ∧
+      en.s.verdict_known = en.known ∧
+      (s.verdict_known = en.known → en.s.native = s.native) ∧
+      (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) := engine_new_overlay_fields h
 
 private theorem bsa_ok {T : Type} (cmp : T → T → Result Ordering) (hc : ∀ a b, ∃ o, cmp a b = ok o)
     (xs : List T) (target : T) :

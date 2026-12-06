@@ -1,4 +1,5 @@
 import Layered.Check.FlushFrames
+import Layered.Check.PooledNameRows
 
 /-! # The owner's state across worker dispatch and settlement -/
 
@@ -41,6 +42,41 @@ theorem FlushOwnerFrame.trans {a b c rows}
     fun k => (j.levels k).trans (h.levels k), j.decls.trans h.decls, j.nameMap.trans h.nameMap,
     j.nameIntern.trans h.nameIntern, j.cache.trans h.cache, fun k => (j.names k).trans (h.names k),
     fun k => (j.keys k).trans (h.keys k), j.tables, j.envOK⟩
+
+/-- A store left in the pool during flush has only the captured reader after drainage.
+Its actual verdicts retain their key while the owner freezes and retires its arenas. -/
+theorem FlushOwnerFrame.pool_entry {a b : parse.Input} {rows s} (frame : FlushOwnerFrame a b rows)
+    (reset : b.context_reset = a.context_reset) (jobs : b.jobs.val = []) (batch : b.pending_batch = none)
+    (entry : StorePoolEntryOK a rows s) : StorePoolEntryOK b rows s := by
+  have holder := entry.holder.grow (arenaExtends_of_cells frame.nodes) (arenaExtends_of_cells frame.levels)
+    (IndexExtends.of_extends (arenaExtends_of_cells frame.keys)) (IndexExtends.of_extends (arenaExtends_of_cells frame.names))
+    (show RowsKept a.env b.env from fun _ d hd => ⟨d, by rw [frame.decls]; exact hd, RowKept.refl d⟩)
+  rcases entry with ⟨gen, _, vals⟩ | ⟨tag, gen, dead, bound, _, named, readers⟩
+  · exact .inl ⟨gen, holder, vals⟩
+  refine .inr ⟨tag, gen, dead, frame.generations ▸ bound, holder, ?_, ?_⟩
+  · intro n hit
+    obtain ⟨d, row⟩ := holder.has_decl hit
+    exact frame.envOK.rowsNamed n d (Result.ok_injective ((frame.envOK.table.map n).symm.trans row))
+  · intro reader ctx reads same
+    cases reads with
+    | queued member => rw [jobs] at member; cases member
+    | batch installed _ => rw [batch] at installed; cases installed
+    | captured live =>
+      obtain ⟨tagEq, jr, G, rowEq, known, env, inv, empty⟩ := readers _ _ (.captured (reset ▸ live))
+        (same.trans (congrArg synthetic.Context.generation frame.context))
+      have rowsEq := rowEq rfl
+      subst jr
+      have dead' : a.context.live = false := tagEq ▸ dead
+      have env' : EnvOK b.t b.env a.context rows := frame.context ▸ frame.envOK
+      have sameWorld := staticWorld_congr_env_cells (kn := a.context.known) dead' env env'
+        frame.nodes frame.levels frame.names frame.keys
+      rw [frame.context]
+      refine ⟨tagEq, rows, G, fun _ => rfl, ?_, env', ?_, empty⟩
+      · intro slot text member
+        rw [resolve_dead a.env b.env a.context text dead']
+        exact known slot text member
+      · rw [sameWorld]
+        exact storeInv_of_rows_extend inv env env' (fun _ _ h => h)
 
 private theorem finish_owner_frame
     (hMapErrOk : ∀ r t t',
