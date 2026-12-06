@@ -71,6 +71,29 @@ theorem _root_.Layered.Check.PackageCapture.module_scope {entry : parse.Input}
       unfold parse.views.Input.visible_constant
       rw [viewAt]] using scope
 
+/-- The selected checker reports the spelling at its own capture. A
+preceding frame may preserve the view and table while opening new term cells. -/
+theorem _root_.Layered.Check.PackageCapture.checker_spelling {entry source : parse.Input}
+    (capture : PackageCapture entry) {rows : U32 → Option env.Decl} (table : EnvRows source.env rows)
+    (cache : CachedContextOK entry) (nameMap : source.env.name_map.flat = none)
+    (route : SpellingRouteTotal source) (envFrame : entry.env = source.env)
+    (viewFrame : entry.views = source.views) {ck : check.Checker}
+    (envAt : ck.en.env = capture.taken.env) (ctxAt : ck.en.context = capture.ctx) :
+    ∀ text, SpellingText text → ∀ key,
+      synthetic.resolve ck.en.env ck.en.context text = Result.ok (some key) ↔
+        ViewSpellingAt source rows text key := by
+  have scope := capture.module_scope (envFrame.symm ▸ table) cache (envFrame.symm ▸ nameMap)
+    (route.of_frame viewFrame (fun _ _ => by rw [envFrame]))
+  intro text spelling key
+  rw [envAt, ctxAt, scope text spelling key]
+  have envSame := capture.fields.2.1.trans envFrame
+  have viewsSame := capture.module_view.2.trans viewFrame
+  have visible : parse.views.Input.visible_constant capture.taken key =
+      parse.views.Input.visible_constant source key := by
+    unfold parse.views.Input.visible_constant
+    rw [viewsSame]
+  simp only [ViewSpellingAt, envSame, viewsSame, visible]
+
 /-- Discovery opens the former's parameters in the checker at the
 actual package capture. The returned state keeps that capture's environment
 and view, with the terms and store from parameter opening. -/
@@ -122,6 +145,31 @@ theorem nested_new_capture {entry output : parse.Input} {inds : Slice inductive.
     · simpa only [← paramsAt] using parameterLevels
     · change check.Checker.with_safety taken.t taken.env ctx selected former.d.params former.d.unsafe_ = _
       simpa only [take_terms taking, ← recopy, ← paramsAt] using checker
+
+/-- Discovery's parameter opening reads fixed spellings in the checker
+selected by the actual nested constructor, at its own package capture. -/
+theorem nested_new_spelling {entry output : parse.Input}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nested : inductive.Nested}
+    (call : inductive.Nested.new entry inds ctors = Result.ok (.Ok nested, output))
+    {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows)
+    (cache : CachedContextOK entry) (nameMap : entry.env.name_map.flat = none)
+    (route : SpellingRouteTotal entry) :
+    ∃ (former : inductive.Ind) (terms : term.Terms)
+      (capture : PackageCapture { entry with t := terms }) (start opened : check.Checker),
+      Slice.index_usize inds 0#usize = Result.ok former ∧
+      term.Terms.param_levels entry.t (alloc.vec.Vec.deref former.d.params) = Result.ok (nested.levels, terms) ∧
+      check.Checker.with_safety capture.taken.t capture.taken.env capture.ctx capture.selected former.d.params
+        former.d.unsafe_ = Result.ok start ∧
+      inductive.param_locals start former.d.ty former.params = Result.ok (.Ok nested.params, opened) ∧
+      output = { capture.taken with t := opened.en.t, checks := opened.en.s } ∧
+      ∀ text, SpellingText text → ∀ key,
+        synthetic.resolve start.en.env start.en.context text = Result.ok (some key) ↔
+          ViewSpellingAt entry rows text key := by
+  obtain ⟨former, terms, capture, start, opened, first, levels, started, params, _, _, _, _, after, _, _⟩ :=
+    nested_new_capture call
+  obtain ⟨_, envAt, ctxAt, _⟩ := checker_with_safety_fields started
+  exact ⟨former, terms, capture, start, opened, first, levels, started, params, after,
+    capture.checker_spelling table cache nameMap route rfl rfl envAt ctxAt⟩
 
 /-- Discovery returns the same spelling route with the opened parameters. -/
 theorem nested_new_keeps_route {entry output : parse.Input} {inds : Slice inductive.Ind}
@@ -226,18 +274,9 @@ theorem generate_inner_former_scope {input output : parse.Input}
     started, checked, _⟩ := generate_inner_calls run
   subst params
   obtain ⟨termAt, envAt, ctxAt, _⟩ := checker_with_safety_fields started
-  have scope := capture.module_scope table cache nameMap route
-  refine ⟨terms, former, levels, capture, ck, endCheck, formerParams, first, levelsAt, started, checked,
-    capture.module_view.1, termAt.trans capture.fields.1, ?_⟩
-  intro text spelling key
-  rw [envAt, ctxAt, scope text spelling key]
-  have envSame := capture.fields.2.1
-  have viewsSame := capture.module_view.2
-  have route : parse.views.Input.visible_constant capture.taken key =
-      parse.views.Input.visible_constant input key := by
-    unfold parse.views.Input.visible_constant
-    rw [viewsSame]
-  simp only [ViewSpellingAt, envSame, viewsSame, route]
+  exact ⟨terms, former, levels, capture, ck, endCheck, formerParams, first, levelsAt, started, checked,
+    capture.module_view.1, termAt.trans capture.fields.1,
+    capture.checker_spelling table cache nameMap route rfl rfl envAt ctxAt⟩
 
 /-- At each row, the rule checker takes its own package before reading the
 recursor. Its result supplies the next row's input. -/
@@ -348,6 +387,32 @@ theorem ComputationRuleCalls.capture_at
   have envAt := (checker_with_safety_fields started).2.1.trans (capture.fields.2.1.trans scope.1)
   exact ⟨before, after, capture, opened, checked, prior, call, following, started, checkRules, final.symm,
     envAt, capture.module_view.2.trans scope.2.1⟩
+
+/-- Each accepted rule package reads fixed spellings in its captured
+context, with the physical table and route framed by the earlier rule calls. -/
+theorem ComputationRuleCalls.spelling_at
+    {rows : List env.Decl} {input output : parse.Input} (calls : ComputationRuleCalls rows input output)
+    {row : env.Decl} {index : Nat} (selected : rows[index]? = some row)
+    {table : U32 → Option env.Decl} (physical : EnvRows input.env table)
+    (cache : CachedContextOK input) (nameMap : input.env.name_map.flat = none)
+    (route : SpellingRouteTotal input) :
+    ∃ before after, ∃ capture : PackageCapture before, ∃ opened checked : check.Checker,
+      ComputationRuleCalls (rows.take index) input before ∧
+      inductive.check_recursor_rules before row = Result.ok (.Ok (), after) ∧
+      ComputationRuleCalls (rows.drop (index + 1)) after output ∧
+      check.Checker.with_safety capture.taken.t capture.taken.env capture.ctx capture.selected
+        row.params row.unsafe_ = Result.ok opened ∧
+      inductive.recursor_rules_preserve_types opened row = Result.ok (.Ok (), checked) ∧
+      after = { capture.taken with t := checked.en.t, checks := checked.en.s } ∧
+      ∀ text, SpellingText text → ∀ key,
+        synthetic.resolve opened.en.env opened.en.context text = Result.ok (some key) ↔
+          ViewSpellingAt input table text key := by
+  obtain ⟨before, after, capture, opened, checked, prior, call, following, started, rules, returned, _, _⟩ :=
+    calls.capture_at selected
+  obtain ⟨environment, views, cached⟩ := prior.keeps_scope
+  obtain ⟨_, envAt, ctxAt, _⟩ := checker_with_safety_fields started
+  exact ⟨before, after, capture, opened, checked, prior, call, following, started, rules, returned,
+    capture.checker_spelling physical (cached cache) nameMap route environment views envAt ctxAt⟩
 
 /-- The order and checker states of the rule checks for one recursor. -/
 inductive RecursorRuleCalls (application : inductive.RecursorApp) :
