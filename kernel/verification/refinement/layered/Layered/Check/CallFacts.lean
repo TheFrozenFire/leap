@@ -203,6 +203,14 @@ def M1InputFacts (inp : parse.Input) : Prop :=
   CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2
 
+private theorem map_default_flat {K V : Type} {m : storage.Map K V}
+    (h : storage.Map.Insts.CoreDefaultDefault.default K V = Result.ok m) : m.flat = none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
 /-- `Environment::new` builds its name map unpacked. -/
 theorem env_new_nameMapFlat {ev : env.Environment} (he : env.Environment.new = Result.ok ev) :
     ev.name_map.flat = none := by
@@ -218,12 +226,7 @@ theorem env_new_nameMapFlat {ev : env.Environment} (he : env.Environment.new = R
   iterate 5 obtain ⟨_, _, he0⟩ := bind_eq_ok he0
   cases Result.ok_injective he0
   unfold alloc.sync.Arc.default at hmNmDef
-  have hflDef : mNmDef.flat = none := by
-    unfold storage.Map.Insts.CoreDefaultDefault.default at hmNmDef
-    obtain ⟨_, _, hmNmDef⟩ := bind_eq_ok hmNmDef
-    obtain ⟨_, _, hmNmDef⟩ := bind_eq_ok hmNmDef
-    cases Result.ok_injective hmNmDef
-    rfl
+  have hflDef : mNmDef.flat = none := map_default_flat hmNmDef
   unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at hmut
   obtain ⟨⟨_, _⟩, _, hmut⟩ := bind_eq_ok hmut
   simp only [bind_ok] at hmut
@@ -263,7 +266,7 @@ theorem input_new_facts {threads : core.num.nonzero.NonZero Usize core.num.niche
     input_new_entry_sound (K := fun _ => False) hnew hkn
   have hnone : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → False := fun m d hd => by
     rw [hECtx.table.map m] at hd
-    cases hd
+    cases Result.ok_injective hd
   refine ⟨⟨by rw [hctx]; exact knownResolutions_of_context_new hc, hlive, by rw [hgen0, hcgen0],
     fun h => by rw [hreset] at h; cases h⟩, ?_, by rw [hev]; exact env_new_nameMapFlat he, ?_⟩
   · exact ⟨fun m d hd _ => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim,
@@ -271,5 +274,168 @@ theorem input_new_facts {threads : core.num.nonzero.NonZero Usize core.num.niche
   · intro _ _ m hm
     rw [hbase] at hm
     cases hm
+
+/-! ### The base verdicts
+
+Only `Input::new` and `thaw` write `base_verdicts`, so every call below returns them unchanged. -/
+
+theorem finish_package_base {inp : parse.Input} {r} {p : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input}
+    (h : parse.Input.finish_package inp r = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.finish_package at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
+theorem release_batch_base {inp out : parse.Input} {b : parse.PendingBatch}
+    (h : parse.Input.release_batch inp b = Result.ok out) : out.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.release_batch at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
+theorem pooled_store_base {inp : parse.Input} {p : nbe.Store × parse.Input}
+    (h : parse.Input.pooled_store inp = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.pooled_store at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+
+private theorem join_abandoned_loop_base :
+    ∀ iter (inp out : parse.Input), parse.Input.join_abandoned_loop iter inp = Result.ok out →
+      out.base_verdicts = inp.base_verdicts := by
+  partial_induct parse.Input.join_abandoned_loop
+  intro loop ih iter inp out h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (have := ih _ _ _ h; clear_steps; simp_all only [])
+
+theorem join_abandoned_base {inp out : parse.Input} {ds : alloc.vec.Vec parse.Dispatched}
+    (h : parse.Input.join_abandoned inp ds = Result.ok out) : out.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.join_abandoned at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact join_abandoned_loop_base iter inp out h
+
+private theorem dispatch_loop_base {W T1 : Type} {i1 i2} :
+    ∀ iter (inp : parse.Input) (work : T1) dispatched p,
+      @parse.Input.dispatch_loop W T1 i1 i2 iter inp work dispatched = Result.ok p →
+      p.2.base_verdicts = inp.base_verdicts := by
+  partial_induct parse.Input.dispatch_loop
+  intro loop ih iter inp work dispatched p h
+  unwind h using [pooled_store_base, join_abandoned_base]
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (have := ih _ _ _ _ _ h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem dispatch_base {W T1 : Type} {i1 i2} {inp : parse.Input} {workers : Usize} {work : T1} {p}
+    (h : @parse.Input.dispatch W T1 i1 i2 inp workers work = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.dispatch at h
+  exact dispatch_loop_base _ _ _ _ _ h
+
+theorem submit_jobs_base {inp : parse.Input} {budget : Usize} {p}
+    (h : parse.Input.submit_jobs inp budget = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.submit_jobs at h
+  unwind h using [dispatch_base, release_batch_base]
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem recheck_base {inp : parse.Input} {batch : parse.PendingBatch} {seen : Slice Bool} {before : Usize} {p}
+    (h : parse.Input.recheck inp batch seen before = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.recheck at h
+  unwind h using [pooled_store_base]
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem settle_batch_base {inp : parse.Input} {p}
+    (h : parse.Input.settle_batch inp = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.settle_batch at h
+  unwind h using [recheck_base, release_batch_base]
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem finish_base {inp : parse.Input} {p}
+    (h : parse.Input.finish inp = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.finish at h
+  unwind h using [settle_batch_base]
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+theorem submit_base {inp : parse.Input} {budget : Usize} {p}
+    (h : parse.Input.submit inp budget = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  unfold parse.Input.submit at h
+  unwind h using [finish_base, submit_jobs_base]
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+
+/-- A property kept by `finish`, `submit_jobs` and setting the failure flag is kept by `submit`. -/
+theorem input_submit_preserves (P : parse.Input → Prop)
+    (finish : ∀ {a b verdict}, P a → parse.Input.finish a = Result.ok (verdict, b) → P b)
+    (jobs : ∀ {a b budget verdict}, P a → parse.Input.submit_jobs a budget = Result.ok (verdict, b) → P b)
+    (poison : ∀ {a}, P a → ∀ value, P { a with transaction_failed := value })
+    {a out : parse.Input} {budget : Usize} {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hc : P a) (h : parse.Input.submit a budget = Result.ok (verdict, out)) : P out := by
+  unfold parse.Input.submit at h
+  obtain ⟨⟨r0, self1⟩, hfin, h⟩ := bind_eq_ok h
+  have h1 := finish hc hfin
+  cases r0 with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact h1
+  | Ok _ =>
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    split at h
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact h1
+    · simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at h
+      obtain ⟨⟨r1, self2⟩, hsj, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact poison (jobs (poison h1 true) hsj) self1.transaction_failed
+
+theorem input_flush_preserves (P : parse.Input → Prop)
+    (finish : ∀ {a b verdict}, P a → parse.Input.finish a = Result.ok (verdict, b) → P b)
+    (submit : ∀ {a b budget verdict}, P a → parse.Input.submit a budget = Result.ok (verdict, b) → P b)
+    (poison : ∀ {a}, P a → ∀ value, P { a with transaction_failed := value })
+    {a out : parse.Input} {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hc : P a) (h : parse.Input.flush a = Result.ok (verdict, out)) : P out := by
+  unfold parse.Input.flush at h
+  obtain ⟨rdy, _, h⟩ := bind_eq_ok h
+  cases rdy with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact hc
+  | Ok _ =>
+    obtain ⟨sb, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r1, self1⟩, hsub, h⟩ := bind_eq_ok h
+    have h1 := submit hc hsub
+    obtain ⟨⟨r2, c⟩, hthen, h⟩ := bind_eq_ok h
+    have h2 : P c := by
+      unfold core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure at hthen
+      obtain ⟨⟨r3, b, back⟩, hm, hthen⟩ := bind_eq_ok hthen
+      have hback : back = c := by
+        cases b <;> exact (Prod.mk.inj (Result.ok_injective hthen)).2
+      subst hback
+      split at hm
+      · obtain ⟨⟨r4, c4⟩, hcall, hm⟩ := bind_eq_ok hm
+        cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
+        unfold parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hcall
+        obtain ⟨⟨r5, i5⟩, hfin, hcall⟩ := bind_eq_ok hcall
+        cases (Prod.mk.inj (Result.ok_injective hcall)).2
+        exact finish h1 hfin
+      · cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
+        exact h1
+    obtain ⟨result, _, h⟩ := bind_eq_ok h
+    unfold parse.transaction.Input.transaction_result at h
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    split at h
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact poison h2 true
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact h2
+
+theorem flush_base {inp : parse.Input} {p}
+    (h : parse.Input.flush inp = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  obtain ⟨verdict, out⟩ := p
+  exact input_flush_preserves (fun x => x.base_verdicts = inp.base_verdicts)
+    (fun ha hf => (finish_base hf).trans ha) (fun ha hs => (submit_base hs).trans ha) (fun ha _ => ha) rfl h
 
 end Layered.Check
