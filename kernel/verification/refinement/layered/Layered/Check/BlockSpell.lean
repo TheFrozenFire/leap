@@ -110,4 +110,37 @@ theorem check_block_spelled {input recorded input1' input3 inp2 out4 input5 out 
   have T6 := validate_all_trackP hP hval T5
   exact Spelled.of_spellings hnm (fun text hs => (T6.names text hs).trans (by rw [he2])) keys rows sp3
 
+/-- The digit loop of `Environment::recursor_family` run at the environment `e'`. -/
+def recursorFamilyLoopAt (e' : env.Environment) (n family : U32) (part : alloc.sync.Arc Str) (bytes : Slice U8)
+    (i i1 i2 i3 i4 : U8) (s : Str) (val bi : Usize) : Result (_root_.Sum (Option U32) Usize) :=
+  env.Environment.recursor_family_loop e' n family part bytes val bi i i1 i2 i3 i4 s
+
+/-- The digit loop of `Environment::recursor_family` (`env.rs:582-599`) does not read the environment it carries. -/
+theorem recursor_family_loop_env (e : env.Environment) (n family : U32) (part : alloc.sync.Arc Str)
+    (bytes : Slice U8) (i i1 i2 i3 i4 : U8) (s : Str) :
+    ∀ (val bi : Usize) r,
+      env.Environment.recursor_family_loop e n family part bytes val bi i i1 i2 i3 i4 s = Result.ok r →
+      ∀ e', recursorFamilyLoopAt e' n family part bytes i i1 i2 i3 i4 s val bi = Result.ok r := by
+  partial_induct env.Environment.recursor_family_loop
+  intro loop ih val bi r h e'
+  unfold recursorFamilyLoopAt
+  rw [env.Environment.recursor_family_loop]
+  by_cases hb : bi < Slice.len bytes
+  · simp only [hb, ↓reduceIte] at h ⊢
+    obtain ⟨b, hbx, h⟩ := bind_eq_ok h
+    rw [hbx, bind_ok]
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    rw [hb1, bind_ok]
+    cases b1 with
+    | false => simpa using h
+    | true =>
+      simp only [↓reduceIte, lift, bind_ok] at h ⊢
+      split at h
+      · split at h
+        · exact ih _ _ _ h e'
+        · exact h
+      · exact h
+  · simp only [hb, ↓reduceIte] at h ⊢
+    exact h
+
 end Layered.Check
