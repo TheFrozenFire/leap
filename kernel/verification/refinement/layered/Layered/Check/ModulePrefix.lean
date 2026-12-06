@@ -430,7 +430,7 @@ theorem ModuleInputAt.spelling_fields_at_entry {before after : parse.Input} {eve
           (UScalar.cast .Usize cur) = Result.ok words := by
   obtain ⟨prior, table⟩ := entry.ready.rows
   obtain ⟨_, _, _, _, _, _, registered, owner, ⟨registration⟩, _, closures, current, _, _, owners,
-    _, _, _, _, names, localMap⟩ := enter_module_mask_frame arc table (entry.idle (enter_inactive call)).1 call
+    _, _, _, _, names, localMap, _⟩ := enter_module_mask_frame arc table (entry.idle (enter_inactive call)).1 call
   refine ⟨localMap, congrArg (fun fields => fields.2.1) names, owners, ?_⟩
   intro cur active
   have same := Option.some.inj (active.symm.trans current)
@@ -731,6 +731,37 @@ theorem ModuleInputAt.commit_checkpoint {before after : parse.Input} {event : Na
       (fun key row => (env_get_rows rows key row).trans (env_get_rows table key row).symm)
       (terms.symm ▸ nodes) (terms.symm ▸ levels) (Nat.le_succ _)
 
+/-- The actual join used by rollback preserves the live prefix and its
+environment journal on either verdict. -/
+theorem ModuleInputAt.finish {before after : parse.Input} {event : Nat}
+    {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {snapshots : List env.Environment}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (journal : EnvJournaled before.env snapshots)
+    (call : parse.Input.finish before = Result.ok (verdict, after)) :
+    ModuleInputAt after event ∧ EnvJournaled after.env snapshots ∧
+      after.views = before.views ∧ after.transaction = before.transaction ∧
+      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      ArenaExtends before.t.u.levels after.t.u.levels ∧ ArenaExtends before.t.scope.meta after.t.scope.meta := by
+  obtain ⟨ready, views, rows, nodes, levels, metas⟩ := entry.ready.finish arc okFrame errFrame call
+  obtain ⟨mid, _, frame, _, _, envAt, _⟩ :=
+    finish_pre arc entry.ready.store entry.ready.levels entry.ready.inst entry.ready.names.tables.flush call
+  obtain ⟨declsAt, namesAt, internAt, transaction⟩ := finish_keeps_journal_maps call
+  have displays := frame.env.2.2.2.2.2.2.1
+  have keys := frame.env.2.2.2.2.2.2.2
+  have afterJournal : EnvJournaled after.env snapshots := by
+    obtain ⟨decls, declBase, names, nameBase, intern, internBase, sizes⟩ := journal
+    unfold EnvJournaled
+    rw [declsAt, namesAt, internAt]
+    exact ⟨decls, declBase, names, nameBase, intern, internBase,
+      pairwise_snoc_replace sizes (envAt.symm ▸ displays) (envAt.symm ▸ keys)⟩
+  exact ⟨entry.keep_rows ready (congrArg (fun v => (moduleViewFields v, decodeOwnerFields v)) views)
+    rows nodes levels (Nat.le_refl _), afterJournal, views, transaction, nodes, levels, metas⟩
+
 /-- An owned rollback restores the prefix at the mark recorded in the
 environment, owner and module journals. -/
 theorem ModuleInputAt.restore_checkpoint {before joined saved after : parse.Input}
@@ -764,19 +795,22 @@ theorem ModuleInputAt.restore_checkpoint {before joined saved after : parse.Inpu
     (mask : saved.views.current.isSome → joined.views.partial_definitions.val = saved.views.partial_definitions.val)
     (nativeModules : joined.views.native_modules = saved.views.native_modules)
     (nativeIndices : joined.views.native_indices = saved.views.native_indices)
-    (elapsed : oldEvent ≤ event) : ModuleInputAt after event := by
-  rcases checkpoint_rollback_frame call with ⟨_, impossible, _⟩ | ⟨_, output, frozen, _, finish, freeze, rewind, undo, views⟩
+    (elapsed : oldEvent ≤ event) :
+    ModuleInputAt after event ∧ EnvJournaled after.env envSnaps ∧
+      OwnerJournaled after.views.owners ownerSnaps ∧ Journaled after.views.modules moduleSnaps ∧
+      Journaled after.views.artifacts registrySnaps ∧ after.transaction = cp.parent := by
+  rcases checkpoint_rollback_frame call with ⟨_, impossible, _⟩ | ⟨_, output, frozen, _, finish, freeze, rewind, undo, views, parent⟩
   · cases impossible
   have actual := (Prod.mk.inj (Result.ok_injective (finish.symm.trans join))).2
   subst output
   obtain ⟨rows, table⟩ := entry.ready.rows
-  obtain ⟨restored, names, _, store, univs, inst, nodeCells, levelCells⟩ :=
+  obtain ⟨restored, names, envUndo, store, univs, inst, nodeCells, levelCells⟩ :=
     restored_checkpoint_physical arc atJoin entry.ready table envAt envJournal checkpoint nameExtent
       nodes metas levels freeze rewind undo
-  obtain ⟨_, ownerReads, active, rowIndex, _⟩ := rollback_owner_views views ownerJournal ownerBacking
-  obtain ⟨closureValues, identityValues, namesAt, indicesAt, modules⟩ :=
+  obtain ⟨ownerUndo, ownerReads, active, rowIndex, _⟩ := rollback_owner_views views ownerJournal ownerBacking
+  obtain ⟨closureValues, identityValues, namesAt, indicesAt, modules, moduleUndo⟩ :=
     rollback_module_directory views moduleJournal moduleBacking closures identities closureExtent entry.identityLength
-  obtain ⟨registry, maskAt, blocksAt⟩ := rollback_artifact_views views registryJournal registryBacking
+  obtain ⟨registry, maskAt, blocksAt, registryUndo⟩ := rollback_artifact_views views registryJournal registryBacking
   have restoredBlocks : after.views.installed_blocks.val = saved.views.installed_blocks.val := by
     obtain ⟨suffix, appended⟩ := blocks
     rw [blocksAt, blockExtent, ← appended, List.take_left]
@@ -789,10 +823,207 @@ theorem ModuleInputAt.restore_checkpoint {before joined saved after : parse.Inpu
     entry.ready.artifacts.reads_frame table restored registry restoredMask restoredBlocks, store, univs, inst⟩
   have ownerFrame : OwnerRegistryFrame saved.views after.views :=
     ⟨closureValues, identityValues, namesAt.trans nativeModules, indicesAt.trans nativeIndices, modules, ownerReads⟩
+  refine ⟨?_, envUndo, ownerUndo, moduleUndo, registryUndo, parent⟩
   exact entry.reads_frame ready ownerFrame registry restoredMask (active.trans markCurrent) restoredBlocks
     (rowIndex.trans markRow) (fun key row => (env_get_rows restored key row).trans (env_get_rows table key row).symm)
     (fun slot _ read => (congrFun nodeCells slot).trans read)
     (fun slot _ read => (congrFun levelCells slot).trans read) elapsed
+
+/-- The state before an owned rollback supplies the saved checkpoint.
+The generated call chooses the join result and all four returned journals. -/
+theorem ModuleInputAt.rollback_saved {before saved after : parse.Input}
+    {oldEvent event : Nat} {cp : parse.transaction.Checkpoint}
+    {envSnaps : List env.Environment} {envSaved : env.Environment}
+    {ownerSnaps : List OwnerSnapshot} {moduleSnaps : List (MapSnap U32 U32)}
+    {registrySnaps : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
+    (entry : ModuleInputAt before event) (savedAt : ModuleInputAt saved oldEvent) (arc : ArcGetMutLaw)
+    (okFrame : MapErrOkLaw)
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (call : parse.transaction.Input.rollback before cp = Result.ok (.Ok (), after))
+    (envJournal : EnvJournaled before.env (envSnaps ++ [envSaved])) (envAt : EnvAgrees saved.env envSaved)
+    (ownerJournal : OwnerJournaled before.views.owners (ownerSnaps ++ [ownerSnapshot saved.views.owners]))
+    (moduleJournal : Journaled before.views.modules (moduleSnaps ++ [mapSnap saved.views.modules]))
+    (registryJournal : Journaled before.views.artifacts (registrySnaps ++ [mapSnap saved.views.artifacts]))
+    (ownerBacking : before.views.owners.base = saved.views.owners.base)
+    (moduleBacking : before.views.modules.flat = saved.views.modules.flat)
+    (registryBacking : before.views.artifacts.flat = saved.views.artifacts.flat)
+    (checkpoint : term.Terms.checkpoint saved.t = Result.ok cp.terms)
+    (nameExtent : cp.names.val = arenaLen saved.env.names)
+    (closureExtent : cp.views.closures = saved.views.closures.len)
+    (blockExtent : cp.views.blocks.val = saved.views.installed_blocks.val.length)
+    (markCurrent : cp.views.current = saved.views.current)
+    (markRow : cp.views.next_row = saved.views.next_row)
+    (nodes : ArenaExtends saved.t.scope.nodes before.t.scope.nodes)
+    (metas : ArenaExtends saved.t.scope.meta before.t.scope.meta)
+    (levels : ArenaExtends saved.t.u.levels before.t.u.levels)
+    (closures : BaseExtends saved.views.closures before.views.closures)
+    (identities : BaseExtends saved.views.identities before.views.identities)
+    (blocks : saved.views.installed_blocks.val <+: before.views.installed_blocks.val)
+    (mask : saved.views.current.isSome → before.views.partial_definitions.val = saved.views.partial_definitions.val)
+    (nativeModules : before.views.native_modules = saved.views.native_modules)
+    (nativeIndices : before.views.native_indices = saved.views.native_indices)
+    (elapsed : oldEvent ≤ event) :
+    ModuleInputAt after event ∧ EnvJournaled after.env envSnaps ∧
+      OwnerJournaled after.views.owners ownerSnaps ∧ Journaled after.views.modules moduleSnaps ∧
+      Journaled after.views.artifacts registrySnaps ∧ after.transaction = cp.parent := by
+  rcases checkpoint_rollback_frame call with ⟨_, impossible, _⟩ | ⟨_, joined, _, _, finish, _⟩
+  · cases impossible
+  obtain ⟨atJoin, joinedJournal, views, _, joinedNodes, joinedLevels, joinedMetas⟩ :=
+    entry.finish arc okFrame errFrame envJournal finish
+  exact savedAt.restore_checkpoint atJoin.ready arc finish call joinedJournal envAt
+    (views.symm ▸ ownerJournal) (views.symm ▸ moduleJournal) (views.symm ▸ registryJournal)
+    (views.symm ▸ ownerBacking) (views.symm ▸ moduleBacking) (views.symm ▸ registryBacking)
+    checkpoint nameExtent closureExtent blockExtent markCurrent markRow
+    (arenaVals_prefix_of_extends savedAt.ready.store.terms.nodesWF atJoin.ready.store.terms.nodesWF
+      (nodes.trans joinedNodes))
+    (arenaVals_prefix_of_extends savedAt.ready.store.terms.metasWF atJoin.ready.store.terms.metasWF
+      (metas.trans joinedMetas))
+    (arenaVals_prefix_of_extends savedAt.ready.levels.mem atJoin.ready.levels.mem (levels.trans joinedLevels))
+    (views.symm ▸ closures) (views.symm ▸ identities) (views.symm ▸ blocks) (views.symm ▸ mask)
+    (views.symm ▸ nativeModules) (views.symm ▸ nativeIndices) elapsed
+
+/-- The state and extents saved by one actual checkpoint allocation. -/
+structure ModuleSavedCheckpoint where
+  id : TokenId
+  checkpoint : parse.transaction.Checkpoint
+  input : parse.Input
+  environment : env.Environment
+  reached : ModuleInputAt input id.1
+  agrees : EnvAgrees input.env environment
+  terms : term.Terms.checkpoint input.t = Result.ok checkpoint.terms
+  names : checkpoint.names.val = arenaLen input.env.names
+  closures : checkpoint.views.closures = input.views.closures.len
+  current : checkpoint.views.current = input.views.current
+  nextRow : checkpoint.views.next_row = input.views.next_row
+  blocks : checkpoint.views.blocks.val = input.views.installed_blocks.val.length
+
+/-- The runtime transaction follows the newest saved checkpoint, then its
+recorded parent links back to input creation. -/
+def ModuleSavedCheckpoint.owners : Option U64 → List ModuleSavedCheckpoint → Prop
+  | owner, [] => owner = none
+  | owner, saved :: older =>
+    owner = some saved.checkpoint.owner ∧ owners saved.checkpoint.parent older
+
+/-- The four runtime journals share the same saved stack. Its newest mark
+comes first, while each underlying journal stores the oldest mark first. -/
+structure ModuleJournalsAt (input : parse.Input) (stack : List ModuleSavedCheckpoint) : Prop where
+  environment : EnvJournaled input.env (stack.reverse.map (·.environment))
+  owners : OwnerJournaled input.views.owners (stack.reverse.map (fun mark => ownerSnapshot mark.input.views.owners))
+  modules : Journaled input.views.modules (stack.reverse.map (fun mark => mapSnap mark.input.views.modules))
+  artifacts : Journaled input.views.artifacts (stack.reverse.map (fun mark => mapSnap mark.input.views.artifacts))
+  transaction : ModuleSavedCheckpoint.owners input.transaction stack
+
+theorem ModuleJournalsAt.new_input {input : parse.Input} {threads : NonZeroUsize}
+    (call : parse.Input.new threads = Result.ok input) : ModuleJournalsAt input List.nil := by
+  obtain ⟨envAt, owners, modules, artifacts, transaction⟩ := input_new_journals call
+  exact ⟨envAt, owners, modules, artifacts, transaction⟩
+
+theorem ModuleJournalsAt.new_root {input : parse.Input} {threads : NonZeroUsize}
+    (call : parse.Input.new_root threads = Result.ok input) : ModuleJournalsAt input List.nil := by
+  obtain ⟨envAt, owners, modules, artifacts, transaction⟩ := input_new_root_journals call
+  exact ⟨envAt, owners, modules, artifacts, transaction⟩
+
+/-- Push the checkpoint actually returned by the allocation on all four
+journals and on the transaction's parent chain. -/
+theorem ModuleJournalsAt.checkpoint {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {id : TokenId} {cp : parse.transaction.Checkpoint}
+    (journals : ModuleJournalsAt before stack) (entry : ModuleInputAt before id.1)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after)) :
+    ∃ mark, mark.id = id ∧ mark.checkpoint = cp ∧ mark.input = after ∧ ModuleJournalsAt after (mark :: stack) := by
+  obtain ⟨saved, ready, envAt, agrees, owners, modules, artifacts, terms, names,
+    closures, current, nextRow, blocks, parent, transaction⟩ :=
+    entry.checkpoint_saved arc mapErr okSource journals.environment journals.owners journals.modules journals.artifacts call
+  let mark : ModuleSavedCheckpoint :=
+    ⟨id, cp, after, saved, ready, agrees, terms, names, closures, current, nextRow, blocks⟩
+  refine ⟨mark, rfl, rfl, rfl, ?_⟩
+  constructor
+  · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using envAt
+  · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using owners
+  · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using modules
+  · simpa only [mark, List.reverse_cons, List.map_append, List.map_singleton] using artifacts
+  · exact ⟨transaction, parent.symm ▸ journals.transaction⟩
+
+/-- Entering a view keeps the saved stack. Its module registration and
+mask write extend the live directories while journaling their old reads. -/
+theorem ModuleJournalsAt.enter_module {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {event : Nat} {module : U32} {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
+    (journals : ModuleJournalsAt before stack) (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
+    (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after)) :
+    ModuleJournalsAt after stack := by
+  obtain ⟨_, rows⟩ := entry.ready.rows
+  obtain ⟨_, _, _, _, artifactAt, _, _, _, ⟨registration⟩, moduleAt, _, _, _, _, ownerAt, _, _, _, _, _, _,
+    transaction, environment⟩ := enter_module_mask_frame arc rows (entry.idle (enter_inactive call)).1 call
+  have modules := (journaled_insert _ _ _ _ lawfulKey_u32 journals.modules registration.moduleIndexInsert).1
+  exact ⟨environment _ journals.environment, ownerAt.symm ▸ journals.owners, moduleAt.symm ▸ modules,
+    artifactAt.symm ▸ journals.artifacts, transaction.symm ▸ journals.transaction⟩
+
+/-- Root entry only marks the view established by the ordinary opening. -/
+theorem ModuleJournalsAt.enter_root {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {event : Nat} {module : U32} {text : Str} {imports : Slice U32} {axioms : Slice (U32 × U32)}
+    (journals : ModuleJournalsAt before stack) (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
+    (call : parse.views.Input.enter_root_view before module text imports axioms = Result.ok (.Ok (), after)) :
+    ModuleJournalsAt after stack := by
+  obtain ⟨opened, entered, rfl⟩ := enter_root_binds call
+  obtain ⟨environment, owners, modules, artifacts, transaction⟩ := journals.enter_module entry arc entered
+  exact ⟨environment, owners, modules, artifacts, transaction⟩
+
+/-- An accepted ordinary commit of the top saved checkpoint pops that mark
+from the parent chain and from all four journals. -/
+theorem ModuleJournalsAt.commit_checkpoint {before after : parse.Input}
+    {mark : ModuleSavedCheckpoint} {stack : List ModuleSavedCheckpoint} {event : Nat}
+    (journals : ModuleJournalsAt before (mark :: stack)) (entry : ModuleInputAt before event)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (keepView : mark.checkpoint.views.current.isSome ∨ before.views.current = none)
+    (call : parse.transaction.Input.commit_checkpoint before mark.checkpoint = Result.ok (.Ok (), after)) :
+    ModuleJournalsAt after stack := by
+  obtain ⟨environment, owners, modules, artifacts, transaction⟩ := journals
+  simp only [List.reverse_cons, List.map_append, List.map_singleton] at environment owners modules artifacts
+  obtain ⟨envAt, ownerAt, moduleAt, artifactAt, parent⟩ :=
+    ordinary_commit_saved_journals arc mapErr okSource entry.ready.store entry.ready.levels
+      entry.ready.inst entry.ready.names.tables.flush environment owners modules artifacts keepView call
+  exact ⟨envAt, ownerAt, moduleAt, artifactAt, parent.symm ▸ transaction.2⟩
+
+/-- The actual top checkpoint's saved input supplies the discharged
+allocation equalities on rollback. The returned stack is the older one. -/
+theorem ModuleJournalsAt.rollback_checkpoint {before after : parse.Input}
+    {mark : ModuleSavedCheckpoint} {stack : List ModuleSavedCheckpoint} {event : Nat}
+    (journals : ModuleJournalsAt before (mark :: stack)) (entry : ModuleInputAt before event)
+    (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    (call : parse.transaction.Input.rollback before mark.checkpoint = Result.ok (.Ok (), after))
+    (ownerBacking : before.views.owners.base = mark.input.views.owners.base)
+    (moduleBacking : before.views.modules.flat = mark.input.views.modules.flat)
+    (registryBacking : before.views.artifacts.flat = mark.input.views.artifacts.flat)
+    (nodes : ArenaExtends mark.input.t.scope.nodes before.t.scope.nodes)
+    (metas : ArenaExtends mark.input.t.scope.meta before.t.scope.meta)
+    (levels : ArenaExtends mark.input.t.u.levels before.t.u.levels)
+    (closures : BaseExtends mark.input.views.closures before.views.closures)
+    (identities : BaseExtends mark.input.views.identities before.views.identities)
+    (blocks : mark.input.views.installed_blocks.val <+: before.views.installed_blocks.val)
+    (mask : mark.input.views.current.isSome →
+      before.views.partial_definitions.val = mark.input.views.partial_definitions.val)
+    (nativeModules : before.views.native_modules = mark.input.views.native_modules)
+    (nativeIndices : before.views.native_indices = mark.input.views.native_indices)
+    (elapsed : mark.id.1 ≤ event) :
+    ModuleInputAt after event ∧ ModuleJournalsAt after stack := by
+  obtain ⟨environment, owners, modules, artifacts, transaction⟩ := journals
+  simp only [List.reverse_cons, List.map_append, List.map_singleton] at environment owners modules artifacts
+  obtain ⟨ready, envAt, ownerAt, moduleAt, artifactAt, parent⟩ :=
+    entry.rollback_saved mark.reached arc okFrame errFrame call environment mark.agrees owners modules artifacts
+      ownerBacking moduleBacking registryBacking mark.terms mark.names mark.closures mark.blocks mark.current
+      mark.nextRow nodes metas levels closures identities blocks mask nativeModules nativeIndices elapsed
+  exact ⟨ready, ⟨envAt, ownerAt, moduleAt, artifactAt, parent.symm ▸ transaction.2⟩⟩
 
 /-- Both opening checkpoints occur within the same host event, so earlier
 registry occurrences retain their event bound when the module becomes active. -/
@@ -807,6 +1038,27 @@ theorem ModuleInputAt.begin_module {before after : parse.Input} {event : Nat} {a
   have published := entry.checkpoint arc mapErr mapErrOk opening.publication
   have marked := published.checkpoint arc mapErr mapErrOk opening.moduleMark
   exact marked.enter_module arc opening.enter
+
+/-- The two checkpoints of a successful opening use one allocation event
+and distinct slots. Both saved inputs come from the extracted calls. -/
+theorem ModuleJournalsAt.begin_module {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {event : Nat} {arg : parse.artifact.Module} {pair : parse.artifact.ModuleCheckpoint}
+    (journals : ModuleJournalsAt before stack) (entry : ModuleInputAt before event)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (call : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Ok pair, after)) :
+    ∃ publication opening, publication.id = (event, 0) ∧ opening.id = (event, 1) ∧
+      publication.checkpoint = pair.publication ∧ opening.checkpoint = pair.module ∧
+      ModuleJournalsAt after (opening :: publication :: stack) := by
+  obtain ⟨_, _, _, ⟨opened⟩⟩ := begin_module_binds call
+  obtain ⟨publication, pubId, pubMark, _, promoted⟩ :=
+    journals.checkpoint (id := (event, 0)) entry arc mapErr okSource opened.publication
+  have promotedAt := entry.checkpoint arc mapErr okSource opened.publication
+  obtain ⟨opening, openId, openMark, _, marked⟩ :=
+    promoted.checkpoint (id := (event, 1)) promotedAt arc mapErr okSource opened.moduleMark
+  have markedAt := promotedAt.checkpoint arc mapErr okSource opened.moduleMark
+  exact ⟨publication, opening, pubId, openId, pubMark, openMark, marked.enter_module markedAt arc opened.enter⟩
 
 /-- Artifact opening installs the active route and preserves the name
 backing and owner reads across both actual checkpoint calls. -/
@@ -1297,6 +1549,30 @@ theorem ModuleInputsAt.checkpoint_return {b : BuildIdentity} {state pre post : E
   · exact False.elim returned
   · exact False.elim returned
   · exact entry.returned (reached.checkpoint_error arc okFrame errFrame call) (funext returned.2.1)
+
+/-- The allocated host token, new active mark and returned receiver are the
+three projections of the same successful ordinary checkpoint. -/
+theorem checkpoint_success_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {token : TokenId} {obs : EndHostObs}
+    (graph : sessionGraphAt b state event (.checkpoint id) (.Ok token) pre post obs) :
+    ∃ before after cp, pre.inputs id = some before ∧ post.inputs id = some after ∧
+      parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after) ∧
+      post.tokens token = some cp ∧ token = (event, 0) ∧
+      post.marks id = ⟨token, cp.owner⟩ :: pre.marks id := by
+  obtain ⟨before, after, verdict, selected, call, returned⟩ := graph.1.2.2
+  cases verdict with
+  | Err _ => exact False.elim returned
+  | Ok cp =>
+    obtain ⟨tokenAt, frame, _, tokens, _⟩ := returned
+    have afterAt : post.inputs id = some after := by
+      simpa only [EndHostState.session, ↓reduceIte, eq_self] using frame id
+    have cpAt : post.tokens token = some cp := by
+      simpa only [EndHostState.session, ↓reduceIte, eq_self] using tokens token
+    obtain ⟨marked, markedAt, stack⟩ := graph.2.1
+    have same := Option.some.inj (markedAt.symm.trans cpAt)
+    subst marked
+    exact ⟨before, after, cp, selected, afterAt, call, cpAt, tokenAt,
+      by rw [stack]; simp only [setHostEntry, ↓reduceIte, eq_self]⟩
 
 /-- The host selects the ordinary token and receiver used by the commit.
 The view condition is needed only on the accepted return. -/

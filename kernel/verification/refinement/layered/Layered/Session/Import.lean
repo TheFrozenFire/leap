@@ -2,6 +2,7 @@ import Layered.Session.TermBuilders
 import Layered.Nbe.Physical.InvBatchC1
 import Layered.Terms.AbstractRange
 import Layered.Check.GenerateInner
+import Layered.Check.TermsPrivExt
 
 /-!
 # The physical core across a diagnostic import
@@ -58,6 +59,7 @@ structure ImportTermsOK (terms : term.Terms) : Prop where
 structure ImporterOK (entry : term.Terms) (i : error.Importer) : Prop where
   terms : ImportTermsOK i.target
   nodesKept : ArenaExtends entry.scope.nodes i.target.scope.nodes
+  metasKept : ArenaExtends entry.scope.meta i.target.scope.meta
   levelsKept : ArenaExtends entry.u.levels i.target.u.levels
   mapKept : i.target.u.map.base.flat = entry.u.map.base.flat
   exprs : MemoBelow i.exprs (arenaLen i.target.scope.nodes)
@@ -96,7 +98,7 @@ theorem ImporterOK.levelStep (hArc : ArcGetMutLaw) {i : error.Importer} (hi : Im
   have terms : ImportTermsOK { i.target with u } := ⟨store, hlw', inst⟩
   have hlen : arenaLen i.target.u.levels ≤ arenaLen u.levels :=
     arenaLen_le_of_extends hi.terms.levels.mem hlw'.mem hx
-  refine ⟨⟨terms, hi.nodesKept, ArenaExtends.trans hi.levelsKept hx, (universes_level_flat hArc hu).trans hi.mapKept, hi.exprs,
+  refine ⟨⟨terms, hi.nodesKept, hi.metasKept, ArenaExtends.trans hi.levelsKept hx, (universes_level_flat hArc hu).trans hi.mapKept, hi.exprs,
     (hi.levels.mono hlen).insert (arenaCell_some_lt hlw'.mem hcell) hins⟩, rfl, le_refl _, hlen⟩
 
 /-- Building a node with live children into the target and memoizing it keeps the importer invariant. -/
@@ -120,7 +122,9 @@ theorem ImporterOK.nodeStep {i : error.Importer} (hi : ImporterOK entry i)
   have terms : ImportTermsOK t' := ⟨store, hu.symm ▸ hi.terms.levels, inst⟩
   have hlen : arenaLen i.target.scope.nodes ≤ arenaLen t'.scope.nodes :=
     arenaLen_le_of_extends hi.terms.store.terms.nodesWF store.terms.nodesWF hx
-  refine ⟨⟨terms, ArenaExtends.trans hi.nodesKept hx, by rw [hu]; exact hi.levelsKept, by rw [hu]; exact hi.mapKept,
+  have metaGrowth := terms_node_meta_ext hi.terms.store.terms.metasWF store.terms.metasWF hn
+  refine ⟨⟨terms, hi.nodesKept.trans hx, hi.metasKept.trans metaGrowth, by rw [hu]; exact hi.levelsKept,
+    by rw [hu]; exact hi.mapKept,
     (hi.exprs.mono hlen).insert (arenaCell_some_lt store.terms.nodesWF hold) hins,
     by rw [hu]; exact hi.levels⟩, rfl, hlen, by rw [hu]⟩
 
@@ -477,7 +481,7 @@ theorem signatures_import_ok (hArc : ArcGetMutLaw) :
 theorem import_diag_terms_ok (hArc : ArcGetMutLaw) {e e' : error_ast.Error error.Diagnostic} {t' : term.Terms}
     (hc : ImportTermsOK entry) (h : error.ErrorDiagnostic.import e entry = Result.ok (e', t')) :
     ImportTermsOK t' ∧ ArenaExtends entry.scope.nodes t'.scope.nodes ∧ ArenaExtends entry.u.levels t'.u.levels ∧
-      t'.u.map.base.flat = entry.u.map.base.flat := by
+      t'.u.map.base.flat = entry.u.map.base.flat ∧ ArenaExtends entry.scope.meta t'.scope.meta := by
   unfold error.ErrorDiagnostic.import at h
   obtain ⟨⟨d, back⟩, _, h⟩ := bind_eq_ok h
   replace h : (match d.storage with
@@ -497,7 +501,7 @@ theorem import_diag_terms_ok (hArc : ArcGetMutLaw) {e e' : error_ast.Error error
       Result.ok (e', t') := h
   split at h
   · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨hc, ArenaExtends.refl _, ArenaExtends.refl _, rfl⟩
+    exact ⟨hc, ArenaExtends.refl _, ArenaExtends.refl _, rfl, ArenaExtends.refl _⟩
   · rename_i st _
     obtain ⟨⟨t, _⟩, htk, h⟩ := bind_eq_ok h
     have htEq : t = entry := by
@@ -520,17 +524,17 @@ theorem import_diag_terms_ok (hArc : ArcGetMutLaw) {e e' : error_ast.Error error
     obtain ⟨⟨_, i⟩, hsig, h⟩ := bind_eq_ok h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have h0 : ImporterOK entry { source := st.terms, target := entry, exprs := hm, levels := hm } :=
-      ⟨hc, ArenaExtends.refl _, ArenaExtends.refl _, rfl, hm0 _, hm0 _⟩
+      ⟨hc, ArenaExtends.refl _, ArenaExtends.refl _, ArenaExtends.refl _, rfl, hm0 _, hm0 _⟩
     obtain ⟨h1, -⟩ := kernelException_import_ok hArc h0 hke
     obtain ⟨h2, -⟩ := signatures_import_ok hArc _ imp _ _ i h1 hsig
-    exact ⟨h2.terms, h2.nodesKept, h2.levelsKept, h2.mapKept⟩
+    exact ⟨h2.terms, h2.nodesKept, h2.levelsKept, h2.mapKept, h2.metasKept⟩
 
 theorem InputCore.importDiag (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {e e' : error_ast.Error error.Diagnostic} {t' : term.Terms}
     (hc : InputCore inp rows k) (h : error.ErrorDiagnostic.import e inp.t = Result.ok (e', t')) :
     InputCore { inp with t := t' } rows k ∧ ArenaExtends inp.t.scope.nodes t'.scope.nodes ∧
       ArenaExtends inp.t.u.levels t'.u.levels := by
-  obtain ⟨terms, nodes, levels, levelMap⟩ := import_diag_terms_ok hArc ⟨hc.store, hc.levels, hc.inst⟩ h
+  obtain ⟨terms, nodes, levels, levelMap, _⟩ := import_diag_terms_ok hArc ⟨hc.store, hc.levels, hc.inst⟩ h
   exact ⟨hc.ofTerms terms.store terms.levels terms.inst nodes levels (levelMap.trans hc.unpacked.2.2.2.1), nodes, levels⟩
 
 end Layered.Session

@@ -100,7 +100,7 @@ private theorem finish_success_frame {before after : parse.Input}
   rw [mapErr _] at mapped
   have termAt := (Prod.mk.inj (Result.ok_injective mapped)).2.symm
   refine ⟨⟨viewsAt.trans frame.views, rootAt.trans frame.root, fingerprintsAt.trans frame.fingerprints,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
   · rw [termAt]; exact frame.store
   · rw [termAt]; exact frame.levels
   · rw [termAt]; exact frame.inst
@@ -111,6 +111,7 @@ private theorem finish_success_frame {before after : parse.Input}
   · rw [envAt]; exact frame.cache
   · rw [envAt]; exact frame.namesWF
   · rw [envAt]; exact frame.keysWF
+  · rw [termAt]; exact frame.metaCells
   · rw [envAt]; exact nameTables
 
 theorem flush_success_frame {before after : parse.Input}
@@ -130,7 +131,7 @@ theorem flush_success_frame {before after : parse.Input}
       frame₁.store frame₁.levels frame₁.inst names₁ sent
     have combined : SettleFrame first second :=
       ⟨frameS.views, frameS.root, frameS.fingerprints, frameS.store, frameS.levels, frameS.inst, frameS.nodes,
-        frameS.levelCells, frameS.map, frameS.env, frameS.cache, frameS.namesWF, frameS.keysWF⟩
+        frameS.levelCells, frameS.map, frameS.env, frameS.cache, frameS.namesWF, frameS.keysWF, frameS.metaCells⟩
     exact frame₁.trans (combined.trans
       (finish_success_frame arc mapErr mapErrOk combined.store combined.levels combined.inst namesS finish₂).1)
 
@@ -750,7 +751,7 @@ private theorem WriterEntryReady.settle {before after : parse.Input} (ready : Wr
   exact ⟨⟨rows, kept⟩, ready.names.agree frame.env frame.namesWF frame.keysWF,
     ready.artifacts.rows_frame table kept (congrArg moduleViewFields frame.views), frame.store, frame.levels, frame.inst⟩
 
-private theorem WriterEntryReady.finish {before after : parse.Input}
+theorem WriterEntryReady.finish {before after : parse.Input}
     {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (ready : WriterEntryReady before) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
@@ -762,7 +763,7 @@ private theorem WriterEntryReady.finish {before after : parse.Input}
       (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
         env.Environment.get before.env key = Result.ok (.Ok row)) ∧
       ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
-      ArenaExtends before.t.u.levels after.t.u.levels := by
+      ArenaExtends before.t.u.levels after.t.u.levels ∧ ArenaExtends before.t.scope.meta after.t.scope.meta := by
   obtain ⟨mid, pending, frame, _, mapped, envAt, viewAt, _, _⟩ :=
     finish_pre arc ready.store ready.levels ready.inst ready.names.tables.flush call
   have middle := ready.settle frame
@@ -770,27 +771,27 @@ private theorem WriterEntryReady.finish {before after : parse.Input}
   have table := entryRows.agree frame.env (.inr frame.cache)
   have afterRows : EnvRows after.env rows := by rw [envAt]; exact table
   have step : ImportTermsOK after.t ∧ ArenaExtends mid.t.scope.nodes after.t.scope.nodes ∧
-      ArenaExtends mid.t.u.levels after.t.u.levels := by
+      ArenaExtends mid.t.u.levels after.t.u.levels ∧ ArenaExtends mid.t.scope.meta after.t.scope.meta := by
     cases pending with
     | Ok value =>
       cases value
       rw [okFrame] at mapped
       rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
-      exact ⟨⟨middle.store, middle.levels, middle.inst⟩, .refl _, .refl _⟩
+      exact ⟨⟨middle.store, middle.levels, middle.inst⟩, .refl _, .refl _, .refl _⟩
     | Err error =>
       rw [errFrame] at mapped
       obtain ⟨⟨_, terms⟩, imported, mapped⟩ := bind_eq_ok mapped
-      obtain ⟨importedTerms, nodes, levels, _⟩ :=
+      obtain ⟨importedTerms, nodes, levels, _, metas⟩ :=
         import_diag_terms_ok arc ⟨middle.store, middle.levels, middle.inst⟩ imported
       rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
-      exact ⟨importedTerms, nodes, levels⟩
-  obtain ⟨terms, nodes, levels⟩ := step
+      exact ⟨importedTerms, nodes, levels, metas⟩
+  obtain ⟨terms, nodes, levels, metas⟩ := step
   have keepsNodes : ArenaExtends before.t.scope.nodes mid.t.scope.nodes := fun k _ read => (frame.nodes k).trans read
   have keepsLevels : ArenaExtends before.t.u.levels mid.t.u.levels := fun k _ read => (frame.levelCells k).trans read
   exact ⟨⟨⟨rows, afterRows⟩, envAt.symm ▸ middle.names, middle.artifacts.rows_frame table afterRows (congrArg moduleViewFields viewAt),
     terms.store, terms.levels, terms.inst⟩, viewAt.trans frame.views,
     fun key row => (env_get_rows afterRows key row).trans (env_get_rows entryRows key row).symm,
-    keepsNodes.trans nodes, keepsLevels.trans levels⟩
+    keepsNodes.trans nodes, keepsLevels.trans levels, (arenaExtends_of_cells frame.metaCells).trans metas⟩
 
 /-- The actual flush preserves the writer's physical invariants on successful
 and failed verdicts, including when a module view is active. -/
@@ -819,7 +820,7 @@ theorem WriterEntryReady.flush {before after : parse.Input}
       views, retained, growNodes, growLevels⟩
   have finish {a b : parse.Input} {ret} (entry : P a) (ran : parse.Input.finish a = Result.ok (ret, b)) : P b := by
     obtain ⟨entryReady, views, retained, growNodes, growLevels⟩ := entry
-    obtain ⟨ready, viewAt, kept, nodes, levels⟩ := entryReady.finish arc okFrame errFrame ran
+    obtain ⟨ready, viewAt, kept, nodes, levels, _⟩ := entryReady.finish arc okFrame errFrame ran
     exact ⟨ready, viewAt.trans views, fun key row => (kept key row).trans (retained key row),
       growNodes.trans nodes, growLevels.trans levels⟩
   have jobs {a b : parse.Input} {budget ret} (entry : P a)

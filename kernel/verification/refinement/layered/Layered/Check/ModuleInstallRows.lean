@@ -580,13 +580,14 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
       EnvRows environment effective → PartialMaskFrame prior effective views.partial_definitions.val →
       ∃ output, EnvRows outEnv output ∧ PartialMaskFrame prior output outViews.partial_definitions.val ∧
         outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views ∧
-          envNameFields outEnv = envNameFields environment := by
+          envNameFields outEnv = envNameFields environment ∧
+          (∀ snaps, EnvJournaled environment snaps → EnvJournaled outEnv snaps) := by
   partial_induct parse.views.ModuleViews.select_partial_axioms_loop0
   intro loop ih iter views environment outViews outEnv effective call rows frame
   dsimp only at call
   obtain ⟨⟨operand, remaining⟩, _, call⟩ := bind_eq_ok call
   cases operand with
-  | none => cases Result.ok_injective call; exact ⟨effective, rows, frame, rfl, rfl, rfl⟩
+  | none => cases Result.ok_injective call; exact ⟨effective, rows, frame, rfl, rfl, rfl, fun _ hj => hj⟩
   | some operand =>
     obtain ⟨module, display⟩ := operand
     obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -655,10 +656,11 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
                 have selectedAt : effective row.name = some row := by simpa only [atName] using atKey
                 have extended := frame.push (masked := masked) selectedAt partialAt atName.symm rfl rfl rfl
                 obtain ⟨nextRows, names⟩ := replace_saved_row arc rows replaced
-                obtain ⟨final, finalRows, finalMask, finalCurrent, finalViews, finalNames⟩ :=
+                obtain ⟨final, finalRows, finalMask, finalCurrent, finalViews, finalNames, finalJournal⟩ :=
                   ih remaining { views with partial_definitions := saved } next _ _ _ call nextRows
                     (by simpa only [Leap.Refinement.Models.vec_push_val pushed, alloc.sync.Arc.new, masked] using extended)
-                exact ⟨final, finalRows, finalMask, finalCurrent, finalViews, finalNames.trans names⟩
+                exact ⟨final, finalRows, finalMask, finalCurrent, finalViews, finalNames.trans names,
+                  fun snaps hj => finalJournal snaps (replace_view_declaration_journaled arc hj replaced)⟩
               · obtain ⟨_, _, call⟩ := bind_eq_ok call
                 cases Result.ok_injective call
 
@@ -671,7 +673,8 @@ theorem select_partial_axioms_frame (arc : ArcGetMutLaw)
     (call : views.select_partial_axioms environment axioms = ok (.Ok (), outViews, outEnv)) :
     ∃ effective, EnvRows outEnv effective ∧ PartialMaskFrame prior effective outViews.partial_definitions.val ∧
       outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views ∧
-      envNameFields outEnv = envNameFields environment := by
+      envNameFields outEnv = envNameFields environment ∧
+          (∀ snaps, EnvJournaled environment snaps → EnvJournaled outEnv snaps) := by
   unfold parse.views.ModuleViews.select_partial_axioms at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -835,7 +838,9 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
         after.views.next_row = before.views.next_row ∧ after.views.owners = before.views.owners ∧
         after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices ∧
         after.t = before.t ∧ queuedWork after = queuedWork before ∧
-        envNameFields after.env = envNameFields before.env ∧ after.views.local.flat = none := by
+        envNameFields after.env = envNameFields before.env ∧ after.views.local.flat = none ∧
+        after.transaction = before.transaction ∧
+        (∀ snaps, EnvJournaled before.env snaps → EnvJournaled after.env snaps) := by
   unfold parse.views.Input.enter_module_view at call
   dsimp only at call
   split at call
@@ -915,7 +920,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   congrArg (fun fields => fields.2.1) kept
                 obtain ⟨unmasked, entryRegistry, entryBlocks, entryRow, entryOwners, entryNames, entryKeys⟩ :=
                   add_module_keeps_mask_registry addedAt
-                obtain ⟨effective, effectiveRows, frame, current, maskedRegistry, fieldNames⟩ :=
+                obtain ⟨effective, effectiveRows, frame, current, maskedRegistry, fieldNames, journal⟩ :=
                   select_partial_axioms_frame arc rows (unmasked.symm ▸ empty) maskAt
                 have registry := selectedRegistry.trans maskedRegistry
                 have artifacts := (congrArg (fun fields => fields.2.2.1) registry).trans entryRegistry
@@ -938,7 +943,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
                     by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames, localMap⟩
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames, localMap, rfl, journal⟩
                 · unfold parse.Input.clear_dependencies at call
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -946,7 +951,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
                     by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames, localMap⟩
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames, localMap, rfl, journal⟩
 
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}
