@@ -283,31 +283,41 @@ theorem saved_store_of_tag {t : term.Terms} {pb : parse.PendingBatch} {s : nbe.S
   · rw [unique job member (Option.some.inj matchGen).symm]
     exact ⟨G, s.native, inv, empty⟩
 
-/-- Both budget trims preserve the verdict key. Their remaining signatures and native
-receipts hold in the batch's original arenas even if the worker grew its private fork. -/
-theorem saved_store_after_trim {parent child : term.Terms} {pb : parse.PendingBatch}
+/-- The worker returns its tagged store to the batch's original reader. A trim clears
+the term-dependent caches. A retained store reads the same cells at the worker checkpoint. -/
+theorem worker_store_at_base {parent child : term.Terms} {reader : env.Environment}
     {tag : synthetic.Context} {G : Ghost} {rows} {s out : nbe.Store}
     (store : StoreOK parent.u.levels parent.scope) (levels : LevelArenaWF parent.u.levels)
-    (envOK : EnvOK parent pb.env tag rows)
+    (envOK : EnvOK parent reader tag rows) (dead : tag.live = false)
+    (childLevels : LevelArenaWF child.u.levels)
     (nodes : ArenaExtends parent.scope.nodes child.scope.nodes) (univs : ArenaExtends parent.u.levels child.u.levels)
     (gen : s.generation = some tag.generation) (key : s.verdict_known = tag.known)
-    (known : KnownResolutions pb.env tag tag.known)
-    (unique : ∀ j ∈ pb.jobs.val, j.context.generation = tag.generation → j.context = tag)
-    (receipts : VerdictsOK child pb.env tag s.native)
-    (inv : StoreInv (staticWorld child pb.env tag tag.known) G s pb.env)
-    (trim : nbe.Store.release_values s = Result.ok out ∨ nbe.Store.clear s = Result.ok out) :
-    SavedStore parent pb out := by
-  have receipts' : VerdictsOK parent pb.env tag s.native := fun n hn =>
-    .shrink store levels envOK nodes univs (receipts n hn)
-  have post : StoreInv (staticWorld parent pb.env tag tag.known) Ghost.init out pb.env ∧
+    (known : KnownResolutions reader tag tag.known) (receipts : HolderOK child reader s.verdict_known s.native)
+    (inv : StoreInv (staticWorld child reader tag tag.known) G s reader)
+    (empty : ∀ lid, G.locals s.context.val lid = none)
+    (finish : (out = s ∧ (∀ k, arenaCell child.scope.nodes k = arenaCell parent.scope.nodes k) ∧
+        ∀ k, arenaCell child.u.levels k = arenaCell parent.u.levels k) ∨
+      nbe.Store.release_values s = Result.ok out ∨ nbe.Store.clear s = Result.ok out) :
+    out.generation = some tag.generation ∧ out.verdict_known = tag.known ∧
+    HolderOK parent reader out.verdict_known out.native ∧
+    ∃ G', StoreInv (staticWorld parent reader tag tag.known) G' out reader ∧
+      ∀ lid, G'.locals out.context.val lid = none := by
+  have valid := receipts tag (key ▸ known.headsAt)
+  have old : VerdictsOK parent reader tag s.native := fun n hn =>
+    .shrink store levels envOK nodes univs (valid n hn)
+  rcases finish with ⟨rfl, nc, lc⟩ | trim
+  · have eq := staticWorld_congr_env_cells (kn := tag.known) dead envOK
+      (envOK.grow nodes levels.mem childLevels.mem univs) nc lc (fun _ => rfl) (fun _ => rfl)
+    exact ⟨gen, key, key ▸ old.holder known, G, eq ▸ inv, empty⟩
+  have post : StoreInv (staticWorld parent reader tag tag.known) Ghost.init out reader ∧
       out.native = s.native ∧ out.generation = s.generation ∧ out.verdict_known = s.verdict_known := by
     rcases trim with release | clear
     · obtain ⟨h, _, _, nat, g⟩ := store_release_values_restrict_arenas store levels envOK nodes univs inv release
       exact ⟨h, nat, g, (release_values_fields release).2.2⟩
     · obtain ⟨h, _, _, nat, g⟩ := store_clear_restrict_arenas store levels envOK nodes univs inv clear
       exact ⟨h, nat, g, clear_verdict_known clear⟩
-  exact saved_store_of_tag (post.2.2.1.trans gen) unique
-    (by rw [post.2.2.2, key, post.2.1]; exact receipts'.holder known) post.1 (fun _ => rfl)
+  exact ⟨post.2.2.1.trans gen, post.2.2.2.trans key,
+    by rw [post.2.2.2, key, post.2.1]; exact old.holder known, Ghost.init, post.1, fun _ => rfl⟩
 
 /-- On dispatch the jobs are the owner's former queue. Move an untouched or newly seeded
 store to the worker fork and its batch environment, using the snapshot's actual cells. -/

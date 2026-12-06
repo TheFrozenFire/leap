@@ -17,7 +17,7 @@ private theorem read_verdict {α : Type} {inner : core.result.Result α nbe.Fail
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
     (failure : ∀ f, inner = .Err f → FailureAt G Δ en f)
     (call : nbe.diagnostic.verdict en inner = Result.ok (result, out)) :
-    ∃ G', QuotePost rows G Δ en out G' ∧
+    ∃ G', ReadbackPost rows G Δ en out G' ∧
       (∀ a, result = .Ok a → inner = .Ok a ∧ out = en ∧ G' = G) := by
   cases inner with
   | Ok a =>
@@ -26,7 +26,7 @@ private theorem read_verdict {α : Type} {inner : core.result.Result α nbe.Fail
   | Err f =>
     obtain ⟨G', post⟩ := verdict_frame inv outer (failure f rfl) call
     obtain ⟨_, rfl⟩ := verdict_err call
-    exact ⟨G', post.toQuotePost, fun _ eq => by cases eq⟩
+    exact ⟨G', post, fun _ eq => by cases eq⟩
 
 private theorem read_engine_verdict {α : Type} {G1 : Ghost} {mid : nbe.Engine}
     {inner : core.result.Result α nbe.Failure} {result : core.result.Result α (error_ast.Error error.Diagnostic)}
@@ -34,9 +34,9 @@ private theorem read_engine_verdict {α : Type} {G1 : Ghost} {mid : nbe.Engine}
     (pre : EnginePost (engineWorld en) G Δ en mid G1)
     (failure : ∀ f, inner = .Err f → FailureIn (engineWorld en) G1 Δ mid f)
     (call : nbe.diagnostic.verdict mid inner = Result.ok (result, out)) :
-    ∃ G', QuotePost rows G Δ en out G' ∧
+    ∃ G', ReadbackPost rows G Δ en out G' ∧
       (∀ a, result = .Ok a → inner = .Ok a ∧ out = mid ∧ G' = G1) := by
-  have pm := QuotePost.of_engine outer pre
+  have pm := ReadbackPost.of_engine outer pre
   obtain ⟨G', post, okCase⟩ := read_verdict pm.inv pm.outer
     (fun f hf => FailureIn.arena pm.outer ((outer.of_post pre).2 ▸ failure f hf)) call
   exact ⟨G', pm.trans post, okCase⟩
@@ -44,7 +44,7 @@ private theorem read_engine_verdict {α : Type} {G1 : Ghost} {mid : nbe.Engine}
 theorem worker_type_verdict {ty r}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
     (call : nbe.Engine.check_decl_type en ty = Result.ok (r, out)) :
-    ∃ G', QuotePost rows G Δ en out G' ∧
+    ∃ G', ReadbackPost rows G Δ en out G' ∧
       ∀ l, r = .Ok l → ∃ u, (EngineRd out).LvlReads l u := by
   unfold nbe.Engine.check_decl_type at call
   obtain ⟨⟨inner, mid⟩, run, diag⟩ := bind_eq_ok call
@@ -58,7 +58,7 @@ theorem worker_type_verdict {ty r}
 theorem worker_value_verdict {v ty r}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
     (call : nbe.Engine.check_decl_value en v ty = Result.ok (r, out)) :
-    ∃ G', QuotePost rows G Δ en out G' := by
+    ∃ G', ReadbackPost rows G Δ en out G' := by
   unfold nbe.Engine.check_decl_value at call
   obtain ⟨⟨inner, mid⟩, run, diag⟩ := bind_eq_ok call
   obtain ⟨_, pre, _, failure⟩ := check_value_sound _ inv run
@@ -68,7 +68,7 @@ theorem worker_value_verdict {v ty r}
 theorem worker_infer_verdict {e r}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
     (call : nbe.Engine.infer_term en true e = Result.ok (r, out)) :
-    ∃ G', QuotePost rows G Δ en out G' ∧ ∀ v, r = .Ok v → ValAt G' Δ (EngineRd out) out.d v := by
+    ∃ G', ReadbackPost rows G Δ en out G' ∧ ∀ v, r = .Ok v → ValAt G' Δ (EngineRd out) out.d v := by
   unfold nbe.Engine.infer_term at call
   obtain ⟨⟨inner, mid⟩, run, diag⟩ := bind_eq_ok call
   have root := envRep_root_id inv.cache.substRoots
@@ -83,7 +83,7 @@ theorem worker_infer_verdict {e r}
 theorem worker_eval_verdict {e r}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
     (call : nbe.Engine.eval_term en e = Result.ok (r, out)) :
-    ∃ G', QuotePost rows G Δ en out G' ∧ ∀ v, r = .Ok v → ValAt G' Δ (EngineRd out) out.d v := by
+    ∃ G', ReadbackPost rows G Δ en out G' ∧ ∀ v, r = .Ok v → ValAt G' Δ (EngineRd out) out.d v := by
   unfold nbe.Engine.eval_term at call
   obtain ⟨⟨inner, mid⟩, run, diag⟩ := bind_eq_ok call
   have root := envRep_root_id inv.cache.substRoots
@@ -98,7 +98,7 @@ theorem worker_eval_verdict {e r}
 theorem worker_agree_verdict {x y r}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
     (vx : ValAt G Δ (EngineRd en) en.d x) (vy : ValAt G Δ (EngineRd en) en.d y)
-    (call : nbe.Engine.types_agree en x y = Result.ok (r, out)) : ∃ G', QuotePost rows G Δ en out G' := by
+    (call : nbe.Engine.types_agree en x y = Result.ok (r, out)) : ∃ G', ReadbackPost rows G Δ en out G' := by
   unfold nbe.Engine.types_agree at call
   obtain ⟨⟨inner, mid⟩, run, diag⟩ := bind_eq_ok call
   obtain ⟨_, rx, bx, ax⟩ := vx
@@ -110,17 +110,17 @@ theorem worker_agree_verdict {x y r}
 theorem worker_readback_verdict {v r}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
     (val : ValAt G Δ (EngineRd en) en.d v) (call : nbe.Engine.read_back en v = Result.ok (r, out)) :
-    ∃ G', QuotePost rows G Δ en out G' := by
+    ∃ G', ReadbackPost rows G Δ en out G' := by
   unfold nbe.Engine.read_back at call
   obtain ⟨⟨inner, mid⟩, run, diag⟩ := bind_eq_ok call
   obtain ⟨_, pre, _, failure⟩ := quote_val inv outer val run
   obtain ⟨G', post, _⟩ := read_verdict pre.inv pre.outer failure diag
-  exact ⟨G', pre.toQuotePost.trans post⟩
+  exact ⟨G', pre.trans post⟩
 
 /-- Every public exit of the typed checker carries the state returned by the last engine operation. -/
 theorem worker_check_typed_frame {d value thm result}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
-    (call : check.check_typed en d value thm = Result.ok (result, out)) : ∃ G', QuotePost rows G Δ en out G' := by
+    (call : check.check_typed en d value thm = Result.ok (result, out)) : ∃ G', ReadbackPost rows G Δ en out G' := by
   unfold check.check_typed at call
   obtain ⟨⟨r₁, e₁⟩, ht, call⟩ := bind_eq_ok call
   obtain ⟨G₁, typePost, levels⟩ := worker_type_verdict inv outer ht
@@ -135,7 +135,7 @@ theorem worker_check_typed_frame {d value thm result}
   | Ok l =>
     cases Result.ok_injective mapErr
     obtain ⟨mode, hm, call⟩ := bind_eq_ok call
-    have checked : ∃ G₂, QuotePost rows G Δ en (mode.elim id Prod.snd) G₂ := by
+    have checked : ∃ G₂, ReadbackPost rows G Δ en (mode.elim id Prod.snd) G₂ := by
       cases thm with
       | false => cases Result.ok_injective hm; exact ⟨G₁, typePost⟩
       | true =>
@@ -143,7 +143,7 @@ theorem worker_check_typed_frame {d value thm result}
         obtain ⟨⟨b, e₂⟩, hz, hm⟩ := bind_eq_ok hm
         obtain ⟨u, reads⟩ := levels l rfl
         obtain ⟨ep, _, _⟩ := Inv.of_level_eq typePost.inv reads (LvlEval.zero_of_wf typePost.inv.levels) hz
-        have next := typePost.trans (QuotePost.of_engine typePost.outer ep)
+        have next := typePost.trans (ReadbackPost.of_engine typePost.outer ep)
         cases b with
         | true => cases Result.ok_injective hm; exact ⟨_, next⟩
         | false =>
@@ -161,7 +161,7 @@ theorem worker_check_typed_frame {d value thm result}
         obtain ⟨_, pv⟩ := worker_value_verdict p₂.inv p₂.outer hv
         have p₃ := p₂.trans pv
         obtain ⟨branch, hb, call⟩ := bind_eq_ok call
-        have next : ∃ G', QuotePost rows G Δ en (branch.elim id Prod.snd) G' := by
+        have next : ∃ G', ReadbackPost rows G Δ en (branch.elim id Prod.snd) G' := by
           cases r₂ with
           | Ok b => cases b <;> cases Result.ok_injective hb <;> exact ⟨_, p₃⟩
           | Err err =>
@@ -182,7 +182,7 @@ theorem worker_check_typed_frame {d value thm result}
                 | Ok y =>
                   obtain ⟨⟨ra, ea⟩, ha, hb⟩ := bind_eq_ok hb
                   obtain ⟨_, pa⟩ := worker_agree_verdict p₅.inv p₅.outer
-                    (by rw [pe.d]; exact ValAt.mono pe.ext pe.ghost (values x rfl)) (evals y rfl) ha
+                    (valAt_post pe (values x rfl)) (evals y rfl) ha
                   have p₆ := p₅.trans pa
                   cases ra with
                   | Err _ => cases Result.ok_injective hb; exact ⟨_, p₆⟩
