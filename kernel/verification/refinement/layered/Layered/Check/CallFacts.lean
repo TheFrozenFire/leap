@@ -1,6 +1,7 @@
 import Layered.Check.InputBuilders
 import Layered.Check.HolderTransport
 import Layered.Check.NativeFrame
+import Layered.Check.FlushFrames
 
 /-!
 # Facts of Single Kernel Calls
@@ -182,5 +183,15 @@ theorem num_name_baseFrame {inp inp' : parse.Input} {pre n : U32} {part : num_bi
       IndexExtends inp.env.names inp'.env.names ∧ RowsKept inp.env inp'.env := by
   obtain ⟨_, _, hi, rfl⟩ := num_name_intern h
   exact intern_input_baseFrame hnt hi
+
+/-! ### Flushing the queue -/
+
+theorem flush_nameMapFlat
+    (hMapErrOk : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok ())
+    {inp inp' : parse.Input} (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
+    inp'.env.name_map.flat = inp.env.name_map.flat := by
+  rw [(flush_ok hMapErrOk h).2.2.2.2.2.2.1]
 
 end Layered.Check
