@@ -258,7 +258,25 @@ theorem inductive_generate_inner_of_front
           (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
           (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) k)
           decls.val (inds.val.zipIdx 0)) ∧
-      Tail out4 decls recursive reflexive res ils ds ck5 names := by
+      Tail out4 decls recursive reflexive res ils ds ck5 names ∧
+      -- the inputs of the second stage's literal transport
+      ((∀ ind ∈ inds.val, RawLit inp2.t.scope.nodes ind.d.ty) →
+        (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp2.t.scope.nodes root) →
+        ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧
+      ((∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
+          (knownOptions ck1.en.known)[i]? = some o → parse.views.Input.spelling inp2 text = Result.ok o) ∧
+        (∀ (i : Nat) (text : Str) (o1 o3 : Option U32), (knownTexts.map toStr)[i]? = some text →
+          (knownOptions ck1.en.known)[i]? = some o1 → (knownOptions ck3.en.known)[i]? = some o3 →
+          o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ ds.map (·.name), o3 = some n ∧ arenaCell inp2.env.names n.val = some text)) ∧
+        ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
+          (knownOptions ck3.en.known)[i]? = some (some m) →
+          nameGet ck3.en.env text = Result.ok (some m) ∧
+            ((ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
+              m).isSome) ∧
+      NameTablesOK ck3.en.env ∧
+      WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }) ∧
+      ArenaExtends inp2.t.scope.nodes ck1.en.t.scope.nodes ∧
+      TeleScoped (fun _ => False) pqs ∧ ValueFree ck1.en.locals pqs := by
   have he2 : inp2.env = input3.env := by rw [hinp2]
   have hctx2 : inp2.context = input3.context := by rw [hinp2]
   have hb2 : inp2.base_verdicts = input3.base_verdicts := by rw [hinp2]
@@ -300,8 +318,8 @@ theorem inductive_generate_inner_of_front
     rw [vec_deref_val, vec_deref_val, hrecLen, hnames, List.length_map]
   obtain ⟨G2, hst2'⟩ := hst2
   obtain ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7, hinv1, hX1, hE1ck, ⟨hev1, hmap3⟩, hΔ1p, hΔ1u, hΔ1pa, hres1,
-    hlv1, hlvC1, hall1, hCleanRaw1, hgI1, hrun1, -, hplen1, hrecF, hCtorsFilt, hds1, hils1, hck3, -, -, hlw3', hX13,
-    hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hlw5, hX35, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7sc, ht7ip,
+    hlv1, hlvC1, hall1, hCleanRaw1, hgI1, hrun1, hlitP, hTP1, hvf1, hplen1, hrecF, hCtorsFilt, hds1, hils1, hck3, hKS, hnt3k, hlw3',
+    hX13, hX13k, hxNi1, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hlw5, hX35, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7sc, ht7ip,
     hxL57, hinv7, hX57, ho7, hm7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen7, hkEq, hbt,
     hbf, hokO, hlwO, hinstO, hresO, hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO,
     hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, -⟩ :=
@@ -449,6 +467,6 @@ theorem inductive_generate_inner_of_front
     hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq,
     ⟨selfRec, Pv, Is.map (·.2.2), Miv, Rs, Is, by rw [hsn, hEqDeref], by rw [hsu, hEqDeref], hsk, hRecs, by rw [← hEqDeref]; exact hDeclOut⟩,
     hTail ds ck5 names hokO hlwO hinstO hresO hxN0O hxL0O hxN5O hxL5O hnm0O hntO (by rw [hknO, he2]) hstO hholdO
-      hds1 hDeclRec hRowO hgf hDeclNames hDeclInd hindF4 hEO⟩
+      hds1 hDeclRec hRowO hgf hDeclNames hDeclInd hindF4 hEO, by simpa only [vec_deref_val] using hlitP, hKS, hnt3k, hX13k, hxNi1, hTP1, hvf1⟩
 
 end Layered.Check

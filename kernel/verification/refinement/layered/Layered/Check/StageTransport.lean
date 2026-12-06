@@ -154,13 +154,17 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
     (hNat : (∃ n ∈ ds.map (·.name), arenaCell inp.env.names n.val = some (toStr "Nat")) →
       pqs = [] ∧ ∀ z : U32, (arenaCell inp.env.names z.val = some (toStr "Nat.zero") ∨
         arenaCell inp.env.names z.val = some (toStr "Nat.succ")) → rows z = none)
-    (hU : ∀ c ∈ ctors, ∀ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) c.d.ty raw →
+    -- the constructor types as `inductive::uniform` read them, at earlier terms and environment
+    {tU : term.Terms} {evU : env.Environment} (hxU : ArenaExtends tU.scope.nodes ck3.en.t.scope.nodes)
+    (hgetU : ∀ K ∈ knownTexts, nameGet evU (toStr K) = nameGet inp.env (toStr K))
+    (hunU : evU.name_map.flat = none)
+    (hU : ∀ c ∈ ctors, ∀ raw, RawTermDenotes (arenaCell tU.scope.nodes) c.d.ty raw →
       Uniform names.val levels np
-        (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
+        (inductive.literal_has_occ evU (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
           Result.ok false)
-        (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
+        (inductive.literal_has_occ evU (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
           Result.ok false) 0 raw)
-    (hctcl : ∀ c ∈ ctors, TermClosed inp.t c.d.ty) (hnames : ∀ n ∈ ds.map (·.name), n ∈ names.val)
+    (hctcl : ∀ c ∈ ctors, TermClosed tU c.d.ty) (hnames : ∀ n ∈ ds.map (·.name), n ∈ names.val)
     -- the literal names an opened gate leaves unspelled at the entry
     (hgateU : ((stageGate ck1.en.known ck3.en.known).nat = true → ∃ nm ∈ natLitNames, ¬ Spelled ev0 nm) ∧
       ((stageGate ck1.en.known ck3.en.known).str = true → ∃ nm ∈ strLitNames, ¬ Spelled ev0 nm)) :
@@ -238,13 +242,15 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
       rw [RawTermDenotes.functional hraw (hr1.mono hxN13)]
       exact hformerLit id id ind hind raw1 hr1
   -- the constructor types
+  have hgetE : ∀ K ∈ knownTexts, nameGet ck3.en.env (toStr K) = nameGet evU (toStr K) := fun K hK =>
+    (hget K hK).trans (hgetU K hK).symm
   have hlitOcc := stageGate_literal (names := alloc.vec.Vec.deref names) hcls
-    (fun i text m ht hi => (hslot3 i text m ht hi).1) hget unpacked
+    (fun i text m ht hi => (hslot3 i text m ht hi).1) hgetE hunU
     (fun n hn => by rw [vec_deref_val]; exact hnames n hn)
   refine ⟨families_not_known hEI.table idle localLen unpacked hk1 hfresh, hA31, hA13,
     litWorld_engine_of_rows hE3 hrows3,
-    fun c hc => uniform_gate_noLit (hU c hc) (hctcl c hc) hxN hlitOcc.1 hlitOcc.2,
-    fun c hc => uniform_lit_raw (hU c hc) (hctcl c hc) hxN hget, fun q hq => ?_⟩
+    fun c hc => uniform_gate_noLit (hU c hc) (hctcl c hc) hxU hlitOcc.1 hlitOcc.2,
+    fun c hc => uniform_lit_raw (hU c hc) (hctcl c hc) hxU hgetE, fun q hq => ?_⟩
   -- the first family's parameter types
   cases hgn : gL.nat
   · cases hgs : gL.str

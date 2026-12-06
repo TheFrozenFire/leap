@@ -633,7 +633,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧
       ((∀ ind ∈ inds.val, RawLit inp.t.scope.nodes ind.d.ty) →
         (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp.t.scope.nodes root) →
-        ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧ params.val.length = i0.params.val ∧
+        ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧ TeleScoped (fun _ => False) pqs ∧ ValueFree ck1.en.locals pqs ∧
+      params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
@@ -656,6 +657,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       NameTablesOK ck3.en.env ∧
       LevelArenaWF ck3.en.t.u.levels ∧
       (p2.ctx = p1.ctx → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
+      WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }) ∧
+      ArenaExtends inp.t.scope.nodes ck1.en.t.scope.nodes ∧
       ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       Δ3.params = i0.d.params.val ∧ Δ3.unsafe_ = i0.d.unsafe_ ∧ Δ3.partial_ = false ∧
@@ -801,7 +804,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   rw [hpe1] at hrec
   -- phase 1
   obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hm1, hpar1, huns1, hpart1, hxN1, hxL1, hrl, hlv, hlvC,
-    hall, hallC, hgI1, ⟨pqs, hrun, hTP, hlitP⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1,
+    hall, hallC, hgI1, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1,
     hE1, hgen1, hnat1, hvk1, hxLt1⟩ :=
     generate_phase1 hF hokI hlwI hinstI hEI envCtx1 hK1 hKO1 hW1 hst1 hNat1 htys hctys hfs hi0 hpl hws native1
       hfd hrec hpe1 hdci
@@ -1275,8 +1278,15 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       · exact .inr hn
       · rw [foldl_update_not_mem ds rows hn] at h; exact .inl h)
     hk1s hk3s
+  have hX13k : WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }) :=
+    engineWorld_extends_known (added := ds.map (·.name)) hxN3 hxL3
+      (by rw [hev1]; exact hEI.table) (by rw [hev3]; exact hr3)
+      (fun n d hd => hsub1 n d hd) (by rw [hev3, hpe2, hn1, hev1]) (by rw [hev3, hpe2, hkeys1, hev1])
+      (by rw [hev1, hctx1, hkn1, hctx1e]; exact cache.1)
+      (by rw [hev3, hctx3, hk3]; exact p2.resolutions cache2.1)
+      hcls (by rw [hev1, hev3]; exact rowsKept_of_rows hEI.table hr3 hsub1)
   refine ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7, hinv1, hX1, ho1.env, ⟨hev1, by rw [hev3, hpe2, hmap1]⟩,
-    hpar1, huns1, hpart1, hrl, hlv, hlvC, hall, hallC, hgI1, hrun, hlitP, hplen, hrecF, hcs, hds, hils,
+    hpar1, huns1, hpart1, hrl, hlv, hlvC, hall, hallC, hgI1, hrun, hlitP, hTP, hvfP, hplen, hrecF, hcs, hds, hils,
     ⟨hinv3, ho3, hctx3, hk3, by rw [hev3, hpe2, hn1, hev1], hloc3⟩,
     ⟨hk1s, fun i text o1 o3 ht h1 h3 => by
         have := hcls i text o1 o3 ht h1 h3
@@ -1285,7 +1295,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         rw [hev3]
         exact slot_of_spelling hr3 idle3 local3 (by rw [hpe2]; exact T2.flat) hk3s i text m ht hi⟩,
     by rw [hev3, hpe2]; exact hntI.congr hn1 hmap1 hkeys1 hint1, ho3.levels,
-    fun hs => hX13 (.inr (by rw [hgen1, package_store_generation p1.selectStore, hs])), hxN3, hxL3, hpar3, huns3,
+    fun hs => hX13 (.inr (by rw [hgen1, package_store_generation p1.selectStore, hs])), hX13k, hxN1, hxN3, hxL3, hpar3,
+    huns3,
     hpart3, hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
     hinv5, ho5.levels,
     fun hs => hX35 (.inr (by rw [hgen3, package_store_generation p2.selectStore, hs])), hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7,
