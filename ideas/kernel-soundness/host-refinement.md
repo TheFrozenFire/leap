@@ -30,6 +30,8 @@
 
 2026-12-06 — Amended: the generated image at Rust `5a80ecacdb`, where the diagnostic `map_err` of `settle_batch` is generated code, and the classes of the linked models that have no value comparison.
 
+2026-12-06 — Amended: the unused and the Lean-derived classes rest on a walk of the elaborated generated declarations.
+
 Use the [host interface](host-interface.md) with the Rust bodies at `574a24aeff`. The construction below supplies host and extraction inputs to the signed [session refinement](session-refinement.md) and [module refinement](module-refinement.md). The [native refinement](host-native-refinement.md) supplies the verifier frame and concrete transcripts. Give each deployed instance its own generated-image and executable stamps. References to a private intermediate image identify a proof to transport, with its source and target definitions compared before reuse.
 
 ## Interpretation at an invocation
@@ -397,6 +399,6 @@ This row leaves unrelated the order itself. For `validate_all` it leaves unrelat
 - *Boundary delegation* (8): the `Hash` of `alloc.string.String` and of `alloc.vec.Vec`; the `Display` and `Debug` of `alloc.sync.Arc` and the `Display` of a shared reference; the `Display` and `Debug` of `num_bigint.biguint.BigUint`; the `Debug` of `num_bigint.ParseBigIntError`. The eight Lean equations in `BoundaryDelegations.lean` prove by `rfl` how each model delegates to its hash or formatting operation. The Rust probe compares each delegating operation with its target on the tested inputs, including a control distinguishing `pad_integral` from `pad`.
 - *Contract rows* (10): `HashMap.capacity`, the three traversals and their six helpers. These are the capacity and traversal-order rows above; the probe asserts the contract itself, a capacity at least the length and each entry traversed once.
 - *By specification* (1): `KernelModel.FiniteMap.lookup`, by the proved equation `lookup_by_get` to `HashMap.get`, which is compared directly, under `EqSpec` with identity borrow.
-- *Unused* (1): the `count` of `core.str.iter.Chars`. The gate searches `Funs.lean` for the fully qualified name `core.str.iter.Chars.Insts.CoreIterTraitsIteratorIteratorChar.count`.
-- *Lean-derived instances* (13): `DecidableEq` and `Inhabited` instances that Lean derives on model types. They have no Rust counterpart and none is a template name. The gate searches `Funs.lean` for each fully qualified name.
+- *Unused* (1): the `count` of `core.str.iter.Chars`, a template name. `scripts/external_values/ClassedUnused.lean` at proof commit `4072e52730` walks every constant of `Kernel.Types` and `Kernel.Funs`, through its type, its body and its recursor rules, and finds no use of it; a control requires the walk to find a use of `HashMap.get`.
+- *Lean-derived instances* (13): `DecidableEq` and `Inhabited` instances that Lean derives on model types. They have no Rust counterpart and none is a template name. The same walk finds no use of any of them in a generated declaration.
 - *Specialisation* (1): `core.bool.Bool.thenTupleliteralclosure`, the library's `bool::then` at a closure of the kernel. `thenTupleliteralclosure_eq_extracted` (`src/LeapRefinement/Models/Host.lean:474`) proves the model equal to the extracted closure's `call_once` on `true` and to no call on `false`, and the probe compares `bool::then` on a closure of its own.
