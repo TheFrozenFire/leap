@@ -257,28 +257,47 @@ end Ctor
 
 /-! ### Row readings -/
 
+/-- Structural reads of an installed row. A replay uses the capture of the
+corresponding field at its selected source. -/
+inductive RowReadSite (H : Type) where
+  | signature
+  | value
+  | formerCtor (position : Nat)
+  | formerLevel
+  | owner
+  | ruleCtor (rule : RuleView H)
+  | ruleRhs (rule : RuleView H)
+
+structure RowFieldWorld (L : LogicalWorld H) where
+  table : BindingTable H L.E L.pre
+  nodes : Nat → Option (NodeView H)
+  levels : Nat → Option (LevelView H)
+
 /-- The reading of an installed row `d` at placement `occ` in `L`: type, definition body,
 former, constructor, recursor and quotient coordinates. -/
-def RowReads (L : LogicalWorld H) (d : RowView H) (occ : Placement) : Prop :=
+def RowReadsWith (L : LogicalWorld H) (field : RowReadSite H → RowFieldWorld L)
+    (d : RowView H) (occ : Placement) : Prop :=
+  let sig := field .signature
   ∃ (rc : RoleCoord (ζ := L.ζ)) (hnd : d.params.Nodup)
     (ty₀ : Expr L.ζ d.params.length 0) (u : Level d.params.length),
     L.B.coord occ = some rc ∧
-    ExprDenotes index L.E .all L.B L.nodes L.srcLevels d.params hnd .nil (fun _ => none) d.ty ty₀ ∧
-    ProjTeleOK index L.E L.B L.nodes d.ty ty₀ ∧
+    ExprDenotes index L.E .all sig.table sig.nodes sig.levels d.params hnd .nil (fun _ => none) d.ty ty₀ ∧
+    ProjTeleOK index L.E sig.table sig.nodes d.ty ty₀ ∧
     (L.E[.nil] ⊢ ty₀ : .sort u) ∧
     (∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = d.params.length),
       let lsFun : Param d.params.length → Level ℓ := fun i => ls[i.val]'(by omega)
       ∃ t : Expr L.ζ ℓ 0,
-        denoteCoord L.E L.B rc ls = some t ∧ (L.E[.nil] ⊢ t : ty₀{lsFun})) ∧
+        denoteCoord L.E sig.table rc ls = some t ∧ (L.E[.nil] ⊢ t : ty₀{lsFun})) ∧
     (∀ val hints, d.kind = .definition val hints → d.unsafeFlag = false → d.partialFlag = false →
+      let body := field .value
       ∃ v₀ : Expr L.ζ d.params.length 0,
-        ExprDenotes index L.E .all L.B L.nodes L.srcLevels d.params hnd .nil (fun _ => none) val v₀ ∧
-        ProjTeleOK index L.E L.B L.nodes val v₀ ∧
+        ExprDenotes index L.E .all body.table body.nodes body.levels d.params hnd .nil (fun _ => none) val v₀ ∧
+        ProjTeleOK index L.E body.table body.nodes val v₀ ∧
         (L.E[.nil] ⊢ v₀ : ty₀) ∧
         ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = d.params.length)
           (t : Expr L.ζ ℓ 0),
           let lsFun : Param d.params.length → Level ℓ := fun i => ls[i.val]'(by omega)
-          denoteCoord L.E L.B rc ls = some t → (L.E[.nil] ⊢ t ≡ v₀{lsFun} : ty₀{lsFun})) ∧
+          denoteCoord L.E sig.table rc ls = some t → (L.E[.nil] ⊢ t ≡ v₀{lsFun} : ty₀{lsFun})) ∧
     (∀ np ni ctors rec refl nst all res idx,
       d.kind = .former np ni ctors rec refl nst all res idx →
       ∃ (ι : IndSig) (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
@@ -288,7 +307,7 @@ def RowReads (L : LogicalWorld H) (d : RowView H) (occ : Placement) : Prop :=
         all.length = ι.nsorts ∧
         (∃ hct : ctors.length = ι.nctors sSort,
           ∀ (j : Nat) (hj : j < ctors.length),
-            ∃ occC, L.B.resolve (ctors[j]'hj) = some occC ∧
+            ∃ occC, (field (.formerCtor j)).table.resolve (ctors[j]'hj) = some occC ∧
               L.B.coord occC = some (.ctor η sSort ⟨j, hct ▸ hj⟩)) ∧
         (rec = false →
           ι.nnested = 0 ∧
@@ -303,12 +322,12 @@ def RowReads (L : LogicalWorld H) (d : RowView H) (occ : Placement) : Prop :=
                 recFieldBaseType L.E η s' c r : .sort u_r) ∧
               u_r ≤ (L.E.get η).block.level)) ∧
         (∃ (u_res : Lvl H) (hEq : ι.nlevels = d.params.length),
-          RawUnivEval index L.srcLevels res u_res ∧
+          RawUnivEval index (field .formerLevel).levels res u_res ∧
           LvlDenotes d.params u_res (hEq ▸ (L.E.get η).block.level))) ∧
     (∀ ind np nf, d.kind = .ctor ind np nf →
       ∃ (ι : IndSig) (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
         (c : Fin (ι.nctors sSort)) (occInd : Placement),
-        rc = .ctor η sSort c ∧ L.B.resolve ind = some occInd ∧
+        rc = .ctor η sSort c ∧ (field .owner).table.resolve ind = some occInd ∧
         L.B.coord occInd = some (.ind η sSort) ∧
         np = ι.nparams ∧ nf = ι.allCtorArity (.inl sSort) c ∧
         ((L.E.get η).block.level = .zero →
@@ -316,13 +335,13 @@ def RowReads (L : LogicalWorld H) (d : RowView H) (occ : Placement) : Prop :=
           (hi : IsEmpty (Fin (ι.nindices sSort))) →
           ∀ dec, L.B.indDecor η = some dec →
             ∃ (hEq : ι.nlevels = d.params.length),
-              WrittenCtorTele index L.E η L.B L.nodes d.ty sSort c hi dec (hEq ▸ ty₀))) ∧
+              WrittenCtorTele index L.E η sig.table sig.nodes d.ty sSort c hi dec (hEq ▸ ty₀))) ∧
     (∀ np ni nm nmin rules k ind, d.kind = .recursor np ni nm nmin rules k ind →
       ∃ (ι : IndSig) (η : Head L.ζ (.inductive ι)) (sSort : ι.SortIdx)
         (dec : IndBlockDecor L.E η) (occInd : Placement)
         (hpsLen : d.params.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1)),
         rc = .recr η sSort ∧ L.B.indDecor η = some dec ∧
-        L.B.resolve ind = some occInd ∧
+        (field .owner).table.resolve ind = some occInd ∧
         (match sSort with
          | .inl s => L.B.coord occInd = some (.ind η s)
          | .inr a =>
@@ -348,7 +367,7 @@ def RowReads (L : LogicalWorld H) (d : RowView H) (occ : Placement) : Prop :=
           ∃ (c : Fin (ι.allNctors sSort)) (occC : Placement)
             (rhs₀ : Expr L.ζ d.params.length 0),
             r.nfields = ι.allCtorArity sSort c ∧
-            L.B.resolve r.ctor = some occC ∧
+            (field (.ruleCtor r)).table.resolve r.ctor = some occC ∧
             (match sSort, c with
              | .inl s, c => L.B.coord occC = some (.ctor η s c)
              | .inr a, c =>
@@ -370,8 +389,11 @@ def RowReads (L : LogicalWorld H) (d : RowView H) (occ : Placement) : Prop :=
                        have h := aux.ctorArity_eq c
                        dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, c_aux] at h ⊢
                        omega))) ∧
-            ExprDenotes index L.E .all L.B L.nodes L.srcLevels d.params hnd .nil (fun _ => none) r.rhs rhs₀ ∧
-            ProjTeleOK index L.E L.B L.nodes r.rhs rhs₀ ∧
+            (let rhs := field (.ruleRhs r)
+             ExprDenotes index L.E .all rhs.table rhs.nodes rhs.levels d.params hnd .nil
+               (fun _ => none) r.rhs rhs₀) ∧
+            (let rhs := field (.ruleRhs r)
+             ProjTeleOK index L.E rhs.table rhs.nodes r.rhs rhs₀) ∧
             (L.E[.nil] ⊢ rhs₀ : publicRuleRedexPiType L.E η ls l dec sSort c) ∧
             (L.E[publicRuleRedexCtx L.E η ls l dec sSort c] ⊢
               rhs₀.wkClosed.apps (fun v => .var v) ≡
@@ -381,6 +403,10 @@ def RowReads (L : LogicalWorld H) (d : RowView H) (occ : Placement) : Prop :=
       ∃ (η : Head L.ζ .quot),
         (q = "type" → rc = .quotTy η) ∧ (q = "ctor" → rc = .quotMk η) ∧
         (q = "lift" → rc = .quotLift η) ∧ (q = "ind" → rc = .quotInd η))
+
+/-- Session rows read every installed field with the same cells and table. -/
+def RowReads (L : LogicalWorld H) (d : RowView H) (occ : Placement) : Prop :=
+  RowReadsWith index L (fun _ => ⟨L.B, L.nodes, L.srcLevels⟩) d occ
 
 /-! ### Projection motives indexed by the block decoration -/
 

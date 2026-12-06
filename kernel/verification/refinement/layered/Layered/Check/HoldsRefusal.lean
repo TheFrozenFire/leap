@@ -133,22 +133,20 @@ theorem holds_refusal_frame {v w : native.Verifier} {ctx : Slice (U32 × U32)} {
         (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat) := by
     rintro G' e p rfl
     exact ⟨ext.trans p.grow.1, metaGrowth.trans p.grow.2, fun hArc => sorry⟩
-  have done : ∀ {e : nbe.Engine}, Result.ok ((none : Option Unit), { built with en := e }) = Result.ok (none, w) →
-      w = { built with en := e } := fun h => (Prod.mk.inj (Result.ok_injective h)).2.symm
   obtain ⟨⟨r1, e⟩, h1, call⟩ := bind_eq_ok call
   obtain ⟨G1, p1⟩ := check_decl_type_frameIn inv outer h1
   cases r1 with
-  | Err _ => simp [native.yes, core.result.Result.ok] at call; first | exact finish p1 call.symm | exact finish p1 call | exact finish p1 (done call)
+  | Err _ => simp [native.yes, core.result.Result.ok] at call; exact finish p1 call.symm
   | Ok _ =>
   simp only [uncurry_apply_pair, core.result.Result.ok, bind_ok] at call
   obtain ⟨⟨r2, e1⟩, h2, call⟩ := bind_eq_ok call
   obtain ⟨G2, p2⟩ := check_decl_value_frameIn p1.inv p1.outer h2
   have p12 := p1.trans p2
   cases r2 with
-  | Err _ => simp [native.yes, core.result.Result.ok] at call; first | exact finish p12 call.symm | exact finish p12 call | exact finish p12 (done call)
+  | Err _ => simp [native.yes, core.result.Result.ok] at call; exact finish p12 call.symm
   | Ok good =>
   cases good with
-  | false => simp [native.yes, core.result.Result.ok] at call; first | exact finish p12 call.symm | exact finish p12 call | exact finish p12 (done call)
+  | false => simp [native.yes, core.result.Result.ok] at call; exact finish p12 call.symm
   | true =>
   simp only [uncurry_apply_pair, native.yes, ↓reduceIte, bind_ok] at call
   by_cases same : r = l
@@ -160,34 +158,34 @@ theorem holds_refusal_frame {v w : native.Verifier} {ctx : Slice (U32 × U32)} {
   obtain ⟨G3, p3⟩ := check_decl_value_frameIn p2.inv p2.outer h3
   have p13 := p12.trans p3
   cases r3 with
-  | Err _ => simp [native.yes, core.result.Result.ok] at call; first | exact finish p13 call.symm | exact finish p13 call | exact finish p13 (done call)
+  | Err _ => simp [native.yes, core.result.Result.ok] at call; exact finish p13 call.symm
   | Ok good =>
   cases good with
-  | false => simp [native.yes, core.result.Result.ok] at call; first | exact finish p13 call.symm | exact finish p13 call | exact finish p13 (done call)
+  | false => simp [native.yes, core.result.Result.ok] at call; exact finish p13 call.symm
   | true =>
   simp only [uncurry_apply_pair, ↓reduceIte, bind_ok] at call
   obtain ⟨⟨ra, e3⟩, h4, call⟩ := bind_eq_ok call
   obtain ⟨G4, p4, va⟩ := eval_term_frameIn p3.inv p3.outer h4
   have p14 := p13.trans p4
   cases ra with
-  | Err _ => simp [native.yes, core.result.Result.ok] at call; first | exact finish p14 call.symm | exact finish p14 call | exact finish p14 (done call)
+  | Err _ => simp [native.yes, core.result.Result.ok] at call; exact finish p14 call.symm
   | Ok a =>
   simp only [uncurry_apply_pair] at call
   obtain ⟨⟨rb, e4⟩, h5, call⟩ := bind_eq_ok call
   obtain ⟨G5, p5, vb⟩ := eval_term_frameIn p4.inv p4.outer h5
   have p15 := p14.trans p5
   cases rb with
-  | Err _ => simp [native.yes, core.result.Result.ok] at call; first | exact finish p15 call.symm | exact finish p15 call | exact finish p15 (done call)
+  | Err _ => simp [native.yes, core.result.Result.ok] at call; exact finish p15 call.symm
   | Ok b =>
   simp only [uncurry_apply_pair] at call
   obtain ⟨⟨rc, e5⟩, h6, call⟩ := bind_eq_ok call
   obtain ⟨G6, p6⟩ := types_agree_frameIn p5.inv p5.outer (valAt_post p5 (va a rfl)) (vb b rfl) h6
   have p16 := p15.trans p6
   cases rc with
-  | Err _ => simp [native.yes, core.result.Result.ok] at call; first | exact finish p16 call.symm | exact finish p16 call | exact finish p16 (done call)
+  | Err _ => simp [native.yes, core.result.Result.ok] at call; exact finish p16 call.symm
   | Ok good =>
   cases good with
-  | false => simp [native.yes, core.result.Result.ok] at call; first | exact finish p16 call.symm | exact finish p16 call | exact finish p16 (done call)
+  | false => simp [native.yes, core.result.Result.ok] at call; exact finish p16 call.symm
   | true =>
   simp [native.yes, core.result.Result.ok] at call
 

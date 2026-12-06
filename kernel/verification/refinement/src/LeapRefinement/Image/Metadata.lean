@@ -1,0 +1,112 @@
+module
+
+public import LeapRefinement.Image.Projection
+
+/-!
+# Metadata agreement
+
+`MetadataAgrees S V`: each node's stored metadata is the specification the checker relies on
+(`scope_backend.rs` `Meta`, as `Layered.Terms.MetaExact` states it for built cells): the loose
+bound and the largest free variable of the node's term exactly, its loose-index mask exactly
+unless it is the all-variables mask, and closed levels where it is not marked polymorphic.
+-/
+
+@[expose] public section
+
+namespace Leap.Image
+
+open Leap.SessionTheory
+
+/-- A node's term, unfolded through the image's node cells. -/
+inductive Tree where
+  | bound (index : Nat)
+  | free (id : Nat)
+  | sort (level : Nat)
+  | const (name : Nat) (levels : List Nat)
+  | app (fn arg : Tree)
+  | lam (domain body : Tree)
+  | pi (domain body : Tree)
+  | letE (type value body : Tree)
+  | proj (owner field : Nat) (subject : Tree)
+  | natLit (value : Nat)
+  | strLit (text : String)
+
+/-- Node `i` of `nodes` unfolds to the tree `t`. -/
+inductive Unfolds (nodes : Array (NodeView Nat)) : Nat → Tree → Prop where
+  | bound {i k} : nodes[i]? = some (.bound k) → Unfolds nodes i (.bound k)
+  | free {i k} : nodes[i]? = some (.free k) → Unfolds nodes i (.free k)
+  | sort {i l} : nodes[i]? = some (.sort l) → Unfolds nodes i (.sort l)
+  | const {i n ls} : nodes[i]? = some (.const n ls) → Unfolds nodes i (.const n ls)
+  | app {i f a tf ta} : nodes[i]? = some (.app f a) → Unfolds nodes f tf → Unfolds nodes a ta →
+      Unfolds nodes i (.app tf ta)
+  | lam {i a b ta tb} : nodes[i]? = some (.lam a b) → Unfolds nodes a ta → Unfolds nodes b tb →
+      Unfolds nodes i (.lam ta tb)
+  | pi {i a b ta tb} : nodes[i]? = some (.pi a b) → Unfolds nodes a ta → Unfolds nodes b tb →
+      Unfolds nodes i (.pi ta tb)
+  | letE {i a v b ta tv tb} : nodes[i]? = some (.letE a v b) → Unfolds nodes a ta →
+      Unfolds nodes v tv → Unfolds nodes b tb → Unfolds nodes i (.letE ta tv tb)
+  | proj {i o f s ts} : nodes[i]? = some (.proj o f s) → Unfolds nodes s ts →
+      Unfolds nodes i (.proj o f ts)
+  | natLit {i n} : nodes[i]? = some (.natLit n) → Unfolds nodes i (.natLit n)
+  | strLit {i s} : nodes[i]? = some (.strLit s) → Unfolds nodes i (.strLit s)
+
+/-- One more than the largest loose index, `0` if closed. -/
+def Tree.looseBound : Tree → Nat
+  | .bound j => j + 1
+  | .app f a => max f.looseBound a.looseBound
+  | .lam d b | .pi d b => max d.looseBound (b.looseBound - 1)
+  | .letE t v b => max t.looseBound (max v.looseBound (b.looseBound - 1))
+  | .proj _ _ s => s.looseBound
+  | _ => 0
+
+/-- One more than the largest free variable, `0` if it has none. -/
+def Tree.freeBound : Tree → Nat
+  | .free k => k + 1
+  | .app f a | .lam f a | .pi f a => max f.freeBound a.freeBound
+  | .letE t v b => max t.freeBound (max v.freeBound b.freeBound)
+  | .proj _ _ s => s.freeBound
+  | _ => 0
+
+/-- Loose index `i` occurs. -/
+def Tree.Occurs : Tree → Nat → Prop
+  | .bound j, i => j = i
+  | .app f a, i => f.Occurs i ∨ a.Occurs i
+  | .lam d b, i | .pi d b, i => d.Occurs i ∨ b.Occurs (i + 1)
+  | .letE t v b, i => t.Occurs i ∨ v.Occurs i ∨ b.Occurs (i + 1)
+  | .proj _ _ s, i => s.Occurs i
+  | _, _ => False
+
+/-- The level handles a tree mentions. -/
+def Tree.levels : Tree → List Nat
+  | .sort l => [l]
+  | .const _ ls => ls
+  | .app f a | .lam f a | .pi f a => f.levels ++ a.levels
+  | .letE t v b => t.levels ++ v.levels ++ b.levels
+  | .proj _ _ s => s.levels
+  | _ => []
+
+/-- Level `l` of `levels` mentions no parameter. -/
+inductive LevelClosed (levels : Array (LevelView Nat)) : Nat → Prop where
+  | zero {l} : levels[l]? = some .zero → LevelClosed levels l
+  | succ {l a} : levels[l]? = some (.succ a) → LevelClosed levels a → LevelClosed levels l
+  | max {l a b} : levels[l]? = some (.max a b) → LevelClosed levels a → LevelClosed levels b →
+      LevelClosed levels l
+  | imax {l a b} : levels[l]? = some (.imax a b) → LevelClosed levels a → LevelClosed levels b →
+      LevelClosed levels l
+
+def allVariables : Nat := 2 ^ 64 - 1
+
+/-- The stored metadata of a node is the specification of its term. -/
+def MetaSpec (levels : Array (LevelView Nat)) (m : WireMeta) (t : Tree) : Prop :=
+  m.free = t.freeBound ∧ m.loose = t.looseBound ∧
+    (m.mask ≠ allVariables → ∀ j, (j < 64 ∧ m.mask.testBit j = true) ↔ t.Occurs j) ∧
+    (m.poly = false → ∀ l ∈ t.levels, LevelClosed levels l)
+
+/-- `MetadataAgrees`: every node of the projection unfolds and its metadata is its
+specification. -/
+def MetadataAgrees (V : ImageProjection) : Prop :=
+  V.metadata.size = V.nodes.size ∧
+    ∀ i < V.nodes.size, ∃ t m, Unfolds V.nodes i t ∧ V.metadata[i]? = some m ∧
+      MetaSpec V.levels m t
+
+end Leap.Image
