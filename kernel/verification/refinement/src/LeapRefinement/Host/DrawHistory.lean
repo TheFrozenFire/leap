@@ -1,12 +1,24 @@
 module
 
 public import LeapRefinement.Host.ActivationHistory
+public import LeapRefinement.Host.BodyComposition
 
 /-! A returned checkpoint draw has its linearization inside its own call brackets. -/
 
 @[expose] public section
 
 namespace Leap.Host.Occurrence
+
+/-- The child starts waiting for its own counter observation. Its result has the
+generated option type and the pack preserves both success and exhaustion. -/
+def drawEntryCode {A : ABI} (arg : Generated.Arg DrawSite) : EntryCode (Entry.site (A := A) DrawSite arg) :=
+  ⟨_, Body.read DrawSite arg, id⟩
+
+theorem drawEntry_consumes {A p} (arg : Generated.Arg DrawSite) (ticket : ResourceId p .invocation)
+    (answer : Option UInt64) :
+    BodyPrefix (drawEntryCode (A := A) arg).body (.running none) (drawInputs ticket arg answer)
+      (.running (some (answer.map (fun x => ⟨x.toBitVec⟩)))) :=
+  .enter rfl (.leave rfl (.stop _))
 
 private def UnissuedFrom {p} (draws : DrawState p) (next : Nat) : Prop :=
   ∀ t : ResourceId p .invocation, next ≤ t.serial → draws.issued t = none
@@ -85,7 +97,7 @@ private theorem begin_ticket {A p} {code : CodeTable A} {s t : Activations code 
   generalize t.nextTicket = next at one
   generalize t.stack owner.lane = after at one
   cases one with
-  | beginSite fresh _ => exact fresh
+  | beginSite _ fresh _ => exact fresh
 
 /-- The answer returned to the parent has a matching physical counter event between
 the fresh instruction's entry and return on the common process log. -/

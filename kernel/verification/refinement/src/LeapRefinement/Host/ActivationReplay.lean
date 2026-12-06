@@ -9,25 +9,6 @@ Each instruction return resumes the exact parent continuation that opened it. -/
 
 namespace Leap.Host.Occurrence
 
-inductive Bracket (A : ABI) (p : Nat) where
-  | callerDrop
-  | enter (call : A.Call) (args : A.Args call)
-  | leave (call : A.Call) (args : A.Args call) (ret : A.Return call)
-      (out : A.Writeback call args ret)
-  | beginSite (ticket : ResourceId p .invocation) (site : Generated.Site) (arg : Generated.Arg site)
-  | returnSite (reply : ReplyAt Generated.signature)
-  | draw (ticket : ResourceId p .invocation) (arg : Generated.Arg DrawSite)
-
-def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
-  match l.observation with
-  | .dropPublic _ => some .callerDrop
-  | .enterABI c a => some (.enter c a)
-  | .leaveABI c a r out => some (.leave c a r out)
-  | .beginSite t k a => some (.beginSite t k a)
-  | .returnSite r => some (.returnSite r)
-  | .draw t a _ => some (.draw t a)
-  | .worker .. | .pushScope .. | .popScope .. | .bindPool .. | .flagWrite .. | .poll .. => none
-
 def Saved.start {A p} (code : CodeTable A) (owner : Activation p) (parent : Option (Activation p))
     (e : Entry A) : Saved code p :=
   ⟨owner, parent, e, .running (code e).body.entry⟩
@@ -47,7 +28,7 @@ inductive BracketStep {A p} (code : CodeTable A) (owner : Activation p) :
   | leave {n c a r out f}
       (done_ : FinishedFrom (code (.abi c a)).body f ((code (.abi c a)).pack ⟨r,out⟩)) :
       BracketStep code owner n [⟨owner, none, .abi c a, f⟩] (some (.leave c a r out)) n []
-  | beginSite {n ancestor e f g t k a stack} (fresh : t.serial = n)
+  | beginSite {n ancestor e f g t k a stack} (generated : e.drawLeaf = false) (fresh : t.serial = n)
       (call : BodyPrefix (code e).body f [.enter t.serial k a] (.waiting g t.serial)) :
       BracketStep code owner n (⟨owner, ancestor, e, f⟩ :: stack) (some (.beginSite t k a))
         (n+1) (Saved.start code ⟨owner.lane,t⟩ (some owner) (.site k a) ::
@@ -58,9 +39,10 @@ inductive BracketStep {A p} (code : CodeTable A) (owner : Activation p) :
       BracketStep code owner n (⟨⟨owner.lane,t⟩, some owner, .site k a, child⟩ ::
         ⟨owner, ancestor, e, .waiting f t.serial⟩ :: stack) (some (.returnSite ⟨k,a,v,t.serial⟩))
         n (⟨owner, ancestor, e, g⟩ :: stack)
-  | draw {n t a f stack} :
+  | draw {n t a answer f g stack}
+      (consume : BodyPrefix (code (.site DrawSite a)).body f (drawInputs t a answer) g) :
       BracketStep code owner n (⟨⟨owner.lane,t⟩, some owner, .site DrawSite a, f⟩ :: stack)
-        (some (.draw t a)) n (⟨⟨owner.lane,t⟩, some owner, .site DrawSite a, f⟩ :: stack)
+        (some (.draw t a answer)) n (⟨⟨owner.lane,t⟩, some owner, .site DrawSite a, g⟩ :: stack)
 
 theorem BracketStep.monotone {A p} {code : CodeTable A} {owner : Activation p}
     {n stack op next after} (step : BracketStep code owner n stack op next after) : n ≤ next := by
@@ -95,7 +77,7 @@ theorem ActivationStep.draw_is_live {A p} {code : CodeTable A}
     ∃ f stack, s.stack owner.lane =
       ⟨⟨owner.lane,ticket⟩, some owner, .site DrawSite arg, f⟩ :: stack := by
   have step := h.current
-  change BracketStep code owner _ _ (some (.draw ticket arg)) _ _ at step
+  change BracketStep code owner _ _ (some (.draw ticket arg reply)) _ _ at step
   generalize eq : s.stack owner.lane = stack at step
   generalize t.nextTicket = next at step
   generalize t.stack owner.lane = after at step

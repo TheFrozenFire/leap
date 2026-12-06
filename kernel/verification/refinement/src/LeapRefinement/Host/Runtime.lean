@@ -29,6 +29,51 @@ structure EntryCode {A : ABI} (e : Entry A) where
 
 abbrev CodeTable (A : ABI) := (e : Entry A) → EntryCode e
 
+inductive Bracket (A : ABI) (p : Nat) where
+  | callerDrop
+  | enter (call : A.Call) (args : A.Args call)
+  | leave (call : A.Call) (args : A.Args call) (ret : A.Return call)
+      (out : A.Writeback call args ret)
+  | beginSite (ticket : ResourceId p .invocation) (site : Generated.Site) (arg : Generated.Arg site)
+  | returnSite (reply : ReplyAt Generated.signature)
+  | draw (ticket : ResourceId p .invocation) (arg : Generated.Arg DrawSite) (answer : Option UInt64)
+
+def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
+  match l.observation with
+  | .dropPublic _ => some .callerDrop
+  | .enterABI c a => some (.enter c a)
+  | .leaveABI c a r out => some (.leave c a r out)
+  | .beginSite t k a => some (.beginSite t k a)
+  | .returnSite r => some (.returnSite r)
+  | .draw t a answer => some (.draw t a answer)
+  | .worker .. | .pushScope .. | .popScope .. | .bindPool .. | .flagWrite .. | .poll .. => none
+
+/-- The typed input consumed by the draw leaf at its atomic operation. These are the
+body interpreter's read and resume for one physical label. -/
+def drawInputs {p} (t : ResourceId p .invocation) (arg : Generated.Arg DrawSite) (answer : Option UInt64) :
+    List BindEvent :=
+  [.enter t.serial DrawSite arg, .leave ⟨DrawSite, arg, answer.map (fun x => ⟨x.toBitVec⟩), t.serial⟩]
+
+def Entry.drawLeaf {A} : Entry A → Bool
+  | .site .draw_parse_transaction_Input_checkpoint _ => true
+  | _ => false
+
+def bracketInputs {A p} (leaf : Bool) (who emitter : Activation p) : Option (Bracket A p) → List BindEvent
+  | some (.beginSite t k a) => if emitter = who then [.enter t.serial k a] else []
+  | some (.returnSite r) => if emitter = who then [.leave r] else []
+  | some (.draw t a v) => if leaf && decide (⟨emitter.lane, t⟩ = who) then drawInputs t a v else []
+  | _ => []
+
+/-- Generated entries consume their children's binds. A draw leaf additionally consumes
+the typed counter observation addressed to its own lane and ticket. -/
+def Entry.events {A p} (e : Entry A) (who : Activation p) (labels : List (Label A p)) : List BindEvent :=
+  if e.drawLeaf then labels.flatMap (fun l => bracketInputs true who l.activation l.bracket)
+  else bindEvents who labels
+
+def Entry.cursor {A p} (e : Entry A) (who : Activation p) (labels : List (Label A p)) :
+    Cursor Generated.signature :=
+  if e.drawLeaf then (e.events who labels).filterMap BindEvent.reply else cursorFor who labels
+
 structure Saved {A : ABI} (code : CodeTable A) (p : Nat) where
   activation : Activation p
   parent : Option (Activation p)
@@ -52,18 +97,18 @@ structure Runtime {A : ABI} (code : CodeTable A) (p : Nat) where
 instruction projection for its lane and ticket. -/
 def FinishedAt {A p} (code : CodeTable A) (owner : Activation p) (e : Entry A)
     (r : e.Return) (inner : List (Label A p)) : Prop :=
-  (code e).body.finished (bindEvents owner inner) ((code e).pack r)
+  (code e).body.finished (e.events owner inner) ((code e).pack r)
 
 def SuspendedAt {A p} {code : CodeTable A} (saved : Saved code p) (inner : List (Label A p)) : Prop :=
   BodyPrefix (code saved.entry).body (.running (code saved.entry).body.entry)
-    (bindEvents saved.activation inner) saved.frame
+    (saved.entry.events saved.activation inner) saved.frame
 
 theorem FinishedAt.eval {A p} {code : CodeTable A} {owner : Activation p}
     {e : Entry A} {r : e.Return} {inner : List (Label A p)}
     (h : FinishedAt code owner e r inner) (suffix : Cursor Generated.signature) :
-    (code e).body.eval (code e).body.entry (cursorFor owner inner ++ suffix) =
+    (code e).body.eval (code e).body.entry (e.cursor owner inner ++ suffix) =
       .ok ((code e).pack r, suffix) := by
-  rw [← bindEvents_replies]
-  exact Body.finished_eval h suffix
+  have run := Body.finished_eval h suffix
+  cases leaf : e.drawLeaf <;> simpa [Entry.cursor, Entry.events, leaf, bindEvents_replies] using run
 
 end Leap.Host.Occurrence
