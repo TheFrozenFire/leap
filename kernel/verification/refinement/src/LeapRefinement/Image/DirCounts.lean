@@ -362,4 +362,12 @@ theorem hint_table_loop_count (hs : SinkFollows wi si abs) {wi1 : Kernel.core.io
     · simp only at h
       exact absurd (Result.ok_injective h) (by simp)
 
+theorem u64s_view (hs : SinkFollows wi si abs) {x x' : Kernel.flat.writer.Writer W} {id : Usize}
+    {words : Slice U64} {done : List (List U8)} {cur : List U8} (hx : WriterAt abs x done cur)
+    (h : Kernel.flat.writer.Writer.u64s wi si x id words = Result.ok (.Ok (), x')) :
+    ∃ done' cur', WriterAt abs x' done' cur' ∧
+      ∀ j, secView done' cur' j = if j = id.val - 1 then secView done cur j ++ leBytes64 words.val else secView done cur j := by
+  obtain ⟨hge, -, hx'⟩ := writer_u64s hs hx h
+  exact ⟨_, _, hx', fun j => secView_put hge j⟩
+
 end Leap.Image
