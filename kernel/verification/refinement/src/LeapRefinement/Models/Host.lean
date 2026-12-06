@@ -1073,4 +1073,17 @@ theorem range_next_usize_spec {iter iter' : core.ops.range.Range Usize} {o : Opt
     cases iter; cases iter'; simp only at hcond hend
     have h1 := hcond.2; subst h1; subst hend; rfl
 
+/-- Extending a `u32` vector by a slice appends the slice. -/
+theorem vec_extend_from_slice_u32_val {v v' : alloc.vec.Vec U32} {s : Slice U32}
+    (h : alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v s = ok v') :
+    v'.val = v.val ++ s.val := by
+  unfold alloc.vec.Vec.extend_from_slice at h
+  split at h
+  · obtain ⟨s', hs', h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hsp := List.clone_spec (l := s.val) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+    rw [hs', WP.spec_ok] at hsp
+    simp [alloc.vec.Vec.from_val, hsp.1]
+  · simp at h
+
 end Leap.Refinement.Models
