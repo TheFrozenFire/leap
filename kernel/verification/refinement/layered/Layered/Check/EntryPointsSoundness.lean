@@ -646,10 +646,9 @@ Explicit remaining side-conditions and scope limits:
   batch, and the admission premise `hIndAdmit` of `declareInductive` (with all intermediate Rust states
   deterministically pinned to the actual execution).
 - Scope: covers `str_name`, `num_name`, `level`, `node`, identical redeclaration, safe constant
-  queueing (`defer_submit` or `< BATCH`), `flush` (empty & non-empty non-reserved-axiom batches),
-  safe quotients, and safe non-nested inductives; excludes auto-submit inside `declare`, reserved
-  axioms (`propext`/`Classical.choice`/`Quot.sound`/`Lean.trustCompiler`), unsafe/partial decls,
-  and mutual definition blocks. -/
+  queueing (`defer_submit` or `< BATCH`), `flush` (empty & non-empty batches), safe quotients, and
+  safe non-nested inductives; excludes auto-submit inside `declare`, unsafe/partial decls, and mutual
+  definition blocks. -/
 inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) → Type 1 where
   | strName {inp inp' : parse.Input} {pre n : U32} {part : Str} {T : M1Target}
       (hRust : parse.Input.str_name inp pre part = Result.ok (n, inp'))
@@ -776,11 +775,6 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
           Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
       (gOf : synthetic.Context → GenContextC)
-      (hJobsKindOrName : ∀ job ∈ inp.jobs.val,
-        (∃ v h, job.decl.kind = .Definition v h) ∨ job.decl.kind = .Opaque ∨
-        (job.decl.kind = .Axiom ∧ ∀ s, arenaCell inp.env.names job.decl.name.val = some s →
-          s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
-          s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
       (hJobsWorld : ∀ job ∈ inp.jobs.val,
         (∀ n, (staticWorld inp.t inp.env job.context job.context.known).authorized n →
           (∀ z, (staticWorld inp.t inp.env job.context job.context.known).known.nat_zero = some z →
@@ -2729,8 +2723,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
     obtain ⟨⟨hi, hk⟩, ⟨⟨st, hCF, hst⟩⟩⟩ :=
       flush_empty_stepF hMapErrOk hEmpty hRust hE₀ hC₀.toF hWA₀
     exact ⟨hE₀, ⟨⟨st, hCF.toFull hnt hi hk, hst⟩⟩⟩
-  | @flushBatch inp inp' T₀ T₁ hPool hCatch hArcGetMut hMapErrOk gOf
-      _ hJobsWorld hRust admit =>
+  | @flushBatch inp inp' T₀ T₁ hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld hRust admit =>
     dsimp only at hE₀ hC₀ hWA₀ ⊢
     have hnt : NameTablesOK inp.env := by obtain ⟨_, _, _, _, h, _⟩ := hC₀; exact h
     obtain ⟨⟨hi, hk⟩, hE₁, ⟨⟨st, hCF, hst⟩⟩⟩ :=
@@ -3575,7 +3568,6 @@ theorem m1_chain_new_level_node_declare_flush
   let T₇ : M1Target := ⟨emptyGen, fun _ => False, _, E₇, pre₇, B₇, [], .nil, false, false⟩
   let s7 : M1EntryStep (inp₆, T₀) (inp₇, T₇) :=
     .flushBatch hPool hCatch hArcGetMut hMapErrOk (fun _ => emptyGen)
-      (fun j hj => by rw [hjb6, List.mem_singleton] at hj; subst hj; exact .inl ⟨valIdx, hints, hd1k⟩)
       (fun j hj => by
         rw [hjb6, List.mem_singleton] at hj; subst hj
         exact ⟨fun m hm => (hNoAuth6 m hm).elim, hKnown6⟩)

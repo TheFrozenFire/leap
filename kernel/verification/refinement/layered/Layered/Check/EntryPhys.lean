@@ -436,7 +436,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
     obtain ⟨-, hok, hlw, hinst, hnt, -⟩ := hC₀
     obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt.flush hP hRust
     exact ⟨h1, fun _ => h2⟩
-  | @flushBatch inp inp' _ _ _ _ hArcGetMut hMapErrOk _ _ _ hRust _ =>
+  | @flushBatch inp inp' _ _ _ _ hArcGetMut hMapErrOk _ _ hRust _ =>
     dsimp only at hC₀ hC₁ hP ⊢
     obtain ⟨-, hok, hlw, hinst, hnt, -⟩ := hC₀
     obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt.flush hP hRust

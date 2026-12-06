@@ -57,11 +57,6 @@ inductive M1FlushStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
           Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
       (gOf : synthetic.Context → GenContextC)
-      (hJobsKindOrName : ∀ job ∈ inp.jobs.val,
-        (∃ v h, job.decl.kind = .Definition v h) ∨ job.decl.kind = .Opaque ∨
-        (job.decl.kind = .Axiom ∧ ∀ s, arenaCell inp.env.names job.decl.name.val = some s →
-          s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
-          s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
       (hJobsWorld : ∀ job ∈ inp.jobs.val,
         (∀ n, (staticWorld inp.t inp.env job.context job.context.known).authorized n →
           (∀ z, (staticWorld inp.t inp.env job.context job.context.known).known.nat_zero = some z →
@@ -86,7 +81,7 @@ theorem M1FlushStep.toDeclStepF {p₀ p₁ : parse.Input × M1Target} (step : M1
   cases step with
   | empty hPool hCatch hArcGetMut hMapErrOk hEmpty hRust =>
     exact ⟨hE₀, (flush_empty_stepF hMapErrOk hEmpty hRust hE₀ hC₀ hWA₀).2⟩
-  | batch hPool hCatch hArcGetMut hMapErrOk gOf _ hJobsWorld hRust admit =>
+  | batch hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld hRust admit =>
     exact (flush_batch_stepF hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld hF₀.baseHolder hF₀.declsClosed
       hF₀.jobs hRust admit hE₀ hC₀ hWA₀).2
 
