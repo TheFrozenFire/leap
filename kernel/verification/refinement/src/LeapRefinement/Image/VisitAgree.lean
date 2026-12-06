@@ -58,7 +58,7 @@ theorem lookup_local {m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl
   unfold lookupDeclInMap Kernel.storage.Map.get
   erw [hashMap_get_spec _ _ _ eqSpec_u32]
   rw [ (finite_lookup_some _ k d).mpr h]
-  simp [bind_tc_ok]
+  simp []
 
 theorem lookup_removed {m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)} {k : U32}
     (hl : ∀ d, (k, d) ∉ m.«local».contents.entries) (hr : k ∈ m.removed.map.contents.entries.map Prod.fst) :
@@ -66,7 +66,7 @@ theorem lookup_removed {m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.De
   unfold lookupDeclInMap Kernel.storage.Map.get
   erw [hashMap_get_spec _ _ _ eqSpec_u32]
   rw [ (finite_lookup_none _ k).mpr hl]
-  simp only [bind_tc_ok, Std.bind_ok]
+  simp only [Std.bind_ok]
   split
   · rfl
   · obtain ⟨⟨k', u⟩, hm, hk⟩ := List.mem_map.mp hr
@@ -120,7 +120,7 @@ theorem visited_rows {D : Type} {dec : Kernel.storage.Decoder D (U32 × alloc.sy
   have hb : j < 2 ^ UScalarTy.Usize.numBits := by
     have := fa.entries.len.hBounds; omega
   have hu : (⟨BitVec.ofNat _ j⟩ : Usize).val = j := by
-    show (BitVec.ofNat _ j).toNat = j
+    change (BitVec.ofNat _ j).toNat = j
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hb
   have hr := hrs ⟨BitVec.ofNat _ j⟩ (by rw [hu]; exact h2)
   simp only [hu] at hr

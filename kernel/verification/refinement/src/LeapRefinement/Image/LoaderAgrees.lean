@@ -2281,7 +2281,7 @@ theorem record_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
       have hpos : 0 < 2 ^ Usize.numBits := by positivity
       omega
     rw [Usize.wrapping_add_val_eq, hz, Nat.mod_eq_of_lt (by omega)]
-  simp only [Std.bind_ok, core.slice.index.Slice.index, core.slice.index.SliceIndexRangeUsizeSlice]
+  simp only [core.slice.index.Slice.index]
   apply WP.spec_mono (core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec _ _ ?_ ?_)
   · rintro s1 ⟨hs1, -⟩
     have hs : s1.val = (List.range width.val).map (fun k => ws.val[i.val * width.val + k]!) := by
@@ -2296,7 +2296,7 @@ theorem record_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
           List.getElem?_eq_none (by simp; omega)]
     rw [hs, List.map_map]
     unfold record u32Slice
-    rw [if_pos hin]
+    rw [ite_eq_left hin]
     exact mapM_some_map _ _ _ (fun k hk => by rw [List.mem_range] at hk; exact hwv _ (by omega))
   · simp only [UScalar.le_equiv, hadd, hz]; omega
   · rw [hadd]; have : ws.length = ws.val.length := rfl; omega
