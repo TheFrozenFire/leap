@@ -10,6 +10,8 @@ public import LeapRefinement.Host.ThreadEvents
 
 namespace Leap.Host.Occurrence
 
+universe u
+
 /-- The public alphabet supplies the Rust argument and result types at each entry. -/
 structure ABI where
   State : Type
