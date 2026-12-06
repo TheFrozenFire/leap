@@ -60,4 +60,4 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 
 | Field | Producing proof | Missing | Owner | # |
 | --- | --- | --- | --- | --- |
-| `M1Witnesses b` | Open. `Probe.Assembly` gives conditional evaluator lemmas for supplied checker runs (exploratory, outside the release build). | both transcripts through the real builders, comparator, validator and settlement on the build-indexed graph | W3 | 11 |
+| `M1Witnesses b` | Open. `Probe.Assembly` gives conditional evaluator lemmas for supplied checker runs (exploratory, outside the release build). | both transcripts through the real builders, comparator, validator and settlement on the build-indexed graph. Construction needs the successful exclusive borrow of the fresh universe interner’s allocation at its actual `Arc::get_mut` call, with the writeback installed in that allocation | W3 | 11 |
