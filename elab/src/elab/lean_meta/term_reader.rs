@@ -37,18 +37,18 @@ impl TermReader {
 }
 
 fn decl_name<C: Core>(host: &mut MetaHost<C>, name: Ref<'_, Opt<lean::Name>>) -> Name {
-    name.get().map_or(Name::ANON, |name| syntax::native_name(host, name.raw()))
+    name.get().map_or(Name::ANON, |name| syntax::native_name_ref(host, name))
 }
 
 fn open_decls<C: Core>(host: &mut MetaHost<C>, list: Ref<'_, List<lean::OpenDecl>>) -> Vec<OpenDecl> {
     let mut result = list.iter().map(|d| match d.view() {
         lean::OpenDeclView::Simple(simple) => OpenDecl::Simple(
-            syntax::native_name(host, simple.ns().raw()),
-            simple.except().iter().map(|n| syntax::native_name(host, n.raw())).collect(),
+            syntax::native_name_ref(host, simple.ns()),
+            simple.except().iter().map(|n| syntax::native_name_ref(host, n)).collect(),
         ),
         lean::OpenDeclView::Explicit(explicit) => OpenDecl::Explicit(
-            syntax::native_name(host, explicit.id().raw()),
-            syntax::native_name(host, explicit.decl_name().raw()),
+            syntax::native_name_ref(host, explicit.id()),
+            syntax::native_name_ref(host, explicit.decl_name()),
         ),
     }).collect::<Vec<_>>();
     result.reverse();
@@ -79,12 +79,12 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: Ref<'_, le
     let check = lean_rt::calls::term_checks_deprecation(rt, term)?;
     // `Core.Context.currNamespace`: the caller's names resolve in its namespace, as its `openDecls` do.
     let ns = lean_rt::calls::core_namespace(rt, core)?;
-    let ns = syntax::native_name(&mut rt.host, ns.borrow().raw());
+    let ns = syntax::native_name_ref(&mut rt.host, ns.borrow());
     // `Term.Context.sectionFVars`: a quotation's identifier pre-resolved to a section variable's unique name captures
     // the caller's local for it (`resolveName`).
     let section = lean_rt::calls::term_section_fvars(rt, term)?;
     let section = section.borrow().iter().map(|pair| {
-        let uid = syntax::native_name(&mut rt.host, pair.fst().raw());
+        let uid = syntax::native_name_ref(&mut rt.host, pair.fst());
         Ok((uid, super::handles::to_expr(&mut rt.host, pair.snd().erase())?))
     }).collect::<R<Vec<_>>>()?;
     let e = rt.elab();

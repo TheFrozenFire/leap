@@ -210,7 +210,7 @@ pub struct Handles {
     conv_reclaimed: usize,
     /// The alpha-shared form an alpha-sharing traversal gave each term handle it rebuilt, by the handle's address:
     /// the handle and its form, one reference held each (`terms::sharing`).
-    alpha_shared: FxHashMap<usize, (Obj, Obj)>,
+    alpha_shared: FxHashMap<usize, (Obj, Obj<lean_rt::views::Expr>)>,
     /// The slots of lasting handles and of the declaration's (index with [`LOCAL`] set).
     slots: Vec<Slot>,
     /// Each lasting slot owns its handle; the id maps borrow it, including when two handles persist to one id.
@@ -532,11 +532,11 @@ impl Handles {
         self.alpha_shared.clear();
     }
     /// The alpha-shared form recorded for term handle `handle`.
-    pub(super) fn alpha_shared<T>(&self, handle: Ref<'_, T>) -> Option<Ref<'_>> {
+    pub(super) fn alpha_shared<T>(&self, handle: Ref<'_, T>) -> Option<Ref<'_, lean_rt::views::Expr>> {
         self.alpha_shared.get(&handle.addr()).map(|(_, form)| form.borrow())
     }
     /// Record `form` as the alpha-shared form of term handle `handle`.
-    pub(super) fn set_alpha_shared(&mut self, handle: Obj, form: Obj) {
+    pub(super) fn set_alpha_shared(&mut self, handle: Obj, form: Obj<lean_rt::views::Expr>) {
         self.alpha_shared.insert(handle.borrow().addr(), (handle, form));
     }
     /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also

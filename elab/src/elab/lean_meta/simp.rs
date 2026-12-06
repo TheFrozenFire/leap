@@ -1723,11 +1723,11 @@ lean_rt::prim! {
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     trie::register(rt);
-    rt.over_sig::<lean_rt::overrides::SimpMainCore>(main_core::<C>);
-    rt.over_sig::<lean_rt::overrides::SimpImpl>(simp_impl::<C>);
-    rt.over_sig::<lean_rt::overrides::DsimpImpl>(dsimp_impl::<C>);
-    rt.over_sig::<lean_rt::overrides::NativeSimpStep>(native_simp_step::<C>);
-    rt.over_sig::<lean_rt::overrides::NativeDischarge>(native_discharge::<C>);
+    rt.over_sig(main_core::<C>());
+    rt.over_sig(simp_impl::<C>());
+    rt.over_sig(dsimp_impl::<C>());
+    rt.over_sig(native_simp_step::<C>());
+    rt.over_sig(native_discharge::<C>());
 }
 
 #[cfg(test)]

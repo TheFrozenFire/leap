@@ -1,4 +1,5 @@
 //! Discrimination-tree root reduction, with Lean's normalization and unfolding callbacks.
+#![forbid(unsafe_code)]
 use super::MetaHost;
 use super::metam::{MetaArgs, meta_call};
 use lean_rt::calls;
@@ -82,10 +83,7 @@ fn match_loop_in<'a, C: Core>(
 
 lean_rt::prim! {
     /// `getMatchLoop (todo) (c) (result)` in `MetaM`.
-    fn match_loop[C: Core](rt: H<C>, _a: Erased, todo: Obj<Array<lean::Expr>>, node: Obj<Trie>, result: Obj<Array<Any>>,
-        ctx: Ref<lean::MetaContext>, state: Ref<StRef<lean::MetaState>>,
-        core_ctx: Ref<lean::CoreContext>, core_state: Ref<StRef<lean::CoreState>>, _w: Erased
-    ) -> Obj<IoResult<Array<Any>>> {
+    fn match_loop[C: Core](rt: H<C>) for lean_rt::overrides::DiscrTreeGetMatchLoop => (_a, todo, node, result, ctx, state, core_ctx, core_state, _w) -> Obj<IoResult<Array<Any>>> {
         match_loop_in(rt, todo, node.borrow(), result, MetaArgs { ctx, state, core_ctx, core_state })
     }
 }
@@ -137,10 +135,7 @@ fn match_core_in<C: Core>(
 
 lean_rt::prim! {
     /// `getMatchCore (d) (e)` in `MetaM`.
-    fn match_core[C: Core](rt: H<C>, _a: Erased, root: Ref<lean::DiscrTree<Any>>, e: Obj<lean::Expr>,
-        ctx: Ref<lean::MetaContext>, state: Ref<StRef<lean::MetaState>>,
-        core_ctx: Ref<lean::CoreContext>, core_state: Ref<StRef<lean::CoreState>>, _w: Erased
-    ) -> Obj<IoResult<MatchResult>> {
+    fn match_core[C: Core](rt: H<C>) for lean_rt::overrides::DiscrTreeGetMatchCore => (_a, root, e, ctx, state, core_ctx, core_state, _w) -> Obj<IoResult<MatchResult>> {
         match_core_in(rt, root, e, MetaArgs { ctx, state, core_ctx, core_state })
     }
 }
@@ -232,42 +227,25 @@ fn reduce_nested_in<C: Core>(
 }
 
 macro_rules! reduce_prim {
-    ($name:ident, $body:ident) => {
+    ($name:ident, $body:ident, $sig:ident) => {
         lean_rt::prim! {
-            fn $name[C: Core](rt: H<C>, e: Obj<lean::Expr>, ctx: Ref<lean::MetaContext>, state: Ref<StRef<lean::MetaState>>,
-                core_ctx: Ref<lean::CoreContext>, core_state: Ref<StRef<lean::CoreState>>, _w: Erased
-            ) -> Obj<IoResult<lean::Expr>> {
+            fn $name[C: Core](rt: H<C>) for lean_rt::overrides::$sig => (e, ctx, state, core_ctx, core_state, _w) -> Obj<IoResult<lean::Expr>> {
                 $body(rt, e, MetaArgs { ctx, state, core_ctx, core_state })
             }
         }
     };
 }
-reduce_prim!(reduce_step, reduce_step_in);
-reduce_prim!(reduce_root, reduce_root_in);
-reduce_prim!(reduce_nested, reduce_nested_in);
+reduce_prim!(reduce_step, reduce_step_in, DiscrTreeReduceUntilBadKeyStep);
+reduce_prim!(reduce_root, reduce_root_in, DiscrTreeReduceUntilBadKey);
+reduce_prim!(reduce_nested, reduce_nested_in, DiscrTreeReduce);
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed(
-        "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchCore",
-        match_core::<C>(),
-    );
-    rt.over_typed("Lean.Meta.DiscrTree.reduce", reduce_nested::<C>());
-    rt.over_typed(
-        "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs",
-        keys::key_args::<C>(),
-    );
-    rt.over_typed(
-        "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey",
-        reduce_root::<C>(),
-    );
-    rt.over_typed(
-        "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step",
-        reduce_step::<C>(),
-    );
-    rt.over_typed(
-        "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop",
-        match_loop::<C>(),
-    );
+    rt.over_sig(match_core::<C>());
+    rt.over_sig(reduce_nested::<C>());
+    rt.over_sig(keys::key_args::<C>());
+    rt.over_sig(reduce_root::<C>());
+    rt.over_sig(reduce_step::<C>());
+    rt.over_sig(match_loop::<C>());
 }
 
 #[cfg(test)]
