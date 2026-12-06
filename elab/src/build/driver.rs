@@ -1141,7 +1141,6 @@ fn command_status(errors: &[String]) -> &'static str {
 /// (`command_status`).
 fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mut crate::meta::Meta) {
     let heartbeats = m.heartbeats();
-    let (nodes, charged) = m.heartbeat_sources();
     let [meta_native, meta_ir] = meta_instructions();
     let units = crate::units::PATHS.iter().zip(crate::units::by_path())
         .map(|(p, n)| format!(" unit_{} {n}", p.name())).collect::<String>();
@@ -1153,7 +1152,7 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
     eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
-        nodes {nodes} charged {charged} meta_ir {meta_ir} meta_native {meta_native}{units}{status}", clock.tv_sec, clock.tv_nsec,
+        meta_ir {meta_ir} meta_native {meta_native}{units}{status}", clock.tv_sec, clock.tv_nsec,
         crate::instr::count(), crate::instr::raw());
 }
 

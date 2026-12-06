@@ -1764,7 +1764,6 @@ impl Meta {
 
     fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
         crate::units::unit(crate::units::Path::Defeq);
-        self.charge(super::DEFEQ_STEP_HEARTBEATS);
         if !self.tick() {
             return Err(self.limit_error("isDefEq"));
         }

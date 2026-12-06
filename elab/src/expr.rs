@@ -817,13 +817,9 @@ pub struct Exprs {
     owned: Vec<u64>,
     /// The words of `owned` with a bit set, to clear.
     owned_words: Vec<u32>,
-    /// The current declaration's first uses of persisted terms it did not make.
-    first_uses: usize,
     /// Whether a closed node (no free variable or metavariable, all its parts lasting) is made in the persistent
     /// segment ([`Exprs::persist_closed`]).
     closed_persisted: bool,
-    /// The closed nodes made in the persistent segment since the checkpoint ([`Exprs::made_len`]).
-    closed_made: usize,
 }
 
 impl Exprs {
@@ -864,9 +860,7 @@ impl Exprs {
             checkpoint: (0, 0, 0, 0),
             owned: Vec::new(),
             owned_words: Vec::new(),
-            first_uses: 0,
             closed_persisted: false,
-            closed_made: 0,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
@@ -1065,11 +1059,6 @@ impl Exprs {
     pub fn local_len(&self) -> usize {
         self.nodes.len()
     }
-    /// The nodes made since the store began that `rewind` has not forgotten: the local ones and the closed ones made in
-    /// the persistent segment since the checkpoint. The engine's heartbeats count them.
-    pub fn made_len(&self) -> usize {
-        self.nodes.len() + self.closed_made
-    }
     pub fn is_base(&self, e: Expr) -> bool {
         e.0 < self.base_len
     }
@@ -1226,7 +1215,6 @@ impl Exprs {
     #[inline(always)]
     fn note_persisted_use(&mut self, idx: usize) {
         if !self.own(idx) {
-            self.first_uses += 1;
             crate::units::unit(crate::units::Path::Store);
         }
     }
@@ -1237,12 +1225,6 @@ impl Exprs {
         if e.0 >= self.persist_start() {
             self.own((e.0 - self.persist_start()) as usize);
         }
-    }
-
-    /// The nodes the current declaration made, for the count: its new nodes and its first uses of persisted ones it did
-    /// not make.
-    pub fn made_nodes(&self) -> usize {
-        self.made_len() + self.first_uses
     }
 
     #[inline(never)]
@@ -1270,7 +1252,6 @@ impl Exprs {
         };
         crate::units::unit(crate::units::Path::Store);
         if self.closed_persisted && self.is_closed(lv, &n) {
-            self.closed_made += 1;
             let e = self.intern_persisted(lv, n).expect("persistent expr segment full");
             // Made and counted by the declaration: its later uses of it are not first uses.
             self.note_persisted_by_declaration(e);
@@ -1496,7 +1477,6 @@ impl Exprs {
     }
     pub fn set_checkpoint(&mut self) {
         for c in &mut *self.front { *c.get_mut() = 0; }
-        self.closed_made = 0;
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
     }
     /// Forget the terms made since the checkpoint, and the first uses of persisted ones.
@@ -1504,8 +1484,6 @@ impl Exprs {
         for w in self.owned_words.drain(..) {
             self.owned[w as usize] = 0;
         }
-        self.first_uses = 0;
-        self.closed_made = 0;
         let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
         self.properties.truncate(n);

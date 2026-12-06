@@ -265,14 +265,11 @@ fn a_declaration_counts_its_first_use_of_an_earlier_persisted_term_once() {
     for _ in 0..2 {
         // The next declaration.
         m.st.ex.rewind();
-        let made = m.st.ex.made_nodes();
         let before = by_path();
         assert_eq!(m.st.app(f, a), persisted);
-        assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
         assert_eq!(since(before, Path::Store), 2, "a lookup and the make");
         let before = by_path();
         assert_eq!(m.st.app(f, a), persisted);
-        assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use is a hit");
         assert_eq!(since(before, Path::Store), 1, "a lookup");
     }
 }
@@ -290,9 +287,9 @@ fn a_declaration_does_not_count_its_own_persisted_terms_again() {
         crate::expr::E::App(f, a) => (f, a),
         _ => unreachable!(),
     };
-    let made = m.st.ex.made_nodes();
+    let before = by_path();
     assert_eq!(m.st.app(f, a), persisted);
-    assert_eq!(m.st.ex.made_nodes(), made, "the declaration made it");
+    assert_eq!(since(before, Path::Store), 1, "a lookup: the declaration made it");
 }
 
 /// A closed node made in the persistent segment counts as made once in its declaration, and a later declaration's use
@@ -303,19 +300,21 @@ fn a_closed_node_counts_once_per_declaration_that_uses_it() {
     m.st.ex.persist_closed();
     let one = m.st.nat_lit(1);
     let two = m.st.nat_lit(2);
-    let made = m.st.ex.made_nodes();
+    let before = by_path();
     let app = m.st.app(one, two);
     assert!(m.st.ex.is_persisted(app));
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "made");
+    assert_eq!(since(before, Path::Store), 2, "a lookup and the make");
+    let before = by_path();
     assert_eq!(m.st.app(one, two), app);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use in the declaration is a hit");
+    assert_eq!(since(before, Path::Store), 1, "a later use in the declaration is a lookup");
     // The next declaration.
     m.st.ex.rewind();
-    let made = m.st.ex.made_nodes();
+    let before = by_path();
     assert_eq!(m.st.app(one, two), app);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "its first use counts as made");
+    assert_eq!(since(before, Path::Store), 2, "its first use counts as making it");
+    let before = by_path();
     assert_eq!(m.st.app(one, two), app);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "once");
+    assert_eq!(since(before, Path::Store), 1, "once");
 }
 
 /// A term decoded from an imported constant during the declaration is not the declaration's: its first use counts as
@@ -330,9 +329,10 @@ fn a_term_decoded_during_the_declaration_counts_at_its_first_use() {
     m.st.ex.rewind();
     let node = crate::expr::Node::of(crate::expr::E::App(one, two));
     let decoded = m.st.ex.intern_persisted_shared(&m.st.lv, node).unwrap();
-    let made = m.st.ex.made_nodes();
+    let before = by_path();
     assert_eq!(m.st.app(one, two), decoded);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
+    assert_eq!(since(before, Path::Store), 2, "the first use counts as making it");
+    let before = by_path();
     assert_eq!(m.st.app(one, two), decoded);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "once");
+    assert_eq!(since(before, Path::Store), 1, "once");
 }

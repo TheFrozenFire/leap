@@ -49,6 +49,9 @@ thread_local! {
     static UNITS: [Cell<u64>; PATHS.len()] = const { [const { Cell::new(0) }; PATHS.len()] };
 }
 
+/// `C` of ideas/heartbeats.md: the units a heartbeat stands for, as a Lean allocation is one heartbeat.
+pub const UNITS_PER_HEARTBEAT: u64 = 1;
+
 /// One work item consumed on `path`.
 #[inline(always)]
 pub fn unit(path: Path) {

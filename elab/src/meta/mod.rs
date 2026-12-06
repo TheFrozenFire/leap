@@ -1014,20 +1014,16 @@ impl Opts {
 }
 
 /// Lean's heartbeat budgets: the count the command's (`maxHeartbeats`, from `Core.Context.initHeartbeats`) and the
-/// running instance synthesis's (`synthInstance.maxHeartbeats`) start from, the budget spent, how many of the
-/// engine's term nodes the count has taken up, and the charges for the engine's steps not yet in it.
+/// running instance synthesis's (`synthInstance.maxHeartbeats`) start from, the budget spent, and how many of the
+/// engine's native work units the count has taken in (ideas/heartbeats.md, rule 3).
 #[derive(Default)]
 pub struct Heartbeats {
     pub core_init: u64,
     pub synth_init: Option<u64>,
     pub timeout: Option<Timeout>,
-    counted: usize,
-    charged: u64,
-    /// Every heartbeat the engine's steps charged, never reset: what a computation cost is its growth, with the new
-    /// term nodes.
-    work: u64,
-    /// Every new term node `heartbeats` counted, never reset.
-    nodes: u64,
+    /// The thread's units (`units::total`) the count has taken in, and what is left of them below a heartbeat.
+    units: u64,
+    remainder: u64,
 }
 
 /// Where the count stood when import work began ([`Meta::import_work_begin`]).
@@ -1035,16 +1031,6 @@ pub struct ImportMark {
     beats: u64,
     units: [u64; crate::units::PATHS.len()],
 }
-
-/// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
-/// allocations for the step beyond the engine's new terms, about three quarters of what stock spends on the cheapest
-/// such steps (unfolding a recursive definition level by level, a typeclass loop's instance step), so that a budget
-/// stock's work fits in ours does too. A `whnf` that performs no reduction (a term already in WHNF, such as a stuck
-/// projection or application) allocates much less in Lean (~7–14 heartbeats vs ~200+ when reducing), so it charges
-/// `WHNF_NOOP_HEARTBEATS` and adds the remainder only when a reduction happens.
-pub(crate) const DEFEQ_STEP_HEARTBEATS: u64 = 160;
-pub(crate) const WHNF_NOOP_HEARTBEATS: u64 = 5;
-pub(crate) const WHNF_STEP_HEARTBEATS: u64 = 35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timeout {
@@ -3299,7 +3285,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.made_nodes(), charged: 0, work: 0, nodes: 0 },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, units: crate::units::total(), remainder: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,

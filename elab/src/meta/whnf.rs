@@ -1299,21 +1299,17 @@ impl Meta {
                 return Ok(e);
             }
             crate::units::unit(crate::units::Path::Whnf);
-            self.charge(super::WHNF_NOOP_HEARTBEATS);
             let e1 = self.whnf_core(e)?;
             let reduced = e1 != e;
             return if let Some(v) = self.reduce_nat(e1)? {
                 crate::units::unit(crate::units::Path::Whnf);
-                self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 Ok(v)
             } else if let Some(e2) = self.unfold_definition_core(e1, false)? {
                 crate::units::unit(crate::units::Path::Whnf);
-                self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 self.whnf(e2)
             } else {
                 if reduced {
                     crate::units::unit(crate::units::Path::Whnf);
-                    self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 }
                 Ok(e1)
             };
@@ -1335,9 +1331,6 @@ impl Meta {
             self.caches.diagnostic_whnf.key(&self.st, e, config)
         });
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
-        // Lean's `useWHNFCache`: a term with free variables or metavariables is computed again each time, as its cost
-        // is charged again on a hit here.
-        let recomputed = self.st.ex.has_fvar(e) || self.st.has_mvar(e);
         if use_cache {
             crate::units::unit(crate::units::Path::Whnf);
             let cached = match diagnostic {
@@ -1345,12 +1338,6 @@ impl Meta {
                 None => self.caches.whnf.get(&(e, self.transparency, bits)),
             };
             if let Some(&r) = cached {
-                if recomputed {
-                    self.charge_recomputed(e);
-                    if !self.check_whnf_budget()? {
-                        return Ok(e);
-                    }
-                }
                 return Ok(r);
             }
         }
@@ -1359,25 +1346,15 @@ impl Meta {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
-            self.charge_recomputed(e);
-            if !self.check_whnf_budget()? {
-                return Ok(e);
-            }
             return Ok(Expr(r));
         }
         if !self.check_whnf_budget()? {
             return Ok(e);
         }
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
-        let w0 = self.work();
         crate::units::unit(crate::units::Path::Whnf);
-        self.charge(super::WHNF_NOOP_HEARTBEATS);
         let r = self.whnf_steps(e);
         let let_mvar = self.whnf_let_mvar;
-        if (recomputed || let_mvar) && r.is_ok() {
-            let cost = self.work() - w0;
-            self.caches.whnf_cost.insert((e, self.transparency), cost);
-        }
         self.whnf_let_mvar |= outer;
         let r = r?;
         if use_cache && !let_mvar {
@@ -1397,16 +1374,13 @@ impl Meta {
         let reduced = e1 != e;
         if let Some(v) = self.reduce_nat(e1)? {
             crate::units::unit(crate::units::Path::Whnf);
-            self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             Ok(v)
         } else if let Some(e2) = self.unfold_definition(e1)? {
             crate::units::unit(crate::units::Path::Whnf);
-            self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             self.whnf(e2)
         } else {
             if reduced {
                 crate::units::unit(crate::units::Path::Whnf);
-                self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             }
             Ok(e1)
         }
@@ -1583,47 +1557,21 @@ impl Meta {
         true
     }
 
-    /// Charge again what computing the `whnf` of `e` cost, for a hit Lean's cache would not have; a non-trivial cost
-    /// forces the immediately following `check_whnf_budget` to check the budget, as Lean's computation would have.
-    fn charge_recomputed(&mut self, e: Expr) {
-        let cost = self.caches.whnf_cost.get(&(e, self.transparency)).copied().unwrap_or(super::WHNF_NOOP_HEARTBEATS);
-        self.charge(cost);
-        if cost >= super::WHNF_STEP_HEARTBEATS {
-            self.caches.ticks |= 0xff;
-        }
-    }
-    /// Charge `n` heartbeats for a step of the engine's.
-    #[inline]
-    pub(crate) fn charge(&mut self, n: u64) {
-        self.hb.charged += n;
-        self.hb.work += n;
-    }
-    /// The engine's work so far, in heartbeats: its charges and its new term nodes.
-    #[inline]
-    fn work(&self) -> u64 {
-        self.hb.work + self.st.ex.made_len() as u64
-    }
-    /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's allocations, its new term nodes and
-    /// the charges for its steps.
+    /// `IO.getNumHeartbeats`: the meta layer's Lean allocations and the engine's native work units, `C` units a
+    /// heartbeat (ideas/heartbeats.md, rules 2 and 3).
     pub fn heartbeats(&mut self) -> u64 {
-        let n = self.st.ex.made_nodes();
-        if n > self.hb.counted {
-            lean_rt::obj::add_heartbeats((n - self.hb.counted) as u64);
-            self.hb.nodes += (n - self.hb.counted) as u64;
+        let u = crate::units::total();
+        if u > self.hb.units {
+            let n = u - self.hb.units + self.hb.remainder;
+            lean_rt::obj::add_heartbeats(n / crate::units::UNITS_PER_HEARTBEAT);
+            self.hb.remainder = n % crate::units::UNITS_PER_HEARTBEAT;
         }
-        self.hb.counted = n;
-        lean_rt::obj::add_heartbeats(std::mem::take(&mut self.hb.charged));
+        self.hb.units = u;
         lean_rt::obj::heartbeats()
     }
 
-    /// Of `heartbeats`, the parts that are the engine's: its new term nodes and its step charges, each counted since
-    /// the build began (the rest is the meta layer's small allocations).
-    pub fn heartbeat_sources(&self) -> (u64, u64) {
-        (self.hb.nodes, self.hb.work)
-    }
-
     /// Import work begins: work Lean's import does before any command runs, which leap does when a command first
-    /// needs it. What it spends (the meta layer's allocations, new term nodes, step charges and native units) belongs
+    /// needs it. What it spends (the meta layer's allocations and native units) belongs
     /// to the import, not to the command (ideas/heartbeats.md, rule 5); [`Meta::import_work_end`] takes it back out.
     pub fn import_work_begin(&mut self) -> super::ImportMark {
         super::ImportMark { beats: self.heartbeats(), units: crate::units::by_path() }
@@ -1631,10 +1579,9 @@ impl Meta {
 
     /// Import work ends: the count returns to where it stood when it began.
     pub fn import_work_end(&mut self, mark: super::ImportMark) {
-        self.hb.counted = self.st.ex.made_nodes();
-        self.hb.charged = 0;
         lean_rt::obj::set_heartbeats(mark.beats);
         crate::units::restore(mark.units);
+        self.hb.units = crate::units::total();
     }
 
     /// A command's budget starts (`Core.Context.initHeartbeats`, also `withCurrHeartbeats`).
@@ -1645,13 +1592,13 @@ impl Meta {
 
     pub fn enter_task_heartbeats(&mut self) -> super::Heartbeats {
         self.heartbeats();
-        std::mem::replace(&mut self.hb, super::Heartbeats { counted: self.st.ex.made_nodes(), ..Default::default() })
+        std::mem::replace(&mut self.hb, super::Heartbeats { units: crate::units::total(), ..Default::default() })
     }
 
     pub fn leave_task_heartbeats(&mut self, mut saved: super::Heartbeats) {
-        // The task's allocations belong to its counter, including the native terms it added and its steps.
+        // The task's allocations and native units belong to its counter.
         self.heartbeats();
-        saved.counted = self.st.ex.made_nodes();
+        saved.units = crate::units::total();
         self.hb = saved;
     }
 
