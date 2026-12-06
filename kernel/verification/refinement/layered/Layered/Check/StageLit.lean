@@ -1,5 +1,6 @@
 import Layered.Check.StageGate
 import Layered.Check.LitCerts
+import Layered.Nbe.LitInfer
 
 /-!
 # Literal-free rows at a stage
@@ -13,7 +14,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms
 open Leap.EndStatement (arenaCell lookupDeclInMap)
-open Layered.Terms Layered.Nbe
+open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
@@ -98,5 +99,37 @@ theorem litWorld_engine_of_rows {en : nbe.Engine} {ctx : synthetic.Context} {row
   · change d.kind = _ at hk
     exact hclosed n d r.rhs hd (by simp [declRoots, hk]; exact .inr ⟨r, hr, rfl⟩)
       (hE.rhsClosed n d np ni nm nmin rules k ind r hd hk hr)
+
+/-- A gated literal of a decoded term is a gated literal of the node DAG. -/
+theorem RawTermDenotes.termHasLit {nodes : Nat → Option expr_ast.Node} {g : LitGate} {e : U32} {raw : RawTerm}
+    (h : RawTermDenotes nodes e raw) (hl : RawHasLit g raw) : TermHasLit (fun x => nodes x.val) g e := by
+  induction h with
+  | bound _ | free _ | sort _ | const _ => exact hl.elim
+  | natLit hn => exact .nat hl hn
+  | strLit hn => exact .str hl hn
+  | app hn _ _ ih1 ih2 => exact hl.elim (fun h => .appL hn (ih1 h)) (fun h => .appR hn (ih2 h))
+  | lam hn _ _ ih1 ih2 => exact hl.elim (fun h => .lamDom hn (ih1 h)) (fun h => .lamBody hn (ih2 h))
+  | pi hn _ _ ih1 ih2 => exact hl.elim (fun h => .piDom hn (ih1 h)) (fun h => .piBody hn (ih2 h))
+  | letE hn _ _ _ ih1 ih2 ih3 =>
+    exact hl.elim (fun h => .letTy hn (ih1 h)) (fun h => h.elim (fun h => .letVal hn (ih2 h)) (fun h => .letBody hn (ih3 h)))
+  | proj hn _ ih => exact .projRecv hn (ih hl)
+
+/-- The string schema needs every one of its slots. -/
+theorem stringTypeSchema_slots {W : World} {e : U32} (h : W.StringTypeSchema e) :
+    W.known.nat ≠ none ∧ W.known.string ≠ none ∧ W.known.string_of_list ≠ none ∧ W.known.char_ ≠ none ∧
+      W.known.char_of_nat ≠ none ∧ W.known.list ≠ none ∧ W.known.list_nil ≠ none ∧ W.known.list_cons ≠ none := by
+  obtain ⟨-, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h1, _, _, h2, _, _, h3, _, _, h4, _, _, h5, _, _, h6, _, _, h7, _, _, h8, _, _, _⟩ := h
+  simp [h1, h2, h3, h4, h5, h6, h7, h8]
+
+/-- A fully inferred term reaches no gated literal when its world has no `Nat` for the `Nat` gate and no string
+schema for the string gate. -/
+theorem Replays.inferFull_noLit {W : World} {T : LocalTable} {Δ : Ctx} {e : U32} {τ : CVal} {g : LitGate}
+    (h : Replays W T Δ (.infer .full CEnv.empty e τ)) (hnat : g.nat = true → W.known.nat = none)
+    (hstr : g.str = true → ∀ e', ¬ W.StringTypeSchema e') : ¬ TermHasLit W.node g e := fun ht => by
+  have hd := h _ (oframe_current T Δ)
+  rcases Derives.inferFullLit (g := g) hd ht with ⟨hg, n, hn⟩ | ⟨hg, e', hs⟩
+  · rw [hnat hg] at hn
+    cases hn.1
+  · exact hstr hg e' hs
 
 end Layered.Check
