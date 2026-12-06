@@ -2834,3 +2834,24 @@ mod tests {
         assert!(!is_in_immutable_range(base + 0x100));
     }
 }
+
+impl<'a> Ref<'a> {
+    /// Whether the value is a scalar array of `elem`-byte elements.
+    #[inline(always)]
+    pub fn is_scalar_array_of(self, elem: usize) -> bool {
+        // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
+        !is_scalar(self.0) && unsafe { tag(self.0) == SCALAR_ARRAY && sarray_elem(self.0) == elem }
+    }
+}
+
+impl Obj<crate::view::Array<Any>> {
+    /// The array as one of `T`s, each element checked to be one in its outermost object ([`Ref::downcast`]): for
+    /// elements whose contents are scalars (`ByteArray`, `Float`), the whole check.
+    pub fn downcast_elements<T: crate::verified::Shape>(self) -> Result<Obj<crate::view::Array<T>>, String> {
+        for e in self.borrow().iter() {
+            e.downcast::<T>()?;
+        }
+        let o = std::mem::ManuallyDrop::new(self);
+        Ok(Obj(o.0, std::marker::PhantomData))
+    }
+}

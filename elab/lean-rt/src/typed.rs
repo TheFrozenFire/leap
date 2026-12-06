@@ -118,19 +118,17 @@ pub trait Plain: Param {
 /// The object word `w` a call lends, as a `T` when `is` holds of it, else a trap naming `what`.
 #[inline(always)]
 pub(crate) fn lent_as<'a, T>(w: u64, is: impl FnOnce(Ref<'a>) -> bool, what: &str) -> crate::interp::R<Ref<'a, T>> {
-    // SAFETY: the word of an object the call lends for its duration.
-    let o: Ref<'a> = unsafe { Ref::from_raw(w as O) };
-    // SAFETY: `is` checked that the object is a `T`.
-    if is(o) { Ok(unsafe { o.cast() }) } else { crate::interp::trap(format!("a primitive's argument is not {what}")) }
+    // SAFETY: the word of an object the call lends for its duration, used as a `T` only once `is` checked it is one.
+    let o = unsafe { <Ref<'a, T> as Param>::take(w) };
+    if is(o.erase()) { Ok(o) } else { crate::interp::trap(format!("a primitive's argument is not {what}")) }
 }
 
 /// The object word `w` a call gives, as a `T` when `is` holds of it, else a trap naming `what` (releasing it).
 #[inline(always)]
 pub(crate) fn given_as<T>(w: u64, is: impl FnOnce(Ref<'_>) -> bool, what: &str) -> crate::interp::R<Obj<T>> {
-    // SAFETY: the word of an object the call gives.
-    let o: Obj = unsafe { Obj::from_raw(w as O) };
-    // SAFETY: `is` checked that the object is a `T`.
-    if is(o.borrow()) { Ok(unsafe { o.cast() }) } else { crate::interp::trap(format!("a primitive's argument is not {what}")) }
+    // SAFETY: the word of an object the call gives, used as a `T` only once `is` checked it is one.
+    let o = unsafe { <Obj<T> as Param>::take(w) };
+    if is(o.borrow().erase()) { Ok(o) } else { crate::interp::trap(format!("a primitive's argument is not {what}")) }
 }
 
 impl<'a> Plain for Ref<'a> {

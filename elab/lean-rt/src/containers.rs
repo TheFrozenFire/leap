@@ -402,16 +402,14 @@ unsafe fn sarray_copy(o: O, cap: usize) -> O {
     }
 }
 
-/// Whether `o` is a scalar array of `E`s.
-#[inline(always)]
-fn is_scalar_array_of<E>(o: O) -> bool {
-    // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
-    !is_scalar(o) && unsafe { tag(o) == SCALAR_ARRAY && sarray_elem(o) == size_of::<E>() }
-}
-
 impl<E: Elem> crate::verified::Shape for ScalarArray<E> {
     fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
-        if is_scalar_array_of::<E>(o) { Ok(()) } else { Err(format!("a scalar array of {}-byte elements", size_of::<E>())) }
+        // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
+        if !is_scalar(o) && unsafe { tag(o) == SCALAR_ARRAY && sarray_elem(o) == size_of::<E>() } {
+            Ok(())
+        } else {
+            Err(format!("a scalar array of {}-byte elements", size_of::<E>()))
+        }
     }
 }
 
@@ -672,18 +670,6 @@ impl<'a, U> Ref<'a, U> {
     }
 }
 
-impl Obj<Array<Any>> {
-    /// The array as one of `T`s, each element checked to be one in its outermost object ([`Ref::downcast`]): for
-    /// elements whose contents are scalars (`ByteArray`, `Float`), the whole check.
-    pub fn downcast_elements<T: crate::verified::Shape>(self) -> Result<Obj<Array<T>>, String> {
-        for e in self.borrow().iter() {
-            e.downcast::<T>()?;
-        }
-        // SAFETY: each element was checked to be a `T`.
-        Ok(unsafe { self.cast() })
-    }
-}
-
 /// The runtime containers a plain primitive takes ([`crate::typed::Plain`]): decoding one checks the object's kind, and
 /// what it holds is erased or scalars, read through accessors of that kind.
 macro_rules! plain_container {
@@ -703,7 +689,7 @@ plain_container! {
     [] crate::view::Nat, "a natural number", |o| o.is_scalar() || o.object_kind() == ObjKind::BigNum;
     [] Int, "an integer", |o| o.is_scalar() || o.object_kind() == ObjKind::BigNum;
     [] Array<Any>, "an array", |o| o.object_kind() == ObjKind::Array;
-    [E: Elem] ScalarArray<E>, "a scalar array of its element size", |o| is_scalar_array_of::<E>(o.raw());
+    [E: Elem] ScalarArray<E>, "a scalar array of its element size", |o| o.is_scalar_array_of(size_of::<E>());
     [T: ExternalKind] External<T>, "an external object of its kind", |o| o.external::<T>().is_some();
     [] crate::view::Opt<Any>, "an option", |o| (o.is_scalar() && o.unbox() == 0) || (o.object_kind() == ObjKind::Ctor(1) && o.num_objs() == 1);
 }
