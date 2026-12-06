@@ -60,7 +60,7 @@ theorem decode_ok_iff (w64 : System.Platform.numBits = 64) {all : Slice U8} {d :
     {img : alloc.sync.Arc Kernel.flat.Image} (hL : Loaded all d img) (j : Usize) :
     (∃ v, DeclInst.decode img j = Result.ok v) ↔ (decodeDecl (bytesOf all) d j.val).isSome := by
   have hm := decl_matches w64 hL j
-  show (∃ v, Kernel.snapshot.decode.decode_decl_entry img j = Result.ok v) ↔ _
+  change (∃ v, Kernel.snapshot.decode.decode_decl_entry img j = Result.ok v) ↔ _
   constructor
   · rintro ⟨v, hv⟩
     obtain ⟨y, hy, -⟩ := hm.1 v hv
@@ -105,11 +105,11 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
   simp only [std.collections.hash.map.HashMap.get, KernelModel.FiniteMap.empty,
     KernelModel.FiniteMap.search, Std.bind_ok, Option.map_none, core.option.Option.is_none,
     std.collections.hash.set.HashSet.contains, Option.isSome_none, Bool.false_eq_true,
-    if_false, Option.isNone_some]
+    ite_false, Option.isNone_some]
   unfold Kernel.storage.Map.get_base
   simp only [core.option.Option.as_ref, Std.bind_ok, lift, alloc.sync.Arc.deref, hws,
     Kernel.U32.Insts.Leap_kernelStorageStableHash.dense_id, core.slice.Slice.get,
-    core.slice.index.SliceIndexUsizeSlice, core.slice.index.Usize.get,
+    core.slice.index.Usize.get,
     Slice.getElem?_Usize_eq, u32_usize_cast_val w64]
   have hcount : (d.hi DECL_INDEX - d.lo DECL_INDEX) / 4 = d.countOf DECL_INDEX := by
     simp only [Directory.lo, Directory.hi, Directory.rangeOf, Nat.add_sub_cancel_left]
@@ -118,17 +118,17 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
   rw [← hcount, ← hwsl]
   by_cases hk : k.val < ws.val.length
   swap
-  · rw [List.getElem?_eq_none (by omega), if_neg hk, observe_ok]
-  rw [List.getElem?_eq_getElem hk, if_pos hk]
+  · rw [List.getElem?_eq_none (by omega), ite_eq_right hk, observe_ok]
+  rw [List.getElem?_eq_getElem hk, ite_eq_left hk]
   have hv := hwsv k.val hk
   rw [getElem!_pos ws.val k.val hk] at hv
   rw [hv]
   generalize ws.val[k.val] = v2 at hv ⊢
   simp only
   by_cases h0 : v2.val = 0
-  · rw [if_pos (UScalar.eq_of_val_eq (by rw [h0]; rfl)), h0, observe_ok]
+  · rw [ite_eq_left (UScalar.eq_of_val_eq (by rw [h0]; rfl)), h0, observe_ok]
   obtain ⟨id, hid⟩ : ∃ id, v2.val = id + 1 := ⟨v2.val - 1, by omega⟩
-  rw [if_neg (fun h => h0 (by rw [h]; rfl)), hid]
+  rw [ite_eq_right (fun h => h0 (by rw [h]; rfl)), hid]
   simp only
   have hidv : (Usize.wrapping_sub (UScalar.cast .Usize v2) 1#usize).val = id := by
     have := usize_size_64 w64
@@ -147,16 +147,16 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
     intro T i
     simp [core.slice.Slice.get, alloc.vec.Vec.deref, Slice.getElem?_Usize_eq, Slice.from_val]
   simp only [hnil, Std.bind_ok, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
-    if_false, core.option.Option.as_ref]
+    ite_false, core.option.Option.as_ref]
   unfold pageGet
   by_cases hin : iu.val < n.val
   swap
-  · rw [if_pos (by simp only [ge_iff_le, UScalar.le_equiv]; omega)]
+  · rw [ite_eq_left (by simp only [ge_iff_le, UScalar.le_equiv]; omega)]
     simp only [lift, Std.bind_ok, core.option.Option.expect, ofOption, Std.bind_fail]
-    rw [if_neg (by rw [← hnv]; exact hin)]
+    rw [ite_eq_right (by rw [← hnv]; exact hin)]
     exact observe_nonreturn (fun x hx => by simp at hx)
-  rw [if_neg (by simp only [ge_iff_le, UScalar.le_equiv]; omega),
-    if_pos (by simp only [UScalar.lt_equiv]; omega), if_pos (by rw [← hnv]; exact hin)]
+  rw [ite_eq_right (by simp only [ge_iff_le, UScalar.le_equiv]; omega),
+    ite_eq_left (by simp only [UScalar.lt_equiv]; omega), ite_eq_left (by rw [← hnv]; exact hin)]
   -- the page bound
   have hD := rangeOf_le hd (id := DECLS) (by decide) (by decide)
   rw [bytesOf_size] at hD
@@ -178,7 +178,7 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
       obtain ⟨y, hy⟩ := ok_of_mapM hvs (iu.val / 64 * 64 + j) (List.mem_map.mpr ⟨j, List.mem_range.mpr hj, rfl⟩)
       have hb : iu.val / 64 * 64 + j < 2 ^ UScalarTy.Usize.numBits := by
         simp only [UScalarTy.numBits, w64]; omega
-      rw [dif_pos hb] at hy
+      rw [dite_eq_left hb] at hy
       have := (decode_ok_iff w64 hL (UScalar.ofNatCore _ hb)).mp ⟨y, hy⟩
       rwa [UScalar.ofNatCore_val_eq] at this
     · intro hall
@@ -188,7 +188,7 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
       rw [List.mem_range] at hj
       have hb : iu.val / 64 * 64 + j < 2 ^ UScalarTy.Usize.numBits := by
         simp only [UScalarTy.numBits, w64]; omega
-      rw [dif_pos hb]
+      rw [dite_eq_left hb]
       apply (decode_ok_iff w64 hL (UScalar.ofNatCore _ hb)).mpr
       rw [UScalar.ofNatCore_val_eq]
       exact hall j hj
@@ -196,14 +196,14 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
       iu.val / pageSize * pageSize)).all fun j =>
         (decodeDecl (bytesOf all) d (iu.val / pageSize * pageSize + j)).isSome) = true
   swap
-  · rw [if_neg hall]
+  · rw [ite_eq_right hall]
     apply observe_nonreturn
     intro x hx
     obtain ⟨kv, hkv, -⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hx
     obtain ⟨o, ho, -⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hkv
     obtain ⟨t, ht, -⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ho
     exact hall (hpage.mp ((hiff t).mp ht).1)
-  rw [if_pos hall]
+  rw [ite_eq_left hall]
   -- the record itself
   have hsome : (decodeDecl (bytesOf all) d iu.val).isSome := by
     have hj := (List.all_eq_true.mp hall) (iu.val % pageSize) (by
@@ -224,10 +224,10 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
     core.borrow.Borrow.Blanket.borrow, core.cmp.impls.PartialEqShared.eq]
   by_cases hkk : k' = k.val
   · have hk : key = k := UScalar.eq_of_val_eq (by rw [hkey, hkk])
-    rw [if_pos hkk, if_pos (by simp [core.cmp.impls.PartialEqU32.eq, hk]), observe_ok]
+    rw [ite_eq_left hkk, ite_eq_left (by simp [core.cmp.impls.PartialEqU32.eq, hk]), observe_ok]
     simp only [hdk]
   · have hk : key ≠ k := fun h => hkk (by rw [← hkey, h])
-    rw [if_neg hkk, if_neg (by simp [core.cmp.impls.PartialEqU32.eq, hk]), observe_ok]
+    rw [ite_eq_right hkk, ite_eq_right (by simp [core.cmp.impls.PartialEqU32.eq, hk]), observe_ok]
 
 /-- An image `from_mapped` returned over an observed backing is loaded with the reading's
 directory of that backing. -/

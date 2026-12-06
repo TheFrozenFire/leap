@@ -1046,4 +1046,71 @@ theorem uscalar_checked_add_expect_val {ty : UScalarTy} {x y z : UScalar ty} {ms
     rw [sum] at spec
     exact spec.2.1
 
+/-- One step of a `usize` range iterator. -/
+theorem range_next_usize_spec {iter iter' : core.ops.range.Range Usize} {o : Option Usize}
+    (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok (o, iter')) :
+    (iter.start.val < iter.end.val →
+      o = some iter.start ∧ iter'.start.val = iter.start.val + 1 ∧ iter'.end = iter.end) ∧
+    (iter.end.val ≤ iter.start.val → o = none ∧ iter' = iter) := by
+  have hsp := core.iter.range.IteratorRange.next_UScalar_spec
+    (ty := .Usize)
+    (cloneInst := core.clone.CloneUsize)
+    (partialOrdInst := core.cmp.PartialOrdUsize)
+    (fun _ => rfl)
+    (fun _ _ => rfl)
+    iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepUsize iter ⦃ _ ⦄ at hsp
+  rw [h, WP.spec_ok] at hsp
+  obtain ⟨hcond, hend⟩ := hsp
+  constructor
+  · intro hlt
+    rw [ite_eq_left hlt] at hcond
+    exact ⟨hcond.1, hcond.2, hend⟩
+  · intro hge
+    have hnot : ¬ (iter.start.val < iter.end.val) := by omega
+    rw [ite_eq_right hnot] at hcond
+    refine ⟨hcond.1, ?_⟩
+    cases iter; cases iter'; simp only at hcond hend
+    have h1 := hcond.2; subst h1; subst hend; rfl
+
+/-- One step of a `u32` range iterator. -/
+theorem range_next_u32_spec {iter iter' : core.ops.range.Range U32} {o : Option U32}
+    (h : core.iter.range.IteratorRange.next core.iter.range.StepU32 iter = ok (o, iter')) :
+    (iter.start.val < iter.end.val →
+      o = some iter.start ∧ iter'.start.val = iter.start.val + 1 ∧ iter'.end = iter.end) ∧
+    (iter.end.val ≤ iter.start.val → o = none ∧ iter' = iter) := by
+  have hsp := core.iter.range.IteratorRange.next_UScalar_spec
+    (ty := .U32)
+    (cloneInst := core.clone.CloneU32)
+    (partialOrdInst := core.cmp.PartialOrdU32)
+    (fun _ => rfl)
+    (fun _ _ => rfl)
+    iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepU32 iter ⦃ _ ⦄ at hsp
+  rw [h, WP.spec_ok] at hsp
+  obtain ⟨hcond, hend⟩ := hsp
+  constructor
+  · intro hlt
+    rw [ite_eq_left hlt] at hcond
+    exact ⟨hcond.1, hcond.2, hend⟩
+  · intro hge
+    have hnot : ¬ (iter.start.val < iter.end.val) := by omega
+    rw [ite_eq_right hnot] at hcond
+    refine ⟨hcond.1, ?_⟩
+    cases iter; cases iter'; simp only at hcond hend
+    have h1 := hcond.2; subst h1; subst hend; rfl
+
+/-- Extending a `u32` vector by a slice appends the slice. -/
+theorem vec_extend_from_slice_u32_val {v v' : alloc.vec.Vec U32} {s : Slice U32}
+    (h : alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v s = ok v') :
+    v'.val = v.val ++ s.val := by
+  unfold alloc.vec.Vec.extend_from_slice at h
+  split at h
+  · obtain ⟨s', hs', h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hsp := List.clone_spec (l := s.val) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+    rw [hs', WP.spec_ok] at hsp
+    simp [alloc.vec.Vec.from_val, hsp.1]
+  · simp at h
+
 end Leap.Refinement.Models

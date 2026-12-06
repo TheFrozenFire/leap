@@ -91,8 +91,8 @@ def main():
     errors = []
     if missing or (required - names):
         errors.append("missing Rust comparisons for values or literal bodies: " + ", ".join(sorted(set(missing) | (required - names))))
-    if stamp["commit"] != "5a80ecacdbdb5713e94bf79c0b01fbf4731c97e1" or stamp["patches"] != "none":
-        errors.append("the signed map reserve row is scoped to the unpatched Rust 5a80ecacdb image; see reserve-classes.tsv for its exact mismatches")
+    if stamp["commit"] != "f7b82d7bdb6494ad6be61fb6a1726310570cc2dd" or stamp["patches"] != "none":
+        errors.append("the signed map reserve row is scoped to the unpatched Rust f7b82d7bdb image; see reserve-classes.tsv for its exact mismatches")
     lean = output / "ExternalValues.lean"
     prelude = probe.with_name("prelude.lean").read_text()
     lean.write_text(prelude + "\n" + "".join(lean_comparison(name, equation) + "\n" for name, equation in records))

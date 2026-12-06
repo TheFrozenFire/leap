@@ -95,12 +95,12 @@ theorem idx_spec {l : List Nat} (hl : B32 l) (k : Nat) : OSpec (idx l k) (· < 2
   ⟨fun x h => hl x (List.mem_of_getElem? h)⟩
 
 theorem u32_some {x : Nat} (h : x < 2 ^ 32) : ∃ v, u32? x = some v := by
-  unfold u32?; rw [dif_pos h]; exact ⟨_, rfl⟩
+  unfold u32?; rw [dite_eq_left h]; exact ⟨_, rfl⟩
 
 theorem usize_some (w64 : System.Platform.numBits = 64) {x : Nat} (h : x < 2 ^ 32) :
     ∃ v, usize? x = some v := by
   unfold usize?
-  rw [dif_pos (by simp only [UScalarTy.numBits, w64]; omega)]
+  rw [dite_eq_left (by simp only [UScalarTy.numBits, w64]; omega)]
   exact ⟨_, rfl⟩
 
 theorem usize_max_ge (w64 : System.Platform.numBits = 64) : 2 ^ 32 ≤ Usize.max := by
@@ -114,7 +114,7 @@ theorem usize_max_ge (w64 : System.Platform.numBits = 64) : 2 ^ 32 ≤ Usize.max
 theorem vec_some (w64 : System.Platform.numBits = 64) {α : Type} {l : List α}
     (h : l.length < 2 ^ 32) : ∃ v, vec? l = some v := by
   unfold vec?
-  rw [dif_pos (by have := usize_max_ge w64; omega)]
+  rw [dite_eq_left (by have := usize_max_ge w64; omega)]
   exact ⟨_, rfl⟩
 
 theorem mapM_some_of {α β : Type} {f : α → Option β} :
@@ -152,15 +152,15 @@ theorem kind_total (w64 : System.Platform.numBits = 64) (b : ByteArray) (d : Dir
     split
     · apply OSpec.bind (idx_spec hp 0); intro v hv
       obtain ⟨u, hu⟩ := u32_some hv
-      exact OSpec.pure ⟨_, by simp [kindK, hintsK, hu] <;> rfl⟩
+      exact OSpec.pure ⟨_, by simp [kindK, hintsK, hu]; rfl⟩
     · apply OSpec.bind (idx_spec hp 0); intro v hv
       obtain ⟨u, hu⟩ := u32_some hv
-      exact OSpec.pure ⟨_, by simp [kindK, hintsK, hu] <;> rfl⟩
+      exact OSpec.pure ⟨_, by simp [kindK, hintsK, hu]; rfl⟩
     · apply OSpec.bind (idx_spec hp 2); intro r hr
       apply OSpec.bind (idx_spec hp 0); intro v hv
       obtain ⟨u, hu⟩ := u32_some hv
       obtain ⟨u', hu'⟩ := u32_some hr
-      exact OSpec.pure ⟨_, by simp [kindK, hintsK, hu, hu'] <;> rfl⟩
+      exact OSpec.pure ⟨_, by simp [kindK, hintsK, hu, hu']; rfl⟩
     · exact OSpec.none
   · exact OSpec.pure ⟨_, rfl⟩
   · apply OSpec.bind (idx_spec hp 0); intro a0 h0
@@ -183,14 +183,14 @@ theorem kind_total (w64 : System.Platform.numBits = 64) (b : ByteArray) (d : Dir
     obtain ⟨v2, hv2⟩ := u32Vec_some w64 hal (by omega)
     obtain ⟨u9, hu9⟩ := u32_some h9
     obtain ⟨u10, hu10⟩ := u32_some h10
-    exact OSpec.pure ⟨_, by simp [kindK, hu0, hu1, hu8, hv1, hv2, hu9, hu10] <;> rfl⟩
+    exact OSpec.pure ⟨_, by simp [kindK, hu0, hu1, hu8, hv1, hv2, hu9, hu10]; rfl⟩
   · apply OSpec.bind (idx_spec hp 0); intro a0 h0
     apply OSpec.bind (idx_spec hp 1); intro a1 h1
     apply OSpec.bind (idx_spec hp 2); intro a2 h2
     obtain ⟨u0, hu0⟩ := u32_some h0
     obtain ⟨u1, hu1⟩ := usize_some w64 h1
     obtain ⟨u2, hu2⟩ := usize_some w64 h2
-    exact OSpec.pure ⟨_, by simp [kindK, hu0, hu1, hu2] <;> rfl⟩
+    exact OSpec.pure ⟨_, by simp [kindK, hu0, hu1, hu2]; rfl⟩
   · apply OSpec.bind (idx_spec hp 7); intro n hn
     apply OSpec.bind (idx_spec hp 6); intro off _
     split
@@ -228,9 +228,9 @@ theorem kind_total (w64 : System.Platform.numBits = 64) (b : ByteArray) (d : Dir
         obtain ⟨c, hc⟩ := u32_some h1
         obtain ⟨nf, hnf⟩ := usize_some w64 h2
         obtain ⟨rh, hrh⟩ := u32_some h3
-        exact ⟨_, by simp [hc, hnf, hrh] <;> rfl⟩)
+        exact ⟨_, by simp [hc, hnf, hrh]; rfl⟩)
     obtain ⟨v, hv⟩ := vec_some w64 (l := rs) (by omega)
-    exact OSpec.pure ⟨_, by simp only [kindK]; rw [hrs]; simp [hu0, hu1, hu2, hu3, hu5, hv] <;> rfl⟩
+    exact OSpec.pure ⟨_, by simp only [kindK]; rw [hrs]; simp [hu0, hu1, hu2, hu3, hu5, hv]; rfl⟩
   · apply OSpec.bind (OSpec.triv _); intro _ _
     apply OSpec.bind (OSpec.triv _); intro _ _
     apply OSpec.bind (OSpec.triv _); intro _ _
@@ -249,16 +249,16 @@ theorem identity_total (w64 : System.Platform.numBits = 64) (b : ByteArray) (d :
   · exact OSpec.pure (fun _ h => by cases h)
   · apply OSpec.bind (idx_spec hq 1); intro v hv
     obtain ⟨u, hu⟩ := u32_some hv
-    exact OSpec.pure (fun _ h => by cases h; exact ⟨_, by simp [identityK, hu] <;> rfl⟩)
+    exact OSpec.pure (fun _ h => by cases h; exact ⟨_, by simp [identityK, hu]; rfl⟩)
   · apply OSpec.bind (idx_spec hq 1); intro v hv
     obtain ⟨u, hu⟩ := u32_some hv
-    exact OSpec.pure (fun _ h => by cases h; exact ⟨_, by simp [identityK, hu] <;> rfl⟩)
+    exact OSpec.pure (fun _ h => by cases h; exact ⟨_, by simp [identityK, hu]; rfl⟩)
   · apply OSpec.bind (OSpec.triv _); intro ws _
     have hf := foldl_hash_lt ws 0 (by decide)
     exact OSpec.pure (fun _ h => by
       cases h
       simp only [identityK, u128?]
-      rw [dif_pos hf]
+      rw [dite_eq_left hf]
       exact ⟨_, rfl⟩)
   · apply OSpec.bind (idx_spec hq 1); intro a1 h1
     apply OSpec.bind (idx_spec hq 2); intro a2 h2
@@ -278,7 +278,7 @@ theorem identity_total (w64 : System.Platform.numBits = 64) (b : ByteArray) (d :
     obtain ⟨v1, hv1⟩ := u32Vec_some w64 hc (by omega)
     obtain ⟨v2, hv2⟩ := u32Vec_some w64 hal (by omega)
     exact OSpec.pure (fun _ h => by
-      cases h; exact ⟨_, by simp [identityK, hu1, hu2, hu3, hv1, hv2] <;> rfl⟩)
+      cases h; exact ⟨_, by simp [identityK, hu1, hu2, hu3, hv1, hv2]; rfl⟩)
   · apply OSpec.bind (idx_spec hq 1); intro a1 h1
     apply OSpec.bind (idx_spec hq 2); intro a2 h2
     apply OSpec.bind (idx_spec hq 3); intro a3 h3
@@ -286,7 +286,7 @@ theorem identity_total (w64 : System.Platform.numBits = 64) (b : ByteArray) (d :
     obtain ⟨u1, hu1⟩ := u32_some h1
     obtain ⟨u2, hu2⟩ := usize_some w64 h2
     obtain ⟨u3, hu3⟩ := usize_some w64 h3
-    exact OSpec.pure (fun _ h => by cases h; exact ⟨_, by simp [identityK, hu1, hu2, hu3] <;> rfl⟩)
+    exact OSpec.pure (fun _ h => by cases h; exact ⟨_, by simp [identityK, hu1, hu2, hu3]; rfl⟩)
   · exact OSpec.none
 
 /-- Every row `decodeDecl` reads is a kernel declaration. -/
@@ -317,8 +317,8 @@ theorem declK_total (w64 : System.Platform.numBits = 64) (b : ByteArray) (d : Di
   obtain ⟨ut, hut⟩ := u32_some hty
   apply OSpec.pure
   rcases iv with _ | iv
-  · exact ⟨_, by simp [declK, hun, hvp, hut, hk] <;> rfl⟩
+  · exact ⟨_, by simp [declK, hun, hvp, hut, hk]; rfl⟩
   · obtain ⟨x, hx⟩ := hiv iv rfl
-    exact ⟨_, by simp [declK, hun, hvp, hut, hk, hx] <;> rfl⟩
+    exact ⟨_, by simp [declK, hun, hvp, hut, hk, hx]; rfl⟩
 
 end Leap.Image
