@@ -9,7 +9,9 @@ public import SessionTheory.Views
 The independent structural decoders of single records: nodes with their escapes, term metadata,
 levels, name keys and display strings, and declaration rows with their kind payload and identity.
 A decoder returns `none` exactly where `snapshot.rs`'s decoder panics: an index outside its
-section, a bad tag, an invalid escape or flag word, or bytes that are not UTF-8.
+section, a bad tag, an invalid escape or flag word, or bytes that are not UTF-8. A decoder returns
+the values `snapshot/decode.rs` (at `6a38713182`) returns; the former arms of `decodeKind` and
+`decodeIdentity` and the recursor arm of `decodeKind` read their fields in that file's order.
 -/
 
 @[expose] public section
@@ -29,9 +31,11 @@ def wordAt (b : ByteArray) (d : Directory) (id width j : Nat) : Option Nat :=
 def u32At (b : ByteArray) (d : Directory) (id j : Nat) : Option Nat := wordAt b d id 4 j
 def u64At (b : ByteArray) (d : Directory) (id j : Nat) : Option Nat := wordAt b d id 8 j
 
-/-- The `u32` words `[start, start + len)` of section `id` (`&image.u32s(id)[start..start + len]`). -/
+/-- The `u32` words `[start, start + len)` of section `id` (`&image.u32s(id)[start..start + len]`):
+`none` when the range leaves the section's words, including an empty range starting past them. -/
 def u32Slice (b : ByteArray) (d : Directory) (id start len : Nat) : Option (List Nat) :=
-  (List.range len).mapM fun k => u32At b d id (start + k)
+  if start + len ≤ (d.hi id - d.lo id) / 4 then (List.range len).mapM fun k => u32At b d id (start + k)
+  else none
 
 /-- Record `i` of `width` words of section `id` (`snapshot.rs::record`). -/
 def record (b : ByteArray) (d : Directory) (id width i : Nat) : Option (List Nat) :=
@@ -149,13 +153,21 @@ def decodeKind (b : ByteArray) (d : Directory) (tag : Nat) (p : List Nat) :
     pure (.definition (← idx p 0) hints)
   | 2 => pure .opaqueRow
   | 3 => do
-    pure (.former (← idx p 0) (← idx p 1) (← poolWords b d (← idx p 3) (← idx p 4))
-      ((← idx p 2) ≠ 0) ((← idx p 7) ≠ 0) (← idx p 8) (← poolWords b d (← idx p 5) (← idx p 6))
-      (← idx p 9) (← idx p 10))
+    let np ← idx p 0
+    let ni ← idx p 1
+    let recursive ← idx p 2
+    let reflexive ← idx p 7
+    let nested ← idx p 8
+    let ctors ← poolWords b d (← idx p 3) (← idx p 4)
+    let all ← poolWords b d (← idx p 5) (← idx p 6)
+    pure (.former np ni ctors (recursive ≠ 0) (reflexive ≠ 0) nested all (← idx p 9) (← idx p 10))
   | 4 => do pure (.ctor (← idx p 0) (← idx p 1) (← idx p 2))
   | 5 => do
     let n ← idx p 7
-    let ws ← poolWords b d (← idx p 6) (n * 3)
+    let offset ← idx p 6
+    -- `checked_mul` of the rule count by three.
+    if n * 3 ≥ 2 ^ 32 then none
+    let ws ← poolWords b d offset (n * 3)
     let rules ← (List.range n).mapM fun k => do
       pure (⟨← idx ws (3 * k), ← idx ws (3 * k + 1), ← idx ws (3 * k + 2)⟩ : RuleView Nat)
     pure (.recursor (← idx p 0) (← idx p 1) (← idx p 2) (← idx p 3) rules ((← idx p 4) ≠ 0)
@@ -174,9 +186,14 @@ def decodeIdentity (b : ByteArray) (d : Directory) (q : List Nat) :
     let ws ← (List.range 4).mapM fun k => idx q (k + 1)
     pure (some (.theoremHash (ws.foldl (fun f w => (f * 2 ^ 32 + w) % 2 ^ 128) 0)))
   | 3 => do
-    pure (some (.former (← idx q 1) (← idx q 2) (← poolWords b d (← idx q 6) (← idx q 7))
-      (← poolWords b d (← idx q 8) (← idx q 9)) (← idx q 3) ((← idx q 4) ≠ 0) ((← idx q 5) ≠ 0)
-      ((← idx q 10) ≠ 0)))
+    let np ← idx q 1
+    let ni ← idx q 2
+    let nested ← idx q 3
+    let recursive ← idx q 4
+    let reflexive ← idx q 5
+    let ctors ← poolWords b d (← idx q 6) (← idx q 7)
+    let all ← poolWords b d (← idx q 8) (← idx q 9)
+    pure (some (.former np ni ctors all nested (recursive ≠ 0) (reflexive ≠ 0) ((← idx q 10) ≠ 0)))
   | 4 => do pure (some (.ctor (← idx q 1) (← idx q 2) (← idx q 3) ((← idx q 4) ≠ 0)))
   | _ => none
 

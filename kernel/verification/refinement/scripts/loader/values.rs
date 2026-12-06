@@ -3,6 +3,7 @@
 include!("modules.rs");
 mod library;
 mod decoder;
+mod writer;
 
 use std::fmt::Debug;
 use std::panic::{catch_unwind, RefUnwindSafe};
@@ -30,8 +31,12 @@ fn main() {
     assert!(cfg!(target_endian = "little") && usize::BITS == 64);
     println!("KERNEL_BASE_ABI\t{}", env!("KERNEL_BASE_ABI"));
     flat::check_rejection_values();
+    snapshot::compare_refusals();
     library::compare();
     decoder::compare();
+    writer::observations();
+    storage::packed::compare_owner_reads();
+    storage::packed::compare_dense_ranges();
     let words = [0x8070_6050_4030_2010u64, 0xff00_3000_2200_0011];
     let bytes = bytemuck::cast_slice::<u64, u8>(&words);
     probe::<u32, u8>("U32", "U8", &[0x8765_4321, 0xff00_1100]);

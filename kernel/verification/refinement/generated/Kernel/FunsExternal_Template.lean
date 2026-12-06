@@ -776,6 +776,25 @@ axiom core.io.error.Error.Insts.CoreFmtDisplay.fmt
   core.io.error.Error → core.fmt.Formatter → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter)
 
+/-- [core::io::seek::Seek::stream_position]:
+    Source: '/rustc/library/core/src/io/seek.rs', lines 146:4-146:48
+    Name pattern: [core::io::seek::Seek::stream_position]
+    Visibility: public -/
+@[trait_default, rust_fun "core::io::seek::Seek::stream_position"]
+axiom core.io.seek.Seek.stream_position.default
+  {Self : Type _} (SeekInst : core.io.seek.Seek Self) :
+  Self → Result ((core.result.Result Std.U64 core.io.error.Error) × Self)
+
+/-- [core::io::write::Write::write_all]:
+    Source: '/rustc/library/core/src/io/write.rs', lines 214:4-214:57
+    Name pattern: [core::io::write::Write::write_all]
+    Visibility: public -/
+@[trait_default, rust_fun "core::io::write::Write::write_all"]
+axiom core.io.write.Write.write_all.default
+  {Self : Type _} (WriteInst : core.io.write.Write Self) :
+  Self → Slice Std.U8 → Result ((core.result.Result Unit core.io.error.Error) ×
+    Self)
+
 /-- [core::iter::adapters::chain::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::chain::Chain<A, B>}::find]:
     Source: '/rustc/library/core/src/iter/adapters/chain.rs', lines 165:4-167:38
     Name pattern: [core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::find]
@@ -2079,6 +2098,13 @@ axiom
   core.num.Usize.checked_next_power_of_two.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionUsize.call_once
   : Unit → Std.Usize → Result (Option Std.Usize)
 
+/-- [core::num::{usize}::div_ceil]:
+    Source: '/rustc/library/core/src/num/uint_macros.rs', lines 3817:8-3817:54; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1454:4-1478:5
+    Name pattern: [core::num::{usize}::div_ceil]
+    Visibility: public -/
+@[rust_fun "core::num::{usize}::div_ceil"]
+axiom core.num.Usize.div_ceil : Std.Usize → Std.Usize → Result Std.Usize
+
 /-- [core::num::{usize}::trailing_zeros]:
     Source: '/rustc/library/core/src/num/uint_macros.rs', lines 177:8-177:48; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1454:4-1478:5
     Name pattern: [core::num::{usize}::trailing_zeros]
@@ -2151,6 +2177,14 @@ axiom Shared0U64.Insts.CoreOpsBitBitAndU64U64.bitand
 @[rust_fun "core::ops::bit::{core::ops::bit::Shl<u64, &'0 u32, u64>}::shl"]
 axiom U64.Insts.CoreOpsBitShlShared0U32U64.shl
   : Std.U64 → Std.U32 → Result Std.U64
+
+/-- [core::ops::bit::{impl core::ops::bit::Shr<i32, u128> for &'_0 u128}::shr]:
+    Source: '/rustc/library/core/src/internal_macros.rs', lines 27:12-27:67; this code is generated from a macro invocation at: '/rustc/library/core/src/ops/bit.rs', lines 641:0-641:69
+    Name pattern: [core::ops::bit::{core::ops::bit::Shr<&'0 u128, i32, u128>}::shr]
+    Visibility: public -/
+@[rust_fun "core::ops::bit::{core::ops::bit::Shr<&'0 u128, i32, u128>}::shr"]
+axiom Shared0U128.Insts.CoreOpsBitShrI32U128.shr
+  : Std.U128 → Std.I32 → Result Std.U128
 
 /-- [core::ops::function::impls::{impl core::ops::function::FnOnce<A, Clause0_Clause0_Clause0_Output> for &'_0 F}::call_once]:
     Source: '/rustc/library/core/src/ops/function.rs', lines 286:8-286:67
@@ -2393,6 +2427,17 @@ axiom core.option.Option.map_or
   {T : Type _} {U : Type _} {F : Type _} (opsfunctionFnOnceFTupleTUInst :
   core.ops.function.FnOnce F T U) :
   Option T → U → F → Result U
+
+/-- [core::option::{core::option::Option<T>}::map_or_else]:
+    Source: '/rustc/library/core/src/option.rs', lines 1271:4-1274:53
+    Name pattern: [core::option::{core::option::Option<@T>}::map_or_else]
+    Visibility: public -/
+@[rust_fun "core::option::{core::option::Option<@T>}::map_or_else"]
+axiom core.option.Option.map_or_else
+  {T : Type _} {U : Type _} {D : Type _} {F : Type _}
+  (opsfunctionFnOnceDTupleUInst : core.ops.function.FnOnce D Unit U)
+  (opsfunctionFnOnceFTupleTUInst : core.ops.function.FnOnce F T U) :
+  Option T → D → F → Result U
 
 /-- [core::option::{core::option::Option<T>}::ok_or_else]:
     Source: '/rustc/library/core/src/option.rs', lines 1361:4-1363:52
@@ -2650,15 +2695,28 @@ axiom core.slice.Slice.partition_point
   core.ops.function.FnMut P T Bool) :
   Slice T → P → Result Std.Usize
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::DenseIndex}::as_slice]:
-    Source: 'src/storage/packed.rs', lines 37:4-39:5 -/
-axiom storage.packed.DenseIndex.as_slice
-  : storage.packed.DenseIndex → Result (Slice Std.U32)
+/-- [leap_kernel::flat::mapped_bytes]:
+    Source: 'src/flat.rs', lines 63:0-65:1 -/
+axiom flat.mapped_bytes : flat.Mapped → Result (Slice Std.U8)
 
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}::as_slice]:
-    Source: 'src/storage/packed.rs', lines 15:4-17:5 -/
-axiom storage.packed.HashSlots.as_slice
-  : storage.packed.HashSlots → Result (Slice Std.U64)
+/-- [bytemuck::cast_slice]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/lib.rs', lines 412:0-412:65
+    Name pattern: [bytemuck::cast_slice]
+    Visibility: public -/
+@[rust_fun "bytemuck::cast_slice"]
+axiom bytemuck.cast_slice
+  {A : Type _} {B : Type _} (no_uninitNoUninitInst :
+  bytemuck.no_uninit.NoUninit A) (anybitpatternAnyBitPatternInst :
+  bytemuck.anybitpattern.AnyBitPattern B) :
+  Slice A → Result (Slice B)
+
+/-- [alloc::vec::{alloc::vec::Vec<T>}::as_slice]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1856:4-1856:40
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::as_slice]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::as_slice"]
+axiom alloc.vec.Vec.as_slice
+  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (Slice T)
 
 /-- [rustc_hash::{impl core::hash::BuildHasher<rustc_hash::FxHasher> for rustc_hash::FxBuildHasher}::build_hasher]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 324:4-324:38
@@ -2900,14 +2958,6 @@ axiom alloc.vec.Vec.pop
   {T : Type _} (A : Type _) :
   alloc.vec.Vec T → Result ((Option T) × (alloc.vec.Vec T))
 
-/-- [alloc::vec::{alloc::vec::Vec<T>}::as_slice]:
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1856:4-1856:40
-    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::as_slice]
-    Visibility: public -/
-@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::as_slice"]
-axiom alloc.vec.Vec.as_slice
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (Slice T)
-
 /-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 771:4-771:43
     Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits]
@@ -3127,21 +3177,6 @@ axiom MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter
   "num_bigint::biguint::{core::cmp::PartialEq<num_bigint::biguint::BigUint, num_bigint::biguint::BigUint>}::eq"]
 axiom num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq
   : num_bigint.biguint.BigUint → num_bigint.biguint.BigUint → Result Bool
-
-/-- [leap_kernel::flat::mapped_bytes]:
-    Source: 'src/flat.rs', lines 63:0-65:1 -/
-axiom flat.mapped_bytes : flat.Mapped → Result (Slice Std.U8)
-
-/-- [bytemuck::cast_slice]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/lib.rs', lines 412:0-412:65
-    Name pattern: [bytemuck::cast_slice]
-    Visibility: public -/
-@[rust_fun "bytemuck::cast_slice"]
-axiom bytemuck.cast_slice
-  {A : Type _} {B : Type _} (no_uninitNoUninitInst :
-  bytemuck.no_uninit.NoUninit A) (anybitpatternAnyBitPatternInst :
-  bytemuck.anybitpattern.AnyBitPattern B) :
-  Slice A → Result (Slice B)
 
 /-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a [T]> for core::slice::iter::ChunksExact<'a, T>}::count]:
     Source: '/rustc/library/core/src/slice/iter.rs', lines 1908:4-1908:27
@@ -4652,6 +4687,16 @@ axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.partial_cmp
   core.cmp.PartialOrd T T) :
   (W × V × U × T) → (W × V × U × T) → Result (Option Ordering)
 
+/-- [core::tuple::{impl core::cmp::PartialOrd<(U, T)> for (U, T)}::le]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 77:16-77:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@U, @T), (@U, @T)>}::le]
+    Visibility: public -/
+@[rust_fun "core::tuple::{core::cmp::PartialOrd<(@U, @T), (@U, @T)>}::le"]
+axiom Pair.Insts.CoreCmpPartialOrdPair.le
+  {U : Type _} {T : Type _} (cmpPartialOrdInst : core.cmp.PartialOrd U U)
+  (cmpPartialOrdInst1 : core.cmp.PartialOrd T T) :
+  (U × T) → (U × T) → Result Bool
+
 /-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::reserve]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 914:4-914:48
     Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::reserve]
@@ -4962,6 +5007,13 @@ axiom alloc.string.String.from_utf8
   alloc.vec.Vec Std.U8 → Result (core.result.Result String
     alloc.string.FromUtf8Error)
 
+/-- [alloc::string::{alloc::string::String}::as_bytes]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 1480:4-1480:41
+    Name pattern: [alloc::string::{alloc::string::String}::as_bytes]
+    Visibility: public -/
+@[rust_fun "alloc::string::{alloc::string::String}::as_bytes"]
+axiom alloc.string.String.as_bytes : String → Result (Slice Std.U8)
+
 /-- [alloc::string::{impl core::cmp::PartialEq<&'_0 str> for alloc::string::String}::ne]:
     Source: '/rustc/library/alloc/src/string.rs', lines 2744:12-2744:46; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2764:0-2764:25
     Name pattern: [alloc::string::{core::cmp::PartialEq<alloc::string::String, &'0 str>}::ne]
@@ -5026,6 +5078,14 @@ axiom alloc.string.String.Insts.CoreConvertFromBoxStr.from
 axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
 
+/-- [alloc::sync::{alloc::sync::Arc<T>}::ptr_eq]:
+    Source: '/rustc/library/alloc/src/sync.rs', lines 2276:4-2276:52
+    Name pattern: [alloc::sync::{alloc::sync::Arc<@T>}::ptr_eq]
+    Visibility: public -/
+@[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::ptr_eq"]
+axiom alloc.sync.Arc.ptr_eq
+  {T : Type _} (A : Type _) : alloc.sync.Arc T → alloc.sync.Arc T → Result Bool
+
 /-- [alloc::sync::{impl core::fmt::Debug for alloc::sync::Arc<T>}::fmt]:
     Source: '/rustc/library/alloc/src/sync.rs', lines 3891:4-3891:60
     Name pattern: [alloc::sync::{core::fmt::Debug<alloc::sync::Arc<@T>>}::fmt]
@@ -5035,6 +5095,15 @@ axiom alloc.sync.Arc.Insts.CoreFmtDebug.fmt
   {T : Type _} (A : Type _) (corefmtDebugInst : core.fmt.Debug T) :
   alloc.sync.Arc T → core.fmt.Formatter → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter)
+
+/-- [alloc::vec::{alloc::vec::Vec<T>}::{impl core::ops::function::FnOnce<(), alloc::vec::Vec<T>> for alloc::vec::{alloc::vec::Vec<T>}::new<T>}::call_once]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 464:4-464:30
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::{core::ops::function::FnOnce<@, (), alloc::vec::Vec<@T>>}::call_once]
+    Visibility: public -/
+@[rust_fun
+  "alloc::vec::{alloc::vec::Vec<@T>}::{core::ops::function::FnOnce<@, (), alloc::vec::Vec<@T>>}::call_once"]
+axiom alloc.vec.Vec.new.Insts.CoreOpsFunctionFnOnceTupleVec.call_once
+  (T : Type _) : Unit → Unit → Result (alloc.vec.Vec T)
 
 /-- [memchr::memchr::memchr]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/memchr-2.8.3/src/memchr.rs', lines 27:0-27:59
@@ -5120,6 +5189,14 @@ axiom num_bigint.biguint.BigUint.Insts.CoreFmtDebug.fmt
   "num_bigint::biguint::{num_bigint::biguint::BigUint}::from_bytes_le"]
 axiom num_bigint.biguint.BigUint.from_bytes_le
   : Slice Std.U8 → Result num_bigint.biguint.BigUint
+
+/-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_bytes_le]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 749:4-749:40
+    Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_bytes_le]
+    Visibility: public -/
+@[rust_fun "num_bigint::biguint::{num_bigint::biguint::BigUint}::to_bytes_le"]
+axiom num_bigint.biguint.BigUint.to_bytes_le
+  : num_bigint.biguint.BigUint → Result (alloc.vec.Vec Std.U8)
 
 /-- [num_bigint::{impl core::fmt::Debug for num_bigint::ParseBigIntError}::fmt]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/lib.rs', lines 128:9-128:14
@@ -5216,6 +5293,14 @@ axiom
   {T : Type _} :
   Unit → storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
 
+/-- [leap_kernel::flat::bad]:
+    Source: 'src/flat.rs', lines 79:0-81:1 -/
+axiom flat.bad : Str → Result core.io.error.Error
+
+/-- [leap_kernel::flat::fingerprint]:
+    Source: 'src/flat.rs', lines 93:0-95:1 -/
+axiom flat.fingerprint : Result Std.U64
+
 /-- [leap_kernel::flat::{impl core::clone::Clone for leap_kernel::flat::Mapped}::clone]:
     Source: 'src/flat.rs', lines 36:9-36:14
     Visibility: public -/
@@ -5225,20 +5310,12 @@ axiom flat.Mapped.Insts.CoreCloneClone.clone : flat.Mapped → Result flat.Mappe
     Source: 'src/flat.rs', lines 58:0-61:1 -/
 axiom flat.observe : flat.Mapped → Result ((Slice Std.U8) × Bool)
 
-/-- [leap_kernel::flat::bad]:
-    Source: 'src/flat.rs', lines 79:0-81:1 -/
-axiom flat.bad : Str → Result core.io.error.Error
-
 /-- [leap_kernel::flat::identity]:
     Source: 'src/flat.rs', lines 82:0-92:1 -/
 axiom flat.identity
   :
   std.path.Path → Result (core.result.Result (Std.U64 × Std.U64)
     core.io.error.Error)
-
-/-- [leap_kernel::flat::fingerprint]:
-    Source: 'src/flat.rs', lines 93:0-95:1 -/
-axiom flat.fingerprint : Result Std.U64
 
 /-- [leap_kernel::flat::{leap_kernel::flat::Rejection}::into_io]:
     Source: 'src/flat.rs', lines 126:4-145:5 -/
@@ -5396,22 +5473,130 @@ axiom snapshot.pages.decoded_bytes
   {T : Type _} (FootprintInst : snapshot.pages.Footprint T) :
   Slice T → Result Std.Usize
 
+/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::image_prefix]:
+    Source: 'src/storage/producer.rs', lines 50:4-53:5 -/
+axiom storage.producer.Map.image_prefix
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
+  storage.Map K V → Result (Option ((alloc.sync.Arc flat.Image) × Std.Usize))
+
+/-- [leap_kernel::storage::producer::{leap_kernel::verified_arena::Arena<T>}::image_prefix]:
+    Source: 'src/storage/producer.rs', lines 34:4-36:5 -/
+axiom storage.producer.Arena.image_prefix
+  {T : Type _} :
+  verified_arena.Arena T → Result (Option ((alloc.sync.Arc flat.Image) ×
+    Std.Usize))
+
+/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::iter]:
+    Source: 'src/storage/producer.rs', lines 70:4-86:5 -/
+axiom storage.producer.Map.iter
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
+  storage.Map K V → Result (alloc.vec.into_iter.IntoIter (K × V))
+
+/-- [leap_kernel::storage::producer::{leap_kernel::verified_arena::Arena<T>}::with_uncached]:
+    Source: 'src/storage/producer.rs', lines 39:4-45:5 -/
+axiom storage.producer.Arena.with_uncached
+  {T : Type _} {R : Type _} {T2 : Type _}
+  (coreopsfunctionFnOnceT2TupleShared0TRInst : core.ops.function.FnOnce T2 T R)
+  :
+  verified_arena.Arena T → Std.Usize → T2 → Result R
+
+/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::try_for_each_sorted_uncached::<_, u32, alloc::sync::Arc<leap_kernel::env::Decl>, core::io::error::Error, leap_kernel::snapshot::encode::write_decls::{closure}<_, _, _, _, _>>]:
+    Source: 'src/storage/producer.rs', lines 89:4-124:5 -/
+axiom
+  storage.producer.Map.try_for_each_sorted_uncached0U32ArcDeclErrorwrite_declsclosure
+  {T0 : Type _} (corehashHashU32Inst : core.hash.Hash Std.U32)
+  (corecmpEqU32Inst : core.cmp.Eq Std.U32) (StableHashU32Inst :
+  storage.StableHash Std.U32) (corecmpOrdU32Inst : core.cmp.Ord Std.U32)
+  (corecloneCloneU32Inst : core.clone.Clone Std.U32) (coreiowriteWriteInst :
+  core.io.write.Write T0) (coreioseekSeekInst : core.io.seek.Seek T0) :
+  storage.Map Std.U32 (alloc.sync.Arc env.Decl) →
+    snapshot.encode.write_decls.closure T0 → Result ((core.result.Result Unit
+    core.io.error.Error) × (snapshot.encode.write_decls.closure T0) ×
+    (snapshot.encode.write_decls.closure T0) ×
+    (snapshot.encode.write_decls.closure T0) ×
+    (snapshot.encode.write_decls.closure T0))
+
+/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_local_entries]:
+    Source: 'src/storage/producer.rs', lines 61:4-68:5 -/
+axiom storage.producer.Map.sorted_local_entries
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (corecmpOrdInst : core.cmp.Ord K) :
+  storage.Map K V → Result (alloc.vec.Vec (K × V))
+
+/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::is_overridden_or_removed]:
+    Source: 'src/storage/producer.rs', lines 56:4-58:5 -/
+axiom storage.producer.Map.is_overridden_or_removed
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
+  storage.Map K V → K → Result Bool
+
+/-- [leap_kernel::storage::producer::{leap_kernel::verified_arena::Arena<T>}::with_uncached::<_, leap_kernel::env::NameKey, ([u32; 8usize], u32, u32), leap_kernel::snapshot::encode::write_names::{closure}<_, _, _, _>>]:
+    Source: 'src/storage/producer.rs', lines 39:4-45:5 -/
+axiom
+  storage.producer.Arena.with_uncached0NameKeyTupleArrayU328U32U32write_namesclosure
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) :
+  verified_arena.Arena env.NameKey → Std.Usize →
+    snapshot.encode.write_names.closure T0 → Result (((Array Std.U32 8#usize) ×
+    Std.U32 × Std.U32) × (snapshot.encode.write_names.closure T0))
+
+/-- [leap_kernel::storage::producer::{leap_kernel::verified_arena::Arena<T>}::with_uncached::<_, leap_kernel::expr_ast::Node, (u32, u32, u32, u32), leap_kernel::snapshot::encode::write_nodes::{closure}<_, _, _, _, _>>]:
+    Source: 'src/storage/producer.rs', lines 39:4-45:5 -/
+axiom
+  storage.producer.Arena.with_uncached0NodeTupleU32U32U32U32write_nodesclosure
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) :
+  verified_arena.Arena expr_ast.Node → Std.Usize →
+    snapshot.encode.write_nodes.closure T0 → Result ((Std.U32 × Std.U32 ×
+    Std.U32 × Std.U32) × (snapshot.encode.write_nodes.closure T0) ×
+    (snapshot.encode.write_nodes.closure T0))
+
+/-- [leap_kernel::storage::producer::{leap_kernel::verified_arena::Arena<T>}::with_uncached::<_, alloc::sync::Arc<str>, ([u32; 8usize], u32, u32), leap_kernel::snapshot::encode::write_names::{closure}::{closure}<_, _, _>>]:
+    Source: 'src/storage/producer.rs', lines 39:4-45:5 -/
+axiom
+  storage.producer.Arena.with_uncached0ArcStrTupleArrayU328U32U32write_namesclosureclosure
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) :
+  verified_arena.Arena (alloc.sync.Arc Str) → Std.Usize →
+    snapshot.encode.write_names.closure.closure T0 → Result (((Array Std.U32
+    8#usize) × Std.U32 × Std.U32) ×
+    (snapshot.encode.write_names.closure.closure T0))
+
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::renewed]:
+    Source: 'src/storage/page_cache.rs', lines 70:4-73:5 -/
+axiom storage.page_cache.Pages.renewed
+  {T : Type _} :
+  storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
+
+/-- [leap_kernel::snapshot::thaw::refused]:
+    Source: 'src/snapshot/thaw.rs', lines 102:0-104:1 -/
+axiom snapshot.thaw.refused : Str → Result core.io.error.Error
+
+/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::new]:
+    Source: 'src/storage/page_cache.rs', lines 47:4-49:5 -/
+axiom storage.page_cache.Pages.new
+  {T : Type _} {D : Type _} (DecoderInst : storage.Decoder D T) :
+  alloc.sync.Arc flat.Image → Std.Usize → Result (storage.page_cache.Pages T)
+
 /-- [leap_kernel::snapshot::KEPT_BASES]
-    Source: 'src/snapshot.rs', lines 34:0-34:28 -/
+    Source: 'src/snapshot.rs', lines 40:0-40:28 -/
 axiom snapshot.KEPT_BASES : Result Std.Usize
 
 /-- [leap_kernel::snapshot::path]:
-    Source: 'src/snapshot.rs', lines 38:0-43:1
+    Source: 'src/snapshot.rs', lines 44:0-49:1
     Visibility: public -/
 axiom snapshot.path : std.path.Path → Result std.path.PathBuf
 
 /-- [leap_kernel::snapshot::prune_bases]:
-    Source: 'src/snapshot.rs', lines 46:0-74:1 -/
+    Source: 'src/snapshot.rs', lines 52:0-80:1 -/
 axiom snapshot.prune_bases
   : std.path.Path → Result (core.result.Result Unit core.io.error.Error)
 
 /-- [leap_kernel::snapshot::create]:
-    Source: 'src/snapshot.rs', lines 78:0-90:1
+    Source: 'src/snapshot.rs', lines 84:0-96:1
     Visibility: public -/
 axiom snapshot.create
   :
@@ -5419,14 +5604,14 @@ axiom snapshot.create
     core.io.error.Error)
 
 /-- [leap_kernel::snapshot::write]:
-    Source: 'src/snapshot.rs', lines 94:0-105:1 -/
+    Source: 'src/snapshot.rs', lines 100:0-111:1 -/
 axiom snapshot.write
   :
   parse.Input → std.path.Path → Result (core.result.Result Unit
     core.io.error.Error)
 
 /-- [leap_kernel::snapshot::write_image]:
-    Source: 'src/snapshot.rs', lines 107:0-130:1 -/
+    Source: 'src/snapshot.rs', lines 113:0-136:1 -/
 axiom snapshot.write_image
   {T0 : Type _} {T1 : Type _}
   (coreopsfunctionFnOnceT0TupleBufWriterFileResultBufWriterFileErrorInst :
@@ -5439,13 +5624,13 @@ axiom snapshot.write_image
     core.io.error.Error)
 
 /-- [leap_kernel::snapshot::{impl core::ops::drop::Drop for leap_kernel::snapshot::Staged<'_0>}::drop]:
-    Source: 'src/snapshot.rs', lines 140:4-144:5
+    Source: 'src/snapshot.rs', lines 146:4-150:5
     Visibility: public -/
 axiom snapshot.Staged.Insts.CoreOpsDropDrop.drop
   : snapshot.Staged → Result snapshot.Staged
 
 /-- [leap_kernel::snapshot::load_mapped]:
-    Source: 'src/snapshot.rs', lines 161:0-163:1
+    Source: 'src/snapshot.rs', lines 167:0-169:1
     Visibility: public -/
 axiom snapshot.load_mapped
   :
@@ -5455,7 +5640,7 @@ axiom snapshot.load_mapped
     parse.Input core.io.error.Error)
 
 /-- [leap_kernel::snapshot::from_export_image]:
-    Source: 'src/snapshot.rs', lines 165:0-172:1 -/
+    Source: 'src/snapshot.rs', lines 171:0-178:1 -/
 axiom snapshot.from_export_image
   :
   alloc.sync.Arc flat.Image → core.num.nonzero.NonZero Std.Usize
@@ -5463,11 +5648,11 @@ axiom snapshot.from_export_image
     parse.Input core.io.error.Error)
 
 /-- [leap_kernel::snapshot::BOOTSTRAP_SOURCE]
-    Source: 'src/snapshot.rs', lines 174:0-174:44 -/
+    Source: 'src/snapshot.rs', lines 180:0-180:44 -/
 axiom snapshot.BOOTSTRAP_SOURCE : Result (Std.U64 × Std.U64)
 
 /-- [leap_kernel::snapshot::write_bootstrap]:
-    Source: 'src/snapshot.rs', lines 179:0-189:1
+    Source: 'src/snapshot.rs', lines 185:0-195:1
     Visibility: public -/
 axiom snapshot.write_bootstrap
   :
@@ -5476,7 +5661,7 @@ axiom snapshot.write_bootstrap
     core.io.error.Error)
 
 /-- [leap_kernel::snapshot::load_bootstrap_mapped]:
-    Source: 'src/snapshot.rs', lines 193:0-205:1
+    Source: 'src/snapshot.rs', lines 199:0-211:1
     Visibility: public -/
 axiom snapshot.load_bootstrap_mapped
   :
@@ -5486,7 +5671,7 @@ axiom snapshot.load_bootstrap_mapped
     Result (core.result.Result parse.Input core.io.error.Error)
 
 /-- [leap_kernel::snapshot::load_bootstrap_mapped_root]:
-    Source: 'src/snapshot.rs', lines 210:0-217:1
+    Source: 'src/snapshot.rs', lines 216:0-223:1
     Visibility: public -/
 axiom snapshot.load_bootstrap_mapped_root
   :
@@ -5494,110 +5679,4 @@ axiom snapshot.load_bootstrap_mapped_root
     Slice (Std.U32 × (Array Std.U8 32#usize)) → Array Std.U8 32#usize →
     core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner →
     Result (core.result.Result parse.Input core.io.error.Error)
-
-/-- [leap_kernel::snapshot::freeze]:
-    Source: 'src/snapshot.rs', lines 247:0-249:1
-    Visibility: public -/
-axiom snapshot.freeze
-  :
-  parse.Input → Result (core.result.Result (alloc.sync.Arc snapshot.Frozen)
-    (core.io.error.Error × parse.Input))
-
-/-- [leap_kernel::snapshot::freeze_within]:
-    Source: 'src/snapshot.rs', lines 252:0-304:1 -/
-axiom snapshot.freeze_within
-  :
-  parse.Input → Std.Usize → Result (core.result.Result (alloc.sync.Arc
-    snapshot.Frozen) (core.io.error.Error × parse.Input))
-
-/-- [leap_kernel::snapshot::thaw]:
-    Source: 'src/snapshot.rs', lines 335:0-358:1
-    Visibility: public -/
-axiom snapshot.thaw
-  :
-  alloc.sync.Arc snapshot.Frozen → core.num.nonzero.NonZero Std.Usize
-    core.num.niche_types.NonZeroUsizeInner → Result parse.Input
-
-/-- [leap_kernel::snapshot::from_image]:
-    Source: 'src/snapshot.rs', lines 361:0-403:1 -/
-axiom snapshot.from_image
-  :
-  alloc.sync.Arc flat.Image → core.num.nonzero.NonZero Std.Usize
-    core.num.niche_types.NonZeroUsizeInner → Result (core.result.Result
-    parse.Input core.io.error.Error)
-
-/-- [leap_kernel::snapshot::base]:
-    Source: 'src/snapshot.rs', lines 406:0-408:1 -/
-axiom snapshot.base
-  {T : Type _} {D : Type _} (storageDecoderInst : storage.Decoder D T) :
-  alloc.sync.Arc flat.Image → Std.Usize → Result (storage.Base T)
-
-/-- [leap_kernel::snapshot::narrow]:
-    Source: 'src/snapshot.rs', lines 416:0-418:1 -/
-axiom snapshot.narrow : Std.Usize → Result Std.U32
-
-/-- [leap_kernel::snapshot::shared_base_image]:
-    Source: 'src/snapshot.rs', lines 446:0-470:1 -/
-axiom snapshot.shared_base_image
-  : parse.Input → Result (Option (alloc.sync.Arc flat.Image))
-
-/-- [leap_kernel::snapshot::encode_decl_record]:
-    Source: 'src/snapshot.rs', lines 472:0-577:1 -/
-axiom snapshot.encode_decl_record
-  :
-  Std.U32 → env.Decl → snapshot.Pools → Result ((Array Std.U32 8#usize) ×
-    snapshot.Pools)
-
-/-- [leap_kernel::snapshot::hashes_from_base_table]:
-    Source: 'src/snapshot.rs', lines 579:0-596:1 -/
-axiom snapshot.hashes_from_base_table
-  : Slice Std.U64 → Std.Usize → Std.Usize → Result (alloc.vec.Vec Std.U32)
-
-/-- [leap_kernel::snapshot::old_hint_key]:
-    Source: 'src/snapshot.rs', lines 599:0-609:1 -/
-axiom snapshot.old_hint_key
-  : Std.U32 → Std.U32 → Std.U32 → Std.U32 → Std.U32 → Result (Option Std.U32)
-
-/-- [leap_kernel::snapshot::stream_hint_table]:
-    Source: 'src/snapshot.rs', lines 613:0-632:1 -/
-axiom snapshot.stream_hint_table
-  {W : Type _} {T1 : Type _} (coreiowriteWriteInst : core.io.write.Write W)
-  (coreioseekSeekInst : core.io.seek.Seek W)
-  (coreopsfunctionFnMutT1TupleU32U32Inst : core.ops.function.FnMut T1 Std.U32
-  Std.U32) :
-  flat.writer.Writer W → Std.U32 → T1 → Result ((core.result.Result Std.U32
-    core.io.error.Error) × (flat.writer.Writer W))
-
-/-- [leap_kernel::snapshot::encode]:
-    Source: 'src/snapshot.rs', lines 637:0-1011:1 -/
-axiom snapshot.encode
-  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
-  (coreioseekSeekInst : core.io.seek.Seek W) :
-  parse.Input → Slice Std.U8 → (Std.U64 × Std.U64) → W → Result
-    (core.result.Result W core.io.error.Error)
-
-/-- [leap_kernel::storage::packed::{impl core::clone::Clone for leap_kernel::storage::packed::HashSlots}::clone]:
-    Source: 'src/storage/packed.rs', lines 7:9-7:14
-    Visibility: public -/
-axiom storage.packed.HashSlots.Insts.CoreCloneClone.clone
-  : storage.packed.HashSlots → Result storage.packed.HashSlots
-
-/-- [leap_kernel::storage::packed::{impl core::clone::Clone for leap_kernel::storage::packed::DenseIndex}::clone]:
-    Source: 'src/storage/packed.rs', lines 29:9-29:14
-    Visibility: public -/
-axiom storage.packed.DenseIndex.Insts.CoreCloneClone.clone
-  : storage.packed.DenseIndex → Result storage.packed.DenseIndex
-
-/-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Pages<T>}::renewed]:
-    Source: 'src/storage/page_cache.rs', lines 70:4-73:5 -/
-axiom storage.page_cache.Pages.renewed
-  {T : Type _} :
-  storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
-
-/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::iter]:
-    Source: 'src/storage/producer.rs', lines 70:4-86:5 -/
-axiom storage.producer.Map.iter
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
-  storage.Map K V → Result (alloc.vec.into_iter.IntoIter (K × V))
 

@@ -317,7 +317,7 @@ theorem SpellingRouteTotal.idle {inp : parse.Input} (idle : inp.views.current = 
     SpellingRouteTotal inp := by
   intro _ _ key _
   exact ⟨key, by simp [parse.views.Input.visible_constant, localLen, bind_ok],
-    fun _ => ⟨true, by simp [parse.views.ModuleViews.visible, idle, core.option.Option.is_none]⟩⟩
+    fun _ => ⟨true, by simp [parse.views.ModuleViews.visible, idle]⟩⟩
 
 /-- The active view's route is total when the local routing map is unpacked
 and the owner lookup and occupied closure read return at each needed key. -/
@@ -331,6 +331,38 @@ theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.v
   intro text fixed key raw
   obtain ⟨routed, read⟩ := visible_constant_total localMap key
   exact ⟨routed, read, fun _ => visible_total (ownerLookup text fixed key raw) closure⟩
+
+/-- The owner overlay can fall through to the mapped index. A decoded
+index with words supplies a return for every key, including a miss. -/
+theorem owner_lookup_total {owners : storage.packed.OwnerMap}
+    (index : ∀ base, owners.base = some base → ∃ words, (alloc.sync.Arc.deref base).readDeclIndex () = ok words)
+    (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = ok entry := by
+  unfold storage.packed.OwnerMap.lookup_entry
+  rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
+    U32.Insts.CoreHashHash lawfulEq_u32 owners.local key, bind_ok]
+  simp only [id_eq]
+  cases ((owners.local.contents.entries.find? fun p => decide (p.1 = key)).map Prod.snd) with
+  | some entry => exact ⟨some entry, rfl⟩
+  | none =>
+    cases baseAt : owners.base with
+    | none => exact ⟨none, by simp [core.option.Option.as_ref, bind_ok]⟩
+    | some base =>
+      obtain ⟨words, buffer⟩ := index base baseAt
+      change base.readDeclIndex () = ok words at buffer
+      simp only [core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref,
+        storage.packed.MappedOwnerBase.get]
+      rw [buffer, bind_ok]
+      exact ⟨_, rfl⟩
+
+theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
+    (localMap : inp.views.local.flat = none)
+    (index : ∀ base, inp.views.owners.base = some base →
+      ∃ words, (alloc.sync.Arc.deref base).readDeclIndex () = ok words)
+    (closure : ∀ current, inp.views.current = some current →
+      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
+        (UScalar.cast .Usize current) = ok words) :
+    SpellingRouteTotal inp :=
+  .of_owner_lookup localMap (fun _ _ key _ => owner_lookup_total index key) closure
 
 theorem SpellingRouteTotal.of_frame {before after : parse.Input} (route : SpellingRouteTotal before)
     (views : after.views = before.views)

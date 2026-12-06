@@ -3,7 +3,7 @@ public import KernelModel.PackedTypes
 @[expose] public section
 open Aeneas Aeneas.Std Result
 
-/-! The packed-storage interface follows `kernel/src/storage/packed.rs`. `DenseIndex` and its word view are at lines 217–230. The mapped owner lookup is at lines 235–260 and its constructor checks are at lines 279–294. The artifact-row constructor is at lines 418–489, its five projections at lines 503–531, and the serialized byte view at lines 533–535. -/
+/-! Models of the validated owner range and packed artifact tables in `storage/packed.rs`. -/
 
 namespace storage.packed
 
@@ -15,43 +15,11 @@ def readWord (bytes : List U8) : U32 :=
   let n := (bytes.take 4).foldr (fun b acc => b.val + 256 * acc) 0
   U32.ofNatCore (n % 2 ^ 32) (by apply Nat.mod_lt; decide)
 
-/-- On the x86-64 extraction target, an aligned native u32 is read little-endian.
-The caller supplies the alignment of the first byte of this backing. -/
-def DenseIndex.ofBytes (bytes : Slice U8) (addressModFour : Fin 4) : DenseIndex :=
-  if addressModFour.val != 0 || bytes.val.length % 4 != 0 then ⟨none⟩
-  else
-    let words := (List.range (bytes.val.length / 4)).map fun i => readWord ((bytes.val.drop (4 * i)).take 4)
-    ⟨some (Slice.from words (by
-      simp only [words, List.length_map, List.length_range]
-      exact Nat.le_trans (Nat.div_le_self _ _) bytes.property))⟩
-
-/-- The selected owner range is validated by OwnerMap::from_mapped before its base is installed.
-This checks the size multiplication, the slice bounds and the alignment checked by cast_slice. -/
-def MappedOwnerBase.ofByteRange (idx : DenseIndex) (bytes : Slice U8) (addressModFour : Fin 4)
-    (start stop count : Usize) : Result MappedOwnerBase :=
-  if h : 8 * count.val ≤ Usize.max ∧ start.val ≤ stop.val ∧ stop.val ≤ bytes.val.length ∧
-      stop.val - start.val = 8 * count.val ∧ (addressModFour.val + start.val) % 4 = 0 then
-    let words := (List.range (2 * count.val)).map fun i =>
-      readWord ((bytes.val.drop (start.val + 4 * i)).take 4)
-    have hlen : words.length = 2 * count.val := by simp [words]
-    let selected := Slice.from words (by rw [hlen]; omega)
-    ok ⟨idx, selected, count, by simpa [selected] using hlen⟩
-  else fail .panic
-
 end storage.packed
-
-def storage.packed.DenseIndex.as_slice (idx : storage.packed.DenseIndex) :
-    Result (Slice U32) :=
-  match idx.words with
-  | none => fail .panic
-  | some words => ok words
-
-def storage.packed.DenseIndex.Insts.CoreCloneClone.clone (idx : storage.packed.DenseIndex) :
-    Result storage.packed.DenseIndex := ok idx
 
 def storage.packed.MappedOwnerBase.get (base : storage.packed.MappedOwnerBase) (key : U32) :
     Result (Option (U32 × U32)) := do
-  let slots ← base.declIndex.as_slice
+  let slots ← base.readDeclIndex ()
   let result : Option (U32 × U32) := do
     let slot ← slots.val[key.val]?
     guard (slot.val != 0 && slot.val - 1 < base.count.val)

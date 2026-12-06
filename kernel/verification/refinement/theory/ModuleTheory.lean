@@ -52,3 +52,5 @@ public import ModuleTheory.StepDispatch
 public import ModuleTheory.StepTransport
 public import ModuleTheory.StagedReading
 public import ModuleTheory.Transport
+public import ModuleTheory.InductiveDenotes
+public import ModuleTheory.Reserved

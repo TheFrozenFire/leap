@@ -154,4 +154,80 @@ theorem reservedBridge_of_captures {fullInd : Bool} {C : CaptureData Nat} {O : O
       rw [m₁.coord p rc hrc]; rfl
   · exact .inr (.inr (direct exts addeds Wt₁ extt m₁ hb hext))
 
+/-- Rows of the diagram's cuts with one origin have one safety. -/
+def SafeOrigin (D : TDiagramM) (O : Origins Nat) : Prop :=
+  ∀ (h₁ h₂ : ModuleCut Nat), D.inDom h₁ → D.inDom h₂ → ∀ r₁ ∈ h₁.rows id, ∀ r₂ ∈ h₂.rows id,
+    O.org r₁.occ = O.org r₂.occ → r₁.safeRecord = r₂.safeRecord
+
+/-- A sufficient condition for the placed route's reflection: where rows with one origin have one
+safety, a row of the home's predecessor whose placement is bound in the receiver's predecessor is
+bound in the home's predecessor. -/
+theorem reflects_of_safeOrigin {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat}
+    {Base : BasePred} {D : TDiagramM} (inv : Inv fullInd C O Base D) (so : SafeOrigin D O)
+    {v₀ : ModuleCut Nat} {y : ModuleItem Nat} {ht₀ : D.inDom v₀}
+    (s : VirtualSelection fullInd C O D v₀ y ht₀) :
+    ∀ p ∈ ((O.home₀ (O.orgRec y)).rows id).map (·.occ),
+      ((D.world v₀ ht₀).coord (s.φ p)).isSome → ((D.world _ s.h₀).coord p).isSome := by
+  intro p hp hbound
+  have catH₀ : CatOKM _ (D.world _ s.h₀) := (inv.«ok» _ s.h₀).1.2.2.1
+  have catV : CatOKM v₀ (D.world v₀ ht₀) := (inv.«ok» v₀ ht₀).1.2.2.1
+  obtain ⟨rc, hrc⟩ := Option.isSome_iff_exists.mp hbound
+  have hs := (catV.dom _).mp ⟨rc, hrc⟩
+  simp only [ModuleCut.safeOccs, List.mem_map, List.mem_filter] at hs
+  obtain ⟨r', ⟨hr', hsafe'⟩, hocc'⟩ := hs
+  obtain ⟨rp, hrp, rfl⟩ := List.mem_map.mp hp
+  have hin : rp.occ ∈ ((O.home₁ (O.orgRec y)).rows id).map (·.occ) :=
+    occ_push_left (List.mem_map_of_mem hrp)
+  have horg : O.org r'.occ = O.org rp.occ := by rw [hocc']; exact (s.embed rp.occ hin).2
+  have hsafe : rp.safeRecord = true := by
+    rw [← so _ _ ht₀ s.h₀ r' hr' rp hrp horg]; exact hsafe'
+  obtain ⟨rc₀, h₀⟩ := (catH₀.dom rp.occ).mpr (by
+    simp only [ModuleCut.safeOccs, List.mem_map, List.mem_filter]
+    exact ⟨rp, ⟨hrp, hsafe⟩, rfl⟩)
+  rw [h₀]; rfl
+
+/-- The rows of a record of well-formed shape carry the record's safety as their own flags. -/
+theorem shape_safe {q : RecordView Nat} (shape : ModuleRecordShape id q) :
+    ∀ p ∈ q.rows, q.submittedSafe = decide p.2.Safe := by
+  intro p hp
+  unfold ModuleRecordShape RecordShape at shape
+  cases hs : q.submittedSafe <;> cases hsub : q.submitted <;> simp only [hs, hsub] at shape
+  all_goals (try split at shape) <;> first
+    | contradiction
+    | exact shape.elim
+    | simp [shape p hp]
+    | (obtain ⟨r, hrows, -, -, -, hsafe, -⟩ := shape
+       rw [hrows] at hp
+       simp only [List.mem_singleton] at hp
+       subst hp
+       simp [hsafe])
+
+theorem mem_placed_row {q : RecordView Nat} {r : PlacedRow Nat} (hr : r ∈ q.placed id) :
+    ∃ p ∈ q.rows, r.row = p.2 ∧ r.safeRecord = q.submittedSafe := by
+  unfold RecordView.placed at hr
+  obtain ⟨⟨⟨k, rv⟩, i⟩, hmem, hmap⟩ := List.mem_filterMap.mp hr
+  obtain ⟨nm, -, rfl⟩ := Option.map_eq_some_iff.mp hmap
+  exact ⟨(k, rv), List.fst_mem_of_mem_zipIdx hmem, rfl, rfl⟩
+
+/-- Every row of an item pushed on a well-formed cut has the safety of its own flags: a submission's
+by its record's shape, a replayed block's by construction. A file base is not covered: its rows'
+safety is supplied with the decoded rows. -/
+theorem _root_.Leap.ModuleTheory.CutWF.itemSafe {C : CaptureData Nat} {h : ModuleCut Nat}
+    {x : ModuleItem Nat} (wf : CutWF C (h.push x)) :
+    ∀ r ∈ x.rows id, r.safeRecord = decide r.row.Safe := by
+  intro r hr
+  cases wf with
+  | submitted _ _ _ _ _ _ shape =>
+    obtain ⟨p, hp, hrow, hsafe⟩ := mem_placed_row hr
+    rw [hsafe, hrow]; exact shape_safe shape p hp
+  | placedSubmitted _ _ _ _ _ _ shape =>
+    obtain ⟨r₀, hr₀, rfl⟩ := List.mem_map.mp hr
+    obtain ⟨p, hp, hrow, hsafe⟩ := mem_placed_row hr₀
+    change r₀.safeRecord = decide r₀.row.Safe
+    rw [hsafe, hrow]; exact shape_safe shape p hp
+  | replay =>
+    obtain ⟨raw, -, hraw⟩ := List.mem_filterMap.mp hr
+    obtain ⟨key, -, rfl⟩ := Option.map_eq_some_iff.mp hraw
+    rfl
+
 end Leap.ImageTheory

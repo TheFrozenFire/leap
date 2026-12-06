@@ -110,6 +110,45 @@ def HomeRecord (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (D : TDi
     (q.submittedSafe = true → ∀ sig k, q.submitted = .quotient sig k →
       ops.Bind (capAt id C (O.home₀ κ) (occ 0) sites.sig) (C.quotient (occ 0)))
 
+/-- A safe quotient record's certified step binds the operands of its signature site to its captured
+prerequisites. -/
+theorem quotOps_of_step {fullInd : Bool} {C : CaptureData Nat} {h t : ModuleCut Nat}
+    {q : RecordView Nat} {occ : Nat → Placement} {sites : RecordSites} {keep : Bool} {W₀ W₁ : TWorld}
+    (step : StepRecordAt fullInd C h t q occ sites keep W₀ W₁) (hs : q.submittedSafe = true)
+    {sig : SignatureView Nat} {k : Metalean.Export.QuotKind} (hq : q.submitted = .quotient sig k) :
+    ∃ ops : QuotOperands, ops.Bind (capAt id C h (occ 0) sites.sig) (C.quotient (occ 0)) := by
+  unfold StepRecordAt at step
+  revert step
+  rw [hs, hq]
+  cases k with
+  | type =>
+    intro step
+    obtain ⟨_, _, _, _, _, ops, _, _, _, _, bind, _⟩ := step
+    exact ⟨ops, bind⟩
+  | _ =>
+    intro step
+    obtain ⟨_, _, _, _, _, _, ops, _, _, _, bind, _⟩ := step
+    exact ⟨ops, bind⟩
+
+/-- The home record of an origin whose home item is not an input's own replay, from the invariant:
+the home's certified step on a retained record, with the operands its step binds. -/
+theorem homeRecord_of_inv {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
+    {D : TDiagramM} (inv : Inv fullInd C O Base D) {κ : O.OrgRec} (h₀ : D.inDom (O.home₀ κ))
+    (h₁ : D.inDom (O.home₁ κ))
+    (certified : ∀ b, O.homeItem κ = .replay b → C.qualifiedReplay b = true) :
+    ∃ q occ sites keep ops, HomeRecord fullInd C O D κ h₀ h₁ q occ sites keep ops := by
+  have h₁' : D.inDom ((O.home₀ κ).push (O.homeItem κ)) := h₁
+  obtain ⟨⟨real, -⟩, -⟩ := inv.«ok» _ h₁'
+  unfold RealizesM at real
+  obtain ⟨-, stepI⟩ := real
+  obtain ⟨q, occ, sites, keep, hret, step⟩ := homeStepR stepI certified
+  by_cases hq : q.submittedSafe = true ∧ ∃ sig k, q.submitted = .quotient sig k
+  · obtain ⟨hs, sig, k, hsub⟩ := hq
+    obtain ⟨ops, bind⟩ := quotOps_of_step step hs hsub
+    exact ⟨q, occ, sites, keep, ops, hret, step, fun _ _ _ _ => bind⟩
+  · refine ⟨q, occ, sites, keep, ⟨0, none, none⟩, hret, step, fun hs sig k hsub => ?_⟩
+    exact absurd ⟨hs, sig, k, hsub⟩ hq
+
 /-- The selected record chain of a virtual push that consumes a record: one retained record of the
 home with its certified step, and its counterparts in the source push (absent at a home item) and the
 virtual push, with one keep flag and the home's quotient operands carried through. -/

@@ -37,10 +37,6 @@ axiom core.mem.alignment.Alignment : Type
 @[rust_type "core::cell::Cell"]
 axiom core.cell.Cell (T : Type _) : Type
 
-/-- [leap_kernel::storage::packed::HashSlots]
-    Source: 'src/storage/packed.rs', lines 119:0-119:34 -/
-axiom storage.packed.HashSlots : Type
-
 /-- [leap_kernel::storage::page_cache::Pages]
     Source: 'src/storage/page_cache.rs', lines 32:0-34:1 -/
 axiom storage.page_cache.Pages (T : Type _) : Type
@@ -121,12 +117,6 @@ axiom std.path.PathBuf : Type
 
 axiom alloc.io.buffered.bufwriter.BufWriter (W : Type _) : Type
 
-axiom flat.writer.Writer (W : Type _) : Type
-
 axiom snapshot.Staged : Type
 
 axiom snapshot.Backing : Type
-
-axiom snapshot.Frozen : Type
-
-axiom snapshot.Pools : Type

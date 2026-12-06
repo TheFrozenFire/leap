@@ -76,6 +76,8 @@ inductive core.io.seek.SeekFrom where
 structure core.io.seek.Seek (Self : Type _) where
   seek : Self → core.io.seek.SeekFrom → Result ((core.result.Result Std.U64
     core.io.error.Error) × Self)
+  stream_position : Self → Result ((core.result.Result Std.U64
+    core.io.error.Error) × Self)
 
 /-- Trait declaration: [core::io::write::Write]
     Source: '/rustc/library/core/src/io/write.rs', lines 52:0-52:15
@@ -86,6 +88,8 @@ structure core.io.write.Write (Self : Type _) where
   write : Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self)
   flush : Self → Result ((core.result.Result Unit core.io.error.Error) × Self)
+  write_all : Self → Slice Std.U8 → Result ((core.result.Result Unit
+    core.io.error.Error) × Self)
 
 /-- [core::marker::PhantomData]
     Source: '/rustc/library/core/src/marker.rs', lines 811:0-811:39
@@ -100,6 +104,25 @@ structure storage.MapUndo (K : Type _) (V : Type _) where
   len : Std.Usize
   entries : alloc.vec.Vec (K × (Option V) × Bool)
   checkpoints : alloc.vec.Vec (Std.Usize × Std.Usize)
+
+/-- [leap_kernel::flat::Data]
+    Source: 'src/flat.rs', lines 40:0-46:1 -/
+@[discriminant isize]
+inductive flat.Data where
+| U32 : alloc.sync.Arc (alloc.vec.Vec Std.U32) → flat.Data
+| U64 : alloc.sync.Arc (alloc.vec.Vec Std.U64) → flat.Data
+| Bytes : alloc.sync.Arc (alloc.vec.Vec Std.U8) → flat.Data
+| Loaded : flat.Mapped → core.ops.range.Range Std.Usize → flat.Data
+
+/-- [leap_kernel::storage::packed::DenseIndex]
+    Source: 'src/storage/packed.rs', lines 30:0-30:35 -/
+@[reducible]
+def storage.packed.DenseIndex := flat.Data
+
+/-- [leap_kernel::storage::packed::HashSlots]
+    Source: 'src/storage/packed.rs', lines 8:0-8:34 -/
+@[reducible]
+def storage.packed.HashSlots := flat.Data
 
 /-- [leap_kernel::storage::Lookup]
     Source: 'src/storage.rs', lines 341:0-344:1 -/
@@ -205,15 +228,6 @@ structure term.Universes where
 structure verified_cache.Cache where
   data : std.collections.hash.map.HashMap Std.U128 Std.U32
     rustc_hash.FxBuildHasher alloc.alloc.Global
-
-/-- [leap_kernel::flat::Data]
-    Source: 'src/flat.rs', lines 40:0-46:1 -/
-@[discriminant isize]
-inductive flat.Data where
-| U32 : alloc.sync.Arc (alloc.vec.Vec Std.U32) → flat.Data
-| U64 : alloc.sync.Arc (alloc.vec.Vec Std.U64) → flat.Data
-| Bytes : alloc.sync.Arc (alloc.vec.Vec Std.U8) → flat.Data
-| Loaded : flat.Mapped → core.ops.range.Range Std.Usize → flat.Data
 
 /-- [leap_kernel::flat::Image]
     Source: 'src/flat.rs', lines 75:0-78:1 -/
@@ -1152,6 +1166,17 @@ def inductive.check_ctor.closure :=
     Source: 'src/nbe.rs', lines 4964:31-4975:17 -/
 def nbe.Engine.congruent_step.closure := Bool × nbe.V × nbe.V × Std.U32
 
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{closure#2}]
+    Source: 'src/snapshot/encode.rs', lines 553:55-563:5 -/
+def snapshot.encode.write_hints_extending.closure_2 (W : Type _) :=
+  Std.U32 × Std.U32 × Std.U32 × Std.U32 × Slice Std.U32 × Std.Usize ×
+  alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}]
+    Source: 'src/snapshot/encode.rs', lines 665:55-671:5 -/
+def snapshot.encode.write_hints_fresh.closure_3 (W : Type _) :=
+  Std.Usize × alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
+
 /-- Trait declaration: [core::str::traits::FromStr]
     Source: '/rustc/library/core/src/str/traits.rs', lines 868:0-868:30
     Name pattern: [core::str::traits::FromStr]
@@ -1210,6 +1235,42 @@ def storage.Map.insert.closure (K : Type _) (V : Type _) := K
     Source: 'src/storage.rs', lines 167:45-167:61 -/
 @[reducible]
 def storage.Base.get_packed.closure (T : Type _) := Std.Usize
+
+/-- Trait declaration: [bytemuck::zeroable::Zeroable]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 25:0-25:32
+    Name pattern: [bytemuck::zeroable::Zeroable]
+    Visibility: public -/
+@[rust_trait "bytemuck::zeroable::Zeroable"]
+structure bytemuck.zeroable.Zeroable (Self : Type _) where
+
+/-- Trait declaration: [bytemuck::pod::Pod]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 37:0-37:47
+    Name pattern: [bytemuck::pod::Pod]
+    Visibility: public -/
+@[rust_trait "bytemuck::pod::Pod"
+  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
+structure bytemuck.pod.Pod (Self : Type _) where
+  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
+  coremarkerCopyInst : core.marker.Copy Self
+
+/-- Trait declaration: [bytemuck::no_uninit::NoUninit]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/no_uninit.rs', lines 70:0-70:49
+    Name pattern: [bytemuck::no_uninit::NoUninit]
+    Visibility: public -/
+@[rust_trait "bytemuck::no_uninit::NoUninit"
+  (parentClauses := ["coremarkerCopyInst"])]
+structure bytemuck.no_uninit.NoUninit (Self : Type _) where
+  coremarkerCopyInst : core.marker.Copy Self
+
+/-- Trait declaration: [bytemuck::anybitpattern::AnyBitPattern]
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/anybitpattern.rs', lines 51:0-52:35
+    Name pattern: [bytemuck::anybitpattern::AnyBitPattern]
+    Visibility: public -/
+@[rust_trait "bytemuck::anybitpattern::AnyBitPattern"
+  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
+structure bytemuck.anybitpattern.AnyBitPattern (Self : Type _) where
+  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
+  coremarkerCopyInst : core.marker.Copy Self
 
 /-- [leap_kernel::parse::RecheckState]
     Source: 'src/parse.rs', lines 2688:0-2695:1 -/
@@ -1375,42 +1436,6 @@ def hint_index.HintIndex.candidates.closure_1 := Slice Std.U32
     Source: 'src/hint_index.rs', lines 73:22-76:13 -/
 @[reducible]
 def hint_index.HintIndex.candidates.closure := hint_index.HintIndex
-
-/-- Trait declaration: [bytemuck::zeroable::Zeroable]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/zeroable.rs', lines 25:0-25:32
-    Name pattern: [bytemuck::zeroable::Zeroable]
-    Visibility: public -/
-@[rust_trait "bytemuck::zeroable::Zeroable"]
-structure bytemuck.zeroable.Zeroable (Self : Type _) where
-
-/-- Trait declaration: [bytemuck::pod::Pod]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/pod.rs', lines 37:0-37:47
-    Name pattern: [bytemuck::pod::Pod]
-    Visibility: public -/
-@[rust_trait "bytemuck::pod::Pod"
-  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
-structure bytemuck.pod.Pod (Self : Type _) where
-  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
-  coremarkerCopyInst : core.marker.Copy Self
-
-/-- Trait declaration: [bytemuck::no_uninit::NoUninit]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/no_uninit.rs', lines 70:0-70:49
-    Name pattern: [bytemuck::no_uninit::NoUninit]
-    Visibility: public -/
-@[rust_trait "bytemuck::no_uninit::NoUninit"
-  (parentClauses := ["coremarkerCopyInst"])]
-structure bytemuck.no_uninit.NoUninit (Self : Type _) where
-  coremarkerCopyInst : core.marker.Copy Self
-
-/-- Trait declaration: [bytemuck::anybitpattern::AnyBitPattern]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/anybitpattern.rs', lines 51:0-52:35
-    Name pattern: [bytemuck::anybitpattern::AnyBitPattern]
-    Visibility: public -/
-@[rust_trait "bytemuck::anybitpattern::AnyBitPattern"
-  (parentClauses := ["zeroableZeroableInst", "coremarkerCopyInst"])]
-structure bytemuck.anybitpattern.AnyBitPattern (Self : Type _) where
-  zeroableZeroableInst : bytemuck.zeroable.Zeroable Self
-  coremarkerCopyInst : core.marker.Copy Self
 
 /-- [leap_kernel::hint_index::key::{closure}]
     Source: 'src/hint_index.rs', lines 20:16-20:49 -/
@@ -3506,6 +3531,13 @@ def storage.Base.seal.closure (T : Type _) := Unit
     Source: 'src/error.rs', lines 437:18-437:45 -/
 def error.Storage.show.closure := error.Storage × Std.Usize
 
+/-- [leap_kernel::flat::writer::Writer]
+    Source: 'src/flat/writer.rs', lines 6:0-11:1 -/
+structure flat.writer.Writer (W : Type _) where
+  w : W
+  current : Std.Usize
+  lens : Array Std.U64 17#usize
+
 /-- [leap_kernel::flat::Layout]
     Source: 'src/flat.rs', lines 98:0-102:1 -/
 structure flat.Layout where
@@ -3949,6 +3981,106 @@ structure snapshot.pages.Footprint (Self : Type _) where
 @[reducible]
 def snapshot.decode.decode_decl_entry.closure := Unit
 
+/-- [leap_kernel::snapshot::encode::Pools]
+    Source: 'src/snapshot/encode.rs', lines 4:0-9:1 -/
+structure snapshot.encode.Pools where
+  words_base : Std.U32
+  bytes_base : Std.U64
+  words : alloc.vec.Vec Std.U32
+  bytes : alloc.vec.Vec Std.U8
+
+/-- [leap_kernel::snapshot::encode::shared_base_image::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 58:53-58:84 -/
+@[reducible]
+def snapshot.encode.shared_base_image.closure := alloc.sync.Arc flat.Image
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}]
+    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
+@[reducible]
+def verified_interner.Interner.entries.closure (K : Type _) (V : Type _) :=
+  verified_interner.Interner K V
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}]
+    Source: 'src/snapshot/encode.rs', lines 650:33-650:99 -/
+@[reducible]
+def snapshot.encode.write_hints_fresh.closure_2 (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 645:49-648:9 -/
+def snapshot.encode.write_hints_fresh.closure_1.closure (W : Type _) :=
+  Std.U32 × Std.U32 × Std.U32
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}]
+    Source: 'src/snapshot/encode.rs', lines 644:64-649:5 -/
+def snapshot.encode.write_hints_fresh.closure_1 (W : Type _) :=
+  parse.Input × Std.U32 × Std.U32
+
+/-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 636:80-636:111 -/
+@[reducible]
+def snapshot.encode.write_hints_fresh.closure (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{closure#1}]
+    Source: 'src/snapshot/encode.rs', lines 532:37-532:103 -/
+@[reducible]
+def snapshot.encode.write_hints_extending.closure_1 (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 522:69-527:13 -/
+def snapshot.encode.write_hints_extending.closure (W : Type _) :=
+  Std.U32 × Std.U32
+
+/-- [leap_kernel::snapshot::encode::write_decls::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 494:55-499:9 -/
+def snapshot.encode.write_decls.closure (W : Type _) :=
+  snapshot.encode.Pools × Std.Usize × alloc.vec.Vec Std.U32 ×
+  flat.writer.Writer W
+
+/-- [leap_kernel::snapshot::encode::write_names::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 427:87-450:9 -/
+def snapshot.encode.write_names.closure (W : Type _) :=
+  parse.Input × Std.Usize × snapshot.encode.Pools
+
+/-- [leap_kernel::snapshot::encode::write_levels::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 398:54-398:60 -/
+@[reducible]
+def snapshot.encode.write_levels.closure (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_meta::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 364:46-364:52 -/
+@[reducible]
+def snapshot.encode.write_meta.closure (W : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::write_nodes::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 306:60-336:9 -/
+def snapshot.encode.write_nodes.closure (W : Type _) :=
+  parse.Input × Std.Usize × alloc.vec.Vec Std.U32 × snapshot.encode.Pools
+
+/-- [leap_kernel::snapshot::encode::write_names::{closure}::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 428:47-449:13 -/
+def snapshot.encode.write_names.closure.closure (W : Type _) :=
+  env.NameKey × snapshot.encode.Pools
+
+/-- [leap_kernel::snapshot::thaw::Frozen]
+    Source: 'src/snapshot/thaw.rs', lines 21:0-38:1
+    Visibility: public -/
+structure snapshot.thaw.Frozen where
+  nodes : storage.Base expr_ast.Node
+  «meta» : storage.Base scope_backend.Meta
+  hints : Option (alloc.sync.Arc hint_index.HintIndex)
+  free_names : verified_cache.Cache
+  levels : storage.Base level_ast.Univ
+  level_map : storage.Map level_ast.Univ Std.U32
+  names : storage.Base (alloc.sync.Arc Str)
+  name_keys : storage.Base env.NameKey
+  name_map : storage.Map (alloc.sync.Arc Str) Std.U32
+  name_intern : storage.Map env.NameKey Std.U32
+  decls : storage.Map Std.U32 (alloc.sync.Arc env.Decl)
+  views : parse.FrozenViews
+  count : Std.Usize
+  verdicts : (nbe.Known × (std.collections.hash.map.HashMap Std.U32 Bool
+    rustc_hash.FxBuildHasher alloc.alloc.Global))
+
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}]
     Source: 'src/storage.rs', lines 488:88-488:109 -/
 @[reducible]
@@ -3959,11 +4091,5 @@ def storage.Map.shared_page_bytes.closure (K : Type _) (V : Type _) := Unit
     Visibility: public -/
 structure verified_driver.Results (E : Type _) where
   result : core.result.Result Unit (Std.Usize × E)
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries::{closure}]
-    Source: 'src/verified_interner.rs', lines 53:50-53:89 -/
-@[reducible]
-def verified_interner.Interner.entries.closure (K : Type _) (V : Type _) :=
-  verified_interner.Interner K V
 
 end Kernel

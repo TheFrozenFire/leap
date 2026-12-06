@@ -89,9 +89,9 @@ axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.gt
     Visibility: public -/
 @[rust_fun
   "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::le"]
-axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.le
-  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
-  core.cmp.Reverse T → core.cmp.Reverse T → Result Bool
+def core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.le
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T)
+  (x y : core.cmp.Reverse T) : Result Bool := PartialOrdInst.le y x
 
 /-- [core::cmp::{impl core::cmp::PartialOrd<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::lt]:
     Source: '/rustc/library/core/src/cmp.rs', lines 710:4-710:38
@@ -369,11 +369,6 @@ axiom storage.page_cache.Pages.get
 axiom alloc.sync.Arc.get_mut
   {T : Type _} (A : Type _) :
   alloc.sync.Arc T → Result ((Option T) × (Option T → alloc.sync.Arc T))
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}::as_slice]:
-    Source: 'src/storage/packed.rs', lines 126:4-128:5 -/
-axiom storage.packed.HashSlots.as_slice
-  : storage.packed.HashSlots → Result (Slice Std.U64)
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::capacity]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1444:4-1444:41
@@ -1009,7 +1004,6 @@ axiom storage.producer.Map.iter
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
   storage.Map K V → Result (alloc.vec.into_iter.IntoIter (K × V))
 
-
 axiom storage.page_cache.Pages.is_shared
   {T : Type _} : storage.page_cache.Pages T → Result Bool
 
@@ -1025,10 +1019,6 @@ axiom
 
 axiom storage.page_cache.Pages.renewed
   {T : Type _} : storage.page_cache.Pages T → Result (storage.page_cache.Pages T)
-
-axiom storage.packed.HashSlots.Insts.CoreCloneClone.clone
-  : storage.packed.HashSlots → Result storage.packed.HashSlots
-
 
 axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
@@ -1047,7 +1037,7 @@ noncomputable def flat.mapped_bytes (backing : flat.Mapped) : Result (Slice Std.
 axiom flat.identity : std.path.Path → Result (core.result.Result (Std.U64 × Std.U64) core.io.error.Error)
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0xfdb0168502754e2b#u64
+def flat.fingerprint : Result Std.U64 := ok 0x3da3e0a326dbb57d#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 
@@ -1253,57 +1243,87 @@ axiom snapshot.load_bootstrap_mapped_root
     core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner →
     Result (core.result.Result parse.Input core.io.error.Error)
 
-axiom snapshot.freeze
+/-- The host constructs an io::Error of kind Other with the supplied message. -/
+axiom snapshot.thaw.otherError : Str → core.io.error.Error
+
+noncomputable def snapshot.thaw.refused (message : Str) : Result core.io.error.Error :=
+  ok (snapshot.thaw.otherError message)
+
+axiom storage.page_cache.Pages.new
+  {T : Type _} {D : Type _} (DecoderInst : storage.Decoder D T) :
+  alloc.sync.Arc flat.Image → Std.Usize → Result (storage.page_cache.Pages T)
+
+axiom alloc.sync.Arc.ptr_eq
+  {T : Type _} (A : Type _) : alloc.sync.Arc T → alloc.sync.Arc T → Result Bool
+
+axiom core.io.write.Write.write_all.default
+  {Self : Type _} (WriteInst : core.io.write.Write Self) :
+  Self → Slice Std.U8 → Result ((core.result.Result Unit core.io.error.Error) ×
+    Self)
+
+axiom storage.producer.Arena.image_prefix
+  {T : Type _} :
+  verified_arena.Arena T → Result (Option ((alloc.sync.Arc flat.Image) ×
+    Std.Usize))
+
+axiom storage.producer.Arena.with_uncached
+  {T : Type _} {R : Type _} {T2 : Type _}
+  (coreopsfunctionFnOnceT2TupleShared0TRInst : core.ops.function.FnOnce T2 T R)
   :
-  parse.Input → Result (core.result.Result (alloc.sync.Arc snapshot.Frozen)
-    (core.io.error.Error × parse.Input))
+  verified_arena.Arena T → Std.Usize → T2 → Result R
 
-axiom snapshot.freeze_within
-  :
-  parse.Input → Std.Usize → Result (core.result.Result (alloc.sync.Arc
-    snapshot.Frozen) (core.io.error.Error × parse.Input))
+axiom
+  storage.producer.Arena.with_uncached0ArcStrTupleArrayU328U32U32write_namesclosureclosure
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) :
+  verified_arena.Arena (alloc.sync.Arc Str) → Std.Usize →
+    snapshot.encode.write_names.closure.closure T0 → Result (((Array Std.U32
+    8#usize) × Std.U32 × Std.U32) ×
+    (snapshot.encode.write_names.closure.closure T0))
 
-axiom snapshot.thaw
-  :
-  alloc.sync.Arc snapshot.Frozen → core.num.nonzero.NonZero Std.Usize
-    core.num.niche_types.NonZeroUsizeInner → Result parse.Input
+axiom
+  storage.producer.Arena.with_uncached0NameKeyTupleArrayU328U32U32write_namesclosure
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) :
+  verified_arena.Arena env.NameKey → Std.Usize →
+    snapshot.encode.write_names.closure T0 → Result (((Array Std.U32 8#usize) ×
+    Std.U32 × Std.U32) × (snapshot.encode.write_names.closure T0))
 
-axiom snapshot.from_image
-  :
-  alloc.sync.Arc flat.Image → core.num.nonzero.NonZero Std.Usize
-    core.num.niche_types.NonZeroUsizeInner → Result (core.result.Result
-    parse.Input core.io.error.Error)
+axiom
+  storage.producer.Arena.with_uncached0NodeTupleU32U32U32U32write_nodesclosure
+  {T0 : Type _} (coreiowriteWriteInst : core.io.write.Write T0)
+  (coreioseekSeekInst : core.io.seek.Seek T0) :
+  verified_arena.Arena expr_ast.Node → Std.Usize →
+    snapshot.encode.write_nodes.closure T0 → Result ((Std.U32 × Std.U32 ×
+    Std.U32 × Std.U32) × (snapshot.encode.write_nodes.closure T0) ×
+    (snapshot.encode.write_nodes.closure T0))
 
-axiom snapshot.base
-  {T : Type _} {D : Type _} (storageDecoderInst : storage.Decoder D T) :
-  alloc.sync.Arc flat.Image → Std.Usize → Result (storage.Base T)
+axiom storage.producer.Map.image_prefix
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
+  storage.Map K V → Result (Option ((alloc.sync.Arc flat.Image) × Std.Usize))
 
-axiom snapshot.narrow : Std.Usize → Result Std.U32
+axiom storage.producer.Map.is_overridden_or_removed
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
+  storage.Map K V → K → Result Bool
 
-axiom snapshot.shared_base_image
-  : parse.Input → Result (Option (alloc.sync.Arc flat.Image))
+axiom storage.producer.Map.sorted_local_entries
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
+  (corecmpOrdInst : core.cmp.Ord K) :
+  storage.Map K V → Result (alloc.vec.Vec (K × V))
 
-axiom snapshot.encode_decl_record
-  :
-  Std.U32 → env.Decl → snapshot.Pools → Result ((Array Std.U32 8#usize) ×
-    snapshot.Pools)
-
-axiom snapshot.hashes_from_base_table
-  : Slice Std.U64 → Std.Usize → Std.Usize → Result (alloc.vec.Vec Std.U32)
-
-axiom snapshot.old_hint_key
-  : Std.U32 → Std.U32 → Std.U32 → Std.U32 → Std.U32 → Result (Option Std.U32)
-
-axiom snapshot.stream_hint_table
-  {W : Type _} {T1 : Type _} (coreiowriteWriteInst : core.io.write.Write W)
-  (coreioseekSeekInst : core.io.seek.Seek W)
-  (coreopsfunctionFnMutT1TupleU32U32Inst : core.ops.function.FnMut T1 Std.U32
-  Std.U32) :
-  flat.writer.Writer W → Std.U32 → T1 → Result ((core.result.Result Std.U32
-    core.io.error.Error) × (flat.writer.Writer W))
-
-axiom snapshot.encode
-  {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
-  (coreioseekSeekInst : core.io.seek.Seek W) :
-  parse.Input → Slice Std.U8 → (Std.U64 × Std.U64) → W → Result
-    (core.result.Result W core.io.error.Error)
+axiom
+  storage.producer.Map.try_for_each_sorted_uncached0U32ArcDeclErrorwrite_declsclosure
+  {T0 : Type _} (corehashHashU32Inst : core.hash.Hash Std.U32)
+  (corecmpEqU32Inst : core.cmp.Eq Std.U32) (StableHashU32Inst :
+  storage.StableHash Std.U32) (corecmpOrdU32Inst : core.cmp.Ord Std.U32)
+  (corecloneCloneU32Inst : core.clone.Clone Std.U32) (coreiowriteWriteInst :
+  core.io.write.Write T0) (coreioseekSeekInst : core.io.seek.Seek T0) :
+  storage.Map Std.U32 (alloc.sync.Arc env.Decl) →
+    snapshot.encode.write_decls.closure T0 → Result ((core.result.Result Unit
+    core.io.error.Error) × (snapshot.encode.write_decls.closure T0) ×
+    (snapshot.encode.write_decls.closure T0) ×
+    (snapshot.encode.write_decls.closure T0) ×
+    (snapshot.encode.write_decls.closure T0))

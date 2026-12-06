@@ -68,13 +68,9 @@ axiom core.cell.Cell (T : Type _) : Type
 @[rust_type "core::io::error::Error"]
 axiom core.io.error.Error : Type
 
-/-- [leap_kernel::storage::packed::DenseIndex]
-    Source: 'src/storage/packed.rs', lines 30:0-30:35 -/
-axiom storage.packed.DenseIndex : Type
-
-/-- [leap_kernel::storage::packed::HashSlots]
-    Source: 'src/storage/packed.rs', lines 8:0-8:34 -/
-axiom storage.packed.HashSlots : Type
+/-- [leap_kernel::flat::Mapped]
+    Source: 'src/flat.rs', lines 37:0-37:34 -/
+axiom flat.Mapped : Type
 
 /-- [leap_kernel::storage::page_cache::Pages]
     Source: 'src/storage/page_cache.rs', lines 32:0-34:1 -/
@@ -103,10 +99,6 @@ axiom std.collections.hash.map.HashMap (K : Type _) (V : Type _) (S : Type _)
 @[rust_type "std::collections::hash::map::VacantEntry" (mutRegions := #[0])]
 axiom std.collections.hash.map.VacantEntry (K : Type _) (V : Type _) (A :
   Type _) : Type
-
-/-- [leap_kernel::flat::Mapped]
-    Source: 'src/flat.rs', lines 37:0-37:34 -/
-axiom flat.Mapped : Type
 
 /-- [num_bigint::biguint::BigUint]
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 46:0-46:18
@@ -329,24 +321,11 @@ axiom alloc.string.FromUtf8Error : Type
 @[rust_type "num_bigint::ParseBigIntError"]
 axiom num_bigint.ParseBigIntError : Type
 
-/-- [leap_kernel::flat::writer::Writer]
-    Source: 'src/flat/writer.rs', lines 6:0-11:1 -/
-axiom flat.writer.Writer (W : Type _) : Type
-
 /-- [leap_kernel::snapshot::Staged]
-    Source: 'src/snapshot.rs', lines 134:0-137:1 -/
+    Source: 'src/snapshot.rs', lines 140:0-143:1 -/
 axiom snapshot.Staged : Type
 
 /-- [leap_kernel::snapshot::Backing]
-    Source: 'src/snapshot.rs', lines 149:0-149:40 -/
+    Source: 'src/snapshot.rs', lines 155:0-155:40 -/
 axiom snapshot.Backing : Type
-
-/-- [leap_kernel::snapshot::Frozen]
-    Source: 'src/snapshot.rs', lines 225:0-242:1
-    Visibility: public -/
-axiom snapshot.Frozen : Type
-
-/-- [leap_kernel::snapshot::Pools]
-    Source: 'src/snapshot.rs', lines 410:0-415:1 -/
-axiom snapshot.Pools : Type
 

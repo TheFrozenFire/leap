@@ -140,13 +140,21 @@ theorem AxiomReadsPlaced.refl (C : CaptureData Nat) (a : ModuleAxiom) :
 theorem LedgerTie.refl (C : CaptureData Nat) (s : ModuleCut Nat) : LedgerTie C s s :=
   ⟨fun a ha => ⟨a, ha, rfl, AxiomReadsPlaced.refl C a⟩, fun a ha => ⟨a, ha, rfl, AxiomReadsPlaced.refl C a⟩⟩
 
-/-- B1, the base-ledger tie: a file base whose rows agree with the terminal virtual cut's, and whose
+/-- Two cuts with the same safe-axiom entries are tied both ways. -/
+theorem LedgerTie.of_same {C : CaptureData Nat} {s t : ModuleCut Nat}
+    (st : ∀ a ∈ s.safeAxioms C, a ∈ t.safeAxioms C) (ts : ∀ a ∈ t.safeAxioms C, a ∈ s.safeAxioms C) :
+    LedgerTie C s t :=
+  ⟨fun a ha => ⟨a, st a ha, rfl, AxiomReadsPlaced.refl C a⟩,
+    fun a ha => ⟨a, ts a ha, rfl, AxiomReadsPlaced.refl C a⟩⟩
+
+/-- B1, the base ledger: a file base whose rows agree with the terminal virtual cut's, and whose
 recorded introducer and site at each of the terminal cut's safe axioms are that axiom's own, has the
-terminal cut's ledger. -/
-theorem ledgerTie_of_baseSite {C : CaptureData Nat} {v : ModuleCut Nat} {e a : Nat}
+terminal cut's safe-axiom entries. -/
+theorem ledgerSame_of_baseSite {C : CaptureData Nat} {v : ModuleCut Nat} {e a : Nat}
     {rs : List (PlacedRow Nat)} (rows : RowsAgree id v (.fileBase e a rs))
     (site : ∀ ax ∈ v.safeAxioms C, C.baseAxiomSite (.fileBase e a rs) ax.occ = (ax.intro, ax.site)) :
-    LedgerTie C v (.fileBase e a rs) := by
+    (∀ ax ∈ v.safeAxioms C, ax ∈ (ModuleCut.fileBase e a rs).safeAxioms C) ∧
+      (∀ b ∈ (ModuleCut.fileBase e a rs).safeAxioms C, b ∈ v.safeAxioms C) := by
   refine ⟨fun ax hax => ?_, fun b hb => ?_⟩
   · obtain ⟨r, hr, hocc, hrow, hs, hk⟩ := (safeAxioms_face (C := C)).mp ⟨ax, hax, rfl, rfl⟩
     obtain ⟨rh, hrh, hocch, hrowh, hsafeh⟩ :=
@@ -154,9 +162,8 @@ theorem ledgerTie_of_baseSite {C : CaptureData Nat} {v : ModuleCut Nat} {e a : N
     have hb : (⟨rh.occ, (C.baseAxiomSite (.fileBase e a rs) rh.occ).1, rh.row,
         (C.baseAxiomSite (.fileBase e a rs) rh.occ).2⟩ : ModuleAxiom) = ax := by
       rw [hocch, hocc, site ax hax, hrowh, hrow]
-    refine ⟨_, mem_baseAxioms.mpr ⟨rh, hrh, by rw [hsafeh, hs], by rw [hrowh, hk], rfl⟩, ?_, ?_⟩
-    · rw [hb]
-    · rw [hb]; exact AxiomReadsPlaced.refl C ax
+    rw [← hb]
+    exact mem_baseAxioms.mpr ⟨rh, hrh, by rw [hsafeh, hs], by rw [hrowh, hk], rfl⟩
   · obtain ⟨rh, hrh, hs, hk, rfl⟩ := mem_baseAxioms.mp hb
     obtain ⟨r, hr, hocc, hrow, hsafe⟩ := RowsAgree.face (index := id) rows hrh
     obtain ⟨ax, hax, haocc, harow⟩ := (safeAxioms_face (C := C)).mpr
@@ -164,8 +171,48 @@ theorem ledgerTie_of_baseSite {C : CaptureData Nat} {v : ModuleCut Nat} {e a : N
     have hb : (⟨rh.occ, (C.baseAxiomSite (.fileBase e a rs) rh.occ).1, rh.row,
         (C.baseAxiomSite (.fileBase e a rs) rh.occ).2⟩ : ModuleAxiom) = ax := by
       rw [← hocc, ← haocc, site ax hax, ← hrow, ← harow]
-    refine ⟨ax, hax, by rw [hb], ?_⟩
-    rw [hb]; exact AxiomReadsPlaced.refl C ax
+    rw [hb]; exact hax
 
+/-- B1, the base-ledger tie: the terminal virtual cut's ledger is tied to the file base's. -/
+theorem ledgerTie_of_baseSite {C : CaptureData Nat} {v : ModuleCut Nat} {e a : Nat}
+    {rs : List (PlacedRow Nat)} (rows : RowsAgree id v (.fileBase e a rs))
+    (site : ∀ ax ∈ v.safeAxioms C, C.baseAxiomSite (.fileBase e a rs) ax.occ = (ax.intro, ax.site)) :
+    LedgerTie C v (.fileBase e a rs) :=
+  LedgerTie.of_same (ledgerSame_of_baseSite rows site).1 (ledgerSame_of_baseSite rows site).2
+
+theorem _root_.Leap.ModuleTheory.RowsAgree.push {s t : ModuleCut Nat} (hr : RowsAgree id s t)
+    (x : ModuleItem Nat) : RowsAgree id (s.push x) (t.push x) := by
+  intro o row sf
+  simp only [ModuleCut.rows, List.mem_append]
+  constructor
+  · rintro ⟨r, hr' | hr', e⟩
+    · obtain ⟨r', hm, e'⟩ := (hr o row sf).mp ⟨r, hr', e⟩; exact ⟨r', .inl hm, e'⟩
+    · exact ⟨r, .inr hr', e⟩
+  · rintro ⟨r, hr' | hr', e⟩
+    · obtain ⟨r', hm, e'⟩ := (hr o row sf).mpr ⟨r, hr', e⟩; exact ⟨r', .inl hm, e'⟩
+    · exact ⟨r, .inr hr', e⟩
+
+/-- The same item pushed on two cuts with agreeing rows and tied ledgers keeps the tie: its axioms are
+introduced by the two predecessors, whose captures agree. -/
+theorem ledgerTie_push {C : CaptureData Nat} {s t : ModuleCut Nat} (tie : LedgerTie C s t)
+    (hr : RowsAgree id s t) (x : ModuleItem Nat) : LedgerTie C (s.push x) (t.push x) := by
+  have item : ∀ r ∈ x.rows id, r.safeRecord = true → r.row.kind = .axiomRow →
+      AxiomReadsPlaced C id Reloc.id ⟨r.occ, s, r.row, axiomSite x⟩ ⟨r.occ, t, r.row, axiomSite x⟩ := by
+    intro r _ _ _
+    refine ⟨rfl, by simp, (rowPlaced_id _ r.row).trees _ (List.mem_cons_self ..), ?_⟩
+    change RefsPlacedAt id Reloc.id (capAt id C s r.occ (axiomSite x)) (capAt id C t r.occ (axiomSite x)) _ _
+    rw [capAt_ext id C hr]
+    exact ⟨fun _ h => h, fun _ h => h⟩
+  refine ⟨fun a ha => ?_, fun b hb => ?_⟩
+  · rcases List.mem_append.mp ha with old | new
+    · obtain ⟨b, hb, e⟩ := tie.1 a old
+      exact ⟨b, List.mem_append_left _ hb, e⟩
+    · obtain ⟨r, hr', hs, hk, rfl⟩ := mem_axiomsOf.mp new
+      exact ⟨_, List.mem_append_right _ (mem_axiomsOf.mpr ⟨r, hr', hs, hk, rfl⟩), rfl, item r hr' hs hk⟩
+  · rcases List.mem_append.mp hb with old | new
+    · obtain ⟨a, ha, e⟩ := tie.2 b old
+      exact ⟨a, List.mem_append_left _ ha, e⟩
+    · obtain ⟨r, hr', hs, hk, rfl⟩ := mem_axiomsOf.mp new
+      exact ⟨_, List.mem_append_right _ (mem_axiomsOf.mpr ⟨r, hr', hs, hk, rfl⟩), rfl, item r hr' hs hk⟩
 
 end Leap.ImageTheory
