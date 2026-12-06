@@ -126,3 +126,5 @@ builds the entire layered kernel verification library in one target.
 -/
 
 #audit_library_axioms
+import Layered.Check.LoadedHolder
+import Layered.Check.DeclsFrame
