@@ -502,7 +502,7 @@ theorem inductive_declare_entry_sound
   obtain ⟨_, htfOut, _, hCases⟩ := declare_ok_dispatch_with hIF h
   rcases hCases with ⟨hid, _⟩ | ⟨_, inp1, hadd, hfp⟩
   · rw [hFresh] at hid; cases Result.ok_injective hid
-  · obtain ⟨_, htEq, hevEq, hjb, hpd, hpb, hst, hvw, htr, _, hctx, hgenEq, hstOut⟩ := finish_package_ok hfp
+  · obtain ⟨_, htEq, hevEq, hjb, hpd, hpb, hst, hvw, htr, _, hctx, hgenEq, _, hstOut⟩ := finish_package_ok hfp
     have hO := inductive_add_typed_outer_eq hadd
     have hCtxEq : inp'.context = inp.context := hctx.trans hO.2.2.2.2.2.2.2.1
     have hKOut1 : nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok knOut := by
@@ -862,15 +862,20 @@ theorem staticWorld_natOp_of_cell {t0 t1 : term.Terms} {ev0 ev1 : env.Environmen
 
 theorem storePool_extend_rows
     {inp inp' : parse.Input} {rows rows' : U32 → Option env.Decl}
+    (hE : EnvOK inp.t inp.env inp.context rows)
     (hE' : EnvOK inp'.t inp'.env inp'.context rows')
     (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes)
     (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
     (hxNm : ArenaExtends inp.env.names inp'.env.names)
+    (hxK : ArenaExtends inp.env.name_keys inp'.env.name_keys)
     (hSub : ∀ n d, rows n = some d → rows' n = some d)
     (hStoresEq : inp'.stores = inp.stores)
     (hGenLe : inp.generations.val ≤ inp'.generations.val)
-    (hCtxStep : inp'.context = inp.context ∨ inp.generations.val < inp'.context.generation.val)
-    (hJobsStep : ∀ j ∈ inp'.jobs.val, j ∈ inp.jobs.val ∨ j.context = inp'.context)
+    (hCtxStep : (inp'.context = inp.context ∧ inp'.context_reset = inp.context_reset) ∨
+      inp.generations.val < inp'.context.generation.val)
+    (hJobsStep : ∀ j ∈ inp'.jobs.val, j ∈ inp.jobs.val ∨
+      (j.context = inp'.context ∧ (inp'.context = inp.context → inp.context_reset = false)))
+    (hPb : inp'.pending_batch = none)
     (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
       ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
       EnvOK inp.t inp.env ctx rows → ∀ n, NativeMatch inp.t inp.env ctx n →
@@ -879,40 +884,65 @@ theorem storePool_extend_rows
     ∀ s ∈ inp'.stores.val, StorePoolEntryOK inp' rows' s := by
   intro s hs
   rw [hStoresEq] at hs
-  rcases hPool s hs with hNone | ⟨ctx, G, hsgen, hclive, hcgen, hcctx, hcjb, hckn, hcE, hcinv, hcloc, hnamed⟩
+  rcases hPool s hs with hNone | ⟨tag, hsgen, hdead, hle, hhold, hnamed, hreaders⟩
   · exact Or.inl hNone
-  · have hckn' : KnownOK inp'.env ctx ctx.known := by
+  have hlen : arenaLen inp.env.names ≤ arenaLen inp'.env.names :=
+    arenaLen_le_of_extends hE.namesWF hE'.namesWF hxNm
+  -- An eligible reader of the old input carries over to the new environment in the same context.
+  have transport : ∀ ctx, PoolEligible inp inp.env ctx → tag.generation = ctx.generation →
+      tag = ctx ∧ ∃ (jobRows : U32 → Option env.Decl) (G : Ghost),
+        (inp'.env = inp'.env → jobRows = rows') ∧ KnownOK inp'.env ctx ctx.known ∧
+        EnvOK inp'.t inp'.env ctx jobRows ∧ StoreInv (staticWorld inp'.t inp'.env ctx ctx.known) G s inp'.env ∧
+        (∀ lid, G.locals s.context.val lid = none) := by
+    intro ctx elig same
+    obtain ⟨heq, jobRows, G, hrows, hckn, hcE, hcinv, hcloc⟩ := hreaders inp.env ctx elig same
+    have hjr : jobRows = rows := hrows rfl
+    subst hjr heq
+    have hckn' : KnownOK inp'.env tag tag.known := by
       intro slot text hsm
       have h0 := hckn slot text hsm
       unfold synthetic.resolve at h0 ⊢
-      simp only [hclive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢
+      simp only [hdead, Bool.false_eq_true, ↓reduceIte] at h0 ⊢
       exact h0
-    have hcE' : EnvOK inp'.t inp'.env ctx rows' :=
+    have hcE' : EnvOK inp'.t inp'.env tag rows' :=
       envOK_change_ctx hE' (fun text n hrt hres => by
-        have hres0 : synthetic.resolve inp.env ctx text = Result.ok (some n) := by
+        have hres0 : synthetic.resolve inp.env tag text = Result.ok (some n) := by
           unfold synthetic.resolve at hres ⊢
-          simp only [hclive, Bool.false_eq_true, ↓reduceIte] at hres ⊢
+          simp only [hdead, Bool.false_eq_true, ↓reduceIte] at hres ⊢
           exact hres
         exact hxNm n.val text (hcE.reservedNamed text n hrt hres0))
     have hWE := worldExtends_staticWorld_dead hcE hcE' hxN hxL hxNm hSub
-      (hStoreAuth s hs (by rw [hsgen]; simp) ctx hclive hsgen hcE)
-    have hcinv' : StoreInv (staticWorld inp'.t inp'.env ctx ctx.known) G s inp'.env :=
+      (hStoreAuth s hs (by rw [hsgen]; simp) tag hdead hsgen hcE)
+    have hcinv' : StoreInv (staticWorld inp'.t inp'.env tag tag.known) G s inp'.env :=
       storeInv_of_rows_extend (hcinv.mono_world hWE (fun n op hn hnew => by
         obtain ⟨x, hx⟩ := arenaCell_of_lt hcE.namesWF (hnamed n hn)
-        exact (staticWorld_natOp_of_cell hcE.namesWF hcE'.namesWF ((hxNm _ _ hx).trans hx.symm)).symm.trans hnew)) hcE hcE' hSub
-    have hcctx' : ctx.generation = inp'.context.generation → ctx = inp'.context := by
-      intro heq
-      rcases hCtxStep with hce | hlt
-      · rw [hce] at heq ⊢; exact hcctx heq
-      · have hval : ctx.generation.val = inp'.context.generation.val := congrArg UScalar.val heq; omega
-    have hcjb' : ∀ j ∈ inp'.jobs.val, j.context.generation = ctx.generation → j.context = ctx := by
-      intro j hj hjeq
-      rcases hJobsStep j hj with hj0 | hjctx
-      · exact hcjb j hj0 hjeq
-      · rw [hjctx] at hjeq ⊢; exact (hcctx' hjeq.symm).symm
-    exact Or.inr ⟨ctx, G, hsgen, hclive, Nat.le_trans hcgen hGenLe, hcctx', hcjb',
-      hckn', hcE', hcinv', hcloc, fun n hn => Nat.lt_of_lt_of_le (hnamed n hn)
-        (arenaLen_le_of_extends hcE.namesWF hcE'.namesWF hxNm)⟩
+        exact (staticWorld_natOp_of_cell hcE.namesWF hcE'.namesWF ((hxNm _ _ hx).trans hx.symm)).symm.trans hnew))
+        hcE hcE' hSub
+    exact ⟨rfl, rows', G, fun _ => rfl, hckn', hcE', hcinv', hcloc⟩
+  have stale : ∀ ctx, ctx.generation = inp'.context.generation → tag.generation = ctx.generation →
+      inp.generations.val < inp'.context.generation.val → False := by
+    intro ctx h1 h2 hlt
+    have : tag.generation.val = inp'.context.generation.val := by rw [h2, h1]
+    omega
+  refine Or.inr ⟨tag, hsgen, hdead, Nat.le_trans hle hGenLe,
+    HolderOK.grow hhold hxN hxL (IndexExtends.of_extends hxK) (IndexExtends.of_extends hxNm)
+      (rowsKept_of_rows hE.table hE'.table hSub),
+    fun n hn => Nat.lt_of_lt_of_le (hnamed n hn) hlen, ?_⟩
+  intro reader ctx elig same
+  cases elig with
+  | captured hr =>
+    rcases hCtxStep with ⟨hc, hreset⟩ | hlt
+    · rw [hc] at same ⊢
+      exact transport inp.context (.captured (hreset ▸ hr)) same
+    · exact (stale inp'.context rfl same hlt).elim
+  | @queued job hj =>
+    rcases hJobsStep job hj with hold | ⟨hc, hnot⟩
+    · exact transport job.context (.queued hold) same
+    · rcases hCtxStep with ⟨hcc, _⟩ | hlt
+      · rw [hc, hcc] at same ⊢
+        exact transport inp.context (.captured (hnot hcc)) same
+      · exact (stale job.context hc same hlt).elim
+  | batch hpb _ => rw [hPb] at hpb; cases hpb
 
 theorem staticWorld_levels_eval {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} (l : U32) (v : Lvl)

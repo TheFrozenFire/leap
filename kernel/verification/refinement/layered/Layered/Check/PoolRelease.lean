@@ -60,14 +60,30 @@ theorem release_loop_pool {i out : parse.Input}
     PoolReleased i.stores out.stores := by
   simpa [PoolReleased] using release_loop_slots i 0#usize out run
 
+/-- Releasing a store's values keeps its native verdicts, its generation and its recorded key. -/
+theorem release_values_fields {s s' : nbe.Store} (h : nbe.Store.release_values s = Result.ok s') :
+    s'.native = s.native ∧ s'.generation = s.generation ∧ s'.verdict_known = s.verdict_known := by
+  unfold nbe.Store.release_values core.mem.take at h
+  obtain ⟨⟨hm, _⟩, hhm, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, hhm⟩ := bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  obtain ⟨⟨hm1, _⟩, hhm1, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, hhm1⟩ := bind_eq_ok hhm1
+  cases Result.ok_injective hhm1
+  obtain ⟨s1, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨rfl, rfl, rfl⟩
+
 theorem StorePoolEntryOK.release {i rows s s'} (entry : StorePoolEntryOK i rows s)
     (rel : nbe.Store.release_values s = Result.ok s') : StorePoolEntryOK i rows s' := by
-  rcases entry with ⟨gen, clear⟩ | ⟨ctx, G, gen, dead, le, same, jobs, known, env, inv, _, named⟩
+  rcases entry with ⟨gen, clear⟩ | ⟨tag, gen, dead, le, hold, named, readers⟩
   · have eq := (store_release_values_inv (clear (staticWorld i.t i.env i.context i.context.known) i.env).1 rel).2.2.2.2
     exact .inl ⟨eq.trans gen, fun W ev => ⟨(store_release_values_inv (clear W ev).1 rel).1, fun _ => rfl⟩⟩
-  · obtain ⟨inv', _, _, nat, eq⟩ := store_release_values_inv inv rel
-    exact .inr ⟨ctx, Ghost.init, eq.trans gen, dead, le, same, jobs, known, env, inv', fun _ => rfl,
-      fun n hn => named n (nat ▸ hn)⟩
+  · obtain ⟨nat, gen', vk⟩ := release_values_fields rel
+    refine .inr ⟨tag, gen'.trans gen, dead, le, by rw [nat, vk]; exact hold, fun n hn => named n (nat ▸ hn),
+      fun reader ctx elig same => ?_⟩
+    obtain ⟨eq, jobRows, G, hrows, known, env, inv, _⟩ := readers reader ctx elig same
+    exact ⟨eq, jobRows, Ghost.init, hrows, known, env, (store_release_values_inv inv rel).1, fun _ => rfl⟩
 
 theorem PoolReleased.entries {i rows before after} (rel : PoolReleased before after)
     (valid : ∀ s ∈ before.val, StorePoolEntryOK i rows s) :

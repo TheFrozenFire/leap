@@ -27,13 +27,13 @@ theorem InputOuterEq.vtf {a b : parse.Input} (o : InputOuterEq a b) :
 
 /-- The outer fields and the cached context and generations agree. -/
 def InputOuterCtxEq (a b : parse.Input) : Prop :=
-  InputOuterEq a b ∧ a.context = b.context ∧ a.generations = b.generations
+  InputOuterEq a b ∧ a.context = b.context ∧ a.generations = b.generations ∧ a.context_reset = b.context_reset
 
-theorem InputOuterCtxEq.refl (a : parse.Input) : InputOuterCtxEq a a := ⟨InputOuterEq.refl a, rfl, rfl⟩
+theorem InputOuterCtxEq.refl (a : parse.Input) : InputOuterCtxEq a a := ⟨InputOuterEq.refl a, rfl, rfl, rfl⟩
 
 theorem InputOuterCtxEq.trans {a b c : parse.Input} (h1 : InputOuterCtxEq a b) (h2 : InputOuterCtxEq b c) :
     InputOuterCtxEq a c :=
-  ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
+  ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.1.trans h2.2.2.1, h1.2.2.2.trans h2.2.2.2⟩
 
 theorem InputInstallCoreEq.vtf {a b : parse.Input} (h : InputInstallCoreEq a b) :
     a.views = b.views ∧ a.transaction = b.transaction ∧ a.transaction_failed = b.transaction_failed :=
@@ -2608,8 +2608,8 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
             ∀ (ty₂ : Expr L.ζ L.ps.length 0),
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) decl.ty ty₂ →
               (L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
-  obtain ⟨_, htEq, hevEq, hjb, hpd, hpb, hst, hvw, htr, htf1, hctx, hgenEq, hMap, hKey, hstOut, _⟩ := finish_package_ok hfp
-  obtain ⟨⟨hO, hOc, hOg⟩, -, hnt1Of⟩ := quotient_declare_outer_tables hqd
+  obtain ⟨_, htEq, hevEq, hjb, hpd, hpb, hst, hvw, htr, htf1, hctx, hgenEq, -, hMap, hKey, hstOut, _⟩ := finish_package_ok hfp
+  obtain ⟨⟨hO, hOc, hOg, -⟩, -, hnt1Of⟩ := quotient_declare_outer_tables hqd
   have hnt' : NameTablesOK inp'.env := by rw [hevEq]; exact hnt1Of hnt
   have hStrOk : ∃ x, StdModel.strOfString s = Result.ok x := ⟨kindStr, hStrEq⟩
   have hELive : EnvOK inp.t inp.env synthetic.Context.LIVE rows := envOK_live_of_nameTablesOK hE hnt

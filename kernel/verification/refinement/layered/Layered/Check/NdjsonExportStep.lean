@@ -160,7 +160,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩) hnt hT
       (show NoLocalViews _ from hvwLoc).visible hdc hadd hKOut hWALive0 rfl rfl I gLive1 KLive1 ps₁ hnodup₁ u₁ p₁ B₁ B₂
       (hAdmit rows hE)
-  obtain ⟨_, -, -, -, -, -, -, -, -, -, -, -, hstF⟩ := finish_package_ok hfp
+  obtain ⟨_, -, -, -, -, -, -, -, -, -, -, -, -, hstF⟩ := finish_package_ok hfp
   have hfr : inp' = { m1 with checks := inp'.checks, count := inp'.count } := by
     unfold parse.Input.finish_package at hfp
     obtain ⟨_, -, hfp⟩ := bind_eq_ok hfp
