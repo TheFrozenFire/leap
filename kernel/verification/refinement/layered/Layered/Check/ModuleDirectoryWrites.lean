@@ -286,6 +286,48 @@ theorem write_block_members {input : parse.Input} {names : Slice U32}
     cases Result.ok_injective returned
     exact ⟨header, earlier, empty, by simpa only [memberWritesResult, show (0#usize).val = 0 from rfl, List.drop_zero] using members⟩
 
+/-- Every member written by the block loop was fetched from the encoder's
+closed input. A name in a pending vector alone gives no such lookup. -/
+theorem MemberWrites.declaration_live {input : parse.Input} {earlier : EarlierMembers} {index : Usize}
+    {encoder final : parse.artifact.arena.Encoder} {directory payload outputDirectory outputPayload}
+    {members : List U32}
+    (writes : MemberWrites input earlier index encoder directory payload members final outputDirectory outputPayload)
+    {key : U32} (member : key ∈ members) :
+    ∃ row, env.Environment.get input.env key = Result.ok (.Ok row) := by
+  induction writes with
+  | nil => simp at member
+  | cons fetched _ _ _ _ _ _ _ _ _ _ ih =>
+    rcases List.mem_cons.mp member with rfl | later
+    · exact ⟨_, fetched⟩
+    · exact ih later
+
+theorem BlockWrites.declaration_live {H : Type} {inst : parse.artifact.SectionHasher H}
+    {input : parse.Input} {module : parse.artifact.Module} {hasher : H}
+    {encoder final : parse.artifact.arena.Encoder} {directory payload outputDirectory outputPayload}
+    {known : AddressMap} {addresses outputAddresses : alloc.vec.Vec BlockAddress}
+    {blocks : List (alloc.vec.Vec U32)}
+    (writes : BlockWrites inst input module hasher encoder directory payload known addresses
+      blocks final outputDirectory outputPayload outputAddresses)
+    {key : U32} (member : key ∈ blocks.flatMap (·.val)) :
+    ∃ row, env.Environment.get input.env key = Result.ok (.Ok row) := by
+  induction writes with
+  | nil => simp at member
+  | cons _ written _ _ ih =>
+    simp only [List.flatMap_cons, List.mem_append] at member
+    rcases member with here | later
+    · obtain ⟨_, _, _, members⟩ := write_block_members written
+      exact members.declaration_live (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using here)
+    · exact ih later
+
+theorem WriterBinds.member_live {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    {key : U32} (member : key ∈ call.blocks.val.flatMap (·.val)) :
+    ∃ row, env.Environment.get call.closed.env key = Result.ok (.Ok row) := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, writes, _, _⟩ := call.section_assembly.2.2
+  exact writes.declaration_live (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using member)
+
 theorem writer_flag_bytes {before after : parse.artifact.wire.Writer} {flag : Bool}
     (written : before.flag flag = ok after) :
     writerBytes after = writerBytes before ++ [if flag then 1 else 0] := by

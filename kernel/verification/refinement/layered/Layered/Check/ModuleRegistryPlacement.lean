@@ -834,7 +834,8 @@ theorem RegistryHistoryAt.after_writer {H : Type} {inst : parse.artifact.Section
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) (prior : RegistryHistoryAt before event)
-    (recorded : ∀ key ∈ before.views.installed_blocks.val.flatMap (·.val), ∃ o, prior.byKey key = some o) :
+    (recorded : ∀ key ∈ before.views.installed_blocks.val.flatMap (·.val), ∀ row,
+      env.Environment.get call.closed.env key = Result.ok (.Ok row) → ∃ o, prior.byKey key = some o) :
     ∃ next : RegistryHistoryAt after (event + 1), next.byKey = prior.byKey := by
   have registry := call.registry_lookup arc mapErr mapErrOk mark
   refine ⟨⟨prior.byKey, prior.injective, fun read => (prior.earlier read).trans (Nat.lt_succ_self _), ?_⟩, rfl⟩
@@ -846,8 +847,10 @@ theorem RegistryHistoryAt.after_writer {H : Type} {inst : parse.artifact.Section
     subst entry
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, keys, _, _⟩ := packed
     have keyAt := Result.ok_injective ((keys slot).symm.trans selected)
-    rw [call.section_assembly.1, call.blocks_at] at keyAt
-    obtain ⟨o, oAt⟩ := recorded key (List.mem_of_getElem? keyAt)
+    rw [call.section_assembly.1] at keyAt
+    have member := List.mem_of_getElem? keyAt
+    obtain ⟨row, found⟩ := call.member_live member
+    obtain ⟨o, oAt⟩ := recorded key (by rwa [← call.blocks_at]) row found
     exact ⟨o, oAt, (prior.earlier oAt).trans (Nat.lt_succ_self _)⟩
   · rw [registry, ite_eq_right same] at found
     obtain ⟨o, oAt, bound⟩ := prior.placed i entry slot key found selected
