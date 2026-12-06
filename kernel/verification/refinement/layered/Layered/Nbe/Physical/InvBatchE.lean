@@ -1399,6 +1399,7 @@ theorem Inv.of_same_closure {W G Δ} {en en' : nbe.Engine} {x y : nbe.V}
     en' = en ∧ (r = .Ok true → SameClosure W vx vy) := by
   unfold nbe.Engine.same_closure at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  simp only [hvw, bind_ok] at h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
   obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -1704,6 +1705,7 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
         obtain ⟨hstartEq, hst1, hend1⟩ := hnx.1 hlt
         cases hstartEq
         obtain ⟨vw, hvw, hs3⟩ := bind_eq_ok hs3
+        simp only [hvw, bind_ok] at hs3
         obtain ⟨nd, hnd, hs3⟩ := bind_eq_ok hs3
         have hWnd : W.node ty1 = some nd := hinv.world.node vw ty1 nd hvw hnd
         cases nd with
@@ -1808,6 +1810,7 @@ theorem Inv.of_absent_arguments {W G Δ} {en en' : nbe.Engine} {n : U32} {mask :
     en' = en ∧ ∀ i < 64, mask.val.testBit i = true → AbsentArg W n i := by
   unfold nbe.Engine.absent_arguments at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  simp only [hvw, bind_ok] at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
   cases r with
   | Err _ =>
