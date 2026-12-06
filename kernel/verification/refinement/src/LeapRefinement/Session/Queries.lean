@@ -12,14 +12,16 @@ open Aeneas Aeneas.Std
 
 namespace Leap.EndStatement
 
-theorem step_newInput {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {threads : NonZeroUsize} {pre post : HostState} {ret : InputId} {obs : HostObs (.newInput threads)}
-    (hR : Reachable b A (p ++ [⟨.newInput threads, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+/-- The `newInput` step from the returned input's facts: drained, with an empty declaration map. -/
+theorem step_newInput_of {p : RustPrefix} {threads : NonZeroUsize} {pre post : HostState} {ret : InputId}
+    {obs : HostObs (.newInput threads)} (hstep : StepGraph (endState p) ⟨.newInput threads, pre, ret, post, obs⟩)
+    (hI : SessionInv p)
+    (facts : ∀ inp', Kernel.parse.Input.new threads = Result.ok inp' →
+      drained inp' ∧ ∀ k, lookupDeclInMap inp'.env.decls k = Result.ok none) :
     StepPhys p ⟨.newInput threads, pre, ret, post, obs⟩ := by
-  obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp', hnew, hret, hin, hnext, htok, hnt, hown, htown, hlim⟩ := hstep
   obtain ⟨hHpre, hCpre⟩ := hI.frame hF
-  obtain ⟨hd, hempty⟩ := obl.newInput p threads pre ret post obs inp' hR hnew
+  obtain ⟨hd, hempty⟩ := facts inp' hnew
   subst hret
   have hpost : post.inputs pre.nextInputId = some inp' := by rw [hin]; simp
   have hfresh : pre.inputs pre.nextInputId = none := hHpre.inputsFresh _ le_rfl
@@ -52,6 +54,13 @@ theorem step_newInput {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObl
         exact absurd (Result.ok_injective hk) (by simp)
       owners := by rw [hown, hHpre.deadOwners _ hfresh]; rfl
       frames := by simp }
+
+
+theorem step_newInput {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {threads : NonZeroUsize} {pre post : HostState} {ret : InputId} {obs : HostObs (.newInput threads)}
+    (hR : Reachable b A (p ++ [⟨.newInput threads, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.newInput threads, pre, ret, post, obs⟩ :=
+  step_newInput_of hR.of_snoc.2.2.1 hI fun inp' hnew => obl.newInput p threads pre ret post obs inp' hR hnew
 
 theorem step_strName {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {pfx : U32} {s : String} {pre post : HostState} {ret : U32}
