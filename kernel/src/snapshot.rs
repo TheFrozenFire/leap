@@ -101,11 +101,7 @@ pub(crate) fn write(input: &Input, export: &Path) -> io::Result<()> {
     input.ensure_quiescent()?;
     let source = flat::identity(export)?;
     let destination = path(export);
-    let staged = write_staged(&destination, input, &[], source)?;
-    if flat::identity(export)? != source {
-        return Err(flat::bad("export changed while snapshotting"));
-    }
-    staged.rename(&destination)?;
+    write_staged(&destination, input, &[], source)?.rename_unchanged(&destination, export, source)?;
     prune_bases(export)
 }
 
@@ -143,6 +139,15 @@ impl Staged {
         fs::rename(&self.path, destination)?;
         self.renamed = true;
         Ok(())
+    }
+
+    /// Rename the temporary file into place at `destination` when `export` still has the identity `source` the base
+    /// was encoded from.
+    fn rename_unchanged(self, destination: &Path, export: &Path, source: (u64, u64)) -> io::Result<()> {
+        if flat::identity(export)? != source {
+            return Err(flat::bad("export changed while snapshotting"));
+        }
+        self.rename(destination)
     }
 }
 
