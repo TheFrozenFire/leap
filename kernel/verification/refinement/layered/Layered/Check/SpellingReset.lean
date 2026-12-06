@@ -42,6 +42,8 @@ theorem generate_inner_spelling_stage_newer {rows : U32 → Option env.Decl} {in
       recursive res ils = ok (.Ok (), before2))
     (p2 : PackageCapture before2) {text : Str} (hst : SpellingText text) {n : U32}
     (hname : nameGet inp.env text = ok (some n)) (hfresh : rows n = none)
+    (routed : parse.views.Input.visible_constant inp n = ok n)
+    (visible : parse.views.ModuleViews.visible inp.views n = ok true)
     (hdecl : ∃ d, lookupDeclInMap before2.env.decls n = ok (some d)) :
     p1.ctx.generation.val < p2.ctx.generation.val := by
   obtain ⟨hctx1e, -⟩ := input_context_reuse (inp := { inp with t }) T.reset T.source p1.capture
@@ -54,8 +56,8 @@ theorem generate_inner_spelling_stage_newer {rows : U32 → Option env.Decl} {in
   have hctx2 : before2.context = inp.context := by rw [T2.context, ← hctxc, hctx1e]
   -- the first capture's spelling of the text is empty
   have hsp1 : parse.views.Input.spelling inp text = ok none := by
-    have := spelling_idle_rows (inp := inp) hEI.table T.idle T.localLen hname
-    rw [this]; simp [hfresh]
+    rw [spelling_rows hEI.table hname]
+    simp [spellingWithRows, routed, hfresh, bind_ok]
   have hres1 := T.cache.2.2.2 T.reset T.source text hst none hsp1
   -- the second sees the declared row
   obtain ⟨rows0, rows2, N, -, hr2, S⟩ := T2.track
@@ -64,14 +66,16 @@ theorem generate_inner_spelling_stage_newer {rows : U32 → Option env.Decl} {in
     have : p1.captured.env = inp.env := by obtain ⟨sh, -⟩ := input_context_progress p1.capture; rw [sh]
     rw [this]; exact hname
   have hsp2 : parse.views.Input.spelling before2 text = ok (some n) := by
-    have hidle : before2.views.current = none := by rw [T2.views]; exact T2.idle
-    have hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash before2.views.local = ok 0#usize := by
-      rw [T2.views]; exact T2.localLen
-    rw [spelling_idle_rows hr2 hidle hloc hname2]
+    have viewAt : before2.views = inp.views := by
+      obtain ⟨shape, _⟩ := input_context_progress p1.capture
+      rw [T2.views, shape]
+    have routeAt : parse.views.Input.visible_constant before2 n = ok n := by
+      unfold parse.views.Input.visible_constant at routed ⊢
+      rwa [viewAt]
     obtain ⟨d, hd⟩ := hdecl
-    have : rows2 n = some d := (Result.ok_injective ((hr2.map n).symm.trans hd))
-    simp [this]
+    have present : rows2 n = some d := Result.ok_injective ((hr2.map n).symm.trans hd)
+    rw [spelling_rows hr2 hname2]
+    simp [spellingWithRows, routeAt, present, viewAt, visible, bind_ok, core.bool.Bool.then_some]
   have hold : synthetic.resolve before2.env before2.context text ≠ ok (some n) := by
     rw [hctx2, resolve_nonlive_env (ev := inp.env) T.cache.2.1, hres1]
     intro h; cases Result.ok_injective h

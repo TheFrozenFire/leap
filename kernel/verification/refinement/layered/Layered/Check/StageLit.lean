@@ -290,46 +290,4 @@ theorem TeleScoped.frees : ∀ {F : Nat → Prop} {qs : List (U32 × RawTerm)}, 
         · exact .inr ⟨0, by omega, h.symm⟩
       · exact .inr ⟨j + 1, by omega, hji⟩
 
-/-- The heads resolved at an earlier stage stay resolved at a later stage whose known constants only fill empty
-slots. -/
-theorem headsKept_of_classify {ev1 ev3 : env.Environment} {ctx1 ctx3 : synthetic.Context} {k1 k3 : nbe.Known}
-    {added : List U32} {names : Nat → Option Str}
-    (hR1 : KnownResolutions ev1 ctx1 k1) (hR3 : KnownResolutions ev3 ctx3 k3)
-    (hcls : ∀ (i : Nat) text o1 o3, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o1 →
-      (knownOptions k3)[i]? = some o3 →
-      o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ added, o3 = some n ∧ names n.val = some text)) :
-    HeadsKept ev1 ctx1 ev3 ctx3 := by
-  intro text htext m hres
-  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem htext
-  have hlen : (knownOptions k1).length = (knownTexts.map toStr).length := by simp [knownOptions, knownTexts]
-  have hlen3 : (knownOptions k3).length = (knownTexts.map toStr).length := by simp [knownOptions, knownTexts]
-  have ht : (knownTexts.map toStr)[i]? = some ((knownTexts.map toStr)[i]'hi) := List.getElem?_eq_getElem hi
-  have h1 : (knownOptions k1)[i]? = some ((knownOptions k1)[i]'(by omega)) := List.getElem?_eq_getElem _
-  have h3 : (knownOptions k3)[i]? = some ((knownOptions k3)[i]'(by omega)) := List.getElem?_eq_getElem _
-  have e1 := hR1 i _ _ ht h1
-  rw [hres] at e1
-  have e1' := Result.ok_injective e1
-  rcases hcls i _ _ _ ht h1 h3 with h | ⟨h, -⟩
-  · rw [hR3 i _ _ ht h3, h, ← e1']
-  · rw [h] at e1'
-    cases e1'
-
-/-- The world of a later stage's engine read at the earlier stage's known constants extends the earlier stage's
-world, when the later stage's environment gains rows over the same names and its known constants only fill empty
-slots. -/
-theorem engineWorld_extends_known {M F : nbe.Engine} {rows rows' : U32 → Option env.Decl}
-    {added : List U32} {names : Nat → Option Str}
-    (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
-    (hE : EnvRows M.env rows) (hE' : EnvRows F.env rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
-    (hnames : F.env.names = M.env.names) (hkeys : F.env.name_keys = M.env.name_keys)
-    (hR1 : KnownResolutions M.env M.context M.known) (hR3 : KnownResolutions F.env F.context F.known)
-    (hcls : ∀ (i : Nat) text o1 o3, (knownTexts.map toStr)[i]? = some text →
-      (knownOptions M.known)[i]? = some o1 → (knownOptions F.known)[i]? = some o3 →
-      o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ added, o3 = some n ∧ names n.val = some text))
-    (hkept : RowsKept M.env F.env) :
-    WorldExtends (engineWorld M) (engineWorld { F with known := M.known }) :=
-  engineWorld_extends_rows (F := { F with known := M.known }) hxN hxL hE hE' hsub hnames rfl
-    (fun n h => NativeMatch.grow hxN hxL (by rw [hkeys]; exact IndexExtends.refl _)
-      (by rw [hnames]; exact IndexExtends.refl _) (headsKept_of_classify hR1 hR3 hcls) hkept h)
-
 end Layered.Check
