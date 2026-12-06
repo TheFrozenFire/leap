@@ -5,6 +5,7 @@ import Layered.Check.Iter
 import LeapRefinement.Image.WriterHost
 import LeapRefinement.Terms.Arena
 import LeapRefinement.Image.WriterAgree
+import LeapRefinement.Image.WriterSource
 
 /-!
 # Reads of a base across sealing and sharing
@@ -825,5 +826,14 @@ theorem InMemoryArenaWF.layout {T : Type} {a : verified_arena.Arena T} (h : InMe
     ArenaLayout a ∧ CacheFamily a.base := by
   refine ⟨⟨⟨by simp only [BaseLenWF, h.unpacked]; exact h.baseLen, fun _ hf => by simp [h.unpacked] at hf⟩,
     by simpa [Leap.EndStatement.arenaLen] using h.bounded⟩, CacheFamily.of_none h.unpacked⟩
+
+/-- The layout the uncached reads agree under follows from an arena's layout. -/
+theorem ArenaLayout.mappedWF {T : Type} {a : verified_arena.Arena T} (h : ArenaLayout a) :
+    Leap.Image.MappedBaseWF a := by
+  have hbl := h.base.len
+  refine ⟨?_, fun fl hf => (h.base.tiles fl hf).1, h.bounded⟩
+  cases hf : a.base.flat with
+  | none => simp only [BaseLenWF, hf] at hbl; omega
+  | some f => simp only [BaseLenWF, hf] at hbl; simp [hbl.1]
 
 end Layered.Check
