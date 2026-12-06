@@ -57,4 +57,34 @@ theorem sessionArmWitness_surjective (c : Call) (r : CallReturn c) (w : ArmWitne
     | exact ⟨(w.1, w.2.2), w.2.1, rfl⟩
     | exact ⟨w.1, w.2, rfl⟩
 
+/-- Resolve public handles at entry, including borrowed or moved checkpoint arguments. -/
+noncomputable def sessionArgsAt (st : HostState) : (c : Call) → Option (SessionArgs c)
+  | .newInput _ => some ()
+  | .strName i _ s => do
+    let x ← st.inputs i
+    if h : s.toUTF8.size ≤ Usize.max then some ⟨x, h⟩ else none
+  | .whnfUnder i ps _ _ | .inferUnder i ps _ _ | .defEqUnder i ps _ _ _ => do
+    let x ← st.inputs i
+    if h : ps.length ≤ Usize.max then some ⟨x, h⟩ else none
+  | .commitCp i t | .rollbackCp i t => do
+    let x ← st.inputs i
+    let token ← st.tokens t
+    some (x, token)
+  | .numName i .. | .level i .. | .node i .. | .declare i .. | .flush i
+    | .checkpoint i | .inspect i .. | .viewOp i .. | .releaseMem i | .takeRelease i => st.inputs i
+
+theorem RetainedFrame.sessionArgsAt {ev : CallEvent} (args : SessionArgs ev.call)
+    (out : SessionWriteback ev.call args ev.ret)
+    (h : RetainedFrame ev (sessionArmWitness ev.call args ev.ret out)) :
+    sessionArgsAt ev.pre ev.call = some args := by
+  obtain ⟨c, pre, ret, post, obs⟩ := ev
+  cases c <;> dsimp only at args out h ⊢
+  all_goals try first | rfl | exact h.1
+  all_goals simp only [Leap.EndStatement.sessionArgsAt]
+  all_goals rw [h.1]
+  case commitCp | rollbackCp => simp only [h.2.1]; rfl
+  all_goals
+    cases args with
+    | mk x hx => simp only [dite_eq_left hx]; rfl
+
 end Leap.EndStatement
