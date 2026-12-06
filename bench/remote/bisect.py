@@ -288,13 +288,18 @@ def bisect(candidates, group):
                 unbuildable.append((sorted(cands), g))
                 continue
             for item in g:
-                c_item = set(cands)
+                c_item, observed = set(cands), False
                 for p in ps:
                     f, built, unknown = results[p]
                     if not built:
                         broken.add(p)
                     elif item not in unknown:
+                        observed = True
                         c_item = c_item & ancestry[p] if item in f else c_item - ancestry[p]
+                # Points that built but could not observe the item would be chosen again: it stays unresolved.
+                if not observed and all(results[p][1] for p in ps):
+                    unresolved.append((sorted(cands), [item]))
+                    continue
                 next_states.setdefault(frozenset(c_item), []).append(item)
         states = []
         for cands, g in next_states.items():
@@ -338,7 +343,9 @@ elif commits and reps:
     # input that changed since the previous run), not through a commit, and are not bisected.
     ends = run_round([(commits[-1], reps), (prev, reps)])
     failing = ends[commits[-1]][0]
-    missing = ends[commits[-1]][2] | ends[prev][2]
+    # An item the previous revision's probe could not observe (its part stopped on the probed snapshots' other data
+    # types, say) passed there in its own validation: it is bisected, not taken for a change of the data.
+    missing = ends[commits[-1]][2]
     # A head that did not build (or whose exporter the probed data refuses) observed nothing.
     if not ends[commits[-1]][1]:
         missing |= set(reps)
