@@ -4156,9 +4156,9 @@ theorem inductive_add_typed_metalean_sound
     hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hlw5, hX35, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7sc, ht7ip, hxL57,
     hinv7, hX57, ho7, hm7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, hcrs7, hlen7, hkEq, hbt, hbf,
     hokO, hlwO, hinstO, hresO, hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO, hkeepO,
-    hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, hRecsEx, -, hlitP, hKS, hnt3k, hX13k, hxNi1, hTP1, hvf1⟩ :=
+    hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, hRecsEx, -, hlitP, hKS, hnt3k, hX13k, hxNi1, hTP1, hvf1, -⟩ :=
     inductive_generate_inner_of_front (input := input) hauth hccr (fun _ _ _ _ _ _ _ _ _ => True) hnames hi0 hlenR ht3
-      (by rw [← hev1]; exact hnx3) hE3 cached3 hrst3 hsrc3 hflat3 hcur3 hloc3 hbase3 hnt3 hrecR hlw3
+      (by rw [← hev1]; exact hnx3) hE3 cached3 hrst3 hsrc3 hflat3 (SpellingRouteTotal.idle hcur3 hloc3) hbase3 hnt3 hrecR hlw3
       (hxN1.trans hxN3) (hxL1.trans hxL3) hgen hinp2 hxN2 hxL2 hok2 hlw2 hinst2 hhold2 ⟨G2', hst2⟩ hfs hcfs
       (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial)
   refine ⟨hnest0, hgen, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hhold2, G2', hst2, t, levels, params, names, recps,
@@ -4254,10 +4254,6 @@ theorem inductive_add_typed_metalean_sound
   have hE3t : EnvOK input3.t input3.env synthetic.Context.LIVE rows := by rw [ht3]; exact hE3
   have hE2 : EnvOK inp2.t inp2.env synthetic.Context.LIVE rows := by
     rw [he2]; exact hE3t.grow hxN2 hlw3.mem hlw2.mem hxL2
-  have hcur2 : inp2.views.current = none := by rw [hinp2]; exact hcur3
-  have hloc2 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp2.views.local = Result.ok 0#usize := by rw [hinp2]; exact hloc3
-  have hflat2 : inp2.env.name_map.flat = none := by rw [he2]; exact hflat3
   have hdsIn : ∀ d ∈ ds, ∃ ik ∈ inds.val.zip ils.val, d.name = ik.1.d.name ∧ declRoots d = [ik.1.d.ty] :=
     fun d hd => by
       obtain ⟨ik, hik, nv, ident, -, rfl⟩ := forall₂_mem_right' hds1 hd
@@ -4308,21 +4304,31 @@ theorem inductive_add_typed_metalean_sound
     · have := fixed_display_unique hntOut (sp := `Nat.succ) (by decide) bv_natSucc (hcellO hz) hs0
       subst this
       exact hctorsInd _ (by rw [hcs]; simp)
+  have hslot1 i m (found : (knownOptions ck1.en.known)[i]? = some (some m)) : (rows m).isSome := by
+    obtain ⟨text, named⟩ := knownTexts_lookup found
+    exact (slot_of_spelling hE2.table hk1s i text m named found).2
+  have hnew m (member : m ∈ ds.map (·.name)) : rows m = none := hfreshI m (hdsNames m member)
+  have rawLookup (K : String) (known : K ∈ knownTexts) :
+      nameGet input.env (toStr K) = nameGet ck3.en.env (toStr K) := by
+    calc
+      _ = nameGet inp2.env (toStr K) := by rw [← hev1]; exact hgetU K known
+      _ = _ := by unfold nameGet; rw [hevm.2]
   have hST := stage2_transport (inp := inp2) (rows := rows) (ck1 := ck1) (ck3 := ck3) (ds := ds) (inds := inds.val)
     (ctors := ctors.val) (pqs := pqs) (names := header.names) (levels := header.levels.val) (np := header.np.val)
     (T1 := G1.locals) (Δ1 := Δ1) (t0 := input.t) (ev0 := input.env) (tU := input1.t) (evU := input1.env)
-    hE2 hcur2 hloc2 hflat2 hEI hclosed ((hxN1.trans hxN3).trans hxN2)
-    hk1s hcls hslot3 hck3.2.1.env hnt3k hevm.2 (by rw [hck3.2.2.2.2.1, hevm.1]) hxNi1 hxN13
+    hE2 hEI hclosed ((hxN1.trans hxN3).trans hxN2)
+    hslot1 hcls hslot3 hck3.2.1.env hnt3k hevm.2 (by rw [hck3.2.2.2.2.1, hevm.1]) hxNi1 hxN13
     (fun d hd => let ⟨ik, hik, _, hr⟩ := hdsIn d hd; ⟨ik.1, (List.of_mem_zip hik).1, hr⟩)
     (fun ind hind => let ⟨τ, _, _, _, _, _, _, h, _⟩ := hall1 ind hind; ⟨τ, h⟩)
     (fun ind hind => let ⟨raw, hr, hf⟩ := hcI ind hind; ⟨raw, hr.mono (hxN3.trans hxN2), hf⟩)
-    hlitP (fun m hm => hfreshI m (hdsNames m hm)) hres hNat
+    hlitP hnew hres hNat
     (((hxN3.trans hxN2).trans hxNi1).trans hxN13) hgetU (by rw [hev1]; exact unpacked)
     (fun c hc => (hcp c hc).2.2.2) hcC (fun n hn => by rw [hnames]; exact hdsNames n hn)
-    (gate_unspelled hcls hE2.table hEI.table hntI hcur2 hloc2 hk1s (fun K hK => by rw [← hev1]; exact hgetU K hK))
+    (gate_unspelled hcls (fun i text m named found => (hslot3 i text m named found).1) hnew
+      hEI.table hntI rawLookup)
   obtain ⟨-, hA31, hA13, hLW3, hrcLit, hLitRawO, hpqLit0⟩ := hST
   have hNK : ∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m := fun m hm =>
-    not_knownSlot (families_not_known hE2.table hcur2 hloc2 hflat2 hk1s hfreshI m hm)
+    not_knownSlot (families_not_known hslot1 hfreshI m hm)
   have hTr : KnownAgrees ck3.en.known ck1.en.known (stageGate ck1.en.known ck3.en.known) ∧
       KnownAgrees ck1.en.known ck3.en.known (stageGate ck1.en.known ck3.en.known) ∧
       LitWorld (engineWorld ck3.en) (stageGate ck1.en.known ck3.en.known) (fun _ => False) ∧
