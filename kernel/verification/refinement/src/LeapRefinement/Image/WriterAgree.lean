@@ -37,7 +37,7 @@ theorem uncached_agrees : UncachedAgrees := by
   intro D T dec image len a i v hwf hprov hret hreads hpage hu
   apply arenaCell_of_try_get
   unfold Kernel.verified_arena.Arena.try_get Kernel.storage.Base.get_with_tail
-  simp only [alloc.sync.Arc.deref, lift, bind_tc_ok, Std.bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val]
+  simp only [alloc.sync.Arc.deref, lift, Std.bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val]
   have hsize : UScalar.size .Usize = Usize.max + 1 := by
     simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
     have hpos : 0 < 2 ^ Usize.numBits := by positivity
@@ -65,11 +65,11 @@ theorem uncached_agrees : UncachedAgrees := by
       have hh := hprov fl p hfl hpg
       have hget := (get_eq_ok_iff (hret p hh) (hreads p hh) i hil hw64 v).mpr ⟨⟨vs, hvs⟩, hdec⟩
       unfold Kernel.storage.Base.get_packed
-      simp only [core.option.Option.as_ref, hfl, bind_tc_ok, Std.bind_ok]
+      simp only [core.option.Option.as_ref, hfl, Std.bind_ok]
       have hns : ¬ i ≥ fl.sealed_len := by
         intro hc; have : fl.sealed_len.val ≤ i.val := hc; omega
       have hpl : i < fl.prefix_len := hp
-      simp only [hns, ↓reduceIte, hpl, hpg, hget, bind_tc_ok, Std.bind_ok]
+      simp only [hns, ↓reduceIte, hpl, hpg, hget, Std.bind_ok]
   · rename_i hge
     have hge' : a.base.len.val ≤ i.val := Nat.le_of_not_lt hge
     rw [List.getElem?_eq_none (by have := hwf.values; omega)]

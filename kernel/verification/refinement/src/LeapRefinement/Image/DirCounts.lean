@@ -11,9 +11,9 @@ public import LeapRefinement.Image.WriterSource
 `EncodeDirChecks` is the statement that the fresh branch's stream passes the loader's directory
 checks (`FreshWriter`'s `hchk`), for an input whose four counted arenas have lengths within `usize`.
 Two of its premises hold only at this pin: the metadata arena without a flat part and the bound
-`hesc` on its escaping records. `write_meta` emits an escape index before checking the count it
-leaves (`snapshot/encode.rs:370`), so a successful run can leave a count the loader refuses
-(`flat.rs:222`); a writer refusing that count removes both.
+`hesc` on its escaping records. `write_meta` checks each escape index before emitting it and then
+increments the count (`snapshot/encode.rs:370`), so a successful run can leave a count the loader
+refuses (`flat.rs:222`); a writer refusing that count removes both.
 
 Each loop of the fresh branch appends a fixed number of bytes per record to its section and
 leaves the others: the level loop twelve per level (`levels_loop_count`).
