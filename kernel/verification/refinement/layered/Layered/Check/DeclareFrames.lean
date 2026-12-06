@@ -2330,7 +2330,7 @@ private abbrev DeclareArm (inp inp' : parse.Input) (d : declaration.Declaration)
 
 /-- Internal dispatcher parameterized by `hInnerFrame` so arms that never invoke `submit`/`finish`
 (`Quotient`, `Inductive`, identical redeclaration) do not even require `hMapErr1`. -/
-private theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Declaration}
+theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Declaration}
     (hInnerFrame : ∀ inp1, declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1) →
       inp1.views.current = none ∧ inp1.transaction_failed = inp.transaction_failed)
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
