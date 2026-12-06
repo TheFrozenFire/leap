@@ -453,13 +453,6 @@ def BlockNamesFresh (W : World) (resolved : U32 → Prop) (inds : List inductive
   ∀ m ∈ inds.map (·.d.name), ¬ resolved m ∧ (∀ n d, W.decl n = some d → ¬ CRowEdge W n m) ∧
     ∀ ind ∈ inds, ¬ CTermNames W.node ind.d.ty m
 
-/-- How a block's constructor typing is obtained: from its phase-2 certificates when no family name fills a
-`Known` slot, and otherwise (the blocks `Nat`, `String`, `Char`, `List`, whose families the strengthening cannot
-mask) from its direct typing `BlockDirectWF`. -/
-def KnownSlotPath (W : World) {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι) (h0 : ι.nnested = 0)
-    (inds : List inductive.Ind) : Prop :=
-  (∀ m ∈ inds.map (·.d.name), ¬ KnownSlot W m) ∨ BlockDirectWF E₀ I h0
-
 /-- The world `W` with the declaration rows `R`. -/
 noncomputable def withRows (W : Layered.Nbe.World) (R : U32 → Option env.Decl) : Layered.Nbe.World :=
   { W with decl := fun n => (R n).map declInfo }
@@ -780,7 +773,6 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                                   (I.params ++ I.indices s)) ∧
                               TeleWF L₀.E (fun _ => True) I.params (I.indices s))) ∧
                       BlockNamesFresh (engineWorld ck1.en) (fun c => ∃ occ, L₀.B.resolve c = some occ) inds.val ∧
-                      KnownSlotPath (engineWorld ck1.en) L₀.E I h0 inds.val ∧
                       (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
                         (engineWorld ck1.en).authorized m) ∧
                       (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
@@ -788,11 +780,6 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           c ∈ inds.val.map (·.d.name)) ∧
                       (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) ∧
-                      ((∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m) → ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
-                        inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
-                            (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
-                          inductive.literal_has_occ ck3.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
-                            (alloc.vec.Vec.deref nm) ≠ Result.ok true) ∧
                       CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice ∧
                       ∃ (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here),
                       B₁.indDecor .here = some dec ∧

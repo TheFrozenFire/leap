@@ -73,9 +73,8 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
      `WorldAgreesC W₁ g₁ K₁ L₁`, full `out` physical postconditions (including `StoreInv` and
      reserved-row safety), and a coherent set-supported `DeclStreamStep`. Callers supply the target
      `I : Inductive L₀.ζ ι` together with `WorldAgreesC` at `ck1`, `hFormerMatch` matching `I` to the
-     Phase-1 telescopes, the freshness of the block's names (`BlockNamesFresh`), the source of the
-     constructors' typing (`KnownSlotPath`: Phase 2, or `BlockDirectWF` for the blocks whose family names
-     fill a `Known` slot), `CtorsOrdMatch` binding the constructors to Phase 2, `IndRowsOblig` (the families'
+     Phase-1 telescopes, the freshness of the block's names (`BlockNamesFresh`), `CtorsOrdMatch` binding the
+     constructors to Phase 2, `IndRowsOblig` (the families'
      coordinates, and `IndRowBind` for blocks with constructors), `CtorRowBind`, `RecrRowsOblig` (the recursors'
      coordinates, `FormersLiteral`: every family former's type is a literal Π chain over the parameters and indices,
      and `RecrCtorOblig` for blocks with constructors), `hSingleSub`, and `BindingTable` extension/support side
@@ -2627,11 +2626,12 @@ theorem targetIndices_of_phase2
 /-- The certificate-to-Metalean bridge of `inductive_generate_inner_to_metalean` for any output world `W₁`
 that reads the output's arenas and whose declarations are rows of the generated block's rows `rowsFinal`.
 
-When no family name fills a `Known` slot, the constructors' ordinary fields, recursive fields and target
-indices are derived from phase 2's certificates for the logical inductive `I` that `CtorsOrdMatch` binds to the
-physical constructors; the blocks `Nat`, `String`, `Char` and `List` take their direct typing `BlockDirectWF`
-(`KnownSlotPath`). Through
-`CtorsOrdMatch` the bridge covers constructors whose parameter binder domains read as `I`'s parameter types,
+The constructors' ordinary fields, recursive fields and target indices are derived from phase 2's certificates
+for the logical inductive `I` that `CtorsOrdMatch` binds to the physical constructors. Phase 2 may read known
+constants that name the block's own families; its certificates are read at phase 1's known constants instead
+(`hTr`: the tables agree outside the gate `gL`, and the rows, the constructor types and the parameters' types
+hold no literal of a gated kind), where no family name fills a slot (`hNK`). Through `CtorsOrdMatch` the bridge
+covers constructors whose parameter binder domains read as `I`'s parameter types,
 whose later binders and target do not syntactically mention a recursive field, and whose recursive fields'
 domains are syntactically `Π tele, I_t params indices`. -/
 theorem inductive_generate_inner_to_metalean_rows
@@ -4248,7 +4248,6 @@ theorem inductive_add_typed_metalean_sound
                                   (I.params ++ I.indices s)) ∧
                               TeleWF L₀.E (fun _ => True) I.params (I.indices s))) →
                       BlockNamesFresh (engineWorld ck1.en) (fun c => ∃ occ, L₀.B.resolve c = some occ) inds.val →
-                      KnownSlotPath (engineWorld ck1.en) L₀.E I h0 inds.val →
                       (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
                         (engineWorld ck1.en).authorized m) →
                       (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
@@ -4256,11 +4255,6 @@ theorem inductive_add_typed_metalean_sound
                           c ∈ inds.val.map (·.d.name)) →
                       (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) →
-                      ((∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m) → ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
-                        inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
-                            (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
-                          inductive.literal_has_occ ck3.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
-                            (alloc.vec.Vec.deref nm) ≠ Result.ok true) →
                       CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice →
                       ∀ (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
                         (B₁ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step)
