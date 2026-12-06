@@ -114,6 +114,9 @@ theorem frame_step {S : Nat → Prop} {x x' : Kernel.flat.writer.Writer W} (hf :
   obtain ⟨d, c, h1, -, h2⟩ := hf done cur hx
   exact ⟨d, c, h1, h2⟩
 
+/-- `FreshWriter` holds, conditional on the sink premise `SinkFollows` and the two host reading
+premises `UncachedReadLaw` and `DeclVisitLaw`, with the input invariants (`WriterInputOK`,
+`ArenaFamilies`, the size and directory checks) as hypotheses whose producers are separate. -/
 theorem fresh_writer : FreshWriter := by
   intro W wi si abs input source w0 w fp hs hlaw hvl hfp hok hfam hbase h hsz hchk
   unfold Kernel.snapshot.encode.encode at h

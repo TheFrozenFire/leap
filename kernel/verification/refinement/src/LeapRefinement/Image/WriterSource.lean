@@ -84,25 +84,15 @@ structure WriterInputOK (input : Kernel.parse.Input) : Prop where
       (image : alloc.sync.Arc Kernel.flat.Image) (len : Usize),
       MapProvAt dec image len input.env.decls ∧ DeclRowsLookup dec image input.env.decls
 
-/-- The given cache families of the five arenas the fresh branch reads through `with_uncached`, each
-over its own image: nodes, metadata and levels through the generic reading, name keys and names
-through the specialisations whose closures extend the pool the declaration records point into. -/
+/-- The given cache families of the three arenas whose reads the fresh branch's catalogue depends
+on, each over its own image: nodes through the generic reading, name keys and names through the
+specialisations whose closures extend the pool the declaration records point into. -/
 structure ArenaFamilies (input : Kernel.parse.Input) where
   ND : Type
   nodeDec : Kernel.storage.Decoder ND Kernel.expr_ast.Node
   nodeImage : alloc.sync.Arc Kernel.flat.Image
   nodeLen : Usize
   nodes : ProvAt nodeDec nodeImage nodeLen input.t.scope.nodes.base
-  MD : Type
-  metaDec : Kernel.storage.Decoder MD Kernel.scope_backend.Meta
-  metaImage : alloc.sync.Arc Kernel.flat.Image
-  metaLen : Usize
-  metas : ProvAt metaDec metaImage metaLen input.t.scope.«meta».base
-  LD : Type
-  levelDec : Kernel.storage.Decoder LD Kernel.level_ast.Univ
-  levelImage : alloc.sync.Arc Kernel.flat.Image
-  levelLen : Usize
-  levels : ProvAt levelDec levelImage levelLen input.t.u.levels.base
   KD : Type
   keyDec : Kernel.storage.Decoder KD Kernel.env.NameKey
   keyImage : alloc.sync.Arc Kernel.flat.Image
