@@ -1,4 +1,4 @@
-import Layered.Check.ModuleCodec
+import Layered.Check.ModuleWriterFields
 import LeapRefinement.Models.Host
 
 /-! # Natural-number limbs in a section -/
@@ -167,7 +167,10 @@ private theorem wordBytes_length (words : List U32) :
 private theorem write_nat_words (words : alloc.vec.Vec U32) :
     ∀ before after (index : Usize),
       parse.artifact.arena.write_nat_loop before words index = ok after →
-      after.bytes.val = before.bytes.val ++ wordBytes (words.val.drop index.val) := by
+      after.bytes.val = before.bytes.val ++ wordBytes (words.val.drop index.val) ∧
+        ∀ tail, reads (readMany (words.val.drop index.val).length readU32)
+          ((wordBytes (words.val.drop index.val)).map (fun b => UInt8.ofNat b.val) ++ tail)
+          ((words.val.drop index.val).map UScalar.val) tail := by
   intro before after index
   generalize measure : words.val.length - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing before after index with
@@ -186,20 +189,33 @@ private theorem write_nat_words (words : alloc.vec.Vec U32) :
       have max : words.val.length ≤ Usize.max := by scalar_tac
       have nextVal : next.val = index.val + 1 := usize_wrapping_succ_val index bound max
       have shorter : words.val.length - next.val < remaining := by omega
-      have suffix := ih _ shorter middle after next rfl call
+      obtain ⟨suffix, rest⟩ := ih _ shorter middle after next rfl call
       rw [alloc.vec.Vec.index_slice_index] at selected
       obtain ⟨bound', selected⟩ := vec_index_val selected
       have head : words.val.drop index.val = word :: words.val.drop (index.val + 1) := by
         rw [List.drop_eq_getElem_cons bound', ← selected]
-      rw [suffix, write_u32_bytes written, nextVal, head]
-      exact List.append_assoc _ _ _
+      rw [nextVal] at suffix rest
+      rw [head]
+      refine ⟨?_, ?_⟩
+      · rw [suffix, write_u32_bytes written]
+        exact List.append_assoc _ _ _
+      · intro tail
+        let limbs := (wordBytes (words.val.drop (index.val + 1))).map (fun b => UInt8.ofNat b.val)
+        have readThis := writer_u32_fields written (limbs ++ tail)
+        have readRest := rest tail
+        simp only [writerBytes, write_u32_bytes written, List.map_append, List.drop_left] at readThis
+        simp only [reads, limbs, wordBytes] at readThis readRest
+        simp only [reads, wordBytes, List.flatMap_cons, List.map_append, List.length_cons, readMany,
+          List.map_cons, Bind.bind, StateT.bind, List.append_assoc, readThis, readRest,
+          Option.bind_some, Pure.pure, StateT.pure]
     · rename_i stop
       cases Result.ok_injective call
       have skipped : words.val.length ≤ index.val := by
         have bound := le_of_not_gt stop
         change (alloc.vec.Vec.len words).val ≤ index.val at bound
         simpa only [alloc.vec.Vec.len_val] using bound
-      rw [List.drop_eq_nil_iff.mpr skipped, wordBytes, List.flatMap_nil, List.append_nil]
+      rw [List.drop_eq_nil_iff.mpr skipped]
+      exact ⟨by simp [wordBytes], fun _ => rfl⟩
 
 private theorem digits_high_word (n : Nat) :
     ∀ word, (num_bigint.biguint.BigUint.digits n).getLast? = some word → word ≠ 0#u32 := by
@@ -231,7 +247,9 @@ theorem write_nat_fields {before after : parse.artifact.wire.Writer}
     ∃ words middle,
       num_bigint.biguint.BigUint.to_u32_digits value = ok words ∧
       before.count words.len = ok (.Ok (), middle) ∧
-      after.bytes.val = middle.bytes.val ++ wordBytes words.val := by
+      after.bytes.val = middle.bytes.val ++ wordBytes words.val ∧
+      ∀ tail, reads (readMany words.val.length readU32)
+        ((wordBytes words.val).map (fun b => UInt8.ofNat b.val) ++ tail) (words.val.map UScalar.val) tail := by
   unfold parse.artifact.arena.write_nat at written
   obtain ⟨words, digits, written⟩ := bind_eq_ok written
   obtain ⟨⟨status, middle⟩, count, written⟩ := bind_eq_ok written
@@ -242,8 +260,40 @@ theorem write_nat_fields {before after : parse.artifact.wire.Writer}
     obtain ⟨finished, wroteWords, written⟩ := bind_eq_ok written
     have same : finished = after := congrArg Prod.snd (Result.ok_injective written)
     subst finished
-    have wordsBytes : after.bytes.val = middle.bytes.val ++ wordBytes words.val := by
-      simpa using write_nat_words words middle after 0#usize wroteWords
-    exact ⟨words, middle, digits, count, wordsBytes⟩
+    obtain ⟨bytes, decode⟩ := write_nat_words words middle after 0#usize wroteWords
+    exact ⟨words, middle, digits, count, by simpa using bytes, by simpa using decode⟩
+
+/-- The emitted natural reads back as its exact canonical little-endian limbs. -/
+theorem write_nat_decoded {before after : parse.artifact.wire.Writer}
+    {value : num_bigint.biguint.BigUint}
+    (call : parse.artifact.arena.write_nat before value = ok (.Ok (), after)) :
+    ∃ words : List U32, words = num_bigint.biguint.BigUint.digits value.val ∧
+      FieldOutput before after readBig (words.map UScalar.val) := by
+  obtain ⟨words, middle, digits, count, appended, readback⟩ := write_nat_fields call
+  have digitsAt : words.val = num_bigint.biguint.BigUint.digits value.val := by
+    rw [num_bigint.biguint.BigUint.to_u32_digits_spec] at digits
+    split at digits
+    · cases Result.ok_injective digits
+      exact alloc.vec.Vec.from_val _ _
+    · simp at digits
+  have canonical : (words.val.map UScalar.val).getLast?.all (· != 0) := by
+    rw [digitsAt, List.getLast?_map]
+    cases lastAt : (num_bigint.biguint.BigUint.digits value.val).getLast? with
+    | none => rfl
+    | some last =>
+      simp only [Option.map_some, Option.all_some, bne_iff_ne]
+      intro zero
+      exact digits_high_word value.val last lastAt (UScalar.eq_of_val_eq zero)
+  have readVecOutput : FieldOutput before after (readVec 4 readU32) (words.val.map UScalar.val) := by
+    apply counted_output (field := fun n => readMany n readU32)
+      (emitted := (wordBytes words.val).map (fun b => UInt8.ofNat b.val)) (by decide) count
+    · simp only [List.length_map, wordBytes_length, alloc.vec.Vec.len_val, Nat.mul_comm, Nat.le_refl]
+    · simp only [writerBytes, appended, List.map_append]
+    · simpa only [alloc.vec.Vec.len_val] using readback
+  refine ⟨words.val, digitsAt, ?_⟩
+  unfold readBig
+  apply FieldOutput.bind readVecOutput
+  simp only [guard, canonical, ↓reduceIte, pure_bind]
+  exact FieldOutput.pure _
 
 end Layered.Check.ModuleCodec

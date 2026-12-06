@@ -229,6 +229,7 @@ structure ModuleRegistration (before after : parse.views.ModuleViews) (moduleInd
   nativeIdentity : Option (alloc.sync.Arc Str)
   storedName : alloc.sync.Arc Str
   ordinalAtEnd : ordinal.val = before.closures.len.val
+  indexFresh : moduleMapGet before.modules moduleIndex = ok none
   parentClosures : List (U32 × alloc.vec.Vec U64)
   orderedImports : List.Forall₂ (fun key (ord, bits) =>
     moduleMapGet before.modules key = ok (some ord) ∧
@@ -298,12 +299,18 @@ theorem add_module_registration {before after : parse.views.ModuleViews} {module
     (h : parse.views.ModuleViews.add_module before moduleIndex moduleName imports = ok (.Ok ordinal, after)) :
     Nonempty (ModuleRegistration before after moduleIndex moduleName imports ordinal) := by
   unfold parse.views.ModuleViews.add_module at h
-  obtain ⟨usedIndex, _, h⟩ := bind_eq_ok h
+  obtain ⟨usedIndex, hUsedIndex, h⟩ := bind_eq_ok h
   cases usedIndex with
   | true =>
     iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
   | false =>
+    have indexFresh : moduleMapGet before.modules moduleIndex = ok none := by
+      unfold storage.Map.contains_key at hUsedIndex
+      obtain ⟨entry, found, result⟩ := bind_eq_ok hUsedIndex
+      cases entry with
+      | none => exact found
+      | some _ => cases Result.ok_injective result
     obtain ⟨usedName, _, h⟩ := bind_eq_ok h
     cases usedName with
     | true =>
@@ -380,7 +387,7 @@ theorem add_module_registration {before after : parse.views.ModuleViews} {module
               (BitVec.ofNat _ 1) <<< (ordinal.val % 64) := by
             rw [U64.wrapping_shl_bv_eq, bitAt, Nat.mod_mod]
             rfl
-          refine ⟨⟨parents, closure, nativeIdentity, storedName, ordAtEnd, parentClosures, ?_, ?_,
+          refine ⟨⟨parents, closure, nativeIdentity, storedName, ordAtEnd, indexFresh, parentClosures, ?_, ?_,
             hNative, hOwnedName, hInsertIndex, hInsertName, hAppendClosure, hAppendIdentity,
             hAppendName, hAppendParents, ?_⟩⟩
           · simpa using hLookup
@@ -551,5 +558,120 @@ theorem ModuleRegistration.closureOrder {before after : parse.views.ModuleViews}
       have depBound := Nat.lt_of_le_of_lt (below curDep) curBound
       exact (oldIncludes cur owner curBound).mpr (prior.transitive
         ((oldIncludes cur dep curBound).mp curDep) ((oldIncludes dep owner depBound).mp depOwner))
+
+theorem ClosureOrder.of_closures_eq {prior after : parse.views.ModuleViews}
+    (order : ClosureOrder prior) (same : after.closures = prior.closures) : ClosureOrder after := by
+  have included (a b : U32) :
+      parse.views.ModuleViews.includes after a b = parse.views.ModuleViews.includes prior a b := by
+    unfold parse.views.ModuleViews.includes
+    rw [same]
+  refine ⟨same.symm ▸ order.length, ?_, ?_, ?_⟩
+  · rw [same]
+    exact order.stored
+  · intro cur owner link
+    rw [included] at link
+    exact order.earlier link
+  · intro cur dep owner first rest
+    rw [included]
+    rw [included] at first rest
+    exact order.transitive first rest
+
+/-- The newly opened importer sees each proper ancestor through one of
+the registered immediate parents. -/
+theorem ModuleRegistration.imports_iff {before after : parse.views.ModuleViews}
+    {moduleIndex ordinal dependency : U32} {moduleName : Str} {imports : Slice U32}
+    (registration : ModuleRegistration before after moduleIndex moduleName imports ordinal)
+    (prior : ClosureOrder before) {input : parse.Input}
+    (modules : input.views.modules = after.modules) (closures : input.views.closures = after.closures) :
+    parse.views.Input.artifact_imports input moduleIndex dependency = ok true ↔
+      dependency ≠ moduleIndex ∧ ∃ owner,
+        moduleMapGet before.modules dependency = ok (some owner) ∧
+        ∃ parent ∈ registration.parents.val, parse.views.ModuleViews.includes before parent owner = ok true := by
+  have indexed (key : U32) : moduleMapGet input.views.modules key =
+      if key = moduleIndex then ok (some ordinal) else moduleMapGet before.modules key := by
+    rw [modules]
+    exact map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+      (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert key
+  have source : moduleMapGet input.views.modules moduleIndex = ok (some ordinal) := by
+    rw [indexed, ite_eq_left rfl]
+  have included (owner : U32) : parse.views.ModuleViews.includes input.views ordinal owner = ok true ↔
+      ordinal = owner ∨ ∃ parent ∈ registration.parents.val,
+        parse.views.ModuleViews.includes before parent owner = ok true := by
+    simpa only [parse.views.ModuleViews.includes, closures] using registration.includes_parents prior.length
+  constructor
+  · intro imported
+    obtain ⟨src, dst, srcAt, dstAt, distinct, inClosure⟩ := artifact_imports_fields imported
+    rw [source] at srcAt
+    cases Option.some.inj (Result.ok_injective srcAt)
+    have other : dependency ≠ moduleIndex := by
+      intro same
+      rw [same, source] at dstAt
+      exact distinct (Option.some.inj (Result.ok_injective dstAt))
+    rw [indexed, ite_eq_right other] at dstAt
+    exact ⟨other, dst, dstAt, ((included dst).mp inClosure).resolve_left distinct⟩
+  · rintro ⟨other, owner, ownerAt, parent, parentAt, includedBefore⟩
+    have target : moduleMapGet input.views.modules dependency = ok (some owner) := by
+      rw [indexed, ite_eq_right other, ownerAt]
+    have incl := (included owner).mpr (.inr ⟨parent, parentAt, includedBefore⟩)
+    have earlier : owner.val < ordinal.val := by
+      obtain ⟨_, stored⟩ := includes_lookup includedBefore
+      have bound := base_index_lt prior.length stored
+      have cast : (UScalar.cast .Usize parent).val = parent.val := by scalar_tac
+      rw [cast, ← registration.ordinalAtEnd] at bound
+      exact lt_of_le_of_lt (prior.earlier includedBefore) bound
+    have distinct : ordinal ≠ owner := fun same => (Nat.ne_of_gt earlier) (congrArg UScalar.val same)
+    unfold parse.views.Input.artifact_imports
+    simp only [moduleMapGet] at source target
+    simpa only [source, target, bind_ok, bne_iff_ne, ite_eq_left distinct, ↓reduceIte] using incl
+
+/-- Each entered module has a distinct ordinal within the allocated closure prefix. -/
+def ModuleOrdinals (views : parse.views.ModuleViews) : Prop :=
+  (∀ key ordinal, moduleMapGet views.modules key = ok (some ordinal) → ordinal.val < views.closures.len.val) ∧
+  (∀ {i j ordinal}, moduleMapGet views.modules i = ok (some ordinal) →
+    moduleMapGet views.modules j = ok (some ordinal) → i = j)
+
+theorem ModuleOrdinals.congr {before after : parse.views.ModuleViews}
+    (prior : ModuleOrdinals before) (length : after.closures.len = before.closures.len)
+    (lookups : ∀ key, moduleMapGet after.modules key = moduleMapGet before.modules key) :
+    ModuleOrdinals after := by
+  refine ⟨fun key ordinal found => ?_, fun {_ _ _} first second => ?_⟩
+  · rw [length]
+    exact prior.1 key ordinal (by simpa only [lookups] using found)
+  · exact prior.2 (by simpa only [lookups] using first) (by simpa only [lookups] using second)
+
+/-- The newly allocated ordinal is beyond every prior entry. -/
+theorem ModuleRegistration.ordinals {before after : parse.views.ModuleViews}
+    {key ordinal : U32} {text : Str} {imports : Slice U32}
+    (registration : ModuleRegistration before after key text imports ordinal)
+    (prior : ModuleOrdinals before) : ModuleOrdinals after := by
+  have found (k : U32) : moduleMapGet after.modules k =
+      if k = key then ok (some ordinal) else moduleMapGet before.modules k :=
+    map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+      (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert k
+  have length := base_push_len_succ registration.closureAppend
+  have atEnd := registration.ordinalAtEnd
+  refine ⟨?_, ?_⟩
+  · intro k o lookup
+    rw [found] at lookup
+    split at lookup
+    · have h := Option.some.inj (Result.ok_injective lookup)
+      subst o
+      omega
+    · have h := prior.1 k o lookup
+      omega
+  · intro i j o left right
+    rw [found] at left right
+    split at left <;> split at right
+    · rename_i hi hj
+      exact hi.trans hj.symm
+    · have eq := Option.some.inj (Result.ok_injective left)
+      have h := prior.1 j o right
+      rw [← eq, atEnd] at h
+      omega
+    · have eq := Option.some.inj (Result.ok_injective right)
+      have h := prior.1 i o left
+      rw [← eq, atEnd] at h
+      omega
+    · exact prior.2 left right
 
 end Layered.Check
