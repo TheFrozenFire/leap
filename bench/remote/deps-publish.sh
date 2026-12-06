@@ -33,6 +33,14 @@ deps_sets | while read -r p part; do
   fi
   rm -rf "$d/$p.new"
   cp -al "$out/$part/set" "$d/$p.new"
+  # A set over another Lean core than its replacement's stays as deps/by-core/CORE/P, for the builds of revisions whose
+  # toolchain set holds that core (bench/project-set.sh, elab's build::deps::for_core), until leap-prune.py removes it.
+  old=$(cat "$d/$p/core-id" 2> /dev/null || true)
+  if [[ $old =~ ^[0-9a-f]{64}$ ]] && [ "$old" != "$(cat "$d/$p.new/core-id" 2> /dev/null || true)" ]; then
+    mkdir -p "$d/by-core/$old"
+    rm -rf "$d/by-core/$old/$p"
+    mv "$d/$p" "$d/by-core/$old/$p"
+  fi
   rm -rf "$d/$p"
   mv "$d/$p.new" "$d/$p"
 done
