@@ -189,4 +189,101 @@ theorem literal_has_occ_true {ev : env.Environment} {lits : Slice Str} {names : 
   simp only [sliceRest, List.drop_zero] at hspec
   rw [hspec.mpr hmem]
 
+/-- A changed slot whose text is one of the literal names makes the literal check find the block. -/
+theorem slot_changed_literal {k1 k3 : nbe.Known} {added : List U32} {E3names : Nat → Option Str}
+    {ev ev3 : env.Environment} {lits : Slice Str} {names : Slice U32} (i : Nat) (text : Str)
+    (hcls : ∀ (i : Nat) text o1 o3, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o1 →
+      (knownOptions k3)[i]? = some o3 →
+      o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ added, o3 = some n ∧ E3names n.val = some text))
+    (hslot3 : ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
+      (knownOptions k3)[i]? = some (some m) → nameGet ev3 text = Result.ok (some m))
+    (hget : ∀ K ∈ knownTexts, nameGet ev3 (toStr K) = nameGet ev (toStr K))
+    (hun : ev.name_map.flat = none) (hadded : ∀ n ∈ added, n ∈ names.val)
+    (ht : (knownTexts.map toStr)[i]? = some text) (hlit : text ∈ lits.val)
+    {o1 o3 : Option U32} (h1 : (knownOptions k1)[i]? = some o1) (h3 : (knownOptions k3)[i]? = some o3)
+    (hne : o3 ≠ o1) : inductive.literal_has_occ ev lits names = Result.ok true := by
+  rcases hcls i text o1 o3 ht h1 h3 with h | ⟨-, n, hn, rfl, -⟩
+  · exact absurd h hne
+  · have hg := hslot3 i text n ht h3
+    obtain ⟨K, hK, rfl⟩ : ∃ K, knownTexts[i]? = some K ∧ toStr K = text := by
+      simp only [List.getElem?_map, Option.map_eq_some_iff] at ht
+      exact ht
+    rw [hget K (List.mem_of_getElem? hK)] at hg
+    exact literal_has_occ_true hun ⟨_, hlit, n, hg, hadded n hn⟩
+
+/-- When the gate opens a literal kind, the literal check over the block's names finds that kind. -/
+theorem stageGate_literal {k1 k3 : nbe.Known} {added : List U32} {E3names : Nat → Option Str}
+    {ev ev3 : env.Environment} {names : Slice U32}
+    (hcls : ∀ (i : Nat) text o1 o3, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o1 →
+      (knownOptions k3)[i]? = some o3 →
+      o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ added, o3 = some n ∧ E3names n.val = some text))
+    (hslot3 : ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
+      (knownOptions k3)[i]? = some (some m) → nameGet ev3 text = Result.ok (some m))
+    (hget : ∀ K ∈ knownTexts, nameGet ev3 (toStr K) = nameGet ev (toStr K))
+    (hun : ev.name_map.flat = none) (hadded : ∀ n ∈ added, n ∈ names.val) :
+    ((stageGate k1 k3).nat = true →
+      inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true) ∧
+    ((stageGate k1 k3).str = true →
+      inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok true) := by
+  have go := fun (lits : Slice Str) (i : Nat) (text : Str) ht hlit {o1 o3 : Option U32} h1 h3 hne =>
+    slot_changed_literal (lits := lits) i text hcls hslot3 hget hun hadded ht hlit (o1 := o1) (o3 := o3) h1 h3 hne
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · simp only [stageGate, decide_eq_true_eq] at h
+    exact go _ 0 (toStr "Nat") (by simp [knownTexts])
+      (by simp [term.NAT_LITERAL_NAMES, Array.to_slice, Array.make]) (by simp [knownOptions])
+      (by simp [knownOptions]) h
+  · simp only [stageGate, decide_eq_true_eq] at h
+    rcases h with h | h | h | h | h | h | h | h
+    · exact go _ 0 (toStr "Nat") (by simp [knownTexts])
+        (by simp [term.STRING_LITERAL_NAMES, Array.to_slice, Array.make]) (by simp [knownOptions])
+        (by simp [knownOptions]) h
+    · exact go _ 3 (toStr "String") (by simp [knownTexts])
+        (by simp [term.STRING_LITERAL_NAMES, Array.to_slice, Array.make]) (by simp [knownOptions])
+        (by simp [knownOptions]) h
+    · exact go _ 4 (toStr "String.ofList") (by simp [knownTexts])
+        (by simp [term.STRING_LITERAL_NAMES, Array.to_slice, Array.make]) (by simp [knownOptions])
+        (by simp [knownOptions]) h
+    · exact go _ 5 (toStr "Char") (by simp [knownTexts])
+        (by simp [term.STRING_LITERAL_NAMES, Array.to_slice, Array.make]) (by simp [knownOptions])
+        (by simp [knownOptions]) h
+    · exact go _ 6 (toStr "Char.ofNat") (by simp [knownTexts])
+        (by simp [term.STRING_LITERAL_NAMES, Array.to_slice, Array.make]) (by simp [knownOptions])
+        (by simp [knownOptions]) h
+    · exact go _ 7 (toStr "List") (by simp [knownTexts])
+        (by simp [term.STRING_LITERAL_NAMES, Array.to_slice, Array.make]) (by simp [knownOptions])
+        (by simp [knownOptions]) h
+    · exact go _ 8 (toStr "List.nil") (by simp [knownTexts])
+        (by simp [term.STRING_LITERAL_NAMES, Array.to_slice, Array.make]) (by simp [knownOptions])
+        (by simp [knownOptions]) h
+    · exact go _ 9 (toStr "List.cons") (by simp [knownTexts])
+        (by simp [term.STRING_LITERAL_NAMES, Array.to_slice, Array.make]) (by simp [knownOptions])
+        (by simp [knownOptions]) h
+
+/-- A constructor type that `inductive::uniform` accepted holds no literal of a kind the literal check finds in
+the block. -/
+theorem uniform_gate_noLit {t t' : term.Terms} {ev : env.Environment} {names : alloc.vec.Vec U32}
+    {levels : List U32} {np : Nat} {ty : U32} {g : LitGate}
+    (hU : ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) ty raw →
+      Uniform names.val levels np
+        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
+          Result.ok false)
+        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
+          Result.ok false) 0 raw)
+    (hcl : TermClosed t ty) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hnat : g.nat = true →
+      inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
+        Result.ok true)
+    (hstr : g.str = true →
+      inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
+        Result.ok true) :
+    ∀ rc, RawTermDenotes (arenaCell t'.scope.nodes) ty rc → ¬ RawHasLit g rc := by
+  intro rc hrc hl
+  obtain ⟨raw, hraw, -⟩ := hcl
+  cases RawTermDenotes.functional hrc (RawTermDenotes.mono hx hraw)
+  rcases Uniform.hasLit (hU rc hraw) hl with ⟨hg, hok⟩ | ⟨hg, hok⟩
+  · rw [hnat hg] at hok
+    cases Result.ok_injective hok
+  · rw [hstr hg] at hok
+    cases Result.ok_injective hok
+
 end Layered.Check
