@@ -173,6 +173,50 @@ private theorem commit_views_lookups {before after : parse.views.ModuleViews}
   exact ⟨fun key => kept.1.symm ▸ word_map_commit_get committed key,
     fun key => kept.2.1.symm ▸ word_map_commit_get copyAt key, kept.2.2⟩
 
+/-- The registry journal restores lookup against the saved inactive view.
+The same rollback clears its mask and truncates its pending writing vector. -/
+theorem rollback_artifact_views {before after saved : parse.views.ModuleViews}
+    {terms : term.Terms} {env : env.Environment} {mark : parse.views.ViewsMark}
+    {snapshots : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
+    (call : parse.views.ModuleViews.rollback before terms env mark = Result.ok after)
+    (journal : Journaled before.artifacts (snapshots ++ [mapSnap saved.artifacts]))
+    (backing : before.artifacts.flat = saved.artifacts.flat)
+    (inactive : mark.current = none) (empty : mark.blocks = 0#usize) :
+    (∀ key, moduleMapGet after.artifacts key = moduleMapGet saved.artifacts key) ∧
+      after.partial_definitions.val = [] ∧ after.installed_blocks.val = [] := by
+  unfold parse.views.ModuleViews.rollback at call
+  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨restored, registry, call⟩ := bind_eq_ok call
+  iterate 8 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨blocks, truncated, call⟩ := bind_eq_ok call
+  have marked : core.option.Option.is_none mark.current = true := by rw [inactive]; rfl
+  simp only [marked, ↓reduceIte, Aeneas.Std.bind_assoc, bind_ok] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨mask, cleared, call⟩ := bind_eq_ok call
+  obtain ⟨views, selected, call⟩ := bind_eq_ok call
+  obtain ⟨viewRegistry, _, current, viewMask, viewBlocks⟩ := clear_view_frame selected
+  change views.current = mark.current at current
+  simp only [current, inactive, core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte] at call
+  have returned : after = views := (Result.ok_injective call).symm
+  subst after
+  obtain ⟨_, overlay, flat⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal registry
+  refine ⟨fun key => ?_, ?_, ?_⟩
+  · change views.artifacts = restored at viewRegistry
+    rw [viewRegistry]
+    exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl)
+      lawfulEq_u32 (congrArg Prod.fst overlay) (flat.trans backing) key
+  · change views.partial_definitions = mask at viewMask
+    rw [viewMask]
+    unfold alloc.vec.Vec.clear at cleared
+    cases Result.ok_injective cleared
+    rfl
+  · change views.installed_blocks = blocks at viewBlocks
+    rw [viewBlocks]
+    unfold alloc.vec.Vec.truncate at truncated
+    cases Result.ok_injective truncated
+    simp [empty, alloc.vec.Vec.from]
+    rfl
+
 private theorem artifact_commit_success {before after : parse.Input}
     {cp : parse.transaction.Checkpoint}
     (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after)) :
@@ -227,6 +271,33 @@ private theorem checkpoint_rows
   exact ⟨rfl, rfl, word_map_get_undo (map_begin_undo moduleAt),
     word_map_get_undo (map_begin_undo artifactAt)⟩
 
+/-- The checkpoint records the registry after the actual flush and the
+writing-vector extent at which rollback must resume. -/
+theorem checkpoint_artifact_views {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    {snapshots : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (journal : Journaled before.views.artifacts snapshots) :
+    Journaled after.views.artifacts (snapshots ++ [mapSnap before.views.artifacts]) ∧
+      after.views.artifacts.flat = before.views.artifacts.flat ∧ cp.views.current = before.views.current ∧
+      cp.views.blocks.val = before.views.installed_blocks.val.length := by
+  obtain ⟨flushed, flush, _, _, _, beginViews, _⟩ := input_checkpoint_frame call
+  obtain ⟨_, viewAt, _⟩ := flush_rows_views mapErrOk flush
+  unfold parse.views.ModuleViews.begin at beginViews
+  iterate 2 obtain ⟨_, _, beginViews⟩ := bind_eq_ok beginViews
+  obtain ⟨registry, began, beginViews⟩ := bind_eq_ok beginViews
+  iterate 5 obtain ⟨_, _, beginViews⟩ := bind_eq_ok beginViews
+  obtain ⟨markAt, viewsAt⟩ := Prod.mk.inj (Result.ok_injective beginViews)
+  have journalAt := journaled_begin _ _ _ (viewAt.symm ▸ journal) began
+  rw [← viewsAt, ← markAt]
+  refine ⟨?_, ?_, congrArg parse.views.ModuleViews.current viewAt, ?_⟩
+  · rw [← viewAt]
+    exact journalAt.1
+  · exact journalAt.2.2.trans (congrArg (fun views : parse.views.ModuleViews => views.artifacts.flat) viewAt)
+  · rw [← viewAt]
+    rfl
+
 /-- The opened receiver preserves the predecessor registry's lookups and
 registers its closure from the direct parents at the actual entry bind. -/
 theorem ReaderBinds.opened_rows_registry {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -254,7 +325,7 @@ theorem ReaderBinds.opened_rows_registry {H : Type} {inst : parse.artifact.Secti
     checkpoint_rows arc mapErrOk publicationRows opened.moduleMark
   have empty : opened.marked.views.partial_definitions.val = [] := by
     rw [moduleMask, publicationMask, unmasked]
-  obtain ⟨effective, rows, mask, active, registry, registered, owner, registration, modules, closures⟩ :=
+  obtain ⟨effective, rows, mask, active, registry, _, registered, owner, registration, modules, closures⟩ :=
     enter_module_mask_frame arc moduleRows empty opened.enter
   refine ⟨?_, ⟨opened.marked.views, registered, owner, registration, moduleClosure.trans publicationClosure,
     fun key => (moduleModules key).trans (publicationModules key), modules, closures⟩, effective, rows, mask, active⟩

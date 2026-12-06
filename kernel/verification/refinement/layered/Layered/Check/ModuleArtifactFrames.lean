@@ -106,6 +106,59 @@ theorem name_native_module_ready {before after : parse.Input} {module : U32} {te
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     exact ⟨ready.registry, ready.quotients, ready.savedDefinitions, ready.groups⟩
 
+/-- Opening a module keeps the registry and can only replace selected
+partial definitions with unsafe axiom rows in the effective table. -/
+theorem enter_module_artifacts_ready (arc : ArcGetMutLaw)
+    {before after : parse.Input} {module : U32} {text : Str}
+    {imports : Slice U32} {axioms : Slice (U32 × U32)} {prior : U32 → Option env.Decl}
+    (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after))
+    (table : EnvRows before.env prior) (ready : ArtifactsReady before)
+    (unmasked : before.views.partial_definitions.val = []) (noPending : before.views.installed_blocks.val = [])
+    (partialDef : ∀ row, prior row.name = some row → row.partial = true →
+      ∃ value hints, row.kind = .Definition value hints) :
+    ArtifactsReady after := by
+  obtain ⟨effective, visible, mask, _, registry, pending, _⟩ := enter_module_mask_frame arc table unmasked call
+  refine ⟨?_, ?_, ?_, by simp [PendingBlockGroups, pending, noPending]⟩
+  · intro index entry found
+    rw [registry] at found
+    exact ready.registry index entry found
+  · intro key row tag spelling found kind textAt
+    have read := (env_get_rows visible key row).mp found
+    have outside : ∀ saved ∈ after.views.partial_definitions.val, saved.name ≠ key := by
+      intro saved member same
+      obtain ⟨_, _, masked, effectiveAt, _, maskKind⟩ := mask.1 saved member
+      rw [same, read] at effectiveAt
+      have eq := Option.some.inj effectiveAt
+      rw [← eq, kind] at maskKind
+      cases maskKind
+    have original := (mask.2 key outside).symm.trans read
+    exact ready.quotients key row tag spelling ((env_get_rows table key row).mpr original) kind textAt
+  · intro row member
+    obtain ⟨saved, flag, _⟩ := mask.1 row member
+    exact partialDef row saved flag
+
+/-- Restore artifact readiness from the same checkpoint that supplied the
+environment and registry journals. -/
+theorem artifact_ready_restored {input after saved : parse.Input} {mark : parse.views.ViewsMark}
+    {snapshots : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
+    (call : parse.views.ModuleViews.rollback input.views after.t after.env mark = Result.ok after.views)
+    (journal : Journaled input.views.artifacts (snapshots ++ [mapSnap saved.views.artifacts]))
+    (backing : input.views.artifacts.flat = saved.views.artifacts.flat)
+    (inactive : mark.current = none) (empty : mark.blocks = 0#usize)
+    {rows : U32 → Option env.Decl} (table : EnvRows saved.env rows)
+    (restored : EnvAgrees after.env saved.env) (drained : after.env.checking_cache = none)
+    (ready : ArtifactsReady saved) :
+    ArtifactsReady after := by
+  obtain ⟨registry, mask, pending⟩ := rollback_artifact_views call journal backing inactive empty
+  have afterTable := table.agree restored (.inl drained)
+  refine ⟨?_, ?_, by simp [mask], by simp [PendingBlockGroups, pending]⟩
+  · intro index entry found
+    rw [registry index] at found
+    exact ready.registry index entry found
+  · intro key row tag spelling found kind textAt
+    have read := (env_get_rows table key row).mpr ((env_get_rows afterTable key row).mp found)
+    exact ready.quotients key row tag spelling read kind textAt
+
 /-- Both quotient producers use the same exact closed list of kind texts. -/
 theorem primitive_name_kind_text {kind spelling : Str}
     (call : quotient.primitive_name kind = Result.ok (.Ok spelling)) :

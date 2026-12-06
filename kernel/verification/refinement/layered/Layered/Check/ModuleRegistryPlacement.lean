@@ -1,4 +1,5 @@
 import Layered.Check.ModuleReceiverPlacement
+import Layered.Check.InputBuilders
 
 /-! # Recovering qualified placement from registry ownership -/
 
@@ -296,6 +297,140 @@ structure RegistryHistoryAt (before : parse.Input) (event : Nat) where
     moduleMapGet before.views.artifacts i = .ok (some entry) →
     (alloc.sync.Arc.deref entry).rows.get .Declarations slot = .ok (some key) →
     ∃ o, byKey key = some o ∧ o.eventIdx < event
+
+private theorem default_module_lookup {V : Type} {m : storage.Map U32 V}
+    (made : storage.Map.Insts.CoreDefaultDefault.default U32 V = .ok m) (key : U32) :
+    moduleMapGet m key = .ok none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at made
+  obtain ⟨localMap, localAt, made⟩ := bind_eq_ok made
+  obtain ⟨_, _, made⟩ := bind_eq_ok made
+  cases Result.ok_injective made
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at localAt
+  obtain ⟨_, _, localAt⟩ := bind_eq_ok localAt
+  cases Result.ok_injective localAt
+  unfold moduleMapGet storage.Map.get
+  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32]
+  simp [KernelModel.FiniteMap.empty, core.option.Option.is_none]
+
+abbrev FreshArtifactFacts (input : parse.Input) : Prop :=
+  ArtifactsReady input ∧ RegistryOwnership input ∧ ClosureOrder input.views ∧
+    (∀ event, Nonempty (RegistryHistoryAt input event)) ∧
+    input.views.current = none ∧ input.views.partial_definitions.val = [] ∧ input.views.installed_blocks.val = []
+
+private theorem fresh_artifact_facts {input : parse.Input}
+    (views : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok input.views)
+    (envAt : env.Environment.new = .ok input.env) : FreshArtifactFacts input := by
+  unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at views
+  obtain ⟨modules, modulesAt, views⟩ := bind_eq_ok views
+  iterate 3 obtain ⟨_, _, views⟩ := bind_eq_ok views
+  obtain ⟨closures, closureAt, views⟩ := bind_eq_ok views
+  obtain ⟨_, _, views⟩ := bind_eq_ok views
+  obtain ⟨native, nativeAt, views⟩ := bind_eq_ok views
+  obtain ⟨artifacts, artifactsAt, views⟩ := bind_eq_ok views
+  iterate 2 obtain ⟨_, _, views⟩ := bind_eq_ok views
+  obtain ⟨pending, pendingAt, views⟩ := bind_eq_ok views
+  iterate 2 obtain ⟨_, _, views⟩ := bind_eq_ok views
+  obtain ⟨current, currentAt, views⟩ := bind_eq_ok views
+  obtain ⟨mask, maskAt, views⟩ := bind_eq_ok views
+  obtain ⟨_, _, views⟩ := bind_eq_ok views
+  have viewsAt := (Result.ok_injective views).symm
+  have noArtifacts (i : U32) : moduleMapGet input.views.artifacts i = .ok none := by
+    rw [viewsAt]
+    exact default_module_lookup artifactsAt i
+  have noNative (i : U32) : parse.views.Input.native_module_name input i = .ok none := by
+    rw [native_name_get, viewsAt]
+    change Aeneas.Std.bind (moduleMapGet native i) _ = _
+    rw [default_module_lookup nativeAt i, bind_ok]
+    rfl
+  have noModules (i : U32) : moduleMapGet input.views.modules i = .ok none := by
+    rw [viewsAt]
+    exact default_module_lookup modulesAt i
+  have closureEmpty : closures.len.val = 0 := by
+    unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at closureAt
+    cases Result.ok_injective closureAt
+    rfl
+  have closureOrder : ClosureOrder input.views := by
+    rw [viewsAt]
+    exact ClosureOrder.empty (BaseLenWF.default closureAt) closureEmpty
+  have noMask : input.views.partial_definitions.val = [] := by
+    rw [viewsAt]
+    unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at maskAt
+    cases Result.ok_injective maskAt
+    rfl
+  have noPending : input.views.installed_blocks.val = [] := by
+    rw [viewsAt]
+    unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at pendingAt
+    cases Result.ok_injective pendingAt
+    rfl
+  have inactive : input.views.current = none := by
+    rw [viewsAt]
+    exact (Result.ok_injective currentAt).symm
+  refine ⟨⟨?_, ?_, by simp [noMask], by simp [PendingBlockGroups, noPending]⟩,
+    ⟨?_, ?_, ?_, ?_⟩, closureOrder, ?_, inactive, noMask, noPending⟩
+  · intro i entry selected
+    rw [noArtifacts i] at selected
+    cases Result.ok_injective selected
+  · intro key row tag spelling found _ _
+    have table := (env_new_invariants (t := input.t) envAt).1.table
+    cases (env_get_rows table key row).mp found
+  · intro i text registered
+    rw [noNative i] at registered
+    cases Result.ok_injective registered
+  · intro i entry selected
+    rw [noArtifacts i] at selected
+    cases Result.ok_injective selected
+  · intro i _ _ found _
+    rw [noModules i] at found
+    cases Result.ok_injective found
+  · intro i entry slot key selected fetched
+    rw [noArtifacts i] at selected
+    cases Result.ok_injective selected
+  · intro event
+    refine ⟨⟨fun _ => none, ?_, ?_, ?_⟩⟩
+    · intro k n o read _
+      cases read
+    · intro k o read
+      cases read
+    · intro i entry slot key selected fetched
+      rw [noArtifacts i] at selected
+      cases Result.ok_injective selected
+
+/-- Input construction starts the module history with empty physical
+registries, views and declaration rows. -/
+theorem input_new_artifact_facts
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {input : parse.Input} (call : parse.Input.new threads = .ok input) :
+    FreshArtifactFacts input := by
+  unfold parse.Input.new at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨environment, envAt, call⟩ := bind_eq_ok call
+  iterate 6 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at call
+  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨views, viewAt, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  have returned := (Result.ok_injective call).symm
+  exact fresh_artifact_facts (viewAt.trans (congrArg (fun r : parse.Input => Result.ok r.views) returned).symm)
+    (envAt.trans (congrArg (fun r : parse.Input => Result.ok r.env) returned).symm)
+
+/-- Root construction changes the root flag after the same empty
+initialization. -/
+theorem input_new_root_artifact_facts
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {input : parse.Input} (call : parse.Input.new_root threads = .ok input) :
+    FreshArtifactFacts input := by
+  unfold parse.Input.new_root at call
+  obtain ⟨before, created, call⟩ := bind_eq_ok call
+  unfold parse.Input.into_root at call
+  cases Result.ok_injective call
+  obtain ⟨ready, registry, ordered, history, inactive, mask, pending⟩ := input_new_artifact_facts created
+  refine ⟨⟨ready.registry, ready.quotients, ready.savedDefinitions, ready.groups⟩,
+    ⟨?_, ?_, registry.ordinalInj, registry.owner⟩, ordered, ?_, inactive, mask, pending⟩
+  · exact registry.nativeInverse
+  · exact registry.nameAt
+  · intro event
+    obtain ⟨h⟩ := history event
+    exact ⟨⟨h.byKey, h.injective, h.earlier, h.placed⟩⟩
 
 /-- The returned registry extends retained occurrences with the directory
 keys at this event. Previously installed sections retain their occurrences. -/

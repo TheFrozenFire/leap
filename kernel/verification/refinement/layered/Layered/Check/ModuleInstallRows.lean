@@ -400,8 +400,8 @@ private theorem replace_saved_row (arc : ArcGetMutLaw)
 /-- Masked keys retain their original rows in the restore vector and their
 effective rows cannot be selected as partial definitions again. -/
 def PartialMaskFrame (prior effective : U32 → Option env.Decl) (saved : List env.Decl) : Prop :=
-  (∀ row ∈ saved, prior row.name = some row ∧
-    ∃ masked, effective row.name = some masked ∧ masked.partial = false) ∧
+  (∀ row ∈ saved, prior row.name = some row ∧ row.partial = true ∧
+    ∃ masked, effective row.name = some masked ∧ masked.partial = false ∧ masked.kind = .Axiom) ∧
   (∀ key, (∀ row ∈ saved, row.name ≠ key) → effective key = prior key)
 
 theorem PartialMaskFrame.absent {prior effective : U32 → Option env.Decl} {saved : List env.Decl}
@@ -409,7 +409,7 @@ theorem PartialMaskFrame.absent {prior effective : U32 → Option env.Decl} {sav
     prior key = none := by
   suffices unmasked : ∀ row ∈ saved, row.name ≠ key by rw [← frame.2 key unmasked]; exact missing
   intro row found same
-  obtain ⟨_, masked, maskAt, _⟩ := frame.1 row found
+  obtain ⟨_, _, masked, maskAt, _⟩ := frame.1 row found
   rw [same, missing] at maskAt
   cases maskAt
 
@@ -417,29 +417,30 @@ private theorem PartialMaskFrame.push {prior effective : U32 → Option env.Decl
     {saved : List env.Decl} {row masked : env.Decl}
     (frame : PartialMaskFrame prior effective saved)
     (selected : effective row.name = some row) (partialAt : row.partial = true)
-    (same : masked.name = row.name) (closed : masked.partial = false) :
+    (same : masked.name = row.name) (closed : masked.partial = false) (kind : masked.kind = .Axiom) :
     PartialMaskFrame prior (Function.update effective masked.name (some masked)) (saved ++ [row]) := by
   have fresh : ∀ old ∈ saved, old.name ≠ row.name := by
     intro old found duplicate
-    obtain ⟨_, priorMask, atOld, oldPartial⟩ := frame.1 old found
+    obtain ⟨_, _, priorMask, atOld, oldPartial, _⟩ := frame.1 old found
     rw [duplicate, selected] at atOld
     rw [← Option.some.inj atOld, partialAt] at oldPartial
     contradiction
   refine ⟨?_, ?_⟩
   · intro old found
     rcases List.mem_append.mp found with before | last
-    · obtain ⟨original, existing, current, flag⟩ := frame.1 old before
-      exact ⟨original, existing, by rwa [same, Function.update_of_ne (fresh old before)], flag⟩
+    · obtain ⟨original, oldPartial, existing, current, flag, maskKind⟩ := frame.1 old before
+      exact ⟨original, oldPartial, existing, by rwa [same, Function.update_of_ne (fresh old before)], flag, maskKind⟩
     · simp only [List.mem_singleton] at last
       subst old
-      exact ⟨(frame.2 row.name fresh).symm.trans selected, masked, by simp only [same, Function.update_self], closed⟩
+      exact ⟨(frame.2 row.name fresh).symm.trans selected, partialAt,
+        masked, by simp only [same, Function.update_self], closed, kind⟩
   · intro key outside
     have notNew := outside row (List.mem_append_right saved (by simp))
     rw [same, Function.update_of_ne (Ne.symm notNew)]
     exact frame.2 key (fun old found => outside old (List.mem_append_left [row] found))
 
 private abbrev dependencyViews (views : parse.views.ModuleViews) :=
-  (views.modules, views.closures, views.artifacts)
+  (views.modules, views.closures, views.artifacts, views.installed_blocks)
 
 private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
     (prior : U32 → Option env.Decl) {current : U32} {message : Str} :
@@ -521,7 +522,7 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
                   «partial» := false
                   identity := none }
                 have selectedAt : effective row.name = some row := by simpa only [atName] using atKey
-                have extended := frame.push (masked := masked) selectedAt partialAt atName.symm rfl
+                have extended := frame.push (masked := masked) selectedAt partialAt atName.symm rfl rfl
                 exact ih remaining { views with partial_definitions := saved } next _ _ _ call
                   (replace_saved_row arc rows replaced).1
                   (by simpa only [Leap.Refinement.Models.vec_push_val pushed, alloc.sync.Arc.new, masked] using extended)
@@ -568,7 +569,8 @@ private theorem add_module_loop_views {imports : Slice U32} {views : parse.views
 private theorem add_module_keeps_mask_registry {before after : parse.views.ModuleViews}
     {module owner : U32} {text : Str} {imports : Slice U32}
     (call : before.add_module module text imports = ok (.Ok owner, after)) :
-    after.partial_definitions = before.partial_definitions ∧ after.artifacts = before.artifacts := by
+    after.partial_definitions = before.partial_definitions ∧ after.artifacts = before.artifacts ∧
+      after.installed_blocks = before.installed_blocks := by
   unfold parse.views.ModuleViews.add_module at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   split at call
@@ -600,7 +602,8 @@ private theorem add_module_keeps_mask_registry {before after : parse.views.Modul
           dsimp only at call
           iterate 9 obtain ⟨_, _, call⟩ := bind_eq_ok call
           cases Result.ok_injective call
-          exact ⟨congrArg (·.partial_definitions) kept, congrArg (·.artifacts) kept⟩
+          exact ⟨congrArg (·.partial_definitions) kept, congrArg (·.artifacts) kept,
+            congrArg (·.installed_blocks) kept⟩
 
 private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment} :
@@ -660,6 +663,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
     ∃ effective, EnvRows after.env effective ∧ PartialMaskFrame prior effective after.views.partial_definitions.val ∧
       after.views.current.isSome = true ∧
       after.views.artifacts = before.views.artifacts ∧
+      after.views.installed_blocks = before.views.installed_blocks ∧
       ∃ (registered : parse.views.ModuleViews) (owner : U32),
         Nonempty (ModuleRegistration before.views registered module text imports owner) ∧
         after.views.modules = registered.modules ∧ after.views.closures = registered.closures := by
@@ -740,11 +744,12 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   congrArg Prod.fst kept
                 have keptCurrent : selectedViews.current = maskedViews.current :=
                   congrArg (fun fields => fields.2.1) kept
-                obtain ⟨unmasked, entryRegistry⟩ := add_module_keeps_mask_registry addedAt
+                obtain ⟨unmasked, entryRegistry, entryBlocks⟩ := add_module_keeps_mask_registry addedAt
                 obtain ⟨effective, effectiveRows, frame, current, maskedRegistry⟩ :=
                   select_partial_axioms_frame arc rows (unmasked.symm ▸ empty) maskAt
                 have registry := selectedRegistry.trans maskedRegistry
-                have artifacts := (congrArg (fun fields => fields.2.2) registry).trans entryRegistry
+                have artifacts := (congrArg (fun fields => fields.2.2.1) registry).trans entryRegistry
+                have blocks := (congrArg (fun fields => fields.2.2.2) registry).trans entryBlocks
                 have modules := congrArg Prod.fst registry
                 have closures := congrArg (fun fields => fields.2.1) registry
                 have registration := add_module_registration addedAt
@@ -756,14 +761,14 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   cases Result.ok_injective call
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
-                    by rw [keptCurrent, current]; rfl, artifacts, views, owner, registration, modules, closures⟩
+                    by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures⟩
                 · unfold parse.Input.clear_dependencies at call
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
                   cases Result.ok_injective call
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
-                    by rw [keptCurrent, current]; rfl, artifacts, views, owner, registration, modules, closures⟩
+                    by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures⟩
 
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}
