@@ -3,6 +3,8 @@ import Layered.Check.NativeVerdicts
 import Layered.Check.GenerateStages
 import Layered.Check.Transaction
 import Layered.Check.ValidateAllDeps
+import Layered.Check.QuoteInv
+import Layered.Check.HolderTransport
 
 /-! # The verdict-map writeback between two worker attempts -/
 
@@ -63,6 +65,27 @@ theorem DeclsClosed.grow {t t' ev ctx rows} (closed : DeclsClosed t ev) (env : E
     obtain ⟨_, denotes, _⟩ := env.closed_root row member
     obtain ⟨path, _, old⟩ := below.back growth denotes
     exact closed.str m d row root member e x path (old.trans ((growth _ _ old).symm.trans cell))
+
+/-- The state handed to authorization after diagnostic readback carries the actual
+verdicts and the value invariant of the same ghost that witnesses empty locals. -/
+theorem worker_readback_store {rows G Δ G'} {en out : nbe.Engine}
+    (outer : OuterOK rows en) (post : QuotePost rows G Δ en out G') (empty : out.locals.val = [])
+    (closed : DeclsClosed en.t en.env) (holder : HolderOK en.t en.env en.s.verdict_known en.s.native) :
+    DeclsClosed out.t out.env ∧ HolderOK out.t out.env out.s.verdict_known out.s.native ∧
+    StoreInv (engineWorld out) G' out.s out.env ∧ ∀ lid, G'.locals out.s.context.val lid = none := by
+  refine ⟨?_, ?_, post.inv.toStoreInv, ?_⟩
+  · rw [post.env]
+    exact closed.grow outer.env post.xN
+  · rw [post.env, post.verdictKnown, post.native]
+    exact holder.grow post.xN post.xL (.refl _) (.refl _) (fun _ d hd => ⟨d, hd, RowKept.refl d⟩)
+  · intro lid
+    rw [post.inv.frame.context]
+    cases h : G'.locals Δ.context lid with
+    | none => rfl
+    | some l =>
+      obtain ⟨_, lookup, _⟩ := post.inv.extra.openLocals _ _ h
+      rw [empty] at lookup
+      cases lookup
 
 /-- Authorization resumes the worker at the same readable cells. The map returned by
 the verifier is installed on the actual saved store, preserving the ghost for its locals. -/
