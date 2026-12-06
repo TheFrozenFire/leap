@@ -272,4 +272,94 @@ theorem nodes_loop_count (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input}
       simp only at h
       exact absurd (Result.ok_injective h) (by simp)
 
+/-- The hint-table loop writes, after the buffered words, one offset per key and then the final
+offset, which it returns. -/
+theorem hint_table_loop_count (hs : SinkFollows wi si abs) {wi1 : Kernel.core.io.write.Write W}
+    {si1 : Kernel.core.io.seek.Seek W} :
+    ∀ (back : Kernel.snapshot.encode.write_hints_fresh.closure_3 W → Usize) (out : Kernel.flat.writer.Writer W)
+      (bl : Kernel.snapshot.encode.write_hints_fresh.closure_3 W) (buf : alloc.vec.Vec U32) (offset : U32)
+      (iter : core.ops.range.Range U32) (val : U32) out' x (done : List (List U8)) (cur : List U8),
+      WriterAt abs out done cur →
+      Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop wi si wi1 si1 back out bl buf
+        offset iter = Result.ok (.Ok val, out', x) →
+      ∃ done' cur' ws, WriterAt abs out' done' cur' ∧
+        (∀ j, j ≠ Kernel.flat.HINT_TABLE.val - 1 → secView done' cur' j = secView done cur j) ∧
+        secView done' cur' (Kernel.flat.HINT_TABLE.val - 1) =
+          secView done cur (Kernel.flat.HINT_TABLE.val - 1) ++ leBytes32 (buf.val ++ ws ++ [val]) ∧
+        ws.length = iter.end.val - iter.start.val := by
+  partial_induct Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop
+  intro f ih back out bl buf offset iter val out' x done cur hx h
+  simp only at h
+  obtain ⟨⟨o, iter1⟩, hnx, h⟩ := bind_eq_ok h
+  obtain ⟨hlt, hge⟩ := Leap.Refinement.Models.range_next_u32_spec hnx
+  simp only [uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    have hle : iter.end.val ≤ iter.start.val := by
+      by_contra hc; exact absurd (hlt (by omega)).1 (by simp)
+    obtain ⟨buf1, hb1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, out1⟩, hw, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    cases r with
+    | Ok u =>
+      simp only at h
+      have hh := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+      obtain ⟨rfl, rfl, -⟩ := hh
+      cases u
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+      refine ⟨d1, c1, [], hx1, fun j hj => by rw [hv1 j, ite_eq_right hj], ?_, by simp; omega⟩
+      rw [hv1, ite_eq_left rfl]
+      simp [alloc.vec.Vec.deref, Slice.from_val, Leap.Refinement.Models.vec_push_val hb1]
+    | Err e =>
+      simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
+  | some nk =>
+    have hlt' : iter.start.val < iter.end.val := by
+      by_contra hc; exact absurd (hge (by omega)).1 (by simp)
+    obtain ⟨-, hst, hen⟩ := hlt hlt'
+    obtain ⟨buf1, hb1, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have h1 : (∃ out1 buf2 d1 c1, s1 = Sum.inl (out1, buf2, iter1) ∧ WriterAt abs out1 d1 c1 ∧
+        (∀ j, j ≠ Kernel.flat.HINT_TABLE.val - 1 → secView d1 c1 j = secView done cur j) ∧
+        secView d1 c1 (Kernel.flat.HINT_TABLE.val - 1) ++ leBytes32 buf2.val =
+          secView done cur (Kernel.flat.HINT_TABLE.val - 1) ++ leBytes32 buf1.val) ∨
+        (∃ e rest, s1 = Sum.inr (.Err e, rest)) := by
+      split at hs1
+      · obtain ⟨⟨r, out1⟩, hw, hs1⟩ := bind_eq_ok hs1
+        simp only [uncurry_apply_pair] at hs1
+        cases r with
+        | Ok u =>
+          simp only at hs1
+          obtain ⟨buf2, hb2, hs1⟩ := bind_eq_ok hs1
+          cases u
+          obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+          simp only [alloc.vec.Vec.clear] at hb2
+          cases Result.ok_injective hb2
+          refine Or.inl ⟨out1, _, d1, c1, (Result.ok_injective hs1).symm, hx1,
+            fun j hj => by rw [hv1 j, ite_eq_right hj], ?_⟩
+          rw [hv1, ite_eq_left rfl]
+          simp [alloc.vec.Vec.deref, Slice.from_val, leBytes32]
+        | Err e =>
+          simp only at hs1
+          exact Or.inr ⟨_, _, (Result.ok_injective hs1).symm⟩
+      · exact Or.inl ⟨out, _, done, cur, (Result.ok_injective hs1).symm, hx, fun _ _ => rfl, rfl⟩
+    rcases h1 with ⟨out1, buf2, d1, c1, rfl, hx1, ho1, hv1⟩ | ⟨e, rest, rfl⟩
+    · simp only [uncurry_apply_pair] at h
+      obtain ⟨⟨_, _, _⟩, -, h⟩ := bind_eq_ok h
+      simp only [uncurry_apply_pair] at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨offset1, -, h⟩ := bind_eq_ok h
+      obtain ⟨d2, c2, ws, hx2, ho2, hv2, hl2⟩ := ih _ _ _ _ _ _ _ _ _ _ _ hx1 h
+      refine ⟨d2, c2, offset :: ws, hx2, fun j hj => by rw [ho2 j hj, ho1 j hj], ?_, ?_⟩
+      · have key := hv1
+        rw [Leap.Refinement.Models.vec_push_val hb1] at key
+        rw [hv2]
+        calc _ = (secView d1 c1 (Kernel.flat.HINT_TABLE.val - 1) ++ leBytes32 buf2.val) ++ leBytes32 (ws ++ [val]) := by
+              simp [leBytes32_append, List.append_assoc]
+          _ = _ := by rw [key]; simp [leBytes32]
+      · rw [List.length_cons, hl2, hst, hen]; omega
+    · simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
+
 end Leap.Image
