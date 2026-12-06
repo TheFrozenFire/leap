@@ -468,7 +468,7 @@ For the trusted export format `decode` is the grammar of `kernel/verification/re
 
 A safe inductive group may omit recursors; the kernel then removes the generated ones, so the catalogue holds the inductive type without them. This is a property of the format.
 
-The trusted reader runs only from `snapshot::create`, on a fresh `Input::new` with no module view (`snapshot.rs:84`, at kernel pin `f7b82d7bdb`); its in-module branches (`trusted_inductive_record`, the quotient registration, `trusted_mutual_member`, the clique) are not covered by the premise. The proof owes `views.current = none` at that call, from `Input::new`.
+The trusted reader runs only from `snapshot::create`, on a fresh `Input::new` with no module view (`snapshot.rs:84`, at kernel pin `f7b82d7bdb`); its in-module branches (`trusted_inductive_record`, the quotient registration, `trusted_mutual_member`, the clique) are not covered by the premise. That `views.current = none` at that call, from `Input::new`, is a lemma of the image refinement.
 
 The trust assumption is the installed rows of axioms, definitions, theorems, opaques and unsafe inductive groups, and which recursors a safe group keeps with their names and universe parameters; safe inductive groups and quotients are checked in trusted mode too.
 
