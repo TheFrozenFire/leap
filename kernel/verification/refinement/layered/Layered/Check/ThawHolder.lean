@@ -241,12 +241,10 @@ it over tables that extend the recorded terms' and the context's environment's, 
 record gives grows to the thawed input.
 
 Its premises:
-- host assumptions: the `Arc::get_mut` contract at `storage.Base` (`arc`), and the two page rules of
-  the declaration map's cache family (`dret`, `dreads`);
-- image invariants owed from the selected source: the declaration map's shape over its family with
-  room for a page beyond its records (`hshape`, `hn`);
+- host assumption: the `Arc::get_mut` contract at `storage.Base` (`arc`);
 - session facts at the view context the freeze takes (`hctx`), among them the in-memory term, level,
-  name and name-key arenas whose layouts the transport reads. -/
+  name and name-key arenas whose layouts the transport reads, and a declaration map without a flat
+  part. -/
 theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {budget : Usize}
     {fr : alloc.sync.Arc snapshot.thaw.Frozen}
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner} {inp : parse.Input}
@@ -256,18 +254,14 @@ theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {
         KnownResolutions input1.env c c.known ∧ DeclsClosed input1.t input1.env ∧
         HolderOK input1.t input1.env input1.base_verdicts.1 input1.base_verdicts.2 ∧
         (∀ s ∈ input1.stores.val, HolderOK input1.t input1.env s.verdict_known s.native) ∧
-        InMemoryArenaWF input1.env.name_keys)
-    {img : alloc.sync.Arc flat.Image} {n : Usize}
-    (dret : Leap.Image.PagesFamilyReturn Leap.Image.DeclInst img n)
-    (dreads : Leap.Image.PagesFamilyHostReads Leap.Image.DeclInst img n) (hn : n.val + 64 ≤ Usize.max)
-    (hshape : Leap.Image.DeclsShape img n input.env.decls)
+        InMemoryArenaWF input1.env.name_keys ∧ input1.env.decls.flat = none)
     (hf : snapshot.thaw.freeze_within input budget = Result.ok (.Ok fr))
     (ht : snapshot.thaw.thaw fr threads = Result.ok inp) :
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 := by
   obtain ⟨c, input1, known, verdicts, ops, t, verdicts1, fr0, hfr, hc, hk, hp, hrec, ⟨a, hno⟩, ⟨a2, hlv⟩,
     ⟨an, hnm⟩, ⟨ak, hky⟩, hver⟩ := freeze_within_parts hf
   have henv := Leap.Image.context_env hc
-  obtain ⟨rows, hs, hl, hi, he, hkn, hr, hcl, hbase, hpool, hkw⟩ := hctx c input1 hc
+  obtain ⟨rows, hs, hl, hi, he, hkn, hr, hcl, hbase, hpool, hkw, hdf⟩ := hctx c input1 hc
   cases known_of_impl hk
   have hv := pooled_verdicts_ok hr.headsAt hbase hpool hp
   obtain ⟨hs', hl', -, -, -, -, hv'⟩ :=
@@ -296,13 +290,19 @@ theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {
   have enames := ((kN.share hbN).from_base haN).2
   have ekeys := ((kK.share hbK).from_base haK).2
   -- the thawed declarations are looked up as the context environment's
-  obtain ⟨hfd, hshape'⟩ := Leap.Image.frozen_at_return dret dreads hn hshape hf
-  obtain ⟨htd, -⟩ := Leap.Image.thaw_at_return ht hshape'
+  have hfd : fr.decls = input1.env.decls := by
+    rw [henv]
+    rcases Leap.Image.freeze_decls hf with h | h
+    · exact h
+    · unfold Leap.Image.renewDecls storage.Map.renew_pages at h
+      rw [← henv, hdf] at h
+      rw [henv] at h
+      exact (Result.ok_injective h).symm
   have hrows : RowsKept input1.env inp.env := by
     intro m d hd
     refine ⟨d, ?_, RowKept.refl d⟩
-    rw [henv] at hd
-    exact Leap.Image.observe_present.mp ((htd m).trans ((hfd m).trans (Leap.Image.observe_present.mpr hd)))
+    rw [Leap.Image.thaw_decls ht, hfd]
+    exact hd
   have hverd : inp.base_verdicts = (c.known, verdicts1) := by
     rw [hbv, ← hver]
     rcases hfr with rfl | hren
