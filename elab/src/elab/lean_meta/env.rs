@@ -1483,6 +1483,7 @@ impl BranchExtensionStates {
         }
         let local_decls = rt.local_decls();
         let refused = local_decls.refused().iter().map(|&(id, _)| id).collect();
+        let roots: Vec<_> = roots.iter().map(|&o| super::boundary::lent(o)).collect();
         let graph = super::proof_graph::BranchLeanGraph::capture(rt, &roots, &refused)?;
         Ok(Self { local_decls, graph, base, current: current_states, checked: checked_states,
             checked_is_current, checked_constants,
@@ -2039,7 +2040,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
                 let entry = if !has_data && source == EntrySource::Declarations { module_ir_entries(rt, &t, name) } else { build.get(&t).copied() };
                 if let Some(field) = entry && field != empty && !is_scalar(field) {
                     if !unsafe { is_persistent(field) } { owned.push(field); }
-                    immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field);
+                    immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field as usize);
                 }
                 entry
             }
@@ -5846,6 +5847,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
 /// module's imports. Another one's constants are not in the module's environment: a binding of it would stand for the
 /// module's own constant of the same name, which then has no epoch of its own.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)], loads: impl Fn(Name) -> bool) {
+    // Conversions start empty in each module: Lean terms an earlier module of the process converted would otherwise
+    // reach the module's commands without the store work their first conversion counts (ideas/heartbeats.md, rule 6).
+    rt.host.hs.release_conversions();
     rt.host.exts.epochs.begin_module();
     // The overlays retain the previous module's environment and its callers'.
     rt.host.overlays = Default::default();

@@ -2,6 +2,8 @@
 //! operations of Lean's `MetaM` (`whnf`, `inferType`, `isDefEq`, instance
 //! synthesis) on the store's terms.
 pub mod aux;
+mod ex;
+pub use ex::{catch, none_on_error, raise_pending, swap_pending, take_deferred, take_pending, take_swallowed, has_pending, Pending, Caught, Disarmed, Ex, Handled, Runtime, RuntimeLimit, RuntimeParts, R};
 pub mod binding;
 pub(crate) mod branch;
 pub mod realize;
@@ -94,26 +96,6 @@ struct ErrBody {
     kept_on_partial_syntax: bool,
     /// Whether the message has the macro stack it was thrown under (`addMacroStack`, under `pp.macroStack`).
     macro_stack: bool,
-    /// The limit of a runtime exception the engine raises, as Lean's `throwMaxRecDepthAt` and `throwMaxHeartbeat` do.
-    runtime: Option<RuntimeLimit>,
-}
-
-/// A limit whose exception Lean's runtime raises (`Exception.isRuntime`): its message is tagged with the limit's name,
-/// so that only `tryCatchRuntimeEx` catches it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RuntimeLimit {
-    RecDepth,
-    Heartbeats,
-}
-
-impl RuntimeLimit {
-    /// The tag of the exception's message.
-    pub fn tag(self) -> &'static str {
-        match self {
-            RuntimeLimit::RecDepth => "runtime.maxRecDepth",
-            RuntimeLimit::Heartbeats => "runtime.maxHeartbeats",
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -457,7 +439,7 @@ impl ErrMsg {
     /// The exception Lean code threw at `reference` with message `data`, whose text is `text` when the boundary
     /// formatted it (a runtime error's, which native code tells by its text), else formatted when first read.
     pub(crate) fn thrown(reference: crate::syntax::Syntax, data: crate::elab::lean_meta::StructuredMessage, text: Option<String>) -> Self {
-        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false, runtime: None };
+        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false};
         ErrMsg(Box::new(body))
     }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
@@ -474,16 +456,7 @@ impl ErrMsg {
     }
     /// The message `text` whose structure is the context-free throw `msg`, made when observed.
     pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false, runtime: None }))
-    }
-    /// The runtime exception of `limit` with message `text`.
-    pub(crate) fn runtime(limit: RuntimeLimit, text: String) -> Self {
-        let mut msg = ErrMsg::from(text);
-        msg.0.runtime = Some(limit);
-        msg
-    }
-    pub(crate) fn runtime_limit(&self) -> Option<RuntimeLimit> {
-        self.0.runtime
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false}))
     }
     pub(crate) fn deferred(&self) -> Option<&Msg> {
         self.0.deferred.as_ref()
@@ -518,7 +491,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false, runtime: None }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false}))
     }
 }
 
@@ -537,67 +510,12 @@ impl std::fmt::Debug for ErrMsg {
     }
 }
 
-impl Ex {
-    /// `Ex::Error` of a message's text, for `map_err`.
-    pub fn error(text: impl Into<ErrMsg>) -> Ex {
-        Ex::Error(text.into())
-    }
-
-    /// A failure of the Lean runtime as an error, for `map_err`.
-    pub fn trap(lean_rt::interp::Trap(text): lean_rt::interp::Trap) -> Ex {
-        Ex::error(text)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum Ex {
-    Error(ErrMsg),
-    /// Elaboration must wait for more information (Lean's `postpone`).
-    Postpone,
-    /// Unification is stuck on an unassigned metavariable (`isDefEqStuck`).
-    Stuck,
-    /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
-    AutoBound(crate::name::Name),
-    /// The command stopped after logging its errors (Lean's `throwAbortCommand`), which fail it at its end.
-    Abort,
-    /// A term's elaboration stopped after logging its errors (Lean's `throwAbortTerm`): `sorry` under `errToSorry`.
-    AbortTerm,
-    /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
-    AbortTactic,
-    /// No native elaborator of a term's kind applies (Lean's `throwUnsupportedSyntax` from its builtin
-    /// elaborators): the term goes on to its macros and Lean's elaborators, outside `errToSorry`.
-    UnsupportedSyntax,
-    Internal(crate::elab::lean_meta::InternalException),
-}
-
-pub type R<T> = Result<T, Ex>;
-
-impl Ex {
-    /// Lean's `Exception.isRuntime`: a heartbeat or recursion-depth error (the native stack guard's too), which
-    /// `try … catch` lets through.
-    pub fn is_runtime(&self) -> bool {
-        match self {
-            // A Lean exception's text is formatted at the boundary when it is a runtime error.
-            Ex::Error(m) => m.formatted().is_some_and(|m| m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth")) || crate::stack::exceeded(),
-            _ => false,
-        }
-    }
-}
-
-/// Lean's `try x catch _ => return none`: an error is none, and a runtime error goes through.
-pub fn none_on_error<T>(r: R<Option<T>>) -> R<Option<T>> {
-    match r {
-        Err(e) if !e.is_runtime() => Ok(None),
-        r => r,
-    }
-}
-
 /// Lean's `maxRecDepthErrorMessage`.
 pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information";
 
 pub fn err<T>(s: impl Into<String>) -> R<T> {
     let text: String = s.into();
-    Err(Ex::Error(text.into()))
+    Err(Ex::error(text))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2453,10 +2371,19 @@ impl Meta {
         let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
     }
-    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`). Binding
-    /// a local cannot fail here, so a type whose class `isClass?` cannot decide binds no local instance.
+    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`, whose
+    /// `catch _ => none` lets a runtime exception through). Binding a local cannot fail here, so a runtime exception is
+    /// left to the next limit check.
     fn local_instance_class(&mut self, ty: Expr) -> bool {
-        matches!(self.is_class(ty), Ok(Some(_)))
+        match self.is_class(ty) {
+            Ok(class) => class.is_some(),
+            Err(ex) => {
+                if let Err(runtime) = ex.into_caught() {
+                    runtime.defer();
+                }
+                false
+            }
+        }
     }
     /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
     fn lean_local_instance(kind: LocalKind) -> bool {
@@ -3372,7 +3299,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.made_len(), charged: 0, work: 0, nodes: 0 },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.made_nodes(), charged: 0, work: 0, nodes: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,

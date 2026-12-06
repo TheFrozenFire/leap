@@ -222,7 +222,6 @@ pub trait MatchTree {
 }
 
 fn match_edge(trie: &(impl TrieRead + ?Sized), node: u32, key: Key) -> Option<u32> {
-    crate::units::unit(crate::units::Path::Discr);
     if key == Key::Star { trie.star(node) } else { trie.child(node, key) }
 }
 
@@ -845,14 +844,18 @@ impl InstTrie {
         }
     }
 
-    /// The mapped base alone, without the overlay.
-    pub fn base_only(&self) -> Self {
-        Self { base: self.base.clone(), added: Trie::new(), overridden: Default::default() }
-    }
-
-    /// Take `from`'s mapped base under this trie's overlay (an overlay read back from disk has none).
-    pub fn rebase(&mut self, from: &InstTrie) {
-        self.base = from.base.clone();
+    /// Flush `base` merged with `added` into a flat file at `path`, map it as `base`, and clear `added`.
+    pub fn restage(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
+        assert!(self.overridden.is_empty(), "restage_inst inside a lane with local overrides");
+        if self.added.is_empty() {
+            return Ok(0);
+        }
+        let flushed = self.added.node_count();
+        MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path, 0, 0)?;
+        self.base = None;
+        self.added = Trie::new();
+        self.base = Some(MappedFlatTrie::map(path, 0, 0));
+        Ok(flushed)
     }
 
     /// Values at the 1-key path `[key]` (for tests).
@@ -1399,16 +1402,16 @@ impl Meta {
             E::Const(c, _) => {
                 if self.cfg.stuck_ex && self.st.has_mvar(e) {
                     if self.info.red(c) == crate::info::Red::Reducible {
-                        return Err(Ex::Stuck);
+                        return Err(Ex::stuck());
                     }
                     if let Some(mi) = self.info.matchers.get(&c) {
                         let first = (mi.num_params + 1) as usize;
                         let n = mi.num_discrs as usize;
                         if args.iter().skip(first).take(n).any(|&a| self.st.has_mvar(a)) {
-                            return Err(Ex::Stuck);
+                            return Err(Ex::stuck());
                         }
                     } else if matches!(self.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
-                        return Err(Ex::Stuck);
+                        return Err(Ex::stuck());
                     }
                 }
                 Ok((Key::Const(c, args.len() as u32), rev))
@@ -1439,6 +1442,27 @@ impl Meta {
 
     /// Candidates of the instance trie (mapped base + overlay) that may unify with `e`, in Lean's traversal order.
     pub fn dt_get_unify_inst(&mut self, trie: &InstTrie, e: Expr) -> R<Vec<u32>> {
+        let found = self.uncounted_match(|m| m.dt_get_unify_inst_go(trie, e))?;
+        // The candidates are the visible instances.
+        for _ in &found {
+            crate::units::unit(crate::units::Path::Discr);
+        }
+        Ok(found)
+    }
+
+    /// A match in a trie counts one unit, and what it does inside counts nothing: a lane process's tries hold the
+    /// entries of every module it loaded, filtered by visibility only at the leaves, so the probes, the keys computed
+    /// on the way down and their reductions depend on the modules the process ran before (ideas/heartbeats.md,
+    /// rule 6). The callers that filter by visibility count a unit per visible candidate.
+    fn uncounted_match<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let saved = crate::units::by_path();
+        let r = f(self);
+        crate::units::restore(saved);
+        crate::units::unit(crate::units::Path::Discr);
+        r
+    }
+
+    fn dt_get_unify_inst_go(&mut self, trie: &InstTrie, e: Expr) -> R<Vec<u32>> {
         let Some(base) = &trie.base else {
             return self.dt_get_unify(&trie.added, e);
         };
@@ -1698,11 +1722,15 @@ impl Meta {
     /// Lean's `getMatch`: the values of patterns that `e` is an instance of, at reducible
     /// transparency.
     pub fn dt_get_match<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
-        Ok(self.dt_get_match_core(trie, e)?.1)
+        self.uncounted_match(|m| Ok(m.dt_get_match_core(trie, e)?.1))
     }
 
     /// Lean's `getMatchLiberal` visits the star root and then every leaf beneath the matching root.
     pub fn dt_get_match_liberal<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
+        self.uncounted_match(|m| m.dt_get_match_liberal_go(trie, e))
+    }
+
+    fn dt_get_match_liberal_go<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
         self.with_transparency(T::Reducible, |m| {
             let reduced = m.dt_reduce(e, true)?;
             let (_, args) = m.st.app_args(reduced);
@@ -1769,6 +1797,10 @@ impl Meta {
     /// Lean's `getMatchWithExtra`: matches of `e` and of its application prefixes, with the number of
     /// arguments left out.
     pub(crate) fn dt_get_match_with_extra<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
+        self.uncounted_match(|m| m.dt_get_match_with_extra_go(trie, e))
+    }
+
+    fn dt_get_match_with_extra_go<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
         let (k, found) = self.dt_get_match_core(trie, e)?;
         let mut out: Vec<_> = found.into_iter().map(|v| (v, 0)).collect();
         if !matches!(self.st.get(e), E::App(..)) || !trie.may_match_prefix(k) {
@@ -1996,7 +2028,7 @@ mod tests {
     }
 
     #[test]
-    fn inst_trie_overlays_a_mapped_base_and_overrides_preserve_semantics() {
+    fn inst_trie_restage_and_overrides_preserve_semantics() {
         let dir = std::env::temp_dir().join(format!("leap-inst-trie-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let p1 = dir.join("inst-1.bin");
@@ -2009,18 +2041,18 @@ mod tests {
         trie.insert(&[Key::Const(Name(100), 1), Key::Star], 100);
         trie.insert(&[Key::Const(Name(100), 1), Key::Star, Key::Lit(1)], 101);
 
-        trie.save(&p1, 0, 0).unwrap();
-        let mut trie = InstTrie::map(&p1, 0, 0);
+        let flushed1 = trie.restage(&p1).unwrap();
+        assert!(flushed1 > 20);
         assert_eq!(trie.added_node_count(), 1);
         assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5]);
 
-        // An insert into the overlay merges with the base.
+        // Additive insert after restage merges with base.
         trie.insert(&[Key::Const(Name(5), 0)], 500);
         assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5, 500]);
 
-        // Saving base + overlay and mapping it again merges them cleanly.
-        trie.save(&p2, 0, 0).unwrap();
-        let trie = InstTrie::map(&p2, 0, 0);
+        // Second restage merges base + added cleanly.
+        let flushed2 = trie.restage(&p2).unwrap();
+        assert!(flushed2 > 1);
         assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5, 500]);
 
         // Fork a lane copy and edit/replace leaves without affecting the parent.

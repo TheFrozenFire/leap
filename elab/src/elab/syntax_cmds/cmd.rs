@@ -226,6 +226,15 @@ fn elab_syntax_exporting<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<
         node_kind = private_name(h, node_kind);
     }
     let (val, lhs_prec) = to_parser_descr(h, &ps, cat)?;
+    // `elabCommand` on the parser's definition: its own scope and those of the two declaration macros Lean tries; for
+    // a name in a namespace, `expandNamespacedDeclaration`'s expansion too (the sequence, `namespace`,
+    // `end_local_scope`, the declaration with its scope and two macros, `end`).
+    let names = &h.st_ref().names;
+    let written = names.erase_macro_scopes(name);
+    let namespaced = names.display(names.root(written)) != "_root_"
+        && !names.prefix(written).is_anon()
+        && matches!(names.part(written), Part::Str(_));
+    h.take_macro_scopes(if namespaced { 10 } else { 3 });
     let mut decl = decl_name(h, ns, name);
     if matches!(kind, Kind::Local) {
         decl = private_name(h, decl);

@@ -47,6 +47,7 @@ Leap.cbvData as cbv_data
 Leap.mkFrameSpec as mk_frame_spec
 Leap.zetaDeltaFVarIds as zeta_delta_fvars
 Leap.exceptionInfo as exception_info
+Leap.messageHasTag as message_has_tag
 Leap.scopeOps as scope_ops
 Lean.scopedEnvExtensionsRef as scoped_exts_ref
 Leap.parserEntriesCommand as parser_entries_command
@@ -467,3 +468,11 @@ Leap.installModulePackage as install_module_package
 Leap.moduleOptions as module_options
 IO.userError as io_user_error
 Leap.FrameSpec.coreContext as frame_spec_core_context
+Leap.instanceViewChange as instance_view_change
+Leap.instanceScopeChanges as instance_scope_changes
+Leap.envOverlay as env_overlay
+Leap.reducibilityScopeChanges as reducibility_scope_changes
+Leap.localSimpRecords as local_simp_records
+Leap.simpSets as simp_sets
+Leap.unificationHintOverlay as unification_hint_overlay
+Leap.unificationHintScopeViews as unification_hint_scope_views

@@ -654,6 +654,10 @@ pub trait Host: Sized {
     fn task_begin(_: &mut Rt<Self>, _isolated: bool) {}
     /// The task's action has ended.
     fn task_end(_: &mut Rt<Self>) {}
+    /// The `IO` result `r` a primitive returns to Lean code, as the host has it: the host may make it an error the
+    /// primitive's native code left to raise.
+    #[inline(always)]
+    fn est_return<T>(_: &mut Rt<Self>, r: Obj<crate::view::IoResult<T>>) -> R<Obj<crate::view::IoResult<T>>> { Ok(r) }
     /// What Lean code writes to the process's standard output (`fd` 1) or error (2).
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
         crate::prims::io::write_process(rt, fd, b)
@@ -1118,8 +1122,8 @@ impl<H: Host> Rt<H> {
     }
 
     /// Replace the function of generated signature `S` by primitive `f`, before the IR is added.
-    pub fn over_sig<S: crate::typed::Signature>(&mut self, f: crate::typed::SigPrim<H>) {
-        self.over_typed(S::NAME, crate::typed::Typed { imp: crate::typed::sig_imp(f), sig: S::SIG });
+    pub fn over_sig<S: crate::typed::Signature>(&mut self, f: crate::typed::SigFn<H, S>) {
+        self.over_typed(S::NAME, f.typed());
     }
 
     /// Replace the function `name` and each of its specializations by a primitive, before the IR is added. The
@@ -2029,6 +2033,16 @@ impl<H: Host> Rt<H> {
             Entry::ConstShared(v) => { inc(v as O); return Ok(Ok(v)); }
             _ => {}
         }
+        // Stock computes a module's constants when it initializes the module, at import: the computation is the
+        // import's, and no command counts it, whichever first needs the constant in this process (ideas/heartbeats.md,
+        // rules 5 and 6).
+        let beats = crate::obj::heartbeats();
+        let r = self.compute_constant(f);
+        crate::obj::set_heartbeats(beats);
+        r
+    }
+
+    fn compute_constant(&mut self, f: u32) -> R<Result<u64, Obj>> {
         if self.uninitialized.contains_key(&f) {
             return trap(format!("cannot evaluate `[init]` declaration '{}' in the same module", self.fns[f as usize].name.to_string()));
         }
@@ -4574,6 +4588,32 @@ mod tests {
         assert_eq!(result, value);
         dec(result);
         assert_eq!(unsafe { ref_count(value) }, -1);
+    }
+
+    /// A constant's first evaluation is its module's initialization, which no command counts (ideas/heartbeats.md,
+    /// rules 5 and 6): reading it counts nothing, whether or not the process computed it before.
+    #[test]
+    fn computing_a_constant_counts_no_heartbeats() {
+        let mut rt = Rt::new(TestHost);
+        // `fun w => EStateM.Result.ok (C w) w`: two constructors.
+        let initializer = ir(&mut rt, "allocating_initializer", 1, vec![
+            Op::Ctor { x: 1, cidx: 0, size: 1, scalar: 0, a: 0 },
+            Op::Ctor { x: 2, cidx: 0, size: 2, scalar: 0, a: 1 },
+            Op::Ret { y: 2 }], vec![0, 1, 0]);
+        rt.fns[initializer as usize].head.as_mut().unwrap().ret = Ty::Object;
+        let start = heartbeats();
+        let out = rt.call(initializer, &[bx(0) as u64]).unwrap() as O;
+        assert_eq!(heartbeats() - start, 2, "the initializer allocates two constructors");
+        dec(out);
+        let constant = ir(&mut rt, "allocated_constant", 0, vec![Op::Unreachable], vec![]);
+        rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
+        rt.inits.insert(constant, initializer);
+        // The constant's value is persistent: reading it takes no reference to release.
+        for _ in 0..2 {
+            let start = heartbeats();
+            rt.call(constant, &[]).unwrap();
+            assert_eq!(heartbeats(), start);
+        }
     }
 
     /// The `IO.Error` an initializer throws, an `IO Unit` one's or a declaration's, is what `run_init` returns, and the

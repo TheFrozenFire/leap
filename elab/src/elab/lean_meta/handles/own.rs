@@ -263,8 +263,10 @@ impl Objects {
         self.copy_graph::<_, true>(rt, root.raw(), bx(0)).map(|(value, stable)| (unsafe { Obj::from_raw(value) }, stable))
     }
 
-    pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
-        self.copy_immutable(rt, root).map(|(value, _)| value)
+    /// [`Objects::copy_immutable`]'s value, of `root`'s type.
+    pub(crate) fn copy<C: Core, T>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref<'_, T>) -> R<Obj<T>> {
+        // SAFETY: the copy of `root`, of `root`'s type.
+        self.copy_immutable(rt, root.erase()).map(|(value, _)| unsafe { value.cast() })
     }
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
@@ -298,9 +300,8 @@ impl Objects {
     }
 
     fn copy_certified_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<Obj> {
-        let previous = previous.raw();
-        let previous = if self.published.contains(&previous) { previous } else { bx(0) };
-        self.copy_delta(rt, root, unsafe { Ref::from_raw(previous) }).map(|(value, _)| value)
+        let previous = if self.published.contains(&previous.raw()) { previous } else { Ref::scalar(0) };
+        self.copy_delta(rt, root, previous).map(|(value, _)| value)
     }
 
     fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {

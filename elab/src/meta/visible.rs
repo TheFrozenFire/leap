@@ -468,11 +468,13 @@ impl Meta {
         self.kernel_pending.clear();
         let rank = modules.import_rank(m);
         let visible = modules.visible(m);
-        // Instance answers and candidates start empty in each module: a module's count depends on its own source and
-        // imports, not on the modules a lane elaborated before it (ideas/heartbeats.md, rule 6).
+        // Instance answers and candidates and constant instantiations start empty in each module: a module's count
+        // depends on its own source and imports, not on the modules a lane elaborated before it (ideas/heartbeats.md,
+        // rule 6).
         self.import_rank = rank.into();
         self.xcache.clear_answers();
         self.xcands.clear();
+        self.lasting.begin_module();
         // Each name more than one module defines: the constant this module sees, through its own module or a module
         // that adopted it (`Modules::seen_as`), never another module's. Lean's import adds the modules in import order
         // and a copy replaces an earlier one it subsumes: a copy seen whole replaces its axiom view (`subsumesInfo`),

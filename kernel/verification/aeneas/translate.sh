@@ -5,9 +5,7 @@
 # Modes:
 #   --mode=whole  Zero-sorry whole-crate translation of leap-kernel (no --start-from),
 #                 keeping parse shell, budget, admission routines, and checkpoint IDs transparent.
-#   --mode=run3   (default) Legacy full-crate translation matching the probe's RUN3 flags:
-#                 old origin/kernel-proof flags plus --opaque=leap_kernel::limits and
-#                 --opaque=leap_kernel::parse::PendingBatch.
+#   --mode=run3   (default) Full-crate translation with the RUN3 opacity settings.
 #   --mode=slice  Zero-sorry thin slice (Q3_SLICE_CLEAN) rooted at Input::{declare,flush,owns_checkpoint}
 #                 with submit/finish/owns_checkpoint transparent (requires patches/01 + patches/02
 #                 applied to a disposable kernel/src checkout).
@@ -48,7 +46,29 @@ if [[ -n "$pinned_rev" && "$pinned_rev" != "$aeneas_rev"* ]]; then
 fi
 
 start_from=()
+include=()
+artifact_exclusion=leap_kernel::parse::artifact::io
 if [[ "$mode" == "whole" ]]; then
+  # Extract the mutable owner overlay and checkpoint journal. Mapped reads use
+  # the packed-storage interfaces, including the immutable owner base's get.
+  artifact_exclusion=leap_kernel::parse::artifact::io::bootstrap
+  packed=leap_kernel::storage::packed
+  include=(
+    core::result::_::map_err
+    leap_kernel::snapshot::decode
+    leap_kernel::snapshot::encode
+    leap_kernel::snapshot::thaw
+    "$packed::HashSlots" "$packed::DenseIndex" "$packed::_::new" "$packed::_::as_slice"
+    "$packed::{impl core::clone::Clone for $packed::HashSlots}"
+    "$packed::{impl core::clone::Clone for $packed::DenseIndex}"
+    "$packed::OwnerMap" "$packed::OwnerUndo" "$packed::NO_DECLARATION_ROW"
+    "$packed::_::lookup_entry" "$packed::_::owner" "$packed::_::declaration_row"
+    "$packed::_::contains_key" "$packed::_::len" "$packed::_::insert"
+    "$packed::_::begin" "$packed::_::commit" "$packed::_::rollback"
+    "$packed::{impl core::default::Default for $packed::OwnerMap}"
+    "$packed::{impl core::clone::Clone for $packed::OwnerMap}"
+    "$packed::{impl core::clone::Clone for $packed::OwnerUndo}"
+  )
   opaque=(
     leap_kernel::main
     leap_kernel::ingest::lines
@@ -66,13 +86,21 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::limits::_::never
     leap_kernel::limits::_::poll
     "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
-    leap_kernel::snapshot
+    leap_kernel::parse::artifact::io::section_hash
+    leap_kernel::snapshot::_
+    leap_kernel::snapshot::thaw::refused
     leap_kernel::snapshot::create
     leap_kernel::snapshot::write
     leap_kernel::snapshot::load
-    leap_kernel::flat
+    leap_kernel::flat::Mapped
+    "leap_kernel::flat::{core::clone::Clone<leap_kernel::flat::Mapped>}::_"
     leap_kernel::flat::observe
-    leap_kernel::flat::backing_bytes
+    leap_kernel::flat::mapped_bytes
+    leap_kernel::flat::bad
+    leap_kernel::flat::identity
+    leap_kernel::flat::fingerprint
+    leap_kernel::flat::_::into_io
+    leap_kernel::flat::_::load
     leap_kernel::storage::producer
     leap_kernel::storage::packed
     leap_kernel::storage::page_cache
@@ -133,11 +161,12 @@ fi
 
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
-  --rustc-arg=-Cdebug-assertions=no --rustc-arg=-Coverflow-checks=yes \
-  --exclude=leap_kernel::parse::artifact::io \
+  --rustc-arg=-Cdebug-assertions=no --rustc-arg=-Coverflow-checks=no \
+  "--exclude=$artifact_exclusion" \
   --exclude=leap_kernel::parse::views::bootstrap \
   --exclude=leap_kernel::parse::trusted \
   "${start_from[@]}" \
+  "${include[@]/#/--include=}" \
   "${opaque[@]/#/--opaque=}" \
   --include=core::result::_::and_then --dest-file "$llbc"
 

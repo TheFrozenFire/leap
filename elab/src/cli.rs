@@ -2112,7 +2112,7 @@ impl Workspace {
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
         unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
-        let cached = plan_cache::lookup(&entry, &path);
+        let cached = plan_cache::lookup(&entry, &path, &resolver_given(&resolver));
         self.cached_plan.set(cached.is_some());
         cached
     }
@@ -2129,7 +2129,7 @@ impl Workspace {
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
         unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
-        let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path) };
+        let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path, &resolver_given(&resolver)) };
         self.cached_plan.set(cached.is_some());
         *self.plan_entry.borrow_mut() = cached.is_some().then(|| entry.clone());
         if let Some(plan) = cached {
@@ -2169,7 +2169,7 @@ impl Workspace {
             let plan = Plan::load(&path);
             let Some(observed) = observed else { return Ok(plan) };
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-            if plan_cache::store(&entry, &path, &plan, &observed) {
+            if plan_cache::store(&entry, &path, &plan, &observed, &resolver_given(&resolver)) {
                 *self.plan_entry.borrow_mut() = Some(entry);
                 return Ok(plan);
             }
@@ -2664,7 +2664,7 @@ impl Workspace {
         if write_kept_dependencies(&self.kept(), dependencies) {
             // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose
             // dependency modules the list now names.
-            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry); }
+            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry, &resolver_given(&resolver(&self.base, &[]))); }
         }
     }
 
@@ -3564,14 +3564,49 @@ const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 /// The source of `LeapServer`, the LSP request adapter (elab/lean-meta/LeapServer.lean).
 const LEAP_SERVER: &str = include_str!("../lean-meta/LeapServer.lean");
 
+/// The reference index's entries of `plan`'s modules.
+fn workspace_module_infos(plan: &Plan) -> Vec<crate::lsp::refs::WorkspaceModuleInfo> {
+    plan.modules
+        .iter()
+        .map(|m| {
+            let canon = m.file.canonicalize().unwrap_or_else(|_| m.file.clone());
+            crate::lsp::refs::WorkspaceModuleInfo {
+                name: m.name.clone(),
+                uri: crate::lsp::protocol::path_to_uri(&canon),
+                direct_imports: crate::lsp::refs::explicit_imports_from_plan(&m.imports),
+            }
+        })
+        .collect()
+}
+
+/// The modules of the whole workspace of `file`, for the language server's reference index: the workspace's plan,
+/// resolved into a file of its own, as a worker reads `plan.json` meanwhile. Empty outside a workspace or when it does
+/// not resolve.
+pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode: bool) -> Vec<crate::lsp::refs::WorkspaceModuleInfo> {
+    let Ok(base) = try_toolchain_set() else { return Vec::new() };
+    let Some(dir) = find_lake_workspace(file).or_else(|| if lake_mode { find_lake_workspace(workspace_dir) } else { None }) else {
+        return Vec::new();
+    };
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
+    let Ok(prefix) = try_toolchain_prefix() else { return Vec::new() };
+    let state = dir.join(".lake/leap");
+    let path = state.join("plan-workspace.json");
+    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default() };
+    try_workspace_plan_with_progress(&ws, &[], &path, &mut |_| {}).map_or_else(|_| Vec::new(), |plan| workspace_module_infos(&plan))
+}
+
 /// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`),
 /// emitting a progress line when the one-time build is needed.
 pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn FnMut(&str)) -> PathBuf {
-    if !program_set_cached(base, "lsp-server", LEAP_SERVER) {
+    let cached = program_set_cached(base, "lsp-server", LEAP_SERVER);
+    crate::build::lsp_env::lsp_phase(if cached { "server set: cached check (hit)" } else { "server set: cached check (miss)" });
+    if !cached {
         on_progress("Preparing language server runtime (one-time)...");
     }
     let on = ("LEAP_TOOLCHAIN", base.display().to_string());
-    program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on])
+    let r = program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on]);
+    crate::build::lsp_env::lsp_phase("server set: program_set");
+    r
 }
 
 thread_local! {
@@ -3606,6 +3641,13 @@ fn resolver_githash(resolver: &Path) -> String {
     format!("leap-{}", resolver.parent().and_then(Path::file_name).expect("the resolver's key").to_string_lossy())
 }
 
+/// The environment a run of `resolver` is given whatever its caller's, as the plan cache observes its runs
+/// (`plan_cache::snapshot`): its githash ([`resolver_githash`]), which a build sets in its own environment and the
+/// language server in the run's.
+fn resolver_given(resolver: &Path) -> [(&'static str, String); 1] {
+    [("LEAN_GITHASH", resolver_githash(resolver))]
+}
+
 /// The Lake options (`LakeOptions`' `options`, a JSON object by module) of the modules the file `targets` lists, in the
 /// workspace `dir`, as a file build resolves its project's (`build::options`): run from leap's build of the resolver
 /// over the toolchain set this process runs on (`LEAP_TOOLCHAIN`), or else the installed one ([`toolchain_set`]), on
@@ -3619,7 +3661,7 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
     let prefix = toolchain_prefix();
     let entry = crate::elab::lean_meta::cache_dir().join("options")
         .join(plan_cache::key(&resolver, &leap, dir, &prefix, &[]));
-    let (mut rows, mut observed) = plan_cache::lookup_rows(&entry).unwrap_or_default();
+    let (mut rows, mut observed) = plan_cache::lookup_rows(&entry, &resolver_given(&resolver)).unwrap_or_default();
     let missing: Vec<&str> = modules.iter().copied().filter(|m| !rows.contains_key(*m)).collect();
     if !missing.is_empty() {
         let list = entry.with_extension(format!("modules{}", std::process::id()));
@@ -3633,7 +3675,7 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
         rows.extend(resolved);
         if let Some(run) = run {
             plan_cache::merge(&mut observed, run);
-            plan_cache::store_rows(&entry, &rows, &observed);
+            plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver));
         }
     }
     modules.iter().map(|&m| (m.to_owned(), rows[m].clone())).collect()
@@ -4285,24 +4327,27 @@ fn standalone_module_name(file_path: &Path) -> String {
 fn try_workspace_plan_with_progress(
     ws: &Workspace,
     targets: &[String],
+    path: &Path,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<Plan, String> {
-    let path = ws.state.join("plan.json");
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(path);
     let leap = std::env::current_exe().map_err(|e| e.to_string())?;
     let on = ("LEAP_TOOLCHAIN", ws.base.display().to_string());
     if !program_set_cached(&ws.base, "resolver", LAKE_OPTIONS) {
         on_progress("Preparing workspace resolver (one-time)...");
     }
     let resolver = resolver(&ws.base, std::slice::from_ref(&on));
+    crate::build::lsp_env::lsp_phase("plan: resolver program set");
     let githash = resolver_githash(&resolver);
     let entry = ws
         .state
         .join("plans")
         .join(plan_cache::key(&resolver, &leap, &ws.dir, &ws.prefix, targets));
-    if let Some(plan) = plan_cache::lookup(&entry, &path) {
+    if let Some(plan) = plan_cache::lookup(&entry, path, &resolver_given(&resolver)) {
+        crate::build::lsp_env::lsp_phase("plan: cache hit");
         return Ok(plan);
     }
+    crate::build::lsp_env::lsp_phase("plan: cache miss");
     on_progress("Resolving workspace...");
     let mut args = vec![
         String::from("plan"),
@@ -4332,7 +4377,7 @@ fn try_workspace_plan_with_progress(
     let plan = Plan::load(&path);
     if let Some(observed) = observed {
         let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-        plan_cache::store(&entry, &path, &plan, &observed);
+        plan_cache::store(&entry, path, &plan, &observed, &resolver_given(&resolver));
     }
     Ok(plan)
 }
@@ -4649,21 +4694,17 @@ pub(crate) fn resolve_lsp_document_with_progress(
         .ok()
         .map(module_of)
         .filter(|m| !m.is_empty());
-    let plan = match try_workspace_plan_with_progress(&ws, &[], on_progress) {
-        Ok(p) => {
-            let file_canon = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
-            let found = p.modules.iter().any(|m| {
-                m.file.canonicalize().unwrap_or_else(|_| m.file.clone()) == file_canon
-            });
-            if !found
-                && let Some(m) = &rel_mod
-                && let Ok(targeted) = try_workspace_plan_with_progress(&ws, std::slice::from_ref(m), on_progress)
-            {
-                targeted
-            } else {
-                p
-            }
-        }
+    crate::build::lsp_env::lsp_phase("setup: toolchain and workspace");
+    // The open file's own closure first: the build of its imports resolved that plan, and resolving it is cheaper than
+    // the whole workspace's, which the watchdog resolves meanwhile for the reference index (`lsp_workspace_modules`).
+    let plan_file = ws.state.join("plan.json");
+    let file_canon = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
+    let targeted = rel_mod
+        .as_ref()
+        .and_then(|m| try_workspace_plan_with_progress(&ws, std::slice::from_ref(m), &plan_file, on_progress).ok())
+        .filter(|p| p.modules.iter().any(|m| m.file.canonicalize().unwrap_or_else(|_| m.file.clone()) == file_canon));
+    let plan = match targeted.map(Ok).unwrap_or_else(|| try_workspace_plan_with_progress(&ws, &[], &plan_file, on_progress)) {
+        Ok(p) => p,
         Err(err) => {
             return LspWorkspaceSetup {
                 toolchain_dir: base_toolchain.clone(),
@@ -4681,6 +4722,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         }
     };
 
+    crate::build::lsp_env::lsp_phase("setup: workspace plan");
     let file_canon = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
     let settings_map = plan.settings();
     let plan_mod = plan.modules.iter().find(|m| {
@@ -4732,6 +4774,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         }
     }
 
+    crate::build::lsp_env::lsp_phase("setup: import closure");
     let ws_set = ws.set();
     let mut dep_build_error: Option<String> = None;
     let set_dir = if needed_ws_imports.is_empty() {
@@ -4788,6 +4831,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         }
     };
 
+    crate::build::lsp_env::lsp_phase("setup: dependency set");
     let plan_path = ws.state.join("plan.json");
     let natives: Vec<(String, String)> = if ws.state.join("natives.json").is_file() {
         plan.native_files(&plan_path)
@@ -4798,19 +4842,9 @@ pub(crate) fn resolve_lsp_document_with_progress(
         Vec::new()
     };
 
+    crate::build::lsp_env::lsp_phase("setup: natives");
     let src_search_path = plan_src_search_path(Some(&plan));
-    let workspace_modules: Vec<crate::lsp::refs::WorkspaceModuleInfo> = plan
-        .modules
-        .iter()
-        .map(|m| {
-            let canon = m.file.canonicalize().unwrap_or_else(|_| m.file.clone());
-            crate::lsp::refs::WorkspaceModuleInfo {
-                name: m.name.clone(),
-                uri: crate::lsp::protocol::path_to_uri(&canon),
-                direct_imports: crate::lsp::refs::explicit_imports_from_plan(&m.imports),
-            }
-        })
-        .collect();
+    let workspace_modules = workspace_module_infos(&plan);
     LspWorkspaceSetup {
         toolchain_dir: ws.base,
         set_dir,

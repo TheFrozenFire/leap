@@ -1058,7 +1058,7 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> Recorded {
 
 /// Reindex the theorems of the caller's already constructed simp context.
 fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate::meta::R<()> {
-    let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
+    let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::error(format!("meta layer: {}", t.0));
     let mut decls = Vec::new();
     let mut aux = Vec::new();
     for entry in &m.added {
@@ -1413,7 +1413,7 @@ fn native_origin<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::SimpOrigin>) -> R<
 }
 
 fn engine<C: Core, T>(r: R<crate::meta::R<T>>) -> crate::meta::R<T> {
-    r.unwrap_or_else(|t| Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())))
+    r.unwrap_or_else(|t| Err(crate::meta::Ex::error(format!("meta layer: {}", t.0))))
 }
 
 impl<C: Core> Elab<C> {
@@ -1624,7 +1624,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: bounda
     };
     let r = match to_expr(&mut rt.host, e.erase()) {
         Ok(e) => f(rt.elab(), &mut ctx, e),
-        Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
+        Err(t) => Err(crate::meta::Ex::error(format!("meta layer: {}", t.0))),
     };
     rt.host.simp_runs[active].ctx = ctx;
     let m = match callers {
@@ -1723,11 +1723,11 @@ lean_rt::prim! {
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     trie::register(rt);
-    rt.over_sig::<lean_rt::overrides::SimpMainCore>(main_core::<C>);
-    rt.over_sig::<lean_rt::overrides::SimpImpl>(simp_impl::<C>);
-    rt.over_sig::<lean_rt::overrides::DsimpImpl>(dsimp_impl::<C>);
-    rt.over_sig::<lean_rt::overrides::NativeSimpStep>(native_simp_step::<C>);
-    rt.over_sig::<lean_rt::overrides::NativeDischarge>(native_discharge::<C>);
+    rt.over_sig(main_core::<C>());
+    rt.over_sig(simp_impl::<C>());
+    rt.over_sig(dsimp_impl::<C>());
+    rt.over_sig(native_simp_step::<C>());
+    rt.over_sig(native_discharge::<C>());
 }
 
 #[cfg(test)]

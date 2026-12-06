@@ -1313,6 +1313,18 @@ impl Obj {
     pub fn closure(fun: u32, arity: u16) -> Obj {
         unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
     }
+    /// The closure of function `f` of `arity` parameters applied to `fixed`, fewer than `arity`, which it takes over.
+    pub fn closure_of(f: u32, arity: usize, fixed: Vec<Obj>) -> Obj {
+        assert!(fixed.len() < arity && arity <= u16::MAX as usize, "a closure holds fewer arguments than its function takes");
+        // SAFETY: a fresh closure of `f` with room for its fixed arguments, which it takes.
+        unsafe {
+            let c = alloc_closure(f as usize, arity as u16, fixed.len() as u16);
+            for (i, a) in fixed.into_iter().enumerate() {
+                *closure_args(c).add(i) = a.into_raw();
+            }
+            Obj::from_raw(c)
+        }
+    }
     /// The constructor itself when exclusive, else a copy sharing its fields.
     #[inline]
     #[track_caller]
@@ -1474,6 +1486,10 @@ impl<T> Obj<T> {
     pub fn mark_persistent(&self) {
         mark_persistent(self.0)
     }
+    /// Make the counts of the object and of every object it reaches atomic, for references on other threads.
+    pub fn mark_mt(&self) {
+        mark_mt(self.0)
+    }
 }
 
 impl<T> Drop for Obj<T> {
@@ -1584,6 +1600,28 @@ impl<T> Clone for Ref<'_, T> {
 impl<T> Copy for Ref<'_, T> {}
 
 impl<'a> Ref<'a> {
+    /// The kind and word of an external object, `None` for another value.
+    #[inline(always)]
+    pub fn external_word(self) -> Option<(usize, usize)> {
+        // SAFETY: an external object's kind and data words.
+        self.is_external().then(|| unsafe { (external_kind(self.0), external_data(self.0)) })
+    }
+    /// The values an immutable compound holds, in order: a constructor's object fields, an array's elements and a
+    /// closure's held arguments; none for another value.
+    pub fn children(self) -> impl DoubleEndedIterator<Item = Ref<'a>> + ExactSizeIterator {
+        let kind = self.object_kind();
+        let n = match kind {
+            ObjKind::Ctor(_) => self.num_objs(),
+            ObjKind::Array => self.array_size(),
+            ObjKind::Closure => self.closure().map_or(0, |c| c.fixed()),
+            _ => 0,
+        };
+        (0..n).map(move |i| match kind {
+            ObjKind::Ctor(_) => self.field(i),
+            ObjKind::Array => self.array_get(i),
+            _ => self.closure().and_then(|c| c.arg(i)).expect("a closure's held argument"),
+        })
+    }
     /// Borrow `o` for `'a`, during which its owner keeps it.
     #[inline(always)]
     pub unsafe fn from_raw(o: O) -> Ref<'a> {
@@ -1603,12 +1641,6 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn index(self) -> usize {
         if is_scalar(self.0) { unbx(self.0) } else { usize::MAX }
-    }
-    /// The kind and word of an external object, `None` for another value.
-    #[inline(always)]
-    pub fn external_word(self) -> Option<(usize, usize)> {
-        // SAFETY: an external object's kind and data words.
-        self.is_external().then(|| unsafe { (external_kind(self.0), external_data(self.0)) })
     }
     /// The result of a task, `None` while it is pending: a completed task keeps its result as long as it lives.
     #[inline(always)]

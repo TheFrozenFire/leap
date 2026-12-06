@@ -1,4 +1,5 @@
 //! Postponed universe constraints shared by the native solver and Lean's `Meta.State`.
+#![forbid(unsafe_code)]
 use super::{handles, state, syntax, Meta, MetaHost};
 use crate::core::Core;
 use crate::expr::Expr;
@@ -48,8 +49,8 @@ pub(super) fn encode_entry<C: Core>(
                 Some(ctx) => {
                     let lctx = state::lean_lctx(rt, ctx.local)?;
                     let insts = state::lean_insts(rt, ctx.local)?;
-                    let lhs = unsafe { handles::expr(&mut rt.host, ctx.lhs).cast() };
-                    let rhs = unsafe { handles::expr(&mut rt.host, ctx.rhs).cast() };
+                    let lhs = super::boundary::lean_expr(&mut rt.host, ctx.lhs);
+                    let rhs = super::boundary::lean_expr(&mut rt.host, ctx.rhs);
                     Obj::<Opt<lean::DefEqContext>>::some(Obj::<lean::DefEqContext>::new(lhs, rhs, lctx, insts))
                 }
                 None => caller.map_or_else(Obj::<Opt<lean::DefEqContext>>::none, |(_, context)| context.to_owned()),

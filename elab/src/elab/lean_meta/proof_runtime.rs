@@ -163,15 +163,16 @@ mod tests {
                     // A frozen info tree's: a fresh root converted by `Conv::lean_expr`, Lean's own application of
                     // `Nat.succ` to `Nat.zero`.
                     let fresh = lazy_value::make(&mut layer.rt.host, (m, node), lazy_value::DEFINITION);
-                    let frozen = super::super::info::frozen_term(&mut layer.rt, fresh).unwrap();
+                    let fresh = fresh.borrow().downcast::<lean_rt::views::Expr>().unwrap().to_owned();
+                    let frozen = super::super::info::frozen_term(&mut layer.rt, fresh).unwrap().erase();
                     assert!(!frozen.borrow().is_external());
                     assert_eq!(frozen.borrow().tag() as usize, handles::tags::APP);
                     assert_eq!(handles::to_expr(&mut layer.rt.host, frozen.borrow().field(0)).unwrap(), f);
                     assert_eq!(handles::to_expr(&mut layer.rt.host, frozen.borrow().field(1)).unwrap(), a);
                     // Under a persistent parent, as a value the proof worker receives.
-                    let parent = lean_rt::obj::Obj::ctor(0, [root.clone(), untouched.clone()], 0).into_raw();
-                    lean_rt::obj::mark_persistent(parent);
-                    BranchLeanGraph::capture(&mut layer.rt, &[parent], &rustc_hash::FxHashSet::default()).unwrap()
+                    let parent = lean_rt::obj::Obj::ctor(0, [root.clone(), untouched.clone()], 0);
+                    parent.mark_persistent();
+                    BranchLeanGraph::capture(&mut layer.rt, &[parent.borrow()], &rustc_hash::FxHashSet::default()).unwrap()
                 };
                 let runtime = ProofRuntime::capture(&mut main).unwrap();
                 let worker = ProofWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot))).unwrap();
@@ -315,24 +316,24 @@ mod tests {
                     let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
                     let handle = super::super::handles::expr(&mut layer.rt.host, goal);
                     let pure = lean_rt::obj::Obj::ctor(0, [lean_rt::obj::Obj::scalar(12)], 0);
-                    lean_rt::obj::mark_persistent(pure.borrow().raw());
+                    pure.mark_persistent();
                     let root = lean_rt::obj::Obj::ctor(0, [handle, pure.clone()], 0);
-                    let address = root.borrow().field(0).raw() as usize;
+                    let address = root.borrow().field(0).addr();
                     let packet = super::super::proof_graph::BranchLeanGraph::capture(
-                        &mut layer.rt, &[root.borrow().raw()], &rustc_hash::FxHashSet::default(),
+                        &mut layer.rt, &[root.borrow()], &rustc_hash::FxHashSet::default(),
                     ).unwrap();
                     let repeated = super::super::proof_graph::BranchLeanGraph::capture(
-                        &mut layer.rt, &[root.borrow().raw()], &rustc_hash::FxHashSet::default(),
+                        &mut layer.rt, &[root.borrow()], &rustc_hash::FxHashSet::default(),
                     ).unwrap();
-                    assert!(repeated.reuses(pure.borrow().raw()));
+                    assert!(repeated.reuses(pure.borrow()));
                     let lasting_handle = super::super::handles::expr(&mut layer.rt.host, ty);
                     let lasting = lean_rt::obj::Obj::ctor(0, [lasting_handle], 0);
-                    lean_rt::obj::mark_persistent(lasting.borrow().raw());
-                    let lasting_address = lasting.borrow().field(0).raw() as usize;
+                    lasting.mark_persistent();
+                    let lasting_address = lasting.borrow().field(0).addr();
                     let lasting_packet = super::super::proof_graph::BranchLeanGraph::capture(
-                        &mut layer.rt, &[lasting.borrow().raw()], &rustc_hash::FxHashSet::default(),
+                        &mut layer.rt, &[lasting.borrow()], &rustc_hash::FxHashSet::default(),
                     ).unwrap();
-                    (packet, repeated, address, pure.borrow().raw() as usize, lasting_packet, lasting_address)
+                    (packet, repeated, address, pure.borrow().addr(), lasting_packet, lasting_address)
                 };
                 let runtime = ProofRuntime::capture(&mut main).unwrap();
                 let worker =
@@ -348,14 +349,14 @@ mod tests {
                         let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
                         let copied = graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
                         let child = copied[0].borrow().field(0);
-                        assert_ne!(child.raw() as usize, source_handle);
+                        assert_ne!(child.addr(), source_handle);
                         let repeated = repeated_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
-                        assert_eq!(repeated[0].borrow().field(1).raw() as usize, pure);
-                        assert_ne!(repeated[0].borrow().field(0).raw() as usize, source_handle);
+                        assert_eq!(repeated[0].borrow().field(1).addr(), pure);
+                        assert_ne!(repeated[0].borrow().field(0).addr(), source_handle);
                         let (_, copied_id) = super::super::handles::handle_id(child).unwrap();
                         let lasting = lasting_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
                         let lasting_child = lasting[0].borrow().field(0);
-                        assert_ne!(lasting_child.raw() as usize, lasting_handle);
+                        assert_ne!(lasting_child.addr(), lasting_handle);
                         let (_, lasting_id) = super::super::handles::handle_id(lasting_child).unwrap();
                         drop(layer);
                         assert_eq!(e.m.st.get(crate::expr::Expr(copied_id)), E::MVar(goal_id));
