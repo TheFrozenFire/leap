@@ -225,6 +225,7 @@ import Layered.Check.ModuleTableRows
 import Layered.Check.ModuleTermFields
 import Layered.Check.ModuleTermReads
 import Layered.Check.ModuleTermWrites
+import Layered.Check.ModuleWireView
 import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
 /-!
