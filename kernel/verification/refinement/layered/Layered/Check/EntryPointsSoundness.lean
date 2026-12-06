@@ -4454,7 +4454,7 @@ theorem m1_chain_new_level_node_declare_flush
         | some d =>
           have := (env_get_rows hE6.table n d).mp ((env_get_rows hE6C.table n d).mpr hr2)
           rw [hr] at this; cases this
-    rw [← hEqRows]; exact hE6'
+    rw [← hEqRows, hCtx76]; exact hE6'
   have hu0Cell7 : arenaCell inp₇.t.u.levels u0.val = some .Zero := by
     rw [hcl76, ht6Eq, ht5, ht4]; exact hxL3 u0.val .Zero hu0Cell2
   have hu1Cell7 : arenaCell inp₇.t.u.levels u1.val = some (.Succ u0) := by

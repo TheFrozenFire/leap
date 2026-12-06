@@ -13,7 +13,7 @@ namespace Layered.Check
 
 /-- What the owner can still read after its terms and environment have been frozen,
 forked for workers, and retired. The backing storage may change. -/
-structure FlushOwnerFrame (a b : parse.Input) (rows : U32 → Option env.Decl) : Prop where
+structure FlushOwnerFrame (a b : parse.Input) (rows : U32 → Option env.Decl) (ownerCtx : synthetic.Context) : Prop where
   views : b.views = a.views
   transaction : b.transaction = a.transaction
   context : b.context = a.context
@@ -32,10 +32,10 @@ structure FlushOwnerFrame (a b : parse.Input) (rows : U32 → Option env.Decl) :
   names : ∀ k, arenaCell b.env.names k = arenaCell a.env.names k
   keys : ∀ k, arenaCell b.env.name_keys k = arenaCell a.env.name_keys k
   tables : FlushNameTablesOK b.env
-  envOK : EnvOK b.t b.env b.context rows
+  envOK : EnvOK b.t b.env ownerCtx rows
 
-theorem FlushOwnerFrame.trans {a b c rows}
-    (h : FlushOwnerFrame a b rows) (j : FlushOwnerFrame b c rows) : FlushOwnerFrame a c rows :=
+theorem FlushOwnerFrame.trans {a b c rows ownerCtx}
+    (h : FlushOwnerFrame a b rows ownerCtx) (j : FlushOwnerFrame b c rows ownerCtx) : FlushOwnerFrame a c rows ownerCtx :=
   ⟨j.views.trans h.views, j.transaction.trans h.transaction, j.context.trans h.context,
     j.generations.trans h.generations, j.checks.trans h.checks, j.store, j.levelsWF, j.inst,
     fun k => (j.nodes k).trans (h.nodes k), fun k => (j.metaCells k).trans (h.metaCells k),
@@ -43,9 +43,20 @@ theorem FlushOwnerFrame.trans {a b c rows}
     j.nameIntern.trans h.nameIntern, j.cache.trans h.cache, fun k => (j.names k).trans (h.names k),
     fun k => (j.keys k).trans (h.keys k), j.tables, j.envOK⟩
 
+theorem FlushOwnerFrame.reader {a b rows ownerCtx} (frame : FlushOwnerFrame a b rows ownerCtx) {ctx}
+    (start : EnvOK a.t a.env ctx rows) (levels : LevelArenaWF a.t.u.levels) : EnvOK b.t b.env ctx rows := by
+  have length {α : Type} {x y : verified_arena.Arena α} (wx : InMemoryArenaWF x) (wy : InMemoryArenaWF y)
+      (cells : ∀ k, arenaCell y k = arenaCell x k) : arenaLen y = arenaLen x :=
+    Nat.le_antisymm (arenaLen_le_of_extends wy wx (arenaExtends_of_cells (fun k => (cells k).symm)))
+      (arenaLen_le_of_extends wx wy (arenaExtends_of_cells cells))
+  exact envOK_of_cells_eq start frame.decls frame.nameMap frame.cache frame.envOK.namesWF
+    (length start.namesWF frame.envOK.namesWF frame.names) frame.names frame.nodes
+    (length levels.mem frame.levelsWF.mem frame.levels)
+
 /-- A store left in the pool during flush has only the captured reader after drainage.
 Its actual verdicts retain their key while the owner freezes and retires its arenas. -/
-theorem FlushOwnerFrame.pool_entry {a b : parse.Input} {rows s} (frame : FlushOwnerFrame a b rows)
+theorem FlushOwnerFrame.pool_entry {a b : parse.Input} {rows s ownerCtx} (frame : FlushOwnerFrame a b rows ownerCtx)
+    (levelsWF : LevelArenaWF a.t.u.levels)
     (reset : b.context_reset = a.context_reset) (jobs : b.jobs.val = []) (batch : b.pending_batch = none)
     (entry : StorePoolEntryOK a rows s) : StorePoolEntryOK b rows s := by
   have holder := entry.holder.grow (arenaExtends_of_cells frame.nodes) (arenaExtends_of_cells frame.levels)
@@ -67,7 +78,7 @@ theorem FlushOwnerFrame.pool_entry {a b : parse.Input} {rows s} (frame : FlushOw
       have rowsEq := rowEq rfl
       subst jr
       have dead' : a.context.live = false := tagEq ▸ dead
-      have env' : EnvOK b.t b.env a.context rows := frame.context ▸ frame.envOK
+      have env' : EnvOK b.t b.env a.context rows := frame.reader env levelsWF
       have sameWorld := staticWorld_congr_env_cells (kn := a.context.known) dead' env env'
         frame.nodes frame.levels frame.names frame.keys
       rw [frame.context]
@@ -82,15 +93,15 @@ private theorem finish_owner_frame
     (hMapErrOk : ∀ r t t',
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    {a b : parse.Input} {rows : U32 → Option env.Decl}
+    {a b : parse.Input} {rows : U32 → Option env.Decl} {ownerCtx : synthetic.Context}
     (hs : StoreOK a.t.u.levels a.t.scope) (hl : LevelArenaWF a.t.u.levels) (hi : InstOK a.t)
-    (ht : FlushNameTablesOK a.env) (he : EnvOK a.t a.env a.context rows)
-    (run : a.finish = Result.ok (.Ok (), b)) : FlushOwnerFrame a b rows := by
+    (ht : FlushNameTablesOK a.env) (he : EnvOK a.t a.env ownerCtx rows)
+    (run : a.finish = Result.ok (.Ok (), b)) : FlushOwnerFrame a b rows ownerCtx := by
   obtain ⟨-, -, -, views, transaction, -, ctx, gen, checks, store, lw, inst, -, -, nodes, metaCells,
     levels, decls, nameMap, nameIntern, cache, names, keys, tables, envOK, -⟩ :=
     finish_framing hMapErrOk hs hl hi ht he run
   exact ⟨views, transaction, ctx, gen, checks, store, lw, inst, nodes, metaCells, levels, decls,
-    nameMap, nameIntern, cache, names, keys, tables, ctx ▸ envOK⟩
+    nameMap, nameIntern, cache, names, keys, tables, envOK⟩
 
 /-- A successful flush drains the queues and preserves the owner's readable cells,
 including when it dispatches jobs and settles the observed worker handles. -/
@@ -107,12 +118,12 @@ theorem flush_owner_frame
     (hMapErrOk : ∀ r t t',
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    {a b : parse.Input} {rows : U32 → Option env.Decl}
+    {a b : parse.Input} {rows : U32 → Option env.Decl} {ownerCtx : synthetic.Context}
     (hs : StoreOK a.t.u.levels a.t.scope) (hl : LevelArenaWF a.t.u.levels) (hi : InstOK a.t)
-    (ht : FlushNameTablesOK a.env) (he : EnvOK a.t a.env a.context rows)
+    (ht : FlushNameTablesOK a.env) (he : EnvOK a.t a.env ownerCtx rows)
     (run : a.flush = Result.ok (.Ok (), b)) :
     a.transaction_failed = false ∧ b.transaction_failed = false ∧ b.jobs.val = [] ∧
-    b.pending.val = [] ∧ b.pending_batch = none ∧ FlushOwnerFrame a b rows := by
+    b.pending.val = [] ∧ b.pending_batch = none ∧ FlushOwnerFrame a b rows ownerCtx := by
   obtain ⟨start, done_, jobs, pending, batch, -, -, -, first, second, before, dispatch, after⟩ :=
     flush_ok (fun r t t' eq => (hMapErrOk r t t' eq).1) run
   have f := finish_owner_frame hMapErrOk hs hl hi ht he before
@@ -126,11 +137,9 @@ theorem flush_owner_frame
         (inp' := { second with transaction_failed := true }) hPool hArcGetMut
         (fun _ => True) (fun _ _ _ _ => trivial) (fun _ _ => trivial)
         f.store f.levelsWF f.inst f.tables submit
-    have mid : FlushOwnerFrame first second rows :=
+    have mid : FlushOwnerFrame first second rows ownerCtx :=
       ⟨views, transaction, ctx, gen, checks, store, lw, inst, nodes, metaCells, levels, decls,
-        nameMap, nameIntern, cache, names, keys, tables, by
-          rw [show second.context = first.context from ctx]
-          exact envOK _ _ f.envOK⟩
+        nameMap, nameIntern, cache, names, keys, tables, envOK _ _ f.envOK⟩
     exact (f.trans mid).trans (finish_owner_frame hMapErrOk mid.store mid.levelsWF mid.inst
       mid.tables mid.envOK after)
 

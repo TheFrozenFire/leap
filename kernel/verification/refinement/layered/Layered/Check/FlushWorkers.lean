@@ -148,16 +148,6 @@ private theorem DeclsClosed.snapshot {a b : term.Terms} {owner reader : env.Envi
     fun m d hit root mem i k below read nm hm => spells (nat m d (decls ▸ hit) root mem i k below read nm hm),
     fun m d hit root mem i k below read nm hm => spells (str m d (decls ▸ hit) root mem i k below read nm hm)⟩
 
-private theorem FlushOwnerFrame.reader {a b rows} (frame : FlushOwnerFrame a b rows) {ctx}
-    (start : EnvOK a.t a.env ctx rows) (levels : LevelArenaWF a.t.u.levels) : EnvOK b.t b.env ctx rows := by
-  have length {α : Type} {x y : verified_arena.Arena α} (wx : InMemoryArenaWF x) (wy : InMemoryArenaWF y)
-      (cells : ∀ k, arenaCell y k = arenaCell x k) : arenaLen y = arenaLen x :=
-    Nat.le_antisymm (arenaLen_le_of_extends wy wx (arenaExtends_of_cells (fun k => (cells k).symm)))
-      (arenaLen_le_of_extends wx wy (arenaExtends_of_cells cells))
-  exact envOK_of_cells_eq start frame.decls frame.nameMap frame.cache frame.envOK.namesWF
-    (length start.namesWF frame.envOK.namesWF frame.names) frame.names frame.nodes
-    (length levels.mem frame.levelsWF.mem frame.levels)
-
 set_option maxHeartbeats 1500000 in
 /-- A successful flush preserves the pool and certifies its jobs whenever the worker epilogue keeps successful stores at the worker checkpoint. -/
 theorem flush_workers_of_checkpoint
@@ -174,8 +164,8 @@ theorem flush_workers_of_checkpoint
       ∃ next keep, parse.check_job t0 ev s0 job = Result.ok (next, keep, .Ok ()) ∧
         ((t1 = next ∧ s1 = keep ∧ term.Terms.checkpoint next = Result.ok base) ∨
           (term.Terms.rewind next base = Result.ok t1 ∧ (nbe.Store.release_values keep = Result.ok s1 ∨ nbe.Store.clear keep = Result.ok s1))))
-    {a b : parse.Input} {rows} (hs : StoreOK a.t.u.levels a.t.scope) (hl : LevelArenaWF a.t.u.levels) (hi : InstOK a.t)
-    (tables : FlushNameTablesOK a.env) (env : EnvOK a.t a.env a.context rows) (batch : a.pending_batch = none)
+    {a b : parse.Input} {rows ownerCtx} (hs : StoreOK a.t.u.levels a.t.scope) (hl : LevelArenaWF a.t.u.levels) (hi : InstOK a.t)
+    (tables : FlushNameTablesOK a.env) (env : EnvOK a.t a.env ownerCtx rows) (batch : a.pending_batch = none)
     (entries : ∀ s ∈ a.stores.val, StorePoolEntryOK a rows s)
     (base : HolderOK a.t a.env a.base_verdicts.1 a.base_verdicts.2) (closed : DeclsClosed a.t a.env)
     (jobFacts : ∀ j ∈ a.jobs.val, EnvOK a.t a.env j.context rows ∧ KnownResolutions a.env j.context j.context.known ∧
@@ -201,7 +191,7 @@ theorem flush_workers_of_checkpoint
     _, _, _, remaining, worker⟩ := submit_jobs_ok (inp := {a with transaction_failed := true})
       (inp' := {second with transaction_failed := true}) pool (fun _ _ _ => arc _ _ _) (StorePoolEntryOK a rows)
       (fun _ _ clone seed => .inl (seed_pool_with_holder base clone seed)) entries hs hl hi tables submit
-  have kept (s) (entry : StorePoolEntryOK a rows s) := frame.pool_entry reset emptyJobs noBatch entry
+  have kept (s) (entry : StorePoolEntryOK a rows s) := frame.pool_entry hl reset emptyJobs noBatch entry
   have waited {d : parse.Dispatched} (hd : d ∈ second.pending.val) {s lr pan cov}
       (wait : d.handle.wait = Result.ok (.Ok (.Ok (), s, lr, pan, cov))) :
       StorePoolEntryOK b rows s ∧ ∀ r ∈ cov.val, ∀ p : Nat, r.1.val ≤ p → p < r.2.val →
