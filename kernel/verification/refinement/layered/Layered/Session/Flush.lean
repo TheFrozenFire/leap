@@ -93,7 +93,8 @@ theorem settle_loop_terms (batch : Option parse.PendingBatch) :
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       (∀ k, arenaCell t'.scope.nodes k = arenaCell t.scope.nodes k) ∧
       (∀ k, arenaCell t'.u.levels k = arenaCell t.u.levels k) ∧
-      t'.u.map.base.flat = t.u.map.base.flat := by
+      t'.u.map.base.flat = t.u.map.base.flat ∧
+      (∀ k, arenaCell t'.scope.meta k = arenaCell t.scope.meta k) := by
   partial_induct parse.Input.settle_batch_loop
   intro loop ih iter t b v seen earliest panic1 t' b' v' seen' earliest' panic' hok hlw hinst h
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -103,7 +104,7 @@ theorem settle_loop_terms (batch : Option parse.PendingBatch) :
     have hinj := Result.ok_injective h
     simp only [Prod.mk.injEq] at hinj
     obtain ⟨rfl, -, -, -, -, -⟩ := hinj
-    exact ⟨hok, hlw, hinst, fun _ => rfl, fun _ => rfl, rfl⟩
+    exact ⟨hok, hlw, hinst, fun _ => rfl, fun _ => rfl, rfl, fun _ => rfl⟩
   · simp only at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -121,11 +122,11 @@ theorem settle_loop_terms (batch : Option parse.PendingBatch) :
     | false => simp [massert] at h
     | true =>
       simp only [massert, ↓reduceIte, bind_ok] at h
-      obtain ⟨hok1, hlw1, hinst1, -, -, hcn1, -, hcl1⟩ := terms_retire_ok hok hlw hinst ht1
-      obtain ⟨hok', hlw', hinst', hcn', hcl', hm'⟩ :=
+      obtain ⟨hok1, hlw1, hinst1, -, -, hcn1, hcm1, hcl1⟩ := terms_retire_ok hok hlw hinst ht1
+      obtain ⟨hok', hlw', hinst', hcn', hcl', hm', hcm'⟩ :=
         ih iter1 t1 _ v1 { slice := s3 } earliest1 panic2 t' b' v' seen' earliest' panic' hok1 hlw1 hinst1 h
       exact ⟨hok', hlw', hinst', fun k => (hcn' k).trans (hcn1 k), fun k => (hcl' k).trans (hcl1 k),
-        hm'.trans (terms_retire_map_flat ht1)⟩
+        hm'.trans (terms_retire_map_flat ht1), fun k => (hcm' k).trans (hcm1 k)⟩
 
 /-! ### Steps of a settlement -/
 
@@ -144,6 +145,7 @@ structure SettleFrame (a b : parse.Input) : Prop where
   cache : b.env.checking_cache = a.env.checking_cache
   namesWF : InMemoryArenaWF b.env.names
   keysWF : InMemoryArenaWF b.env.name_keys
+  metaCells : ∀ k, arenaCell b.t.scope.meta k = arenaCell a.t.scope.meta k
 
 theorem SettleFrame.trans {a b c : parse.Input} (h₁ : SettleFrame a b) (h₂ : SettleFrame b c) : SettleFrame a c where
   views := h₂.views.trans h₁.views
@@ -159,6 +161,7 @@ theorem SettleFrame.trans {a b c : parse.Input} (h₁ : SettleFrame a b) (h₂ :
   cache := h₂.cache.trans h₁.cache
   namesWF := h₂.namesWF
   keysWF := h₂.keysWF
+  metaCells k := (h₂.metaCells k).trans (h₁.metaCells k)
 
 /-- The core moves along a settlement frame. -/
 theorem InputCore.settle {a b : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
@@ -173,8 +176,9 @@ theorem SettleFrame.ofTerms {a : parse.Input} (hnt : FlushNameTablesOK a.env) {b
     (hok' : StoreOK b.t.u.levels b.t.scope) (hlw' : LevelArenaWF b.t.u.levels) (hinst' : InstOK b.t)
     (hcN : ∀ k, arenaCell b.t.scope.nodes k = arenaCell a.t.scope.nodes k)
     (hcL : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k)
-    (hm : b.t.u.map.base.flat = a.t.u.map.base.flat) : SettleFrame a b :=
-  ⟨hv, hr, hfp, hok', hlw', hinst', hcN, hcL, hm, he ▸ EnvAgrees.refl _, by rw [he], he ▸ hnt.1, he ▸ hnt.2.1⟩
+    (hm : b.t.u.map.base.flat = a.t.u.map.base.flat)
+    (hcM : ∀ k, arenaCell b.t.scope.meta k = arenaCell a.t.scope.meta k) : SettleFrame a b :=
+  ⟨hv, hr, hfp, hok', hlw', hinst', hcN, hcL, hm, he ▸ EnvAgrees.refl _, by rw [he], he ▸ hnt.1, he ▸ hnt.2.1, hcM⟩
 
 /-- Retiring the batch's environment snapshot is a settlement step. -/
 theorem release_batch_frame {a b : parse.Input} {batch : parse.PendingBatch}
@@ -190,7 +194,7 @@ theorem release_batch_frame {a b : parse.Input} {batch : parse.PendingBatch}
     ⟨by rw [hnb]; exact hnt.1.unpacked, by rw [hnb]; exact hnt.1.baseLen, by rw [hlnE]; exact hnt.1.bounded⟩
   have hwk : InMemoryArenaWF e.name_keys :=
     ⟨by rw [hkb]; exact hnt.2.1.unpacked, by rw [hkb]; exact hnt.2.1.baseLen, by rw [hlkE]; exact hnt.2.1.bounded⟩
-  refine ⟨⟨rfl, rfl, rfl, hok, hlw, hinst, fun _ => rfl, fun _ => rfl, rfl, ?_, hcc, hwn, hwk⟩,
+  refine ⟨⟨rfl, rfl, rfl, hok, hlw, hinst, fun _ => rfl, fun _ => rfl, rfl, ?_, hcc, hwn, hwk, fun _ => rfl⟩,
     flushNameTablesOK_of_cells_eq hnt hnm hwn hwk hlnE hlkE hcnE hckE⟩
   exact ⟨by rw [hdecls], by rw [hdecls], by rw [hnm], by rw [hnm], by rw [hni], by rw [hni],
     arenaVals_eq_of_cells hnt.1 hwn hcnE, arenaVals_eq_of_cells hnt.2.1 hwk hckE⟩
@@ -207,9 +211,9 @@ theorem recheck_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {batch : parse.P
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨store, self1⟩, hps, h⟩ := bind_eq_ok h
   obtain ⟨⟨r, progress⟩, _, h⟩ := bind_eq_ok h
-  obtain ⟨hokF, hlwF, hinstF, hcNF, -, hcLF, -⟩ :=
+  obtain ⟨hokF, hlwF, hinstF, hcNF, hcMF, hcLF, -⟩ :=
     terms_freeze_ok hok hlw hinst (fun x o back hx => hArc x o back hx) htf
-  obtain ⟨-, -, -, hokP, hlwP, hinstP, -, -, -, hcNP, -, hcLP, -⟩ := terms_fork_leased_ok hokF hlwF hinstF hfk
+  obtain ⟨-, -, -, hokP, hlwP, hinstP, -, -, -, hcNP, hcMP, hcLP, -⟩ := terms_fork_leased_ok hokF hlwF hinstF hfk
   obtain ⟨hrest, -, -⟩ := pooled_store_frame hps
   have ht1 : self1.t = t1 := by rw [hrest]
   have he1 : self1.env = a.env := by rw [hrest]
@@ -223,12 +227,13 @@ theorem recheck_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {batch : parse.P
       c.t = t2 → SettleFrame a c ∧ c.env = a.env := by
     intro t2 hrt c hv hr hfp he htc
     rw [ht1] at hrt
-    obtain ⟨hokR, hlwR, hinstR, -, -, hcNR, -, hcLR⟩ := terms_retire_ok hokP hlwP hinstP hrt
+    obtain ⟨hokR, hlwR, hinstR, -, -, hcNR, hcMR, hcLR⟩ := terms_retire_ok hokP hlwP hinstP hrt
     subst htc
     exact ⟨SettleFrame.ofTerms hnt (hv.trans hv1) (hr.trans hr1) (hfp.trans hf1) (he.trans he1)
       hokR hlwR hinstR (fun k => ((hcNR k).trans (hcNP k)).trans (hcNF k))
       (fun k => ((hcLR k).trans (hcLP k)).trans (hcLF k))
-      ((terms_retire_map_flat hrt).trans hmapP), he.trans he1⟩
+      ((terms_retire_map_flat hrt).trans hmapP) (fun k => ((hcMR k).trans (hcMP k)).trans (hcMF k)),
+      he.trans he1⟩
   cases r with
   | Ok p =>
     obtain ⟨found, store1⟩ := p
@@ -262,12 +267,12 @@ theorem settle_batch_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
   obtain ⟨iter, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨t1, b1, v2, seen1, earliest, panic1⟩, hloop, h⟩ := bind_eq_ok h
   obtain ⟨⟨self1, batch1, verdict⟩, hmatch, h⟩ := bind_eq_ok h
-  obtain ⟨hokL, hlwL, hinstL, hcNL, hcLL, hmL⟩ :=
+  obtain ⟨hokL, hlwL, hinstL, hcNL, hcLL, hmL, hcML⟩ :=
     settle_loop_terms _ iter a.t a.large_checking_release a.stores _ none none t1 b1 v2 seen1 earliest panic1
       hok hlw hinst hloop
   have h0 : SettleFrame a
       { a with t := t1, pending := v1, pending_batch := none, large_checking_release := b1, stores := v2 } :=
-    SettleFrame.ofTerms hnt rfl rfl rfl rfl hokL hlwL hinstL hcNL hcLL hmL
+    SettleFrame.ofTerms hnt rfl rfl rfl rfl hokL hlwL hinstL hcNL hcLL hmL hcML
   have hS1 : SettleFrame a self1 ∧ FlushNameTablesOK self1.env := by
     rcases panic1 with _ | ⟨pi, pe⟩
     · rcases earliest with _ | ⟨ei, er⟩
@@ -338,23 +343,23 @@ theorem join_abandoned_loop_frame :
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   rcases intoIter_next_cases hnext with ⟨rfl, -⟩ | ⟨d, rfl, -⟩
   · cases Result.ok_injective h
-    exact SettleFrame.ofTerms hnt rfl rfl rfl rfl hok hlw hinst (fun _ => rfl) (fun _ => rfl) rfl
+    exact SettleFrame.ofTerms hnt rfl rfl rfl rfl hok hlw hinst (fun _ => rfl) (fun _ => rfl) rfl (fun _ => rfl)
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, store, lr, _, _⟩, _, h⟩ := bind_eq_ok h
-    obtain ⟨hok1, hlw1, hinst1, -, -, hcn1, -, hcl1⟩ := terms_retire_ok hok hlw hinst ht1
+    obtain ⟨hok1, hlw1, hinst1, -, -, hcn1, hcm1, hcl1⟩ := terms_retire_ok hok hlw hinst ht1
     have hm1 := terms_retire_map_flat ht1
     cases store with
     | none =>
       exact (SettleFrame.ofTerms hnt
         (b := { a with t := t1, large_checking_release := a.large_checking_release || lr })
-        rfl rfl rfl rfl hok1 hlw1 hinst1 hcn1 hcl1 hm1).trans (ih iter1 _ b hok1 hlw1 hinst1 hnt h)
+        rfl rfl rfl rfl hok1 hlw1 hinst1 hcn1 hcl1 hm1 hcm1).trans (ih iter1 _ b hok1 hlw1 hinst1 hnt h)
     | some st =>
       obtain ⟨v, _, h⟩ := bind_eq_ok h
       exact (SettleFrame.ofTerms hnt
         (b := { a with t := t1, large_checking_release := a.large_checking_release || lr, stores := v })
-        rfl rfl rfl rfl hok1 hlw1 hinst1 hcn1 hcl1 hm1).trans (ih iter1 _ b hok1 hlw1 hinst1 hnt h)
+        rfl rfl rfl rfl hok1 hlw1 hinst1 hcn1 hcl1 hm1 hcm1).trans (ih iter1 _ b hok1 hlw1 hinst1 hnt h)
 
 /-- Dispatching workers forks the terms for each one and, when a spawn fails, joins those already running: on either verdict a settlement step. -/
 theorem dispatch_loop_frame {W T1 : Type}
@@ -373,16 +378,16 @@ theorem dispatch_loop_frame {W T1 : Type}
   cases o with
   | none =>
     cases (Prod.mk.inj (Result.ok_injective hd)).2
-    exact SettleFrame.ofTerms hnt rfl rfl rfl rfl hok hlw hinst (fun _ => rfl) (fun _ => rfl) rfl
+    exact SettleFrame.ofTerms hnt rfl rfl rfl rfl hok hlw hinst (fun _ => rfl) (fun _ => rfl) rfl (fun _ => rfl)
   | some _ =>
     obtain ⟨⟨⟨_, lease⟩, t'⟩, hfork, hd⟩ := bind_eq_ok hd
-    obtain ⟨_, _, _, hokP, hlwP, hinstP, _, _, _, hcnP, _, hclP, _⟩ := terms_fork_leased_ok hok hlw hinst hfork
+    obtain ⟨_, _, _, hokP, hlwP, hinstP, _, _, _, hcnP, hcmP, hclP, _⟩ := terms_fork_leased_ok hok hlw hinst hfork
     have hmP := terms_fork_leased_map_flat hfork
     obtain ⟨⟨_, self1⟩, hps, hd⟩ := bind_eq_ok hd
     have hself1 := (pooled_store_frame hps).1
     have h1 : SettleFrame a self1 := by
       rw [hself1]
-      exact SettleFrame.ofTerms hnt rfl rfl rfl rfl hokP hlwP hinstP hcnP hclP hmP
+      exact SettleFrame.ofTerms hnt rfl rfl rfl rfl hokP hlwP hinstP hcnP hclP hmP hcmP
     have hnt1 : FlushNameTablesOK self1.env := by rw [hself1]; exact hnt
     obtain ⟨⟨_, wk1⟩, _, hd⟩ := bind_eq_ok hd
     obtain ⟨rR, _, hd⟩ := bind_eq_ok hd
@@ -392,10 +397,10 @@ theorem dispatch_loop_frame {W T1 : Type}
       obtain ⟨self2, hj, hd⟩ := bind_eq_ok hd
       obtain ⟨_, _, hd⟩ := bind_eq_ok hd
       cases (Prod.mk.inj (Result.ok_injective hd)).2
-      obtain ⟨hokR, hlwR, hinstR, -, -, hcnR, -, hclR⟩ := terms_retire_ok h1.store h1.levels h1.inst ht2
+      obtain ⟨hokR, hlwR, hinstR, -, -, hcnR, hcmR, hclR⟩ := terms_retire_ok h1.store h1.levels h1.inst ht2
       have h2 : SettleFrame self1 { self1 with t := t2 } :=
         SettleFrame.ofTerms hnt1 rfl rfl rfl rfl hokR hlwR hinstR hcnR hclR
-          (terms_retire_map_flat ht2)
+          (terms_retire_map_flat ht2) hcmR
       unfold parse.Input.join_abandoned at hj
       obtain ⟨iter, _, hj⟩ := bind_eq_ok hj
       exact (h1.trans h2).trans (join_abandoned_loop_frame iter _ _ hokR hlwR hinstR hnt1 hj)
@@ -411,7 +416,7 @@ theorem submit_jobs_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {sb : Usize}
     SettleFrame a b ∧ FlushNameTablesOK b.env := by
   unfold parse.Input.submit_jobs at h
   obtain ⟨tFrz, htFrz, h⟩ := bind_eq_ok h
-  obtain ⟨hokF, hlwF, hinstF, hcnF, _, hclF, _, _, _, _, _⟩ :=
+  obtain ⟨hokF, hlwF, hinstF, hcnF, hcmF, hclF, _, _, _, _, _⟩ :=
     terms_freeze_ok hok hlw hinst (fun x o back hx => hArc x o back hx) htFrz
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, alloc.sync.Arc.clone, bind_ok] at h
@@ -427,7 +432,7 @@ theorem submit_jobs_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {sb : Usize}
   have h0 : ∀ jb, SettleFrame a { a with t := tFrz, env := eSnap, jobs := jb, dep_graph := dg1 } := fun _ =>
     ⟨rfl, rfl, rfl, hokF, hlwF, hinstF, hcnF, hclF, terms_freeze_map_flat hArc htFrz,
       ⟨by rw [hdS], by rw [hdS], by rw [hnmS], by rw [hnmS], by rw [hniS], by rw [hniS],
-        arenaVals_eq_of_cells hnt.1 hwnS hcnES, arenaVals_eq_of_cells hnt.2.1 hwkS hckES⟩, hccS, hwnS, hwkS⟩
+        arenaVals_eq_of_cells hnt.1 hwnS hcnES, arenaVals_eq_of_cells hnt.2.1 hwkS hckES⟩, hccS, hwnS, hwkS, hcmF⟩
   have hS1 : SettleFrame a self1 := by
     split at hD
     · obtain ⟨⟨_, self2⟩, hD1, hD2⟩ := bind_eq_ok hD
@@ -441,7 +446,7 @@ theorem submit_jobs_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {sb : Usize}
       unfold parse.Input.dispatch at hD1
       exact (h0 _).trans (dispatch_loop_frame _ _ _ _ _ _ _ _ hokF hlwF hinstF hntS hD1)
   have hntS1 : FlushNameTablesOK self1.env := by
-    obtain ⟨-, -, -, -, -, -, -, -, -, hE, -, hwN, hwK⟩ := hS1
+    obtain ⟨-, -, -, -, -, -, -, -, -, hE, -, hwN, hwK, _⟩ := hS1
     exact FlushNameTablesOK.agree hnt hE hwN hwK
   cases dispRes with
   | Err _ =>
@@ -453,7 +458,7 @@ theorem submit_jobs_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {sb : Usize}
   | Ok _ =>
     cases (Prod.mk.inj (Result.ok_injective h)).2
     exact ⟨⟨hS1.views, hS1.root, hS1.fingerprints, hS1.store, hS1.levels, hS1.inst, hS1.nodes, hS1.levelCells,
-      hS1.map, hS1.env, hS1.cache, hS1.namesWF, hS1.keysWF⟩, hntS1⟩
+      hS1.map, hS1.env, hS1.cache, hS1.namesWF, hS1.keysWF, hS1.metaCells⟩, hntS1⟩
 
 /-! ### Finish, submit and flush -/
 
@@ -474,7 +479,7 @@ theorem finish_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
   obtain ⟨mid, verdict, hf, hnt', hme, heq⟩ :=
     settle_batch_pre hArc (a := { a with transaction_failed := true }) hok hlw hinst hnt hset
   refine ⟨mid, verdict, ⟨hf.views, hf.root, hf.fingerprints, hf.store, hf.levels, hf.inst, hf.nodes,
-    hf.levelCells, hf.map, hf.env, hf.cache, hf.namesWF, hf.keysWF⟩, hnt', hme, ?_⟩
+    hf.levelCells, hf.map, hf.env, hf.cache, hf.namesWF, hf.keysWF, hf.metaCells⟩, hnt', hme, ?_⟩
   exact ⟨by change self1.env = _; rw [heq], by change self1.views = _; rw [heq], by change self1.root = _; rw [heq],
     by change self1.fingerprints = _; rw [heq]⟩
 
@@ -502,20 +507,15 @@ theorem InputCore.finish (hArc : ArcGetMutLaw)
     have ht : out.t = t' := (Prod.mk.inj (Result.ok_injective hme)).2.symm
     exact (hm.importDiag hArc himp).1.congr he ht hv hr hfp
 
-/-- The core after every returned `submit`. -/
-theorem InputCore.submit (hArc : ArcGetMutLaw)
-    (hOk : ∀ (x : Unit) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
-    (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
-        let (e', t') ← error.ErrorDiagnostic.import e t
-        Result.ok (.Err e', t')))
-    {a out : parse.Input} {sb : Usize} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
-    (h : parse.Input.submit a sb = Result.ok (r, out)) : InputCore out rows k := by
+theorem input_submit_preserves (P : parse.Input → Prop)
+    (finish : ∀ {a b verdict}, P a → parse.Input.finish a = Result.ok (verdict, b) → P b)
+    (jobs : ∀ {a b budget verdict}, P a → parse.Input.submit_jobs a budget = Result.ok (verdict, b) → P b)
+    (poison : ∀ {a}, P a → ∀ value, P { a with transaction_failed := value })
+    {a out : parse.Input} {budget : Usize} {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hc : P a) (h : parse.Input.submit a budget = Result.ok (verdict, out)) : P out := by
   unfold parse.Input.submit at h
   obtain ⟨⟨r0, self1⟩, hfin, h⟩ := bind_eq_ok h
-  have h1 := hc.finish hArc hOk hErr hfin
+  have h1 := finish hc hfin
   cases r0 with
   | Err _ =>
     cases (Prod.mk.inj (Result.ok_injective h)).2
@@ -528,10 +528,68 @@ theorem InputCore.submit (hArc : ArcGetMutLaw)
     · simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at h
       obtain ⟨⟨r1, self2⟩, hsj, h⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h)).2
-      obtain ⟨hf, -⟩ := submit_jobs_frame hArc (a := { self1 with transaction_failed := true })
-        h1.store h1.levels h1.inst h1.keys.tables.flush hsj
-      exact ((h1.congr (inp' := { self1 with transaction_failed := true }) rfl rfl rfl rfl rfl).settle hf).congr
-        rfl rfl rfl rfl rfl
+      exact poison (jobs (poison h1 true) hsj) self1.transaction_failed
+
+theorem input_flush_preserves (P : parse.Input → Prop)
+    (finish : ∀ {a b verdict}, P a → parse.Input.finish a = Result.ok (verdict, b) → P b)
+    (submit : ∀ {a b budget verdict}, P a → parse.Input.submit a budget = Result.ok (verdict, b) → P b)
+    (poison : ∀ {a}, P a → ∀ value, P { a with transaction_failed := value })
+    {a out : parse.Input} {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hc : P a) (h : parse.Input.flush a = Result.ok (verdict, out)) : P out := by
+  unfold parse.Input.flush at h
+  obtain ⟨rdy, _, h⟩ := bind_eq_ok h
+  cases rdy with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact hc
+  | Ok _ =>
+    obtain ⟨sb, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r1, self1⟩, hsub, h⟩ := bind_eq_ok h
+    have h1 := submit hc hsub
+    obtain ⟨⟨r2, c⟩, hthen, h⟩ := bind_eq_ok h
+    have h2 : P c := by
+      unfold core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure at hthen
+      obtain ⟨⟨r3, b, back⟩, hm, hthen⟩ := bind_eq_ok hthen
+      have hback : back = c := by
+        cases b <;> exact (Prod.mk.inj (Result.ok_injective hthen)).2
+      subst hback
+      split at hm
+      · obtain ⟨⟨r4, c4⟩, hcall, hm⟩ := bind_eq_ok hm
+        cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
+        unfold parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hcall
+        obtain ⟨⟨r5, i5⟩, hfin, hcall⟩ := bind_eq_ok hcall
+        cases (Prod.mk.inj (Result.ok_injective hcall)).2
+        exact finish h1 hfin
+      · cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
+        exact h1
+    obtain ⟨result, _, h⟩ := bind_eq_ok h
+    unfold parse.transaction.Input.transaction_result at h
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    split at h
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact poison h2 true
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact h2
+
+/-- The core after every returned `submit`. -/
+theorem InputCore.submit (hArc : ArcGetMutLaw)
+    (hOk : ∀ (x : Unit) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
+    (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+        let (e', t') ← error.ErrorDiagnostic.import e t
+        Result.ok (.Err e', t')))
+    {a out : parse.Input} {sb : Usize} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
+    (h : parse.Input.submit a sb = Result.ok (r, out)) : InputCore out rows k := by
+  apply input_submit_preserves (P := fun input => InputCore input rows k) _ _ _ hc h
+  · intro _ _ _ ready call
+    exact ready.finish hArc hOk hErr call
+  · intro _ _ _ _ ready call
+    obtain ⟨frame, _⟩ := submit_jobs_frame hArc ready.store ready.levels ready.inst ready.keys.tables.flush call
+    exact ready.settle frame
+  · intro _ ready _
+    exact ready.congr rfl rfl rfl rfl rfl
 
 /-- The core after every returned flush. -/
 theorem InputCore.flush (hArc : ArcGetMutLaw)
@@ -544,39 +602,12 @@ theorem InputCore.flush (hArc : ArcGetMutLaw)
     {a out : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
     (h : parse.Input.flush a = Result.ok (r, out)) : InputCore out rows k := by
-  unfold parse.Input.flush at h
-  obtain ⟨rdy, _, h⟩ := bind_eq_ok h
-  cases rdy with
-  | Err _ =>
-    cases (Prod.mk.inj (Result.ok_injective h)).2
-    exact hc
-  | Ok _ =>
-    obtain ⟨sb, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r1, self1⟩, hsub, h⟩ := bind_eq_ok h
-    have h1 := hc.submit hArc hOk hErr hsub
-    obtain ⟨⟨r2, c⟩, hthen, h⟩ := bind_eq_ok h
-    have h2 : InputCore c rows k := by
-      unfold core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure at hthen
-      obtain ⟨⟨r3, b, back⟩, hm, hthen⟩ := bind_eq_ok hthen
-      have hback : back = c := by
-        cases b <;> exact (Prod.mk.inj (Result.ok_injective hthen)).2
-      subst hback
-      split at hm
-      · obtain ⟨⟨r4, c4⟩, hcall, hm⟩ := bind_eq_ok hm
-        cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
-        unfold parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hcall
-        obtain ⟨⟨r5, i5⟩, hfin, hcall⟩ := bind_eq_ok hcall
-        cases (Prod.mk.inj (Result.ok_injective hcall)).2
-        exact h1.finish hArc hOk hErr hfin
-      · cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hm)).2).2
-        exact h1
-    obtain ⟨result, _, h⟩ := bind_eq_ok h
-    unfold parse.transaction.Input.transaction_result at h
-    obtain ⟨b, _, h⟩ := bind_eq_ok h
-    split at h
-    · cases (Prod.mk.inj (Result.ok_injective h)).2
-      exact h2.congr rfl rfl rfl rfl rfl
-    · cases (Prod.mk.inj (Result.ok_injective h)).2
-      exact h2
+  apply input_flush_preserves (P := fun input => InputCore input rows k) _ _ _ hc h
+  · intro _ _ _ ready call
+    exact ready.finish hArc hOk hErr call
+  · intro _ _ _ _ ready call
+    exact ready.submit hArc hOk hErr call
+  · intro _ ready _
+    exact ready.congr rfl rfl rfl rfl rfl
 
 end Layered.Session

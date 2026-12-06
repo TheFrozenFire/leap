@@ -1,9 +1,11 @@
 import Layered.Check.ModuleNameWrites
+import Layered.Check.ModuleTableRows
 
 /-! # Universe operands and rows at the section encoder -/
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.Refinement.Models (vec_push_val)
+open Leap.Refinement.Models (vec_push_val vec_index_val)
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 
 namespace Layered.Check.ModuleCodec
 
@@ -41,7 +43,7 @@ def levelChildFlag (encoder : Encoder) (child : U32) : Result Bool := do
   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
     encoder.rows.level_parameters index
 
-private def levelFlagBranch (encoder : Encoder) : Universe → Result ((U32 × U32) ⊕ Bool)
+def levelFlagBranch (encoder : Encoder) : Universe → Result ((U32 × U32) ⊕ Bool)
   | .Zero => ok (.inr false)
   | .Param _ => ok (.inr true)
   | .Succ child => do
@@ -267,14 +269,17 @@ theorem level_write_steps {before final : Encoder} {root : U32} {row : Row}
 /-- Universe row writes preserve the sender input and the term payload. -/
 theorem LevelWriteSteps.term_frame {before final : Encoder}
     (steps : LevelWriteSteps before final) :
-    final.input = before.input ∧ final.terms = before.terms := by
+    final.input = before.input ∧ final.terms = before.terms ∧
+      final.rows.terms = before.rows.terms ∧ final.addresses = before.addresses := by
   induction steps with
-  | nil => exact ⟨rfl, rfl⟩
+  | nil => exact ⟨rfl, rfl, rfl, rfl⟩
   | cons _ _ fields _ _ _ _ _ _ ih =>
     cases fields with
     | param encoded _ _ =>
       obtain ⟨names, _, _⟩ := name_write_steps encoded
-      exact ⟨ih.1.trans names.term_frame.1, ih.2.trans names.term_frame.2.1⟩
+      have frame := names.term_frame
+      exact ⟨ih.1.trans frame.1, ih.2.1.trans frame.2.1, ih.2.2.1.trans frame.2.2.1,
+        ih.2.2.2.trans frame.2.2.2.2.2.2⟩
     | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact ih
 
 /-- Every saved level ID selects the original handle in the level table, and
@@ -338,6 +343,77 @@ theorem LevelWriteSteps.memo_sound {before final : Encoder}
   | nil => exact sound
   | cons _ _ fields index appended _ flags remember _ ih =>
     exact ih ((fields.memo_sound sound).append index appended flags remember)
+
+private theorem levelChildFlag.closed {encoder : Encoder} {child : U32}
+    (memo : LevelMemoSound encoder) (localOK : LocalUniversesOK encoder.input.t.u.levels encoder.rows)
+    (call : levelChildFlag encoder child = ok false) : LevelClosedA (arenaCell encoder.input.t.u.levels) child := by
+  unfold levelChildFlag at call
+  obtain ⟨row, rowAt, call⟩ := bind_eq_ok call
+  simp only [lift, bind_ok] at call
+  rw [alloc.vec.Vec.index_slice_index] at call
+  obtain ⟨within, flag⟩ := vec_index_val call
+  have offset : (UScalar.cast .Usize row).val = row.val := by scalar_tac
+  have bit : encoder.rows.level_parameters.val[row.val]? = some false := by
+    rw [← offset, List.getElem?_eq_getElem within, ← flag]
+  exact (localOK.2 _ _ _ (memo.selected rowAt) bit).2 rfl
+
+private theorem levelFlag.closed {encoder : Encoder} {node : Universe} {key : U32}
+    (memo : LevelMemoSound encoder) (localOK : LocalUniversesOK encoder.input.t.u.levels encoder.rows)
+    (cell : arenaCell encoder.input.t.u.levels key.val = some node)
+    (call : levelFlag encoder node = ok false) : LevelClosedA (arenaCell encoder.input.t.u.levels) key := by
+  cases node with
+  | Zero => exact .zero cell
+  | Param _ => simp [levelFlag, levelFlagBranch, bind_ok] at call
+  | Succ child =>
+    simp only [levelFlag, levelFlagBranch] at call
+    obtain ⟨branch, computed, returned⟩ := bind_eq_ok call
+    obtain ⟨flag, checked, branchAt⟩ := bind_eq_ok computed
+    cases Result.ok_injective branchAt
+    cases Result.ok_injective returned
+    exact .succ cell (levelChildFlag.closed memo localOK checked)
+  | Max left right | IMax left right =>
+    simp only [levelFlag, levelFlagBranch, bind_ok] at call
+    obtain ⟨flag, leftAt, call⟩ := bind_eq_ok call
+    cases flag with
+    | true => simp at call
+    | false =>
+      have lhs := levelChildFlag.closed memo localOK leftAt
+      have rhs := levelChildFlag.closed memo localOK call
+      first | exact .max cell lhs rhs | exact .imax cell lhs rhs
+
+/-- The writer preserves the attachment of level flags to live source handles. -/
+theorem LevelWriteSteps.universe_store {before after : Encoder} (steps : LevelWriteSteps before after)
+    (wf : LevelArenaWF before.input.t.u.levels) (memo : LevelMemoSound before)
+    (localOK : LocalUniversesOK before.input.t.u.levels before.rows) :
+    LevelMemoSound after ∧ LocalUniversesOK after.input.t.u.levels after.rows := by
+  induction steps with
+  | nil => exact ⟨memo, localOK⟩
+  | @cons before written final source node id flag levels parameters previous table
+      _ sourceAt fields index appended parameter flags remembered _ ih =>
+    have writtenInput : written.input = before.input := by
+      cases fields with
+      | param named _ _ => exact (name_write_steps named).1.term_frame.1
+      | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => rfl
+    have earlier : LocalUniversesOK written.input.t.u.levels written.rows := by
+      cases fields with
+      | param named _ _ =>
+        obtain ⟨writes, _, _⟩ := name_write_steps named
+        obtain ⟨levelAt, flagsAt, _⟩ := writes.level_frame
+        have inputAt := writes.term_frame.1
+        simpa only [LocalUniversesOK, inputAt, levelAt, flagsAt] using localOK
+      | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact localOK
+    have read := sourceAt
+    simp only [levelNode, lift, bind_ok] at read
+    have cell := arena_index_cell wf.mem read
+    have address : (UScalar.cast .Usize source).val = source.val := by scalar_tac
+    rw [address] at cell
+    have writtenCell : arenaCell written.input.t.u.levels source.val = some node := by rwa [writtenInput]
+    have writtenWF : LevelArenaWF written.input.t.u.levels := by rwa [writtenInput]
+    have writtenMemo := fields.memo_sound memo
+    have entry : UniverseRowOK written.input.t.u.levels source flag :=
+      ⟨arenaCell_some_lt writtenWF.mem writtenCell, fun closed =>
+        levelFlag.closed writtenMemo earlier writtenCell (closed ▸ parameter)⟩
+    exact ih writtenWF (writtenMemo.append index appended flags remembered) (earlier.append appended flags entry)
 
 end
 

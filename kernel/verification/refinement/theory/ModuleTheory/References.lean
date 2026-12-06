@@ -50,9 +50,10 @@ theorem TreeRefsPlaced.proj {φ : Placement → Placement} {ρ : Reloc} {source 
 
 /-- The public tables preserve each demanded binding and the meaning of its
 coordinate along a world morphism. -/
-theorem TreeRefsPlaced.pub {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
-    {ρ : Reloc} {source target : Capture Nat} {root : Nat} (h : TreeRefsPlaced φ ρ source target root) :
-    TreeBindingsPlaced source.cells ρ root (TWorld.pubAt Ws source) (TWorld.pubAt Wt target) m.ρ where
+theorem RefsPlacedAt.pub {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    {ρ : Reloc} {source target : Capture Nat} {a : Cells Nat} {root : Nat}
+    (h : RefsPlacedAt φ ρ source target (TreeDeclOperand a root) (TreeSpelling a root)) :
+    TreeBindingsPlaced a ρ root (TWorld.pubAt Ws source) (TWorld.pubAt Wt target) m.ρ where
   seed := m.seed
   decor := fun η d hd => by
     change Wt.indDecor (m.ρ.apply η) = _
@@ -179,11 +180,11 @@ theorem familyStageTableAt_exists {H : Type} {ζ : Sigs} {E : Env ζ}
       exact routeSpec _ _ spellingUnique _ _
     · simp [fixed]
 
-/-- At stage F, family slots take priority and inherited slots follow the
-predecessor capture. The two tests agree on the tree's actual operands and
-literal spellings, including the misses that select the inherited binding. -/
-theorem TreeRefsPlaced.family {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
-    {ρ : Reloc} {source target : Capture Nat} {root : Nat} (h : TreeRefsPlaced φ ρ source target root)
+/-- A placed pair of family-stage tables agrees on every occupied coordinate
+and its block decoration. Fixed-spelling support also follows when the
+family test and its predecessor fallback agree. -/
+theorem familyStageTables_placed {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    {source target : Capture Nat}
     {ι : IndSig} {I : Inductive Ws.ζ ι} {J : Inductive Wt.ζ ι}
     {occS occT : Nat → Placement} (occ : ∀ s : Fin ι.nsorts, occT s.val = φ (occS s.val))
     {dS : IndBlockDecor (Ws.E.snoc (.inductive I)) .here}
@@ -193,12 +194,14 @@ theorem TreeRefsPlaced.family {Ws Wt : TWorld} {φ : Placement → Placement} (m
     {B₂ : BindingTable Nat (Wt.E.snoc (.inductive J)) (Env.Prefix.trans Wt.pre (.step .refl))}
     {famS famT : Nat → Fin ι.nsorts → Prop} {spellS spellT : Lean.Name → Fin ι.nsorts → Prop}
     (familyS : FamilyStageTableAt (TWorld.pubAt Ws source) I dS occS famS spellS B₁)
-    (familyT : FamilyStageTableAt (TWorld.pubAt Wt target) J dT occT famT spellT B₂)
-    (fam : ∀ n, TreeDeclOperand source.cells root n → ∀ s, famT (ρ.decl n) s ↔ famS n s)
-    (spell : ∀ k, TreeSpelling source.cells root k → ∀ s, spellT k s ↔ spellS k s) :
-    TreeBindingsPlaced source.cells ρ root B₁ B₂ (m.ρ.liftSelf (.inductive ι)) := by
-  obtain ⟨newS, decS, coordS, resolveS, supportS⟩ := familyS
-  obtain ⟨newT, decT, coordT, resolveT, supportT⟩ := familyT
+    (familyT : FamilyStageTableAt (TWorld.pubAt Wt target) J dT occT famT spellT B₂) :
+    (∀ o rc, B₁.coord o = some rc → B₂.coord (φ o) = some (roleCoordMapHead (m.ρ.liftSelf (.inductive ι)) rc)) ∧
+    DecorPlaced B₁ B₂ (m.ρ.liftSelf (.inductive ι)) ∧
+    (∀ k o, (∀ s, spellT k s ↔ spellS k s) →
+      (∀ p, (TWorld.pubAt Ws source).support k = some p → (TWorld.pubAt Wt target).support k = some (φ p)) →
+      B₁.support k = some o → B₂.support k = some (φ o)) := by
+  obtain ⟨newS, decS, coordS, _, supportS⟩ := familyS
+  obtain ⟨newT, decT, coordT, _, supportT⟩ := familyT
   let extended := m.ρ.liftSelf (.inductive ι)
   have coord {o rc} (selected : B₁.coord o = some rc) :
       B₂.coord (φ o) = some (roleCoordMapHead extended rc) := by
@@ -206,8 +209,7 @@ theorem TreeRefsPlaced.family {Ws Wt : TWorld} {φ : Placement → Placement} (m
     · exact (coordT _ _).2 (.inl ⟨s, (occ s).symm, rfl⟩)
     · refine (coordT _ _).2 (.inr ⟨roleCoordMapHead m.ρ rc₀, m.coord _ _ before, ?_⟩)
       cases rc₀ <;> rfl
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · exact congrArg Head.there m.seed
+  refine ⟨fun _ _ => coord, ?_, ?_⟩
   · intro ι' η d hdec
     cases η with
     | here =>
@@ -228,20 +230,45 @@ theorem TreeRefsPlaced.family {Ws Wt : TWorld} {φ : Placement → Placement} (m
           (Env.Prefix.step (E₁ := Wt.E) (entry := .inductive J) .refl).sigs.toHeadRen.comp m.ρ
         from liftSelf_step m.ρ (.inductive ι)]
       rfl
+  · intro k o test inherited read
+    obtain ⟨fixed, binding⟩ := (supportS _ _).mp read
+    refine (supportT _ _).2 ⟨fixed, ?_⟩
+    rcases binding with ⟨s, isFamily, rfl⟩ | ⟨miss, inheritedRead⟩
+    · exact .inl ⟨s, (test s).mpr isFamily, (occ s).symm⟩
+    · exact .inr ⟨fun ⟨s, selected⟩ => miss ⟨s, (test s).mp selected⟩, inherited o inheritedRead⟩
+
+/-- At stage F, family slots take priority and inherited slots follow the
+predecessor capture. The two tests agree on the tree's actual operands and
+literal spellings, including the misses that select the inherited binding. -/
+theorem RefsPlacedAt.family {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor Ws Wt φ)
+    {ρ : Reloc} {source target : Capture Nat} {a : Cells Nat} {root : Nat}
+    (h : RefsPlacedAt φ ρ source target (TreeDeclOperand a root) (TreeSpelling a root))
+    {ι : IndSig} {I : Inductive Ws.ζ ι} {J : Inductive Wt.ζ ι}
+    {occS occT : Nat → Placement} (occ : ∀ s : Fin ι.nsorts, occT s.val = φ (occS s.val))
+    {dS : IndBlockDecor (Ws.E.snoc (.inductive I)) .here}
+    {dT : IndBlockDecor (Wt.E.snoc (.inductive J)) .here}
+    (decor : dT = indBlockDecorMapHead (m.ρ.liftSelf (.inductive ι)) dS)
+    {B₁ : BindingTable Nat (Ws.E.snoc (.inductive I)) (Env.Prefix.trans Ws.pre (.step .refl))}
+    {B₂ : BindingTable Nat (Wt.E.snoc (.inductive J)) (Env.Prefix.trans Wt.pre (.step .refl))}
+    {famS famT : Nat → Fin ι.nsorts → Prop} {spellS spellT : Lean.Name → Fin ι.nsorts → Prop}
+    (familyS : FamilyStageTableAt (TWorld.pubAt Ws source) I dS occS famS spellS B₁)
+    (familyT : FamilyStageTableAt (TWorld.pubAt Wt target) J dT occT famT spellT B₂)
+    (fam : ∀ n, TreeDeclOperand a root n → ∀ s, famT (ρ.decl n) s ↔ famS n s)
+    (spell : ∀ k, TreeSpelling a root k → ∀ s, spellT k s ↔ spellS k s) :
+    TreeBindingsPlaced a ρ root B₁ B₂ (m.ρ.liftSelf (.inductive ι)) := by
+  obtain ⟨coord, mapDecor, support⟩ := familyStageTables_placed m occ decor familyS familyT
+  have resolveS := familyS.2.2.2.1
+  have resolveT := familyT.2.2.2.1
+  refine ⟨congrArg Head.there m.seed, mapDecor, ?_, ?_⟩
   · intro i cell below atCell n within o rc read selected
-    have readHere : TreeDeclOperand source.cells root n := ⟨i, cell, below, atCell, within⟩
-    refine ⟨φ o, (resolveT _ _).2 ?_, coord selected⟩
+    have readHere : TreeDeclOperand a root n := ⟨i, cell, below, atCell, within⟩
+    refine ⟨φ o, (resolveT _ _).2 ?_, coord _ _ selected⟩
     rcases (resolveS _ _).mp read with ⟨s, isFamily, rfl⟩ | ⟨miss, inherited⟩
     · exact .inl ⟨s, (fam n readHere s).mpr isFamily, (occ s).symm⟩
     · exact .inr ⟨fun ⟨s, selected⟩ => miss ⟨s, (fam n readHere s).mp selected⟩,
         h.resolve readHere inherited⟩
   · intro i cell below atCell name within o rc read selected
-    have readHere : TreeSpelling source.cells root name := ⟨i, cell, below, atCell, within⟩
-    obtain ⟨fixed, binding⟩ := (supportS _ _).mp read
-    refine ⟨φ o, (supportT _ _).2 ⟨fixed, ?_⟩, coord selected⟩
-    rcases binding with ⟨s, isFamily, rfl⟩ | ⟨miss, inherited⟩
-    · exact .inl ⟨s, (spell name readHere s).mpr isFamily, (occ s).symm⟩
-    · exact .inr ⟨fun ⟨s, selected⟩ => miss ⟨s, (spell name readHere s).mp selected⟩,
-        h.support readHere inherited⟩
+    have readHere : TreeSpelling a root name := ⟨i, cell, below, atCell, within⟩
+    exact ⟨φ o, support name o (spell name readHere) (fun _ => h.support readHere) read, coord _ _ selected⟩
 
 end Leap.ModuleTheory

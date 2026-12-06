@@ -1,6 +1,7 @@
 import Layered.Check.EnvInsert
 import Layered.Check.NdjsonDeps
 import Layered.Check.PackageContext
+import Layered.Check.ViewRoutes
 
 /-! # Name resolution at a module checker capture -/
 
@@ -178,62 +179,6 @@ theorem literal_dependencies_spellings {inp : parse.Input} {names : Slice Str}
     cases Result.ok_injective hIter
     simp [sliceRest]
   simpa only [hRest] using literal_dependencies_loop_spellings inp iter h
-
-theorem spelling_total {inp : parse.Input} {rows : U32 → Option env.Decl}
-    (hRows : EnvRows inp.env rows)
-    (hLocal : inp.views.local.flat = none) (hNames : inp.env.name_map.flat = none)
-    (hOwner : inp.views.owners.base = none)
-    (hClosure : ∀ cur, inp.views.current = some cur →
-      ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
-        (UScalar.cast .Usize cur) = ok closure) (text : Str) :
-    ∃ v, parse.views.Input.spelling inp text = ok v := by
-  have hName : ∃ o, nameGet inp.env text = ok o := by
-    unfold nameGet storage.Map.get
-    simp only [alloc.sync.Arc.deref]
-    rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str _ text, bind_ok]
-    cases ((inp.env.name_map.local.contents.entries.find? fun p => decide (id p.1 = text)).map Prod.snd) with
-    | none => exact ⟨none, by simp [hNames, core.option.Option.is_none]⟩
-    | some v => exact ⟨some v, rfl⟩
-  obtain ⟨o, hGet⟩ := hName
-  unfold parse.views.Input.spelling
-  simp only [env.Environment.impl.name_map, bind_ok]
-  rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = ok o from hGet, bind_ok]
-  cases o with
-  | none => exact ⟨none, rfl⟩
-  | some n =>
-    have hRoute : ∃ dst, parse.views.Input.visible_constant inp n = ok dst := by
-      unfold parse.views.Input.visible_constant
-      have hLen : ∃ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok len := by
-        simp only [storage.Map.impl.len, hLocal, core.option.Option.is_none, Option.isNone,
-          ↓reduceIte, std.collections.hash.map.HashMap.len]
-        exact ⟨_, rfl⟩
-      obtain ⟨_, hLen⟩ := hLen
-      rw [hLen, bind_ok]
-      split
-      · exact ⟨n, rfl⟩
-      · unfold storage.Map.get
-        rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
-          U32.Insts.CoreHashHash lawfulEq_u32 inp.views.local.local n, bind_ok]
-        cases ((inp.views.local.local.contents.entries.find? fun p => decide (id p.1 = n)).map Prod.snd) with
-        | none =>
-          exact ⟨n, by simp [hLocal, core.option.Option.is_none, core.option.OptionShared0T.copied,
-            core.option.Option.unwrap_or]⟩
-        | some dst =>
-          exact ⟨dst, by simp [core.option.OptionShared0T.copied, core.option.Option.unwrap_or]⟩
-    obtain ⟨dst, hDst⟩ := hRoute
-    dsimp only
-    rw [hDst, bind_ok]
-    by_cases hEq : dst = n
-    · subst dst
-      simp only [↓reduceIte, env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok,
-        storage.Map.contains_key]
-      have hRow := hRows.map n
-      unfold lookupDeclInMap at hRow
-      rw [hRow, bind_ok]
-      obtain ⟨_, hVisible⟩ := visible_total (n := n) ⟨_, owner_lookup_local hOwner n⟩ hClosure
-      cases rows n <;> simp [hVisible, bind_ok, core.bool.Bool.then_some]
-    · exact ⟨none, by simp [hEq, core.bool.Bool.then_some]⟩
 
 theorem context_scoped {inp out : parse.Input} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hRows : EnvRows inp.env rows) (hCache : CachedContextOK inp)
