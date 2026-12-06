@@ -1,4 +1,5 @@
 import Layered.Check.InductiveObligations
+import Layered.Check.AddTypedFlat
 
 /-!
 # Generation from the block front
@@ -37,7 +38,7 @@ theorem inductive_generate_inner_of_front
     (hnames : header.names.val = inds.val.map (·.d.name))
     (hi0 : inds.val[0]? = some i0)
     (hrecLen : recnames.val.length = header.names.val.length)
-    (ht3 : input3.t = recorded.t) (hck3 : input3.checks = recorded.checks)
+    (ht3 : input3.t = recorded.t)
     (hxNm3 : ArenaExtends input.env.names input3.env.names)
     (hE3 : EnvOK recorded.t input3.env synthetic.Context.LIVE rows)
     (cached3 : CachedContextOK input3) (hrst3 : input3.context_reset = false)
@@ -47,8 +48,7 @@ theorem inductive_generate_inner_of_front
       U32.Insts.Leap_kernelStorageStableHash input3.views.local = Result.ok 0#usize)
     (base3 : HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2)
     (hnt3 : NameTablesOK input3.env) (hrecR : ∀ rn ∈ recnames.val, RecGood input3.env rn)
-    (hok3 : StoreOK input3.t.u.levels input3.t.scope) (hlw3 : LevelArenaWF input3.t.u.levels)
-    (hinst3 : InstOK input3.t)
+    (hlw3 : LevelArenaWF input3.t.u.levels)
     (hxN3 : ArenaExtends input.t.scope.nodes input3.t.scope.nodes)
     (hxL3 : ArenaExtends input.t.u.levels input3.t.u.levels)
     (hgen : inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
@@ -259,6 +259,196 @@ theorem inductive_generate_inner_of_front
           (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) k)
           decls.val (inds.val.zipIdx 0)) ∧
       Tail out4 decls recursive reflexive res ils ds ck5 names := by
-  sorry
+  have he2 : inp2.env = input3.env := by rw [hinp2]
+  have hctx2 : inp2.context = input3.context := by rw [hinp2]
+  have hb2 : inp2.base_verdicts = input3.base_verdicts := by rw [hinp2]
+  have hE3t : EnvOK input3.t input3.env synthetic.Context.LIVE rows := by rw [ht3]; exact hE3
+  have hE2 : EnvOK inp2.t inp2.env synthetic.Context.LIVE rows := by
+    rw [he2]; exact hE3t.grow hxN2 hlw3.mem hlw2.mem hxL2
+  have hw2 : InMemoryArenaWF inp2.env.names := by rw [he2]; exact hnt3.1
+  have hnm32 : ArenaExtends input3.env.names inp2.env.names := by rw [he2]; exact ArenaExtends.refl _
+  have hfs2 : ∀ i ∈ inds.val, DeclFacts inp2.t inp2.env i.d := fun i hi => by
+    have h := hfs i hi
+    rw [← ht3] at h
+    exact h.grow hxN2 hnt3.1 hw2 hnm32
+  have hcfs2 : ∀ c ∈ ctors.val, DeclFacts inp2.t inp2.env c.d ∧ c.fields.val ≤ 2 ^ 32 := fun c hc => by
+    have h := (hcfs c hc).1
+    rw [← ht3] at h
+    exact ⟨h.1.grow hxN2 hnt3.1 hw2 hnm32, h.2⟩
+  have dI : ∀ {x : inductive.Ind}, x ∈ (alloc.vec.Vec.deref inds).val → x ∈ inds.val := fun hx => by
+    rwa [vec_deref_val] at hx
+  have dC : ∀ {x : inductive.Ctor}, x ∈ (alloc.vec.Vec.deref ctors).val → x ∈ ctors.val := fun hx => by
+    rwa [vec_deref_val] at hx
+  have dR : ∀ {x : U32}, x ∈ (alloc.vec.Vec.deref recnames).val → x ∈ recnames.val := fun hx => by
+    rwa [vec_deref_val] at hx
+  -- the run of `generate_inner`
+  obtain ⟨t, i, ps, levels, params, local1, binders1, local2, binders2, names, shapes, b, k,
+    recps, elim, p1, ck0, ck1, before2, p2, ck2, ck3, before3, p3, ck4, ck5, t7, e7, p4, ck7, ck8, depCtx,
+    depInput, known, without, declared, checked, hat0, hps, hnmv, hl1, hb1, hl2, hb2', hpl, hws, hfd, hrec, hdci, hc2,
+    hcc, hdc, hc4, heo, hk, hbr, hws7, hrd, hdep, hknown, hdeps, hwr, hdcl, hcr, hir⟩ := generate_inner_calls hgen
+  subst hps hl1 hb1 hl2 hb2'
+  have hiv : (alloc.vec.Vec.deref inds).val[0]? = some i := by simpa using Layered.Nbe.slice_index_usize_eq hat0
+  have hi0i : i = i0 := by
+    rw [vec_deref_val, hi0] at hiv
+    exact (Option.some.inj hiv).symm
+  subst hi0i
+  have T : CacheTrack inp2 inp2 :=
+    CacheTrack.start (by rw [hinp2]; exact cached3) (by rw [hinp2]; exact hrst3) (by rw [hinp2]; exact hsrc3)
+      (by rw [hinp2]; exact hcur3) (by rw [hinp2]; exact hloc3) (by rw [he2]; exact hflat3)
+      (by rw [he2]; exact hE3.table) (by rw [he2]; exact hnt3)
+  have hrlen : (alloc.vec.Vec.deref inds).val.length ≤ (alloc.vec.Vec.deref recnames).val.length := by
+    rw [vec_deref_val, vec_deref_val, hrecLen, hnames, List.length_map]
+  obtain ⟨G2, hst2'⟩ := hst2
+  obtain ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7, hinv1, hX1, hE1ck, ⟨hev1, hmap3⟩, hΔ1p, hΔ1u, hΔ1pa, hres1,
+    hlv1, hlvC1, hall1, hCleanRaw1, hgI1, hrun1, -, hplen1, hrecF, hCtorsFilt, hds1, hils1, hck3, -, -, hlw3', hX13,
+    hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hlw5, hX35, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7sc, ht7ip,
+    hxL57, hinv7, hX57, ho7, hm7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen7, hkEq, hbt,
+    hbf, hokO, hlwO, hinstO, hresO, hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO,
+    hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, -⟩ :=
+    generate_inner_ok nativeAuthorizedFrame hauth hccr (inp := inp2) (inds := alloc.vec.Vec.deref inds)
+      (ctors := alloc.vec.Vec.deref ctors) (recnames := alloc.vec.Vec.deref recnames) (G := G2) hok2 hlw2 hinst2
+      hE2 (by rw [he2]; exact hnt3)
+      (fun x hx => ((hfs2 x (dI hx)).1).lt (ArenaExtends.refl _) hok2.terms.nodesWF)
+      (fun c hc => ((hcfs2 c (dC hc)).1.1).lt (ArenaExtends.refl _) hok2.terms.nodesWF)
+      (fun x hx => hfs2 x (dI hx)) (fun c hc => hcfs2 c (dC hc)) (fun c hc => (hcfs c (dC hc)).2) hrlen
+      (fun n hn => by rw [he2]; exact (hrecR n (dR hn)).1)
+      (fun _ n _ hn _ text hc ht => absurd ht
+        ((hrecR n (dR (List.mem_of_getElem? hn))).2 text (by rw [← he2]; exact hc)))
+      p1 p2 p3 p4 hiv hpl hws hfd hrec hdci hc2 hcc hdc hc4 heo hk hbr hws7 hrd hdep hwr hdcl hcr hir T
+      (by rw [he2]; exact holder2)
+      (by
+        rw [he2, hb2]
+        exact HolderOK.grow base3 hxN2 hxL2 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
+      (by rw [he2, hctx2]; exact hst2')
+  -- the recursors' certificates
+  obtain ⟨_, selfRec, i0R, Pv, infos, Is, qsM, _, ms, cas, opens, Miv, Rs,
+    hq8, _, hgI8, _, hsn, hsu, hsk, hi0R, _, hPvLen, hVarP, hPeel, _, hMC, hII, _, hqsM, hminEq, hMivVar, hMivLen, _,
+    _, hMinC, hRuleIn, hpw, hDeclOut, _⟩ :=
+    recursor_declarations_ok nativeAuthorizedFrame hrd hinv7 ho7 hm7 htys7 (by simpa only [vec_deref_val] using hcrs7)
+      (by simpa only [vec_deref_val] using hlen7) hrlen hcls7 (by rw [with_safety_gadgets hws7]; exact gadgetsInv_none)
+  simp only [vec_deref_val] at hi0R hMivLen hRuleIn hDeclOut hMinC hMC hgI8
+  simp only [vec_deref_val] at hall1 hCleanRaw1 hCtorsFilt hds1 hils1 hcerts3 hb5 htys7 hcls7 hcrs7
+  simp only [vec_deref_val] at hlen7 hkEq hRowO hkeepO hEO hDeclRec hDeclNames hrlen
+  have hEqDeref : ∀ {α : Type} (v : alloc.vec.Vec α), alloc.vec.Vec.deref v = v.slice :=
+    fun v => Slice.ext _ _ (Slice.from_val v.val v.property)
+  -- the name-free formers
+  have hClean1 : ∀ S, NamesFresh (engineWorld ck1.en) S →
+      (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+      ∀ (s : Fin inds.val.length),
+      ∃ xs, xs.length = i.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
+        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
+          (inds.val[s.val]'s.isLt).d.ty i.params.val xs ul ∧
+        (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+          ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
+        ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
+          (decide (s.val = 0)) i.params.val k (xs[k]'hk) := by
+    intro S hFrS hNmS s
+    let en2 : nbe.Engine :=
+      { ck1.en with t := inp2.t, env := inp2.env, context := inp2.context, known := inp2.context.known }
+    have hEqW2 : engineWorld en2 = staticWorld inp2.t inp2.env inp2.context inp2.context.known :=
+      engineWorld_eq_staticWorld rfl rfl rfl rfl
+    have hFr2 : NamesFresh (staticWorld inp2.t inp2.env inp2.context inp2.context.known) S := by
+      rw [← hEqW2]
+      exact NamesFresh.back (en := en2) hFrS hE2 (by rw [hEqW2]; exact hX1)
+    have hRN2 : ∀ ind ∈ inds.val, RawNamed inp2.t.scope.nodes ind.d.ty S := by
+      intro ind hind
+      obtain ⟨raw, hraw, _⟩ := (hfs2 ind hind).1
+      exact ⟨raw, hraw, fun c hc => hNmS ind hind c (cTermNames_sub hX1.node
+        (cTermNames_of_constIn (node := (staticWorld inp2.t inp2.env inp2.context inp2.context.known).node)
+          (fun _ => rfl) hraw hc))⟩
+    exact hCleanRaw1 S hFr2 hRN2 s.val s.isLt
+  have hNoFree1 : ∀ (s : Fin inds.val.length),
+      ∀ i', ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i' := by
+    intro s
+    obtain ⟨raw, hraw, hfb0⟩ := (hfs2 _ (List.getElem_mem s.isLt)).1
+    have hMonoU32 : ∀ {e : U32} {r : RawTerm},
+        RawTermDenotes (arenaCell inp2.t.scope.nodes) e r →
+        RawTermDenotes (arenaCell ck1.en.t.scope.nodes) e r := by
+      intro e r hr
+      have hndW : ∀ u : U32, ∀ nd, arenaCell inp2.t.scope.nodes u.val = some nd →
+          arenaCell ck1.en.t.scope.nodes u.val = some nd := fun u nd hnd => by
+        simpa [staticWorld, engineWorld] using hX1.node u nd (by simpa [staticWorld] using hnd)
+      induction hr with
+      | bound hc => exact .bound (hndW _ _ hc)
+      | free hc => exact .free (hndW _ _ hc)
+      | sort hc => exact .sort (hndW _ _ hc)
+      | const hc => exact .const (hndW _ _ hc)
+      | natLit hc => exact .natLit (hndW _ _ hc)
+      | strLit hc => exact .strLit (hndW _ _ hc)
+      | app hc _ _ ih1 ih2 => exact .app (hndW _ _ hc) ih1 ih2
+      | lam hc _ _ ih1 ih2 => exact .lam (hndW _ _ hc) ih1 ih2
+      | pi hc _ _ ih1 ih2 => exact .pi (hndW _ _ hc) ih1 ih2
+      | letE hc _ _ _ ih1 ih2 ih3 => exact .letE (hndW _ _ hc) ih1 ih2 ih3
+      | proj hc _ ih => exact .proj (hndW _ _ hc) ih
+    exact (freeBound_zero_iff_noFrees (fun _ => rfl) (hMonoU32 hraw)).mp hfb0
+  have hi0REq : i0R = i := by
+    have h1 : inds.val[0]? = some i0R := by simpa using hi0R
+    rw [hi0] at h1
+    exact (Option.some.inj h1).symm
+  subst i0R
+  have hMinLen : selfRec.minors.val.length = ctors.val.length := by
+    rw [hminEq, hMivVar.length_eq, hMivLen]
+  have hlenD : decls.val.length = inds.val.length := by
+    have := hDeclOut.length_eq; simpa using this
+  have hDeclInd : ∀ d ∈ decls.val, d.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
+      d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) ∧
+        ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name) := by
+    intro d hd
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hd
+    obtain ⟨_, _, _, _, _, hpart, _, rules, hdk, hro⟩ := hDeclOut.get (i := j) hj (by simp; omega)
+    refine ⟨hpart, fun np ni nm nmin rules' k ind hk => ?_⟩
+    have he := hk.symm.trans hdk
+    cases he
+    refine ⟨List.mem_map_of_mem (List.fst_mem_of_mem_zipIdx (List.getElem_mem _)), fun r hr => ?_⟩
+    obtain ⟨yk, hyk, hrow⟩ := forall₂_left_exists hro r hr
+    have hy1 : yk.1 ∈ Rs := List.mem_of_mem_filter (List.fst_mem_of_mem_zipIdx hyk)
+    obtain ⟨x, hx, hri⟩ := forall₂_left_exists hRuleIn.flip _ hy1
+    rw [hrow.1, hri.1]
+    exact List.mem_map_of_mem (List.of_mem_zip hx).1
+  have hRecs : RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i
+      (alloc.vec.Vec.deref levels) elim Pv (Is.map (·.2.2)) Miv Rs Is := by
+    obtain ⟨e08, hPeel8⟩ := hPeel
+    have h1 : crs.length = (ms.zip (cas.zip opens)).length := hMinC.length_eq
+    have h2 : (ctors.val.zip shapes.val).length = crs.length := hcrs7.length_eq
+    have h3 : ms.length = Miv.length := hMivVar.length_eq
+    have h4 : (ctors.val.zip cas).length = Rs.length := hRuleIn.length_eq
+    simp only [List.length_zip] at h1 h2 h4
+    refine ⟨_, infos, e08, selfRec.params.val, opens, hPeel8, hPvLen, hVarP, hMC, hII, rfl, hqsM ▸ hpw,
+      miv_sublist_opens hMivVar hMinC (by simp only [List.length_zip]; omega),
+      (by rw [hminEq]; exact hMivVar), hMivLen, by omega, hMinLen, hgI8, hxN5O, hxL5O, hxN8O, hxL8O,
+      hxL78.trans hxL8O, hlwO.zeroAt0, ?_⟩
+    rw [vec_deref_val]
+    exact hlvC1.imp fun _ _ h => (((hxL13.trans hxL35).trans hxL5O) _ _ h)
+  -- the tail
+  have hxN0O : ArenaExtends input.t.scope.nodes out4.t.scope.nodes := (hxN3.trans hxN2).trans hxNO
+  have hxL0O : ArenaExtends input.t.u.levels out4.t.u.levels := (hxL3.trans hxL2).trans hxLO
+  have hnm0O : ArenaExtends input.env.names out4.env.names := by
+    have h := hnmO; rw [he2] at h; exact hxNm3.trans h
+  have hindF4 : ∀ x ∈ inds.val, DeclFacts out4.t out4.env x.d := fun x hx =>
+    (hfs2 x hx).grow hxNO hw2 hntO.1 hnmO
+  have hholdO : HolderOK out4.t out4.env out4.checks.verdict_known out4.checks.native :=
+    HolderOK.of_provenance (ev := inp2.env) (s := inp2.checks) (base := inp2.base_verdicts)
+      (by rw [he2]; exact holder2)
+      (by
+        rw [he2, hb2]
+        exact HolderOK.grow base3 hxN2 hxL2 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
+      hfromO hxNO hxLO hkeysO (IndexExtends.of_extends hnmO) (rowsKept_of_rows hE2.table hEO.table hkeepO)
+  have hgf : GenFrame out4 input3 := by
+    have h := generate_inner_outer_eq hgen
+    rw [hinp2] at h
+    exact h
+  refine ⟨t, levels, params, names, recps, shapes, elim, b, k, ck0, ck1, ck2, ck3, ck4, ck5, ck7, ck8, before2,
+    before3, t7, e7, p1, p2, p3, p4, depCtx, depInput, declared, checked, without, known,
+    by rw [hnmv, vec_deref_val], hpl, hws, hfd, hrec, hdci, hc2, hcc, hdc, hc4, heo, hk, hbr, hws7, hrd, hdep, hknown, hdeps, hwr,
+    hdcl, hcr, hir,
+    G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7, hinv1, hX1, hE1ck, ⟨hev1, hmap3⟩, hΔ1p, hΔ1u, hΔ1pa, hres1, hlv1,
+    hlvC1, hall1, hClean1, hNoFree1, hgI1, hrun1, hplen1, by simpa only [vec_deref_val] using hrecF, hCtorsFilt, hds1, hils1, hck3, hlw3', hX13, hxN13,
+    hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hlw5, hX35, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7sc, ht7ip, hxL57,
+    hinv7, hX57, by simpa only [vec_deref_val] using ho7, hm7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen7, hkEq, hbt, hbf,
+    hokO, hlwO, hinstO, hresO, hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO, hkeepO,
+    hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq,
+    ⟨selfRec, Pv, Is.map (·.2.2), Miv, Rs, Is, by rw [hsn, hEqDeref], by rw [hsu, hEqDeref], hsk, hRecs, by rw [← hEqDeref]; exact hDeclOut⟩,
+    hTail ds ck5 names hokO hlwO hinstO hresO hxN0O hxL0O hxN5O hxL5O hnm0O hntO (by rw [hknO, he2]) hstO hholdO
+      hds1 hDeclRec hRowO hgf hDeclNames hDeclInd hindF4 hEO⟩
 
 end Layered.Check
