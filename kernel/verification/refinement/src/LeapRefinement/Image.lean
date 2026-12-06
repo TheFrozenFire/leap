@@ -20,6 +20,7 @@ public import LeapRefinement.Image.DeclTotal
 public import LeapRefinement.Image.MappedLookup
 public import LeapRefinement.Image.FreezeThaw
 public import LeapRefinement.Image.Writer
+public import LeapRefinement.Image.WriterFrame
 public import LeapRefinement.Image.LoadedSeed
 public import LeapRefinement.Image.WriterHost
 public import LeapRefinement.Image.Overlay

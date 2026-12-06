@@ -20,11 +20,14 @@ Two rules relate one cache to its decoder, both under the signed stable backing 
   being poisoned, `OnceLock` initialisation under concurrent readers, and the value of the charge.
 
 `PagesReturn` and `PagesHostReads` are the rules at a cache `Pages.new` returned. `PagesHandle` is
-the caches derived from one `Pages.new` call by successful calls of the `share` closure and of
-`renewed` (`storage/page_cache.rs:56–73`: `share` reads through the same decode cache, `renewed`
-builds a new one exactly as `new` does); it adds no law for those calls themselves.
-`PagesFamilyReturn` and `PagesFamilyHostReads` are the rules at every such cache. No rule speaks of
-a cache `trim` returned. `get_eq_ok_iff` is the rules' consequence for an in-range record.
+the caches derived from one `Pages.new` call by successful calls of the `share` closure, of
+`renewed` and of `trim` (`storage/page_cache.rs:56–83`: `share` reads through the same decode
+cache, `renewed` builds a new one exactly as `new` does, and `trim`, only on a cache no other handle
+shares, empties or parks decoded page slots of the same image, record count and decoder,
+`:160–189`). It adds no law for those calls themselves: in particular a `trim` can panic, and the
+rule is about one that returned. A trimmed cache replaces its source, which `trim` takes by `&mut`;
+nothing reads through the source after the call. `PagesFamilyReturn` and `PagesFamilyHostReads` are
+the rules at every such cache. `get_eq_ok_iff` is the rules' consequence for an in-range record.
 -/
 
 @[expose] public section
@@ -77,8 +80,9 @@ def PagesHostReads {D T : Type} (inst : Kernel.storage.Decoder D T)
     PagesHostReadsAt inst image len pages
 
 /-- The caches of one `Pages.new` call: the cache it returned, a handle the `share` closure gives
-on one of them (the same decode cache), and the cache `renewed` gives (a new empty decode cache over
-the same image, record count and decoder dictionary). -/
+on one of them (the same decode cache), the cache `renewed` gives (a new empty decode cache over
+the same image, record count and decoder dictionary), and the cache a returning `trim` gives (the
+same decode cache with page slots emptied or parked). -/
 inductive PagesHandle {D T : Type} (inst : Kernel.storage.Decoder D T)
     (image : alloc.sync.Arc Kernel.flat.Image) (len : Usize) :
     _root_.storage.page_cache.Pages T → Prop
@@ -89,6 +93,8 @@ inductive PagesHandle {D T : Type} (inst : Kernel.storage.Decoder D T)
       PagesHandle inst image len q
   | renewed {p q} : PagesHandle inst image len p →
       _root_.storage.page_cache.Pages.renewed p = ok q → PagesHandle inst image len q
+  | trim {p q} {limit : Usize} : PagesHandle inst image len p →
+      _root_.storage.page_cache.Pages.trim p limit = ok q → PagesHandle inst image len q
 
 /-- The return rule at every cache of one `Pages.new` call. -/
 def PagesFamilyReturn {D T : Type} (inst : Kernel.storage.Decoder D T)
