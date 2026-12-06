@@ -220,4 +220,34 @@ theorem recursor_family_env {ev ev' : env.Environment} {n : U32} {o : Option U32
     rw [hL _ _ _ _ _ _ _ _ _ _ _ _ hs2, bind_ok]
     exact hs1
 
+/-- `Environment::taken` (`env.rs:607-609`) reads the rows and the name's key: its result carries to an environment with
+the same rows and the same key at the name. -/
+theorem taken_env {ev ev' : env.Environment} {n : U32} {b : Bool} (hd : ev'.decls = ev.decls)
+    (hk : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.name_keys (UScalar.cast .Usize n) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.name_keys (UScalar.cast .Usize n))
+    (h : env.Environment.taken ev n = Result.ok b) : env.Environment.taken ev' n = Result.ok b := by
+  unfold env.Environment.taken at h ⊢
+  simp only [lift, bind_ok] at h ⊢
+  rw [hd]
+  obtain ⟨c, hc, h⟩ := bind_eq_ok h
+  rw [hc, bind_ok]
+  cases c with
+  | true =>
+    simp only [↓reduceIte] at h ⊢
+    exact h
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    rw [recursor_family_env hd hk ho, bind_ok]
+    exact h
+
+/-- A name step keeps the key of a name that has one. -/
+theorem NameStep.key_index {ev ev' : env.Environment} {n : U32} {k : env.NameKey} (hs : NameStep ev ev')
+    (hnt : NameTablesOK ev) (hk : arenaCell ev.name_keys n.val = some k) :
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.name_keys (UScalar.cast .Usize n) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.name_keys (UScalar.cast .Usize n) := by
+  have h1 : arenaCell ev.name_keys (UScalar.cast .Usize n).val = some k := by rw [cast_usize_val]; exact hk
+  have h2 : arenaCell ev'.name_keys (UScalar.cast .Usize n).val = some k := hs.2.2.2.2 _ _ h1
+  rw [arena_index_of_cell hnt.2.1 h1, arena_index_of_cell hs.2.2.1.2.1 h2]
+
 end Layered.Check
