@@ -183,12 +183,11 @@ mod tests {
         }
     }
 
-    /// The callback: one more than the value it is given, starting from one. A primitive, it reads its argument word.
-    #[allow(unsafe_code)]
-    fn update<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-        use lean_rt::obj::{O, bx, ctor_get, is_scalar, unbx};
-        let value = a[0] as O;
-        Ok(bx(if is_scalar(value) { 1 } else { (unsafe { unbx(ctor_get(value, 0)) }) + 1 }) as u64)
+    lean_rt::prim! {
+        /// The callback: one more than the value it is given (an `Option Nat`), starting from one.
+        fn update[C: Core](rt: H<C>, value: Ref) -> Obj {
+            Ok(Obj::scalar(if value.is_scalar() { 1 } else { value.field(0).unbox() + 1 }))
+        }
     }
 
     #[test]
@@ -204,7 +203,7 @@ mod tests {
             let callback = rt.fun_id(mk_name("trieTestUpdate"));
             rt.fns[callback as usize].head = Some(DeclHead::new(rt.fns[callback as usize].name,
                 vec![Param { x: 0, borrow: true, ty: Ty::Object }], Ty::Object, None).into());
-            rt.fns[callback as usize].kind = Kind::Prim(update, Own::Borrow);
+            rt.fns[callback as usize].kind = Kind::Prim(update::<Native>().imp, Own::Borrow);
             let callback = super::super::closure_of(callback, 1, Vec::new());
             let mut actual = Obj::<Trie>::leaf(Obj::none());
             let mut expected = actual.clone();

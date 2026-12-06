@@ -1,4 +1,5 @@
 //! Lean's alpha-sharing traversal, retaining its persistent set, pointer cache and admission checks.
+#![forbid(unsafe_code)]
 use super::*;
 use lean_rt::view::Opt;
 use lean_rt::views::{AssocList, AssocListMut, AssocListView, StateResult, StateResultView};
@@ -237,7 +238,7 @@ fn visit<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref
     // When the form it rebuilt to before is a key of this set, the traversal ends there again: each subterm finds the
     // key it found then, which inserts nothing and, without projection checks, throws nothing.
     let handle = composite && term.is_external() && !ctx.check_proj();
-    if handle && let Some(form) = rt.host.hs.alpha_shared(term).map(|form| unsafe { form.to_owned().cast::<lean::Expr>() }) && is_key(rt, S::set(state.borrow()), form.borrow())? {
+    if handle && let Some(form) = rt.host.hs.alpha_shared(term).map(Ref::to_owned) && is_key(rt, S::set(state.borrow()), form.borrow())? {
         let state = S::found(state, e, form.clone());
         return Ok(Ok((form, state)));
     }
@@ -305,7 +306,7 @@ fn visit<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref
     let rebuilt = rebuilt.unwrap_or_else(|| e.clone());
     let (form, state) = S::save(rt, state, e.clone(), rebuilt)?;
     if handle && !form.borrow().same(e.borrow()) {
-        rt.host.hs.set_alpha_shared(e.erase(), form.clone().erase());
+        rt.host.hs.set_alpha_shared(e.erase(), form.clone());
     }
     Ok(Ok((form, state)))
 }
