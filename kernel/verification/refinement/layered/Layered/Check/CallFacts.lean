@@ -2,6 +2,7 @@ import Layered.Check.InputBuilders
 import Layered.Check.HolderTransport
 import Layered.Check.NativeFrame
 import Layered.Check.FlushFrames
+import Layered.Check.PackageContext
 
 /-!
 # Facts of Single Kernel Calls
@@ -193,5 +194,82 @@ theorem flush_nameMapFlat
     {inp inp' : parse.Input} (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp'.env.name_map.flat = inp.env.name_map.flat := by
   rw [(flush_ok hMapErrOk h).2.2.2.2.2.2.1]
+
+/-! ### The fresh input -/
+
+/-- What the declaration entries read of an input beside `M1InputCoupled`: the cached context, closed
+declarations, the unpacked name map and the base verdicts' holder. -/
+def M1InputFacts (inp : parse.Input) : Prop :=
+  CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧
+    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2
+
+/-- `Environment::new` builds its name map unpacked. -/
+theorem env_new_nameMapFlat {ev : env.Environment} (he : env.Environment.new = Result.ok ev) :
+    ev.name_map.flat = none := by
+  unfold env.Environment.new at he
+  obtain ⟨e0, he0, he⟩ := bind_eq_ok he
+  iterate 4 obtain ⟨_, _, he⟩ := bind_eq_ok he
+  obtain ⟨⟨mNm0, back⟩, hmut, he⟩ := bind_eq_ok he
+  obtain ⟨mNm1, hmNm1, he⟩ := bind_eq_ok he
+  cases Result.ok_injective he
+  unfold env.Environment.Insts.CoreDefaultDefault.default at he0
+  iterate 2 obtain ⟨_, _, he0⟩ := bind_eq_ok he0
+  obtain ⟨mNmDef, hmNmDef, he0⟩ := bind_eq_ok he0
+  iterate 5 obtain ⟨_, _, he0⟩ := bind_eq_ok he0
+  cases Result.ok_injective he0
+  unfold alloc.sync.Arc.default at hmNmDef
+  have hflDef : mNmDef.flat = none := by
+    unfold storage.Map.Insts.CoreDefaultDefault.default at hmNmDef
+    obtain ⟨_, _, hmNmDef⟩ := bind_eq_ok hmNmDef
+    obtain ⟨_, _, hmNmDef⟩ := bind_eq_ok hmNmDef
+    cases Result.ok_injective hmNmDef
+    rfl
+  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at hmut
+  obtain ⟨⟨_, _⟩, _, hmut⟩ := bind_eq_ok hmut
+  simp only [bind_ok] at hmut
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmut)
+  exact (map_insert_flat hmNm1).trans hflDef
+
+private theorem input_new_parts {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {inp : parse.Input} (hnew : parse.Input.new threads = Result.ok inp) :
+    ∃ (ev : env.Environment) (c : synthetic.Context) (gen : U64) (names : Array (Option U32) 25#usize),
+      env.Environment.new = Result.ok ev ∧ synthetic.Context.new gen names = Result.ok c ∧
+      inp.env = ev ∧ inp.context = c ∧ inp.context_reset = true ∧
+      inp.base_verdicts.2.contents.entries = [] := by
+  unfold parse.Input.new at hnew
+  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨ev, he, hnew⟩ := bind_eq_ok hnew
+  iterate 4 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨hm, hhm, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
+  simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
+  iterate 4 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  cases Result.ok_injective hnew
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  exact ⟨ev, c, _, _, he, hc, rfl, rfl, rfl, rfl⟩
+
+/-- `parse.Input.new` starts with the facts the declaration entries read. -/
+theorem input_new_facts {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {inp : parse.Input} (hnew : parse.Input.new threads = Result.ok inp) : M1InputFacts inp := by
+  obtain ⟨ev, c, gen, names, he, hc, hev, hctx, hreset, hbase⟩ := input_new_parts hnew
+  have hkn : nbe.Known.new inp.env inp.context = Result.ok inp.context.known := by
+    have hcl := (knownOK_of_context_new (ev := ev) hc).1
+    rw [hctx]
+    unfold nbe.Known.new synthetic.known
+    simp only [hcl, Bool.false_eq_true, ↓reduceIte]
+  obtain ⟨-, -, -, -, -, -, -, -, hlive, hgen0, hcgen0, -, -, -, hECtx, -⟩ :=
+    input_new_entry_sound (K := fun _ => False) hnew hkn
+  have hnone : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → False := fun m d hd => by
+    rw [hECtx.table.map m] at hd
+    cases hd
+  refine ⟨⟨by rw [hctx]; exact knownResolutions_of_context_new hc, hlive, by rw [hgen0, hcgen0],
+    fun h => by rw [hreset] at h; cases h⟩, ?_, by rw [hev]; exact env_new_nameMapFlat he, ?_⟩
+  · exact ⟨fun m d hd _ => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim,
+      fun m d hd => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim, fun m d hd => (hnone m d hd).elim⟩
+  · intro _ _ m hm
+    rw [hbase] at hm
+    cases hm
 
 end Layered.Check
