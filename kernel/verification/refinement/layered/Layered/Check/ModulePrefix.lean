@@ -549,21 +549,30 @@ theorem ModuleInputAt.begin_module {before after : parse.Input} {event : Nat} {a
   have marked := published.checkpoint arc mapErr mapErrOk opening.moduleMark
   exact marked.enter_module arc opening.enter
 
-/-- The active closure at a returned artifact opening comes from the
-registration performed after both checkpoint calls. -/
-theorem ModuleInputAt.current_closure_at_begin {before after : parse.Input} {event : Nat}
+/-- Artifact opening installs the active route and preserves the name
+backing and owner reads across both actual checkpoint calls. -/
+theorem ModuleInputAt.spelling_fields_at_begin {before after : parse.Input} {event : Nat}
     {arg : parse.artifact.Module} {pair : parse.artifact.ModuleCheckpoint}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Ok pair, after)) :
-    ∀ cur, after.views.current = some cur →
-      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.closures
-        (UScalar.cast .Usize cur) = Result.ok words := by
+    after.views.local.flat = none ∧ after.env.name_map.flat = before.env.name_map.flat ∧
+      (∀ key, storage.packed.OwnerMap.lookup_entry after.views.owners key =
+        storage.packed.OwnerMap.lookup_entry before.views.owners key) ∧
+      ∀ cur, after.views.current = some cur →
+        ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.closures
+          (UScalar.cast .Usize cur) = Result.ok words := by
   obtain ⟨_, _, _, ⟨opening⟩⟩ := begin_module_binds call
-  have reached := (entry.checkpoint arc mapErr mapErrOk opening.publication).checkpoint
-    arc mapErr mapErrOk opening.moduleMark
-  exact (reached.spelling_fields_at_entry arc opening.enter).2.2.2
+  have published := entry.checkpoint arc mapErr mapErrOk opening.publication
+  have marked := published.checkpoint arc mapErr mapErrOk opening.moduleMark
+  obtain ⟨localMap, names, owners, closure⟩ := marked.spelling_fields_at_entry arc opening.enter
+  have nameBefore := checkpoint_name_backing opening.publication arc mapErr mapErrOk entry.ready
+  have nameMarked := checkpoint_name_backing opening.moduleMark arc mapErr mapErrOk published.ready
+  have ownerReads := ((checkpoint_owner_registry opening.publication mapErrOk).1.trans
+    (checkpoint_owner_registry opening.moduleMark mapErrOk).1).2.2.2.2.2
+  exact ⟨localMap, (congrArg (·.flat) names).trans (nameMarked.trans nameBefore),
+    fun key => by rw [owners]; exact ownerReads key, closure⟩
 
 /-- A successful writer closes both marks, retaining its earlier
 occurrences and associating its returned registry with the fetched rows. -/
@@ -923,6 +932,37 @@ theorem ModuleInputsAt.flush_return {b : BuildIdentity} {state pre post : EndHos
     ModuleInputsAt post (event + 1) := by
   obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
   exact entry.returned ((entry id before read).flush arc okFrame errFrame call) (funext frame.1)
+
+theorem ModuleInputsAt.new_root_return {pre post : EndHostState} {event : Nat}
+    {threads : NonZeroUsize} {input : parse.Input} (entry : ModuleInputsAt pre event)
+    (arc : ArcGetMutLaw) (call : parse.Input.new_root threads = Result.ok input)
+    (frame : post = pre.setInput event input List.nil) : ModuleInputsAt post (event + 1) := by
+  subst post
+  exact entry.set_input (ModuleInputAt.new_root arc call) (Nat.le_succ _) List.nil
+
+theorem ModuleInputsAt.enter_root_return_ok {pre post : EndHostState} {event : Nat}
+    {id : InputId} {module : U32} {text : Str} {imports : Slice U32} {mask : Slice (U32 × U32)}
+    {obs : EndHostObs} (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw)
+    (graph : mutateAt pre post id (.Ok ()) obs (fun input =>
+      parse.views.Input.enter_root_view input module text imports mask)) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, read, call, _, rfl⟩ := graph
+  exact entry.returned ((entry id before read).enter_root arc call) rfl
+
+theorem ModuleInputsAt.begin_return_ok {pre post : EndHostState} {event : Nat} {id : InputId}
+    {arg : parse.artifact.Module} {token : TokenId} {obs : EndHostObs}
+    (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (graph : beginAt pre post event id arg (.Ok token) obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, verdict, read, call, _, returned⟩ := graph
+  cases verdict with
+  | Err _ =>
+    cases returned.1
+  | Ok _ =>
+    obtain ⟨_, rfl⟩ := returned
+    exact entry.returned ((entry id before read).begin_module arc mapErr mapErrOk call) rfl
 
 /-- The host's checkpoint arm keeps the live prefix on either verdict. -/
 theorem ModuleInputsAt.checkpoint_return {b : BuildIdentity} {state pre post : EndHostState}

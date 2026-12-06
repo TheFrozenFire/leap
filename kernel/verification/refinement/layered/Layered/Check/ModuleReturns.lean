@@ -621,6 +621,21 @@ private theorem WriterEntryReady.intern {before after : parse.Input} {key : env.
   exact ⟨⟨rows, kept⟩, ready.names.intern main intern, ready.artifacts.rows_frame table kept views,
     terms.symm ▸ ready.store, terms.symm ▸ ready.levels, terms.symm ▸ ready.inst⟩
 
+/-- The flush and the environment journal opened by a successful
+checkpoint retain the same name-map backing. -/
+theorem checkpoint_name_backing {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (ready : WriterEntryReady before) :
+    after.env.name_map.flat = before.env.name_map.flat := by
+  obtain ⟨_, flush, _, began, _⟩ := input_checkpoint_frame call
+  have frame := flush_success_frame arc mapErr mapErrOk ready.store ready.levels ready.inst
+    ready.names.tables.flush flush
+  obtain ⟨agree, _, _⟩ := begin_env_agrees arc frame.namesWF frame.keysWF began
+  exact agree.2.2.2.1.trans frame.env.2.2.2.1
+
 /-- The name builders retain physical readiness through active and inactive views. -/
 theorem WriterEntryReady.str_name {before after : parse.Input} {pre key : U32} {text : Str}
     (ready : WriterEntryReady before) (parent : pre.val < arenaLen before.env.name_keys)
