@@ -1,0 +1,470 @@
+import Layered.Check.ModulePayloadStore
+
+/-! # Physical readiness along a module source prefix -/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Refinement.Fixpoint
+open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Session
+
+namespace Layered.Check.ModuleCodec
+
+/-- Physical declaration keys named by installed sections have a row in
+the current environment, including at a masked occurrence. -/
+def RegistryRowsLive (input : parse.Input) : Prop :=
+  ∀ i entry (slot : Usize) key, moduleMapGet input.views.artifacts i = Result.ok (some entry) →
+    (alloc.sync.Arc.deref entry).rows.get .Declarations slot = Result.ok (some key) →
+    ∃ row, env.Environment.get input.env key = Result.ok (.Ok row)
+
+/-- State carried at the next event of a source input. The history records
+the installed registry coordinates that a later section can read. -/
+structure ModuleInputAt (input : parse.Input) (event : Nat) : Prop where
+  ready : WriterEntryReady input
+  partials : SourcePartialDefinitions input
+  types : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) → TermClosed input.t row.ty
+  universes : RegistryUniversesOK input
+  ownership : RegistryOwnership input
+  closureOrder : ClosureOrder input.views
+  history : ∃ history : RegistryHistoryAt input event,
+    (∀ key ∈ input.views.installed_blocks.val.flatMap (·.val), ∀ row,
+      env.Environment.get input.env key = Result.ok (.Ok row) → ∃ occ, history.byKey key = some occ) ∧
+    ∀ key occ, history.byKey key = some occ →
+      ∃ row, env.Environment.get input.env key = Result.ok (.Ok row)
+  idle : input.views.current = none →
+    input.views.partial_definitions.val = [] ∧ input.views.installed_blocks.val = [] ∧ input.views.next_row.val = 0
+  ordinals : ModuleOrdinals input.views
+  identities : BaseLenWF input.views.identities
+  identityLength : input.views.identities.len = input.views.closures.len
+  pendingOwners : PendingOwnerRows input.views
+  savedTypes : ∀ row ∈ input.views.partial_definitions.val, TermClosed input.t row.ty
+  registryRows : RegistryRowsLive input
+
+private theorem ModuleInputAt.of_new {input : parse.Input} {event : Nat}
+    (ready : WriterEntryReady input) (partials : SourcePartialDefinitions input)
+    (fresh : FreshArtifactFacts input)
+    (empty : ∀ key row, env.Environment.get input.env key ≠ Result.ok (.Ok row)) :
+    ModuleInputAt input event := by
+  obtain ⟨_, owners, order, histories, _, masks, blocks, next, ordinals, identities, len, univs⟩ := fresh
+  obtain ⟨initial⟩ := histories 0
+  obtain ⟨history, sameHistory⟩ := initial.transport (Nat.zero_le event) (fun _ => rfl)
+  refine ⟨ready, partials, fun key row found => (empty key row found).elim, univs, owners, order,
+    ⟨history, by simp [blocks], ?_⟩, fun _ => ⟨masks, blocks, next⟩, ordinals, identities, len,
+    PendingOwnerRows.empty next blocks, by simp [masks], ?_⟩
+  · intro key occ recorded
+    rw [sameHistory] at recorded
+    exact (Nat.not_lt_zero _ (initial.earlier recorded)).elim
+  · intro i e slot key found selected
+    obtain ⟨_, _, impossible⟩ := initial.placed i e slot key found selected
+    exact (Nat.not_lt_zero _ impossible).elim
+
+theorem ModuleInputAt.new_input (arc : ArcGetMutLaw)
+    {threads : NonZeroUsize} {input : parse.Input} {event : Nat}
+    (call : parse.Input.new threads = Result.ok input) : ModuleInputAt input event := by
+  obtain ⟨ready, partials⟩ := input_new_writer_ready arc call
+  apply of_new ready partials (input_new_artifact_facts call)
+  intro key row found
+  cases ((env_get_rows (input_new_core arc call).rows key row).mp found)
+
+theorem ModuleInputAt.new_root (arc : ArcGetMutLaw)
+    {threads : NonZeroUsize} {input : parse.Input} {event : Nat}
+    (call : parse.Input.new_root threads = Result.ok input) : ModuleInputAt input event := by
+  have rooted := input_new_root_writer_ready arc call
+  have fresh := input_new_root_artifact_facts call
+  apply of_new rooted.1 rooted.2 fresh
+  intro key row found
+  unfold parse.Input.new_root at call
+  obtain ⟨before, created, call⟩ := bind_eq_ok call
+  unfold parse.Input.into_root at call
+  cases Result.ok_injective call
+  cases ((env_get_rows (input_new_core arc created).rows key row).mp found)
+
+/-- Term growth and a retained declaration table carry the same published
+occurrences across builders and flush. -/
+theorem ModuleInputAt.keep_view {before after : parse.Input} {event next : Nat}
+    (entry : ModuleInputAt before event) (ready : WriterEntryReady after)
+    (views : after.views = before.views)
+    (retained : ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
+      env.Environment.get before.env key = Result.ok (.Ok row))
+    (nodes : ArenaExtends before.t.scope.nodes after.t.scope.nodes)
+    (levels : ArenaExtends before.t.u.levels after.t.u.levels)
+    (advance : event ≤ next) : ModuleInputAt after next := by
+  have registry key : moduleMapGet after.views.artifacts key = moduleMapGet before.views.artifacts key := by
+    rw [views]
+  obtain ⟨history, recorded, live⟩ := entry.history
+  obtain ⟨history', sameHistory⟩ := history.transport advance registry
+  have owners : OwnerRegistryFrame before.views after.views := by
+    rw [views]
+    exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩
+  refine ⟨ready, fun key row found flag => entry.partials key row ((retained key row).mp found) flag,
+    ?_, entry.universes.frame registry levels entry.ready.levels ready.levels,
+    entry.ownership.of_frame owners registry, entry.closureOrder.of_closures_eq owners.1,
+    ⟨history', ?_, ?_⟩, views.symm ▸ entry.idle, views.symm ▸ entry.ordinals,
+    views.symm ▸ entry.identities, views.symm ▸ entry.identityLength, views.symm ▸ entry.pendingOwners, ?_, ?_⟩
+  · intro key row found
+    obtain ⟨raw, read, bound⟩ := entry.types key row ((retained key row).mp found)
+    exact ⟨raw, read.mono nodes, bound⟩
+  · intro key member row found
+    rw [sameHistory]
+    exact recorded key (views ▸ member) row ((retained key row).mp found)
+  · intro key occ found
+    rw [sameHistory] at found
+    obtain ⟨row, read⟩ := live key occ found
+    exact ⟨row, (retained key row).mpr read⟩
+  · intro row member
+    rw [views] at member
+    obtain ⟨raw, read, bound⟩ := entry.savedTypes row member
+    exact ⟨raw, read.mono nodes, bound⟩
+  · intro i e slot key found selected
+    obtain ⟨row, existsOnEntry⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
+    exact ⟨row, (retained key row).mpr existsOnEntry⟩
+
+theorem ModuleInputAt.level {before after : parse.Input} {event : Nat} {level : level_ast.Univ} {key : U32}
+    (entry : ModuleInputAt before event) (call : parse.Input.level before level = Result.ok (key, after)) :
+    ModuleInputAt after (event + 1) := by
+  obtain ⟨ready, views⟩ := entry.ready.level call
+  obtain ⟨step, returned⟩ := input_level_call call
+  obtain ⟨terms, _, _, _, levels, _⟩ := terms_level_ok entry.ready.store entry.ready.levels entry.ready.inst step
+  have scope : after.t.scope = before.t.scope := by rw [terms]
+  have envAt := congrArg parse.Input.env returned
+  change after.env = before.env at envAt
+  exact entry.keep_view ready views (fun _ _ => by rw [envAt])
+    (scope.symm ▸ .refl _) levels (Nat.le_succ _)
+
+theorem ModuleInputAt.node {before after : parse.Input} {event : Nat} {node : expr_ast.Node} {key : U32}
+    (entry : ModuleInputAt before event)
+    (live : NodeHandlesLive (arenaLen before.env.name_keys) (arenaLen before.t.u.levels)
+      (arenaLen before.t.scope.nodes) node)
+    (call : parse.Input.node before node = Result.ok (key, after)) :
+    ModuleInputAt after (event + 1) := by
+  obtain ⟨ready, views⟩ := entry.ready.node live call
+  obtain ⟨step, returned⟩ := input_node_call call
+  obtain ⟨raw, decoded⟩ := rawOfNode_live entry.ready.store live
+  obtain ⟨_, nodes, univs, _⟩ := terms_node_store_ok entry.ready.store decoded step
+  have levels : after.t.u.levels = before.t.u.levels := congrArg term.Universes.levels univs
+  have envAt := congrArg parse.Input.env returned
+  change after.env = before.env at envAt
+  exact entry.keep_view ready views (fun _ _ => by rw [envAt])
+    nodes (levels.symm ▸ .refl _) (Nat.le_succ _)
+
+private theorem ModuleInputAt.intern_kept {before after : parse.Input} {event : Nat}
+    (entry : ModuleInputAt before event) (ready : WriterEntryReady after)
+    (returned : after = { before with env := after.env })
+    (kept : DeclsKept before.env after.env) : ModuleInputAt after (event + 1) := by
+  obtain ⟨rows, table⟩ := entry.ready.rows
+  have afterTable := table.kept kept
+  have views := congrArg parse.Input.views returned
+  have terms := congrArg parse.Input.t returned
+  change after.views = before.views at views
+  change after.t = before.t at terms
+  exact entry.keep_view ready views (fun key row =>
+    (env_get_rows afterTable key row).trans (env_get_rows table key row).symm)
+    (terms.symm ▸ .refl _) (terms.symm ▸ .refl _) (Nat.le_succ _)
+
+theorem ModuleInputAt.str_name {before after : parse.Input} {event : Nat} {pre key : U32} {part : Str}
+    (entry : ModuleInputAt before event) (parent : pre.val < arenaLen before.env.name_keys)
+    (utf8 : ∃ spelling, strToUTF8? part = some spelling)
+    (call : parse.Input.str_name before pre part = Result.ok (key, after)) :
+    ModuleInputAt after (event + 1) := by
+  obtain ⟨intern, returned⟩ := input_str_name_call call
+  exact entry.intern_kept (entry.ready.str_name parent utf8 call).1 returned (intern_name_kept intern)
+
+theorem ModuleInputAt.num_name {before after : parse.Input} {event : Nat} {pre key : U32}
+    {part : num_bigint.biguint.BigUint}
+    (entry : ModuleInputAt before event) (parent : pre.val < arenaLen before.env.name_keys)
+    (call : parse.Input.num_name before pre part = Result.ok (key, after)) :
+    ModuleInputAt after (event + 1) := by
+  obtain ⟨intern, returned⟩ := input_num_name_call call
+  exact entry.intern_kept (entry.ready.num_name parent call).1 returned (intern_name_kept intern)
+
+private theorem name_native_keeps_input {before after : parse.Input} {module : U32} {text : Str}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (call : parse.views.Input.name_native_module before module text = Result.ok (status, after)) :
+    after = { before with views := { before.views with
+      native_modules := after.views.native_modules
+      native_indices := after.views.native_indices } } := by
+  unfold parse.views.Input.name_native_module at call
+  unwind call
+  all_goals
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    rfl
+
+theorem ModuleInputAt.name_native {before after : parse.Input} {event : Nat} {module : U32} {text : Str}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (entry : ModuleInputAt before event)
+    (call : parse.views.Input.name_native_module before module text = Result.ok (status, after)) :
+    ModuleInputAt after (event + 1) := by
+  have returned := name_native_keeps_input call
+  let renamed := { before with views := { before.views with
+    native_modules := after.views.native_modules
+    native_indices := after.views.native_indices } }
+  change after = renamed at returned
+  have owned := entry.ownership.name_native_module call
+  rw [returned] at owned
+  have ready : WriterEntryReady renamed :=
+    ⟨entry.ready.rows, entry.ready.names, returned ▸ name_native_module_ready call entry.ready.artifacts,
+      entry.ready.store, entry.ready.levels, entry.ready.inst⟩
+  obtain ⟨history, recorded, live⟩ := entry.history
+  obtain ⟨history', sameHistory⟩ := history.transport (after := renamed) (Nat.le_succ _) (fun _ => rfl)
+  exact returned.symm ▸ ⟨ready, entry.partials, entry.types, entry.universes, owned, entry.closureOrder.of_closures_eq rfl,
+    ⟨history', by rw [sameHistory]; exact recorded, by rw [sameHistory]; exact live⟩, entry.idle, entry.ordinals, entry.identities,
+    entry.identityLength, entry.pendingOwners, entry.savedTypes, entry.registryRows⟩
+
+private theorem enter_inactive {before after : parse.Input} {module : U32} {text : Str}
+    {imports : Slice U32} {axioms : Slice (U32 × U32)}
+    (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after)) :
+    before.views.current = none := by
+  unfold parse.views.Input.enter_module_view at call
+  dsimp only at call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  · split at call
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+    · rename_i inactive
+      cases current : before.views.current with
+      | none => rfl
+      | some o => exact (inactive (by simp [core.option.Option.is_some, current])).elim
+
+/-- An accepted module entry retains the registry at its actual old keys and
+replaces a masked row only by an axiom with the original closed type. -/
+theorem ModuleInputAt.enter_module {before after : parse.Input} {event : Nat} {module : U32} {text : Str}
+    {imports : Slice U32} {axioms : Slice (U32 × U32)}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw)
+    (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after)) :
+    ModuleInputAt after (event + 1) := by
+  obtain ⟨empty, pending, zero⟩ := entry.idle (enter_inactive call)
+  obtain ⟨prior, table⟩ := entry.ready.rows
+  obtain ⟨effective, rows, mask, active, registry, blocks, registered, owner, ⟨registration⟩, modules, closures,
+    current, identities, nextRow, owners, nativeNames, nativeKeys, terms, work, names⟩ :=
+    enter_module_mask_frame arc table empty call
+  have readRegistry key : moduleMapGet after.views.artifacts key = moduleMapGet before.views.artifacts key := by
+    rw [registry]
+  have namesOK := entry.ready.names.congr_names (congrArg Prod.fst names) (congrArg (fun f => f.2.1) names)
+    (congrArg (fun f => f.2.2.1) names) (congrArg (fun f => f.2.2.2) names)
+  have artifacts := enter_module_artifacts_ready arc call table entry.ready.artifacts empty pending
+    (fun row found flag => entry.partials row.name row ((env_get_rows table _ _).mpr found) flag)
+  have phys : WriterEntryReady after := ⟨⟨effective, rows⟩, namesOK, artifacts,
+    terms.symm ▸ entry.ready.store, terms.symm ▸ entry.ready.levels, terms.symm ▸ entry.ready.inst⟩
+  have ownerAt (key : U32) :
+      moduleMapGet after.views.modules key =
+        if key = module then Result.ok (some owner) else moduleMapGet before.views.modules key := by
+    rw [modules]
+    exact map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+      (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert key
+  have lookups (key : U32) : moduleMapGet after.views.modules key = moduleMapGet registered.modules key := by
+    rw [modules]
+  have ordinals : ModuleOrdinals after.views :=
+    (registration.ordinals entry.ordinals).congr (congrArg storage.Base.len closures) lookups
+  have owned : RegistryOwnership after := by
+    have nativeAt key : parse.views.Input.native_module_name after key = parse.views.Input.native_module_name before key := by
+      rw [native_name_get, native_name_get, nativeNames]
+    have indexAt (q : Str) :
+        parse.views.Input.native_module_index after q = parse.views.Input.native_module_index before q := by
+      unfold parse.views.Input.native_module_index
+      rw [nativeKeys]
+    refine ⟨fun key text h => by rw [indexAt]; exact entry.ownership.nativeInverse key text ((nativeAt key) ▸ h),
+      fun key e found => by rw [indexAt]; exact entry.ownership.nameAt key e ((readRegistry key) ▸ found),
+      ordinals.2, ?_⟩
+    intro m e slot key found selected
+    obtain ⟨old, n, atModule, atKey, atSlot⟩ :=
+      entry.ownership.owner m e slot key ((readRegistry m) ▸ found) selected
+    have different : m ≠ module := by
+      intro same
+      subst m
+      rw [registration.indexFresh] at atModule
+      cases Result.ok_injective atModule
+    exact ⟨old, n, by rwa [ownerAt, ite_eq_right different], by rwa [owners], atSlot⟩
+  obtain ⟨history, recorded, live⟩ := entry.history
+  obtain ⟨oldHistory, sameHistory⟩ := history.transport (Nat.le_succ _) readRegistry
+  have keepKey key (read : ∃ row, env.Environment.get before.env key = Result.ok (.Ok row)) :
+      ∃ row, env.Environment.get after.env key = Result.ok (.Ok row) := by
+    by_cases saved : ∃ original ∈ after.views.partial_definitions.val, original.name = key
+    · obtain ⟨original, member, same⟩ := saved
+      obtain ⟨_, _, effectiveRow, marked, _, _, _⟩ := mask.1 original member
+      exact ⟨effectiveRow, (env_get_rows rows key effectiveRow).mpr (same ▸ marked)⟩
+    · obtain ⟨old, installed⟩ := read
+      have outside original (member : original ∈ after.views.partial_definitions.val) : original.name ≠ key :=
+        fun same => saved ⟨original, member, same⟩
+      exact ⟨old, (env_get_rows rows key old).mpr ((mask.2 key outside).trans
+        ((env_get_rows table key old).mp installed))⟩
+  obtain ⟨identityGrowth, _⟩ := base_push_extends_and_index entry.identities registration.identityAppend
+  have identityLen : after.views.identities.len = after.views.closures.len := by
+    rw [identities, closures]
+    apply UScalar.eq_of_val_eq
+    rw [base_push_len_succ registration.identityAppend, base_push_len_succ registration.closureAppend,
+      entry.identityLength]
+  refine ⟨phys, entry.partials.enter_module arc table empty call, ?_,
+    entry.universes.frame readRegistry (terms.symm ▸ .refl _) entry.ready.levels phys.levels,
+    owned, (registration.closureOrder entry.closureOrder).of_closures_eq closures,
+    ⟨oldHistory, by simp [blocks, pending], fun key occ found => keepKey key (live key occ (sameHistory ▸ found))⟩, (fun absent => by rw [current] at absent; cases absent),
+    ordinals, identities.symm ▸ identityGrowth.2.1, identityLen,
+    PendingOwnerRows.empty (by rw [nextRow, zero]) (by rw [blocks, pending]), ?_, ?_⟩
+  · intro key row found
+    have installed := (env_get_rows rows key row).mp found
+    by_cases saved : ∃ original ∈ after.views.partial_definitions.val, original.name = key
+    · obtain ⟨original, member, same⟩ := saved
+      obtain ⟨old, _, masked, marked, _, _, sameType⟩ := mask.1 original member
+      have rowAt : masked = row := Option.some.inj (by rwa [← same, marked] at installed)
+      rw [← rowAt, sameType, terms]
+      exact entry.types _ _ ((env_get_rows table _ _).mpr old)
+    · have external original (member : original ∈ after.views.partial_definitions.val) : original.name ≠ key :=
+        fun same => saved ⟨original, member, same⟩
+      rw [terms]
+      exact entry.types key row ((env_get_rows table _ _).mpr ((mask.2 key external).symm.trans installed))
+  · intro row member
+    rw [terms]
+    exact entry.types _ _ ((env_get_rows table _ _).mpr (mask.1 row member).1)
+  · intro i e slot key found selected
+    exact keepKey key (entry.registryRows i e slot key ((readRegistry i) ▸ found) selected)
+
+/-- A successful checkpoint keeps every registered key, while the actual
+settlement can grow the level and term arenas. -/
+theorem ModuleInputAt.checkpoint {before after : parse.Input} {event : Nat} {cp : parse.transaction.Checkpoint}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after)) :
+    ModuleInputAt after event := by
+  obtain ⟨prior, rows⟩ := entry.ready.rows
+  obtain ⟨afterRows, mask, _, _, registry⟩ := checkpoint_rows arc mapErrOk rows call
+  obtain ⟨ownerFrame, nextRow, _, _, current, pending⟩ := checkpoint_owner_registry call mapErrOk
+  obtain ⟨store, levels, inst, names, growL, growN⟩ :=
+    checkpoint_physical call arc mapErr mapErrOk entry.ready.store entry.ready.levels entry.ready.inst entry.ready.names
+  have old key row (found : env.Environment.get after.env key = Result.ok (.Ok row)) :
+      env.Environment.get before.env key = Result.ok (.Ok row) :=
+    (env_get_rows rows key row).mpr ((env_get_rows afterRows key row).mp found)
+  have artifacts : ArtifactsReady after := by
+    refine ⟨?_, fun key row kind text found => entry.ready.artifacts.quotients key row kind text (old key row found),
+      ?_, ?_⟩
+    · intro key registryEntry found
+      exact entry.ready.artifacts.registry key registryEntry ((registry key) ▸ found)
+    · rw [mask]
+      exact entry.ready.artifacts.savedDefinitions
+    · intro block present key first
+      have presentBefore : block ∈ before.views.installed_blocks.val := by rwa [pending] at present
+      obtain ⟨outside, groupAt⟩ := entry.ready.artifacts.groups block presentBefore key first
+      exact ⟨by simpa only [mask] using outside, fun row group found => groupAt row group (old key row found)⟩
+  obtain ⟨history, recorded, live⟩ := entry.history
+  obtain ⟨history', sameHistory⟩ := history.transport (Nat.le_refl _) registry
+  refine ⟨⟨⟨_, afterRows⟩, names, artifacts, store, levels, inst⟩,
+    fun key row found flag => entry.partials key row (old key row found) flag,
+    ?_, entry.universes.frame registry growL entry.ready.levels levels, entry.ownership.of_frame ownerFrame registry,
+    entry.closureOrder.of_closures_eq ownerFrame.1, ⟨history', ?_, ?_⟩, ?_,
+    entry.ordinals.congr (congrArg storage.Base.len ownerFrame.1) ownerFrame.2.2.2.2.1,
+    ownerFrame.2.1.symm ▸ entry.identities, ?_, ?_, ?_, ?_⟩
+  · intro key row found
+    obtain ⟨raw, read, bound⟩ := entry.types key row (old key row found)
+    exact ⟨raw, read.mono growN, bound⟩
+  · intro key member row found
+    rw [sameHistory]
+    exact recorded key (pending ▸ member) row (old key row found)
+  · intro key occ found
+    rw [sameHistory] at found
+    obtain ⟨row, read⟩ := live key occ found
+    exact ⟨row, (env_get_rows afterRows key row).mpr ((env_get_rows rows key row).mp read)⟩
+  · intro inactive
+    rw [current] at inactive
+    rw [mask, pending, nextRow]
+    exact entry.idle inactive
+  · rw [ownerFrame.2.1, ownerFrame.1]
+    exact entry.identityLength
+  · unfold PendingOwnerRows
+    rw [pending, current, nextRow]
+    refine ⟨entry.pendingOwners.1, ?_⟩
+    intro ordinal atOrdinal i key found
+    obtain ⟨slot, reads, index, room⟩ := entry.pendingOwners.2 ordinal atOrdinal i key found
+    exact ⟨slot, (ownerFrame.2.2.2.2.2 key).trans reads, index, room⟩
+  · intro row member
+    rw [mask] at member
+    obtain ⟨raw, read, bound⟩ := entry.savedTypes row member
+    exact ⟨raw, read.mono growN, bound⟩
+
+  · intro i e slot key found selected
+    obtain ⟨row, live⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
+    exact ⟨row, (env_get_rows afterRows key row).mpr ((env_get_rows rows key row).mp live)⟩
+
+/-- Both opening checkpoints occur within the same host event, so earlier
+registry occurrences retain their event bound when the module becomes active. -/
+theorem ModuleInputAt.begin_module {before after : parse.Input} {event : Nat} {arg : parse.artifact.Module}
+    {pair : parse.artifact.ModuleCheckpoint} (entry : ModuleInputAt before event)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (call : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Ok pair, after)) :
+    ModuleInputAt after (event + 1) := by
+  obtain ⟨_, _, _, ⟨opening⟩⟩ := begin_module_binds call
+  have published := entry.checkpoint arc mapErr mapErrOk opening.publication
+  have marked := published.checkpoint arc mapErr mapErrOk opening.moduleMark
+  exact marked.enter_module arc opening.enter
+
+/-- Each live input carries its own registry and row history. Host drops
+remove entries and cannot create an occurrence. -/
+def ModuleInputsAt (state : EndHostState) (event : Nat) : Prop :=
+  ∀ inputId input, state.inputs inputId = some input → ModuleInputAt input event
+
+theorem ModuleInputsAt.empty (event : Nat) : ModuleInputsAt EndHostState.empty event := by
+  intro _ _ impossible
+  cases impossible
+
+theorem ModuleInputsAt.drop {state : EndHostState} {event : Nat} (entry : ModuleInputsAt state event)
+    (obs : EndHostObs) : ModuleInputsAt (obs.applyDrops state) event := by
+  intro id input selected
+  change (if id ∈ obs.droppedInputs then none else state.inputs id) = some input at selected
+  split at selected
+  · cases selected
+  · exact entry id input selected
+
+theorem ModuleInputAt.advance {input : parse.Input} {event next : Nat}
+    (entry : ModuleInputAt input event) (elapsed : event ≤ next) : ModuleInputAt input next :=
+  entry.keep_view entry.ready rfl (fun _ _ => Iff.rfl) (.refl _) (.refl _) elapsed
+
+theorem ModuleInputsAt.set_input {state : EndHostState} {event next : Nat}
+    (entry : ModuleInputsAt state event) {id : InputId} {input : parse.Input}
+    (updated : ModuleInputAt input next) (elapsed : event ≤ next) (marks : List ActiveMark) :
+    ModuleInputsAt (state.setInput id input marks) next := by
+  intro index out read
+  by_cases same : index = id
+  · subst index
+    simp only [EndHostState.setInput, setHostEntry, ↓reduceIte, eq_self, Option.some.injEq] at read
+    exact read ▸ updated
+  · simp only [EndHostState.setInput, setHostEntry, ite_eq_right same] at read
+    exact (entry index out read).advance elapsed
+
+/-- The state for a returned event is the previous prefix's terminal state
+after that event's own host drops. -/
+theorem _root_.Leap.EndStatement.ModuleExec.predecessor_at {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p)
+    (event : Fin p.length) :
+    ModuleExec I (p.take event.val) ∧ p[event.val].index = event.val ∧
+      p[event.val].pre = p[event.val].hostObs.applyDrops (EndPrefix.endState (p.take event.val)) := by
+  induction run with
+  | nil => exact Fin.elim0 event
+  | @snoc prior last exec index step ih =>
+    by_cases earlier : event.val < prior.length
+    · convert ih ⟨event.val, earlier⟩ using 1
+      · rw [List.take_append_of_le_length (Nat.le_of_lt earlier)]
+      · rw [List.getElem_append_left earlier, List.take_append_of_le_length (Nat.le_of_lt earlier)]
+    · have atEnd : event.val = prior.length := by
+        have bound := event.isLt
+        simp only [List.length_append, List.length_singleton] at bound
+        omega
+      have atLast : (prior ++ [last])[event.val] = last := by
+        rw [List.getElem_append_right (Nat.le_of_eq atEnd.symm)]
+        simp only [atEnd, Nat.sub_self, List.getElem_cons_zero]
+      have takeEq : (prior ++ [last]).take event.val = prior := by
+        rw [atEnd, List.take_append_of_le_length (Nat.le_refl _), List.take_length]
+      rw [atLast, takeEq]
+      exact ⟨exec, index.trans atEnd.symm, step.2.1⟩
+
+/-- Prefix invariants can be read at the corresponding live input of a
+particular returned event, including writer and receiver events. -/
+theorem ModuleInputsAt.before_event {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p)
+    (event : Fin p.length) (entry : ModuleInputsAt (EndPrefix.endState (p.take event.val)) event.val)
+    {id : InputId} {input : parse.Input} (read : p[event.val].pre.inputs id = some input) :
+    ModuleInputAt input event.val := by
+  rw [(run.predecessor_at event).2.2] at read
+  exact (entry.drop p[event.val].hostObs) id input read
+
+end Layered.Check.ModuleCodec

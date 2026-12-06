@@ -393,7 +393,8 @@ theorem checkpoint_owner_registry {before after : parse.Input} {cp : parse.trans
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ()) :
     OwnerRegistryFrame before.views after.views ∧ after.views.next_row = before.views.next_row ∧
-      cp.views.next_row = before.views.next_row ∧ before.views.owners.begin = Result.ok after.views.owners := by
+      cp.views.next_row = before.views.next_row ∧ before.views.owners.begin = Result.ok after.views.owners ∧
+      after.views.current = before.views.current ∧ after.views.installed_blocks = before.views.installed_blocks := by
   obtain ⟨flushed, flush, _, _, _, began, _⟩ := input_checkpoint_frame call
   have keep := (flush_rows_views mapErrOk flush).2.1
   unfold parse.views.ModuleViews.begin at began
@@ -404,7 +405,7 @@ theorem checkpoint_owner_registry {before after : parse.Input} {cp : parse.trans
   obtain ⟨markAt, viewsAt⟩ := Prod.mk.inj (Result.ok_injective began)
   rw [← keep, ← markAt, ← viewsAt]
   exact ⟨⟨rfl, rfl, rfl, rfl, word_map_get_undo (map_begin_undo withModules), owner_begin_lookup withOwners⟩,
-    rfl, rfl, withOwners⟩
+    rfl, rfl, withOwners, rfl, rfl⟩
 
 theorem checkpoint_owner_journal {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     {snapshots : List OwnerSnapshot}
@@ -414,7 +415,7 @@ theorem checkpoint_owner_journal {before after : parse.Input} {cp : parse.transa
     (prior : OwnerJournaled before.views.owners snapshots) :
     OwnerJournaled after.views.owners (snapshots ++ [ownerSnapshot before.views.owners]) ∧
       after.views.owners.base = before.views.owners.base := by
-  obtain ⟨_, _, _, began⟩ := checkpoint_owner_registry call mapErrOk
+  obtain ⟨_, _, _, began, _, _⟩ := checkpoint_owner_registry call mapErrOk
   obtain ⟨recorded, _, backing⟩ := owner_journal_begin prior began
   exact ⟨recorded, backing⟩
 
