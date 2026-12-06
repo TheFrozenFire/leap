@@ -148,14 +148,17 @@ impl<C: Core> Elab<C> {
     pub(super) fn with_decl_quot_context<T>(&mut self, hint: u64, f: impl FnOnce(&mut Self) -> T) -> T {
         let (idx, next, handlers, scope) = self.enter_quot_context(hint);
         let r = f(self);
-        self.command_scope = scope;
-        QUOT.with(|q| {
+        let inner_scope = std::mem::replace(&mut self.command_scope, scope);
+        self.decl_quotation = Some(QUOT.with(|q| {
             let mut q = q.borrow_mut();
             if let Some(handler) = &q.handlers {
                 handler.set(handler.get().max(q.next));
             }
+            // A counter of its own: the deriving handlers the declaration queued continue from where it ended.
+            let ended = HandlerQuotation { index: q.idx, next: Rc::new(Cell::new(q.next)), scope: inner_scope };
             (q.idx, q.next, q.handlers) = (idx, next, handlers);
-        });
+            ended
+        }));
         r
     }
 

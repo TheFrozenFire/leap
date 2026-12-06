@@ -407,10 +407,9 @@ impl<C: Core> Elab<C> {
         self.add_derived(c, exported, &[])?;
         let simp = self.m.n("simp");
         self.add_simp_theorem(simp, name, true, false, 1000, super::instances::AttrKind::Global)?;
-        // The attribute names the exact theorem, including private and macro-scoped declarations.
-        let c = self.ds_cident(name);
-        let cmd = self.ds_grind_eq_attribute(c);
-        self.ds_command(cmd);
+        // `grindAttr.add thmName (← `(attr| grind =)) .global`, once the theorem is in the environment.
+        let inst = self.ds_grind_eq_attribute();
+        self.queue_handler_command(super::command::HandlerCommand::Attribute { decl: name, inst });
         self.realizations_off.insert(name, block.clone());
         Ok(())
     }

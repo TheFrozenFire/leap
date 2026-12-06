@@ -87,9 +87,7 @@ impl<C: Core> Elab<C> {
                     me.elab_type(t)?
                 } else {
                     // `view.type?.getDM `(Sort _)`: the elaboration of `Sort _`, one term step.
-                    if matches!(view.ctors, Ctors::Inductive(_)) {
-                        me.fresh_macro_scope();
-                    }
+                    me.fresh_macro_scope();
                     let level = me.m.new_lmvar();
                     me.m.st().sort(level)
                 };

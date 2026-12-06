@@ -171,6 +171,8 @@ pub enum HandlerCommand {
     /// clause's class `reference`.
     Derive { class: Name, targets: std::vec::IntoIter<Name>, reference: Syntax },
     FinishInductive { docs: Vec<Syntax>, attributes: Vec<(Name, Vec<Syntax>)>, binders: Vec<InductiveBinder> },
+    /// An attribute a construction applies to its declaration `decl` itself (`attr.add`), not by a command.
+    Attribute { decl: Name, inst: Syntax },
 }
 
 #[derive(Clone)]
@@ -238,6 +240,7 @@ impl<C: Core> Elab<C> {
         }
         let run = |me: &mut Self| match cmd {
             HandlerCommand::Elaborate(stx) => me.elab_command(&stx),
+            HandlerCommand::Attribute { decl, inst } => me.apply_attr(decl, &inst),
             HandlerCommand::FinishInductive { docs, attributes, binders } => {
                 let reference = me.get_ref().clone();
                 me.with_handler_traces(&reference, |me| me.finish_inductive(&docs, &attributes, &binders))
@@ -472,6 +475,15 @@ impl<C: Core> Elab<C> {
     /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, run the after-compilation attributes in
     /// order, then check class definition reducibility.
     pub(super) fn after_compilation(&mut self) -> R<()> {
+        // Within the declaration's `withInitQuotContext`, as `elabMutualDef` and `elabDeclaration` run them: the scopes
+        // they take are the declaration's.
+        match self.decl_quotation.take() {
+            Some(context) => self.with_handler_quotation(context, |me| me.after_compilation_here()),
+            None => self.after_compilation_here(),
+        }
+    }
+
+    fn after_compilation_here(&mut self) -> R<()> {
         let ranges = std::mem::take(&mut self.after_compile_ranges);
         self.lean_meta_compile()?;
         self.publish_pending_entries();
@@ -650,15 +662,20 @@ impl<C: Core> Elab<C> {
     fn elab_command_kind(&mut self, stx: &Stx, syntax: &Syntax, builtin_macros: bool) -> R<()> {
         // `cmd₁ in cmd₂` is Lean's macro for `section cmd₁ end_local_scope 1 cmd₂ end`: the local attribute entries
         // `cmd₂` adds reach the enclosing scope too (`ScopedEnvExtension.addLocalEntry` past a non-delimiting scope).
+        // Its scopes are those of `elabCommand` on the expansion: `expandInCmd`'s attempt, the sequence and `section`
+        // before `cmd₁`, `end_local_scope` before `cmd₂`, and `end`.
         if stx.node_kind() == Some(self.k.in_cmd) {
             let ns = self.scope.ns;
+            self.take_macro_scopes(3);
             self.push_scope(Name::ANON, ns)?;
             let r = self.elab_nested_command(&stx.args()[0]).and_then(|_| {
+                self.take_macro_scopes(1);
                 self.end_local_scope(1);
                 let before = self.scope.local_attrs_len();
                 self.elab_nested_command(&stx.args()[2])?;
                 Ok(self.scope.local_attrs_since(before))
             });
+            self.take_macro_scopes(1);
             self.end_scopes(None)?;
             self.scope.add_local_attrs(r?);
             self.scope.sync(&mut self.m);
