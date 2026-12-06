@@ -12,6 +12,8 @@
 
 2026-12-06 — `Spelled` looks a name up by its components joined with dots. The Lean text is at `e53aa5d7e8`, with the producer of `DeclsClosed` from a cut.
 
+2026-12-06 — A pooled store without a generation carries keyed receipts for its positive verdicts and holds its values under some verdict map. The base verdicts of an input are keyed receipts, at the input and at each saved frame. A job's type and submitted value are closed terms. The Lean text is at `caa8e93e65` and the Rust pin is `1d988be105`.
+
 Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508` unless another pin is given. The Rust pin for the full verdict key is `3cedaf4a3f`, and for the owner lookup `b7646a65be`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
 
 ## Returned prefixes
@@ -200,6 +202,7 @@ structure FrameReach (p : RustPrefix) (iid : InputId) (below : Nat) (s : SavedFr
   literals : LiteralAdmission s.inpC
   stringFlag : s.cp.string_package = s.inpC.string_package
   memoLen : s.cp.dependencies.val = s.inpC.dependencies.len.val
+  baseHolder : HolderOK s.inpC.t s.inpC.env s.inpC.base_verdicts.1 s.inpC.base_verdicts.2
 
 /-- Unmarking the nodes logged since the frame's checkpoint gives the dependency memo the frame saved. -/
 def DepUndoOK (inp : parse.Input) (s : SavedFrame) : Prop :=
@@ -244,6 +247,7 @@ structure JobOf (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input)
   dead : s.job.context.live = false ∧ s.job.context.generation.val ≤ inp.generations.val
   known : KnownResolutions inp.env s.job.context s.job.context.known
   env : EnvOK inp.t inp.env s.job.context rows
+  closed : TermClosed inp.t s.job.decl.ty ∧ ∀ e ∈ s.job.value.toList, TermClosed inp.t e
   dependencies : ∀ e ∈ s.job.decl.ty :: s.job.value.toList, ∀ n,
     (∃ x, Below index (av s.q.captured.preArenas) e x ∧
       ((∃ ls, (av s.q.captured.preArenas).node (index x) = some (.const n ls)) ∨
@@ -361,10 +365,10 @@ structure InputReady (fullInd : Bool) (ij : InputJournal) (inp : parse.Input) (d
       QuotEvidence index (v (ij.H.appendSubmitted pre)) (qv q) sig (quotKind kq)
   block : ∀ pre q tail params types, ij.Q = pre ++ q :: tail → (qv q).submitted = .block params types →
       (qv q).submittedSafe = true → BlockArm index fullInd (v (ij.H.appendSubmitted pre)) (qv q)
-  pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s ∧ HolderOK inp.t inp.env s.verdict_known s.native
+  pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s
   checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
       HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native
-  base : ∀ m yes, (m, yes) ∉ inp.base_verdicts.2.contents.entries
+  baseHolder : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2
 
 /-- Even on poison, a later owned rollback may join this physical batch and import its error. -/
 def FinishReady (inp : parse.Input) : Prop :=
@@ -399,9 +403,11 @@ Notes on the fields.
 - A failed input keeps `InputCore`, its frames and the journal's catalogue inclusion (`InputCoupled.catalogue`); its logical queue segments can be discarded. It keeps `finish` for the *physical* handles that a rollback may still wait on. If a failed declaration left a dispatch outstanding, take the previous or just-created batch’s historical `H₀,Q₀`, with its dispatch-time jobs and store facts. A builder on poison lifts only the owner prefix/rows/cells of this witness. If a failing automatic submit finished or retired the batch, take the idle alternative; the jobs still in `inp.jobs` need no certificate because rollback only clears them. There is no join of a physical handle without its snapshot. The saved frame’s proof supplies the restored input after rollback.
 - `quot` includes the type record: its evidence is `QuotEvidence … .type`. A member uses its own `quotKind`. The pure semantic dispatch selects the separate type arm. The safe block field stores the inductive milestone’s `BlockArm` at this precise record and predecessor.
 - `pool` and `checks` are written for the verifier image. The first conjunct of `checks` takes `NativeOK` as a hypothesis as shown, because a released store and the package store keep their verdict maps (`nbe.rs:654-670`). `StorePoolEntryOK` is stated under "Stores of the pool" below. At the earlier pin, where no map is kept, both reduce to the statements of `M1InputCoupled`.
+- `baseHolder` says that the base verdicts are keyed receipts at the input (`layered/Layered/Session/Reach.lean:323–325` at `caa8e93e65`). The Rust references of this note are at `1d988be105`. An empty pool seeds its store from them (`parse.rs:1893–1897`), so they are where the receipts of a seed come from. Among the calls of this alphabet only `Input::new` writes them, and it leaves them empty (`parse.rs:405`), so the clause holds there of an empty map. A thaw installs the verdicts its freeze recorded (`snapshot.rs:353`), which is why the clause is a holder and not emptiness; a thawed input owes it for those verdicts. `FrameReach.baseHolder` (`:171–172`) keeps the clause at each checkpoint, because an owned rollback restores the terms and the environment and leaves the base verdicts (`parse/transaction.rs:565–596`), and receipts do not follow a shrinking arena.
+- `JobOf.closed` (`layered/Layered/Session/Reach.lean:212–213` at `caa8e93e65`) says that a job's type and its submitted value are closed terms of the input. The row gives this for the type and for a definition's body, and nothing else gives it for the body of a theorem or an opaque constant, which is a job input and not part of a row. `install` checks it when it queues the job (`input_install_safe_ok`, `layered/Layered/Check/DeclareFrames.lean:603`), and a later step keeps it because it only extends the node arena: an owned rollback, the one step that rewinds the nodes, clears the queue first (`parse/transaction.rs:568` at Rust `1d988be105`).
 - `LiteralAdmission` records physical presence of the literal dependencies. The parser can skip its walk under a cached true `string_package`. A fresh input has an empty memo and a false flag. The only assignment of true follows successful lookups of every string support. Under catalogue extension the occupied rows, first text bindings and key cells persist. Checkpoint saves the flag and rollback restores it together with its original rows and memo (`parse/transaction.rs:513,575–585`). Apply the saved admission facts at those restored cells. The logical premise of string typing comes directly from the engine’s schema test in both modes.
 
-**Stores of the pool.** The Lean text is `layered/Layered/Check/StorePool.lean:17–39` at `351856dfea`; the Rust references of this paragraph are at `1d988be105`.
+**Stores of the pool.** The Lean text is `layered/Layered/Check/StorePool.lean:17–39` at `caa8e93e65`; the Rust references of this paragraph are at `1d988be105`.
 
 ```lean
 inductive PoolEligible (inp : parse.Input) : env.Environment → synthetic.Context → Prop
@@ -411,8 +417,8 @@ inductive PoolEligible (inp : parse.Input) : env.Environment → synthetic.Conte
       PoolEligible inp pb.env job.context
 
 def StorePoolEntryOK (inp : parse.Input) (rows : U32 → Option env.Decl) (s : nbe.Store) : Prop :=
-  (s.generation = none ∧
-    ∀ W' ev', StoreInv W' Ghost.init s ev' ∧ ∀ lid, Ghost.init.locals s.context.val lid = none) ∨
+  (s.generation = none ∧ HolderOK inp.t inp.env s.verdict_known s.native ∧
+    ∀ W reader, ∃ vs : NativeVerdicts, StoreInv W Ghost.init { s with native := vs } reader) ∨
   (∃ (tag : synthetic.Context),
     s.generation = some tag.generation ∧ tag.live = false ∧ tag.generation.val ≤ inp.generations.val ∧
     HolderOK inp.t inp.env s.verdict_known s.native ∧
@@ -424,7 +430,7 @@ def StorePoolEntryOK (inp : parse.Input) (rows : U32 → Option env.Decl) (s : n
         (∀ lid, G.locals s.context.val lid = none))
 ```
 
-*The store without a generation.* The alternative classifies a store. A pooled store without a generation is a default store, which is empty, or the seed an empty pool clones from the base's verdicts (`parse.rs:1893–1898`), handed back without a check. In this alphabet `base` makes that clone empty, so every pooled store without a generation holds no verdict, and that is why its invariant takes no `NativeOK` hypothesis. Where the base's verdicts are not empty a default store is covered all the same, but the argument for the seed is not available, and such an input owes a premise for it.
+*The store without a generation.* The alternative classifies a store. A pooled store without a generation is a default store, which is empty, or the seed an empty pool clones from the base's verdicts (`parse.rs:1893–1898`), handed back without a check. Its values hold in every world and at every environment under some verdict map. This is the form a reader needs: `Store::for_context` replaces the map when the reader's key differs from the store's (`nbe.rs:678–683`, `:708–715`), and `store_for_context_inv` (`layered/Layered/Nbe/Physical/InitEngine.lean:651`) takes the invariant in this form and asks `NativeOK` of the store's own map only at a matching key. There it comes from the receipts `HolderOK` that the alternative carries, which for a seed are `baseHolder`. The form is equivalent to the guarded one of `checks`: `storeInv_of_guard` (`layered/Layered/Check/RecordedStore.lean:25`) derives it from the guard taken at the world without native operations, and `StoreInv.mono_world_with_native` (`layered/Layered/Check/GenerateStages.lean:196`) gives the converse. The empty locals of `Ghost.init` hold by definition. The alternative has no bound on the name arena: its receipts grow with the terms, the names and the rows (`HolderOK.grow`, `layered/Layered/Check/HolderTransport.lean:81`), and an owned rollback, the one step that shrinks the name arena, empties the pool first (`parse/transaction.rs:569`). Both alternatives carry the receipts, so every pooled store has them (`StorePoolEntryOK.holder`, `layered/Layered/Check/StorePool.lean:42–46`).
 
 *The tagged store.* `Store::for_context` sets the generation of the store it returns (`nbe.rs:708–715`), and `release_values` keeps it (`:652–660`). The values of a tagged store are owed only at the readers that can select it, those of `PoolEligible`: the captured context while no reset is pending, a queued job, and a job of the pending batch at the batch's environment. For such a reader of the tag's generation, the tag is the reader's context and the store invariant holds at the reader's environment over the owner's terms; a worker reads a fork with the same cells. A mask is why the clause is not owed at the current environment for every tag. It keeps the pool while it swaps partial definitions for axioms of their types, and it sets `context_reset` (`parse/transaction.rs:608–611`). The next capture then installs a context whose generation is above every tag, whatever the spellings resolve to (`parse/views.rs:805–820`), and `for_context` gives a job of another generation a default store with the verdict map and its key (`mask_reset_fields`, `capture_after_reset`, `for_context_after_reset`, `layered/Layered/Check/MaskStores.lean:9`, `:21`, `:41`). The test of the key is separate from the reset and runs on a matching generation too: `keep_verdicts_for` clears the map and sets the key whenever the context's known names differ from the key the verdicts were checked with (`nbe.rs:678–683`). A mask is refused while a job is queued or a worker is pending (`parse/views.rs:649–651`), and a commit that closes a module flushes before it restores the definitions (`parse/transaction.rs:539–541`), so no eligible reader of an old tag sees the swapped environment.
 
@@ -851,7 +857,7 @@ def HolderOK (t : term.Terms) (ev : env.Environment) (hs : nbe.Known) (vs) : Pro
   ∀ ctx, HeadsAt ev ctx hs → VerdictsOK t ev ctx vs
 ```
 
-On a nonfailed input: `HolderOK inp.t inp.env s.verdict_known s.native` for every pooled store `s`; `HolderOK tb e₁ s.verdict_known s.native` for the store of every worker of the pending batch, at the dispatch terms `tb` and snapshot `e₁`; for the package store `HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native`, which the `for_context` of each package stage consumes under its recorded key; and `inp.base_verdicts` holds no entry (an input of this milestone is never thawed). A failed input keeps dispatch-time verdicts through `FinishReady` for handles it may still join; its rollback empties the pool and the package store (`parse/transaction.rs:596-598`).
+On a nonfailed input: `HolderOK inp.t inp.env s.verdict_known s.native` for every pooled store `s`; `HolderOK tb e₁ s.verdict_known s.native` for the store of every worker of the pending batch, at the dispatch terms `tb` and snapshot `e₁`; for the package store `HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native`, which the `for_context` of each package stage consumes under its recorded key; and for the base verdicts `HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2`, which an input of this alphabet meets with the empty map of `Input::new`. A failed input keeps dispatch-time verdicts through `FinishReady` for handles it may still join; its rollback empties the pool and the package store (`parse/transaction.rs:596-598`).
 
 Preservation, use the constructors of `NativeMatch` at the states specified below. Builders extend the term and name cells. A successful `declare` adds rows and interns names, so safe rows and resolved heads persist; under `LIVE` the name map only grows. Dispatch moves a pooled store to a worker at cells and rows equal to the input's. In a worker, `for_context` retains the map when the stored `Known` equals the new context’s `Known`. This equality implies `HeadsAt` for that context. The contract’s (ii) covers each retry. When a job ends its terms have the fork’s cells (previous section). A joined store returns at the dispatch cells, which the input's terms extend, and at a snapshot every row of which the input still holds unchanged. An insertion under a context `ctx₀` whose `Known` equals the store’s key gives the holder property. For any `ctx` satisfying `HeadsAt`, `HeadsKept ev ctx₀ ev ctx` follows because `KnownResolutions` identifies the recorded options with the resolutions of `ctx₀`. Release keeps each store’s map and its `Known` key (`3cedaf4a3f`, `Store::release_values`). Rollback clears the stores. A failed call can forget current-owner verdicts while retaining the dispatch receipts in `FinishReady`.
 
