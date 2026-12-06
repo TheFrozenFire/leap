@@ -14,7 +14,8 @@ abbrev moduleViewFields (views : parse.views.ModuleViews) :=
 
 /-- Owner and registry cells retained while a decoder prepares the declaration keys. -/
 abbrev decodeOwnerFields (views : parse.views.ModuleViews) :=
-  (views.next_row, views.identities, views.owners, views.modules, views.native_modules, views.native_indices)
+  (views.next_row, views.identities, views.owners,
+    (views.closures, views.modules, views.native_modules, views.native_indices))
 
 def DeclarationFrame (before after : parse.Input) : Prop :=
   DeclsKept before.env after.env ∧

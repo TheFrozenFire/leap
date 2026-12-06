@@ -246,6 +246,41 @@ private theorem flush_rows_views
   obtain ⟨_, _, jobs, pending, batch, decls, _, cache, _⟩ := flush_ok mapErrOk call
   exact ⟨⟨decls, .inl cache⟩, finishedViews.trans submittedViews, jobs, pending, batch⟩
 
+/-- Registry lookups unaffected by beginning or committing a checkpoint. -/
+def OwnerRegistryFrame (before after : parse.views.ModuleViews) : Prop :=
+  after.closures = before.closures ∧ after.identities = before.identities ∧
+  after.native_modules = before.native_modules ∧ after.native_indices = before.native_indices ∧
+  (∀ key, moduleMapGet after.modules key = moduleMapGet before.modules key) ∧
+  (∀ key, storage.packed.OwnerMap.lookup_entry after.owners key =
+    storage.packed.OwnerMap.lookup_entry before.owners key)
+
+theorem OwnerRegistryFrame.trans {before middle after : parse.views.ModuleViews}
+    (first : OwnerRegistryFrame before middle) (rest : OwnerRegistryFrame middle after) :
+    OwnerRegistryFrame before after := by
+  obtain ⟨closures₁, ids₁, names₁, indices₁, modules₁, owners₁⟩ := first
+  obtain ⟨closures₂, ids₂, names₂, indices₂, modules₂, owners₂⟩ := rest
+  exact ⟨closures₂.trans closures₁, ids₂.trans ids₁, names₂.trans names₁, indices₂.trans indices₁,
+    fun key => (modules₂ key).trans (modules₁ key), fun key => (owners₂ key).trans (owners₁ key)⟩
+
+/-- Opening a checkpoint retains all owner lookups and saves the next native row. -/
+theorem checkpoint_owner_registry {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) :
+    OwnerRegistryFrame before.views after.views ∧ after.views.next_row = before.views.next_row ∧
+      cp.views.next_row = before.views.next_row := by
+  obtain ⟨flushed, flush, _, _, _, began, _⟩ := input_checkpoint_frame call
+  have keep := (flush_rows_views mapErrOk flush).2.1
+  unfold parse.views.ModuleViews.begin at began
+  obtain ⟨modules, withModules, began⟩ := bind_eq_ok began
+  iterate 2 obtain ⟨_, _, began⟩ := bind_eq_ok began
+  obtain ⟨owners, withOwners, began⟩ := bind_eq_ok began
+  iterate 4 obtain ⟨_, _, began⟩ := bind_eq_ok began
+  obtain ⟨markAt, viewsAt⟩ := Prod.mk.inj (Result.ok_injective began)
+  rw [← keep, ← markAt, ← viewsAt]
+  exact ⟨⟨rfl, rfl, rfl, rfl, word_map_get_undo (map_begin_undo withModules), owner_begin_lookup withOwners⟩,
+    rfl, rfl⟩
+
 private theorem checkpoint_rows
     (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
@@ -298,6 +333,17 @@ theorem checkpoint_artifact_views {before after : parse.Input} {cp : parse.trans
   · rw [← viewAt]
     rfl
 
+theorem native_name_get (input : parse.Input) (i : U32) :
+    parse.views.Input.native_module_name input i =
+      Aeneas.Std.bind (moduleMapGet input.views.native_modules i)
+        (fun found => .ok (found.map alloc.sync.Arc.as_ref)) := by
+  unfold parse.views.Input.native_module_name
+  apply congrArg (Aeneas.Std.bind (moduleMapGet input.views.native_modules i))
+  funext found
+  cases found <;>
+    simp [core.option.Option.map, alloc.sync.Arc.as_ref,
+      alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T.call_once]
+
 /-- The opened receiver preserves the predecessor registry's lookups and
 registers its closure from the direct parents at the actual entry bind. -/
 theorem ReaderBinds.opened_rows_registry {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -314,7 +360,13 @@ theorem ReaderBinds.opened_rows_registry {H : Type} {inst : parse.artifact.Secti
         Nonempty (ModuleRegistration marked registered arg.index arg.name call.imports.direct.deref owner) ∧
         marked.closures = before.views.closures ∧
         (∀ key, moduleMapGet marked.modules key = moduleMapGet before.views.modules key) ∧
-        call.opened.views.modules = registered.modules ∧ call.opened.views.closures = registered.closures) ∧
+        call.opened.views.modules = registered.modules ∧ call.opened.views.closures = registered.closures ∧
+        call.opened.views.current = some owner ∧ call.opened.views.identities = registered.identities ∧
+        call.opened.views.next_row = before.views.next_row ∧ OwnerRegistryFrame before.views marked ∧
+        call.opened.views.native_modules = before.views.native_modules ∧
+        call.opened.views.native_indices = before.views.native_indices ∧
+        ∀ key, storage.packed.OwnerMap.lookup_entry call.opened.views.owners key =
+          storage.packed.OwnerMap.lookup_entry before.views.owners key) ∧
       ∃ effective, EnvRows call.opened.env effective ∧
         PartialMaskFrame prior effective call.opened.views.partial_definitions.val ∧
         call.opened.views.current.isSome = true := by
@@ -325,10 +377,18 @@ theorem ReaderBinds.opened_rows_registry {H : Type} {inst : parse.artifact.Secti
     checkpoint_rows arc mapErrOk publicationRows opened.moduleMark
   have empty : opened.marked.views.partial_definitions.val = [] := by
     rw [moduleMask, publicationMask, unmasked]
-  obtain ⟨effective, rows, mask, active, registry, _, registered, owner, registration, modules, closures, _⟩ :=
+  obtain ⟨effective, rows, mask, active, registry, _, registered, owner, registration, modules, closures,
+    current, identities, nextRow, owners, nativeNames, nativeKeys⟩ :=
     enter_module_mask_frame arc moduleRows empty opened.enter
+  obtain ⟨beginPub, pubRow, _⟩ := checkpoint_owner_registry opened.publication mapErrOk
+  obtain ⟨beginModule, moduleRow, _⟩ := checkpoint_owner_registry opened.moduleMark mapErrOk
+  have frame := beginPub.trans beginModule
+  have ⟨_, _, markedNames, markedKeys, _, markedOwners⟩ := frame
   refine ⟨?_, ⟨opened.marked.views, registered, owner, registration, moduleClosure.trans publicationClosure,
-    fun key => (moduleModules key).trans (publicationModules key), modules, closures⟩, effective, rows, mask, active⟩
+    fun key => (moduleModules key).trans (publicationModules key), modules, closures, current, identities,
+    nextRow.trans (moduleRow.trans pubRow), frame, nativeNames.trans markedNames, nativeKeys.trans markedKeys,
+    fun key => (congrArg (fun m => storage.packed.OwnerMap.lookup_entry m key) owners).trans (markedOwners key)⟩,
+    effective, rows, mask, active⟩
   intro key
   rw [registry, moduleRegistry, publicationRegistry]
 
@@ -376,7 +436,7 @@ theorem ReaderBinds.dependency_registry {H : Type} {inst : parse.artifact.Sectio
     (∀ key, moduleMapGet call.opened.views.artifacts key = moduleMapGet before.views.artifacts key) ∧
       ∀ dependency, parse.views.Input.artifact_imports call.opened arg.index dependency = Result.ok true ↔
         dependency ≠ arg.index ∧ InDirectClosure before.views call.imports.direct.val dependency := by
-  obtain ⟨registry, ⟨marked, _, _, ⟨reg⟩, closedOver, moduleLookup, modules, closures⟩, _⟩ :=
+  obtain ⟨registry, ⟨marked, _, _, ⟨reg⟩, closedOver, moduleLookup, modules, closures, _⟩, _⟩ :=
     call.opened_rows_registry arc mapErrOk table unmasked
   refine ⟨registry, fun dependency => (reg.imports_iff (order.of_closures_eq closedOver) modules closures).trans ?_⟩
   have parents : List.Forall₂ (fun key parent => moduleMapGet before.views.modules key = Result.ok (some parent))
@@ -466,6 +526,62 @@ private theorem restore_artifacts {before after : parse.Input}
     iterate 2 obtain ⟨_, _, restoredAt⟩ := bind_eq_ok restoredAt
     exact (congrArg (fun pair : parse.views.ModuleViews × env.Environment => pair.1.artifacts)
       (Result.ok_injective restoredAt)).symm
+
+private theorem restore_owner_registry {before after : parse.Input}
+    (call : parse.views.Input.restore_partial_definitions before = Result.ok after) :
+    OwnerRegistryFrame before.views after.views := by
+  rcases (restore_input_frame call).1 with ⟨rfl, _⟩ | restoredAt
+  · exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩
+  · unfold parse.views.ModuleViews.restore_partial_definitions at restoredAt
+    obtain ⟨⟨_, drained⟩, _, restoredAt⟩ := bind_eq_ok restoredAt
+    obtain ⟨_, _, restoredAt⟩ := bind_eq_ok restoredAt
+    have viewsAt : { before.views with partial_definitions := drained } = after.views :=
+      congrArg Prod.fst (Result.ok_injective restoredAt)
+    rw [← viewsAt]
+    exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩
+
+private theorem clear_view_owner_registry {before after : parse.views.ModuleViews}
+    (call : before.clear_view = Result.ok after) : OwnerRegistryFrame before after := by
+  unfold parse.views.ModuleViews.clear_view at call
+  unwind call
+  all_goals cases Result.ok_injective call; exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩
+
+private theorem views_commit_owner_registry {before after : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
+    (call : before.commit mark = Result.ok after) : OwnerRegistryFrame before after := by
+  unfold parse.views.ModuleViews.commit at call
+  obtain ⟨modules, withModules, call⟩ := bind_eq_ok call
+  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨owners, withOwners, call⟩ := bind_eq_ok call
+  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  have frame : OwnerRegistryFrame before { before with modules := modules, owners := owners } :=
+    ⟨rfl, rfl, rfl, rfl, word_map_commit_get withModules, owner_commit_lookup withOwners⟩
+  dsimp only at call
+  split at call
+  · split at call
+    · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      have kept := clear_view_owner_registry call
+      exact ⟨kept.1, kept.2.1, kept.2.2.1, kept.2.2.2.1,
+        fun key => (kept.2.2.2.2.1 key).trans (frame.2.2.2.2.1 key),
+        fun key => (kept.2.2.2.2.2 key).trans (frame.2.2.2.2.2 key)⟩
+    · cases Result.ok_injective call
+      exact frame
+  · cases Result.ok_injective call
+    exact frame
+
+/-- The actual flush, mask restoration and commit preserve the owner and module tables. -/
+theorem artifact_commit_owner_registry {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) : OwnerRegistryFrame before.views after.views := by
+  obtain ⟨flushed, restored, closes, flush, _, restore, remains, _, committed, _⟩ :=
+    input_commit_frame (artifact_commit_success call)
+  have keep := (flush_rows_views mapErrOk flush).2.1
+  have ownerFrame : OwnerRegistryFrame flushed.views restored.views := by
+    cases closes with
+    | true => exact restore_owner_registry (restore rfl)
+    | false => rw [remains rfl]; exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩
+  rw [← keep]
+  exact ownerFrame.trans (views_commit_owner_registry committed)
 
 /-- A close to an inactive mark drains the temporary definition mask. At
 an already inactive input, the close retains the empty mask. -/
@@ -654,6 +770,91 @@ theorem RegistryBinds.committed {before after : parse.Input} {cp : parse.transac
     unfold parse.views.Input.committed_display_name
     change (wordMapGet after.views.copy_of key >>= _) = (wordMapGet before.views.copy_of key >>= _)
     rw [copy]
+
+/-- The returned import publishes the actual native ordinal and all prior owner lookups
+outside its declaration table. The packed declaration slots are the assigned rows. -/
+theorem ReaderBinds.published_owners {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (unmasked : before.views.partial_definitions.val = []) (zero : before.views.next_row.val = 0)
+    (identityWF : BaseLenWF before.views.identities) (identityLength : before.views.identities.len = before.views.closures.len)
+    (priorOrdinals : ModuleOrdinals before.views) :
+    ∃ ordinal, (∀ key, moduleMapGet after.views.modules key =
+      if key = arg.index then Result.ok (some ordinal) else moduleMapGet before.views.modules key) ∧
+      ModuleOrdinals after.views ∧ BaseLenWF after.views.identities ∧ after.views.identities.len = after.views.closures.len ∧
+      after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices ∧
+      (∀ i key, call.rows.declarations.val[i]? = some key →
+        ∃ slot : U32, storage.packed.OwnerMap.lookup_entry after.views.owners key = Result.ok (some (ordinal, slot)) ∧
+          slot.val = i ∧ slot.val < U32.max) ∧
+      (∀ key ∉ call.rows.declarations.val, storage.packed.OwnerMap.lookup_entry after.views.owners key =
+        storage.packed.OwnerMap.lookup_entry before.views.owners key) := by
+  obtain ⟨_, ⟨marked, registered, ordinal, ⟨registration⟩, markedClosures, moduleLookup, modules, closures,
+    active, identities, nextRow, markedFrame, nativeNames, nativeKeys, oldOwners⟩, effective, openedRows, _, _⟩ :=
+    call.opened_rows_registry arc mapErrOk table unmasked
+  obtain ⟨opened⟩ := open_module_binds call.openModule
+  have named := opened.preflight.registered
+  rw [native_name_get] at named
+  obtain ⟨entry, namedAt, named⟩ := bind_eq_ok named
+  cases entry with
+  | none => cases Result.ok_injective named
+  | some identity =>
+    have markedLookup : moduleMapGet marked.native_modules arg.index = Result.ok (some identity) := by
+      rw [markedFrame.2.2.1]
+      exact namedAt
+    have nativeAt := Result.ok_injective (registration.nativeLookup.symm.trans markedLookup)
+    have base := base_push_extends_and_index (markedFrame.2.1.symm ▸ identityWF) registration.identityAppend
+    have index : UScalar.cast .Usize ordinal = marked.identities.len := by
+      apply UScalar.eq_of_val_eq
+      have converted : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
+      rw [converted, registration.ordinalAtEnd, markedFrame.2.1, markedClosures, identityLength]
+    have native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.opened.views.identities
+      (UScalar.cast .Usize ordinal) = Result.ok (some identity) := by
+      rw [identities, index, ← nativeAt]
+      exact base.2
+    obtain ⟨replayModule, replayIdentity, _, assigned, untouched⟩ := call.replay_native_owners openedRows active native
+    obtain ⟨innerClosures, innerIdentity, innerNames, innerKeys, innerModules, innerOwners⟩ :=
+      artifact_commit_owner_registry call.closeModule mapErrOk
+    obtain ⟨outerClosures, outerIdentity, outerNames, outerKeys, outerModules, outerOwners⟩ :=
+      artifact_commit_owner_registry call.publish.close mapErrOk
+    have returnedIdentity : after.views.identities = registered.identities :=
+      outerIdentity.trans (innerIdentity.trans (replayIdentity.trans identities))
+    have replayClosures : call.replayed.views.closures = call.opened.views.closures := congrArg Prod.fst replayModule
+    have returnedClosures : after.views.closures = registered.closures :=
+      outerClosures.trans (innerClosures.trans (replayClosures.trans closures))
+    have replayModules : call.replayed.views.modules = call.opened.views.modules :=
+      congrArg (fun f => f.2.1) replayModule
+    have returnedModule (key : U32) : moduleMapGet after.views.modules key = moduleMapGet registered.modules key := by
+      rw [outerModules, innerModules, replayModules, modules]
+    have registeredModule (key : U32) : moduleMapGet registered.modules key =
+        if key = arg.index then Result.ok (some ordinal) else moduleMapGet marked.modules key :=
+      map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+        (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert key
+    have returnedOwner (key : U32) : storage.packed.OwnerMap.lookup_entry after.views.owners key =
+        storage.packed.OwnerMap.lookup_entry call.replayed.views.owners key := by
+      rw [outerOwners, innerOwners]
+    have replayNames : call.replayed.views.native_modules = call.opened.views.native_modules :=
+      congrArg (fun f => f.2.2.1) replayModule
+    have replayKeys : call.replayed.views.native_indices = call.opened.views.native_indices :=
+      congrArg (fun f => f.2.2.2) replayModule
+    refine ⟨ordinal, fun key => ?_, ?_, returnedIdentity.symm ▸ base.1.2.1, ?_,
+      outerNames.trans (innerNames.trans (replayNames.trans nativeNames)),
+      outerKeys.trans (innerKeys.trans (replayKeys.trans nativeKeys)), ?_, fun key absent => ?_⟩
+    · rw [returnedModule, registeredModule, moduleLookup]
+    · exact (registration.ordinals (priorOrdinals.congr (congrArg (·.len) markedClosures) moduleLookup)).congr
+        (congrArg (·.len) returnedClosures) returnedModule
+    · apply UScalar.eq_of_val_eq
+      rw [returnedIdentity, returnedClosures, base_push_len_succ registration.identityAppend,
+        base_push_len_succ registration.closureAppend, markedFrame.2.1, markedClosures, identityLength]
+    · intro i key found
+      obtain ⟨slot, reads, assignedRow, room⟩ := assigned i key found
+      refine ⟨slot, (returnedOwner key).trans reads, ?_, room⟩
+      rwa [nextRow, zero, Nat.zero_add] at assignedRow
+    · exact (returnedOwner key).trans ((untouched key absent).trans (oldOwners key))
 
 /-- The final registry entry carries the exact packed lookup tables for
 this successful publication. -/

@@ -346,7 +346,9 @@ theorem ReaderBinds.replay_native_owners {H : Type} {inst : parse.artifact.Secti
     {ordinal : U32} {identity : alloc.sync.Arc Str} (active : call.opened.views.current = some ordinal)
     (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.opened.views.identities
       (UScalar.cast .Usize ordinal) = ok (some identity)) :
-    call.replayed.views.next_row.val = call.opened.views.next_row.val + call.rows.declarations.val.length ∧
+    moduleIdentityFields call.replayed.views = moduleIdentityFields call.opened.views ∧
+      call.replayed.views.identities = call.opened.views.identities ∧
+      call.replayed.views.next_row.val = call.opened.views.next_row.val + call.rows.declarations.val.length ∧
       (∀ i key, call.rows.declarations.val[i]? = some key →
         ∃ slot : U32, storage.packed.OwnerMap.lookup_entry call.replayed.views.owners key = ok (some (ordinal, slot)) ∧
           slot.val = call.opened.views.next_row.val + i ∧ slot.val < U32.max) ∧
@@ -363,14 +365,15 @@ theorem ReaderBinds.replay_native_owners {H : Type} {inst : parse.artifact.Secti
     congrArg (fun f => f.2.1) sameOwners
   have atIdentity : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.replay.afterTerms.views.identities
       (UScalar.cast .Usize ordinal) = ok (some identity) := sameIdentity.symm ▸ native
-  obtain ⟨_, _, count, _, placed, outside⟩ := registrations.native_rows distinct atPayload atIdentity
+  obtain ⟨_, identities, count, _, placed, outside⟩ := registrations.native_rows distinct atPayload atIdentity
   have offset : call.replay.afterTerms.views.next_row = call.opened.views.next_row :=
     congrArg Prod.fst sameOwners
   have ownerMap : call.replay.afterTerms.views.owners = call.opened.views.owners :=
     congrArg (fun f => f.2.2.1) sameOwners
   rw [offset] at count placed
   rw [ownerMap] at outside
-  exact ⟨count, placed, outside⟩
+  have moduleIdentity := registrations.moduleIdentity.trans (congrArg (fun f => f.2.2.2) sameOwners)
+  exact ⟨moduleIdentity, identities.trans sameIdentity, count, placed, outside⟩
 
 /-- The successful reader's payload keys, in their reserved directory order,
 are exactly the updates in the replayed receiver. -/
@@ -803,8 +806,8 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                 have nextRow := (congrArg Prod.fst owners).trans entryRow
                 have sameIdentity := congrArg (fun f => f.2.1) owners
                 have sameOwners := (congrArg (fun f => f.2.2.1) owners).trans entryOwners
-                have nativeNames := (congrArg (fun f => f.2.2.2.2.1) owners).trans entryNames
-                have nativeKeys := (congrArg (fun f => f.2.2.2.2.2) owners).trans entryKeys
+                have nativeNames := (congrArg (fun f => f.2.2.2.2.2.1) owners).trans entryNames
+                have nativeKeys := (congrArg (fun f => f.2.2.2.2.2.2) owners).trans entryKeys
                 iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
                 split at call
                 · unfold parse.transaction.Input.clear_checking_stores_for_mask parse.Input.clear_dependencies at call
