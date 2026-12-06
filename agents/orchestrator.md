@@ -52,3 +52,4 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - Milestone reference (12-06): stock and leap are compared by their medians over repeated runs on the same VM type. User path at Mathlib 56a005855ea1: stock anon median 3.22 GiB (8 runs, stdev 1.8%), Pss 6.89 (7 runs, stdev 0.2%). Leap at f1ad0c6477: anon 3.75 (stdev 0.2%), Pss 5.54, so Pss is below stock and anon is the open gap. Root stock: anon 3.52 (stdev 8.4%), Pss 5.06.
 - Milestone status (12-06): the user path is below stock on both anon (median 2.99 GiB over 2 runs on f797fcbe8c, stock 3.22) and Pss (5.38, stock 6.89). The root shape is below on anon (3.39, stock 3.52) but above on Pss (5.47, stock 5.06).
 - Models (Gregor, 12-06): a Codex thread that hits its usage limit moves to Gemini 4 Neon.
+- Models (Gregor, 12-06): Neon is back. The language-server worker moved from Claude Opus to Gemini 4 Neon for its hard optimization work (exact?).
