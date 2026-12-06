@@ -352,6 +352,17 @@ theorem ReaderBinds.replayed_rows {H : Type} {inst : parse.artifact.SectionHashe
     trace.rows_frame (openedRows.kept prepared.1.1) (keyOrder.symm ▸ distinct)
   exact ⟨decoded, trace, keyOrder, installed, saved.trans prepared.1.2⟩
 
+/-- The payload replay contributes installed rows without appending writing
+blocks, including when the section contains bootstrap groups. -/
+theorem ReaderBinds.replay_pending_blocks {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    {effective : U32 → Option env.Decl} (openedRows : EnvRows call.opened.env effective) :
+    call.replayed.views.installed_blocks = call.opened.views.installed_blocks := by
+  obtain ⟨_, _, _, _, frame⟩ := call.replayed_rows openedRows
+  exact congrArg (fun fields => fields.2.2.2) frame
+
 private theorem replace_saved_row (arc : ArcGetMutLaw)
     {before after : env.Environment} {rows : U32 → Option env.Decl} {row : env.Decl}
     (envRows : EnvRows before rows)
@@ -728,7 +739,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                 have keptMask : selectedViews.partial_definitions = maskedViews.partial_definitions :=
                   congrArg Prod.fst kept
                 have keptCurrent : selectedViews.current = maskedViews.current :=
-                  congrArg Prod.snd kept
+                  congrArg (fun fields => fields.2.1) kept
                 obtain ⟨unmasked, entryRegistry⟩ := add_module_keeps_mask_registry addedAt
                 obtain ⟨effective, effectiveRows, frame, current, maskedRegistry⟩ :=
                   select_partial_axioms_frame arc rows (unmasked.symm ▸ empty) maskAt

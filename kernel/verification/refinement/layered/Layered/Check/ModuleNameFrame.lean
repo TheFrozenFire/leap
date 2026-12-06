@@ -8,9 +8,9 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 
 namespace Layered.Check.ModuleCodec
 
-/-- The state used when closing the active module and restoring its mask. -/
+/-- View state retained by decoder interning and row publication. -/
 abbrev moduleViewFields (views : parse.views.ModuleViews) :=
-  (views.partial_definitions, views.current)
+  (views.partial_definitions, views.current, views.artifacts, views.installed_blocks)
 
 def DeclarationFrame (before after : parse.Input) : Prop :=
   DeclsKept before.env after.env ∧

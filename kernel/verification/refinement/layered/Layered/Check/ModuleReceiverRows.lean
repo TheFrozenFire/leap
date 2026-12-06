@@ -240,6 +240,7 @@ structure ReceiverLocalAt {LaterOp : Type → Type} {b : BuildIdentity}
   preRows : EnvRows before.env prior
   delta : EnvRows after.env (installedByKey declarations.flatten prior)
   registry : InstalledTablesAt after module.index bind.rows bind.addresses
+  priorRegistry : ∀ i ≠ module.index, moduleMapGet after.views.artifacts i = moduleMapGet before.views.artifacts i
 
 /-- The locally placed row at an address has that address's actual reserved
 key, display and member ordinal. -/
@@ -289,7 +290,7 @@ theorem receiver_local_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   obtain ⟨⟨prior, table⟩, unmasked⟩ := reachable before atPre
   obtain ⟨sectionId, layout, declarations, sectionAt, parsed, aligned, trace, names, sizes, layoutKeys, _, _⟩ :=
     call.reserved_payload_keys
-  obtain ⟨installed, packed⟩ := call.commit_payload_rows arc mapErr mapErrOk table unmasked trace names
+  obtain ⟨installed, packed, registry⟩ := call.commit_payload_rows arc mapErr mapErrOk table unmasked trace names
   obtain ⟨records, decoded, _, _, _, _, _, _, _, _, observed, directory, _, _, _, _, readAt⟩ :=
     call.decoded_section
   have equal : observed.map DirectoryBlockRead.record = layout.map DirectoryBlockRead.record :=
@@ -299,7 +300,7 @@ theorem receiver_local_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   let blocks := replayBlocks (artifactCells call.replayed) sectionId epoch a.event.val 0 (layout.zip declarations)
   refine ⟨⟨before, after, module, fits, tag, atPre, atPost, argAt, tagAt, call, records,
     by simpa only [abiBytes_roundtrip] using decoded, sectionId, sectionAt, layout, directory, aligned,
-    declarations, names, alignedPayload, trace, blocks, rfl, ?_, prior, table, installed, packed⟩⟩
+    declarations, names, alignedPayload, trace, blocks, rfl, ?_, prior, table, installed, packed, registry⟩⟩
   rw [directory]
   have sizesAt := replay_blocks_lengths (cells := artifactCells call.replayed) (sectionId := sectionId)
     (epoch := epoch) (event := a.event.val) alignedPayload aligned 0

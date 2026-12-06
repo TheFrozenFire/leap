@@ -371,6 +371,16 @@ private theorem restore_input_frame {before after : parse.Input}
     cases Result.ok_injective restored
     rfl
 
+private theorem restore_artifacts {before after : parse.Input}
+    (call : parse.views.Input.restore_partial_definitions before = Result.ok after) :
+    after.views.artifacts = before.views.artifacts := by
+  rcases (restore_input_frame call).1 with ⟨rfl, _⟩ | restoredAt
+  · rfl
+  · unfold parse.views.ModuleViews.restore_partial_definitions at restoredAt
+    iterate 2 obtain ⟨_, _, restoredAt⟩ := bind_eq_ok restoredAt
+    exact (congrArg (fun pair : parse.views.ModuleViews × env.Environment => pair.1.artifacts)
+      (Result.ok_injective restoredAt)).symm
+
 /-- A close to an inactive mark drains the temporary definition mask. At
 an already inactive input, the close retains the empty mask. -/
 theorem artifact_commit_mask_empty {before after : parse.Input} {cp : parse.transaction.Checkpoint}
@@ -430,7 +440,8 @@ theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.Section
     (names : declarations.flatten.map (·.name) = call.rows.declarations.val) :
     EnvRows call.closed.env (installedByKey declarations.flatten prior) ∧
       call.closed.views.current = none ∧ call.closed.jobs.val = [] ∧ call.closed.pending.val = [] ∧
-      call.closed.pending_batch = none := by
+      call.closed.pending_batch = none ∧
+      ∀ key, moduleMapGet call.closed.views.artifacts key = moduleMapGet call.opened.views.artifacts key := by
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
   obtain ⟨installed, payloadFrame⟩ :=
     trace.rows_frame (openedRows.kept prepared.1.1) (names.symm ▸ distinct)
@@ -445,7 +456,7 @@ theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.Section
   have savedAt : flushed.views.partial_definitions.val = call.opened.views.partial_definitions.val := by
     rw [viewsAt, show call.replayed.views.partial_definitions = _ from congrArg Prod.fst saved]
   have active : call.replayed.views.current.isSome = true := by
-    rw [show call.replayed.views.current = _ from congrArg Prod.snd saved]
+    rw [show call.replayed.views.current = _ from congrArg (fun fields => fields.2.1) saved]
     exact openedActive
   have closing : closes = true := isClose.mpr ⟨by rw [mark]; rfl, active⟩
   obtain ⟨path, _, jobsKept, pendingKept, batchKept⟩ := restore_input_frame (restore closing)
@@ -458,9 +469,14 @@ theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.Section
         simp
       simpa only [eq] using flushedRows
     · exact call.replay.restore_rows arc openedRows mask names savedAt flushedRows restoredAt
-  exact ⟨(commit_env_frame arc commit).2.2 _ restoredRows,
+  refine ⟨(commit_env_frame arc commit).2.2 _ restoredRows,
     (commit_views_lookups viewsCommit).2.2.1 mark, by rw [jobsAt, jobsKept, jobsEmpty],
-    by rw [pendingAt, pendingKept, pendingEmpty], by rw [batchAt, batchKept, batchEmpty]⟩
+    by rw [pendingAt, pendingKept, pendingEmpty], by rw [batchAt, batchKept, batchEmpty], ?_⟩
+  intro key
+  have registry : call.replayed.views.artifacts = call.opened.views.artifacts :=
+    congrArg (fun fields => fields.2.2.1) saved
+  exact ((commit_views_lookups viewsCommit).1 key).trans (by
+    rw [restore_artifacts (restore closing), viewsAt, registry])
 
 /-- The outer checkpoint on an inactive, drained input preserves the packed
 entry, all other registry lookups, and the operands used to pack it. -/
@@ -556,12 +572,17 @@ theorem ReaderBinds.commit_payload_rows {H : Type} {inst : parse.artifact.Sectio
       0#usize 0#usize call.replay.afterTerms call.replay.termsTail declarations call.replayed call.replay.finalTail)
     (names : declarations.flatten.map (·.name) = call.rows.declarations.val) :
     EnvRows after.env (installedByKey declarations.flatten prior) ∧
-      InstalledTablesAt after arg.index call.rows call.addresses := by
-  obtain ⟨_, _, effective, openedRows, mask, active⟩ := call.opened_rows_registry arc mapErrOk table unmasked
-  obtain ⟨installed, inactive, jobs, pending, batch⟩ :=
+      InstalledTablesAt after arg.index call.rows call.addresses ∧
+      ∀ key ≠ arg.index, moduleMapGet after.views.artifacts key = moduleMapGet before.views.artifacts key := by
+  obtain ⟨registry, _, effective, openedRows, mask, active⟩ := call.opened_rows_registry arc mapErrOk table unmasked
+  obtain ⟨installed, inactive, jobs, pending, batch, closedRegistry⟩ :=
     call.close_payload_rows arc mapErrOk openedRows mask active trace names
   have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
-  exact ⟨final.2.2.2.2 _ installed, call.publish.tables_at arc mapErr mapErrOk jobs pending batch inactive⟩
+  refine ⟨final.2.2.2.2 _ installed, call.publish.tables_at arc mapErr mapErrOk jobs pending batch inactive, ?_⟩
+  intro key different
+  have kept : moduleMapGet after.views.artifacts key = moduleMapGet call.closed.views.artifacts key := by
+    simpa only [different, ↓reduceIte] using final.1 key
+  exact kept.trans ((closedRegistry key).trans (registry key))
 
 /-- The pending block vector comes from the actual move on the input. -/
 theorem WriterBinds.blocks_at {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -640,12 +661,7 @@ theorem WriterBinds.inner_registry {H : Type} {inst : parse.artifact.SectionHash
   have kept : restored.views.artifacts = flushed.views.artifacts := by
     cases closes
     · rw [remains rfl]
-    · rcases (restore_input_frame (restore rfl)).1 with ⟨rfl, _⟩ | restoredAt
-      · rfl
-      · unfold parse.views.ModuleViews.restore_partial_definitions at restoredAt
-        iterate 2 obtain ⟨_, _, restoredAt⟩ := bind_eq_ok restoredAt
-        exact (congrArg (fun pair : parse.views.ModuleViews × env.Environment => pair.1.artifacts)
-          (Result.ok_injective restoredAt)).symm
+    · exact restore_artifacts (restore rfl)
   change wordMapGet call.closed.views.artifacts key = wordMapGet before.views.artifacts key
   rw [(commit_views_lookups viewsCommit).1, kept, flushedViews]
 
@@ -692,6 +708,7 @@ theorem ReaderBinds.committed_rows {H : Type} {inst : parse.artifact.SectionHash
       EnvRows after.env (installedByKey declarations.flatten prior) ∧
       InstalledTablesAt after arg.index call.rows call.addresses := by
   obtain ⟨_, _, declarations, _, _, _, trace, names, _, _, _, _⟩ := call.reserved_payload_keys
-  exact ⟨declarations, trace, names, call.commit_payload_rows arc mapErr mapErrOk table unmasked trace names⟩
+  obtain ⟨installed, packed, _⟩ := call.commit_payload_rows arc mapErr mapErrOk table unmasked trace names
+  exact ⟨declarations, trace, names, installed, packed⟩
 
 end Layered.Check.ModuleCodec
