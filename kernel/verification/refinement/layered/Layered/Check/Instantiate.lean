@@ -592,7 +592,7 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
   cases Result.ok_injective hs
-  simp only [lift, bind_ok] at h
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨m, hm, h⟩ := bind_eq_ok h
   have hmc := arena_index_cell hok.terms.metasWF hm
   rw [cast_usize_val] at hmc
@@ -870,7 +870,7 @@ theorem identity_loop_ok (params args : Slice U32) :
   split at h
   · rename_i hlt
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-    simp only [lift, bind_ok] at h
+    simp only [hi2, lift, bind_ok] at h
     obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
     obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
     have hget2 := slice_index_eq' hi2
@@ -951,7 +951,7 @@ theorem identity_loop_cells (params args : Slice U32) :
     have hget2 := slice_index_eq' hi2
     rw [List.getElem?_eq_getElem hka] at hget2
     cases Option.some.inj hget2
-    simp only [lift, bind_ok] at h
+    simp only [hi2, lift, bind_ok] at h
     obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
     have hlen := arena_len_spec hw hi4
     obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
@@ -1253,7 +1253,7 @@ theorem abstract_range_go_scope (p : U32 × U32) :
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
   cases Result.ok_injective hs
-  simp only [lift, bind_ok] at h
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨m, _, h⟩ := bind_eq_ok h
   split at h
   · cases Result.ok_injective h; exact ScopeOnly.refl t
