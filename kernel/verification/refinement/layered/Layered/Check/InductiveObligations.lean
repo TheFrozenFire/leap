@@ -447,6 +447,24 @@ def KnownSlot (W : World) (c : U32) : Prop :=
     W.known.string_of_list = some c ∨ W.known.char_ = some c ∨ W.known.char_of_nat = some c ∨
     W.known.list = some c ∨ W.known.list_nil = some c ∨ W.known.list_cons = some c
 
+/-- A name no known constant slot holds fills no `Known` slot. -/
+theorem not_knownSlot {W : World} {m : U32} (h : ∀ i : Nat, (knownOptions W.known)[i]? ≠ some (some m)) :
+    ¬ KnownSlot W m := by
+  intro hk
+  rcases hk with hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk
+  · exact h 0 (by simp [knownOptions, hk])
+  · exact h 1 (by simp [knownOptions, hk])
+  · exact h 2 (by simp [knownOptions, hk])
+  · exact h 10 (by simp [knownOptions, hk])
+  · exact h 11 (by simp [knownOptions, hk])
+  · exact h 3 (by simp [knownOptions, hk])
+  · exact h 4 (by simp [knownOptions, hk])
+  · exact h 5 (by simp [knownOptions, hk])
+  · exact h 6 (by simp [knownOptions, hk])
+  · exact h 7 (by simp [knownOptions, hk])
+  · exact h 8 (by simp [knownOptions, hk])
+  · exact h 9 (by simp [knownOptions, hk])
+
 /-- The block's family names are new in the world `W` of its phase-1 check: none is settled (`resolved`), no
 declared row mentions one, and no family's type mentions one. -/
 def BlockNamesFresh (W : World) (resolved : U32 → Prop) (inds : List inductive.Ind) : Prop :=
