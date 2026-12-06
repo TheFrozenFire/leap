@@ -277,7 +277,7 @@ theorem SpellingRouteTotal.idle {inp : parse.Input} (idle : inp.views.current = 
     SpellingRouteTotal inp := by
   intro _ _ key _
   exact ⟨key, by simp [parse.views.Input.visible_constant, localLen, bind_ok],
-    fun _ => ⟨true, by simp [parse.views.ModuleViews.visible, idle, core.option.Option.is_none]⟩⟩
+    fun _ => ⟨true, by simp [parse.views.ModuleViews.visible, idle]⟩⟩
 
 /-- The active view's route is total when the local routing map is unpacked
 and the owner lookup and occupied closure read return at each needed key. -/

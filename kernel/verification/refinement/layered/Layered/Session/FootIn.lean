@@ -82,21 +82,23 @@ theorem mentions_of_edge {Wp : Layered.Nbe.World} {a : CapturedArenas} {r : Plac
     rw [hd] at hd'; cases hd'
     exact .inr (by rw [hkind, hk]; exact .inr hm)
 
-/-- The footprint of a check reaches only rows of the cut, and its safe rows are rows of safe records. -/
-theorem footIn_of_closed {h : Cut U32} {a : CapturedArenas} {Wp : Layered.Nbe.World} {g : GenContextC}
-    {K : U32 → Prop} (hclosed : RowsClosed index h) (hle : ∀ r ∈ h.rows index, CellsLe r.cells (av a))
+/-- The footprint of a check reaches only rows in its closed list, and its safe rows are rows of safe records. -/
+theorem footIn_of_closed_rows {rows : List (PlacedRow U32)} {a : CapturedArenas} {Wp : Layered.Nbe.World} {g : GenContextC}
+    {K : U32 → Prop} (hclosed : ∀ r ∈ rows, RowView.treeIn index r.cells r.row ∧
+      ∀ m, RowView.mentions index r.cells r.row m →
+        ∃ r' ∈ rows, decodeName index r.cells m = some r'.name) (hle : ∀ r ∈ rows, CellsLe r.cells (av a))
     (hnode : ∀ e nd, Wp.node e = some nd ↔ a.nodes e.val = some nd)
-    (hall : ∀ r ∈ h.rows index, ∀ s, decodeName index (av a) s = some r.name →
+    (hall : ∀ r ∈ rows, ∀ s, decodeName index (av a) s = some r.name →
       ∃ d, Wp.decl s = some d ∧ viewRow d = RowView.toInfo r.row)
-    (hkeys : ∀ n, K n → (∃ d, Wp.decl n = some d) → ∃ r ∈ h.rows index, decodeName index (av a) n = some r.name)
+    (hkeys : ∀ n, K n → (∃ d, Wp.decl n = some d) → ∃ r ∈ rows, decodeName index (av a) n = some r.name)
     (hspell : ∀ sp n, g.resolve sp = some n → (∃ d, Wp.decl n = some d) →
-      ∃ r ∈ h.rows index, decodeName index (av a) n = some r.name)
-    (hsafe : ∀ r ∈ h.rows index, RowView.Safe r.row → r.safeRecord = true) :
+      ∃ r ∈ rows, decodeName index (av a) n = some r.name)
+    (hsafe : ∀ r ∈ rows, RowView.Safe r.row → r.safeRecord = true) :
     ∀ n d, CFootprint Wp g K n → Wp.decl n = some d → d.Safe →
-      ∃ r ∈ h.rows index, r.safeRecord = true ∧ decodeName index (av a) n = some r.name := by
+      ∃ r ∈ rows, r.safeRecord = true ∧ decodeName index (av a) n = some r.name := by
   have hrow : ∀ n, CFootprint Wp g K n → ∀ d, Wp.decl n = some d →
-      ∃ r ∈ h.rows index, decodeName index (av a) n = some r.name ∧ viewRow d = RowView.toInfo r.row := by
-    have hfun : ∀ {n d} {r : PlacedRow U32}, r ∈ h.rows index → Wp.decl n = some d →
+      ∃ r ∈ rows, decodeName index (av a) n = some r.name ∧ viewRow d = RowView.toInfo r.row := by
+    have hfun : ∀ {n d} {r : PlacedRow U32}, r ∈ rows → Wp.decl n = some d →
         decodeName index (av a) n = some r.name → viewRow d = RowView.toInfo r.row := by
       intro n d r hr hd hn
       obtain ⟨d', hd', hv⟩ := hall r hr n hn
@@ -118,7 +120,7 @@ theorem footIn_of_closed {h : Cut U32} {a : CapturedArenas} {Wp : Layered.Nbe.Wo
       have hdn : ∃ d, Wp.decl n = some d := by cases he <;> exact ⟨_, ‹_›⟩
       obtain ⟨dn, hdn⟩ := hdn
       obtain ⟨r, hr, _, hv⟩ := ih dn hdn
-      obtain ⟨htree, hment, -, -⟩ := hclosed r hr
+      obtain ⟨htree, hment⟩ := hclosed r hr
       obtain ⟨r', hr', hn'⟩ := hment m (mentions_of_edge hnode (hle r hr) htree hdn hv he)
       have hn'' := decodeName_mono index (hle r hr) hn'
       exact ⟨r', hr', hn'', hfun hr' hdm hn''⟩
@@ -130,5 +132,20 @@ theorem footIn_of_closed {h : Cut U32} {a : CapturedArenas} {Wp : Layered.Nbe.Wo
     simp only [viewRow, RowView.toInfo] at hu hp
     exact ⟨hu ▸ hs.1, hp ▸ hs.2⟩
   exact ⟨r, hr, hsafe r hr hrs, hn⟩
+
+/-- The footprint of a check reaches only rows of the cut, and its safe rows are rows of safe records. -/
+theorem footIn_of_closed {h : Cut U32} {a : CapturedArenas} {Wp : Layered.Nbe.World} {g : GenContextC}
+    {K : U32 → Prop} (hclosed : RowsClosed index h) (hle : ∀ r ∈ h.rows index, CellsLe r.cells (av a))
+    (hnode : ∀ e nd, Wp.node e = some nd ↔ a.nodes e.val = some nd)
+    (hall : ∀ r ∈ h.rows index, ∀ s, decodeName index (av a) s = some r.name →
+      ∃ d, Wp.decl s = some d ∧ viewRow d = RowView.toInfo r.row)
+    (hkeys : ∀ n, K n → (∃ d, Wp.decl n = some d) → ∃ r ∈ h.rows index, decodeName index (av a) n = some r.name)
+    (hspell : ∀ sp n, g.resolve sp = some n → (∃ d, Wp.decl n = some d) →
+      ∃ r ∈ h.rows index, decodeName index (av a) n = some r.name)
+    (hsafe : ∀ r ∈ h.rows index, RowView.Safe r.row → r.safeRecord = true) :
+    ∀ n d, CFootprint Wp g K n → Wp.decl n = some d → d.Safe →
+      ∃ r ∈ h.rows index, r.safeRecord = true ∧ decodeName index (av a) n = some r.name :=
+  footIn_of_closed_rows (fun r hr => ⟨(hclosed r hr).1, (hclosed r hr).2.1⟩)
+    hle hnode hall hkeys hspell hsafe
 
 end Layered.Session

@@ -310,4 +310,67 @@ theorem sharedU32_slice_min (it : core.slice.iter.Iter U32) :
     simp [core.iter.traits.iterator.Iterator.min.default, core.iter.traits.iterator.IteratorSliceIter, hn, bind_ok] at h ⊢
     rw [h, bind_ok]
 
+theorem map_next_vals {T F B : Type} {inst : core.ops.function.FnMut F T B} {g : T → B}
+    (hg : ∀ (c : F) x, ∃ c', inst.call_mut c x = ok (g x, c'))
+    {m m' : core.iter.adapters.map.Map (core.slice.iter.Iter T) F} {o : Option B}
+    (h : core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next
+      (core.iter.traits.iterator.IteratorSliceIter T) inst m = ok (o, m')) :
+    o = ((sliceRest m.iter).map g).head? ∧ (sliceRest m'.iter).map g = ((sliceRest m.iter).map g).tail := by
+  unfold core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next at h
+  simp only [StdModel.mapIterator, StdModel.mapNext] at h
+  obtain ⟨⟨item, it1⟩, hit, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hit
+  rcases hs : sliceRest m.iter with _ | ⟨x, xs⟩
+  · rw [hs] at ho hrest; subst ho
+    cases Result.ok_injective h
+    simp [hrest]
+  · rw [hs] at ho hrest; subst ho
+    obtain ⟨⟨y, f1⟩, hy, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨c', hc'⟩ := hg m.f x
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hy.symm.trans hc'))
+    simp [hrest]
+
+theorem iterToList_map {T F B : Type} {inst : core.ops.function.FnMut F T B} {g : T → B}
+    (hg : ∀ (c : F) x, ∃ c', inst.call_mut c x = ok (g x, c')) :
+    ∀ (m : core.iter.adapters.map.Map (core.slice.iter.Iter T) F) (acc out : List B),
+      alloc.vec.FromIteratorVec.iterToList
+        (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+          (core.iter.traits.iterator.IteratorSliceIter T) inst) m acc = ok out →
+      out = acc.reverse ++ (sliceRest m.iter).map g := by
+  partial_induct alloc.vec.FromIteratorVec.iterToList
+  intro rec ih m acc out h
+  obtain ⟨⟨o, m'⟩, hn, h1⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := map_next_vals hg hn
+  cases o with
+  | none =>
+    cases Result.ok_injective h1
+    rcases hs : sliceRest m.iter with _ | ⟨x, xs⟩
+    · simp
+    · rw [hs] at ho; simp at ho
+  | some y =>
+    rw [ih m' (y :: acc) out h1, hrest]
+    rcases hs : sliceRest m.iter with _ | ⟨x, xs⟩
+    · rw [hs] at ho; simp at ho
+    · rw [hs] at ho; simp at ho; subst ho; simp
+
+/-- Collecting a mapped slice iterator lists the images of the rest of the slice. -/
+theorem collect_map_slice {T F B : Type} {inst : core.ops.function.FnMut F T B} {g : T → B}
+    (hg : ∀ (c : F) x, ∃ c', inst.call_mut c x = ok (g x, c'))
+    {m : core.iter.adapters.map.Map (core.slice.iter.Iter T) F} {out : alloc.vec.Vec B}
+    (h : core.iter.traits.iterator.Iterator.collect.default
+      (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+        (core.iter.traits.iterator.IteratorSliceIter T) inst)
+      (core.iter.traits.collect.FromIteratorVec B) m = ok out) :
+    out.val = (sliceRest m.iter).map g := by
+  unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+    alloc.vec.FromIteratorVec.from_iter at h
+  simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at h
+  obtain ⟨list, hl, h1⟩ := bind_eq_ok h
+  have := iterToList_map hg _ _ _ hl
+  split at h1
+  · cases Result.ok_injective h1
+    simpa [alloc.vec.Vec.from, alloc.vec.Vec.val] using this
+  · simp at h1
+
 end Layered.Check

@@ -99,6 +99,7 @@ import Layered.Check.ShapeRead
 import Layered.Check.RecursorRowBind
 import Layered.Check.RecursorSpec
 import Layered.Check.Recursors
+import ModuleTheory.ReplayDelta
 import Layered.Check.Replays
 import Layered.Check.ReserveNames
 import Layered.Check.RewindWorld
@@ -127,6 +128,10 @@ import Layered.Nbe.LitInfer
 import Layered.Terms.Import
 import ReleaseAudit.Claims
 import ReleaseAudit.Coverage
+import Layered.Check.LoadedHolder
+import Layered.Check.DeclsFrame
+import Layered.Check.BaseTransport
+import Layered.Check.ThawHolder
 import Layered.Check.LitOcc
 import Layered.Check.StageKnown
 import Layered.Check.ValidateShape
@@ -183,6 +188,38 @@ import Layered.Session.ValidateMap
 import Layered.Check.M4Framing
 import Layered.Check.M4Views
 
+import Layered.Check.ModuleBinds
+import Layered.Check.ModuleClosure
+import Layered.Check.ModuleCodec
+import Layered.Check.ModuleDeclarationReads
+import Layered.Check.ModuleDirectory
+import Layered.Check.ModuleDirectoryWrites
+import Layered.Check.ModuleEncoder
+import Layered.Check.ModuleFootprint
+import Layered.Check.ModuleInstallRows
+import Layered.Check.ModuleLevelWrites
+import Layered.Check.ModuleLiteralGuard
+import Layered.Check.ModuleManifest
+import Layered.Check.ModuleNameWrites
+import Layered.Check.ModuleNatural
+import Layered.Check.ModuleOpen
+import Layered.Check.ModulePacked
+import Layered.Check.ModulePayloadReads
+import Layered.Check.ModulePayloadWrites
+import Layered.Check.ModulePublicationCursor
+import Layered.Check.ModuleQuotients
+import Layered.Check.ModuleReader
+import Layered.Check.ModuleRegistration
+import Layered.Check.ModuleRuleFuel
+import Layered.Check.ModuleRulePayloads
+import Layered.Check.ModuleScope
+import Layered.Check.ModuleTableDecode
+import Layered.Check.ModuleTableRows
+import Layered.Check.ModuleTermFields
+import Layered.Check.ModuleTermReads
+import Layered.Check.ModuleTermWrites
+import Layered.Check.ModuleUtf8
+import Layered.Check.ModuleWriterAssembly
 /-!
 # Layered Verification Root Target
 
