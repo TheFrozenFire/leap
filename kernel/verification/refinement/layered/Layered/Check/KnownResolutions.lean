@@ -206,4 +206,23 @@ theorem input_context_fields {inp out : parse.Input} {ctx : synthetic.Context}
 #print axioms knownResolutions_of_captured_key
 #print axioms knownResolutions_of_live_known
 
+theorem KnownResolutions.knownOK {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
+    (h : KnownResolutions ev ctx kn) : KnownOK ev ctx kn := by
+  intro o s mem
+  simp only [knownSlots, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at mem
+  rcases mem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact h 0 _ _ rfl rfl
+  · exact h 1 _ _ rfl rfl
+  · exact h 2 _ _ rfl rfl
+  · exact h 3 _ _ rfl rfl
+  · exact h 4 _ _ rfl rfl
+  · exact h 5 _ _ rfl rfl
+  · exact h 6 _ _ rfl rfl
+  · exact h 7 _ _ rfl rfl
+  · exact h 8 _ _ rfl rfl
+  · exact h 9 _ _ rfl rfl
+  · exact h 10 _ _ rfl rfl
+  · exact h 11 _ _ rfl rfl
+
 end Layered.Check
