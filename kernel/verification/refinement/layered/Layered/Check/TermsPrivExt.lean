@@ -134,15 +134,15 @@ theorem terms_succ_priv_ext {t₀ t₁ t₂ : term.Terms} {a r : U32}
   unfold term.Terms.succ term.Universes.succ at h
   exact terms_level_priv_ext hExt h
 
-private structure ArenaGrowth {α : Type} (a b : verified_arena.Arena α) : Prop where
+structure ArenaGrowth {α : Type} (a b : verified_arena.Arena α) : Prop where
   base : b.base = a.base
   privacy : b.private = a.private
   tail : a.tail.val <+: b.tail.val
 
-private theorem ArenaGrowth.refl {α : Type} (a : verified_arena.Arena α) : ArenaGrowth a a :=
+theorem ArenaGrowth.refl {α : Type} (a : verified_arena.Arena α) : ArenaGrowth a a :=
   ⟨rfl, rfl, ⟨[], List.append_nil _⟩⟩
 
-private theorem ArenaGrowth.trans {α : Type} {a b c : verified_arena.Arena α}
+theorem ArenaGrowth.trans {α : Type} {a b c : verified_arena.Arena α}
     (h : ArenaGrowth a b) (k : ArenaGrowth b c) : ArenaGrowth a c :=
   ⟨k.base.trans h.base, k.privacy.trans h.privacy, h.tail.trans k.tail⟩
 
@@ -153,7 +153,7 @@ private theorem arena_push_growth {α : Type} {a b : verified_arena.Arena α} {x
   cases Result.ok_injective h
   exact ⟨rfl, rfl, [x], (Leap.Refinement.Models.vec_push_val pushed).symm⟩
 
-private theorem ArenaGrowth.cells {α : Type} {a b : verified_arena.Arena α}
+theorem ArenaGrowth.cells {α : Type} {a b : verified_arena.Arena α}
     (h : ArenaGrowth a b) (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b) : ArenaExtends a b := by
   intro i x cell
   obtain ⟨suffix, hs⟩ := h.tail
@@ -162,7 +162,7 @@ private theorem ArenaGrowth.cells {α : Type} {a b : verified_arena.Arena α}
   rw [arenaCell_eq_append wb, h.base, ← hs, ← List.append_assoc, List.getElem?_append_left bound]
   exact cell
 
-private abbrev StorageGrowth (s t : scope_backend.Storage) : Prop :=
+abbrev StorageGrowth (s t : scope_backend.Storage) : Prop :=
   ArenaGrowth s.nodes t.nodes ∧ ArenaGrowth s.«meta» t.«meta»
 
 private theorem storage_free_variable_growth {s s' : scope_backend.Storage} {var : U32}
@@ -468,7 +468,7 @@ theorem terms_abstract_range_priv_ext {t₀ t₁ t₂ : term.Terms} {e lo hi r :
     hxN, by rw [hu2]; exact ArenaExtends.refl _⟩,
     rawTermDenotes_lt hok2.terms.nodesWF (hraw raw hraw0)⟩
 
-private theorem storage_intern_growth {s s' : scope_backend.Storage} {sh : scope_store.Shape}
+theorem storage_intern_growth {s s' : scope_backend.Storage} {sh : scope_store.Shape}
     {o : Option U32}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = Result.ok (o, s')) :
     StorageGrowth s s' := by
