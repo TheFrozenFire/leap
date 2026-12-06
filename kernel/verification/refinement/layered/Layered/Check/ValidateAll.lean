@@ -152,9 +152,11 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
       inductive.validate_all_loop0 it inp = ok res → res.1 = .Ok () →
       EnvRows inp.env rows → InMemoryArenaWF inp.env.names →
       res.2.env = inp.env ∧ res.2.checks = inp.checks ∧ ValidateChain inp.t res.2.t ∧
-      ∀ n ∈ it.remaining, ∃ d, rows n = some d ∧
+      (∀ n ∈ it.remaining, ∃ d, rows n = some d ∧
         ∀ text, arenaCell inp.env.names n.val = some text → text ∈ reservedTexts →
-          d.unsafe_ = false ∧ d.«partial» = false := by
+          d.unsafe_ = false ∧ d.«partial» = false) ∧
+      ∀ n ∈ it.remaining, ∃ d, rows n = some d ∧
+        ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t inp.env ctx d = ok (.Ok (), t') := by
   partial_induct inductive.validate_all_loop0
   intro loop ih it inp res h hok hrows hnw
   obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
@@ -163,7 +165,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
   · rename_i hrem
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
     cases Result.ok_injective h
-    exact ⟨rfl, rfl, .refl _, by simp [hrem]⟩
+    exact ⟨rfl, rfl, .refl _, by simp [hrem], by simp [hrem]⟩
   rename_i x xs hrem
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
   simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, lift, bind_ok] at h
@@ -237,8 +239,15 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
         · cases Result.ok_injective hsk
       · cases Result.ok_injective hsk; rfl
     subst hiter
-    obtain ⟨hres, hresc, hrest_t, hrest⟩ := ih _ _ _ h hok (by simpa [he3] using hrows) (by simpa [he3] using hnw)
-    refine ⟨hres.trans he3, hresc.trans hc3, by rw [← ht3]; exact .step hval hrest_t, fun n hn => ?_⟩
+    obtain ⟨hres, hresc, hrest_t, hrest, hrestV⟩ :=
+      ih _ _ _ h hok (by simpa [he3] using hrows) (by simpa [he3] using hnw)
+    refine ⟨hres.trans he3, hresc.trans hc3, by rw [← ht3]; exact .step hval hrest_t, fun n hn => ?_, fun n hn => ?_⟩
+    rotate_left
+    · simp only [hrem, List.mem_cons] at hn
+      rcases hn with rfl | hn
+      · exact ⟨val, hrx, _, _, _, by rw [← he3]; exact hval⟩
+      · obtain ⟨d, hd, t, t', c', hv⟩ := hrestV n hn
+        exact ⟨d, hd, t, t', c', by simpa [he3] using hv⟩
     simp only [hrem, List.mem_cons] at hn
     rcases hn with rfl | hn
     · refine ⟨val, hrx, fun text hc ht => ?_⟩
@@ -259,14 +268,17 @@ theorem validate_all_safe {inp inp' : parse.Input} {rows : U32 → Option env.De
     (h : inductive.validate_all inp used = ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hnw : InMemoryArenaWF inp.env.names) :
     inp'.env = inp.env ∧ inp'.checks = inp.checks ∧ ValidateChain inp.t inp'.t ∧
-      ∀ n ∈ used.map.contents.entries.map Prod.fst, ∃ d, rows n = some d ∧
+      (∀ n ∈ used.map.contents.entries.map Prod.fst, ∃ d, rows n = some d ∧
       ∀ text, arenaCell inp.env.names n.val = some text → text ∈ reservedTexts →
-        d.unsafe_ = false ∧ d.«partial» = false := by
+        d.unsafe_ = false ∧ d.«partial» = false) ∧
+      ∀ n ∈ used.map.contents.entries.map Prod.fst, ∃ d, rows n = some d ∧
+        ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t inp.env ctx d = ok (.Ok (), t') := by
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
-  obtain ⟨he, hc, ht, hs⟩ := validate_all_loop_safe _ _ _ h rfl hrows hnw
-  exact ⟨he, hc, ht, fun n hn => hs n ((KernelModel.setOrder_perm used).mem_iff.mpr hn)⟩
+  obtain ⟨he, hc, ht, hs, hv⟩ := validate_all_loop_safe _ _ _ h rfl hrows hnw
+  exact ⟨he, hc, ht, fun n hn => hs n ((KernelModel.setOrder_perm used).mem_iff.mpr hn),
+    fun n hn => hv n ((KernelModel.setOrder_perm used).mem_iff.mpr hn)⟩
 #print axioms check_dependencies_frame
 #print axioms validate_all_safe
 

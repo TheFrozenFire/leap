@@ -43,13 +43,14 @@ theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Inpu
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
         ∀ n, SetMem used n →
           ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
-            = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
-              d.unsafe_ = false ∧ d.«partial» = false := by
+            = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
+              d.unsafe_ = false ∧ d.«partial» = false) ∧
+              ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = ok (.Ok (), t') := by
   intro R hokR hlwR hinstR hER hres' hfsR
   obtain ⟨hinp5, hn5, hm5, hk5, hi5, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
     (fun i hi => hfsR i (by rw [vec_deref_val] at hi; exact hi))
   rw [vec_deref_val, vec_deref_val] at hds
-  obtain ⟨hev6, hck6, hch6, hsafe6⟩ := validate_all_safe hval hE5.table hE5.namesWF
+  obtain ⟨hev6, hck6, hch6, hsafe6, hvalid6⟩ := validate_all_safe hval hE5.table hE5.namesWF
   have ht5 : input5.t = inX.t := by rw [hinp5]
   have hc5 : input5.checks = inX.checks := by rw [hinp5]
   obtain ⟨hok6, hlw6, hinst6, hxN6, hxL6⟩ :=
@@ -62,7 +63,9 @@ theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Inpu
     by rw [hev6, hi5], fun hnt => hnt.congr (by rw [hev6, hn5]) (by rw [hev6, hm5]) (by rw [hev6, hk5])
       (by rw [hev6, hi5]), hok6, hlw6, hinst6, hxN6, hxL6, hE6, fun n hmem => ?_⟩
   obtain ⟨d, hd, hs⟩ := hsafe6 n hmem
-  exact ⟨d, hd, fun text hc ht => hs text (by rw [← hev6]; exact hc) ht⟩
+  obtain ⟨d', hd', t, t', c, hv⟩ := hvalid6 n hmem
+  obtain rfl := Option.some.inj (hd.symm.trans hd')
+  exact ⟨d, hd, fun text hc ht => hs text (by rw [← hev6]; exact hc) ht, t, t', c, by rw [hev6]; exact hv⟩
 
 #print axioms block_tail_ok
 
@@ -463,8 +466,9 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
           ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) →
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
-              = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
-                d.unsafe_ = false ∧ d.«partial» = false) := by
+              = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
+                d.unsafe_ = false ∧ d.«partial» = false) ∧
+                ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = ok (.Ok (), t')) := by
   obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, heC, hvC, holder, clean, hrr, hrs, hrb, hrv, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, -, hnd, htk,
     hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, -, hnt3, hrecR, hused, hG, -, hd3, input1, _, _, _, hlit, hrrn⟩ :=
     check_block_front hRA vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks base hntI hnp h
@@ -567,8 +571,9 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
           ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) →
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
-              = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
-                d.unsafe_ = false ∧ d.«partial» = false) := by
+              = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
+                d.unsafe_ = false ∧ d.«partial» = false) ∧
+                ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = ok (.Ok (), t')) := by
   obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, -, -, holder, clean, hrr, hrs, hrb, hrv, -, input3, recnames,
     input4, generated, recursive, reflexive, nested, result, index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp',
     hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, hfr1, hrrn⟩, hnt3, hrecR, hd3, -, htail⟩ :=

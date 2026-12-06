@@ -2020,8 +2020,9 @@ theorem inductive_add_typed_generate_inner
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
           ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
-              = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
-                d.unsafe_ = false ∧ d.«partial» = false) := by
+              = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
+                d.unsafe_ = false ∧ d.«partial» = false) ∧
+              ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = Result.ok (.Ok (), t')) := by
   sorry
 
 private theorem cast_ctx_teleWF {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ n₁ n₂ m₁ m₂ : Nat}
@@ -4187,8 +4188,10 @@ theorem inductive_add_typed_metalean_sound
                     EnvOK out.t out.env synthetic.Context.LIVE rowsFinal ∧
                     (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
                       ∃ d, rowsFinal n = some d ∧
-                        ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
+                        (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                           d.unsafe_ = false ∧ d.«partial» = false) ∧
+                        ∃ (t t' : term.Terms) (ctx : synthetic.Context),
+                          builtins.validate t out.env ctx d = Result.ok (.Ok (), t')) ∧
                     nbe.Known.new out.env synthetic.Context.LIVE = Result.ok knOut ∧
                     ∀ {g₁ g_ck1 : GenContextC} {K₁ : U32 → Prop}
                       (hnd0 : i0.d.params.val.Nodup),
