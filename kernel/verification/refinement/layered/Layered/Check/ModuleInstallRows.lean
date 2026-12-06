@@ -59,9 +59,7 @@ private theorem installedByKey_reverse {declarations : List env.Decl} (prior : U
 private theorem register_artifact_keeps_env {before after : parse.Input} {key display : U32}
     (call : parse.views.Input.register_artifact_declaration before key display = ok after) :
     after.env = before.env := by
-  unfold parse.views.Input.register_artifact_declaration at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  exact (congrArg parse.Input.env (Result.ok_injective call)).symm
+  rw [register_artifact_keeps_input call]
 
 private abbrev InsertReturn :=
   (parse.Input × parse.artifact.wire.Reader) ⊕
@@ -172,23 +170,23 @@ private theorem mutual_insert_rows {names : alloc.vec.Vec U32} {scope : alloc.ve
     ∀ iter input output prior,
       parse.Input.mutual_definitions_loop0_loop0 iter input names scope = ok (.inl output) →
       EnvRows input.env prior →
-      EnvRows output.env (installedByKey (iter.val.map Prod.fst).reverse prior) ∧ output.views = input.views := by
+      EnvRows output.env (installedByKey (iter.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t := by
   partial_induct parse.Input.mutual_definitions_loop0_loop0
   intro loop ih iter input output prior call rows
   obtain ⟨⟨item, rest⟩, nextAt, call⟩ := bind_eq_ok call
   rcases intoIter_next nextAt with ⟨rfl, empty⟩ | ⟨⟨row, _⟩, rfl, order⟩
   · cases Result.ok_injective call
     rw [empty]
-    exact ⟨rows, rfl⟩
+    exact ⟨rows, rfl, rfl⟩
   · obtain ⟨⟨status, environment⟩, inserted, call⟩ := bind_eq_ok call
     cases status with
     | Err _ => cases Result.ok_injective call
     | Ok _ =>
       simp only [lift, bind_ok] at call
       obtain ⟨_, next, _⟩ := env_insert_rows rows inserted
-      obtain ⟨final, kept⟩ := ih rest _ output _ call next
+      obtain ⟨final, kept, terms⟩ := ih rest _ output _ call next
       rw [order, List.map_cons, List.reverse_cons, installedByKey_append, installedByKey_singleton]
-      exact ⟨final, kept⟩
+      exact ⟨final, kept, terms⟩
 
 private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
     {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
@@ -196,10 +194,11 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
       parse.Input.mutual_definitions_loop0 input decls names scope iter = ok result →
       (result = .inr output ∨ result = .inl (.Ok (), output)) →
       EnvRows input.env prior →
-      EnvRows output.env (installedByKey (decls.val.map Prod.fst).reverse prior) ∧ output.views = input.views := by
+      (∀ pair ∈ sliceRest iter, ∃ hints, pair.1.kind = .Definition pair.2 hints) →
+      EnvRows output.env (installedByKey (decls.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t := by
   partial_induct parse.Input.mutual_definitions_loop0
-  intro loop ih input iter output prior result call success rows
-  obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
+  intro loop ih input iter output prior result call success rows definitions
+  obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
   try simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨step, checked, call⟩ := bind_eq_ok call
   cases item with
@@ -227,6 +226,13 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
         simpa only [contents] using mutual_insert_rows iter input _ prior write rows
       · cases impossible
   | some member =>
+    obtain ⟨head, remainder⟩ := slice_next_rest popped
+    have bound : member ∈ sliceRest iter := List.mem_of_head? head.symm
+    obtain ⟨hints, defKind⟩ := definitions member bound
+    have restDefs : ∀ pair ∈ sliceRest rest, ∃ hints, pair.1.kind = .Definition pair.2 hints := by
+      intro pair present
+      rw [remainder] at present
+      exact definitions pair (List.mem_of_mem_tail present)
     obtain ⟨row, term⟩ := member
     cases step with
     | inl rejected =>
@@ -247,31 +253,49 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
         all_goals cases Result.ok_injective checked
       | inl state =>
         obtain ⟨next, nextDecls, nextNames, nextScope, nextIter⟩ := state
-        have same : next.env = input.env ∧ next.views = input.views ∧
-            nextDecls = decls ∧ nextNames = names ∧ nextScope = scope := by
+        have same : next.env = input.env ∧ next.views = input.views ∧ next.t = input.t ∧
+            nextDecls = decls ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
           unwind checked using [check_uninterpreted_expr_sp, SPCapture.of_capture]
           all_goals try (cases Result.ok_injective checked)
           have frame : SPCapture _ input := SPCapture.trans (by assumption)
             (SPCapture.of_sp (SPOnly.trans (by assumption) (by assumption)))
           obtain ⟨_, _, _, _, _, nextAt⟩ := frame
-          refine ⟨?_, ?_, rfl, rfl, rfl⟩
+          refine ⟨?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
           · simpa only [] using congrArg parse.Input.env nextAt
           · simpa only [] using congrArg parse.Input.views nextAt
-        obtain ⟨sameEnv, sameViews, declsEq, namesEq, scopeEq⟩ := same
+          · have termFrame := congrArg parse.Input.t nextAt
+            simp only [] at termFrame
+            simp only []
+            rw [← termFrame]
+            exact builtins_validate_definition_eq defKind (by assumption)
+        obtain ⟨sameEnv, sameViews, sameTerms, declsEq, namesEq, scopeEq, iterEq⟩ := same
         have nextRows : EnvRows next.env prior := sameEnv.symm ▸ rows
-        simp only [declsEq, namesEq, scopeEq] at call
-        obtain ⟨outRows, views⟩ := ih _ _ _ _ _ call success nextRows
-        exact ⟨outRows, views.trans sameViews⟩
+        simp only [declsEq, namesEq, scopeEq, iterEq] at call
+        obtain ⟨outRows, views, terms⟩ := ih _ _ _ _ _ call success nextRows restDefs
+        exact ⟨outRows, views.trans sameViews, terms.trans sameTerms⟩
 
 private theorem mutual_definitions_rows {input output : parse.Input} {defs : alloc.vec.Vec (env.Decl × U32)}
     {prior : U32 → Option env.Decl} (before : EnvRows input.env prior)
+    (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
     (call : parse.Input.mutual_definitions input defs = ok (.Ok (), output)) :
-    EnvRows output.env (installedByKey (defs.val.map Prod.fst).reverse prior) ∧ output.views = input.views := by
+    EnvRows output.env (installedByKey (defs.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t := by
+  have atEntry : ∀ it, SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+      alloc.alloc.Global defs = ok it →
+      ∀ pair ∈ sliceRest it, ∃ hints, pair.1.kind = .Definition pair.2 hints := by
+    intro it iterAt pair found
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at iterAt
+    have initial : sliceRest it = defs.val := by
+      unfold core.slice.Slice.iter at iterAt
+      cases Result.ok_injective iterAt
+      simp [sliceRest, alloc.vec.Vec.val]
+    exact definitions pair (initial ▸ found)
   unfold parse.Input.mutual_definitions at call
   unwind call
   all_goals first
-    | (cases Result.ok_injective call; exact mutual_check_rows _ _ _ _ _ (by assumption) (.inr rfl) before)
-    | (cases Result.ok_injective call; exact mutual_check_rows _ _ _ _ _ (by assumption) (.inl rfl) before)
+    | (cases Result.ok_injective call; exact mutual_check_rows _ _ _ _ _ (by assumption) (.inr rfl) before
+         (atEntry _ (by assumption)))
+    | (cases Result.ok_injective call; exact mutual_check_rows _ _ _ _ _ (by assumption) (.inl rfl) before
+         (atEntry _ (by assumption)))
     | cases Result.ok_injective call
 
 /-- At the recheck branch's actual mask, the installed declaration map uses the same
@@ -284,10 +308,11 @@ theorem rechecked_registration_rows {input checked output : parse.Input}
     (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
     (published : output.env = checked.env) :
     EnvRows output.env (installedByKey declarations.val.reverse prior) ∧
-    checked.views = input.views := by
-  obtain ⟨rows, views⟩ := mutual_definitions_rows before check
-  rw [← (rechecked_definitions operands).1, published]
-  exact ⟨rows, views⟩
+    checked.views = input.views ∧ checked.t = input.t := by
+  obtain ⟨keys, definitions⟩ := rechecked_definitions operands
+  obtain ⟨rows, views, terms⟩ := mutual_definitions_rows before definitions check
+  rw [← keys, published]
+  exact ⟨rows, views, terms⟩
 
 /-- Insertion and masked rechecking agree on the decoded rows and preserve
 the saved partial definitions through registration. -/
@@ -301,14 +326,33 @@ theorem BlockPublication.rows_frame {input output : parse.Input}
     moduleViewFields output.views = moduleViewFields input.views ∧
       OwnerRegistrations (declarations.val.map env.Decl.name) input.views output.views := by
   cases publication with
-  | @inserted directory checked count reversed order kept saved owners call =>
+  | @inserted directory checked count reversed order kept saved _ _ owners call =>
     obtain ⟨rows, _, mask⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
     rw [order, installedByKey_reverse prior distinct] at rows
     exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners⟩
-  | rechecked _ _ operands check post saved owners =>
-    obtain ⟨rows, kept⟩ := rechecked_registration_rows before operands check post
+  | rechecked _ _ operands check post saved owners _ =>
+    obtain ⟨rows, kept, _⟩ := rechecked_registration_rows before operands check post
     rw [installedByKey_reverse prior distinct] at rows
     exact ⟨rows, saved.trans (congrArg moduleViewFields kept), kept ▸ owners⟩
+
+/-- The stored terms through a payload block are unchanged unless the actual
+first declaration is checked as a quotient primitive. -/
+theorem BlockPublication.preserves_terms {input output : parse.Input}
+    {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
+    {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
+    (publication : BlockPublication input output group declarations reader tail start)
+    (before : EnvRows input.env prior) {P : term.Terms → Prop} (entry : P input.t)
+    (quotient : ∀ row display checked, declarations.val[0]? = some row →
+      Kernel.quotient.check_replayed input row display = ok (.Ok (), checked) → P checked.t) : P output.t := by
+  cases publication with
+  | inserted _ _ _ checking terms _ _ =>
+    rw [terms]
+    rcases checking with rfl | ⟨row, display, selected, call⟩
+    · exact entry
+    · exact quotient row display _ selected call
+  | rechecked _ _ operands check post _ _ terms =>
+    obtain ⟨_, _, checkedTerms⟩ := rechecked_registration_rows before operands check post
+    rwa [terms, checkedTerms]
 
 /-- The payload reader publishes blocks in directory order, retaining the
 same mask across the complete sequence. -/

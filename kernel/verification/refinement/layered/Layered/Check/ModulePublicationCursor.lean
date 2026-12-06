@@ -8,6 +8,7 @@ import Layered.Check.IntoDecl
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Refinement.Models (vec_index_val)
 
 namespace Layered.Check.ModuleCodec
 
@@ -141,30 +142,37 @@ private theorem replayed_quotient_publication_frame {input after : parse.Input} 
                 all_goals rw [checkedFrame]
                 all_goals exact ⟨kept, rfl⟩
 
+theorem register_artifact_keeps_input {before after : parse.Input} {key display : U32}
+    (call : parse.views.Input.register_artifact_declaration before key display = ok after) :
+    after = { before with views := after.views } := by
+  unfold parse.views.Input.register_artifact_declaration at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  rfl
+
 private theorem partial_registration_outputs {block : BlockReader} {number : U32}
     {reader : Reader} {group partialGroup : Group} {size start index : Usize} :
     ∀ iter input result tail,
       block.read_block_loop0_loop0 iter number input reader group size start index partialGroup =
         ok (result, tail) → tail = reader ∧ result.env = input.env ∧
         moduleViewFields result.views = moduleViewFields input.views ∧
-        OwnerRegistrations iter.iter.val input.views result.views := by
+        OwnerRegistrations iter.iter.val input.views result.views ∧ result.t = input.t := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop0
   intro loop ih iter input result tail call
   dsimp only at call
   obtain ⟨⟨entry, remaining⟩, step, call⟩ := bind_eq_ok call
   rcases Layered.Check.enumIntoIter_next step with ⟨rfl, empty⟩ | ⟨_, key, rfl, order⟩
   · cases Result.ok_injective call
-    exact ⟨rfl, rfl, rfl, empty.symm ▸ .nil⟩
+    exact ⟨rfl, rfl, rfl, empty.symm ▸ .nil, rfl⟩
   · open_publication call
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨next, registered, call⟩ := bind_eq_ok call
-    obtain ⟨sameReader, envEq, maskEq, trace⟩ := ih _ _ _ _ call
+    obtain ⟨sameReader, envEq, maskEq, trace, terms⟩ := ih _ _ _ _ call
     have registrations := OwnerRegistrations.artifact_cons registered trace
     have maskKept := register_artifact_keeps_view_fields registered
-    unfold parse.views.Input.register_artifact_declaration at registered
-    obtain ⟨_, _, registered⟩ := bind_eq_ok registered
-    exact ⟨sameReader, envEq.trans (congrArg parse.Input.env (Result.ok_injective registered)).symm,
-      maskEq.trans maskKept, order.symm ▸ registrations⟩
+    have returned := register_artifact_keeps_input registered
+    exact ⟨sameReader, envEq.trans (by rw [returned]), maskEq.trans maskKept, order.symm ▸ registrations,
+      terms.trans (by rw [returned])⟩
 
 private abbrev InsertReturn :=
   (parse.Input × Reader) ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × Reader)
@@ -179,7 +187,7 @@ private theorem insert_registration_outputs {directory : Directory} {reader : Re
         ok result → insertCursor result = reader ∧
         (∀ out tail, result ≠ .inr (.Ok (), out, tail)) ∧
         (∀ out tail, result = .inl (out, tail) →
-          OwnerRegistrations (declarations.val.reverse.map env.Decl.name) input.views out.views) := by
+          OwnerRegistrations (declarations.val.reverse.map env.Decl.name) input.views out.views ∧ out.t = input.t) := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
   intro loop ih declarations input index result call
   dsimp only at call
@@ -190,7 +198,7 @@ private theorem insert_registration_outputs {directory : Directory} {reader : Re
     cases Result.ok_injective call
     have empty := List.getLast?_eq_none_iff.mp last.symm
     simp only [empty, List.reverse_nil, List.map_nil]
-    exact ⟨rfl, by simp, fun out tail h => by cases h; exact .nil⟩
+    exact ⟨rfl, by simp, fun out tail h => by cases h; exact ⟨.nil, rfl⟩⟩
   | some row =>
     obtain ⟨rows, contents⟩ := List.getLast?_eq_some_iff.mp last.symm
     have restOrder : rest.val = rows := by simp [remaining, contents]
@@ -206,10 +214,11 @@ private theorem insert_registration_outputs {directory : Directory} {reader : Re
       obtain ⟨_, registered, call⟩ := bind_eq_ok call
       obtain ⟨cursor, rejected, trace⟩ := ih _ _ _ _ call
       refine ⟨cursor, rejected, fun out tail accepted => ?_⟩
-      have registrations := trace out tail accepted
+      obtain ⟨registrations, terms⟩ := trace out tail accepted
       rw [contents, List.reverse_append, List.reverse_singleton, List.singleton_append, List.map_cons]
       rw [restOrder] at registrations
-      exact OwnerRegistrations.artifact_cons (before := { input with env := environment }) registered registrations
+      exact ⟨OwnerRegistrations.artifact_cons (before := { input with env := environment }) registered registrations,
+        terms.trans (by rw [register_artifact_keeps_input registered])⟩
 
 private abbrev PartialNameMap :=
   core.iter.adapters.map.Map (core.slice.iter.Iter env.Decl)
@@ -324,13 +333,17 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
       (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
       (post : output.env = checked.env)
       (saved : moduleViewFields output.views = moduleViewFields checked.views)
-      (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views) :
+      (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views)
+      (terms : output.t = checked.t) :
       BlockPublication input output group declarations reader tail start
   | inserted {directory : Directory} {checked : parse.Input} {count : Usize}
       {reversed : alloc.vec.Vec env.Decl}
       (order : reversed.val = declarations.val.reverse)
       (kept : Layered.Check.DeclsKept input.env checked.env)
       (saved : checked.views = input.views)
+      (checking : checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
+        quotient.check_replayed input row display = ok (.Ok (), checked))
+      (terms : output.t = checked.t)
       (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views)
       (publish : parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory reversed
         { checked with count } reader start 0#usize = ok (.inl (output, tail))) :
@@ -381,7 +394,7 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
           obtain ⟨enumerated, enumeratedAt, partialAt⟩ := bind_eq_ok partialAt
           obtain ⟨⟨_, _⟩, lease, partialAt⟩ := bind_eq_ok partialAt
           cases Result.ok_injective partialAt
-          obtain ⟨sameReader, envEq, maskEq, owners⟩ := partial_registration_outputs _ _ _ _ lease
+          obtain ⟨sameReader, envEq, maskEq, owners, terms⟩ := partial_registration_outputs _ _ _ _ lease
           have iterKeys : enumerated.iter.val = declarations.val.map env.Decl.name := by
             cases Result.ok_injective enumeratedAt
             cases Result.ok_injective beganNames
@@ -392,7 +405,7 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
             cases group <;>
               simp [parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq,
                 parse.artifact.decls.Group.read_discriminant] at groupAt ⊢
-          exact ⟨sameReader, .rechecked selectedGroup (enabled ▸ mask) operands checked envEq maskEq owners⟩
+          exact ⟨sameReader, .rechecked selectedGroup (enabled ▸ mask) operands checked envEq maskEq owners terms⟩
       · cases Result.ok_injective partialAt
     · cases Result.ok_injective partialAt
   | inl proceed =>
@@ -438,9 +451,12 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
         | inl pair =>
           rcases pair with ⟨directory, checked⟩
           have checkedFrame : Layered.Check.DeclsKept input.env checked.env ∧
-              checked.views = input.views := by
+              checked.views = input.views ∧
+              (checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
+                quotient.check_replayed input row display = ok (.Ok (), checked)) := by
             split at quotientAt
-            · iterate 2 obtain ⟨_, _, quotientAt⟩ := bind_eq_ok quotientAt
+            · obtain ⟨row, first, quotientAt⟩ := bind_eq_ok quotientAt
+              obtain ⟨_, _, quotientAt⟩ := bind_eq_ok quotientAt
               obtain ⟨selected, selectedAt, quotientAt⟩ := bind_eq_ok quotientAt
               have chosen : selected = .inl (directory, checked) := by
                 cases selected <;> exact Result.ok_injective quotientAt
@@ -453,11 +469,15 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
                 | Ok accepted =>
                   cases accepted
                   obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective selectedAt))
-                  exact replayed_quotient_publication_frame replayed
+                  obtain ⟨kept, views⟩ := replayed_quotient_publication_frame replayed
+                  obtain ⟨bound, atRow⟩ := vec_index_val first
+                  have selected : declarations.val[0]? = some row :=
+                    List.getElem?_eq_some_iff.mpr ⟨bound, atRow.symm⟩
+                  exact ⟨kept, views, .inr ⟨row, _, selected, replayed⟩⟩
               · obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective selectedAt))
-                exact ⟨Layered.Check.DeclsKept.refl _, rfl⟩
+                exact ⟨Layered.Check.DeclsKept.refl _, rfl, .inl rfl⟩
             · obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective quotientAt))
-              exact ⟨Layered.Check.DeclsKept.refl _, rfl⟩
+              exact ⟨Layered.Check.DeclsKept.refl _, rfl, .inl rfl⟩
           open_publication call
           obtain ⟨_, _, call⟩ := bind_eq_ok call
           obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -480,9 +500,9 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
                     declarations.val.reverse := by
                 simp [alloc.vec.Vec.deref_mut, alloc.vec.Vec.val, core.slice.Slice.reverse,
                   Slice.from_val]
-              have owners := registrations returned endReader rfl
+              obtain ⟨owners, terms⟩ := registrations returned endReader rfl
               rw [reversed, List.reverse_reverse] at owners
-              exact ⟨frame, .inserted reversed checkedFrame.1 checkedFrame.2 owners registered⟩
+              exact ⟨frame, .inserted reversed checkedFrame.1 checkedFrame.2.1 checkedFrame.2.2 terms owners registered⟩
             | inr record =>
               exact (rejects output tail (congrArg Sum.inr (Result.ok_injective call))).elim
 
