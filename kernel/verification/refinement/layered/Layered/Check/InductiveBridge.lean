@@ -5826,7 +5826,7 @@ theorem exprDenotes_levelsOK {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     | @proj _ _ _ _ rs hc' hrs => rw [hc] at hc'; cases hc'; exact ihs (r := rs) hrs
     | _ => simp_all
 
-private theorem forall₂_snoc {α β : Type _} {R : α → β → Prop} {l1 : List α} {l2 : List β}
+private theorem forall₂_snoc_split {α β : Type _} {R : α → β → Prop} {l1 : List α} {l2 : List β}
     {a : α} {b : β} (h : List.Forall₂ R l1 l2) (hab : R a b) :
     List.Forall₂ R (l1 ++ [a]) (l2 ++ [b]) := by
   induction h with
@@ -5881,9 +5881,9 @@ theorem exprDenotes_spine_decomp {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
         obtain ⟨eH, h', argHs, args', heq, hrH, hdH, hpH, hfr, hfd, hfp⟩ :=
           exprDenotes_spine_decomp f hrf hdf hpf
         refine ⟨eH, h', argHs ++ [_], args' ++ [_], ?_, hrH, hdH, hpH,
-          forall₂_snoc hfr hra,
-          forall₂_snoc hfd hda,
-          forall₂_snoc hfp hpa⟩
+          forall₂_snoc_split hfr hra,
+          forall₂_snoc_split hfd hda,
+          forall₂_snoc_split hfp hpa⟩
         rw [List.foldl_append, ← heq]; rfl
       | _ => simp_all
     | _ => simp_all
