@@ -292,7 +292,7 @@ theorem declare_jobsReady {inp out : parse.Input} {d : declaration.Declaration} 
     | MutualDefinitions defs safety => exact absurd rfl (hnotMut defs safety)
 
 
-/-- `Input::declare` of an inductive block at an idle session input (`declaration.rs:202-247`) keeps the queued jobs
+/-- `Input::declare` of an inductive block at an idle session input (`declaration.rs:223-245`) keeps the queued jobs
 ready once `inductive::add_typed`'s output extends the input's nodes: an identical redeclaration keeps the input, and
 otherwise `add_typed` and `finish_package` keep the queue, with `finish_package` keeping the terms. Only a successful
 `add_typed` is covered: an error poisons the input and these facts are not carried past it. -/
