@@ -294,7 +294,8 @@ theorem declare_jobsReady {inp out : parse.Input} {d : declaration.Declaration} 
 
 /-- `Input::declare` of an inductive block at an idle session input (`declaration.rs:202-247`) keeps the queued jobs
 ready once `inductive::add_typed`'s output extends the input's nodes: an identical redeclaration keeps the input, and
-otherwise `add_typed` and `finish_package` keep the queue, with `finish_package` keeping the terms. -/
+otherwise `add_typed` and `finish_package` keep the queue, with `finish_package` keeping the terms. Only a successful
+`add_typed` is covered: an error poisons the input and these facts are not carried past it. -/
 theorem declare_inductive_jobsReady {inp out : parse.Input} {blk : declaration.InductiveBlock}
     (hidle : inp.views.current = none)
     (hx : ∀ inp1, inductive.add_typed inp blk = Result.ok (.Ok (), inp1) →
