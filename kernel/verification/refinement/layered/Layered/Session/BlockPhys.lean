@@ -412,7 +412,7 @@ theorem ReturnFrame.of_typed {inp temp mid : parse.Input} {frames : List SavedFr
     hb.transaction.trans o6, hb.jobs.trans o1, hb.pending.trans o2, hb.pendingBatch.trans o3, hb.stores.trans o4,
     hb.base.trans tf.base, by rw [hb.generations]; exact tf.progress.1,
     (tf.cached hcached).congr hb.env hb.context hb.generations hb.contextReset hb.contextSource hb.views,
-    by rw [hb.context]; exact tf.progress.2, hb.deferSubmit.trans o12⟩
+    by rw [hb.context]; exact tf.progress.2, hb.deferSubmit.trans o12.1⟩
 
 /-- Every-outcome frame of `declare` on a fresh inductive block, from the frame of each `add_typed` run. -/
 theorem declare_inductive_frame {inp inp' : parse.Input} {blk : declaration.InductiveBlock}

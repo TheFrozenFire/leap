@@ -139,7 +139,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
         · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hdd; exact .inl (.inl ⟨x, hx, rfl⟩)
         · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hdd; exact .inl (.inr ⟨x, hx, rfl⟩)
       obtain ⟨used1, input5, hinst5, hval5, hmem5⟩ := hcalls
-      have habs : lookupDeclInMap inp2.env.decls dd.name = ok none := by
+      have habs : lookupDeclInMap inp2.env.decls dd.name = Result.ok none := by
         rw [he2, hE3.table.map, taken_false_rows hEI.table (htk _ hn)]
       obtain ⟨hwG, hnkG⟩ := generate_inner_flags (U := i0.d.unsafe_) (R := rows)
         (fun x hx => (hfI x (dI hx)).1) (fun c hc => (hfC c (dC hc)).1) (by rw [he2]; exact hE3.table) hgi
