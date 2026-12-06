@@ -45,7 +45,7 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
     cases Result.ok_injective hvl'
     rfl
   obtain ⟨hwn', hvn, hwm', hvm, hScE, hAcE, hBcE, hValE, hRet⟩ :=
-    storage_rewind_vals hArc hok.terms.nodesWF hok.terms.metasWF hsr
+    storage_rewind_vals hArc.base hok.terms.nodesWF hok.terms.metasWF hsr
   have hpre : arenaVals t0.scope.nodes <+: arenaVals t.scope.nodes := by
     refine ⟨(arenaVals t.scope.nodes).drop (arenaVals t0.scope.nodes).length, ?_⟩
     refine List.ext_getElem? fun k => ?_
