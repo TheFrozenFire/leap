@@ -3751,12 +3751,12 @@ fn constant_kind(kind: &Kind) -> usize {
 lean_rt::prim! {
     /// `getOriginalConstKind?`: source imports retain their original declarations in the engine, even when their
     /// visible form is an axiom. Other declarations use Lean's extension lookup and asynchronous-kind query.
-    fn original_kind[C: Core](rt: H<C>, env: Obj, name: Obj<lean::Name>) -> Obj {
+    fn original_kind[C: Core](rt: H<C>) for lean_rt::overrides::GetOriginalConstKind => (env, name) -> Obj<lean_rt::view::Opt<Any>> {
         if !engine_environment(env.borrow()) {
             return rt.fallback_fn((env, name));
         }
         let scope = env.clone();
-        realize::with_environment(rt, scope.borrow(), |rt| original_kind_active(rt, env, name))
+        result_as(realize::with_environment(rt, scope.borrow(), |rt| original_kind_active(rt, env, name))?)
     }
 }
 
@@ -4497,16 +4497,16 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// Lean's `Kernel.whnf (env) (lctx) (e)` (`lean_kernel_whnf`): the kernel's weak head normal form of `e` in the
     /// local context `lctx`, or its exception.
-    pub(super) fn kernel_whnf[C: Core](rt: H<C>, env: Obj, lctx: Obj<lean::LocalContext>, e: Obj) -> Obj {
-        owned(kernel_query(rt, env.borrow(), lctx.borrow(), &[e.borrow()], crate::kernel::Op::Whnf))
+    pub(super) fn kernel_whnf[C: Core](rt: H<C>) for lean_rt::overrides::KernelWhnf => (env, lctx, e) -> Obj<lean::Except<Any, lean::Expr>> {
+        result_as(owned(kernel_query(rt, env.borrow(), lctx.borrow(), &[e.borrow().erase()], crate::kernel::Op::Whnf))?)
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Kernel.isDefEq (env) (lctx) (a) (b)` (`lean_kernel_is_def_eq`): whether the kernel finds `a` and `b`
     /// definitionally equal in the local context `lctx`, or its exception.
-    pub(super) fn kernel_is_def_eq[C: Core](rt: H<C>, env: Obj, lctx: Obj<lean::LocalContext>, a: Obj, b: Obj) -> Obj {
-        owned(kernel_query(rt, env.borrow(), lctx.borrow(), &[a.borrow(), b.borrow()], crate::kernel::Op::IsDefEq))
+    pub(super) fn kernel_is_def_eq[C: Core](rt: H<C>) for lean_rt::overrides::KernelIsDefEq => (env, lctx, a, b) -> Obj<lean::Except<Any, Any>> {
+        result_as(owned(kernel_query(rt, env.borrow(), lctx.borrow(), &[a.borrow().erase(), b.borrow().erase()], crate::kernel::Op::IsDefEq))?)
     }
 }
 
@@ -4611,8 +4611,8 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, lctx: Ref<'_, lean::Lo
 lean_rt::prim! {
     /// `Kernel.check (env) (lctx) (e)`: the kernel's full check of `e`, with its type or the kernel's exception as a pure
     /// `Except` result.
-    pub(super) fn kernel_check[C: Core](rt: H<C>, env: Obj, lctx: Obj<lean::LocalContext>, e: Obj) -> Obj {
-        owned(kernel_check_in(rt, env.borrow(), lctx.borrow(), e.borrow()))
+    pub(super) fn kernel_check[C: Core](rt: H<C>) for lean_rt::overrides::KernelCheck => (env, lctx, e) -> Obj<lean::Except<Any, lean::Expr>> {
+        result_as(owned(kernel_check_in(rt, env.borrow(), lctx.borrow(), e.borrow().erase()))?)
     }
 }
 
@@ -7869,8 +7869,8 @@ fn registered_extensions<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
 lean_rt::prim! {
     /// `runInit (env) (opts) (decl initDecl)`: run `initDecl`, an `IO` action, its IR from `env`, and keep its value
     /// as `decl`'s.
-    pub(super) fn run_init[C: Core](rt: H<C>, env: Ref, _opts: Ref, decl: Ref<lean::Name>, init: Ref<lean::Name>, _w: Erased) -> Obj {
-        owned(run_init_in(rt, env, decl, init))
+    pub(super) fn run_init[C: Core](rt: H<C>) for lean_rt::overrides::RunInit => (env, _opts, decl, init, _w) -> Obj<lean::EstOut<Any, Any, Any>> {
+        result_as(owned(run_init_in(rt, env, decl, init))?)
     }
 }
 
@@ -8945,7 +8945,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.findConstVal?", find_const_val::<C>()),
         ("Lean.Environment.findTask", find_task::<C>()),
         ("Lean.Environment.findAsync?", find_async::<C>()),
-        ("Lean.getOriginalConstKind?", original_kind::<C>()),
         ("Lean.Environment.isImportedConst", is_imported_const::<C>()),
         ("Lean.Environment.containsOnBranch", is_imported::<C>()),
         ("Lean.Environment.getModuleIdxFor?", module_idx::<C>()),
@@ -8972,6 +8971,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         rt.over_typed(n, f);
     }
     rt.over_sig(realize::isolated::<C>());
+    rt.over_sig(original_kind::<C>());
     rt.over_sig(add_decl::<C>());
     rt.over_sig(realize_const::<C>());
     // Their bodies serve each arity they are called at.

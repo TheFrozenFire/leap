@@ -275,3 +275,8 @@ Leap.realizeValueIsolated as LeapRealizeValueIsolated
 _private.Lean.Environment.0.Lean.Environment.evalConstCore as EnvironmentEvalConstCore
 Lean.addDecl as AddDecl
 Lean.Meta.realizeConst as MetaRealizeConst
+Lean.getOriginalConstKind? as GetOriginalConstKind
+Lean.Kernel.whnf as KernelWhnf
+Lean.Kernel.isDefEq as KernelIsDefEq
+Lean.Kernel.check as KernelCheck
+Lean.runInit as RunInit

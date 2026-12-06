@@ -31,9 +31,9 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         ts("lean_expr_mk_data", Opaque, boundary::mk_data::<C>()),
         ts("lean_expr_quick_lt", Opaque, boundary::expr_quick_lt::<C>()),
         ts("lean_replace_expr", Opaque, boundary::replace::<C>()),
-        t("lean_kernel_check", "Lean.Kernel.check", Opaque, env::kernel_check::<C>()),
-        t("lean_kernel_whnf", "Lean.Kernel.whnf", Opaque, env::kernel_whnf::<C>()),
-        t("lean_kernel_is_def_eq", "Lean.Kernel.isDefEq", Opaque, env::kernel_is_def_eq::<C>()),
+        ts("lean_kernel_check", Opaque, env::kernel_check::<C>()),
+        ts("lean_kernel_whnf", Opaque, env::kernel_whnf::<C>()),
+        ts("lean_kernel_is_def_eq", Opaque, env::kernel_is_def_eq::<C>()),
         t("lean_elab_add_decl", "_private.Lean.Environment.0.Lean.Environment.addDeclCheck", Opaque, env::add_decl_check::<C>()),
         t("lean_elab_add_decl_without_checking", "_private.Lean.Environment.0.Lean.Environment.addDeclWithoutChecking", Opaque, env::add_decl_without_checking::<C>()),
         t("lean_add_decl", "Lean.Kernel.Environment.addDeclCore", Opaque, env::kernel_add_decl::<C>()),
@@ -51,7 +51,7 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_eval_check_meta", "_private.Lean.Environment.0.Lean.Environment.evalCheckMeta", Opaque, env::eval_check_meta::<C>()),
         ts("lean_eval_const", Opaque, env::eval_const::<C>()),
         t("lean_eval_main", "_private.Lean.Shell.0.Lean.runMain", Opaque, env::run_main::<C>()),
-        t("lean_run_init", "Lean.runInit", Opaque, env::run_init::<C>()),
+        ts("lean_run_init", Opaque, env::run_init::<C>()),
     ]
 }
 
