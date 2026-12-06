@@ -554,7 +554,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
         U32.Insts.Leap_kernelStorageStableHash input3.views.local = ok 0#usize ∧
       HolderOK input3.t input3.env input3.checks.verdict_known input3.checks.native ∧
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
-      NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
+      NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧ DepFields input3 input ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
       ArenaExtends input.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
       (∃ input1' : parse.Input, InputFrame recorded input1' ∧
@@ -644,7 +644,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
   obtain ⟨nst, nst1, inp1', inp2, hnew, hrc, hflat⟩ := generate_nested_flat hgn
   refine ⟨recorded, hr, hre, hn, hl, input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result,
     index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hcache3, hrst3,
-    hsrc3, hflat3', hcur3, hloc3, hhold3, hbase3, hnt3, hrecR,
+    hsrc3, hflat3', hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3,
     by rw [ht3]; exact hokR, by rw [ht3]; exact hlwR, by rw [ht3]; exact hiR,
     fun i x hx => by rw [ht3, hn]; exact hx, fun i x hx => by rw [ht3, hl]; exact hx, ⟨input1, hfr1', hrrn⟩, hgn,
     ⟨nst, inp1', hnew, hrc⟩, fun hmap => ?_, htail⟩

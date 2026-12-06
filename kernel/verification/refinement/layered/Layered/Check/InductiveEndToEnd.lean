@@ -1720,7 +1720,7 @@ theorem inductive_add_typed_generate_inner
         U32.Insts.Leap_kernelStorageStableHash input3.views.local = Result.ok 0#usize ∧
       HolderOK input3.t input3.env input3.checks.verdict_known input3.checks.native ∧
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
-      NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
+      NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧ DepFields input3 input1 ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
       ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
       (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
@@ -1768,7 +1768,7 @@ theorem inductive_add_typed_generate_inner
     exact block.params.hBounds
   obtain ⟨recorded, hrec, hre, hrn, hrl, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested,
     res, ils, i0', hi0', hcI, hcC, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3,
-    hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hok3, hlw3, hinst3, hxN3, hxL3,
+    hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3,
     ⟨input1', ⟨hie, hit, hic, -⟩, hrrn⟩, hgn, hnest, hflat, htail⟩ :=
     check_block_generated_ok (input := input1) hNP hRA hbv vf hok1 hlw1 hinst1
       (by rw [he1]; exact hEI.grow hxN hlwI.mem hlw1.mem hxL) (by rw [he1]; exact hKI)
@@ -1784,7 +1784,7 @@ theorem inductive_add_typed_generate_inner
   refine ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive,
     nested, res, ils, i0', hcb, hindsB, hctorsB, by rw [hnames, vec_deref_val], hnp', by rw [hinp1], hxN, hxL, hrec,
     hre, hrn, hrl, hi0', hcI, hcC, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3,
-    hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hok3, hlw3, hinst3, hxN3, hxL3,
+    hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3,
     ⟨input1', hit, by rw [hie, hre], hic, hrrn⟩, hgn, hnest, hflat, htail⟩
 
 private theorem cast_ctx_teleWF {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ n₁ n₂ m₁ m₂ : Nat}
