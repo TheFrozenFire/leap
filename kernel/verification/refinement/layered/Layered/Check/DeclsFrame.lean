@@ -9,7 +9,10 @@ borrow the declaration map exclusively, change it by a step that keeps its flat 
 back, so the environment's declaration map keeps its flat part, and with it `DeclsShape`.
 `trim_pass` visits the map's page cache under the budget: a trimmed cache stays in the family
 (`PagesHandle.trim`) and is written back in place of its source, so the map keeps `DeclsShape`
-(`visit_decls_shape`, `trim_pass_decls_shape`).
+(`visit_decls_shape`, `trim_pass_decls_shape`). The remaining writers install a given map:
+`decls_mut` lends the map and writes back what it is given, a default environment's map has no flat
+part, `from_loaded` installs its argument, a checking snapshot shares the map and leaves it, and
+`restore_decls` installs the saved map. Renewal keeps the shape (`DeclsShape.renew`).
 -/
 
 set_option autoImplicit false
@@ -207,5 +210,71 @@ theorem trim_pass_decls_shape (hArc : ArcGetMutLaw) {img : alloc.sync.Arc Kernel
   simp only [uncurry_apply_pair] at h
   cases (Prod.mk.inj (Result.ok_injective h)).1
   exact visit_decls_shape hArc hs hv
+
+set_option hygiene false in
+/-- Walk the binds of `h` to its return. -/
+macro "walk_return" : tactic => `(tactic| (
+  repeat (
+    fail_if_success (have _e := Result.ok_injective h)
+    first
+    | (obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h; simp only [uncurry_apply_pair] at h)
+    | (obtain ⟨_, _, h⟩ := bind_eq_ok h))))
+
+/-- `decls_mut` lends the declaration map itself, and its write-back installs the map it is given. -/
+theorem decls_mut_spec {e : env.Environment} {m back}
+    (h : env.Environment.decls_mut e = Result.ok (m, back)) :
+    m = e.decls ∧ ∀ m1, (back m1).decls = m1 := by
+  unfold env.Environment.decls_mut at h
+  obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+  simp only [uncurry_apply_pair, alloc.sync.Arc.make_mut, Std.bind_ok] at h
+  have hh := Result.ok_injective h
+  simp only [Prod.mk.injEq] at hh
+  obtain ⟨rfl, rfl⟩ := hh
+  exact ⟨rfl, fun _ => rfl⟩
+
+/-- A default environment's declaration map has no flat part. -/
+theorem default_decls_flat {e : env.Environment}
+    (h : env.Environment.Insts.CoreDefaultDefault.default = Result.ok e) : e.decls.flat = none := by
+  unfold env.Environment.Insts.CoreDefaultDefault.default at h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  walk_return
+  cases Result.ok_injective h
+  show a.flat = none
+  simp only [alloc.sync.Arc.default, storage.Map.Insts.CoreDefaultDefault] at ha
+  unfold storage.Map.Insts.CoreDefaultDefault.default at ha
+  obtain ⟨_, -, ha⟩ := bind_eq_ok ha
+  obtain ⟨_, -, ha⟩ := bind_eq_ok ha
+  cases Result.ok_injective ha
+  rfl
+
+/-- `from_loaded` installs the declaration map it is given. -/
+theorem from_loaded_decls {names name_keys name_map name_intern decls} {e : env.Environment}
+    (h : env.Environment.from_loaded names name_keys name_map name_intern decls = Result.ok e) :
+    e.decls = decls := by
+  unfold env.Environment.from_loaded at h
+  simp only [lift, alloc.sync.Arc.new, Std.bind_ok] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+/-- A checking snapshot shares the declaration map, and the environment keeps it. -/
+theorem snapshot_for_checking_decls {e e' : env.Environment} {s lease}
+    (h : env.Environment.snapshot_for_checking e = Result.ok ((s, lease), e')) :
+    e'.decls = e.decls ∧ s.decls = e.decls := by
+  unfold env.Environment.snapshot_for_checking at h
+  simp only [lift, alloc.sync.Arc.clone, Std.bind_ok] at h
+  walk_return
+  have hh := Result.ok_injective h
+  simp only [Prod.mk.injEq] at hh
+  obtain ⟨⟨rfl, -⟩, rfl⟩ := hh
+  exact ⟨rfl, rfl⟩
+
+/-- `restore_decls` installs the saved declaration map. -/
+theorem restore_decls_decls {e e' : env.Environment} {saved : env.SavedDecls}
+    (h : env.Environment.restore_decls e saved = Result.ok e') : e'.decls = saved.map := by
+  unfold env.Environment.restore_decls at h
+  walk_return
+  cases Result.ok_injective h
+  rfl
 
 end Layered.Check
