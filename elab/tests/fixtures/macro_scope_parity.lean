@@ -34,3 +34,8 @@ macro "shape_support" : command => `(
 -- `c₁ in c₂` takes the scopes of its expansion before the macro's.
 set_option pp.all false in
 shape_support
+
+open Lean in
+#eval show CoreM Unit from do
+  let names := (← getEnv).constants.map₂.toList.map (·.1) |>.filter (·.hasMacroScopes)
+  IO.println s!"hygienic: {names.toArray.qsort (·.toString < ·.toString)}"
