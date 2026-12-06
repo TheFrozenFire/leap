@@ -53,7 +53,7 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | `rollbackOk` | `input_rollback_world` | C's saved targets | W4 | 6 |
 | `inspection`, `viewNaming`, `memory` | `display_name_coupled` (6346), `declaration_name_coupled` (6852), `take_large_checking_release_coupled` (3423), `release_checking_memory_coupled` (4237) in `M4Framing.lean` | C | W4 | 5 |
 | `openSettle`, `closeSettle` | `FlushBatchAdmit.run` (EPS:9129), `flush_batch_stepF` (EPS:10825) | M; the automatic-submit batch's certificates | W4 | 7 |
-| `settleConstant` | `FlushBatchAdmit` axiom/definition/opaque/theorem arms (EPS:8770) | the axiom arm without `hAxOK`; the bridge from a target to a diagram world (`CatalogueEq`, `AxiomLedger`); `hNatStep` | W4 | 7 |
+| `settleConstant` | `FlushBatchAdmit` axiom/definition/opaque/theorem arms (EPS:8770) | the axiom arm without `hAxOK`, the reserved axioms (`propext`, `Classical.choice`, `Quot.sound`, `Lean.trustCompiler`) included, for which the discharge uses the Rust check of the canonical shape (`builtins::validate`, `reserved_shape`); the bridge from a target to a diagram world (`CatalogueEq`, `AxiomLedger`); `hNatStep` | W4 | 7 |
 | `settleQuotient` | `declareQuotType` arm of `M1EntryStep`, `quotient_package_entry_sound` | `hPropProj`/`hHeadTy`/`hCkBridge` derived; the bridge | W4 | 8 |
 | `settleFlagged` | `coupled_install_unsafe`; flagged arm of `StepDeclCore` | the bridge (zero logical entries) | W4 | 7 |
 | `settleInductive` | `InductiveEndToEnd.lean`, `RecursorIH.lean`, `CheckBlock.lean` | the recursor bridge for `ctors ≠ []`; restriction (B); literal-Π families | W1 | 9 |

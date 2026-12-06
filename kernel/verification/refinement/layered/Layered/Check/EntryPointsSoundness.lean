@@ -2734,7 +2734,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
     dsimp only at hE₀ hC₀ hWA₀ ⊢
     have hnt : NameTablesOK inp.env := by obtain ⟨_, _, _, _, h, _⟩ := hC₀; exact h
     obtain ⟨⟨hi, hk⟩, hE₁, ⟨⟨st, hCF, hst⟩⟩⟩ :=
-      flush_batch_stepF hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld hF₀.baseHolder hF₀.2.1 hF₀.2.2.2.2.2.2
+      flush_batch_stepF hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld hF₀.baseHolder hF₀.declsClosed hF₀.jobs
         hRust admit hE₀ hC₀.toF hWA₀
     exact ⟨hE₁, ⟨⟨st, hCF.toFull hnt hi hk, hst⟩⟩⟩
   | @declareQuotType inp inp' sig T₀ hroot hFresh hRust hStoreAuth ηeq hEqBlock

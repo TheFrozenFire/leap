@@ -87,8 +87,8 @@ theorem M1FlushStep.toDeclStepF {p₀ p₁ : parse.Input × M1Target} (step : M1
   | empty hPool hCatch hArcGetMut hMapErrOk hEmpty hRust =>
     exact ⟨hE₀, (flush_empty_stepF hMapErrOk hEmpty hRust hE₀ hC₀ hWA₀).2⟩
   | batch hPool hCatch hArcGetMut hMapErrOk gOf _ hJobsWorld hRust admit =>
-    exact (flush_batch_stepF hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld hF₀.baseHolder hF₀.2.1
-      hF₀.2.2.2.2.2.2 hRust admit hE₀ hC₀ hWA₀).2
+    exact (flush_batch_stepF hPool hCatch hArcGetMut hMapErrOk gOf hJobsWorld hF₀.baseHolder hF₀.declsClosed
+      hF₀.jobs hRust admit hE₀ hC₀ hWA₀).2
 
 #print axioms M1FlushStep.toDeclStepF
 
