@@ -184,6 +184,10 @@ impl<C: Core> Elab<C> {
     /// context from the hash of its source between its first and last token, without surrounding whitespace, the
     /// index past those the module has used, its macro scopes starting afresh.
     pub fn enter_top_level_command(&mut self, stx: &crate::parse::stx::Stx, text: &str) {
+        // Each command elaborates in a fresh engine state, as each of Lean's runs in a fresh `Meta` state: a
+        // declaration's terms and metavariables are not carried into the commands after it, whose runs of Lean code
+        // would otherwise take them in.
+        self.reset();
         self.m.begin_heartbeats();
         self.begin_command_records();
         // The command's term elaboration starts with no postponed problems (`runTermElabM`'s fresh `Term.State`): a
