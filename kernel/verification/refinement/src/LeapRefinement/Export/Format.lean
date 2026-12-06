@@ -22,17 +22,23 @@ opaque, quotient or inductive group. An integer member is a JSON number with no 
 `natVal` is a string of one or more decimal digits. Each name, level and expression index is defined at most once,
 and a record refers only to indices defined on earlier lines, or to name `0` (the anonymous name) or level `0`
 (zero). Indices need not be dense or in order. A binder or `let` name must be a defined name. An `mdata`
-expression denotes its `expr`, and its `data` is any object.
+expression denotes its `expr`, and its `data` is any value.
 
 **Deliberately narrower than the kernel's reader.** Files outside these are outside the premise: every member the
 document lists must be present and of its documented type, whether or not it is kept (so an axiom needs
 `isUnsafe`, a binder its `binderInfo` string, a `let` its `nondep` boolean, a constructor its `cidx`, a recursor
 its counts, `k` and rules); no record has members beyond those listed; the header object has `meta` as its only
-member; and an inductive group's rows agree on `isUnsafe` and it has a type. A safe group's constructor lists and
-constructor records are matched by the names they denote, not by index.
+member; every index a record mentions is defined on an earlier line, kept or not (the reader does not read the
+`all` of a theorem, an opaque or a safe definition, nor an unsafe group's recursor `all` and rules); the file has
+a header line (the reader accepts an empty file); and an inductive group's rows agree on `isUnsafe` and it has a
+type. A safe group's constructor lists and constructor records are matched by the names they denote, not by
+index.
 
-**Left to the reader.** A name or level record that defines index `0` is rejected here as the reader rejects it
-(its tables start with index `0`). Two declarations of one name, a `bvar` with no binder above it, and any other
+**Left to the reader.** The limits of the reading target: an array or object nested 128 deep or more, a line of
+`2^32 - 1` bytes or more, and a value above `2^32 - 1` in `bvar`, `proj.idx`, `hints.regular` or a count member,
+which the reader refuses and the grammar accepts. A level parameter list with a repeated name, which the reader
+refuses. A name or level record that defines index `0` is rejected here as the reader rejects it (its tables
+start with index `0`). Two declarations of one name, a `bvar` with no binder above it, and any other
 condition the kernel checks while installing are accepted by the grammar; a returning run has them settled by the
 reader, and the comparison with the source covers the rest.
 
@@ -313,7 +319,6 @@ def exprRec (v : JValue) : Option (Nat × ExprRec) := do
   | "strVal" => pure (i, .strLit (← body.str))
   | _ =>
     let ms ← members body ["expr", "data"]
-    let .object _ ← member ms "data" | none
     pure (i, .mdata (← natAt ms "expr"))
 
 def hintsOf : JValue → Option EHints
@@ -394,8 +399,7 @@ def declRec (v : JValue) : Option (DeclRec × List Nat × List Nat) := do
     let rs ← rs.mapM recRec
     let nameRefs := ts.flatMap (·.all) ++ cs.map (·.induct) ++ rs.flatMap (·.all) ++
       rs.flatMap (·.rules.map (·.1))
-    let exprRefs := rs.flatMap (·.rules.map (·.2))
-    pure (.group ts cs rs, nameRefs, exprRefs)
+    pure (.group ts cs rs, nameRefs, rs.flatMap (·.rules.map (·.2)))
   | _ => none
 
 /-- One record line. -/
