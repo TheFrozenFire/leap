@@ -3050,7 +3050,7 @@ theorem inductive_generate_inner_to_metalean_rows
             subst hdp; subst hdt
             refine rowReadsAsC_new_inductive (sSort := s)
               (hnd := hnd0) (ty₀ := ty'.map (.step .refl)) (u := uTy)
-              hdk hco ⟨dec, hdecSome, htm⟩
+              hdk hco ⟨dec, hdecSome, fun c => rowFieldExchange_of_typed (htm c).2⟩
               ⟨by rw [hIndU.2.1]; exact hnparams.symm, (hnindices s).symm,
                 by rw [hIndU.2.2.2, List.length_map, hnsorts]⟩
               hCtors (fun hr => ⟨h0, hNoRec hr⟩) hNonProp
@@ -3287,9 +3287,7 @@ theorem inductive_generate_inner_to_metalean_rows
                   ⟨dec, hdecSome, fun {ℓ} ls hlen => by
                     obtain ⟨hOK, hTM, hTE⟩ := hDecTy ls hlen
                     exact ⟨by rw [hlen, hnlevels], hOK, hTM, hTE⟩⟩
-                  (fun hlv0 huniq hiE dec' hdec' => by
-                    obtain ⟨hTyEq0, hAvoid⟩ := hPropCtor hlv0 huniq hiE dec' hdec'
-                    exact ⟨hnlevels, hTyEq0, hAvoid⟩)
+                  (fun hlv0 huniq hiE dec' hdec' => ⟨hnlevels, hPropCtor hlv0 huniq hiE dec' hdec'⟩)
                   htyDOut htyPOut htyTy
             exact hRowCtor (declInfo (ctorRow i0.params ct)) hctPs hctTy rfl
           · rcases foldl_update_mem_index (·.name) (fun x => x) ds rows n dRaw hr1 with

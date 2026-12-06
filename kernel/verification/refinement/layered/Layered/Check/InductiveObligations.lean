@@ -133,7 +133,8 @@ def IndRowBind {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ
   (∀ c : Fin (ι.nctors s),
     (dec.ctorPerm (.inl s) c).TeleMatch
       (((B.ctors s c).fieldTele B .here Level.param .var).castEnd (Nat.add_assoc ..))
-      (dec.srcFields (.inl s) c)) ∧
+      (dec.srcFields (.inl s) c) ∧
+    Leap.EndStatement.TypedFieldExchange E₀ I dec (.inl s) c) ∧
   (∃ hct : ind.ctors.val.length = ι.nctors s,
     ∀ (j : Nat) (hj : j < ind.ctors.val.length),
       ∃ occC, B₁.resolve (ind.ctors.val[j]'hj) = some occC ∧
@@ -376,13 +377,8 @@ def CtorRowBind {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive �
           (∀ c' : Fin (ι.nctors sSort), c' = c) →
           (hi : IsEmpty (Fin (ι.nindices sSort))) →
           ∀ dec', B₁.indDecor .here = some dec' →
-            let ret : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + ι.allCtorArity (.inl sSort) c) :=
-              .ind .here sSort Level.param (fun p => .var ⟨p.val, by omega⟩) hi.elim
-            ty₀ = hnlevels ▸ (B.params ++ dec'.srcFields (.inl sSort) c).pi ret ∧
-            ∀ (f : Nat) (_ : f < ι.allCtorArity (.inl sSort) c) (bNode : U32),
-              PiBodyAt nodesOut ct.d.ty (ι.nparams + f) bNode →
-              SrcFieldUsed dec' sSort c f →
-              ¬ NodesAvoids nodesOut bNode 0)
+            Leap.SessionTheory.WrittenCtorTele Layered.Session.index E₁ .here (Layered.Session.tableT B₁)
+              (Layered.Session.nodesV nodesOut) ct.d.ty sSort c hi dec' (hnlevels ▸ ty₀))
 
 /-- The family rows' binding obligations: each family name resolves to its family's coordinate, and a block with
 constructors satisfies `IndRowBind`. -/
