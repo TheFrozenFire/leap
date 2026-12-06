@@ -183,4 +183,17 @@ theorem flush_literal_fields
   have eq := flush_reader_fields mapErr run
   exact ⟨congrArg (fun x => x.2.2.1) eq, congrArg (fun x => x.2.2.2.1) eq, congrArg (fun x => x.2.2.2.2) eq⟩
 
+/-- A successful submission keeps the checked string-package flag. -/
+theorem submit_literal_flag
+    (mapErr : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    {a b : parse.Input} {budget : Usize} (run : a.submit budget = Result.ok (.Ok (), b)) :
+    b.string_package = a.string_package := by
+  obtain ⟨inp1, before, -, -, -, rest⟩ := submit_ok (fun r t t' h => (mapErr r t t' h).1) run
+  have f : inp1.string_package = a.string_package := congrArg parse.Input.string_package (finish_success_fields mapErr before)
+  rcases rest with ⟨-, rfl⟩ | ⟨-, sub, -⟩
+  · exact f
+  · exact (congrArg (fun x => x.2.2.2.2) (submit_jobs_reader_fields sub)).trans f
+
 end Layered.Check
