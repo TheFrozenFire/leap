@@ -410,6 +410,145 @@ theorem nodes_loop_frame (hs : SinkFollows wi si abs) (hlaw : UncachedReadLaw) {
       simp only at h
       exact absurd (Result.ok_injective h) (by simp)
 
+theorem table_loop_frame (hs : SinkFollows wi si abs) {wi1 : Kernel.core.io.write.Write W}
+    {si1 : Kernel.core.io.seek.Seek W} :
+    ∀ (back : Kernel.snapshot.encode.write_hints_fresh.closure_3 W → Usize) (out : Kernel.flat.writer.Writer W)
+      (bl : Kernel.snapshot.encode.write_hints_fresh.closure_3 W) (buf : alloc.vec.Vec U32) (offset : U32)
+      (iter : core.ops.range.Range U32) (val : U32) out' x,
+      Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop wi si wi1 si1 back out bl buf
+        offset iter = Result.ok (.Ok val, out', x) →
+      SecFrame abs (· = Kernel.flat.HINT_TABLE.val - 1) out out' := by
+  partial_induct Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop
+  intro f ih back out bl buf offset iter val out' x h
+  simp only [uncurry_apply_pair] at h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  simp only [uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, out1⟩, hw, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    cases r with
+    | Ok u =>
+      simp only at h
+      have hh := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hh
+      obtain ⟨-, rfl, -⟩ := hh
+      cases u
+      exact u32s_frame hs hw
+    | Err e =>
+      simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
+  | some nk =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have h1 : (∃ out1 rest, s1 = Sum.inl (out1, rest) ∧
+        SecFrame abs (· = Kernel.flat.HINT_TABLE.val - 1) out out1) ∨
+        (∃ e rest, s1 = Sum.inr (.Err e, rest)) := by
+      split at hs1
+      · obtain ⟨⟨r, out1⟩, hw, hs1⟩ := bind_eq_ok hs1
+        simp only [uncurry_apply_pair] at hs1
+        cases r with
+        | Ok u =>
+          simp only at hs1
+          obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+          cases u
+          exact Or.inl ⟨out1, _, (Result.ok_injective hs1).symm, u32s_frame hs hw⟩
+        | Err e =>
+          simp only at hs1
+          exact Or.inr ⟨_, _, (Result.ok_injective hs1).symm⟩
+      · exact Or.inl ⟨out, _, (Result.ok_injective hs1).symm, SecFrame.refl _ _⟩
+    rcases h1 with ⟨out1, rest, rfl, hf⟩ | ⟨e, rest, rfl⟩
+    · simp only [uncurry_apply_pair] at h
+      obtain ⟨⟨_, _, _⟩, -, h⟩ := bind_eq_ok h
+      simp only [uncurry_apply_pair] at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      exact hf.same (ih _ _ _ _ _ _ _ _ _ h)
+    · simp only [uncurry_apply_pair] at h
+      exact absurd (Result.ok_injective h) (by simp)
+
+theorem hints_loop_frame (hs : SinkFollows wi si abs) {tk : U32} {entries : alloc.vec.Vec (U32 × U64 × U32)} :
+    ∀ (iter : core.slice.iter.Iter (U32 × U64 × U32)) (out : Kernel.flat.writer.Writer W)
+      (buf : alloc.vec.Vec U32) out',
+      Kernel.snapshot.encode.write_hints_fresh_loop1 wi si iter out tk entries buf = Result.ok (.Ok (), out') →
+      SecFrame abs (fun j => j = Kernel.flat.HINTS.val - 1 ∨ j = Kernel.flat.HINT_TABLE.val - 1) out out' := by
+  partial_induct Kernel.snapshot.encode.write_hints_fresh_loop1
+  intro f ih iter out buf out' h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  simp only [uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have h1 : (∃ out1, s1 = Sum.inl out1 ∧ SecFrame abs (· = Kernel.flat.HINTS.val - 1) out out1) ∨
+        (∃ e out1, s1 = Sum.inr (.Err e, out1)) := by
+      split at hs1
+      · exact Or.inl ⟨out, (Result.ok_injective hs1).symm, SecFrame.refl _ _⟩
+      · obtain ⟨⟨r, out1⟩, hw, hs1⟩ := bind_eq_ok hs1
+        simp only [uncurry_apply_pair] at hs1
+        cases r with
+        | Ok u =>
+          cases u
+          exact Or.inl ⟨out1, (Result.ok_injective hs1).symm, u32s_frame hs hw⟩
+        | Err e => exact Or.inr ⟨e, out1, (Result.ok_injective hs1).symm⟩
+    rcases h1 with ⟨out1, rfl, hf⟩ | ⟨e, out1, rfl⟩
+    · simp only at h
+      obtain ⟨⟨r, out2, ⟨ei, cx⟩⟩, ht, h⟩ := bind_eq_ok h
+      simp only [uncurry_apply_pair] at h
+      cases r with
+      | Err e => simp only at h; exact absurd (Result.ok_injective h) (by simp)
+      | Ok val =>
+        have hout : out2 = out' := by
+          change (if ei = alloc.vec.Vec.len entries then
+              (do
+                let left_val ← lift (UScalar.cast .Usize val)
+                if left_val = alloc.vec.Vec.len entries then Result.ok (core.result.Result.Ok (), out2)
+                else do
+                  let _ ← core.fmt.Arguments.from_str (toStr "hint directory total mismatch")
+                  Result.fail Error.panic)
+            else do
+              let _ ← core.fmt.Arguments.from_str (toStr "a hinted node's key beyond the index")
+              Result.fail Error.panic) = Result.ok (.Ok (), out') at h
+          split at h
+          · simp only [lift, Std.bind_ok] at h
+            split at h
+            · exact (Prod.mk.inj (Result.ok_injective h)).2
+            · obtain ⟨_, -, h⟩ := bind_eq_ok h
+              exact absurd h (by simp)
+          · obtain ⟨_, -, h⟩ := bind_eq_ok h
+            exact absurd h (by simp)
+        subst hout
+        unfold Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3 at ht
+        simp only [uncurry_apply_pair] at ht
+        obtain ⟨⟨r1, out3, bk⟩, hl, ht⟩ := bind_eq_ok ht
+        simp only [uncurry_apply_pair] at ht
+        have hh := Result.ok_injective ht
+        simp only [Prod.mk.injEq] at hh
+        obtain ⟨rfl, rfl, -⟩ := hh
+        exact (hf.mono fun j hj => Or.inl hj).same
+          ((table_loop_frame hs _ _ _ _ _ _ _ _ _ hl).mono fun j hj => Or.inr hj)
+    · simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
+  | some t =>
+    obtain ⟨t0, hash, id⟩ := t
+    simp only [uncurry_apply_pair, lift, Std.bind_ok] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨⟨r, out1⟩, hw, h⟩ := bind_eq_ok h
+      simp only [uncurry_apply_pair] at h
+      cases r with
+      | Ok u =>
+        simp only at h
+        obtain ⟨_, -, h⟩ := bind_eq_ok h
+        cases u
+        exact ((u32s_frame hs hw).mono fun j hj => Or.inl hj).same (ih _ _ _ _ h)
+      | Err e =>
+        simp only at h
+        exact absurd (Result.ok_injective h) (by simp)
+    · exact ih _ _ _ _ h
+
 end frames
 
 end Leap.Image
