@@ -158,8 +158,8 @@ private theorem settle_map_err {r : core.result.Result Unit (error_ast.Error err
     obtain ⟨⟨_, _⟩, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     cases Result.ok_injective h
 
--- Elaborating the dependent submit and settle frame tuples needs the larger heartbeat budget.
 set_option maxHeartbeats 1500000 in
+-- Elaborating the dependent submit and settle frame tuples needs the larger heartbeat budget.
 /-- A successful flush drains the original jobs with certificates at the final owner and preserves every returned store's invariant. -/
 theorem flush_workers
     (pool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool)) (f : F)
