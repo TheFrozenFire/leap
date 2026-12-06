@@ -19,6 +19,10 @@ theorem known_new_nonlive {ev : env.Environment} {ctx : synthetic.Context} (hl :
     nbe.Known.new ev ctx = ok ctx.known := by
   simp [nbe.Known.new, synthetic.known, hl]
 
+/-- Fixed spelling resolutions of a checker agree with the view it captured. -/
+def SpellingAgrees (inp : parse.Input) (ctx : synthetic.Context) : Prop :=
+  ∀ text, SpellingText text → synthetic.resolve inp.env ctx text = parse.views.Input.spelling inp text
+
 theorem PackageCapture.spelling_agrees {entry : parse.Input} (p : PackageCapture entry)
     (cache : CachedContextOK entry) (unpacked : entry.env.name_map.flat = none) (route : SpellingRouteTotal entry)
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) : SpellingAgrees p.taken p.ctx := by
