@@ -134,4 +134,24 @@ theorem litTable_of_locals {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {F : Nat →
   obtain ⟨h1, h2⟩ := hk _ lid l hl rfl hF
   exact ⟨LitVal.mono (fun i hi => hi.1) h1, fun e he => LitTerm.mono (fun i hi => hi.1) (h2 e he)⟩
 
+/-- The rows of an engine whose roots hold no string literal give a string-free world. -/
+theorem litWorld_of_rows {en : nbe.Engine} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+    (hE : EnvOK en.t en.env ctx rows)
+    (hR : ∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit en.t.scope.nodes root) :
+    LitWorld (engineWorld en) strGate (fun _ => False) := by
+  have hclosed : ∀ n d root, rows n = some d → root ∈ declRoots d → TermClosed en.t root →
+      LitTerm (engineWorld en) strGate (fun _ => False) root := fun n d root hd hroot hcl => by
+    obtain ⟨raw, hraw, hfb⟩ := hcl
+    exact RawLit.litTerm ⟨raw, hraw, fun i hi => by have := freeIn_lt hi; omega⟩ (hR n d hd root hroot)
+  intro n di hdi
+  rw [engineWorld_decl_rows hE.table] at hdi
+  obtain ⟨d, hd, rfl⟩ := Option.map_eq_some_iff.mp hdi
+  refine ⟨hclosed n d d.ty hd (List.mem_cons_self ..) (hE.tyClosed n d hd), fun v hints hk => ?_,
+    fun np ni nm nmin rules k ind hk r hr => ?_⟩
+  · change d.kind = _ at hk
+    exact hclosed n d v hd (by simp [declRoots, hk]) (hE.valueClosed n d v hints hd hk)
+  · change d.kind = _ at hk
+    exact hclosed n d r.rhs hd (by simp [declRoots, hk]; exact .inr ⟨r, hr, rfl⟩)
+      (hE.rhsClosed n d np ni nm nmin rules k ind r hd hk hr)
+
 end Layered.Check

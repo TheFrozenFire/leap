@@ -670,7 +670,7 @@ theorem former_tele_loop_ok :
               (∀ k' (hk' : k' < qs.length), np.val ≤ count.val + k' →
                 ck.en.locals.val.length ≤ (qs[k']'hk').1.val) ∧
               ValueFree ckF.en.locals qs ∧
-              ∀ F S, (∀ i, F i → i < ck.en.locals.val.length) → LocalsScoped ck.en.t.scope.nodes ck.en.locals.val F →
+              (∀ F S, (∀ i, F i → i < ck.en.locals.val.length) → LocalsScoped ck.en.t.scope.nodes ck.en.locals.val F →
                 RawScoped ck.en.t.scope.nodes ty1 F → (first = false → params.val.length ≤ np.val) →
                 (first = false → ParamsAhead ck.en.t.scope.nodes ck.en.locals S F (params.val.drop count.val)) →
                 NamesFresh (engineWorld ck.en) S → LocalsNamed ck.en.t.scope.nodes ck.en.locals.val S F →
@@ -679,7 +679,13 @@ theorem former_tele_loop_ok :
                 LocalsNamed ckF.en.t.scope.nodes ckF.en.locals.val S (addQs F qs) ∧
                 RawScoped ckF.en.t.scope.nodes tyF (addQs F qs) ∧ RawNamed ckF.en.t.scope.nodes tyF S ∧
                 TeleStepsClean (engineWorld ckF.en) G'.locals Δ (arenaCell ckF.en.t.scope.nodes) (fun c => S c = false)
-                  F ty1 xs tyF
+                  F ty1 xs tyF) ∧
+              (first = true → ∀ F, (∀ i, F i → i < ck.en.locals.val.length) →
+                LocalsScoped ck.en.t.scope.nodes ck.en.locals.val F → LocalsLit ck.en.t.scope.nodes ck.en.locals.val F →
+                RawScoped ck.en.t.scope.nodes ty1 F → RawLit ck.en.t.scope.nodes ty1 →
+                (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope.nodes root) →
+                (∀ q ∈ qs, ¬ RawHasLit strGate q.2) ∧ LocalsLit ckF.en.t.scope.nodes ckF.en.locals.val (addQs F qs) ∧
+                RawLit ckF.en.t.scope.nodes tyF)
         | .inr q => ∃ e, q.1 = .Err e := by
   partial_induct inductive.type_former_telescope_loop
   intro loop ih ck ty np first params ty1 count il out h0 G Δ hinv ho hmeta hty1 hcount pqs hparams hnone0 hlen0 hil hgI
@@ -984,7 +990,7 @@ theorem former_tele_loop_ok :
         have hty2 : ty2.val < arenaLen t1.scope.nodes := by
           obtain ⟨n0, hc0⟩ := rtd_cell hr2
           exact arenaCell_some_lt hq2.outer.store.terms.nodesWF hc0
-        obtain ⟨G2, hq3, hck2, hlt2, hcert, hclw, -⟩ := checker_whnf_ok hF hq2.inv hq2.outer hty2 hwh
+        obtain ⟨G2, hq3, hck2, hlt2, hcert, hclw, hlitw⟩ := checker_whnf_ok hF hq2.inv hq2.outer hty2 hwh
         have hgad2 : ck2.gadgets = ck1.gadgets := (congrArg check.Checker.gadgets hck2).trans rfl
         have hq13 := (hq1.trans hq2).trans hq3
         have hroom : count.val < ck1.en.locals.val.length := by
@@ -1021,7 +1027,7 @@ theorem former_tele_loop_ok :
         | inl q =>
           obtain ⟨cnt, tyF, ilF, ckF, pF⟩ := q
           obtain ⟨G3, xs, hq4, hts, hcnt, hlv, hpF, hkeepF, hlenF, hpreF, hgIF, hmonoF, hbfs, hpols, qs', hqs', hpw', hfr',
-            hnone', hsc'⟩ := hrec
+            hnone', hsc', hlit'⟩ := hrec
           have hall := hq13.trans hq4
           have hpre1 : params.val <+: params1.val := by
             by_cases hlt : count.val < np.val
@@ -1036,7 +1042,8 @@ theorem former_tele_loop_ok :
           have hv0F := hv0.grow hq1F.xN hq1F.locals
           refine ⟨G3, (x, a) :: xs, hall, ?_, ?_, hlv, hpF, fun h => ?_, fun hf hle => ?_, hpre1.trans hpreF,
             hgIF, fun g0 h0 => hmonoF g0 (by rw [hgad2]; exact hmono1 g0 h0), fun k hk => ?_, fun k hk => ?_, q0 :: qs', .cons hv0F hqs', fun k k' hk hk' hnk hkk => ?_, fun k' hk' hnk => ?_,
-            fun q hq ty' val' hl => ?_, fun F S hF hL hR hPl hPA hfr hLN hRN => ?_⟩
+            fun q hq ty' val' hl => ?_, fun F S hF hL hR hPl hPA hfr hLN hRN => ?_,
+            fun hfirst F hF hL hLL hR hRL hrows => ?_⟩
           · exact .pi (hall.xN _ _ hcell) (hrb.mono hall.xN) (hrx.mono ((hq2.trans hq3).trans hq4).xN)
               (hr2.mono (hq3.trans hq4).xN) (hcert.imp id (·.mono hq4.wx hq4.ghost.locals)) hts
           · rw [hcnt, hc1v]
@@ -1203,6 +1210,57 @@ theorem former_tele_loop_ok :
                   exact hne c (constIn_of_cTermNames (fun _ => rfl) hc (hre.mono (hq3.trans hq4).xN))
                 · obtain ⟨rawv, hrv, hnv⟩ := hNv
                   exact hnv c (constIn_of_cTermNames (fun _ => rfl) hc (hrv.mono hq4.xN))
+          · -- the bound local, the instantiated body and its reduct hold no string literal
+            have hpiL : ¬ RawHasLit strGate (.pi ra rb) := by rw [← hrpi]; exact hRL.of_raw hrty
+            rcases hnew1 with ⟨q, added, tyl, hvq, hfq, -, hlitq, hlocq, hq1v, htyl, -⟩ | ⟨hf0, -, -⟩
+            swap
+            · rw [hfirst] at hf0; cases hf0
+            obtain rfl := VarOK.functional hvq hv0
+            have hq0L : ¬ RawHasLit strGate q.2 := fun h => hpiL (.inl (hlitq h))
+            have hpi : ∀ i, FreeIn i (.pi ra rb) → F i.val := by rw [← hrpi]; exact hR.of_raw hrty
+            have hqF : ∀ i, FreeIn i q.2 → F i.val := fun i hi => hpi i (.inl (hfq i hi))
+            have hF1 : ∀ i, (F i ∨ i = q.1.val) → i < ck1.en.locals.val.length := fun i hi => by
+              rcases hi with hi | rfl
+              · exact lt_of_lt_of_le (hF i hi) hq1.locals_le
+              · exact hv0.lt_len
+            have hL1 := (hL.grow hq1.xN ⟨added, rfl⟩ hF).push (ty := tyl)
+              (fun i hi => by have := hF i hi; simp; omega) ⟨q.2, htyl, hqF⟩
+            have hLL1 := (hLL.grow hq1.xN ⟨added, rfl⟩ hF).push (ty := tyl) ⟨q.2, htyl, hq0L⟩
+            rw [← hlocq, ← hq1v] at hL1 hLL1
+            have hrx0 : rx = .free q.1 := by
+              obtain ⟨-, -, hc0, -, -⟩ := hv0
+              exact RawTermDenotes.functional hrx (.free hc0)
+            have hR2 : RawScoped t1.scope.nodes ty2 (fun i => F i ∨ i = q.1.val) := ⟨_, hr2, fun i hi => by
+              rcases freeIn_substBlock hi with h | ⟨a', ha', h⟩
+              · exact .inl (hpi i (.inr h))
+              · simp only [List.mem_singleton] at ha'
+                subst ha'
+                rw [hrx0] at h
+                simp only [FreeIn] at h
+                exact .inr (by rw [h])⟩
+            have hRL2 : RawLit t1.scope.nodes ty2 := ⟨_, hr2, fun h => hpiL (.inr (RawHasLit.substBlock
+              (fun y hy => by simp only [List.mem_singleton] at hy; subst hy; rw [hrx0]; exact id) h))⟩
+            have hRv := hq3.scoped hclw hlt2 (fun i hi => lt_of_lt_of_le (hF1 i hi) hq2.locals_le)
+              (hL1.grow hq2.xN hq2.locals hF1) hR2
+            have hq23 := hq2.trans hq3
+            have hrows2 : ∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck2.en.t.scope.nodes root :=
+              fun n d hd root hroot => (hrows n d hd root hroot).mono (hq1.trans hq23).xN
+            have hW2 := litWorld_of_rows hq3.outer.env hrows2
+            have hL2 := hL1.grow hq23.xN hq23.locals hF1
+            have hLL2 := hLL1.grow hq23.xN hq23.locals hF1
+            have hT2 := litTable_of_locals hq3.inv hW2 hL2 hLL2
+            have hty2L : LitTerm (engineWorld ck2.en) strGate (fun i => F i ∨ i = q.1.val) ty2 :=
+              RawLit.litTerm (hR2.mono hq3.xN fun _ h => h) (hRL2.mono hq3.xN)
+            have hvL := hlitw (engineWorld ck2.en) G2.locals _ (WorldExtends.refl _) (fun _ _ _ h => h)
+              (LitWorld.mono (fun _ h => h.elim) hW2) hT2 hty2L
+            obtain ⟨rv, hrv⟩ := hq3.outer.decodes hlt2
+            have hRLv : RawLit ck2.en.t.scope.nodes val := RawLit.of_litTerm hrv hvL
+            obtain ⟨hqs'L, hLLF, hRLF⟩ := hlit' hfirst _ (fun i hi => lt_of_lt_of_le (hF1 i hi) hq23.locals_le)
+              hL2 hLL2 hRv hRLv (fun n d hd root hroot => (hrows2 n d hd root hroot).mono (ArenaExtends.refl _))
+            refine ⟨fun q hq => ?_, by rw [← addQs_cons_eq]; exact hLLF, hRLF⟩
+            rcases List.mem_cons.mp hq with rfl | hq
+            · exact hq0L
+            · exact hqs'L q hq
   | _ =>
     all_goals
       obtain ⟨i1, hi1, hD⟩ := bind_eq_ok hC
@@ -1212,7 +1270,8 @@ theorem former_tele_loop_ok :
         [], .nil,
         fun _ _ _ hk' => absurd hk' (by simp), fun _ hk' => absurd hk' (by simp), fun _ hq => (by cases hq),
         fun F S _ hL hR _ _ _ hLN hRN => ⟨trivial, by rw [addQs_nil]; exact hL, by rw [addQs_nil]; exact hLN,
-          by rw [addQs_nil]; exact hR, hRN, .stop hcell (fun _ _ hc => by cases hc)⟩⟩
+          by rw [addQs_nil]; exact hR, hRN, .stop hcell (fun _ _ hc => by cases hc)⟩,
+        fun _ F _ _ hLL _ hRL _ => ⟨fun _ hq => (by cases hq), by rw [addQs_nil]; exact hLL, hRL⟩⟩
       cases il with
       | none =>
         simp only [lift, core.option.Option.unwrap_or] at hi1
@@ -1279,7 +1338,10 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
       cnt.val = xs.length ∧ (∃ u, LvlEval (arenaCell ck'.en.t.u.levels) il u) ∧
       (∃ pqs', OpenedRun ck'.en.t.scope.nodes ck'.en.locals params'.val pqs' ∧
         (first = true → RawScoped ck.en.t.scope.nodes ty (fun _ => False) → TeleScoped (fun _ => False) pqs') ∧
-        (first = true → ValueFree ck'.en.locals pqs')) ∧
+        (first = true → ValueFree ck'.en.locals pqs') ∧
+        (first = true → RawScoped ck.en.t.scope.nodes ty (fun _ => False) → RawLit ck.en.t.scope.nodes ty →
+          (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope.nodes root) →
+          ∀ q ∈ pqs', ¬ RawHasLit strGate q.2)) ∧
       (first = false → params' = params) ∧
       (first = true → params'.val.length = params.val.length + min np.val xs.length) ∧
       params.val <+: params'.val ∧
@@ -1311,7 +1373,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     have := (Prod.mk.inj (Result.ok_injective hA)).1
     cases this
   | Ok w =>
-    obtain ⟨G1, hq1, hck1, hlt, hc, hclw, -⟩ := checker_whnf_ok hF hinv ho hty hw
+    obtain ⟨G1, hq1, hck1, hlt, hc, hclw, hlitw⟩ := checker_whnf_ok hF hinv ho hty hw
     have hg1 : ck1.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hck1).trans rfl
     obtain ⟨s, hs, hB⟩ := bind_eq_ok hA
     have hrec := former_tele_loop_ok hF ck1 ty np first params w 0#usize none s hs G1 Δ hq1.inv hq1.outer
@@ -1328,7 +1390,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     | inl t =>
       obtain ⟨c0, t1, i0, c, p0⟩ := t
       simp only at hB
-      obtain ⟨G2, xs, hq2, hts, hcnt, hlv, hpF, hkeep, hlen, hpre, hgIF, hmonoF, hbfs, hpols, qs, hqs, hpw, -, hvfq, hsc⟩ := hrec
+      obtain ⟨G2, xs, hq2, hts, hcnt, hlv, hpF, hkeep, hlen, hpre, hgIF, hmonoF, hbfs, hpols, qs, hqs, hpw, -, hvfq, hsc, hlitL⟩ := hrec
       have hB' := Result.ok_injective hB
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hB'
       obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := hB'
@@ -1359,10 +1421,28 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
           (fun _ _ _ _ h => h.elim) (RawNamed.none hrw0)).1
         rw [(hpq hf).2]
         exact hT.take np.val
+      have hlitP : first = true → RawScoped ck.en.t.scope.nodes ty (fun _ => False) → RawLit ck.en.t.scope.nodes ty →
+          (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope.nodes root) →
+          ∀ q ∈ pqs', ¬ RawHasLit strGate q.2 := fun hf hR hRL hrows => by
+        have hRw : RawScoped ck1.en.t.scope.nodes w (fun _ => False) :=
+          hq1.scoped hclw hlt (fun _ h => h.elim) (fun _ _ _ _ h => h.elim) hR
+        have hrows1 : ∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck1.en.t.scope.nodes root :=
+          fun n d hd root hroot => (hrows n d hd root hroot).mono hq1.xN
+        have hW1 := litWorld_of_rows hq1.outer.env hrows1
+        have hT1 := litTable_of_locals (F := fun _ => False) hq1.inv hW1 (fun _ _ _ _ h => h.elim)
+          (fun _ _ _ _ h => h.elim)
+        have hwL := hlitw (engineWorld ck1.en) G1.locals _ (WorldExtends.refl _) (fun _ _ _ h => h)
+          (LitWorld.mono (fun _ h => h.elim) hW1) hT1 (RawLit.litTerm (hR.mono hq1.xN fun _ h => h) (hRL.mono hq1.xN))
+        obtain ⟨rw1, hrw1⟩ := hq1.outer.decodes hlt
+        obtain ⟨hqL, -, -⟩ := hlitL hf (fun _ => False) (fun _ h => h.elim) (fun _ _ _ _ h => h.elim)
+          (fun _ _ _ _ h => h.elim) hRw (RawLit.of_litTerm hrw1 hwL) hrows1
+        intro q hq
+        rw [(hpq hf).2] at hq
+        exact hqL q (List.mem_of_mem_take hq)
       have hpwQ := former_pairwise hqs hp' (fun k hk => by simpa using hbfs k hk)
           (fun k k' hk hk' hnk hkk => hpw k k' hk hk' (by simpa using hnk) hkk)
       refine ⟨G2, w, xs, hq1.trans hq2, hc.imp id (·.mono hq2.wx hq2.ghost.locals), hts, by rw [hcnt]; simp, hlv,
-        ⟨pqs', hp', hscP, fun hf q hq => hvfq q (by rw [(hpq hf).2] at hq; exact List.mem_of_mem_take hq)⟩,
+        ⟨pqs', hp', hscP, fun hf q hq => hvfq q (by rw [(hpq hf).2] at hq; exact List.mem_of_mem_take hq), hlitP⟩,
         fun h => hkeep (.inl h), fun h => by simpa using hlen h (Nat.zero_le _), hpre,
         hgIF, fun g0 h0 => hmonoF g0 (by rw [hg1]; exact h0), fun k hk => by simpa using hbfs k hk, fun k hk => by simpa using hpols k hk, qs, hqs,
         hpwQ, hvfq, fun S hfr hRty hNty hPl hPA => ?_⟩
@@ -1577,7 +1657,11 @@ theorem check_type_formers_loop_ok (np : Usize) :
               FormerCert (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2 np.val
                 ind.d.ty (np.val + ind.indices.val) ul') ∧
             (∃ pqs', OpenedRun out.2.1.en.t.scope.nodes out.2.1.en.locals out.2.2.val pqs' ∧
-              TeleScoped (fun _ => False) pqs') ∧
+              TeleScoped (fun _ => False) pqs' ∧
+              ((∀ q ∈ pqs, ¬ RawHasLit strGate q.2) →
+                (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, RawLit ck.en.t.scope.nodes ind.d.ty) →
+                (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope.nodes root) →
+                ∀ q ∈ pqs', ¬ RawHasLit strGate q.2)) ∧
             params.val <+: out.2.2.val ∧
             GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
             ((0 < iter.count.val ∨ iter.iter.slice.val.drop iter.iter.i ≠ []) → out.2.2.val.length = np.val) ∧
@@ -1601,7 +1685,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
   · cases Result.ok_injective hA
     simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at hout
     obtain ⟨rfl, rfl⟩ := hout
-    refine ⟨G, ul, QuotePost.refl hinv ho, fun _ => rfl, hres, fun ind hind => ?_, ⟨pqs, hparams, hTP⟩,
+    refine ⟨G, ul, QuotePost.refl hinv ho, fun _ => rfl, hres, fun ind hind => ?_, ⟨pqs, hparams, hTP, fun h _ _ => h⟩,
       List.prefix_refl _, hgI, fun _ h => h, fun h => ?_, by rw [List.drop_eq_nil_of_le hge]; rfl,
       fun _ _ _ _ j hj => absurd hj (by omega)⟩
     · rw [List.drop_eq_nil_of_le hge] at hind
@@ -1633,7 +1717,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
         cases hout
       | Ok val =>
         obtain ⟨cnt, tyF, il⟩ := val
-        obtain ⟨G2, w, xs, hq2, hcw, hts, hcnt, -, ⟨pqs2, hp2, hsc2, hvf2⟩, hkeep2, hlen2, hpre2, hgI2, hmono2, hbfs2, hpols2, qsF, hqsF,
+        obtain ⟨G2, w, xs, hq2, hcw, hts, hcnt, -, ⟨pqs2, hp2, hsc2, hvf2, hlit2⟩, hkeep2, hlen2, hpre2, hgI2, hmono2, hbfs2, hpols2, qsF, hqsF,
             hpwF, hvfF, hclean2⟩ :=
           former_tele_ok hF
           hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta) (hq1.lt ho (htys _ hind)) (hparams.grow hq1.xN hq1.locals)
@@ -1801,9 +1885,26 @@ theorem check_type_formers_loop_ok (np : Usize) :
                     exact forall₂_varOK_functional hp2.1 (hparams.grow (hq1.xN.trans hq2.xN) (hq1.trans hq2).locals).1
                   rw [hpq]
                   exact hTP
+              have hLP2 : (∀ q ∈ pqs, ¬ RawHasLit strGate q.2) →
+                  (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, RawLit ck.en.t.scope.nodes ind.d.ty) →
+                  (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope.nodes root) →
+                  ∀ q ∈ pqs2, ¬ RawHasLit strGate q.2 := fun hP hT hR => by
+                by_cases h0 : iter.count.val = 0
+                · have hf : decide (iter.count = 0#usize) = true := by
+                    simp only [decide_eq_true_eq]; exact UScalar.eq_of_val_eq (by simp [h0])
+                  exact hlit2 hf ((hcls _ hind).mono hq1.xN fun _ h => h) ((hT _ hind).mono hq1.xN)
+                    fun n d hd r hr => (hR n d hd r hr).mono hq1.xN
+                · have hf : decide (iter.count = 0#usize) = false := by
+                    simp only [decide_eq_false_iff_not]
+                    intro h; apply h0; rw [h]; rfl
+                  have hpq : pqs2 = pqs := by
+                    rw [hkeep2 hf] at hp2
+                    exact forall₂_varOK_functional hp2.1 (hparams.grow (hq1.xN.trans hq2.xN) (hq1.trans hq2).locals).1
+                  rw [hpq]
+                  exact hP
               split at hG
               · rename_i h0c
-                obtain ⟨G4, ul', hq4, hul', hres', hall, hpF, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+                obtain ⟨G4, ul', hq4, hul', hres', hall, ⟨pqsF, hpFo, hTPF, hlitF⟩, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
                   ih iter1 ck3 params1 l ils1 out hG G3 Δ ul1 hq3.inv hq3.outer (by rw [hq13.meta]; exact hmeta)
                     (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) pqs2 (hp2.grow hq3.xN hq3.locals) hTP2
                     (fun _ => hvf3)
@@ -1811,7 +1912,9 @@ theorem check_type_formers_loop_ok (np : Usize) :
                     (fun h => absurd h (by omega)) (fun _ => hlenP) hul1 hgI3 res ils' hout
                 have hu := hul' hcount1
                 subst hu
-                refine ⟨G4, ul', hq13.trans hq4, fun hc => ?_, hres', fun ind hm => ?_, hpF, hpre2.trans hpreF,
+                refine ⟨G4, ul', hq13.trans hq4, fun hc => ?_, hres', fun ind hm => ?_, ⟨pqsF, hpFo, hTPF, fun hP hT hR => hlitF (hLP2 hP hT hR)
+                  (fun ind hm => (hT ind (htail ind hm)).mono hq13.xN) fun n d hd r hr => (hR n d hd r hr).mono hq13.xN⟩,
+                  hpre2.trans hpreF,
                   hgIF, fun g0 h0 => hmonoF g0 (hmono3 g0 h0), fun _ => hlenF (.inl hcount1), hils _ hilsF,
                   fun S hfr hNs hPA j hj => ?_⟩
                 · rw [h0c] at hc; simp at hc
@@ -1854,7 +1957,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                     unfold universe.Terms.level_eq term.Universes.level_eq at hle
                     exact verified_universe_equivalent_sound_lvlEval hq3.outer.levels.mem hul1 hresM hle
                   subst hu1
-                  obtain ⟨G4, ul', hq4, hul', hres', hall, hpF, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+                  obtain ⟨G4, ul', hq4, hul', hres', hall, ⟨pqsF, hpFo, hTPF, hlitF⟩, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
                     ih iter1 ck3 params1 result ils1 out hH G3 Δ ul1 hq3.inv hq3.outer (by rw [hq13.meta]; exact hmeta)
                       (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) pqs2 (hp2.grow hq3.xN hq3.locals) hTP2
                     (fun _ => hvf3)
@@ -1862,7 +1965,9 @@ theorem check_type_formers_loop_ok (np : Usize) :
                       (fun h => absurd h (by omega)) (fun _ => hlenP) hresM hgI3 res ils' hout
                   have hu := hul' hcount1
                   subst hu
-                  refine ⟨G4, ul', hq13.trans hq4, fun _ => rfl, hres', fun ind hm => ?_, hpF, hpre2.trans hpreF,
+                  refine ⟨G4, ul', hq13.trans hq4, fun _ => rfl, hres', fun ind hm => ?_, ⟨pqsF, hpFo, hTPF, fun hP hT hR => hlitF (hLP2 hP hT hR)
+                  (fun ind hm => (hT ind (htail ind hm)).mono hq13.xN) fun n d hd r hr => (hR n d hd r hr).mono hq13.xN⟩,
+                  hpre2.trans hpreF,
                     hgIF, fun g0 h0 => hmonoF g0 (hmono3 g0 h0), fun _ => hlenF (.inl hcount1), hils _ hilsF,
                     fun S hfr hNs hPA j hj => ?_⟩
                   · rw [hrem] at hm
@@ -1910,7 +2015,9 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
           FormerCert (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2 np.val
             ind.d.ty (np.val + ind.indices.val) ul) ∧
         (∃ pqs, OpenedRun out.2.1.en.t.scope.nodes out.2.1.en.locals out.2.2.val pqs ∧
-          TeleScoped (fun _ => False) pqs) ∧
+          TeleScoped (fun _ => False) pqs ∧
+          ((∀ ind ∈ inds.val, RawLit ck.en.t.scope.nodes ind.d.ty) → (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope.nodes root) →
+            ∀ q ∈ pqs, ¬ RawHasLit strGate q.2)) ∧
         GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
         (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length ∧
         ∀ S, NamesFresh (engineWorld ck.en) S → (∀ ind ∈ inds.val, RawNamed ck.en.t.scope.nodes ind.d.ty S) →
@@ -1930,11 +2037,13 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
   simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
     core.iter.traits.iterator.Iterator.enumerate.default] at hit2
   cases Result.ok_injective hit2
-  obtain ⟨G', ul', hq, -, hres, hall, hpF, -, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+  obtain ⟨G', ul', hq, -, hres, hall, ⟨pqsF, hpFo, hTPF, hlitF⟩, -, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
     check_type_formers_loop_ok hF np _ ck params 0#u32 _ out hB
     G Δ Lvl.zero hinv ho hmeta (fun ind hm => htys ind (by simpa using hm)) [] (by rw [hparams]; exact ⟨.nil, .nil⟩)
     trivial (fun h => by simp at h) (fun ind hm => hcls ind (by simpa using hm)) (fun _ => hparams) (fun h => by simp at h) (.zero ho.levels.zeroAt0) hgI res ils hout
-  exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm), hpF, hgIF, hmonoF,
+  exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm),
+    ⟨pqsF, hpFo, hTPF, fun hT hR => hlitF (fun _ h => by cases h) (fun ind hm => hT ind (by simpa using hm)) hR⟩,
+    hgIF, hmonoF,
     fun hne => hlenF (.inr (by simpa using hne)), by simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hilsF,
     fun S hfr hN s hs => by
       simpa using hallC S hfr (fun ind' hm' => hN ind' (by simpa using hm')) (fun h => by simp at h) s
