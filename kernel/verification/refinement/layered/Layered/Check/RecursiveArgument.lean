@@ -1,0 +1,194 @@
+import Layered.Check.Positive
+
+/-!
+# Recursive Arguments of an Unsafe Constructor (`inductive::recursive_argument`)
+
+An unsafe constructor's field is not checked for positivity: `recursive_argument` (`inductive.rs:495-513`) reduces
+the field type to weak head normal form, peels a Π by binding its domain (gadget annotations stripped) to a fresh
+checker local, and at any other head asks whether the residual applies a block member. The walk keeps the engine
+invariant, and its result names the residual and the peeled locals.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
+open Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
+
+namespace Layered.Check
+
+/-- What an accepting `recursive_argument` started in checker `c` with handles `xs` gives in its final checker
+`ck'`: the peeled locals are the next ones after `c`'s, and for `some (e', xs')` the residual `e'` denotes and the
+handles `xs'` extend `xs` by the peeled locals. -/
+def RecOutcome (c ck' : check.Checker) (xs : alloc.vec.Vec U32) (o : Option (U32 × alloc.vec.Vec U32)) : Prop :=
+  ∃ ps : List (U32 × RawTerm), (∀ k (hk : k < ps.length), (ps[k]'hk).1.val = c.en.locals.val.length + k) ∧
+    ∀ e' xs', o = some (e', xs') → (∃ r', RawTermDenotes (arenaCell ck'.en.t.scope.nodes) e' r') ∧
+      xs'.val.take xs.val.length = xs.val ∧
+      List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps
+
+/-- `inductive::ind_app` reads the checker without writing it. -/
+theorem ind_app_checker {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind} {params levels : Slice U32}
+    {o : Option (Usize × alloc.vec.Vec U32)} (h : inductive.ind_app ck e inds params levels = ok (o, ck')) :
+    ck' = ck := by
+  unfold inductive.ind_app at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
+/-- `inductive::recursive_argument`'s loop (`inductive.rs:498-512`). -/
+theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env.Decl)
+    (inds : Slice inductive.Ind) (params levels : Slice U32) :
+    ∀ (c : check.Checker) (e : U32) (xs : alloc.vec.Vec U32) (e1 : env.Environment) (c1 : synthetic.Context)
+      (r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic))
+      (ck' : check.Checker),
+      inductive.recursive_argument_loop inds params levels c e xs e1 c1 = ok (r, ck') →
+      ∀ o, r = .Ok o →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
+      e.val < arenaLen c.en.t.scope.nodes →
+        (∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
+        (GadgetsInv c.en.t rows c.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
+        RecOutcome c ck' xs o := by
+  partial_induct inductive.recursive_argument_loop
+  intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho hmeta he
+  obtain ⟨⟨r0, ck⟩, hwh, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ =>
+    simp only [bind_ok] at h
+    cases Result.ok_injective h
+    cases hro
+  | Ok val =>
+    obtain ⟨G1, hq1, hck, hlt, -⟩ := checker_whnf_ok hinv ho he hwh
+    have hmeta1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
+    have hgad1 : ck.gadgets = c.gadgets := by rw [hck]
+    have hwf1 := hq1.outer.store.terms.nodesWF
+    obtain ⟨rv, hrv⟩ := hq1.outer.decodes hlt
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+    simp only [lift, bind_ok] at hs
+    obtain ⟨n, hn, hs⟩ := bind_eq_ok hs
+    have hcell := arena_index_cell hwf1 hn
+    rw [cast_usize_val] at hcell
+    have hraw := raw_inv hcell hrv
+    split at hs
+    · -- `Π a b`: peel the domain
+      rename_i a b
+      simp only [RawOfNode] at hraw
+      obtain ⟨ra, rb, rfl, hra, hrb⟩ := hraw
+      obtain ⟨⟨a1, ckg⟩, hun, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      obtain ⟨g, rfl, hsomeg, hnoneg, hunr⟩ := unannotated_ok hwf1 hun
+      obtain ⟨A1, hA1, -⟩ := hunr ra hra
+      obtain ⟨⟨r1, ck2⟩, hcl, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      cases r1 with
+      | Err _ =>
+        cases Result.ok_injective hs
+        simp only at h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        cases hro
+      | Ok val1 =>
+        obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, hgad2, G2, hq2, hmeta2, -⟩ :=
+          checked_local_ok hF (ck := { ck with gadgets := some g }) hq1.inv hq1.outer hmeta1 hcl
+        obtain ⟨xs1, hpush, hs⟩ := bind_eq_ok hs
+        have hxs1 := Layered.Nbe.vec_push hpush
+        obtain ⟨⟨e2, t3⟩, hsub, hs⟩ := bind_eq_ok hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        cases Result.ok_injective hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        obtain ⟨hso, hok3, hx3, hsubraw⟩ := terms_subst_ok hok2 (hrb.mono hx2) (.free hcellv) hsub
+        have hu3 : t3.u = ck.en.t.u := by
+          rw [hso]; change ck2.en.t.u = ck.en.t.u; rw [hsc2]
+        have hlw3 : LevelArenaWF t3.u.levels := by rw [hu3]; exact hq1.outer.levels
+        have hinst3 : InstOK t3 := (hq1.outer.inst.scope_grow hsc2 hx2).scope_grow hso hx3
+        have hx13 : ArenaExtends ck.en.t.scope.nodes t3.scope.nodes := hx2.trans hx3
+        have hl13 : ArenaExtends ck.en.t.u.levels t3.u.levels := by rw [hu3]; exact ArenaExtends.refl _
+        have hinv3 : Inv (engineWorld ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en) G2 Δ
+              ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
+            OuterOK rows ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
+            QuotePost rows G2 Δ ck2.en { ck2.en with t := t3 } G2 := by
+          obtain ⟨hi, hoo, hX⟩ := hq2.inv.term_step hF hq2.outer (t' := t3) (lv := ck2.en.locals)
+            (lb := ck2.en.local_binders) (xs := []) (by simp) hok3 hlw3 hinst3 hx3
+            (by rw [hso]; exact ArenaExtends.refl _)
+            (fun k x hk => by
+              change ck2.en.«meta».val[k]? = some x at hk
+              rw [hmeta2] at hk
+              simp at hk)
+          exact ⟨hi, hoo, QuotePost.of_terms hi hoo hx3 (by rw [hso]; exact ArenaExtends.refl _) hX⟩
+        have hlt3 : e2.val < arenaLen t3.scope.nodes := by
+          obtain ⟨_, hc⟩ := rawTermDenotes_cell hsubraw
+          exact arenaCell_some_lt hok3.terms.nodesWF hc
+        obtain ⟨⟨GR, hqR, hmR⟩, hgR, ps, hfresh, hsome⟩ :=
+          ih _ _ _ _ _ _ _ h o hro G2 Δ hinv3.1 hinv3.2.1 hmeta2 hlt3
+        have hloc : ck.en.locals = c.en.locals := by rw [hck]
+        have hlocs : ∃ added, ck'.en.locals.val = c.en.locals.val ++ ((a1, none) :: added) := by
+          obtain ⟨added, hadded⟩ := hqR.locals
+          refine ⟨added, ?_⟩
+          rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]
+          change (ck.en.locals.val ++ _) ++ _ = _; rw [hloc]; simp
+        have hxv : x.val = c.en.locals.val.length := by rw [hxlen]; change ck.en.locals.val.length = _; rw [hloc]
+        have hl3 : (({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val.length) =
+            c.en.locals.val.length + 1 := by
+          change ck2.en.locals.val.length = _; rw [hloc2]; change (ck.en.locals.val ++ _).length = _
+          rw [hloc]; simp
+        have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hqR.xN
+        refine ⟨⟨GR, hq1.trans (hq2.trans (hinv3.2.2.trans hqR)), hmR⟩, fun hg => hgR ?_,
+          (x, A1) :: ps, fun k hk => ?_, fun e' xs' hs' => ?_⟩
+        · exact (gadgets_after hq1.outer.env.table hwf1 hq1.outer.levels.mem
+            (hg.of_eq hgad1 hq1.xN hq1.xL) hsomeg hnoneg).of_eq hgad2 hx13 hl13
+        · cases k with
+          | zero => exact hxv
+          | succ k =>
+            have := hfresh k (by simpa using hk)
+            rw [hl3] at this
+            simp only [List.getElem_cons_succ]
+            omega
+        · obtain ⟨hden, htake, hfor⟩ := hsome e' xs' hs'
+          rw [hxs1] at htake hfor
+          have hdecomp : xs'.val = xs.val ++ ([val1] ++ xs'.val.drop (xs.val ++ [val1]).length) := by
+            conv_lhs => rw [← List.take_append_drop (xs.val ++ [val1]).length xs'.val]
+            rw [htake, List.append_assoc]
+          refine ⟨hden, ?_, ?_⟩
+          · rw [hdecomp, List.take_left]
+          · have hsplit : xs'.val.drop xs.val.length = val1 :: xs'.val.drop (xs.val ++ [val1]).length := by
+              conv_lhs => rw [hdecomp]
+              rw [List.drop_left]; rfl
+            obtain ⟨added, hadded⟩ := hlocs
+            rw [hsplit]
+            refine .cons ⟨a1, none, hxf _ _ hcellv, ?_, hA1.mono (hx13.trans hqR.xN)⟩ hfor
+            rw [hadded, hxv]; simp
+    · -- any other head: the residual, when it applies a block member
+      obtain ⟨⟨o2, ck3⟩, hia, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      obtain ⟨o1, hmap, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      simp only at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases hro
+      have hck3 : ck3 = ck := ind_app_checker hia
+      subst hck3
+      refine ⟨⟨G1, hq1, hmeta1⟩, fun hg => hg.of_eq hgad1 hq1.xN hq1.xL, [], fun k hk => absurd hk (by simp),
+        fun e' xs' hs' => ?_⟩
+      cases o2 with
+      | none => cases Result.ok_injective hmap; cases hs'
+      | some p =>
+        simp only [core.option.Option.map, bind_ok] at hmap
+        unfold inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32.call_once
+          at hmap
+        cases Result.ok_injective hmap
+        cases hs'
+        exact ⟨⟨rv, hrv⟩, List.take_length, by simp⟩
+
+/-- `inductive::recursive_argument` (`inductive.rs:495-513`) on a field type `e` in an invariant checker: the walk
+keeps the invariant and the gadgets, and its result is a `RecOutcome` from no handles. -/
+theorem recursive_argument_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
+    {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind} {params levels : Slice U32}
+    {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
+    {o : Option (U32 × alloc.vec.Vec U32)}
+    (h : inductive.recursive_argument ck e inds params levels = ok (r, ck')) (hro : r = .Ok o)
+    {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (hmeta : ck.en.«meta».val = []) (he : e.val < arenaLen ck.en.t.scope.nodes) :
+    (∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
+      (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
+      RecOutcome ck ck' (alloc.vec.Vec.new U32) o := by
+  unfold inductive.recursive_argument at h
+  exact recursive_argument_loop_ok hF rows inds params levels _ _ _ _ _ _ _ h o hro G Δ hinv ho hmeta he
+
+end Layered.Check
