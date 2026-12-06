@@ -743,6 +743,33 @@ theorem decls_fresh (hvl : DeclVisitLaw) {inp : Kernel.parse.Input} {D : Type}
     cases u
     exact ⟨flat, loc, idx0, cf, hfl, hloc, hidx, hfold, hp, hw, hi rfl⟩
 
+/-- Section `j` of a finished writer's stream is its view of section `j`. -/
+theorem closedSecs_getD {done : List (List U8)} {cur : List U8} (hle : done.length ≤ 17)
+    (hcl : done.length = 17 → cur = []) {j : Nat} (hj : j < 17) :
+    (closedSecs done cur).getD j List.nil = secView done cur j := by
+  unfold closedSecs openAt secView
+  by_cases h1 : done.length + 1 < 18
+  · rw [ite_eq_left h1]
+    simp only
+    by_cases hj1 : j < done.length
+    · rw [dite_eq_left hj1, List.getD_eq_getElem?_getD, List.append_assoc,
+        List.getElem?_append_left hj1, List.getElem?_eq_getElem hj1]
+      rfl
+    · rw [dite_eq_right hj1]
+      by_cases hj2 : j = done.length
+      · subst hj2
+        simp
+      · rw [ite_eq_right hj2, List.getD_eq_getElem?_getD, List.append_assoc, List.getElem?_append_right (by omega)]
+        simp only [List.singleton_append, List.getElem?_cons]
+        rw [ite_eq_right (by omega)]
+        simp only [List.getElem?_replicate]
+        split <;> rfl
+  · rw [ite_eq_right h1]
+    have h17 : done.length = 17 := by omega
+    simp only
+    rw [dite_eq_left (by omega), List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
+    rfl
+
 end frames
 
 end Leap.Image
