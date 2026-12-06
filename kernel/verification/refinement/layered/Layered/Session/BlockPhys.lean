@@ -240,14 +240,15 @@ theorem TermsPrefix.refl (t : term.Terms) : TermsPrefix t t :=
 theorem NamesPrefix.refl (e : env.Environment) : NamesPrefix e e := ⟨List.prefix_refl _, List.prefix_refl _⟩
 
 /-- What a step of `add_typed` keeps on every outcome from an input with a physical core over `k` frames: a core with
-the same frames, the outer fields and base verdicts, a progressing context whose cache keeps the property `C`, grown
-term and name arenas, every row outside the names `U`, the open journal and every frame's dependency undo. -/
-structure StepPost (C : parse.Input → Prop) (U : U32 → Prop) (temp inp : parse.Input) (k : Nat) : Prop where
+the same frames, the outer fields and base verdicts, a progressing context whose cache has `C'` when the input's has
+`C`, grown term and name arenas, every row outside the names `U`, the open journal and every frame's dependency
+undo. -/
+structure StepPost (C C' : parse.Input → Prop) (U : U32 → Prop) (temp inp : parse.Input) (k : Nat) : Prop where
   core : ∃ rows', InputCore temp rows' k
   outer : InputOuterEq temp inp
   base : temp.base_verdicts = inp.base_verdicts
   progress : ContextProgress temp inp
-  cached : C inp → C temp
+  cached : C inp → C' temp
   terms : TermsPrefix inp.t temp.t
   names : NamesPrefix inp.env temp.env
   keeps : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ¬ U m →
@@ -256,19 +257,19 @@ structure StepPost (C : parse.Input → Prop) (U : U32 → Prop) (temp inp : par
   depUndo : ∀ s, DepUndoOK inp s → DepUndoOK temp s
 
 /-- A step of `add_typed` from any input with a physical core. -/
-def StepFrame (C : parse.Input → Prop) (U : U32 → Prop) (temp inp : parse.Input) : Prop :=
-  ∀ rows k, InputCore inp rows k → StepPost C U temp inp k
+def StepFrame (C C' : parse.Input → Prop) (U : U32 → Prop) (temp inp : parse.Input) : Prop :=
+  ∀ rows k, InputCore inp rows k → StepPost C C' U temp inp k
 
 /-- A step keeping the clean cached context and writing rows only at the names `U`. -/
-abbrev TypedFrameOn (U : U32 → Prop) : parse.Input → parse.Input → Prop := StepFrame CachedContextOK U
+abbrev TypedFrameOn (U : U32 → Prop) : parse.Input → parse.Input → Prop := StepFrame CachedContextOK CachedContextOK U
 
 /-- A step keeping the clean cached context and every row. -/
 abbrev TypedFrame : parse.Input → parse.Input → Prop := TypedFrameOn fun _ => False
 
 /-- A step keeping the cache tracked from a fresh capture and writing rows only at the names `U`. -/
-abbrev TrackedFrame (U : U32 → Prop) : parse.Input → parse.Input → Prop := StepFrame CacheTracked U
+abbrev TrackedFrame (U : U32 → Prop) : parse.Input → parse.Input → Prop := StepFrame CacheTracked CacheTracked U
 
-theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.Input) : StepFrame C U a a :=
+theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.Input) : StepFrame C C U a a :=
   fun rows _ hc =>
   ⟨⟨rows, hc⟩, InputOuterEq.refl a, rfl, ContextProgress.refl a, id,
     ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩, ⟨List.prefix_refl _, List.prefix_refl _⟩,
@@ -276,8 +277,8 @@ theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.
 
 theorem TypedFrame.refl (a : parse.Input) : TypedFrame a a := StepFrame.refl a
 
-theorem StepFrame.trans {C : parse.Input → Prop} {U : U32 → Prop} {a b c : parse.Input} (h₁ : StepFrame C U b a)
-    (h₂ : StepFrame C U c b) : StepFrame C U c a :=
+theorem StepFrame.trans {C₁ C₂ C₃ : parse.Input → Prop} {U : U32 → Prop} {a b c : parse.Input}
+    (h₁ : StepFrame C₁ C₂ U b a) (h₂ : StepFrame C₂ C₃ U c b) : StepFrame C₁ C₃ U c a :=
   fun rows k hc =>
     let p₁ := h₁ rows k hc
     let p₂ := h₂ p₁.core.choose k p₁.core.choose_spec
@@ -291,19 +292,32 @@ theorem TypedFrame.trans {a b c : parse.Input} (h₁ : TypedFrame b a) (h₂ : T
   StepFrame.trans h₁ h₂
 
 /-- A step writing rows at the names `U` writes rows only at any larger set of names. -/
-theorem StepFrame.mono {C : parse.Input → Prop} {U V : U32 → Prop} {a b : parse.Input} (hUV : ∀ m, U m → V m)
-    (h : StepFrame C U b a) : StepFrame C V b a :=
+theorem StepFrame.mono {C C' : parse.Input → Prop} {U V : U32 → Prop} {a b : parse.Input} (hUV : ∀ m, U m → V m)
+    (h : StepFrame C C' U b a) : StepFrame C C' V b a :=
   fun rows k hc => let p := h rows k hc
     ⟨p.core, p.outer, p.base, p.progress, p.cached, p.terms, p.names,
       fun m d hd hv => p.keeps m d hd fun hu => hv (hUV m hu), p.journaled, p.depUndo⟩
 
 /-- Writing rows only at names the step's input does not have keeps every row of the input. -/
-theorem StepFrame.close {C : parse.Input → Prop} {U : U32 → Prop} {a b : parse.Input} (h : StepFrame C U b a)
-    (hU : ∀ m, U m → lookupDeclInMap a.env.decls m = Result.ok none) : StepFrame C (fun _ => False) b a :=
+theorem StepFrame.close {C C' : parse.Input → Prop} {U : U32 → Prop} {a b : parse.Input} (h : StepFrame C C' U b a)
+    (hU : ∀ m, U m → lookupDeclInMap a.env.decls m = Result.ok none) : StepFrame C C' (fun _ => False) b a :=
   fun rows k hc => let p := h rows k hc
     ⟨p.core, p.outer, p.base, p.progress, p.cached, p.terms, p.names,
       fun m d hd _ => p.keeps m d hd fun hu => (by rw [hU m hu] at hd; cases Result.ok_injective hd),
       p.journaled, p.depUndo⟩
+
+/-- The cache property a step's output has may be weakened. -/
+theorem StepFrame.weaken {C C' C'' : parse.Input → Prop} {U : U32 → Prop} {a b : parse.Input}
+    (hw : ∀ x, C' x → C'' x) (h : StepFrame C C' U b a) : StepFrame C C'' U b a :=
+  fun rows k hc => let p := h rows k hc
+    ⟨p.core, p.outer, p.base, p.progress, fun c => hw _ (p.cached c), p.terms, p.names, p.keeps, p.journaled,
+      p.depUndo⟩
+
+/-- A step keeping every row and a cache property keeps any cache property its input-side fields determine. -/
+theorem StepFrame.recache {C C' D D' : parse.Input → Prop} {U : U32 → Prop} {a b : parse.Input}
+    (hc : D a → D' b) (h : StepFrame C C' U b a) : StepFrame D D' U b a :=
+  fun rows k hcore => let p := h rows k hcore
+    ⟨p.core, p.outer, p.base, p.progress, hc, p.terms, p.names, p.keeps, p.journaled, p.depUndo⟩
 
 /-- A step that changes only the terms, keeping them well formed, every cell and the unpacked level map. -/
 theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
@@ -357,7 +371,7 @@ theorem ReturnFrame.of_body {inp mid : parse.Input} {frames : List SavedFrame}
 
 theorem ReturnFrame.of_typed {inp temp mid : parse.Input} {frames : List SavedFrame}
     (hj : EnvJournaled inp.env (frames.reverse.map (·.e0))) (hdu : ∀ s ∈ frames, DepUndoOK inp s)
-    (hcached : CachedContextOK inp) {k : Nat} (tf : StepPost CachedContextOK (fun _ => False) temp inp k) (hb : SameBody temp mid) :
+    (hcached : CachedContextOK inp) {k : Nat} (tf : StepPost CachedContextOK CachedContextOK (fun _ => False) temp inp k) (hb : SameBody temp mid) :
     ReturnFrame inp mid frames := by
   obtain ⟨o1, o2, o3, o4, -, o6, -, -, -, -, -, o12⟩ := tf.outer
   have hdu' : ∀ s ∈ frames, DepUndoOK mid s := fun s hs => by
