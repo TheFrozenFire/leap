@@ -776,7 +776,7 @@ private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
   · cases Result.ok_injective call
     exact ⟨rfl, unpacked⟩
 
-private theorem select_all_keeps_view_fields {views after : parse.views.ModuleViews}
+theorem select_all_keeps_view_fields {views after : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment}
     (call : views.select_all terms environment = ok (.Ok (), after)) :
     moduleViewFields after = moduleViewFields views ∧ dependencyViews after = dependencyViews views ∧

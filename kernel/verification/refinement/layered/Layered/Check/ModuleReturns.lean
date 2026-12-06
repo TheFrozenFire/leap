@@ -596,22 +596,30 @@ structure WriterEntryReady (input : parse.Input) : Prop where
   levels : LevelArenaWF input.t.u.levels
   inst : InstOK input.t
 
-theorem ArtifactsReady.rows_frame {before after : parse.Input} {rows : U32 → Option env.Decl}
+theorem ArtifactsReady.reads_frame {before after : parse.Input} {rows : U32 → Option env.Decl}
     (ready : ArtifactsReady before) (entry : EnvRows before.env rows) (exit : EnvRows after.env rows)
-    (views : moduleViewFields after.views = moduleViewFields before.views) : ArtifactsReady after := by
+    (registry : ∀ key, moduleMapGet after.views.artifacts key = moduleMapGet before.views.artifacts key)
+    (mask : after.views.partial_definitions.val = before.views.partial_definitions.val)
+    (blocks : after.views.installed_blocks.val = before.views.installed_blocks.val) :
+    ArtifactsReady after := by
   have same {key : U32} {row : env.Decl} (found : env.Environment.get after.env key = Result.ok (.Ok row)) :
       env.Environment.get before.env key = Result.ok (.Ok row) :=
     (env_get_rows entry key row).mpr ((env_get_rows exit key row).mp found)
-  have registry : after.views.artifacts = before.views.artifacts := congrArg (fun fields => fields.2.2.1) views
-  have mask : after.views.partial_definitions = before.views.partial_definitions := congrArg Prod.fst views
-  have blocks : after.views.installed_blocks = before.views.installed_blocks := congrArg (fun fields => fields.2.2.2) views
   refine ⟨?_, fun _ _ _ _ found => ready.quotients _ _ _ _ (same found), ?_, ?_⟩
-  · simpa only [RegistryNamesDecode, registry] using ready.registry
+  · intro key registryEntry found
+    exact ready.registry key registryEntry ((registry key) ▸ found)
   · simpa only [mask] using ready.savedDefinitions
   · intro block present key keyAt
     have original : block ∈ before.views.installed_blocks.val := by rwa [blocks] at present
     obtain ⟨outside, group⟩ := ready.groups block original key keyAt
     exact ⟨by simpa only [mask] using outside, fun row tag found => group row tag (same found)⟩
+
+theorem ArtifactsReady.rows_frame {before after : parse.Input} {rows : U32 → Option env.Decl}
+    (ready : ArtifactsReady before) (entry : EnvRows before.env rows) (exit : EnvRows after.env rows)
+    (views : moduleViewFields after.views = moduleViewFields before.views) : ArtifactsReady after := by
+  have registry : after.views.artifacts = before.views.artifacts := congrArg (fun fields => fields.2.2.1) views
+  exact ready.reads_frame entry exit (fun key => by rw [registry])
+    (congrArg (fun fields => fields.1.val) views) (congrArg (fun fields => fields.2.2.2.val) views)
 
 private theorem WriterEntryReady.intern {before after : parse.Input} {key : env.NameKey} {nameKey : U32}
     (ready : WriterEntryReady before) (main : KeyLive before.env key)
@@ -638,6 +646,51 @@ theorem checkpoint_name_backing {before after : parse.Input} {cp : parse.transac
     ready.names.tables.flush flush
   obtain ⟨agree, _, _⟩ := begin_env_agrees arc frame.namesWF frame.keysWF began
   exact agree.2.2.2.1.trans frame.env.2.2.2.1
+
+/-- The physical tables at an owned rollback are the saved checkpoint's
+tables. This result uses the state returned by the join, before the rewind. -/
+theorem restored_checkpoint_physical {joined saved after : parse.Input}
+    {frozen : term.Terms} {cp : parse.transaction.Checkpoint}
+    {rows : U32 → Option env.Decl} {snapshots : List env.Environment} {snapshot : env.Environment}
+    (arc : ArcGetMutLaw) (current : WriterEntryReady joined) (savedReady : WriterEntryReady saved)
+    (savedRows : EnvRows saved.env rows) (agrees : EnvAgrees saved.env snapshot)
+    (journal : EnvJournaled joined.env (snapshots ++ [snapshot]))
+    (mark : term.Terms.checkpoint saved.t = Result.ok cp.terms)
+    (nameExtent : cp.names.val = arenaLen saved.env.names)
+    (nodes : arenaVals saved.t.scope.nodes <+: arenaVals joined.t.scope.nodes)
+    (metas : arenaVals saved.t.scope.meta <+: arenaVals joined.t.scope.meta)
+    (levels : arenaVals saved.t.u.levels <+: arenaVals joined.t.u.levels)
+    (freeze : term.Terms.freeze joined.t = Result.ok frozen)
+    (rewind : term.Terms.rewind frozen cp.terms = Result.ok after.t)
+    (undo : env.Environment.rollback_transaction joined.env cp.names = Result.ok after.env) :
+    EnvRows after.env rows ∧ NameKeysOK after.env ∧ EnvJournaled after.env snapshots ∧
+      StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
+      arenaCell after.t.scope.nodes = arenaCell saved.t.scope.nodes ∧
+      arenaCell after.t.u.levels = arenaCell saved.t.u.levels := by
+  obtain ⟨store, univs, _, nodesAt, metasAt, levelsAt, _⟩ :=
+    terms_freeze_ok current.store current.levels current.inst (fun _ _ _ h => arc _ _ _ h) freeze
+  have frozenNodes := arenaVals_eq_of_cells current.store.terms.nodesWF store.terms.nodesWF nodesAt
+  have frozenMetas := arenaVals_eq_of_cells current.store.terms.metasWF store.terms.metasWF metasAt
+  have frozenLevels := arenaVals_eq_of_cells current.levels.mem univs.mem levelsAt
+  obtain ⟨nodeExtent, levelExtent⟩ := terms_checkpoint_spec savedReady.store.terms.nodesWF
+    savedReady.levels.mem mark
+  obtain ⟨afterStore, afterLevels, afterInst, rowNodes, _, rowLevels⟩ :=
+    terms_rewind_restores (fun _ _ _ h => arc _ _ _ h) savedReady.store savedReady.levels store univs
+      (frozenNodes ▸ nodes) (frozenMetas ▸ metas) (frozenLevels ▸ levels) nodeExtent levelExtent rewind
+  have names := savedReady.names.tables
+  have nameLength : cp.names.val = (arenaVals snapshot.names).length := by
+    rw [← agrees.2.2.2.2.2.2.1, arenaVals_length names.1]
+    exact nameExtent
+  have keyLength : cp.names.val = (arenaVals snapshot.name_keys).length := by
+    rw [← agrees.2.2.2.2.2.2.2, arenaVals_length names.2.1, ← names.2.2.1]
+    exact nameExtent
+  obtain ⟨journal, restored, wfNames, wfKeys, cache⟩ :=
+    env_rollback_journaled arc journal current.names.tables.1 current.names.tables.2.1 nameLength keyLength undo
+  have same := restored.trans agrees.symm
+  refine ⟨savedRows.agree same (.inl cache), savedReady.names.agree same wfNames wfKeys, journal,
+    afterStore, afterLevels, afterInst, funext (fun slot => ?_), funext (fun slot => ?_)⟩
+  · rw [arenaCell_eq_vals afterStore.terms.nodesWF, arenaCell_eq_vals savedReady.store.terms.nodesWF, rowNodes]
+  · rw [arenaCell_eq_vals afterLevels.mem, arenaCell_eq_vals savedReady.levels.mem, rowLevels]
 
 /-- The name builders retain physical readiness through active and inactive views. -/
 theorem WriterEntryReady.str_name {before after : parse.Input} {pre key : U32} {text : Str}

@@ -252,6 +252,43 @@ private theorem clear_view_preserves_numbering {before after : parse.views.Modul
   rw [clear_view_fields call]
   exact ⟨rfl, rfl⟩
 
+/-- The returned rollback either refuses at ownership or uses the state
+returned by joining outstanding work before rewinding its arenas and maps. -/
+theorem checkpoint_rollback_frame {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (call : parse.transaction.Input.rollback before cp = Result.ok (status, after)) :
+    (∃ error, status = .Err error ∧ after = before) ∨
+      ∃ verdict joined frozen, status = .Ok () ∧
+        parse.Input.finish before = Result.ok (verdict, joined) ∧
+        term.Terms.freeze joined.t = Result.ok frozen ∧
+        term.Terms.rewind frozen cp.terms = Result.ok after.t ∧
+        env.Environment.rollback_transaction joined.env cp.names = Result.ok after.env ∧
+        parse.views.ModuleViews.rollback joined.views after.t after.env cp.views = Result.ok after.views := by
+  unfold parse.transaction.Input.rollback at call
+  obtain ⟨owner, _, call⟩ := bind_eq_ok call
+  cases owner with
+  | Err error =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact .inl ⟨error, rfl, rfl⟩
+  | Ok _ =>
+    obtain ⟨⟨verdict, joined⟩, joinedAt, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨_, cleared, call⟩ := bind_eq_ok call
+    unfold parse.transaction.Input.clear_checking_stores at cleared
+    iterate 2 obtain ⟨_, _, cleared⟩ := bind_eq_ok cleared
+    cases Result.ok_injective cleared
+    obtain ⟨frozen, freezeAt, call⟩ := bind_eq_ok call
+    obtain ⟨terms, rewindAt, call⟩ := bind_eq_ok call
+    obtain ⟨_, forgot, call⟩ := bind_eq_ok call
+    unfold declaration.identical.Input.forget_fingerprints at forgot
+    obtain ⟨_, _, forgot⟩ := bind_eq_ok forgot
+    cases Result.ok_injective forgot
+    obtain ⟨_, envAt, call⟩ := bind_eq_ok call
+    iterate 8 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨_, viewsAt, call⟩ := bind_eq_ok call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact .inr ⟨verdict, joined, frozen, rfl, joinedAt, freezeAt, rewindAt, envAt, viewsAt⟩
+
 /-- The active or inactive view returned by rollback uses the owner journal's
 restored map, the recorded row counter and the recorded writing-vector extent. -/
 theorem rollback_owner_views {before after saved : parse.views.ModuleViews}
@@ -316,6 +353,7 @@ theorem rollback_module_directory {before after saved : parse.views.ModuleViews}
     (extent : mark.closures = saved.closures.len)
     (identityExtent : saved.identities.len = saved.closures.len) :
     after.closures = saved.closures ∧ after.identities = saved.identities ∧
+      after.native_modules = before.native_modules ∧ after.native_indices = before.native_indices ∧
       ∀ key, moduleMapGet after.modules key = moduleMapGet saved.modules key := by
   unfold parse.views.ModuleViews.rollback at call
   obtain ⟨modules, rollbackMap, call⟩ := bind_eq_ok call
@@ -326,7 +364,8 @@ theorem rollback_module_directory {before after saved : parse.views.ModuleViews}
   obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
   obtain ⟨cleared, clearedAt, call⟩ := bind_eq_ok call
   have shape := clear_view_fields clearedAt
-  have frame : after.closures = closureValues ∧ after.identities = identityValues ∧ after.modules = modules := by
+  have frame : after.closures = closureValues ∧ after.identities = identityValues ∧ after.modules = modules ∧
+      after.native_modules = before.native_modules ∧ after.native_indices = before.native_indices := by
     dsimp only at call
     split at call
     · obtain ⟨⟨verdict, selected⟩, selectedAt, call⟩ := bind_eq_ok call
@@ -340,63 +379,83 @@ theorem rollback_module_directory {before after saved : parse.views.ModuleViews}
         have fields := (select_all_keeps_owner_state selectedAt).2.2
         refine ⟨(congrArg (fun f => f.2.2.2.1) fields).trans ?_,
           (congrArg (fun f => f.2.1) fields).trans ?_,
-          (congrArg (fun f => f.2.2.2.2.1) fields).trans ?_⟩ <;> rw [shape]
+          (congrArg (fun f => f.2.2.2.2.1) fields).trans ?_,
+          (congrArg (fun f => f.2.2.2.2.2.1) fields).trans ?_,
+          (congrArg (fun f => f.2.2.2.2.2.2) fields).trans ?_⟩ <;> rw [shape]
     · cases Result.ok_injective call
       rw [shape]
-      exact ⟨rfl, rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨_, overlay, flat⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal rollbackMap
   rw [extent] at rollbackClosures
   rw [extent, ← identityExtent] at rollbackIdentities
   have closureAt := base_truncate_restore closures rollbackClosures
   have identityAt := base_truncate_restore identities rollbackIdentities
-  refine ⟨frame.1.trans closureAt, frame.2.1.trans identityAt, fun key => ?_⟩
-  rw [frame.2.2]
+  refine ⟨frame.1.trans closureAt, frame.2.1.trans identityAt, frame.2.2.2.1, frame.2.2.2.2, fun key => ?_⟩
+  rw [frame.2.2.1]
   exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl)
     lawfulEq_u32 (congrArg Prod.fst overlay) (flat.trans backing) key
 
-/-- The registry journal restores lookup against the saved inactive view.
-The same rollback clears its mask and truncates its pending writing vector. -/
+/-- The registry journal restores the saved lookup. The writing vector
+is truncated to the mark, and an inactive mark drains the mask. -/
 theorem rollback_artifact_views {before after saved : parse.views.ModuleViews}
     {terms : term.Terms} {env : env.Environment} {mark : parse.views.ViewsMark}
     {snapshots : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
     (call : parse.views.ModuleViews.rollback before terms env mark = Result.ok after)
     (journal : Journaled before.artifacts (snapshots ++ [mapSnap saved.artifacts]))
-    (backing : before.artifacts.flat = saved.artifacts.flat)
-    (inactive : mark.current = none) (empty : mark.blocks = 0#usize) :
+    (backing : before.artifacts.flat = saved.artifacts.flat) :
     (∀ key, moduleMapGet after.artifacts key = moduleMapGet saved.artifacts key) ∧
-      after.partial_definitions.val = [] ∧ after.installed_blocks.val = [] := by
+      after.partial_definitions.val = (if mark.current = none then [] else before.partial_definitions.val) ∧
+      after.installed_blocks.val = before.installed_blocks.val.take mark.blocks.val := by
   unfold parse.views.ModuleViews.rollback at call
   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨restored, registry, call⟩ := bind_eq_ok call
   iterate 8 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨blocks, truncated, call⟩ := bind_eq_ok call
-  have marked : core.option.Option.is_none mark.current = true := by rw [inactive]; rfl
-  simp only [marked, ↓reduceIte, Aeneas.Std.bind_assoc, bind_ok] at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨mask, cleared, call⟩ := bind_eq_ok call
-  obtain ⟨views, selected, call⟩ := bind_eq_ok call
-  obtain ⟨viewRegistry, _, current, viewMask, viewBlocks⟩ := clear_view_frame selected
-  change views.current = mark.current at current
-  simp only [current, inactive, core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte] at call
-  have returned : after = views := (Result.ok_injective call).symm
-  subst after
-  obtain ⟨_, overlay, flat⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal registry
-  refine ⟨fun key => ?_, ?_, ?_⟩
-  · change views.artifacts = restored at viewRegistry
-    rw [viewRegistry]
-    exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl)
-      lawfulEq_u32 (congrArg Prod.fst overlay) (flat.trans backing) key
-  · change views.partial_definitions = mask at viewMask
-    rw [viewMask]
-    unfold alloc.vec.Vec.clear at cleared
-    cases Result.ok_injective cleared
-    rfl
-  · change views.installed_blocks = blocks at viewBlocks
-    rw [viewBlocks]
+  obtain ⟨⟨direct, mask⟩, maskAt, call⟩ := bind_eq_ok call
+  obtain ⟨cleared, clearedAt, call⟩ := bind_eq_ok call
+  have maskContents : mask.val = (if mark.current = none then [] else before.partial_definitions.val) := by
+    cases current : mark.current with
+    | none =>
+      simp only [current, core.option.Option.is_none, Option.isNone, ↓reduceIte] at maskAt ⊢
+      obtain ⟨_, _, maskAt⟩ := bind_eq_ok maskAt
+      obtain ⟨_, cleared, maskAt⟩ := bind_eq_ok maskAt
+      cases Result.ok_injective maskAt
+      unfold alloc.vec.Vec.clear at cleared
+      cases Result.ok_injective cleared
+      rfl
+    | some _ =>
+      simp only [current, core.option.Option.is_none, Option.isNone, Bool.false_eq_true, ↓reduceIte,
+        Option.some_ne_none] at maskAt ⊢
+      cases Result.ok_injective maskAt
+      rfl
+  have blockContents : blocks.val = before.installed_blocks.val.take mark.blocks.val := by
     unfold alloc.vec.Vec.truncate at truncated
     cases Result.ok_injective truncated
-    simp [empty, alloc.vec.Vec.from]
-    rfl
+    change (Slice.from _ _).val = _
+    simp only [Slice.from_val]
+  have frame : after.artifacts = restored ∧ after.partial_definitions = mask ∧ after.installed_blocks = blocks := by
+    dsimp only at call
+    split at call
+    · obtain ⟨⟨verdict, selected⟩, selectedAt, call⟩ := bind_eq_ok call
+      cases verdict with
+      | Err _ => simp [core.result.Result.expect] at call
+      | Ok value =>
+        cases value
+        change Aeneas.Std.bind (Result.ok (() : Unit)) (fun _ => Result.ok selected) = Result.ok after at call
+        rw [bind_ok] at call
+        cases Result.ok_injective call
+        have fields := (select_all_keeps_view_fields selectedAt).1
+        refine ⟨(congrArg (fun f => f.2.2.1) fields).trans ?_,
+          (congrArg Prod.fst fields).trans ?_, (congrArg (fun f => f.2.2.2) fields).trans ?_⟩ <;>
+            rw [clear_view_fields clearedAt]
+    · cases Result.ok_injective call
+      rw [clear_view_fields clearedAt]
+      exact ⟨rfl, rfl, rfl⟩
+  obtain ⟨_, overlay, flat⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal registry
+  refine ⟨fun key => ?_, by rw [frame.2.1, maskContents], by rw [frame.2.2, blockContents]⟩
+  rw [frame.1]
+  exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl)
+    lawfulEq_u32 (congrArg Prod.fst overlay) (flat.trans backing) key
 
 private theorem artifact_commit_success {before after : parse.Input}
     {cp : parse.transaction.Checkpoint}
@@ -462,6 +521,51 @@ theorem checkpoint_owner_registry {before after : parse.Input} {cp : parse.trans
   rw [← keep, ← markAt, ← viewsAt]
   exact ⟨⟨rfl, rfl, rfl, rfl, word_map_get_undo (map_begin_undo withModules), owner_begin_lookup withOwners⟩,
     rfl, rfl, withOwners, rfl, rfl⟩
+
+/-- The returned view mark records the extent and active ordinal of the
+actual view after flush. Flush keeps those fields. -/
+theorem checkpoint_view_extents {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) :
+    cp.views.closures = before.views.closures.len ∧ cp.views.current = before.views.current ∧
+      cp.views.next_row = before.views.next_row ∧
+      cp.views.blocks.val = before.views.installed_blocks.val.length := by
+  obtain ⟨flushed, flush, _, _, _, began, _⟩ := input_checkpoint_frame call
+  have kept := (flush_rows_views mapErrOk flush).2.1
+  unfold parse.views.ModuleViews.begin at began
+  simp only [storage.Base.impl.len, bind_ok] at began
+  iterate 6 obtain ⟨_, _, began⟩ := bind_eq_ok began
+  have same := (Prod.mk.inj (Result.ok_injective began)).1
+  rw [← same, kept]
+  exact ⟨rfl, rfl, rfl, alloc.vec.Vec.len_val _⟩
+
+/-- The module and artifact directories append their saved state at the
+same mark as the owner journal. -/
+theorem checkpoint_directory_journals {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    {modules : List (MapSnap U32 U32)}
+    {artifacts : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (moduleJournal : Journaled before.views.modules modules)
+    (artifactJournal : Journaled before.views.artifacts artifacts) :
+    Journaled after.views.modules (modules ++ [mapSnap before.views.modules]) ∧
+      Journaled after.views.artifacts (artifacts ++ [mapSnap before.views.artifacts]) ∧
+      after.views.modules.flat = before.views.modules.flat ∧ after.views.artifacts.flat = before.views.artifacts.flat := by
+  obtain ⟨_, flush, _, _, _, began, _⟩ := input_checkpoint_frame call
+  have kept := (flush_rows_views mapErrOk flush).2.1
+  rw [kept] at began
+  unfold parse.views.ModuleViews.begin at began
+  obtain ⟨_, modulesAt, began⟩ := bind_eq_ok began
+  obtain ⟨_, _, began⟩ := bind_eq_ok began
+  obtain ⟨_, artifactsAt, began⟩ := bind_eq_ok began
+  iterate 5 obtain ⟨_, _, began⟩ := bind_eq_ok began
+  have shape := (Prod.mk.inj (Result.ok_injective began)).2
+  obtain ⟨modules, _, moduleBase⟩ := journaled_begin _ _ _ moduleJournal modulesAt
+  obtain ⟨artifacts, _, artifactBase⟩ := journaled_begin _ _ _ artifactJournal artifactsAt
+  rw [← shape]
+  exact ⟨modules, artifacts, moduleBase, artifactBase⟩
 
 theorem checkpoint_owner_journal {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     {snapshots : List OwnerSnapshot}

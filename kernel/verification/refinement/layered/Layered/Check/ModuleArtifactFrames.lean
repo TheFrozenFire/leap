@@ -169,7 +169,9 @@ theorem artifact_ready_restored {input after saved : parse.Input} {mark : parse.
     (restored : EnvAgrees after.env saved.env) (drained : after.env.checking_cache = none)
     (ready : ArtifactsReady saved) :
     ArtifactsReady after := by
-  obtain ⟨registry, mask, pending⟩ := rollback_artifact_views call journal backing inactive empty
+  obtain ⟨registry, mask, pending⟩ := rollback_artifact_views call journal backing
+  simp [inactive] at mask
+  simp [empty] at pending
   have afterTable := table.agree restored (.inl drained)
   refine ⟨?_, ?_, by simp [mask], by simp [PendingBlockGroups, pending]⟩
   · intro index entry found
