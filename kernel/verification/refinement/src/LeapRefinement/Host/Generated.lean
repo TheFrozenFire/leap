@@ -590,13 +590,13 @@ def recheckBody : body_impl% for parse.Input.recheck := by
   intros; unfold parse.Input.recheck
   derive_host_body [parse.catch_worker := fun (s : _) (o : _) (f : _) => BodyImplementation.read .catchWorker_parse_Input_recheck_0 (parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore, s, o, f)]
 
-def workerBody_0 : host_impl% signature sourceCall for (parse.worker_entry parse.Shared.Insts.Leap_kernelParseRanges) := by
+def workerBody_0 : body_impl% for (parse.worker_entry parse.Shared.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_entry
-  derive_host_body [parse.catch_worker := fun (s : _) (o : _) (f : _) => Implementation.read (σ := signature) (call := sourceCall) .catchWorker_parse_worker_entry_0 ((parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges), s, o, f)]
+  derive_host_body [parse.catch_worker := fun (s : _) (o : _) (f : _) => BodyImplementation.read .catchWorker_parse_worker_entry_0 ((parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges), s, o, f)]
 
-def workerBody_1 : host_impl% signature sourceCall for (parse.worker_entry parse.Cursor.Insts.Leap_kernelParseRanges) := by
+def workerBody_1 : body_impl% for (parse.worker_entry parse.Cursor.Insts.Leap_kernelParseRanges) := by
   intros; unfold parse.worker_entry
-  derive_host_body [parse.catch_worker := fun (s : _) (o : _) (f : _) => Implementation.read (σ := signature) (call := sourceCall) .catchWorker_parse_worker_entry_1 ((parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges), s, o, f)]
+  derive_host_body [parse.catch_worker := fun (s : _) (o : _) (f : _) => BodyImplementation.read .catchWorker_parse_worker_entry_1 ((parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges), s, o, f)]
 
 def settleBody
     : body_impl% for parse.Input.settle_batch := by
@@ -841,14 +841,18 @@ def rollbackProgram
 
 def rollbackCore (i : parse.Input) (token : parse.transaction.Checkpoint) := (rollbackProgram i token).implementation
 
-def runClosure_0
-    : host_impl% signature sourceCall for parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once := by
+def runClosureProgram_0
+    : body_impl% for parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once := by
   intros; unfold parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once
   derive_host_body [parse.worker_entry := workerBody_1]
 
-def runClosure_1
-    : host_impl% signature sourceCall for parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once := by
+def runClosure_0 (capture : parse.Input.submit_jobs.closure_1.closure) (arg : Unit) := (runClosureProgram_0 capture arg).implementation
+
+def runClosureProgram_1
+    : body_impl% for parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once := by
   intros; unfold parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once
   derive_host_body [parse.worker_entry := workerBody_0]
+
+def runClosure_1 (capture : parse.Input.submit_jobs.closure_3.closure) (arg : Unit) := (runClosureProgram_1 capture arg).implementation
 
 end Leap.Host.Generated

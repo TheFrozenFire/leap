@@ -703,13 +703,10 @@ def recheckCallback := recheckCatchClosure (recheckRun (recheckLoop checkOneCore
                 callee = f"({target} {ranges})"
                 name += f"_{index}"
             catch_tag = f"{tag}_{index}"
-            read = ("BodyImplementation.read" if target == "parse.Input.recheck" else
-                    "Implementation.read (σ := signature) (call := sourceCall)")
-            family = "body_impl%" if target == "parse.Input.recheck" else "host_impl% signature sourceCall"
             rule = (f"parse.catch_worker := fun (s : _) (o : _) (f : _) => "
-                    f"{read} .{catch_tag} "
+                    f"BodyImplementation.read .{catch_tag} "
                     f"({dictionary}, s, o, f)")
-            print(f"\ndef {name} : {family} for {callee} := by")
+            print(f"\ndef {name} : body_impl% for {callee} := by")
             print(f"  intros; unfold {target}")
             print(f"  derive_host_body [{rule}]")
     pointwise_body("settleBody", "parse.Input.settle_batch", [], [
@@ -876,7 +873,9 @@ theorem checkpointCore_factors (i : parse.Input) :
         entry = once + ".call_once"
         [ranges] = re.findall(r"parse\.worker_entry\s+([.\w]+)", bodies[entry])
         j = concrete_arguments(bodies, "parse.worker_entry").index(ranges)
-        pointwise_body(f"runClosure_{i}", entry, [], [f"parse.worker_entry := workerBody_{j}"])
+        pointwise_body(f"runClosureProgram_{i}", entry, [], [f"parse.worker_entry := workerBody_{j}"], program=True)
+        print(f"\ndef runClosure_{i} (capture : {once.split('.Insts.')[0]}) (arg : Unit) := "
+              f"(runClosureProgram_{i} capture arg).implementation")
     print("\nend Leap.Host.Generated")
 
 
