@@ -140,7 +140,7 @@ theorem declare_checked_inductives_loop_track (inds : Slice inductive.Ind) (ctor
       exact T
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at hs
-      iterate 6 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      iterate 7 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
       obtain ⟨⟨r, e⟩, hins, hs⟩ := bind_eq_ok hs
       have T' := T.insertAny hins
       cases r with
@@ -369,7 +369,7 @@ theorem install_inductive_metadata_loop_track (recursive reflexive : Bool) (nest
     obtain ⟨d, hd, h⟩ := bind_eq_ok h
     have := decl_clone_eq hd
     subst this
-    iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨inp1, hrep, h⟩ := bind_eq_ok h
     have hp1 : ∃ x, lookupDeclInMap inp.env.decls i1.d.name = ok (some x) :=
       hp _ (by rw [hfst]; exact List.mem_cons_self)
