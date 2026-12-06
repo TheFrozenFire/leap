@@ -325,7 +325,7 @@ theorem ReaderBinds.opened_rows_registry {H : Type} {inst : parse.artifact.Secti
     checkpoint_rows arc mapErrOk publicationRows opened.moduleMark
   have empty : opened.marked.views.partial_definitions.val = [] := by
     rw [moduleMask, publicationMask, unmasked]
-  obtain ⟨effective, rows, mask, active, registry, _, registered, owner, registration, modules, closures⟩ :=
+  obtain ⟨effective, rows, mask, active, registry, _, registered, owner, registration, modules, closures, _⟩ :=
     enter_module_mask_frame arc moduleRows empty opened.enter
   refine ⟨?_, ⟨opened.marked.views, registered, owner, registration, moduleClosure.trans publicationClosure,
     fun key => (moduleModules key).trans (publicationModules key), modules, closures⟩, effective, rows, mask, active⟩
@@ -566,9 +566,9 @@ theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.Section
       call.closed.views.partial_definitions.val = [] ∧ call.closed.views.installed_blocks.val = [] ∧
       ∀ key, moduleMapGet call.closed.views.artifacts key = moduleMapGet call.opened.views.artifacts key := by
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
-  obtain ⟨installed, payloadFrame⟩ :=
+  obtain ⟨installed, payloadFrame, _⟩ :=
     trace.rows_frame (openedRows.kept prepared.1.1) (names.symm ▸ distinct)
-  have saved := payloadFrame.trans prepared.1.2
+  have saved := payloadFrame.trans prepared.1.views
   obtain ⟨flushed, restored, closes, flush, isClose, restore, _, commit, viewsCommit,
     _, pendingAt, batchAt, jobsAt, _⟩ :=
     input_commit_frame (artifact_commit_success call.closeModule)

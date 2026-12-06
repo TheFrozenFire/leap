@@ -12,9 +12,20 @@ namespace Layered.Check.ModuleCodec
 abbrev moduleViewFields (views : parse.views.ModuleViews) :=
   (views.partial_definitions, views.current, views.artifacts, views.installed_blocks)
 
+/-- Owner and registry cells retained while a decoder prepares the declaration keys. -/
+abbrev decodeOwnerFields (views : parse.views.ModuleViews) :=
+  (views.next_row, views.identities, views.owners, views.modules, views.native_modules, views.native_indices)
+
 def DeclarationFrame (before after : parse.Input) : Prop :=
   DeclsKept before.env after.env ∧
-  moduleViewFields after.views = moduleViewFields before.views
+  (moduleViewFields after.views, decodeOwnerFields after.views) =
+    (moduleViewFields before.views, decodeOwnerFields before.views)
+
+theorem DeclarationFrame.views {before after : parse.Input} (frame : DeclarationFrame before after) :
+    moduleViewFields after.views = moduleViewFields before.views := congrArg Prod.fst frame.2
+
+theorem DeclarationFrame.owners {before after : parse.Input} (frame : DeclarationFrame before after) :
+    decodeOwnerFields after.views = decodeOwnerFields before.views := congrArg Prod.snd frame.2
 
 theorem DeclarationFrame.trans {a b c : parse.Input}
     (first : DeclarationFrame a b) (second : DeclarationFrame b c) : DeclarationFrame a c :=

@@ -624,4 +624,54 @@ theorem ModuleRegistration.imports_iff {before after : parse.views.ModuleViews}
     simp only [moduleMapGet] at source target
     simpa only [source, target, bind_ok, bne_iff_ne, ite_eq_left distinct, ↓reduceIte] using incl
 
+/-- Each entered module has a distinct ordinal within the allocated closure prefix. -/
+def ModuleOrdinals (views : parse.views.ModuleViews) : Prop :=
+  (∀ key ordinal, moduleMapGet views.modules key = ok (some ordinal) → ordinal.val < views.closures.len.val) ∧
+  (∀ {i j ordinal}, moduleMapGet views.modules i = ok (some ordinal) →
+    moduleMapGet views.modules j = ok (some ordinal) → i = j)
+
+theorem ModuleOrdinals.congr {before after : parse.views.ModuleViews}
+    (prior : ModuleOrdinals before) (length : after.closures.len = before.closures.len)
+    (lookups : ∀ key, moduleMapGet after.modules key = moduleMapGet before.modules key) :
+    ModuleOrdinals after := by
+  refine ⟨fun key ordinal found => ?_, fun {_ _ _} first second => ?_⟩
+  · rw [length]
+    exact prior.1 key ordinal (by simpa only [lookups] using found)
+  · exact prior.2 (by simpa only [lookups] using first) (by simpa only [lookups] using second)
+
+/-- The newly allocated ordinal is beyond every prior entry. -/
+theorem ModuleRegistration.ordinals {before after : parse.views.ModuleViews}
+    {key ordinal : U32} {text : Str} {imports : Slice U32}
+    (registration : ModuleRegistration before after key text imports ordinal)
+    (prior : ModuleOrdinals before) : ModuleOrdinals after := by
+  have found (k : U32) : moduleMapGet after.modules k =
+      if k = key then ok (some ordinal) else moduleMapGet before.modules k :=
+    map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+      (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert k
+  have length := base_push_len_succ registration.closureAppend
+  have atEnd := registration.ordinalAtEnd
+  refine ⟨?_, ?_⟩
+  · intro k o lookup
+    rw [found] at lookup
+    split at lookup
+    · have h := Option.some.inj (Result.ok_injective lookup)
+      subst o
+      omega
+    · have h := prior.1 k o lookup
+      omega
+  · intro i j o left right
+    rw [found] at left right
+    split at left <;> split at right
+    · rename_i hi hj
+      exact hi.trans hj.symm
+    · have eq := Option.some.inj (Result.ok_injective left)
+      have h := prior.1 j o right
+      rw [← eq, atEnd] at h
+      omega
+    · have eq := Option.some.inj (Result.ok_injective right)
+      have h := prior.1 i o left
+      rw [← eq, atEnd] at h
+      omega
+    · exact prior.2 left right
+
 end Layered.Check

@@ -284,10 +284,10 @@ theorem rechecked_registration_rows {input checked output : parse.Input}
     (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
     (published : output.env = checked.env) :
     EnvRows output.env (installedByKey declarations.val.reverse prior) ∧
-    moduleViewFields checked.views = moduleViewFields input.views := by
+    checked.views = input.views := by
   obtain ⟨rows, views⟩ := mutual_definitions_rows before check
   rw [← (rechecked_definitions operands).1, published]
-  exact ⟨rows, congrArg moduleViewFields views⟩
+  exact ⟨rows, views⟩
 
 /-- Insertion and masked rechecking agree on the decoded rows and preserve
 the saved partial definitions through registration. -/
@@ -298,16 +298,17 @@ theorem BlockPublication.rows_frame {input output : parse.Input}
     (before : EnvRows input.env prior)
     (distinct : (declarations.val.map (·.name)).Nodup) :
     EnvRows output.env (installedByKey declarations.val prior) ∧
-    moduleViewFields output.views = moduleViewFields input.views := by
+    moduleViewFields output.views = moduleViewFields input.views ∧
+      OwnerRegistrations (declarations.val.map env.Decl.name) input.views output.views := by
   cases publication with
-  | @inserted directory checked count reversed order kept saved call =>
+  | @inserted directory checked count reversed order kept saved owners call =>
     obtain ⟨rows, _, mask⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
     rw [order, installedByKey_reverse prior distinct] at rows
-    exact ⟨rows, mask.trans saved⟩
-  | rechecked _ _ operands check post saved =>
+    exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners⟩
+  | rechecked _ _ operands check post saved owners =>
     obtain ⟨rows, kept⟩ := rechecked_registration_rows before operands check post
     rw [installedByKey_reverse prior distinct] at rows
-    exact ⟨rows, saved.trans kept⟩
+    exact ⟨rows, saved.trans (congrArg moduleViewFields kept), kept ▸ owners⟩
 
 /-- The payload reader publishes blocks in directory order, retaining the
 same mask across the complete sequence. -/
@@ -316,22 +317,60 @@ theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block i
       input reader declarations output tail) {prior : U32 → Option env.Decl}
     (before : EnvRows input.env prior) (distinct : (declarations.flatten.map (·.name)).Nodup) :
     EnvRows output.env (installedByKey declarations.flatten prior) ∧
-      moduleViewFields output.views = moduleViewFields input.views := by
+      moduleViewFields output.views = moduleViewFields input.views ∧
+      OwnerRegistrations (declarations.flatten.map env.Decl.name) input.views output.views := by
   induction trace generalizing prior with
-  | nil => exact ⟨before, rfl⟩
+  | nil => exact ⟨before, rfl, .nil⟩
   | @cons _ _ _ _ _ _ _ decoded _ complete _ _ rest _ _ _ _ _ _ _ decodedAt publication _ _ ih =>
     have parts : (decoded.map (·.name) ++ rest.flatten.map (·.name)).Nodup := by
       simpa only [List.flatten_cons, List.map_append] using distinct
     obtain ⟨headKeys, restKeys, _⟩ := List.nodup_append.mp parts
     have published := (block_publication_calls publication).2
-    obtain ⟨afterHead, headMask⟩ :=
+    obtain ⟨afterHead, headMask, headOwners⟩ :=
       published.rows_frame before (by simpa only [decodedAt] using headKeys)
-    rw [decodedAt] at afterHead
-    obtain ⟨afterRest, restMask⟩ := ih afterHead restKeys
-    refine ⟨?_, restMask.trans headMask⟩
-    rw [← installedByKey_reverse prior distinct, List.flatten_cons, List.reverse_append,
-      installedByKey_append, installedByKey_reverse prior headKeys, installedByKey_reverse _ restKeys]
-    exact afterRest
+    rw [decodedAt] at afterHead headOwners
+    obtain ⟨afterRest, restMask, restOwners⟩ := ih afterHead restKeys
+    refine ⟨?_, restMask.trans headMask, ?_⟩
+    · rw [← installedByKey_reverse prior distinct, List.flatten_cons, List.reverse_append,
+        installedByKey_append, installedByKey_reverse prior headKeys, installedByKey_reverse _ restKeys]
+      exact afterRest
+    · simpa only [List.flatten_cons, List.map_append] using headOwners.append restOwners
+
+/-- The replay's local declaration table is numbered in declaration-directory order.
+The row counter advances by the number of registered keys, including on the masked partial path. -/
+theorem ReaderBinds.replay_native_owners {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    {effective : U32 → Option env.Decl} (openedRows : EnvRows call.opened.env effective)
+    {ordinal : U32} {identity : alloc.sync.Arc Str} (active : call.opened.views.current = some ordinal)
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.opened.views.identities
+      (UScalar.cast .Usize ordinal) = ok (some identity)) :
+    call.replayed.views.next_row.val = call.opened.views.next_row.val + call.rows.declarations.val.length ∧
+      (∀ i key, call.rows.declarations.val[i]? = some key →
+        ∃ slot : U32, storage.packed.OwnerMap.lookup_entry call.replayed.views.owners key = ok (some (ordinal, slot)) ∧
+          slot.val = call.opened.views.next_row.val + i ∧ slot.val < U32.max) ∧
+      (∀ key ∉ call.rows.declarations.val, storage.packed.OwnerMap.lookup_entry call.replayed.views.owners key =
+        storage.packed.OwnerMap.lookup_entry call.opened.views.owners key) := by
+  obtain ⟨_, _, decoded, _, _, _, trace, keyOrder, _, _, _, _⟩ := call.reserved_payload_keys
+  obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
+  obtain ⟨_, _, registrations⟩ := trace.rows_frame (openedRows.kept prepared.1.1) (keyOrder.symm ▸ distinct)
+  rw [keyOrder] at registrations
+  have atPayload : call.replay.afterTerms.views.current = some ordinal :=
+    (congrArg (fun f => f.2.1) prepared.1.views).trans active
+  have sameOwners := prepared.1.owners
+  have sameIdentity : call.replay.afterTerms.views.identities = call.opened.views.identities :=
+    congrArg (fun f => f.2.1) sameOwners
+  have atIdentity : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.replay.afterTerms.views.identities
+      (UScalar.cast .Usize ordinal) = ok (some identity) := sameIdentity.symm ▸ native
+  obtain ⟨_, _, count, _, placed, outside⟩ := registrations.native_rows distinct atPayload atIdentity
+  have offset : call.replay.afterTerms.views.next_row = call.opened.views.next_row :=
+    congrArg Prod.fst sameOwners
+  have ownerMap : call.replay.afterTerms.views.owners = call.opened.views.owners :=
+    congrArg (fun f => f.2.2.1) sameOwners
+  rw [offset] at count placed
+  rw [ownerMap] at outside
+  exact ⟨count, placed, outside⟩
 
 /-- The successful reader's payload keys, in their reserved directory order,
 are exactly the updates in the replayed receiver. -/
@@ -348,9 +387,9 @@ theorem ReaderBinds.replayed_rows {H : Type} {inst : parse.artifact.SectionHashe
       moduleViewFields call.replayed.views = moduleViewFields call.opened.views := by
   obtain ⟨_, _, decoded, _, _, _, trace, keyOrder, _, _, _, _⟩ := call.reserved_payload_keys
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
-  obtain ⟨installed, saved⟩ :=
+  obtain ⟨installed, saved, _⟩ :=
     trace.rows_frame (openedRows.kept prepared.1.1) (keyOrder.symm ▸ distinct)
-  exact ⟨decoded, trace, keyOrder, installed, saved.trans prepared.1.2⟩
+  exact ⟨decoded, trace, keyOrder, installed, saved.trans prepared.1.views⟩
 
 /-- The payload replay contributes installed rows without appending writing
 blocks, including when the section contains bootstrap groups. -/
@@ -440,7 +479,7 @@ private theorem PartialMaskFrame.push {prior effective : U32 → Option env.Decl
     exact frame.2 key (fun old found => outside old (List.mem_append_left [row] found))
 
 private abbrev dependencyViews (views : parse.views.ModuleViews) :=
-  (views.modules, views.closures, views.artifacts, views.installed_blocks)
+  (views.modules, views.closures, views.artifacts, (views.installed_blocks, decodeOwnerFields views))
 
 private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
     (prior : U32 → Option env.Decl) {current : U32} {message : Str} :
@@ -570,7 +609,9 @@ private theorem add_module_keeps_mask_registry {before after : parse.views.Modul
     {module owner : U32} {text : Str} {imports : Slice U32}
     (call : before.add_module module text imports = ok (.Ok owner, after)) :
     after.partial_definitions = before.partial_definitions ∧ after.artifacts = before.artifacts ∧
-      after.installed_blocks = before.installed_blocks := by
+      after.installed_blocks = before.installed_blocks ∧ after.next_row = before.next_row ∧
+      after.owners = before.owners ∧ after.native_modules = before.native_modules ∧
+      after.native_indices = before.native_indices := by
   unfold parse.views.ModuleViews.add_module at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   split at call
@@ -603,7 +644,8 @@ private theorem add_module_keeps_mask_registry {before after : parse.views.Modul
           iterate 9 obtain ⟨_, _, call⟩ := bind_eq_ok call
           cases Result.ok_injective call
           exact ⟨congrArg (·.partial_definitions) kept, congrArg (·.artifacts) kept,
-            congrArg (·.installed_blocks) kept⟩
+            congrArg (·.installed_blocks) kept, congrArg (·.next_row) kept, congrArg (·.owners) kept,
+            congrArg (·.native_modules) kept, congrArg (·.native_indices) kept⟩
 
 private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment} :
@@ -666,7 +708,10 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
       after.views.installed_blocks = before.views.installed_blocks ∧
       ∃ (registered : parse.views.ModuleViews) (owner : U32),
         Nonempty (ModuleRegistration before.views registered module text imports owner) ∧
-        after.views.modules = registered.modules ∧ after.views.closures = registered.closures := by
+        after.views.modules = registered.modules ∧ after.views.closures = registered.closures ∧
+        after.views.current = some owner ∧ after.views.identities = registered.identities ∧
+        after.views.next_row = before.views.next_row ∧ after.views.owners = before.views.owners ∧
+        after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices := by
   unfold parse.views.Input.enter_module_view at call
   dsimp only at call
   split at call
@@ -744,15 +789,22 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   congrArg Prod.fst kept
                 have keptCurrent : selectedViews.current = maskedViews.current :=
                   congrArg (fun fields => fields.2.1) kept
-                obtain ⟨unmasked, entryRegistry, entryBlocks⟩ := add_module_keeps_mask_registry addedAt
+                obtain ⟨unmasked, entryRegistry, entryBlocks, entryRow, entryOwners, entryNames, entryKeys⟩ :=
+                  add_module_keeps_mask_registry addedAt
                 obtain ⟨effective, effectiveRows, frame, current, maskedRegistry⟩ :=
                   select_partial_axioms_frame arc rows (unmasked.symm ▸ empty) maskAt
                 have registry := selectedRegistry.trans maskedRegistry
                 have artifacts := (congrArg (fun fields => fields.2.2.1) registry).trans entryRegistry
-                have blocks := (congrArg (fun fields => fields.2.2.2) registry).trans entryBlocks
+                have blocks := (congrArg (fun fields => fields.2.2.2.1) registry).trans entryBlocks
                 have modules := congrArg Prod.fst registry
                 have closures := congrArg (fun fields => fields.2.1) registry
                 have registration := add_module_registration addedAt
+                have owners := congrArg (fun fields => fields.2.2.2.2) registry
+                have nextRow := (congrArg Prod.fst owners).trans entryRow
+                have sameIdentity := congrArg (fun f => f.2.1) owners
+                have sameOwners := (congrArg (fun f => f.2.2.1) owners).trans entryOwners
+                have nativeNames := (congrArg (fun f => f.2.2.2.2.1) owners).trans entryNames
+                have nativeKeys := (congrArg (fun f => f.2.2.2.2.2) owners).trans entryKeys
                 iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
                 split at call
                 · unfold parse.transaction.Input.clear_checking_stores_for_mask parse.Input.clear_dependencies at call
@@ -761,14 +813,16 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   cases Result.ok_injective call
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
-                    by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures⟩
+                    by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys⟩
                 · unfold parse.Input.clear_dependencies at call
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
                   cases Result.ok_injective call
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
-                    by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures⟩
+                    by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys⟩
 
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}
