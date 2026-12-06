@@ -271,17 +271,22 @@ theorem {stem}Pass_recovers {fixed} : ∀ (state : {state}) out,
     simp only [readMap, verified, uncurry_apply_pair, bind_ok]
     exact ih _ _ call
 """.rstrip())
+    print(f"\ndef {stem}Round")
+    for decl, label in rules:
+        print(f"    ({label} : body_impl% for {decl})")
+    print(f"""    {fixed} (st : {state}) : BodyImplementation (({prefix}) st) := by
+  obtain ⟨{mutable}, store⟩ := st
+  unfold {stem}Pass
+  dsimp only [uncurry_apply_pair]
+  derive_host_body [{", ".join(f"{decl} := {label}" for decl, label in rules)}]
+""".rstrip())
     print(f"\ndef {stem}Attempts")
     for decl, label in rules:
         print(f"    ({label} : body_impl% for {decl})")
+    round_args = " ".join(label for _, label in rules)
     print(f"""    : body_impl% for {loop} := by
   intro {intros}
-  have round (st : {state}) : BodyImplementation (({prefix}) st) := by
-    obtain ⟨{mutable}, store⟩ := st
-    unfold {stem}Pass
-    dsimp only [uncurry_apply_pair]
-    derive_host_body [{", ".join(f"{decl} := {label}" for decl, label in rules)}]
-  exact BodyImplementation.iterate round ({mutable}, store) (fun out =>
+  exact BodyImplementation.iterate ({stem}Round {round_args} {args}) ({mutable}, store) (fun out =>
     ⟨{stem}Pass_returns {args} _ _ out, {stem}Pass_recovers {args} ({mutable}, store) out⟩)
 """.rstrip())
 
@@ -649,12 +654,14 @@ def passBudget (lim : limits.Limits) :
     exact bind_ok lim.cancel (fun (t : limits.CancelToken) => limits.Budget.from { lim with cancel := t })
   exact ⟨⟨pass.implementation.core, source ▸ pass.implementation.factors⟩, pass.body, pass.agrees⟩
 
+def declarationLoopProgram := declarationAttempts passBudget
+  (fun en d value thm => .lift (check.check_typed en d value thm))
+  (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))
+
 def checkOneProgram :=
   checkOneBody (checkJobBody (validatedBody
     (fun t env ctx d => .lift (parse.validate_worker_signature t env ctx d))
-    (checkDeclarationBody (declarationAttempts passBudget
-      (fun en d value thm => .lift (check.check_typed en d value thm))
-      (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))))))
+    (checkDeclarationBody declarationLoopProgram)))
 
 def queryLoopProgram := queryAttempts
   (fun ck query n => .lift (parse.query.answer ck query n))

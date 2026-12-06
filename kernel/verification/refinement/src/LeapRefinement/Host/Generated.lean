@@ -288,18 +288,23 @@ theorem declarationPass_recovers (env1 : env.Environment) (context : synthetic.C
     simp only [readMap, verified, uncurry_apply_pair, bind_ok]
     exact ih _ _ call
 
+def declarationRound
+    (budget : body_impl% for limits.Budget.from)
+    (checkTyped : body_impl% for check.check_typed)
+    (authorize : body_impl% for native.authorized)
+    (env1 : env.Environment) (context : synthetic.Context) (d : env.Decl) (value : Option U32) (thm : Bool) (limits1 : limits.Limits) (st : term.Terms × nbe.Store) : BodyImplementation ((declarationPass env1 context d value thm limits1) st) := by
+  obtain ⟨t, store⟩ := st
+  unfold declarationPass
+  dsimp only [uncurry_apply_pair]
+  derive_host_body [limits.Budget.from := budget, check.check_typed := checkTyped, native.authorized := authorize]
+
 def declarationAttempts
     (budget : body_impl% for limits.Budget.from)
     (checkTyped : body_impl% for check.check_typed)
     (authorize : body_impl% for native.authorized)
     : body_impl% for check.check_declaration_loop := by
   intro t env1 context store d value thm limits1
-  have round (st : term.Terms × nbe.Store) : BodyImplementation ((declarationPass env1 context d value thm limits1) st) := by
-    obtain ⟨t, store⟩ := st
-    unfold declarationPass
-    dsimp only [uncurry_apply_pair]
-    derive_host_body [limits.Budget.from := budget, check.check_typed := checkTyped, native.authorized := authorize]
-  exact BodyImplementation.iterate round (t, store) (fun out =>
+  exact BodyImplementation.iterate (declarationRound budget checkTyped authorize env1 context d value thm limits1) (t, store) (fun out =>
     ⟨declarationPass_returns env1 context d value thm limits1 _ _ out, declarationPass_recovers env1 context d value thm limits1 (t, store) out⟩)
 
 def queryPass (params : alloc.vec.Vec U32) (query : parse.query.Query) (n : Usize) (state : parse.Input × nbe.Store) : Result (Sum (core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) (parse.Input × nbe.Store)) := do
@@ -367,17 +372,21 @@ theorem queryPass_recovers (params : alloc.vec.Vec U32) (query : parse.query.Que
     simp only [readMap, verified, uncurry_apply_pair, bind_ok]
     exact ih _ _ call
 
+def queryRound
+    (answer : body_impl% for parse.query.answer)
+    (authorize : body_impl% for native.authorized)
+    (params : alloc.vec.Vec U32) (query : parse.query.Query) (n : Usize) (st : parse.Input × nbe.Store) : BodyImplementation ((queryPass params query n) st) := by
+  obtain ⟨self, store⟩ := st
+  unfold queryPass
+  dsimp only [uncurry_apply_pair]
+  derive_host_body [parse.query.answer := answer, native.authorized := authorize]
+
 def queryAttempts
     (answer : body_impl% for parse.query.answer)
     (authorize : body_impl% for native.authorized)
     : body_impl% for parse.query.Input.query_loop := by
   intro self params query n store
-  have round (st : parse.Input × nbe.Store) : BodyImplementation ((queryPass params query n) st) := by
-    obtain ⟨self, store⟩ := st
-    unfold queryPass
-    dsimp only [uncurry_apply_pair]
-    derive_host_body [parse.query.answer := answer, native.authorized := authorize]
-  exact BodyImplementation.iterate round (self, store) (fun out =>
+  exact BodyImplementation.iterate (queryRound answer authorize params query n) (self, store) (fun out =>
     ⟨queryPass_returns params query n _ _ out, queryPass_recovers params query n (self, store) out⟩)
 
 def checkDeclarationBody
@@ -416,12 +425,14 @@ def passBudget (lim : limits.Limits) :
     exact bind_ok lim.cancel (fun (t : limits.CancelToken) => limits.Budget.from { lim with cancel := t })
   exact ⟨⟨pass.implementation.core, source ▸ pass.implementation.factors⟩, pass.body, pass.agrees⟩
 
+def declarationLoopProgram := declarationAttempts passBudget
+  (fun en d value thm => .lift (check.check_typed en d value thm))
+  (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))
+
 def checkOneProgram :=
   checkOneBody (checkJobBody (validatedBody
     (fun t env ctx d => .lift (parse.validate_worker_signature t env ctx d))
-    (checkDeclarationBody (declarationAttempts passBudget
-      (fun en d value thm => .lift (check.check_typed en d value thm))
-      (fun t env ctx vs n => .lift (native.authorized t env ctx vs n))))))
+    (checkDeclarationBody declarationLoopProgram)))
 
 def queryLoopProgram := queryAttempts
   (fun ck query n => .lift (parse.query.answer ck query n))
