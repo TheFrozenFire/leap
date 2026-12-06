@@ -505,7 +505,8 @@ its recursor names fresh; the recursor names are interned, keeping the environme
 constants and the store invariant. When the nested pass finds no nested occurrence, the block is
 `generate_inner`'s run on the input the pass leaves, which satisfies the invariants `generate_inner_ok`
 reads; and once that run's output satisfies the environment invariant over some rows, the metadata rows
-replacing the formers' keep it. -/
+replacing the formers' keep it. The tail is the metadata install on the generation's output and
+`validate_all` on its result. -/
 theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
@@ -590,10 +591,15 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) ∧
-                ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = ok (.Ok (), t')) := by
+                ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = ok (.Ok (), t')) ∧
+      ∃ (used1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+          (input5 : parse.Input),
+        inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
+          (alloc.vec.Vec.deref ils) = ok input5 ∧
+        inductive.validate_all input5 used1 = ok (.Ok (), out) := by
   obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, -, -, holder, clean, hrr, hrs, hrb, hrv, -, input3, recnames,
     input4, generated, recursive, reflexive, nested, result, index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp',
-    hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, hfr1, hrrn⟩, hnt3, hrecR, hd3, -, _, htail⟩ :=
+    hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, hfr1, hrrn⟩, hnt3, hrecR, hd3, hcalls, _, htail⟩ :=
     check_block_front_generated hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked
       (SpellingRouteTotal.idle idle localLen) checks base
       hntI hnp h
@@ -647,7 +653,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
     hsrc3, hflat3', hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3,
     by rw [ht3]; exact hokR, by rw [ht3]; exact hlwR, by rw [ht3]; exact hiR,
     fun i x hx => by rw [ht3, hn]; exact hx, fun i x hx => by rw [ht3, hl]; exact hx, ⟨input1, hfr1', hrrn⟩, hgn,
-    ⟨nst, inp1', hnew, hrc⟩, fun hmap => ?_, htail⟩
+    ⟨nst, inp1', hnew, hrc⟩, fun hmap => ?_, htail, hcalls⟩
   obtain ⟨hnn, hgi⟩ := hflat hmap
   refine ⟨hnn, hgi, ?_⟩
   exact hNP rows input3 inp1' inp2 _ _ nst nst1 G0 (by rw [ht3]; exact hokR) (by rw [ht3]; exact hlwR)
