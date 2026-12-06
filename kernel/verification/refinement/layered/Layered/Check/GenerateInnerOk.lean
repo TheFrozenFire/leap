@@ -61,7 +61,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck1.en.t.scope.nodes)
     {res : U32} {ul : Lvl} (hrl : LvlEval (arenaCell ck1.en.t.u.levels) res ul)
     {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs)
-    {refl : Bool} {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))} {ck3 : check.Checker}
+    (hvfp : ValueFree ck1.en.locals pqs) {refl : Bool} {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))} {ck3 : check.Checker}
     (hcc : inductive.check_ctors ck2 ctors inds params levels res names .Positive = ok (.Ok (refl, shapes), ck3))
     {inp2 : parse.Input}
     (hdc : inductive.declare_constructors { taken with t := ck3.en.t, checks := ck3.en.s } ctors np = ok (.Ok (), inp2))
@@ -110,7 +110,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
       exact ⟨G2, Δ2', hinv2, fun h => absurd h hr, ho2, hloc2, ht2, hev2, hctx2, hm2, hpar2, huns2, hpart2⟩
   obtain ⟨G3, hq3, -, hm3, hcerts⟩ := check_ctors_ok hF hcc
     (fun x hx => ⟨(hsafe x hx).trans huns2.symm, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2 hm2
-    (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps)
+    (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps) (by rw [hloc2]; exact hvfp)
     (fun g hg => by rw [checker_continuing_gadgets hc2] at hg; cases hg)
   have hev3 : ck3.en.env = taken.env := by rw [hq3.env, hev2]
   have hctx3 : ck3.en.context = ctx := by rw [hq3.context, hctx2]
@@ -873,7 +873,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       (fun c hc => hflags c hc i0 (List.mem_of_getElem? hi0))
       (fun c hc => Nat.lt_of_lt_of_le (hctys c hc)
         (arenaLen_le_of_extends hokI.terms.nodesWF ho1.store.terms.nodesWF hxN1)) hrl
-      (by rw [vec_deref_val]; exact hrun) hcc hdc
+      (by rw [vec_deref_val]; exact hrun) hvfP hcc hdc
       (fun c hc => by
         rw [hpe2]
         obtain ⟨⟨⟨raw, hr, h0⟩, h2, h3⟩, h4⟩ := hcfs c hc
