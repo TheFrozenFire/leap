@@ -4,13 +4,13 @@ import Layered.Session.Spelling
 /-!
 # Declared rows closed by a cut
 
-When every declared row of an input is a named row of a well-formed, closed cut whose cells lie below the input's cells, the names the declared rows reach are declared. A declared row is a placed row of the cut with the row's view; its roots and block metadata are the view's term roots and kind metadata; the cells at and below a root are the row's own cells; and a slot the row mentions decodes to a row of the cut, whose key is that slot, since one slot denotes each name.
+When every declared row of an input is a named row of a well-formed, closed cut whose cells lie below the input's cells, the names the declared rows reach are declared. A declared row is a placed row of the cut with the row's view; its roots and block metadata are the view's term roots and kind metadata; the cells at and below a root are the row's own cells; a slot the row mentions decodes to a row of the cut, whose key is that slot, since one slot denotes each name; and a literal's support name is the name of a row of the cut, whose slot the name's text maps to.
 -/
 
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.SessionTheory
-open Layered.Check Layered.Nbe
+open Layered.Check Layered.Nbe Layered.Nbe.Physical Layered.Terms Leap.Refinement.Levels
 
 namespace Layered.Session
 
@@ -235,7 +235,65 @@ theorem below_of_nodeBelow {e : U32} (h : NodeBelow a.nodes root e) : Below inde
 
 end Walks
 
-/-! ### Constants and block metadata -/
+/-! ### Literal support names -/
+
+theorem natLit_strLit : ∀ nm ∈ natLitNames, nm ∈ strLitNames := by decide
+
+theorem strLit_fixed : ∀ nm ∈ strLitNames, nm ∈ fixedSpellings := by decide
+
+/-- The unescaped dotted text of a name with a string last component. -/
+theorem toStringWithSep_str (p : Lean.Name) (s : String) (hp : p ≠ .anonymous) :
+    (Lean.Name.str p s).toStringWithSep "." false = p.toStringWithSep "." false ++ "." ++ s := by
+  cases p with
+  | anonymous => exact absurd rfl hp
+  | str _ _ => rfl
+  | num _ _ => rfl
+
+/-- The unescaped dotted text of a plain name has its display bytes. -/
+theorem plain_text_bytes : ∀ {nm : Lean.Name}, PlainName nm → nm ≠ .anonymous →
+    (nm.toStringWithSep "." false).toList.map Char.toNat = joinBytes nm
+  | .anonymous, _, h => absurd rfl h
+  | .num _ _, h, _ => h.elim
+  | .str p c, ⟨hp, _⟩, _ => by
+    cases p with
+    | anonymous => rfl
+    | str p' c' =>
+      rw [toStringWithSep_str _ _ (by simp), String.toList_append, String.toList_append, List.map_append,
+        List.map_append, plain_text_bytes hp (by simp)]
+      simp only [joinBytes, cb, List.append_assoc]
+      rfl
+    | num _ _ => exact hp.elim
+
+theorem strLit_len : ∀ nm ∈ strLitNames, (joinBytes nm).length ≤ 1000 := by decide
+
+/-- The text of a literal support name is its display bytes. -/
+theorem bv_strLit {nm : Lean.Name} (hnm : nm ∈ strLitNames) :
+    bv (toStr (nm.toStringWithSep "." false)) = joinBytes nm := by
+  obtain ⟨hpl, hne⟩ := fixed_plain nm (strLit_fixed nm hnm)
+  have hb := plain_text_bytes hpl hne
+  have hlen : (nm.toStringWithSep "." false).length ≤ 1000 := by
+    have h := congrArg List.length hb
+    rw [List.length_map, String.length_toList] at h
+    rw [h]
+    exact strLit_len nm hnm
+  have ha : ∀ c ∈ (nm.toStringWithSep "." false).toList, c.toNat < 128 := fun c hc =>
+    joinBytes_lt hpl _ (hb ▸ List.mem_map_of_mem (f := Char.toNat) hc)
+  unfold bv
+  rw [toStr_ascii (lit_fits _ hlen) ha, hb]
+
+/-- A literal support name denoted by a declared slot is spelled. -/
+theorem spelled_of_slot {ev : env.Environment} (hkeys : NameKeysOK ev) {nm : Lean.Name} (hnm : nm ∈ strLitNames)
+    {k : U32} {d : env.Decl} (hk : lookupDeclInMap ev.decls k = Result.ok (some d))
+    (hden : NameKeyDenotes (arenaCell ev.name_keys) k nm) : Spelled ev nm := by
+  have hfix := strLit_fixed nm hnm
+  obtain ⟨hpl, hne⟩ := fixed_plain nm hfix
+  obtain ⟨q, hq, hb⟩ := denotes_display hkeys.tables hden hpl hne
+  have hqe : q = toStr (nm.toStringWithSep "." false) := by
+    apply Slice.ext
+    exact List.map_injective_iff.mpr (fun a b hab => UScalar.eq_of_val_eq hab) (hb.trans (bv_strLit hnm).symm)
+  exact ⟨k, d, hqe ▸ hkeys.spelling nm hfix k q hden hq, hden, hk⟩
+
+/-! ### Closure -/
 
 section Closed
 
@@ -260,6 +318,70 @@ theorem blockMeta_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok 
   obtain ⟨r, hr, hrow, -⟩ := row_of_decl hwf hcat hd
   exact decl_of_mention hcl hcells hkeys hcat hr (by rw [hrow]; exact mentions_of_meta hn)
 
+/-- A declared row with a natural literal below a root has the literal's support names spelled. -/
+theorem nat_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ e k,
+    NodeBelow (arenaCell inp.t.scope.nodes) root e → arenaCell inp.t.scope.nodes e.val = some (.Nat k) →
+    ∀ nm ∈ natLitNames, Spelled inp.env nm := by
+  intro m d hd root hroot e k hb he nm hnm
+  obtain ⟨r, hr, hrow, -⟩ := row_of_decl hwf hcat hd
+  have hroot' : root ∈ RowView.termRoots r.row := by rw [hrow, termRoots_rowV]; exact hroot
+  have hbel := below_of_nodeBelow (hcells r hr) (hcl r hr).1 hroot' (a := captureArenas inp) hb
+  have hnode := node_view (hcells r hr) ((hcl r hr).1 root hroot' _ hbel) (a := captureArenas inp) he
+  obtain ⟨r', hr', rfl⟩ := (hcl r hr).2.2.1 ⟨root, hroot', e, k.val, hbel, hnode⟩ _ hnm
+  obtain ⟨k', d', hk', -, hden⟩ := decl_of_row hcells hcat hr'
+  exact spelled_of_slot hkeys (natLit_strLit _ hnm) hk' hden
+
+/-- A declared row with a string literal below a root has the literal's support names spelled. -/
+theorem str_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ e x,
+    NodeBelow (arenaCell inp.t.scope.nodes) root e → arenaCell inp.t.scope.nodes e.val = some (.Str x) →
+    ∀ nm ∈ strLitNames, Spelled inp.env nm := by
+  intro m d hd root hroot e x hb he nm hnm
+  obtain ⟨r, hr, hrow, -⟩ := row_of_decl hwf hcat hd
+  have hroot' : root ∈ RowView.termRoots r.row := by rw [hrow, termRoots_rowV]; exact hroot
+  have hbel := below_of_nodeBelow (hcells r hr) (hcl r hr).1 hroot' (a := captureArenas inp) hb
+  have hnode := node_view (hcells r hr) ((hcl r hr).1 root hroot' _ hbel) (a := captureArenas inp) he
+  obtain ⟨r', hr', rfl⟩ := (hcl r hr).2.2.2 ⟨root, hroot', e, x, hbel, hnode⟩ _ hnm
+  obtain ⟨k', d', hk', -, hden⟩ := decl_of_row hcells hcat hr'
+  exact spelled_of_slot hkeys hnm hk' hden
+
 end Closed
+
+/-- The declarations of an input are closed when every declared row is a named row of a well-formed, closed cut whose cells lie below the input's. -/
+theorem declsClosed_of_cut {H : HistoryCut} {inp : parse.Input} (hwf : CutWF index (v H))
+    (hcl : RowsClosed index (v H)) (hcells : ∀ r ∈ (v H).rows index, CellsLe r.cells (av (captureArenas inp)))
+    (hps : PartialShape inp.env) (hkeys : NameKeysOK inp.env) (hcat : PhysicalCatalogueEq inp (cutInstalledEntries H)) :
+    DeclsClosed inp.t inp.env where
+  partialShape := hps
+  consts := consts_of_cut hwf hcl hcells hkeys hcat
+  blockMeta := blockMeta_of_cut hwf hcl hcells hkeys hcat
+  nat := nat_of_cut hwf hcl hcells hkeys hcat
+  str := str_of_cut hwf hcl hcells hkeys hcat
+
+/-! ### Declaration entry at a ready input -/
+
+/-- A ready input coupled to its journal has its declarations closed by its settled cut. -/
+theorem InputReach.declsClosed {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
+    {inp : parse.Input} {d : ReachData} (hR : InputReach fullInd p ij inp d) (hc : InputCoupled p owners ij inp)
+    (hok : inp.transaction_failed = false) : DeclsClosed inp.t inp.env := by
+  have hr := hR.ready hok
+  have hcat : PhysicalCatalogueEq inp (cutInstalledEntries (ij.H.appendSubmitted ij.Q)) := by
+    rw [← settle_keys, ← hc.keys]
+    exact (hc.catalogueEq hok).settle
+  exact declsClosed_of_cut hr.cut.wf (hr.cut.closed ij.Q List.nil (List.append_nil _).symm) hr.cut.cells
+    hR.core.partialShape hR.core.keys hcat
+
+/-- What a declaration entry step reads at a ready input coupled to its journal: the cached context, closed
+declarations, the unpacked name map, idle views, both verdict holders, and the store guard of its checks. -/
+theorem InputReach.declareEntry {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
+    {inp : parse.Input} {d : ReachData} (hR : InputReach fullInd p ij inp d) (hc : InputCoupled p owners ij inp)
+    (hok : inp.transaction_failed = false) :
+    CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧ inp.views.current = none ∧
+      mapLen inp.views.«local» = Result.ok 0#usize ∧
+      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native ∧
+      HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 ∧
+      (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') := by
+  have hr := hR.ready hok
+  exact ⟨hr.cached, hR.declsClosed hc hok, hR.core.unpacked.2.2.2.2.2.2.1, hR.core.views.current,
+    hR.core.views.localMap.1, hr.checks.2, fun _ _ m hm => absurd hm (hr.base m true), hr.checks.1⟩
 
 end Layered.Session
