@@ -926,6 +926,87 @@ theorem ModuleJournalsAt.new_root {input : parse.Input} {threads : NonZeroUsize}
   obtain ⟨envAt, owners, modules, artifacts, transaction⟩ := input_new_root_journals call
   exact ⟨envAt, owners, modules, artifacts, transaction⟩
 
+theorem ModuleJournalsAt.level {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {level : level_ast.Univ} {key : U32}
+    (journal : ModuleJournalsAt before stack)
+    (call : parse.Input.level before level = Result.ok (key, after)) :
+    ModuleJournalsAt after stack := by
+  obtain ⟨_, returned⟩ := input_level_call call
+  rw [returned]
+  exact ⟨journal.environment, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
+
+theorem ModuleJournalsAt.node {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {node : expr_ast.Node} {key : U32}
+    (journal : ModuleJournalsAt before stack)
+    (call : parse.Input.node before node = Result.ok (key, after)) :
+    ModuleJournalsAt after stack := by
+  obtain ⟨_, returned⟩ := input_node_call call
+  rw [returned]
+  exact ⟨journal.environment, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
+
+theorem ModuleJournalsAt.str_name {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {pre key : U32} {part : Str}
+    (journal : ModuleJournalsAt before stack)
+    (call : parse.Input.str_name before pre part = Result.ok (key, after)) :
+    ModuleJournalsAt after stack := by
+  obtain ⟨intern, returned⟩ := input_str_name_call call
+  have kept := intern_name_journaled journal.environment intern
+  rw [returned]
+  exact ⟨kept, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
+
+theorem ModuleJournalsAt.num_name {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {pre key : U32} {part : num_bigint.biguint.BigUint}
+    (journal : ModuleJournalsAt before stack)
+    (call : parse.Input.num_name before pre part = Result.ok (key, after)) :
+    ModuleJournalsAt after stack := by
+  obtain ⟨intern, returned⟩ := input_num_name_call call
+  have kept := intern_name_journaled journal.environment intern
+  rw [returned]
+  exact ⟨kept, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
+
+theorem ModuleJournalsAt.name_native {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {module : U32} {text : Str} {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (journal : ModuleJournalsAt before stack)
+    (call : parse.views.Input.name_native_module before module text = Result.ok (status, after)) :
+    ModuleJournalsAt after stack := by
+  rw [name_native_keeps_input call]
+  exact ⟨journal.environment, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
+
+theorem ModuleJournalsAt.take_release {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {flag : Bool} (journal : ModuleJournalsAt before stack)
+    (call : parse.Input.take_large_checking_release before = Result.ok (flag, after)) :
+    ModuleJournalsAt after stack := by
+  simp only [parse.Input.take_large_checking_release, core.mem.take,
+    core.default.DefaultBool.default, bind_ok] at call
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  exact ⟨journal.environment, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
+
+theorem ModuleJournalsAt.release_mem {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (journal : ModuleJournalsAt before stack) (arc : ArcGetMutLaw) (unpacked : InputUnpacked before)
+    (call : parse.Input.release_checking_memory before = Result.ok (status, after)) :
+    ModuleJournalsAt after stack := by
+  have frame := release_checking_memory_frame arc unpacked call
+  obtain ⟨environment, owners, modules, artifacts, transaction⟩ := journal
+  exact ⟨(congrArg parse.Input.env frame).symm ▸ environment,
+    (congrArg (·.views.owners) frame).symm ▸ owners,
+    (congrArg (·.views.modules) frame).symm ▸ modules,
+    (congrArg (·.views.artifacts) frame).symm ▸ artifacts,
+    (congrArg parse.Input.transaction frame).symm ▸ transaction⟩
+
+theorem ModuleJournalsAt.flush_ok {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
+    {event : Nat} (journal : ModuleJournalsAt before stack) (entry : ModuleInputAt before event)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (call : parse.Input.flush before = Result.ok (.Ok (), after)) :
+    ModuleJournalsAt after stack := by
+  obtain ⟨environment, _, transaction⟩ := flush_environment_keeps_journal arc mapErr okSource entry.ready.store
+    entry.ready.levels entry.ready.inst entry.ready.names.tables.flush journal.environment call
+  have views := (flush_rows_views okSource call).2.1
+  exact ⟨environment, views.symm ▸ journal.owners, views.symm ▸ journal.modules,
+    views.symm ▸ journal.artifacts, transaction.symm ▸ journal.transaction⟩
+
 /-- Push the checkpoint actually returned by the allocation on all four
 journals and on the transaction's parent chain. -/
 theorem ModuleJournalsAt.checkpoint {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
