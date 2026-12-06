@@ -2046,7 +2046,8 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨G1, hp1⟩ := hs4Spec.1 e1 rfl
             have hG1x : G1.handles.val x = G.handles.val x := hp1.ghost.valOrigin hxR
             have hG1y : G1.handles.val y = G.handles.val y := hp1.ghost.valOrigin hyR
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨_, hview, h⟩ := bind_eq_ok h
+            simp only [hview, bind_ok] at h
             obtain ⟨b4, _, h⟩ := bind_eq_ok h
             cases b4 with
             | true =>

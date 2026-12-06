@@ -794,8 +794,7 @@ theorem structure_eta_step {W : World} {fs : Proof.Core.Functions}
                                                     · cases Result.ok_injective hs3
                                                       exact ⟨(fun _ _ hc => by cases hc; exact ⟨G3, hp13, .inl rfl⟩),
                                                         fun _ hc => by cases hc⟩
-                                                    · obtain ⟨vw5, _, hs3⟩ := bind_eq_ok hs3
-                                                      obtain ⟨s4, _, hs3⟩ := bind_eq_ok hs3
+                                                    · obtain ⟨s4, _, hs3⟩ := bind_eq_ok hs3
                                                       split at hs3
                                                       · cases Result.ok_injective hs3
                                                         exact ⟨(fun _ _ hc => by cases hc; exact ⟨G3, hp13, .inl rfl⟩),
