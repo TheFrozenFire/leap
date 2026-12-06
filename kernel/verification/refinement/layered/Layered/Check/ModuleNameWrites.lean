@@ -199,9 +199,10 @@ theorem NameWriteSteps.term_frame {before final : Encoder}
     (steps : NameWriteSteps before final) :
     final.input = before.input ∧ final.terms = before.terms ∧
       final.rows.terms = before.rows.terms ∧ final.term_ids = before.term_ids ∧
-      final.term_keys = before.term_keys ∧ final.levels = before.levels := by
+      final.term_keys = before.term_keys ∧ final.levels = before.levels ∧
+      final.addresses = before.addresses := by
   induction steps with
-  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | cons _ _ _ _ _ _ ih => exact ih
 
 /-- Name interning leaves both level-table vectors and their memo unchanged. -/
@@ -269,7 +270,7 @@ private theorem NameFieldWrites.prefix {encoder : Encoder} {key output}
     simp only [List.append_assoc]
     exact List.prefix_append _ _
   | num tag _ parent write =>
-    obtain ⟨_, _, _, count, appended⟩ := write_nat_fields write
+    obtain ⟨_, _, _, count, appended, _⟩ := write_nat_fields write
     obtain ⟨_, _, countWord⟩ := written_count_word count
     rw [appended, write_u32_bytes countWord, write_row_bytes parent, write_byte_bytes tag]
     simp only [List.append_assoc]

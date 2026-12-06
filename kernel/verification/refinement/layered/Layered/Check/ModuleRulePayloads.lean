@@ -247,18 +247,38 @@ theorem write_rule_payloads {encoder final : Encoder} {writer output : Writer}
     RuleWrites encoder writer (rules.val.drop j.val) final output :=
   write_rule_loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call
 
+theorem write_rule_loop_no_early_success {encoder output : Encoder} {writer tail : Writer}
+    {declName ty induct : U32} {params : alloc.vec.Vec U32} {np ni nm nn j : Usize} {rules : Rules}
+    {k unsafeFlag partialFlag : Bool} {id : Option (alloc.sync.Arc env.Identity)} {stage1 stage2 : parse.Input}
+    (call : parse.artifact.decls.write_decl_loop encoder writer declName params ty np ni nm nn
+      rules k induct unsafeFlag partialFlag id j stage1 stage2 = ok (.inl (.Ok (), output, tail))) :
+    False :=
+  write_rule_loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call
+
+/-- Each wire rule records the constructor and RHS references returned by
+the successive encoder calls on the corresponding physical rule. -/
+inductive RuleOperandsWritten : Encoder → List env.Rule → List RuleRec → Encoder → Prop
+  | nil {encoder} : RuleOperandsWritten encoder [] [] encoder
+  | cons {encoder afterCtor afterRhs final rule rules ctorRef rhsRef records}
+      (ctor : encoder.declaration rule.ctor = ok (.Ok ctorRef, afterCtor))
+      (rhs : afterCtor.term rule.rhs = ok (.Ok rhsRef, afterRhs))
+      (rest : RuleOperandsWritten afterRhs rules records final) :
+      RuleOperandsWritten encoder (rule :: rules)
+        (⟨wireRow ctorRef, rule.nfields.val, wireRow rhsRef⟩ :: records) final
+
 /-- The suffix emitted by the rule writer is accepted by the independent parser
 in storage order and leaves the following bytes untouched. -/
 theorem RuleWrites.decoded {encoder writer rules final output}
     (trace : RuleWrites encoder writer rules final output) :
     ∃ (records : List RuleRec) (emitted : WireBytes),
-      writerBytes output = writerBytes writer ++ emitted ∧
+      writerBytes output = writerBytes writer ++ emitted ∧ emitted.length = 20 * rules.length ∧
+      RuleOperandsWritten encoder rules records final ∧
       ∀ suffix, reads (readMany rules.length readRule) (emitted ++ suffix) records suffix := by
   induction trace with
-  | nil => exact ⟨[], [], by simp, fun _ => rfl⟩
+  | nil => exact ⟨[], [], by simp, rfl, .nil, fun _ => rfl⟩
   | @cons encoder writer afterCtor ctorEnd fieldEnd nextEncoder nextWriter final output
-      rule rules ctorRef rhsRef _ ctorAt fieldsAt _ rhsAt _ ih =>
-    obtain ⟨records, suffixBytes, written, parseRest⟩ := ih
+      rule rules ctorRef rhsRef ctorCall ctorAt fieldsAt rhsCall rhsAt _ ih =>
+    obtain ⟨records, suffixBytes, written, restSize, operands, parseRest⟩ := ih
     obtain ⟨fieldWord, narrowed, fieldAt⟩ := written_count_word fieldsAt
     let ctorBytes := (writerBytes ctorEnd).drop (writerBytes writer).length
     let fieldBytes := (writerBytes fieldEnd).drop (writerBytes ctorEnd).length
@@ -270,8 +290,13 @@ theorem RuleWrites.decoded {encoder writer rules final output}
     have rhsPrefix : writerBytes nextWriter = writerBytes fieldEnd ++ rhsBytes := by
       simp only [rhsBytes, writerBytes, write_row_bytes rhsAt, List.map_append, List.drop_left]
     refine ⟨⟨wireRow ctorRef, rule.nfields.val, wireRow rhsRef⟩ :: records,
-      ctorBytes ++ (fieldBytes ++ (rhsBytes ++ suffixBytes)), ?_, ?_⟩
+      ctorBytes ++ (fieldBytes ++ (rhsBytes ++ suffixBytes)), ?_, ?_, .cons ctorCall rhsCall operands, ?_⟩
     · simp only [written, rhsPrefix, fieldPrefix, ctorPrefix, List.append_assoc]
+    · have ctorSize : ctorBytes.length = 8 := by simp [ctorBytes, writerBytes, write_row_bytes ctorAt]
+      have fieldsSize : fieldBytes.length = 4 := by simp [fieldBytes, writerBytes, write_u32_bytes fieldAt]
+      have rhsSize : rhsBytes.length = 8 := by simp [rhsBytes, writerBytes, write_row_bytes rhsAt]
+      simp only [List.length_append, List.length_cons, ctorSize, fieldsSize, rhsSize, restSize]
+      omega
     · intro suffix
       have ctor := readRow_of_raw (writer_row_fields ctorAt (fieldBytes ++ (rhsBytes ++ (suffixBytes ++ suffix))))
       have fields := writer_u32_fields fieldAt (rhsBytes ++ (suffixBytes ++ suffix))

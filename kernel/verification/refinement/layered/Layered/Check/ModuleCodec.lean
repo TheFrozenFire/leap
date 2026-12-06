@@ -452,7 +452,7 @@ private theorem canonical_word_value (word : U32) :
     rw [octets, BitVec.fromLEBytes_toLEBytes (by decide : 32 % 8 = 0), BitVec.toNat_cast]
   exact (word_value encoded).symm.trans (congrArg UScalar.val readback)
 
-private theorem canonical_word_reads (word : U32) (suffix : WireBytes) :
+theorem canonical_word_reads (word : U32) (suffix : WireBytes) :
     reads readU32 (((core.num.U32.to_le_bytes word).val.map fun b => UInt8.ofNat b.val) ++ suffix)
       word.val suffix := by
   let bytes := (core.num.U32.to_le_bytes word).val.map fun b => UInt8.ofNat b.val

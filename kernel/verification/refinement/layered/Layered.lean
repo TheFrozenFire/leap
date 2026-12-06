@@ -189,6 +189,7 @@ import Layered.Check.M4Framing
 import Layered.Check.M4Views
 
 import Layered.Check.ModuleBinds
+import Layered.Check.ModuleBlockCaptures
 import Layered.Check.ModuleClosure
 import Layered.Check.ModuleCodec
 import Layered.Check.ModuleDeclarationReads
@@ -206,6 +207,7 @@ import Layered.Check.ModuleOpen
 import Layered.Check.ModulePacked
 import Layered.Check.ModulePayloadReads
 import Layered.Check.ModulePayloadWrites
+import Layered.Check.ModulePrefix
 import Layered.Check.ModulePublicationCursor
 import Layered.Check.ModuleQuotients
 import Layered.Check.ModuleReader
@@ -213,6 +215,7 @@ import Layered.Check.ModuleRegistration
 import Layered.Check.ModuleRuleFuel
 import Layered.Check.ModuleRulePayloads
 import Layered.Check.ModuleScope
+import Layered.Check.ModuleStructuralPlacement
 import Layered.Check.ModuleTableDecode
 import Layered.Check.ModuleTableRows
 import Layered.Check.ModuleTermFields
