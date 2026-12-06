@@ -2043,7 +2043,7 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
     // The function's arguments before its five `MetaM` ones: its erased ones, then those `fixed` gives.
     let erased = (arity - 5).checked_sub(fixed.len()).expect("MetaM function arguments");
     let args = std::iter::repeat_with(|| Obj::scalar(0)).take(erased).chain(fixed.drain(..).map(super::env::State::into_obj)).collect();
-    Ok(super::env::State(super::closure_of(f, arity, args).into_raw()))
+    Ok(super::env::State(lean_rt::obj::Obj::closure_of(f, arity, args).into_raw()))
 }
 
 /// [`ex_result`] as the word an IR function returns.
@@ -3778,7 +3778,7 @@ mod expression_tests {
             for (extended, handler) in [(false, predicate::<false>()), (true, predicate::<true>())] {
                 let f = rt.fun_id_of(Obj::<lean::Name>::of_str(if extended { "testFindExt" } else { "testFind" }).borrow());
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, Own::Typed(handler.sig));
-                let p = super::super::closure_of(f, 1, Vec::new());
+                let p = lean_rt::obj::Obj::closure_of(f, 1, Vec::new());
                 for e in &nodes {
                     let expected = terms::find(rt, e.borrow(), p.borrow(), extended).unwrap();
                     let expressions = rt.elab().m.st_ref().ex.len();
