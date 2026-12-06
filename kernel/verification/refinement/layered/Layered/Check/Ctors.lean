@@ -298,9 +298,16 @@ theorem RecOutcome.of_pos {c ck' : check.Checker} {rows : U32 → Option env.Dec
     {o : Option (U32 × alloc.vec.Vec U32)} (h : PosOutcome c ck' rows Avoid Indep inds params levels e raw xs o) :
     RecOutcome c ck' xs o := by
   obtain ⟨raw', ps, -, hfresh, -, hsome, -⟩ := h
-  exact ⟨ps, hfresh, fun e' xs' hs => by
-    obtain ⟨hd, -, ht, hf, -⟩ := hsome e' xs' hs
-    exact ⟨⟨raw', hd⟩, ht, hf⟩⟩
+  refine ⟨ps, ?_, fun p hp => ?_, fun e' xs' hs => ?_⟩
+  · refine List.pairwise_iff_getElem.mpr fun i j hi hj hij => ?_
+    simp only [List.getElem_map]
+    rw [hfresh i (by simpa using hi), hfresh j (by simpa using hj)]
+    omega
+  · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hp
+    rw [hfresh k hk]
+    omega
+  · obtain ⟨hd, -, ht, hf, -⟩ := hsome e' xs' hs
+    exact ⟨⟨raw', hd⟩, ht, hf⟩
 
 /-- A positivity walk's residual stays in scope: its steps contract closed definitions and peel locals. -/
 theorem ShapeScope.of_pos {c ck' : check.Checker} {rows : U32 → Option env.Decl} {Avoid Indep : RawTerm → Prop}
@@ -652,7 +659,7 @@ theorem ctor_step_ok
             | Restored => cases hRes rfl
             | Positive =>
             obtain ⟨nm, hnm, hpos, hrecO, hscope, hst⟩ := hPosC rfl
-            obtain ⟨pps, hfresh, hsome⟩ := hrecO
+            obtain ⟨pps, hpwR, hgeR, hsome⟩ := hrecO
             obtain ⟨⟨rfam, hfam⟩, -, hfor⟩ := hsome fam xs rfl
             have hfor' : List.Forall₂ (VarOK ckB.en.t.scope.nodes ckB.en.locals) xs.val pps := by
               simpa using hfor
@@ -682,15 +689,13 @@ theorem ctor_step_ok
                 (hfor'.imp (fun _ _ hv => hv.grow hqBD.xN hqBD.locals))
             have hpw : ((qs ++ pps).map (fun p : U32 × RawTerm => p.1.val)).Pairwise (· < ·) := by
               rw [List.pairwise_map, List.pairwise_append]
-              refine ⟨hopen.2, ?_, fun p hp p' hp' => ?_⟩
-              · rw [List.pairwise_iff_getElem]
-                intro i j hi hj hij
-                rw [hfresh i hi, hfresh j hj]
-                omega
-              · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hp'
-                rw [hfresh k hk]
-                have := hqs_lt p hp
-                omega
+              refine ⟨hopen.2, List.pairwise_map.mp hpwR, fun p hp p' hp' => ?_⟩
+              have h1 := hqs_lt p hp
+              have h2 := hgeR p' hp'
+              have h3 : ck.en.locals.val.length ≤ ckA.en.locals.val.length := by
+                obtain ⟨added, hadded⟩ := hqA.locals
+                rw [hadded]; simp
+              omega
             have hbd : ∀ n ∈ (qs ++ pps).map (fun p : U32 × RawTerm => p.1.val), n < ckB.en.locals.val.length := by
               intro n hn
               simp only [List.map_append, List.mem_append, List.mem_map] at hn

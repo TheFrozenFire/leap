@@ -17,10 +17,10 @@ open Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 namespace Layered.Check
 
 /-- What an accepting `recursive_argument` started in checker `c` with handles `xs` gives in its final checker
-`ck'`: the peeled locals are the next ones after `c`'s, and for `some (e', xs')` the residual `e'` denotes and the
-handles `xs'` extend `xs` by the peeled locals. -/
+`ck'`: the peeled locals come after `c`'s, in increasing order, and for `some (e', xs')` the residual `e'` denotes and
+the handles `xs'` extend `xs` by the peeled locals. -/
 def RecOutcome (c ck' : check.Checker) (xs : alloc.vec.Vec U32) (o : Option (U32 × alloc.vec.Vec U32)) : Prop :=
-  ∃ ps : List (U32 × RawTerm), (∀ k (hk : k < ps.length), (ps[k]'hk).1.val = c.en.locals.val.length + k) ∧
+  ∃ ps : List (U32 × RawTerm), (ps.map (·.1.val)).Pairwise (· < ·) ∧ (∀ p ∈ ps, c.en.locals.val.length ≤ p.1.val) ∧
     ∀ e' xs', o = some (e', xs') → (∃ r', RawTermDenotes (arenaCell ck'.en.t.scope.nodes) e' r') ∧
       xs'.val.take xs.val.length = xs.val ∧
       List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps
@@ -52,7 +52,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
   dsimp only at h
   cases r0 with
   | Err _ =>
-    simp only [bind_ok] at h
+    try simp only [bind_ok] at h
     cases Result.ok_injective h
     cases hro
   | Ok val =>
@@ -116,30 +116,34 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
         have hlt3 : e2.val < arenaLen t3.scope.nodes := by
           obtain ⟨_, hc⟩ := rawTermDenotes_cell hsubraw
           exact arenaCell_some_lt hok3.terms.nodesWF hc
-        obtain ⟨⟨GR, hqR, hmR⟩, hgR, ps, hfresh, hsome⟩ :=
+        obtain ⟨⟨GR, hqR, hmR⟩, hgR, ps, hpwR, hgeR, hsome⟩ :=
           ih _ _ _ _ _ _ _ h o hro G2 Δ hinv3.1 hinv3.2.1 hmeta2 hlt3
-        have hloc : ck.en.locals = c.en.locals := by rw [hck]
-        have hlocs : ∃ added, ck'.en.locals.val = c.en.locals.val ++ ((a1, none) :: added) := by
+        have hle : c.en.locals.val.length ≤ ck.en.locals.val.length := by
+          obtain ⟨added, hadded⟩ := hq1.locals
+          rw [hadded]; simp
+        have hlocs : ∃ added, ck'.en.locals.val = ck.en.locals.val ++ ((a1, none) :: added) := by
           obtain ⟨added, hadded⟩ := hqR.locals
           refine ⟨added, ?_⟩
-          rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]
-          change (ck.en.locals.val ++ _) ++ _ = _; rw [hloc]; simp
-        have hxv : x.val = c.en.locals.val.length := by rw [hxlen]; change ck.en.locals.val.length = _; rw [hloc]
+          rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]; simp
+        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]; rfl
         have hl3 : (({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val.length) =
-            c.en.locals.val.length + 1 := by
-          change ck2.en.locals.val.length = _; rw [hloc2]; change (ck.en.locals.val ++ _).length = _
-          rw [hloc]; simp
+            ck.en.locals.val.length + 1 := by
+          change ck2.en.locals.val.length = _; rw [hloc2]; simp
         have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hqR.xN
         refine ⟨⟨GR, hq1.trans (hq2.trans (hinv3.2.2.trans hqR)), hmR⟩, fun hg => hgR ?_,
-          (x, A1) :: ps, fun k hk => ?_, fun e' xs' hs' => ?_⟩
+          (x, A1) :: ps, ?_, fun p hp => ?_, fun e' xs' hs' => ?_⟩
         · exact (gadgets_after hq1.outer.env.table hwf1 hq1.outer.levels.mem
             (hg.of_eq hgad1 hq1.xN hq1.xL) hsomeg hnoneg).of_eq hgad2 hx13 hl13
-        · cases k with
-          | zero => exact hxv
-          | succ k =>
-            have := hfresh k (by simpa using hk)
+        · simp only [List.map_cons]
+          refine List.pairwise_cons.mpr ⟨fun b hb => ?_, hpwR⟩
+          obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hb
+          have := hgeR p hp
+          rw [hl3] at this
+          rw [hxv]; omega
+        · rcases List.mem_cons.mp hp with rfl | hp
+          · rw [hxv]; exact hle
+          · have := hgeR p hp
             rw [hl3] at this
-            simp only [List.getElem_cons_succ]
             omega
         · obtain ⟨hden, htake, hfor⟩ := hsome e' xs' hs'
           rw [hxs1] at htake hfor
@@ -165,14 +169,14 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
       cases hro
       have hck3 : ck3 = ck := ind_app_checker hia
       subst hck3
-      refine ⟨⟨G1, hq1, hmeta1⟩, fun hg => hg.of_eq hgad1 hq1.xN hq1.xL, [], fun k hk => absurd hk (by simp),
-        fun e' xs' hs' => ?_⟩
+      refine ⟨⟨G1, hq1, hmeta1⟩, fun hg => hg.of_eq hgad1 hq1.xN hq1.xL, [], List.Pairwise.nil,
+        fun p hp => absurd hp List.not_mem_nil, fun e' xs' hs' => ?_⟩
       cases o2 with
       | none => cases Result.ok_injective hmap; cases hs'
       | some p =>
-        simp only [core.option.Option.map, bind_ok] at hmap
-        unfold inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32.call_once
-          at hmap
+        simp only [core.option.Option.map] at hmap
+        dsimp only at hmap
+        try simp only [bind_ok] at hmap
         cases Result.ok_injective hmap
         cases hs'
         exact ⟨⟨rv, hrv⟩, List.take_length, by simp⟩
@@ -226,14 +230,15 @@ theorem localsScoped_of_opened {nodes : verified_arena.Arena expr_ast.Node} {loc
   · exact hf.elim
   obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
   obtain ⟨ty', val', -, hloc, hden⟩ := hv
-  rw [hqk, hk] at hloc
-  cases hloc
+  have hvn := hvf q hq ty' val' hloc
+  have hsame : some (ty', val') = some (ty, val) := hloc.symm.trans (by rw [hqk]; exact hk)
+  obtain ⟨h1, h2⟩ := Prod.mk.inj (Option.some.inj hsame)
+  subst h1 h2
   refine ⟨⟨q.2, hden, fun i hi => ?_⟩, fun e he => ?_⟩
   · rcases TeleScoped.earlier hT hopen.2 q hq i hi with h | ⟨q', hq', he', hl⟩
     · exact h.elim
     · exact ⟨.inr ⟨q', hq', he'⟩, by rw [← hqk, ← he']; exact hl⟩
-  · have := hvf q hq ty' val' (by rw [hqk]; exact hk)
-    rw [this] at he
+  · rw [hvn] at he
     cases he
 
 /-- `recursive_argument`'s loop keeps its residual among the scoped locals and its peels. -/
@@ -248,24 +253,28 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
       e.val < arenaLen c.en.t.scope.nodes →
       ∀ F : Nat → Prop, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope.nodes c.en.locals.val F →
       RawScoped c.en.t.scope.nodes e F →
+      (∃ added, ck'.en.locals.val = c.en.locals.val ++ added) ∧
+      ArenaExtends c.en.t.scope.nodes ck'.en.t.scope.nodes ∧
       ∀ fam xs', o = some (fam, xs') → ∃ ps' raw', xs'.val.take xs.val.length = xs.val ∧
         List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps' ∧
         RawTermDenotes (arenaCell ck'.en.t.scope.nodes) fam raw' ∧ TeleScoped F ps' ∧
         ∀ i, FreeIn i raw' → addQs F ps' i.val := by
   partial_induct inductive.recursive_argument_loop
-  intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho hmeta he F hFlt hLS hRS fam xs' hso
+  intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho hmeta he F hFlt hLS hRS
   obtain ⟨⟨r0, ck⟩, hwh, h⟩ := bind_eq_ok h
   dsimp only at h
   cases r0 with
   | Err _ =>
-    simp only [bind_ok] at h
+    try simp only [bind_ok] at h
     cases Result.ok_injective h
     cases hro
   | Ok val =>
     obtain ⟨G1, hq1, hck, hlt, -, hclean, -⟩ := checker_whnf_ok hF hinv ho he hwh
     have hmeta1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
     have hwf1 := hq1.outer.store.terms.nodesWF
-    have hloc : ck.en.locals = c.en.locals := by rw [hck]
+    have hle : c.en.locals.val.length ≤ ck.en.locals.val.length := by
+      obtain ⟨added, hadded⟩ := hq1.locals
+      rw [hadded]; simp
     obtain ⟨rv, hrv, hfv⟩ := QuotePost.scoped hq1 hclean hlt hFlt hLS hRS
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
@@ -320,9 +329,9 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
         have hlt3 : e2.val < arenaLen t3.scope.nodes := by
           obtain ⟨_, hc⟩ := rawTermDenotes_cell hsubraw
           exact arenaCell_some_lt hok3.terms.nodesWF hc
-        have hxv : x.val = c.en.locals.val.length := by rw [hxlen]; change ck.en.locals.val.length = _; rw [hloc]
+        have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]; rfl
         -- the scoped locals after the peel
-        have hFlt1 : ∀ i, F i → i < ck.en.locals.val.length := by rw [hloc]; exact hFlt
+        have hFlt1 : ∀ i, F i → i < ck.en.locals.val.length := fun i hi => by have := hFlt i hi; omega
         have hA1s : RawScoped ck.en.t.scope.nodes a1 F :=
           ⟨A1, hA1, fun i hi => hfv i (.inl (freeIn_unannotates hUn hi))⟩
         have hLS2 := (hLS.grow hq1.xN hq1.locals hFlt).push hFlt1 hA1s
@@ -330,20 +339,20 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
             ck.en.locals.val ++ [(a1, none)] := hloc2
         have hLS3 : LocalsScoped t3.scope.nodes
             ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val
-            (fun i => F i ∨ i = c.en.locals.val.length) := by
-          rw [hloc3, ← show ck.en.locals.val.length = c.en.locals.val.length by rw [hloc]]
+            (fun i => F i ∨ i = ck.en.locals.val.length) := by
+          rw [hloc3]
           exact hLS2.grow hx13 ⟨[], by simp⟩ (fun i hi => by
             rcases hi with hi | hi
             · simp only [List.length_append, List.length_singleton]; have := hFlt1 i hi; omega
             · simp only [List.length_append, List.length_singleton]; omega)
-        have hFlt3 : ∀ i, (F i ∨ i = c.en.locals.val.length) →
+        have hFlt3 : ∀ i, (F i ∨ i = ck.en.locals.val.length) →
             i < ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val.length := by
           intro i hi
-          rw [hloc3, List.length_append, List.length_singleton, hloc]
+          rw [hloc3, List.length_append, List.length_singleton]
           rcases hi with hi | hi
-          · have := hFlt i hi; omega
+          · have := hFlt1 i hi; omega
           · omega
-        have hRS3 : RawScoped t3.scope.nodes e2 (fun i => F i ∨ i = c.en.locals.val.length) :=
+        have hRS3 : RawScoped t3.scope.nodes e2 (fun i => F i ∨ i = ck.en.locals.val.length) :=
           ⟨_, hsubraw, fun i hi => by
             rcases freeIn_substBlock hi with hi | ⟨a', ha', hi⟩
             · exact .inl (hfv i (.inr hi))
@@ -351,8 +360,16 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
               subst ha'
               simp only [FreeIn] at hi
               exact .inr (by rw [← hi, hxv])⟩
-        obtain ⟨ps', raw', htake, hvar, hden, hT, hR⟩ :=
-          ih _ _ _ _ _ _ _ h o hro G2 Δ hinv3.1 hinv3.2 hmeta2 hlt3 _ hFlt3 hLS3 hRS3 fam xs' hso
+        obtain ⟨⟨addR, hlocR⟩, hxR, hRest⟩ :=
+          ih _ _ _ _ _ _ _ h o hro G2 Δ hinv3.1 hinv3.2 hmeta2 hlt3 _ hFlt3 hLS3 hRS3
+        have hlocs : ∃ added, ck'.en.locals.val = ck.en.locals.val ++ ((a1, none) :: added) :=
+          ⟨addR, by rw [hlocR, hloc3]; simp⟩
+        have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hxR
+        refine ⟨?_, hq1.xN.trans (hx13.trans hxR), fun fam xs' hso => ?_⟩
+        · obtain ⟨add1, hadd1⟩ := hq1.locals
+          obtain ⟨added, hadded⟩ := hlocs
+          exact ⟨add1 ++ (a1, none) :: added, by rw [hadded, hadd1]; simp⟩
+        obtain ⟨ps', raw', htake, hvar, hden, hT, hR⟩ := hRest fam xs' hso
         rw [hxs1] at htake hvar
         have hdecomp : xs'.val = xs.val ++ ([val1] ++ xs'.val.drop (xs.val ++ [val1]).length) := by
           conv_lhs => rw [← List.take_append_drop (xs.val ++ [val1]).length xs'.val]
@@ -360,19 +377,11 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
         have hsplit : xs'.val.drop xs.val.length = val1 :: xs'.val.drop (xs.val ++ [val1]).length := by
           conv_lhs => rw [hdecomp]
           rw [List.drop_left]; rfl
-        obtain ⟨⟨GR, hqR, -⟩, -, -⟩ := recursive_argument_loop_ok hF rows inds params levels _ _ _ _ _ _ _ h o hro
-          G2 Δ hinv3.1 hinv3.2 hmeta2 hlt3
-        have hlocs : ∃ added, ck'.en.locals.val = c.en.locals.val ++ ((a1, none) :: added) := by
-          obtain ⟨added, hadded⟩ := hqR.locals
-          refine ⟨added, ?_⟩
-          rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]
-          change (ck.en.locals.val ++ _) ++ _ = _; rw [hloc]; simp
-        have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hqR.xN
         refine ⟨(x, A1) :: ps', raw', by rw [hdecomp, List.take_left], ?_, hden,
           ⟨fun i hi => hfv i (.inl (freeIn_unannotates hUn hi)),
             TeleScoped.mono hT fun i hi => hi.imp id fun h => h.trans hxv.symm⟩, fun i hi => ?_⟩
         · rw [hsplit]
-          refine .cons ⟨a1, none, hxf _ _ hcellv, ?_, hA1.mono (hx13.trans hqR.xN)⟩ hvar
+          refine .cons ⟨a1, none, hxf _ _ hcellv, ?_, hA1.mono (hx13.trans hxR)⟩ hvar
           obtain ⟨added, hadded⟩ := hlocs
           rw [hadded, hxv]; simp
         · rcases hR i hi with h | ⟨q, hq, hqi⟩
@@ -390,12 +399,13 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
       cases hro
       have hck3 : ck3 = ck := ind_app_checker hia
       subst hck3
+      refine ⟨hq1.locals, hq1.xN, fun fam xs' hso => ?_⟩
       cases o2 with
       | none => cases Result.ok_injective hmap; cases hso
       | some p =>
-        simp only [core.option.Option.map, bind_ok] at hmap
-        unfold inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32.call_once
-          at hmap
+        simp only [core.option.Option.map] at hmap
+        dsimp only at hmap
+        try simp only [bind_ok] at hmap
         cases Result.ok_injective hmap
         cases hso
         exact ⟨[], rv, List.take_length, by simp, hrv, trivial, fun i hi => .inl (hfv i hi)⟩
@@ -419,8 +429,8 @@ theorem recursive_argument_scope (hF : NativeAuthorizedFrame) {rows : U32 → Op
     · exact hi.elim
     · obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
       exact hv.lt_len
-  obtain ⟨ps', raw', -, hvar, hden, hT', hR⟩ := recursive_argument_loop_scope hF rows inds params levels _ _ _ _ _ _ _
-    h o hro G Δ hinv ho hmeta he _ hFlt (localsScoped_of_opened hopen hvf hT) ⟨raw, hr, hra⟩ fam xs' hpo
+  obtain ⟨ps', raw', -, hvar, hden, hT', hR⟩ := (recursive_argument_loop_scope hF rows inds params levels _ _ _ _ _ _ _
+    h o hro G Δ hinv ho hmeta he _ hFlt (localsScoped_of_opened hopen hvf hT) ⟨raw, hr, hra⟩).2.2 fam xs' hpo
   exact ⟨ps', raw', by simpa using hvar, hden, hT', hR⟩
 
 end Layered.Check
