@@ -231,7 +231,7 @@ theorem absorb_bytes_loop_val (bytes : Slice U8) :
     have hword : ({ toBitVec := (core.num.U64.from_le_bytes (back s2)).bv } : UInt64) =
         specFpPackLe 0 (((bytes.val.drop start.val).map fun b => b.val.toUInt8).take 8) := by
       apply UInt64.toNat_inj.mp
-      show (BitVec.fromLEBytes ((back s2).val.map U8.bv)).toNat = _
+      change (BitVec.fromLEBytes ((back s2).val.map U8.bv)).toNat = _
       rw [fromLE_toNat, hwordv, packNat_append_zeros,
         hs1v, ← List.map_take, packLe_toNat _ 0 (by rw [List.length_take]; omega), Nat.shiftLeft_zero,
         hwv, ← hdl, htake]
@@ -315,7 +315,7 @@ theorem natToWords_digits (n : Nat) :
 
 theorem cast64_u32 (a : U32) : (UScalar.cast .U64 a).bv = (UInt64.ofNat a.val).toBitVec := by
   apply BitVec.eq_of_toNat_eq
-  simp only [UScalar.cast, BitVec.toNat_setWidth, UInt64.toBitVec_ofNat, BitVec.toNat_ofNat]
+  simp only [UScalar.cast, BitVec.toNat_setWidth]
   rfl
 
 theorem pair64 (a b : U32) :
@@ -324,11 +324,11 @@ theorem pair64 (a b : U32) :
   apply BitVec.eq_of_toNat_eq
   have ha : a.bv.toNat < 2 ^ 32 := a.bv.isLt
   have hb : b.bv.toNat < 2 ^ 32 := b.bv.isLt
-  change (BitVec.setWidth 64 a.bv ||| (BitVec.setWidth 64 b.bv).shiftLeft (32 % 64)).toNat =
+  change (BitVec.setWidth 64 a.bv ||| (BitVec.setWidth 64 b.bv) <<< 32).toNat =
     (BitVec.ofNat 64 (a.bv.toNat + 2 ^ 32 * b.bv.toNat)).toNat
   simp only [BitVec.toNat_or, BitVec.toNat_setWidth, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat]
   rw [Nat.mod_eq_of_lt (show a.bv.toNat < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show b.bv.toNat < 2 ^ 64 by omega),
-    show 32 % 64 = 32 from rfl, Nat.mod_eq_of_lt (show b.bv.toNat <<< 32 < 2 ^ 64 by rw [Nat.shiftLeft_eq]; omega),
+    Nat.mod_eq_of_lt (show b.bv.toNat <<< 32 < 2 ^ 64 by rw [Nat.shiftLeft_eq]; omega),
     Nat.mod_eq_of_lt (show a.bv.toNat + 2 ^ 32 * b.bv.toNat < 2 ^ 64 by omega), Nat.or_comm,
     ← Nat.shiftLeft_add_eq_or_of_lt ha, Nat.shiftLeft_eq]
   ring
@@ -342,6 +342,10 @@ private theorem vec_index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x
   | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; exact absurd h (by simp)
   | some y => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; cases Result.ok_injective h; rfl
 
+theorem usize_one_val : (1#usize).val = 1 := by scalar_tac
+
+theorem usize_zero_val : (0#usize).val = 0 := by scalar_tac
+
 theorem absorb_nat_loop_val (digits : alloc.vec.Vec U32) (len : Usize) (hlen : len.val = digits.val.length) :
     ∀ (h : U128) (i : Usize) (r : U128), declaration.identical.absorb_nat_loop digits len h i = Result.ok r →
       r.val = ((pairWords (digits.val.drop i.val)).map UInt64.ofNat).foldl specFpAbsorb h.val := by
@@ -353,7 +357,7 @@ theorem absorb_nat_loop_val (digits : alloc.vec.Vec U32) (len : Usize) (hlen : l
     have hS : digits.val.length < UScalar.size UScalarTy.Usize := by
       have := digits.property; simp at this ⊢; scalar_tac
     have hi1 : (i.wrapping_add 1#usize).val = i.val + 1 := by
-      rw [Usize.wrapping_add_val_eq, Nat.mod_eq_of_lt (by simp; omega)]; rfl
+      rw [Usize.wrapping_add_val_eq, usize_one_val, Nat.mod_eq_of_lt (by omega)]
     obtain ⟨d0, hd0, run⟩ := bind_eq_ok run
     have hd0v := vec_index_some hd0
     obtain ⟨⟨i3, word1⟩, hpair, run⟩ := bind_eq_ok run
@@ -373,19 +377,18 @@ theorem absorb_nat_loop_val (digits : alloc.vec.Vec U32) (len : Usize) (hlen : l
         have := vec_index_some hd1; rw [hi1, List.getElem?_eq_getElem hi1l] at this; exact Option.some.inj this
       rw [List.drop_eq_getElem_cons hi1l, hd1e]
       have hi2 : ((i.wrapping_add 1#usize).wrapping_add 1#usize).val = i.val + 2 := by
-        rw [Usize.wrapping_add_val_eq, hi1, Nat.mod_eq_of_lt (by simp; omega)]; rfl
+        rw [Usize.wrapping_add_val_eq, hi1, usize_one_val, Nat.mod_eq_of_lt (by omega)]
       simp only [pairWords, List.map_cons, List.foldl_cons, hi2]
       rw [show ({ toBitVec := (UScalar.cast UScalarTy.U64 d0 |||
           UScalar.wrapping_shl_IScalar (UScalar.cast UScalarTy.U64 d1) 32#i32).bv } : UInt64) =
           UInt64.ofNat (d0.val + 2 ^ 32 * d1.val) from UInt64.toBitVec_inj.mp (pair64 d0 d1)]
-      rfl
     · rename_i hge
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      have hnil : digits.val.drop (i.val + 1) = [] := List.drop_eq_nil_of_le (by scalar_tac)
-      rw [hi1, hnil]
-      simp only [pairWords, List.map_cons, List.map_nil, List.foldl_cons, List.foldl_nil]
-      rw [show ({ toBitVec := (UScalar.cast UScalarTy.U64 d0).bv } : UInt64) = UInt64.ofNat d0.val from
+      have hge' : len.val ≤ (i.wrapping_add 1#usize).val := Nat.le_of_not_lt hge
+      have hnil : digits.val.drop (i.val + 1) = [] := List.drop_eq_nil_of_le (by omega)
+      rw [hi1, hnil, show ({ toBitVec := (UScalar.cast UScalarTy.U64 d0).bv } : UInt64) = UInt64.ofNat d0.val from
         UInt64.toBitVec_inj.mp (cast64_u32 d0)]
+      rfl
   · simp only [hlt, ↓reduceIte] at run
     cases Result.ok_injective run
     have : digits.val.length ≤ i.val := by scalar_tac
@@ -420,14 +423,13 @@ theorem absorb_nat_val {h r : U128} {value : num_bigint.biguint.BigUint}
   simp only [lift, bind_ok, absorb_eq] at run
   rw [absorb_nat_loop_val digits _ (alloc.vec.Vec.len_val digits) _ _ r run, ofNat128_val (specFpAbsorb_lt _ _)]
   unfold specFpAbsorbNat
-  rw [natToWords_eq, ← hdv]
-  simp only [List.drop_zero]
+  rw [natToWords_eq, ← hdv, usize_zero_val, List.drop_zero]
   congr 2
   apply UInt64.toNat_inj.mp
   have hS : digits.val.length < UScalar.size UScalarTy.Usize := by
     have := digits.property; simp at this ⊢; scalar_tac
   have hadd : (q.wrapping_add m).val = digits.val.length / 2 + digits.val.length % 2 := by
-    rw [Usize.wrapping_add_val_eq, hqv, hmv, Nat.mod_eq_of_lt (by omega)]
+    rw [UScalar.wrapping_add_val_eq, hqv, hmv, Nat.mod_eq_of_lt (by omega)]
   change (UScalar.cast UScalarTy.U64 (q.wrapping_add m)).bv.toNat = _
   simp only [UScalar.cast, BitVec.toNat_setWidth, List.length_map, pairWords_length]
   rw [show (q.wrapping_add m).bv.toNat = (q.wrapping_add m).val from rfl, hadd]

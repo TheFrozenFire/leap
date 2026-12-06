@@ -146,8 +146,8 @@ theorem JobOf.natReserved (hcr : CutReach H Q inp)
 /-! ### The waiting jobs of a ready input -/
 
 /-- The physical catalogue of a ready input coupled to its journal is that of its settled cut. -/
-theorem InputReach.catalogue {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {d : ReachData} (hc : InputCoupled p owners ij inp) (hok : inp.transaction_failed = false) :
+theorem InputCoupled.settledCatalogue {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
+    (hc : InputCoupled p owners ij inp) (hok : inp.transaction_failed = false) :
     PhysicalCatalogueEq inp (cutInstalledEntries (ij.H.appendSubmitted ij.Q)) := by
   rw [← settle_keys, ← hc.keys]
   exact (hc.catalogueEq hok).settle
@@ -164,7 +164,7 @@ theorem InputReach.waitingJobs {fullInd : Bool} {p : RustPrefix} {owners : List 
       TermClosed inp.t j.decl.ty ∧ ∀ e ∈ j.value.toList, TermClosed inp.t e) ∧
     ∀ j ∈ inp.jobs.val, ∀ k ∈ inp.jobs.val, j.context.generation = k.context.generation → j.context = k.context := by
   have hr := hR.ready hok
-  have hcat := InputReach.catalogue (fullInd := fullInd) (d := d) hc hok
+  have hcat := InputCoupled.settledCatalogue hc hok
   have slot : ∀ j ∈ inp.jobs.val, ∃ s ∈ d.last, s.job = j := by
     intro j hj
     rw [hr.waiting] at hj
