@@ -75,4 +75,39 @@ theorem reserved_recursor_names_step {inp out : parse.Input} {names : Slice U32}
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   exact reserved_recursor_names_loop_step _ _ _ _ h hnt
 
+/-- Across `check_block` on the route without nesting, the literal support stays spelled: the recorded input and the
+literal checks keep the environment, reserving the recursor names is a name step, and from the pass's output on, the
+cache tracked from a fresh capture keeps every fixed spelling's lookup through the generation, the metadata rows and
+the validation, over name keys and rows that stay. -/
+theorem check_block_spelled {input recorded input1' input3 inp2 out4 input5 out : parse.Input}
+    {names : Slice U32} {recnames : alloc.vec.Vec U32} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {recn : Slice U32}
+    {r : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × U32 × (alloc.vec.Vec U32))
+      (error_ast.Error error.Diagnostic)}
+    {recursive reflexive : Bool} {nested : Usize} {result : U32} {index_levels : Slice U32}
+    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {rv : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hnt : NameTablesOK input.env) (hre : recorded.env = input.env) (hfr : InputFrame recorded input1')
+    (hrrn : inductive.reserved_recursor_names input1' names = Result.ok (recnames, input3))
+    (he2 : inp2.env = input3.env) (T : CacheTrack inp2 inp2)
+    (hgi : inductive.generate_inner inp2 inds ctors recn = Result.ok (r, out4))
+    (hmeta : inductive.install_inductive_metadata out4 inds recursive reflexive nested result index_levels =
+      Result.ok input5)
+    (hp : ∀ i ∈ inds.val, ∃ x, lookupDeclInMap out4.env.decls i.d.name = Result.ok (some x))
+    (hval : inductive.validate_all input5 used = Result.ok (rv, out))
+    (keys : ArenaExtends input3.env.name_keys out.env.name_keys)
+    (rows : ∀ n d, lookupDeclInMap input3.env.decls n = Result.ok (some d) →
+      ∃ d', lookupDeclInMap out.env.decls n = Result.ok (some d')) :
+    ∀ nm ∈ strLitNames, Spelled input.env nm → Spelled out.env nm := by
+  intro nm hnm sp
+  have he1 : input1'.env = input.env := hfr.1.trans hre
+  have hnt1 : NameTablesOK input1'.env := by rw [he1]; exact hnt
+  have st := reserved_recursor_names_step hnt1 hrrn
+  have sp3 : Spelled input3.env nm := st.spelled hnt1 hnm (by rw [he1]; exact sp)
+  have hP := cacheTrackedAt_trackPred inp2.env
+  have T4 := generate_inner_trackP hP hgi ⟨inp2, T, fun _ _ => rfl⟩
+  have T5 := install_inductive_metadata_trackP hP hmeta T4 hp
+  have T6 := validate_all_trackP hP hval T5
+  exact Spelled.of_spellings hnm (fun text hs => (T6.names text hs).trans (by rw [he2])) keys rows sp3
+
 end Layered.Check
