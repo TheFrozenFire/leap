@@ -19,8 +19,7 @@ and `get` at one key does not identify a whole owner base):
   `or_insert` writes and `HashMap.entry`'s commit reads.
 * `FxHasher.writes` is the transcript `write` appends to, read only by `finish`.
 * `BigUint.val` is what `eq` compares, and it determines the value (`BigUint.ext`).
-* `DenseIndex.words` is what `as_slice` returns (the probe's `dense_probe_words` accessor compares it), and
-  `MappedOwnerBase`'s `declIndex`, `count` and `ownerWords` are what `get` reads.
+* After the owner base's index reader succeeds, `get` reads its slots, owner count and words.
 -/
 
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Models

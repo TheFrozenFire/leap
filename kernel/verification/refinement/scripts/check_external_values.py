@@ -61,7 +61,7 @@ def main():
     for lemma in ("ReserveBounds.lean", "TakeWhileSite.lean", "CapacitySites.lean", "OrderSites.lean", "RecursorCountSite.lean", "HelperRelations.lean", "TypeFields.lean", "BoundaryDelegations.lean"):
         subprocess.run(["lake", "env", "lean", str(Path(__file__).parent / "external_values" / lemma)],
                        cwd=ROOT, check=True)
-    loader, host_cases = check_loader_values()
+    loader, host_cases, references = check_loader_values()
     inventory, sources, manual = coverage.get_inventory(output)
     decls, _ = parse_template_decls(GEN / "FunsExternal_Template.lean")
     _, linked = linked_declarations()
@@ -120,10 +120,12 @@ def main():
                                                            stamp["commit"])
     errors += helper_errors
     fixtures = {dep for deps in coverage.FIXTURES.values() for dep in deps}
+    plan = subprocess.check_output(["git", "show", f"{stamp['commit']}:ideas/kernel-soundness/host-refinement.md"],
+                                   cwd=ROOT, text=True)
     errors += classes.check(output, inventory, verified, {name for name, _ in decls}, fixtures,
                             (probe.parent / "BoundaryDelegations.lean").read_text(),
                             (ROOT / "src/LeapRefinement/Models/Host.lean").read_text(),
-                            (probe.parent / "TypeFields.lean").read_text())
+                            (probe.parent / "TypeFields.lean").read_text(), references, plan)
     errors += coverage.resolve(output, coverage_rows, helper_kinds, projected)
     print(f"Rust comparison elaboration exit={result.returncode} across {len(records)} equations", flush=True)
     if errors:
