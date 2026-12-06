@@ -136,26 +136,6 @@ pub(super) fn tree_array(ts: &[LeanTree]) -> Obj<lean_rt::view::Array<lean_rt::v
     Obj::array_of(ts.iter().map(|t| t.0.clone()))
 }
 
-/// Call a helper with owned arguments, releasing those its declaration borrows.
-
-/// [`call`] with its result owned.
-pub(super) fn call_obj<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<Obj> {
-    // SAFETY: the helper's result, an object, owned.
-    call(rt, f, args).map(|o| unsafe { Obj::from_raw(o) })
-}
-
-pub(super) fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
-    debug_assert!(args.len() <= 64);
-    let mut borrowed = rt.fns[f as usize].head.as_ref().expect("info helper signature").params.iter().enumerate()
-        .filter(|(_, p)| p.borrow && p.ty.is_obj()).fold(0u64, |mask, (i, _)| mask | (1 << i));
-    let result = rt.call(f, args);
-    while borrowed != 0 {
-        dec(args[borrowed.trailing_zeros() as usize] as O);
-        borrowed &= borrowed - 1;
-    }
-    result.map(|r| r as O)
-}
-
 /// `o` as a value of type `T`, which its outermost object is checked to be.
 fn typed<T: lean_rt::verified::Shape>(o: Obj) -> R<Obj<T>> {
     o.borrow().downcast::<T>().map(|t| t.to_owned()).map_err(lean_rt::interp::Trap)
@@ -1489,28 +1469,21 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn info_nodes_release_their_temporary_children() {
-        unsafe fn dropped(data: usize) {
-            let count = unsafe { Box::from_raw(data as *mut Arc<AtomicUsize>) };
-            count.fetch_add(1, Ordering::Relaxed);
-        }
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             super::super::set_imports(&["Lean".into()]);
             let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
-            let count = Arc::new(AtomicUsize::new(0));
-            let child = unsafe { alloc_external_owned(240, Box::into_raw(Box::new(count.clone())) as usize, dropped) };
-            // SAFETY: an external object standing in for a tree, owned.
-            let child: Obj<lean::InfoTree> = unsafe { Obj::from_raw(child).cast() };
-            let children = Obj::array_of(std::iter::once(child));
+            let mvar = super::super::syntax::lean_name_owned(&mut meta.rt.host, crate::name::Name::ANON);
+            let child = Obj::<lean::InfoTree>::hole(mvar);
+            let children = Obj::array_of(std::iter::once(child.clone()));
             let node = lean_rt::calls::info_node(&mut meta.rt, Obj::scalar(0), children.borrow()).unwrap();
             drop(children);
-            assert_eq!(count.load(Ordering::Relaxed), 0);
+            assert!(!child.is_exclusive());
             drop(node);
-            assert_eq!(count.load(Ordering::Relaxed), 1);
+            assert!(child.is_exclusive());
         }).unwrap().join().unwrap();
     }
 }
