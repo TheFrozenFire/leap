@@ -267,6 +267,87 @@ private theorem subst_elim0_zero' {ζ : Sigs} {ℓ : Nat} (e : Expr ζ ℓ 0) :
     funext v; exact v.elim0
   rw [heq, Expr.subst_id]
 
+/-- Closed inference, normalization and value-checking derivations give typing judgments in every agreeing logical world. -/
+theorem closedDerivations_metalean_sound {W : World} {g : GenContextC} {Δ : Ctx}
+    {d : env.Decl} {value : Option U32} {thm : Bool} {τ : CVal} {u : Lvl}
+    (hkm : GenKnownMatch W g) (hnl : NoLocals Δ) (huns : Δ.unsafe_ = false)
+    (hdInf : Derives W Δ (.infer .full CEnv.empty d.ty τ)) (hdWhnf : Derives W Δ (.whnf τ (.sort u)))
+    (hthm : thm = true → u = Lvl.zero)
+    (hvalDer : ∀ v, value = some v → Derives W Δ (.checkValue true CEnv.empty v d.ty))
+    (L : LogicalWorld) (hL : WorldAgreesC W g (DeclInputNames W d value) L)
+    (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false) :
+    ∃ (lv : Level L.ps.length) (ty' : Expr L.ζ L.ps.length 0),
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty' ∧
+      ExprProjTeleOK L.E L.B L.nodes d.ty ty' ∧
+      (L.E[.nil] ⊢ ty' : .sort lv) ∧
+      (thm = true → lv = .zero) ∧
+      (∀ ty₂ : Expr L.ζ L.ps.length 0,
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
+        L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) ∧
+      (∀ v, value = some v →
+        ∃ v' : Expr L.ζ L.ps.length 0,
+          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v' ∧
+          ExprProjTeleOK L.E L.B L.nodes v v' ∧
+          (L.E[.nil] ⊢ v' : ty') ∧
+          (∀ v₂ : Expr L.ζ L.ps.length 0,
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
+            L.E[.nil] ⊢ v' ≡ v₂ : ty')) := by
+  have hMInf : MotiveInferFull W g Δ CEnv.empty d.ty τ := derives_sound hkm hdInf
+  have hMWh : MotiveWhnf W g Δ τ (.sort u) := derives_sound hkm hdWhnf
+  have hL_inf : WorldAgreesC W g (Form.inputNames W Δ (.infer .full CEnv.empty d.ty τ)) L :=
+    hL.of_sub (fun c hc => by
+      rcases hc with hctx | hce | hct
+      · exact (noLocals_cctxNames_false' hnl hctx).elim
+      · exact (cenvNames_empty_false' hce).elim
+      · exact .inl hct)
+  let ρ₀ : VarMap L.ζ L.ps.length 0 := VarMap.empty
+  have hβ₀ : RigidDomBelow ρ₀.rigid 0 := fun _ h => (h rfl).elim
+  have hσB : CEnv.empty.Below 0 := CEnv.Below.root
+  obtain ⟨hτB, ty', T', hdenTy, hptTy, hTRep, htyT, huniqTy⟩ :=
+    hMInf.2 huns L hL_inf hLps hLu
+      0 .nil ρ₀ .nil (fun _ => none) Fin.elim0 .nil CtxEquiv.nil (fun v => v.elim0)
+      hβ₀ (LocalsOK.of_noLocals hnl) hσB rfl FreeMapAgrees.empty (cenvRepOn_empty' _)
+  have hL_wh : WorldAgreesC W g (Form.inputNames W Δ (.whnf τ (.sort u))) L :=
+    hL_inf.mono (fun c hc => by
+      rcases hc with hctx | hcv
+      · exact (noLocals_cctxNames_false' hnl hctx).elim
+      · exact hMInf.1.1 c hcv)
+  obtain ⟨uT, hTsort⟩ := htyT.regular
+  obtain ⟨_, s', hsRep, hsEq⟩ :=
+    hMWh.2 L hL_wh 0 .nil ρ₀ T' .nil hβ₀ (LocalsPartialOK.of_noLocals hnl) hτB hTRep ⟨.sort uT, hTsort⟩
+  cases hsRep with
+  | @sort _ lv hlv =>
+    have hTsEq := hsEq (.sort uT) hTsort
+    have htySort : L.E[.nil] ⊢ ty' : .sort lv := by
+      rw [← subst_elim0_zero' ty']
+      exact Defeq.defeqDF hTsEq htyT
+    have hthmLv : thm = true → lv = .zero := fun ht => by
+      rw [hthm ht] at hlv
+      exact lvlDenotes_zero_eq L.hnodup hlv
+    have huniqTy' : ∀ ty₂ : Expr L.ζ L.ps.length 0,
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
+        L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv := fun ty₂ hden₂ => by
+      have h := Defeq.defeqDF hTsEq (huniqTy ty₂ hden₂)
+      rwa [subst_elim0_zero', subst_elim0_zero'] at h
+    refine ⟨lv, ty', hdenTy, hptTy, htySort, hthmLv, huniqTy', fun v hv => ?_⟩
+    have hdCV := hvalDer v hv
+    have hMCV : MotiveCheckValue W g Δ true CEnv.empty v d.ty := derives_sound hkm hdCV
+    have hL_cv : WorldAgreesC W g (Form.inputNames W Δ (.checkValue true CEnv.empty v d.ty)) L :=
+      hL.of_sub (fun c hc => by
+        rcases hc with hctx | hce | hcv | hct
+        · exact (noLocals_cctxNames_false' hnl hctx).elim
+        · exact (cenvNames_empty_false' hce).elim
+        · exact .inr ⟨v, hv, hcv⟩
+        · exact .inl hct)
+    obtain ⟨v', hdenV, hptV, hvTy, huniqV⟩ :=
+      hMCV huns L hL_cv hLps hLu
+        0 .nil ρ₀ .nil .nil (fun _ => none) Fin.elim0 ty' lv .nil CtxEquiv.nil (fun w => w.elim0)
+        hβ₀ (LocalsOK.of_noLocals hnl) hσB rfl FreeMapAgrees.empty (cenvRepOn_empty' _) hdenTy hptTy (by rwa [subst_elim0_zero'])
+    rw [subst_elim0_zero', subst_elim0_zero'] at hvTy
+    refine ⟨v', hdenV, hptV, hvTy, fun v₂ hden₂ => ?_⟩
+    have h := huniqV v₂ hden₂
+    rwa [subst_elim0_zero', subst_elim0_zero', subst_elim0_zero'] at h
+
 /-- **Certificate soundness:** any `DeclCertificate` in a `NoLocals` frame of a safe declaration
 yields real closed `Metalean` typing derivations in every agreeing `LogicalWorld`:
 - `L.E[.nil] ⊢ ty' : .sort lv` (with `thm = true → lv = .zero`),
@@ -299,65 +380,10 @@ theorem declCertificate_metalean_sound {W : World} {g : GenContextC} {T : LocalT
           (∀ v₂ : Expr L.ζ L.ps.length 0,
             ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
             L.E[.nil] ⊢ v' ≡ v₂ : ty')) := by
-  obtain ⟨τ, u, htyDer, hthm, hvalDer⟩ := hcert
-  obtain ⟨hdInf, hdWhnf⟩ := htyDer Δ' hf
-  have hps' : Δ'.params = Δ.params := hf.2.2.1
-  have huns' : Δ'.unsafe_ = false := hf.2.2.2.2.1.trans huns
-  have hMInf : MotiveInferFull W g Δ' CEnv.empty d.ty τ := derives_sound hkm hdInf
-  have hMWh : MotiveWhnf W g Δ' τ (.sort u) := derives_sound hkm hdWhnf
-  have hL_inf : WorldAgreesC W g (Form.inputNames W Δ' (.infer .full CEnv.empty d.ty τ)) L :=
-    hL.of_sub (fun c hc => by
-      rcases hc with hctx | hce | hct
-      · exact (noLocals_cctxNames_false' hnl hctx).elim
-      · exact (cenvNames_empty_false' hce).elim
-      · exact .inl hct)
-  let ρ₀ : VarMap L.ζ L.ps.length 0 := VarMap.empty
-  have hβ₀ : RigidDomBelow ρ₀.rigid 0 := fun _ h => (h rfl).elim
-  have hσB : CEnv.empty.Below 0 := CEnv.Below.root
-  obtain ⟨hτB, ty', T', hdenTy, hptTy, hTRep, htyT, huniqTy⟩ :=
-    hMInf.2 huns' L hL_inf (hLps.trans hps'.symm) hLu
-      0 .nil ρ₀ .nil (fun _ => none) Fin.elim0 .nil CtxEquiv.nil (fun v => v.elim0)
-      hβ₀ (LocalsOK.of_noLocals hnl) hσB rfl FreeMapAgrees.empty (cenvRepOn_empty' _)
-  have hL_wh : WorldAgreesC W g (Form.inputNames W Δ' (.whnf τ (.sort u))) L :=
-    hL_inf.mono (fun c hc => by
-      rcases hc with hctx | hcv
-      · exact (noLocals_cctxNames_false' hnl hctx).elim
-      · exact hMInf.1.1 c hcv)
-  obtain ⟨uT, hTsort⟩ := htyT.regular
-  obtain ⟨_, s', hsRep, hsEq⟩ :=
-    hMWh.2 L hL_wh 0 .nil ρ₀ T' .nil hβ₀ (LocalsPartialOK.of_noLocals hnl) hτB hTRep ⟨.sort uT, hTsort⟩
-  cases hsRep with
-  | @sort _ lv hlv =>
-    have hTsEq := hsEq (.sort uT) hTsort
-    have htySort : L.E[.nil] ⊢ ty' : .sort lv := by
-      rw [← subst_elim0_zero' ty']
-      exact Defeq.defeqDF hTsEq htyT
-    have hthmLv : thm = true → lv = .zero := fun ht => by
-      rw [hthm ht] at hlv
-      exact lvlDenotes_zero_eq L.hnodup hlv
-    have huniqTy' : ∀ ty₂ : Expr L.ζ L.ps.length 0,
-        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
-        L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv := fun ty₂ hden₂ => by
-      have h := Defeq.defeqDF hTsEq (huniqTy ty₂ hden₂)
-      rwa [subst_elim0_zero', subst_elim0_zero'] at h
-    refine ⟨lv, ty', hdenTy, hptTy, htySort, hthmLv, huniqTy', fun v hv => ?_⟩
-    have hdCV := hvalDer v hv Δ' hf
-    have hMCV : MotiveCheckValue W g Δ' true CEnv.empty v d.ty := derives_sound hkm hdCV
-    have hL_cv : WorldAgreesC W g (Form.inputNames W Δ' (.checkValue true CEnv.empty v d.ty)) L :=
-      hL.of_sub (fun c hc => by
-        rcases hc with hctx | hce | hcv | hct
-        · exact (noLocals_cctxNames_false' hnl hctx).elim
-        · exact (cenvNames_empty_false' hce).elim
-        · exact .inr ⟨v, hv, hcv⟩
-        · exact .inl hct)
-    obtain ⟨v', hdenV, hptV, hvTy, huniqV⟩ :=
-      hMCV huns' L hL_cv (hLps.trans hps'.symm) hLu
-        0 .nil ρ₀ .nil .nil (fun _ => none) Fin.elim0 ty' lv .nil CtxEquiv.nil (fun w => w.elim0)
-        hβ₀ (LocalsOK.of_noLocals hnl) hσB rfl FreeMapAgrees.empty (cenvRepOn_empty' _) hdenTy hptTy (by rwa [subst_elim0_zero'])
-    rw [subst_elim0_zero', subst_elim0_zero'] at hvTy
-    refine ⟨v', hdenV, hptV, hvTy, fun v₂ hden₂ => ?_⟩
-    have h := huniqV v₂ hden₂
-    rwa [subst_elim0_zero', subst_elim0_zero', subst_elim0_zero'] at h
+  obtain ⟨τ, u, ty, prop, val⟩ := hcert
+  obtain ⟨inferred, sort⟩ := ty Δ' hf
+  exact closedDerivations_metalean_sound hkm hnl (hf.2.2.2.2.1.trans huns)
+    inferred sort prop (fun v hv => val v hv Δ' hf) L hL (hLps.trans hf.2.2.1.symm) hLu
 
 /-- **M1 single-step `Metalean.EnvWF` extension from a `DeclCertificate`:**
 extends `L.E` with `.axiom ty'` unconditionally (and with `.def ty' v'` and `.opaque ty'`
