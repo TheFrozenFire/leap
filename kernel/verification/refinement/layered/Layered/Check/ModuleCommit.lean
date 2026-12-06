@@ -186,13 +186,19 @@ private theorem commit_env_frame (arc : ArcGetMutLaw)
   exact ⟨names, nameKeys, fun _ rows => rows.agree agree (.inr cache)⟩
 
 
+private theorem clear_view_fields {before after : parse.views.ModuleViews}
+    (call : before.clear_view = Result.ok after) :
+    after = { before with «local» := after.local, minted := after.minted, generation := after.generation } := by
+  unfold parse.views.ModuleViews.clear_view at call
+  unwind call
+  all_goals cases Result.ok_injective call; rfl
+
 private theorem clear_view_frame {before after : parse.views.ModuleViews}
     (call : parse.views.ModuleViews.clear_view before = Result.ok after) :
     after.artifacts = before.artifacts ∧ after.copy_of = before.copy_of ∧ after.current = before.current ∧
       after.partial_definitions = before.partial_definitions ∧ after.installed_blocks = before.installed_blocks := by
-  unfold parse.views.ModuleViews.clear_view at call
-  unwind call
-  all_goals (cases Result.ok_injective call; exact ⟨rfl, rfl, rfl, rfl, rfl⟩)
+  rw [clear_view_fields call]
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem commit_views_lookups {before after : parse.views.ModuleViews}
     {mark : parse.views.ViewsMark} (call : parse.views.ModuleViews.commit before mark = Result.ok after) :
@@ -243,9 +249,8 @@ private theorem commit_views_lookups {before after : parse.views.ModuleViews}
 private theorem clear_view_preserves_numbering {before after : parse.views.ModuleViews}
     (call : before.clear_view = Result.ok after) :
     after.owners = before.owners ∧ after.next_row = before.next_row := by
-  unfold parse.views.ModuleViews.clear_view at call
-  unwind call
-  all_goals cases Result.ok_injective call; exact ⟨rfl, rfl⟩
+  rw [clear_view_fields call]
+  exact ⟨rfl, rfl⟩
 
 /-- The active or inactive view returned by rollback uses the owner journal's
 restored map, the recorded row counter and the recorded writing-vector extent. -/
@@ -297,6 +302,57 @@ theorem rollback_owner_views {before after saved : parse.views.ModuleViews}
   · rw [ownerAt]
     exact owner_snapshot_lookup savedAt (base.trans backing) key
   · rw [blockAt, blockContents]
+
+/-- The view rollback restores the module directory and its parallel
+closure and identity vectors at the recorded extent. -/
+theorem rollback_module_directory {before after saved : parse.views.ModuleViews}
+    {terms : term.Terms} {environment : env.Environment} {mark : parse.views.ViewsMark}
+    {snapshots : List (MapSnap U32 U32)}
+    (call : before.rollback terms environment mark = Result.ok after)
+    (journal : Journaled before.modules (snapshots ++ [mapSnap saved.modules]))
+    (backing : before.modules.flat = saved.modules.flat)
+    (closures : BaseExtends saved.closures before.closures)
+    (identities : BaseExtends saved.identities before.identities)
+    (extent : mark.closures = saved.closures.len)
+    (identityExtent : saved.identities.len = saved.closures.len) :
+    after.closures = saved.closures ∧ after.identities = saved.identities ∧
+      ∀ key, moduleMapGet after.modules key = moduleMapGet saved.modules key := by
+  unfold parse.views.ModuleViews.rollback at call
+  obtain ⟨modules, rollbackMap, call⟩ := bind_eq_ok call
+  iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨closureValues, rollbackClosures, call⟩ := bind_eq_ok call
+  obtain ⟨identityValues, rollbackIdentities, call⟩ := bind_eq_ok call
+  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+  obtain ⟨cleared, clearedAt, call⟩ := bind_eq_ok call
+  have shape := clear_view_fields clearedAt
+  have frame : after.closures = closureValues ∧ after.identities = identityValues ∧ after.modules = modules := by
+    dsimp only at call
+    split at call
+    · obtain ⟨⟨verdict, selected⟩, selectedAt, call⟩ := bind_eq_ok call
+      cases verdict with
+      | Err _ => simp [core.result.Result.expect] at call
+      | Ok value =>
+        cases value
+        change Aeneas.Std.bind (Result.ok (() : Unit)) (fun _ => Result.ok selected) = Result.ok after at call
+        rw [bind_ok] at call
+        cases Result.ok_injective call
+        have fields := (select_all_keeps_owner_state selectedAt).2.2
+        refine ⟨(congrArg (fun f => f.2.2.2.1) fields).trans ?_,
+          (congrArg (fun f => f.2.1) fields).trans ?_,
+          (congrArg (fun f => f.2.2.2.2.1) fields).trans ?_⟩ <;> rw [shape]
+    · cases Result.ok_injective call
+      rw [shape]
+      exact ⟨rfl, rfl, rfl⟩
+  obtain ⟨_, overlay, flat⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal rollbackMap
+  rw [extent] at rollbackClosures
+  rw [extent, ← identityExtent] at rollbackIdentities
+  have closureAt := base_truncate_restore closures rollbackClosures
+  have identityAt := base_truncate_restore identities rollbackIdentities
+  refine ⟨frame.1.trans closureAt, frame.2.1.trans identityAt, fun key => ?_⟩
+  rw [frame.2.2]
+  exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl)
+    lawfulEq_u32 (congrArg Prod.fst overlay) (flat.trans backing) key
 
 /-- The registry journal restores lookup against the saved inactive view.
 The same rollback clears its mask and truncates its pending writing vector. -/
