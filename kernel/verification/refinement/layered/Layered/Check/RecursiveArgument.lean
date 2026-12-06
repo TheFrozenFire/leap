@@ -1,4 +1,4 @@
-import Layered.Check.Positive
+import Layered.Check.TypeFormers
 
 /-!
 # Recursive Arguments of an Unsafe Constructor (`inductive::recursive_argument`)
@@ -49,13 +49,14 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
   partial_induct inductive.recursive_argument_loop
   intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho hmeta he
   obtain ⟨⟨r0, ck⟩, hwh, h⟩ := bind_eq_ok h
+  dsimp only at h
   cases r0 with
   | Err _ =>
     simp only [bind_ok] at h
     cases Result.ok_injective h
     cases hro
   | Ok val =>
-    obtain ⟨G1, hq1, hck, hlt, -⟩ := checker_whnf_ok hinv ho he hwh
+    obtain ⟨G1, hq1, hck, hlt, -⟩ := checker_whnf_ok hF hinv ho he hwh
     have hmeta1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
     have hgad1 : ck.gadgets = c.gadgets := by rw [hck]
     have hwf1 := hq1.outer.store.terms.nodesWF
@@ -213,7 +214,7 @@ theorem TeleScoped.earlier : ∀ {F : Nat → Prop} {qs : List (U32 × RawTerm)}
       rcases TeleScoped.earlier h2 hpw' q hq i hi with h | ⟨q', hq', he, hl⟩
       · rcases h with h | h
         · exact .inl h
-        · exact .inr ⟨q0, List.mem_cons_self, h.symm, by rw [← h.symm ▸ rfl]; exact h ▸ hlt q hq⟩
+        · exact .inr ⟨q0, List.mem_cons_self, h.symm, hlt q hq⟩
       · exact .inr ⟨q', List.mem_cons_of_mem _ hq', he, hl⟩
 
 /-- The opened locals of a run, with no values and types scoped by the earlier ones, are scoped. -/
@@ -254,13 +255,14 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
   partial_induct inductive.recursive_argument_loop
   intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho hmeta he F hFlt hLS hRS fam xs' hso
   obtain ⟨⟨r0, ck⟩, hwh, h⟩ := bind_eq_ok h
+  dsimp only at h
   cases r0 with
   | Err _ =>
     simp only [bind_ok] at h
     cases Result.ok_injective h
     cases hro
   | Ok val =>
-    obtain ⟨G1, hq1, hck, hlt, -, hclean, -⟩ := checker_whnf_ok hinv ho he hwh
+    obtain ⟨G1, hq1, hck, hlt, -, hclean, -⟩ := checker_whnf_ok hF hinv ho he hwh
     have hmeta1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
     have hwf1 := hq1.outer.store.terms.nodesWF
     have hloc : ck.en.locals = c.en.locals := by rw [hck]
