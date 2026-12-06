@@ -403,13 +403,13 @@ theorem RegistryOwnership.after_import {LaterOp : Type → Type} {b : BuildIdent
     (unmasked : l.before.views.partial_definitions.val = []) (zero : l.before.views.next_row.val = 0)
     (identityWF : BaseLenWF l.before.views.identities)
     (identityLength : l.before.views.identities.len = l.before.views.closures.len)
-    (ordinals : ModuleOrdinals l.before.views)
+    (ordinals : ModuleOrdinals l.before.views) (order : ClosureOrder l.before.views)
     (live : ∀ i entry slot key, moduleMapGet l.before.views.artifacts i = .ok (some entry) →
       (alloc.sync.Arc.deref entry).rows.get .Declarations slot = .ok (some key) → l.prior key ≠ none) :
-    RegistryOwnership l.after ∧ ModuleOrdinals l.after.views ∧ BaseLenWF l.after.views.identities ∧
+    RegistryOwnership l.after ∧ ModuleOrdinals l.after.views ∧ ClosureOrder l.after.views ∧ BaseLenWF l.after.views.identities ∧
       l.after.views.identities.len = l.after.views.closures.len := by
-  obtain ⟨ordinal, modules, newOrdinals, newIdentity, newLength, namesAt, indicesAt, assigned, untouched⟩ :=
-    l.bind.published_owners arc mapErrOk l.preRows unmasked zero identityWF identityLength ordinals
+  obtain ⟨ordinal, modules, newOrdinals, newOrder, newIdentity, newLength, namesAt, indicesAt, assigned, untouched⟩ :=
+    l.bind.published_owners arc mapErrOk l.preRows unmasked zero identityWF identityLength ordinals order
   have nativeName (i : U32) : parse.views.Input.native_module_name l.after i =
       parse.views.Input.native_module_name l.before i := by
     rw [native_name_get, native_name_get, namesAt]
@@ -429,7 +429,7 @@ theorem RegistryOwnership.after_import {LaterOp : Type → Type} {b : BuildIdent
     have read := l.bind.publish.ownName
     unfold alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from at read
     exact congrArg alloc.sync.Arc.as_ref (Result.ok_injective read).symm
-  refine ⟨⟨?_, ?_, newOrdinals.2, ?_⟩, newOrdinals, newIdentity, newLength⟩
+  refine ⟨⟨?_, ?_, newOrdinals.2, ?_⟩, newOrdinals, newOrder, newIdentity, newLength⟩
   · intro i text registered
     rw [nativeIndex]
     exact prior.nativeInverse i text ((nativeName i).symm ▸ registered)

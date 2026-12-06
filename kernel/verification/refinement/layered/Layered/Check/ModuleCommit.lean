@@ -745,6 +745,45 @@ private theorem clear_view_owner_registry {before after : parse.views.ModuleView
   unwind call
   all_goals cases Result.ok_injective call; exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩
 
+private theorem views_commit_next_row {before after : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
+    (call : before.commit mark = Result.ok after) :
+    after.next_row = if mark.current.isNone && before.current.isSome then 0#u32 else before.next_row := by
+  unfold parse.views.ModuleViews.commit at call
+  iterate 6 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  dsimp only at call
+  cases saved : mark.current <;> cases active : before.current
+  all_goals simp only [saved, active, core.option.Option.is_none, core.option.Option.is_some,
+    Option.isNone, Option.isSome, Bool.false_eq_true, Bool.true_and, Bool.false_and, ↓reduceIte] at call ⊢
+  case none.some =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    exact (clear_view_preserves_numbering call).2
+  all_goals cases Result.ok_injective call; rfl
+
+theorem artifact_commit_next_row {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) :
+    after.views.next_row =
+      if cp.views.current.isNone && before.views.current.isSome then 0#u32 else before.views.next_row := by
+  obtain ⟨flushed, restored, closes, flush, _, restore, remains, _, committed, _⟩ :=
+    input_commit_frame (artifact_commit_success call)
+  have flushedAt := (flush_rows_views mapErrOk flush).2.1
+  have currentAt : restored.views.current = flushed.views.current := by
+    cases closes
+    · rw [remains rfl]
+    · exact (restore_input_frame (restore rfl)).2.1
+  have countAt : restored.views.next_row = flushed.views.next_row := by
+    cases closes
+    · rw [remains rfl]
+    · rcases (restore_input_frame (restore rfl)).1 with ⟨rfl, _⟩ | restoredAt
+      · rfl
+      · unfold parse.views.ModuleViews.restore_partial_definitions at restoredAt
+        iterate 2 obtain ⟨_, _, restoredAt⟩ := bind_eq_ok restoredAt
+        exact (congrArg (fun pair : parse.views.ModuleViews × env.Environment => pair.1.next_row)
+          (Result.ok_injective restoredAt)).symm
+  rw [views_commit_next_row committed, currentAt, countAt, flushedAt]
+
 private theorem views_commit_owner_registry {before after : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
     (call : before.commit mark = Result.ok after) :
     OwnerRegistryFrame before after ∧ before.owners.commit = Result.ok after.owners ∧
@@ -794,6 +833,37 @@ private theorem checkpoint_commit_registry {before after : parse.Input} {cp : pa
   obtain ⟨preserved, owners, registry⟩ := views_commit_owner_registry committed
   rw [← keep]
   exact ⟨ownerFrame.1.trans preserved, ownerFrame.2 ▸ owners, artifactsAt ▸ registry⟩
+
+/-- Settlement retains occupied declaration keys. A close can restore the
+saved row at a masked key, so preservation is stated about occupancy. -/
+theorem artifact_commit_keeps_live {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
+    (arc : ArcGetMutLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
+    {key : U32} (occupied : rows key ≠ none) :
+    ∃ row, env.Environment.get after.env key = Result.ok (.Ok row) := by
+  obtain ⟨flushed, restored, closes, flush, _, restore, remains, commit, _, _⟩ :=
+    input_commit_frame (artifact_commit_success call)
+  have flushedRows := table.kept (flush_rows_views mapErrOk flush).1
+  have final := (commit_env_frame arc commit).2.2
+  have occupied_at {rs : U32 → Option env.Decl} (read : EnvRows restored.env rs)
+      (existsRow : rs key ≠ none) : ∃ row, env.Environment.get after.env key = Result.ok (.Ok row) := by
+    cases selected : rs key with
+    | none => exact (existsRow selected).elim
+    | some row => exact ⟨row, (env_get_rows (final rs read) key row).mpr selected⟩
+  cases closes
+  · rw [remains rfl] at occupied_at
+    exact occupied_at flushedRows occupied
+  · rcases (restore_input_frame (restore rfl)).1 with ⟨rfl, _⟩ | restoredAt
+    · exact occupied_at flushedRows occupied
+    · obtain ⟨restoredRows, _⟩ := restore_partial_rows arc flushedRows restoredAt
+      apply occupied_at restoredRows
+      unfold installedByKey
+      cases flushed.views.partial_definitions.val.reverse.find? (fun row => row.name == key)
+      · exact occupied
+      · simp
 
 /-- The actual flush, mask restoration and commit preserve the owner and module tables. -/
 theorem artifact_commit_owner_registry {before after : parse.Input} {cp : parse.transaction.Checkpoint}
@@ -1052,10 +1122,10 @@ theorem ReaderBinds.published_owners {H : Type} {inst : parse.artifact.SectionHa
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) (zero : before.views.next_row.val = 0)
     (identityWF : BaseLenWF before.views.identities) (identityLength : before.views.identities.len = before.views.closures.len)
-    (priorOrdinals : ModuleOrdinals before.views) :
+    (priorOrdinals : ModuleOrdinals before.views) (priorOrder : ClosureOrder before.views) :
     ∃ ordinal, (∀ key, moduleMapGet after.views.modules key =
       if key = arg.index then Result.ok (some ordinal) else moduleMapGet before.views.modules key) ∧
-      ModuleOrdinals after.views ∧ BaseLenWF after.views.identities ∧ after.views.identities.len = after.views.closures.len ∧
+      ModuleOrdinals after.views ∧ ClosureOrder after.views ∧ BaseLenWF after.views.identities ∧ after.views.identities.len = after.views.closures.len ∧
       after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices ∧
       (∀ i key, call.rows.declarations.val[i]? = some key →
         ∃ slot : U32, storage.packed.OwnerMap.lookup_entry after.views.owners key = Result.ok (some (ordinal, slot)) ∧
@@ -1110,12 +1180,13 @@ theorem ReaderBinds.published_owners {H : Type} {inst : parse.artifact.SectionHa
       congrArg (fun f => f.2.2.1) replayModule
     have replayKeys : call.replayed.views.native_indices = call.opened.views.native_indices :=
       congrArg (fun f => f.2.2.2) replayModule
-    refine ⟨ordinal, fun key => ?_, ?_, returnedIdentity.symm ▸ base.1.2.1, ?_,
+    refine ⟨ordinal, fun key => ?_, ?_, ?_, returnedIdentity.symm ▸ base.1.2.1, ?_,
       outerNames.trans (innerNames.trans (replayNames.trans nativeNames)),
       outerKeys.trans (innerKeys.trans (replayKeys.trans nativeKeys)), ?_, fun key absent => ?_⟩
     · rw [returnedModule, registeredModule, moduleLookup]
     · exact (registration.ordinals (priorOrdinals.congr (congrArg (·.len) markedClosures) moduleLookup)).congr
         (congrArg (·.len) returnedClosures) returnedModule
+    · exact (registration.closureOrder (priorOrder.of_closures_eq markedClosures)).of_closures_eq returnedClosures
     · apply UScalar.eq_of_val_eq
       rw [returnedIdentity, returnedClosures, base_push_len_succ registration.identityAppend,
         base_push_len_succ registration.closureAppend, markedFrame.2.1, markedClosures, identityLength]

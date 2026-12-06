@@ -16,6 +16,12 @@ def RegistryRowsLive (input : parse.Input) : Prop :=
     (alloc.sync.Arc.deref entry).rows.get .Declarations slot = Result.ok (some key) →
     ∃ row, env.Environment.get input.env key = Result.ok (.Ok row)
 
+/-- Pending writer keys can be supplied by a live row or a row in the
+temporary mask that the writer restores before encoding. -/
+private def PendingRowAt (input : parse.Input) (key : U32) : Prop :=
+  ∃ row, env.Environment.get input.env key = Result.ok (.Ok row) ∨
+    (row ∈ input.views.partial_definitions.val ∧ row.name = key)
+
 /-- State carried at the next event of a source input. The history records
 the installed registry coordinates that a later section can read. -/
 structure ModuleInputAt (input : parse.Input) (event : Nat) : Prop where
@@ -26,8 +32,8 @@ structure ModuleInputAt (input : parse.Input) (event : Nat) : Prop where
   ownership : RegistryOwnership input
   closureOrder : ClosureOrder input.views
   history : ∃ history : RegistryHistoryAt input event,
-    (∀ key ∈ input.views.installed_blocks.val.flatMap (·.val), ∀ row,
-      env.Environment.get input.env key = Result.ok (.Ok row) → ∃ occ, history.byKey key = some occ) ∧
+    (∀ key ∈ input.views.installed_blocks.val.flatMap (·.val),
+      PendingRowAt input key → ∃ occ, history.byKey key = some occ) ∧
     ∀ key occ, history.byKey key = some occ →
       ∃ row, env.Environment.get input.env key = Result.ok (.Ok row)
   idle : input.views.current = none →
@@ -103,9 +109,12 @@ theorem ModuleInputAt.keep_view {before after : parse.Input} {event next : Nat}
   · intro key row found
     obtain ⟨raw, read, bound⟩ := entry.types key row ((retained key row).mp found)
     exact ⟨raw, read.mono nodes, bound⟩
-  · intro key member row found
-    rw [sameHistory]
-    exact recorded key (views ▸ member) row ((retained key row).mp found)
+  · intro key member read
+    obtain ⟨row, found | ⟨saved, same⟩⟩ := read
+    · rw [sameHistory]
+      exact recorded key (views ▸ member) ⟨row, .inl ((retained key row).mp found)⟩
+    · rw [sameHistory]
+      exact recorded key (views ▸ member) ⟨row, .inr ⟨views ▸ saved, same⟩⟩
   · intro key occ found
     rw [sameHistory] at found
     obtain ⟨row, read⟩ := live key occ found
@@ -356,9 +365,12 @@ theorem ModuleInputAt.checkpoint {before after : parse.Input} {event : Nat} {cp 
   · intro key row found
     obtain ⟨raw, read, bound⟩ := entry.types key row (old key row found)
     exact ⟨raw, read.mono growN, bound⟩
-  · intro key member row found
-    rw [sameHistory]
-    exact recorded key (pending ▸ member) row (old key row found)
+  · intro key member read
+    obtain ⟨row, found | ⟨saved, same⟩⟩ := read
+    · rw [sameHistory]
+      exact recorded key (pending ▸ member) ⟨row, .inl (old key row found)⟩
+    · rw [sameHistory]
+      exact recorded key (pending ▸ member) ⟨row, .inr ⟨mask ▸ saved, same⟩⟩
   · intro key occ found
     rw [sameHistory] at found
     obtain ⟨row, read⟩ := live key occ found
@@ -409,6 +421,198 @@ theorem ModuleInputAt.begin_module {before after : parse.Input} {event : Nat} {a
   have published := entry.checkpoint arc mapErr mapErrOk opening.publication
   have marked := published.checkpoint arc mapErr mapErrOk opening.moduleMark
   exact marked.enter_module arc opening.enter
+
+/-- A successful writer closes both marks, retaining its earlier
+occurrences and associating its returned registry with the fetched rows. -/
+theorem ModuleInputAt.after_writer {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} {event : Nat}
+    (entry : ModuleInputAt before event) (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.module.views.current = none) {text : String} (utf8 : strToUTF8? arg.name = some text) :
+    ModuleInputAt after (event + 1) := by
+  obtain ⟨prior, entryRows⟩ := entry.ready.rows
+  obtain ⟨_, _, _, ⟨closedRows, closedTable⟩, source⟩ := call.inner_rows arc mapErrOk entryRows
+  obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
+  let publishing := {call.closed with views := {call.closed.views with artifacts := call.publish.registry}}
+  have exit := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
+  have finalTable := exit.2.2.2.2 closedRows closedTable
+  have readsAfter key row : env.Environment.get after.env key = Result.ok (.Ok row) ↔
+      env.Environment.get call.closed.env key = Result.ok (.Ok row) :=
+    (env_get_rows finalTable key row).trans (env_get_rows closedTable key row).symm
+  have retained key (found : ∃ row, env.Environment.get before.env key = Result.ok (.Ok row)) :
+      ∃ row, env.Environment.get after.env key = Result.ok (.Ok row) := by
+    obtain ⟨row, read⟩ := found
+    have occupied : prior key ≠ none := by
+      rw [(env_get_rows entryRows key row).mp read]
+      simp
+    obtain ⟨old, kept⟩ := artifact_commit_keeps_live call.closeModule arc mapErrOk entryRows occupied
+    exact ⟨old, (readsAfter key old).mpr kept⟩
+  have ready := call.after_entry_ready arc mapErr mapErrOk mark entry.ready utf8
+  obtain ⟨_, nodes, _⟩ := call.after_store arc mapErr mapErrOk mark entry.ready
+  obtain ⟨ordinal, active, _, _⟩ := call.entry_module
+  have hasView : before.views.current.isSome = true := by rw [active]; rfl
+  have closedMask := artifact_commit_mask_empty call.closeModule mapErrOk mark
+    (fun noView => (by rw [noView] at hasView; cases hasView))
+  have closedBlocks := artifact_commit_blocks_empty call.closeModule mapErrOk mark hasView
+  have closedCount : call.closed.views.next_row = 0#u32 := by
+    rw [artifact_commit_next_row call.closeModule mapErrOk]
+    simp [mark, active]
+  have retired := artifact_commit_inactive_views (before := publishing) call.publish.close mapErrOk inactive
+  have finalMask : after.views.partial_definitions.val = [] := by rw [retired.1]; exact closedMask
+  have finalBlocks : after.views.installed_blocks.val = [] := by rw [retired.2]; exact closedBlocks
+  have finalCount : after.views.next_row.val = 0 := by
+    have count := artifact_commit_next_row (before := publishing) call.publish.close mapErrOk
+    change after.views.next_row =
+      (if cp.publication.views.current.isNone && call.closed.views.current.isSome then 0#u32 else call.closed.views.next_row) at count
+    simp [inactive, closedCount] at count
+    rw [count]
+    rfl
+  have frame := call.owner_registry mapErrOk
+  obtain ⟨history, recorded, live⟩ := entry.history
+  obtain ⟨nextHistory, retainedHistory⟩ := history.after_writer call arc mapErr mapErrOk mark
+    (fun key member row read => recorded key member ⟨row, source key row read⟩)
+  refine ⟨ready, ?_, ?_, call.after_registry_universes arc mapErr mapErrOk mark entry.ready entry.universes,
+    entry.ownership.after_writer call arc mapErr mapErrOk mark entry.pendingOwners,
+    entry.closureOrder.of_closures_eq frame.1, ⟨nextHistory, by simp [finalBlocks], ?_⟩,
+    fun _ => ⟨finalMask, finalBlocks, finalCount⟩, entry.ordinals.congr (congrArg storage.Base.len frame.1)
+      frame.2.2.2.2.1, frame.2.1.symm ▸ entry.identities, ?_, PendingOwnerRows.empty finalCount finalBlocks,
+    by simp [finalMask], ?_⟩
+  · intro key row found partialFlag
+    rcases source key row ((readsAfter key row).mp found) with old | ⟨saved, _⟩
+    · exact entry.partials key row old partialFlag
+    · exact entry.ready.artifacts.savedDefinitions row saved
+  · intro key row found
+    have oldType : TermClosed before.t row.ty := by
+      rcases source key row ((readsAfter key row).mp found) with old | ⟨saved, _⟩
+      · exact entry.types key row old
+      · exact entry.savedTypes row saved
+    obtain ⟨raw, read, bound⟩ := oldType
+    exact ⟨raw, read.mono nodes, bound⟩
+  · intro key occ found
+    rw [retainedHistory] at found
+    exact retained key (live key occ found)
+  · rw [frame.2.1, frame.1]
+    exact entry.identityLength
+  · intro i e slot key found selected
+    by_cases same : i = arg.index
+    · subst i
+      obtain ⟨_, registered, packed⟩ := call.tables_at arc mapErr mapErrOk mark
+      have entryAt := Option.some.inj (Result.ok_injective (registered.symm.trans found))
+      subst e
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, keys, _, _⟩ := packed
+      have member := Result.ok_injective ((keys slot).symm.trans selected)
+      rw [call.section_assembly.1] at member
+      obtain ⟨row, live⟩ := call.member_live (List.mem_of_getElem? member)
+      exact ⟨row, (readsAfter key row).mpr live⟩
+    · rw [call.registry_lookup arc mapErr mapErrOk mark i, ite_eq_right same] at found
+      exact retained key (entry.registryRows i e slot key found selected)
+
+/-- Advance the physical prefix to the actual imported receiver. New
+occurrences come from its directory, and earlier keys keep their rows. -/
+theorem ModuleInputAt.after_import {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p} {epoch : Nat}
+    (l : ReceiverLocalAt I a epoch) (entry : ModuleInputAt l.before a.event.val)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ()) :
+    ModuleInputAt l.after (a.event.val + 1) := by
+  obtain ⟨opened⟩ := open_module_binds l.bind.openModule
+  have beforeInactive : l.before.views.current = none := by
+    have read := opened.preflight.inactive
+    unfold parse.views.Input.in_module at read
+    cases current : l.before.views.current
+    · rfl
+    · simp [current, core.option.Option.is_some] at read
+  obtain ⟨unmasked, _, zero⟩ := entry.idle beforeInactive
+  have types key row (found : l.prior key = some row) : TermClosed l.before.t row.ty :=
+    entry.types key row ((env_get_rows l.preRows key row).mpr found)
+  have oldLive key (read : ∃ row, env.Environment.get l.before.env key = Result.ok (.Ok row)) :
+      l.prior key ≠ none := by
+    obtain ⟨row, found⟩ := read
+    rw [(env_get_rows l.preRows key row).mp found]
+    simp
+  have fresh := l.bind.local_keys_fresh arc mapErrOk l.preRows unmasked
+  have retained key (read : l.prior key ≠ none) :
+      ∃ row, env.Environment.get l.after.env key = Result.ok (.Ok row) := by
+    have absent : key ∉ l.bind.rows.declarations.val := fun included => read (fresh key included)
+    have noMatch : l.declarations.flatten.find? (fun row => row.name == key) = none := by
+      apply List.find?_eq_none.mpr
+      intro row member
+      intro same
+      exact absent (by rw [← l.declarationKeys, ← beq_iff_eq.mp same]; exact List.mem_map_of_mem member)
+    cases old : l.prior key with
+    | none => exact (read old).elim
+    | some row =>
+      exact ⟨row, (env_get_rows l.delta key row).mpr (by simp [installedByKey, noMatch, old])⟩
+  have installed key (member : key ∈ l.bind.rows.declarations.val) :
+      ∃ row, env.Environment.get l.after.env key = Result.ok (.Ok row) := by
+    rw [← l.declarationKeys] at member
+    obtain ⟨row, found, rfl⟩ := List.mem_map.mp member
+    have distinct := l.declarationKeys.symm ▸ l.bind.replay.payload_prefix_fresh.2
+    exact ⟨row, (env_get_rows l.delta _ _).mpr (installedByKey_member distinct found)⟩
+  obtain ⟨ready, universes, returnedTypes⟩ := l.bind.after_entry_ready
+    arc mapErr mapErrOk entry.ready unmasked entry.universes l.preRows types (module_arg_name_decodes l.argument)
+  obtain ⟨ownership, ordinals, order, identities, identityLength⟩ := entry.ownership.after_import l
+    arc mapErr mapErrOk unmasked zero entry.identities entry.identityLength entry.ordinals entry.closureOrder
+    (fun i e slot key found selected => oldLive key (entry.registryRows i e slot key found selected))
+  obtain ⟨history, _, recordedLive⟩ := entry.history
+  obtain ⟨nextHistory, occurrences⟩ := history.after_import l arc mapErrOk unmasked
+    (fun {k o} found => oldLive k (recordedLive k o found))
+  obtain ⟨_, _, effective, openedRows, mask, openedActive⟩ := l.bind.opened_rows_registry arc mapErrOk l.preRows unmasked
+  obtain ⟨_, closedInactive, _, _, _, closedMask, closedBlocks, _⟩ :=
+    l.bind.close_payload_rows arc mapErrOk openedRows mask openedActive l.reads l.declarationKeys
+  obtain ⟨_, replayFrame, _⟩ := l.reads.rows_frame
+    (openedRows.kept l.bind.replay.payload_prefix_fresh.1.1.1)
+    (l.declarationKeys.symm ▸ l.bind.replay.payload_prefix_fresh.2)
+  have replayActive : l.bind.replayed.views.current.isSome = true := by
+    have frame := replayFrame.trans l.bind.replay.payload_prefix_fresh.1.1.views
+    have currentAt : l.bind.replayed.views.current = l.bind.opened.views.current :=
+      congrArg (fun fields => fields.2.1) frame
+    rw [currentAt]
+    exact openedActive
+  have closedCount : l.bind.closed.views.next_row = 0#u32 := by
+    have count := artifact_commit_next_row l.bind.closeModule mapErrOk
+    rw [count, opened.module_mark_inactive, replayActive]
+    rfl
+  let publishing := {l.bind.closed with views := {l.bind.closed.views with artifacts := l.bind.publish.registry}}
+  obtain ⟨keptMask, keptBlocks⟩ :=
+    artifact_commit_inactive_views (before := publishing) l.bind.publish.close mapErrOk closedInactive
+  have finalMask : l.after.views.partial_definitions.val = [] := by rw [keptMask]; exact closedMask
+  have finalBlocks : l.after.views.installed_blocks.val = [] := by rw [keptBlocks]; exact closedBlocks
+  have finalCount : l.after.views.next_row.val = 0 := by
+    have count := artifact_commit_next_row (before := publishing) l.bind.publish.close mapErrOk
+    change l.after.views.next_row = (if l.bind.pair.publication.views.current.isNone &&
+      l.bind.closed.views.current.isSome then 0#u32 else l.bind.closed.views.next_row) at count
+    simp [closedInactive, closedCount] at count
+    rw [count]
+    rfl
+  refine ⟨ready, l.bind.after_partial_definitions arc mapErr mapErrOk l.preRows unmasked entry.partials,
+    returnedTypes, universes, ownership, order, ⟨nextHistory, by simp [finalBlocks], ?_⟩,
+    fun _ => ⟨finalMask, finalBlocks, finalCount⟩, ordinals, identities, identityLength,
+    PendingOwnerRows.empty finalCount finalBlocks, by simp [finalMask], ?_⟩
+  · intro key occ found
+    rw [occurrences] at found
+    cases atIndex : l.bind.rows.declarations.val.idxOf? key with
+    | none =>
+      rw [atIndex] at found
+      exact retained key (oldLive key (recordedLive key occ found))
+    | some i =>
+      obtain ⟨bound, named, _⟩ := List.idxOf?_eq_some_iff.mp atIndex
+      exact installed key (named ▸ List.getElem_mem (h := bound))
+  · intro i e slot key found selected
+    by_cases same : i = l.module.index
+    · subst i
+      obtain ⟨_, registered, packed⟩ := l.registry
+      have entryAt := Option.some.inj (Result.ok_injective (registered.symm.trans found))
+      subst e
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, keys, _, _⟩ := packed
+      exact installed key (List.mem_of_getElem? (Result.ok_injective ((keys slot).symm.trans selected)))
+    · have old := (l.priorRegistry i same).symm ▸ found
+      exact retained key (oldLive key (entry.registryRows i e slot key old selected))
 
 /-- Each live input carries its own registry and row history. Host drops
 remove entries and cannot create an occurrence. -/
