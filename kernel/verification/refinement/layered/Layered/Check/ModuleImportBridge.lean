@@ -1,6 +1,7 @@
 import Layered.Check.ModuleWireView
 import Layered.Check.ModulePrefix
 import ModuleTheory.ModuleTheorem
+import ModuleTheory.Chain
 
 /-! # Semantic import bridge from `ReceiverAt` and wire views to `ModuleTheory.module_arms` -/
 
@@ -730,5 +731,180 @@ theorem ReceiverLocalAt.manifest_dependencies_of_input {LaterOp : Type → Type}
     unfold parse.views.Input.native_module_index at hIdx ⊢
     simpa only [hIdxEq] using hIdx
   exact own.entry_name_of_index hRegBefore hIdxBefore
+
+/-! ### Placed chain (`PlacedChain` / `PlacedDelta` core) for a returning import (`ReceiverAt`) -/
+
+private theorem imported_append (t : ModuleCut Nat) (xs ys : List (ReplayBlock Nat)) :
+    t.imported (xs ++ ys) = (t.imported xs).imported ys := by
+  induction xs generalizing t with
+  | nil => rfl
+  | cons b bs ih => exact ih (t.push (.replay b))
+
+private theorem isPrefix_trans {a b c : ModuleCut Nat} (h1 : a.IsPrefix b) (h2 : b.IsPrefix c) :
+    a.IsPrefix c := by
+  induction h2 with
+  | refl => exact h1
+  | push x _ ih => exact .push x ih
+
+private theorem imported_isPrefix (t : ModuleCut Nat) (bs : List (ReplayBlock Nat)) :
+    t.IsPrefix (t.imported bs) := by
+  induction bs generalizing t with
+  | nil => exact .refl t
+  | cons b bs ih =>
+    exact isPrefix_trans (.push (.replay b) (.refl t)) (ih (t.push (.replay b)))
+
+private theorem imported_take_succ (t : ModuleCut Nat) (bs : List (ReplayBlock Nat))
+    {j : Nat} (hj : j < bs.length) :
+    t.imported (bs.take (j + 1)) = (t.imported (bs.take j)).push (.replay (bs[j])) := by
+  rw [List.take_succ_eq_append_getElem hj, imported_append]
+  rfl
+
+private theorem imported_root (t : ModuleCut Nat) (bs : List (ReplayBlock Nat)) :
+    (t.imported bs).root = t.root := by
+  induction bs generalizing t with
+  | nil => rfl
+  | cons b bs ih => exact (ih (t.push (.replay b))).trans rfl
+
+private theorem chain_root_eq {k : Nat} {src : Fin (k + 1) → ModuleCut Nat}
+    {srcItem : Fin k → ModuleItem Nat}
+    (srcPush : ∀ j : Fin k, src j.succ = (src j.castSucc).push (srcItem j))
+    (j : Fin (k + 1)) : (src j).root = (src (Fin.last k)).root := by
+  suffices ∀ (n : Nat) (j : Fin (k + 1)), j.val + n = k → (src j).root = (src (Fin.last k)).root from
+    this (k - j.val) j (by omega)
+  intro n
+  induction n with
+  | zero =>
+    intro j hj
+    obtain rfl : j = Fin.last k := Fin.ext (by simpa using hj)
+    rfl
+  | succ n ih =>
+    intro j hj
+    obtain ⟨j', rfl⟩ : ∃ j' : Fin k, j = j'.castSucc := ⟨⟨j.val, by omega⟩, Fin.ext rfl⟩
+    have hStep : (src j'.succ).root = (src j'.castSucc).root := by
+      rw [srcPush j']; rfl
+    exact hStep.symm.trans (ih j'.succ (by simp at hj ⊢; omega))
+
+/-- End-to-end `PlacedChain` (`PlacedDelta` core) bridge for a returning acquisition (`ReceiverAt I a`):
+given a source block chain `src : Fin (k + 1) → ModuleCut Nat` in `D₀` (originating at a fresh cut)
+whose blocks correspond to `recv.localReturn.blocks` under one placement map `φ`, stepping
+`ModuleTheory.module_arms` across all `recv.localReturn.blocks` yields a monotone diagram extension
+`D₀.Le D'` realizing `t₀.imported recv.localReturn.blocks` with `Inv fullInd C O Base D'`, `CutOKM`
+(`RealizesM`, `EnvWF`, `CatOKM`, `LedgerM`), world morphisms `mor j` at every prefix, a complete
+`PlacedChain D' k src tgt _ _ φ mor` (with `ExtAt`, `StepSquare`, and `routes` commutativity),
+and exact `RecAllowed` preservation at every prefix `j`. -/
+theorem import_section_placed_chain {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p}
+    {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
+    (recv : ReceiverAt I a)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (preInput : ModuleInputAt recv.localReturn.before a.event.val)
+    (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
+    {D₀ : TDiagramM} {t₀ : ModuleCut Nat} (ht₀ : D₀.inDom t₀)
+    (inv₀ : Inv fullInd C O Base D₀)
+    (hMono : ∀ D, D₀.Le D → BaseMono Base D)
+    (hBlockStep : ∀ (D : TDiagramM) (pre : List (ReplayBlock Nat)) (blk : ReplayBlock Nat)
+      (suf : List (ReplayBlock Nat)),
+      recv.localReturn.blocks = pre ++ blk :: suf →
+      D₀.Le D →
+      (ht : D.inDom (t₀.imported pre)) →
+      Inv fullInd C O Base D →
+      ∃ (φ : Placement → Placement) (ρ : Reloc) (srcN srcD srcL srcT : WireRow → Nat),
+        let l := recv.localReturn
+        let srcItem := O.homeItem (O.orgRec (.replay blk))
+        ¬ D.inDom ((t₀.imported pre).push (.replay blk)) ∧
+        C.qualifiedReplay blk = false ∧
+        OrgInj id O ((t₀.imported pre).push (.replay blk)) ∧
+        (∀ w, resolveWire l.bind.rows l.bind.replay.imported.deref .Names w = ρ.name (srcN w)) ∧
+        (∀ w, resolveWire l.bind.rows l.bind.replay.imported.deref .Declarations w = ρ.decl (srcD w)) ∧
+        (∀ w, resolveWire l.bind.rows l.bind.replay.imported.deref .Levels w = ρ.level (srcL w)) ∧
+        (∀ w, resolveWire l.bind.rows l.bind.replay.imported.deref .Terms w = ρ.node (srcT w)) ∧
+        Set.InjOn φ {o | o ∈ (srcItem.rows id).map (·.occ)} ∧
+        ((srcItem.rows id).map (·.occ)).Nodup ∧
+        List.Forall₂ (fun (sr : PlacedRow Nat) (rr : ReplayRow Nat) =>
+          ∃ (idx : Nat) (rec : PayloadRec) (srcName : Nat),
+            l.records.payload[idx]? = some rec ∧
+            sr.row = wireRowView srcName srcN srcD srcL srcT rec ∧
+            sr.safeRecord = decide sr.row.Safe ∧
+            rr.atReceiver = φ sr.occ ∧
+            O.org rr.atReceiver = O.org sr.occ ∧
+            rr.cells = artifactCells l.after ∧
+            (decodeName id rr.cells rr.key).isSome ∧
+            (∀ native : env.Decl, l.declarations.flatten[idx]? = some native →
+              rr.installed = artifactRow native ∧ native.name.val = ρ.decl srcName) ∧
+            (∀ (w : WireRow) (lvRec : LevelRec),
+              w.slot.toNat = parse.artifact.wire.SELF_SLOT.val →
+              l.records.levels[w.index.toNat]? = some lvRec →
+              sr.cells.level (srcL w) = some (wireLevelView srcN srcL lvRec)) ∧
+            (∀ (w : WireRow) (tmRec : TermRec),
+              w.slot.toNat = parse.artifact.wire.SELF_SLOT.val →
+              l.records.terms[w.index.toNat]? = some tmRec →
+              sr.cells.node (srcT w) = some (wireNodeView srcD srcL srcT tmRec)) ∧
+            (∀ (w : WireRow) (k : U32),
+              w.slot.toNat ≠ parse.artifact.wire.SELF_SLOT.val →
+              WireRefResolves l.bind.rows l.bind.replay.imported.deref .Levels w k →
+              LevelsPlaced sr.cells (artifactCells l.after) ρ (srcL w)) ∧
+            (∀ (w : WireRow) (k : U32),
+              w.slot.toNat ≠ parse.artifact.wire.SELF_SLOT.val →
+              WireRefResolves l.bind.rows l.bind.replay.imported.deref .Terms w k →
+              TreePlaced sr.cells (artifactCells l.after) ρ (srcT w)))
+          (srcItem.rows id) blk.rows ∧
+        (ItemPlaced O φ srcItem (.replay blk) →
+          (∀ sr ∈ srcItem.rows id, ∀ rr ∈ ((ModuleItem.replay blk).rows id),
+            rr.occ = φ sr.occ → RowPlaced sr.cells rr.cells ρ sr.row rr.row) →
+          Nonempty (TransportReady D C O (t₀.imported pre) (.replay blk) ht)))
+    {src : Fin (recv.localReturn.blocks.length + 1) → ModuleCut Nat}
+    {srcItem : Fin recv.localReturn.blocks.length → ModuleItem Nat}
+    (srcIn₀ : ∀ j, D₀.inDom (src j))
+    (srcPush : ∀ j : Fin recv.localReturn.blocks.length, src j.succ = (src j.castSucc).push (srcItem j))
+    {eSrc eTgt : Nat}
+    (hSrcRoot : (src (Fin.last recv.localReturn.blocks.length)).root = .fresh eSrc)
+    (hTgtRoot : t₀.root = .fresh eTgt)
+    (hSameOrigin : ∀ (x : ModuleItem Nat) κ,
+      ∀ r ∈ x.rows id, ∀ r' ∈ (O.homeItem κ).rows id, O.org r.occ = O.org r'.occ → O.orgRec x = κ)
+    (hSameRec : ∀ j : Fin recv.localReturn.blocks.length,
+      O.orgRec (.replay (recv.localReturn.blocks[j])) = O.orgRec (srcItem j))
+    {φ : Placement → Placement}
+    (hEmbed : ∀ j : Fin (recv.localReturn.blocks.length + 1),
+      OriginEmbedding id O (src j) (t₀.imported (recv.localReturn.blocks.take j.val)) φ) :
+    let l := recv.localReturn
+    let k := l.blocks.length
+    let tgt : Fin (k + 1) → ModuleCut Nat := fun j => t₀.imported (l.blocks.take j.val)
+    ∃ (D' : TDiagramM) (_ : D₀.Le D') (hd' : D'.inDom (t₀.imported l.blocks))
+      (srcIn : ∀ j, D'.inDom (src j)) (tgtIn : ∀ j, D'.inDom (tgt j)),
+      Inv fullInd C O Base D' ∧
+      CutOKM fullInd C O Base D' (t₀.imported l.blocks) hd' ∧
+      ∃ (mor : ∀ j, WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) φ),
+        Nonempty (PlacedChain D' k src tgt srcIn tgtIn φ mor) ∧
+        (∀ j {ι : Metalean.IndSig} (η : Metalean.Head (D'.world _ (srcIn j)).ζ (.inductive ι)) {ℓ : Nat}
+            (ls : Fin ι.nlevels → Metalean.Level ℓ) (v : Metalean.Level ℓ),
+          ((D'.world _ (tgtIn j)).E.get ((mor j).ρ.apply η)).block.RecAllowed ls v ↔
+            ((D'.world _ (srcIn j)).E.get η).block.RecAllowed ls v) := by
+  intro l k tgt
+  obtain ⟨D', hLe, hd', inv'⟩ :=
+    import_section_replay_bridge recv arc mapErr mapErrOk preInput unmasked ht₀ inv₀ hMono hBlockStep
+  have srcIn : ∀ j, D'.inDom (src j) := fun j => hLe.inDom (srcIn₀ j)
+  have tgtIn : ∀ j : Fin (k + 1), D'.inDom (tgt j) := by
+    intro j
+    have hSplit : l.blocks = l.blocks.take j.val ++ l.blocks.drop j.val := (List.take_append_drop j.val l.blocks).symm
+    have hPre : (tgt j).IsPrefix (t₀.imported l.blocks) := by
+      dsimp only [tgt]
+      conv_rhs => rw [hSplit, imported_append]
+      exact imported_isPrefix _ _
+    exact hPre.inDom hd'
+  have hc : Coherent D' O := inv'.coherent (fun _ x _ κ _ r hr r' hr' h => hSameOrigin x κ r hr r' hr' h)
+  have hMorEx : ∀ j : Fin (k + 1), Nonempty (WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) φ) := by
+    intro j
+    exact coherence hc inv'.fresh (src j) (srcIn j) ((chain_root_eq srcPush j).trans hSrcRoot)
+      (tgt j) (tgtIn j) ((imported_root t₀ (l.blocks.take j.val)).trans hTgtRoot) φ (hEmbed j)
+  let mor : ∀ j, WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) φ := fun j => Classical.choice (hMorEx j)
+  have tgtPush : ∀ j : Fin k, tgt j.succ = (tgt j.castSucc).push (.replay (l.blocks[j])) := by
+    intro j
+    exact imported_take_succ t₀ l.blocks j.isLt
+  have hChain : Nonempty (PlacedChain D' k src tgt srcIn tgtIn φ mor) :=
+    placedChain hc mor srcItem (fun j => .replay (l.blocks[j])) srcPush tgtPush hSameRec hEmbed
+  exact ⟨D', hLe, hd', srcIn, tgtIn, inv', (inv'.ok _ hd').1, mor, hChain,
+    fun j {_} η {_} ls v => recAllowed_mor (mor j) η ls v⟩
 
 end Layered.Check.ModuleCodec
