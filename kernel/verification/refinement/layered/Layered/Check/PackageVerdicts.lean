@@ -310,7 +310,7 @@ theorem check_block_recorded {inp out : parse.Input} {inds ctors header recs row
   obtain ⟨_, same, _, generations, choice⟩ := input_context_fields cached.1 capture
   obtain ⟨_, _, clean⟩ := input_context_cached cached capture
   obtain ⟨hs', hl', hi', he', hn, hlev, hv, holder⟩ := continuation
-    (input_context_envOK live cached unpacked idle localLen capture)
+    (input_context_envOK live cached unpacked (SpellingRouteTotal.idle idle localLen) capture)
   obtain ⟨r, checked, h⟩ := bind_eq_ok h
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1

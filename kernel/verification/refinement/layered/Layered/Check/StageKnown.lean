@@ -22,13 +22,7 @@ display text is the constant's text. -/
 theorem known_classify {E1 E3 : parse.Input} {k1 k3 : nbe.Known} {rows rows3 : U32 → Option env.Decl}
     {added : List U32}
     (hr1 : EnvRows E1.env rows) (hr3 : EnvRows E3.env rows3)
-    (idle1 : E1.views.current = none)
-    (localLen1 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash E1.views.local = ok 0#usize)
-    (idle3 : E3.views.current = none)
-    (localLen3 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash E3.views.local = ok 0#usize)
-    (unpacked : E1.env.name_map.flat = none) (hmap : E3.env.name_map = E1.env.name_map)
+    (views : E3.views = E1.views) (hmap : E3.env.name_map = E1.env.name_map)
     (hnt : NameTablesOK E3.env)
     (hold : ∀ n, (rows n).isSome → (rows3 n).isSome)
     (hnew : ∀ n, (rows3 n).isSome → (rows n).isSome ∨ n ∈ added)
@@ -40,22 +34,28 @@ theorem known_classify {E1 E3 : parse.Input} {k1 k3 : nbe.Known} {rows rows3 : U
       (knownOptions k3)[i]? = some o3 →
       o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ added, o3 = some n ∧ arenaCell E3.env.names n.val = some text) := by
   intro i text o1 o3 ht h1 h3
-  obtain ⟨o, ho⟩ := nameGet_total unpacked text
-  have ho3 : nameGet E3.env text = ok o := by unfold nameGet at ho ⊢; rw [hmap]; exact ho
-  have s1 := (hk1 i text o1 ht h1).symm.trans (spelling_idle_rows hr1 idle1 localLen1 ho)
-  have s3 := (hk3 i text o3 ht h3).symm.trans (spelling_idle_rows hr3 idle3 localLen3 ho3)
-  cases Result.ok_injective s1
-  cases Result.ok_injective s3
-  cases o with
-  | none => exact .inl rfl
-  | some n =>
-    simp only [Option.bind_some]
-    by_cases h : (rows n).isSome
-    · simp [h, hold n h]
-    · by_cases h3' : (rows3 n).isSome
-      · refine .inr ⟨by simp [h], n, (hnew n h3').resolve_left h, by simp [h3'], ?_⟩
-        exact hnt.2.2.2.2.2.1 text n ho3
-      · simp [h, h3']
+  have raw : nameGet E3.env text = nameGet E1.env text := by unfold nameGet; rw [hmap]
+  have route key : parse.views.Input.visible_constant E3 key = parse.views.Input.visible_constant E1 key := by
+    unfold parse.views.Input.visible_constant
+    rw [views]
+  cases o1 with
+  | some key =>
+    obtain ⟨lookup, present, routed, visible⟩ := spelling_positive hr1 (hk1 i text (some key) ht h1)
+    have kept : parse.views.Input.spelling E3 text = ok (some key) := by
+      rw [spelling_rows hr3 (raw.trans lookup)]
+      simp [spellingWithRows, route key, routed, hold key present, views, visible, bind_ok, core.bool.Bool.then_some]
+    exact .inl (Result.ok_injective ((hk3 i text o3 ht h3).symm.trans kept))
+  | none =>
+    cases o3 with
+    | none => exact .inl rfl
+    | some key =>
+      obtain ⟨lookup, present, routed, visible⟩ := spelling_positive hr3 (hk3 i text (some key) ht h3)
+      rcases hnew key present with old | new
+      · have kept : parse.views.Input.spelling E1 text = ok (some key) := by
+          rw [spelling_rows hr1 (raw.symm.trans lookup)]
+          simp [spellingWithRows, ← route key, routed, old, ← views, visible, bind_ok, core.bool.Bool.then_some]
+        cases Result.ok_injective ((hk1 i text none ht h1).symm.trans kept)
+      · exact .inr ⟨rfl, key, new, rfl, hnt.2.2.2.2.2.1 text key lookup⟩
 
 /-- At an entry whose cache is clean, a known constant names a present row. -/
 theorem known_slot_present {inp : parse.Input} {rows : U32 → Option env.Decl}
@@ -117,64 +117,37 @@ theorem unspelled_of_slot_none {E1 : parse.Input} {ev0 : env.Environment} {rows0
 theorem known_spellings {inp : parse.Input} {rows : U32 → Option env.Decl}
     (cache : CachedContextOK inp) (hreset : inp.context_reset = false)
     (hsrc : inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation))
-    (hr : EnvRows inp.env rows) (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
-    (unpacked : inp.env.name_map.flat = none) :
+    (table : EnvRows inp.env rows) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp) :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions inp.context.known)[i]? = some o → parse.views.Input.spelling inp text = ok o := by
   intro i text o htext hi
-  obtain ⟨K, hK, rfl⟩ : ∃ K, knownTexts[i]? = some K ∧ toStr K = text := by
-    simp only [List.getElem?_map, Option.map_eq_some_iff] at htext
-    exact htext
-  have hKm : K ∈ knownTexts := List.mem_of_getElem? hK
-  have hres := cache.1 i (toStr K) o htext hi
-  obtain ⟨o', ho⟩ := nameGet_total unpacked (toStr K)
-  have hsp := spelling_idle_rows hr idle localLen ho
-  have hres' := cache.2.2.2 hreset hsrc (toStr K) (known_spelling (List.mem_map_of_mem hKm)) _ hsp
-  rw [hres] at hres'
-  rw [hsp]
-  exact hres'.symm
+  have fixed := known_spelling (List.mem_of_getElem? htext)
+  obtain ⟨result, spelling⟩ := spelling_returns table unpacked route fixed
+  have resolved := cache.2.2.2 hreset hsrc text fixed result spelling
+  rw [cache.1 i text o htext hi] at resolved
+  rw [← Result.ok_injective resolved] at spelling
+  exact spelling
 
 /-- The known constants a package capture records are the spellings of their texts at the input it hands on. -/
 theorem PackageCapture.spellings {entry : parse.Input} (p : PackageCapture entry) (T : CacheTracked entry)
-    {rows : U32 → Option env.Decl} (hr : EnvRows p.taken.env rows) :
+    {rows : U32 → Option env.Decl} (table : EnvRows p.taken.env rows) :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions p.ctx.known)[i]? = some o → parse.views.Input.spelling p.taken text = ok o := by
   intro i text o ht hi
-  rw [← p.takenFields.1] at hi
-  obtain ⟨hreset, hsrc, cache'⟩ := input_context_cached T.cached p.capture
-  obtain ⟨shape, -⟩ := input_context_progress p.capture
-  obtain ⟨_, _, _, htk, _⟩ := package_store_fields p.selectStore
-  have he : p.captured.env = entry.env := by rw [shape]
-  have hv : p.captured.views = entry.views := by rw [shape]
-  rw [htk] at hi hr ⊢
-  exact known_spellings cache' hreset hsrc hr (by rw [hv]; exact T.idle) (by rw [hv]; exact T.localLen)
-    (by rw [he]; exact T.flat) i text o ht hi
+  have scope := p.spelling_agrees T.cached T.flat T.route (p.fields.2.1 ▸ table)
+  rw [← scope text (known_spelling (List.mem_of_getElem? ht))]
+  exact p.resolutions T.cached.1 i text o ht hi
 
-/-- A known constant that is the spelling of its text at an idle input names a present row. -/
+/-- A positive known slot has the raw spelling key of a present row. -/
 theorem slot_of_spelling {inp : parse.Input} {rows : U32 → Option env.Decl} {k : nbe.Known}
-    (hr : EnvRows inp.env rows) (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
-    (unpacked : inp.env.name_map.flat = none)
-    (hk : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
+    (table : EnvRows inp.env rows)
+    (known : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions k)[i]? = some o → parse.views.Input.spelling inp text = ok o) :
     ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions k)[i]? = some (some m) → nameGet inp.env text = Result.ok (some m) ∧ (rows m).isSome := by
   intro i text m ht hi
-  obtain ⟨o, ho⟩ := nameGet_total unpacked text
-  have h := (hk i text (some m) ht hi).symm.trans (spelling_idle_rows hr idle localLen ho)
-  have h' := Result.ok_injective h
-  cases o with
-  | none => simp at h'
-  | some n =>
-    simp only [Option.bind_some] at h'
-    by_cases hn : (rows n).isSome
-    · simp only [hn, ↓reduceIte, Option.some.injEq] at h'
-      subst h'
-      exact ⟨ho, hn⟩
-    · simp [hn] at h'
+  obtain ⟨raw, present, _, _⟩ := spelling_positive table (known i text (some m) ht hi)
+  exact ⟨raw, present⟩
 
 /-- The heads resolved at an earlier stage stay resolved at a later stage whose known constants only fill empty
 slots. -/

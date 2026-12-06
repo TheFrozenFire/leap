@@ -50,7 +50,7 @@ theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Inpu
         inp.env := by
   obtain ⟨ctx, u, store, taken, ops, capture, select, -, -, shape, cont⟩ :=
     record_package_verdicts_frame (rows := rows) vf hs hl hi cached.1 closed checks base h
-  have hE := input_context_envOK live cached unpacked idle localLen capture
+  have hE := input_context_envOK live cached unpacked (SpellingRouteTotal.idle idle localLen) capture
   obtain ⟨-, -, -, hER, hcells, hlev, hv, -⟩ := cont hE
   obtain ⟨ushape, hctx, -⟩ := input_context_progress capture
   have hrctx : recorded.context = ctx := by rw [shape]; exact hctx.symm
