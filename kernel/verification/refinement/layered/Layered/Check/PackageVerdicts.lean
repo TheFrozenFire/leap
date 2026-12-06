@@ -310,7 +310,7 @@ theorem check_block_recorded {inp out : parse.Input} {inds ctors header recs row
   obtain ⟨_, same, _, generations, choice⟩ := input_context_fields cached.1 capture
   obtain ⟨_, _, clean⟩ := input_context_cached cached capture
   obtain ⟨hs', hl', hi', he', hn, hlev, hv, holder⟩ := continuation
-    (input_context_envOK live cached unpacked idle localLen capture)
+    (input_context_envOK live cached unpacked (SpellingRouteTotal.idle idle localLen) capture)
   obtain ⟨r, checked, h⟩ := bind_eq_ok h
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -398,7 +398,7 @@ theorem finish_package_ok {inp inp' : parse.Input}
     inp'.transaction = inp.transaction ∧
     inp'.transaction_failed = inp.transaction_failed ∧
     inp'.context = inp.context ∧
-    inp'.generations = inp.generations ∧
+    inp'.generations = inp.generations ∧ inp'.context_reset = inp.context_reset ∧
     inp'.checks.native = inp.checks.native ∧ inp'.checks.verdict_known = inp.checks.verdict_known ∧
     (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
     (HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
@@ -417,7 +417,7 @@ theorem finish_package_ok {inp inp' : parse.Input}
     simp only [Prod.mk.injEq] at hinj
     obtain ⟨_, rfl⟩ := hinj
     obtain ⟨⟨fresh, hf, rfl⟩, guarded⟩ := reset_keeping_verdicts_spec hs
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, guarded, id⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, guarded, id⟩
 
 #print axioms record_package_verdicts_frame
 #print axioms finish_package_ok

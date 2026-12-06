@@ -180,43 +180,6 @@ theorem literal_dependencies_spellings {inp : parse.Input} {names : Slice Str}
     simp [sliceRest]
   simpa only [hRest] using literal_dependencies_loop_spellings inp iter h
 
-theorem spelling_total {inp : parse.Input} {rows : U32 → Option env.Decl}
-    (hRows : EnvRows inp.env rows)
-    (hLocal : inp.views.local.flat = none) (hNames : inp.env.name_map.flat = none)
-    (hClosure : ∀ cur, inp.views.current = some cur →
-      ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
-        (UScalar.cast .Usize cur) = ok closure) (text : Str)
-    (hOwner : ∀ key, nameGet inp.env text = ok (some key) →
-      ∃ entry, storage.packed.OwnerMap.lookup_entry inp.views.owners key = ok entry) :
-    ∃ v, parse.views.Input.spelling inp text = ok v := by
-  have hName : ∃ o, nameGet inp.env text = ok o := by
-    unfold nameGet storage.Map.get
-    simp only [alloc.sync.Arc.deref]
-    rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str _ text, bind_ok]
-    cases ((inp.env.name_map.local.contents.entries.find? fun p => decide (id p.1 = text)).map Prod.snd) with
-    | none => exact ⟨none, by simp [hNames, core.option.Option.is_none]⟩
-    | some v => exact ⟨some v, rfl⟩
-  obtain ⟨o, hGet⟩ := hName
-  unfold parse.views.Input.spelling
-  simp only [env.Environment.impl.name_map, bind_ok]
-  rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = ok o from hGet, bind_ok]
-  cases o with
-  | none => exact ⟨none, rfl⟩
-  | some n =>
-    obtain ⟨dst, hDst⟩ := visible_constant_total hLocal n
-    dsimp only
-    rw [hDst, bind_ok]
-    by_cases hEq : dst = n
-    · subst dst
-      simp only [↓reduceIte, env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok,
-        storage.Map.contains_key]
-      have hRow := hRows.map n
-      unfold lookupDeclInMap at hRow
-      rw [hRow, bind_ok]
-      obtain ⟨_, hVisible⟩ := visible_total (hOwner n hGet) hClosure
-      cases rows n <;> simp [hVisible, bind_ok, core.bool.Bool.then_some]
-    · exact ⟨none, by simp [hEq, core.bool.Bool.then_some]⟩
-
 theorem context_scoped {inp out : parse.Input} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hRows : EnvRows inp.env rows) (hCache : CachedContextOK inp)
     (hTotal : ∀ text, SpellingText text → ∃ v, parse.views.Input.spelling inp text = ok v)

@@ -413,7 +413,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
             arenaCell_some_lt hE.namesWF hnm, hinstC⟩
       obtain ⟨d0, valOpt, thm, fp, huns0, hpart0, hkind0, hnamed0, hinstC⟩ := hInstCall
       obtain ⟨-, hty0, hval0, d1, inpMid, lim, -, -, -, -, -, -, htM, -, -, -, -, -, -, -, hdefM, henN, -, -, -, -, -,
-        -, -, -, -, hjbM, hNoAutoOrSub⟩ :=
+        -, -, -, -, hjbM, -, hNoAutoOrSub⟩ :=
         input_install_safe_ok hok hnt hE hlive hknOK hvwLoc ⟨huns0, hpart0⟩ hkind0 hnamed0 hinstC
       have hinp'Eq : inp' = { inpMid with count := inp'.count } := by
         rcases hNoAutoOrSub with heq | ⟨hdefFalse, hgeBatch, _⟩

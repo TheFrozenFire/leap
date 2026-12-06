@@ -58,16 +58,11 @@ theorem _root_.Layered.Check.PackageCapture.module_view {entry : parse.Input}
 of the very package consumed by the checker. -/
 theorem _root_.Layered.Check.PackageCapture.module_scope {entry : parse.Input}
     (capture : PackageCapture entry) {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows)
-    (cache : CachedContextOK entry) (localMap : entry.views.local.flat = none)
-    (nameMap : entry.env.name_map.flat = none)
-    (owners : ∀ text, SpellingText text → ∀ key, nameGet entry.env text = Result.ok (some key) →
-      ∃ owner, storage.packed.OwnerMap.lookup_entry entry.views.owners key = Result.ok owner)
-    (closures : ∀ current, entry.views.current = some current →
-      ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index entry.views.closures
-        (UScalar.cast .Usize current) = Result.ok closure) :
+    (cache : CachedContextOK entry) (nameMap : entry.env.name_map.flat = none)
+    (route : SpellingRouteTotal entry) :
     ScopedContextAt capture.taken rows capture.ctx := by
   have scope := context_scoped table cache
-    (fun text fixed => spelling_total table localMap nameMap closures text (owners text fixed)) capture.capture
+    (fun _ fixed => spelling_returns table nameMap route fixed) capture.capture
   have envAt := capture.fields.2.1
   have viewAt := capture.module_view.2
   simpa only [ScopedContextAt, ViewSpellingAt, envAt, viewAt, show
@@ -86,13 +81,8 @@ theorem generate_inner_former_scope {input output : parse.Input}
     (run : inductive.generate_inner input inds ctors recursors =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), output))
     {rows : U32 → Option env.Decl} (table : EnvRows input.env rows)
-    (cache : CachedContextOK input) (localMap : input.views.local.flat = none)
-    (nameMap : input.env.name_map.flat = none)
-    (owners : ∀ text, SpellingText text → ∀ key, nameGet input.env text = Result.ok (some key) →
-      ∃ owner, storage.packed.OwnerMap.lookup_entry input.views.owners key = Result.ok owner)
-    (closures : ∀ current, input.views.current = some current →
-      ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index input.views.closures
-        (UScalar.cast .Usize current) = Result.ok closure) :
+    (cache : CachedContextOK input) (nameMap : input.env.name_map.flat = none)
+    (route : SpellingRouteTotal input) :
     ∃ (terms : term.Terms) (former : inductive.Ind) (levels : alloc.vec.Vec U32)
       (capture : PackageCapture { input with t := terms }) (ck endCheck : check.Checker)
       (formerParams : alloc.vec.Vec U32),
@@ -112,7 +102,7 @@ theorem generate_inner_former_scope {input output : parse.Input}
     started, checked, _⟩ := generate_inner_calls run
   subst params
   obtain ⟨termAt, envAt, ctxAt, _⟩ := checker_with_safety_fields started
-  have scope := capture.module_scope table cache localMap nameMap owners closures
+  have scope := capture.module_scope table cache nameMap route
   refine ⟨terms, former, levels, capture, ck, endCheck, formerParams, first, levelsAt, started, checked,
     capture.module_view.1, termAt.trans capture.fields.1, ?_⟩
   intro text spelling key

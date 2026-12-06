@@ -758,9 +758,10 @@ theorem guarded_step_spec {T T2 : Type}
     (hf : ∀ {dp : U32} {r1 : core.result.Result T nbe.Failure} {en1 : nbe.Engine},
       inst.call_once f { en with depth := dp } = ok (r1, en1) →
       ∃ G', EnginePost W G Δ { en with depth := dp } en1 G' ∧
-        (∀ val, r1 = .Ok val → P G' en1 val))
+        (∀ val, r1 = .Ok val → P G' en1 val) ∧ (∀ e, r1 = .Err e → FailureIn W G' Δ en1 e))
     (hPdepth : ∀ G' en1 val dp', P G' en1 val → P G' { en1 with depth := dp' } val) :
-    ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → P G' en' val) := by
+    ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → P G' en' val) ∧
+      (∀ e, r = .Err e → FailureIn W G' Δ en' e) := by
   unfold nbe.Engine.guarded at h
   obtain ⟨i, _, h⟩ := bind_eq_ok h
   by_cases hgt : i > en.depth_limit
@@ -769,15 +770,15 @@ theorem guarded_step_spec {T T2 : Type}
     obtain ⟨d, _, h⟩ := bind_eq_ok h
     obtain ⟨f1, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨G, hinv.withDepth i1, fun _ hc => nomatch hc⟩
+    exact ⟨G, hinv.withDepth i1, (fun _ hc => nomatch hc), (fun _ hc => by cases hc; receipt)⟩
   · simp only [hgt, ↓reduceIte] at h
     obtain ⟨⟨r1, en1⟩, hcall, h⟩ := bind_eq_ok h
     obtain ⟨i1, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨G', hp1, hP1⟩ := hf hcall
+    obtain ⟨G', hp1, hP1, hE1⟩ := hf hcall
     have hp0 := hinv.withDepth i
     have hp2 := hp1.inv.withDepth i1
-    exact ⟨G', (hp0.trans hp1).trans hp2, fun val hv => hPdepth G' en1 val i1 (hP1 val hv)⟩
+    exact ⟨G', (hp0.trans hp1).trans hp2, (fun val hv => hPdepth G' en1 val i1 (hP1 val hv)), hE1⟩
 
 /-! ### 5. `same_head` and `same_closure` (`env_agree`) -/
 

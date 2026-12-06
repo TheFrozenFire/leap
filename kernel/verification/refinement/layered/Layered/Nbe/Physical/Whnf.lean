@@ -116,7 +116,7 @@ private theorem whnf_in_whnf_toggle {W G Δ} {en en' : nbe.Engine} {v : nbe.V} {
     hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
   refine ⟨G', (hpA.trans hpB).trans hpC, ?_⟩
   cases r with
-  | Err _ => trivial
+  | Err _ => receipt
   | Ok out => exact hres
 
 /-- Physical-gate step theorem for `nbe.Engine.whnf_walk_loop0` on `Proof.Core`. -/
@@ -172,7 +172,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
       have houtEq : out = .inr (.Err e2, self1) := (Result.ok_injective h2).symm
       subst houtEq
       constructor
-      · intro res en' hc'; cases hc'; exact ⟨G1, e2, rfl, hp1⟩
+      · intro res en' hc'; cases hc'; exact ⟨G1, e2, rfl, hp1, by receipt⟩
       · intro _ _ _ _ hc'; cases hc'
     | Ok val =>
       obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
@@ -242,8 +242,8 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
             hp1.inv hgetR1 hslR1Val hb1R (hp1.sameD.symm ▸ hsc1 _ hbel) (hu1 Δ hallow) htrail1 h2
           constructor
           · intro res en' hout
-            obtain ⟨G2, err, rfl, hp2⟩ := hrecErr res en' hout
-            exact ⟨G2, err, rfl, hp1.trans hp2⟩
+            obtain ⟨G2, err, rfl, hp2, hf2⟩ := hrecErr res en' hout
+            exact ⟨G2, err, rfl, hp1.trans hp2, hf2⟩
           · intro en' res trail' u hout
             obtain ⟨G2, b2, hp2, hresR, hsc2, hu2, hwhnf2, htrail2⟩ := hrecOk en' res trail' u hout
             refine ⟨G2, b2, hp1.trans hp2, hresR, fun k hk => hsc2 k (hsc1 k hk),
@@ -295,8 +295,8 @@ theorem whnf_walk_step {W : World} {fs : Proof.Core.Functions}
   | inr p =>
     obtain ⟨res, e1⟩ := p
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-    obtain ⟨G1, err, rfl, hp1⟩ := hErr res e1 rfl
-    exact ⟨G1, hp1, trivial⟩
+    obtain ⟨G1, err, rfl, hp1, hf1⟩ := hErr res e1 rfl
+    exact ⟨G1, hp1, hf1⟩
   | inl t =>
     obtain ⟨e, cur, trail1, u⟩ := t
     obtain ⟨G1, b, hp1, hcurR, hsc1, hu1, hwhnf1, htrail1⟩ := hOk e cur trail1 u rfl
@@ -364,7 +364,7 @@ theorem scoped_whnf_step {W : World} {fs : Proof.Core.Functions}
     have hpAll := hp01.trans (hpLoop.trans hpTail)
     refine ⟨G1, hpAll, ?_⟩
     cases result with
-    | Err _ => trivial
+    | Err _ => receipt
     | Ok out =>
       obtain ⟨bOut, hbOut, hsc, hu, hev⟩ := hwalkOut
       exact ⟨bOut, hbOut.mono (hpLoop.trans hpTail).ext, hsc, hu, hev⟩
@@ -443,7 +443,7 @@ theorem observe_whnf_step {W : World} {fs : Proof.Core.Functions}
         hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
       refine ⟨G1, hp1.trans hpAdm, ?_⟩
       cases result with
-      | Err _ => trivial
+      | Err _ => receipt
       | Ok out => exact hwalkOut
   | inr p =>
     have hpEq : p = (r, en') := Result.ok_injective h2

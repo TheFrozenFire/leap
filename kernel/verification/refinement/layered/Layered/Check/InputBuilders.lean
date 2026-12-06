@@ -710,17 +710,18 @@ theorem input_str_name_sound {inp inp' : parse.Input} {pre n : U32} {part : Str}
     ArenaExtends inp.env.names inp'.env.names ∧
     NameTablesOK inp'.env ∧
     EnvOK inp'.t inp'.env ctx rows ∧
-    (∀ W G, StoreInv W G inp.checks inp.env → StoreInv W G inp'.checks inp'.env) := by
+    (∀ W G, StoreInv W G inp.checks inp.env → StoreInv W G inp'.checks inp'.env) ∧
+    ArenaExtends inp.env.name_keys inp'.env.name_keys := by
   unfold parse.Input.str_name at h
   obtain ⟨⟨n', ev'⟩, hs, h⟩ := bind_eq_ok h
   have hinj := Result.ok_injective h
   simp only [Prod.mk.injEq] at hinj
   obtain ⟨rfl, rfl⟩ := hinj
-  obtain ⟨hnt', _, _, _⟩ := str_name_tables hnt hs
+  obtain ⟨hnt', _, _, hxK⟩ := str_name_tables hnt hs
   obtain ⟨hk, hg, hkeep, hc⟩ := str_name_interns hs
   have hE' := hE.intern hk hg hkeep hc
   exact ⟨rfl, hk, hg, hkeep, hc, (hkeep hE.namesWF).2, hnt', hE',
-    fun _ _ hst => storeInv_of_same_rows hst hE hE'⟩
+    fun _ _ hst => storeInv_of_same_rows hst hE hE', hxK⟩
 
 /-- `parse.Input.num_name` frames all non-environment fields, keeps `DeclsKept`, preserves
 `NameTablesOK`, `EnvOK`, `StoreInv`, and extends `env.names`. -/
@@ -736,20 +737,21 @@ theorem input_num_name_sound {inp inp' : parse.Input} {pre n : U32}
     ArenaExtends inp.env.names inp'.env.names ∧
     NameTablesOK inp'.env ∧
     EnvOK inp'.t inp'.env ctx rows ∧
-    (∀ W G, StoreInv W G inp.checks inp.env → StoreInv W G inp'.checks inp'.env) := by
+    (∀ W G, StoreInv W G inp.checks inp.env → StoreInv W G inp'.checks inp'.env) ∧
+    ArenaExtends inp.env.name_keys inp'.env.name_keys := by
   unfold parse.Input.num_name env.Environment.num_name at h
   obtain ⟨⟨n', ev'⟩, hs, h⟩ := bind_eq_ok h
   have hinj := Result.ok_injective h
   simp only [Prod.mk.injEq] at hinj
   obtain ⟨rfl, rfl⟩ := hinj
-  obtain ⟨hnt', _, _, _⟩ := intern_name_tables hnt hs
+  obtain ⟨hnt', _, _, hxK⟩ := intern_name_tables hnt hs
   have hk := intern_name_kept hs
   have hg := intern_name_grow hs
   have hkeep := intern_name_keep hs
   have hc := intern_name_cells hs
   have hE' := hE.intern hk hg hkeep hc
   exact ⟨rfl, hk, hg, hkeep, hc, (hkeep hE.namesWF).2, hnt', hE',
-    fun _ _ hst => storeInv_of_same_rows hst hE hE'⟩
+    fun _ _ hst => storeInv_of_same_rows hst hE hE', hxK⟩
 
 /-- `parse.Input.level` frames all non-term fields, preserves `StoreOK`, `LevelArenaWF`,
 `InstOK`, `EnvOK`, extends `t.u.levels`, and installs `lv` at `idx`. -/

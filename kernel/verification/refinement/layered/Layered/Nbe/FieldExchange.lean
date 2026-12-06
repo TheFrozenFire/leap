@@ -1,5 +1,7 @@
 import SessionTheory.Rows
+import SessionTheory.Heads
 import Metalean.Typing.InstLevel
+import Metalean.Typing.TypeEq
 
 /-!
 # Field exchanges at a universe instance
@@ -86,5 +88,32 @@ theorem ctorHeadSpec_wf_of_exchange (hE : EnvWF E) (hex : RowFieldExchange E η 
   ctorHeadSpec_wf_of_subst hE (exchange_pub_wf hex ls) (exchange_toSubst hex ls)
 
 end Exchange
+
+/-! ### The admission's exchange as the row's -/
+
+theorem ctxWFR_mono {ζ : Sigs} {E : Env ζ} {K₁ K₂ : HeadRuleSet ζ} (hK : K₁.Le K₂) {ℓ n : Nat}
+    {Γ : Ctx ζ ℓ 0 n} (h : CtxWFR E K₁ Γ) : CtxWFR E K₂ Γ := by
+  induction h with
+  | nil => exact .nil
+  | snoc _ ht ih =>
+    obtain ⟨u, ht⟩ := ht
+    exact .snoc ih ⟨u, DefeqR.mono hK ht⟩
+
+theorem substEqR_mono {ζ : Sigs} {E : Env ζ} {K₁ K₂ : HeadRuleSet ζ} (hK : K₁.Le K₂) {ℓ n m : Nat}
+    {Γ₁ : Ctx ζ ℓ 0 n} {Γ₂ : Ctx ζ ℓ 0 m} {σ₁ σ₂ : Subst ζ ℓ n m} (h : SubstEqR E K₁ Γ₁ Γ₂ σ₁ σ₂) :
+    SubstEqR E K₂ Γ₁ Γ₂ σ₁ σ₂ :=
+  fun v => DefeqR.mono hK (h v)
+
+/-- The field exchange a new block's admission records for a constructor is the exchange its former row carries:
+the same judgments, read in all head rules. -/
+theorem rowFieldExchange_of_typed {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {dec : IndBlockDecor (E₀.snoc (.inductive I)) .here} {s : ι.SortIdx} {c : Fin (ι.allNctors s)}
+    (h : TypedFieldExchange E₀ I dec s c) : RowFieldExchange (E₀.snoc (.inductive I)) .here dec s c := by
+  have hK : (stageFRules (ζ₀ := ζ₀) (ι := ι)).Le .all := HeadRuleSet.Le.all_right _
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
+  exact ⟨ctxWFR_mono hK h1, ctxWFR_mono hK h2, substEqR_mono hK h3, substEqR_mono hK h4, h5, h6,
+    fun f => ⟨TypeEqR.mono hK (h7 f).1, TypeEqR.mono hK (h7 f).2⟩,
+    fun k => ⟨(h8 k).1.imp fun _ ht => DefeqR.mono hK ht, (h8 k).2.imp fun _ ht => DefeqR.mono hK ht⟩,
+    fun q => TypeEqR.mono hK (h9 q), h10⟩
 
 end Layered.Nbe

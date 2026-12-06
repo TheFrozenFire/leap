@@ -68,7 +68,10 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
           ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
             (decide (s = 0)) i0.params.val k (xs[k]'hk)) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
-      (∃ pqs, OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ TeleScoped (fun _ => False) pqs) ∧
+      (∃ pqs, OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ TeleScoped (fun _ => False) pqs ∧
+        ((∀ ind ∈ inds.val, RawLit inp.t.scope.nodes ind.d.ty) →
+          (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp.t.scope.nodes root) →
+          ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧ ValueFree ck1.en.locals pqs) ∧
       params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
@@ -129,7 +132,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       (fun n ha => hauth0 n (by simpa [hctxc, hevc] using ha)) native hNat0
   rw [hWM] at hX0
   -- the type formers and the parameter domains
-  obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP⟩, hgI1, -, hlen, hils, hallC⟩ :=
+  obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hgI1, -, hlen, hils, hallC⟩ :=
     check_formers_and_domains_ok hF hinv0 ho0 hm0
       (fun i hi => lt_of_lt_of_le (htys i hi) (by rw [htc, hsc]))
       (fun c hc => lt_of_lt_of_le (hctys c hc) (by rw [htc, hsc]))
@@ -168,7 +171,8 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   simp only at hn1 hm1 hk1 hi1 hres1 hE2
   rw [htaken] at hn1 hm1 hk1 hi1
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hpar0, huns0,
-    hpart0, hxN1, hxL1, hres, hlv, hlvC, hall, fun S hfr hN => ?_, hgI1, ⟨pqs, hrun, hTP⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
+    hpart0, hxN1, hxL1, hres, hlv, hlvC, hall, fun S hfr hN => ?_, hgI1, ⟨pqs, hrun, hTP, fun hT hR => hlitP (by rw [htc, hsc]; exact hT) (by rw [htc, hsc]; exact hR), hvfP hnil⟩,
+    hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
     by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2,
     hq1.generation.trans (checker_with_safety_generation hws), hq1.native, hq1.verdictKnown,
     by have := hq1.xL; rw [htc] at this; exact this⟩

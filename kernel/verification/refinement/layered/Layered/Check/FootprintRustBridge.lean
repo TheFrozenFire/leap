@@ -1,6 +1,6 @@
 import Layered.Check.WorkerCertificate
 import Layered.Check.FootprintConsistent
-import Layered.Check.EntryPointsSoundness
+import Layered.Check.FlushBatchAdmit
 import Layered.Check.BuiltinsValidateFrame
 
 /-!
@@ -145,7 +145,7 @@ theorem check_declaration_derives_cert {G : Ghost}
     · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       cases Result.ok_injective hfin
   subst hr
-  obtain ⟨ht, henv, hctx, hkn', hnodes, hmeta, henLoc⟩ :=
+  obtain ⟨ht, henv, hctx, hkn', hnodes, hmeta, henLoc, _⟩ :=
     engine_new_frozen_fields hfrozen hb1 hb2 hnew
   have hknEq : en.known = kn := Result.ok_injective (hkn'.symm.trans hkn)
   have hWeq : engineWorld en = staticWorld t env1 context kn :=
@@ -550,34 +550,7 @@ private theorem worker_entry_inv_bridge {T0 : Type} (RangesInst : parse.Ranges T
     (h : parse.worker_entry RangesInst terms env1 store jobs order ranges store_budget =
       Result.ok ((.Ok (), store', lr, pan, covered), okFlag)) :
     ∃ terms', I terms' store' := by
-  unfold parse.worker_entry at h
-  obtain ⟨base, hbase, h⟩ := bind_eq_ok h
-  obtain ⟨⟨rc, prog⟩, hcw, h⟩ := bind_eq_ok h
-  cases rc with
-  | Err _ =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    cases hinj.1.1
-  | Ok tup =>
-    rcases tup with ⟨r1, st1, cov1⟩
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := hinj
-    have hrun := hCatch
-      (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
-        RangesInst)
-      { terms, store, ranges, env := env1, jobs, order, base }
-      { «at» := 0#usize, budget := { bytes := store_budget, large_release := false } }
-      prog () (.Ok (), st1, cov1) hcw
-    unfold
-      parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
-      parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once
-      at hrun
-    simp only [Aeneas.Std.uncurry_apply_pair] at hrun
-    exact (worker_run_ok RangesInst I (hStep base hbase) hI hrun).1 rfl
+  exact (worker_entry_ok RangesInst hCatch I hI hStep h).1
 
 /-- Generalized worker invariant allowing `builtins.validate` to extend the worker's private
 `Terms` tail (`TermsPrivExt tBase t`) across arbitrary declarations (including prelude reserved
@@ -641,8 +614,8 @@ private theorem finish_workers_all_jobs_checked_ext {inp inp' : parse.Input} {pb
     hcov idx hidx
   obtain ⟨T0, RangesInst, terms, st, ranges, okFlag, hIinit, hentry⟩ := hWorkers d hd _ hwait
   obtain ⟨base, orig_idx, job, t0, t1, st0, st1, bud0, bud1, hI0, hbase, hord, hjob, hco⟩ :=
-    worker_entry_ok RangesInst hCatch I (hInitImp terms st hIinit)
-      (fun base hbase => hStep terms st base hIinit hbase) hentry r p hr hp1 hp2
+    (worker_entry_ok RangesInst hCatch I (hInitImp terms st hIinit)
+      (fun base hbase => hStep terms st base hIinit hbase) hentry).2 r p hr hp1 hp2
   have horig_eq : orig_idx = u := by
     have hord' : pb.order.val[p]? = some orig_idx := hord
     rw [hpu] at hord'
@@ -2173,7 +2146,7 @@ private theorem declare_flush_step_sound
   obtain ⟨hFreshRows, hTyCl0, hValCl0, dRow, inpPre, lim,
     hd1n, hd1p, hd1ty, hd1k, hd1u, hd1pt,
     htPre, _, hPendPre, hPbPre, hStPre, hVwPre, _, _, _, heNPre, heNMPre, heNKPre, heNIPre,
-    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, hPostPre⟩ :=
+    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, -, hPostPre⟩ :=
     input_install_safe_ok hok1 hnt1 hE1 hLive1 hknOK1 hVwLoc1 ⟨hd0u, hd0pt⟩ hKind0 hNamed0 hinst
   have hinpMidEq : inpMid = { inpPre with count := inpMid.count } := by
     rcases hPostPre with h1 | ⟨_, hge, _⟩
@@ -3156,7 +3129,7 @@ private theorem declare_flush_known_empty
   have hNamed0 : d0.name.val < arenaLen S₁.inp.env.names := arenaCell_some_lt hE1.namesWF hnmCell
   obtain ⟨hFreshRows, _, _, dRow, inpPre, lim, _, _, _, _, _, _,
     htPre, _, _, _, _, _, _, _, _, heNPre, heNMPre, _, _,
-    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, hPostPre⟩ :=
+    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, -, hPostPre⟩ :=
     input_install_safe_ok hok1 hnt1 hE1 hLive1 hknOK1 hVwLoc1 ⟨hd0u, hd0pt⟩ (by rw [hd0k]; exact hKind) hNamed0 hinst
   have hinpMidEq : inpMid = { inpPre with count := inpMid.count } := by
     rcases hPostPre with h1 | ⟨_, hge, _⟩

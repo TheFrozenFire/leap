@@ -1,4 +1,5 @@
 import Layered.Nbe.Physical.Inv
+import Layered.Nbe.Physical.FailureTac
 import LeapRefinement.Levels.Universe
 
 /-!
@@ -696,7 +697,8 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
           (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) }
 
 /-- `nbe.Engine.under` allocates a fresh rigid variable at depth `en.d`, increments `d` by 1,
-calls `f`, and decrements `d` back to `en.d` on both `Ok` and `Err` exits. -/
+calls `f`, and decrements `d` back to `en.d` on both `Ok` and `Err` exits; a refusal of `f` leaves with the
+binder recorded at the restored depth. -/
 theorem under_spec {T T2 : Type}
     {inst : core.ops.function.FnOnce T2 (nbe.Engine × nbe.V) ((core.result.Result T nbe.Failure) × nbe.Engine)}
     {W G Δ} {en en' : nbe.Engine} {dom : nbe.V} {D : CVal} {f : T2}
@@ -715,7 +717,7 @@ theorem under_spec {T T2 : Type}
         EngineRd en' = EngineRd en2 ∧
         match r0 with
         | .Ok v => r = .Ok v
-        | .Err _ => ∃ e, r = .Err e) := by
+        | .Err f0 => ∃ f, r = .Err f ∧ nbe.diagnostic.Engine.binder_failure en' f0 dom = ok f) := by
   unfold nbe.Engine.under at h
   obtain ⟨⟨x, self1⟩, hfr, h⟩ := bind_eq_ok h
   obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
@@ -799,9 +801,9 @@ theorem under_spec {T T2 : Type}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨hp2Full, rfl, rfl⟩
   | Err e0 =>
-    obtain ⟨f1, _, h⟩ := bind_eq_ok h
+    obtain ⟨f1, hbf, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨hp2Full, rfl, ⟨f1, rfl⟩⟩
+    exact ⟨hp2Full, rfl, ⟨f1, rfl, hbf⟩⟩
 
 /-! ### 4. Universe Level Construction (`term.Universes.succ` & `term.Universes.imax`) -/
 
@@ -1060,7 +1062,7 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
     (h : nbe.Engine.subst_root en n levels = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
-      | .Err _ => True
+      | .Err f => FailureIn W G' Δ en' f
       | .Ok root =>
         ∃ σ, EnvRep (EngineRd en') root σ ∧ σ.IsRoot d.params us ∧
           G'.handles.env root = .independent := by
@@ -1070,7 +1072,7 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
   cases rd with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, EnginePost.refl hinv, trivial⟩
+    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
   | Ok declVal =>
     obtain ⟨di, hdi, hdiP, _, _, _, _⟩ := hinv.world.decl vw n declVal hvw hrd
     rw [hd] at hdi; cases hdi

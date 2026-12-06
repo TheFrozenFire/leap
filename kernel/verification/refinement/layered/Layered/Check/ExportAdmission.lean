@@ -23,14 +23,15 @@ namespace Layered.Check
 /-- The cached heads of an initial store name opaque rows, so the store invariant survives a change of rows
 that keeps every opaque row. -/
 theorem storeInv_of_opaque_rows {t t' : term.Terms} {ev ev' : env.Environment} {ck : nbe.Store}
-    {R R' : U32 → Option env.Decl} (hst : ∀ W', StoreInv W' Ghost.init ck ev)
+    {R R' : U32 → Option env.Decl} (hst : ∀ W', NativeOK W' ⟨ck, ev⟩ → StoreInv W' Ghost.init ck ev)
     (hE : EnvOK t ev synthetic.Context.LIVE R) (hE' : EnvOK t' ev' synthetic.Context.LIVE R')
     (hkeep : ∀ n d, R n = some d → classOf (some (declInfo d)) = .Opaque → R' n = some d) :
-    ∀ W', StoreInv W' Ghost.init ck ev' := by
-  intro W'
-  have hbase := hst W'
+    ∀ W', NativeOK W' ⟨ck, ev'⟩ → StoreInv W' Ghost.init ck ev' := by
+  intro W' hN
+  have hbase := hst W' hN
   refine hbase.transport hbase.clearable (fun _ _ h => h) rfl rfl (fun _ _ h => h)
-    hbase.cache.scopes hbase.scopesValid hbase.scopesBound hbase.lastScopeValid (hheadsEnv := fun hh => ?_)
+    hbase.cache.scopes hbase.scopesValid hbase.scopesBound hbase.lastScopeValid (hnat := hN)
+    (hheadsEnv := fun hh => ?_)
   intro k v n ls hpack hhas
   obtain ⟨c, hslot, hcls4, hcont4⟩ := hh k v n ls hpack hhas
   have hcOp : c = .Opaque := by
@@ -39,8 +40,8 @@ theorem storeInv_of_opaque_rows {t t' : term.Terms} {ev ev' : env.Environment} {
       ⟨[], 0#u32, .Recursor 0#usize 0#usize 0#usize 0#usize (alloc.vec.Vec.new _) false 0#u32, false, false⟩
     let Wdef : Layered.Nbe.World := { W' with decl := fun _ => some dDef }
     let Wrec : Layered.Nbe.World := { W' with decl := fun _ => some dRec }
-    have h1 := (hst Wdef).valsClass v _ _ n ls c hslot rfl
-    have h2 := (hst Wrec).valsClass v _ _ n ls c hslot rfl
+    have h1 := (hst Wdef hN).valsClass v _ _ n ls c hslot rfl
+    have h2 := (hst Wrec hN).valsClass v _ _ n ls c hslot rfl
     have hc1 : Wdef.cls n = .Definition := rfl
     have hc2 : Wrec.cls n = .Recursor := rfl
     rcases h1 with h1 | h1
@@ -77,10 +78,6 @@ theorem storeInv_of_opaque_rows {t t' : term.Terms} {ev ev' : env.Environment} {
     rwa [hbt] at hb
 
 #print axioms storeInv_of_opaque_rows
-
-/-- The generated recursors no supplied recursor names (`inductive.rs:1881-1885`). -/
-def omittedNames (generated : List env.Decl) (recs : List inductive.Rec) : List U32 :=
-  (generated.map (·.name)).filter (fun n => recs.all (·.d.name != n))
 
 /-- The end of a block with supplied recursors (`inductive.rs:593-602`): once the omitted recursors are
 removed and the metadata rows written, `validate_all` checks the dependencies of every name of the block
@@ -153,12 +150,6 @@ theorem withInduct_eq_recursor {k g : env.Kind} {np ni nm nmin : Usize} {rules :
     exact ⟨_, rfl⟩
   · exact ⟨_, h⟩
 
-theorem DepFields.marksBelow {a b : parse.Input} {N : Nat} (hd : DepFields a b) (h : MarksBelow b N) :
-    MarksBelow a N := fun u hu => h u (by
-  unfold DepMarked at hu ⊢
-  rw [hd.2.1, hd.2.2.1, hd.2.2.2] at hu
-  exact hu)
-
 /-- The tail of `check_block` with supplied recursors (`inductive.rs:593-602`), from the generation's
 output `out4`: `verify_recs` writes the certified supplied recursors over the generated ones and removes the
 omitted ones, the metadata rows replace the formers' and `validate_all` revisits the block. The output
@@ -179,7 +170,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
     (hresLt : res.val < arenaLen out4.t.u.levels)
     (hxN4 : ArenaExtends input.t.scope.nodes out4.t.scope.nodes)
     (hxNm4 : ArenaExtends input.env.names out4.env.names) (hnt4 : NameTablesOK out4.env)
-    (hst4 : ∀ W', StoreInv W' Ghost.init out4.checks out4.env)
+    (hst4 : ∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env)
     (hds : List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds)
     (hDeclRec : ∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind)
     (hRow4 : ∀ d ∈ decls.val, RowOK out4.t out4.env d)
@@ -205,7 +196,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧ NameTablesOK out.env ∧
       ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
       out.env.names = out4.env.names ∧ out.checks = out4.checks ∧
-      (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
+      (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
       EnvOK out.t out.env synthetic.Context.LIVE
         (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
           (fun n => if n ∈ omittedNames decls.val recs.val then none else
@@ -658,7 +649,8 @@ theorem inductive_add_export_generate_inner
                       NameTablesOK out.env ∧
                       ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
                       out.env.names = out4.env.names ∧ out.checks = out4.checks ∧
-                      (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
+                      (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
+                      HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
                       EnvOK out.t out.env synthetic.Context.LIVE
                         (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                           (fun n => if n ∈ omittedNames decls.val recs.val then none else

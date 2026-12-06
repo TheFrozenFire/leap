@@ -2631,7 +2631,7 @@ def FastKeyOk (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (env1 : nbe.E
     (e : U32) (σ : CEnv) (r : core.result.Result nbe.EnvId nbe.Failure) (en' : nbe.Engine) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok keyEnv =>
       ∃ σ', EnvRep (EngineRd en') keyEnv σ' ∧
         Agree W e σ' σ ∧ σ'.Restricts σ ∧
@@ -2845,7 +2845,7 @@ private theorem inv_set_sparse_bytes {W G Δ} {en : nbe.Engine} {sb : Usize}
 private def SparseLoop1Ok (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (env1 : nbe.EnvId)
     (e : U32) (σ : CEnv) (res : Sum (nbe.Failure × nbe.Engine) (nbe.EnvId × nbe.Engine)) : Prop :=
   match res with
-  | .inl (_, en') => ∃ G', EnginePost W G Δ en en' G'
+  | .inl (f, en') => ∃ G', EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' f
   | .inr (keyEnv, en') =>
     ∃ G' σ', EnginePost W G Δ en en' G' ∧
       EnvRep (EngineRd en') keyEnv σ' ∧
@@ -2900,7 +2900,7 @@ private theorem sparse_key_loop1_spec {W G Δ} {en : nbe.Engine} {env1 : nbe.Env
     | inr p =>
       cases Result.ok_injective h
       -- Show `p.2 = en` from `hs`!
-      have hp2Eq : p.2 = en := by
+      have hp2Eq : p.2 = en ∧ ∃ x, p.1 = .Error x := by
         by_cases hfs : node1.frame_start = nbe.NONE
         · rw [ite_eq_left_of_eq_true _ _ (eq_true hfs)] at hs; cases Result.ok_injective hs
         · rw [ite_eq_right_of_eq_false _ _ (eq_false hfs)] at hs
@@ -2911,8 +2911,8 @@ private theorem sparse_key_loop1_spec {W G Δ} {en : nbe.Engine} {env1 : nbe.Env
             obtain ⟨rel, _, hs⟩ := bind_eq_ok hs
             by_cases hge : rel >= node1.len
             · rw [ite_eq_left_of_eq_true _ _ (eq_true hge)] at hs
-              obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-              cases Sum.inr.inj (Result.ok_injective hs); rfl
+              obtain ⟨_, hstr, hs⟩ := bind_eq_ok hs
+              cases Sum.inr.inj (Result.ok_injective hs); exact ⟨rfl, failure_of_str hstr⟩
             · rw [ite_eq_right_of_eq_false _ _ (eq_false hge)] at hs
               obtain ⟨_, _, hs⟩ := bind_eq_ok hs
               obtain ⟨_, _, hs⟩ := bind_eq_ok hs
@@ -2928,10 +2928,11 @@ private theorem sparse_key_loop1_spec {W G Δ} {en : nbe.Engine} {env1 : nbe.Env
             cases s1 with
             | inr _ => cases Result.ok_injective hs
             | inl _ =>
-              obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-              cases Sum.inr.inj (Result.ok_injective hs); rfl
+              obtain ⟨_, hstr, hs⟩ := bind_eq_ok hs
+              cases Sum.inr.inj (Result.ok_injective hs); exact ⟨rfl, failure_of_str hstr⟩
       dsimp only [SparseLoop1Ok]
-      rw [hp2Eq]; exact ⟨G, EnginePost.refl hinv⟩
+      obtain ⟨hp2Eq, hpl⟩ := hp2Eq
+      rw [hp2Eq]; exact ⟨G, EnginePost.refl hinv, FailureOK.of_error hpl⟩
     | inl val =>
       obtain ⟨values1, hpush, h⟩ := bind_eq_ok h
       obtain ⟨i6, hi6, h⟩ := bind_eq_ok h
@@ -3231,7 +3232,7 @@ theorem sparse_key_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U
       cases r0 with
       | Err f =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G2, hp1.trans hp2, trivial⟩
+        exact ⟨G2, hp1.trans hp2, (by receipt)⟩
       | Ok val =>
         obtain ⟨t', ht', h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -3267,7 +3268,7 @@ theorem sparse_key_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U
             cases p with | mk r0 e0 =>
             simp only at hp1Eq hp2Eq
             rw [← hp1Eq, ← hp2Eq]
-            exact ⟨G, hp1, trivial⟩
+            exact ⟨G, hp1, (by receipt)⟩
           · rw [ite_eq_right_of_eq_false _ _ (eq_false hge)] at hs; cases Result.ok_injective hs
       | inl _ =>
         obtain ⟨_, h1, h⟩ := bind_eq_ok h; cases Result.ok_injective h1
@@ -3317,7 +3318,7 @@ theorem sparse_key_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U
           cases r0 with
           | Err f =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G, hp1.trans hp2, trivial⟩
+            exact ⟨G, hp1.trans hp2, (by receipt)⟩
           | Ok _ =>
             obtain ⟨t', ht', h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -3340,8 +3341,8 @@ theorem sparse_key_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U
           | inl p =>
             obtain ⟨f, e1⟩ := p
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            obtain ⟨G2, hp2⟩ := hloop1
-            exact ⟨G2, hp1.trans hp2, trivial⟩
+            obtain ⟨G2, hp2, hf2⟩ := hloop1
+            exact ⟨G2, hp1.trans hp2, hf2⟩
           | inr p =>
             obtain ⟨ei, e1⟩ := p
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -3373,7 +3374,7 @@ theorem fast_key_env_spec (W : World) : FastKeyEnvSpec W := by
     rw [hsup] at h
     obtain ⟨G', hp, hmkPost⟩ := masked_key_spec hinv hrep hallow h
     cases r with
-    | Err _ => exact ⟨G', hp, trivial⟩
+    | Err _ => exact ⟨G', hp, (by receipt)⟩
     | Ok keyEnv =>
       obtain ⟨σ', hrepK, hsubOpt, hresK, hagreeM, huK⟩ := hmkPost
       have hmasked := hinv.world.metaKeySupportMasked vw e m hvw hm hsup
@@ -3393,7 +3394,7 @@ theorem fast_key_env_spec (W : World) : FastKeyEnvSpec W := by
     · rw [ite_eq_left_of_eq_true _ _ (eq_true hgt)] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G, EnginePost.refl hinv, trivial⟩
+      exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
     · rw [ite_eq_right_of_eq_false _ _ (eq_false hgt)] at h
       obtain ⟨b, _, h⟩ := bind_eq_ok h
       obtain ⟨complete, _, h⟩ := bind_eq_ok h

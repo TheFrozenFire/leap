@@ -11,9 +11,9 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-private def InNodes (t : term.Terms) (e : U32) : Prop := e.val < arenaLen t.scope.nodes
+def InNodes (t : term.Terms) (e : U32) : Prop := e.val < arenaLen t.scope.nodes
 
-private theorem nodes_mono {t u : term.Terms} (wf : StoreOK t.u.levels t.scope) (ext : TermsPrivExt t u)
+theorem nodes_mono {t u : term.Terms} (wf : StoreOK t.u.levels t.scope) (ext : TermsPrivExt t u)
     {e : U32} (h : InNodes t e) : InNodes u e :=
   Nat.lt_of_lt_of_le h (arenaLen_le_of_extends wf.terms.nodesWF ext.1.terms.nodesWF ext.nodesExt)
 
@@ -36,7 +36,7 @@ private theorem verifier_binder {v w : native.Verifier} {p dom b i : U32}
   · obtain ⟨growth, bodyBound⟩ := terms_node_priv_ext (r := .lam d e) ext node ⟨d, e, rfl, rd.mono ext.nodesExt, re⟩
     exact ⟨rfl, growth, bodyBound, abMeta.trans (terms_node_meta_ext ext.1.terms.metasWF growth.1.terms.metasWF node)⟩
 
-private theorem holds_loop_frame (ctx : Slice (U32 × U32)) :
+theorem holds_loop_frame (ctx : Slice (U32 × U32)) :
     ∀ v pi l r i (out : native.Verifier × U32 × U32 × U32),
     native.Verifier.holds_loop ctx v pi l r i = ok out →
     TermsPrivExt v.en.t v.en.t → InNodes v.en.t pi → InNodes v.en.t l → InNodes v.en.t r →

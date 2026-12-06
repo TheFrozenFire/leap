@@ -24,7 +24,7 @@ private def ApplyResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (f a : nbe.V) (vf va : CVal) (r : core.result.Result nbe.V nbe.Failure) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
-    | .Err _ => True
+    | .Err f => FailureIn W G' Δ en' f
     | .Ok out =>
       ∃ vr, ReadsVal (EngineRd en') out vr ∧
         ScopedBy (fun k => vf.Below k ∧ va.Below k) vr ∧
@@ -281,7 +281,7 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨G2, hp2, hevOut⟩ := hc.eval hp1.inv hσ2 hbel2 hallowEnv2 h
       have hp12 := hp1.trans hp2
       cases r with
-      | Err e0 => exact ⟨G2, hp12, trivial⟩
+      | Err e0 => exact ⟨G2, hp12, (by receipt)⟩
       | Ok out =>
         obtain ⟨vr, hvr, hsc, hu, hev⟩ := hevOut
         have hevOrig2 : evalOrigin W Δ G2.handles env2 body = evalOrigin W Δ G1.handles env2 body := by
@@ -298,8 +298,10 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
       rw [hsv] at hv; cases hv
   | «Sort» _ | Nat _ | Str _ | Pi _ _ _ | LamType _ _ _ | Unused =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, hdiag, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, EnginePost.refl hinv, trivial⟩
+    exact ⟨G, EnginePost.refl hinv, diagnostic_failureOK (by
+      simp only [KindAt, ExprAt]
+      exact ⟨⟨vf, hreadF, hbelF, hallowF⟩, ⟨va, hreadA, hbelA, hallowA⟩⟩) hdiag⟩
 
 end Layered.Nbe.Physical

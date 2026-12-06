@@ -592,6 +592,21 @@ theorem ModuleInputAt.spelling_fields_at_begin {before after : parse.Input} {eve
   exact ⟨localMap, (congrArg (·.flat) names).trans (nameMarked.trans nameBefore),
     fun key => by rw [owners]; exact ownerReads key, closure⟩
 
+/-- The actual return from a native open supplies the scoped front's route
+when the predecessor's name map is unpacked and its owner reads return. -/
+theorem ModuleInputAt.spelling_route_at_begin {before after : parse.Input} {event : Nat}
+    {arg : parse.artifact.Module} {pair : parse.artifact.ModuleCheckpoint}
+    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (unpacked : before.env.name_map.flat = none)
+    (ownerLookup : ∀ key, ∃ owner, storage.packed.OwnerMap.lookup_entry before.views.owners key = Result.ok owner)
+    (call : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Ok pair, after)) :
+    after.env.name_map.flat = none ∧ SpellingRouteTotal after := by
+  obtain ⟨localMap, nameMap, owners, closure⟩ := entry.spelling_fields_at_begin arc mapErr mapErrOk call
+  exact ⟨nameMap.trans unpacked, .of_owner_lookup localMap
+    (fun _ _ key _ => by rw [owners]; exact ownerLookup key) closure⟩
+
 /-- A successful writer closes both marks, retaining its earlier
 occurrences and associating its returned registry with the fetched rows. -/
 theorem ModuleInputAt.after_writer {H : Type} {inst : parse.artifact.SectionHasher H}
