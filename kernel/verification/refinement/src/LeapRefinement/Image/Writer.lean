@@ -1095,4 +1095,44 @@ theorem offAt_val (secs : List (List U8)) (h17 : secs.length = 17) (hb : natOff 
     simp only [alignUp8, alignDown8]
     omega
 
+
+/-- The stream a finished writer leaves: the header, then the padded sections. -/
+def streamOf (fp : U64) (source : U64 × U64) (count : U64) (secs : List (List U8)) : List U8 :=
+  headerBytes fp source count (secLens secs) ++ writerBody secs List.nil
+
+/-- The header before its directory. -/
+def headerFront (fp : U64) (source : U64 × U64) (count : U64) (lens : List U64) : List U8 :=
+  Kernel.flat.MAGIC.val ++ (core.num.U64.to_le_bytes Kernel.flat.VERSION).val ++ Kernel.flat.HASH.val ++
+    leBytes64 [fp, source.1, source.2, count, u64of 17, lens.foldl alignStep (u64of 632)]
+
+theorem headerFront_length (fp : U64) (source : U64 × U64) (count : U64) (lens : List U64) :
+    (headerFront fp source count lens).length = 88 := by
+  simp only [headerFront, List.length_append, leBytes64_length, Kernel.flat.MAGIC.property,
+    Kernel.flat.HASH.property, (core.num.U64.to_le_bytes _).property]
+  rfl
+
+theorem streamOf_eq (fp : U64) (source : U64 × U64) (count : U64) (secs : List (List U8)) :
+    streamOf fp source count secs = headerFront fp source count (secLens secs) ++
+      leBytes64 (dirWords (secLens secs) 0 (u64of 632)) ++ writerBody secs List.nil := by
+  simp [streamOf, headerBytes, headerFront, List.append_assoc]
+
+theorem streamOf_length (fp : U64) (source : U64 × U64) (count : U64) (secs : List (List U8))
+    (h17 : secs.length = 17) : (streamOf fp source count secs).length = natOff secs 17 := by
+  rw [natOff_all secs h17, streamOf, List.length_append, headerBytes_length _ _ _ _ (by simp [secLens, h17])]
+
+/-- The directory word `k` of entry `i`, read back. -/
+theorem entry_word (fp : U64) (source : U64 × U64) (count : U64) (secs : List (List U8))
+    (h17 : secs.length = 17) (hmax : (streamOf fp source count secs).length ≤ Usize.max)
+    (i k : Nat) (hi : i < 17) (hk : k < 4) (w : U64)
+    (hw : (dirWords (secLens secs) 0 (u64of 632))[4 * i + k]? = some w) :
+    leNat (bytesOfL (streamOf fp source count secs)) (88 + 32 * i + 8 * k) 8 = some w.val := by
+  have hj : 4 * i + k < (dirWords (secLens secs) 0 (u64of 632)).length := by
+    rw [dirWords_length]; simp [secLens, h17]; omega
+  have := word_in (headerFront fp source count (secLens secs)) (writerBody secs List.nil)
+    (dirWords (secLens secs) 0 (u64of 632)) (4 * i + k) hj (by rw [← streamOf_eq]; exact hmax)
+  rw [← streamOf_eq, headerFront_length] at this
+  rw [show 88 + 32 * i + 8 * k = 88 + 8 * (4 * i + k) by ring, this]
+  rw [List.getElem?_eq_getElem hj] at hw
+  cases hw; rfl
+
 end Leap.Image
