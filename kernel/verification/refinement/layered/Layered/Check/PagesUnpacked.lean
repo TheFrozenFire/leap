@@ -16,11 +16,11 @@ namespace Layered.Check
 
 theorem arc_pages_mut_agree {C Record : Type}
     (inst : storage.PageCache C Record) (hArc : ArcGetMutLaw)
-    {x : alloc.sync.Arc C} {o : Option (storage.packed.Pages Record)}
-    {back : Option (storage.packed.Pages Record) → alloc.sync.Arc C}
+    {x : alloc.sync.Arc C} {o : Option (storage.page_cache.Pages Record)}
+    {back : Option (storage.page_cache.Pages Record) → alloc.sync.Arc C}
     (h : alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut inst x = Result.ok (o, back)) :
     (o = none ∧ back none = x) ∨
-    (∃ back0 : Option (storage.packed.Pages Record) → C,
+    (∃ back0 : Option (storage.page_cache.Pages Record) → C,
       inst.pages_mut x = Result.ok (o, back0) ∧ ∀ o', back o' = back0 o') := by
   unfold alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut at h
   obtain ⟨⟨o0, gm⟩, hgm, h⟩ := bind_eq_ok h
@@ -39,7 +39,7 @@ theorem visit_of_pages_mut_agree {C Record : Type}
     (hMut : ∀ o back, inst.pages_mut x = Result.ok (o, back) →
       (o = none → back none = x) ∧
       (∀ p, o = some p → back (some p) = x ∧
-        ∀ p' budget, storage.packed.Pages.trim p budget = Result.ok p' →
+        ∀ p' budget, storage.page_cache.Pages.trim p budget = Result.ok p' →
           Rel x (back (some p'))))
     (h : parse.pages.Budget.visit inst b x = Result.ok (b', x')) :
     Rel x x' := by
