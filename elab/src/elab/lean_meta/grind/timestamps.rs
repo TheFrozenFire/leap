@@ -1,4 +1,5 @@
 //! Propagate the E-matching modification time after merging congruence classes.
+#![deny(unsafe_code)]
 use super::*;
 use lean_rt::view::{IoResult, StRef};
 
@@ -6,7 +7,7 @@ lean_rt::prim! {
     /// `updateMT (root)` in `GoalM`: the goal reference, the grind contexts and state references, `MetaM`'s.
     /// Parent lists stay immutable for the entire walk. A node receives the current time before
     /// descending to its parents, so cycles and shared ancestors need no separate visited set.
-    fn update[C: Core](rt: H<C>, root: Ref<lean::Expr>, goal_ref: Ref<StRef<lean::GrindGoal>>, x2: Ref, x3: Ref, x4: Ref, x5: Ref, x6: Ref, ctx: Ref<lean::MetaContext>, sref: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, csref: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<Any>> {
+    fn update[C: Core](rt: H<C>) for lean_rt::overrides::TacticGrindCoreGrindUpdateMT => (root, goal_ref, x2, x3, x4, x5, x6, ctx, sref, cctx, csref, _w) -> Obj<IoResult<Any>> {
         let missing = goal_ref.modify(rt, |goal| {
             let parent_map = goal.borrow().to_goal_state().parents().to_owned();
             let time = goal.borrow().to_goal_state().ematch().gmt().to_owned();
@@ -68,8 +69,9 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed("_private.Lean.Meta.Tactic.Grind.Core.0.Lean.Meta.Grind.updateMT", update::<C>());
+    rt.over_sig(update::<C>());
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests;

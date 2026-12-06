@@ -720,11 +720,15 @@ pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
 
 /// The `IO` error result of Lean's `throwError msg`.
 pub(super) fn meta_result<C: Core, T>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj<IoResult<T>>> {
+    Ok(Obj::<IoResult<T>>::error(error_exception(rt, msg)?))
+}
+
+/// Lean's error `Exception` with text `msg`.
+fn error_exception<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj> {
     if rt.trace_frames {
         eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
-    let e = lean_rt::calls::mk_error(rt, Obj::string_of(msg))?;
-    Ok(Obj::<IoResult<T>>::error(e))
+    lean_rt::calls::mk_error(rt, Obj::string_of(msg))
 }
 
 fn engine_err<C: Core, T, U>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<Obj<IoResult<U>>>> {
@@ -744,7 +748,7 @@ fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Option<Ob
 /// An inductive type at the head has no reduction rule. Its arguments are not
 /// inspected by weak-head normalization, so a saved context need not be imported.
 fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
-    if !rt.host.frozen_mctxs.is_frozen(m.sref.get_owned().borrow().mctx().raw()) { return Ok(None); }
+    if !rt.host.frozen_mctxs.is_frozen(m.sref.get_owned().borrow().mctx()) { return Ok(None); }
     if m.cctx.diag() { return Ok(None); }
     let mut head = term;
     while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
@@ -782,7 +786,7 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
     };
     if rt.elab().m.take_rec_depth_exceeded() {
         leave(rt, old, &[])?;
-        return ex_result(rt, crate::meta::Ex::Error(crate::meta::ErrMsg::runtime(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE.into())));
+        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise());
     }
     leave(rt, old, &[r])?;
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
@@ -1112,7 +1116,7 @@ fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
     if cv.level_params().iter().count() == us.iter().count() {
-        return lean_rt::calls::core_type_inst(rt, cv.to_owned(), us.to_owned(), m.csref.erase(), Erased);
+        return lean_rt::calls::core_type_inst(rt, cv.to_owned(), us.to_owned(), m.csref, Erased);
     }
     lean_rt::calls::throw_incorrect_levels(rt, name.to_owned(), us.to_owned(), m.ctx, m.sref, m.cctx, m.csref, Erased).map(Obj::rethrow)
 }
@@ -1252,7 +1256,7 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
     if (handles::expr_flags(rt, e.erase())? >> 41) & 3 == 0 {
         return Ok(Obj::pair(mctx.to_owned(), e.to_owned()));
     }
-    let h = if rt.host.frozen_mctxs.is_frozen(mctx.raw()) {
+    let h = if rt.host.frozen_mctxs.is_frozen(mctx) {
         terms::instantiate_frozen_mvars(rt, mctx, e)?
     } else {
         state::sync(rt, mctx.raw())?;
@@ -1294,7 +1298,7 @@ fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::Metavar
     if data & (1 << 32) == 0 {
         return Ok(Obj::pair(mctx.to_owned(), l.to_owned()));
     }
-    let h = if rt.host.frozen_mctxs.is_frozen(mctx.raw()) {
+    let h = if rt.host.frozen_mctxs.is_frozen(mctx) {
         terms::instantiate_frozen_level(rt, mctx, l)?
     } else {
         state::sync(rt, mctx.raw())?;
@@ -1931,8 +1935,7 @@ pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::me
         let message = observed_structure(rt, msg)?.ok_or_else(|| lean_rt::interp::Trap(super::messages::error_text(rt, msg).to_owned()))?;
         data.push(message.data(rt)?);
     }
-    let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
-    let mut args = vec![State(lean_rt::prims::array::mk_array(&data))];
+    let mut args = vec![State(Obj::array_of(data.into_iter()).into_raw())];
     meta_action(rt, "Leap.throwAppAmbiguity", &mut args)
 }
 
@@ -1957,7 +1960,7 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
     use crate::meta::SuggestionReplacement;
     let k = match observed_structure(rt, message)? {
         Some(data) => {
-            let data = data.data(rt)?;
+            let data = State(data.data(rt)?.into_raw());
             meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
         }
         None => {
@@ -2013,7 +2016,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
             None => Obj::scalar(0),
         }))], 0),
         MsgData::Captured(msg) => match observed_structure(rt, msg)? {
-            Some(data) => Obj::ctor(16, [data.data(rt)?.into_obj()], 0),
+            Some(data) => Obj::ctor(16, [data.data(rt)?.erase()], 0),
             None => Obj::ctor(0, [Obj::string(super::messages::error_text(rt, msg))], 0),
         },
         MsgData::Syntax(stx) => Obj::ctor(17, [super::syntax::to_lean_owned(&mut rt.host, stx).erase()], 0),
@@ -2044,56 +2047,79 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
     Ok(super::env::State(super::closure_of(f, arity, args).into_raw()))
 }
 
-/// An exception crosses the boundary with the message data and source reference it acquired when raised.
+/// [`ex_result`] as the word an IR function returns.
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     ex_result::<C, Any>(rt, e).map(|r| r.into_raw() as u64)
 }
 
-/// The `IO` error result of the engine's exception `e`.
+/// The result `r` (owned) of an override whose native code swallowed a runtime exception: that exception instead.
+#[cold]
+pub(super) fn raise_pending<C: Core, T>(rt: &mut Rt<H<C>>, r: Obj<IoResult<T>>) -> R<Obj<IoResult<T>>> {
+    drop(r);
+    let pending = crate::meta::take_pending().expect("a swallowed runtime exception");
+    ex_result(rt, pending.raise())
+}
+
+/// The `IO` error result of the engine's exception `e`: an exception crosses the boundary with the message data and
+/// source reference it acquired when raised.
 pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
-    use crate::meta::Ex;
-    let ex: Obj = match e {
-        Ex::Error(msg) if msg.runtime_limit().is_some() => {
-            // Lean's `throwMaxRecDepthAt` and `throwMaxHeartbeat`: the message tagged with the limit, which
-            // `Exception.isRuntime` reads, so that only `tryCatchRuntimeEx` catches the exception.
-            let limit = msg.runtime_limit().expect("a runtime limit");
-            let text = super::messages::error_text(rt, &msg).to_owned();
-            let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
-            let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
-            // `MessageData.ofFormat (.text text)`.
-            let data = lean_rt::calls::instance_note_of_string(rt, Obj::string_of(&text))?;
-            let data = Obj::<lean::MessageData>::tagged(Obj::<lean::Name>::of_str(limit.tag()), data);
-            Obj::ctor(0, [reference.erase(), data.erase()], 0)
-        }
-        Ex::Error(msg) => match observed_structure(rt, &msg)? {
+    Ok(Obj::<IoResult<T>>::error(exception(rt, e)?))
+}
+
+/// Lean's `Exception` for the engine's exception `e`.
+pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj> {
+    use crate::meta::{Caught, RuntimeParts};
+    Ok(match e.into_caught() {
+        Err(runtime) => match runtime.into_parts() {
+            // A limit Lean code raised, as raised.
+            RuntimeParts::Limit(_, msg) if msg.structure().is_some() => {
+                let data = msg.structure().expect("a structure").clone();
+                structured_exception(rt, &msg, data)?
+            }
+            RuntimeParts::Limit(limit, msg) => {
+                // Lean's `throwMaxRecDepthAt` and `throwMaxHeartbeat`: the message tagged with the limit, which
+                // `Exception.isRuntime` reads, so that only `tryCatchRuntimeEx` catches the exception.
+                let tag = limit.tag().expect("a limit's tag");
+                let text = super::messages::error_text(rt, &msg).to_owned();
+                let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
+                let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
+                // `MessageData.ofFormat (.text text)`.
+                let data = lean_rt::calls::instance_note_of_string(rt, Obj::string_of(&text))?;
+                let data = Obj::<lean::MessageData>::tagged(Obj::<lean::Name>::of_str(tag), data);
+                Obj::ctor(0, [reference.erase(), data.erase()], 0)
+            }
+            RuntimeParts::Interrupt(ex) => ex.value,
+        },
+        Ok(Caught::Error(msg)) => match observed_structure(rt, &msg)? {
             None => {
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
-                let Some(reference) = msg.reference().cloned() else { return meta_result(rt, &text) };
+                let Some(reference) = msg.reference().cloned() else { return error_exception(rt, &text) };
                 let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
             }
-            Some(data) => {
-                let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
-                data.bind(rt, &reference)?;
-                let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
-                // `Exception.error ref msg`.
-                Obj::ctor(0, [reference.erase(), data.data(rt)?.into_obj()], 0)
-            }
+            Some(data) => structured_exception(rt, &msg, data)?,
         },
-        Ex::AutoBound(n) => {
+        Ok(Caught::AutoBound(n)) => {
             let n = super::syntax::lean_name_owned(&mut rt.host, n);
             lean_rt::calls::mk_auto_bound_exception(rt, n)?
         }
-        Ex::Stuck => lean_rt::calls::mk_stuck_exception(rt, Obj::scalar(0))?,
-        Ex::Postpone => lean_rt::calls::mk_postpone_exception(rt, Obj::scalar(0))?,
-        Ex::AbortTerm => lean_rt::calls::mk_abort_term_exception(rt, Obj::scalar(0))?,
-        Ex::Abort => lean_rt::calls::mk_abort_command_exception(rt, Obj::scalar(0))?,
-        Ex::AbortTactic => lean_rt::calls::mk_abort_tactic_exception(rt, Obj::scalar(0))?,
-        Ex::Internal(ex) => ex.value.into_obj(),
-        Ex::UnsupportedSyntax => lean_rt::calls::mk_unsupported_syntax_exception(rt, Obj::scalar(0))?,
-    };
-    Ok(Obj::<IoResult<T>>::error(ex))
+        Ok(Caught::Stuck) => lean_rt::calls::mk_stuck_exception(rt, Obj::scalar(0))?,
+        Ok(Caught::Postpone) => lean_rt::calls::mk_postpone_exception(rt, Obj::scalar(0))?,
+        Ok(Caught::AbortTerm) => lean_rt::calls::mk_abort_term_exception(rt, Obj::scalar(0))?,
+        Ok(Caught::Abort) => lean_rt::calls::mk_abort_command_exception(rt, Obj::scalar(0))?,
+        Ok(Caught::AbortTactic) => lean_rt::calls::mk_abort_tactic_exception(rt, Obj::scalar(0))?,
+        Ok(Caught::Internal(ex)) => ex.value,
+        Ok(Caught::UnsupportedSyntax) => lean_rt::calls::mk_unsupported_syntax_exception(rt, Obj::scalar(0))?,
+    })
+}
+
+/// `Exception.error ref data` of the error `msg` whose message is `data`.
+fn structured_exception<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg, data: super::StructuredMessage) -> R<Obj> {
+    let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
+    data.bind(rt, &reference)?;
+    let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
+    Ok(Obj::ctor(0, [reference.erase(), data.data(rt)?.erase()], 0))
 }
 
 
@@ -2219,11 +2245,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
                     el.command_exporting = outer;
                     el.set_exporting(exporting);
                     if let Err(ex) = r? {
-                        if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
+                        if ex.is_error() && let Some(report) = el.m.take_kernel_report() {
                             return Ok(Some(report));
                         }
                         match entry {
-                            CommandEntry::Command => el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?,
+                            CommandEntry::Command => el.with_ref(&stx.to_syntax(), |el| el.log_command_exception(ex))?,
                             CommandEntry::Declaration => return Err(ex),
                         }
                     }
@@ -2601,7 +2627,7 @@ fn log_unassigned_using_error_infos_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<
         let pending = pending.iter().map(|n| super::registry::mvar_of(rt, n, false)).collect::<R<Vec<_>>>()?;
         let extra = match extra.get() {
             None => None,
-            Some(m) => Some(super::registry::lean_message(rt, m.erase())?),
+            Some(m) => Some(super::registry::lean_message(rt, m)?),
         };
         Ok(rt.elab().log_unassigned_using_error_infos(&pending, extra))
     })?;
@@ -3582,7 +3608,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `withSynthesizeImp._redArg (k) (postpone)` in `TermElabM`.
     fn with_synthesize_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImpRedArg => (k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
@@ -3596,7 +3622,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `withSynthesizeLightImp._redArg (k)` in `TermElabM`.
     fn with_synthesize_light_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImpRedArg => (k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
@@ -3612,7 +3638,7 @@ lean_rt::prim! {
     /// `Term.saveState._redArg (tsref) (sref) (csref)`.
     fn save_state_red[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveStateRedArg => (tsref, sref, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
         let r = rt.fallback_fn((tsref, sref, csref, w))?;
-        term_save_state_of(rt, io_ref::<lean::TermState>(tsref), r)
+        term_save_state_of(rt, tsref, r)
     }
 }
 
@@ -3626,73 +3652,73 @@ lean_rt::prim! {
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>, lean_rt::interp::Own::Borrow);
-    rt.over_sig::<lean_rt::overrides::LeapTermStateRoot>(term_state_root::<C>);
-    rt.over_sig::<lean_rt::overrides::MatchGetMatcherInfo>(matcher_info::<C>);
-    if super::file_build() { rt.over_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>(projection_info::<C>); }
-    rt.over_sig::<lean_rt::overrides::CoreCheckSystem>(check_system_prim::<C>);
-    rt.over_sig::<lean_rt::overrides::FVarIdGetType>(fvar_get_type::<C>);
-    rt.over_sig::<lean_rt::overrides::FVarIdGetTypeRedArg>(fvar_get_type_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeImp>(with_synthesize::<C>);
-    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeImpRedArg>(with_synthesize_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeLightImp>(with_synthesize_light::<C>);
-    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeLightImpRedArg>(with_synthesize_light_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSaveState>(save_state::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSaveStateRedArg>(save_state_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSavedStateRestore>(saved_state_restore::<C>);
+    rt.over_sig(term_state_root::<C>());
+    rt.over_sig(matcher_info::<C>());
+    if super::file_build() { rt.over_sig(projection_info::<C>()); }
+    rt.over_sig(check_system_prim::<C>());
+    rt.over_sig(fvar_get_type::<C>());
+    rt.over_sig(fvar_get_type_red::<C>());
+    rt.over_sig(with_synthesize::<C>());
+    rt.over_sig(with_synthesize_red::<C>());
+    rt.over_sig(with_synthesize_light::<C>());
+    rt.over_sig(with_synthesize_light_red::<C>());
+    rt.over_sig(save_state::<C>());
+    rt.over_sig(save_state_red::<C>());
+    rt.over_sig(saved_state_restore::<C>());
     terms::register(rt);
+    rt.over_sig(super::messages::commit_prim::<C>());
+    rt.over_sig(super::messages::commit_snapshot_tasks_prim::<C>());
     let ps: &[(&str, Typed<H<C>>)] = &[
         ("Leap.currentMessages", super::messages::current_prim::<C>()),
-        ("Leap.commitMessages", super::messages::commit_prim::<C>()),
         ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
-        ("Leap.commitSnapshotTasks", super::messages::commit_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
     ];
-    rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaCanUnfoldDefault>(can_unfold_default::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaSynthInstance>(synth_instance::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaSynthInstanceCore>(synth_instance_core::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaInferConstType>(infer_const_type::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConst>(get_unfoldable_const::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConstNoEx>(get_unfoldable_const_no_ex::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfCoreGo>(whnf_core_go::<C>);
-    rt.over_sig::<lean_rt::overrides::MatchIsMatchEqnTheorem>(is_match_eqn_theorem::<C>);
-    rt.over_sig::<lean_rt::overrides::GetReducibilityStatusCore>(reducibility_status::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapInitHeartbeats>(init_heartbeats::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapSuppressElabErrors>(suppress_elab_errors::<C>);
-    rt.over_sig::<lean_rt::overrides::MkAppN>(mk_app_n::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkAppM>(mk_app_m::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkAppMTerm>(mk_app_m_term::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterMVarErrorInfo>(register_mvar_error_info::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterMVarErrorInfoRedArg>(register_mvar_error_info_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterMVarArgName>(register_mvar_arg_name::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterMVarArgNameRedArg>(register_mvar_arg_name_red::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterLevelMVarErrorInfo>(register_level_mvar_error_info::<C>);
-    rt.over_sig::<lean_rt::overrides::TermRegisterLevelMVarErrorInfoRedArg>(register_level_mvar_error_info_red::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfD>(whnf_d::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfR>(whnf_r::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfI>(whnf_i::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaWhnfEasyCases>(whnf_easy_cases::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkLambdaFVars>(mk_lambda_fvars::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkForallFVars>(mk_forall_fvars::<C>);
-    rt.over_sig::<lean_rt::overrides::MetaMkAuxTheorem>(mk_aux_theorem::<C>);
-    rt.over_sig::<lean_rt::overrides::TacticEvalTactic>(eval_tactic::<C>);
-    rt.over_sig::<lean_rt::overrides::TermElabTerm>(elab_term::<C>);
-    rt.over_sig::<lean_rt::overrides::TermElabDo>(elab_do::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapRunFixedTerm>(run_fixed_term::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapRunNativeDoAction>(run_native_do_action::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSynthesizeSyntheticMVars>(synthesize::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSynthesizeSyntheticMVarsNoPostponing>(synthesize_no_postponing::<C>);
-    rt.over_sig::<lean_rt::overrides::TermSynthesizeUsingDefault>(synthesize_using_default::<C>);
-    rt.over_sig::<lean_rt::overrides::TermLogUnassignedUsingErrorInfos>(log_unassigned_using_error_infos::<C>);
-    rt.over_sig::<lean_rt::overrides::TermLogUnassignedLevelMVarsUsingErrorInfos>(log_unassigned_levels::<C>);
-    rt.over_sig::<lean_rt::overrides::MatchGetEquationsForImpl>(get_match_equations::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapKeptFrameOptions>(frame_options::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapKeptKeyedConfig>(keyed_config::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapAuxDeclNGen>(aux_decl_ngen::<C>);
-    rt.over_sig::<lean_rt::overrides::LeapSetAuxDeclNGen>(set_aux_decl_ngen::<C>);
-    rt.over_sig::<lean_rt::overrides::ComputedFieldsSetComputedFields>(set_computed_fields::<C>);
-    rt.over_sig::<lean_rt::overrides::CommandElabCommand>(elab_command::<C>);
-    rt.over_sig::<lean_rt::overrides::CommandElabDeclaration>(elab_declaration::<C>);
+    rt.over_sig(whnf_core::<C>());
+    rt.over_sig(can_unfold_default::<C>());
+    rt.over_sig(synth_instance::<C>());
+    rt.over_sig(synth_instance_core::<C>());
+    rt.over_sig(infer_const_type::<C>());
+    rt.over_sig(get_unfoldable_const::<C>());
+    rt.over_sig(get_unfoldable_const_no_ex::<C>());
+    rt.over_sig(whnf_core_go::<C>());
+    rt.over_sig(is_match_eqn_theorem::<C>());
+    rt.over_sig(reducibility_status::<C>());
+    rt.over_sig(init_heartbeats::<C>());
+    rt.over_sig(suppress_elab_errors::<C>());
+    rt.over_sig(mk_app_n::<C>());
+    rt.over_sig(mk_app_m::<C>());
+    rt.over_sig(mk_app_m_term::<C>());
+    rt.over_sig(register_mvar_error_info::<C>());
+    rt.over_sig(register_mvar_error_info_red::<C>());
+    rt.over_sig(register_mvar_arg_name::<C>());
+    rt.over_sig(register_mvar_arg_name_red::<C>());
+    rt.over_sig(register_level_mvar_error_info::<C>());
+    rt.over_sig(register_level_mvar_error_info_red::<C>());
+    rt.over_sig(whnf_d::<C>());
+    rt.over_sig(whnf_r::<C>());
+    rt.over_sig(whnf_i::<C>());
+    rt.over_sig(whnf_easy_cases::<C>());
+    rt.over_sig(mk_lambda_fvars::<C>());
+    rt.over_sig(mk_forall_fvars::<C>());
+    rt.over_sig(mk_aux_theorem::<C>());
+    rt.over_sig(eval_tactic::<C>());
+    rt.over_sig(elab_term::<C>());
+    rt.over_sig(elab_do::<C>());
+    rt.over_sig(run_fixed_term::<C>());
+    rt.over_sig(run_native_do_action::<C>());
+    rt.over_sig(synthesize::<C>());
+    rt.over_sig(synthesize_no_postponing::<C>());
+    rt.over_sig(synthesize_using_default::<C>());
+    rt.over_sig(log_unassigned_using_error_infos::<C>());
+    rt.over_sig(log_unassigned_levels::<C>());
+    rt.over_sig(get_match_equations::<C>());
+    rt.over_sig(frame_options::<C>());
+    rt.over_sig(keyed_config::<C>());
+    rt.over_sig(aux_decl_ngen::<C>());
+    rt.over_sig(set_aux_decl_ngen::<C>());
+    rt.over_sig(set_computed_fields::<C>());
+    rt.over_sig(elab_command::<C>());
+    rt.over_sig(elab_declaration::<C>());
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
@@ -3721,7 +3747,8 @@ mod expression_tests {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             lean_rt::prim! {
-                fn predicate[const EXTENDED: bool](rt: H<Native>, e: Ref<lean::Expr>) -> Obj {
+                fn predicate[const EXTENDED: bool](rt: H<Native>, e: Ref) -> Obj {
+                    let e = e.downcast::<lean::Expr>().map_err(lean_rt::interp::Trap)?;
                     let found = matches!(e.view(rt)?, ExprView::Fvar(_));
                     Ok(Obj::scalar(if EXTENDED { usize::from(!found) } else { usize::from(found) }))
                 }

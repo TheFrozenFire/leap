@@ -3,6 +3,7 @@
 //! Lean's list in a command's frame, and Lean's list replaces the native stack when a command Lean code runs starts and
 //! when a Lean command returns. The fields Lean's scopes do not hold (active namespaces, local instances and attribute
 //! entries, local macros) stay the native scope's of the same depth, or are the enclosing scope's for a new one.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{syntax, MetaHost};
 use crate::core::Core;

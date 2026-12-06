@@ -21,6 +21,8 @@ R=$HOME/code/leap-scratch/remote
 repo=$HOME/code/leap
 Q=$R/gate-queue
 SECOND_SLOT_WAIT=1800
+# Until $R/ci-wait-long-until (Unix seconds, written by the infra agent for a day's spend), the second slot waits an hour.
+[ "$(date +%s)" -ge "$(cat "$R/ci-wait-long-until" 2>/dev/null || echo 0)" ] || SECOND_SLOT_WAIT=3600
 mkdir -p "$Q" "$out"
 ticket=$Q/$(date +%s%N).$$
 printf '%s %s %s\n' "$sha" "$out" "$(date +%s)" > "$ticket"

@@ -342,7 +342,7 @@ impl<C: Core> Elab<C> {
                         self.wf_recursion(&preds, ms.into_iter().map(Some).collect(), target, &mut Default::default())?
                     }
                 };
-                let d = d.ok_or_else(|| crate::meta::Ex::Error("no target".into()))?;
+                let d = d.ok_or_else(|| crate::meta::Ex::error("no target"))?;
                 self.dev_report(target, aux0, &d);
                 Ok(d)
             }
@@ -350,7 +350,7 @@ impl<C: Core> Elab<C> {
             // the development corpus leaves out, so it takes the `partial` path even when it does not call itself.
             None if p.modifiers.partial => {
                 let aux0 = self.aux_decls.len();
-                let d = self.add_partial(std::slice::from_ref(&p), target)?.ok_or_else(|| crate::meta::Ex::Error("no target".into()))?;
+                let d = self.add_partial(std::slice::from_ref(&p), target)?.ok_or_else(|| crate::meta::Ex::error("no target"))?;
                 self.dev_report(target, aux0, &d);
                 Ok(d)
             }
@@ -426,7 +426,7 @@ impl<C: Core> Elab<C> {
         let mut group = structural_group(target, &mut |c| sus.get(&c).copied(), self.m.st_ref());
         if group.len() > 1 {
             let fs: Vec<Name> = group.iter().map(|&g| self.m.st().names.str_scoped(g, "_f")).collect();
-            let fv = self.m.const_value(&f).ok_or_else(|| crate::meta::Ex::Error("target without value".into()))?;
+            let fv = self.m.const_value(&f).ok_or_else(|| crate::meta::Ex::error("target without value"))?;
             let order = self.used_among(fv, &fs);
             let mut keyed: Vec<(usize, Name)> = group.iter().zip(&fs).map(|(&g, gf)| (order.iter().position(|o| o == gf).unwrap_or(usize::MAX), g)).collect();
             keyed.sort_by_key(|&(k, _)| k);
@@ -1136,7 +1136,7 @@ pub fn matcher_transform_check<C: Core>(e: &mut Elab<C>) {
             let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
             let f = e.m.st().cnst(m, &us);
             let app = e.m.st().apps(f, &xs);
-            let Some(mut ma) = e.match_matcher_app(app, false) else { return Err(crate::meta::Ex::Error("not a matcher application".into())) };
+            let Some(mut ma) = e.match_matcher_app(app, false) else { return Err(crate::meta::Ex::error("not a matcher application")) };
             // A motive and alternatives as `mkMatcher` makes them: lambdas.
             ma.motive = e.eta_expand(ma.motive)?;
             for k in 0..ma.alts.len() {

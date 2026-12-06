@@ -25,7 +25,8 @@
 #               completes, every module from source, the abort the reason given
 #   mathlib     the closure of Mathlib.Logic.Equiv.Array and Mathlib.Computability.TuringMachine.ToPartrec (whose
 #               `compile_inductive%` definitions name its inductive types in their `all`) in the shared Mathlib
-#               checkout's own build (`lake exe cache get`): every module converted or refused with a reason, at least 870
+#               checkout's own build (`lake exe cache get`): over a toolchain set of this revision's Lean core every module
+#               converted, over one of an earlier core every module converted or refused with a reason, at least 870
 set -uo pipefail
 out=$(realpath -m "$1")
 repo=$(pwd)
@@ -255,13 +256,18 @@ cp -al "$S/ml-check" "$w/mathlib" 2>/dev/null || { rm -rf "$w/mathlib"; cp -r "$
 rm -rf "$w/mathlib/.lake/leap"
 build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array Mathlib.Computability.TuringMachine.ToPartrec; code=$?
 n=$(converted "$w/mathlib"); all=$(rows "$w/mathlib")
-# Every module converted or refused with a reason. Three call toolchain instances leap's build names apart
-# (`instImpl._@…`, its recorded renames), and the modules over them that leap then built cannot take theirs: at least
-# 870 convert.
+# Over a toolchain set of this revision's Lean core (its core key, leapmeta-key.py core) leap's build names every
+# declaration as stock's and every module converts. A set of an earlier core may name toolchain declarations apart
+# (its recorded renames): the modules that call them, and those over the modules leap then built, are refused with
+# that reason, and at least 870 convert.
 grep -h "its stock .olean is not used" "$w/mathlib"/.lake/leap/*.log > "$out/mathlib-refused.txt" 2>/dev/null
 nrefused=$(grep -h "its stock .olean is not used" "$w/mathlib"/.lake/leap/*.log 2>/dev/null | cut -d: -f1 | sort -u | wc -l)
 renamed=$(grep -h "names apart" "$w/mathlib"/.lake/leap/*.log 2>/dev/null | wc -l)
-[ $code = 0 ] && [ "$n" -ge 870 ] && [ $(( n + nrefused )) = "$all" ] && [ "$renamed" -gt 0 ]
+if [ "$(cat "$set/core-key" 2>/dev/null)" = "$(python3 -B bench/remote/leapmeta-key.py core HEAD)" ]; then
+  [ $code = 0 ] && [ "$n" = "$all" ]
+else
+  [ $code = 0 ] && [ "$n" -ge 870 ] && [ $(( n + nrefused )) = "$all" ]
+fi
 row mathlib $(( $? == 0 )) "exit $code, $n of $all converted, $nrefused refused with a reason ($renamed for names leap's toolchain renames)"
 rm -rf "$w/mathlib" "$w/home-mathlib"
 

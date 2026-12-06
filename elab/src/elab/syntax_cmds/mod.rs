@@ -56,9 +56,9 @@ impl From<String> for Error {
 /// An elaborator error: its text, at its reference.
 impl From<crate::meta::Ex> for Error {
     fn from(e: crate::meta::Ex) -> Error {
-        match e {
-            crate::meta::Ex::Error(m) => Error { at: m.reference().cloned(), message: m },
-            e => Error { message: format!("{e:?}").into(), at: None },
+        match e.report_message() {
+            Ok(m) => Error { at: m.reference().cloned(), message: m },
+            Err(e) => Error { message: format!("{e:?}").into(), at: None },
         }
     }
 }
@@ -105,6 +105,8 @@ pub trait Host {
     fn log_error(&mut self, reference: &crate::syntax::Syntax, message: String) -> R<()>;
     /// A fresh hygienic name for a variable an expansion binds.
     fn fresh_name(&mut self, base: &str) -> Name;
+    /// The macro scopes `n` steps of Lean's elaboration of the command take that the native one does not run as such.
+    fn take_macro_scopes(&mut self, n: usize);
     /// The variables a quotation's expansion binds, `info`, `scp` and `quotCtx`: hygienic names in the macro scope
     /// the expansion runs in, fresh for each expansion.
     fn quot_vars(&mut self) -> [Name; 3];

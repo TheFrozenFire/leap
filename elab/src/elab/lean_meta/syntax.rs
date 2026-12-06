@@ -19,13 +19,13 @@ const NO_INFO: usize = 2;
 
 lean_rt::prim! {
     /// `FileMap.ofString (s)`.
-    fn file_map[C: Core](rt: MetaHost<C>, s: Obj<Str>) -> Obj<lean::FileMap> {
+    fn file_map[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FileMapOfString => (s) -> Obj<lean::FileMap> {
         Ok(file_map_of(s))
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over_typed("Lean.FileMap.ofString", file_map::<C>());
+    rt.over_sig(file_map::<C>());
 }
 
 /// The `FileMap` of `source`. Lean strings contain UTF-8: every newline byte is a complete character, and its

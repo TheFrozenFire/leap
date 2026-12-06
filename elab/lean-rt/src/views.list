@@ -88,6 +88,7 @@ Lean.Meta.Simp.Config as MetaSimpConfig
 Lean.Meta.Simp.Context as MetaSimpContext
 Lean.Meta.Simp.Methods as MetaSimpMethods
 Lean.Meta.Simp.Result as MetaSimpResult
+Lean.Meta.Simp.Step as MetaSimpStep
 Lean.Meta.Simp.State as MetaSimpState
 Lean.Meta.Simp.Stats as MetaSimpStats
 Lean.Meta.InstanceEntry
@@ -175,3 +176,10 @@ Lean.ScopedEnvExtension.StateStack as ScopedStateStack
 Lean.ScopedEnvExtension.State as ScopedState
 Lean.Option as LeanOption
 Leap.LakeSetup
+Lean.TraceElem
+Lean.Elab.Command.Structure.StructFieldDefault as StructFieldDefault
+Leap.TraceField
+Leap.StructureTracePart
+Leap.NativeTraceNode
+Leap.InstanceViewChange
+Lean.Data.Trie as DataTrie

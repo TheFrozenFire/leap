@@ -187,35 +187,39 @@ fn nat_in<'a>(opts: Ref<'a, lean::Options>, opt: Ref<'a, lean::LeanOption<lean_r
 
 lean_rt::prim! {
     /// `getOptionDecl (name) : IO OptionDecl`.
-    fn declaration[C: Core](rt: MetaHost<C>, name: Obj<lean::Name>, _w: Erased) -> Obj {
-        declaration_in(rt, name.borrow()).map(Obj::erase)
+    fn declaration[C: Core](rt: MetaHost<C>) for lean_rt::overrides::GetOptionDecl => (name, _w) -> Obj<IoResult<Any>> {
+        declaration_in(rt, name.borrow())
     }
 }
 
 lean_rt::prim! {
     /// `Option.get (opts : @&) (opt : @&)` of a `Bool` option.
-    fn bool_option[C: Core](rt: MetaHost<C>, opts: Ref<lean::Options>, opt: Ref<lean::LeanOption<lean_rt::view::Bool>>) -> u8 {
+    fn bool_option[C: Core](rt: MetaHost<C>, opts: Ref, opt: Ref) -> u8 {
+        let opts = opts.downcast::<lean::Options>().map_err(lean_rt::interp::Trap)?;
+        let opt = opt.downcast::<lean::LeanOption<lean_rt::view::Bool>>().map_err(lean_rt::interp::Trap)?;
         Ok(bool_in(opts, opt.name(), opt.def_value().get()) as u8)
     }
 }
 
 lean_rt::prim! {
     /// `Option.get (opts : @&) (opt : @&)` of a `Nat` option.
-    fn nat_option[C: Core](rt: MetaHost<C>, opts: Ref<lean::Options>, opt: Ref<lean::LeanOption<lean_rt::view::Nat>>) -> Obj<lean_rt::view::Nat> {
+    fn nat_option[C: Core](rt: MetaHost<C>, opts: Ref, opt: Ref) -> Obj<lean_rt::view::Nat> {
+        let opts = opts.downcast::<lean::Options>().map_err(lean_rt::interp::Trap)?;
+        let opt = opt.downcast::<lean::LeanOption<lean_rt::view::Nat>>().map_err(lean_rt::interp::Trap)?;
         Ok(nat_in(opts, opt).to_owned())
     }
 }
 
 lean_rt::prim! {
     /// `Options.getBool (opts : @&) (k : @&) (defVal)`.
-    fn get_bool[C: Core](rt: MetaHost<C>, opts: Ref<lean::Options>, name: Ref<lean::Name>, default: u8) -> u8 {
-        Ok(bool_in(opts, name, default != 0) as u8)
+    fn get_bool[C: Core](rt: MetaHost<C>) for lean_rt::overrides::OptionsGetBool => (opts, name, default) -> bool {
+        Ok(bool_in(opts, name, default))
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over_typed("Lean.getOptionDecl", declaration::<C>());
-    rt.over_typed("Lean.Options.getBool", get_bool::<C>());
+    rt.over_sig(declaration::<C>());
+    rt.over_sig(get_bool::<C>());
     // This core specialization fixes `KVMap.Value Bool` to Lean's built-in dictionary.
     rt.over_typed("Lean.Option.get._at_.Lean.Meta.Simp.userPreSimprocs.spec_0", bool_option::<C>());
     rt.over_typed("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option::<C>());
@@ -582,13 +586,14 @@ mod tests {
                 assert_eq!(elab.m.recursion_depth().limit, Some(8));
                 assert_ne!(elab.m.opts().max_rec_depth, 8);
                 elab.m.inc_rec_depth()?;
-                assert!(elab.m.inc_rec_depth().is_err());
+                // The limit, a runtime exception, caught as `tryCatchRuntimeEx` would.
+                assert!(elab.m.inc_rec_depth().unwrap_err().catch_runtime().is_ok());
                 elab.m.dec_rec_depth();
                 Ok(())
             }).unwrap().unwrap();
             let exhausted = boundary::core_at_depth(ctx.borrow(), 8);
             let result = with_core(rt, exhausted.borrow(), core_ref, |elab| elab.m.inc_rec_depth()).unwrap();
-            assert!(result.is_err());
+            assert!(result.unwrap_err().catch_runtime().is_ok());
             assert_eq!(elab.m.recursion_depth().current, 0);
             assert_eq!(elab.m.recursion_depth().limit, None);
             rt.host.set_test_elab(std::ptr::null_mut());

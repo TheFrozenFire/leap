@@ -552,6 +552,8 @@ enum MappedBacking {
 /// A mapped artifact's `Section::Constants`, held for on-demand constant, `wf`, `structural`, and proof decoding.
 pub struct MappedModule {
     backing: MappedBacking,
+    /// The hash naming the artifact the section is part of.
+    artifact: crate::artifact::Hash,
     /// Per-module decode memo in this process (lane), allocated on first constant decode.
     memo: std::cell::RefCell<Option<Box<crate::build::const_section::DecodeMemo>>>,
 }
@@ -559,15 +561,16 @@ pub struct MappedModule {
 impl MappedModule {
     /// Map `Section::Constants` (`offset..offset+len`) from `file` with `MADV_RANDOM` so sparse lookups do not
     /// trigger sequential readahead of unused constants or theorem proofs.
-    pub fn open(file: &std::fs::File, offset: usize, len: usize) -> std::io::Result<Self> {
-        Ok(Self { backing: MappedBacking::Eager(map_const_slice(file, offset, len)?), memo: std::cell::RefCell::new(None) })
+    pub fn open(file: &std::fs::File, offset: usize, len: usize, artifact: crate::artifact::Hash) -> std::io::Result<Self> {
+        Ok(Self { backing: MappedBacking::Eager(map_const_slice(file, offset, len)?), artifact, memo: std::cell::RefCell::new(None) })
     }
 
     /// Defer opening and mapping `Section::Constants` at `path[offset..offset+len]` until the first constant, proof,
     /// `wf`, or `structural` lookup in this module (holds zero file descriptors and zero mappings when unused).
-    pub fn deferred(path: std::path::PathBuf, offset: usize, len: usize) -> Self {
+    pub fn deferred(path: std::path::PathBuf, offset: usize, len: usize, artifact: crate::artifact::Hash) -> Self {
         Self {
             backing: MappedBacking::Deferred { path, offset, len, slice: OnceLock::new() },
+            artifact,
             memo: std::cell::RefCell::new(None),
         }
     }
@@ -590,6 +593,21 @@ impl MappedModule {
 
     fn kind_tag(&self, const_idx: u32) -> u8 {
         self.section().kind_tag(const_idx as usize)
+    }
+
+    /// The hash naming the artifact the section is part of.
+    pub fn artifact(&self) -> &crate::artifact::Hash {
+        &self.artifact
+    }
+
+    /// Constant `const_idx` with its definition's or opaque's value left to its node, and unless `typed` its type too
+    /// ([`crate::build::const_section::ConstSection::decode_const_shell`]): nothing of it is kept here.
+    fn decode_const_shell(&self, mod_idx: u32, const_idx: u32, typed: bool, st: &Store) -> (Const, Option<u32>) {
+        let sec = self.section();
+        let mut guard = self.memo.borrow_mut();
+        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
+        let mut sink = crate::build::const_section::SharedStoreSink { st };
+        sec.decode_const_shell(const_idx as usize, Some(mod_idx), typed, &mut sink, memo)
     }
 
     fn decode_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {
@@ -1434,6 +1452,23 @@ impl Env {
             (mod_idx != u32::MAX).then_some((mod_idx, const_idx))
         }
     }
+    /// The mapped module `m`'s constants section.
+    pub(crate) fn mapped_module(&self, m: u32) -> &MappedModule {
+        &self.mapped[m as usize]
+    }
+    /// The number of mapped modules.
+    pub(crate) fn mapped_len(&self) -> usize {
+        self.mapped.len()
+    }
+    /// The constant at mapped `(module, row)` without its type or value, with its value's node, decoded for one read and
+    /// kept nowhere ([`crate::build::const_section::ConstSection::decode_const_shell`]).
+    pub(crate) fn decode_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
+        self.mapped[m as usize].decode_const_shell(m, row, false, st)
+    }
+    /// [`Env::decode_shell`] with the type decoded (into `st`'s persistent segment): only the value left to its node.
+    pub(crate) fn decode_typed_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
+        self.mapped[m as usize].decode_const_shell(m, row, true, st)
+    }
     /// Constant `i`'s kind ([`Kind::tag`]): its decoded form's, else its artifact record's, which it does not decode.
     pub(crate) fn kind_tag(&self, st: &Store, i: usize) -> u8 {
         match self.unmaterialized_source(i) {
@@ -2041,7 +2076,7 @@ fn read_lazy_deps(
         r.1 += 8;
         let len = u64::from_le_bytes(r.0[r.1..r.1 + 8].try_into().unwrap()) as usize;
         r.1 += 8;
-        mapped.push(Rc::new(MappedModule::deferred(crate::artifact::path(store_dir, &hash), offset, len)));
+        mapped.push(Rc::new(MappedModule::deferred(crate::artifact::path(store_dir, &hash), offset, len, hash)));
     }
     let n_consts = r.u32() as usize;
     let mut consts = Vec::with_capacity(n_consts);

@@ -969,8 +969,8 @@ pub struct Exts {
     /// and fields made so far, and the object of each image and level.
     module_data_views: Vec<ModuleDataView>,
     module_data_objects: FxHashMap<(usize, bool), Ref<'static>>,
-    /// Lazy imported `TheoremVal` external objects (`K_THM_VAL`), whose field 1 (`value`) decodes on first projection.
-    thm_val_views: Vec<ThmValView>,
+    /// Lazy value roots made and read ([`super::lazy_value`]).
+    pub(super) lazy_values: super::lazy_value::LazyValues,
     /// The simp theorem tries' lazy root subtrees (`K_LAZY_TRIE`).
     pub(in crate::elab::lean_meta) lazy_tries: super::simp::trie::lazy::LazyTries,
     /// The extensions in `base` that are not persistent (their state is their initial state).
@@ -1433,6 +1433,7 @@ impl BranchExtensionStates {
         }
         let local_decls = rt.local_decls();
         let refused = local_decls.refused().iter().map(|&(id, _)| id).collect();
+        let roots: Vec<_> = roots.iter().map(|&o| super::boundary::lent(o)).collect();
         let graph = super::proof_graph::BranchLeanGraph::capture(rt, &roots, &refused)?;
         Ok(Self { local_decls, graph, base, current: current_states, checked: checked_states,
             checked_is_current, checked_constants,
@@ -1959,7 +1960,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
                 let t = rt.elab().m.st_ref().names.display(n);
                 let entry = if !has_data && source == EntrySource::Declarations { module_ir_entries(rt, &t, name) } else { build.get(&t).copied() };
                 if let Some(field) = entry && !field.same(empty.get()) && !field.is_scalar() {
-                    immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field);
+                    immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field.addr());
                 }
                 entry.map(LastingField::Lasting)
             }
@@ -2076,33 +2077,31 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> State {
         return o.clone();
     }
     h.elab_held();
-    let c = h.elab_ref().m.materialize(Resolved::Indexed { i, axiom }).clone();
-    let o = State::from(encode_constant_info(h, &c));
+    let o = match h.elab_ref().m.env().unmaterialized_source(i) {
+        // Not decoded yet: the record with its type; a definition's or opaque's value a lazy root
+        // ([`super::lazy_value`]), an axiom form without its value.
+        Some(source) => {
+            let (c, node) = { let e = &h.elab_ref().m; e.env().decode_typed_shell(e.st_ref(), source) };
+            let c = if axiom { c.exported_axiom() } else { c };
+            let ty = expr(h, c.ty).erase();
+            let value = match node {
+                _ if axiom => None,
+                Some(node) => {
+                    let kind = if matches!(c.kind, Kind::Opaque { .. }) { super::lazy_value::OPAQUE } else { super::lazy_value::DEFINITION };
+                    Some(super::lazy_value::make(h, (source.0, node), kind))
+                }
+                None => c.value_if_ready().map(|v| expr(h, v).erase()),
+            };
+            encode_constant_terms(h, &c, ty, value)
+        }
+        None => {
+            let c = h.elab_ref().m.materialize(Resolved::Indexed { i, axiom }).clone();
+            encode_constant_info(h, &c)
+        }
+    };
+    let o = State::from(o);
     h.exts.imported_consts.insert((i, axiom), o.clone());
     o
-}
-
-/// External objects standing for a lazy imported `TheoremVal` whose proof (`field 1`) decodes on first projection.
-pub const K_THM_VAL: usize = 18;
-
-struct ThmValView {
-    fields: [Option<Ref<'static>>; 3],
-    source: (u32, u32),
-}
-
-pub(super) fn thm_val_field<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, i: usize) -> R<Ref<'static>> {
-    let Some((_, k)) = o.external_word() else { return trap("a lazy TheoremVal that is not an external object") };
-    let field = *rt.host.exts.thm_val_views[k].fields.get(i).ok_or_else(|| Trap(format!("TheoremVal field {i}")))?;
-    if let Some(field) = field { return Ok(field); }
-    let (mod_idx, node_idx) = rt.host.exts.thm_val_views[k].source;
-    let proof = {
-        let m = &rt.elab().m;
-        m.env().decode_lazy_expr(m.st_ref(), mod_idx, node_idx)
-    };
-    let field = expr(&mut rt.host, proof).persist();
-    rt.host.exts.thm_val_views[k].fields[1] = Some(field);
-    o.record_external_field(1, field);
-    Ok(field)
 }
 
 /// The version of a constant a cached `ConstantInfo` encodes: its kind, type and value.
@@ -2153,15 +2152,11 @@ fn encode_constant_terms<C: Core>(h: &mut H<C>, c: &Const, ty: Obj, value: Optio
         }
         Kind::Thm { value: thm_val, .. } => match value {
             Some(v) => (2, Obj::ctor(0, [cv, v, all1(h)], 0)),
+            // A lazy proof: a lazy value root in the real `TheoremVal`.
             None => {
                 let source = thm_val.source().expect("lazy theorem proof source");
-                let (cv, all) = (cv.persist(), all1(h).persist());
-                let k = h.exts.thm_val_views.len();
-                h.exts.thm_val_views.push(ThmValView { fields: [Some(cv), None, Some(all)], source });
-                let o = Obj::external_fields(K_THM_VAL, k, 0).persist();
-                o.record_external_field(0, cv);
-                o.record_external_field(2, all);
-                (2, o.to_owned())
+                let root = super::lazy_value::make(h, source, super::lazy_value::THEOREM);
+                (2, Obj::ctor(0, [cv, root, all1(h)], 0))
             }
         },
         Kind::Opaque { .. } => {
@@ -5693,6 +5688,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
 /// module's imports. Another one's constants are not in the module's environment: a binding of it would stand for the
 /// module's own constant of the same name, which then has no epoch of its own.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)], loads: impl Fn(Name) -> bool) {
+    // Conversions start empty in each module: Lean terms an earlier module of the process converted would otherwise
+    // reach the module's commands without the store work their first conversion counts (ideas/heartbeats.md, rule 6).
+    rt.host.hs.release_conversions();
     rt.host.exts.epochs.begin_module();
     // The overlays retain the previous module's environment and its callers'.
     rt.host.overlays = Default::default();
@@ -8213,20 +8211,14 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
     for x in decls {
         // A `mutualDefnDecl` lists `DefinitionVal`s, the others hold their value in field 0.
         let (t, v) = if mutual { (1, x.field(0)) } else { (d.obj_tag(), d.field(0)) };
-        // An imported theorem read lazily (`K_THM_VAL`) has its fields through `thm_val_field`.
-        let lazy_thm = t == 2 && v.external_word().is_some_and(|(kind, _)| kind == K_THM_VAL);
-        let thm_field = |rt: &mut Rt<H<C>>, i: usize| thm_val_field(rt, v, i);
-        let cv = if lazy_thm { thm_field(rt, 0)? } else { v.field(0) };
-        let name = super::syntax::native_name_ref(&mut rt.host, cv.field(0));
+        let cv = v.field(0);
+        let name = native_name(&mut rt.host, cv.field(0).raw());
         // SAFETY: a `ConstantVal`'s universe parameters, a `List Name`.
         let lparams = super::scopes::names_of(&mut rt.host, cv.field(1).downcast().map_err(Trap)?);
         let ty = super::handles::to_expr(&mut rt.host, cv.field(2))?;
         // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
         let value = if t == 0 {
             ty
-        } else if lazy_thm {
-            let f = thm_field(rt, 1)?;
-            super::handles::to_expr(&mut rt.host, f)?
         } else {
             super::handles::to_expr(&mut rt.host, v.field(1))?
         };
@@ -8236,7 +8228,6 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
         let all_field = match t {
             0 => None,
             1 => Some(v.field(3)),
-            _ if lazy_thm => Some(thm_field(rt, 2)?),
             _ => Some(v.field(2)),
         };
         // SAFETY: a declaration value's `all`, a `List Name`.

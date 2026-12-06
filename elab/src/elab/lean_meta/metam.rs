@@ -1,5 +1,6 @@
 //! The arguments of Lean's `MetaM` and `CoreM` functions: after a function's own, the Meta and Core contexts and the
 //! references to their states, then the world token of the `EST` action the compiled code runs.
+#![forbid(unsafe_code)]
 use lean_rt::obj::{Obj, Ref};
 use lean_rt::typed::{Erased, Fun};
 use lean_rt::view::{IoResult, StRef};

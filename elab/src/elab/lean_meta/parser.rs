@@ -44,8 +44,8 @@ impl<C: Core + 'static> leap_sys::lent::Family for NativeFamily<C> {
 pub struct Parsing<C: Core + 'static> {
     native: Rc<leap_sys::lent::LentSlot<NativeFamily<C>>>,
     /// The token tries of the parsing calls in progress and their contexts.
-    ctxs: Vec<(Obj, Ctx)>,
-    tokens: Option<(TokenTable, Obj)>,
+    ctxs: Vec<(Obj<lean::DataTrie<Str>>, Ctx)>,
+    tokens: Option<(TokenTable, Obj<lean::DataTrie<Str>>)>,
     aliases: Option<Obj<lean::TreeImpl<lean::Name, Any>>>,
 }
 
@@ -57,13 +57,13 @@ impl<C: Core + 'static> Default for Parsing<C> {
 
 lean_rt::prim! {
     /// `Leap.nativeParserFn (id : @&) (c : @&) (s : @&)`.
-    fn native_parser_fn[C: Core](rt: H<C>, id: Ref<Nat>, c: Ref, s: Ref) -> Obj {
+    fn native_parser_fn[C: Core](rt: H<C>) for lean_rt::overrides::LeapNativeParserFn => (id, c, s) -> Obj {
         native_parser_fn_in(rt, id, c, s)
     }
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed("Leap.nativeParserFn", native_parser_fn::<C>());
+    rt.over_sig(native_parser_fn::<C>());
 }
 
 /// The meta layer, working for `e`.
@@ -177,7 +177,7 @@ pub fn run_parser_fn<C: Core>(e: &mut Elab<C>, h: u32, input: &str, file: &str, 
     r.map_err(msg)
 }
 
-fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, input: &str, file: &str, ctx: &Ctx, tokens: Obj, st: &mut St) -> R<()> {
+fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, input: &str, file: &str, ctx: &Ctx, tokens: Obj<lean::DataTrie<Str>>, st: &mut St) -> R<()> {
     // `Parser { info, fn }`.
     let f = p.field(1).to_owned();
     let inp = Obj::<Str>::string_of(input);
@@ -193,7 +193,7 @@ fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, input: &str, file: &str, ctx: 
 }
 
 /// Share the interpreted trie across parser invocations until the token scope changes.
-fn tokens<C: Core>(rt: &mut Rt<H<C>>, table: &TokenTable) -> R<Obj> {
+fn tokens<C: Core>(rt: &mut Rt<H<C>>, table: &TokenTable) -> R<Obj<lean::DataTrie<Str>>> {
     if let Some((old, trie)) = &rt.host.parsing.tokens && old.shares_root(table) {
         return Ok(trie.clone());
     }

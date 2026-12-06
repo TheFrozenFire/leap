@@ -950,6 +950,10 @@ fn build_with(
             }
         }
         line["onStandIns"] = json!(upstream);
+        // Runtime exceptions (resource limits, interrupts) native code dropped instead of propagating them.
+        line["runtimeSwallowed"] = json!(crate::meta::take_swallowed());
+        // Runtime exceptions a step that cannot fail left to the next limit check (`Runtime::defer`).
+        line["runtimeDeferred"] = json!(crate::meta::take_deferred());
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
             "total": crate::instr::count_with_workers() - module_start});
         line["instructionParts"] = InstructionParts::now().since(&parts_start);
@@ -1419,13 +1423,15 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
     let mut lease = super::cache::Lease::acquire(source, &key);
     lease.prepare_snapshot(|staging| {
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-        let sections = placed.iter().enumerate().map(|(k, at)| (cx.artifacts.native(k, modules), at.clone())).collect();
+        let sections = cx.artifacts.bootstrap_sections(&placed, modules);
         let section_bytes = encode_kernel_sections(&placed);
         let base = find_base_kernel_image(set, source, &abi, &section_bytes);
         if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
             let prefix = base.as_ref().map_or(0, |(_, n, _)| *n);
             eprintln!("  kernel.image: replaying {}/{} modules (prefix {prefix})", placed.len() - prefix, placed.len());
         }
+        // Return freed startup allocations before the replay worker starts using memory.
+        crate::elab::return_freed_memory();
         let mut kernel = crate::kernel::worker::BuildKernel::start()
             .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
         kernel.write_bootstrap_image(
@@ -1709,12 +1715,18 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, k, Boundary::End, &mut e.m); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
-            if let Err(x) = r.or_else(|x| if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) { Ok(()) } else { Err(x) }) {
+            if let Err(x) = r.or_else(|x| match x.into_caught() {
+                Err(interrupt) if interrupt.kind() == crate::meta::RuntimeLimit::Interrupt => {
+                    interrupt.report();
+                    Ok(())
+                }
+                x => Err(x.map_or_else(crate::meta::Runtime::raise, crate::meta::Caught::raise)),
+            }) {
                 if crate::stack::take_exceeded() {
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: "declined: recursion depth".into() });
                 }
                 let x = lean_exception(e, x);
-                if let Err(x) = e.with_ref(&top_ref, |e| e.log_exception(&x)) {
+                if let Err(x) = e.with_ref(&top_ref, |e| e.log_command_exception(x)) {
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, x) });
                 }
             }
@@ -2773,27 +2785,19 @@ fn decode_lossy_utf8(b: &[u8]) -> String {
 /// The exception `x` a command ends with as Lean has it: a spent heartbeat budget, which a step that cannot fail
 /// (`whnf`) met first, is Lean's `checkSystem "whnf"`.
 pub(super) fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
-    match x {
-        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
-        x => x,
+    match x.error_msg() {
+        Some(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
+        _ => x,
     }
 }
 
 /// An elaboration error as the board shows it.
 pub(super) fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
-    use crate::meta::Ex;
     if crate::stack::take_exceeded() {
         return "declined: recursion depth".to_string();
     }
-    match lean_exception(e, x) {
-        Ex::Error(s) => e.error_text(&s).to_owned(),
-        Ex::Postpone => "postponed".to_string(),
-        Ex::Stuck => "stuck".to_string(),
-        Ex::Internal(ex) => ex.name,
-        Ex::UnsupportedSyntax => "unsupported syntax".to_string(),
-        Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
-        Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => e.logged_errors_message(),
-    }
+    let x = lean_exception(e, x);
+    e.failure_text(x)
 }
 
 /// The imported renames of a module that sees the project modules `visible` accepts: the dependency set's, agreed once,

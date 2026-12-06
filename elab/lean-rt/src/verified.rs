@@ -298,11 +298,19 @@ pub trait Shape {
 /// one type, is checked once).
 #[derive(Default)]
 pub struct Shapes {
+    /// Checks only the outermost value ([`Ref::downcast`](crate::obj::Ref::downcast)): what it holds is not queued, so
+    /// the check allocates nothing.
+    shallow: bool,
     todo: Vec<(O, fn(O, &mut Shapes) -> Result<(), String>)>,
     seen: rustc_hash::FxHashSet<(usize, usize)>,
 }
 
 impl Shapes {
+    /// A check of the outermost value alone.
+    pub(crate) fn shallow() -> Self {
+        Self { shallow: true, ..Self::default() }
+    }
+
     /// Queue object field `i` of the checked constructor `o` for a check as a `T`.
     pub fn push<T: Shape>(&mut self, o: O, i: usize) {
         // SAFETY: `o` is a constructor checked to hold more than `i` object fields.
@@ -311,6 +319,7 @@ impl Shapes {
     }
 
     fn queue<T: Shape>(&mut self, f: O) {
+        if self.shallow { return; }
         let check = T::shape as fn(O, &mut Shapes) -> Result<(), String>;
         if self.seen.insert((f as usize, check as usize)) { self.todo.push((f, check)); }
     }
