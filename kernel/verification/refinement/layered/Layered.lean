@@ -133,6 +133,7 @@ import Layered.Check.LitCerts
 import Layered.Check.StageGate
 import Layered.Check.StageLit
 import Layered.Check.StageNat
+import Layered.Check.StageTransport
 
 /-!
 # Layered Verification Root Target
