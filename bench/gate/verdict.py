@@ -127,6 +127,17 @@ def checkpoints(out, failures):
         failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
 
 
+def ignored(out, failures):
+    """The elaborator's ignored tests (bench/gate/shard-ignored.sh's OUT/ignored/ignored.jsonl): some ran, and each passed."""
+    path = out / 'ignored/ignored.jsonl'
+    rows = [json.loads(l) for l in path.read_text().splitlines()] if path.is_file() else []
+    if not rows:
+        failures.append(('ignored', '', 'no tests ran (see ignored.log and ignored/ignored-build.log)'))
+    for r in rows:
+        if not r['pass']:
+            failures.append(('ignored', r['test'], 'failed (see ignored/ignored/' + r['test'] + '.log)'))
+
+
 def lsp(out, failures):
     """The language-server session (bench/lsp/session.py's OUT/lsp/lsp.json): present and passing."""
     path = out / 'lsp/lsp.json'
@@ -232,6 +243,8 @@ def main():
             milestone(out, name, failures)
     core(out, failures)
     tests(out, failures)
+    if any(name == 'ignored' for name, *_ in shards):
+        ignored(out, failures)
     if any(name == 'core-tests' for name, *_ in shards):
         stock_olean(out, failures)
         checkpoints(out, failures)
