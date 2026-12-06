@@ -147,14 +147,14 @@ theorem select_in_reader {t : term.Terms} {reader : env.Environment} {ctx : synt
 /-- A dead job context sees the same checking world on the actual frozen fork. -/
 theorem reader_at_fork {parent frozen child remaining : term.Terms} {lease : term.TermsLease}
     {ev : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl} {s : nbe.Store}
-    {G : Ghost} (arc : ArcGetMutLaw) (live : ctx.live = false)
+    {G : Ghost} {key : nbe.Known} {native : NativeVerdicts} (arc : ArcGetMutLaw) (live : ctx.live = false)
     (wf : StoreOK parent.u.levels parent.scope) (levels : LevelArenaWF parent.u.levels)
     (inst : InstOK parent) (envOK : EnvOK parent ev ctx rows)
     (freeze : term.Terms.freeze parent = Result.ok frozen)
     (fork : term.Terms.fork_leased frozen = Result.ok ((child, lease), remaining))
     (pool : StoreInv (staticWorld parent ev ctx ctx.known) G s ev)
-    (receipt : HolderOK parent ev s.verdict_known s.native) :
-    StoreInv (staticWorld child ev ctx ctx.known) G s ev ∧ HolderOK child ev s.verdict_known s.native := by
+    (receipt : HolderOK parent ev key native) :
+    StoreInv (staticWorld child ev ctx ctx.known) G s ev ∧ HolderOK child ev key native := by
   obtain ⟨wfF, levelsF, instF, nodesF, _, cellsF, _⟩ := terms_freeze_ok wf levels inst (fun x o back hx => arc x o back hx) freeze
   obtain ⟨_, levelsC, _, _, _, _, nodesC, _, cellsC, _⟩ := terms_fork_leased_ok wfF levelsF instF fork
   have nodes := fun k => (nodesC k).trans (nodesF k)
@@ -210,12 +210,13 @@ theorem seed_pool_fresh {base copy : NativeVerdicts} {key : nbe.Known} {s : nbe.
 def SavedStore (t : term.Terms) (pb : parse.PendingBatch) (s : nbe.Store) : Prop :=
   HolderOK t pb.env s.verdict_known s.native ∧
   ∀ job ∈ pb.jobs.val, s.generation = none ∨ s.generation = some job.context.generation →
-    ∃ G, StoreInv (staticWorld t pb.env job.context job.context.known) G s pb.env ∧ ∀ lid, G.locals s.context.val lid = none
+    ∃ G vs, StoreInv (staticWorld t pb.env job.context job.context.known) G { s with native := vs } pb.env ∧
+      ∀ lid, G.locals s.context.val lid = none
 
 /-- Refusal and caught panic both return a default store. It is valid at every job of the saved batch. -/
 theorem saved_store_of_default {t pb s} (fresh : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s) :
     SavedStore t pb s := by
-  refine ⟨fun ctx heads n member => ?_, fun job _ _ => ⟨Ghost.init, (store_default_inv fresh).1, fun _ => rfl⟩⟩
+  refine ⟨fun ctx heads n member => ?_, fun job _ _ => ⟨Ghost.init, s.native, (store_default_inv fresh).1, fun _ => rfl⟩⟩
   rw [(store_default_spec fresh).2.2.1] at member
   cases member
 
@@ -270,7 +271,7 @@ theorem saved_store_of_tag {t : term.Terms} {pb : parse.PendingBatch} {s : nbe.S
   rcases selects with impossible | matchGen
   · cases impossible
   · rw [unique job member (Option.some.inj matchGen).symm]
-    exact ⟨G, inv, empty⟩
+    exact ⟨G, s.native, inv, empty⟩
 
 /-- Both budget trims preserve the verdict key. Their remaining signatures and native
 receipts hold in the batch's original arenas even if the worker grew its private fork. -/
@@ -309,12 +310,12 @@ theorem saved_store_of_batch {H Q inp b mid rows s} (reach : Layered.Session.Bat
     (extends_of_prefix postLevels levels prefixL) (.refl _) (.refl _) (fun _ d hd => ⟨d, hd, RowKept.refl d⟩), ?_⟩
   intro job hj retains
   rcases entry with ⟨_, fresh⟩ | ⟨tag, gen, _, _, _, _, readers⟩
-  · exact ⟨Ghost.init, fresh _ _⟩
+  · exact ⟨Ghost.init, s.native, fresh _ _⟩
   · rcases retains with noTag | same
     · rw [gen] at noTag; cases noTag
     · obtain ⟨_, _, G, _, _, _, inv, empty⟩ := readers _ _ (.batch reach.batch.2.1 hj)
           (Option.some.inj (gen.symm.trans same))
-      exact ⟨G, inv, empty⟩
+      exact ⟨G, s.native, inv, empty⟩
 
 /-- Selection for a real member of the saved batch, after a physical freeze and fork. -/
 theorem select_saved_batch {t frozen child remaining : term.Terms} {lease : term.TermsLease}
@@ -328,9 +329,9 @@ theorem select_saved_batch {t frozen child remaining : term.Terms} {lease : term
     (select : nbe.Store.for_context s job.context = Result.ok out) :
     ∃ G', StoreInv (staticWorld child pb.env job.context job.context.known) G' out pb.env ∧ ∀ lid, G'.locals out.context.val lid = none := by
   by_cases retains : s.generation = none ∨ s.generation = some job.context.generation
-  · obtain ⟨G, inv, empty⟩ := saved.2 job member retains
+  · obtain ⟨G, vs, inv, empty⟩ := saved.2 job member retains
     obtain ⟨atFork, holder⟩ := reader_at_fork arc live wf levels inst envOK freeze fork inv saved.1
-    exact select_in_reader known holder (G := G) (fun _ => ⟨s.native, atFork⟩) (fun _ => empty) select
+    exact select_in_reader known holder (G := G) (fun _ => ⟨vs, atFork⟩) (fun _ => empty) select
   · obtain ⟨wfF, levelsF, instF, nodesF, _, cellsF, _⟩ := terms_freeze_ok wf levels inst (fun x o back hx => arc x o back hx) freeze
     obtain ⟨_, _, _, _, _, _, nodesC, _, cellsC, _⟩ := terms_fork_leased_ok wfF levelsF instF fork
     have holder := saved.1.grow (arenaExtends_of_cells (fun k => (nodesC k).trans (nodesF k)))
