@@ -299,13 +299,43 @@ theorem seal_get {T : Type} {b b' : storage.Base T} (hl : BaseLayout b)
         · simp only [h1, h2, ↓reduceIte]
           rw [tileGet_append_old _ htile rfl (by omega)]
 
+/-- A base's image cache, if any, is a handle of some page family whose two rules hold and whose
+records end, with a page, within `usize`. -/
+def CacheFamily {T : Type} (b : storage.Base T) : Prop :=
+  ∀ fl p, b.flat = some fl → fl.pages = some p →
+    ∃ (D : Type) (dec : storage.Decoder D T) (image : alloc.sync.Arc flat.Image) (len : Usize),
+      Leap.Image.PagesHandle dec image len p ∧ Leap.Image.PagesFamilyReturn dec image len ∧
+      Leap.Image.PagesFamilyHostReads dec image len ∧ len.val + 64 ≤ Usize.max
+
+theorem CacheFamily.of_prov {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.Arc flat.Image}
+    {len : Usize} {b : storage.Base T} (hprov : Leap.Image.ProvAt dec image len b)
+    (hret : Leap.Image.PagesFamilyReturn dec image len) (hreads : Leap.Image.PagesFamilyHostReads dec image len)
+    (hlen : len.val + 64 ≤ Usize.max) : CacheFamily b :=
+  fun fl p hf hp => ⟨D, dec, image, len, hprov fl p hf hp, hret, hreads, hlen⟩
+
+theorem CacheFamily.of_none {T : Type} {b : storage.Base T} (hf : b.flat = none) : CacheFamily b :=
+  fun _ _ h _ => by simp [hf] at h
+
+/-- A read that returned through one handle of a family returns the same through another. -/
+theorem handle_get {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.Arc flat.Image}
+    {len : Usize} {p q : _root_.storage.page_cache.Pages T}
+    (hp : Leap.Image.PagesHandle dec image len p) (hq : Leap.Image.PagesHandle dec image len q)
+    (hret : Leap.Image.PagesFamilyReturn dec image len) (hreads : Leap.Image.PagesFamilyHostReads dec image len)
+    (hlen : len.val + 64 ≤ Usize.max) {i : Usize} {w : T}
+    (h : _root_.storage.page_cache.Pages.get p i = Result.ok w) :
+    _root_.storage.page_cache.Pages.get q i = Result.ok w := by
+  obtain ⟨hi, ⟨vs, hvs⟩, hdec⟩ := hret p hp i w h
+  obtain ⟨-, w', hw'⟩ := hreads q hq i hi (by have := Nat.div_mul_le_self i.val 64; omega) vs hvs
+  obtain ⟨-, -, hdec'⟩ := hret q hq i w' hw'
+  rw [hdec] at hdec'
+  cases Result.ok_injective hdec'
+  exact hw'
+
 /-- `share` keeps the layout, the chunks and the sealed part, and reads through the handle the
 `share` closure gives on the cache: in the family, so every read that returned still returns. -/
-theorem share_get {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.Arc flat.Image}
-    {len : Usize} {b b' : storage.Base T} (hl : BaseLayout b) (hprov : Leap.Image.ProvAt dec image len b)
-    (hret : Leap.Image.PagesFamilyReturn dec image len) (hreads : Leap.Image.PagesFamilyHostReads dec image len)
-    (hlen : len.val + 64 ≤ Usize.max) (h : storage.Base.share b = Result.ok b') :
-    BaseLayout b' ∧ Leap.Image.ProvAt dec image len b' ∧
+theorem share_get {T : Type} {b b' : storage.Base T} (hl : BaseLayout b) (hc : CacheFamily b)
+    (h : storage.Base.share b = Result.ok b') :
+    BaseLayout b' ∧ CacheFamily b' ∧
       ∀ i v, storage.Base.get b i = Result.ok (some v) → storage.Base.get b' i = Result.ok (some v) := by
   unfold storage.Base.share at h
   simp only [alloc.vec.Vec.is_empty, bind_ok, massert] at h
@@ -365,7 +395,8 @@ theorem share_get {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.A
     refine ⟨hl', fun fl q hfl hql => ?_, fun i w hg => ?_⟩
     · cases hfl
       obtain ⟨p, hp, hpq⟩ := hq q hql
-      exact Leap.Image.PagesHandle.share (hprov f p hf hp) hpq
+      obtain ⟨D, dec, image, len, hh, hret, hreads, hlen⟩ := hc f p hf hp
+      exact ⟨D, dec, image, len, Leap.Image.PagesHandle.share hh hpq, hret, hreads, hlen⟩
     · rw [get_flat hl hf] at hg
       rw [get_flat hl' rfl]
       simp only [ht', hvv] at hg ⊢
@@ -382,18 +413,12 @@ theorem share_get {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.A
             rw [hp] at hg
             obtain ⟨w', hw', hg⟩ := bind_eq_ok hg
             cases Result.ok_injective hg
-            have hpp := hprov f p hf hp
+            obtain ⟨D, dec, image, len, hpp, hret, hreads, hlen⟩ := hc f p hf hp
             rw [hp] at ho1
             simp only [core.option.Option.map] at ho1
             obtain ⟨q, hq', ho1⟩ := bind_eq_ok ho1
             cases Result.ok_injective ho1
-            have hqq := Leap.Image.PagesHandle.share hpp hq'
-            obtain ⟨hi, ⟨vs, hvs⟩, hdec⟩ := hret p hpp i _ hw'
-            obtain ⟨-, w'', hw''⟩ := hreads q hqq i hi (by have := Nat.div_mul_le_self i.val 64; omega) vs hvs
-            obtain ⟨-, -, hdec'⟩ := hret q hqq i w'' hw''
-            rw [hdec] at hdec'
-            cases Result.ok_injective hdec'
-            simp only [hw'', bind_ok]
+            simp only [handle_get hpp (Leap.Image.PagesHandle.share hpp hq') hret hreads hlen hw', bind_ok]
         · rename_i hpi
           simp only [hpi, ↓reduceIte]
           exact hg
@@ -623,13 +648,10 @@ theorem freeze_cells {T : Type} {a a' : verified_arena.Arena T} (arc : ArcBaseGe
 /-- The base a returning `seal_shared` gives: `freeze`, then the base lent under the `Arc::get_mut`
 contract, sealed and shared. It keeps the layout and the cache family, and reads every cell of the
 arena. -/
-theorem seal_shared_cells {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.Arc flat.Image}
-    {len : Usize} {a a' : verified_arena.Arena T} {b1 : storage.Base T} (arc : ArcBaseGetMutLaw)
-    (hl : ArenaLayout a) (hprov : Leap.Image.ProvAt dec image len a.base)
-    (hret : Leap.Image.PagesFamilyReturn dec image len) (hreads : Leap.Image.PagesFamilyHostReads dec image len)
-    (hlen : len.val + 64 ≤ Usize.max)
+theorem seal_shared_cells {T : Type} {a a' : verified_arena.Arena T} {b1 : storage.Base T}
+    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily a.base)
     (h : verified_arena.Arena.seal_shared a = Result.ok (some b1, a')) :
-    BaseLayout b1 ∧ Leap.Image.ProvAt dec image len b1 ∧
+    BaseLayout b1 ∧ CacheFamily b1 ∧
       ∀ i x, verified_arena.Arena.try_get a i = Result.ok (some x) →
         storage.Base.get b1 i = Result.ok (some x) := by
   unfold verified_arena.Arena.seal_shared at h
@@ -649,7 +671,7 @@ theorem seal_shared_cells {D T : Type} {dec : storage.Decoder D T} {image : allo
     cases (Option.some.inj (Prod.mk.inj (Result.ok_injective h)).1)
     obtain ⟨hl1, hpages1, hget1⟩ := freeze_cells arc hl hfr
     obtain ⟨hl2, -, ⟨f', hf', -, hp'⟩, hget2⟩ := seal_get hl1 hseal
-    have hprov2 : Leap.Image.ProvAt dec image len base1 := by
+    have hprov2 : CacheFamily base1 := by
       intro fl p hfl hp
       rw [hf'] at hfl
       cases hfl
@@ -659,8 +681,8 @@ theorem seal_shared_cells {D T : Type} {dec : storage.Decoder D T} {image : allo
       | some f1 =>
         simp only [hf1, Option.bind_some] at hp
         obtain ⟨f0, hf0, hpp⟩ := hpages1 f1 hf1
-        exact hprov f0 p hf0 (hpp ▸ hp)
-    obtain ⟨hl3, hprov3, hget3⟩ := share_get hl2 hprov2 hret hreads hlen hshare
+        exact hc f0 p hf0 (hpp ▸ hp)
+    obtain ⟨hl3, hprov3, hget3⟩ := share_get hl2 hprov2 hshare
     exact ⟨hl3, hprov3, fun i x hx => hget3 i x (by rw [hget2, hget1]; exact hx)⟩
 
 end Layered.Check
