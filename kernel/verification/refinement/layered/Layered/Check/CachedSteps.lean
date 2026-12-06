@@ -488,4 +488,63 @@ theorem cached_flush
   · rw [← hsrc, hs', hinst, F.views]
   · exact spelling_eq_of_name_lookup F.views F.decls (by unfold nameGet; rw [F.nameMap])
 
+/-- An identical redeclaration returns the input unchanged and so keeps the cache. -/
+theorem cached_declare_identical
+    (hMapErr1 : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok ())
+    {inp inp' : parse.Input} {d : declaration.Declaration} (h : CachedContextOK inp)
+    (hidle : inp.views.current = none)
+    (hIdent : declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true))
+    (hRust : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) : CachedContextOK inp' := by
+  obtain ⟨-, -, -, -, hc⟩ := declare_ok_dispatch hMapErr1 hidle hRust
+  rcases hc with ⟨-, rfl⟩ | ⟨hf, -⟩
+  · exact h
+  · rw [hIdent] at hf
+    simp at hf
+
+/-- A safe constant that does not submit keeps the cache. -/
+theorem cached_declare_const
+    (hMapErr1 : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok ())
+    {inp inp' : parse.Input} {d : declaration.Declaration} {rows : U32 → Option env.Decl}
+    (h : CachedContextOK inp) (hok : StoreOK inp.t.u.levels inp.t.scope) (hnt : NameTablesOK inp.env)
+    (hflat : inp.env.name_map.flat = none) (hE : EnvOK inp.t inp.env inp.context rows)
+    (hidle : inp.views.current = none)
+    (hloc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = Result.ok 0#usize)
+    (hSafeDecl :
+      (∃ sig, d = .Axiom sig false) ∨
+      (∃ sig val hints, d = .Definition sig val hints .Safe) ∨
+      (∃ sig val, d = .Theorem sig val) ∨
+      (∃ sig val, d = .Opaque sig val false))
+    (hNoSubmit : inp.defer_submit = true ∨ inp.jobs.val.length + 1 < parse.BATCH.val)
+    (hFresh : declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false))
+    (hRust : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) : CachedContextOK inp' := by
+  obtain ⟨-, -, -, -, hCases⟩ := declare_ok_dispatch hMapErr1 hidle hRust
+  rcases hCases with ⟨hid, -⟩ | ⟨-, hArm⟩
+  · rw [hFresh] at hid
+    simp at hid
+  · rcases hSafeDecl with ⟨sig, rfl⟩ | ⟨sig, val, hints, rfl⟩ | ⟨sig, val, rfl⟩ | ⟨sig, val, rfl⟩
+    · obtain ⟨d0, hsig, hinstC⟩ := hArm
+      obtain ⟨_, _, _, hk, hu, hp, _⟩ := signature_into_decl_ok hsig
+      exact install_cached h hok hnt hflat hE hidle hloc ⟨hu, hp⟩ (.inl hk) hNoSubmit hinstC
+    · obtain ⟨_, d0, hsig, hinstC⟩ := hArm
+      obtain ⟨_, _, _, hk, hu, hp, _⟩ := signature_into_decl_ok hsig
+      exact install_cached h hok hnt hflat hE hidle hloc ⟨hu, hp⟩ (.inr (.inl ⟨val, hints, hk, rfl⟩)) hNoSubmit hinstC
+    · obtain ⟨_, d0, hsig, hinstC⟩ := hArm
+      obtain ⟨_, _, _, hk, hu, hp, _⟩ := signature_into_decl_ok hsig
+      exact install_cached h hok hnt hflat hE hidle hloc ⟨hu, hp⟩ (.inr (.inr hk)) hNoSubmit hinstC
+    · obtain ⟨_, d0, hsig, hinstC⟩ := hArm
+      obtain ⟨_, _, _, hk, hu, hp, _⟩ := signature_into_decl_ok hsig
+      exact install_cached h hok hnt hflat hE hidle hloc ⟨hu, hp⟩ (.inr (.inr hk)) hNoSubmit hinstC
+
+/-- `finish_package` keeps the cached context's source. -/
+theorem finish_package_source {inp : parse.Input} {r} {p : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input}
+    (h : parse.Input.finish_package inp r = Result.ok p) : p.2.context_source = inp.context_source := by
+  unfold parse.Input.finish_package at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
 end Layered.Check
