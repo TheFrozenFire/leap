@@ -1191,4 +1191,39 @@ theorem readEntry_stream (f : ImageFormat) (fp : U64) (source : U64 × U64) (cou
   split_ifs <;> (try (exfalso; omega))
   rw [natOff_succ secs i hsi, show 88 + 32 * i + 8 + 8 + 8 + 8 = 88 + 32 * (i + 1) by ring]
 
+
+theorem readEntries_stream (f : ImageFormat) (fp : U64) (source : U64 × U64) (count : U64)
+    (secs : List (List U8)) (h17 : secs.length = 17)
+    (hint : ∀ i (h : i < 17), secs[i].length % widths.getD i 0 = 0)
+    (hsz : (streamOf fp source count secs).length ≤ f.isizeMax) (hiu : f.isizeMax ≤ Usize.max)
+    (huu : f.isizeMax ≤ f.usizeMax) :
+    ∀ m k, k + m = 17 →
+      readEntries f (bytesOfL (streamOf fp source count secs)) m k (natOff secs k) (88 + 32 * k) =
+        .ok ((List.range m).map (fun j => (secs.getD (k + j) List.nil).length / widths.getD (k + j) 0),
+          (List.range m).map (fun j => natOff secs (k + j)), natOff secs 17) := by
+  intro m
+  induction m with
+  | zero =>
+    intro k hk
+    have : k = 17 := by omega
+    subst this
+    simp [readEntries]
+  | succ m ih =>
+    intro k hk
+    simp only [readEntries]
+    rw [readEntry_stream f fp source count secs h17 hint hsz hiu huu k (by omega), except_ok_bind]
+    dsimp only
+    rw [ih (k + 1) (by omega), except_ok_bind]
+    simp only [List.range_succ_eq_map, List.map_cons, List.map_map, Nat.add_zero]
+    have hk' : k < secs.length := by omega
+    have hg : secs.getD k List.nil = secs[k] := by
+      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk', Option.getD_some]
+    rw [hg]
+    have e1 : (fun j => (secs.getD (k + 1 + j) List.nil).length / widths.getD (k + 1 + j) 0) =
+        ((fun j => (secs.getD (k + j) List.nil).length / widths.getD (k + j) 0) ∘ Nat.succ) := by
+      funext j; simp only [Function.comp, Nat.succ_eq_add_one, Nat.add_assoc, Nat.add_comm 1 j]
+    have e2 : (fun j => natOff secs (k + 1 + j)) = ((fun j => natOff secs (k + j)) ∘ Nat.succ) := by
+      funext j; simp only [Function.comp, Nat.succ_eq_add_one, Nat.add_assoc, Nat.add_comm 1 j]
+    rw [e1, e2]
+
 end Leap.Image
