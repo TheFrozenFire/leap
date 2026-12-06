@@ -110,6 +110,7 @@ pub fn serve() -> i32 {
     let mut workers: Vec<std::os::fd::OwnedFd> = Vec::new();
     let mut idle_since = Instant::now();
     let mut forks = 0usize;
+    let mut read_parser_entries = false;
     loop {
         match listener.accept() {
             Ok((stream, _)) => {
@@ -132,7 +133,13 @@ pub fn serve() -> i32 {
                         };
                         std::process::exit(code);
                     }
-                    crate::build::recovery::Forked::Parent(_, pidfd) => workers.push(pidfd),
+                    crate::build::recovery::Forked::Parent(_, pidfd) => {
+                        workers.push(pidfd);
+                        if !read_parser_entries {
+                            base.read_parser_entries();
+                            read_parser_entries = true;
+                        }
+                    }
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}

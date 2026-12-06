@@ -697,21 +697,30 @@ impl LspBase {
 
 impl LspBase {
     /// Ready the base for forking workers, as the build's zygote readies itself for its lanes: the images' import
-    /// caches built, every module's parser entries read, the info indices finished, so that the workers inherit them
-    /// instead of each building its own; then the clean pages of the images released, the memory the loading freed
-    /// returned, and the file mappings noted.
+    /// caches built and the info indices finished, so that the workers inherit them instead of each building its own;
+    /// then the clean pages of the images released, the memory the loading freed returned, and the file mappings noted.
     pub(crate) fn prepare_forks(&mut self) {
         let cx = &mut self.cx;
         lean_meta::build_image_caches(&mut cx.e);
-        {
-            let mut src = Src::new(&mut cx.e, None);
-            cx.ps.compile_modules(&mut src, &cx.export);
-        }
         cx.e.m.info.prepare_for_fork(&cx.e.m.st.names);
         lean_meta::release_image_pages(&mut cx.e);
         cx.e.m.st.ex.release_file_pages();
         lean_meta::note_file_mappings();
         crate::elab::return_freed_memory();
+        lsp_phase("template: prepared");
+    }
+
+    /// Read every module's parser entries, for the workers forked next to inherit, as the build's zygote reads those
+    /// of the modules it installs. The template does it once it forked its first worker, which reads its own imports'
+    /// meanwhile, so that the first file opens no later than in a worker of its own.
+    pub(crate) fn read_parser_entries(&mut self) {
+        let cx = &mut self.cx;
+        {
+            let mut src = Src::new(&mut cx.e, None);
+            cx.ps.compile_modules(&mut src, &cx.export);
+        }
+        crate::elab::return_freed_memory();
+        lsp_phase("template: parser entries");
     }
 
     /// The directory the workers forked from this base leave what they learned in ([`LspBase::absorb_learned`]).
