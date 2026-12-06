@@ -109,7 +109,7 @@ private theorem finish_success_frame {before after : parse.Input}
   · rw [envAt]; exact frame.keysWF
   · rw [envAt]; exact nameTables
 
-private theorem flush_success_frame {before after : parse.Input}
+theorem flush_success_frame {before after : parse.Input}
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
@@ -129,6 +129,30 @@ private theorem flush_success_frame {before after : parse.Input}
         frameS.levelCells, frameS.map, frameS.env, frameS.cache, frameS.namesWF, frameS.keysWF⟩
     exact frame₁.trans (combined.trans
       (finish_success_frame arc mapErr mapErrOk combined.store combined.levels combined.inst namesS finish₂).1)
+
+/-- The stores and structural names survive a checkpoint in an active or
+inactive module. Freezing preserves the cells used by earlier registry entries. -/
+theorem checkpoint_physical {before after : parse.Input} {cp : parse.transaction.Checkpoint}
+    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
+    (memo : InstOK before.t) (names : Layered.Session.NameKeysOK before.env) :
+    StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
+      NameKeysOK after.env ∧ ArenaExtends before.t.u.levels after.t.u.levels ∧
+      ArenaExtends before.t.scope.nodes after.t.scope.nodes := by
+  obtain ⟨_, flush, freeze, began, _⟩ := Layered.Check.input_checkpoint_frame call
+  have frame := flush_success_frame arc mapErr mapErrOk store levels memo names.tables.flush flush
+  obtain ⟨storeAt, wf, instAt, nodeCells, _, levelCells, _⟩ :=
+    Layered.Check.terms_freeze_ok frame.store frame.levels frame.inst (fun _ _ _ h => arc _ _ _ h) freeze
+  have namesAt := names.agree frame.env frame.namesWF frame.keysWF
+  obtain ⟨agree, displays, keys⟩ := begin_env_agrees arc frame.namesWF frame.keysWF began
+  refine ⟨storeAt, wf, instAt, namesAt.agree agree displays keys, ?_, ?_⟩
+  · intro slot value found
+    simpa only [levelCells, frame.levelCells] using found
+  · intro slot value found
+    simpa only [nodeCells, frame.nodes] using found
 
 /-- The writer's local decoding premises follow from the physical entry
 invariants and the actual inner checkpoint return. -/
@@ -178,6 +202,11 @@ theorem WriterBinds.decoderInputs_of_ready {H : Type} {inst : parse.artifact.Sec
     · simpa only [alloc.vec.Vec.deref, Slice.from_val] using shape.2 row group read classification
     · exact (shape.1 row saved same).elim
 
+private theorem encoder_texts_at {input : parse.Input} (texts : NameTextsDecode input.env)
+    {encoder : Encoder} (inputAt : encoder.input = input) : EncoderTextsDecode encoder :=
+  ⟨inputAt.symm ▸ texts, fun _ value _ _ read =>
+    ⟨alloc.sync.Arc.deref value, Layered.Session.strToUTF8_of_bytes (Layered.Session.bv_strOfString read)⟩⟩
+
 /-- Independently decode the product and recover the syntax operands at
 their producing encoder calls. -/
 theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -195,13 +224,34 @@ theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
       List.Forall₂ (fun members => DirectoryBlockWritten call.closed members.val) call.blocks.val records.directory := by
   obtain ⟨order, _, assembly⟩ := call.section_assembly
   obtain ⟨texts, direct, sparse, canonical, guards⟩ := inputs
-  have textAt : ∀ encoder : Encoder, encoder.input = call.closed → EncoderTextsDecode encoder := by
-    intro encoder inputAt
-    exact ⟨by rwa [inputAt], fun _ value _ _ read =>
-      ⟨alloc.sync.Arc.deref value, Layered.Session.strToUTF8_of_bytes (Layered.Session.bv_strOfString read)⟩⟩
   simpa only [bytesAtReturn, order, alloc.vec.Vec.deref, Slice.from_val] using
-    assembly.decoded textAt moduleName (call.direct_names_decode direct) sparse canonical
+    assembly.decoded (fun _ inputAt => encoder_texts_at texts inputAt) moduleName (call.direct_names_decode direct) sparse canonical
       (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using guards)
+
+/-- The levels actually encoded by a successful writer belong to its closed
+input. The close may settle jobs, and all earlier level cells keep their readings. -/
+theorem WriterBinds.closed_universes {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
+    (memo : InstOK before.t) (names : Layered.Session.NameKeysOK before.env) (inputs : call.DecoderInputs) :
+    LevelArenaWF call.closed.t.u.levels ∧ ArenaExtends before.t.u.levels call.closed.t.u.levels ∧
+      LocalUniversesOK call.closed.t.u.levels call.rows := by
+  obtain ⟨settled, flush, termsAt⟩ := artifact_commit_terms call.closeModule
+  let moved := {before with views := {before.views with installed_blocks := call.emptied}}
+  have frame := flush_success_frame (before := moved) arc mapErr mapErrOk store levels memo names.tables.flush flush
+  have closedWF : LevelArenaWF call.closed.t.u.levels := termsAt.symm ▸ frame.levels
+  have growth : ArenaExtends before.t.u.levels call.closed.t.u.levels := by
+    intro slot level read
+    rw [termsAt, frame.levelCells]
+    exact read
+  obtain ⟨_, _, assembly⟩ := call.section_assembly
+  obtain ⟨texts, _, _, canonical, _⟩ := inputs
+  exact ⟨closedWF, growth, assembly.universe_store (fun _ inputAt => encoder_texts_at texts inputAt) canonical closedWF⟩
 
 private theorem source_at {α β : Type} {related : α → β → Prop}
     {keys : List α} {records : List β} (fields : List.Forall₂ related keys records)

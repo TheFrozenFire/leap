@@ -723,7 +723,8 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
         after.views.modules = registered.modules ∧ after.views.closures = registered.closures ∧
         after.views.current = some owner ∧ after.views.identities = registered.identities ∧
         after.views.next_row = before.views.next_row ∧ after.views.owners = before.views.owners ∧
-        after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices := by
+        after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices ∧
+        after.t = before.t := by
   unfold parse.views.Input.enter_module_view at call
   dsimp only at call
   split at call
@@ -826,7 +827,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
                     by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys⟩
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl⟩
                 · unfold parse.Input.clear_dependencies at call
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -834,7 +835,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   exact ⟨effective, effectiveRows,
                     by rwa [keptMask],
                     by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys⟩
+                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl⟩
 
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}

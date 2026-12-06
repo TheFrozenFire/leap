@@ -8,7 +8,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Leap.Refinement.Fixpoint
 open Leap.EndStatement ModuleWire Leap.SessionTheory Leap.Refinement.Levels Leap.Refinement.Terms
-open Layered.Session Layered.Check
+open Layered.Session Layered.Check Layered.Terms
 
 namespace Layered.Check.ModuleCodec
 
@@ -51,6 +51,81 @@ theorem ReplayBinds.imported_universes {opened replayed : parse.Input}
   obtain ⟨ref, mem, rfl⟩ := List.mem_map.mp found
   obtain ⟨_, _, _, _, entryAt, _, _⟩ := resolved ref mem
   exact registry ref.2.1 ref.2.2 index key flag entryAt read
+
+theorem RegistryUniversesOK.frame {before after : parse.Input} (prior : RegistryUniversesOK before)
+    (registry : ∀ key, moduleMapGet after.views.artifacts key = moduleMapGet before.views.artifacts key)
+    (grows : ArenaExtends before.t.u.levels after.t.u.levels)
+    (preWF : LevelArenaWF before.t.u.levels) (postWF : LevelArenaWF after.t.u.levels) :
+    RegistryUniversesOK after := by
+  intro moduleIndex entry index key flag found read
+  rw [registry] at found
+  exact (prior _ _ _ _ _ found read).mono grows preWF postWF
+
+/-- The writer's outer checkpoint installs the encoded level table and keeps
+all earlier registered level operands live. -/
+theorem WriterBinds.after_registry_universes {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.module.views.current = none) (ready : WriterEntryReady before)
+    (registry : RegistryUniversesOK before) : RegistryUniversesOK after := by
+  obtain ⟨rows, table⟩ := ready.rows
+  have inputs := call.decoderInputs_of_ready arc mapErr mapErrOk table ready.names ready.artifacts
+    ready.store ready.levels ready.inst
+  obtain ⟨wf, growth, valid⟩ := call.closed_universes arc mapErr mapErrOk ready.store ready.levels
+    ready.inst ready.names inputs
+  obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
+  obtain ⟨_, _, _, termsAt, _⟩ := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
+  intro moduleIndex entry index key flag found read
+  rw [termsAt]
+  rw [call.registry_lookup arc mapErr mapErrOk mark moduleIndex] at found
+  by_cases same : moduleIndex = arg.index
+  · simp only [same, ↓reduceIte] at found
+    cases Option.some.inj (Result.ok_injective found)
+    exact valid.packed (installed_rows_fields call.publish.pack) read
+  · rw [if_neg same] at found
+    exact (registry moduleIndex entry index key flag found read).mono growth ready.levels wf
+
+/-- The successful acquisition's two opening marks and mask preserve the
+predecessor cells. The syntax tables begin with universes from that registry. -/
+theorem ReaderBinds.syntax_store_of_ready {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
+    (registry : RegistryUniversesOK before) :
+    StoreOK call.replay.afterTerms.t.u.levels call.replay.afterTerms.t.scope ∧
+      LevelArenaWF call.replay.afterTerms.t.u.levels ∧ InstOK call.replay.afterTerms.t ∧
+      ArenaExtends before.t.u.levels call.replay.afterTerms.t.u.levels ∧
+      ArenaExtends before.t.scope.nodes call.replay.afterTerms.t.scope.nodes ∧
+      LocalUniversesOK call.replay.afterTerms.t.u.levels call.rows := by
+  obtain ⟨opening⟩ := open_module_binds call.openModule
+  obtain ⟨pubStore, pubLevels, pubInst, pubNames, pubGrow, pubNodes⟩ :=
+    checkpoint_physical opening.publication arc mapErr mapErrOk ready.store ready.levels ready.inst ready.names
+  obtain ⟨markedStore, markedLevels, markedInst, _, markedGrow, markedNodes⟩ :=
+    checkpoint_physical opening.moduleMark arc mapErr mapErrOk pubStore pubLevels pubInst pubNames
+  obtain ⟨prior, table⟩ := ready.rows
+  obtain ⟨pubRows, pubMask, _⟩ := checkpoint_rows arc mapErrOk table opening.publication
+  obtain ⟨markedRows, markedMask, _⟩ := checkpoint_rows arc mapErrOk pubRows opening.moduleMark
+  have empty : opening.marked.views.partial_definitions.val = [] := by rw [markedMask, pubMask, unmasked]
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, enteredTerms⟩ :=
+    enter_module_mask_frame arc markedRows empty opening.enter
+  have openGrowth : ArenaExtends before.t.u.levels call.opened.t.u.levels :=
+    enteredTerms.symm ▸ pubGrow.trans markedGrow
+  have openNodes : ArenaExtends before.t.scope.nodes call.opened.t.scope.nodes :=
+    enteredTerms.symm ▸ pubNodes.trans markedNodes
+  have reg := registry.frame (call.opened_rows_registry arc mapErrOk table unmasked).1
+    openGrowth ready.levels (enteredTerms.symm ▸ markedLevels)
+  obtain ⟨store, wf, memo, grow, nodes, localRows⟩ := call.replay.syntax_store
+    (enteredTerms.symm ▸ markedStore) (enteredTerms.symm ▸ markedLevels) (enteredTerms.symm ▸ markedInst)
+    (call.replay.imported_universes reg)
+  exact ⟨store, wf, memo, openGrowth.trans grow, openNodes.trans nodes, localRows⟩
 
 /-- A published declaration table agrees with the native name map and the
 owner map. The owner map stores the module ordinal and the row's table index. -/
@@ -514,7 +589,7 @@ abbrev FreshArtifactFacts (input : parse.Input) : Prop :=
     (∀ event, Nonempty (RegistryHistoryAt input event)) ∧
     input.views.current = none ∧ input.views.partial_definitions.val = [] ∧ input.views.installed_blocks.val = [] ∧
     input.views.next_row.val = 0 ∧ ModuleOrdinals input.views ∧ BaseLenWF input.views.identities ∧
-    input.views.identities.len = input.views.closures.len
+    input.views.identities.len = input.views.closures.len ∧ RegistryUniversesOK input
 
 private theorem fresh_artifact_facts {input : parse.Input}
     (views : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok input.views)
@@ -566,7 +641,7 @@ private theorem fresh_artifact_facts {input : parse.Input}
     rw [viewsAt]
     exact (Result.ok_injective currentAt).symm
   refine ⟨⟨?_, ?_, by simp [noMask], by simp [PendingBlockGroups, noPending]⟩,
-    ⟨?_, ?_, ?_, ?_⟩, closureOrder, ?_, inactive, noMask, noPending, ?_, ?_, ?_, ?_⟩
+    ⟨?_, ?_, ?_, ?_⟩, closureOrder, ?_, inactive, noMask, noPending, ?_, ?_, ?_, ?_, ?_⟩
   · intro i entry selected
     rw [noArtifacts i] at selected
     cases Result.ok_injective selected
@@ -608,6 +683,9 @@ private theorem fresh_artifact_facts {input : parse.Input}
     unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at identitiesAt
     cases Result.ok_injective identitiesAt
     rfl
+  · intro index entry i key flag found _
+    rw [noArtifacts index] at found
+    cases Result.ok_injective found
 
 /-- Input construction starts the module history with empty physical
 registries, views and declaration rows. -/
@@ -637,9 +715,9 @@ theorem input_new_root_artifact_facts
   obtain ⟨before, created, call⟩ := bind_eq_ok call
   unfold parse.Input.into_root at call
   cases Result.ok_injective call
-  obtain ⟨ready, registry, ordered, history, inactive, mask, pending, zero, ordinals, identityWF, identityLength⟩ := input_new_artifact_facts created
+  obtain ⟨ready, registry, ordered, history, inactive, mask, pending, zero, ordinals, identityWF, identityLength, universes⟩ := input_new_artifact_facts created
   refine ⟨⟨ready.registry, ready.quotients, ready.savedDefinitions, ready.groups⟩,
-    ⟨?_, ?_, registry.ordinalInj, registry.owner⟩, ordered, ?_, inactive, mask, pending, zero, ordinals, identityWF, identityLength⟩
+    ⟨?_, ?_, registry.ordinalInj, registry.owner⟩, ordered, ?_, inactive, mask, pending, zero, ordinals, identityWF, identityLength, universes⟩
   · exact registry.nativeInverse
   · exact registry.nameAt
   · intro event
