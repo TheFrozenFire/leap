@@ -114,7 +114,7 @@ theorem worker_readback_verdict {v r}
   unfold nbe.Engine.read_back at call
   obtain ⟨⟨inner, mid⟩, run, diag⟩ := bind_eq_ok call
   obtain ⟨_, pre, _, failure⟩ := quote_val inv outer val run
-  obtain ⟨G', post, _⟩ := read_verdict pre.inv pre.outer failure diag
+  obtain ⟨G', post, _⟩ := read_verdict pre.inv pre.outer.toOuter failure diag
   exact ⟨G', pre.toQuotePost.trans post⟩
 
 /-- Every public exit of the typed checker carries the state returned by the last engine operation. -/

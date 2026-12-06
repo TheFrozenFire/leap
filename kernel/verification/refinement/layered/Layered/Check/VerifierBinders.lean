@@ -36,7 +36,7 @@ private theorem verifier_binder {v w : native.Verifier} {p dom b i : U32}
   · obtain ⟨growth, bodyBound⟩ := terms_node_priv_ext (r := .lam d e) ext node ⟨d, e, rfl, rd.mono ext.nodesExt, re⟩
     exact ⟨rfl, growth, bodyBound, abMeta.trans (terms_node_meta_ext ext.1.terms.metasWF growth.1.terms.metasWF node)⟩
 
-private theorem holds_loop_frame (ctx : Slice (U32 × U32)) :
+theorem holds_loop_frame (ctx : Slice (U32 × U32)) :
     ∀ v pi l r i (out : native.Verifier × U32 × U32 × U32),
     native.Verifier.holds_loop ctx v pi l r i = ok out →
     TermsPrivExt v.en.t v.en.t → InNodes v.en.t pi → InNodes v.en.t l → InNodes v.en.t r →

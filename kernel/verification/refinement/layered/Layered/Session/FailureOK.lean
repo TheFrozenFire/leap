@@ -72,17 +72,17 @@ theorem QuotePost.atState {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : 
   ⟨Inv.atState st h.inv, OuterOK.atState st h.outer, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.locals,
     rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown⟩
 
-/-- `ty_value` in the engine's world (`TyValueSpec`), with the receipt on refusal. -/
-theorem ty_value_receipt {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty} {tc : TyCode}
+/-- `ty_value` (`TyValueSpec`) in a world, with the receipt on refusal. -/
+theorem ty_value_receipt {W : World} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty} {tc : TyCode}
     {r : core.result.Result nbe.V nbe.Failure}
-    (hinv : Inv (engineWorld en) G Δ en) (hr : TyRep (EngineRd en) t tc) (hb : tc.Below en.d.val)
+    (hinv : Inv W G Δ en) (hr : TyRep (EngineRd en) t tc) (hb : tc.Below en.d.val)
     (ha : tyAllows G.handles Δ t) (h : nbe.Engine.ty_value en t = Result.ok (r, en')) :
-    ∃ G', EnginePost (engineWorld en) G Δ en en' G' ∧
+    ∃ G', EnginePost W G Δ en en' G' ∧
       (∀ v, r = .Ok v → ∃ b, ReadsVal (EngineRd en') v b ∧ ScopedBy (fun k => tc.Below k) b ∧
-        UsableBy (tyOrigin (engineWorld en) Δ G.handles t) (G'.handles.val v)) ∧
-      ∀ f, r = .Err f → FailureIn (engineWorld en) G' Δ en' f := by
-  have spec : TyValueSpec (engineWorld en) nbe.Engine.ty_value :=
-    Proof.Core.ty_value.eq_functions ▸ (core_fixpoint_contract (engineWorld en)).ty_value
+        UsableBy (tyOrigin W Δ G.handles t) (G'.handles.val v)) ∧
+      ∀ f, r = .Err f → FailureIn W G' Δ en' f := by
+  have spec : TyValueSpec W nbe.Engine.ty_value :=
+    Proof.Core.ty_value.eq_functions ▸ (core_fixpoint_contract W).ty_value
   obtain ⟨G', hp, hres⟩ := spec hinv hr hb ha h
   refine ⟨G', hp, fun v hv => ?_, fun f hf => ?_⟩
   · subst hv
