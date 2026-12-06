@@ -1,5 +1,6 @@
 import Layered.Check.ModuleReturns
 import Layered.Check.ModuleLocalPlacement
+import Layered.Check.ModuleRuleFuel
 import Layered.Session.Views
 import ModuleTheory.Coupling
 
@@ -24,19 +25,6 @@ private def levelIndex : LevelView U32 → LevelView Nat
   | .succ u => .succ u.val
   | .max u v => .max u.val v.val
   | .imax u v => .imax u.val v.val
-
-private def nodeIndex : NodeView U32 → NodeView Nat
-  | .bound b => .bound b
-  | .free f => .free f.val
-  | .sort u => .sort u.val
-  | .const n us => .const n.val (us.map UScalar.val)
-  | .app f a => .app f.val a.val
-  | .lam d b => .lam d.val b.val
-  | .pi d b => .pi d.val b.val
-  | .letE d v b => .letE d.val v.val b.val
-  | .proj n i x => .proj n.val i x.val
-  | .natLit n => .natLit n
-  | .strLit s => .strLit s
 
 private def kindIndex : KindView U32 → KindView Nat
   | .axiomRow => .axiomRow
@@ -69,7 +57,7 @@ noncomputable def artifactCells (input : parse.Input) : Cells Nat where
   nodeCount := arenaLen input.t.scope.nodes
   key i := ((arenaCell input.env.name_keys i).bind keyV).map keyIndex
   level i := (arenaCell input.t.u.levels i).map (levelIndex ∘ levelV)
-  node i := (arenaCell input.t.scope.nodes i).map (nodeIndex ∘ nodeV)
+  node i := (arenaCell input.t.scope.nodes i).map physicalNodeV
 
 private def artifactGroup : parse.artifact.decls.Group → Fin 5
   | .Single => 0
