@@ -16,13 +16,19 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 
 namespace Layered.Session
 
-/-- `generate_nested` on acceptance leaves, at each member's name, only a row with that member's `unsafe_` flag:
-the obligation the refusal of unsafe reserved members takes. -/
+/-- `generate_nested` on acceptance, called as `check_block` calls it (the members share one flag `U`, their names
+are not taken, and the reserved recursor names avoid them), leaves at each member's name only a row with flag `U`.
+It does not assert that the row is present: the refusal of unsafe reserved members takes presence from
+`validate_all`, which finds the row. The obligation that refusal takes. -/
 def GenerateNestedFlags : Prop :=
-  ∀ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (i4 o : parse.Input) recn v,
+  ∀ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (i4 o : parse.Input)
+    (recn : Slice U32) (U : Bool) v,
+    (∀ i ∈ inds.val, i.d.unsafe_ = U) → (∀ c ∈ ctors.val, c.d.unsafe_ = U) →
+    (∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name), lookupDeclInMap i4.env.decls n = Result.ok none) →
+    (∀ n ∈ recn.val, n ∉ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name)) →
     inductive.generate_nested i4 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recn .Generated =
       Result.ok (.Ok v, o) →
-    (∀ i ∈ inds.val, ∀ d, lookupDeclInMap o.env.decls i.d.name = Result.ok (some d) → d.unsafe_ = i.d.unsafe_) ∧
-    ∀ c ∈ ctors.val, ∀ d, lookupDeclInMap o.env.decls c.d.name = Result.ok (some d) → d.unsafe_ = c.d.unsafe_
+    ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name), ∀ d,
+      lookupDeclInMap o.env.decls n = Result.ok (some d) → d.unsafe_ = U
 
 end Layered.Session
