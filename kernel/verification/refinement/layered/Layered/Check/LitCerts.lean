@@ -66,12 +66,12 @@ theorem CtorArg.lit (hL : LitFrame W g F k' T Δ) {ck ck' : check.Checker} {np :
     {sh sh' : alloc.vec.Vec (Option (U32 × Usize))}
     (h : CtorArg rows W T Δ ck ck' np ps ul f inds lvls count ra a x q qs rf rf' sh sh')
     (ha : LitTerm W g F a)
-    (hpt : ∀ y ∈ ps.val, ∀ i pt o, arenaCell ck'.en.t.scope.nodes y.val = some (.Free i) →
+    (hpt : count < np.val → ∀ i pt o, arenaCell ck'.en.t.scope.nodes x.val = some (.Free i) →
       ck'.en.locals.val[i.val]? = some (pt, o) → LitTerm W g F pt) :
     CtorArg rows { W with known := k' } T Δ ck ck' np ps ul f inds lvls count ra a x q qs rf rf' sh sh' := by
   refine ⟨fun hlt => ?_, fun hge => ?_⟩
   · obtain ⟨h1, h2, h3, hp⟩ := h.1 hlt
-    exact ⟨h1, h2, h3, ParamCert.lit hL hp ha (hpt x (List.mem_of_getElem? h1))⟩
+    exact ⟨h1, h2, h3, ParamCert.lit hL hp ha (hpt hlt)⟩
   · obtain ⟨hf, rest⟩ := h.2 hge
     exact ⟨FieldCert.lit hL hf ha, rest⟩
 
@@ -82,7 +82,7 @@ theorem CtorStep.lit (hL : LitFrame W g F k' T Δ) {ckF : check.Checker} {np : U
     (h : CtorStep rows W T Δ ckF np ps ul f inds lvls s a x s')
     (ha : ∀ ra, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) a ra → ¬ RawHasLit g ra ∧ ∀ i, ¬ RawFree ra i)
     (hF : ∀ q ∈ s.1, F q.1.val)
-    (hpt : ∀ y ∈ ps.val, ∀ i pt o, arenaCell ckF.en.t.scope.nodes y.val = some (.Free i) →
+    (hpt : s.1.length < np.val → ∀ i pt o, arenaCell ckF.en.t.scope.nodes x.val = some (.Free i) →
       ckF.en.locals.val[i.val]? = some (pt, o) → LitTerm W g F pt) :
     CtorStep rows { W with known := k' } T Δ ckF np ps ul f inds lvls s a x s' := by
   obtain ⟨ck0, q, ra, d, h1, h2, h3, h4, h5, hra, hd, harg⟩ := h
@@ -110,30 +110,47 @@ theorem CtorStep.prefix {W' : World} {ckF : check.Checker} {np : Usize} {ps : Sl
 theorem CtorTele.lit (hL : LitFrame W g F k' T Δ) {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
     {f : inductive.Fields} {inds : Slice inductive.Ind} {lvls : Slice U32}
     (hn : ∀ y, W.node y = arenaCell ckF.en.t.scope.nodes y.val)
-    (hpt : ∀ y ∈ ps.val, ∀ i pt o, arenaCell ckF.en.t.scope.nodes y.val = some (.Free i) →
-      ckF.en.locals.val[i.val]? = some (pt, o) → LitTerm W g F pt)
     {s s'' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {e ef : U32}
     {xs : List U32}
     (h : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
     (∃ r, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i) →
     (∀ q ∈ s''.1, F q.1.val) →
+    List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs (s''.1.drop s.1.length) →
+    (∀ k (hk : k < s''.1.length), k < np.val → ∀ ty v, ckF.en.locals.val[(s''.1[k]'hk).1.val]? = some (ty, v) →
+      LitTerm W g F ty) →
     CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows { W with known := k' } T Δ ckF np ps ul f inds lvls)
       s e xs s'' ef ∧ ∃ t, s''.1 = s.1 ++ t := by
   induction h with
-  | stop hc hnp => exact fun _ _ => ⟨.stop hc hnp, [], by simp⟩
+  | stop hc hnp => exact fun _ _ _ _ => ⟨.stop hc hnp, [], by simp⟩
   | @pi s0 s1 s2 e0 a b x xs0 ef0 hc hp _ ih =>
-    intro hr hF
+    intro hr hF hVar hpt
     obtain ⟨re, hre, hl, hfr⟩ := hr
     obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hc hre
-    obtain ⟨hT', t, ht⟩ := ih ⟨rb, hrb, fun h' => hl (.inr h'), fun i hi => hfr i (.inr hi)⟩ hF
     obtain ⟨q, hq⟩ := CtorStep.prefix hp
+    have hlen2 : s0.1.length < s2.1.length := by
+      have := hVar.length_eq
+      simp only [List.length_cons, List.length_drop] at this
+      omega
+    have hdrop : s2.1.drop s0.1.length = s2.1[s0.1.length]'hlen2 :: s2.1.drop s1.1.length := by
+      rw [hq, List.length_append, List.length_singleton, List.drop_eq_getElem_cons hlen2]
+    rw [hdrop] at hVar
+    obtain ⟨hVx, hVrest⟩ := List.forall₂_cons.mp hVar
+    obtain ⟨hT', t, ht⟩ := ih ⟨rb, hrb, fun h' => hl (.inr h'), fun i hi => hfr i (.inr hi)⟩ hF hVrest hpt
     have ha : ∀ ra', RawTermDenotes (arenaCell ckF.en.t.scope.nodes) a ra' →
         ¬ RawHasLit g ra' ∧ ∀ i, ¬ RawFree ra' i := by
       intro ra' hra'
       cases RawTermDenotes.functional hra' hra
       exact ⟨fun h' => hl (.inl h'), fun i hi => hfr i (.inl hi)⟩
     have hF0 : ∀ q ∈ s0.1, F q.1.val := fun q' hq' => hF q' (by rw [ht, hq]; simp [hq'])
-    exact ⟨.pi hc (CtorStep.lit hL hn hp ha hF0 hpt) hT', q :: t, by rw [ht, hq]; simp⟩
+    have hpt0 : s0.1.length < np.val → ∀ i pt o, arenaCell ckF.en.t.scope.nodes x.val = some (.Free i) →
+        ckF.en.locals.val[i.val]? = some (pt, o) → LitTerm W g F pt := by
+      intro hlt i pt o hcx hloc
+      obtain ⟨ty, val, hcx', hloc', -⟩ := hVx
+      rw [hcx] at hcx'
+      cases expr_ast.Node.Free.inj (Option.some.inj hcx')
+      rw [hloc] at hloc'
+      exact hpt _ hlen2 hlt pt o hloc
+    exact ⟨.pi hc (CtorStep.lit hL hn hp ha hF0 hpt0) hT', q :: t, by rw [ht, hq]; simp⟩
 
 end
 
@@ -211,7 +228,8 @@ theorem CtorTele.fieldRaws {rows : U32 → Option env.Decl} {W : World} {T : Loc
     (∃ r, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i) →
     ∀ k (hk : k < s''.1.length), s.1.length ≤ k → np.val ≤ k →
       ¬ RawHasLit g (s''.1[k]'hk).2 ∧
-        ∀ i, RawFree (s''.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (s''.1[j]'(by omega)).1.val = i := by
+        (∀ i, RawFree (s''.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (s''.1[j]'(by omega)).1.val = i) ∧
+        ∃ a1, ckF.en.locals.val[(s''.1[k]'hk).1.val]? = some (a1, none) := by
   induction h with
   | stop _ _ => intro _ k hk hle _; omega
   | @pi s0 s1 s2 e0 a b x xs0 ef0 hc hp hrest ih =>
@@ -229,10 +247,10 @@ theorem CtorTele.fieldRaws {rows : U32 → Option env.Decl} {W : World} {T : Loc
         simp only [ht, hs1, List.getElem_append_left (by simp : s0.1.length < (s0.1 ++ [q]).length)]
         simp
       rw [hkq]
-      obtain ⟨-, -, -, ⟨g', -, hUn⟩, -⟩ := harg.2 hnp
+      obtain ⟨-, -, hloc1, ⟨g', -, hUn⟩, -⟩ := harg.2 hnp
       have hU := hUn.lit (g := g)
       have hargs : ∀ y ∈ s0.1.map (fun q => RawTerm.free q.1), ¬ RawHasLit g y := RawHasLit.not_free_map (·.1) s0.1
-      refine ⟨fun h' => hl (.inl (RawHasLit.substBlock hargs (hU.1 h'))), fun i hi => ?_⟩
+      refine ⟨fun h' => hl (.inl (RawHasLit.substBlock hargs (hU.1 h'))), fun i hi => ?_, hloc1⟩
       rcases RawFree.substBlock (hU.2 i hi) with h' | ⟨y, hy, hfy⟩
       · exact absurd h' (fun h'' => hfr i (.inl h''))
       · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hy
