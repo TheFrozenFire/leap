@@ -19,3 +19,4 @@ public import LeapRefinement.Image.DecodeAgrees
 public import LeapRefinement.Image.DeclTotal
 public import LeapRefinement.Image.MappedLookup
 public import LeapRefinement.Image.FreezeThaw
+public import LeapRefinement.Image.Writer

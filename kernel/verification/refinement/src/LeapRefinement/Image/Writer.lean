@@ -1341,4 +1341,37 @@ theorem loadDirectory_stream (source : U64 × U64) (count : Usize) (secs : List 
   simp only [c1, c2, c3, c4, c5, c6, not_true_eq_false, or_false, ↓reduceIte]
   rfl
 
+
+/-- The envelope of a finished writer: the bytes it leaves on its sink load, and the directory is
+that of the sections it wrote, given the loader's checks on their contents. -/
+theorem writer_stream_loads {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {count : Usize} {source : U64 × U64} {x : Kernel.flat.writer.Writer W} {done : List (List U8)}
+    {cur : List U8} {w : W} (hx : WriterAt abs x done cur)
+    (h : Kernel.flat.writer.Writer.finish wi si x count source = Result.ok (.Ok w))
+    (hsz : (abs w).bytes.length ≤ Isize.max.toNat)
+    (hchk : DirChecks (streamDir count.val (closedSecs done cur)) (bytesOfL (abs w).bytes)) :
+    (abs w).bytes = streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) (closedSecs done cur) ∧
+      loadDirectory (formatOf source 0x3da3e0a326dbb57d#u64) (bytesOfL (abs w).bytes) =
+        .ok (streamDir count.val (closedSecs done cur)) := by
+  obtain ⟨hw, h17, hint⟩ := writer_finish_ok hs hx h
+  have hb : (abs w).bytes = streamOf 0x3da3e0a326dbb57d#u64 source (u64of count.val) (closedSecs done cur) := by
+    rw [hw]; rfl
+  refine ⟨hb, ?_⟩
+  rw [hb] at hsz hchk ⊢
+  have hlen := streamOf_length 0x3da3e0a326dbb57d#u64 source (u64of count.val) _ h17
+  have hlt : ∀ i (hi : i < 17), ((closedSecs done cur)[i]'(by omega)).length < 2 ^ 64 := by
+    intro i hi
+    have hle := natOff_mono (closedSecs done cur) (show i + 1 ≤ 17 by omega)
+    rw [natOff_succ _ i (by omega)] at hle
+    have hiu : Isize.max.toNat < 2 ^ 64 := by
+      rcases System.Platform.numBits_eq with h | h <;> simp [Isize.max, Isize.numBits, h]
+    simp only [alignUp8, alignDown8] at hle
+    rw [← hlen] at hle
+    omega
+  apply loadDirectory_stream source count _ h17 _ hsz hchk
+  intro i hi
+  have := hint i (by omega)
+  rwa [Nat.mod_eq_of_lt (hlt i hi)] at this
+
 end Leap.Image
