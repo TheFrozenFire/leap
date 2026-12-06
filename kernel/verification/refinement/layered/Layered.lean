@@ -186,6 +186,38 @@ import Layered.Session.DeclsCut
 import Layered.Session.ReadyRows
 import Layered.Session.ValidateMap
 
+import Layered.Check.ModuleBinds
+import Layered.Check.ModuleClosure
+import Layered.Check.ModuleCodec
+import Layered.Check.ModuleDeclarationReads
+import Layered.Check.ModuleDirectory
+import Layered.Check.ModuleDirectoryWrites
+import Layered.Check.ModuleEncoder
+import Layered.Check.ModuleFootprint
+import Layered.Check.ModuleInstallRows
+import Layered.Check.ModuleLevelWrites
+import Layered.Check.ModuleLiteralGuard
+import Layered.Check.ModuleManifest
+import Layered.Check.ModuleNameWrites
+import Layered.Check.ModuleNatural
+import Layered.Check.ModuleOpen
+import Layered.Check.ModulePacked
+import Layered.Check.ModulePayloadReads
+import Layered.Check.ModulePayloadWrites
+import Layered.Check.ModulePublicationCursor
+import Layered.Check.ModuleQuotients
+import Layered.Check.ModuleReader
+import Layered.Check.ModuleRegistration
+import Layered.Check.ModuleRuleFuel
+import Layered.Check.ModuleRulePayloads
+import Layered.Check.ModuleScope
+import Layered.Check.ModuleTableDecode
+import Layered.Check.ModuleTableRows
+import Layered.Check.ModuleTermFields
+import Layered.Check.ModuleTermReads
+import Layered.Check.ModuleTermWrites
+import Layered.Check.ModuleUtf8
+import Layered.Check.ModuleWriterAssembly
 /-!
 # Layered Verification Root Target
 

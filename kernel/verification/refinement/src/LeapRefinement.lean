@@ -19,3 +19,4 @@ public import LeapRefinement.Host.BudgetPoll
 public import LeapRefinement.Host.Checkpoint
 public import LeapRefinement.Host.ThreadEvents
 public import LeapRefinement.Host.WorkerEvents
+public import LeapRefinement.EndStatement.ModuleCalls
