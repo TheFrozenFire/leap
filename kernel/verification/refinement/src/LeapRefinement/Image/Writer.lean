@@ -725,4 +725,134 @@ theorem finish_entries_loop :
     rw [hw1, hw2, hw3, hal]
     simp [dirWords, leBytes64]
 
+
+/-- The section lengths a writer's counters hold. -/
+def secLens (secs : List (List U8)) : List U64 := secs.map fun s => u64of s.length
+
+/-- The header `finish` writes: magic, version and hash identifier, then the fingerprint, the
+source, the declaration count, the section count and the end, then the directory. -/
+def headerBytes (fp : U64) (source : U64 × U64) (count : U64) (lens : List U64) : List U8 :=
+  Kernel.flat.MAGIC.val ++ (core.num.U64.to_le_bytes Kernel.flat.VERSION).val ++ Kernel.flat.HASH.val ++
+    leBytes64 [fp, source.1, source.2, count, u64of 17, lens.foldl alignStep (u64of 632)] ++
+    leBytes64 (dirWords lens 0 (u64of 632))
+
+theorem lens_list {W : Type} {abs : W → FileSink} {x : Kernel.flat.writer.Writer W}
+    {secs : List (List U8)} (hx : WriterAt abs x secs List.nil) (h17 : secs.length = 17) :
+    x.lens.val = secLens secs := by
+  have hl : x.lens.val.length = 17 := x.lens.property
+  apply List.ext_getElem (by simp [secLens, hl, h17])
+  intro i h1 h2
+  apply u64_ext
+  have := hx.lens i (by omega)
+  rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h1, Option.getD_some] at this
+  rw [this]
+  simp [secLens, u64of_val, lenOf, show i < secs.length by omega]
+
+theorem leBytes64_length (l : List U64) : (leBytes64 l).length = 8 * l.length := by
+  induction l with
+  | nil => simp [leBytes64]
+  | cons x xs ih =>
+    simp only [leBytes64, List.flatMap_cons, List.length_append] at ih ⊢
+    rw [ih, (core.num.U64.to_le_bytes x).property]
+    simp; ring
+
+theorem dirWords_length : ∀ (l : List U64) (i : Nat) (off : U64), (dirWords l i off).length = 4 * l.length
+  | [], _, _ => rfl
+  | _ :: l, i, off => by
+    simp only [dirWords, List.length_append, List.length_cons, List.length_nil, dirWords_length l]
+    ring
+
+theorem headerBytes_length (fp : U64) (source : U64 × U64) (count : U64) (lens : List U64)
+    (h : lens.length = 17) : (headerBytes fp source count lens).length = 632 := by
+  simp only [headerBytes, List.length_append, leBytes64_length, dirWords_length, h,
+    Kernel.flat.MAGIC.property, Kernel.flat.HASH.property, (core.num.U64.to_le_bytes _).property]
+  rfl
+
+theorem put_at_zero {a b s : List U8} (hs : s.length = a.length) (hne : s ≠ []) :
+    (⟨a ++ b, 0⟩ : FileSink).put s = ⟨s ++ b, s.length⟩ := by
+  unfold FileSink.put
+  rw [if_neg hne]
+  simp [hs, List.drop_left' hs.symm]
+
+theorem writer_finish_header {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {x : Kernel.flat.writer.Writer W} {secs : List (List U8)} (hx : WriterAt abs x secs List.nil)
+    (h17 : secs.length = 17) {count : Usize} {source : U64 × U64} {w : W}
+    (h : Kernel.flat.writer.Writer.finish_loop0 wi si x count source = Result.ok (.Ok w)) :
+    abs w = ⟨headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens secs) ++
+      writerBody secs List.nil, ((secLens secs).foldl alignStep (u64of 632)).val⟩ := by
+  rw [Kernel.flat.writer.Writer.finish_loop0.eq_def] at h
+  have hc := hx.current
+  have hnot : ¬ x.current ≤ Kernel.flat.SECTIONS := by
+    intro hle; have : x.current.val ≤ (Kernel.flat.SECTIONS).val := hle
+    simp [Kernel.flat.SECTIONS] at this; omega
+  simp only [hnot, ↓reduceIte] at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  have hiv : i = u64of 632 := by
+    obtain ⟨i', hi', p⟩ := spec_eq_ok header_spec
+    rw [hi] at hi'; cases Result.ok_injective hi'
+    apply u64_ext; rw [p, u64of_val]; rfl
+  subst hiv
+  simp only [lift, Std.bind_ok, Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at h
+  have hlens := lens_list hx h17
+  obtain ⟨e, he, h⟩ := bind_eq_ok h
+  have hev := finish_end_loop _ _ _ he
+  obtain ⟨h1, hh1, h⟩ := bind_eq_ok h
+  obtain ⟨h2, hh2, h⟩ := bind_eq_ok h
+  obtain ⟨h3, hh3, h⟩ := bind_eq_ok h
+  obtain ⟨fp, hfp, h⟩ := bind_eq_ok h
+  have hfpv : fp = 0x3da3e0a326dbb57d#u64 := (Result.ok_injective hfp).symm
+  subst hfpv
+  try simp only [uncurry_apply_pair, lift, Std.bind_ok,
+    Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at h
+  obtain ⟨h4, hh4, h⟩ := bind_eq_ok h
+  obtain ⟨it2, hit2, h⟩ := bind_eq_ok h
+  have hit2v : it2 = ⟨⟨x.lens.val⟩, 0#usize⟩ := (Result.ok_injective hit2).symm
+  subst hit2v
+  obtain ⟨h5, hh5, h⟩ := bind_eq_ok h
+  have e1 := extend_val hh1
+  have e2 := extend_val hh2
+  have e3 := extend_val hh3
+  have e4 := finish_words_loop _ _ _ hh4
+  rw [Array.make_val] at e4
+  have e5 := finish_entries_loop _ _ _ _ _ (by rw [hlens]; simp [secLens, h17]) hh5
+  have hcnt : UScalar.cast UScalarTy.U64 count = u64of count.val := by
+    apply u64_ext; rw [UScalar.cast_val_eq, u64of_val]; rfl
+  have hsec : UScalar.cast UScalarTy.U64 Kernel.flat.SECTIONS = u64of 17 := by
+    apply u64_ext; rw [UScalar.cast_val_eq, u64of_val]; simp [Kernel.flat.SECTIONS]
+  have hH : h5.val = headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens secs) := by
+    rw [e5, e4, e3, e2, e1, hev, hcnt, hsec, hlens]
+    simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, Array.val_to_slice, headerBytes,
+      List.nil_append, List.append_assoc]
+    rfl
+  have hHl := headerBytes_length 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens secs)
+    (by simp [secLens, h17])
+  obtain ⟨⟨r, t⟩, c1, h⟩ := bind_eq_ok h
+  rcases r with n0 | e0 <;> simp only [uncurry_apply_pair] at h
+  swap; · exact absurd h err_ne_ok
+  obtain ⟨⟨r, t1⟩, c2, h⟩ := bind_eq_ok h
+  rcases r with u1 | e1 <;> simp only [uncurry_apply_pair] at h
+  swap; · exact absurd h err_ne_ok
+  obtain ⟨⟨r, t2⟩, c3, h⟩ := bind_eq_ok h
+  rcases r with n2 | e2 <;> simp only [uncurry_apply_pair] at h
+  swap; · exact absurd h err_ne_ok
+  obtain ⟨⟨r, t3⟩, c4, h⟩ := bind_eq_ok h
+  rcases r with u3 | e3 <;> simp only [uncurry_apply_pair] at h
+  swap; · exact absurd h err_ne_ok
+  have hw := Result.ok_injective h
+  simp only [core.result.Result.Ok.injEq] at hw
+  subst hw
+  obtain ⟨p1, s1⟩ := hs.seek _ _ _ _ c1
+  have s2 := hs.write_all _ _ _ c2
+  obtain ⟨p3, s3⟩ := hs.seek _ _ _ _ c3
+  have s4 := hs.flush _ _ c4
+  simp only [FileSink.seekPos, Option.some.injEq] at p1 p3
+  rw [s4, s3, s2, s1, hx.file]
+  have hdv : (alloc.vec.Vec.deref h5).val = h5.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+  rw [hdv, hH]
+  have hne : headerBytes 0x3da3e0a326dbb57d#u64 source (u64of count.val) (secLens secs) ≠ [] := by
+    intro hn; rw [hn] at hHl; simp at hHl
+  rw [← p1, show ((0#u64 : U64)).val = 0 from rfl,
+    put_at_zero (by rw [hHl, zeroHeader_length]) hne, ← p3, hev, hlens]
+
 end Leap.Image
