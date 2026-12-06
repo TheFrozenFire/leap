@@ -176,7 +176,9 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
       | some p =>
         simp only [core.option.Option.map,
           inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32.call_once,
-          Aeneas.Std.uncurry_apply_pair, bind_ok] at hmap
+          Aeneas.Std.uncurry_apply_pair] at hmap
+        obtain ⟨m, hm, hmap⟩ := bind_eq_ok hmap
+        cases Result.ok_injective hm
         cases Result.ok_injective hmap
         cases hs'
         exact ⟨⟨rv, hrv⟩, List.take_length, by simp⟩
@@ -405,7 +407,9 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
       | some p =>
         simp only [core.option.Option.map,
           inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32.call_once,
-          Aeneas.Std.uncurry_apply_pair, bind_ok] at hmap
+          Aeneas.Std.uncurry_apply_pair] at hmap
+        obtain ⟨m, hm, hmap⟩ := bind_eq_ok hmap
+        cases Result.ok_injective hm
         cases Result.ok_injective hmap
         cases hso
         exact ⟨[], rv, List.take_length, by simp, hrv, trivial, fun i hi => .inl (hfv i hi)⟩
