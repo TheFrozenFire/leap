@@ -31,7 +31,7 @@ w=/tmp/deps-$part
 mkdir -p "$HOME/.cache/leap/toolchains"
 ln -sfn "${toolchain:-$HOME/code/leap-scratch/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD)}" \
   "$HOME/.cache/leap/toolchains/$LEAN_ELAN"
-rm -rf "$w" "$w.peak" "$w.pss" "$out/$part"
+rm -rf "$w" "$w".measure-* "$out/$part"
 mkdir -p "$out/$part"
 # leap: leap-seed.sh over DEPS; OUT/leap gets its log, its leapmeta part's summary and statuses as the other parts', and
 # the set only when leap-seed.sh succeeded, which tags it last.
@@ -65,18 +65,13 @@ fi
 # not see) would otherwise hold the VM until the lane's runtime limit. It stays in the job's process group, which
 # stopping the job stops.
 tree() { local p; for p in $(ps -o pid= --ppid "$1"); do tree "$p"; done; echo "$1"; }
-# The build runs in a cgroup of its own: its anonymous memory's peak (bench/cgroup-anon-peak.py, each page once however
-# many lanes share it) and its process tree's total Pss (bench/memory-census/peak.py) join the build's memory.json
-# (peakCgroup and its parts, peakTreePss) beside the build's own samples, with the Mathlib pin the build read (mathlib:
-# the projects' packages' Mathlib checkout), which the dashboard compares against stock's runs of that pin.
-XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$w.peak PSS=$w.pss SAMPLER=bench/cgroup-anon-peak.py PEAKPY=bench/memory-census/peak.py \
-  PYTHONUNBUFFERED=1 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c '
-    python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
-    python3 -B bench/file-build/dependencies.py "$@" & build=$!
-    python3 -B "$PEAKPY" "$build" > "$PSS" & pss=$!
-    wait "$build"; status=$?
-    kill "$sampler"; wait "$sampler" "$pss" || true
-    exit "$status"' _ "$w" "${args[@]}" > >(tee "$out/$part/log") 2>&1 &
+# The leap-elab build runs in a cgroup of its own, measured alone (dependencies.py --measure, bench/measured.sh): its
+# anonymous memory's peak (bench/cgroup-anon-peak.py, each page once however many lanes share it), its process tree's
+# total Pss (bench/memory-census/peak.py) and its wall time join the build's memory.json (peakCgroup and its parts,
+# peakTreePss, buildSeconds) beside the build's own samples, with the Mathlib pin the build read (mathlib: the projects'
+# packages' Mathlib checkout), which the dashboard compares against stock's runs of that pin. The steps before the build
+# (stock's parser export of the targets) and the wait for the VM stay out of them.
+PYTHONUNBUFFERED=1 python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" --measure "$w.measure" > >(tee "$out/$part/log") 2>&1 &
 build=$!
 while kill -0 "$build" 2> /dev/null; do
   sleep 60
@@ -97,19 +92,23 @@ if [ -s "$w/set/modules.txt" ] && [ -s "$w/set/format" ]; then
 fi
 for f in summary.json inputs/expected-modules.txt inputs/owners.json; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/$part/"; done
 for f in status.jsonl memory.json memory-samples.jsonl; do [ ! -e "$w/build/$f" ] || cp "$w/build/$f" "$out/$part/"; done
-if [ -s "$w.peak" ] && [ -s "$w.pss" ] && [ -e "$out/$part/memory.json" ]; then
+# A build resumed from its checkpoints ran twice: its peaks are the larger run's, its wall time both runs'.
+if [ -e "$out/$part/memory.json" ] && compgen -G "$w.measure-*.peak" > /dev/null; then
   python3 -c '
-import json, sys
-memory, peak, pss, mathlib = sys.argv[1:]
+import glob, json, sys
+memory, prefix, mathlib = sys.argv[1:]
+runs = sorted(glob.glob(f"{prefix}-*.peak"))
 m = json.load(open(memory))
 m["mathlib"] = mathlib
+peaks = [list(map(int, open(r).read().split())) for r in runs if open(r).read().split()]
 (m["peakCgroup"], m["peakCgroupMillis"], m["peakMemory"], m["peakMemoryMillis"], m["peakMemoryAnon"], m["peakMemoryFile"],
- m["peakCgroupPrivate"], m["peakCgroupShmem"], m["peakCgroupMapped"]) = map(int, open(peak).read().split())
-m["peakTreePss"] = json.load(open(pss))["peakPss"]
-json.dump(m, open(memory, "w"))' "$out/$part/memory.json" "$w.peak" "$w.pss" \
+ m["peakCgroupPrivate"], m["peakCgroupShmem"], m["peakCgroupMapped"]) = max(peaks)
+m["peakTreePss"] = max(json.load(open(r[:-5] + ".pss"))["peakPss"] for r in runs)
+m["buildSeconds"] = sum(int(open(r[:-5] + ".wall").read()) for r in runs)
+json.dump(m, open(memory, "w"))' "$out/$part/memory.json" "$w.measure" \
     "$(git -C "$HOME/code/leap-scratch/projects/CompPoly/.lake/packages/mathlib" rev-parse HEAD)"
 fi
-rm -f "$w.peak" "$w.pss"
+rm -f "$w".measure-*
 for f in "$w"/packages/*/status.jsonl; do
   [ -e "$f" ] || continue
   p=$(basename "$(dirname "$f")")
