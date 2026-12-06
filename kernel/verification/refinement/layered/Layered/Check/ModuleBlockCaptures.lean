@@ -1,4 +1,5 @@
 import Layered.Check.ModuleReceiverRows
+import Layered.Check.GenerateInnerCalls
 import ModuleTheory.BlockTransport
 
 /-! # Physical captures for inductive block transport -/
@@ -42,6 +43,36 @@ end Layered.Terms
 namespace Layered.Check.ModuleCodec
 
 open Layered.Terms Leap.Refinement.Terms
+
+/-- The selected checker store does not change captured cells or the view
+that resolved the package's operands. -/
+theorem _root_.Layered.Check.PackageCapture.module_view {entry : parse.Input}
+    (capture : PackageCapture entry) :
+    artifactCells capture.taken = artifactCells entry ∧ capture.taken.views = entry.views := by
+  obtain ⟨actual, _, _⟩ := input_context_progress capture.capture
+  obtain ⟨_, _, _, taken, _, _⟩ := package_store_fields capture.selectStore
+  rw [taken, actual]
+  exact ⟨rfl, rfl⟩
+
+/-- Fixed support at a flat block stage reads the owner and visibility route
+of the very package consumed by the checker. -/
+theorem _root_.Layered.Check.PackageCapture.module_scope {entry : parse.Input}
+    (capture : PackageCapture entry) {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows)
+    (cache : CachedContextOK entry) (localMap : entry.views.local.flat = none)
+    (nameMap : entry.env.name_map.flat = none) (owners : entry.views.owners.base = none)
+    (closures : ∀ current, entry.views.current = some current →
+      ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index entry.views.closures
+        (UScalar.cast .Usize current) = Result.ok closure) :
+    ScopedContextAt capture.taken rows capture.ctx := by
+  have scope := context_scoped table cache
+    (fun text _ => spelling_total table localMap nameMap owners closures text) capture.capture
+  have envAt := capture.fields.2.1
+  have viewAt := capture.module_view.2
+  simpa only [ScopedContextAt, ViewSpellingAt, envAt, viewAt, show
+    parse.views.Input.visible_constant capture.taken = parse.views.Input.visible_constant entry from by
+      funext key
+      unfold parse.views.Input.visible_constant
+      rw [viewAt]] using scope
 
 /-- An occupied rule RHS in the captured source arena supplies the two
 physical rank functions used to inspect its relocated head spine. -/
