@@ -734,7 +734,9 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         context_source := out.context_source
         context_reset := out.context_reset
         generations := out.generations } ∧
-      (∀ d ∈ decls.val, CountsBelow d) := by
+      (∀ d ∈ decls.val, CountsBelow d) ∧
+      SpellingAgrees p1.taken p1.ctx ∧ SpellingAgrees p2.taken p2.ctx ∧
+      SpellingAgrees p3.taken p3.ctx ∧ SpellingAgrees p4.taken p4.ctx := by
   obtain ⟨hpt1, hpe1, -⟩ := p1.fields
   simp only at hpt1 hpe1
   -- the first stage: the entry's capture returns its cached context
@@ -744,7 +746,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have envCtx1 : ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
       EnvOK t' inp.env synthetic.Context.LIVE rows' → EnvOK t' inp.env p1.ctx rows' := by
     intro t' rows' h
-    have := PackageCapture.envCtx p1 cache T.unpacked T.idle T.localLen t' rows'
+    have := PackageCapture.envCtx p1 cache T.unpacked T.route t' rows'
     rw [hpe1] at this
     exact this h
   have hK1 : nbe.Known.new inp.env p1.ctx = ok inp.context.known := by
@@ -795,7 +797,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     · intro text hst' n hn
       change synthetic.resolve ck0.en.env ck0.en.context text = _ at hn
       rw [hevc0, hpe1, hctxc0] at hn
-      exact p1.resolve_present cache T.unpacked T.idle T.localLen hEI.table text hst' n hn
+      exact p1.resolve_present cache T.unpacked T.route hEI.table text hst' n hn
   have native1 : NativeOK (engineWorld ck0.en) ⟨p1.selected, inp.env⟩ := by
     have := (p1.checker_native cache.1 checksT baseT htc0 hevc0 hctxc0).2
     rw [hpe1] at this; exact this
@@ -820,7 +822,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     ((T0.congr (inp' := { inp with t }) rfl rfl rfl rfl rfl rfl).capture p1.capture).package p1.selectStore
   have T2 : CacheTracked before2 := declare_checked_inductives_track hdci (T1.congr rfl rfl rfl rfl rfl rfl)
   have cache2 := T2.cached
-  have envCtx2 := PackageCapture.envCtx p2 cache2 T2.flat T2.idle T2.localLen
+  have envCtx2 := PackageCapture.envCtx p2 cache2 T2.flat T2.route
   have hK2 := p2.knownNew cache2
   have hKO2 := p2.knownOK cache2.1
   obtain ⟨htc2, hevc2, hctxc2, hknc2⟩ := checker_continuing_fields hc2
@@ -847,7 +849,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       rw [hevc2, hctxc2, hk2e]; exact hKO2
     · intro text hst' n hn
       rw [hevc2, hctxc2, hpe2] at hn
-      exact p2.resolve_present cache2 T2.flat T2.idle T2.localLen hE1.table text hst' n hn
+      exact p2.resolve_present cache2 T2.flat T2.route hE1.table text hst' n hn
   have reuse2 : (ck1.en.s.generation = none ∨ ck1.en.s.generation = some p2.ctx.generation) →
       p2.ctx.known = ck1.en.known ∧
         ∀ n, NativeMatch ck1.en.t ck1.en.env ck1.en.context n → NativeMatch ck1.en.t p2.taken.env p2.ctx n := by
@@ -899,7 +901,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have T3' : CacheTracked p2.taken := (T2.capture p2.capture).package p2.selectStore
   have T3 : CacheTracked before3 := declare_constructors_track hdc (T3'.congr rfl rfl rfl rfl rfl rfl)
   have cache3 := T3.cached
-  have envCtx3 := PackageCapture.envCtx p3 cache3 T3.flat T3.idle T3.localLen
+  have envCtx3 := PackageCapture.envCtx p3 cache3 T3.flat T3.route
   have hK3 := p3.knownNew cache3
   have hKO3 := p3.knownOK cache3.1
   obtain ⟨htc4, hevc4, hctxc4, hknc4⟩ := checker_continuing_fields hc4
@@ -931,7 +933,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       rw [hevc4, hctxc4, hk4e]; exact hKO3
     · intro text hst' n hn
       rw [hevc4, hctxc4, hpe3] at hn
-      exact p3.resolve_present cache3 T3.flat T3.idle T3.localLen hE2.table text hst' n hn
+      exact p3.resolve_present cache3 T3.flat T3.route hE2.table text hst' n hn
   have reuse3 : (ck3.en.s.generation = none ∨ ck3.en.s.generation = some p3.ctx.generation) →
       p3.ctx.known = ck3.en.known ∧
         ∀ n, NativeMatch ck3.en.t ck3.en.env ck3.en.context n → NativeMatch ck3.en.t p3.taken.env p3.ctx n := by
@@ -1082,7 +1084,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     · obtain ⟨n, hfu, -⟩ := hbfe hbv
       exact (T4'.fresh_universe hfu).congr rfl rfl rfl rfl rfl rfl
   have cache4 := T4.cached
-  have envCtx4 := PackageCapture.envCtx p4 cache4 T4.flat T4.idle T4.localLen
+  have envCtx4 := PackageCapture.envCtx p4 cache4 T4.flat T4.route
   have hK4 := p4.knownNew cache4
   have hKO4 := p4.knownOK cache4.1
   obtain ⟨htc7, hevc7, hctxc7, hknc7, -⟩ := checker_with_safety_fields hws7
@@ -1109,7 +1111,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       rw [hevc7, hctxc7, hk7e]; exact hKO4
     · intro text hst' n hn
       rw [hevc7, hctxc7, hpe4] at hn
-      exact p4.resolve_present cache4 T4.flat T4.idle T4.localLen hE7L.table text hst' n hn
+      exact p4.resolve_present cache4 T4.flat T4.route hE7L.table text hst' n hn
   have reuse4 : (ck5.en.s.generation = none ∨ ck5.en.s.generation = some p4.ctx.generation) →
       p4.ctx.known = ck5.en.known ∧
         ∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n → NativeMatch p4.taken.t p4.taken.env p4.ctx n := by
@@ -1258,17 +1260,20 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     rw [hpe3, hkeys2, hpe2, hkeys1] at h
     rw [hkO]; exact h
   -- the known constants of the first two stages
-  have hk1s := known_spellings T.cache T.reset T.source hEI.table T.idle T.localLen T.unpacked
+  have hk1s := known_spellings T.cache T.reset T.source hEI.table T.unpacked T.route
   rw [← hkn1] at hk1s
   have hr3 : EnvRows p2.taken.env (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
       Function.update r d.name (some d)) rows) := hE1L.table
   have hk3s := p2.spellings T2 hr3
   rw [← hk3] at hk3s
-  have idle3 : p2.taken.views.current = none := by rw [p2.takenFields.2.1]; exact T2.idle
-  have local3 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash p2.taken.views.local = ok 0#usize := by
-    rw [p2.takenFields.2.1]; exact T2.localLen
-  have hcls := known_classify (added := ds.map (·.name)) hEI.table hr3 T.idle T.localLen idle3 local3 T.unpacked
+  have view3 : p2.taken.views = inp.views := by
+    rw [p2.takenFields.2.1, hinp1]
+    exact p1.takenFields.2.1
+  have scoped1 := p1.spelling_agrees cache T.unpacked T.route hEI.table
+  have scoped2 := p2.spelling_agrees cache2 T2.flat T2.route (hpe2 ▸ hr3)
+  have scoped3 := p3.spelling_agrees cache3 T3.flat T3.route (hpe3 ▸ hE2L.table)
+  have scoped4 := p4.spelling_agrees cache4 T4.flat T4.route hE7L.table
+  have hcls := known_classify (added := ds.map (·.name)) hEI.table hr3 view3
     (by rw [hpe2, hmap1]) (by rw [hpe2]; exact hntI.congr hn1 hmap1 hkeys1 hint1)
     (fun n h => by
       obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp h
@@ -1293,7 +1298,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         rwa [hpe2, hn1] at this,
       fun i text m ht hi => by
         rw [hev3]
-        exact slot_of_spelling hr3 idle3 local3 (by rw [hpe2]; exact T2.flat) hk3s i text m ht hi⟩,
+        exact slot_of_spelling hr3 hk3s i text m ht hi⟩,
     by rw [hev3, hpe2]; exact hntI.congr hn1 hmap1 hkeys1 hint1, ho3.levels,
     fun hs => hX13 (.inr (by rw [hgen1, package_store_generation p1.selectStore, hs])), hX13k, hxN1, hxN3, hxL3, hpar3,
     huns3,
@@ -1312,7 +1317,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     hN58.trans hxNO, hL58.trans hxLO, hxNO, hxLO, hq8.xL, by rw [hnO]; exact hIE, hntE.congr hnO hmO hkO hiO,
     by rw [known_new_name_map hmO, hknE, known_new_name_map hmI3], hstO,
     fun d hd => (hrows d (by rw [vec_deref_val]; exact hd)).mono hxNO hq8.outer.levels.mem hlwO.mem hxLO hnO,
-    fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO, hDeclRec, hDeclNames, hfrom, hkeysO, hfrO.2, hcounts⟩
+    fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO, hDeclRec, hDeclNames, hfrom, hkeysO, hfrO.2, hcounts, scoped1, scoped2, scoped3, scoped4⟩
 
 #print axioms generate_inner_ok
 #print axioms ctorRaw_of_certs
