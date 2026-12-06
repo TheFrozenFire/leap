@@ -383,4 +383,19 @@ theorem CtorTele.param_handles {rows : U32 → Option env.Decl} {W : World} {T :
       rw [hl] at this
       simpa [Nat.add_assoc, Nat.add_comm 1 k] using this
 
+/-- A free variable of a raw term is a free local of it. -/
+theorem RawFree.freeIn : ∀ {r : RawTerm} {i : Nat}, RawFree r i → ∃ u : U32, u.val = i ∧ FreeIn u r
+  | .free fv, _, h => ⟨fv, h, rfl⟩
+  | .app f a, i, h | .lam f a, i, h | .pi f a, i, h => by
+    rcases h with h | h
+    · obtain ⟨u, hu, hf⟩ := RawFree.freeIn (r := f) h; exact ⟨u, hu, .inl hf⟩
+    · obtain ⟨u, hu, hf⟩ := RawFree.freeIn (r := a) h; exact ⟨u, hu, .inr hf⟩
+  | .letE t v b, i, h => by
+    rcases h with h | h | h
+    · obtain ⟨u, hu, hf⟩ := RawFree.freeIn (r := t) h; exact ⟨u, hu, .inl hf⟩
+    · obtain ⟨u, hu, hf⟩ := RawFree.freeIn (r := v) h; exact ⟨u, hu, .inr (.inl hf)⟩
+    · obtain ⟨u, hu, hf⟩ := RawFree.freeIn (r := b) h; exact ⟨u, hu, .inr (.inr hf)⟩
+  | .proj _ _ s, i, h => RawFree.freeIn (r := s) h
+  | .bound _, _, h | .sort _, _, h | .const .., _, h | .natLit _, _, h | .strLit _, _, h => h.elim
+
 end Layered.Check
