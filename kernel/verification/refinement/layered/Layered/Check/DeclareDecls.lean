@@ -33,7 +33,9 @@ theorem finish_package_facts {inp out : parse.Input} {r : core.result.Result Uni
 /-- `Input::declare` (`declaration.rs:202-247`) of a constant or a quotient primitive at an idle session input keeps the
 three facts: a constant is installed with the kind `into_decl` builds from its value (`install_declsClosed`), a
 quotient primitive is declared (`quotient_declsClosed`) and its package finished, and an identical redeclaration
-changes nothing. -/
+changes nothing. A session input is not an import root: only `Input::new_root` and `load_bootstrap_mapped_root` make
+one (`parse.rs:354-359`), whose quotient primitives are read through display names. At an idle input `declare`
+registers nothing; a declaration inside a current module view registers its names, on the module line. -/
 theorem declare_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d : declaration.Declaration}
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
@@ -81,6 +83,44 @@ theorem declare_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
       obtain ⟨a, b, c⟩ := quotient_declsClosed hnt hok hlw hinst henv hdc hdep hlit hroot
         (signature_into_decl_ok hdecl).2.2.2.1 ⟨kindStr, hStr⟩ hq
       exact finish_package_facts hf a b c
+    | MutualDefinitions defs safety => exact absurd rfl (hnotMut defs safety)
+
+/-- `Input::declare` of a constant or a quotient primitive at an idle session input keeps the name map's flat table:
+`install` and `finish_package` leave the map, and `quotient::declare` interns into its local table. -/
+theorem declare_nameMapFlat {inp out : parse.Input} {d : declaration.Declaration} (hnt : NameTablesOK inp.env)
+    (hroot : inp.root = false) (hidle : inp.views.current = none)
+    (hnotInd : ∀ blk, d ≠ .Inductive blk) (hnotMut : ∀ defs safety, d ≠ .MutualDefinitions defs safety)
+    (h : declaration.Input.declare inp d = Result.ok (.Ok (), out)) :
+    out.env.name_map.flat = inp.env.name_map.flat := by
+  obtain ⟨checked, -, inner, registration⟩ := declare_success_calls h
+  have hv := (declare_inner_views_frame (fun r t t' hh => (settle_map_err_ok hh).1) inner).1
+  have hout : out = checked := by
+    rcases registration with rfl | ⟨_, _, -, hin, -⟩
+    · rfl
+    · unfold parse.views.Input.in_module at hin
+      rw [hv, hidle] at hin
+      simp [core.option.Option.is_some] at hin
+  subst hout
+  rcases declare_inner_arms inner with ⟨-, rfl⟩ | ⟨-, arm⟩
+  · rfl
+  · cases d with
+    | Axiom sig uns =>
+      obtain ⟨decl, -, hi⟩ := arm
+      rw [install_nameMap hi]
+    | Definition sig val hints safety =>
+      obtain ⟨-, decl, -, hi⟩ := arm
+      rw [install_nameMap hi]
+    | Theorem sig val =>
+      obtain ⟨-, decl, -, hi⟩ := arm
+      rw [install_nameMap hi]
+    | Opaque sig val uns =>
+      obtain ⟨-, decl, -, hi⟩ := arm
+      rw [install_nameMap hi]
+    | Inductive block => exact absurd rfl (hnotInd block)
+    | Quotient sig kind =>
+      obtain ⟨kindStr, s, decl, inp1, -, -, -, hq, hf⟩ := arm
+      rw [(finish_package_ok hf).2.2.1]
+      exact quotient_nameMapFlat hnt hroot hq
     | MutualDefinitions defs safety => exact absurd rfl (hnotMut defs safety)
 
 end Layered.Check
