@@ -39,9 +39,23 @@ theorem string_literal_support_flag {self self' : parse.Input}
     intro _ nm hm
     rw [he]; exact spelled nm hm
   | Err _ =>
-    unfold parse.Input.string_literal_support at h
-    unwind h
-    all_goals (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hf)
+    have hsame : self' = self := by
+      unfold parse.Input.string_literal_support at h
+      split at h
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      · obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨r1, -, h⟩ := bind_eq_ok h
+        cases r1 with
+        | Ok _ =>
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨b, -, h⟩ := bind_eq_ok h
+          split at h
+          · cases (Prod.mk.inj (Result.ok_injective h)).1
+          · obtain ⟨_, -, h⟩ := bind_eq_ok h
+            exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+        | Err _ => exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    subst hsame
+    exact hf
 
 theorem check_string_literals_loop_flag (i : parse.Input) :
     ∀ (ret : alloc.vec.Vec U32)
@@ -180,7 +194,7 @@ theorem LitInv.literals {a b : parse.Input} (h : LitInv a) (frame : InputFrame a
     DepClosed.grow h.closed h.store (by rw [ht]; exact ArenaExtends.refl _) (fun n hn => (declared_congr hv he).mpr hn)
       hrec hown hdeps
   have hmark : ∀ root, DepMarked b root → DepMarked a root := fun root hm => by
-    simpa only [DepMarked, hrec, hdeps] using hm
+    simpa only [DepMarked, hrec, hdeps, hown] using hm
   refine ⟨⟨fk.2 h.tables h.lit.cached, fun root nm hm hl => ?_⟩, hrec.trans h.plain, closed', he ▸ h.tables,
     ht ▸ h.store, ht ▸ h.levels, ht ▸ h.inst, he ▸ h.rows⟩
   rw [he]
@@ -231,7 +245,7 @@ theorem install_metadata_loop_lit (recursive reflexive : Bool) (nested : Usize) 
     have hdd := decl_clone_eq hd
     subst d
     rw [hfst] at hpres
-    have hl1 := hl.replace (hpres i1 List.mem_cons_self) hrep
+    have hl1 : LitInv inp1 := LitInv.replace hl (by exact hpres i1 List.mem_cons_self) hrep
     refine ih iter1 inp1 res h6 hl1 fun i hi => ?_
     obtain ⟨x, hx⟩ := hpres i (List.mem_cons_of_mem _ hi)
     unfold inductive.replace at hrep
@@ -268,7 +282,7 @@ theorem validate_rules_lit (n0 : U32)
     obtain ⟨⟨r, input1⟩, hcd, h⟩ := bind_eq_ok h
     cases r with
     | Ok u => cases u; exact ih _ _ _ h (hl.dep hcd)
-    | Err e => cases Result.ok_injective h; exact ⟨fun _ hi => by cases hi, fun _ hp => by cases hp; exact ⟨e, rfl⟩⟩
+    | Err e => cases Result.ok_injective h; exact ⟨fun _ hi => (by cases hi), fun _ hp => by cases hp; exact ⟨e, rfl⟩⟩
 
 /-- `inductive::validate_all`'s loop keeps the receipts on acceptance. -/
 theorem validate_all_loop_lit (hArc : ArcGetMutLaw) :
@@ -460,7 +474,9 @@ theorem check_block_lit (hArc : ArcGetMutLaw) (hGen : GenerateNestedFrame) (hGen
   | Ok u => cases u; exact validate_all_lit hArc L6 hval
   | Err e =>
     subst hr
-    simp [core.result.Result.map_err] at hr10
+    unfold core.result.Result.map_err at hr10
+    obtain ⟨_, _, hr10⟩ := bind_eq_ok hr10
+    cases Result.ok_injective hr10
 
 /-- `inductive::block_header` writes only the interned parameter levels, which extend the level arena. -/
 theorem block_header_lit {s s' : parse.Input} {inds : Slice inductive.Ind}
@@ -526,7 +542,9 @@ theorem declare_block_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : Gen
   · obtain ⟨rfl, s, c, -, rfl⟩ := finish_package_shape hfin
     have hl : LitInv inp := ⟨hr.literals, hr.phys.1.2.1, hr.phys.1.2.2.2, hR.core.keys.tables, hR.core.store,
       hR.core.levels, hR.core.inst, ⟨_, hR.core.rows⟩⟩
-    exact (add_typed_lit hArc vf hGen hGenL hR.core hr.live hr.cached (hR.declsClosed hcpl htf) hr.checks.2
-      hr.baseHolder hl ha).lit
+    have L : LitInv temp := add_typed_lit hArc vf hGen hGenL hR.core hr.live hr.cached (hR.declsClosed hcpl htf)
+      hr.checks.2 hr.baseHolder hl ha
+    have L2 : LitInv { temp with checks := s, count := c } := LitInv.congr L rfl rfl rfl rfl rfl rfl rfl
+    exact L2.lit
 
 end Layered.Session
