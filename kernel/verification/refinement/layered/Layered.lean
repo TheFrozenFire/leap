@@ -215,6 +215,7 @@ import Layered.Check.ModuleRegistration
 import Layered.Check.ModuleRuleFuel
 import Layered.Check.ModuleRulePayloads
 import Layered.Check.ModuleScope
+import Layered.Check.ModuleStructuralPlacement
 import Layered.Check.ModuleTableDecode
 import Layered.Check.ModuleTableRows
 import Layered.Check.ModuleTermFields
