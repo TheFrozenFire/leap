@@ -662,4 +662,59 @@ theorem QueryPasses.state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR
 
 #print axioms QueryPasses.state
 
+/-- A store seeded with a verdict map satisfies the store invariant in every world that authorizes the map. -/
+theorem with_verdicts_storeInv {known : nbe.Known} {hm : NativeVerdicts} {s : nbe.Store}
+    (hs : nbe.Store.with_verdicts known hm = Result.ok s) {W : Nbe.World} {ev : env.Environment}
+    (hn : NativeOK W ⟨s, ev⟩) : StoreInv W Ghost.init s ev := by
+  unfold nbe.Store.with_verdicts at hs
+  obtain ⟨fresh, hdef, hs⟩ := bind_eq_ok hs
+  cases Result.ok_injective hs
+  have inv := (store_default_inv (W := W) (env := ev) hdef).1
+  exact inv.transport (hnat := hn) (by cases inv.clearable; constructor <;> assumption)
+    (fun _ _ h => h) rfl rfl (fun _ _ h => h) inv.cache.scopes inv.scopesValid inv.scopesBound inv.lastScopeValid
+
+/-- The first pass of a query starts from the post-guard input's terms and the store its guards seed, which
+satisfy what a query pass needs when the input's terms, environment and holders do. -/
+theorem QueryStart.state {inp ready : parse.Input} {q : parse.query.Query} {store : nbe.Store}
+    (start : QueryStart inp q ready store) (hok : StoreOK ready.t.u.levels ready.t.scope)
+    (hlw : LevelArenaWF ready.t.u.levels) (hinst : InstOK ready.t)
+    (hE : EnvOK ready.t ready.env synthetic.Context.LIVE rows) (hc : DeclsClosed ready.t ready.env)
+    (base : HolderOK ready.t ready.env ready.base_verdicts.1 ready.base_verdicts.2)
+    (pool : ∀ s ∈ ready.stores.val, HolderOK ready.t ready.env s.verdict_known s.native) :
+    ∃ kn, nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn ∧
+      KnownResolutions ready.env synthetic.Context.LIVE kn ∧ QueryState rows ready.env kn ready.t store := by
+  have receipts := start.verdicts base pool
+  obtain ⟨_, known, _, _, _, hk, _, hs⟩ := start
+  exact ⟨known, hk, knownResolutions_of_live_known hk, hok, hlw, hinst, hE, hc, receipts, Ghost.init,
+    with_verdicts_storeInv hs (VerdictsOK.nativeOK_static receipts)⟩
+
+/-- A returning query passes its guards and runs its authorization rounds to a last pass whose terms and store
+satisfy what a query pass needs and extend the post-guard input's terms. -/
+theorem query_last_pass_state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR : AuthorizedNatReserved)
+    {inp out : parse.Input} {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
+    {answer : parse.query.Answer} (run : parse.query.Input.query inp params q n = Result.ok (.Ok answer, out)) :
+    ∃ ready store t s ck ck', QueryStart inp q ready store ∧
+      QueryPasses ready.env params q n ready.t store (t, s) ∧
+      QueryPass ready.env params q n t s ck (.Ok answer) ck' none ∧ out = { ready with t := ck'.en.t } ∧
+      (StoreOK ready.t.u.levels ready.t.scope → LevelArenaWF ready.t.u.levels → InstOK ready.t →
+        EnvOK ready.t ready.env synthetic.Context.LIVE rows → DeclsClosed ready.t ready.env →
+        HolderOK ready.t ready.env ready.base_verdicts.1 ready.base_verdicts.2 →
+        (∀ s ∈ ready.stores.val, HolderOK ready.t ready.env s.verdict_known s.native) →
+        (∀ x ∈ queryOperands q, x.val < arenaLen ready.t.scope.nodes) →
+        ∃ kn, nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn ∧
+          KnownResolutions ready.env synthetic.Context.LIVE kn ∧ QueryState rows ready.env kn t s ∧
+          (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
+            NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) ∧
+          ArenaExtends ready.t.scope.nodes t.scope.nodes ∧ ArenaExtends ready.t.u.levels t.u.levels ∧
+          ∀ x ∈ queryOperands q, x.val < arenaLen t.scope.nodes) := by
+  obtain ⟨ready, store, t, s, ck, ck', start, passes, last, hout⟩ := query_last_pass run
+  refine ⟨ready, store, t, s, ck, ck', start, passes, last, hout, ?_⟩
+  intro hok hlw hinst hE hc base pool hops
+  obtain ⟨kn, hK, hR, st0⟩ := start.state hok hlw hinst hE hc base pool
+  obtain ⟨st, hxN, hxL⟩ := passes.state hF vf hNR hK hR st0 hops
+  exact ⟨kn, hK, hR, st, st.nat hNR ck.en hK, hxN, hxL, fun x hx =>
+    Nat.lt_of_lt_of_le (hops x hx) (arenaLen_le_of_extends hok.terms.nodesWF st.store.terms.nodesWF hxN)⟩
+
+#print axioms query_last_pass_state
+
 end Layered.Check
