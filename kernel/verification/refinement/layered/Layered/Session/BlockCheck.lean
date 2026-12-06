@@ -41,7 +41,7 @@ theorem CacheTracked.recnames {inp out : parse.Input} {names : Slice U32} {recna
   obtain ⟨hnt', -, -, -⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, out) h1 T.tables
   dsimp only at hout hk hflat hsyn hsp hnt'
   obtain ⟨rows0, rows, N, hr0, hrw, S⟩ := T.track
-  refine ⟨cap, T.cache, T.reset, T.source, T.idle, T.localLen, T.unpacked,
+  refine ⟨cap, T.cache, T.reset, T.source, T.route, T.unpacked,
     ⟨rows0, rows, N, hr0, hrw.of_declsKept hk, S.keep hsyn hsp⟩, hnt', by rw [hflat]; exact T.flat,
     ?_, ?_, ?_, ?_, ?_⟩ <;> rw [hout]
   exacts [T.context, T.views, T.resetEq, T.sourceEq, T.generations]
