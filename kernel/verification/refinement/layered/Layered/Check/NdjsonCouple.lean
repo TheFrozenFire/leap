@@ -155,7 +155,7 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
     htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
   obtain ⟨hNone0, _, _, d1, inpMid, lim, hd1Name, _, _, _, hd1Uns, hd1Part,
     htM, hchkM, hpdM, hpbM, hstM, hvwM, htrM, htfM, hdefM,
-    henN, henNM, henNK, henNI, hntM, hliveM, hgenStepM, hknOKM, _, hEM, hjbM, hNoAutoOrSub⟩ :=
+    henN, henNM, henNK, henNI, hntM, hliveM, hgenStepM, hknOKM, _, hEM, hjbM, -, hNoAutoOrSub⟩ :=
     input_install_safe_ok hok hnt hE hlive hknOK hvwLoc ⟨huns0, hpart0⟩ hkind0 hnamed0 hinstC
   have hinp'Eq : inp' = { inpMid with count := inp'.count } := by
     rcases hNoAutoOrSub with heq | ⟨hdefFalse, _, _⟩

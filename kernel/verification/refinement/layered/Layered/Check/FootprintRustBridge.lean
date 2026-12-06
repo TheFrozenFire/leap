@@ -2173,7 +2173,7 @@ private theorem declare_flush_step_sound
   obtain ⟨hFreshRows, hTyCl0, hValCl0, dRow, inpPre, lim,
     hd1n, hd1p, hd1ty, hd1k, hd1u, hd1pt,
     htPre, _, hPendPre, hPbPre, hStPre, hVwPre, _, _, _, heNPre, heNMPre, heNKPre, heNIPre,
-    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, hPostPre⟩ :=
+    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, -, hPostPre⟩ :=
     input_install_safe_ok hok1 hnt1 hE1 hLive1 hknOK1 hVwLoc1 ⟨hd0u, hd0pt⟩ hKind0 hNamed0 hinst
   have hinpMidEq : inpMid = { inpPre with count := inpMid.count } := by
     rcases hPostPre with h1 | ⟨_, hge, _⟩
@@ -3156,7 +3156,7 @@ private theorem declare_flush_known_empty
   have hNamed0 : d0.name.val < arenaLen S₁.inp.env.names := arenaCell_some_lt hE1.namesWF hnmCell
   obtain ⟨hFreshRows, _, _, dRow, inpPre, lim, _, _, _, _, _, _,
     htPre, _, _, _, _, _, _, _, _, heNPre, heNMPre, _, _,
-    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, hPostPre⟩ :=
+    hntPre, hLivePre, hGenStepPre, hknOKPre, _, hEPre, hJbPre, -, hPostPre⟩ :=
     input_install_safe_ok hok1 hnt1 hE1 hLive1 hknOK1 hVwLoc1 ⟨hd0u, hd0pt⟩ (by rw [hd0k]; exact hKind) hNamed0 hinst
   have hinpMidEq : inpMid = { inpPre with count := inpMid.count } := by
     rcases hPostPre with h1 | ⟨_, hge, _⟩

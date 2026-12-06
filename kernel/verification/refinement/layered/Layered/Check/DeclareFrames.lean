@@ -1,6 +1,7 @@
 import Layered.Check.FlushFrames
 import Layered.Check.IntoDecl
 import Layered.Check.QuotientPrimitiveFrame
+import Layered.Check.MaskStores
 
 /-!
 # Declaration submission
@@ -37,7 +38,7 @@ theorem InputOuterCtxEq.trans {a b c : parse.Input} (h1 : InputOuterCtxEq a b) (
 
 theorem InputInstallCoreEq.vtf {a b : parse.Input} (h : InputInstallCoreEq a b) :
     a.views = b.views ∧ a.transaction = b.transaction ∧ a.transaction_failed = b.transaction_failed :=
-  h.2.2.2.2.2.2.vtf
+  h.2.2.2.2.2.2.2.vtf
 
 /-! ### 4. Declaration Submission (`parse.Input.install`, `finish_package`, `declare_ok_dispatch`, Quotients & Inductives) -/
 
@@ -638,6 +639,7 @@ theorem input_install_safe_ok
       nbe.Known.new inpMid.env inpMid.context = Result.ok inpMid.context.known ∧
       EnvOK inpMid.t inpMid.env inpMid.context (Function.update rows d.name (some d1)) ∧
       inpMid.jobs.val = inp.jobs.val ++ [{ decl := d1, value := value, «theorem» := thm, limits := lim, context := inpMid.context }] ∧
+      (inp.context_reset = true → inp.generations.val < inpMid.context.generation.val) ∧
       ((inp' = { inpMid with count := inp'.count }) ∨
        (inpMid.defer_submit = false ∧ parse.BATCH.val ≤ inpMid.jobs.val.length ∧
         ∃ (sb : Usize) (self4 : parse.Input),
@@ -725,7 +727,7 @@ theorem input_install_safe_ok
                 obtain ⟨⟨r2, self1'⟩, hd2, hs2⟩ := bind_eq_ok hs2
                 change (match r2 with | core.result.Result.Ok _ => _ | core.result.Result.Err _ => _) = _ at hs2
                 have hC1' : InputInstallCoreEq self1' inp :=
-                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
+                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
                 cases r2 with
                 | Err e => dsimp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
                 | Ok _ =>
@@ -906,12 +908,12 @@ theorem input_install_safe_ok
                   have hvJobsVal : vJobs.val = inp.jobs.val ++
                       [{ decl := d1, value := value2, «theorem» := thm, limits := lim, context := inpMid.context }] := by
                     dsimp only [inpMid]
-                    rw [Layered.Nbe.vec_push hvJobs, hjb3, hCore20.2.2.2.2.2.2.1, hctxEq3]
+                    rw [Layered.Nbe.vec_push hvJobs, hjb3, hCore20.2.2.2.2.2.2.2.1, hctxEq3]
                   refine ⟨hNone3, hTyClosed, hValClosed, d1, inpMid, lim,
                     rfl, rfl, rfl, rfl, hSafe.1, hSafe.2,
                     ht3.trans hCore20.1, hchk3.trans hCore20.2.2.1,
-                    hpd3.trans hCore20.2.2.2.2.2.2.2.1, hpb3.trans hCore20.2.2.2.2.2.2.2.2.1,
-                    hst3.trans hCore20.2.2.2.2.2.2.2.2.2.1, hvw3.trans hCore20.vtf.1,
+                    hpd3.trans hCore20.2.2.2.2.2.2.2.2.1, hpb3.trans hCore20.2.2.2.2.2.2.2.2.2.1,
+                    hst3.trans hCore20.2.2.2.2.2.2.2.2.2.2.1, hvw3.trans hCore20.vtf.1,
                     htr3.trans hCore20.vtf.2.1, htf3.trans hCore20.vtf.2.2,
                     hDef3.trans hCore20.2.2.2.1,
                     he4N.trans (congrArg env.Environment.names (he3.trans hCore20.2.1)),
@@ -933,7 +935,13 @@ theorem input_install_safe_ok
                           rw [he4NM]; exact heag3
                         · unfold synthetic.resolve env.Environment.impl.name_map at hand3 ⊢
                           rw [he4NM]; exact hand3,
-                    hknOK4, hknNew4, hE4, hvJobsVal, ?_⟩
+                    hknOK4, hknNew4, hE4, hvJobsVal, fun hr => ?_, ?_⟩
+                  · have h1 := capture_after_reset (i := { self2 with dep_graph := dg })
+                      (by change self2.context_reset = true; rw [hCore20.2.2.2.2.2.2.1]; exact hr) hctx3
+                    change inp.generations.val < self3.context.generation.val
+                    rw [← hctxEq3, h1]
+                    change inp.generations.val < self2.generations.val + 1
+                    rw [hCore20.2.2.2.2.2.1]; omega
                   cases hds : self3.defer_submit with
                   | true =>
                     rw [hds] at hAfter1; simp only [↓reduceIte] at hAfter1
@@ -1093,7 +1101,7 @@ private theorem check_string_literals_loop_outer_eq (i : parse.Input) :
   intro loop ih ret seen s h
   unwind h
   all_goals first
-    | (cases Result.ok_injective h; first | exact InputOuterEq.refl _ | exact (string_literal_support_install_core ‹_›).2.2.2.2.2.2)
+    | (cases Result.ok_injective h; first | exact InputOuterEq.refl _ | exact (string_literal_support_install_core ‹_›).2.2.2.2.2.2.2)
     | exact ih _ _ _ h
 
 private theorem check_string_literals_outer_eq {inp inp' : parse.Input} {e : U32}
