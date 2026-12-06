@@ -114,6 +114,7 @@ structure ESig where
 
 structure SafeType where
   sig : ESig
+  numParams : Nat
   ctors : List EName
   deriving DecidableEq
 
@@ -135,8 +136,10 @@ structure UnsafeCtor where
   numFields : Nat
   deriving DecidableEq
 
-/-- A declaration of the export as the trusted reader installs it. A safe group's constructors are in the order of
-its types' constructor lists; its recursors are those present, by name and universe parameters. -/
+/-- A declaration of the export as the trusted reader installs it. A safe group's types carry their recorded
+parameter count, which the reader installs (it compares the counts of the types and constructors with the first
+type's and refuses a mismatch); its constructors are in the order of its types' constructor lists; its recursors
+are those present, by name and universe parameters. -/
 inductive ExportDecl where
   | axiom (sig : ESig) (isUnsafe : Bool)
   | defn (sig : ESig) (value : EExpr) (hints : EHints) (safety : ESafety)
@@ -485,7 +488,8 @@ def resolveGroup (T : Tables) (ts : List TypeRec) (cs : List CtorRec) (rs : List
     let recs ← rs.mapM fun r => resolveSig T r.sig
     pure (.unsafeGroup types ctors recs)
   else if flags.all (!·) then
-    let types : List SafeType ← ts.mapM fun t => do pure ⟨← resolveSig T t.sig, ← t.ctors.mapM (find T.names)⟩
+    let types : List SafeType ← ts.mapM fun t => do
+      pure ⟨← resolveSig T t.sig, t.numParams, ← t.ctors.mapM (find T.names)⟩
     let sigs ← cs.mapM fun c => resolveSig T c.sig
     let order : List EName := types.flatMap (·.ctors)
     if ¬ order.Nodup ∨ order.length ≠ sigs.length then none

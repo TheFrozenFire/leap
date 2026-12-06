@@ -220,8 +220,8 @@ noncomputable def ModuleJournal.afterSession {LaterOp : Type → Type} (J : Modu
               segments := fun j => if j = i then (J.segments i).take m.segments else J.segments j
               views := fun j => if j = i then some m.views else J.views j }, [])
         | none => (J, [.discrepancy idx "rolled-back mark without a recorded mark"])
-      else (J, [])
-    | none => (J, [])
+      else (J, [.discrepancy idx "rollback succeeded below the top frame"])
+    | none => (J, [.discrepancy idx "rollback succeeded with no frame"])
   | .strName i .., _ | .numName i .., _ | .level i _, _ | .node i _, _ | .inspect i _, _ | .viewOp i _, _
   | .releaseMem i, _ | .takeRelease i, _ | .declare i _, _ | .flush i, _ | .checkpoint i, _
   | .commitCp i _, _ | .rollbackCp i _, _ | .whnfUnder i .., _ | .inferUnder i .., _ | .defEqUnder i .., _ =>
@@ -256,16 +256,27 @@ def OpeningSettlement {b : BuildIdentity} (I : ArtifactInterpretation b) (input 
     (raw : parse.artifact.Module) (importing : Option (Slice U8 × Array U8 32#usize)) (succeeded : Bool) : Prop :=
   Opens I input raw importing ∧ (succeeded = true ∨ drained after)
 
-/-- Promote the receiver's queue into its settled cut (`promoteWithObservation`), with its observation. -/
+/-- The arenas at a begin's or import's opening (`openingArenas e`): those of the receiver after the first
+checkpoint, which `open_module_artifact` takes on the receiver as the call received it, every earlier test being
+a read (`artifact/mod.rs:192-213`, `:309-322`). -/
+noncomputable def openingArenas (input : parse.Input) : Option CapturedArenas := by
+  classical
+  exact if h : ∃ cp mid, parse.transaction.Input.checkpoint input = .ok (.Ok cp, mid) then
+    some (captureArenas (Classical.choose (Classical.choose_spec h)))
+  else none
+
+/-- Promote the receiver's queue into its settled cut (`promoteWithObservation`), observed at the opening arenas. -/
 noncomputable def ModuleJournal.promote {LaterOp : Type → Type} (J : ModuleJournal) (idx : Nat) (i : InputId)
-    (after : parse.Input) : ModuleJournal × List (ModuleObs LaterOp) :=
+    (input : parse.Input) : ModuleJournal × List (ModuleObs LaterOp) :=
   match J.session.inputs i with
   | none => (J, [.discrepancy idx "opening settlement on a missing input"])
   | some ij =>
-    let H' := ij.H.appendSubmitted ij.Q
-    let ij' : InputJournal := { ij with H := H', Q := [], installedKeys := settleInstalledKeys ij.installedKeys }
-    ({ J with session := J.session.setInput i ij' },
-      [.settledState idx i (interpret (J.segments i) H') (captureArenas after)])
+    match openingArenas input with
+    | none => (J, [.discrepancy idx "opening settlement without an opening checkpoint"])
+    | some arenas =>
+      let H' := ij.H.appendSubmitted ij.Q
+      let ij' : InputJournal := { ij with H := H', Q := [], installedKeys := settleInstalledKeys ij.installedKeys }
+      ({ J with session := J.session.setInput i ij' }, [.settledState idx i (interpret (J.segments i) H') arenas])
 
 /-- Refresh the receiver's poison bit, arenas and view data from its post-state. -/
 noncomputable def ModuleJournal.refresh (J : ModuleJournal) (i : InputId) (after : parse.Input) : ModuleJournal :=
@@ -276,17 +287,15 @@ noncomputable def ModuleJournal.refresh (J : ModuleJournal) (i : InputId) (after
       session := J.session.setInput i { ij with failed := after.transaction_failed, arenas := captureArenas after }
       views := fun j => if j = i then some after.views else J.views j }
 
-/-- A frame saved at an artifact begin: the receiver's settled cut and entries before entry into the new view. Its
-arenas are the post-state's: the opening flush ran in the first mark's checkpoint, and entering the view
-(`enter_module_view`, `parse/views.rs:639-672`) changes the views, declaration masks, checking stores and
-dependency marks, not the name, level or node arenas. -/
-noncomputable def openingFrame (idx : Nat) (ij : InputJournal) (mark : ActiveMark) (after : parse.Input) :
+/-- A frame saved at an artifact begin: the receiver's settled cut, entries and opening arenas before entry into the
+new view. -/
+noncomputable def openingFrame (idx : Nat) (ij : InputJournal) (mark : ActiveMark) (arenas : CapturedArenas) :
     FrameState where
   eventIdx := idx
   cut := ij.H
   tokenId := mark.id
   ownerId := mark.owner.val
-  capturedArenas := captureArenas after
+  capturedArenas := arenas
   capturedEntries := ij.installedKeys
 
 /-- The marks of the receiver that did not survive the call, from the top: the frames whose tokens are not among
@@ -294,7 +303,9 @@ the post-state's marks. On an error or rollback of an artifact pair the oldest r
 `rollback_module_artifact` rolls back both marks (`artifact/mod.rs:234-237`), and every error path of
 `commit_hashed_artifact` rolls back the publication mark, after committing or rolling back the inner one
 (`artifact/mod.rs:254-307`). So the receiver returns to the oldest removed frame's saved cut, entries, segment count
-and view data (`restoreRemoved`, amendment A5); with no removed frame it keeps its working cut and queue. -/
+and view data (`restoreRemoved`, amendment A5), observed as M1's `rollbackCp` observes its restored cut
+(`.settledState idx iid fr.cut postArenas`, `Journal.lean:441`); with no removed frame it keeps its working cut and
+queue. -/
 noncomputable def ModuleJournal.survivors {LaterOp : Type → Type} (J : ModuleJournal) (idx : Nat) (i : InputId)
     (post : EndHostState) (after : parse.Input) : ModuleJournal × List (ModuleObs LaterOp) :=
   match J.session.inputs i with
@@ -324,8 +335,14 @@ M1 numbers a declare's fresh rows (`freshRowEntries iid idx`, `Journal.lean:294`
 def importedEntries (epoch idx : Nat) (rows : List (U32 × Kernel.env.Decl)) : List InstalledEntry :=
   settleInstalledKeys (freshRowEntries epoch idx rows)
 
-/-- The input a module call returns or acts on, with its post-state. -/
-def postInput (post : EndHostState) (i : InputId) : Option parse.Input := post.inputs i
+/-- A failed opening flush (`module-interface.md:540`: "use the session's failed-flush case on its working
+suffix"): M1's `flush` error case keeps the cut and queue, refreshes the poison bit and arenas, and observes the
+retained prefix (`Journal.lean:334-340`). -/
+noncomputable def ModuleJournal.failedFlush {LaterOp : Type → Type} (J : ModuleJournal) (idx : Nat) (i : InputId)
+    (after : parse.Input) : List (ModuleObs LaterOp) :=
+  match J.session.inputs i with
+  | some ij => [.retainedPrefix idx i (interpret (J.segments i) ij.H) (captureArenas after)]
+  | none => [.discrepancy idx "failed opening flush on a missing input"]
 
 /-- A module call (the `advance` table of `module-interface.md:516-530`), on the journal from which the caller's
 dropped inputs are erased. Each case cites the kernel function the call runs. A successful begin or import whose
@@ -373,25 +390,26 @@ noncomputable def ModuleJournal.moduleCall {LaterOp : Type → Type} {b : BuildI
     | some input, some after =>
       let settles := ∃ raw, arg.AtABI raw ∧
         OpeningSettlement I input after raw none (match r with | .Ok _ => true | .Err _ => false)
-      let (K, extra) := if settles then J.promote idx i after else (J, [])
+      let (K, extra) := if settles then J.promote idx i input else (J, [])
       match r with
       | .Ok pair =>
         if ¬ settles then (J, [.discrepancy idx "begin succeeded without its opening settlement"]) else
-        match K.session.inputs i, post.marks i with
-        | some ij, inner :: outer :: _ =>
+        match K.session.inputs i, post.marks i, openingArenas input with
+        | some ij, inner :: outer :: _, some arenas =>
           let m : SavedMark := ⟨(K.segments i).length, input.views⟩
           let ij' : InputJournal := { ij with
-            frames := openingFrame idx ij inner after :: openingFrame idx ij outer after :: ij.frames,
+            frames := openingFrame idx ij inner arenas :: openingFrame idx ij outer arenas :: ij.frames,
             failed := after.transaction_failed, arenas := captureArenas after }
           ({ K with
               session := K.session.setInput i ij'
               saved := fun t => if t = inner.id ∨ t = outer.id then some m else K.saved t
               views := fun j => if j = i then some after.views else K.views j
               pairs := fun t => if t = pair then some i else K.pairs t }, extra)
-        | _, _ => (K, extra ++ [.discrepancy idx "begin returned a pair without two marks"])
+        | _, _, _ => (K, extra ++ [.discrepancy idx "begin returned a pair without two marks or opening"])
       | .Err _ =>
+        let failedFlush := ∃ raw, arg.AtABI raw ∧ Opens I input raw none ∧ ¬ drained after
         let (K', more) := K.survivors idx i post after
-        (K', extra ++ more)
+        (K', extra ++ more ++ if failedFlush then K'.failedFlush idx i after else [])
     | _, _ => (J, [.discrepancy idx "begin on a missing input"])
   -- `commit_module_artifact` (`artifact/mod.rs:247-307`): on success the module suffix is promoted, both marks
   -- close and the product is published at that cut; on error the pair is consumed and the receiver restored.
@@ -430,7 +448,7 @@ noncomputable def ModuleJournal.moduleCall {LaterOp : Type → Type} {b : BuildI
       let settles := ∃ raw fits, arg.AtABI raw ∧
         OpeningSettlement I input after raw (some (abiBytes bytes fits, abiDigest hash))
           (match r with | .Ok _ => true | .Err _ => false)
-      let (K, extra) := if settles then J.promote idx i after else (J, [])
+      let (K, extra) := if settles then J.promote idx i input else (J, [])
       match r with
       | .Ok tag =>
         if ¬ settles then (J, [.discrepancy idx "import succeeded without its opening settlement"]) else
@@ -447,8 +465,10 @@ noncomputable def ModuleJournal.moduleCall {LaterOp : Type → Type} {b : BuildI
               views := fun j => if j = i then some after.views else K.views j }, extra)
         | none => (K, extra ++ [.discrepancy idx "import on a missing input"])
       | .Err _ =>
+        let failedFlush := ∃ raw fits, arg.AtABI raw ∧
+          Opens I input raw (some (abiBytes bytes fits, abiDigest hash)) ∧ ¬ drained after
         let (K', more) := K.survivors idx i post after
-        (K', extra ++ more)
+        (K', extra ++ more ++ if failedFlush then K'.failedFlush idx i after else [])
     | _, _ => (J, [.discrepancy idx "import on a missing input"])
 
 /-- One event of a module prefix. A session call advances the M1 journal by M1's `advance` on its session
