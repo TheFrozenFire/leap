@@ -18,6 +18,7 @@ public import LeapRefinement.Host.Boundary
 public import LeapRefinement.Host.BudgetPoll
 public import LeapRefinement.Host.Checkpoint
 public import LeapRefinement.Host.CheckpointBody
+public import LeapRefinement.Host.AtomicReplay
 public import LeapRefinement.Host.DrawHistory
 public import LeapRefinement.Host.SessionABI
 public import LeapRefinement.Host.SessionProgram
