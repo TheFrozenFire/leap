@@ -358,16 +358,26 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
         have hsplit : xs'.val.drop xs.val.length = val1 :: xs'.val.drop (xs.val ++ [val1]).length := by
           conv_lhs => rw [hdecomp]
           rw [List.drop_left]; rfl
-        obtain ⟨added, hadded⟩ := (hq2.trans (show QuotePost rows G2 Δ ck2.en
-          ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en G2 from
-            QuotePost.of_terms hinv3.1 hinv3.2 hx3 (by rw [hso3]; exact ArenaExtends.refl _)
-              (hq2.inv.term_step hF hq2.outer (t' := t3) (lv := ck2.en.locals) (lb := ck2.en.local_binders)
-                (xs := []) (by simp) hok3 hlw3 hinst3 hx3 (by rw [hso3]; exact ArenaExtends.refl _)
-                (fun k x hk => by
-                  change ck2.en.«meta».val[k]? = some x at hk
-                  rw [hmeta2] at hk
-                  simp at hk)).2.2)).locals
-        sorry
+        obtain ⟨⟨GR, hqR, -⟩, -, -⟩ := recursive_argument_loop_ok hF rows inds params levels _ _ _ _ _ _ _ h o hro
+          G2 Δ hinv3.1 hinv3.2 hmeta2 hlt3
+        have hlocs : ∃ added, ck'.en.locals.val = c.en.locals.val ++ ((a1, none) :: added) := by
+          obtain ⟨added, hadded⟩ := hqR.locals
+          refine ⟨added, ?_⟩
+          rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]
+          change (ck.en.locals.val ++ _) ++ _ = _; rw [hloc]; simp
+        have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hqR.xN
+        refine ⟨(x, A1) :: ps', raw', by rw [hdecomp, List.take_left], ?_, hden,
+          ⟨fun i hi => hfv i (.inl (freeIn_unannotates hUn hi)),
+            TeleScoped.mono hT fun i hi => hi.imp id fun h => h.trans hxv.symm⟩, fun i hi => ?_⟩
+        · rw [hsplit]
+          refine .cons ⟨a1, none, hxf _ _ hcellv, ?_, hA1.mono (hx13.trans hqR.xN)⟩ hvar
+          obtain ⟨added, hadded⟩ := hlocs
+          rw [hadded, hxv]; simp
+        · rcases hR i hi with h | ⟨q, hq, hqi⟩
+          · rcases h with h | h
+            · exact .inl h
+            · exact .inr ⟨(x, A1), List.mem_cons_self, hxv.trans h.symm⟩
+          · exact .inr ⟨q, List.mem_cons_of_mem _ hq, hqi⟩
     · -- any other head: no peel, the residual is the reduct
       obtain ⟨⟨o2, ck3⟩, hia, hs⟩ := bind_eq_ok hs
       simp only [Aeneas.Std.uncurry_apply_pair] at hs
