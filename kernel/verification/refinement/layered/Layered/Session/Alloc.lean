@@ -1,4 +1,5 @@
 import Layered.Session.Core
+import Layered.Check.MapFlat
 
 /-!
 # The physical core at allocation
@@ -34,89 +35,6 @@ theorem arena_default_empty {α : Type} {a : verified_arena.Arena α}
   refine ⟨hwf, hlen, fun i => ?_⟩
   rw [arenaCell_eq_append hwf]
   simp [alloc.sync.Arc.new, alloc.vec.Vec.new]
-
-/-- Interning never packs the interner's base map. -/
-theorem interner_insert_flat (hArc : ArcGetMutLaw) {K V : Type} {hH : core.hash.Hash K}
-    {hE : core.cmp.Eq K} {hS : storage.StableHash K} {hC : core.clone.Clone K}
-    {m m' : verified_interner.Interner K V} {k : K} {v : V}
-    (h : verified_interner.Interner.insert hH hE hS hC m k v = Result.ok m') : m'.base.flat = m.base.flat := by
-  unfold verified_interner.Interner.insert at h
-  split at h
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    rfl
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    split at h
-    · split at h
-      · obtain ⟨_, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        rfl
-      · obtain ⟨⟨m0, back⟩, hx, h⟩ := bind_eq_ok h
-        obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hx
-        change (back m1).flat = _
-        rw [hback]
-        exact map_insert_flat hm1
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      rfl
-
-theorem level_store_intern_flat (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena level_ast.Univ}
-    {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
-    (h : verified_level_store.intern a m n = Result.ok (o, a', m')) : m'.base.flat = m.base.flat := by
-  unfold verified_level_store.intern at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨b, _, h⟩ := bind_eq_ok h
-  split at h
-  · obtain ⟨o0, _, h⟩ := bind_eq_ok h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    have hsEq : ∀ p, s = Sum.inr p → p.2.2 = m := by
-      intro p hsp
-      cases o0 with
-      | none => rw [hsp] at hs; cases Result.ok_injective hs
-      | some idx =>
-        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-        obtain ⟨o1, _, hs⟩ := bind_eq_ok hs
-        obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
-        cases s1 with
-        | inl _ => rw [hsp] at hs; cases Result.ok_injective hs
-        | inr p1 =>
-          have hp1 : p1 = p := Sum.inr.inj ((Result.ok_injective hs).trans hsp)
-          subst hp1
-          cases o1 with
-          | none => cases Result.ok_injective hs1
-          | some old =>
-            obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-            split at hs1
-            · cases Sum.inr.inj (Result.ok_injective hs1); rfl
-            · cases Result.ok_injective hs1
-    cases s with
-    | inl _ =>
-      dsimp only at h
-      split at h
-      · cases Result.ok_injective h; rfl
-      · obtain ⟨_, _, h⟩ := bind_eq_ok h
-        split at h
-        · cases Result.ok_injective h; rfl
-        · obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          exact interner_insert_flat hArc hm1
-    | inr p =>
-      have hp := hsEq p rfl
-      cases Result.ok_injective h
-      exact congrArg (fun x => x.base.flat) hp
-  · cases Result.ok_injective h; rfl
-
-theorem universes_level_flat (hArc : ArcGetMutLaw) {u u' : term.Universes} {n : level_ast.Univ} {r : U32}
-    (h : term.Universes.level u n = Result.ok (r, u')) : u'.map.base.flat = u.map.base.flat := by
-  unfold term.Universes.level at h
-  obtain ⟨⟨o, a', m'⟩, hint, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact level_store_intern_flat hArc hint
 
 theorem terms_new_map_flat (hArc : ArcGetMutLaw) {t : term.Terms} (ht : term.Terms.new = Result.ok t) :
     t.u.map.base.flat = none := by

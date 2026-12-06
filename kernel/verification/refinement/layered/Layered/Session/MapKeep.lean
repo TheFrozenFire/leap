@@ -111,11 +111,8 @@ theorem terms_level_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {n : level
   exact universes_level_flat hArc hu
 
 theorem terms_succ_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {a r : U32}
-    (h : term.Terms.succ t a = Result.ok (r, t')) : MapKeep t t' := by
-  unfold term.Terms.succ term.Universes.succ at h
-  obtain ⟨⟨i, u⟩, hu, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact universes_level_flat hArc hu
+    (h : term.Terms.succ t a = Result.ok (r, t')) : MapKeep t t' :=
+  terms_succ_map_flat hArc h
 
 theorem terms_node_mapKeep {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
     (h : term.Terms.node t n = Result.ok (i, t')) : MapKeep t t' :=
