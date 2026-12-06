@@ -1,4 +1,6 @@
 import Layered.Check.StorageBase
+import Layered.Check.Iter
+import LeapRefinement.Image.WriterHost
 
 /-!
 # Reads of a base across sealing and sharing
@@ -115,7 +117,7 @@ theorem ChunksTile.cut {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)
 
 theorem vec_slice_get {T : Type} (v : alloc.vec.Vec T) (i : Usize) :
     core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) (alloc.vec.Vec.deref v) i =
-      ok v.val[i.val]? := by
+      Result.ok v.val[i.val]? := by
   unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
     alloc.vec.Vec.deref
   simp
@@ -125,12 +127,12 @@ and its chunks between. -/
 theorem get_flat {T : Type} {b : storage.Base T} {f : storage.Flat T} (hl : BaseLayout b)
     (hf : b.flat = some f) (i : Usize) :
     storage.Base.get b i =
-      if f.sealed_len.val ≤ i.val then ok f.tail.val[i.val - f.sealed_len.val]?
+      if f.sealed_len.val ≤ i.val then Result.ok f.tail.val[i.val - f.sealed_len.val]?
       else if i.val < f.prefix_len.val then
         (match f.pages with
-         | some p => do let t ← _root_.storage.page_cache.Pages.get p i; ok (some t)
-         | none => ok none)
-      else ok (tileGet f.chunks.val i.val) := by
+         | some p => do let t ← _root_.storage.page_cache.Pages.get p i; Result.ok (some t)
+         | none => Result.ok none)
+      else Result.ok (tileGet f.chunks.val i.val) := by
   have hv : b.values.val = [] := by have := hl.len; simp only [BaseLenWF, hf] at this; exact this.1
   obtain ⟨hpre, htile⟩ := hl.tiles f hf
   unfold storage.Base.get storage.Base.get_packed
@@ -179,7 +181,7 @@ theorem get_flat {T : Type} {b : storage.Base T} {f : storage.Flat T} (hl : Base
           omega
         have hml : m.val < f.chunks.val.length := by omega
         have hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (storage.Chunk T)) f.chunks m =
-            ok f.chunks.val[k - 1] := by
+            Result.ok f.chunks.val[k - 1] := by
           simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize]
           have hget' : f.chunks[m.val]? = some f.chunks.val[k - 1] := by
             change f.chunks.val[m.val]? = _
@@ -191,7 +193,7 @@ theorem get_flat {T : Type} {b : storage.Base T} {f : storage.Flat T} (hl : Base
         simp only [hidx, bind_ok, alloc.sync.Arc.deref, hw, hget]
 
 theorem get_plain {T : Type} {b : storage.Base T} (hf : b.flat = none) (i : Usize) :
-    storage.Base.get b i = ok b.values.val[i.val]? := by
+    storage.Base.get b i = Result.ok b.values.val[i.val]? := by
   unfold storage.Base.get
   simp only [vec_slice_get, bind_ok]
   cases b.values.val[i.val]? <;> simp [hf, core.option.Option.is_none]
@@ -200,7 +202,7 @@ theorem get_plain {T : Type} {b : storage.Base T} (hf : b.flat = none) (i : Usiz
 it keeps the layout and every read, and leaves a flat part with no values and an empty tail whose
 cache is the input's. -/
 theorem seal_get {T : Type} {b b' : storage.Base T} (hl : BaseLayout b)
-    (h : storage.Base.seal b = ok b') :
+    (h : storage.Base.seal b = Result.ok b') :
     BaseLayout b' ∧ b'.values.val = [] ∧
       (∃ f', b'.flat = some f' ∧ f'.tail.val = [] ∧ f'.pages = b.flat.bind (·.pages)) ∧
       ∀ i, storage.Base.get b' i = storage.Base.get b i := by
@@ -294,5 +296,104 @@ theorem seal_get {T : Type} {b b' : storage.Base T} (hl : BaseLayout b)
           rw [tileGet_append_new _ htile rfl h2]
         · simp only [h1, h2, ↓reduceIte]
           rw [tileGet_append_old _ htile rfl (by omega)]
+
+/-- `share` keeps the layout, the chunks and the sealed part, and reads through the handle the
+`share` closure gives on the cache: in the family, so every read that returned still returns. -/
+theorem share_get {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.Arc flat.Image}
+    {len : Usize} {b b' : storage.Base T} (hl : BaseLayout b) (hprov : Leap.Image.ProvAt dec image len b)
+    (hret : Leap.Image.PagesFamilyReturn dec image len) (hreads : Leap.Image.PagesFamilyHostReads dec image len)
+    (hlen : len.val + 64 ≤ Usize.max) (h : storage.Base.share b = Result.ok b') :
+    BaseLayout b' ∧ Leap.Image.ProvAt dec image len b' ∧
+      ∀ i v, storage.Base.get b i = Result.ok (some v) → storage.Base.get b' i = Result.ok (some v) := by
+  unfold storage.Base.share at h
+  simp only [alloc.vec.Vec.is_empty, bind_ok, massert] at h
+  obtain ⟨_, ha, h⟩ := bind_eq_ok h
+  have hv : b.values.val = [] := by
+    split at ha
+    · rename_i hv; exact List.isEmpty_iff.mp hv
+    · simp at ha
+  cases hf : b.flat with
+  | none =>
+    rw [hf] at h
+    simp only [storage.Base.new] at h
+    cases Result.ok_injective h
+    refine ⟨⟨rfl, (fun _ hf' => by cases hf')⟩, (fun _ _ hf' => by cases hf'), fun i v hg => ?_⟩
+    rw [get_plain hf, hv] at hg
+    have := Result.ok_injective hg
+    simp at this
+  | some f =>
+    rw [hf] at h
+    obtain ⟨_, ht, h⟩ := bind_eq_ok h
+    have ht' : f.tail.val = [] := by
+      split at ht
+      · rename_i hte; exact List.isEmpty_iff.mp hte
+      · simp at ht
+    obtain ⟨it, hit, h⟩ := bind_eq_ok h
+    obtain ⟨m, hm, h⟩ := bind_eq_ok h
+    simp only [core.iter.traits.iterator.Iterator.map.default] at hm
+    cases Result.ok_injective hm
+    obtain ⟨v, hvc, h⟩ := bind_eq_ok h
+    have hvv : v.val = f.chunks.val := by
+      have := collect_map_slice (g := id) (fun _ x => ⟨(), by
+        simp [storage.Base.share.closure.Insts.CoreOpsFunctionFnMutTupleShared0ChunkChunk.call_mut,
+          alloc.sync.Arc.clone, lift]⟩) hvc
+      simpa [slice_iter_rest hit] using this
+    simp only [core.option.Option.as_ref, bind_ok] at h
+    obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hlen' := hl.len
+    simp only [BaseLenWF, hf, ht', List.length_nil, Nat.add_zero] at hlen'
+    obtain ⟨hpre, htile⟩ := hl.tiles f hf
+    have hl' : BaseLayout (storage.Base.mk (alloc.vec.Vec.new T) b.len (some (storage.Flat.mk f.prefix_len v
+        f.sealed_len (alloc.vec.Vec.new T) o1))) :=
+      ⟨⟨rfl, by simpa using hlen'.2⟩, fun f' hf' => by cases hf'; exact ⟨hpre, by simpa [hvv] using htile⟩⟩
+    have hq : ∀ q, o1 = some q → ∃ p, f.pages = some p ∧
+        _root_.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
+          () p = Result.ok q := by
+      intro q hq
+      cases hp : f.pages with
+      | none => rw [hp] at ho1; simp [core.option.Option.map] at ho1; cases ho1; cases hq
+      | some p =>
+        rw [hp] at ho1
+        simp only [core.option.Option.map] at ho1
+        obtain ⟨q', hq', ho1⟩ := bind_eq_ok ho1
+        cases Result.ok_injective ho1
+        cases hq
+        exact ⟨p, rfl, hq'⟩
+    refine ⟨hl', fun fl q hfl hql => ?_, fun i w hg => ?_⟩
+    · cases hfl
+      obtain ⟨p, hp, hpq⟩ := hq q hql
+      exact Leap.Image.PagesHandle.share (hprov f p hf hp) hpq
+    · rw [get_flat hl hf] at hg
+      rw [get_flat hl' rfl]
+      simp only [ht', hvv] at hg ⊢
+      split at hg
+      · simp at hg
+      · rename_i hs
+        simp only [hs, ↓reduceIte]
+        split at hg
+        · rename_i hpi
+          simp only [hpi, ↓reduceIte]
+          cases hp : f.pages with
+          | none => rw [hp] at hg; cases Result.ok_injective hg
+          | some p =>
+            rw [hp] at hg
+            obtain ⟨w', hw', hg⟩ := bind_eq_ok hg
+            cases Result.ok_injective hg
+            have hpp := hprov f p hf hp
+            rw [hp] at ho1
+            simp only [core.option.Option.map] at ho1
+            obtain ⟨q, hq', ho1⟩ := bind_eq_ok ho1
+            cases Result.ok_injective ho1
+            have hqq := Leap.Image.PagesHandle.share hpp hq'
+            obtain ⟨hi, ⟨vs, hvs⟩, hdec⟩ := hret p hpp i _ hw'
+            obtain ⟨-, w'', hw''⟩ := hreads q hqq i hi (by have := Nat.div_mul_le_self i.val 64; omega) vs hvs
+            obtain ⟨-, -, hdec'⟩ := hret q hqq i w'' hw''
+            rw [hdec] at hdec'
+            cases Result.ok_injective hdec'
+            simp only [hw'', bind_ok]
+        · rename_i hpi
+          simp only [hpi, ↓reduceIte]
+          exact hg
 
 end Layered.Check
