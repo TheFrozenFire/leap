@@ -1,5 +1,6 @@
 //! `Nat`, `Int`, fixed-width integers, `Float` and `Bool`: `lean.h`'s inline functions and the big-number
 //! parts of `runtime/object.cpp`.
+#![forbid(unsafe_code)]
 use crate::containers::{Float, Float32, Int};
 use crate::interp::R;
 use crate::obj::*;
