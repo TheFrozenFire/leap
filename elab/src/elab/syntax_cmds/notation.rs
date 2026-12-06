@@ -166,9 +166,6 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
         }
         return Ok(());
     };
-    // The `macro_rules`' ``($qrhs)`` is prechecked when it elaborates (`elabPrecheckedQuot`).
-    let r = h.precheck_notation(&qrhs, matches!(kind, Kind::Local));
-    out.log(r);
     let pat_args = c.items.iter().map(|i| item_pattern(h, i)).collect::<R<Vec<_>>>()?;
     let pat = Stx::node(k, pat_args);
     // The `macro_rules` and the unexpander are commands of their own: an error of one is logged, and the
@@ -178,6 +175,9 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
         h.take_macro_scopes(2);
         let name = super::rules::rules_name(h, kind, k);
         super::rules::aux_def(h, name, |h| {
+            // Its ``($qrhs)`` is prechecked as it elaborates (`elabPrecheckedQuot`).
+            let r = h.precheck_notation(&qrhs, matches!(kind, Kind::Local));
+            out.log(r);
             let rhs = term_quot(h, qrhs.clone());
             let rhs = Q::new(&mut *h).conv(&rhs)?;
             super::rules::rules(h, kind, k, name, vec![Alternative::generated(vec![Pat::Quot(pat.clone())], rhs)], &Stx::Missing, out)?;
