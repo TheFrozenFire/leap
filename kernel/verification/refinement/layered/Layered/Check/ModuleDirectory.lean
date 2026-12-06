@@ -560,7 +560,7 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
             refine DirectoryReserveFrame.append (left := [head.key]) ?_ frame
             first
             | have kept := str_name_decl_frame generatedNameAt
-              refine ⟨⟨⟨kept, rfl⟩, ?_⟩, rfl, rfl, rfl⟩
+              refine ⟨⟨.str generatedNameAt, ?_⟩, rfl, rfl, rfl⟩
               simpa only [List.mem_singleton, forall_eq, head, pushedValue, kept.1] using vacant
             | obtain ⟨named, terms⟩ := replay_name_frame replayNameAt
               refine ⟨⟨named, ?_⟩, terms, rfl, rfl⟩

@@ -66,6 +66,23 @@ def QuotientSortPreservesStore : Prop :=
       ImportTermsOK checked.en.t ∧ ArenaExtends stage.en.t.scope.nodes checked.en.t.scope.nodes ∧
         ArenaExtends stage.en.t.u.levels checked.en.t.u.levels
 
+/-- The final universe writes are already physical. Only the two evaluator
+calls need to preserve the term store used as their input. -/
+theorem QuotientSortPreservesStore.of_term_frames
+    (infer : ∀ (input output : nbe.Engine) e v,
+      nbe.Engine.infer input true nbe.ROOT e = Result.ok (.Ok v, output) → output.t = input.t)
+    (whnf : ∀ (input output : nbe.Engine) v w,
+      nbe.Engine.whnf input v = Result.ok (.Ok w, output) → output.t = input.t) :
+    QuotientSortPreservesStore := by
+  intro _ d _ _ _ _ _ _ _ stage checked _ _ _ _ _ _ _ _ entry _ call
+  obtain ⟨mid, normalized, v, w, inferred, head, writes⟩ := infer_sort_level_steps call
+  have kept := (whnf mid normalized v w head).trans (infer stage.en mid d.ty v inferred)
+  rw [kept] at writes
+  obtain ⟨scope, store, levels, memo, univs⟩ := writes.ok entry.store entry.levels entry.inst
+  refine ⟨⟨store, levels, memo⟩, ?_, univs⟩
+  rw [scope]
+  exact .refl _
+
 /-- Each publication reads its types in the predecessor's store. A quotient
 uses the actual checker and sort call before its declaration is installed. -/
 theorem PayloadBlocksRead.preserves_store {imports needs rows directory index block input reader
@@ -120,6 +137,16 @@ theorem PayloadBlocksRead.preserves_store {imports needs rows directory index bl
       installedByKey_append, installedByKey_reverse prior headKeys, installedByKey_reverse _ restKeys]
     exact finalTypes
 
+/-- The syntax tables and directory preserve the name-table invariant between
+opening the receiver and the first payload block. -/
+theorem ReplayBinds.syntax_names {opened replayed : parse.Input}
+    {reader : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses) (names : NameTablesOK opened.env) :
+    NameTablesOK call.afterTerms.env :=
+  call.payload_prefix_fresh.1.1.2.2.1 names
+
 /-- The stores at the end of replay extend the predecessor cells through both
 opening checkpoints, table decoding and all payload publications. -/
 theorem ReaderBinds.replayed_store {H : Type} {inst : parse.artifact.SectionHasher H}
@@ -134,12 +161,15 @@ theorem ReaderBinds.replayed_store {H : Type} {inst : parse.artifact.SectionHash
     (types : ∀ key row, prior key = some row → TermClosed before.t row.ty)
     (inferSort : QuotientSortPreservesStore) :
     ImportTermsOK call.replayed.t ∧ ArenaExtends before.t.scope.nodes call.replayed.t.scope.nodes ∧
-      ArenaExtends before.t.u.levels call.replayed.t.u.levels := by
-  obtain ⟨store, levels, memo, levelGrow, nodeGrow, _⟩ :=
+      ArenaExtends before.t.u.levels call.replayed.t.u.levels ∧
+      LocalUniversesOK call.replayed.t.u.levels call.rows ∧
+      ∀ key row, env.Environment.get call.replayed.env key = Result.ok (.Ok row) →
+        TermClosed call.replayed.t row.ty := by
+  obtain ⟨store, levels, memo, levelGrow, nodeGrow, localRows⟩ :=
     call.syntax_store_of_ready arc mapErr mapErrOk ready unmasked registry
   obtain ⟨_, _, effective, opened, mask, _⟩ := call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
-  obtain ⟨declarations, trace, names, _, _⟩ := call.replayed_rows opened
+  obtain ⟨declarations, trace, names, replayRows, _⟩ := call.replayed_rows opened
   have effectiveTypes key row (found : effective key = some row) :
       TermClosed call.replay.afterTerms.t row.ty := by
     apply closed_at_growing_nodes _ nodeGrow
@@ -151,8 +181,89 @@ theorem ReaderBinds.replayed_store {H : Type} {inst : parse.artifact.SectionHash
       rw [same, found] at read
       rw [Option.some.inj read, typeAt]
       exact types saved.name saved original
-  obtain ⟨final, nodes, univs, _⟩ := trace.preserves_store (opened.kept prepared.1.1)
+  obtain ⟨final, nodes, univs, closed⟩ := trace.preserves_store (opened.kept prepared.1.1)
     ⟨store, levels, memo⟩ effectiveTypes (names.symm ▸ distinct) inferSort
-  exact ⟨final, nodeGrow.trans nodes, levelGrow.trans univs⟩
+  refine ⟨final, nodeGrow.trans nodes, levelGrow.trans univs, ⟨localRows.1, ?_⟩, ?_⟩
+  · intro i key flag found atFlag
+    exact (localRows.2 i key flag found atFlag).mono univs levels final.levels
+  · intro key row found
+    exact closed key row ((env_get_rows replayRows key row).mp found)
+
+/-- After both closes, the installed level table reads the payload's levels in
+the returned store and the predecessor registry still reads its old cells. -/
+theorem ReaderBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
+    (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (types : ∀ key row, prior key = some row → TermClosed before.t row.ty)
+    (inferSort : QuotientSortPreservesStore) :
+    ImportTermsOK after.t ∧ ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      ArenaExtends before.t.u.levels after.t.u.levels ∧ RegistryUniversesOK after ∧
+      ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) → TermClosed after.t row.ty := by
+  obtain ⟨physical, nodes, univs, localRows, closed⟩ :=
+    call.replayed_store arc mapErr mapErrOk ready unmasked registry table types inferSort
+  obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
+  obtain ⟨idleJobs, idlePending, idleBatch⟩ := call.replay_idle arc mapErrOk table unmasked
+  have settledTerms := (flush_idle mapErr mapErrOk idleJobs idlePending idleBatch flush).1
+  obtain ⟨_, _, effective, opened, mask, active⟩ := call.opened_rows_registry arc mapErrOk table unmasked
+  obtain ⟨declarations, trace, names, replayRows, _⟩ := call.replayed_rows opened
+  obtain ⟨_, inactive, jobs, pending, batch, _, _, _⟩ :=
+    call.close_payload_rows arc mapErrOk opened mask active trace names
+  have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
+  have finalTerms := final.2.2.2.1.trans (closedTerms.trans settledTerms)
+  obtain ⟨returnedRows, installed, earlier⟩ := call.commit_payload_rows arc mapErr mapErrOk table unmasked trace names
+  refine ⟨finalTerms.symm ▸ physical, finalTerms.symm ▸ nodes, finalTerms.symm ▸ univs, ?_, ?_⟩
+  · intro moduleIndex entry i key flag selected atLevel
+    rw [finalTerms]
+    by_cases same : moduleIndex = arg.index
+    · subst moduleIndex
+      obtain ⟨newEntry, published, packed⟩ := installed
+      cases Option.some.inj (Result.ok_injective (published.symm.trans selected))
+      exact localRows.packed packed atLevel
+    · have old := registry moduleIndex entry i key flag ((earlier moduleIndex same).symm.trans selected) atLevel
+      exact old.mono univs ready.levels physical.levels
+  · intro key row found
+    rw [finalTerms]
+    have atKey := (env_get_rows returnedRows key row).mp found
+    unfold installedByKey at atKey
+    cases selected : declarations.flatten.find? (fun row => row.name == key) with
+    | none =>
+      exact closed_at_growing_nodes (types key row (by simpa only [selected, Option.orElse_none] using atKey)) nodes
+    | some decoded =>
+      have atReplay : installedByKey declarations.flatten effective key = some row := by
+        simpa only [installedByKey, selected, Option.orElse_some] using atKey
+      exact closed key row ((env_get_rows replayRows key row).mpr atReplay)
+
+/-- A successful writer settles the actual input left by moving its blocks.
+Its outer publication retains that store. -/
+theorem WriterBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (mark : cp.module.views.current = none) (ready : WriterEntryReady before) :
+    ImportTermsOK after.t ∧ ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      ArenaExtends before.t.u.levels after.t.u.levels := by
+  obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
+  let moved := {before with views := {before.views with installed_blocks := call.emptied}}
+  have settledFrame := flush_success_frame (before := moved) arc mapErr mapErrOk ready.store ready.levels
+    ready.inst ready.names.tables.flush flush
+  obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
+  have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
+  rw [final.2.2.2.1, closedTerms]
+  refine ⟨⟨settledFrame.store, settledFrame.levels, settledFrame.inst⟩, ?_, ?_⟩
+  · intro key node found
+    rw [settledFrame.nodes]
+    exact found
+  · intro key level found
+    rw [settledFrame.levelCells]
+    exact found
 
 end Layered.Check.ModuleCodec

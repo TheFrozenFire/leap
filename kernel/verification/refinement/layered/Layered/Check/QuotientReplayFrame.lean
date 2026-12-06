@@ -60,6 +60,7 @@ local macro "accept_quotient_guard " h:ident r:ident " unless " p:term : tactic 
    rw [ite_eq_right_of_eq_false _ _ (eq_false wrong)] at $h:ident))
 
 set_option maxHeartbeats 2500000 in
+-- The equality check inlines its nested row and safety guards.
 /-- A successful primitive check reaches the signature's actual sort checker
 with intact physical stores, including after the optional equality check. -/
 theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl}
@@ -133,9 +134,7 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
       | Err _ => exact (noError _ _ (Result.ok_injective guardEq).symm).elim
       | Ok former =>
       cases tag : former.kind <;> simp only [tag] at guardEq
-      all_goals first
-        | (obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim)
-        | skip
+      all_goals try (obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim)
       rename_i np ni ctors recursive reflexive nested all result index
       split at guardEq
       case h_2 => obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
@@ -182,8 +181,8 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
       obtain ⟨⟨_, _⟩, returned, guardEq⟩ := bind_eq_ok guardEq
       cases status with
       | Err _ => exact (noError _ _ (Result.ok_injective guardEq).symm).elim
-      | Ok unit =>
-      cases unit
+      | Ok done =>
+      cases done
       cases Result.ok_injective guardEq
       have inRows key row (found : env.Environment.get input.env key = ok (.Ok row)) :
           ∃ T, RawTermDenotes (arenaCell t1.scope.nodes) row.ty T := by
@@ -251,5 +250,56 @@ theorem replayed_quotient_sort_entry {input output : parse.Input} {d : env.Decl}
     quotient_primitive_sort_entry primitive store levels inst
       (fun key row found => rows key row ((env_get_rows namedTable key row).mp found)) type
   exact ⟨e, start, s, ps, base, stage, checked, l, facts⟩
+
+/-- Successful sort inference runs inference and weak-head normalization before
+its final universe writes. The accepted diagnostic conversions retain their engines. -/
+theorem infer_sort_level_steps {ck checked : check.Checker} {e l : U32}
+    (call : check.Checker.infer_sort ck e true = ok (.Ok l, checked)) :
+    ∃ (inferred normalized : nbe.Engine) (type whnf : nbe.V),
+      nbe.Engine.infer ck.en true nbe.ROOT e = ok (.Ok type, inferred) ∧
+      nbe.Engine.whnf inferred type = ok (.Ok whnf, normalized) ∧
+      LevelSteps normalized.t checked.en.t := by
+  unfold check.Checker.infer_sort at call
+  obtain ⟨⟨_, _⟩, inferCall, call⟩ := bind_eq_ok call
+  unfold nbe.Engine.infer_term at inferCall
+  obtain ⟨⟨result, inferred⟩, infer, inferCall⟩ := bind_eq_ok inferCall
+  cases result with
+  | Err _ =>
+    obtain ⟨_, rfl⟩ := verdict_err inferCall
+    cases Result.ok_injective call
+  | Ok type =>
+    obtain ⟨rfl, rfl⟩ := verdict_ok inferCall
+    obtain ⟨⟨_, _⟩, asSort, call⟩ := bind_eq_ok call
+    unfold nbe.Engine.level_of_sort at asSort
+    obtain ⟨⟨raw, normalized⟩, sortAt, asSort⟩ := bind_eq_ok asSort
+    obtain ⟨_, converted, call⟩ := bind_eq_ok call
+    cases raw with
+    | Err _ =>
+      obtain ⟨_, rfl⟩ := verdict_err asSort
+      unfold core.result.Result.map_err at converted
+      obtain ⟨_, _, converted⟩ := bind_eq_ok converted
+      cases Result.ok_injective converted
+      cases Result.ok_injective call
+    | Ok value =>
+      obtain ⟨rfl, rfl⟩ := verdict_ok asSort
+      unfold core.result.Result.map_err at converted
+      cases Result.ok_injective converted
+      obtain ⟨⟨_, _⟩, exported, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      rw [nbe.Engine.sort_level.eq_def] at sortAt
+      obtain ⟨⟨out, en⟩, whnfAt, sortAt⟩ := bind_eq_ok sortAt
+      cases out with
+      | Err _ => cases (Prod.mk.inj (Result.ok_injective sortAt)).1
+      | Ok whnf =>
+        obtain ⟨_, _, sortAt⟩ := bind_eq_ok sortAt
+        obtain ⟨shape, _, sortAt⟩ := bind_eq_ok sortAt
+        cases shape <;> simp only at sortAt
+        case «Sort» =>
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective sortAt)
+          obtain ⟨_, terms, steps⟩ := export_level_frame _ _ _ exported
+          exact ⟨_, _, type, whnf, infer, whnfAt, (congrArg nbe.Engine.t terms).symm ▸ steps⟩
+        all_goals
+          obtain ⟨_, _, sortAt⟩ := bind_eq_ok sortAt
+          cases (Prod.mk.inj (Result.ok_injective sortAt)).1
 
 end Layered.Check

@@ -114,7 +114,7 @@ theorem ReaderBinds.syntax_store_of_ready {H : Type} {inst : parse.artifact.Sect
   obtain ⟨pubRows, pubMask, _⟩ := checkpoint_rows arc mapErrOk table opening.publication
   obtain ⟨markedRows, markedMask, _⟩ := checkpoint_rows arc mapErrOk pubRows opening.moduleMark
   have empty : opening.marked.views.partial_definitions.val = [] := by rw [markedMask, pubMask, unmasked]
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, enteredTerms⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, enteredTerms, _⟩ :=
     enter_module_mask_frame arc markedRows empty opening.enter
   have openGrowth : ArenaExtends before.t.u.levels call.opened.t.u.levels :=
     enteredTerms.symm ▸ pubGrow.trans markedGrow

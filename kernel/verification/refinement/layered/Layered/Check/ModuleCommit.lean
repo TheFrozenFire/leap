@@ -486,7 +486,7 @@ theorem ReaderBinds.opened_rows_registry {H : Type} {inst : parse.artifact.Secti
   have empty : opened.marked.views.partial_definitions.val = [] := by
     rw [moduleMask, publicationMask, unmasked]
   obtain ⟨effective, rows, mask, active, registry, _, registered, owner, registration, modules, closures,
-    current, identities, nextRow, owners, nativeNames, nativeKeys, _⟩ :=
+    current, identities, nextRow, owners, nativeNames, nativeKeys, _, _⟩ :=
     enter_module_mask_frame arc moduleRows empty opened.enter
   obtain ⟨beginPub, pubRow, _⟩ := checkpoint_owner_registry opened.publication mapErrOk
   obtain ⟨beginModule, moduleRow, _⟩ := checkpoint_owner_registry opened.moduleMark mapErrOk
@@ -838,7 +838,7 @@ theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.Section
       call.closed.views.partial_definitions.val = [] ∧ call.closed.views.installed_blocks.val = [] ∧
       ∀ key, moduleMapGet call.closed.views.artifacts key = moduleMapGet call.opened.views.artifacts key := by
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
-  obtain ⟨installed, payloadFrame, _⟩ :=
+  obtain ⟨installed, payloadFrame, _, _⟩ :=
     trace.rows_frame (openedRows.kept prepared.1.1) (names.symm ▸ distinct)
   have saved := payloadFrame.trans prepared.1.views
   obtain ⟨flushed, restored, closes, flush, isClose, restore, _, commit, viewsCommit,
@@ -874,6 +874,39 @@ theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.Section
     congrArg (fun fields => fields.2.2.1) saved
   exact ((commit_views_lookups viewsCommit).1 key).trans (by
     rw [restore_artifacts (restore closing), viewsAt, registry])
+
+/-- The receiver's inner checkpoint drains any earlier jobs. The syntax
+and declaration replay keeps that queue state up to the inner close. -/
+theorem ReaderBinds.replay_idle {H : Type} {inst : parse.artifact.SectionHasher H}
+    {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    (call : ReaderBinds inst hasher before after arg bytes expected tag)
+    (arc : ArcGetMutLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
+    (unmasked : before.views.partial_definitions.val = []) :
+    call.replayed.jobs.val = [] ∧ call.replayed.pending.val = [] ∧ call.replayed.pending_batch = none := by
+  obtain ⟨entry⟩ := open_module_binds call.openModule
+  obtain ⟨pubRows, pubMask, _⟩ := checkpoint_rows arc mapErrOk table entry.publication
+  obtain ⟨markedRows, markedMask, _⟩ := checkpoint_rows arc mapErrOk pubRows entry.moduleMark
+  have empty : entry.marked.views.partial_definitions.val = [] := by rw [markedMask, pubMask, unmasked]
+  obtain ⟨effective, openedRows, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, enteredWork⟩ :=
+    enter_module_mask_frame arc markedRows empty entry.enter
+  obtain ⟨_, flush, _, _, _, _, _, _, pendingAt, batchAt, _, jobsAt⟩ := input_checkpoint_frame entry.moduleMark
+  obtain ⟨_, _, idleJobs, idlePending, idleBatch⟩ := flush_rows_views mapErrOk flush
+  obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
+  obtain ⟨_, trace, names, _, _⟩ := call.replayed_rows openedRows
+  obtain ⟨_, _, _, replayedWork⟩ := trace.rows_frame (openedRows.kept prepared.1.1) (names.symm ▸ distinct)
+  have work := (replayedWork.trans prepared.1.2.2.2).trans enteredWork
+  have jobs := congrArg Prod.fst work
+  have pending := congrArg (fun w => w.2.1) work
+  have batch := congrArg (fun w => w.2.2) work
+  change call.replayed.jobs = entry.marked.jobs at jobs
+  change call.replayed.pending = entry.marked.pending at pending
+  change call.replayed.pending_batch = entry.marked.pending_batch at batch
+  exact ⟨by rw [jobs, jobsAt, idleJobs], by rw [pending, pendingAt, idlePending],
+    by rw [batch, batchAt, idleBatch]⟩
 
 /-- The outer checkpoint on an inactive, drained input preserves the packed
 entry, all other registry lookups, and the operands used to pack it. -/
