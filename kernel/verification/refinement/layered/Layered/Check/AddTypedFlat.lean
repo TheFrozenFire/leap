@@ -43,7 +43,7 @@ theorem HolderOK.of_provenance {t t' : term.Terms} {ev ev' : env.Environment} {s
   · exact HolderOK.grow hs hxN hxL hkeys hnames hrows ctx (hk ▸ heads) m hm0
   · exact HolderOK.grow hb hxN hxL hkeys hnames hrows ctx (hk ▸ heads) m hm0
 
-/-- `inductive::check_block` (`inductive.rs:559-602`) on a safe block of generated recursors whose nested pass
+/-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors whose nested pass
 finds no nesting: the output satisfies the invariants, its checking store satisfies the store invariant in every
 world authorizing its verdict map, its verdict map holds receipts for its key, and its rows keep the input's and add rows named by the block's types,
 constructors and recursor names. -/
@@ -67,7 +67,6 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     (hfs : ∀ i ∈ inds.val, i.d.«partial» = false ∧ i.d.name.val < arenaLen input.env.names)
     (hcfs : ∀ c ∈ ctors.val, c.d.«partial» = false ∧ c.d.name.val < arenaLen input.env.names ∧
       c.fields.val ≤ 2 ^ 32)
-    (hsafe : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
     (h : inductive.check_block input inds ctors header .Generated = Result.ok (.Ok (), out)) :
     ∃ (recorded input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 : parse.Input),
       parse.Input.record_package_verdicts input = Result.ok recorded ∧
@@ -170,7 +169,8 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
       (fun x hx => (hcI x (dI hx)).lt hxN02 hok2.terms.nodesWF)
       (fun c hc => (hcC c (dC hc)).lt hxN02 hok2.terms.nodesWF)
       (fun x hx => (hfs' x (dI hx)).grow hxN02 hntI.1 hw2 hnm02)
-      (fun c hc => ⟨(hcfs' c (dC hc)).1.grow hxN02 hntI.1 hw2 hnm02, (hcfs' c (dC hc)).2⟩) (fun c hc => hsafe c (dC hc))
+      (fun c hc => ⟨(hcfs' c (dC hc)).1.grow hxN02 hntI.1 hw2 hnm02, (hcfs' c (dC hc)).2⟩)
+      (fun c hc i hi => (hfC c (dC hc)).1.trans (hfI i (dI hi)).1.symm)
       (by rw [vec_deref_val, vec_deref_val, hlenR, hhdr, List.length_map])
       (fun n hn => by rw [he2]; exact (hrecR n (dR hn)).1)
       (fun _ n _ hn _ text hc ht => absurd ht
@@ -255,7 +255,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     · rw [hn] at h4; cases h4
 
 
-/-- `inductive::add_typed` (`inductive.rs:518-557`) on a safe typed block whose nested pass finds no nesting:
+/-- `inductive::add_typed` (`inductive.rs:518-557`) on a typed block whose nested pass finds no nesting:
 the block's types and constructors are read from the block, and the output satisfies the invariants, its
 checking store satisfies the store invariant in every world authorizing its verdict map, its verdict map holds
 receipts for its key, and its rows keep the
@@ -275,8 +275,6 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env)
-    (hsafeB : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
-      ∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.unsafe_ = false)
     (h : inductive.add_typed input block = Result.ok (.Ok (), out)) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader)
       (input1 recorded input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested)
@@ -332,9 +330,6 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
       obtain ⟨tyb, htyb, cb, hcb', ⟨-, -, -, -, -, hp, ⟨nx, hnx⟩, -⟩, -, -, hfl⟩ := hctorsB c hc
       rw [he1]
       exact ⟨hp, arenaCell_some_lt hntI.1 hnx, by rw [hfl]; exact Nat.le_of_lt cb.fields.hBounds⟩)
-    (fun c hc => by
-      obtain ⟨tyb, htyb, cb, hcb', ⟨-, -, -, -, hu, -⟩, -⟩ := hctorsB c hc
-      exact hu.trans (hsafeB.2 tyb htyb cb hcb'))
     hcb
   refine ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, hindsB, hctorsB, hbh, hcb, hrec, hres,
     hnest, fun hmap => ?_⟩

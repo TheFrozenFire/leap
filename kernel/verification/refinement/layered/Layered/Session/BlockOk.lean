@@ -31,7 +31,7 @@ def AddTypedPhys (input out : parse.Input) : Prop :=
       (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner)) ∧
     ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R
 
-/-- `inductive::add_typed` (`inductive.rs:518-557`) on a safe block returns the physical facts on success, from
+/-- `inductive::add_typed` (`inductive.rs:518-557`) on a block of either safety returns the physical facts on success, from
 `add_typed_flat_ok` when the nested pass finds no nesting and from `hNested` on the nested arm of the same run. -/
 theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
@@ -48,8 +48,6 @@ theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env)
-    (hsafeB : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
-      ∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.unsafe_ = false)
     (hNested : ∀ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (input1 recorded input3 : parse.Input) (recnames : alloc.vec.Vec U32)
       (nst nst1 : inductive.Nested) (inp1' inp2 : parse.Input),
@@ -65,7 +63,7 @@ theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
   obtain ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, -, -, hbh, hcb, hrec, hres,
     ⟨nst, inp1', hnew, hrep⟩, hflat⟩ :=
     add_typed_flat_ok hNP hRA hbv hauth hccr vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
-      base guard hntI hsafeB h
+      base guard hntI h
   by_cases hm : nst1.mapping.val = []
   · obtain ⟨a, b, c, d, e, f, g, k, st, hold, R, hE, -, dep⟩ := hflat hm
     exact ⟨a, b, c, d, e, f, g, k, st, hold, dep, R, hE⟩
