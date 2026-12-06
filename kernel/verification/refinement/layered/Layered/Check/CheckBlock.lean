@@ -461,7 +461,8 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
           (input5 : parse.Input),
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = ok input5 ∧
-        inductive.validate_all input5 used1 = ok (.Ok (), out)) ∧
+        inductive.validate_all input5 used1 = ok (.Ok (), out) ∧
+        ∀ n ∈ blockNames inds.val ctors.val [], SetMem used1 n) ∧
       SpellingRouteTotal input3 ∧
       (∀ R : U32 → Option env.Decl, StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels →
         InstOK out4.t → EnvOK out4.t out4.env synthetic.Context.LIVE R →
@@ -491,7 +492,8 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
   refine ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, heC, hvC, holder, clean, hrr, hrs, hrb, hrv, hcl, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, hcI, hcC, hnd, htk,
     hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, check_block_literals_input hlit, hrrn⟩, hnt3,
     hrecR, hd3,
-    ⟨used1, input5, hinst, hval⟩, generatedRoute, fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
+    ⟨used1, input5, hinst, hval, fun n hn => (hu1 n).mpr (.inl ((hused n).mpr hn))⟩, generatedRoute,
+    fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
   obtain ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hdep, hsafe⟩ :=
     block_tail_ok hbv hinst hval R hokR hlwR hinstR hER hres' hfsR
   exact ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hdep, fun n hn => hsafe n
@@ -505,8 +507,7 @@ its recursor names fresh; the recursor names are interned, keeping the environme
 constants and the store invariant. When the nested pass finds no nested occurrence, the block is
 `generate_inner`'s run on the input the pass leaves, which satisfies the invariants `generate_inner_ok`
 reads; and once that run's output satisfies the environment invariant over some rows, the metadata rows
-replacing the formers' keep it. The tail is the metadata install on the generation's output and
-`validate_all` on its result. -/
+replacing the formers' keep it. -/
 theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
@@ -592,11 +593,12 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) ∧
                 ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = ok (.Ok (), t')) ∧
-      ∃ (used1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (∃ (used1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
           (input5 : parse.Input),
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = ok input5 ∧
-        inductive.validate_all input5 used1 = ok (.Ok (), out) := by
+        inductive.validate_all input5 used1 = ok (.Ok (), out) ∧
+        ∀ n ∈ blockNames inds.val ctors.val [], SetMem used1 n) := by
   obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, -, -, holder, clean, hrr, hrs, hrb, hrv, -, input3, recnames,
     input4, generated, recursive, reflexive, nested, result, index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp',
     hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hgn, ⟨input1, hfr1, hrrn⟩, hnt3, hrecR, hd3, hcalls, _, htail⟩ :=

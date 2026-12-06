@@ -1757,11 +1757,12 @@ theorem inductive_add_typed_generate_inner
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) ∧
               ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = Result.ok (.Ok (), t')) ∧
-      ∃ (used1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (∃ (used1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
           (input5 : parse.Input),
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = Result.ok input5 ∧
-        inductive.validate_all input5 used1 = Result.ok (.Ok (), out) := by
+        inductive.validate_all input5 used1 = Result.ok (.Ok (), out) ∧
+        ∀ n ∈ blockNames inds.val ctors.val ([]), SetMem used1 n) := by
   obtain ⟨inds, -, ctors, header, input1, hindsB, hctorsB, hbh, -, hcb⟩ := add_typed_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
