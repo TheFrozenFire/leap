@@ -8,7 +8,8 @@ arguments, a returning call is a `Step` to its output. A builder keeps the state
 handle; a schema check keeps the state when it succeeds.
 
 `vrun` proves the frame of a method body bind by bind: it applies the `VF` lemma of each verifier
-method called, lifts the live handles along the step, and splits on the matches in between.
+method called, lifts the live handles along the step, and splits on the matches in between. In a
+loop body proved by `partial_induct`, a call of the recursion `rec` takes its frame from `ih`.
 -/
 
 set_option autoImplicit false

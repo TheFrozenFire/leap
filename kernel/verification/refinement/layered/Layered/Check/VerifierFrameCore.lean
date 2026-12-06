@@ -8,7 +8,9 @@ import Layered.Check.VerifierRowReads
 A step of the verifier (`Step`) privately extends its term store and extends its metadata arena.
 Handles a builder returns are live in the store it returns (`Live`), and stay live along steps.
 Every builder keeps the verifier state; a schema check keeps it when it succeeds, and on a refusal
-the frame comes from `HoldsRefusalFrame`.
+the frame comes from `HoldsRefusalFrame`. A loop's frame (`LoopPost`) is a check's frame for the
+verdict it returns, and keeps the state for the verifier it continues with. Handles read from a
+declaration's value are live when the store closes the environment's rows (`EnvAt`).
 -/
 
 set_option autoImplicit false
