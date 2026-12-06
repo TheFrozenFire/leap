@@ -1,6 +1,6 @@
 module
 
-public import LeapRefinement.Image.LoaderAgrees
+public import LeapRefinement.Image.DecodeAgrees
 
 /-!
 # The flat writer's stream
@@ -85,7 +85,7 @@ structure WriterAt {W : Type} (abs : W → FileSink) (x : Kernel.flat.writer.Wri
   closed : done.length = 17 → cur = []
   file : abs x.w = ⟨zeroHeader ++ writerBody done cur, 632 + (writerBody done cur).length⟩
   lens : ∀ i, i < 17 → (x.lens.val.getD i 0#u64).val = lenOf done cur i
-  integral : ∀ i (h : i < done.length), (done[i].length % 2 ^ 64) % widths.getD i 1 = 0
+  integral : ∀ i (h : i < done.length), (done[i].length % 2 ^ 64) % widths.getD i 0 = 0
 
 theorem put_nil (f : FileSink) : f.put [] = f := by simp [FileSink.put]
 
@@ -110,7 +110,7 @@ theorem bad_ne_ok {T : Type} {m} {x : T} :
 
 theorem writer_new {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W}
     {abs : W → FileSink} (hs : SinkFollows wi si abs) {w : W} {x : Kernel.flat.writer.Writer W}
-    (h : Kernel.flat.writer.Writer.new wi si w = Result.ok (.Ok x)) : WriterAt abs x [] [] := by
+    (h : Kernel.flat.writer.Writer.new wi si w = Result.ok (.Ok x)) : WriterAt abs x List.nil List.nil := by
   unfold Kernel.flat.writer.Writer.new at h
   obtain ⟨⟨r, w1⟩, c1, h⟩ := bind_eq_ok h
   rcases r with p | e <;> simp only [uncurry_apply_pair] at h
@@ -162,15 +162,158 @@ theorem writer_new {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.c
       subst hnil
       rfl
     have hsv : (Array.to_slice (Array.repeat 632#usize 0#u8)).val = zeroHeader := by rw [zeroHeader]
-    have hb : writerBody [] [] = [] := rfl
+    have hb : writerBody List.nil List.nil = List.nil := rfl
     rw [hw3, e2, put_end rfl, hsv, hb, List.nil_append, List.append_nil, Nat.zero_add,
       zeroHeader_length]
     rfl
   · intro i hi
     have h17 : (17#usize : Usize).val = 17 := rfl
-    show ((Array.repeat 17#usize 0#u64).val.getD i 0#u64).val = lenOf [] [] i
+    show ((Array.repeat 17#usize 0#u64).val.getD i 0#u64).val = lenOf List.nil List.nil i
     rw [hrep, h17, List.getD_eq_getElem?_getD, List.getElem?_replicate]
     unfold lenOf
     simp [hi]
+
+theorem rem_val {ty : UScalarTy} {x y z : UScalar ty} (hy : y.val ≠ 0) (h : x % y = Result.ok z) :
+    z.val = x.val % y.val := by
+  obtain ⟨z', h', p⟩ := spec_eq_ok (UScalar.rem_spec x hy)
+  rw [h] at h'
+  cases Result.ok_injective h'
+  exact p
+
+theorem fail_ne_ok {α : Type} {e : Error} {x : α} : (Result.fail e : Result α) ≠ Result.ok x := by
+  intro h; simp at h
+
+theorem lenOf_cur (done : List (List U8)) (cur : List U8) :
+    lenOf done cur done.length = cur.length % 2 ^ 64 := by
+  simp [lenOf]
+
+theorem writerBody_close (done : List (List U8)) (cur : List U8) :
+    writerBody (done ++ [cur]) List.nil = writerBody done cur ++ List.replicate ((8 - cur.length % 8) % 8) 0#u8 := by
+  simp [writerBody, padTo8]
+
+theorem usize_wsub (x y : Usize) : Usize.wrapping_sub x y = UScalar.wrapping_sub x y := rfl
+theorem usize_wadd (x y : Usize) : Usize.wrapping_add x y = UScalar.wrapping_add x y := rfl
+theorem u64_wsub (x y : U64) : U64.wrapping_sub x y = UScalar.wrapping_sub x y := rfl
+theorem u64_wadd (x y : U64) : U64.wrapping_add x y = UScalar.wrapping_add x y := rfl
+
+theorem usize_big : 2 ^ 32 ≤ 2 ^ UScalarTy.Usize.numBits := by
+  rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h]
+
+/-- `current - 1` of a writer within its sections. -/
+theorem wsub_one {c : Usize} {n : Nat} (hc : c.val = n + 1) : (Usize.wrapping_sub c 1#usize).val = n := by
+  rw [usize_wsub, UScalar.wrapping_sub_val_eq, hc, UScalar.size_def]
+  have : (1#usize : Usize).val = 1 := rfl
+  rw [this]
+  have := c.hBounds
+  rw [hc] at this
+  have hb := usize_big
+  rw [show n + 1 + (2 ^ UScalarTy.Usize.numBits - 1) = n + 2 ^ UScalarTy.Usize.numBits by omega,
+    Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+
+theorem wadd_one {c : Usize} {n : Nat} (hc : c.val = n) (hn : n + 1 < 2 ^ 32) :
+    (Usize.wrapping_add c 1#usize).val = n + 1 := by
+  rw [usize_wadd, UScalar.wrapping_add_val_eq, hc, UScalar.size_def]
+  have : (1#usize : Usize).val = 1 := rfl
+  rw [this, Nat.mod_eq_of_lt (by have := usize_big; omega)]
+
+theorem widths_pos (i : Nat) (hi : i < 17) : 0 < widths.getD i 0 := by
+  revert i; decide
+
+theorem lenOf_close (done : List (List U8)) (cur : List U8) (i : Nat) :
+    lenOf (done ++ [cur]) List.nil i = lenOf done cur i := by
+  unfold lenOf
+  by_cases h1 : i < done.length
+  · simp [h1, Nat.lt_succ_of_lt h1, List.getElem_append_left h1]
+  · by_cases h2 : i = done.length
+    · subst h2; simp
+    · have : ¬ i < done.length + 1 := by omega
+      simp [h1, h2, this]
+
+theorem slice_replicate {α : Type} (a : α) (n k : Nat) (h : k ≤ n) :
+    (List.replicate n a).slice 0 k = List.replicate k a := by
+  simp [List.slice, List.take_replicate, Nat.min_eq_left h]
+
+theorem writer_end_section {W : Type} {wi : Kernel.core.io.write.Write W}
+    {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {x x' : Kernel.flat.writer.Writer W} {done : List (List U8)} {cur : List U8}
+    (hx : WriterAt abs x done cur) (hlt : done.length < 17)
+    (h : Kernel.flat.writer.Writer.end_section wi si x = Result.ok (.Ok (), x')) :
+    WriterAt abs x' (done ++ [cur]) List.nil := by
+  have hc := hx.current
+  unfold Kernel.flat.writer.Writer.end_section at h
+  simp only [lift, Std.bind_ok] at h
+  have hi := wsub_one hc
+  generalize Usize.wrapping_sub x.current 1#usize = iv at h hi
+  obtain ⟨len, hlen, h⟩ := bind_eq_ok h
+  rw [arr_index _ _ (by omega)] at hlen
+  have hlenv : len.val = cur.length % 2 ^ 64 := by
+    have hd : (default : U64) = 0#u64 := rfl
+    rw [← Result.ok_injective hlen, List.getElem!_eq_getElem?_getD, ← List.getD_eq_getElem?_getD, hi, hd,
+      hx.lens _ (by omega), lenOf_cur]
+  obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+  rw [arr_index _ _ (by omega)] at hi2
+  have hi2v : i2.val = widths.getD done.length 0 := by
+    rw [← Result.ok_injective hi2, hi]; exact widths_val _ hlt
+  obtain ⟨lv, hlv, h⟩ := bind_eq_ok h
+  have hlvv := rem_val (by rw [hi2v]; exact Nat.pos_iff_ne_zero.mp (widths_pos _ hlt)) hlv
+  split at h
+  · rename_i hz
+    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
+    have hi3v := rem_val (by decide) hi3
+    try simp only [lift, Std.bind_ok] at h
+    obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
+    have hi5v := rem_val (by decide) hi5
+    have h8 : (8#u64 : U64).val = 8 := rfl
+    have hpad : i5.val = (8 - cur.length % 8) % 8 := by
+      rw [hi5v, u64_wsub, UScalar.wrapping_sub_val_eq, hi3v, hlenv, h8, UScalar.size_def]
+      have : (cur.length % 2 ^ 64) % 8 = cur.length % 8 := Nat.mod_mod_of_dvd _ (by decide)
+      rw [this, show (2 : Nat) ^ UScalarTy.U64.numBits = 2 ^ 64 from rfl]
+      have hr : cur.length % 8 < 8 := Nat.mod_lt _ (by decide)
+      generalize cur.length % 8 = r at hr ⊢
+      have : (8 + (2 ^ 64 - r)) % 2 ^ 64 = 8 - r := by omega
+      rw [this]
+    have hcast : (UScalar.cast UScalarTy.Usize i5).val = (8 - cur.length % 8) % 8 := by
+      rw [UScalar.cast_val_eq, hpad]
+      exact Nat.mod_eq_of_lt (by have := usize_big; have : (8 - cur.length % 8) % 8 < 8 := Nat.mod_lt _ (by decide); omega)
+    obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
+    rw [Array.index_SliceIndexRangeToUsizeSlice] at hsl
+    unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at hsl
+    have hle : (8 - cur.length % 8) % 8 ≤ 7 := by
+      have : (8 - cur.length % 8) % 8 < 8 := Nat.mod_lt _ (by decide)
+      omega
+    split at hsl
+    swap; · exact absurd hsl fail_ne_ok
+    have hslv : sl.val = List.replicate ((8 - cur.length % 8) % 8) 0#u8 := by
+      rw [← Result.ok_injective hsl, Slice.from_val, Array.val_to_slice, Array.repeat_val, hcast]
+      exact slice_replicate _ _ _ (by rw [show (7#usize : Usize).val = 7 from rfl]; exact hle)
+    obtain ⟨⟨r, t⟩, cw, h⟩ := bind_eq_ok h
+    rcases r with u | e <;> simp only [uncurry_apply_pair] at h
+    · have hx' := Result.ok_injective h
+      simp only [Prod.mk.injEq, true_and] at hx'
+      subst hx'
+      have ht := hs.write_all _ _ _ cw
+      rw [hx.file, put_end (by rw [List.length_append, zeroHeader_length]), hslv] at ht
+      refine ⟨?_, by simp; omega, fun _ => rfl, ?_, ?_, ?_⟩
+      · show (Usize.wrapping_add x.current 1#usize).val = (done ++ [cur]).length + 1
+        rw [wadd_one hc (by omega)]; simp
+      · show abs t = _
+        rw [ht, writerBody_close]
+        simp [List.append_assoc, Nat.add_assoc]
+      · intro i hi'
+        show (x.lens.val.getD i 0#u64).val = _
+        rw [hx.lens i hi', lenOf_close]
+      · intro i hi'
+        by_cases hd : i < done.length
+        · rw [List.getElem_append_left hd]; exact hx.integral i hd
+        · have hi'' : i = done.length := by simp at hi'; omega
+          subst hi''
+          simp only [List.getElem_append_right (Nat.le_refl _), Nat.sub_self, List.getElem_cons_zero]
+          rw [← hi2v, ← hlenv, ← hlvv, hz]; rfl
+    · have hx' := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hx'
+      exact nomatch hx'.1
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    exact absurd h fail_ne_ok
 
 end Leap.Image
