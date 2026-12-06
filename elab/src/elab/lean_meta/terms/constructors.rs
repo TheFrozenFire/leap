@@ -157,19 +157,19 @@ fn has_macro_scopes(mut n: Ref<lean::Name>) -> bool {
 }
 
 lean_rt::prim! {
-    fn name_str[C: Core](_rt: H<C>, p: Obj<lean::Name>, s: Obj<Str>) -> Obj<lean::Name> { Ok(Obj::str(p, s)) }
+    fn name_str[C: Core](_rt: H<C>) for lean_rt::overrides::NameStrOverride => (p, s) -> Obj<lean::Name> { Ok(Obj::str(p, s)) }
 }
 lean_rt::prim! {
-    fn name_num[C: Core](_rt: H<C>, p: Obj<lean::Name>, n: Obj<Nat>) -> Obj<lean::Name> { Ok(Obj::num(p, n)) }
+    fn name_num[C: Core](_rt: H<C>) for lean_rt::overrides::NameNumOverride => (p, n) -> Obj<lean::Name> { Ok(Obj::num(p, n)) }
 }
 lean_rt::prim! {
-    fn name_append[C: Core](_rt: H<C>, prefix: Ref<lean::Name>, suffix: Obj<lean::Name>) -> Obj<lean::Name> {
+    fn name_append[C: Core](_rt: H<C>) for lean_rt::overrides::NameAppendCore => (prefix, suffix) -> Obj<lean::Name> {
         Ok(prefix.append(suffix.borrow()))
     }
 }
 lean_rt::prim! {
     /// `Name.append`, which Lean's code runs when either name has macro scopes.
-    fn name_append_hygienic[C: Core](rt: H<C>, prefix: Obj<lean::Name>, suffix: Obj<lean::Name>) -> Obj<lean::Name> {
+    fn name_append_hygienic[C: Core](rt: H<C>) for lean_rt::overrides::NameAppend => (prefix, suffix) -> Obj<lean::Name> {
         if has_macro_scopes(prefix.borrow()) || has_macro_scopes(suffix.borrow()) {
             return rt.fallback_fn((prefix, suffix));
         }
@@ -179,9 +179,9 @@ lean_rt::prim! {
 
 /// `Name.mkStrN s₁ … sₙ`.
 macro_rules! name_strings {
-    ($($f:ident($($s:ident),+);)*) => {$(
+    ($($f:ident: $sig:ident($($s:ident),+);)*) => {$(
         lean_rt::prim! {
-            fn $f[C: Core](_rt: H<C>, $($s: Obj<Str>),+) -> Obj<lean::Name> {
+            fn $f[C: Core](_rt: H<C>) for lean_rt::overrides::$sig => ($($s),+) -> Obj<lean::Name> {
                 let mut name = Obj::<lean::Name>::anonymous_impl();
                 $(name = Obj::str(name, $s);)+
                 Ok(name)
@@ -190,87 +190,108 @@ macro_rules! name_strings {
     )*};
 }
 name_strings! {
-    name_str1(s0);
-    name_str2(s0, s1);
-    name_str3(s0, s1, s2);
-    name_str4(s0, s1, s2, s3);
-    name_str5(s0, s1, s2, s3, s4);
-    name_str6(s0, s1, s2, s3, s4, s5);
-    name_str7(s0, s1, s2, s3, s4, s5, s6);
-    name_str8(s0, s1, s2, s3, s4, s5, s6, s7);
+    name_str1: NameMkStr1(s0);
+    name_str2: NameMkStr2(s0, s1);
+    name_str3: NameMkStr3(s0, s1, s2);
+    name_str4: NameMkStr4(s0, s1, s2, s3);
+    name_str5: NameMkStr5(s0, s1, s2, s3, s4);
+    name_str6: NameMkStr6(s0, s1, s2, s3, s4, s5);
+    name_str7: NameMkStr7(s0, s1, s2, s3, s4, s5, s6);
+    name_str8: NameMkStr8(s0, s1, s2, s3, s4, s5, s6, s7);
 }
 
 lean_rt::prim! {
-    fn sort[C: Core](rt: H<C>, u: Obj<lean::Level>) -> Obj<lean::Expr> { mk_sort(rt, u) }
+    fn sort[C: Core](rt: H<C>) for lean_rt::overrides::MkSort => (u) -> Obj<lean::Expr> { mk_sort(rt, u) }
+}
+
+lean_rt::prim! {
+    fn sort_1[C: Core](rt: H<C>) for lean_rt::overrides::ExprSortOverride => (u) -> Obj<lean::Expr> { mk_sort(rt, u) }
 }
 lean_rt::prim! {
-    fn fvar[C: Core](_rt: H<C>, id: Obj<lean::FVarId>) -> Obj<lean::Expr> { Ok(mk_fvar(id)) }
+    fn fvar[C: Core](_rt: H<C>) for lean_rt::overrides::MkFVar => (id) -> Obj<lean::Expr> { Ok(mk_fvar(id)) }
+}
+
+lean_rt::prim! {
+    fn fvar_1[C: Core](_rt: H<C>) for lean_rt::overrides::ExprFVarOverride => (id) -> Obj<lean::Expr> { Ok(mk_fvar(id)) }
 }
 lean_rt::prim! {
-    fn mvar[C: Core](_rt: H<C>, id: Obj<lean::MVarId>) -> Obj<lean::Expr> { Ok(mk_mvar(id)) }
+    fn mvar[C: Core](_rt: H<C>) for lean_rt::overrides::MkMVar => (id) -> Obj<lean::Expr> { Ok(mk_mvar(id)) }
+}
+
+lean_rt::prim! {
+    fn mvar_1[C: Core](_rt: H<C>) for lean_rt::overrides::ExprMVarOverride => (id) -> Obj<lean::Expr> { Ok(mk_mvar(id)) }
 }
 lean_rt::prim! {
-    fn constant[C: Core](rt: H<C>, n: Obj<lean::Name>, us: Obj<List<lean::Level>>) -> Obj<lean::Expr> { mk_const(rt, n, us) }
+    fn constant[C: Core](rt: H<C>) for lean_rt::overrides::MkConst => (n, us) -> Obj<lean::Expr> { mk_const(rt, n, us) }
+}
+
+lean_rt::prim! {
+    fn constant_1[C: Core](rt: H<C>) for lean_rt::overrides::ExprConstOverride => (n, us) -> Obj<lean::Expr> { mk_const(rt, n, us) }
 }
 lean_rt::prim! {
-    fn level_succ[C: Core](rt: H<C>, u: Obj<lean::Level>) -> Obj<lean::Level> { mk_level_succ(rt, u) }
+    fn level_succ[C: Core](rt: H<C>) for lean_rt::overrides::LevelSuccOverride => (u) -> Obj<lean::Level> { mk_level_succ(rt, u) }
 }
 lean_rt::prim! {
-    fn level_max[C: Core](rt: H<C>, u: Obj<lean::Level>, v: Obj<lean::Level>) -> Obj<lean::Level> { mk_level_max(rt, false, u, v) }
+    fn level_max[C: Core](rt: H<C>) for lean_rt::overrides::LevelMaxOverride => (u, v) -> Obj<lean::Level> { mk_level_max(rt, false, u, v) }
 }
 lean_rt::prim! {
-    fn level_imax[C: Core](rt: H<C>, u: Obj<lean::Level>, v: Obj<lean::Level>) -> Obj<lean::Level> { mk_level_max(rt, true, u, v) }
+    fn level_imax[C: Core](rt: H<C>) for lean_rt::overrides::LevelIMaxOverride => (u, v) -> Obj<lean::Level> { mk_level_max(rt, true, u, v) }
 }
 lean_rt::prim! {
-    fn level_param[C: Core](_rt: H<C>, n: Obj<lean::Name>) -> Obj<lean::Level> { Ok(mk_level_param(n)) }
+    fn level_param[C: Core](_rt: H<C>) for lean_rt::overrides::LevelParamOverride => (n) -> Obj<lean::Level> { Ok(mk_level_param(n)) }
 }
 lean_rt::prim! {
-    fn level_mvar[C: Core](_rt: H<C>, n: Obj<lean::LevelMVarId>) -> Obj<lean::Level> { Ok(mk_level_mvar(n)) }
+    fn level_mvar[C: Core](_rt: H<C>) for lean_rt::overrides::LevelMVarOverride => (n) -> Obj<lean::Level> { Ok(mk_level_mvar(n)) }
 }
 lean_rt::prim! {
-    fn app[C: Core](rt: H<C>, f: Obj<lean::Expr>, a: Obj<lean::Expr>) -> Obj<lean::Expr> { mk_app(rt, f, a) }
+    fn app[C: Core](rt: H<C>) for lean_rt::overrides::ExprAppOverride => (f, a) -> Obj<lean::Expr> { mk_app(rt, f, a) }
 }
 lean_rt::prim! {
-    fn lam[C: Core](rt: H<C>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, body: Obj<lean::Expr>, bi: u8) -> Obj<lean::Expr> {
+    fn lam[C: Core](rt: H<C>) for lean_rt::overrides::ExprLamOverride => (n, ty, body, bi) -> Obj<lean::Expr> {
         mk_binding(rt, LAM, n, ty, body, bi)
     }
 }
 lean_rt::prim! {
-    fn forall[C: Core](rt: H<C>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, body: Obj<lean::Expr>, bi: u8) -> Obj<lean::Expr> {
+    fn forall[C: Core](rt: H<C>) for lean_rt::overrides::ExprForallEOverride => (n, ty, body, bi) -> Obj<lean::Expr> {
         mk_binding(rt, FORALL, n, ty, body, bi)
     }
 }
 lean_rt::prim! {
-    fn let_expr[C: Core](rt: H<C>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, value: Obj<lean::Expr>, body: Obj<lean::Expr>, nondep: u8) -> Obj<lean::Expr> {
-        mk_let(rt, n, ty, value, body, nondep != 0)
+    fn let_expr[C: Core](rt: H<C>) for lean_rt::overrides::ExprLetEOverride => (n, ty, value, body, nondep) -> Obj<lean::Expr> {
+        mk_let(rt, n, ty, value, body, nondep)
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over_typed("Lean.Name.str._override", name_str::<C>());
-    rt.over_typed("Lean.Name.num._override", name_num::<C>());
-    rt.over_typed("Lean.Name.appendCore", name_append::<C>());
-    rt.over_typed("Lean.Name.append", name_append_hygienic::<C>());
-    for (n, f) in [name_str1::<C>(), name_str2::<C>(), name_str3::<C>(), name_str4::<C>(), name_str5::<C>(), name_str6::<C>(), name_str7::<C>(), name_str8::<C>()].into_iter().enumerate() {
-        rt.over_typed(&format!("Lean.Name.mkStr{}", n + 1), f);
-    }
-    rt.over_typed("Lean.mkSort", sort::<C>());
-    rt.over_typed("Lean.mkFVar", fvar::<C>());
-    rt.over_typed("Lean.mkMVar", mvar::<C>());
-    rt.over_typed("Lean.mkConst", constant::<C>());
-    rt.over_typed("Lean.Expr.sort._override", sort::<C>());
-    rt.over_typed("Lean.Expr.fvar._override", fvar::<C>());
-    rt.over_typed("Lean.Expr.mvar._override", mvar::<C>());
-    rt.over_typed("Lean.Expr.const._override", constant::<C>());
-    rt.over_typed("Lean.Level.succ._override", level_succ::<C>());
-    rt.over_typed("Lean.Level.max._override", level_max::<C>());
-    rt.over_typed("Lean.Level.imax._override", level_imax::<C>());
-    rt.over_typed("Lean.Level.param._override", level_param::<C>());
-    rt.over_typed("Lean.Level.mvar._override", level_mvar::<C>());
-    rt.over_typed("Lean.Expr.app._override", app::<C>());
-    rt.over_typed("Lean.Expr.lam._override", lam::<C>());
-    rt.over_typed("Lean.Expr.forallE._override", forall::<C>());
-    rt.over_typed("Lean.Expr.letE._override", let_expr::<C>());
+    rt.over_sig::<lean_rt::overrides::NameStrOverride>(name_str::<C>);
+    rt.over_sig::<lean_rt::overrides::NameNumOverride>(name_num::<C>);
+    rt.over_sig::<lean_rt::overrides::NameAppendCore>(name_append::<C>);
+    rt.over_sig::<lean_rt::overrides::NameAppend>(name_append_hygienic::<C>);
+    rt.over_sig::<lean_rt::overrides::NameMkStr1>(name_str1::<C>);
+    rt.over_sig::<lean_rt::overrides::NameMkStr2>(name_str2::<C>);
+    rt.over_sig::<lean_rt::overrides::NameMkStr3>(name_str3::<C>);
+    rt.over_sig::<lean_rt::overrides::NameMkStr4>(name_str4::<C>);
+    rt.over_sig::<lean_rt::overrides::NameMkStr5>(name_str5::<C>);
+    rt.over_sig::<lean_rt::overrides::NameMkStr6>(name_str6::<C>);
+    rt.over_sig::<lean_rt::overrides::NameMkStr7>(name_str7::<C>);
+    rt.over_sig::<lean_rt::overrides::NameMkStr8>(name_str8::<C>);
+    rt.over_sig::<lean_rt::overrides::MkSort>(sort::<C>);
+    rt.over_sig::<lean_rt::overrides::MkFVar>(fvar::<C>);
+    rt.over_sig::<lean_rt::overrides::MkMVar>(mvar::<C>);
+    rt.over_sig::<lean_rt::overrides::MkConst>(constant::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprSortOverride>(sort_1::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprFVarOverride>(fvar_1::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprMVarOverride>(mvar_1::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprConstOverride>(constant_1::<C>);
+    rt.over_sig::<lean_rt::overrides::LevelSuccOverride>(level_succ::<C>);
+    rt.over_sig::<lean_rt::overrides::LevelMaxOverride>(level_max::<C>);
+    rt.over_sig::<lean_rt::overrides::LevelIMaxOverride>(level_imax::<C>);
+    rt.over_sig::<lean_rt::overrides::LevelParamOverride>(level_param::<C>);
+    rt.over_sig::<lean_rt::overrides::LevelMVarOverride>(level_mvar::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprAppOverride>(app::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprLamOverride>(lam::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprForallEOverride>(forall::<C>);
+    rt.over_sig::<lean_rt::overrides::ExprLetEOverride>(let_expr::<C>);
 }
 
 #[cfg(test)]

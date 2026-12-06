@@ -309,7 +309,9 @@ fn read_name_array<C: Core>(h: &mut MetaHost<C>, arr: Ref<'_, Array<lean::Name>>
 
 lean_rt::prim! {
     /// `LeapServer.matchIdDecls (namespaces : @& Array (Name × Array Name)) (id : @& Name) (danglingDot : Bool) : BaseIO (Array (Name × Name))`
-    fn match_id_decls[C: Core](rt: H<C>, namespaces: Ref<Array<Prod<lean::Name, Array<lean::Name>>>>, id: Ref<lean::Name>, dangling_dot: u8, _w: Erased) -> Obj<Array<Prod<lean::Name, lean::Name>>> {
+    fn match_id_decls[C: Core](rt: H<C>, namespaces: Ref, id: Ref, dangling_dot: u8, _w: Erased) -> Obj<Array<Prod<lean::Name, lean::Name>>> {
+        let namespaces = namespaces.downcast::<Array<Prod<lean::Name, Array<lean::Name>>>>().map_err(Trap)?;
+        let id = id.downcast::<lean::Name>().map_err(Trap)?;
         let ns_list: Vec<(Name, Vec<Name>)> = namespaces.iter()
             .map(|pair| (syntax::native_name_ref(&mut rt.host, pair.fst()), read_name_array(&mut rt.host, pair.snd())))
             .collect();
@@ -421,7 +423,9 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `LeapServer.matchPrefixDecls (prefixes : @& Array Name) (filter : @& String) : BaseIO (Array Name)`
-    fn match_prefix_decls[C: Core](rt: H<C>, prefixes: Ref<Array<lean::Name>>, filter: Ref<Str>, _w: Erased) -> Obj<Array<lean::Name>> {
+    fn match_prefix_decls[C: Core](rt: H<C>, prefixes: Ref, filter: Ref, _w: Erased) -> Obj<Array<lean::Name>> {
+        let prefixes = prefixes.downcast::<Array<lean::Name>>().map_err(Trap)?;
+        let filter = filter.downcast::<Str>().map_err(Trap)?;
         let prefix_list = read_name_array(&mut rt.host, prefixes);
         let filter_str = filter.as_str().to_owned();
         let index = ensure_completion_index(rt);
