@@ -2291,13 +2291,14 @@ private abbrev DeclareArm (inp inp' : parse.Input) (d : declaration.Declaration)
     declaration.Input.mutual_definition_block inp defs safety = Result.ok (.Ok (), inp')
 
 /-- A successful typed declaration exposes the inner checker return and, when run
-in a module with fresh keys, the exact registration call on that return. -/
-theorem declare_success_calls {inp inp' : parse.Input} {d : declaration.Declaration}
+in a module with fresh keys, the pre-check lookups and registration call. -/
+theorem declare_success_registration {inp inp' : parse.Input} {d : declaration.Declaration}
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
     ∃ checked, inp.transaction_failed = false ∧
       declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked) ∧
       (inp' = checked ∨ ∃ names types, d.names = Result.ok (names, types) ∧
         parse.views.Input.in_module checked = Result.ok true ∧
+        (∀ key ∈ names.val, Leap.EndStatement.lookupDeclInMap inp.env.decls key = Result.ok none) ∧
         parse.views.Input.register_installed checked names.deref types.deref = Result.ok inp') := by
   unfold declaration.Input.declare at h
   obtain ⟨rdy, hrdy, h⟩ := bind_eq_ok h
@@ -2315,8 +2316,37 @@ theorem declare_success_calls {inp inp' : parse.Input} {d : declaration.Declarat
       | true => exact (htf h0).elim
     cases Result.ok_injective hrdy
     obtain ⟨⟨names, types⟩, namesAt, h⟩ := bind_eq_ok h
-    obtain ⟨it, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨b, _⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨it, iterator, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b, rest⟩, found, h⟩ := bind_eq_ok h
+    have absent (empty : b = false) : ∀ key ∈ names.val,
+        Leap.EndStatement.lookupDeclInMap inp.env.decls key = Result.ok none := by
+      have restAt := slice_iter_rest iterator
+      unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at found
+      rw [empty] at found
+      have all := any_false
+        (pred := declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool)
+        (Q := fun key => Leap.EndStatement.lookupDeclInMap inp.env.decls key = Result.ok none)
+        (p0 := (inp.env : declaration.Input.declare.closure)) slice_pops
+        (fun key value state call => by
+          unfold declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool at call
+          unfold declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+            env.Environment.impl.decls at call
+          simp only [alloc.sync.Arc.deref, bind_ok] at call
+          obtain ⟨present, tested, call⟩ := bind_eq_ok call
+          obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+          refine ⟨rfl, ?_⟩
+          intro noKey
+          have absent := same.trans noKey
+          unfold storage.Map.contains_key at tested
+          obtain ⟨row, lookup, verdict⟩ := bind_eq_ok tested
+          rw [absent] at verdict
+          cases row with
+          | none => exact lookup
+          | some _ => cases Result.ok_injective verdict)
+        _ _ rest found rfl
+      intro key member
+      apply all
+      simpa only [restAt] using member
     obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     cases s1 with
@@ -2420,14 +2450,30 @@ theorem declare_success_calls {inp inp' : parse.Input} {d : declaration.Declarat
         exact (Prod.mk.inj (Result.ok_injective call)).2.symm
       refine ⟨cself1, htfFalse, hdi, ?_⟩
       split at h
-      · obtain ⟨active, activeAt, h⟩ := bind_eq_ok h
+      · rename_i fresh
+        have empty : b = false := by cases b <;> first | rfl | exact (fresh rfl).elim
+        obtain ⟨active, activeAt, h⟩ := bind_eq_ok h
         cases active with
         | false => exact .inl (returned _ h)
         | true =>
           simp only [↓reduceIte] at h
           obtain ⟨registered, registration, h⟩ := bind_eq_ok h
-          exact .inr ⟨names, types, namesAt, activeAt, (returned _ h) ▸ registration⟩
+          exact .inr ⟨names, types, namesAt, activeAt, absent empty, (returned _ h) ▸ registration⟩
       · exact .inl (returned _ h)
+
+/-- A successful typed declaration exposes the inner checker and the
+registration it runs when it installs fresh names in an active module. -/
+theorem declare_success_calls {inp inp' : parse.Input} {d : declaration.Declaration}
+    (call : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
+    ∃ checked, inp.transaction_failed = false ∧
+      declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked) ∧
+      (inp' = checked ∨ ∃ names types, d.names = Result.ok (names, types) ∧
+        parse.views.Input.in_module checked = Result.ok true ∧
+        parse.views.Input.register_installed checked names.deref types.deref = Result.ok inp') := by
+  obtain ⟨checked, ready, inner, same | ⟨names, types, keys, active, _, registered⟩⟩ :=
+    declare_success_registration call
+  · exact ⟨checked, ready, inner, .inl same⟩
+  · exact ⟨checked, ready, inner, .inr ⟨names, types, keys, active, registered⟩⟩
 
 /-- The inner declaration checker supplies the selected Rust arm. -/
 theorem declare_inner_arms {inp checked : parse.Input} {d : declaration.Declaration}

@@ -289,6 +289,116 @@ private theorem name_native_keeps_input {before after : parse.Input} {module : U
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     rfl
 
+/-- A successful native-name registration reads back the spelling it stored. -/
+theorem name_native_module_returns_read {before after : parse.Input} {module : U32} {text : Str}
+    (call : parse.views.Input.name_native_module before module text = Result.ok (.Ok (), after)) :
+    parse.views.Input.native_module_name after module = Result.ok (some text) := by
+  unfold parse.views.Input.name_native_module at call
+  obtain ⟨status, _, call⟩ := bind_eq_ok call
+  cases status with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+  | Ok _ =>
+    dsimp only at call
+    split at call
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases (Prod.mk.inj (Result.ok_injective call)).1
+    · obtain ⟨empty, _, call⟩ := bind_eq_ok call
+      cases empty with
+      | true =>
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases (Prod.mk.inj (Result.ok_injective call)).1
+      | false =>
+        obtain ⟨inUse, _, call⟩ := bind_eq_ok call
+        cases inUse with
+        | true =>
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases (Prod.mk.inj (Result.ok_injective call)).1
+        | false =>
+          obtain ⟨usedIndex, _, call⟩ := bind_eq_ok call
+          cases usedIndex with
+          | true =>
+            obtain ⟨_, _, call⟩ := bind_eq_ok call
+            cases (Prod.mk.inj (Result.ok_injective call)).1
+          | false =>
+            obtain ⟨usedName, _, call⟩ := bind_eq_ok call
+            cases usedName with
+            | true =>
+              obtain ⟨_, _, call⟩ := bind_eq_ok call
+              cases (Prod.mk.inj (Result.ok_injective call)).1
+            | false =>
+                obtain ⟨stored, copied, call⟩ := bind_eq_ok call
+                simp only [alloc.sync.Arc.clone, lift, bind_ok] at call
+                obtain ⟨modules, wroteModule, call⟩ := bind_eq_ok call
+                obtain ⟨_, _, call⟩ := bind_eq_ok call
+                obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+                have spelling : alloc.sync.Arc.as_ref stored = text := by
+                  unfold alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from at copied
+                  exact congrArg alloc.sync.Arc.as_ref (Result.ok_injective copied).symm
+                have moduleAt : moduleMapGet modules module = Result.ok (some stored) := by
+                  simpa only [id_eq, eq_self, ↓reduceIte] using
+                    map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+                      (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 wroteModule module
+                rw [native_name_get]
+                change Std.bind (moduleMapGet modules module) (fun a => Result.ok (a.map alloc.sync.Arc.as_ref)) = _
+                simp only [moduleAt, bind_ok, Option.map_some, spelling]
+
+private theorem env_new_decls_empty {environment : env.Environment}
+    (call : env.Environment.new = Result.ok environment) : MapEmpty environment.decls := by
+  unfold env.Environment.new at call
+  obtain ⟨base, baseAt, call⟩ := bind_eq_ok call
+  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨map, setMap⟩, mapAt, call⟩ := bind_eq_ok call
+  obtain ⟨updated, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  rw [name_map_mut_decls mapAt updated]
+  unfold env.Environment.Insts.CoreDefaultDefault.default at baseAt
+  obtain ⟨decls, declsAt, baseAt⟩ := bind_eq_ok baseAt
+  iterate 7 obtain ⟨_, _, baseAt⟩ := bind_eq_ok baseAt
+  cases Result.ok_injective baseAt
+  unfold alloc.sync.Arc.default at declsAt
+  exact (mapEmpty_default declsAt).1
+
+private theorem input_new_quiet {threads : NonZeroUsize} {input : parse.Input}
+    (call : parse.Input.new threads = Result.ok input) :
+    input.root = false ∧ input.transaction_failed = false ∧ input.pending.val = [] ∧
+      input.pending_batch = none ∧ input.jobs.val = [] ∧
+      parse.views.ModuleViews.Insts.CoreDefaultDefault.default = Result.ok input.views := by
+  unfold parse.Input.new at call
+  iterate 8 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at call
+  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨views, viewAt, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact ⟨rfl, rfl, rfl, rfl, rfl, viewAt⟩
+
+/-- A fresh ordinary input and a returning native-name registration supply
+the preflight and empty-work conditions for the first artifact opening. -/
+theorem first_open_preflight {threads : NonZeroUsize} {input named : parse.Input}
+    {arg : parse.artifact.Module}
+    (created : parse.Input.new threads = Result.ok input)
+    (namedCall : parse.views.Input.name_native_module input arg.index arg.name = Result.ok (.Ok (), named)) :
+    parse.Input.ensure_publishes named = Result.ok (.Ok ()) ∧ OpenPreflight named arg ∧
+    named.pending.val = [] ∧ named.pending_batch = none ∧ named.jobs.val = [] := by
+  obtain ⟨root, ready, pending, batch, jobs, viewAt⟩ := input_new_quiet created
+  obtain ⟨current, _, _, _, _, _, _, ownerBase, ownerEntries, _, _⟩ := views_default_idle viewAt
+  have ownerLen := owner_idle_len ownerBase ownerEntries
+  have registered := name_native_module_returns_read namedCall
+  have frame := name_native_keeps_input namedCall
+  have decls := (env_new_decls_empty (input_new_env created)).len
+  refine ⟨?_, ⟨?_, ?_, registered, ?_⟩, ?_⟩
+  · rw [frame]
+    simp [parse.Input.ensure_publishes, root]
+  · rw [frame]
+    simp [parse.transaction.Input.transaction_ready, ready]
+  · rw [frame]
+    simp [parse.views.Input.in_module, core.option.Option.is_some, current]
+  · rw [frame]
+    unfold parse.views.Input.has_unowned_declarations env.Environment.impl.decls
+    simp only [bind_ok, alloc.sync.Arc.deref, decls, ownerLen, bne_self_eq_false]
+  · exact ⟨by rw [frame]; exact pending, by rw [frame]; exact batch, by rw [frame]; exact jobs⟩
+
+
 /-- A live mark prevents changes to the native identity tables. -/
 theorem name_native_module_active_mark {before after : parse.Input} {module : U32} {text : Str}
     {owner : U64} {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -645,6 +755,7 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
       checked.views = before.views ∧
       (after = checked ∨ ∃ names types installed registered,
         decl.names = Result.ok (names, types) ∧
+        (∀ key ∈ names.val, lookupDeclInMap before.env.decls key = Result.ok none) ∧
         parse.views.Input.register_installed checked names.deref types.deref = Result.ok after ∧
         OwnerRegistrations installed.val before.views registered ∧
         after.views = { registered with installed_blocks := after.views.installed_blocks } ∧
@@ -652,7 +763,8 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
         DeclsKept checked.env after.env ∧
         DecoderNameSteps checked.env after.env ∧ after.t = checked.t ∧
         (types.val = [] → installed.val = names.val)) := by
-  obtain ⟨checked, _, admitted, returned | ⟨names, types, declared, _, registration⟩⟩ := declare_success_calls call
+  obtain ⟨checked, _, admitted, returned | ⟨names, types, declared, _, absent, registration⟩⟩ :=
+    declare_success_registration call
   · exact ⟨checked, admitted, (declare_inner_views_frame okSource admitted).1, .inl returned⟩
   · have views := (declare_inner_views_frame okSource admitted).1
     have activeAt : checked.views.current = some current := by rwa [views]
@@ -660,7 +772,7 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
         (UScalar.cast .Usize current) = Result.ok (some identity) := by rwa [views]
     obtain ⟨installed, registered, trace, frame, vector, tables⟩ :=
       register_installed_native activeAt nativeAt registration
-    refine ⟨checked, admitted, views, .inr ⟨names, types, installed, registered, declared,
+    refine ⟨checked, admitted, views, .inr ⟨names, types, installed, registered, declared, absent,
       registration, views ▸ trace, frame, vector, tables.1, tables.2.1, tables.2.2.1, ?_⟩⟩
     simpa only [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using tables.2.2.2
 
