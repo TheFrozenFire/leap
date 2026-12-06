@@ -144,4 +144,67 @@ theorem visitFold_writes {W : Type} {wi : Kernel.core.io.write.Write W} {si : Ke
       · simp [hsv, leBytes32_append, List.append_assoc]
       · rfl
 
+
+/-- A successful visit indexes every entry's key within the declaration index. -/
+theorem visitFold_keys {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W} :
+    ∀ (es : List (U32 × alloc.sync.Arc Kernel.env.Decl)) (c cf : Kernel.snapshot.encode.write_decls.closure W),
+      visitFold wi si es c = Result.ok (.Ok (), cf) → ∀ e ∈ es, e.1.val < c.2.2.1.val.length
+  | [], _, _, _ => by simp
+  | e :: es, c, cf, h => by
+    rw [visitFold.eq_def] at h
+    dsimp only at h
+    obtain ⟨⟨r, c', rest⟩, hc, h⟩ := bind_eq_ok h
+    cases r with
+    | Err err => exact absurd (Result.ok_injective h) (by simp)
+    | Ok u =>
+    obtain ⟨k, d⟩ := e
+    obtain ⟨pool, written, idx, x⟩ := c
+    unfold Kernel.snapshot.encode.write_decls.closure.Insts.CoreOpsFunctionFnMutPairShared4U32Shared5ArcDeclResultTupleError.call_mut at hc
+    simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hc
+    obtain ⟨⟨rec, p1⟩, -, hc⟩ := bind_eq_ok hc
+    obtain ⟨i2, -, hc⟩ := bind_eq_ok hc
+    obtain ⟨⟨y0, back⟩, hix, hc⟩ := bind_eq_ok hc
+    obtain ⟨⟨r1, w1⟩, -, hc⟩ := bind_eq_ok hc
+    have hh := Result.ok_injective hc
+    have hc' := congrArg (fun t => t.2.1) hh
+    simp only at hc'
+    subst hc'
+    have hkv : (UScalar.cast UScalarTy.Usize k).val = k.val := by
+      rw [UScalar.cast_val_eq]
+      exact Nat.mod_eq_of_lt (lt_of_lt_of_le k.bv.isLt (Nat.pow_le_pow_right (by decide) (by
+        rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h])))
+    obtain ⟨hkl, hback⟩ := vec_index_mut_spec hix
+    rw [hkv] at hkl hback
+    have ih := visitFold_keys es _ cf h
+    intro e he
+    rcases List.mem_cons.mp he with rfl | he
+    · exact hkl
+    · have := ih e he
+      simp only at this
+      rw [hback] at this
+      simpa using this
+
+/-- A strictly ascending list of naturals below `n` has at most `n` entries. -/
+theorem ascending_length_le : ∀ (l : List Nat) (n : Nat), l.Pairwise (· < ·) → (∀ x ∈ l, x < n) → l.length ≤ n
+  | [], _, _, _ => Nat.zero_le _
+  | x :: l, n, hp, hb => by
+    rw [List.pairwise_cons] at hp
+    have hx := hb x (by simp)
+    have := ascending_length_le l n hp.2 (fun y hy => hb y (by simp [hy]))
+    have hl : ∀ y ∈ l, x < y := hp.1
+    -- the tail lies in (x, n), so it has at most n - x - 1 entries
+    have key : ∀ (l : List Nat) (m : Nat), m < n → l.Pairwise (· < ·) → (∀ y ∈ l, m < y ∧ y < n) →
+        l.length + m + 1 ≤ n := by
+      intro l
+      induction l with
+      | nil => intro m hm _ _; simp; omega
+      | cons y l ih =>
+        intro m hm hp h
+        rw [List.pairwise_cons] at hp
+        have hy := h y (by simp)
+        have := ih y hy.2 hp.2 (fun z hz => ⟨hp.1 z hz, (h z (by simp [hz])).2⟩)
+        simp; omega
+    have := key l x hx hp.2 (fun y hy => ⟨hl y hy, hb y (by simp [hy])⟩)
+    simp; omega
+
 end Leap.Image
