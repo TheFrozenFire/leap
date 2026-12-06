@@ -969,4 +969,51 @@ theorem word_at (pre post : List U8) (w : U64) (hmax : (pre ++ (core.num.U64.to_
     List.getElem_append_left (by omega : 6 < (core.num.U64.to_le_bytes w).val.length),
     List.getElem_append_left (by omega : 7 < (core.num.U64.to_le_bytes w).val.length)]
 
+
+theorem leBytes64_split (ws : List U64) (j : Nat) (hj : j < ws.length) :
+    leBytes64 ws = leBytes64 (ws.take j) ++ (core.num.U64.to_le_bytes ws[j]).val ++ leBytes64 (ws.drop (j + 1)) := by
+  have e : ws = ws.take j ++ ws[j] :: ws.drop (j + 1) := by
+    conv_lhs => rw [← List.take_append_drop j ws, List.drop_eq_getElem_cons hj]
+  conv_lhs => rw [e]
+  simp only [leBytes64, List.flatMap_append, List.flatMap_cons, List.append_assoc]
+
+/-- The `j`-th word of a little-endian word sequence, read back. -/
+theorem word_in (A B : List U8) (ws : List U64) (j : Nat) (hj : j < ws.length)
+    (hmax : (A ++ leBytes64 ws ++ B).length ≤ Usize.max) :
+    leNat (bytesOfL (A ++ leBytes64 ws ++ B)) (A.length + 8 * j) 8 = some ws[j].val := by
+  have e : A ++ leBytes64 ws ++ B =
+      (A ++ leBytes64 (ws.take j)) ++ (core.num.U64.to_le_bytes ws[j]).val ++ (leBytes64 (ws.drop (j + 1)) ++ B) := by
+    rw [leBytes64_split ws j hj]; simp [List.append_assoc]
+  have hl : (A ++ leBytes64 (ws.take j)).length = A.length + 8 * j := by
+    rw [List.length_append, leBytes64_length, List.length_take, Nat.min_eq_left (by omega)]
+  rw [e, ← hl]
+  rw [e] at hmax
+  exact word_at _ _ _ hmax
+
+/-- The running offset of section `i`. -/
+def offAt (lens : List U64) (o : U64) (i : Nat) : U64 := (lens.take i).foldl alignStep o
+
+theorem dirWords_get : ∀ (lens : List U64) (i0 : Nat) (o : U64) (i : Nat), i < lens.length →
+    (dirWords lens i0 o)[4 * i]? = some (u64of (i0 + i + 1)) ∧
+    (dirWords lens i0 o)[4 * i + 1]? = some (u64of (widths.getD (i0 + i) 0)) ∧
+    (dirWords lens i0 o)[4 * i + 2]? = some (u64of (lens[i]!.val / widths.getD (i0 + i) 0)) ∧
+    (dirWords lens i0 o)[4 * i + 3]? = some (offAt lens o i)
+  | [], _, _, _, h => by simp at h
+  | len :: l, i0, o, i, h => by
+    cases i with
+    | zero => simp [dirWords, offAt]
+    | succ i =>
+      obtain ⟨h1, h2, h3, h4⟩ := dirWords_get l (i0 + 1) (alignStep o len) i (by simp at h; omega)
+      have sh : ∀ k, (dirWords (len :: l) i0 o)[4 * (i + 1) + k]? =
+          (dirWords l (i0 + 1) (alignStep o len))[4 * i + k]? := by
+        intro k
+        simp only [dirWords, List.cons_append]
+        rw [show 4 * (i + 1) + k = (4 * i + k) + 1 + 1 + 1 + 1 by ring]
+        simp only [List.getElem?_cons_succ, List.nil_append]
+      refine ⟨?_, ?_, ?_, ?_⟩
+      · have := sh 0; simp only [Nat.add_zero] at this; rw [this, h1, show i0 + 1 + i + 1 = i0 + (i + 1) + 1 by omega]
+      · rw [sh 1, h2, show i0 + 1 + i = i0 + (i + 1) by omega]
+      · rw [sh 2, h3, show i0 + 1 + i = i0 + (i + 1) by omega]; simp
+      · rw [sh 3, h4]; simp [offAt]
+
 end Leap.Image
