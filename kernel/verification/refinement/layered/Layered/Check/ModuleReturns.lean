@@ -223,7 +223,7 @@ theorem WriterBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
     ∃ records : SectionRecords, decodeSection (bytesAtReturn product.bytes) = some records ∧
       records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag ∧
       SyntaxSourcesAt call.closed call.rows records ∧
-      ManifestDependenciesWritten arg arg.toolchain tag call.imports records.manifest ∧
+      ManifestDependenciesWritten call.closed arg arg.toolchain tag call.imports records.manifest ∧
       DirectoryAddresses records.directory call.addresses.val ∧
       List.Forall₂ (PayloadSourceAt call.closed) call.rows.declarations.val records.payload ∧
       List.Forall₂ (fun members => DirectoryBlockWritten call.closed members.val) call.blocks.val records.directory := by
@@ -554,7 +554,7 @@ structure WriterAt {LaterOp : Type → Type} {b : BuildIdentity}
   decoded : decodeSection w.value.bytes = some records
   manifestName : records.manifest.name = w.value.arg.name
   provenance : records.manifest.tag = w.value.tag
-  dependencies : ManifestDependenciesWritten module module.toolchain (abiProvenance w.value.tag) bind.imports
+  dependencies : ManifestDependenciesWritten bind.closed module module.toolchain (abiProvenance w.value.tag) bind.imports
     records.manifest
   syntaxFields : SyntaxSourcesAt bind.closed bind.rows records
   payload : List.Forall₂ (PayloadSourceAt bind.closed) bind.rows.declarations.val records.payload

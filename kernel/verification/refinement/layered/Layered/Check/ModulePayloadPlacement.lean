@@ -576,10 +576,13 @@ theorem WriterAt.manifest_dependencies_at_return {LaterOp : Type → Type} {b : 
       (w.records.manifest.direct.map fun d => ⟨d.1, w.records.manifest.toolchain, d.2⟩) ∧
     ∃ sparse : Slice (alloc.sync.Arc parse.artifact.Installed),
       List.Forall₂ DirectRefAt sparse.val w.records.manifest.sparse ∧
+      (∀ e ∈ sparse.val, ∃ dep,
+        parse.views.Input.artifact_imports w.bind.closed w.module.index dep = Result.ok true ∧
+        moduleMapGet w.bind.closed.views.artifacts dep = Result.ok (some e)) ∧
       ((∀ e ∈ sparse.val, (alloc.sync.Arc.deref e).toolchain = w.module.toolchain) →
         List.Forall₂ InstalledSectionIdAt sparse.val
           (w.records.manifest.sparse.map fun d => ⟨d.1, w.records.manifest.toolchain, d.2⟩)) := by
-  obtain ⟨hTool, hDirect, _, _, sparse, _, hSparse⟩ := w.dependencies
+  obtain ⟨hTool, hDirect, _, _, sparse, _, hSparse, hSpClos⟩ := w.dependencies
   have hToolEq : w.records.manifest.toolchain = prod.value.arg.toolchain :=
     (digest_eq_of_toArray hTool).symm.trans (digest_roundtrip_arg prod.value.arg w.argument)
   have hDirectTools : ∀ e ∈ w.bind.imports.modules.val,
@@ -591,7 +594,7 @@ theorem WriterAt.manifest_dependencies_at_return {LaterOp : Type → Type} {b : 
     have hAt := (List.forall₂_iff_get.mp hImp).2 i (hLen ▸ hi) hi
     simp only [List.get_eq_getElem, hEq] at hAt
     exact hAt.2.2
-  refine ⟨hToolEq, ?_, sparse, hSparse, fun hSpTools =>
+  refine ⟨hToolEq, ?_, sparse, hSparse, hSpClos, fun hSpTools =>
     forall₂_installedSectionId_of_directRef hTool hSparse hSpTools⟩
   have hDirect' : List.Forall₂ DirectRefAt w.bind.imports.modules.val w.records.manifest.direct := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using hDirect
