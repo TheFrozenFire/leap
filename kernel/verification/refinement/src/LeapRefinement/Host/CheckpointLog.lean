@@ -1,7 +1,7 @@
 module
 
 public import LeapRefinement.Host.Checkpoint
-public import LeapRefinement.Host.Generated
+public import LeapRefinement.Host.Instructions
 
 /-! The projection of the process log onto checkpoint instructions. A linearization can
 survive at the end of a prefix before its instruction has returned. -/

@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.Occurrence
+public import LeapRefinement.Host.Repeat
 
 /-! A finite execution of one body's generated binds. The saved frame includes its
 program counter and live locals. Waiting saves the continuation before an instruction

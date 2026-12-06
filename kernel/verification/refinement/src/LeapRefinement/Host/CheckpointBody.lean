@@ -1,6 +1,6 @@
 module
 
-public import LeapRefinement.Host.BodyComposition
+public import LeapRefinement.Host.Generated
 
 /-! The checkpoint caller's typed program. After a successful flush it reads the
 process static, consumes the draw at that bind, and executes the generated tail on
@@ -27,10 +27,8 @@ def Compiled.bind {α β} {f : Core signature α} {g : α → Core signature β}
     (first : Compiled f) (next : ∀ a, Compiled (g a)) : Compiled (bindCore f g) :=
   ⟨first.body.bind (fun a => (next a).body), first.correct.bind (fun a => (next a).correct)⟩
 
-noncomputable def checkpointProgram
-    (flush : ∀ inp, Compiled (flushCore inp).core) (inp : parse.Input) :
-    Compiled (checkpointCore inp).core := by
-  apply Compiled.bind (flush inp)
+noncomputable def checkpointBinds (inp : parse.Input) : Compiled (checkpointCore inp).core := by
+  apply Compiled.bind ⟨(flushProgram inp).body, (flushProgram inp).agrees⟩
   intro (r, settled)
   cases r with
   | Err err => exact Compiled.lift (.ok (core.result.Result.Err err, settled))
@@ -40,5 +38,11 @@ noncomputable def checkpointProgram
     apply Compiled.bind (Compiled.read .draw_parse_transaction_Input_checkpoint counter)
     intro owner
     exact Compiled.lift (parse.transaction.Input.checkpoint_after_flush settled owner)
+
+/-- The public checkpoint program, including the complete flush before its static lookup. -/
+noncomputable def checkpointProgram (inp : parse.Input) :
+    BodyImplementation (parse.transaction.Input.checkpoint inp) :=
+  let compiled := checkpointBinds inp
+  ⟨⟨(checkpointCore inp).core, checkpointCore_factors inp⟩, compiled.body, compiled.correct⟩
 
 end Leap.Host.Occurrence

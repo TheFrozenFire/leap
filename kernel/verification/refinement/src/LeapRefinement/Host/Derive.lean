@@ -26,6 +26,12 @@ elab_rules : term
     forallTelescope (← inferType src) fun args _ => do
       mkForallFVars args (← mkAppOptM ``Implementation #[some sig, none, some call, some (mkAppN src args)])
 
+/-- The typed program at every instantiation of the source function. -/
+elab "body_impl% " "for " src:term:max : term => do
+  let src ← Term.elabTerm src none
+  forallTelescope (← inferType src) fun args _ => do
+    mkForallFVars args (← mkAppM `Leap.Host.Occurrence.BodyImplementation #[mkAppN src args])
+
 private def implementationType (type : Expr) : Option Name := do
   let head ← type.getAppFn.constName?
   if head == ``Implementation || head.toString == "Leap.Host.Occurrence.BodyImplementation" then some head
