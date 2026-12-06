@@ -3145,7 +3145,8 @@ impl Meta {
         if self.snap_path.0 > s.trail {
             self.snap_path.1.clear();
         } else {
-            let keep = self.snap_path.1.iter().take_while(|(_, m)| *m <= s.trail).count();
+            // The path's trail positions increase along it.
+            let keep = self.snap_path.1.partition_point(|(_, m)| *m <= s.trail);
             self.snap_path.1.truncate(keep);
         }
         if self.trail.len() > s.trail {
