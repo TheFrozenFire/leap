@@ -1311,7 +1311,7 @@ impl Obj {
     }
     /// A closure of function `fun` of `arity` parameters, none of them applied.
     pub fn closure(fun: u32, arity: u16) -> Obj {
-        unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
+        Obj::closure_of(fun, arity as usize, Vec::new())
     }
     /// The closure of function `f` of `arity` parameters applied to `fixed`, fewer than `arity`, which it takes over.
     pub fn closure_of(f: u32, arity: usize, fixed: Vec<Obj>) -> Obj {
@@ -2927,5 +2927,34 @@ mod tests {
         mark_mt(unmapped);
         unregister_immutable_range(base, 4096);
         assert!(!is_in_immutable_range(base + 0x100));
+    }
+}
+
+impl<'a> Ref<'a> {
+    /// Whether the value is a scalar array of `elem`-byte elements.
+    #[inline(always)]
+    pub fn is_scalar_array_of(self, elem: usize) -> bool {
+        // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
+        !is_scalar(self.0) && unsafe { tag(self.0) == SCALAR_ARRAY && sarray_elem(self.0) == elem }
+    }
+}
+
+impl<'a> Ref<'a> {
+    /// The value as an array of erased elements, when it is an array.
+    #[inline(always)]
+    pub fn as_array(self) -> Option<Ref<'a, crate::view::Array<Any>>> {
+        (self.object_kind() == ObjKind::Array).then_some(Ref(self.0, std::marker::PhantomData))
+    }
+}
+
+impl Obj<crate::view::Array<Any>> {
+    /// The array as one of `T`s, each element checked to be one in its outermost object ([`Ref::downcast`]): the whole
+    /// check when `T`'s shape queues nothing (its contents are scalars: `ByteArray`, `Float`).
+    pub fn downcast_elements<T: crate::verified::Shape>(self) -> Result<Obj<crate::view::Array<T>>, String> {
+        for e in self.borrow().iter() {
+            e.downcast::<T>()?;
+        }
+        let o = std::mem::ManuallyDrop::new(self);
+        Ok(Obj(o.0, std::marker::PhantomData))
     }
 }

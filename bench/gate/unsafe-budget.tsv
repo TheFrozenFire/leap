@@ -1,6 +1,6 @@
 elab/lean-native/src/emit.rs	0	6
 elab/lean-rt/src/bin/lean-rt.rs	2	5
-elab/lean-rt/src/capi.rs	92	4
+elab/lean-rt/src/capi.rs	93	5
 elab/lean-rt/src/containers.rs	55	50
 elab/lean-rt/src/images.rs	19	15
 elab/lean-rt/src/interp.rs	248	263
@@ -11,14 +11,13 @@ elab/lean-rt/src/load/directory.rs	5	2
 elab/lean-rt/src/name.rs	25	10
 elab/lean-rt/src/native.rs	90	16
 elab/lean-rt/src/native/abi.rs	33	0
-elab/lean-rt/src/obj.rs	341	112
+elab/lean-rt/src/obj.rs	341	98
 elab/lean-rt/src/prepared.rs	2	1
 elab/lean-rt/src/prims/array.rs	1	1
 elab/lean-rt/src/prims/compacted.rs	6	11
 elab/lean-rt/src/prims/io.rs	37	7
 elab/lean-rt/src/prims/json.rs	6	23
-elab/lean-rt/src/prims/json/printer.rs	5	20
-elab/lean-rt/src/prims/llvm.rs	2	3
+elab/lean-rt/src/prims/json/printer.rs	0	1
 elab/lean-rt/src/prims/num.rs	3	0
 elab/lean-rt/src/prims/sharecommon.rs	17	36
 elab/lean-rt/src/prims/sys.rs	26	21
@@ -33,7 +32,12 @@ elab/lean-rt/src/tasks/sync.rs	3	5
 elab/lean-rt/src/typed.rs	21	13
 elab/lean-rt/src/verified.rs	8	5
 elab/lean-rt/src/view.rs	79	74
+elab/leap-sys/src/fs.rs	4	2
 elab/leap-sys/src/lent.rs	5	0
+elab/leap-sys/src/libm.rs	1	0
+elab/leap-sys/src/perf.rs	3	0
+elab/leap-sys/src/process.rs	13	0
+elab/leap-sys/src/stdio.rs	15	0
 elab/src/artifact.rs	3	0
 elab/src/build/cache.rs	1	0
 elab/src/build/checkpoint.rs	5	0
@@ -43,7 +47,7 @@ elab/src/build/memory.rs	16	0
 elab/src/build/recovery.rs	16	2
 elab/src/cli.rs	15	0
 elab/src/elab/do_elab/mod.rs	2	2
-elab/src/elab/lean_meta.rs	35	50
+elab/src/elab/lean_meta.rs	34	49
 elab/src/elab/lean_meta/boundary.rs	12	53
 elab/src/elab/lean_meta/do_handlers.rs	0	2
 elab/src/elab/lean_meta/env.rs	345	842
@@ -85,7 +89,6 @@ elab/src/elab/lean_meta/simp/trie/map/tests.rs	11	106
 elab/src/elab/lean_meta/simp/trie/tests.rs	14	51
 elab/src/elab/lean_meta/state.rs	6	20
 elab/src/elab/lean_meta/state_tests.rs	37	73
-elab/src/elab/lean_meta/stock.rs	0	2
 elab/src/elab/lean_meta/syntax.rs	13	17
 elab/src/elab/lean_meta/syntax/metadata.rs	1	4
 elab/src/elab/lean_meta/term_reader.rs	0	1

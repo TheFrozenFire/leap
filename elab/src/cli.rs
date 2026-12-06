@@ -4261,7 +4261,7 @@ fn try_toolchain_prefix() -> Result<PathBuf, String> {
     Err(format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display()))
 }
 
-fn try_toolchain_set() -> Result<PathBuf, String> {
+pub(crate) fn try_toolchain_set() -> Result<PathBuf, String> {
     if let Some(env_set) = std::env::var_os("LEAP_TOOLCHAIN").map(PathBuf::from)
         && env_set.join("modules.txt").is_file()
     {
