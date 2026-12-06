@@ -140,7 +140,7 @@ theorem intern_input_baseFrame {inp : parse.Input} {ev' : env.Environment} {key 
   exact ⟨rfl, ArenaExtends.refl _, ArenaExtends.refl _, IndexExtends.of_extends hxk, IndexExtends.of_extends hxn,
     hrows⟩
 
-private theorem str_name_intern {inp inp' : parse.Input} {pre n : U32} {part : Str}
+theorem str_name_intern {inp inp' : parse.Input} {pre n : U32} {part : Str}
     (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
     ∃ key ev', env.Environment.intern_name inp.env key = Result.ok (n, ev') ∧ inp' = { inp with env := ev' } := by
   unfold parse.Input.str_name at h
@@ -150,7 +150,7 @@ private theorem str_name_intern {inp inp' : parse.Input} {pre n : U32} {part : S
   obtain ⟨_, _, he⟩ := bind_eq_ok he
   exact ⟨_, _, he, rfl⟩
 
-private theorem num_name_intern {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
+theorem num_name_intern {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
     (h : parse.Input.num_name inp pre part = Result.ok (n, inp')) :
     ∃ key ev', env.Environment.intern_name inp.env key = Result.ok (n, ev') ∧ inp' = { inp with env := ev' } := by
   unfold parse.Input.num_name at h
