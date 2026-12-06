@@ -257,10 +257,11 @@ theorem intern_fresh_tables {ev ev' : env.Environment} (hnt : NameTablesOK ev) {
 
 /-- `Environment::intern_name` (`env.rs:450-493`) on consistent name tables keeps them consistent; a
 text's lookup changes only for the key's display text. -/
-theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+private theorem intern_name_spec {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
     (h : env.Environment.intern_name ev key = ok (n, ev')) :
-    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = ok (some d) ∧ q = d ∧ nameGet ev' q = ok (some n)) ∧
-      arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys := by
+    (NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = ok (some d) ∧ q = d ∧ nameGet ev' q = ok (some n)) ∧
+      arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys) ∧
+      (arenaCell ev.name_keys n.val = some key ∨ ∃ d, keyDisplay ev key = ok (some d)) := by
   unfold env.Environment.intern_name at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
@@ -271,10 +272,10 @@ theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U
   cases e with
   | Occupied found =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    refine ⟨hnt.congr_get rfl rfl rfl fun k => ?_, fun q => .inl rfl, ?_, ArenaExtends.refl _⟩
-    swap
-    · exact hnt.2.2.2.2.2.2.1 key found
-        (map_get_entry_occupied_val _ _ _ _ _ (fun _ => rfl) lawfulEq_nameKey hent)
+    have oldCell := hnt.2.2.2.2.2.2.1 key found
+      (map_get_entry_occupied_val _ _ _ _ _ (fun _ => rfl) lawfulEq_nameKey hent)
+    refine ⟨⟨hnt.congr_get rfl rfl rfl fun k => ?_, fun _ => .inl rfl, oldCell,
+      ArenaExtends.refl _⟩, .inl oldCell⟩
     unfold internGet
     exact map_get_entry_occupied _ _ _ _ _ _ _ _ lawfulEq_nameKey (f := id) (fun _ => rfl) lawfulEq_nameKey
       hent _ k
@@ -344,13 +345,15 @@ theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U
         (B := core.borrow.Borrow.Blanket env.NameKey) (f := id) (fun _ => rfl) lawfulEq_nameKey hent hwk hins
       split at h
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact intern_fresh_tables hnt hfresh hb hkd1 hnone ha ha2 rfl rfl hgi (fun _ => .inl rfl)
+        exact ⟨intern_fresh_tables hnt hfresh hb hkd1 hnone ha ha2 rfl rfl hgi (fun _ => .inl rfl),
+          .inr ⟨_, hkd1⟩⟩
       · obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
         obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨hm1, hb2⟩ := name_map_mut_eq hnm
         obtain ⟨hmap, hnames, hkeys, hint⟩ := hb2 m2
-        refine intern_fresh_tables hnt hfresh hb hkd1 hnone ha ha2 hnames hkeys (fun k => ?_) (fun q => ?_)
+        refine ⟨intern_fresh_tables hnt hfresh hb hkd1 hnone ha ha2 hnames hkeys (fun k => ?_) (fun q => ?_),
+          .inr ⟨_, hkd1⟩⟩
         · unfold internGet
           rw [hint]
           exact hgi k
@@ -361,6 +364,20 @@ theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U
           split_ifs with hq
           · exact .inr ⟨hq, rfl⟩
           · exact .inl rfl
+
+theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+    (h : env.Environment.intern_name ev key = ok (n, ev')) :
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = ok (some d) ∧ q = d ∧ nameGet ev' q = ok (some n)) ∧
+      arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys :=
+  (intern_name_spec hnt h).1
+
+
+/-- Interning either reads an existing key or builds a display in the
+predecessor arena. In the latter case the display reads its actual prefix. -/
+theorem intern_name_old_or_display {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    (tables : NameTablesOK ev) (run : env.Environment.intern_name ev key = ok (n, ev')) :
+    arenaCell ev.name_keys n.val = some key ∨ ∃ display, keyDisplay ev key = ok (some display) :=
+  (intern_name_spec tables run).2
 
 #print axioms intern_name_tables
 

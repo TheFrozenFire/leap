@@ -2042,18 +2042,136 @@ private theorem record_package_verdicts_outer_eq {inp out : parse.Input}
   rw [hout]
   exact (input_context_genFrame hctx).1
 
-private theorem block_header_outer_eq {s s' : parse.Input} {inds : Slice inductive.Ind} {r}
+private theorem verify_rec_loop0_loop0_outer_eq (v us : alloc.vec.Vec U32) :
+    ∀ iter (i : parse.Input) rhss p, inductive.verify_rec_loop0_loop0 iter i v us rhss = Result.ok p →
+      InputOuterEq p.1 i := by
+  partial_induct inductive.verify_rec_loop0_loop0
+  intro loop ih iter i rhss p h
+  unwind h
+  all_goals first
+    | (simp at h; done)
+    | (cases Result.ok_injective h; exact InputOuterEq.refl _)
+    | (have h1 := ih _ _ _ _ h; clear_steps; simp_all only [InputOuterEq, and_self])
+
+private theorem verify_rec_loop0_loop0_outer_eq' {iter i v us rhss p}
+    (h : inductive.verify_rec_loop0_loop0 iter i v us rhss = Result.ok p) : InputOuterEq p.1 i := by
+  apply verify_rec_loop0_loop0_outer_eq; exact h
+
+private theorem verify_rec_loop0_loop1_outer_eq (i : parse.Input) (i1 : U32) (v : alloc.vec.Vec U32) (i2 : U32)
+    (ap ai am an : Usize) (rules : alloc.vec.Vec env.Rule) (ak : Bool) (i3 : U32) (b b1 : Bool)
+    (o : Option (alloc.sync.Arc env.Identity)) (v1 : alloc.vec.Vec U32) (i4 : U32) (v2 : alloc.vec.Vec U32)
+    (i5 : U32) (ep ei em en : Usize) (er : alloc.vec.Vec env.Rule) (ek : Bool) (i6 : U32) (b2 b3 : Bool)
+    (o1 : Option (alloc.sync.Arc env.Identity)) (us : alloc.vec.Vec U32) (actual_ty : U32)
+    (rhss : alloc.vec.Vec U32) (s : Slice U32) (s1 : Str) :
+    ∀ iter seen r, inductive.verify_rec_loop0_loop1 iter i i1 v i2 ap ai am an rules ak i3 b b1 o v1 i4 v2 i5 ep ei
+      em en er ek i6 b2 b3 o1 us actual_ty rhss seen s s1 = Result.ok r →
+      Sum.elim (fun i' => i' = i) (fun _ => True) r := by
+  partial_induct inductive.verify_rec_loop0_loop1
+  intro loop ih iter seen r h
+  unwind h
+  all_goals first
+    | (simp at h; done)
+    | (cases Result.ok_injective h; exact rfl)
+    | exact ih _ _ _ h
+    | (cases Result.ok_injective h; exact trivial)
+
+private theorem verify_rec_loop0_loop1_outer_eq' {iter i i1 v i2 ap ai am an rules ak i3 b b1 o v1 i4 v2 i5 ep ei em
+      en er ek i6 b2 b3 o1 us actual_ty rhss seen s s1 r}
+    (h : inductive.verify_rec_loop0_loop1 iter i i1 v i2 ap ai am an rules ak i3 b b1 o v1 i4 v2 i5 ep ei em en er ek
+      i6 b2 b3 o1 us actual_ty rhss seen s s1 = Result.ok r) :
+    Sum.elim (fun i' => i' = i) (fun _ => True) r := by
+  apply verify_rec_loop0_loop1_outer_eq; exact h
+
+private theorem verify_rec_loop0_outer_eq :
+    ∀ iter (input : parse.Input) i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 o1 s s1
+      r, inductive.verify_rec_loop0 iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5
+        b2 b3 o1 s s1 = Result.ok r →
+      InputOuterEq (Sum.elim (fun p => p.2) id r) input := by
+  partial_induct inductive.verify_rec_loop0
+  intro loop ih iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 o1 s s1 r h
+  unwind h using [verify_rec_loop0_loop0_outer_eq', verify_rec_loop0_loop1_outer_eq']
+  all_goals first
+    | (simp at h; done)
+    | (cases Result.ok_injective h; exact InputOuterEq.refl _)
+    | (apply ih; exact h)
+    | (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, Sum.elim_inl, Sum.elim_inr, id_eq, and_self])
+
+private theorem verify_rec_loop0_outer_eq' {iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en
+      er ek i5 b2 b3 o1 s s1 r}
+    (h : inductive.verify_rec_loop0 iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5
+      b2 b3 o1 s s1 = Result.ok r) :
+    InputOuterEq (Sum.elim (fun p => p.2) id r) input := by
+  apply verify_rec_loop0_outer_eq; exact h
+
+private theorem verify_rec_outer_eq {input : parse.Input} {actual : inductive.Rec} {generated : Slice env.Decl}
+    {names : Slice U32} {p} (h : inductive.verify_rec input actual generated names = Result.ok p) :
+    InputOuterEq p.2 input := by
+  unfold inductive.verify_rec at h
+  unwind h using [verify_rec_loop0_outer_eq']
+  all_goals first
+    | (simp at h; done)
+    | (cases Result.ok_injective h; exact InputOuterEq.refl _)
+    | (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, Sum.elim_inl, Sum.elim_inr, id_eq, and_self])
+
+private theorem verify_recs_loop0_outer_eq (generated : Slice env.Decl) (names : Slice U32) :
+    ∀ iter (input : parse.Input) r, inductive.verify_recs_loop0 generated names iter input = Result.ok r →
+      InputOuterEq (Sum.elim id (fun p => p.2) r) input := by
+  partial_induct inductive.verify_recs_loop0
+  intro loop ih iter input r h
+  unwind h using [verify_rec_outer_eq]
+  all_goals first
+    | (simp at h; done)
+    | (cases Result.ok_injective h; exact InputOuterEq.refl _)
+    | (have h1 := ih _ _ _ h; clear_steps; simp_all only [InputOuterEq, and_self])
+    | (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, Sum.elim_inr, and_self])
+
+private theorem verify_recs_loop0_outer_eq' {generated names iter input r}
+    (h : inductive.verify_recs_loop0 generated names iter input = Result.ok r) :
+    InputOuterEq (Sum.elim id (fun p => p.2) r) input := by
+  apply verify_recs_loop0_outer_eq; exact h
+
+private theorem declare_supplied_loop_outer_eq (generated : Slice env.Decl) :
+    ∀ iter (input out : parse.Input), inductive.declare_supplied_loop generated iter input = Result.ok out →
+      InputOuterEq out input := by
+  partial_induct inductive.declare_supplied_loop
+  intro loop ih iter input out h
+  unwind h using [inductive_replace_outer_eq]
+  all_goals first
+    | (simp at h; done)
+    | (cases Result.ok_injective h; exact InputOuterEq.refl _)
+    | (have h1 := ih _ _ _ h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+
+private theorem declare_supplied_outer_eq {input out : parse.Input} {recs : Slice inductive.Rec}
+    {generated : Slice env.Decl} (h : inductive.declare_supplied input recs generated = Result.ok out) :
+    InputOuterEq out input := by
+  unfold inductive.declare_supplied at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact declare_supplied_loop_outer_eq generated iter input out h
+
+/-- Unconditional outer framing of `inductive.verify_recs`. -/
+theorem verify_recs_outer_eq {input : parse.Input} {recs : Slice inductive.Rec} {generated : Slice env.Decl}
+    {names : Slice U32} {p} (h : inductive.verify_recs input recs generated names = Result.ok p) :
+    InputOuterEq p.2 input := by
+  unfold inductive.verify_recs at h
+  unwind h using [verify_recs_loop0_outer_eq', declare_supplied_outer_eq]
+  all_goals first
+    | (simp at h; done)
+    | (cases Result.ok_injective h; exact InputOuterEq.refl _)
+    | (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, Sum.elim_inl, Sum.elim_inr, id_eq, and_self])
+
+theorem block_header_outer_eq {s s' : parse.Input} {inds : Slice inductive.Ind} {r}
     (hb : inductive.block_header s inds = Result.ok (r, s')) : InputOuterEq s' s := by
   unfold inductive.block_header at hb
   unwind hb
   all_goals (cases Result.ok_injective hb; clear_steps; simp_all only [InputOuterEq, and_self])
 
-private theorem check_block_outer_eq {s s' : parse.Input} {is0 : alloc.vec.Vec inductive.Ind}
-    {cs0 : alloc.vec.Vec inductive.Ctor} {hd : inductive.BlockHeader} {r}
-    (hc : inductive.check_block s is0 cs0 hd .Generated = Result.ok (r, s')) : InputOuterEq s' s := by
+/-- Unconditional outer framing of `inductive::check_block`, for generated and supplied recursors. -/
+theorem check_block_outer_eq {s s' : parse.Input} {is0 : alloc.vec.Vec inductive.Ind}
+    {cs0 : alloc.vec.Vec inductive.Ctor} {hd : inductive.BlockHeader} {recs : inductive.BlockRecords} {r}
+    (hc : inductive.check_block s is0 cs0 hd recs = Result.ok (r, s')) : InputOuterEq s' s := by
   unfold inductive.check_block at hc
   unwind hc using [record_package_verdicts_outer_eq, check_block_literals_outer_eq, reserved_recursor_names_outer_eq,
-    generate_nested_outer_eq, install_inductive_metadata_outer_eq, validate_all_outer_eq]
+    generate_nested_outer_eq, verify_recs_outer_eq, install_inductive_metadata_outer_eq, validate_all_outer_eq]
   all_goals (cases Result.ok_injective hc; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
 
 private theorem add_typed_loop_outer_eq (input : parse.Input) (i : U32) (names : alloc.vec.Vec U32) :
@@ -2143,158 +2261,150 @@ private abbrev DeclareArm (inp inp' : parse.Input) (d : declaration.Declaration)
   | .MutualDefinitions defs safety =>
     declaration.Input.mutual_definition_block inp defs safety = Result.ok (.Ok (), inp')
 
-/-- Internal dispatcher parameterized by `hInnerFrame` so arms that never invoke `submit`/`finish`
-(`Quotient`, `Inductive`, identical redeclaration) do not even require `hMapErr1`. -/
-private theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Declaration}
-    (hInnerFrame : ∀ inp1, declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1) →
-      inp1.views.current = none ∧ inp1.transaction_failed = inp.transaction_failed)
+/-- A successful typed declaration exposes the inner checker return and, when run
+in a module with fresh keys, the exact registration call on that return. -/
+theorem declare_success_calls {inp inp' : parse.Input} {d : declaration.Declaration}
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
-    inp.transaction_failed = false ∧
-    inp'.transaction_failed = false ∧
-    declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp') ∧
-    ((declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true) ∧ inp' = inp) ∨
-     (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧
-      DeclareArm inp inp' d)) := by
-  have hOuter : inp.transaction_failed = false ∧
-      declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp') := by
-    unfold declaration.Input.declare at h
-    obtain ⟨rdy, hrdy, h⟩ := bind_eq_ok h
-    unfold parse.transaction.Input.transaction_ready at hrdy
-    split at hrdy
-    · obtain ⟨_, _, hrdy⟩ := bind_eq_ok hrdy
-      cases Result.ok_injective hrdy
+    ∃ checked, inp.transaction_failed = false ∧
+      declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked) ∧
+      (inp' = checked ∨ ∃ names types, d.names = Result.ok (names, types) ∧
+        parse.views.Input.in_module checked = Result.ok true ∧
+        parse.views.Input.register_installed checked names.deref types.deref = Result.ok inp') := by
+  unfold declaration.Input.declare at h
+  obtain ⟨rdy, hrdy, h⟩ := bind_eq_ok h
+  unfold parse.transaction.Input.transaction_ready at hrdy
+  split at hrdy
+  · obtain ⟨_, _, hrdy⟩ := bind_eq_ok hrdy
+    cases Result.ok_injective hrdy
+    have hinj := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hinj
+    cases hinj.1
+  · rename_i htf
+    have htfFalse : inp.transaction_failed = false := by
+      cases h0 : inp.transaction_failed with
+      | false => rfl
+      | true => exact (htf h0).elim
+    cases Result.ok_injective hrdy
+    obtain ⟨⟨names, types⟩, namesAt, h⟩ := bind_eq_ok h
+    obtain ⟨it, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b, _⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    cases s1 with
+    | inr p =>
+      have hp := (Prod.mk.inj (Result.ok_injective h)).1
+      have hErr : ∃ e, p.1 = .Err e := by
+        cases bRoot with
+        | false =>
+          rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hs1
+          cases Result.ok_injective hs1
+        | true =>
+          rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hs1
+          obtain ⟨r0, _, hs1⟩ := bind_eq_ok hs1
+          cases r0 with
+          | Ok _ => cases Result.ok_injective hs1
+          | Err e => cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨e, rfl⟩
+      obtain ⟨_, he⟩ := hErr; rw [he] at hp; cases hp
+    | inl _ =>
+    obtain ⟨r1, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨res, c⟩, hand, h⟩ := bind_eq_ok h
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    cases hres : res with
+    | Err e =>
+      unfold core.result.Result.is_ok at hb1
+      rw [hres] at hb1
+      cases Result.ok_injective hb1
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      unfold parse.transaction.Input.transaction_result at h
+      obtain ⟨be, hbe, h⟩ := bind_eq_ok h
+      unfold core.result.Result.is_err at hbe
+      rw [hres] at hbe
+      cases Result.ok_injective hbe
+      simp only [↓reduceIte] at h
       have hinj := Result.ok_injective h
       simp only [Prod.mk.injEq] at hinj
+      rw [hres] at hinj
       cases hinj.1
-    · rename_i htf
-      have htfFalse : inp.transaction_failed = false := by
-        cases h0 : inp.transaction_failed with
-        | false => rfl
-        | true => exact (htf h0).elim
-      cases Result.ok_injective hrdy
-      obtain ⟨⟨names, types⟩, _, h⟩ := bind_eq_ok h
-      obtain ⟨it, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨b, _⟩, _, h⟩ := bind_eq_ok h
-      obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
-      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-      cases s1 with
-      | inr p =>
-        have hp := (Prod.mk.inj (Result.ok_injective h)).1
-        have hErr : ∃ e, p.1 = .Err e := by
-          cases bRoot with
+    | Ok u =>
+      cases u
+      unfold core.result.Result.is_ok at hb1
+      rw [hres] at hb1
+      cases Result.ok_injective hb1
+      simp only [↓reduceIte] at h
+      rcases c with ⟨cb, cnames, cself1, cd⟩
+      have hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), cself1) := by
+        unfold core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 at hand
+        cases hr1c : r1 with
+        | Err e =>
+          simp only [hr1c, bind_ok] at hand
+          simp at hand
+          have h1 : core.result.Result.Err e = res := congrArg Prod.fst hand
+          rw [← h1] at hres
+          cases hres
+        | Ok u1 =>
+          cases u1
+          simp only [hr1c] at hand
+          obtain ⟨⟨r2, b2, back⟩, hcall, hand⟩ := bind_eq_ok hand
+          obtain ⟨⟨r1', c1⟩, hco, hcall⟩ := bind_eq_ok hcall
+          rcases c1 with ⟨_, _, i1, _⟩
+          have hinjC := Result.ok_injective hcall
+          simp only [Prod.mk.injEq] at hinjC
+          obtain ⟨rfl, rfl, rfl⟩ := hinjC
+          simp at hand
+          have hEqR : r1' = res ∧ i1 = cself1 :=
+            ⟨congrArg Prod.fst hand, congrArg (fun x => x.2.2.2.1) hand⟩
+          unfold declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hco
+          cases b with
           | false =>
-            rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hs1
-            cases Result.ok_injective hs1
+            simp only [Bool.false_eq_true, not_false_eq_true, decide_true] at hco
+            obtain ⟨⟨r3, i2⟩, hdi3, hco⟩ := bind_eq_ok hco
+            have hinj := Prod.mk.inj (Result.ok_injective hco)
+            have hi2Eq : i2 = i1 := congrArg (fun x => x.2.2.1) hinj.2
+            rw [hinj.1, hi2Eq] at hdi3
+            rw [hEqR.1, hres, hEqR.2] at hdi3
+            exact hdi3
           | true =>
-            rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hs1
-            obtain ⟨r0, _, hs1⟩ := bind_eq_ok hs1
-            cases r0 with
-            | Ok _ => cases Result.ok_injective hs1
-            | Err e => cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨e, rfl⟩
-        obtain ⟨_, he⟩ := hErr; rw [he] at hp; cases hp
-      | inl _ =>
-      obtain ⟨r1, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨res, c⟩, hand, h⟩ := bind_eq_ok h
-      obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-      cases hres : res with
-      | Err e =>
-        unfold core.result.Result.is_ok at hb1
-        rw [hres] at hb1
-        cases Result.ok_injective hb1
-        simp only [Bool.false_eq_true, ↓reduceIte] at h
-        unfold parse.transaction.Input.transaction_result at h
-        obtain ⟨be, hbe, h⟩ := bind_eq_ok h
-        unfold core.result.Result.is_err at hbe
-        rw [hres] at hbe
-        cases Result.ok_injective hbe
-        simp only [↓reduceIte] at h
-        have hinj := Result.ok_injective h
-        simp only [Prod.mk.injEq] at hinj
-        rw [hres] at hinj
-        cases hinj.1
-      | Ok u =>
-        cases u
-        unfold core.result.Result.is_ok at hb1
-        rw [hres] at hb1
-        cases Result.ok_injective hb1
-        simp only [↓reduceIte] at h
-        rcases c with ⟨cb, cnames, cself1, cd⟩
-        have hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), cself1) := by
-          unfold core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 at hand
-          cases hr1c : r1 with
-          | Err e =>
-            simp only [hr1c, bind_ok] at hand
-            simp at hand
-            have h1 : core.result.Result.Err e = res := congrArg Prod.fst hand
-            rw [← h1] at hres
-            cases hres
-          | Ok u1 =>
-            cases u1
-            simp only [hr1c] at hand
-            obtain ⟨⟨r2, b2, back⟩, hcall, hand⟩ := bind_eq_ok hand
-            obtain ⟨⟨r1', c1⟩, hco, hcall⟩ := bind_eq_ok hcall
-            rcases c1 with ⟨_, _, i1, _⟩
-            have hinjC := Result.ok_injective hcall
-            simp only [Prod.mk.injEq] at hinjC
-            obtain ⟨rfl, rfl, rfl⟩ := hinjC
-            simp at hand
-            have hEqR : r1' = res ∧ i1 = cself1 :=
-              ⟨congrArg Prod.fst hand, congrArg (fun x => x.2.2.2.1) hand⟩
-            unfold declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hco
-            cases b with
-            | false =>
-              simp only [Bool.false_eq_true, not_false_eq_true, decide_true] at hco
+            simp only [not_true_eq_false, decide_false] at hco
+            obtain ⟨sloop, hsloop, hco⟩ := bind_eq_ok hco
+            cases sloop with
+            | inl rl =>
+              obtain ⟨e, rfl⟩ := declare_closure1_loop_inl_err names inp 0#usize rl hsloop
+              have hinj := Prod.mk.inj (Result.ok_injective hco)
+              rw [← hEqR.1, ← hinj.1] at hres
+              cases hres
+            | inr _ =>
               obtain ⟨⟨r3, i2⟩, hdi3, hco⟩ := bind_eq_ok hco
               have hinj := Prod.mk.inj (Result.ok_injective hco)
               have hi2Eq : i2 = i1 := congrArg (fun x => x.2.2.1) hinj.2
               rw [hinj.1, hi2Eq] at hdi3
               rw [hEqR.1, hres, hEqR.2] at hdi3
               exact hdi3
-            | true =>
-              simp only [not_true_eq_false, decide_false] at hco
-              obtain ⟨sloop, hsloop, hco⟩ := bind_eq_ok hco
-              cases sloop with
-              | inl rl =>
-                obtain ⟨e, rfl⟩ := declare_closure1_loop_inl_err names inp 0#usize rl hsloop
-                have hinj := Prod.mk.inj (Result.ok_injective hco)
-                rw [← hEqR.1, ← hinj.1] at hres
-                cases hres
-              | inr _ =>
-                obtain ⟨⟨r3, i2⟩, hdi3, hco⟩ := bind_eq_ok hco
-                have hinj := Prod.mk.inj (Result.ok_injective hco)
-                have hi2Eq : i2 = i1 := congrArg (fun x => x.2.2.1) hinj.2
-                rw [hinj.1, hi2Eq] at hdi3
-                rw [hEqR.1, hres, hEqR.2] at hdi3
-                exact hdi3
-        have hNoMod1 : cself1.views.current = none := (hInnerFrame cself1 hdi).1
-        have hSelfEq : cself1 = inp' := by
-          split at h
-          · obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-            unfold parse.views.Input.in_module at hb2
-            rw [hNoMod1] at hb2
-            simp only [core.option.Option.is_some] at hb2
-            have hb2False : b2 = false := (Result.ok_injective hb2).symm
-            subst hb2False
-            simp only [Bool.false_eq_true, ↓reduceIte] at h
-            unfold parse.transaction.Input.transaction_result at h
-            obtain ⟨be, hbe, h⟩ := bind_eq_ok h
-            unfold core.result.Result.is_err at hbe
-            rw [hres] at hbe
-            cases Result.ok_injective hbe
-            simp only [Bool.false_eq_true, ↓reduceIte] at h
-            exact (Prod.mk.inj (Result.ok_injective h)).2
-          · unfold parse.transaction.Input.transaction_result at h
-            obtain ⟨be, hbe, h⟩ := bind_eq_ok h
-            unfold core.result.Result.is_err at hbe
-            rw [hres] at hbe
-            cases Result.ok_injective hbe
-            simp only [Bool.false_eq_true, ↓reduceIte] at h
-            exact (Prod.mk.inj (Result.ok_injective h)).2
-        subst hSelfEq
-        exact ⟨htfFalse, hdi⟩
-  obtain ⟨htfFalse, hdi⟩ := hOuter
-  have htfOut : inp'.transaction_failed = false := (hInnerFrame inp' hdi).2.trans htfFalse
-  refine ⟨htfFalse, htfOut, hdi, ?_⟩
+      have returned (input : parse.Input)
+          (call : parse.transaction.Input.transaction_result input res = Result.ok (.Ok (), inp')) :
+          inp' = input := by
+        unfold parse.transaction.Input.transaction_result at call
+        obtain ⟨failed, tested, call⟩ := bind_eq_ok call
+        unfold core.result.Result.is_err at tested
+        rw [hres] at tested
+        cases Result.ok_injective tested
+        simp only [Bool.false_eq_true, ↓reduceIte] at call
+        exact (Prod.mk.inj (Result.ok_injective call)).2.symm
+      refine ⟨cself1, htfFalse, hdi, ?_⟩
+      split at h
+      · obtain ⟨active, activeAt, h⟩ := bind_eq_ok h
+        cases active with
+        | false => exact .inl (returned _ h)
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨registered, registration, h⟩ := bind_eq_ok h
+          exact .inr ⟨names, types, namesAt, activeAt, (returned _ h) ▸ registration⟩
+      · exact .inl (returned _ h)
+
+/-- The inner declaration checker supplies the selected Rust arm. -/
+theorem declare_inner_arms {inp checked : parse.Input} {d : declaration.Declaration}
+    (hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked)) :
+    (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true) ∧ checked = inp) ∨
+    (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧ DeclareArm inp checked d) := by
   unfold declaration.Input.declare_inner at hdi
   obtain ⟨rid, hrid, hdi⟩ := bind_eq_ok hdi
   cases rid with
@@ -2366,6 +2476,24 @@ private theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declarati
           obtain ⟨rfl, _⟩ := finish_package_ok hfp
           exact ⟨kindStr, s, decl, inp1, hks, hs, hr1, hqd, hfp⟩
       | MutualDefinitions defs safety => exact hdi
+
+private theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Declaration}
+    (hInnerFrame : ∀ inp1, declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1) →
+      inp1.views.current = none ∧ inp1.transaction_failed = inp.transaction_failed)
+    (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
+    inp.transaction_failed = false ∧
+    inp'.transaction_failed = false ∧
+    declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp') ∧
+    ((declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true) ∧ inp' = inp) ∨
+     (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧
+      DeclareArm inp inp' d)) := by
+  obtain ⟨checked, ready, inner, registration⟩ := declare_success_calls h
+  have ⟨idle, transaction⟩ := hInnerFrame checked inner
+  rcases registration with heq | ⟨_, _, _, active, _⟩
+  · subst inp'
+    exact ⟨ready, transaction.trans ready, inner, declare_inner_arms inner⟩
+  · unfold parse.views.Input.in_module at active
+    simp [idle, core.option.Option.is_some] at active
 
 /-- Proved `declare_inner` framing across ALL 7 arms (`Axiom`, `Definition`, `Theorem`, `Opaque`,
 `Inductive`, `Quotient`, `MutualDefinitions`) and identical redeclaration: preserves `views`,

@@ -11,13 +11,13 @@ namespace Layered.Check.ModuleCodec
 
 /-- Each universe argument is assigned a section row before that row is
 appended to the term payload. -/
-inductive ArgumentWrites : Encoder → List U32 → Encoder → Prop
-  | nil {encoder} : ArgumentWrites encoder [] encoder
-  | cons {before source rest encoded row wrote final}
+inductive ArgumentWrites : Encoder → List U32 → List Row → Encoder → Prop
+  | nil {encoder} : ArgumentWrites encoder [] [] encoder
+  | cons {before source rest encoded row wrote refs final}
       (level : before.level source = ok (.Ok row, encoded))
       (reference : encoded.terms.row row = ok wrote)
-      (following : ArgumentWrites { encoded with terms := wrote } rest final) :
-      ArgumentWrites before (source :: rest) final
+      (following : ArgumentWrites { encoded with terms := wrote } rest refs final) :
+      ArgumentWrites before (source :: rest) (row :: refs) final
 
 private theorem argument_writes (head : U32)
     (levels : expr_ast.universe_args.UniverseArgs) (ref : Row) (args : Slice U32)
@@ -27,7 +27,7 @@ private theorem argument_writes (head : U32)
       match output with
       | .inl (.Ok (), _) => False
       | .inl (.Err _, _) => True
-      | .inr final => ArgumentWrites encoder (args.val.drop index.val) final := by
+      | .inr final => ∃ refs, ArgumentWrites encoder (args.val.drop index.val) refs final := by
   partial_induct parse.artifact.arena.Encoder.write_term_loop
   intro rec ih encoder index output written
   dsimp only at written
@@ -48,11 +48,12 @@ private theorem argument_writes (head : U32)
         rcases rejected with ⟨status, _⟩
         cases status <;> exact following
       | inr final =>
-        change ArgumentWrites _ _ _ at following ⊢
+        obtain ⟨refs, following⟩ := following
         rw [advance] at following
         obtain ⟨bound, selected⟩ := slice_index_val indexed
+        change ∃ refs, ArgumentWrites _ _ refs _
         rw [List.drop_eq_getElem_cons bound]
-        exact .cons (selected ▸ encodedAt) wrote following
+        exact ⟨row :: refs, .cons (selected ▸ encodedAt) wrote following⟩
   · rename_i finished
     cases Result.ok_injective written
     have skipped : args.val.length ≤ index.val := by
@@ -60,7 +61,7 @@ private theorem argument_writes (head : U32)
       change (Slice.len args).val ≤ index.val at bounds
       simpa only [Slice.len_val] using bounds
     rw [List.drop_eq_nil_iff.mpr skipped]
-    exact .nil
+    exact ⟨[], .nil⟩
 
 /-- The exact tag and ordered field writes of one term-table key. Compound
 children already carry local indices at this boundary. -/
@@ -74,7 +75,7 @@ inductive TermFieldWrites (before : Encoder) : Node → Encoder → Prop
       (tagAt : encoded.terms.byte 1#u8 = ok tag)
       (refAt : tag.row row = ok final) :
       TermFieldWrites before (.Sort level) { encoded with terms := final }
-  | const {head levels encoded row tag headEnd countStart countEnd args final}
+  | const {head levels encoded row tag headEnd countStart countEnd args refs final}
       (source : before.declaration head = ok (.Ok row, encoded))
       (tagAt : encoded.terms.byte 2#u8 = ok tag)
       (refAt : tag.row row = ok headEnd)
@@ -82,7 +83,7 @@ inductive TermFieldWrites (before : Encoder) : Node → Encoder → Prop
         levels = ok countStart)
       (count : headEnd.count (Slice.len countStart) = ok (.Ok (), countEnd))
       (arguments : expr_ast.universe_args.UniverseArgs.as_slice levels = ok args)
-      (wrote : ArgumentWrites { encoded with terms := countEnd } args.val final) :
+      (wrote : ArgumentWrites { encoded with terms := countEnd } args.val refs final) :
       TermFieldWrites before (.Const head levels) final
   | app {left right tag middle final}
       (tagAt : before.terms.byte 3#u8 = ok tag)
@@ -195,8 +196,8 @@ theorem write_term_fields {before final : Encoder} {node : Node}
         | inr output =>
           reduce_term_write written
           cases Result.ok_injective written
-          exact .const source tag ref countStart count arguments
-            (by simpa using argument_writes _ _ _ _ _ _ _ _ _ loop)
+          obtain ⟨refs, fields⟩ := argument_writes _ _ _ _ _ _ _ _ _ loop
+          exact .const source tag ref countStart count arguments (by simpa using fields)
   case Let =>
     obtain ⟨_, tag, written⟩ := bind_eq_ok written
     obtain ⟨_, typeId, written⟩ := bind_eq_ok written
