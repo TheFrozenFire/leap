@@ -1,7 +1,7 @@
 module
 
 public import LeapRefinement.Host.CheckpointBody
-public import LeapRefinement.Host.Runtime
+public import LeapRefinement.Host.ActivationHistory
 public import LeapRefinement.Host.SessionABI
 
 /-! Entry programs for public session calls. The program and its operands are fixed at
@@ -69,5 +69,19 @@ theorem sessionEntry_bodyEq {p : Nat} (owner : Activation p) (ev : CallEvent)
     BodyEq ev (sessionArmWitness ev.call args ev.ret out) (cursorFor owner inner) := by
   apply (sessionEntry_eval_iff ev args out _ []).1
   simpa only [bindEvents_replies, List.append_nil] using Body.finished_eval done_ []
+
+/-- The public session body uses the replies between this activation's entry and return. -/
+theorem sessionEntry_replay_bodyEq {p : Nat} {code : CodeTable sessionABI}
+    {ops : PublicOps sessionABI p} {atom s t prior inner later} {owner : Activation p}
+    (ev : CallEvent) (args : SessionArgs ev.call) (out : SessionWriteback ev.call args ev.ret)
+    (entry : code (.abi ev.call args) = sessionEntryCode ev.call args)
+    (run : BoundaryReplay ops atom [] s (prior ++ ⟨owner, .enterABI ev.call args⟩ ::
+      (inner ++ ⟨owner, .leaveABI ev.call args ev.ret out⟩ :: later)) t)
+    (initial : s.activations = Activations.empty code) :
+    BodyEq ev (sessionArmWitness ev.call args ev.ret out) (cursorFor owner inner) := by
+  have done_ := run.finished_between initial
+  unfold FinishedAt at done_
+  rw [entry] at done_
+  exact sessionEntry_bodyEq owner ev args out inner done_
 
 end Leap.EndStatement
