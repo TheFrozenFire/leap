@@ -1,35 +1,20 @@
 # Macro-scope parity
 
-Leap's native elaboration allocates a different number of macro scopes than Lean's inside a declaration's quotation context, so hygienic names made later in the same declaration get other `_hyg.N` numbers than stock's. Macro-scope counters are not a compatibility goal: names that differ only here pair up under the auxiliary renaming.
+Hygienic names (`n._@.M.<ctx>._hygCtx._hyg.N`) are byte-equal to stock's when leap's elaboration takes the macro scopes Lean's takes, in the same quotation contexts. Native elaborators that stand for Lean code (derive handlers, constructions, the syntax commands, macro-expanded commands) take the scopes of the Lean steps they replace. `bench/gate/stock-olean.sh`'s `mathlib` case checks the effect: over a toolchain set of the revision's own Lean core every module of its closure converts from stock's `.olean`.
 
 ## Goals
 
 Compatibility: byte-equal hygienic names, so that stock `.olean` files mentioning them mix and features that need equal names across stock and leap work.
 
-## Sketch
+## Where leap still differs
 
-Match Lean's `withFreshMacroScope`, `mkFreshIdent` and `mkFreshBinderName` allocation in leap's native structure and do-notation elaboration. Where the counts differ today:
+- Native tactics standing for Lean macros (`get_elem_tactic`, `trivial`) take none of the scopes of the macro's expansion and of the alternatives Lean tries: `getElem v i (by get_elem_tactic)` takes 24 against Lean's 32, `v[3]` 78 against 179. `xs[i]`'s notation takes one scope where Lean tries two macros (the slice notation's first). Lean core's `BitVec.reduceGetElem` registrations (`_regBuiltin…declare_N`) differ by these.
+- `omega` takes two scopes more than Lean's.
+- A module's macro on the application kind is tried twice per application, once in Lean.
+- A `scoped` command outside a namespace (an error) takes two scopes fewer.
 
-- Structure elaboration allocates about one scope more per field, plus one.
-- Elaborating a derived `FromJson` instance (a `do` with `←`) allocates 8 scopes against Lean's 19.
-
-Repro:
-
-```lean
-import Lean
-open Lean
-macro "mk2" : command => `(structure P2 where a : Nat deriving FromJson, ToJson)
-mk2
-```
-
-Stock names the instance `instToJsonP2._@.M.<ctx>._hygCtx._hyg.29`, leap `_hyg.20`. With one field and only `ToJson`: stock 10, leap 12; with two fields: stock 12, leap 15.
-
-Cost today: `ProofWidgets.Component.Basic`'s and `ImportGraph.Widget.Collapsible`'s `RpcEncodable` `enc` mention `instToJsonRpcEncodablePacket._@…_hyg.N`, where leap and stock disagree on N; that is 3 of Mathlib's stock-olean refusals under the mixing rule.
+These shift only hygienic names made later in the same quotation context (inside a proof, the declaration's). Lean core's built-in registrations also differ in their declaration-name-generator index (`_regBuiltin.X.declare_N`), which is no macro scope; only module initializers mention them.
 
 ## Builds on
 
 The mixing rule for stock `.olean` files ([`leap build`](leap-build.md)).
-
-## Open questions
-
-- Which other native elaborators allocate scopes differently? Diffing full constant names (macro scopes included) between stock `lean` and `leap lean` over macro-generated declarations finds them.
