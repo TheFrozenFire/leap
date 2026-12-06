@@ -17,7 +17,7 @@ structure PublicOps (A : ABI) (p : Nat) where
     A.Args c → A.State → Option A.State
   leave : List (Label A p) → Activation p → (c : A.Call) → (args : A.Args c) →
     (ret : A.Return c) → A.Writeback c args ret → A.State → Option A.State
-  drop : Activation p → A.Drop → A.State → Option A.State
+  drop : List (Label A p) → Activation p → A.Drop → A.State → Option A.State
 
 /-- A caller enters under the scoped limits of its own lane. All other resource
 events preserve the public handle table unless they carry an explicit drop or return. -/
@@ -28,7 +28,7 @@ def PublicStep {A p} {code : CodeTable A} (ops : PublicOps A p)
   | .enterABI c a => ∃ limits, s.cells.heap.declaring l.activation.lane = some limits ∧
       ops.enter history l.activation limits c a s.public = some t.public
   | .leaveABI c a r out => ops.leave history l.activation c a r out s.public = some t.public
-  | .dropPublic what => ops.drop l.activation what s.public = some t.public
+  | .dropPublic what => ops.drop history l.activation what s.public = some t.public
   | _ => t.public = s.public
 
 /-- These projections have the same source, destination, label and log offset. -/
