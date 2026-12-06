@@ -566,7 +566,7 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
             | have kept := str_name_decl_frame generatedNameAt
               refine ⟨⟨.str generatedNameAt (.suffix keyAt), ?_⟩, rfl, rfl, rfl⟩
               simpa only [List.mem_singleton, forall_eq, head, pushedValue, kept.1] using vacant
-            | obtain ⟨named, terms⟩ := replay_name_frame replayNameAt
+            | obtain ⟨named, terms⟩ := view_declaration_name_frame replayNameAt
               refine ⟨⟨named, ?_⟩, terms, rfl, rfl⟩
               simpa only [List.mem_singleton, forall_eq, head, pushedValue, named.1.1] using vacant
     · rename_i done

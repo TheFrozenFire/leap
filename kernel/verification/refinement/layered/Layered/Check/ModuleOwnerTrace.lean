@@ -1,5 +1,6 @@
 import Layered.Terms.MetaExact
 import Layered.Check.ModuleRegistration
+import Layered.Check.ModuleNameFrame
 
 /-! # Declaration ownership at native registration -/
 
@@ -230,55 +231,6 @@ theorem OwnerRegistrations.native_rows {keys : List U32} {before after : parse.v
         exact outsideAll List.mem_cons_self
       rw [outside n absent, owns, ite_eq_right different]
 
-private theorem display_keeps_views (input : parse.Input) :
-    ∀ n display output, parse.views.Input.display input n = Result.ok (display, output) →
-      output.views = input.views := by
-  partial_induct parse.views.Input.display
-  intro loop ih n display output call
-  dsimp only at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨selected, _, call⟩ := bind_eq_ok call
-  cases selected with
-  | some _ => exact (congrArg (fun p : U32 × parse.Input => p.2.views) (Result.ok_injective call)).symm
-  | none =>
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
-    obtain ⟨kind, _, call⟩ := bind_eq_ok call
-    cases kind with
-    | Root => exact (congrArg (fun p : U32 × parse.Input => p.2.views) (Result.ok_injective call)).symm
-    | Str pre segment =>
-      obtain ⟨⟨parent, middle⟩, read, call⟩ := bind_eq_ok call
-      have frame := ih pre _ _ read
-      simp only [Aeneas.Std.uncurry_apply_pair] at call
-      split at call
-      · cases Result.ok_injective call
-        exact frame
-      · simp only [lift, bind_ok] at call
-        obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        exact frame
-    | Num pre number =>
-      obtain ⟨⟨parent, middle⟩, read, call⟩ := bind_eq_ok call
-      have frame := ih pre _ _ read
-      simp only [Aeneas.Std.uncurry_apply_pair] at call
-      split at call
-      · cases Result.ok_injective call
-        exact frame
-      · obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        exact frame
-
-private theorem display_name_keeps_views {input output : parse.Input} {key display : U32}
-    (call : parse.views.Input.display_name input key = Result.ok (display, output)) :
-    output.views = input.views := by
-  unfold parse.views.Input.display_name at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  split at call
-  · obtain ⟨_, _, call⟩ := bind_eq_ok call
-    split at call
-    · exact (congrArg (fun p : U32 × parse.Input => p.2.views) (Result.ok_injective call)).symm
-    · exact display_keeps_views input key display output call
-  · exact display_keeps_views input key display output call
-
 /-- Reading a display before native registration changes the name arena,
 and the owner update uses the same view that entered that read. -/
 theorem owner_registrations_of_block {keys : List U32} {before after : parse.Input}
@@ -286,7 +238,7 @@ theorem owner_registrations_of_block {keys : List U32} {before after : parse.Inp
   induction trace with
   | nil => exact .nil
   | @cons key display rest input named views after displayed written _ ih =>
-    rw [display_name_keeps_views displayed] at written
+    rw [(display_name_frame displayed).2.1] at written
     exact .cons written ih
 
 private theorem PrimaryRecursorNames.views {parents keys : List U32} {before after : parse.Input}

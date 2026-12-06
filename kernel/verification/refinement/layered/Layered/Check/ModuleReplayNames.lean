@@ -170,7 +170,7 @@ private theorem DecoderNameText.utf8 {entry : env.Environment} {part : Str}
   | suffix read => exact name_key_suffix_utf8 keys read
   | copyMarker => exact ⟨_, copy_marker_utf8⟩
 
-private theorem DecoderNameSteps.name_keys {entry after : env.Environment}
+theorem DecoderNameSteps.name_keys {entry after : env.Environment}
     (steps : DecoderNameSteps entry after) (keys : NameKeysOK entry) : NameKeysOK after := by
   induction steps with
   | refl => exact keys

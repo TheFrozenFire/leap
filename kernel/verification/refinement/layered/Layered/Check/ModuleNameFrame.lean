@@ -194,10 +194,10 @@ private theorem mint_copy_frame {marker : U32} :
 
 /-- Name relocation preserves the effective declaration map and the rows saved
 by the active partial-definition mask. -/
-theorem replay_name_frame {input output : parse.Input} {requested key : U32}
-    (call : parse.views.Input.replay_declaration_name input requested = Result.ok (key, output)) :
+theorem view_declaration_name_frame {input output : parse.Input} {requested key : U32} {protect : Bool}
+    (call : parse.views.Input.view_declaration_name input requested protect = Result.ok (key, output)) :
     DeclarationFrame input output ∧ output.t = input.t := by
-  unfold parse.views.Input.replay_declaration_name parse.views.Input.view_declaration_name at call
+  unfold parse.views.Input.view_declaration_name at call
   dsimp only at call
   split at call
   · cases Result.ok_injective call; exact ⟨.refl _, rfl⟩
@@ -237,7 +237,7 @@ theorem replay_name_frame {input output : parse.Input} {requested key : U32}
           · obtain ⟨_, _, receiverAt⟩ := bind_eq_ok receiverAt
             split at receiverAt
             · exact (Prod.mk.inj (Result.ok_injective receiverAt)).1.symm
-            · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at receiverAt
+            · obtain ⟨_, _, receiverAt⟩ := bind_eq_ok receiverAt
               exact (Prod.mk.inj (Result.ok_injective receiverAt)).1.symm
           · exact (Prod.mk.inj (Result.ok_injective receiverAt)).1.symm
         subst receiver
@@ -296,5 +296,51 @@ theorem replay_name_frame {input output : parse.Input} {requested key : U32}
             obtain ⟨mintFrame, mintTerms⟩ := mint_copy_frame _ _ _ mintAt
             exact ⟨prefixFrame.1.trans (selectedFrame.1.trans (internFrame.trans mintFrame)),
               mintTerms.trans (selectedFrame.2.trans prefixFrame.2)⟩
+
+private theorem display_frame (input : parse.Input) :
+    ∀ (key : U32) (out : U32 × parse.Input),
+      parse.views.Input.display input key = Result.ok out →
+      DeclarationFrame input out.2 ∧ out.2.views = input.views ∧ out.2.t = input.t := by
+  partial_induct parse.views.Input.display
+  intro loop ih key out call
+  dsimp only at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨copy, _, call⟩ := bind_eq_ok call
+  cases copy with
+  | some _ =>
+    cases Result.ok_injective call
+    exact ⟨.refl _, rfl, rfl⟩
+  | none =>
+    obtain ⟨keyData, read, call⟩ := bind_eq_ok call
+    rw [nameKey_clone keyData, bind_ok] at call
+    cases keyData with
+    | Root =>
+      cases Result.ok_injective call
+      exact ⟨.refl _, rfl, rfl⟩
+    | Str parent suffix | Num parent suffix =>
+      obtain ⟨⟨display, next⟩, step, call⟩ := bind_eq_ok call
+      obtain ⟨frame, views, terms⟩ := ih parent (display, next) step
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      split at call
+      · cases Result.ok_injective call
+        exact ⟨frame, views, terms⟩
+      · try simp only [lift, bind_ok] at call
+        obtain ⟨⟨_, _⟩, interned, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact ⟨by first | exact frame.str_after interned (.suffix read) | exact frame.trans (.num interned),
+          views, terms⟩
+
+theorem display_name_frame {input output : parse.Input} {requested key : U32}
+    (call : parse.views.Input.display_name input requested = Result.ok (key, output)) :
+    DeclarationFrame input output ∧ output.views = input.views ∧ output.t = input.t := by
+  unfold parse.views.Input.display_name at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · cases Result.ok_injective call
+      exact ⟨.refl _, rfl, rfl⟩
+    · exact display_frame _ _ _ call
+  · exact display_frame _ _ _ call
 
 end Layered.Check.ModuleCodec

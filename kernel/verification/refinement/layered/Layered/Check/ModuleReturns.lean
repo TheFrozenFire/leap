@@ -598,17 +598,20 @@ structure WriterEntryReady (input : parse.Input) : Prop where
 
 theorem ArtifactsReady.rows_frame {before after : parse.Input} {rows : U32 → Option env.Decl}
     (ready : ArtifactsReady before) (entry : EnvRows before.env rows) (exit : EnvRows after.env rows)
-    (views : after.views = before.views) : ArtifactsReady after := by
+    (views : moduleViewFields after.views = moduleViewFields before.views) : ArtifactsReady after := by
   have same {key : U32} {row : env.Decl} (found : env.Environment.get after.env key = Result.ok (.Ok row)) :
       env.Environment.get before.env key = Result.ok (.Ok row) :=
     (env_get_rows entry key row).mpr ((env_get_rows exit key row).mp found)
+  have registry : after.views.artifacts = before.views.artifacts := congrArg (fun fields => fields.2.2.1) views
+  have mask : after.views.partial_definitions = before.views.partial_definitions := congrArg Prod.fst views
+  have blocks : after.views.installed_blocks = before.views.installed_blocks := congrArg (fun fields => fields.2.2.2) views
   refine ⟨?_, fun _ _ _ _ found => ready.quotients _ _ _ _ (same found), ?_, ?_⟩
-  · simpa only [RegistryNamesDecode, views] using ready.registry
-  · simpa only [views] using ready.savedDefinitions
+  · simpa only [RegistryNamesDecode, registry] using ready.registry
+  · simpa only [mask] using ready.savedDefinitions
   · intro block present key keyAt
-    have original : block ∈ before.views.installed_blocks.val := by rwa [views] at present
+    have original : block ∈ before.views.installed_blocks.val := by rwa [blocks] at present
     obtain ⟨outside, group⟩ := ready.groups block original key keyAt
-    exact ⟨by simpa only [views] using outside, fun row tag found => group row tag (same found)⟩
+    exact ⟨by simpa only [mask] using outside, fun row tag found => group row tag (same found)⟩
 
 private theorem WriterEntryReady.intern {before after : parse.Input} {key : env.NameKey} {nameKey : U32}
     (ready : WriterEntryReady before) (main : KeyLive before.env key)
@@ -618,7 +621,7 @@ private theorem WriterEntryReady.intern {before after : parse.Input} {key : env.
   have kept := table.of_declsKept (intern_name_facts ready.names.tables intern).2.2
   have views : after.views = before.views := by rw [returned]
   have terms : after.t = before.t := by rw [returned]
-  exact ⟨⟨rows, kept⟩, ready.names.intern main intern, ready.artifacts.rows_frame table kept views,
+  exact ⟨⟨rows, kept⟩, ready.names.intern main intern, ready.artifacts.rows_frame table kept (congrArg moduleViewFields views),
     terms.symm ▸ ready.store, terms.symm ▸ ready.levels, terms.symm ▸ ready.inst⟩
 
 /-- The flush and the environment journal opened by a successful
@@ -661,7 +664,7 @@ private theorem WriterEntryReady.terms {before after : parse.Input} (ready : Wri
   have afterRows : EnvRows after.env rows := environment.symm ▸ table
   have views : after.views = before.views := by rw [returned]
   exact ⟨⟨⟨rows, afterRows⟩, environment.symm ▸ ready.names,
-    ready.artifacts.rows_frame table afterRows views, store, levels, inst⟩, views⟩
+    ready.artifacts.rows_frame table afterRows (congrArg moduleViewFields views), store, levels, inst⟩, views⟩
 
 /-- The term builders grow the input arenas without changing the owner tables or masks. -/
 theorem WriterEntryReady.level {before after : parse.Input} {level : level_ast.Univ} {key : U32}
@@ -692,7 +695,7 @@ private theorem WriterEntryReady.settle {before after : parse.Input} (ready : Wr
   obtain ⟨rows, table⟩ := ready.rows
   have kept := table.agree frame.env (.inr frame.cache)
   exact ⟨⟨rows, kept⟩, ready.names.agree frame.env frame.namesWF frame.keysWF,
-    ready.artifacts.rows_frame table kept frame.views, frame.store, frame.levels, frame.inst⟩
+    ready.artifacts.rows_frame table kept (congrArg moduleViewFields frame.views), frame.store, frame.levels, frame.inst⟩
 
 private theorem WriterEntryReady.finish {before after : parse.Input}
     {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -731,7 +734,7 @@ private theorem WriterEntryReady.finish {before after : parse.Input}
   obtain ⟨terms, nodes, levels⟩ := step
   have keepsNodes : ArenaExtends before.t.scope.nodes mid.t.scope.nodes := fun k _ read => (frame.nodes k).trans read
   have keepsLevels : ArenaExtends before.t.u.levels mid.t.u.levels := fun k _ read => (frame.levelCells k).trans read
-  exact ⟨⟨⟨rows, afterRows⟩, envAt.symm ▸ middle.names, middle.artifacts.rows_frame table afterRows viewAt,
+  exact ⟨⟨⟨rows, afterRows⟩, envAt.symm ▸ middle.names, middle.artifacts.rows_frame table afterRows (congrArg moduleViewFields viewAt),
     terms.store, terms.levels, terms.inst⟩, viewAt.trans frame.views,
     fun key row => (env_get_rows afterRows key row).trans (env_get_rows entryRows key row).symm,
     keepsNodes.trans nodes, keepsLevels.trans levels⟩

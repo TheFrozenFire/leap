@@ -85,43 +85,61 @@ theorem ModuleInputAt.new_root (arc : ArcGetMutLaw)
   cases ((env_get_rows (input_new_core arc created).rows key row).mp found)
 
 /-- Term growth and a retained declaration table carry the same published
-occurrences across builders and flush. -/
-theorem ModuleInputAt.keep_view {before after : parse.Input} {event next : Nat}
+occurrences while temporary name routes are updated. -/
+theorem ModuleInputAt.keep_rows {before after : parse.Input} {event next : Nat}
     (entry : ModuleInputAt before event) (ready : WriterEntryReady after)
-    (views : after.views = before.views)
+    (views : (moduleViewFields after.views, decodeOwnerFields after.views) =
+      (moduleViewFields before.views, decodeOwnerFields before.views))
     (retained : ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
       env.Environment.get before.env key = Result.ok (.Ok row))
     (nodes : ArenaExtends before.t.scope.nodes after.t.scope.nodes)
     (levels : ArenaExtends before.t.u.levels after.t.u.levels)
     (advance : event ≤ next) : ModuleInputAt after next := by
+  have mask : after.views.partial_definitions = before.views.partial_definitions := congrArg (fun fields => fields.1.1) views
+  have active : after.views.current = before.views.current := congrArg (fun fields => fields.1.2.1) views
+  have blocks : after.views.installed_blocks = before.views.installed_blocks := congrArg (fun fields => fields.1.2.2.2) views
+  have rowIndex : after.views.next_row = before.views.next_row := congrArg (fun fields => fields.2.1) views
+  have identities : after.views.identities = before.views.identities := congrArg (fun fields => fields.2.2.1) views
+  have ownerMap : after.views.owners = before.views.owners := congrArg (fun fields => fields.2.2.2.1) views
+  have closures : after.views.closures = before.views.closures := congrArg (fun fields => fields.2.2.2.2.1) views
+  have modulesAt : after.views.modules = before.views.modules := congrArg (fun fields => fields.2.2.2.2.2.1) views
+  have artifacts : after.views.artifacts = before.views.artifacts :=
+    congrArg (fun fields => fields.1.2.2.1) views
   have registry key : moduleMapGet after.views.artifacts key = moduleMapGet before.views.artifacts key := by
-    rw [views]
+    rw [artifacts]
+  have modules key : moduleMapGet after.views.modules key = moduleMapGet before.views.modules key := by
+    rw [modulesAt]
+  have owners : OwnerRegistryFrame before.views after.views :=
+    ⟨closures, identities, congrArg (fun fields => fields.2.2.2.2.2.2.1) views,
+      congrArg (fun fields => fields.2.2.2.2.2.2.2) views, modules, fun key => by rw [ownerMap]⟩
   obtain ⟨history, recorded, live⟩ := entry.history
   obtain ⟨history', sameHistory⟩ := history.transport advance registry
-  have owners : OwnerRegistryFrame before.views after.views := by
-    rw [views]
-    exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩
   refine ⟨ready, fun key row found flag => entry.partials key row ((retained key row).mp found) flag,
     ?_, entry.universes.frame registry levels entry.ready.levels ready.levels,
-    entry.ownership.of_frame owners registry, entry.closureOrder.of_closures_eq owners.1,
-    ⟨history', ?_, ?_⟩, views.symm ▸ entry.idle, views.symm ▸ entry.ordinals,
-    views.symm ▸ entry.identities, views.symm ▸ entry.identityLength, views.symm ▸ entry.pendingOwners, ?_, ?_⟩
+    entry.ownership.of_frame owners registry, entry.closureOrder.of_closures_eq closures, ⟨history', ?_, ?_⟩,
+    ?_, entry.ordinals.congr (congrArg storage.Base.len closures) modules, identities.symm ▸ entry.identities,
+    ?_, ?_, ?_, ?_⟩
   · intro key row found
     obtain ⟨raw, read, bound⟩ := entry.types key row ((retained key row).mp found)
     exact ⟨raw, read.mono nodes, bound⟩
   · intro key member read
     obtain ⟨row, found | ⟨saved, same⟩⟩ := read
     · rw [sameHistory]
-      exact recorded key (views ▸ member) ⟨row, .inl ((retained key row).mp found)⟩
+      exact recorded key (blocks ▸ member) ⟨row, .inl ((retained key row).mp found)⟩
     · rw [sameHistory]
-      exact recorded key (views ▸ member) ⟨row, .inr ⟨views ▸ saved, same⟩⟩
+      exact recorded key (blocks ▸ member) ⟨row, .inr ⟨mask ▸ saved, same⟩⟩
   · intro key occ found
     rw [sameHistory] at found
     obtain ⟨row, read⟩ := live key occ found
     exact ⟨row, (retained key row).mpr read⟩
+  · intro inactive
+    rw [mask, blocks, rowIndex]
+    exact entry.idle (active.symm.trans inactive)
+  · rw [identities, closures]
+    exact entry.identityLength
+  · simpa only [PendingOwnerRows, blocks, rowIndex, active, ownerMap] using entry.pendingOwners
   · intro row member
-    rw [views] at member
-    obtain ⟨raw, read, bound⟩ := entry.savedTypes row member
+    obtain ⟨raw, read, bound⟩ := entry.savedTypes row (mask ▸ member)
     exact ⟨raw, read.mono nodes, bound⟩
   · intro i e slot key found selected
     obtain ⟨row, existsOnEntry⟩ := entry.registryRows i e slot key ((registry i) ▸ found) selected
@@ -134,9 +152,9 @@ private theorem ModuleInputAt.reframe {before after : parse.Input} {event next :
   obtain ⟨prior, table⟩ := entry.ready.rows
   have kept : EnvRows after.env prior := envAt.symm ▸ table
   have ready : WriterEntryReady after := ⟨⟨prior, kept⟩, envAt.symm ▸ entry.ready.names,
-    entry.ready.artifacts.rows_frame table kept views, terms.symm ▸ entry.ready.store,
+    entry.ready.artifacts.rows_frame table kept (congrArg moduleViewFields views), terms.symm ▸ entry.ready.store,
     terms.symm ▸ entry.ready.levels, terms.symm ▸ entry.ready.inst⟩
-  exact entry.keep_view ready views (fun _ _ => by rw [envAt])
+  exact entry.keep_rows ready (congrArg (fun v => (moduleViewFields v, decodeOwnerFields v)) views) (fun _ _ => by rw [envAt])
     (terms.symm ▸ .refl _) (terms.symm ▸ .refl _) elapsed
 
 theorem ModuleInputAt.take_release {before after : parse.Input} {event : Nat} {flag : Bool}
@@ -157,7 +175,7 @@ theorem ModuleInputAt.level {before after : parse.Input} {event : Nat} {level : 
   have scope : after.t.scope = before.t.scope := by rw [terms]
   have envAt := congrArg parse.Input.env returned
   change after.env = before.env at envAt
-  exact entry.keep_view ready views (fun _ _ => by rw [envAt])
+  exact entry.keep_rows ready (congrArg (fun v => (moduleViewFields v, decodeOwnerFields v)) views) (fun _ _ => by rw [envAt])
     (scope.symm ▸ .refl _) levels (Nat.le_succ _)
 
 theorem ModuleInputAt.node {before after : parse.Input} {event : Nat} {node : expr_ast.Node} {key : U32}
@@ -173,7 +191,7 @@ theorem ModuleInputAt.node {before after : parse.Input} {event : Nat} {node : ex
   have levels : after.t.u.levels = before.t.u.levels := congrArg term.Universes.levels univs
   have envAt := congrArg parse.Input.env returned
   change after.env = before.env at envAt
-  exact entry.keep_view ready views (fun _ _ => by rw [envAt])
+  exact entry.keep_rows ready (congrArg (fun v => (moduleViewFields v, decodeOwnerFields v)) views) (fun _ _ => by rw [envAt])
     nodes (levels.symm ▸ .refl _) (Nat.le_succ _)
 
 private theorem ModuleInputAt.intern_kept {before after : parse.Input} {event : Nat}
@@ -186,7 +204,7 @@ private theorem ModuleInputAt.intern_kept {before after : parse.Input} {event : 
   have terms := congrArg parse.Input.t returned
   change after.views = before.views at views
   change after.t = before.t at terms
-  exact entry.keep_view ready views (fun key row =>
+  exact entry.keep_rows ready (congrArg (fun v => (moduleViewFields v, decodeOwnerFields v)) views) (fun key row =>
     (env_get_rows afterTable key row).trans (env_get_rows table key row).symm)
     (terms.symm ▸ .refl _) (terms.symm ▸ .refl _) (Nat.le_succ _)
 
@@ -480,7 +498,7 @@ theorem ModuleInputAt.flush {before after : parse.Input} {event : Nat}
     (call : parse.Input.flush before = Result.ok (verdict, after)) :
     ModuleInputAt after (event + 1) := by
   obtain ⟨ready, views, retained, nodes, levels⟩ := entry.ready.flush arc okFrame errFrame call
-  exact entry.keep_view ready views retained nodes levels (Nat.le_succ _)
+  exact entry.keep_rows ready (congrArg (fun v => (moduleViewFields v, decodeOwnerFields v)) views) retained nodes levels (Nat.le_succ _)
 
 /-- A refused checkpoint keeps the flush successor, possibly with frozen
 terms and a cleared environment cache. -/
@@ -526,7 +544,7 @@ theorem ModuleInputAt.checkpoint_error {before after : parse.Input} {event : Nat
         have names := reached.ready.names.agree agree reached.ready.names.tables.1 reached.ready.names.tables.2.1
         obtain ⟨store, levels, inst, nodes, _, levelsAt, _⟩ := Layered.Check.terms_freeze_ok
           reached.ready.store reached.ready.levels reached.ready.inst (fun _ _ _ h => arc _ _ _ h) frozen
-        refine reached.keep_view
+        refine reached.keep_rows
           ⟨⟨prior, kept⟩, names, reached.ready.artifacts.rows_frame rows kept rfl, store, levels, inst⟩
           rfl (fun key row => (env_get_rows kept key row).trans (env_get_rows rows key row).symm)
           ?_ ?_ (Nat.le_refl _)
@@ -766,6 +784,28 @@ theorem ModuleInputAt.after_import {LaterOp : Type → Type} {b : BuildIdentity}
     · have old := (l.priorRegistry i same).symm ▸ found
       exact retained key (oldLive key (entry.registryRows i e slot key old selected))
 
+/-- View naming can intern a prefix or mint a copy. Both operations keep
+every installed declaration and the publication journals. -/
+theorem ModuleInputAt.view_op {before after : parse.Input} {event : Nat} {op : ViewCallOp} {key : U32}
+    (entry : ModuleInputAt before event) (call : op.run before = Result.ok (key, after)) :
+    ModuleInputAt after (event + 1) := by
+  have kept : DeclarationFrame before after ∧ after.t = before.t := by
+    cases op with
+    | declarationName _ => exact view_declaration_name_frame call
+    | displayName _ =>
+      obtain ⟨frame, _, terms⟩ := display_name_frame call
+      exact ⟨frame, terms⟩
+  obtain ⟨frame, terms⟩ := kept
+  obtain ⟨rows, table⟩ := entry.ready.rows
+  have afterRows := table.kept frame.1
+  have ready : WriterEntryReady after :=
+    ⟨⟨rows, afterRows⟩, frame.2.2.2.2.name_keys entry.ready.names,
+      entry.ready.artifacts.rows_frame table afterRows frame.views,
+      terms.symm ▸ entry.ready.store, terms.symm ▸ entry.ready.levels, terms.symm ▸ entry.ready.inst⟩
+  exact entry.keep_rows ready frame.2.1
+    (fun key row => (env_get_rows afterRows key row).trans (env_get_rows table key row).symm)
+    (terms.symm ▸ .refl _) (terms.symm ▸ .refl _) (Nat.le_succ _)
+
 /-- Each live input carries its own registry and row history. Host drops
 remove entries and cannot create an occurrence. -/
 def ModuleInputsAt (state : EndHostState) (event : Nat) : Prop :=
@@ -785,7 +825,7 @@ theorem ModuleInputsAt.drop {state : EndHostState} {event : Nat} (entry : Module
 
 theorem ModuleInputAt.advance {input : parse.Input} {event next : Nat}
     (entry : ModuleInputAt input event) (elapsed : event ≤ next) : ModuleInputAt input next :=
-  entry.keep_view entry.ready rfl (fun _ _ => Iff.rfl) (.refl _) (.refl _) elapsed
+  entry.keep_rows entry.ready rfl (fun _ _ => Iff.rfl) (.refl _) (.refl _) elapsed
 
 theorem ModuleInputsAt.set_input {state : EndHostState} {event next : Nat}
     (entry : ModuleInputsAt state event) {id : InputId} {input : parse.Input}
@@ -903,6 +943,14 @@ theorem ModuleInputsAt.take_release_return {b : BuildIdentity} {state pre post :
     ModuleInputsAt post (event + 1) := by
   obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
   exact entry.returned ((entry id before read).take_release call) (funext frame.1)
+
+theorem ModuleInputsAt.view_op_return {b : BuildIdentity} {state pre post : EndHostState}
+    {event : Nat} {id : InputId} {op : ViewCallOp} {obs : EndHostObs} {ret : U32}
+    (entry : ModuleInputsAt pre event)
+    (graph : sessionGraphAt b state event (.viewOp id op) ret pre post obs) :
+    ModuleInputsAt post (event + 1) := by
+  obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
+  exact entry.returned ((entry id before read).view_op call) (funext frame.1)
 
 theorem ModuleInputsAt.inspect_return {b : BuildIdentity} {state pre post : EndHostState}
     {event : Nat} {id : InputId} {op : InspectOp} {obs : EndHostObs} {ret : op.Ret}
