@@ -4116,6 +4116,125 @@ theorem inductive_add_typed_metalean_sound
                         WorldAgreesC W₁ g₁ K₁ L₁ ∧
                         ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩,
                           Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre))) := by
+  obtain ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive,
+    nested, res, ils, i0, hcb, hindsB, hctorsB, hnames, hnp, hinp1, hxN1, hxL1, hrec, hre, hrn, hrl, hi0, hcI, hcC,
+    hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3, hsrc3, hflat3, hcur3, hloc3, hhold3,
+    hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3, hrrn, hgn, hnest, hflat, htail⟩ :=
+    inductive_add_typed_generate_inner hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen
+      checks base guard hntI h
+  refine ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive,
+    nested, res, ils, i0, ⟨hcb, hindsB, hctorsB, hnames, hnp, hinp1, hxN1, hxL1, hrec, hre, hrn, hrl, hi0, hcI, hcC,
+    hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3, hsrc3, hflat3, hcur3, hloc3, hhold3,
+    hbase3, hnt3, hrecR, hok3, hlw3, hinst3, hxN3, hxL3, hrrn, hgn, hnest⟩, fun hmap => ?_⟩
+  obtain ⟨hnest0, hgen, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hhold2, G2', hst2⟩ := hflat hmap
+  have hev1 : input1.env = input.env := by rw [hinp1]
+  have he2 : inp2.env = input3.env := by rw [hinp2]
+  have hb2 : inp2.base_verdicts = input3.base_verdicts := by rw [hinp2]
+  have hcl1 : ∀ e, TermClosed input1.t e → TermClosed recorded.t e := fun e ⟨raw, hr, hf⟩ =>
+    ⟨raw, by rw [hrn]; exact hr, hf⟩
+  have hfs : ∀ i ∈ inds.val, DeclFacts recorded.t input3.env i.d := fun i hi => by
+    obtain ⟨tyb, htyb, hif, _, _⟩ := hindsB i hi
+    obtain ⟨_, _, _, _, huns', hpart', ⟨xn, hxn⟩, _, _, _⟩ := hif
+    rw [← hev1] at hxn
+    exact ⟨hcl1 _ (hcI i hi), fun _ _ _ => ⟨huns'.trans (hsafeB.1 tyb htyb), hpart'⟩,
+      arenaCell_some_lt hnt3.1 (hnx3 _ _ hxn)⟩
+  have hcfs : ∀ c ∈ ctors.val, (DeclFacts recorded.t input3.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧
+      c.d.unsafe_ = false := fun c hc => by
+    obtain ⟨tyb, htyb, cb, hcb', hcf, _, _, hfl⟩ := hctorsB c hc
+    obtain ⟨_, _, _, _, huns', hpart', ⟨xn, hxn⟩, _, _, _⟩ := hcf
+    rw [← hev1] at hxn
+    have huns0 : c.d.unsafe_ = false := huns'.trans (hsafeB.2 tyb htyb cb hcb')
+    refine ⟨⟨⟨hcl1 _ (hcC c hc), fun _ _ _ => ⟨huns0, hpart'⟩, arenaCell_some_lt hnt3.1 (hnx3 _ _ hxn)⟩, ?_⟩, huns0⟩
+    rw [hfl]
+    exact Nat.le_of_lt cb.fields.hBounds
+  obtain ⟨t, levels, params, names, recps, shapes, elim, b, k, ck0, ck1, ck2, ck3, ck4, ck5, ck7, ck8, before2,
+    before3, t7, e7, p1, p2, p3, p4, depCtx, depInput, declared, checked, without, known,
+    hnmv, hpl, hws, hfd, hrecc, hdci, hc2, hcc, hdc, hc4, heo, hk, hbr, hws7, hrd, hdep, hknown, hdeps, hwr, hdcl, hcr,
+    hir, G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7, hinv1, hX1, hE1ck, hevm, hΔ1p, hΔ1u, hΔ1pa, hres1, hlv1,
+    hlvC1, hall1, hClean1, hNoFree1, hgI1, hrun1, hplen1, hrecF, hCtorsFilt, hds1, hils1, hck3, hlw3', hX13, hxN13,
+    hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hlw5, hX35, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7sc, ht7ip, hxL57,
+    hinv7, hX57, ho7, hm7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, hcrs7, hlen7, hkEq, hbt, hbf,
+    hokO, hlwO, hinstO, hresO, hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO, hkeepO,
+    hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, hRecsEx, -⟩ :=
+    inductive_generate_inner_of_front (input := input) hauth hccr (fun _ _ _ _ _ _ _ _ _ => True) hnames hi0 hlenR ht3
+      (by rw [← hev1]; exact hnx3) hE3 cached3 hrst3 hsrc3 hflat3 hcur3 hloc3 hbase3 hnt3 hrecR hlw3
+      (hxN1.trans hxN3) (hxL1.trans hxL3) hgen hinp2 hxN2 hxL2 hok2 hlw2 hinst2 hhold2 ⟨G2', hst2⟩ hfs hcfs
+      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial)
+  refine ⟨hnest0, hgen, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hhold2, G2', hst2, t, levels, params, names, recps,
+    shapes, elim, b, k, ck0, ck1, ck2, ck3, ck4, ck5, ck7, ck8, before2, before3, t7, e7, p1, p2, p3, p4, depCtx,
+    depInput, declared, checked, without, known,
+    ⟨hnmv, hpl, hws, hfd, hrecc, hdci, hc2, hcc, hdc, hc4, heo, hk, hbr, hws7, hrd, hdep, hknown, hdeps, hwr, hdcl, hcr,
+      hir⟩,
+    G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7,
+    ⟨hinv1, hX1, hE1ck, hevm, hΔ1p, hΔ1u, hΔ1pa, hres1, hlv1, hlvC1, hall1, hClean1, hNoFree1, hgI1, hrun1, hplen1,
+      hrecF, hCtorsFilt, hds1, hils1, hck3, hlw3', hX13, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hlw5, hX35,
+      hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7sc, ht7ip, hxL57, hinv7, hX57, ho7⟩,
+    ⟨hm7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, hcrs7, hlen7, hkEq, hbt, hbf, hokO, hlwO, hinstO, hresO,
+      hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO, hkeepO, hEO, hDeclRec, hDeclNames,
+      hfromO, hkeysO, hOutEq⟩, ?_⟩
+  obtain ⟨selfRec, Pv, Mv, Miv, Rs, Is, hsn, hsu, hsk, hRecs, hDeclOut⟩ := hRecsEx
+  refine ⟨selfRec, Pv, Mv, Miv, Rs, Is, hsn, hsu, hsk, hRecs, hDeclOut, ?_⟩
+  -- the metadata rows and the validation
+  have hxN4 : ArenaExtends input.t.scope.nodes out4.t.scope.nodes := ((hxN1.trans hxN3).trans hxN2).trans hxNO
+  have hxL4 : ArenaExtends input.t.u.levels out4.t.u.levels := ((hxL1.trans hxL3).trans hxL2).trans hxLO
+  have hnm4 : ArenaExtends input.env.names out4.env.names := by
+    have h := hnmO; rw [he2] at h; rw [← hev1]; exact hnx3.trans h
+  have hindF4 : ∀ x ∈ inds.val, DeclFacts out4.t out4.env x.d := fun x hx =>
+    (hfs x hx).grow (by rw [← ht3]; exact hxN2.trans hxNO) hnt3.1 hntO.1 (by have h := hnmO; rw [he2] at h; exact h)
+  obtain ⟨dsMeta, hMeta, hckO', hnO, hmO, hkF, -, hntF, hokF, hlwF, hinstF, hxNF, hxLF, hEF, hdepF, hvalF⟩ :=
+    htail _ hokO hlwO hinstO hEO hresO hindF4
+  subst hnest0
+  have hstF := storeInv_of_meta_replace (inds := inds) (ctors := ctors) hckO' hstO hds1 hMeta hDeclRec hEO hEF
+  have hkeepF : ∀ n d, rows n = some d → (dsMeta.foldl
+      (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+      (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+        (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
+            Function.update r c.d.name (some (ctorRow i0.params c)))
+          (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))))
+      n = some d := by
+    intro n d hd
+    have hfresh : ∀ x ∈ dsMeta, x.name ≠ n := by
+      intro x hx hxn
+      obtain ⟨ik, hik, hmr⟩ := forall₂_mem_right' hMeta hx
+      obtain ⟨_, rfl⟩ := hmr
+      have hin : ik.1.d.name ∈ blockNames inds.val ctors.val ([]) := by
+        simp only [blockNames, List.mem_append, List.mem_map]
+        exact .inl (.inl ⟨ik.1, (List.of_mem_zip hik).1, rfl⟩)
+      have := taken_false_rows (by rw [hev1]; exact hEI.table) (htk _ hin)
+      rw [show ik.1.d.name = n from hxn, hd] at this
+      cases this
+    rw [foldl_update_eq_of_forall_ne (·.name) (fun x => x) dsMeta _ n hfresh]
+    exact hkeepO n d hd
+  have hholdF : HolderOK out.t out.env out.checks.verdict_known out.checks.native :=
+    HolderOK.of_provenance (ev := inp2.env) (s := inp2.checks) (base := inp2.base_verdicts)
+      (by rw [he2]; exact hhold2)
+      (by
+        rw [he2, hb2]
+        exact HolderOK.grow hbase3 hxN2 hxL2 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
+      (by rw [hckO']; exact hfromO) (hxNO.trans hxNF) (hxLO.trans hxLF) (by rw [hkF]; exact hkeysO)
+      (IndexExtends.of_extends (by rw [hnO]; exact hnmO))
+      (rowsKept_of_rows (by rw [he2]; exact hE3.table) hEF.table hkeepF)
+  have hgf : GenFrame out4 input3 := by
+    have h := generate_inner_outer_eq hgen
+    rw [hinp2] at h
+    exact h
+  have hd4 : DepFields out4 input := hgf.2.trans (hd3.trans (by rw [hinp1]; exact DepFields.refl _))
+  have hDep : DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
+      (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner) := by
+    intro hdc
+    have hdc4 : DepClosed out4 :=
+      DepClosed.grow hdc hokI hxN4 (fun n hn => declared_of_rows hEO.table hd4.1 hn
+        (foldl_update_isSome _ _ _ (foldl_update_isSome _ _ _ (foldl_update_isSome _ _ _
+          (declared_rows hEI.table hn))))) hd4.2.1 hd4.2.2.2 hd4.2.2.1
+    obtain ⟨hdcO, hrO, hoO⟩ := hdepF hdc4
+    exact ⟨hdcO, hrO.trans hd4.2.1, fun h0 => (hoO (hd4.2.1.trans h0)).trans hd4.2.2.2⟩
+  refine ⟨dsMeta, hDep, hMeta, hokF, hlwF, hinstF, hntF hntO, hxN4.trans hxNF, hxL4.trans hxLF,
+    by rw [hnO]; exact hnm4, hxNF, hxLF, ⟨hckO', by rw [known_new_name_map hmO, hknO, he2, hK3, hKI]⟩, hstF, hholdF,
+    hEF, hvalF, hKOut, ?_⟩
+  intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors
+    hKLikeMatch hSingleSub hFormerMatch hFootFresh hAuthBack hCtorFoot hCtorClosed hCtorMatch ps₁ hnodup₁ u₁ p₁ B₁
+    dec hdecSome hDecOnlyProp hext hdecInj hIndRows hCtorRowBind hRecrRows hOldResolve hResolveSafe hResolvesFoot
+    hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hNativeSplit hReflect hPropNew
   sorry
 
 #print axioms denoteCoord_level_arity_unique
