@@ -2659,8 +2659,8 @@ fn check_one(
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
         return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
-    // A retried check can leave terms above the worker's base (a diagnostic read back before a missing verdict
-    // stopped the attempt). The store is kept only at the base's terms.
+    // An accepted check that left terms above the worker's base, as a retried check could, keeps no store: the store
+    // is kept only at the base's terms.
     if size > budget.bytes || t.checkpoint() != base {
         if oversized {
             store.release_values();
@@ -3200,7 +3200,8 @@ mod tests {
         }).unwrap();
         input.t.freeze();
         let job = &input.jobs[0];
-        let unlimited = || CheckingBudget { bytes: usize::MAX, large_release: false };
+        // Ample, and `check_one`'s `2 * bytes` does not overflow.
+        let unlimited = || CheckingBudget { bytes: usize::MAX / 2, large_release: false };
         let (t, at_base) = input.t.fork_leased();
         let base = t.checkpoint();
         let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut unlimited());
